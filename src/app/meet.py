@@ -109,11 +109,15 @@ def _endpoint(address: str, port: int) -> str:
     return f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
 
 
-def hub_record(port: int, v6=(), lan=(), relay=None) -> dict:
+def hub_record(port: int, v6=(), lan=(), relay=None, inside: int = 0) -> dict:
     """What the hub publishes (the public IPv4 is added by the worker from the connection). ``relay``: camera id in
     the rendezvous -> the TURN relay address «ip:port» that camera reaches the hub through (turn_relay.py); a camera
-    tries it after the hub's own addresses."""
+    tries it after the hub's own addresses. ``port``: the one the internet reaches this PC at (its router's);
+    ``inside``: the one the PC listens on itself, named («in») only when the router gave another: the PC's own
+    addresses (its network, IPv6) are dialled at that one."""
     rec: dict = {"v": 1, "port": int(port)}
+    if inside and int(inside) != int(port) and 0 < int(inside) < 65536:
+        rec["in"] = int(inside)
     six = [a for a in (_address(x, 6) for x in v6 or ()) if a][:4]
     four = [a for a in (_address(x, 4) for x in lan or ()) if a][:4]
     if six:
@@ -333,13 +337,13 @@ class HubPublisher:
         token = self._token.get()
         return hub_id_for(hub_key, token) if self._token.kept else id_for(hub_key)
 
-    def tick(self, hub_key: str, port: int, relay=None, legacy: bool = True) -> bool:
+    def tick(self, hub_key: str, port: int, relay=None, legacy: bool = True, inside: int = 0) -> bool:
         """True when the hub's place changed (or was published for the first time). ``legacy``: a camera may still
         hold the older public id (its config not rewritten yet), so the same record goes there too."""
         if not hub_key:
             return False
         lan, v6 = self._gather()
-        record = hub_record(port, [v6] if v6 else [], [lan] if lan else [], relay)
+        record = hub_record(port, [v6] if v6 else [], [lan] if lan else [], relay, inside)
         seen = self._client.my_ip()
         if not seen and not v6:
             self.state = "unreachable"

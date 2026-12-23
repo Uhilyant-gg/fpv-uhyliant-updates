@@ -730,6 +730,202 @@ def test_the_port_told_to_the_cloud_is_the_one_the_router_gave(tmp_path):
     assert plain.outside_port() == wh.PORT
 
 
+class MarkBackend(FakeBackend):
+    """A tunnel that says which addresses it has now, as the SYSTEM task does (state\\address.txt)."""
+
+    current = ""
+    key_now = HUB
+
+    def mark(self):
+        return self.current
+
+    def public_key(self):
+        return self.key_now
+
+    def apply(self, text):
+        self.current = wh.request_mark(text)
+        return super().apply(text)
+
+
+JOINED = {"address": "10.47.0.7", "hubKey": key(50), "endpoints": [], "sig": "", "endpoint": "203.0.113.5:51847"}
+
+
+def test_the_addresses_a_list_asks_for(tmp_path):
+    assert wh.request_mark(f"peer {key(1)} 10.47.1.0\n") == "10.47.0.1"
+    assert wh.request_mark(f"peer {key(1)} 10.47.1.0\nself 10.65.2.3\nid 0123456789abcdef\n") == "10.47.0.1 10.65.2.3"
+    assert wh.request_mark(f"hub {key(50)} 203.0.113.5:51847 10.47.0.7\nself 10.65.2.3\n") == "10.47.0.7 10.65.2.3"
+    assert wh.request_mark(f"join {key(2)} {key(50)} 203.0.113.5:51847\n") == "10.46.0.2"
+    assert wh.request_mark("") == "10.47.0.1"
+
+
+def test_a_member_that_has_not_joined_yet_in_this_run_keeps_a_members_tunnel(tmp_path):
+    """The station just started (or its group's PC is off): what it knows of its place is on disk. Its own cameras
+    change; the list is the member's all the same, never this PC's own hub's (the tunnel would be built anew)."""
+    (tmp_path / "wireguard-group.json").write_text(json.dumps(JOINED))
+    backend = MarkBackend()
+    runtime = hub(tmp_path, backend, member=True)
+    camera = runtime.direct_camera("cam-1", key(1), BOX)
+    assert camera and backend.requests == [f"hub {key(50)} 203.0.113.5:51847 10.47.0.7\n"]
+    assert backend.current == f"10.47.0.7 {runtime.direct_address()}"
+    assert runtime.remove("cam-1") is False and backend.requests[-1].startswith("hub ")
+    runtime.directTick()
+    assert all(text.startswith("hub ") for text in backend.requests)
+
+
+def test_a_member_that_never_joined_sends_nothing(tmp_path):
+    backend = MarkBackend()
+    runtime = hub(tmp_path, backend, member=True)
+    assert runtime.direct_camera("cam-1", key(1), BOX) == ""
+    assert backend.requests == [], "no place on a hub yet: nothing, and never the hub's own list"
+    assert runtime.connect_group({"hubKey": key(50), "endpoint": "203.0.113.5:51847", "address": "10.47.0.2"})
+    assert backend.direct[-1] == f"self {runtime.direct_address()}\ncam {key(1)} {runtime.direct_of('cam-1')}\n"
+
+
+def test_nothing_that_builds_the_tunnel_anew_is_sent_while_a_drone_is_flown(tmp_path):
+    backend = MarkBackend()
+    runtime = hub(tmp_path, backend)
+    camera = runtime.direct_camera("cam-1", key(1), BOX)
+    mark = backend.current
+    assert mark == f"10.47.0.1 {runtime.direct_address()}"
+    runtime.flying = lambda: True
+    sent = len(backend.requests)
+    # hub -> member, the lobby, a member's way back: each would change the tunnel's own address
+    assert runtime.connect_group({"hubKey": key(50), "endpoint": "203.0.113.5:51847", "address": "10.47.0.2"}) is False
+    assert runtime.enter_lobby(key(60), key(50), "203.0.113.5:51847") is False
+    assert len(backend.requests) == sent and backend.current == mark
+    # what leaves the addresses alone goes through in flight as before: a camera's new place, another camera
+    second = runtime.direct_camera("cam-2", key(2), "d" * 32)
+    assert second and len(backend.requests) == sent + 1 and backend.current == mark
+    assert camera == runtime.direct_of("cam-1")
+    # a list that had to wait is sent after the landing, by itself
+    runtime._held = True
+    runtime.directTick()
+    assert len(backend.requests) == sent + 1, "still flown"
+    runtime.flying = lambda: False
+    runtime.directTick()
+    assert len(backend.requests) == sent + 2 and runtime._held is False
+
+
+def test_a_members_own_hub_never_comes_back_in_flight(tmp_path):
+    """The group is left (or the member's place is lost) in the air: the tunnel stays the member's until the landing."""
+    (tmp_path / "wireguard-group.json").write_text(json.dumps(JOINED))
+    backend = MarkBackend()
+    state = {"member": True}
+    runtime = wh.WireGuardHub(
+        peers_path=tmp_path / "wg-peers.json",
+        backend=backend,
+        member=lambda: state["member"],
+        reach=lambda: {"state": "upnp", "ok": True, "endpoints": []},
+        run_async=False,
+        timer=False,
+        platform="win32",
+    )
+    runtime.direct_camera("cam-1", key(1), BOX)
+    mark, sent = backend.current, len(backend.requests)
+    runtime.flying = lambda: True
+    state["member"] = False
+    runtime.leave_group_tunnel()
+    assert backend.current == mark and len(backend.requests) == sent
+    runtime.flying = lambda: False
+    runtime.directTick()
+    assert backend.current.startswith("10.47.0.1 "), "on the ground: this PC's own hub again"
+
+
+def test_a_key_that_cannot_be_read_for_a_moment_never_drops_the_own_address(tmp_path):
+    backend = MarkBackend()
+    runtime = hub(tmp_path, backend)
+    runtime.direct_camera("cam-1", key(1), BOX)
+    sent = len(backend.requests)
+    backend.key_now = ""
+    assert runtime.direct_camera("cam-2", key(2), "d" * 32) == ""
+    runtime.directTick()
+    assert len(backend.requests) == sent, "no list without this station's own address"
+    # the Windows side keeps the key it read once (it changes only with a setup)
+    state = tmp_path / "data" / "FPV-Uhyliant" / "wireguard" / "state"
+    state.mkdir(parents=True)
+    (state / "hub.pub").write_text(HUB + "\n")
+    real = wh.WindowsHub(env={"ProgramFiles": str(tmp_path / "pf"), "ProgramData": str(tmp_path / "data")})
+    assert real.public_key() == HUB and real.mark() == ""
+    (state / "hub.pub").unlink()
+    (state / "address.txt").write_text("10.47.0.1 10.65.2.3\r\n")
+    assert real.public_key() == HUB and real.mark() == "10.47.0.1 10.65.2.3"
+
+
+def test_the_hubs_record_names_the_port_the_router_gave(tmp_path):
+    """Two PCs behind one router: this one's tunnel is reached at the router's next port. The cameras read the hub's
+    record, so it says that port, and the PC's own one for its own addresses."""
+
+    class Records(Mailbox):
+        def __init__(self):
+            super().__init__()
+            self.records = []
+
+        def put(self, record_id, token, record):
+            self.records.append(record)
+            return 200
+
+    reach = {"state": "upnp", "ok": True, "endpoints": ["203.0.113.5:51849"], "externalPort": 51849}
+    cloud = Records()
+    runtime = hub(
+        tmp_path,
+        reach=lambda: dict(reach, map={"method": "upnp", "externalPort": 51849}),
+        meet_url="https://meet.example",
+        meet_client=cloud,
+        gather=lambda: ("192.168.1.10", ""),
+    )
+    runtime.checkReach()
+    runtime.meetTick()
+    assert cloud.records and cloud.records[-1]["port"] == 51849 and cloud.records[-1]["in"] == wh.PORT
+    plain = Records()
+    alone = hub(tmp_path / "x", meet_url="https://meet.example", meet_client=plain, gather=lambda: ("192.168.1.10", ""))
+    alone.checkReach()
+    alone.meetTick()
+    assert plain.records[-1]["port"] == wh.PORT and "in" not in plain.records[-1]
+
+
+def test_a_new_key_is_made_only_when_the_pilot_presses_again_and_is_said(tmp_path):
+    class Unsure(FakeBackend):
+        def __init__(self):
+            super().__init__(installed=False)
+            self.asked = []
+
+        def setup(self, msi, run=None, renew=False):
+            self.asked.append(renew)
+            if not renew:
+                return 18
+            self._installed = True
+            return 19
+
+    backend = Unsure()
+    runtime = hub(tmp_path, backend)
+    runtime.install()
+    assert backend.asked == [False] and runtime.state == "failed"
+    assert runtime.message == wh.KEY_UNSURE_TEXT, "nothing changed; what the next press does is said"
+    runtime.install()
+    assert backend.asked == [False, True] and runtime.state == "ready"
+    assert runtime.message == wh.KEY_NEW_TEXT, "said until the station is closed"
+    runtime.install()
+    assert backend.asked[-1] is False, "asked for once only"
+
+
+def test_a_network_of_the_pc_on_the_drones_addresses_is_said(tmp_path, monkeypatch):
+    lan = [("Ethernet", "192.168.1.20", "255.255.255.0"), ("uhhub", "10.65.2.3", "255.240.0.0")]
+    assert wh.direct_net_clash(lan) == ""
+    for address, mask in (("10.20.30.40", "255.0.0.0"), ("10.70.1.5", "255.255.255.0"), ("10.64.0.9", "255.252.0.0")):
+        assert "10.64.0.0" in wh.direct_net_clash(lan + [("Work", address, mask)]), address
+    assert wh.direct_net_clash([("Work", "10.80.0.5", "255.255.0.0"), ("x", "bad", "mask")]) == ""
+    assert wh.direct_net_clash([("VPN", "10.1.2.3", "0.0.0.0")]) == "", "a default route is no network of the PC"
+    # the station says it in «Зв’язок» as soon as it sees such a network, and takes it back when it is gone
+    seen = {"nets": lan + [("Work", "10.20.30.40", "255.0.0.0")], "place": ("192.168.1.20", "", "192.168.1.1")}
+    monkeypatch.setattr(wh, "_own_networks", lambda: seen["nets"])
+    runtime = hub(tmp_path, net_look=lambda: seen["place"])
+    runtime.netLook()
+    assert runtime.state == "ready" and runtime.message.startswith("Мережа цього ПК (10.0.0.0/8)")
+    seen["nets"], seen["place"] = lan, ("192.168.1.21", "", "192.168.1.1")
+    runtime.netLook()
+    assert runtime.message == ""
+
+
 def test_the_own_address_is_never_changed_while_a_drone_is_flown(tmp_path):
     backend = FakeBackend()
     runtime = hub(tmp_path, backend)
@@ -752,19 +948,114 @@ def test_a_station_without_wireguard_has_no_direct_end(tmp_path):
 def test_the_tunnel_folder_is_set_up_whole(tmp_path):
     """What the administrator's script promises (its text; the script itself needs an administrator to run)."""
     script = wh.ELEVATED_SCRIPT
-    assert "exit 17" in script and "ReparsePoint" in script, "a link in the path stops the setup"
     assert "'O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' + $Extra" in script, "owner and rights set whole"
     assert "/grant" not in script, "never added to what was there"
-    assert "if ($fresh) { Clear-Folder $hub @(); Clear-Folder $req @() }" in script, "a stranger's folder keeps no key"
-    assert (
-        "Set-Rights $d ''" in script
-        and '(A;OICI;0x1301bf;;;$UserSid)' in script
-        and '(A;OICI;0x1200a9;;;$UserSid)' in script
-    )
-    # the task writes only where the pilot cannot: its answer, the public key, the version
+    assert script.index("if ($look.code) { exit $look.code }") < script.index(
+        "if ($Msi) {"
+    ), "looked at before any change"
+    assert "if ($fresh) { Clear-Folder $hub @() }" in script, "a stranger's folder keeps no key"
+    assert "Set-Rights $d ''" in script and "0x1301bf;;;$_" in script and "0x1200a9;;;$_" in script
+    assert "/setowner '*S-1-5-32-544' /L /q" in script and "/reset /L /q" in script, "never through a link"
+    assert script.rstrip().endswith("if ($renewed) { exit 19 }\nexit 0"), "a new key is said, never silent"
+    # the task writes only where the pilot cannot: its answer, the public key, the version, the tunnel's addresses
     assert "Join-Path $st 'state.txt'" in wh.APPLY_SCRIPT and "Join-Path $req 'state.txt'" not in wh.APPLY_SCRIPT
+    assert "Join-Path $st 'address.txt'" in wh.APPLY_SCRIPT
     assert "Join-Path $st 'hub.pub'" in script and "Join-Path $st 'version.txt'" in script
-    assert 17 in wh.SETUP_RESULTS
+    assert {17, 18, 19} <= set(wh.SETUP_RESULTS)
+    assert wh.SETUP_RESULTS[18][0] == "failed" and "підготувати" in wh.SETUP_RESULTS[18][1]
+    assert wh.SETUP_RESULTS[19][0] == "ready"
+    # the firewall is asked only when «hub or member» changed
+    assert wh.APPLY_SCRIPT.count("Get-NetFirewallRule") == 1 and "if ($was -ne $kind) {" in wh.APPLY_SCRIPT
+
+
+LOOK = re.search(r"#region look\n(.*?)#endregion look", wh.ELEVATED_SCRIPT, re.S).group(1)
+ME = "S-1-5-21-1-2-3-1001"
+
+
+def look(tmp_path, renew="", trusted=("S-1-5-18", "S-1-5-32-544"), user=ME):
+    """Get-Look of the administrator's script, run as it is on a folder of the test (it changes nothing)."""
+    script = tmp_path / "look.ps1"
+    data = tmp_path / "data"
+    listed = ", ".join(f"'{sid}'" for sid in trusted)
+    script.write_text(
+        LOOK + f"\nGet-Look '{data}' '{user}' '{renew}' @({listed}) | ConvertTo-Json\n",
+        encoding="utf-8-sig",
+    )
+    done = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def own_sid():
+    return subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout.split('"')[3]
+
+
+def tree(tmp_path, key=True):
+    base = tmp_path / "data" / "FPV-Uhyliant" / "wireguard"
+    for name in ("hub", "state", "request"):
+        (base / name).mkdir(parents=True)
+    if key:
+        (base / "hub" / "hub.key").write_text("PRIVATE")
+    return base
+
+
+windows = pytest.mark.skipif(sys.platform != "win32" or not shutil.which("powershell"), reason="Windows PowerShell")
+
+
+@windows
+def test_a_first_setup_finds_nothing_to_worry_about(tmp_path):
+    assert look(tmp_path) == {"code": 0, "fresh": False, "renewed": False, "users": [ME]}
+
+
+@windows
+def test_a_key_in_a_folder_no_administrator_made_is_never_replaced_without_being_asked(tmp_path):
+    base = tree(tmp_path)  # made by this test's own (ordinary) account
+    assert own_sid() not in ("S-1-5-18", "S-1-5-32-544")
+    first = look(tmp_path)
+    assert first["code"] == 18, "nothing is done: the pilot is told what a second press means"
+    assert (base / "hub" / "hub.key").read_text() == "PRIVATE"
+    again = look(tmp_path, renew="1")
+    assert again["code"] == 0 and again["fresh"] is True and again["renewed"] is True
+    # made by an administrator (here: this account stands in for one): kept, nothing to say
+    kept = look(tmp_path, trusted=(own_sid(),))
+    assert kept["code"] == 0 and kept["fresh"] is False and kept["renewed"] is False
+
+
+@windows
+def test_a_strangers_empty_key_folder_costs_nobody_anything(tmp_path):
+    tree(tmp_path, key=False)
+    seen = look(tmp_path)
+    assert seen["code"] == 0 and seen["fresh"] is True and seen["renewed"] is False
+
+
+@windows
+def test_a_link_in_the_tunnels_folders_stops_the_setup(tmp_path):
+    base = tree(tmp_path)
+    (base / "request").rmdir()
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    made = subprocess.run(["cmd", "/c", "mklink", "/J", str(base / "request"), str(target)], capture_output=True)
+    assert made.returncode == 0
+    assert look(tmp_path, trusted=(own_sid(),))["code"] == 17
+
+
+@windows
+def test_a_second_windows_account_of_the_pc_stays_let_in(tmp_path):
+    base = tree(tmp_path)
+    mine = own_sid()
+    # the list of today names this account (as the setup writes it: its own entry, not one from the folder above)
+    subprocess.run(["icacls", str(base / "request"), "/grant", f"*{mine}:(OI)(CI)M"], capture_output=True, check=True)
+    # … and the setup is run for another one
+    seen = look(tmp_path, trusted=(mine,), user=ME)
+    assert seen["users"][0] == ME and mine in seen["users"], seen
+    # a list no administrator made names nobody
+    assert look(tmp_path, renew="1", user=ME)["users"] == [ME]
+    assert base.exists()
 
 
 PLAN = re.search(r"#region plan\n(.*?)#endregion plan", wh.APPLY_SCRIPT, re.S).group(1)
@@ -789,7 +1080,6 @@ def plan(tmp_path, *lines):
     return out if out.startswith("ERROR") else json.loads(out)
 
 
-windows = pytest.mark.skipif(sys.platform != "win32" or not shutil.which("powershell"), reason="Windows PowerShell")
 SELF, CAM1, CAM2 = "10.65.2.3", "10.72.9.9", "10.79.255.254"
 
 

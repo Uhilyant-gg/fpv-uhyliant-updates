@@ -36,6 +36,8 @@ KEY = direct_address.KEY
 ENDPOINT = re.compile(r"(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+\]):\d{1,5}")
 MAX_CAMERAS = 32  # the mailbox takes 32 ids in `want`
 ROTATE_S = 6  # a silent camera: its next address after this (a WireGuard handshake is tried again every 5 s)
+KNOCK_WAIT_S = 3  # … and waited for this long at most (the knock's own time-out is shorter)
+LISTEN_PORT = 51847  # the port every station's tunnel listens on itself (wireguard_hub.PORT)
 KNOCK_S = 60  # a silent camera is knocked on (a TCP connect, no login) at most this often once the first minute is over
 FAST_S = 60
 PACE = ((FAST_S, 3), (300, 10), (3600, 30))
@@ -53,8 +55,8 @@ def look_every(age_s: float, all_answer: bool) -> int:
 
 
 def near(address: str, lan: str) -> bool:
-    """Is a camera's LAN address in this PC's own network? The first two numbers are compared: a home /24 and an
-    office /16 both fit, and a camera on another site's 192.168.x.y is tried too (a dead address costs one turn)."""
+    """Does a camera's LAN address look like this PC's own network? The first two numbers are compared: a home /24 and
+    an office /16 both fit. Alone it proves nothing (every home router gives 192.168.1.x): see ``endpoints_of``."""
     try:
         a, b = ipaddress.ip_address(str(address)), ipaddress.ip_address(str(lan))
     except ValueError:
@@ -62,26 +64,39 @@ def near(address: str, lan: str) -> bool:
     return a.version == 4 and b.version == 4 and a.packed[:2] == b.packed[:2]
 
 
-def endpoints_of(letter, ipv6_here: bool, lan: str = "") -> list[str]:
-    """Where a camera's letter says it is, in the order tried: its LAN addresses when this PC is in that network, its
-    IPv6 when this PC has IPv6 too, then the public address it wrote from. Anything that is not a plain address is
-    dropped."""
+def _public4(value) -> str:
+    try:
+        return str(ipaddress.IPv4Address(str(value)))
+    except ValueError:
+        return ""
+
+
+def endpoints_of(letter, ipv6_here: bool, lan: str = "", public: str = "") -> list[str]:
+    """Where a camera's letter says it is, in the order tried. Its LAN addresses come first only when the camera is
+    behind the same router as this PC: both wrote to the cloud from the same public IPv4 (``public``: this PC's, as
+    the cloud saw it) and the LAN addresses look alike. When that cannot be told (one of them wrote over IPv6) a
+    look-alike LAN address is tried last; behind another router it is not tried at all. Then its IPv6 when this PC has
+    IPv6 too, and the public address it wrote from. Anything that is not a plain address is dropped."""
     if not isinstance(letter, dict) or not isinstance(letter.get("rec"), dict):
         return []
     port = letter["rec"].get("port")
     if not isinstance(port, int) or isinstance(port, bool) or not 0 < port < 65536:
         return []
-    out = []
+    mine, theirs = _public4(public), _public4(letter.get("ip"))
+    local = []
     for value in letter["rec"].get("lan") or []:
         try:
             address = str(ipaddress.IPv4Address(str(value)))
         except ValueError:
             continue
-        if lan and near(address, lan) and f"{address}:{port}" not in out:
-            out.append(f"{address}:{port}")
+        if lan and near(address, lan) and f"{address}:{port}" not in local:
+            local.append(f"{address}:{port}")
+    out = list(local) if mine and mine == theirs else []
     for point in meet.camera_endpoints(letter, ipv6_here):
         if point not in out:
             out.append(point)
+    if not (mine and theirs):
+        out += [point for point in local if point not in out]
     return out[:6]
 
 
@@ -225,7 +240,6 @@ class Direct:
         """This PC moved, a camera went silent or the pilot asked: the fast pace again, a look at once."""
         self._since = self._clock()
         self._looked = -1e18
-        self._knocked.clear()
 
     def due(self) -> bool:
         if not self._client or not self.book.items():
@@ -234,16 +248,41 @@ class Direct:
         return now - self._looked >= look_every(now - self._since, self._calm) - 0.01
 
     # --- one look ---
-    def _answers(self, camera_id, ip, fast) -> bool:
-        if self._heard(camera_id, ip):
-            return True
+    def _silent(self, cameras, fast) -> set:
+        """The cameras that do not answer on the direct path. One whose agent was not heard is knocked at (a TCP
+        connect), all of them at the same time: a look never takes longer than one knock, however many are away."""
         now = self._clock()
-        at, was = self._knocked.get(camera_id, (-1e18, False))
-        if now - at < (ROTATE_S if fast else KNOCK_S) - 0.01:
-            return was
-        there = bool(self._knock(ip))
-        self._knocked[camera_id] = (now, there)
-        return there
+        silent, ask = set(), []
+        for camera_id, one in cameras.items():
+            if self._heard(camera_id, one["ip"]):
+                continue
+            at, was = self._knocked.get(camera_id, (-1e18, False))
+            if now - at < (ROTATE_S if fast else KNOCK_S) - 0.01:
+                if not was:
+                    silent.add(camera_id)
+            else:
+                ask.append((camera_id, one["ip"]))
+        if ask:
+            found = {}
+
+            def knock(camera_id, ip):
+                try:
+                    found[camera_id] = bool(self._knock(ip))
+                except Exception:  # noqa: BLE001 - a knock that broke is «not there»
+                    found[camera_id] = False
+
+            threads = [threading.Thread(target=knock, args=one, name="direct-knock", daemon=True) for one in ask[1:]]
+            for thread in threads:
+                thread.start()
+            knock(*ask[0])
+            for thread in threads:
+                thread.join(KNOCK_WAIT_S)
+            for camera_id, _ in ask:
+                there = found.get(camera_id, False)
+                self._knocked[camera_id] = (now, there)
+                if not there:
+                    silent.add(camera_id)
+        return silent
 
     def tick(self) -> bool:
         """One look. True when a camera's endpoint changed: the tunnel is told again (the caller applies)."""
@@ -253,14 +292,14 @@ class Direct:
             return False
         now = self._clock()
         was_calm, fast = self._calm, now - self._since < FAST_S
-        silent = {c for c, one in cameras.items() if not self._answers(c, one["ip"], fast)}
+        silent = self._silent(cameras, fast)
         if silent - self.silent and was_calm:
             self._since = now  # a camera that was there went silent: the fast pace from now
         self.silent, self._calm = silent, not silent
         self._looked = now
         lan, v6 = self._gather()
         want = sorted({one["box"] for one in cameras.values() if one["box"]})
-        rec = meet.hub_record(self._port(), [v6] if v6 else [], [lan] if lan else [])
+        rec = meet.hub_record(self._port(), [v6] if v6 else [], [lan] if lan else [], inside=LISTEN_PORT)
         status, answer = self._client.look(self.box_id(), self._token.get(), {"key": key, "rec": rec, "want": want})
         if status != 200 or not isinstance(answer, dict):
             self.state = "refused" if status in (401, 403) else "unreachable"
@@ -283,7 +322,7 @@ class Direct:
             if not one["box"]:
                 self.notes[camera_id] = "no-box"
                 continue
-            points = endpoints_of(letters.get(one["box"]), bool(v6), lan)
+            points = endpoints_of(letters.get(one["box"]), bool(v6), lan, self.public_ip)
             if not points:
                 self.notes[camera_id] = "unknown"
                 continue

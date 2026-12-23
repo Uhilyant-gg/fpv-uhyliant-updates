@@ -36,6 +36,7 @@ import ipaddress
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -91,6 +92,20 @@ APPLY_WAIT_S = 30
 WG_VERSION = "0.5.3"
 INSTALLER_URL = f"https://download.wireguard.com/windows-client/wireguard-amd64-{WG_VERSION}.msi"
 SIGNER = "WIREGUARD LLC"
+
+
+def request_mark(text: str) -> str:
+    """The tunnel's own addresses a list asks for, as the task writes them (WindowsHub.mark)."""
+    address, own = "10.47.0.1", ""
+    for line in str(text).splitlines():
+        parts = line.split()
+        if parts[:1] == ["hub"] and len(parts) == 4:
+            address = parts[3]
+        elif parts[:1] == ["join"]:
+            address = "10.46.0.2"
+        elif parts[:1] == ["self"] and len(parts) == 2:
+            own = parts[1]
+    return f"{address} {own}".strip()
 
 
 def valid_key(value) -> bool:
@@ -448,10 +463,57 @@ def reachability(port, opener, public_ip, lan_ip, ipv6=lambda: "", probe=None, g
 
 # --- the hub itself -----------------------------------------------------------------------------------------------
 ELEVATED_SCRIPT = r"""
-param([string]$Msi, [string]$UserSid, [string]$Apply, [string]$ApplySha, [string]$Version)
+param([string]$Msi, [string]$UserSid, [string]$Apply, [string]$ApplySha, [string]$Version, [string]$Renew)
 $ErrorActionPreference = 'Stop'
 # A local or domain account (S-1-5-21-…) or a work/school one (Microsoft Entra: S-1-12-1-…).
 if ($UserSid -notmatch '^S-1-(5-21|12-1)-[0-9-]+$') { exit 14 }
+# Looked at before anything is changed (Get-Look has no side effects: its tests run it). A link in the tunnel's
+# folders stops the setup (17). The key's folder made by somebody who is not an administrator, with a key in it: that
+# key cannot be relied on, and a new one means every camera of this PC is prepared again, so nothing is done (18) until
+# the pilot asks for it again (-Renew 1). Everybody of this PC who was let in before stays let in (a second Windows
+# account), when the list is one that administrators made.
+#region look
+function Get-Look([string]$Data, [string]$UserSid, [string]$Renew, [string[]]$Trusted) {
+  $person = '^S-1-(5-21|12-1)-[0-9-]+$'
+  $root = Join-Path $Data 'FPV-Uhyliant'
+  $base = Join-Path $root 'wireguard'
+  $hub = Join-Path $base 'hub'
+  $req = Join-Path $base 'request'
+  $look = @{ code = 0; fresh = $false; renewed = $false; users = @($UserSid) }
+  foreach ($d in @($root, $base, $hub, (Join-Path $base 'state'), $req)) {
+    if (Test-Path -LiteralPath $d) {
+      $a = [System.IO.File]::GetAttributes($d)
+      if (-not ($a -band [System.IO.FileAttributes]::Directory) -or ($a -band [System.IO.FileAttributes]::ReparsePoint)) { $look.code = 17; return $look }
+    }
+  }
+  $owner = { param($p) [System.IO.Directory]::GetAccessControl($p, [System.Security.AccessControl.AccessControlSections]::Owner).GetOwner([System.Security.Principal.SecurityIdentifier]).Value }
+  if ((Test-Path -LiteralPath $hub) -and ($Trusted -notcontains (& $owner $hub))) {
+    $look.fresh = $true
+    if (Test-Path -LiteralPath (Join-Path $hub 'hub.key')) {
+      if ($Renew -ne '1') { $look.code = 18; return $look }
+      $look.renewed = $true
+    }
+  }
+  if ((Test-Path -LiteralPath $req) -and ($Trusted -contains (& $owner $req))) {
+    $rules = [System.IO.Directory]::GetAccessControl($req, [System.Security.AccessControl.AccessControlSections]::Access).GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier])
+    foreach ($r in $rules) {
+      $s = $r.IdentityReference.Value
+      if ($r.AccessControlType -eq 'Allow' -and $s -match $person -and $look.users -notcontains $s -and $look.users.Count -lt 8) { $look.users += $s }
+    }
+  }
+  return $look
+}
+#endregion look
+$look = Get-Look $env:ProgramData $UserSid $Renew @('S-1-5-18', 'S-1-5-32-544')
+if ($look.code) { exit $look.code }
+$fresh = $look.fresh
+$renewed = $look.renewed
+$users = $look.users
+$root = Join-Path $env:ProgramData 'FPV-Uhyliant'
+$base = Join-Path $root 'wireguard'
+$hub = Join-Path $base 'hub'
+$st = Join-Path $base 'state'
+$req = Join-Path $base 'request'
 if ($Msi) {
   # Copied where only administrators can write and its WireGuard signature checked THERE: the file in the user's temp
   # could have been swapped after the station's own check.
@@ -469,8 +531,7 @@ $wg = Join-Path $env:ProgramFiles 'WireGuard\wg.exe'
 if (-not (Test-Path -LiteralPath $wg)) { exit 11 }
 # The tunnel's folders. «hub»: the private key, SYSTEM and administrators only. «state»: what the task says (the public
 # key, its answer), written by SYSTEM, read by the pilot. «request»: the only one the pilot writes (public data only,
-# every line checked by the task). Rights and the owner are set whole, never added to what was there; a link anywhere
-# in the path stops the setup; a folder that administrators did not make keeps nothing: the key is made anew.
+# every line checked by the task). Rights and the owner are set whole, never added to what was there.
 function Set-Rights([string]$Path, [string]$Extra) {
   $acl = New-Object System.Security.AccessControl.DirectorySecurity
   $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' + $Extra, [System.Security.AccessControl.AccessControlSections]'Owner, Group, Access')
@@ -489,27 +550,20 @@ function Clear-Folder([string]$Path, [string[]]$Keep) {
     }
   }
 }
-$root = Join-Path $env:ProgramData 'FPV-Uhyliant'
-$base = Join-Path $root 'wireguard'
-$hub = Join-Path $base 'hub'
-$st = Join-Path $base 'state'
-$req = Join-Path $base 'request'
-$read = "(A;OICI;0x1200a9;;;$UserSid)"
-$fresh = $false
+$read = -join ($users | ForEach-Object { "(A;OICI;0x1200a9;;;$_)" })
+$write = -join ($users | ForEach-Object { "(A;OICI;0x1301bf;;;$_)" })
 foreach ($d in @($root, $base, $hub, $st, $req)) {
   if (Test-Path -LiteralPath $d) {
     $a = [System.IO.File]::GetAttributes($d)
     if (-not ($a -band [System.IO.FileAttributes]::Directory) -or ($a -band [System.IO.FileAttributes]::ReparsePoint)) { exit 17 }
-    $owner = [System.IO.Directory]::GetAccessControl($d, [System.Security.AccessControl.AccessControlSections]::Owner).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-    if (@('S-1-5-18', 'S-1-5-32-544') -notcontains $owner) { $fresh = $true }
   } else {
     New-Item -ItemType Directory -Path $d | Out-Null
   }
   if ($d -eq $hub) { Set-Rights $d '' }
-  elseif ($d -eq $req) { Set-Rights $d "(A;OICI;0x1301bf;;;$UserSid)" }
+  elseif ($d -eq $req) { Set-Rights $d $write }
   else { Set-Rights $d $read }
 }
-if ($fresh) { Clear-Folder $hub @(); Clear-Folder $req @() }
+if ($fresh) { Clear-Folder $hub @() }
 Clear-Folder $st @()
 # «request» keeps only the pilot's list, and only as a plain file; what the task used to write there is gone.
 Clear-Folder $req @('peers.txt')
@@ -517,7 +571,7 @@ $list = Join-Path $req 'peers.txt'
 if ((Test-Path -LiteralPath $list) -and ([System.IO.File]::GetAttributes($list) -band ([System.IO.FileAttributes]::ReparsePoint -bor [System.IO.FileAttributes]::Directory))) { Clear-Folder $req @() }
 # What is left inside takes the folder's rights and nothing else.
 foreach ($d in @($hub, $req)) {
-  foreach ($e in [System.IO.Directory]::GetFiles($d)) { & icacls $e /setowner '*S-1-5-32-544' /q | Out-Null; & icacls $e /reset /q | Out-Null }
+  foreach ($e in [System.IO.Directory]::GetFiles($d)) { & icacls $e /setowner '*S-1-5-32-544' /L /q | Out-Null; & icacls $e /reset /L /q | Out-Null }
 }
 $key = Join-Path $hub 'hub.key'
 if (-not (Test-Path -LiteralPath $key)) { & $wg genkey | Set-Content -NoNewline -Encoding ascii -LiteralPath $key }
@@ -538,11 +592,13 @@ Register-ScheduledTask -TaskName 'FPV Uhyliant WireGuard' -Action $action -Setti
 # The pilot may start the task (nothing else): it only applies the public keys the station wrote.
 $sched = New-Object -ComObject Schedule.Service
 $sched.Connect()
-$sched.GetFolder('\').GetTask('FPV Uhyliant WireGuard').SetSecurityDescriptor("D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;$UserSid)", 0)
+$sched.GetFolder('\').GetTask('FPV Uhyliant WireGuard').SetSecurityDescriptor('D:(A;;FA;;;SY)(A;;FA;;;BA)' + (-join ($users | ForEach-Object { "(A;;GRGX;;;$_)" })), 0)
 & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $prog 'apply.ps1')
 $state = Get-Content -Raw -LiteralPath (Join-Path $st 'state.txt') -ErrorAction SilentlyContinue
 if ($state -notlike 'ok*') { exit 12 }
 Set-Content -Encoding ascii -LiteralPath (Join-Path $st 'version.txt') -Value $Version
+# 19: done, and this PC's key is a new one (asked for with -Renew).
+if ($renewed) { exit 19 }
 exit 0
 """
 
@@ -701,18 +757,30 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'syncconf failed' }
   }
   Set-Content -Encoding ascii -LiteralPath $mark -Value $plan.mark
+  # … and where the station can read it: it never asks, while a drone is flown, for a list that would change it.
+  Set-Content -Encoding ascii -LiteralPath (Join-Path $st 'address.txt') -Value $plan.mark
   # A WireGuard group: its server answers the member stations (and the lobby) over the tunnel only, and only while
-  # this PC is a hub.
-  $rule = Get-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard group' -ErrorAction SilentlyContinue
+  # this PC is a hub. The firewall is asked (seconds) only when that changed since the last list.
+  $kind = 'member'
+  if ($plan.hub) { $kind = 'hub' }
+  $kindFile = Join-Path $hub 'kind.txt'
+  $was = ''
+  if (Test-Path -LiteralPath $kindFile) { $was = (Get-Content -Raw -LiteralPath $kindFile).Trim() }
+  if ($was -ne $kind) {
+    $rule = Get-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard group' -ErrorAction SilentlyContinue
+    if ($plan.hub) {
+      if (-not $rule) { New-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard group' -Direction Inbound -Protocol TCP -LocalPort 47600 -RemoteAddress 10.46.0.0/15 -Action Allow -Profile Any | Out-Null }
+    } elseif ($rule) {
+      $rule | Remove-NetFirewallRule
+    }
+    Set-Content -Encoding ascii -LiteralPath $kindFile -Value $kind
+  }
   if ($plan.hub) {
-    if (-not $rule) { New-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard group' -Direction Inbound -Protocol TCP -LocalPort 47600 -RemoteAddress 10.46.0.0/15 -Action Allow -Profile Any | Out-Null }
     for ($i = 0; $i -lt 20; $i++) {
       if (Get-NetIPInterface -InterfaceAlias uhhub -AddressFamily IPv4 -ErrorAction SilentlyContinue) { break }
       Start-Sleep -Milliseconds 500
     }
     Set-NetIPInterface -InterfaceAlias uhhub -AddressFamily IPv4 -Forwarding Enabled
-  } elseif ($rule) {
-    $rule | Remove-NetFirewallRule
   }
   "ok $($plan.count)$sum" | Set-Content -Encoding ascii -LiteralPath $state
 } catch {
@@ -728,6 +796,13 @@ SERVER_SETUP_TEXT = (
     " («Так»). Далі дрони цієї станції літатимуть через інтернет самі."
 )
 
+KEY_UNSURE_TEXT = (
+    "Ключ WireGuard цього ПК лежить у теці, яку створив не адміністратор, тому покладатися на нього не можна —"
+    " нічого не змінено. Натисніть ще раз: буде створено новий ключ, і кожну камеру цього ПК доведеться підготувати"
+    " знову."
+)
+KEY_NEW_TEXT = "Ключ WireGuard цього ПК створено заново: підготуйте кожну камеру цього ПК ще раз."
+
 SETUP_RESULTS = {
     0: ("ready", "WireGuard налаштовано: дрони з прошивкою Uhiles можуть літати через інтернет."),
     -1: ("failed", "Windows не дала дозволу. Натисніть ще раз і погодьтеся («Так»)."),
@@ -741,6 +816,8 @@ SETUP_RESULTS = {
         "failed",
         "Тека налаштувань WireGuard на цьому ПК має не той вигляд — нічого не змінено. Повідомте розробника.",
     ),
+    18: ("failed", KEY_UNSURE_TEXT),
+    19: ("ready", KEY_NEW_TEXT),
     None: ("failed", "Не вдалося налаштувати WireGuard. Спробуйте ще раз."),
 }
 
@@ -755,6 +832,7 @@ class WindowsHub:
         # «request»: the only folder the pilot writes; «state»: what the SYSTEM task says, read only here.
         self._request, self._answers = base / "request", base / "state"
         self._run, self._sleep, self._clock = run, sleep, clock
+        self._key = ""
 
     def installed(self) -> bool:
         return (
@@ -773,11 +851,23 @@ class WindowsHub:
         return (self._program / "WireGuard" / "wg.exe").is_file()
 
     def public_key(self) -> str:
+        """This PC's key. It changes only with a setup (``setup`` forgets it): a file that cannot be read for a moment
+        never makes the station think it has no key (its own address would leave the tunnel's list)."""
         try:
             key = (self._answers / "hub.pub").read_text(encoding="ascii").strip()
         except OSError:
+            return self._key
+        if valid_key(key):
+            self._key = key
+        return self._key
+
+    def mark(self) -> str:
+        """The tunnel's own addresses as the task set them last («<the hub's network> <the direct one>»), "" when
+        unknown. A list that names other ones makes the task build the tunnel anew."""
+        try:
+            return " ".join((self._answers / "address.txt").read_text(encoding="ascii", errors="ignore").split())
+        except OSError:
             return ""
-        return key if valid_key(key) else ""
 
     def apply(self, request_text: str) -> tuple[bool, str]:
         """Write the public keys and start the SYSTEM task; (ok, its answer). The answer counts only when it ends with
@@ -815,15 +905,17 @@ class WindowsHub:
             self._sleep(0.3)
         return False, "no answer"
 
-    def setup(self, msi, run=None) -> int:
-        """One elevated step (Windows asks once): installs WireGuard (msi, may be None) and the hub."""
+    def setup(self, msi, run=None, renew=False) -> int:
+        """One elevated step (Windows asks once): installs WireGuard (msi, may be None) and the hub. ``renew``: a key
+        that cannot be relied on (result 18) may be made anew."""
         run = run or self._run
+        self._key = ""
         sid = current_user_sid(run)
         folder = Path(tempfile.mkdtemp(prefix="FPV-Uhyliant-WG-"))
         script, apply = folder / "setup.ps1", folder / "apply.ps1"
         script.write_text(ELEVATED_SCRIPT, encoding="utf-8-sig")
         apply.write_text(APPLY_SCRIPT, encoding="utf-8-sig")
-        args = elevated_arguments(script, apply, msi, sid)
+        args = elevated_arguments(script, apply, msi, sid, renew)
         outer = (
             "$a = $env:FPV_WG_ARGS | ConvertFrom-Json; "
             "try { $p = Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList $a; "
@@ -868,7 +960,7 @@ def _ps_quote(value) -> str:
     return "'" + "".join(c * 2 if c in PS_QUOTES else c for c in str(value)) + "'"
 
 
-def elevated_arguments(script, apply, msi, sid) -> list[str]:
+def elevated_arguments(script, apply, msi, sid, renew=False) -> list[str]:
     """The administrator's PowerShell is started with a command that itself holds the SHA-256 of both scripts (it is
     not a file a same-user process can swap): it reads setup.ps1 once, checks it, and runs exactly those bytes; the
     script then does the same with apply.ps1 (-ApplySha)."""
@@ -879,6 +971,7 @@ def elevated_arguments(script, apply, msi, sid) -> list[str]:
         "$t = [Text.Encoding]::UTF8.GetString($b).TrimStart([char]0xFEFF); "
         f"& ([scriptblock]::Create($t)) -Msi {_ps_quote(msi or '')} -UserSid {_ps_quote(sid)} -Apply {_ps_quote(apply)} "
         f"-ApplySha {_ps_quote(_sha256_hex(apply))} -Version {_ps_quote(SCRIPT_VERSION)}"
+        + (" -Renew '1'" if renew else "")
     )
     encoded = base64.b64encode(bootstrap.encode("utf-16-le")).decode("ascii")
     return ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded]
@@ -1019,8 +1112,15 @@ class WireGuardHub(QObject):
         # Direct tunnels: this station's own cameras (direct_tunnels) and its look into the cloud's mailbox.
         import direct_tunnels
 
-        self.flying = lambda: False  # set by the station: a drone is flown now (the own address is never changed then)
+        # Set by the station: a drone is flown now. Nothing that would build the tunnel anew is sent to it then.
+        self.flying = lambda: False
+        self._held = False  # such a list waits for the landing
+        self._key_note = ""  # this PC's key was made anew: said until the station is closed
+        self._renew = False  # the setup said the key cannot be relied on: the next press may make a new one
         self._direct_busy = False
+        self._direct_worker = gui_offload.Worker("wireguard-direct")
+        self._net_note = ""  # this PC's own network sits on the drones' addresses (said in «Зв’язок»)
+        self._clash_seen, self._clash_note = None, ""
         self._direct = direct
         if direct is None:
             self._direct = direct_tunnels.Direct(
@@ -1109,6 +1209,8 @@ class WireGuardHub(QObject):
     def message(self):
         if self._message:
             return self._message
+        if self.state == "ready" and (self._key_note or self._net_note):
+            return self._key_note or self._net_note
         return {
             "joining": "Підключаюся до хаба WireGuard на ПК сервера групи…",
             "absent": "WireGuard ще не налаштовано: дрони з прошивкою Uhiles літають лише в локальній мережі.",
@@ -1248,20 +1350,47 @@ class WireGuardHub(QObject):
         with self._apply_lock:
             if self._backend is None:
                 return False, "no hub"
-            if self._member() and self._client_base:
-                text = self._client_base + self._direct_text()
-                done = self._backend.apply(text)
-                self._client_text = text if done and done[0] else ""
+            if self._backend.installed() and not valid_key(self.own_key()):
+                return False, "no key"  # never a list without this station's own address
+            if self._member():
+                # A member's list is always the member's: its place on the group's hub as it was told last (kept on
+                # disk), never this PC's own hub (that list would build the tunnel anew, and again on the way back).
+                base = self._client_base or self._joined_base()
+                if not base:
+                    return False, "not joined yet"
+                text = base + self._direct_text()
+                done = self._send(text)
+                if done and done[0]:
+                    self._client_text, self._client_base = text, base
+                else:
+                    self._client_text = ""
                 return done
             self._client_text = self._client_base = ""
             text = self._book.request_text(self._lobby, dict(self._hints))
             probe = self._probe_public()
-            if probe and not self._member():
+            if probe:
                 text += f"peer {probe} {PROBE_IP}\n"
             text += self._direct_text({p["key"] for p in self._book.items().values()} | {probe, self._lobby})
-            done = self._backend.apply(text)
+            done = self._send(text)
             self._probe_applied = probe if done and done[0] else ""
             return done
+
+    def _joined_base(self) -> str:
+        """A member's place on its group's hub from what it kept of its last joining, "" when it never joined."""
+        try:
+            return client_request(self._joined["hubKey"], self._joined["endpoint"], self._joined["address"])
+        except (KeyError, ValueError, TypeError):
+            return ""
+
+    def _send(self, text) -> tuple[bool, str]:
+        """Every list goes to the tunnel through here (the caller holds the lock). One that would change the tunnel's
+        own addresses makes Windows build the tunnel anew, seconds without any link: never while a drone is flown;
+        it is sent after the landing (directTick)."""
+        now = getattr(self._backend, "mark", lambda: "")()
+        if now and request_mark(text) != now and self.flying():
+            self._held = True
+            return False, "in flight"
+        return self._backend.apply(text)
 
     # --- direct tunnels: this station's own cameras (direct_tunnels) -------------------------------------------------
     def _direct_text(self, skip_keys=()) -> str:
@@ -1316,7 +1445,10 @@ class WireGuardHub(QObject):
     @Slot()
     def directTick(self):
         """Every second, nearly always nothing: a look into the mailbox when one is due (direct_tunnels' pace)."""
-        if self._direct_busy or self._backend is None or self._state == "installing" or not self._direct.due():
+        if self._direct_busy or self._backend is None or self._state == "installing":
+            return
+        again = self._held and not self.flying()  # a list that waited for the landing
+        if not again and not self._direct.due():
             return
         if not self._backend.installed():
             return
@@ -1324,7 +1456,10 @@ class WireGuardHub(QObject):
 
         def work():
             try:
-                if self._direct.tick():
+                if again:
+                    self._held = False
+                    self._apply()
+                if self._direct.due() and self._direct.tick():
                     self._apply()
             except Exception as error:  # noqa: BLE001 - looked at again at the next pace
                 job_faults.note("direct-tunnels", error)
@@ -1332,7 +1467,7 @@ class WireGuardHub(QObject):
                 self._direct_busy = False
 
         if self._run_async:
-            self._meet_worker.submit(work)
+            self._direct_worker.submit(work)  # its own thread: the hub's rendezvous never waits for a camera's knock
         else:
             work()
 
@@ -1527,8 +1662,10 @@ class WireGuardHub(QObject):
         except ValueError:
             return False
         with self._apply_lock:
-            self._client_text = self._client_base = ""
-            return self._backend.apply(text)[0]
+            ok = self._send(text)[0]
+            if ok:
+                self._client_text = self._client_base = ""
+            return ok
 
     def own_key(self) -> str:
         """This PC's own WireGuard public key (made by SYSTEM), whatever it is used for."""
@@ -1542,7 +1679,7 @@ class WireGuardHub(QObject):
             return False
         with self._apply_lock:
             full = text + self._direct_text()
-            ok = self._backend is not None and self._backend.apply(full)[0]
+            ok = self._backend is not None and self._send(full)[0]
             self._client_text, self._client_base = (full, text) if ok else ("", "")
         if ok:
             self._joined = {
@@ -1633,7 +1770,7 @@ class WireGuardHub(QObject):
             return unreachable
         with self._apply_lock:
             full = text + self._direct_text()
-            ok = full == self._client_text or self._backend.apply(full)[0]
+            ok = full == self._client_text or self._send(full)[0]
             self._client_text, self._client_base = (full, text) if ok else ("", "")
         if not ok:
             return dict(unreachable, message="Хаб WireGuard групи не вдалося підключити на цьому ПК. Спробую ще раз.")
@@ -1703,10 +1840,13 @@ class WireGuardHub(QObject):
                         self._done.emit("failed", "Файл не підписаний WireGuard — його не запущено.")
                         return
                 self._done.emit("installing", "Налаштовую хаб WireGuard. Windows попросить дозвіл — натисніть «Так».")
-                code = self._backend.setup(target)
+                code = self._backend.setup(target, renew=True) if self._renew else self._backend.setup(target)
+                self._renew = code == 18  # the pilot was told what the next press does
+                if code == 19:
+                    self._key_note = KEY_NEW_TEXT
                 with self._apply_lock:
                     self._client_text = ""  # the setup started the tunnel from the list on disk: told again
-                if code == 0 and (self._book.items() or self._direct.book.items()) and not self._member():
+                if code in (0, 19) and (self._book.items() or self._direct.book.items()) and not self._member():
                     self._apply()
                 self._done.emit(*SETUP_RESULTS.get(code, SETUP_RESULTS[None]))
             except Exception as error:  # noqa: BLE001 - never left on «installing» for good (audit 2.1.48, S5)
@@ -1814,7 +1954,7 @@ class WireGuardHub(QObject):
         token = self._publisher._token.get()
         status, ice = self._meet_client.turn(self.meet_id(), token)
         if status in (403, 404):  # the hub's record is not there yet: publish it, then ask once more
-            self._publisher.tick(hub_key, PORT)
+            self._publisher.tick(hub_key, self.outside_port(), inside=PORT)
             status, ice = self._meet_client.turn(self.meet_id(), token)
         if status == 0:
             return None  # not reached: asked again at the next check
@@ -2008,7 +2148,9 @@ class WireGuardHub(QObject):
                 self._stop_relay(camera_id, "pc-moved")
             self._silent_since.clear()
         moved = (
-            self._publisher.tick(self.hub_key(), PORT, self._relay_map(), self._legacy_meet())
+            self._publisher.tick(
+                self.hub_key(), self.outside_port(), self._relay_map(), self._legacy_meet(), inside=PORT
+            )
             if publish or self._fast()
             else False
         )
@@ -2053,7 +2195,12 @@ class WireGuardHub(QObject):
                 relay = self._start_relay(camera_id, peer["key"])
                 if relay is not None:
                     point = relay.endpoint
-                    moved = self._publisher.tick(self.hub_key(), PORT, self._relay_map(), self._legacy_meet()) or moved
+                    moved = (
+                        self._publisher.tick(
+                            self.hub_key(), self.outside_port(), self._relay_map(), self._legacy_meet(), inside=PORT
+                        )
+                        or moved
+                    )
             if point and relay is None and self._dialled_in():
                 point = ""  # the camera reaches this PC itself: its own address on the hub is the right one
             if point and point != self._hints.get(camera_id):
@@ -2206,6 +2353,12 @@ class WireGuardHub(QObject):
                 seen = tuple(self._net_look())
             except Exception:  # noqa: BLE001 - looked at again in a second
                 seen = None
+            if seen is not None and seen != self._clash_seen:  # another network: does it sit on the drones' addresses?
+                self._clash_seen = seen
+                try:
+                    self._clash_note = direct_net_clash(_own_networks())
+                except Exception:  # noqa: BLE001 - not known: nothing is said
+                    self._clash_note = ""
             self._netLooked.emit(seen)
 
         if self._run_async:
@@ -2215,6 +2368,9 @@ class WireGuardHub(QObject):
 
     def _net_done(self, seen):
         self._net_busy = False
+        if self._net_note != self._clash_note:
+            self._net_note = self._clash_note
+            self.changed.emit()
         if seen is None:
             return
         before, self._net_seen = self._net_seen, seen
@@ -2318,6 +2474,42 @@ class WireGuardHub(QObject):
                 return "Роутер ПК не пропускає камеру з інтернету: пряме з’єднання не вдалося (див. «Налаштування сервера»)."
             return "Камеру знайдено через довідник, з’єднуюся… (якщо довго — обидві сторони за сірими адресами)"
         return ""
+
+
+DIRECT_NET = ipaddress.ip_network("10.64.0.0/12")
+NET_CLASH_TEXT = (
+    "Мережа цього ПК ({net}) має ті самі адреси, що й мережа дронів (10.64.0.0 – 10.79.255.255). Поки WireGuard"
+    " станції працює, пристрої вашої мережі з такими адресами недоступні з цього ПК, а дрон з такою ж адресою може"
+    " не відповідати. Повідомте розробника."
+)
+
+
+def _own_networks() -> list:
+    """(interface, address, mask) of every IPv4 address of this PC; blocking, cheap."""
+    import psutil
+
+    out = []
+    for name, addrs in psutil.net_if_addrs().items():
+        for one in addrs:
+            if one.family == socket.AF_INET and one.address and one.netmask:
+                out.append((name, one.address, one.netmask))
+    return out
+
+
+def direct_net_clash(networks) -> str:
+    """A network of this PC itself (not the tunnel's) that overlaps the drones' network: what the pilot is told, ""
+    when there is none. The tunnel's route is the narrower one, so Windows sends those addresses into the tunnel.
+    Only the PC's own addresses are looked at: a route of a company VPN without an address in it is not seen."""
+    for name, address, mask in networks:
+        if str(name).lower() == TUNNEL.lower():
+            continue
+        try:
+            net = ipaddress.ip_network(f"{address}/{mask}", strict=False)
+        except ValueError:
+            continue
+        if net.version == 4 and net.prefixlen > 0 and net.overlaps(DIRECT_NET):
+            return NET_CLASH_TEXT.format(net=str(net))
+    return ""
 
 
 def _gather():

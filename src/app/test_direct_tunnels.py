@@ -179,14 +179,66 @@ def test_the_request_names_this_station_and_each_camera():
 # --- where a camera's letter says it is -------------------------------------------------------------------------------
 def test_a_camera_is_tried_at_home_first_then_ipv6_then_its_public_address():
     one = letter("198.51.100.7", 51848, v6=["2001:db8::7"], lan=["192.168.1.50", "10.9.9.9"])
-    assert dt.endpoints_of(one, True, "192.168.1.20") == [
+    home = "198.51.100.7"  # this PC wrote to the cloud from the camera's own public address: one router
+    assert dt.endpoints_of(one, True, "192.168.1.20", home) == [
         "192.168.1.50:51848",
         "[2001:db8::7]:51848",
         "198.51.100.7:51848",
     ]
-    assert dt.endpoints_of(one, False, "192.168.1.20") == ["192.168.1.50:51848", "198.51.100.7:51848"]
-    assert dt.endpoints_of(one, False, "172.16.0.5") == ["198.51.100.7:51848"], "not this PC's network: not tried"
-    assert dt.endpoints_of(one, False, "") == ["198.51.100.7:51848"]
+    assert dt.endpoints_of(one, False, "192.168.1.20", home) == ["192.168.1.50:51848", "198.51.100.7:51848"]
+    assert dt.endpoints_of(one, False, "172.16.0.5", home) == ["198.51.100.7:51848"], "not this PC's network: not tried"
+    assert dt.endpoints_of(one, False, "", home) == ["198.51.100.7:51848"]
+
+
+def test_the_same_home_addresses_behind_another_router_are_not_the_cameras(tmp_path):
+    """Every home router gives 192.168.1.x: the drone behind Starlink has such an address too. It is at home only when
+    it wrote to the cloud from this PC's own public address."""
+    one = letter("198.51.100.7", 51848, v6=["2001:db8::7"], lan=["192.168.1.50"])
+    assert dt.endpoints_of(one, True, "192.168.1.20", "203.0.113.9") == ["[2001:db8::7]:51848", "198.51.100.7:51848"]
+    # it cannot be told (one of them wrote over IPv6): tried, but last
+    assert dt.endpoints_of(one, True, "192.168.1.20", "") == [
+        "[2001:db8::7]:51848",
+        "198.51.100.7:51848",
+        "192.168.1.50:51848",
+    ]
+    over6 = dict(one, ip="2001:db8::7")
+    assert dt.endpoints_of(over6, True, "192.168.1.20", "203.0.113.9")[-1] == "192.168.1.50:51848"
+    # the look itself uses what the cloud says of this PC
+    cloud = Cloud()
+    here, _, _ = direct(tmp_path, cloud)
+    here.book.put("cam-1", key(1), BOX1)
+    cloud.letters = {BOX1: letter("198.51.100.8", lan=["192.168.1.60"])}
+    here.tick()
+    assert here.hints["cam-1"] == "198.51.100.8:51848", "the cloud saw this PC at 203.0.113.9: another router"
+
+
+def test_many_cameras_that_are_away_cost_one_knock_not_one_each(tmp_path):
+    import threading
+    import time
+
+    together, lock, now = [], threading.Lock(), [0]
+
+    def knock(ip):
+        with lock:
+            now[0] += 1
+            together.append(now[0])
+        time.sleep(0.3)
+        with lock:
+            now[0] -= 1
+        return False
+
+    one, _, _ = direct(tmp_path, knock=knock)
+    for n in range(1, 9):
+        one.book.put(f"cam-{n}", key(n), f"{n:032x}")
+    started = time.monotonic()
+    one.tick()
+    assert time.monotonic() - started < 1.5, "eight knocks of 0.3 s one after another would be 2.4 s"
+    assert max(together) > 1 and len(one.silent) == 8
+    # this PC moved: the answers known are kept, nobody is knocked at again before its time
+    asked = len(together)
+    one.hurry()
+    one.tick()
+    assert len(together) == asked
 
 
 def test_a_letter_that_is_not_plain_gives_nothing():
@@ -216,7 +268,8 @@ def test_one_look_leaves_this_stations_record_and_reads_every_cameras(tmp_path):
     one.book.put("cam-1", key(1), BOX1)
     one.book.put("cam-2", key(2), BOX2)
     one.book.put("cam-3", key(3))  # prepared by an older station: its box is not known
-    cloud.letters = {BOX1: letter("198.51.100.7"), BOX2: letter("198.51.100.8", lan=["192.168.1.60"])}
+    # camera 2 is at home: the cloud saw it at this PC's own public address
+    cloud.letters = {BOX1: letter("198.51.100.7"), BOX2: letter("203.0.113.9", lan=["192.168.1.60"])}
     assert one.due() and one.tick() is True
     (box, secret, body) = cloud.asked[0]
     # the id is the cloud's own rule (tools/meet_worker/box.js idFor): it proves itself
@@ -224,7 +277,7 @@ def test_one_look_leaves_this_stations_record_and_reads_every_cameras(tmp_path):
     assert box == rule == one.box_id() and secret == "secret-of-this-station"
     assert body == {
         "key": OWN,
-        "rec": {"v": 1, "port": 51849, "v6": ["2001:db8::20"], "lan": ["192.168.1.20"]},
+        "rec": {"v": 1, "port": 51849, "in": 51847, "v6": ["2001:db8::20"], "lan": ["192.168.1.20"]},
         "want": [BOX1, BOX2],
     }, "the port the router really gave; one call for all the cameras"
     assert one.hints == {"cam-1": "198.51.100.7:51848", "cam-2": "192.168.1.60:51848"}
