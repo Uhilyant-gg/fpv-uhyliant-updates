@@ -283,6 +283,35 @@ def test_a_crsf_port_says_nothing_about_armed(camera):
     assert cam.note().get("armed") == "u"
 
 
+def test_where_armed_cannot_be_asked_the_note_says_while_a_pilot_holds_the_controls(camera):
+    """The camera's own scripts take «fly=1» for a flight: nothing is changed on the drone and nobody is taken away."""
+    cam = camera(protocol="CRSF")
+    mine = cam.session()
+    cam.ask(mine, fc_data=True, control=True)
+    assert wait_until(lambda: cam.note().get("fly") == "0", 3), "the controls on, no channel yet: no flight"
+    first = int(cam.note()["at"])
+    cam.seq += 1
+    cam.sock.sendto(ca.build_frame(cam.seq, [1500] * 8, mine), cam.addr)
+    assert wait_until(lambda: cam.note().get("fly") == "1" and cam.note().get("armed") == "u", 3)
+    # the pilot's link goes silent: it stays, and the note is written again every second (the scripts need it fresh)
+    assert wait_until(lambda: int(cam.note().get("at", first)) >= first + 2, 5)
+    assert cam.note().get("fly") == "1"
+    # the pilot lets the controls go: over
+    cam.ask(mine, fc_data=True, control=False)
+    assert wait_until(lambda: cam.note().get("fly") == "0", 3)
+
+
+def test_a_drone_that_says_armed_itself_needs_no_guess(camera):
+    cam = camera()
+    mine = cam.session()
+    cam.ask(mine, fc_data=True, control=True)
+    cam.seq += 1
+    cam.sock.sendto(ca.build_frame(cam.seq, [1500] * 8, mine), cam.addr)
+    cam.fc_says(msp_status(True))
+    assert wait_until(lambda: cam.note().get("armed") == "1", 3)
+    assert cam.note().get("fly") == "0"
+
+
 # --- a station is forgotten ----------------------------------------------------------------------------------------------
 def test_a_forgotten_reader_is_refused_from_its_next_packet(camera):
     cam = camera()
