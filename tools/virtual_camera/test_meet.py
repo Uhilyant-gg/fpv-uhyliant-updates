@@ -78,6 +78,8 @@ def test_who_has_to_go_and_never_everybody(meet):
     meet.allowed[camera.id] = [_node(1), _node(2)]
     status, answer = look(meet, camera, have=have, word="0" * 32)
     assert (status, answer["gone"], answer["bound"]) == (200, [_node(3)], True)
+    order = [k for k in answer if k in ("bound", "gone")]
+    assert order == ["bound", "gone"], "as the real service writes them (box.js); the camera reads either order"
     assert meet.said[camera.id] == have
     assert meet.words[camera.id] == "0" * 32
     meet.allowed[camera.id] = []

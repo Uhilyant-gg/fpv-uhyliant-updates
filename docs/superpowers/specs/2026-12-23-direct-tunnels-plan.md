@@ -145,6 +145,11 @@ learns the same call).
   limit is counted inside the device's own object, in memory. Today's `cam-ip` limit of 120/h **per network** would lock
   out several cameras behind one router.
 - `/v1/turn/<id>` also serves a signed-in member of a group, not only `TURN_HUBS`; with no TURN key it answers 501 as now.
+  As built: only the accounts whose e-mail the owner names in the Worker secret `TURN_ACCOUNTS` (anybody can make an
+  account and a group; the relay is paid by the owner). Empty list = no account relays. The relay itself for direct
+  peers is not built yet (section 6).
+- What a camera says it keeps is written into the group at once when the list only lost somebody, otherwise at most
+  once a minute.
 - Old calls stay for one release for 2.1.48/2.1.49 stations and older cameras.
 
 ### PR 2 — Camera (`uhwg`, `uhguard`, `uhnetwatch`, `uhkeys`, `S42uhwg`, `S50dropbear`, `S97uhagent`)
@@ -183,6 +188,25 @@ May be split in two: 2a = tunnels, 2b = access.
   - **the camera restarted in flight:** at once, without asking. Two signs, either is enough: the flight controller says
     «armed» (PR 3), or the mark `/etc/uhyliant/flying`, written when the drone is armed and deleted when it is disarmed (two
     small writes a flight).
+  As built, the mark and its cost (review of 2026-12-23):
+  - With the mark present the camera is «not on the ground» for everything: nobody is asked about, nobody is taken
+    away and no station's change (`apply`, `peer set`, a restart of the tunnel) is carried out, whatever the notes say.
+    So a restart in flight and a lost pilot link change nothing on the camera.
+  - A drone whose «armed» cannot be asked (video only, no flight controller on the camera's UART): the flight is «a
+    pilot holds the controls» (the agent's line `fly=1` in `/tmp/uhagent.armed`). Flown by its own radio, such a drone
+    has no mark: after a restart in the air the door asks the cloud (1–10 s, never more than 30 s), and only a station
+    that was removed can lose its access then.
+  - The mark goes when the flight controller says «disarmed», when the pilot who held the controls lets go, or 10 min
+    after the last positive word (a power cut while armed leaves the mark: at the next power-on the door opens unasked
+    and changes wait up to 10 min; a removed station is taken away at the first look after that).
+  - The mark could not be written (full or read-only `/etc`): logged once, `uhwg status` says `flying=unsaved`, tried
+    again every turn; the running camera refuses changes all the same, only a restart in that flight asks the cloud.
+  - A wrong clock at power-on fails the cloud's certificate: the look is tried again every 3 s inside the door's 10 s;
+    with no time server reachable the door opens after 10 s and the removal waits for the first station that logs in
+    (it sets the clock).
+  - An apply that changes the camera's link is kept when its writer shows up: a handshake after it, packets from it, or
+    its `uhwg kept <node>` over SSH (a station that reaches the camera only through the hub: **PR 7 must call it**).
+    It is taken back only on the ground; after a restart the wait starts again.
 - **Then every 2 min on the ground; every 10 s until the first answer.** Never armed, never in flight.
   «On the ground» = the flight controller says «disarmed»; if it cannot be asked, no fresh note says `armed=1` or `u`. The flight
   controller's own word goes before the notes *for taking away only*; for every change made by a station any fresh
@@ -272,6 +296,11 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
 - `_peers_step` compares the camera's list with `access` and writes only a difference. A PC with an old copy of
   the group can write somebody back; the camera's next look takes them off again.
 - `cloud_cameras.py` puts the one-time word on the camera (PR 1).
+- After every `uhwg apply` the station that wrote it confirms with `uhwg kept <its node>` over the same or the next
+  SSH session (PR 2 keeps the change by a handshake or packets too, but a station behind the hub gives neither of its
+  own). The hub PC's key is the hub's peer and is never listed as a direct station (one key = one WireGuard peer).
+- A record may carry `"in": <port>`: the tunnel's own port on the PC when the router gave another one outside. The
+  camera uses `in` for the PC's IPv6 and home addresses and `port` for the public one (PR 2, PR 4).
 - «Через WireGuard» stays one connection kind in the UI with two hosts under it: direct while its handshake is fresh,
   else the hub. The video target follows (`_video_target` uses `own_address()` of the same network). In flight the host
   changes only when the present one is silent, by the rules `link_auto` has now.
@@ -480,6 +509,13 @@ PC 1 = the present group PC. PC 2 = a second account in the group. Two different
     network is up; the cloud blocked on the router: 10 s; no route at all (cable straight into the PC): 5 s; restarted
     armed: at once. Never more than 30 s. Also: the camera's clock at power-on (a wrong clock fails the cloud's
     certificate, which must end as «the cloud is silent», 10 s).
+19. Armed (no propellers): `uhwg status` says `flying=yes`; restart the camera: nobody is asked (`logread`), every
+    station is back; disarm: the mark is gone within 3 s and the next look is in ≤ 2 min.
+20. A camera with no flight controller on its UART, controls held from the station: the same as 19 with «hold the
+    controls / let go» in place of arm / disarm.
+21. Two PCs behind one router, both with a tunnel: the second one's record shows another outside port; the camera at
+    home reaches both.
+22. A PC with a company or VPN network inside 10.0.0.0/8: «Зв’язок» says so in one sentence.
 
 Repeat 1, 3 and 5 on the ArduPilot drone. After release B: 1, 3, 5, 7, 10, 16.
 
@@ -545,8 +581,9 @@ together with its SFU. Not needed for this plan.
   the camera refuses changes while armed. Protection: two-step sign-in before release A.
 - **Stolen camera:** holds public keys and rendezvous ids of the group's stations, and can reach their tunnel ends. Every
   station drops it at «Втрачено». Better than today: no forwarding, so it no longer reaches other PCs through the hub.
-- **Removed member:** the camera's id they know leads to its internet address only while the old `GET /v1/where` exists
-  and only until the camera makes its new secret, at the next preparation. PR 11 closes that call.
+- **Removed member:** the camera's id they know leads to its internet address while the old `GET /v1/where` exists. The
+  id made from the camera's key stays the same after a new secret (it changes only with a new key), so this holds until
+  PR 11 closes that call, not «until the next preparation».
 
 ## 11. Dependencies, order of start, owner decisions
 

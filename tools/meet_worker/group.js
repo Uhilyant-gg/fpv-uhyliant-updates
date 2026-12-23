@@ -79,6 +79,7 @@ const CODE_REGISTRATIONS = 20;
 const WRITES_PER_HOUR = 600;
 const WORD_LIFE_S = 600;
 const SAID_AGAIN_S = 24 * 3600;
+const SAID_GAP_S = 60; // a list that grew or differs otherwise is written at most this often (one that only lost somebody: at once)
 
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -518,7 +519,10 @@ export class Groups extends DurableObject {
     const t = now();
     const said = entry.said;
     const removal = Math.max(0, ...group.removed.map((r) => r.at));
-    if (!said || JSON.stringify(said.have) !== JSON.stringify(have) || said.at <= removal || t - said.at > SAID_AGAIN_S) {
+    const same = said && JSON.stringify(said.have) === JSON.stringify(have);
+    const less = said && !same && have.every((node) => said.have.includes(node));
+    const changed = said && !same && (less || t - said.at >= SAID_GAP_S);
+    if (!said || changed || said.at <= removal || t - said.at > SAID_AGAIN_S) {
       entry.said = { have, at: t };
       group.version += 1;
       await this.ctx.storage.put("g", group);
