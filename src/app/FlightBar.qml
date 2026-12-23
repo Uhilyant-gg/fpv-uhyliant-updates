@@ -153,6 +153,8 @@ Rectangle {
   for (var i = 0; i < mine.length; i++)
    out.push({key: "link" + i + mine[i].level, level: mine[i].level, detail: i === 0 && why.length ? [why[0].text, why[0].detail].filter(function (t) { return t }).join(". ") : (mine[i].detail || ""), text: mine[i].text})
   out = out.concat(ban)
+  if (root.secondSilent && !root.linkRed && colour !== "busy")
+   out.push({key: "cam2", level: "warn", text: "Камера 2 не шле відео", detail: ""})
   var telemetryTold = false
   for (var j = 0; j < told.length; j++) {
    var m = told[j]
@@ -173,6 +175,18 @@ Rectangle {
    out.push({key: "broadcast", level: broadcastRuntime.statusLevel === "error" ? "warn" : "info", text: broadcastRuntime.status, detail: ""})
   return out
  }
+ // Camera 2 (USB) that sent video and stopped for 3 s: the two channels watch the flown video only, so it is told
+ // here (owner 2026-12-23: a USB camera may be there). Yellow, never red: the flown picture is there.
+ readonly property var secondRow: streamRows.filter(function (r) { return r.channel === 1 })[0] || null
+ readonly property bool secondDry: secondRow !== null && secondRow.fps <= 0
+ property bool secondSeen: false
+ property bool secondSilent: false
+ onSecondRowChanged: {
+  if (secondRow === null) secondSeen = false
+  else if (secondRow.fps > 0) secondSeen = true
+ }
+ onSecondDryChanged: if (!secondDry) secondSilent = false
+ Timer { interval: 3000; running: root.secondDry && root.secondSeen; onTriggered: root.secondSilent = true }
  // «ARM заборонено» (arm_block) is a message like any other (owner 2026-12-23: all messages in the one slot). Nothing
  // more while its cause is already told: the red message's, a restart's, or the dish's own («… · арм заборонено»).
  function armMessage() {
@@ -706,7 +720,8 @@ Rectangle {
   BarButton {
    objectName: "dvrToggle"
    visible: !root.sim
-   Layout.preferredWidth: 108; Layout.minimumWidth: 108; Layout.maximumWidth: 108
+   readonly property int wide: dvrRuntime.recording ? 108 : 64
+   Layout.preferredWidth: wide; Layout.minimumWidth: wide; Layout.maximumWidth: wide
    enabled: dvrRuntime.recording || dvrRuntime.canStart
    text: dvrRuntime.recording ? "● REC " + dvrRuntime.elapsedText : "● REC"
    font.bold: true
@@ -718,7 +733,8 @@ Rectangle {
   BarButton {
    objectName: "broadcastToggle"
    visible: !root.sim
-   Layout.preferredWidth: 100; Layout.minimumWidth: 100; Layout.maximumWidth: 100
+   readonly property int wide: broadcastRuntime.streaming ? 108 : 64
+   Layout.preferredWidth: wide; Layout.minimumWidth: wide; Layout.maximumWidth: wide
    // Always beside REC (owner, 2026-12-02). LIVE is on air, "◉ …" means started and connecting, waiting
    // or retrying; without an address it is grey and opens the broadcast settings.
    readonly property bool ready: broadcastRuntime.destinationSet || broadcastRuntime.active
@@ -752,7 +768,9 @@ Rectangle {
   BarButton {
    id: leaveButton
    objectName: "flightBarLeave"
-   text: root.compact ? "⏏" : "⏏ Вийти"
+   text: "⏏"
+   Layout.preferredWidth: 34
+   Accessible.name: "Вийти"
    onClicked: root.leaveFlight()
    contentItem: PlainText { text: parent.text; font: parent.font; color: theme.bad; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    HoverHint { text: root.sim ? "Вийти з налаштувань екрана на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено або станція не знає, чи він заармлений, — спершу перепитає." }

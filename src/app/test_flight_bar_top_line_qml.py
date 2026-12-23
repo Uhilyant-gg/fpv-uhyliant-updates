@@ -145,7 +145,7 @@ emit(props['cameraAgent'], enabled=True)
 emit(props['armBlock'], reason='', zone='')
 settle()
 assert told() == 'Усе працює', told()
-assert red_texts() == ['● REC', '⏏ Вийти'], red_texts()  # buttons' own red, always
+assert red_texts() == ['● REC', '⏏'], red_texts()  # buttons' own red, always
 
 camera_stopped()
 assert told().startswith('Картинка стоїть 2 с') and told().endswith('керування працює'), told()
@@ -156,8 +156,8 @@ assert part('flightBarLinkOpen').property('level') != 'problem'
 assert not any('ARM' in text for _level, text in lines()), ('held for the same cause: nothing more to say', lines())
 assert part('flightBarHardware').property('level') != 'problem', part('flightBarHardware').property('value')
 assert part('flightBarStreamKbps1').property('text') == '— Мбіт/с'
-assert sorted(red_texts()) == sorted(['стоїть', told(), '✕', '● REC', '⏏ Вийти']) or \
-    sorted(red_texts()) == sorted(['стоїть', told(), '● REC', '⏏ Вийти']), red_texts()
+assert sorted(red_texts()) == sorted(['стоїть', told(), '✕', '● REC', '⏏']) or \
+    sorted(red_texts()) == sorted(['стоїть', told(), '● REC', '⏏']), red_texts()
 
 # What happened AND the state of the other channel are both seen on a laptop: the message takes a second line.
 import time as _time
@@ -178,6 +178,26 @@ for width in (1000, 1366, 1920):
     win.resize(width, 60); bar.setProperty('width', width); settle()
     last = part('flightBarHide')
     assert last.mapToScene(QPointF(last.property('width'), 0)).x() <= width + 0.5, width
+# Camera 2 (USB): sent video and stopped: told in the slot (owner 2026-12-23), never «Усе працює» over it.
+import time
+def second(fps):
+    emit(props['extraWindows'], windows=[{'open': True, 'kind': 'video', 'channel': 1, 'number': 2, 'name': 'Камера 2', 'fps': fps, 'kbps': fps * 40}], sources=[])
+def wait(seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents(); time.sleep(0.05)
+def silent():
+    return [t for level, t in lines() if t == 'Камера 2 не шле відео']
+good(); second(0); wait(3.5)
+assert not silent(), 'never sent anything yet: it may still be starting'
+second(25); wait(0.3); second(0); wait(1.0)
+assert not silent(), 'a short gap is not told'
+wait(2.6)
+assert silent() and ('warn', 'Камера 2 не шле відео') in lines() and 'Усе працює' not in [t for _, t in lines()], lines()
+second(25); wait(0.2)
+assert not silent(), lines()
+second(0); wait(3.5); emit(props['extraWindows'], windows=[], sources=[]); wait(0.2)
+assert not silent(), 'the window was closed'
 print('ok')
 """
 
