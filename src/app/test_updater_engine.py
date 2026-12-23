@@ -204,27 +204,38 @@ def test_the_manifest_address_changes_each_time_so_caches_do_not_hide_a_release(
 def test_the_public_releases_source_is_preferred_on_a_version_tie():
     import updater_engine as ue
 
-    # The station reads the public releases repository first; the old source repository is a fall-back.
-    assert ue.SOURCES[0] == ue.PUBLIC_DEFAULT and ue.DEFAULT in ue.SOURCES
+    # The station reads the page of the public releases repository first, then the same file from its repository.
+    assert ue.SOURCES == (ue.PUBLIC_DEFAULT, ue.PUBLIC_MIRROR)
     manifests = {
         ue.PUBLIC_DEFAULT: {"version": "2.0.31", "package": {"url": "https://public/pkg.zip"}},
-        ue.DEFAULT: {"version": "2.0.31", "package": {"url": "https://old/pkg.zip"}},
+        ue.PUBLIC_MIRROR: {"version": "2.0.31", "package": {"url": "https://mirror/pkg.zip"}},
     }
     best = ue.newest_manifest(
         list(ue.SOURCES),
-        fetch=lambda u: dict(manifests[u]) if u in manifests else (_ for _ in ()).throw(OSError("404")),
+        fetch=lambda u: dict(manifests[u]),
         check=lambda o: None,
     )
-    assert best["package"]["url"] == "https://public/pkg.zip", "same version: the public copy wins"
+    assert best["package"]["url"] == "https://public/pkg.zip", "same version: the page wins"
 
-    # Before the public repo carries a release it 404s; the station still updates from the old source.
-    only_old = {ue.DEFAULT: {"version": "2.0.31", "package": {"url": "https://old/pkg.zip"}}}
-    best = ue.newest_manifest(
-        list(ue.SOURCES),
-        fetch=lambda u: dict(only_old[u]) if u in only_old else (_ for _ in ()).throw(OSError("404")),
-        check=lambda o: None,
-    )
-    assert best["package"]["url"] == "https://old/pkg.zip"
+
+def test_updates_come_only_from_the_releases_repository():
+    import updater_engine as ue
+
+    # The source repository no longer publishes a manifest (its old page still serves a stale one): never asked.
+    asked = []
+
+    def fetch(url):
+        asked.append(url)
+        raise OSError("404")
+
+    try:
+        ue.channel_offer(ue.TEST, fetch=fetch, check=lambda o: None)
+    except Exception:
+        pass
+    assert asked and all("/fpv-uhyliant-releases/" in u for u in asked), asked
+    assert all("/fpv-uhyliant-releases/" in u for u in ue.SOURCES + ue.STABLE_SOURCES)
+    assert "fpv-uhyliant-updates" not in Path(ue.__file__).read_text(encoding="utf-8")
+    assert not hasattr(ue, "DEFAULT") and not hasattr(ue, "MIRROR")
 
 
 class Settings:
