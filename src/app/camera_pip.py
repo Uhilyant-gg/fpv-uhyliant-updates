@@ -95,6 +95,12 @@ WHY_TEXT = {
 USB_STUCK = "usb-stuck"
 USB_STUCK_TEXT = "USB-камера не відповідає"
 USB_STUCK_TODO = "Камера повертає її сама, поки дрон роззброєний. Якщо за хвилину не повернулась — вимкніть і ввімкніть живлення дрона."
+# The camera tried all that reaches a USB device over its wires and gave up (firmware 2.1.50, uhusb «state=power»). A
+# device with its own power (the owner's thermal camera: its own BEC) is not restarted by the camera's plug, so the
+# true remedy is said, once and calmly, not «камера повертає її сама» for ever.
+USB_POWER = "usb-power"
+USB_POWER_TEXT = "USB-камера не відповідає: вимкніть і ввімкніть її живлення (живлення дрона)"
+USB_POWER_TODO = "Камера дрона спробувала все, що могла. Вимкніть і ввімкніть живлення USB-камери (або всього дрона)."
 NAME_MAX = 24
 CAMERA_LABEL = "Камера 2"  # the side panel's name when the device has none of its own
 SILENT_S = 15.0  # the camera says it sends, nothing comes for this long: «не доходить» (no fallback)
@@ -173,6 +179,8 @@ def problem_text(state: dict) -> str:
         return ""
     if code == USB_STUCK:
         return USB_STUCK_TEXT
+    if code == USB_POWER:
+        return USB_POWER_TEXT
     usb = state.get("usb") or {}
     if code == "format" and usb.get("format") == "MJPG":
         return MJPG_TOO_BIG if "offers" in state else MJPG_OLD_FIRMWARE
@@ -267,11 +275,12 @@ class CameraPip(QObject):
     @Property(str, notify=changed)
     def usbTrouble(self):
         """A USB device is plugged in and does not answer the camera at all: the top bar says it until it is back."""
-        return USB_STUCK_TEXT if (self._state or {}).get("error") == USB_STUCK else ""
+        return USB_STUCK_TEXT if (self._state or {}).get("error") in (USB_STUCK, USB_POWER) else ""
 
-    @Property(str, constant=True)
+    @Property(str, notify=changed)
     def usbTroubleTodo(self):
-        return USB_STUCK_TODO
+        """What to do about usbTrouble: wait while the camera still tries, the device's power once it gave up."""
+        return USB_POWER_TODO if (self._state or {}).get("error") == USB_POWER else USB_STUCK_TODO
 
     @Property(bool, notify=changed)
     def supported(self):
