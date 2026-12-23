@@ -56,15 +56,17 @@ DISK_CHECK_EVERY_TICKS = 10
 SIZE_CHECK_EVERY_TICKS = 5
 GROW_S = 20.0
 GROW_FRAMES = 60
-# An MP4 cut by a power loss does not open at all (its index is written last), and Qt's recorder cannot write one
-# that does. So the record is written in parts of PART_S: a power cut loses the last part only (a minute at most),
-# every earlier one is a finished file (audit 2.1.48, V5). No frame is lost between parts: Qt's input takes an
-# encoder's first frame and then refuses frames until the encoder runs (8 frames on the CI's Linux, up to a second
-# with Media Foundation), so the next part's encoder is started ahead and gets the SAME frames as the part before
-# until it took NEXT_STEADY of them in a row; only then the part before is closed. That half a second is in both
-# files. The frames keep their times: Qt counts a file's time from its first frame (measured: a first frame at 60 s
-# gives a 3 s file from 150 frames).
-PART_S = 60.0
+# A flight is ONE file (PART_S = 0), as in 2.1.48: a power cut or a station crash during the record loses it whole
+# (an MP4's index is written last, and Qt's recorder cannot write one that survives). Writing it in parts is built and
+# tested but OFF until the owner decides (docs/notes/video.md, «Record in parts»): with PART_S = 60 a cut loses the
+# last part only, every earlier one is a finished file. No frame is lost between parts: Qt's input takes an encoder's
+# first frame and then refuses frames until the encoder runs (8 frames on the CI's Linux, up to a second with Media
+# Foundation), so the next part's encoder is started ahead and gets the SAME frames as the part before until it took
+# NEXT_STEADY of them in a row; only then the part before is closed. That half a second is in both files. The frames
+# keep their times: Qt counts a file's time from its first frame (measured: a first frame at 60 s gives a 3 s file
+# from 150 frames).
+PART_S = 0.0
+PART_S_BUILT = 60.0  # the part length the tests run and option (a) would switch on
 NEXT_STEADY = 5
 NEXT_WAIT_S = 15.0  # an encoder that is not steady after this long is given up; the part before goes on
 AUDIO_RATE = 48000  # camera_audio.RATE

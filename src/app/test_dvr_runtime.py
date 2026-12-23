@@ -716,7 +716,7 @@ def test_the_record_is_written_in_parts_so_a_power_cut_loses_only_the_last_one(m
     """V5: an MP4 cut short does not open at all; parts of a minute, each a finished file."""
     import dvr_runtime
 
-    assert dvr_runtime.PART_S <= 60.0, "a power cut loses a minute at most"
+    assert dvr_runtime.PART_S_BUILT <= 60.0, "a power cut would lose a minute at most"
     runtime, sink = recording(make, tmp_path, part_s=60.0)
     assert runtime.start()
     first = FakePipeline.instances[0]
@@ -848,3 +848,19 @@ def test_a_part_that_cannot_be_opened_keeps_the_recording_in_the_file_it_has(mak
         sink.videoFrameChanged.emit(FakeFrame())
         runtime._tick()
     assert runtime.recording and not first.stopped
+
+
+def test_a_flight_is_one_file_until_the_owner_decides_about_parts(make, tmp_path):
+    import dvr_runtime
+
+    assert dvr_runtime.PART_S == 0
+    runtime, sink = recording(make, tmp_path)
+    assert runtime.start()
+    for second in range(1300):  # more than twenty minutes
+        runtime.clock.value += 1.0
+        sink.videoFrameChanged.emit(FakeFrame())
+        runtime._tick()
+    assert len(FakePipeline.instances) == 1 and runtime.recording
+    runtime.stop()
+    FakePipeline.instances[0].finish()
+    assert runtime.status == "Запис збережено: " + FakePipeline.instances[0].path.name

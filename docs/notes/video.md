@@ -601,3 +601,24 @@ Windows CI test `test_the_cameras_sound_goes_into_the_recording` failed on it, a
 are fine. So `dvr_runtime.container_options`: Windows + MKV + sound on = the file is recorded as MP4; sound off or other
 systems keep MKV. Cost: on Windows a recording with sound is again an MP4 (does not open after a power loss). NOT verified on
 the drone/hardware. Own fix later: a different encoder or muxing the audio separately.
+
+## Record in parts: built, OFF, waits for the owner's decision (2026-12-23)
+
+Today (2.1.49): a flight is ONE MP4 file, as in 2.1.48 (`dvr_runtime.PART_S = 0`). **Lost at a power cut or a station crash
+during the record: the whole record** — an MP4's index is written when the file is closed, a cut file does not open in a
+player. A normal stop, a full or vanished disk (the record moves to a spare folder) and a closed station lose nothing.
+Qt's recorder cannot write an MP4 that survives a cut (no fragmented MP4), and the record is MP4 only.
+
+Two ways forward, for the owner:
+- **(a) Parts of 60 s — built and tested, one constant to switch on** (`PART_S = PART_S_BUILT`). A cut loses the last
+  minute at most. The pilot gets a file per minute (`…_частина-2.mp4`, a 20-minute flight = 20 files) and the parts overlap
+  by 0.2–1 s (the same frames end one file and begin the next), so they do not play as one video without joining.
+- **(b) The same parts, joined into ONE file after the flight** (never in flight) with the ffmpeg the station ships, the
+  overlap cut; after a power cut the finished parts are joined at the next start. The pilot sees one file as today and a
+  cut still loses a minute at most. NOT built. Needs: is an ffmpeg program really shipped (Qt carries its libraries, not
+  the program), how the overlap is cut exactly, where the parts live meanwhile, disk space for two copies while joining.
+
+How a join works (kept for both): the next part's encoder is started ahead and gets the SAME frames as the current part
+until it took 5 in a row, then the current part is closed (`_offer_next`). A plain switch lost 8 frames at every join in
+CI (Qt takes an encoder's first frame, then refuses frames while it starts). Real-encoder test:
+`test_dvr_recording_qt.py::test_real_parts_are_whole_files_and_no_frame_is_lost_between_them`.
