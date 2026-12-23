@@ -39,8 +39,8 @@ ColumnLayout {
             spacing: 7
             Rectangle { visible: row.leadLevel !== ""; width: 10; height: 10; radius: 5; color: theme.winFill(row.leadLevel) }
             Icon { visible: row.icon !== ""; name: row.icon; size: 18; color: theme.winText2 }
-            Text { text: row.name; color: theme.winText; font.family: theme.font; font.pixelSize: 14; elide: row.wrap ? Text.ElideNone : Text.ElideRight; wrapMode: row.wrap ? Text.Wrap : Text.NoWrap; Layout.fillWidth: true; Layout.minimumWidth: 48 }
-            Text {
+            PlainText { text: row.name; color: theme.winText; font.family: theme.font; font.pixelSize: 14; elide: row.wrap ? Text.ElideNone : Text.ElideRight; wrapMode: row.wrap ? Text.Wrap : Text.NoWrap; Layout.fillWidth: true; Layout.minimumWidth: 48 }
+            PlainText {
                 objectName: row.valueName
                 visible: text !== ""
                 text: row.value

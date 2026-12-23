@@ -7,6 +7,7 @@ const mod = await loadWorker();
 const WHERE = namespace(mod.Where);
 let turnCalls = 0;
 let lastTtl = 0;
+let big_pulls = 0;
 globalThis.fetch = async (_url, init) => {
   turnCalls += 1;
   lastTtl = JSON.parse(init.body).ttl;
@@ -50,4 +51,26 @@ assert.equal(turnCalls, 1);
 assert.equal(lastTtl, 43200, "12 h at most");
 for (let n = 1; n < 30; n += 1) assert.equal((await call("POST", "/v1/turn/" + HUB, owner, {})).status, 200);
 assert.equal((await call("POST", "/v1/turn/" + HUB, owner, {})).status, 429, "30 an hour per hub");
+// A body over the limit is refused before it is kept in memory; reading is limited per network.
+const big = await mod.default.fetch(
+  new Request("https://m/v1/where/" + HUB, {
+    method: "PUT",
+    headers: { authorization: "Bearer " + owner, "cf-connecting-ip": "1.1.1.1" },
+    duplex: "half",
+    body: new ReadableStream({
+      pull(c) {
+        c.enqueue(new Uint8Array(1024));
+        big_pulls += 1;
+        if (big_pulls > 5000) c.close();
+      },
+    }),
+  }),
+  env,
+);
+assert.equal(big.status, 413);
+assert.ok(big_pulls < 50, "not read to the end");
+let status = 0;
+for (let n = 0; n < 1300 && status !== 429; n += 1) status = (await call("GET", "/v1/where/" + HUB, undefined, undefined, "5.5.5.5")).status;
+assert.equal(status, 429);
+assert.equal((await call("GET", "/v1/where/" + HUB, undefined, undefined, "5.5.5.6")).status, 200, "another network reads on");
 console.log("worker ok");

@@ -179,7 +179,7 @@ def test_each_camera_gets_the_new_keys_on_the_ground_only(tmp_path):
     assert s["marks"].trust(new_mark, [MAC]) == "own"
     by = s["devices"].items[0]["openipcIdentity"]["prepared"]["flash"]["by"]
     assert by == flash_mark.station_id(s["marks"].public())
-    assert s["rotation"].state == {"at": s["rotation"].state["at"], "left": []}
+    assert s["rotation"].state == {"at": s["rotation"].state["at"], "left": [], "waits": ""}
     ran = len(s["camera"].ran)
     s["prep"].check()
     assert not any(c == flash_mark.READ_COMMAND for c in s["camera"].ran[ran:]), "done once"
@@ -205,4 +205,70 @@ def test_nothing_without_a_key_store(tmp_path):
     vault = Vault()
     vault.available = False
     rotation = KeyRotation(vault, tmp_path / "key-rotation.json", Devices([]))
-    assert rotation.rotate() == "" and rotation.state == {"at": 0, "left": []}
+    assert rotation.rotate() == "" and rotation.state == {"at": 0, "left": [], "waits": ""}
+
+
+def waiting(tmp_path, groups):
+    """A station whose account just left ``groups`` on its other PCs; the groups' servers answer by ``w``."""
+    s = station(tmp_path)
+    now = [1000]
+    s["rotation"]._clock = lambda: now[0]
+    w = {"now": now, "left": [g["id"] for g in groups], "flying": False, "asked": 0, "who": "me"}
+
+    def ask(asked, done):
+        w["asked"] += 1
+        done([g for g in asked if g["id"] in w["left"]])
+
+    s["rotation"].follow(ask, lambda: w["flying"], lambda: w["who"])
+    return s, w
+
+
+ONE = {"id": "g1", "name": "Альфа", "gen": 3, "mine": False, "here": False}
+
+
+def test_the_keys_change_once_the_groups_server_took_the_others_off(tmp_path):
+    s, w = waiting(tmp_path, [ONE])
+    old = s["vault"].get(SSH_KEY)
+    assert "зміняться самі" in s["rotation"].start([ONE])
+    s["rotation"]._look()
+    assert s["vault"].get(SSH_KEY) == old and "прибирає" in s["rotation"].state["waits"]
+    w["left"] = []
+    w["flying"] = True
+    s["rotation"]._look()
+    assert w["asked"] == 1 and s["vault"].get(SSH_KEY) == old, "nothing in flight"
+    w["flying"] = False
+    s["rotation"]._look()
+    assert s["vault"].get(SSH_KEY) != old and s["rotation"].state["waits"] == ""
+    assert not s["rotation"]._timer.isActive()
+
+
+def test_a_groups_server_that_is_off_is_said_and_finished_later_by_itself(tmp_path):
+    s, w = waiting(tmp_path, [ONE])
+    old = s["vault"].get(SSH_KEY)
+    s["rotation"].start([ONE])
+    w["now"][0] += 60
+    s["rotation"]._look()
+    first = s["vault"].get(SSH_KEY)
+    assert first != old, "this PC's keys do not wait for a PC that is off"
+    assert "«Альфа» ще не прибрав" in s["rotation"].state["waits"]
+    s["rotation"]._look()
+    assert s["vault"].get(SSH_KEY) == first, "not again for nothing"
+
+    # After a restart it goes on; another account on this PC neither sees nor finishes it.
+    again = KeyRotation(s["vault"], tmp_path / "key-rotation.json", s["devices"], s["passwords"], s["ssh"], s["marks"])
+    again.follow(lambda asked, done: done([]), lambda: False, lambda: "somebody else")
+    again._look()
+    assert again.state["waits"] == "" and s["vault"].get(SSH_KEY) == first
+    again.follow(lambda asked, done: done([]), lambda: False, lambda: "me")
+    assert again._timer.isActive() and "ще не прибрав" in again.state["waits"]
+    again._look()
+    assert s["vault"].get(SSH_KEY) != first and again.state["waits"] == "", "once more, now without the other PC"
+
+
+def test_the_groups_server_on_the_accounts_other_pc_needs_the_new_password_there(tmp_path):
+    mine = dict(ONE, mine=True)
+    s, w = waiting(tmp_path, [mine])
+    s["rotation"].start([mine])
+    w["now"][0] += 60
+    s["rotation"]._look()
+    assert "ваш інший ПК" in s["rotation"].state["waits"] and "новий пароль" in s["rotation"].state["waits"]

@@ -22,13 +22,13 @@ Popup {
     ColumnLayout {
         width: parent.width
         spacing: 12
-        Text {
+        PlainText {
             text: "Вийти з FPV Uhyliant?"
             color: fg
             font.pixelSize: 22
             font.bold: true
         }
-        Text {
+        PlainText {
             objectName: "quitConfirmText"
             text: quitConfirm.warning !== "" ? (quitConfirm.armed ? "Дрон заармлено. " : "Дрон може бути заармлено. ") + quitConfirm.warning
                 : quitConfirm.armed ? "Дрон заармлено. На станції зникнуть відео й телеметрія; керує ним не ця станція, тож на сам дрон це не вплине." : (connected ? "Відео й телеметрія на станції зупиняться. Запис і чорна скринька збережуться." : "Програму буде закрито.")

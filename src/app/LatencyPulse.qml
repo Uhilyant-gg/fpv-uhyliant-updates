@@ -160,7 +160,7 @@ Item {
   text: (root.hoverIndex >= 0 ? root.describe(root.hoverIndex) : root.describe(root.last).replace(/^[^·]*/, "Зараз "))
       + "\n≤" + (root.bands[0] || 150) + " мс зелена · ≤" + (root.bands[1] || 300) + " жовта · вище червона" + (root.hasSecond ? " · синя — Кам 2" : "")
       + "\nЧервоний стовпчик — обрив · риска — втрати · натисніть — більше"
-  contentItem: Text {
+  contentItem: PlainText {
    id: tipText
    text: tip.text
    color: theme.text

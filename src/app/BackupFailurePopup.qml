@@ -17,7 +17,7 @@ Popup {
     }
     contentItem: ColumnLayout {
         spacing: 12
-        Text {
+        PlainText {
             id: backupFailureText
             color: fg
             wrapMode: Text.WordWrap

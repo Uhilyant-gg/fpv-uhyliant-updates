@@ -80,7 +80,7 @@ ColumnLayout {
     }
     RowLayout {
         visible: chart.fromLabel !== ""
-        Text { text: chart.fromLabel; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true }
-        Text { text: "зараз"; color: theme.textDim; font.pixelSize: 13 }
+        PlainText { text: chart.fromLabel; color: theme.textDim; font.pixelSize: 13; Layout.fillWidth: true }
+        PlainText { text: "зараз"; color: theme.textDim; font.pixelSize: 13 }
     }
 }

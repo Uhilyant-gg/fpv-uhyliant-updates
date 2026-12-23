@@ -15,7 +15,7 @@ RowLayout {
  Layout.fillWidth: true
  spacing: 10
 
- Text { text: row.label; color: theme.winText; font.family: theme.font; font.pixelSize: 14; Layout.preferredWidth: 120; elide: Text.ElideRight }
+ PlainText { text: row.label; color: theme.winText; font.family: theme.font; font.pixelSize: 14; Layout.preferredWidth: 120; elide: Text.ElideRight }
  Rectangle {
   Layout.fillWidth: true
   implicitHeight: 34
@@ -42,7 +42,7 @@ RowLayout {
      onClicked: row.chosen(modelData.value)
      HoverHint { text: segment.modelData.hint || "" }
      background: Rectangle { radius: 6; color: segment.on ? theme.winAccentBg : (segment.hovered ? theme.winBg : "transparent"); border.width: segment.on ? 1 : 0; border.color: theme.winAccentBorder }
-     contentItem: Text { text: segment.text; color: segment.on ? theme.winAccentText : theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: segment.on ? Font.DemiBold : Font.Normal; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
+     contentItem: PlainText { text: segment.text; color: segment.on ? theme.winAccentText : theme.winText; font.family: theme.font; font.pixelSize: 13; font.weight: segment.on ? Font.DemiBold : Font.Normal; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight }
     }
    }
   }

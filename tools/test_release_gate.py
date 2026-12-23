@@ -1,7 +1,9 @@
 """Release gate E13 and the light verify of a release commit or of notes (release_policy + release_gate)."""
 
 import os
+import re
 import subprocess
+from pathlib import Path
 
 import pytest
 import release_gate
@@ -284,7 +286,7 @@ def history(tmp_path, monkeypatch):
             self.count += 1
             for name in files:
                 (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-                (tmp_path / name).write_text(f"{self.count}\n", encoding="utf-8")
+                (tmp_path / name).write_text(f"value = {self.count}\n", encoding="utf-8")
             git("add", "-A")
             git("commit", "-q", "-m", str(self.count))
             sha = git("rev-parse", "HEAD")
@@ -302,6 +304,14 @@ def history(tmp_path, monkeypatch):
             head = git("rev-parse", "HEAD")
             now = {**runs, head: [run("light")]}
             return release_gate.gate(head, 0, runs=lambda sha: now[sha], sleep=lambda s: None)
+
+    # The release files are there from the start, as in the repository: a release changes their values, never adds them.
+    for name in RELEASE:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("value = 0\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "the start")
+    runs[git("rev-parse", "HEAD")] = []
 
     return History()
 
@@ -393,3 +403,91 @@ def test_a_compare_that_cannot_be_read_refuses_the_release():
 
     assert release_gate.on_main("abc", status=broken) is False
     assert release_gate.on_main("abc", status=lambda sha: (_ for _ in ()).throw(OSError("no gh"))) is False
+
+
+# --- a red run of the commit (audit 2.1.48 R10) ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "timed_out", "startup_failure"])
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch", "push"])
+def test_any_red_run_of_the_commit_stops_the_release(conclusion, event):
+    red = {**run("", event=event), "conclusion": conclusion}
+    verdict, why = rp.gate([run("full"), red], [])
+    assert verdict == "fail" and "red" in why
+
+
+def test_a_cancelled_run_beside_a_green_one_is_not_red():
+    assert rp.gate([run("full"), {**run(""), "conclusion": "cancelled"}], [])[0] == "ok"
+
+
+def test_a_red_run_of_a_pull_request_does_not_count():
+    assert rp.gate([run("full"), {**run("", event="pull_request"), "conclusion": "failure"}], [])[0] == "ok"
+
+
+def test_a_red_run_of_the_full_base_stops_the_short_path_too():
+    base = [run("full"), {**run("", event="schedule"), "conclusion": "failure"}]
+    assert rp.light_base(above((base, RELEASE))) == "red"
+    assert rp.gate([run("light")], above((base, RELEASE)))[0] == "fail"
+
+
+# --- a release file whose code changed (audit 2.1.48 R8) -------------------------------------------------------------
+
+OLD = 'import os\nVERSION = "1.0.0"\nPINS = {"a": {"size": 1}}\n\n\ndef ok(v):\n    return v == VERSION\n'
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        OLD.replace('"1.0.0"', '"1.0.1"').replace('"size": 1', '"size": 2'),
+        "# a new note about this release\n" + OLD,
+    ],
+)
+def test_new_values_and_comments_are_literal_changes(new):
+    assert rp.literals_only(OLD, new)
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        OLD.replace("v == VERSION", "v != VERSION"),
+        OLD.replace("v == VERSION", "v == 'anything'"),
+        OLD.replace('"a": {"size": 1}', '"a": {"size": 1}, "b": {}'),
+        OLD.replace('"1.0.0"', 'os.environ["V"]'),
+        OLD.replace('"size": 1', '"size": "1"'),
+        OLD + "print(1)\n",
+        "def broken(:\n",
+    ],
+)
+def test_anything_else_is_a_change_of_code(new):
+    assert not rp.literals_only(OLD, new)
+
+
+@pytest.mark.parametrize("name", ["src/app/version.py", "src/app/firmware_pin.py"])
+def test_the_diff_says_when_a_release_file_changed_more_than_its_values(name, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def commit(text):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        for args in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]):
+            subprocess.run(["git", *args], check=True)
+        return release_gate.full_sha("HEAD")
+
+    subprocess.run(["git", "init", "-q"], check=True)
+    base = commit(OLD)
+    values = commit(OLD.replace('"1.0.0"', '"1.0.1"'))
+    assert rp.light_only(release_gate.changed(base, values))
+    logic = commit(OLD.replace("v == VERSION", "True"))
+    paths = release_gate.changed(base, logic)
+    assert not rp.light_only(paths) and rp.touches_release(paths)
+
+
+def test_the_real_release_files_of_the_last_releases_were_literal_changes_only():
+    """Guards against a rule so strict that a normal release leaves the short path."""
+    root = Path(__file__).resolve().parents[1]
+    for name in ("src/app/version.py", "src/app/firmware_pin.py"):
+        text = (root / name).read_text(encoding="utf-8")
+        current = re.search(r'\d+\.\d+\.\d+', (root / "src/app/version.py").read_text(encoding="utf-8")).group(0)
+        bumped = text.replace(current, "99.0.0")
+        assert bumped != text and rp.literals_only(text, bumped), name

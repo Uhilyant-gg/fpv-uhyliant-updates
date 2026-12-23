@@ -197,7 +197,7 @@ Item {
  // No picture: the player waits for it, or camera 2 cannot send it at all and says why (the player counts as playing
  // then, the window was only black).
  readonly property string why: root.win.why || ""
- component WhyText: Text {
+ component WhyText: PlainText {
   color: root.fg; font.bold: true
   horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
  }
@@ -332,7 +332,7 @@ Item {
    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
    height: 22; radius: 8
    color: "#cc0b1420"
-   Text { anchors.left: parent.left; anchors.leftMargin: 30; anchors.verticalCenter: parent.verticalCenter; text: "✥ Мапа"; color: root.fg; font.pixelSize: 11 }
+   PlainText { anchors.left: parent.left; anchors.leftMargin: 30; anchors.verticalCenter: parent.verticalCenter; text: "✥ Мапа"; color: root.fg; font.pixelSize: 11 }
    MouseArea {
     id: handleArea
     anchors.fill: parent
@@ -389,7 +389,7 @@ Item {
      kind: root.isMap ? root.win.streamKind : "main"  // every video: the camera icon (as in the sidebar)
      color: root.fg
     }
-    Text { visible: (root.win.number || 0) > 0; text: root.win.number || ""; color: root.fg; font.pixelSize: 11; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+    PlainText { visible: (root.win.number || 0) > 0; text: root.win.number || ""; color: root.fg; font.pixelSize: 11; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
     Button { // fit or fill: one button by the number (owner, 2026-12-02), under the mouse like the others
      objectName: "extraFit" + root.slot
      readonly property bool fill: (root.win.display || {}).fill === true

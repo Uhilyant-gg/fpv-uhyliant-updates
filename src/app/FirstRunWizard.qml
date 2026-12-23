@@ -130,8 +130,8 @@ Popup {
      required property int index
      spacing: 6
      Rectangle { width: 22; height: 22; radius: 11; color: index <= root.index ? theme.accent : theme.surface2; border.color: theme.line
-      Text { anchors.centerIn: parent; text: index < root.index ? "✓" : (index + 1); color: index <= root.index ? theme.onAccent : theme.textDim; font.pixelSize: 11; font.bold: true } }
-     Text { text: root.titles[modelData]; color: index === root.index ? theme.text : theme.textDim; font.pixelSize: 13; font.bold: index === root.index }
+      PlainText { anchors.centerIn: parent; text: index < root.index ? "✓" : (index + 1); color: index <= root.index ? theme.onAccent : theme.textDim; font.pixelSize: 11; font.bold: true } }
+     PlainText { text: root.titles[modelData]; color: index === root.index ? theme.text : theme.textDim; font.pixelSize: 13; font.bold: index === root.index }
      Rectangle { visible: index < root.pages.length - 1; width: 18; height: 1; color: theme.line }
     }
    }
@@ -141,8 +141,8 @@ Popup {
   ColumnLayout {
    visible: root.page === "welcome"
    spacing: 10
-   Text { text: "Вітаємо у FPV Uhyliant"; color: theme.text; font.pixelSize: 26; font.bold: true }
-   Text {
+   PlainText { text: "Вітаємо у FPV Uhyliant"; color: theme.text; font.pixelSize: 26; font.bold: true }
+   PlainText {
     text: "Створімо ваш акаунт: пошта, пароль і позивний. На будь-якому іншому ПК просто увійдіть ними — усе прийде саме." + (devicesModel.items.length ? "\nВаші пристрої (" + devicesModel.items.length + ") і налаштування перейдуть у ваш акаунт." : "")
     color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
@@ -168,13 +168,13 @@ Popup {
    objectName: "wizardAccount"
    visible: root.page === "account"
    spacing: 10
-   Text { text: root.addMode ? "Новий акаунт" : "Ваш акаунт"; color: theme.text; font.pixelSize: 22; font.bold: true }
+   PlainText { text: root.addMode ? "Новий акаунт" : "Ваш акаунт"; color: theme.text; font.pixelSize: 22; font.bold: true }
    GridLayout {
     columns: 2; columnSpacing: 12; rowSpacing: 8
     Layout.fillWidth: true
-    Text { text: "Пошта"; color: theme.text; font.pixelSize: 14 }
+    PlainText { text: "Пошта"; color: theme.text; font.pixelSize: 14 }
     TextField { id: emailField; objectName: "wizardEmail"; placeholderText: "name@example.com"; maximumLength: 120; inputMethodHints: Qt.ImhEmailCharactersOnly; Layout.fillWidth: true }
-    Text { text: "Пароль"; color: theme.text; font.pixelSize: 14 }
+    PlainText { text: "Пароль"; color: theme.text; font.pixelSize: 14 }
     RowLayout {
      Layout.fillWidth: true
      spacing: 6
@@ -188,13 +188,13 @@ Popup {
       contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 20; height: 20; kind: root.showPassword ? "eye-off" : "eye"; color: theme.text } }
      }
     }
-    Text { text: "Позивний"; color: theme.text; font.pixelSize: 14 }
+    PlainText { text: "Позивний"; color: theme.text; font.pixelSize: 14 }
     TextField { id: callsignField; objectName: "wizardCallsign"; placeholderText: "Наприклад, Сокіл"; maximumLength: 40; Layout.fillWidth: true }
     // Optional (owner 2026-12-22): a pilot invited to a group types the code once — the account and the join request.
-    Text { visible: !root.addMode && root.cloudKnown; text: "Код групи"; color: theme.text; font.pixelSize: 14 }
+    PlainText { visible: !root.addMode && root.cloudKnown; text: "Код групи"; color: theme.text; font.pixelSize: 14 }
     TextField { id: inviteField; objectName: "wizardInvite"; visible: !root.addMode && root.cloudKnown; placeholderText: "Якщо вас запросили: UH-XXXX-XXXX-XXXX (необов’язково)"; maximumLength: 40; font.family: "monospace"; Layout.fillWidth: true }
    }
-   Text { text: "Пошта й пароль — ваш вхід на будь-якому ПК. Забудете пароль — задасте новий через пошту, дані лишаться."; color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+   PlainText { text: "Пошта й пароль — ваш вхід на будь-якому ПК. Забудете пароль — задасте новий через пошту, дані лишаться."; color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   }
 
   // The letter's code: the account goes to the cloud (or, with no internet, later by itself).
@@ -204,8 +204,8 @@ Popup {
    Layout.fillWidth: true
    spacing: 10
    readonly property bool confirming: root.cloudKnown && cloudAccount.confirming
-   Text { text: "Підтвердіть пошту"; color: theme.text; font.pixelSize: 22; font.bold: true }
-   Text {
+   PlainText { text: "Підтвердіть пошту"; color: theme.text; font.pixelSize: 22; font.bold: true }
+   PlainText {
     objectName: "wizardCloudState"
     text: !root.cloudKnown ? "" : (cloudAccount.busy ? "Підключаю акаунт до хмари…"
       : (cloudAccount.state === "on" ? "✓ Акаунт у хмарі: на іншому ПК увійдіть поштою й паролем."
@@ -226,7 +226,7 @@ Popup {
     }
     Button { objectName: "wizardCloudSendAgain"; text: "Надіслати ще раз"; flat: true; onClicked: cloudAccount.sendAgain() }
    }
-   Text {
+   PlainText {
     visible: root.cloudKnown && cloudAccount.state !== "on"
     text: "Можна й пізніше: станція працює без хмари, а код попросить сама (у «Акаунті»)."
     color: theme.textFaint; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -237,7 +237,7 @@ Popup {
   ColumnLayout {
    visible: root.page === "kind"
    spacing: 10
-   Text { text: "Новий сервер"; color: theme.text; font.pixelSize: 22; font.bold: true }
+   PlainText { text: "Новий сервер"; color: theme.text; font.pixelSize: 22; font.bold: true }
    Repeater {
     model: [
      {key: "local", title: "Працювати локально", detail: "Лише на цьому комп’ютері, без мережі групи: свої пристрої й пресети."},
@@ -253,8 +253,8 @@ Popup {
      background: Rectangle { radius: 10; color: root.choice === modelData.key ? theme.surface2 : "transparent"; border.color: root.choice === modelData.key ? theme.accent : theme.line; border.width: root.choice === modelData.key ? 2 : 1 }
      contentItem: ColumnLayout {
       spacing: 2
-      Text { text: (root.choice === modelData.key ? "◉  " : "○  ") + modelData.title; color: theme.text; font.pixelSize: 15; font.bold: true }
-      Text { text: modelData.detail; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 26 }
+      PlainText { text: (root.choice === modelData.key ? "◉  " : "○  ") + modelData.title; color: theme.text; font.pixelSize: 15; font.bold: true }
+      PlainText { text: modelData.detail; color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true; Layout.leftMargin: 26 }
      }
     }
    }
@@ -264,13 +264,13 @@ Popup {
   ColumnLayout {
    visible: root.page === "details"
    spacing: 10
-   Text { text: root.choice === "owner" ? "Ваш сервер групи" : "Доєднатися до сервера"; color: theme.text; font.pixelSize: 22; font.bold: true }
+   PlainText { text: root.choice === "owner" ? "Ваш сервер групи" : "Доєднатися до сервера"; color: theme.text; font.pixelSize: 22; font.bold: true }
    GridLayout {
     columns: 2; columnSpacing: 12; rowSpacing: 8
     Layout.fillWidth: true
-    Text { visible: root.choice === "owner"; text: "Назва групи"; color: theme.text; font.pixelSize: 14 }
+    PlainText { visible: root.choice === "owner"; text: "Назва групи"; color: theme.text; font.pixelSize: 14 }
     TextField { id: groupField; visible: root.choice === "owner"; objectName: "wizardGroup"; placeholderText: "Наприклад, Група Схід"; maximumLength: 40; Layout.fillWidth: true }
-    Text { visible: root.choice === "member"; text: "Код запрошення"; color: theme.text; font.pixelSize: 14 }
+    PlainText { visible: root.choice === "member"; text: "Код запрошення"; color: theme.text; font.pixelSize: 14 }
     TextField { id: codeField; visible: root.choice === "member"; objectName: "wizardCode"; placeholderText: "Вставте код запрошення (UH-XXXX-XXXX-XXXX)"; maximumLength: 400; font.family: "monospace"; Layout.fillWidth: true }
    }
    GroupReach { objectName: "wizardGroupReach"; visible: root.page === "details" && root.choice === "owner"; Layout.fillWidth: true }
@@ -280,25 +280,25 @@ Popup {
   ColumnLayout {
    visible: root.page === "network"
    spacing: 10
-   Text { text: root.choice === "owner" ? "Запуск групи" : "Підключення до групи"; color: theme.text; font.pixelSize: 22; font.bold: true }
-   Text {
+   PlainText { text: root.choice === "owner" ? "Запуск групи" : "Підключення до групи"; color: theme.text; font.pixelSize: 22; font.bold: true }
+   PlainText {
     objectName: "wizardGroupStatus"
     text: groupServer.message
     color: groupServer.status === "failed" || groupServer.status === "declined" ? theme.bad : theme.text
     font.pixelSize: 16; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   Text {
+   PlainText {
     objectName: "wizardGroupWait"
     visible: root.groupBusy
     text: "Зачекайте: «Далі» стане доступною, щойно цей крок закінчиться."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   Text {
+   PlainText {
     visible: root.choice === "owner" && groupServer.status === "ready"
     text: "Код запрошення для інших пілотів буде в «Сервери» після переходу на новий сервер."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
-   Text {
+   PlainText {
     visible: root.choice === "member" && groupServer.status === "waiting"
     text: "Можна вже працювати: щойно власник погодить, станція сама підключиться до мережі групи."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -309,8 +309,8 @@ Popup {
   ColumnLayout {
    visible: root.page === "done"
    spacing: 10
-   Text { text: "Готово"; color: theme.text; font.pixelSize: 26; font.bold: true }
-   Text {
+   PlainText { text: "Готово"; color: theme.text; font.pixelSize: 26; font.bold: true }
+   PlainText {
     text: root.flow === "server"
      ? "Сервер додано. Станція перезапуститься на ньому — з його пристроями."
      : (root.addMode ? "Акаунт створено. Станція перезапуститься з ним. Сервери додаються в «Сервери»."
@@ -319,7 +319,7 @@ Popup {
    }
   }
 
-  Text { visible: root.error !== ""; text: root.error; color: theme.bad; font.pixelSize: 13; objectName: "wizardError"; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  PlainText { visible: root.error !== ""; text: root.error; color: theme.bad; font.pixelSize: 13; objectName: "wizardError"; wrapMode: Text.WordWrap; Layout.fillWidth: true }
 
   RowLayout {
    Layout.fillWidth: true; Layout.topMargin: 6

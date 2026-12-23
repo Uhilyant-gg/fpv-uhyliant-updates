@@ -31,7 +31,7 @@ Item {
         anchors.fill: parent
         spacing: 10
 
-        Text {
+        PlainText {
             objectName: "reportsEmpty"
             visible: root.items.length === 0
             text: "Звітів ще немає — і це добре."
@@ -53,7 +53,7 @@ Item {
                 policy: reportList.contentHeight > reportList.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
             }
             section.property: "day"
-            section.delegate: Text {
+            section.delegate: PlainText {
                 required property string section
 
                 text: section
@@ -105,7 +105,7 @@ Item {
                         color: row.modelData.problem ? theme.winWarnText : theme.winText2
                     }
 
-                    Text {
+                    PlainText {
                         text: row.modelData.title
                         color: theme.winText
                         font.family: theme.font
@@ -114,7 +114,7 @@ Item {
                         Layout.fillWidth: true
                     }
 
-                    Text {
+                    PlainText {
                         text: row.modelData.clock
                         color: theme.winText2
                         font.family: theme.font
@@ -155,7 +155,7 @@ Item {
                     onClicked: root.open("")
                 }
 
-                Text {
+                PlainText {
                     objectName: "reportTitle"
                     text: root.report.title || ""
                     color: theme.winText
@@ -166,7 +166,7 @@ Item {
                     Layout.fillWidth: true
                 }
 
-                Text {
+                PlainText {
                     text: root.report.when || ""
                     color: theme.winText2
                     font.family: theme.font
@@ -180,7 +180,7 @@ Item {
                     text: (root.report.handled || {}).text || ""
                 }
 
-                Text {
+                PlainText {
                     text: "Що сталося"
                     color: theme.winText
                     font.family: theme.font
@@ -191,7 +191,7 @@ Item {
                 Repeater {
                     model: root.report.what || []
 
-                    Text {
+                    PlainText {
                         required property string modelData
 
                         objectName: "reportLine"
@@ -216,7 +216,7 @@ Item {
                         onClicked: root.copied = stationReports.copyForClaude(root.opened)
                     }
 
-                    Text {
+                    PlainText {
                         objectName: "reportCopied"
                         visible: root.copied
                         text: "Скопійовано"
@@ -237,7 +237,7 @@ Item {
             Layout.fillWidth: true
             spacing: 8
 
-            Text {
+            PlainText {
                 text: "Станція робить звіти сама. Паролів і ключів у них немає."
                 color: theme.winText2
                 font.family: theme.font

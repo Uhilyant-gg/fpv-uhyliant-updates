@@ -13,7 +13,7 @@ Item {
   spacing: 12
   RowLayout {
    Layout.fillWidth: true
-   Text { text: "ЩО НОВОГО"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
+   PlainText { text: "ЩО НОВОГО"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
    Button { objectName: "whatsNewClose"; text: "Закрити"; flat: true; onClicked: root.closeRequested() }
   }
   Rectangle {
@@ -30,9 +30,9 @@ Item {
     spacing: 6
     RowLayout {
      Layout.fillWidth: true
-     Text { text: "Вийшла версія " + updater.availableVersion; color: theme.text; font.pixelSize: 17; font.bold: true; Layout.fillWidth: true }
+     PlainText { text: "Вийшла версія " + updater.availableVersion; color: theme.text; font.pixelSize: 17; font.bold: true; Layout.fillWidth: true }
      // Downloads by itself, never in flight (owner 2026-12-10): only «Перезапустити й оновити».
-     Text { visible: updater.updateState === "available"; text: "завантажу після польоту"; color: theme.textDim; font.pixelSize: 14 }
+     PlainText { visible: updater.updateState === "available"; text: "завантажу після польоту"; color: theme.textDim; font.pixelSize: 14 }
      Button {
       objectName: "whatsNewRestart"
       visible: updater.updateState === "ready"
@@ -40,11 +40,11 @@ Item {
       Layout.preferredHeight: theme.target
       onClicked: updater.install()
      }
-     Text { visible: updater.updateState === "download"; text: "Завантаження… " + updater.progress + "%"; color: theme.text; font.pixelSize: 14 }
+     PlainText { visible: updater.updateState === "download"; text: "Завантаження… " + updater.progress + "%"; color: theme.text; font.pixelSize: 14 }
     }
     Repeater {
      model: updater.releaseNotes
-     delegate: Text { required property var modelData; text: "•  " + modelData; color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     delegate: PlainText { required property var modelData; text: "•  " + modelData; color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     }
    }
   }
@@ -63,17 +63,17 @@ Item {
     spacing: 4
     RowLayout {
      spacing: 8
-     Text { text: "Версія " + modelData.version; color: theme.text; font.pixelSize: 16; font.bold: true }
+     PlainText { text: "Версія " + modelData.version; color: theme.text; font.pixelSize: 16; font.bold: true }
      Rectangle {
       visible: modelData.version === updater.currentVersion
       radius: 8; color: theme.surface2; border.color: theme.accent
       implicitWidth: yours.implicitWidth + 14; implicitHeight: yours.implicitHeight + 6
-      Text { id: yours; anchors.centerIn: parent; text: "ваша версія"; color: theme.accent; font.pixelSize: 12; font.bold: true }
+      PlainText { id: yours; anchors.centerIn: parent; text: "ваша версія"; color: theme.accent; font.pixelSize: 12; font.bold: true }
      }
     }
     Repeater {
      model: modelData.items
-     delegate: Text { required property var modelData; text: "•  " + modelData; color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+     delegate: PlainText { required property var modelData; text: "•  " + modelData; color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
     }
    }
   }

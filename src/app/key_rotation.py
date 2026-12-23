@@ -1,6 +1,9 @@
 """«Вийти на всіх інших ПК» (owner 2026-12-21, plan step 2): the station's keys and the cameras' password change.
 
 What another PC of the account had (a stolen or a sold one) stops opening the cameras:
+- first its station leaves the account's groups: the cloud does it with the new password, the groups' servers take it
+  off their network. The keys change once they said so, or after WAIT_S when one does not answer (its PC is off or has
+  an older version); then «Акаунт» says so, and they change once more by themselves when it has done it. Never in flight;
 - the station's SSH key (station_ssh_key) and its flash-mark key (flash_mark) are made anew at once; the old ones are
   kept as logins (key_history), so a camera not reached yet still lets the station in;
 - the cameras' password: a new random one (camera_passwords.rotate_all);
@@ -8,7 +11,8 @@ What another PC of the account had (a stolen or a sold one) stops opening the ca
   flying): on Uhiles its list of station keys is written anew without the old key and its flash mark is signed again
   with the new key; another firmware gets the new password. Until a camera is reached it is listed in «Акаунт».
 
-Kept in ``key-rotation.json`` beside the station's data (no secrets): when, and the cameras not reached yet. A camera
+Kept in ``key-rotation.json`` beside the station's data (no secrets): when, the groups waited for, and the cameras not
+reached yet. A camera
 taken out of the station (archived or deleted) leaves the list.
 """
 
@@ -17,13 +21,15 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import key_history
 from json_store import read_json_dict, write_json_atomic
 
 SSH_KEY = "station/ssh-key"
 FLASH_KEY = "station/flash-key"
+WAIT_S = 45  # a group's server follows the cloud every 20 s
+ASK_S, LATER_S = 5, 60
 
 
 def _new_raw() -> bytes:
@@ -43,6 +49,9 @@ class KeyRotation(QObject):
         self._vault, self._path, self._devices = vault, Path(path), devices
         self._passwords, self._ssh_key, self._marks = passwords, ssh_key, marks
         self._clock = clock
+        self._ask, self._flying, self._who, self._asking = None, lambda: False, lambda: "", False
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._look)
         changed = getattr(devices, "changed", None)
         if changed is not None and hasattr(changed, "connect"):
             changed.connect(self.changed)
@@ -91,11 +100,80 @@ class KeyRotation(QObject):
                 forget()
         if self._passwords is not None:
             ok = self._passwords.rotate_all() and ok
-        self._save({"at": int(self._clock()), "cameras": sorted(self._cameras())})
+        self._save(dict(self._load(), at=int(self._clock()), cameras=sorted(self._cameras())))
         self.changed.emit()
         if not ok:
             return "Не всі ключі вдалося змінити: спробуйте ще раз."
         return "Ключі станції й пароль камер змінено; камери отримають їх самі, щойно будуть на зв’язку на землі."
+
+    # --- after the groups' servers ----------------------------------------------------------------------
+    def follow(self, ask, flying, who) -> None:
+        """main: ask(groups, done) → done(those whose server has not taken the stations off yet, cloud_groups.settled);
+        who(): the account in use. What was waited for before a restart goes on."""
+        self._ask, self._flying, self._who = ask, flying, who
+        self._wait_on()
+
+    def _wait_on(self) -> None:
+        data = self._load()
+        if data.get("groups") and self._ask is not None:
+            self._timer.start(1000 * (ASK_S if data.get("until") else LATER_S))
+        else:
+            self._timer.stop()
+
+    def start(self, groups) -> str:
+        """The account's other PCs were signed out and left ``groups`` ([{id, name, gen, mine, here}] of the cloud): the
+        keys change once their servers did it. A short line for «Акаунт»."""
+        groups = [dict(g, gen=int(g.get("gen") or 0)) for g in groups or [] if g.get("id")]
+        if not groups or self._ask is None:
+            return self.rotate()
+        new = {g["id"] for g in groups}
+        groups += [g for g in self._waited() if g["id"] not in new]
+        self._save(dict(self._load(), groups=groups, until=int(self._clock()) + WAIT_S, who=self._who()))
+        self._wait_on()
+        self.changed.emit()
+        return "Щойно їхні станції приберуть із групи, ключі станції й пароль камер зміняться самі."
+
+    def _waited(self) -> list:
+        data = self._load()
+        return list(data.get("groups") or []) if data.get("who") == self._who() else []
+
+    def _look(self) -> None:
+        groups = self._waited()
+        if groups and not self._asking and not self._flying():
+            self._asking = True
+            self._ask(groups, self._answered)
+
+    def _answered(self, left) -> None:
+        self._asking = False
+        groups, data = self._waited(), self._load()
+        if not groups or self._flying():
+            return  # another account now, or a flight began: asked again
+        ids = {g["id"] for g in left}
+        left = [g for g in groups if g["id"] in ids]
+        late = bool(data.get("until")) and self._clock() >= data["until"]
+        if left and not late and (data.get("until") or len(left) == len(groups)):
+            return
+        data.pop("until", None)
+        self._save(dict(data, groups=left))
+        self.rotate()
+        self._wait_on()
+
+    def _waits_text(self) -> str:
+        groups = self._waited()
+        if not groups:
+            return ""
+        if self._load().get("until"):
+            return "Сервер групи прибирає станції ваших інших ПК…"
+        names = ", ".join("«%s»" % (g.get("name") or "без назви") for g in groups)
+        if all(g.get("mine") and not g.get("here") for g in groups):
+            return (
+                "Сервер групи %s — ваш інший ПК. Введіть на ньому новий пароль в «Акаунті»: він прибере інші станції, і "
+                "ключі зміняться ще раз самі." % names
+            )
+        return (
+            "Сервер групи %s ще не прибрав станції ваших інших ПК: він вимкнений, без інтернету або зі старою версією. "
+            "Станція завершить це сама й ще раз змінить ключі." % names
+        )
 
     # --- the cameras -----------------------------------------------------------------------------------
     def pending(self, device_id) -> bool:
@@ -112,11 +190,12 @@ class KeyRotation(QObject):
 
     @Property("QVariantMap", notify=changed)
     def state(self):
-        """«Акаунт»: {at: when the keys changed (0 never), left: [names of cameras not reached yet]}."""
+        """«Акаунт»: {at: when the keys changed (0 never), left: [names of cameras not reached yet],
+        waits: what is said of the groups' servers ('' nothing)}."""
         data = self._load()
         cameras = self._cameras()
         left = [cameras[x] for x in data.get("cameras") or [] if x in cameras]
-        return {"at": int(data.get("at") or 0), "left": sorted(left)}
+        return {"at": int(data.get("at") or 0), "left": sorted(left), "waits": self._waits_text()}
 
     @Slot()
     def refresh(self):
