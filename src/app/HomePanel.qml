@@ -614,26 +614,6 @@ Item {
       Button { objectName: "homePasswordsSave"; text: "Зберегти копію"; highlighted: true; onClicked: root.openBackup() }
      }
     }
-    // A drone that had a camera 2 and does not see it any more (second_camera): one calm line, one click ends it.
-    Rectangle {
-     id: secondGone
-     objectName: "homeSecondCameraGone"
-     readonly property var lines: typeof secondCamera !== "undefined" && secondCamera !== null ? secondCamera.missing : ({})
-     // Only a camera that answers now: of the others nothing is known.
-     readonly property var first: root.onlineCameras.filter(function (c) { return !!lines[c.id] && root.cameraPresence(c.id) === "online" })[0] || null
-     visible: first !== null
-     Layout.fillWidth: true
-     implicitHeight: 52
-     radius: 10
-     color: theme.surface2
-     border.color: theme.line
-     RowLayout {
-      anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
-      PlainText { objectName: "homeSecondCameraText"; text: secondGone.first ? "«" + secondGone.first.displayName + "». " + secondGone.lines[secondGone.first.id] : ""; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
-      Button { objectName: "homeSecondCameraForget"; text: "Камери 2 більше немає"; flat: true; onClicked: secondCamera.forget(secondGone.first.id)
-       HoverHint { text: "Станція більше не нагадуватиме. Підключите камеру 2 знову — вона з’явиться сама." } }
-     }
-    }
     // Windows waits to restart after an update (pc_power): during a flight the station refuses it, but a forced
     // restart cannot be refused — better restart before flying (owner, 2026-12-10).
     Rectangle {
@@ -825,9 +805,24 @@ Item {
           spacing: 0
           // Takes what the fixed slots leave: its words never push them (long names are cut with «…»).
           Layout.fillWidth: true; Layout.minimumWidth: 64; Layout.preferredWidth: 64; Layout.leftMargin: 5
-          PlainText { objectName: "cameraNameLine"; text: cameraCell.modelData.displayName; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true; Layout.preferredHeight: 20; verticalAlignment: Text.AlignVCenter
-           Accessible.description: root.flyReason(cameraCell.cameraId) + ". " + root.flyHint(cameraCell.cameraId)
-           HoverHint { text: root.flyReason(cameraCell.cameraId) + ". " + root.flyHint(cameraCell.cameraId) } }
+          RowLayout {
+           spacing: 6; Layout.fillWidth: true; Layout.preferredHeight: 20; Layout.maximumHeight: 20
+           PlainText { objectName: "cameraNameLine"; text: cameraCell.modelData.displayName; color: theme.text; font.bold: true; font.pixelSize: 15; elide: Text.ElideRight; Layout.fillWidth: true; verticalAlignment: Text.AlignVCenter
+            Accessible.description: root.flyReason(cameraCell.cameraId) + ". " + root.flyHint(cameraCell.cameraId)
+            HoverHint { text: root.flyReason(cameraCell.cameraId) + ". " + root.flyHint(cameraCell.cameraId) } }
+           // A drone that had a camera 2 and does not see it any more (second_camera): only a small calm mark on its card
+           // (owner 2026-12-23: no line on the home screen); a click = there is no camera 2 any more.
+           Rectangle {
+            objectName: "cameraSecondGone"
+            readonly property string line: typeof secondCamera !== "undefined" && secondCamera !== null ? (secondCamera.missing[cameraCell.cameraId] || "") : ""
+            visible: line !== "" && root.cameraPresence(cameraCell.cameraId) === "online"
+            implicitWidth: 22; implicitHeight: 16; radius: 4; color: "transparent"; border.color: theme.warn
+            PlainText { anchors.centerIn: parent; text: "2"; color: theme.warn; font.pixelSize: 11; font.bold: true }
+            Accessible.name: "Камера 2 не відповідає"
+            MouseArea { objectName: "cameraSecondForget"; anchors.fill: parent; anchors.margins: -6; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: secondCamera.forget(cameraCell.cameraId) }
+            HoverHint { delay: 300; text: "Камера 2 не відповідає. Якщо її на дроні більше немає, клацніть: станція не нагадуватиме. Підключите знову — з’явиться сама." }
+           }
+          }
           // Under the name one line of one height, one message at a time: who flies it now, else the camera's
           // preparation, else the firewall; with none of these ONLY the firmware version, small and grey
           // («Uhiles 2.1.39», owner 2026-12-20: the card says the name and the version, nothing else). The status word

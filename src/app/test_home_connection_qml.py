@@ -89,8 +89,9 @@ def single_shot(delay, callback):
         runtime.refresh()
         app.processEvents()
         assert runtime.presence == {'c1': 'online'}
-        # A camera 2 that is not seen any more (owner 2026-12-22): a calm line at home, one click ends it.
-        gone = one(window, 'homeSecondCameraGone')
+        # A camera 2 that is not seen any more: only a small mark on the camera's card, no line at home (owner 2026-12-23).
+        gone = one(window, 'cameraSecondGone')
+        assert window.findChild(QObject, 'homeSecondCameraGone') is None
         second = [r for r in app._runtime_refs if type(r).__name__ == 'SecondCamera'][0]
         ticks = [0.0]
         second._clock = lambda: ticks[0]
@@ -100,8 +101,7 @@ def single_shot(delay, callback):
             second.look('c1', {'usb': [], 'uptimeS': 100})
         app.processEvents()
         assert gone.property('visible')
-        text = one(window, 'homeSecondCameraText').property('text')
-        assert text == '«Квадрик». Камеру 2 не видно: дрон не бачить її USB-плату', text
+        assert gone.property('line') and 0 < gone.property('width') <= 24, 'a small mark, not a line'
         second.forget('c1')
         app.processEvents()
         assert not gone.property('visible')
