@@ -89,22 +89,37 @@ def single_shot(delay, callback):
         runtime.refresh()
         app.processEvents()
         assert runtime.presence == {'c1': 'online'}
-        # A camera 2 that is not seen any more: only a small mark on the camera's card, no line at home (owner 2026-12-23).
-        gone = one(window, 'cameraSecondGone')
+        # A camera 2 that is not seen any more: the card's gear turns amber, the words are in the camera's settings; no
+        # line at home (owner 2026-12-23).
+        gear = one(window, 'cameraSettings')
         assert window.findChild(QObject, 'homeSecondCameraGone') is None
         second = [r for r in app._runtime_refs if type(r).__name__ == 'SecondCamera'][0]
         ticks = [0.0]
         second._clock = lambda: ticks[0]
-        assert not gone.property('visible')
+        assert not gear.property('secondGone')
         second.look('c1', {'usb': ['T2S Plus'], 'uptimeS': 100})
         for ticks[0] in (10.0, 20.0):
             second.look('c1', {'usb': [], 'uptimeS': 100})
         app.processEvents()
-        assert gone.property('visible')
-        assert gone.property('line') and 0 < gone.property('width') <= 24, 'a small mark, not a line'
+        assert gear.property('secondGone'), 'the gear is amber'
+        from PySide6.QtCore import QMetaObject as _Meta
+        _Meta.invokeMethod(gear, 'clicked')
+        app.processEvents()
+        _dialog = window.findChild(QObject, 'cameraSettingsDialog')
+        _card = _dialog.findChild(QObject, 'cameraSecondGone')
+        assert _card.property('visible') and _card.property('title') == 'Камера 2 не відповідає', 'the words are in the settings'
+        _Meta.invokeMethod(_dialog.findChild(QObject, 'cameraSecondForget'), 'clicked')
+        app.processEvents()
+        assert not _card.property('visible') and not gear.property('secondGone'), '«Не нагадувати» ends it'
+        _dialog.close()
+        app.processEvents()
+        for ticks[0] in (30.0, 40.0, 50.0):
+            second.look('c1', {'usb': ['T2S Plus'] if ticks[0] == 30.0 else [], 'uptimeS': 100})
+        app.processEvents()
+        assert gear.property('secondGone')
         second.forget('c1')
         app.processEvents()
-        assert not gone.property('visible')
+        assert not gear.property('secondGone')
 
         fly = one(window, 'cameraFly')
         assert fly.property('mode') == 'fly' and fly.property('text') == '▶  Політ', 'no «Оновити» while nothing newer is known'
