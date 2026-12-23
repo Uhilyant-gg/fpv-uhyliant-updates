@@ -2621,7 +2621,8 @@ def run_ours_meet(t, host, shell, login):
         hub.checkReach()
         camera(f"echo {home}:{wh.PORT} > {rootfs_hub_at()}")
         with shell(host, *login) as session:
-            out = camera_prepare.CameraPreparation._wireguard_step(SimpleNamespace(_wireguard=hub), session, DEVICE_ID)
+            station = SimpleNamespace(_wireguard=hub, _touch=camera_prepare.CameraTouch(armed=lambda: False))
+            out = camera_prepare.CameraPreparation._wireguard_step(station, session, DEVICE_ID)
             _, conf = session.run(f"cat {wh.CAMERA_CONFIG}")
             _, camera_key = session.run(wh.PUBKEY_COMMAND)
         stand_in.public[meet.id_for(camera_key.strip())] = sim
@@ -2762,7 +2763,7 @@ def run_ours_stations(t, host, shell, login, url, stand_in, camera, alive, camer
             peers(),
         )
     finally:
-        camera(f"rm -f {camera_guard.NOTE}")
+        camera(f"rm -f {camera_guard.NOTE} {camera_guard.NOTE}.*")
         camera(camera_pass.peers_command([]))
 
 
