@@ -163,7 +163,7 @@ def test_the_new_owner_leaving_does_not_delete_the_group(world):
     assert b.account.mode == 'member' and b.group.cloudRole == 'owner'
     view = b.group.leaveView
     assert (view['action'], view['title']) == ('leave', 'Вийти з сервера')
-    assert 'лишиться, її власником стане Сокіл (адмін)' in view['text'] and 'Ваші камери вийдуть' in view['text']
+    assert 'лишиться, її власником стане Сокіл (пілот)' in view['text'] and 'Ваші камери вийдуть' in view['text']
     assert 'зникне для всіх (крім вас, у ній пілотів: 2)' in view['everyone'], 'deleting is another button'
     assert b.leave() == ['leave'] and b.restarts == 1 and b.hub.left == 1 and not b.account.servers
     left = world.group_of(a, gid)
@@ -180,7 +180,7 @@ def test_the_station_names_the_heir_the_cloud_chooses(world):
     a, b, c, gid = handed_over(world)
     assert a.leave() == ['leave']
     b.look()
-    assert 'її власником стане Грім (пілот)' in b.group.leaveView['text'], 'no admin: the oldest member'
+    assert 'її власником стане Грім (пілот)' in b.group.leaveView['text'], 'the member who is in it the longest'
     assert b.leave() == ['leave'] and roles(world.group_of(c, gid)) == {'Грім': 'owner'}
     c.look()
     view = c.group.leaveView
@@ -202,7 +202,7 @@ def test_the_new_owner_deletes_the_group_only_by_the_separate_choice(world):
 
 def test_the_former_owner_whose_pc_is_the_server_leaves_it_to_the_new_one(world):
     a, b, c, gid = handed_over(world)
-    assert a.account.mode == 'owner' and a.group.cloudRole == 'admin'
+    assert a.account.mode == 'owner' and a.group.cloudRole == 'pilot'
     view = a.group.leaveView
     assert (view['title'], view['everyone']) == ('Вийти з сервера', '')
     assert 'лишиться, її власник — Орел' in view['text']
@@ -247,7 +247,7 @@ def test_the_owner_deletes_his_group_and_the_question_names_everyone(world):
     a.sent.clear()
     assert a.group.leaveServer() and 'delete' in a.sent
     assert a.group.leaveError.startswith('Нічого не змінено: у групи вже інший власник') and a.restarts == 0
-    assert roles(world.group_of(b, gid)) == {'Орел': 'owner', 'Сокіл': 'admin'}
+    assert roles(world.group_of(b, gid)) == {'Орел': 'owner', 'Сокіл': 'pilot'}
     assert a.group._state.data['created'] and a.group.leaveView['title'] == 'Вийти з сервера', 'the question is new'
 
 
@@ -265,7 +265,7 @@ def test_without_the_clouds_answer_nothing_changes(world, why):
         assert station.group.leaveError.startswith('Нем' if why == 'offline' else 'Нічого не змінено: спершу увійдіть')
         assert station.restarts == 0 and station.account.servers == servers
     assert b.hub.left == 0 and a.group._state.data['created'], 'the network of the group works on, flying as before'
-    assert roles(world.group_of(c, gid)) == {'Сокіл': 'admin', 'Орел': 'owner', 'Грім': 'pilot'}
+    assert roles(world.group_of(c, gid)) == {'Сокіл': 'pilot', 'Орел': 'owner', 'Грім': 'pilot'}
     b.online, b.session = True, session
     b.group.askLeave('')
     assert b.group.leaveError == '' and b.leave() == ['leave']
