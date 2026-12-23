@@ -715,3 +715,21 @@ def test_a_usb_camera_the_drone_camera_gave_up_on_gets_the_true_remedy():
     assert pip.usbTroubleTodo == USB_POWER_TODO and "сама" not in USB_POWER_TODO
     assert problem_text(pip._state) == USB_POWER_TEXT
     assert "вимкніть і ввімкніть" in USB_POWER_TEXT and "пробує" not in USB_POWER_TEXT
+
+
+def test_a_usb_camera_deaf_in_flight_is_told_calmly_and_never_as_an_order():
+    """Owner 2026-12-23: a USB camera lost in flight is recovered in flight too (its own port's reset). The pilot is
+    told what the camera does, then when it will be back; no «вимкніть» in flight."""
+    from camera_pip import USB_STUCK_TEXT, problem_text
+
+    pip, _ = make()
+    pip._state = state(error="usb-air", usb={"present": True})
+    assert pip.usbTrouble == USB_STUCK_TEXT and "пробує повернути" in problem_text(pip._state)
+    assert "сама" in pip.usbTroubleTodo
+    pip._state = state(error="usb-later", usb={"present": True})
+    assert pip.usbTrouble == USB_STUCK_TEXT and "після посадки" in problem_text(pip._state)
+    assert "після посадки" in pip.usbTroubleTodo
+    for code in ("usb-air", "usb-later"):
+        pip._state = state(error=code, usb={"present": True})
+        for text in (problem_text(pip._state), pip.usbTroubleTodo):
+            assert "вимкніть" not in text.lower() and "!" not in text
