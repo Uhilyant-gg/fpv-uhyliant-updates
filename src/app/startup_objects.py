@@ -200,7 +200,7 @@ def build(rt):
     # a moment after the start so the start is not slowed.
     from PySide6.QtCore import QTimer
 
-    QTimer.singleShot(8000, dvr_runtime, dvr_runtime.joinLeftovers)
+    QTimer.singleShot(8000, dvr_runtime.joinLeftovers)
     from broadcast_runtime import BroadcastRuntime
 
     # The broadcast address may carry a password or a stream key: it lives in Credential Manager.

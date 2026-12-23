@@ -95,9 +95,16 @@ def make(tmp_path):
         runtime.opened = opened
         runtime.clock = clock
         runtime.settings_store = settings
+        built.append(runtime)
         return runtime
 
-    return build
+    built = []
+    yield build
+    # A test may end with its recording still on: its one-second timer must not tick into the tests after it (its
+    # disk look runs on the spot here, which another test's guard takes for a disk call on the screen's thread).
+    for runtime in built:
+        runtime._timer.stop()
+        runtime._closed = True
 
 
 def test_default_folder_is_used_until_changed(make, tmp_path):
