@@ -173,8 +173,10 @@ function addressesBut(group, key) {
 
 // A station that left the group, as the list «removed» keeps it: whose it was and how it was called, for the owner's
 // line «доступ забрано ✓» (the member himself may be gone by then).
-function gone(node, account, member, st) {
-  return { node, account, at: now(), name: clean((st || {}).name), callsign: clean((member || {}).callsign) };
+// gen: the password generation this removal makes (the group server's `applied` reaching it = the PC is off the hub).
+function gone(group, node, account, member, st) {
+  const gen = group.passwordGen + 1;
+  return { node, account, at: now(), gen, name: clean((st || {}).name), callsign: clean((member || {}).callsign) };
 }
 
 // A station's entry from what it said now and what was there: the key's own things stay with the key.
@@ -370,7 +372,7 @@ export class Groups extends DurableObject {
     const member = group.members[id];
     const own = nodesOf(group, id);
     for (const [node, st] of Object.entries(member.stations || {}))
-      group.removed = [...group.removed, gone(node, id, member, st)].slice(-MAX.removed);
+      group.removed = [...group.removed, gone(group, node, id, member, st)].slice(-MAX.removed);
     for (const [cam, c] of Object.entries(group.cameras))
       if (c.owner === id) {
         cameras.push(cam);
@@ -400,7 +402,7 @@ export class Groups extends DurableObject {
     for (const node of others) {
       const st = stations[node];
       delete stations[node];
-      group.removed = [...group.removed, gone(node, me, group.members[me], st)].slice(-MAX.removed);
+      group.removed = [...group.removed, gone(group, node, me, group.members[me], st)].slice(-MAX.removed);
     }
     group.passwordGen += 1;
     await this.save(group, me, "others", me);
@@ -524,7 +526,7 @@ export class Groups extends DurableObject {
         }
         const st = m.stations[node];
         delete m.stations[node];
-        group.removed = [...group.removed, gone(node, id, m, st)].slice(-MAX.removed);
+        group.removed = [...group.removed, gone(group, node, id, m, st)].slice(-MAX.removed);
         group.passwordGen += 1;
         return done();
       }
