@@ -178,7 +178,7 @@ Rectangle {
  function armMessage() {
   if (root.sim || root.armBlocked === "" || root.armSameCause || root.armByDishOnly || root.armByRestart) return []
   return [{key: "arm", level: root.armHeldByStation ? "bad" : "warn",
-    text: root.armText() + (root.armHeldByStation ? "" : " · не армте"),
+    text: root.armText(),
     detail: root.armHeldByStation ? "Станція тримає тумблер ARM вимкненим, поки причина не зникне; заармлений дрон вона не вимикає" : "Керування йде не через станцію: вона не може заборонити арм",
     action: "Обладнання ›"}]
  }
@@ -680,7 +680,7 @@ Rectangle {
    level: root.hardwareLevel()
    value: root.hardwareValue()
    onClicked: root.openHardware()
-   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — керування йде не через станцію, вона не може заборонити арм: не армте.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
+   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — керування йде не через станцію, вона не може заборонити арм.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
   }
   Rectangle { visible: !root.sim; Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.

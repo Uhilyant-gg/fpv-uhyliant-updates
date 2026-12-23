@@ -135,7 +135,7 @@ assert told() == 'ARM заборонено: батарея: 3,20 В/банку',
 assert places() == calm, (calm, places())
 emit(props['cameraAgent'], enabled=False)  # control goes past the station: it can only ask
 settle()
-assert lines()[0] == ('warn', 'ARM заборонено: батарея: 3,20 В/банку · не армте'), lines()
+assert lines()[0] == ('warn', 'ARM заборонено: батарея: 3,20 В/банку'), lines()
 emit(props['cameraAgent'], enabled=True)
 emit(props['armBlock'], reason='', zone='')
 settle()

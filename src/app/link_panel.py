@@ -51,10 +51,10 @@ LOSS_AFTER_RED_S = 6.0  # the control frames' loss is counted over ~5 s
 
 RANK = {"off": 0, "ok": 1, "busy": 2, "warn": 3, "bad": 4}
 
-TEXT_DELAY = "Відео запізнюється · сповільніться"
-TEXT_BREAKS = "Відео з перебоями · не віддаляйтесь"
-TEXT_COMMANDS_LATE = "Команди запізнюються · не віддаляйтесь"
-TEXT_COMMANDS_LOST = "Команди губляться · не віддаляйтесь"
+TEXT_DELAY = "Відео запізнюється"
+TEXT_BREAKS = "Відео з перебоями"
+TEXT_COMMANDS_LATE = "Команди запізнюються"
+TEXT_COMMANDS_LOST = "Команди губляться"
 
 
 def _message(level, text, detail=""):

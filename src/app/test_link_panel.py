@@ -57,7 +57,7 @@ def test_video_delay_over_this_links_normal_turns_yellow_after_a_few_seconds():
     state = run.feed(3, videoMs=110)
     assert state["line"] == "warn" and state["video"]["level"] == "warn" and state["controls"]["level"] == "ok"
     assert state["message"]["level"] == "warn"
-    assert state["message"]["text"] == "Відео запізнюється · сповільніться"
+    assert state["message"]["text"] == "Відео запізнюється"
     assert state["video"]["trend"] == "up"
     assert run.sounds == ["yellow"]
     run.feed(30, videoMs=110)
@@ -134,7 +134,7 @@ def test_two_independent_causes_show_the_worse_and_keep_the_other():
     run.feed(15)
     state = run.feed(6, videoMs=130, agentState="failsafe")
     assert state["message"]["text"].startswith("Команди не доходять")
-    assert [m["text"] for m in state["other"]] == ["Відео запізнюється · сповільніться"]
+    assert [m["text"] for m in state["other"]] == ["Відео запізнюється"]
 
 
 def test_controls_not_through_the_station_are_grey_never_red():
@@ -210,7 +210,7 @@ def test_frames_dropping_and_loss_are_video_worse():
         run.feed(15)
         state = run.feed(5, **more)
         assert state["video"]["level"] == "warn", more
-        assert state["message"]["text"] == "Відео з перебоями · не віддаляйтесь"
+        assert state["message"]["text"] == "Відео з перебоями"
 
 
 def test_a_new_preset_starts_a_new_normal():
@@ -225,7 +225,7 @@ def test_controls_slower_than_their_normal_are_yellow():
     run.feed(15)
     state = run.feed(5, rttMs=90)
     assert state["controls"]["level"] == "warn" and state["line"] == "warn"
-    assert state["message"]["text"] == "Команди запізнюються · не віддаляйтесь"
+    assert state["message"]["text"] == "Команди запізнюються"
     assert run.sounds == ["yellow"]
 
 
