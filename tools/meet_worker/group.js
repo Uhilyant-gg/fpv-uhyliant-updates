@@ -2,7 +2,8 @@
 // docs/superpowers/specs/2026-12-21-cloud-account-group-server-design.md «Погоджена концепція» p.5–8, «Етап 2»;
 // research docs/notes/groups-accounts.md «RESEARCH «POINT 8»», option «А»).
 //
-// Membership and roles of a group live here, not on a PC: who is in it (owner / admin / pilot), the invitation code,
+// Membership of a group lives here, not on a PC: who is in it (the owner and members: no other roles, owner
+// 2026-12-23; a stored «admin» is a member, and a member is told «pilot», the word older stations know), the invitation code,
 // join requests, the group's cameras (a camera belongs to ONE account and is in at most ONE group) and its stations.
 // The group's network is still the owner's PC hub (WireGuard): that station follows this record and adds or takes off
 // the member stations (src/app/cloud_groups.py). The cloud is never needed in flight and never acts on a drone: a
@@ -16,20 +17,34 @@
 // GET  /v1/group/<id>?since=N                  → {version, group}  (group null: nothing newer than N)
 //                                                | 404 {state: "pending" | "declined" | "removed" | "none"} for non-members
 // POST /v1/group/<id>/<action>  body below     → {version} (and what the action gives)
-//   decide   {account, approve}        owner, admin: a join request
-//   remove   {account}                 owner: anyone but himself; admin: pilots only → {code}: a new invitation code
-//   role     {account, role}           owner: admin | pilot
-//   owner    {account}                 owner: hands the group over, becomes an admin
-//   leave    {}                        any member; the group goes on: an owner's goes to an admin, else to the member who
-//                                      is in it the longest («heir»); with nobody else in it, it is gone
+//   decide   {account, approve}        owner: a join request
+//   remove   {account}                 owner: anyone but himself → {code}: a new invitation code
+//   role                               403 role: there are no roles
+//   owner    {account}                 owner: hands the group over, becomes a member
+//   leave    {}                        any member; the group goes on: an owner's goes to the member who is in it the
+//                                      longest («heir»); with nobody else in it, it is gone
 //   delete   {everyone: true}          owner: the group is gone for everyone. Without «everyone» (stations before
 //                                      2.1.46) from an owner whose PC is not the group's server it is only «leave»:
 //                                      there it was sent by «Вийти з сервера» after a hand-over
-//   code     {}                        owner, admin → {code}  (the old one stops working)
+//   code     {}                        owner → {code}  (the old one stops working)
 //   me       {callsign}                any member
-//   station  {node, wgKey, name}       any member: this account's station (its WireGuard key); node is made from the
+//   station  {node, wgKey, name, v?, ssh?, meet?}
+//                                      any member: this account's station (its WireGuard key); node is made from the
 //                                      key (nodeOf) | 409 taken: another member has it (also in join and decide)
-//   unstation {node}                   the station's member, owner, admin («Відключити станцію»)
+//                                      | 403 barred: the owner took this PC off | {pending: true}: a new PC of an
+//                                      account one of whose PCs was taken off waits for the owner once (allow).
+//                                      v: the station's version, ssh: its SSH public key, meet: its mailbox id
+//                                      (box.js); the answer and the entry carry `address`: its direct tunnel address
+//                                      (address.js), the first one nobody in the group has. `seen`: the day of its
+//                                      last word.
+//   unstation {node}                   the station's member, or the owner («Забрати доступ»): then the PC stays off
+//   allow    {node, approve}           owner: a PC that waits gets its place (or not); a PC taken off may come again
+//   access   {camera}                  any member, a camera of this group → {ver, stations: [{node, wgKey, ssh, meet,
+//                                      address}]}: the list a station writes onto that camera. No names, no e-mails;
+//                                      only stations that said all of it; never the group server's own key (it is the
+//                                      hub's peer on the camera)
+//   data     {kind, value}             any member: settings | passwords | flight, an object of up to 12 KB each, read
+//                                      back as group.data[kind] = {value, at, by}
 //   hub      {node, key, endpoints, addresses: {node: wgAddress}, applied?}   the hub's account (or the owner)
 //   camera   {camera, aliases, name}   any member: puts ITS OWN camera into the group → {version, id: its one id}
 //                                      | 409 owned (another account's) | in group (another group) | full
@@ -39,7 +54,7 @@
 //                                      wg). A camera that is not in this group yet is NOT put into it before that:
 //                                      {version, pending: true, word}, so a claim no camera confirmed blocks nobody
 //                                      and lapses with its word. Nobody can set meet and wg in any other way.
-//   uncamera {camera}                  the camera's owner, owner, admin
+//   uncamera {camera}                  the camera's own account, or the owner
 // POST /v1/group/release {cameras: [key…]}  the camera's own account: out of its group, free for anyone (stock firmware)
 //   service  {url}                     owner: the group's own service address (reserved for «свій сервер»; unused yet)
 // POST /v1/account/delete {authKey}            → {ok}  the account goes; its groups are handed over or deleted
@@ -60,8 +75,13 @@ import { limited, sessionEmail, tellOwner } from "./account.js";
 import { restore, snapshot } from "./backup.js";
 import { readText } from "./limits.js";
 import { cameraLeft } from "./box.js";
+import { firstFree } from "./address.js";
 
-const ROLES = ["owner", "admin", "pilot"];
+const DATA_KINDS = ["settings", "passwords", "flight"];
+const MAX_DATA = 12 * 1024;
+const VERSION = /^\d{1,3}\.\d{1,3}\.\d{1,4}$/;
+const SSH_KEY = /^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/]{40,800}={0,2}$/;
+const BOX_ID = /^[0-9a-f]{32}$/;
 const MAX = { members: 50, stations: 10, cameras: 100, requests: 20, groups: 20, removed: 50, log: 100 };
 const GROUP_ID = /^[0-9a-f]{32}$/;
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
@@ -128,7 +148,36 @@ async function station(value) {
   const node = String(value.node || "");
   const wgKey = String(value.wgKey || "");
   if (!NODE.test(node) || !WG_KEY.test(wgKey) || node !== (await nodeOf(wgKey))) return null;
-  return { node, wgKey, name: clean(value.name) };
+  const out = { node, wgKey, name: clean(value.name) };
+  // what a station that knows the direct tunnels says of itself; anything odd is as if not said
+  if (VERSION.test(String(value.v || ""))) out.v = String(value.v);
+  const ssh = String(value.ssh || "").trim().split(/\s+/).slice(0, 2).join(" ");
+  if (SSH_KEY.test(ssh)) out.ssh = ssh;
+  if (BOX_ID.test(String(value.meet || ""))) out.meet = String(value.meet);
+  return out;
+}
+
+const today = () => Math.floor(now() / 86400);
+const isOwner = (group, id) => group.members[id]?.role === "owner";
+const told = (role) => (role === "owner" ? "owner" : "pilot");
+
+// Every direct tunnel address in the group but this key's own.
+function addressesBut(group, key) {
+  const used = [];
+  for (const m of Object.values(group.members))
+    for (const s of Object.values(m.stations || {})) if (s.wgKey !== key && s.address) used.push(s.address);
+  for (const c of Object.values(group.cameras)) if (c.wg !== key && c.address) used.push(c.address);
+  return used;
+}
+
+// A station's entry from what it said now and what was there: the key's own things stay with the key.
+async function entryOf(group, st, old) {
+  const same = old && old.wgKey === st.wgKey ? old : null;
+  const entry = { wgKey: st.wgKey, name: st.name, wgAddress: same ? same.wgAddress : "", at: same ? same.at : now() };
+  for (const k of ["v", "ssh", "meet"]) if (st[k] || (same && same[k])) entry[k] = st[k] || same[k];
+  entry.seen = today();
+  entry.address = (same && same.address) || (await firstFree(st.wgKey, "station", addressesBut(group, st.wgKey))).address;
+  return entry;
 }
 
 // Has another member this station's place or its key (the group's server counts as its account's)?
@@ -148,11 +197,11 @@ function nodesOf(group, account = "") {
   return [...new Set(nodes)].sort();
 }
 
-// What a member of the group sees of it: requests, the code and the log only the owner and admins; the others' e-mails
-// and station keys only they and the account of the group's server, which puts the stations on it.
+// What a member of the group sees of it: requests, the code, the PCs that wait and the log only the owner; the others'
+// e-mails and station keys only he and the account of the group's server, which puts the stations on it.
 function view(group, me) {
-  const role = group.members[me]?.role || "";
-  const manager = role === "owner" || role === "admin";
+  const role = group.members[me] ? told(group.members[me].role) : "";
+  const manager = role === "owner";
   const all = manager || (group.hub && group.hub.account === me);
   return {
     id: group.id,
@@ -164,7 +213,7 @@ function view(group, me) {
       id,
       email: all || id === me ? m.email : "",
       callsign: clean(m.callsign),
-      role: m.role,
+      role: told(m.role),
       since: m.since,
       stations: Object.entries(m.stations || {}).map(([node, { wgKey, ...s }]) => ({
         node,
@@ -183,6 +232,11 @@ function view(group, me) {
         }))
       : [],
     code: manager ? group.code : "",
+    waiting: manager
+      ? Object.entries(group.waiting || {}).map(([node, w]) => ({ node, account: w.account, name: clean(w.name), at: w.at }))
+      : [],
+    barred: manager ? Object.entries(group.barred || {}).map(([node, b]) => ({ node, account: b.account, at: b.at })) : [],
+    data: group.data || {},
     cameras: Object.entries(group.cameras).map(([id, c]) => ({ id, ...c, name: clean(c.name) })),
     hub: group.hub,
     service: group.service || "",
@@ -263,9 +317,14 @@ export class Groups extends DurableObject {
     if (member) {
       // A new PC of a member: no approval, the account is already in (spec stage 1, «Новий ПК того самого акаунта»).
       if (st && !member.stations[st.node]) {
+        const held = this.held(group, me, st);
+        if (held === "barred") return fail("barred", 403);
         if (Object.keys(member.stations).length >= MAX.stations) return fail("full", 409);
-        member.stations[st.node] = { wgKey: st.wgKey, name: st.name, wgAddress: "", at: now() };
-        await this.save(group, me, "station", st.node);
+        if (held === "wait") await this.save(group, me, "waiting", st.node);
+        else {
+          member.stations[st.node] = await entryOf(group, st, null);
+          await this.save(group, me, "station", st.node);
+        }
       }
       return answer({ id: group.id, name: clean(group.name), state: "member" });
     }
@@ -276,6 +335,18 @@ export class Groups extends DurableObject {
     group.requests[me] = { email, callsign: clean(callsign) || (before ? before.callsign : ""), station: st || (before ? before.station : null), at: now() };
     await this.save(group, me, "request");
     return answer({ id: group.id, name: clean(group.name), state: "pending" });
+  }
+
+  // A PC the owner took off stays off ("barred"); after that the account's next new PC waits for him once ("wait":
+  // noted in group.waiting, the caller saves). "" = it may have its place.
+  held(group, me, st) {
+    if ((group.barred || {})[st.node]) return "barred";
+    if (!group.members[me].hold) return "";
+    const waiting = { ...(group.waiting || {}) };
+    const { node, ...rest } = st;
+    waiting[node] = { account: me, ...rest, at: now() };
+    group.waiting = Object.fromEntries(Object.entries(waiting).slice(-MAX.requests));
+    return "wait";
   }
 
   // What a former member or a declined station is told when it asks (at most 200 remembered).
@@ -300,6 +371,7 @@ export class Groups extends DurableObject {
         delete group.cameras[cam];
       }
     delete group.members[id];
+    for (const [node, w] of Object.entries(group.waiting || {})) if (w.account === id) delete group.waiting[node];
     group.passwordGen += 1;
   }
 
@@ -328,19 +400,18 @@ export class Groups extends DurableObject {
     return { name: clean(group.name), gen: group.passwordGen, mine: hub.account === me, here: Boolean(keep) && hub.node === keep };
   }
 
-  // Who gets the group when its owner goes: an admin, else the member who is in it the longest; undefined: nobody is left.
+  // Who gets the group when its owner goes: the member who is in it the longest; undefined: nobody is left.
   // The station says his name in its question by the same rule (cloud_groups.heir).
   heir(group, owner) {
-    const rest = Object.entries(group.members).filter(([id]) => id !== owner).sort((a, b) => a[1].since - b[1].since);
-    return rest.find(([, m]) => m.role === "admin") || rest[0];
+    return Object.entries(group.members).filter(([id]) => id !== owner).sort((a, b) => a[1].since - b[1].since)[0];
   }
 
   async act(me, action, body) {
     const group = await this.group();
     if (!group || !group.members[me]) return fail("not found", 404);
     if (!(await this.writeAllowed())) return fail("too many", 429);
-    const role = group.members[me].role;
-    const manager = role === "owner" || role === "admin";
+    const role = told(group.members[me].role);
+    const manager = role === "owner";
     const target = String(body.account || "");
     const other = group.members[target];
     const freed = []; // cameras that left the group (their registry is updated by the caller)
@@ -357,9 +428,12 @@ export class Groups extends DurableObject {
         if (body.approve === true) {
           if (Object.keys(group.members).length >= MAX.members) return fail("full", 409);
           const stations = {};
-          if (request.station)
-            stations[request.station.node] = { wgKey: request.station.wgKey, name: request.station.name, wgAddress: "", at: now() };
           group.members[target] = { email: request.email, callsign: request.callsign, role: "pilot", since: now(), stations };
+          if (request.station) {
+            // the owner lets the person in with this PC: a PC taken off before is allowed again by that
+            if (group.barred) delete group.barred[request.station.node];
+            stations[request.station.node] = await entryOf(group, request.station, null);
+          }
           if (group.out) delete group.out[target];
           return done({ joined: target });
         }
@@ -368,23 +442,18 @@ export class Groups extends DurableObject {
       }
       case "remove": {
         if (!other || target === me) return fail("unknown", 404);
-        if (other.role === "owner") return fail("role", 403);
-        if (!(role === "owner" || (role === "admin" && other.role === "pilot"))) return fail("role", 403);
+        if (!manager) return fail("role", 403);
         this.dropMember(group, target, freed, kept);
         this.mark(group, target, "removed");
         return done({ left: target, ...this.freshCode(group) }); // the code he has lets nobody in any more
       }
-      case "role": {
-        if (role !== "owner") return fail("role", 403);
-        if (!other || other.role === "owner" || !["admin", "pilot"].includes(body.role)) return fail("bad request", 400);
-        other.role = body.role;
-        return done();
-      }
+      case "role":
+        return fail("role", 403); // no roles (owner 2026-12-23)
       case "owner": {
         if (role !== "owner") return fail("role", 403);
         if (!other || target === me) return fail("unknown", 404);
         other.role = "owner";
-        group.members[me].role = "admin";
+        group.members[me].role = "pilot";
         return done();
       }
       case "leave":
@@ -416,22 +485,80 @@ export class Groups extends DurableObject {
         if (!st) return fail("bad request", 400);
         if (taken(group, me, st)) return fail("taken", 409);
         const mine = group.members[me].stations;
-        if (!mine[st.node] && Object.keys(mine).length >= MAX.stations) return fail("full", 409);
         const old = mine[st.node];
-        if (old && old.wgKey === st.wgKey && old.name === st.name) return answer({ version: group.version, freed });
-        mine[st.node] = { wgKey: st.wgKey, name: st.name, wgAddress: old && old.wgKey === st.wgKey ? old.wgAddress : "", at: now() };
+        if (!old) {
+          const held = this.held(group, me, st);
+          if (held === "barred") return fail("barred", 403);
+          if (Object.keys(mine).length >= MAX.stations) return fail("full", 409);
+          if (held === "wait") return done({ pending: true });
+        }
+        const entry = await entryOf(group, st, old);
+        if (!entry.address) return fail("full", 409);
+        const said = { address: entry.address };
+        if (old && JSON.stringify(old) === JSON.stringify(entry)) return answer({ version: group.version, freed, ...said });
+        mine[st.node] = entry;
         group.removed = group.removed.filter((r) => r.node !== st.node);
-        return done();
+        return done(said);
       }
       case "unstation": {
         const node = String(body.node || "");
         const owner = Object.entries(group.members).find(([, m]) => m.stations && m.stations[node]);
         if (!owner) return fail("unknown", 404);
         const [id, m] = owner;
-        if (id !== me && !(role === "owner" || (role === "admin" && m.role === "pilot"))) return fail("role", 403);
+        if (id !== me && !manager) return fail("role", 403);
+        if (id !== me) {
+          // taken off by the owner: this PC stays off, the account's next new PC waits for him once
+          const barred = { ...(group.barred || {}) };
+          delete barred[node];
+          barred[node] = { account: id, at: now() };
+          group.barred = Object.fromEntries(Object.entries(barred).slice(-MAX.removed));
+          m.hold = true;
+        }
         delete m.stations[node];
         group.removed = [...group.removed, { node, account: id, at: now() }].slice(-MAX.removed);
         group.passwordGen += 1;
+        return done();
+      }
+      case "allow": {
+        if (!manager) return fail("role", 403);
+        const node = String(body.node || "");
+        const waits = (group.waiting || {})[node];
+        const bar = (group.barred || {})[node];
+        if (!waits && !bar) return fail("unknown", 404);
+        if (waits) delete group.waiting[node];
+        const member = group.members[(waits || bar).account];
+        if (body.approve !== true) return done();
+        if (bar) delete group.barred[node];
+        if (member) delete member.hold;
+        if (waits && member) {
+          const { account, at, ...st } = waits;
+          if (taken(group, account, { node, ...st })) return fail("taken", 409);
+          if (Object.keys(member.stations).length >= MAX.stations) return fail("full", 409);
+          member.stations[node] = await entryOf(group, { node, ...st }, null);
+          group.removed = group.removed.filter((r) => r.node !== node);
+        }
+        return done();
+      }
+      case "access": {
+        const camera = String(body.camera || "");
+        if (!group.cameras[camera]) return fail("unknown", 404);
+        const stations = [];
+        for (const m of Object.values(group.members))
+          for (const [node, s] of Object.entries(m.stations || {})) {
+            if (group.hub && group.hub.key === s.wgKey) continue;
+            if (s.ssh && s.meet && s.address) stations.push({ node, wgKey: s.wgKey, ssh: `${s.ssh} uh-${node}`, meet: s.meet, address: s.address });
+          }
+        stations.sort((a, b) => (a.node < b.node ? -1 : 1));
+        return answer({ ver: group.version, stations });
+      }
+      case "data": {
+        const kind = String(body.kind || "");
+        const value = body.value;
+        if (!DATA_KINDS.includes(kind) || !value || typeof value !== "object" || Array.isArray(value)) return fail("bad request", 400);
+        if (JSON.stringify(value).length > MAX_DATA) return fail("too big", 413);
+        const before = (group.data || {})[kind];
+        if (before && JSON.stringify(before.value) === JSON.stringify(value)) return answer({ version: group.version, freed });
+        group.data = { ...(group.data || {}), [kind]: { value, at: now(), by: me } };
         return done();
       }
       case "hub": {
@@ -469,8 +596,10 @@ export class Groups extends DurableObject {
         if (there && there.owner !== me) return fail("owned", 409);
         if (!there && Object.keys(group.cameras).length >= MAX.cameras) return fail("full", 409);
         const name = clean(body.name);
-        if (there && there.name === name) return answer({ version: group.version, freed });
-        group.cameras[camera] = { ...(there || {}), owner: me, name, at: now() };
+        // rec: what the members' stations show of it (its type and the like): a small plain object
+        const rec = body.rec && typeof body.rec === "object" && !Array.isArray(body.rec) && JSON.stringify(body.rec).length <= 1024 ? body.rec : there?.rec;
+        if (there && there.name === name && JSON.stringify(there.rec) === JSON.stringify(rec)) return answer({ version: group.version, freed });
+        group.cameras[camera] = { ...(there || {}), owner: me, name, at: there?.at || now(), ...(rec ? { rec } : {}) };
         return done();
       }
       case "uncamera": {
@@ -505,7 +634,8 @@ export class Groups extends DurableObject {
     if (there && there.owner !== me) return fail("owned", 409);
     if (!there && Object.keys(group.cameras).length >= MAX.cameras) return fail("full", 409);
     const { said, ...entry } = there || { name: "", at: now() };
-    group.cameras[camera] = { ...entry, owner: me, name: clean(name) || entry.name, meet, wg };
+    const address = entry.wg === wg && entry.address ? entry.address : (await firstFree(wg, "camera", addressesBut(group, wg))).address;
+    group.cameras[camera] = { ...entry, owner: me, name: clean(name) || entry.name, meet, wg, address };
     return answer({ version: await this.save(group, me, "camera", "") });
   }
 
@@ -838,7 +968,6 @@ export async function groupRequest(request, env, url, net) {
   if (action === "decide" || action === "remove" || action === "role" || action === "owner") {
     if (!ACCOUNT_ID.test(String(body.account || ""))) return json({ error: "bad request" }, 400);
   }
-  if (action === "role" && !ROLES.includes(body.role)) return json({ error: "bad request" }, 400);
 
   const result = await group.act(me, action, body);
   if (result.status !== 200) {
@@ -885,7 +1014,7 @@ export async function inviteLetsIn(env, code, spend = false) {
 }
 
 // POST /v1/group/release {cameras: [key, …]} (owner 2026-12-22, «Повернути стандартну прошивку»): the camera's own
-// account lets it go — out of its group and no longer its. Nobody else can (a group's owner, admin or pilot who does not
+// account lets it go — out of its group and no longer its. Nobody else can (a group's owner or member who does not
 // own it gets 403 «owned» and nothing changes); a camera the cloud does not know is simply done (a repeat is harmless).
 async function releaseCamera(env, me, body) {
   const hashes = (Array.isArray(body.cameras) ? body.cameras : []).map(String).filter((k) => CAMERA.test(k)).slice(0, 8);
@@ -905,7 +1034,7 @@ async function releaseCamera(env, me, body) {
 }
 
 // POST /v1/account/delete {authKey}: the password once more, then the account leaves every group (an owner's group
-// goes to an admin, else to its oldest member, or is deleted with nobody left), its cameras are free again and the
+// goes to its oldest member, or is deleted with nobody left), its cameras are free again and the
 // account with its data is gone.
 export async function deleteAccount(request, env) {
   if (request.method !== "POST") return json({ error: "method" }, 405);

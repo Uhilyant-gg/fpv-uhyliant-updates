@@ -75,7 +75,11 @@ for (const [who, n, callsign] of [[admin, 2, "Беркут"], [pilot, 3, "Грі
   assert.equal(asked.state, "pending");
   assert.equal((await post(`/v1/group/${gid}/decide`, { account: who.split(".")[0], approve: true }, owner)).status, 200);
 }
-assert.equal((await post(`/v1/group/${gid}/role`, { account: admin.split(".")[0], role: "admin" }, owner)).status, 200);
+// A group kept from before the roles went: its «admin» is stored as it was (and comes back from a copy as a member).
+const oldGroup = source.GROUPS.get("g:" + gid);
+const oldRecord = await oldGroup.ctx.storage.get("g");
+oldRecord.members[admin.split(".")[0]].role = "admin";
+await oldGroup.ctx.storage.put("g", oldRecord);
 const mine = camera("chip-1");
 assert.equal((await post(`/v1/group/${gid}/camera`, { camera: mine, aliases: [camera("mac-1")], name: "Дрон 1" }, owner)).status, 200);
 assert.equal((await post(`/v1/group/${gid}/camera`, { camera: camera("chip-2"), name: "Дрон 2" }, pilot)).status, 200);
@@ -208,7 +212,7 @@ assert.deepEqual(data.data, document, "the account's data, camera passwords incl
 assert.equal(data.version, 1000001, "a version no station has seen");
 assert.deepEqual((await get("/v1/group/mine", again.session, there)).groups, [{ id: gid, name: "Альфа", role: "owner" }]);
 const group = (await get("/v1/group/" + gid, again.session, there)).group;
-assert.deepEqual(group.members.map((m) => m.role).sort(), ["admin", "owner", "pilot"]);
+assert.deepEqual(group.members.map((m) => m.role).sort(), ["owner", "pilot", "pilot"]);
 assert.equal(group.cameras.length, 2);
 assert.equal(group.code, code);
 assert.equal(group.hub.key, wg(9));
