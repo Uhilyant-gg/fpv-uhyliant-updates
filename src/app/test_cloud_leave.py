@@ -163,7 +163,7 @@ def test_the_new_owner_leaving_does_not_delete_the_group(world):
     assert b.account.mode == 'member' and b.group.cloudRole == 'owner'
     view = b.group.leaveView
     assert (view['action'], view['title']) == ('leave', 'Вийти з сервера')
-    assert 'лишиться, її власником стане Сокіл (пілот)' in view['text'] and 'Ваші камери вийдуть' in view['text']
+    assert 'лишиться, її власником стане Сокіл. ' in view['text'] and 'Ваші камери вийдуть' in view['text']
     assert 'зникне для всіх (крім вас, у ній пілотів: 2)' in view['everyone'], 'deleting is another button'
     assert b.leave() == ['leave'] and b.restarts == 1 and b.hub.left == 1 and not b.account.servers
     left = world.group_of(a, gid)
@@ -180,7 +180,7 @@ def test_the_station_names_the_heir_the_cloud_chooses(world):
     a, b, c, gid = handed_over(world)
     assert a.leave() == ['leave']
     b.look()
-    assert 'її власником стане Грім (пілот)' in b.group.leaveView['text'], 'the member who is in it the longest'
+    assert 'її власником стане Грім. ' in b.group.leaveView['text'], 'the member who is in it the longest'
     assert b.leave() == ['leave'] and roles(world.group_of(c, gid)) == {'Грім': 'owner'}
     c.look()
     view = c.group.leaveView

@@ -1332,15 +1332,31 @@ class GroupRuntime(QObject):
 
     @Property(str, notify=changed)
     def cloudRole(self):
-        """This account's role in the cloud group: 'owner', 'admin', 'pilot' or '' (not in a cloud group)."""
+        """This account in the cloud group: 'owner', 'pilot' (a member) or '' (not in a cloud group)."""
         if self._cloud_on():
             return self.cloud.role or ('owner' if self._account.mode == 'owner' else '')
         return 'owner' if self._account.mode == 'owner' else ''
 
     @Property(bool, notify=changed)
     def canManage(self):
-        """The owner or an admin: the code, requests, removing pilots."""
-        return self.cloudRole in ('owner', 'admin')
+        """The group's owner: the code, requests, taking access away."""
+        return self.cloudRole == 'owner'
+
+    @Property('QVariantList', notify=changed)
+    def accessTaken(self):
+        """«Доступ забрано»: the PCs taken out of the group and where each is still let in (cloud_groups.taken_lines)."""
+        return plain(self.cloud.taken()) if self._cloud_on() else []
+
+    @Property('QVariantList', notify=changed)
+    def waitingStations(self):
+        """New PCs of members that wait for the owner's word."""
+        return plain(self.cloud.waiting()) if self._cloud_on() else []
+
+    @Slot(str, bool)
+    def allowStation(self, node, approve):
+        """The owner lets a waiting PC in (or not), or gives a PC he took off its access back."""
+        if self._cloud_on():
+            self.cloud.act('allow', {'node': node, 'approve': bool(approve)})
 
     @Property(str, notify=changed)
     def cloudMessage(self):
@@ -1439,8 +1455,8 @@ class GroupRuntime(QObject):
 
     @Slot(str)
     def removeMember(self, node):
-        """«Відключити станцію»: in a cloud group the hub takes it off at its next look (on the ground, never a
-        station in flight)."""
+        """«Забрати доступ» of one PC (the owner) or «Відключити станцію» (one's own): at once in the cloud, also while
+        somebody flies; each camera takes the PC off by itself on the ground, the group's PC at its next look."""
         if self._cloud_on():
             self.cloud.act('unstation', {'node': node})
             return
@@ -1459,15 +1475,9 @@ class GroupRuntime(QObject):
             self._state.remove_pilot(email)
         self.changed.emit()
 
-    @Slot(str, str)
-    def setRole(self, account_id, role):
-        """The owner makes a member an admin or a pilot again."""
-        if self._cloud_on() and role in ('admin', 'pilot'):
-            self.cloud.act('role', {'account': account_id, 'role': role})
-
     @Slot(str)
     def handOver(self, account_id):
-        """The owner gives the group to another member (asked twice in the window) and becomes an admin. The group's
+        """The owner gives the group to another member (asked twice in the window) and becomes a member. The group's
         network stays on this PC's hub until the direct tunnels come (plan step 5)."""
         if self._cloud_on():
             self.cloud.act('owner', {'account': account_id})

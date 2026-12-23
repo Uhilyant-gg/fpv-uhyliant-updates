@@ -1,6 +1,6 @@
 """The group in the cloud (owner 2026-12-21, plan «акаунти і групи», step 3; tools/meet_worker/group.js).
 
-Who is in a group and with which role (власник / адмін / пілот), the invitation code «UH-XXXX-XXXX-XXXX», join requests
+Who is in a group (its owner and its members: no other roles, owner 2026-12-23), the invitation code «UH-XXXX-XXXX-XXXX», join requests
 and their approval live in the cloud account's service, not on a PC. The group's network is still the owner's PC hub
 (WireGuard, wireguard_hub): that station FOLLOWS the cloud — it puts every approved station of the group on the hub,
 publishes the hub's key and addresses, and takes a removed station off the hub (the group's camera passwords then
@@ -28,15 +28,15 @@ from json_store import read_json_dict, write_json_atomic
 from plain_names import plain_texts
 
 HUB_EVERY_MS = 20_000  # the hub station: approvals reach the hub within ~20 s
-MEMBER_EVERY_MS = 60_000  # another station of the group: roles, requests (an admin), «вилучено»
+MEMBER_EVERY_MS = 60_000  # another station of the group: who is in it, «вилучено»
 JOIN_POLL_S = 6
 CODE_SIGNS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
 CODE_RE = re.compile('^[%s]{12}$' % CODE_SIGNS)
-ROLE_TEXT = {'owner': 'власник', 'admin': 'адмін', 'pilot': 'пілот'}
+TAKEN_SHOWN_S = 30 * 24 * 3600  # a removal is followed on the owner's screen for this long
 TEXT = {
     'offline': 'Немає зв’язку з хмарою: група працює з копією на цьому ПК. Зміни дійдуть, коли буде інтернет.',
     'session': 'Увійдіть у хмарний акаунт («Акаунт»): група живе в ньому.',
-    'role': 'Це може лише власник групи або адмін.',
+    'role': 'Це може лише власник групи.',
     'owner': 'Власник не може вийти: спершу передайте групу іншому учаснику або видаліть її.',
     'code': 'Код запрошення неправильний або вже не діє. Попросіть новий.',
     'full': 'Група заповнена.',
@@ -44,6 +44,7 @@ TEXT = {
     'in group': 'Ця камера вже в іншій групі.',
     'taken': 'Ця станція вже є в групі під іншим акаунтом.',
     'barred': 'Власник групи забрав доступ у цього ПК. Повернути його може лише власник («Сервер групи»).',
+    'held': 'Цей ПК чекає дозволу власника групи: він побачить запит у вікні «Сервер групи».',
     'too many': 'Забагато запитів. Зачекайте.',
     'not found': 'Групи вже немає або вас у ній немає.',
 }
@@ -173,10 +174,51 @@ def member_wg(group, node):
 
 def heir(group) -> dict:
     """The member who gets the group when this account, its owner, leaves it; {} when nobody else is in it. The cloud
-    decides by the same rule (group.js «heir»): an admin, else the member who is in it the longest."""
+    decides by the same rule (group.js «heir»): the member who is in it the longest."""
     rest = [m for m in (group or {}).get('members') or [] if m.get('id') != group.get('me')]
     rest.sort(key=lambda m: int(m.get('since') or 0))
-    return next((m for m in rest if m.get('role') == 'admin'), rest[0] if rest else {})
+    return rest[0] if rest else {}
+
+
+def taken_lines(group, now=None) -> list:
+    """The owner's «Доступ забрано»: every PC taken out of the group lately and where it is still let in.
+
+    [{node, title, lines: [{text, done}], barred}] — a line per camera of the group that asks the cloud itself (it took
+    the PC off: «доступ забрано ✓»; it has not been heard since: «камера ще не вмикалась»; it is on and still has the
+    PC, so it is flown: «забере після посадки») and one for the group's own PC while it has not taken the PC off its
+    network. A removal with nothing left to wait for is not listed, unless the owner can still let that PC back
+    (barred)."""
+    group = group or {}
+    now = time.time() if now is None else now
+    barred = {str(b.get('node')) for b in group.get('barred') or []}
+    hub = group.get('hub') or {}
+    cameras = [c for c in group.get('cameras') or [] if c.get('meet')]
+    rows, seen = [], set()
+    for removal in reversed(group.get('removed') or []):
+        node, at = str(removal.get('node') or ''), int(removal.get('at') or 0)
+        if not node or node in seen:
+            continue
+        seen.add(node)
+        lines = []
+        for camera in sorted(cameras, key=lambda c: str(c.get('name') or '').casefold()):
+            said = camera.get('said') or {}
+            heard = int(said.get('at') or 0) > at
+            name = str(camera.get('name') or 'камера')
+            if heard and node not in (said.get('have') or []):
+                lines.append({'text': name + ': доступ забрано ✓', 'done': True})
+            elif heard:
+                lines.append({'text': name + ': забере після посадки', 'done': False})
+            else:
+                lines.append({'text': name + ': камера ще не вмикалась', 'done': False})
+        gen = int(removal.get('gen') or group.get('passwordGen') or 0)
+        if hub.get('node') and int(hub.get('applied') or 0) < gen:
+            lines.append({'text': 'ПК групи ще не вмикався', 'done': False})
+        waits = any(not line['done'] for line in lines)
+        if node not in barred and (not waits or now - at > TAKEN_SHOWN_S):
+            continue
+        title = ' · '.join(x for x in (str(removal.get('callsign') or ''), str(removal.get('name') or '')) if x)
+        rows.append({'node': node, 'title': title or 'ПК ' + node, 'lines': lines, 'barred': node in barred})
+    return rows
 
 
 def leave_view(mode, group=None, out='') -> dict:
@@ -215,7 +257,7 @@ def leave_view(mode, group=None, out='') -> dict:
         network = ' Мережа групи працює через %s і зупиниться: через інтернет її камери стануть недоступні.' % where
     if out:
         return _view('leave', 'Вийти з сервера', 'Вас уже немає в цій групі: станція лише прибере її сервер.' + network)
-    if not me or role not in ROLE_TEXT:
+    if not me or not role:
         return _view(
             '',
             'Вийти з сервера',
@@ -236,10 +278,9 @@ def leave_view(mode, group=None, out='') -> dict:
         return _view('leave', 'Вийти з сервера', alone % name)
     if role == 'owner':
         new = heir(group)
-        stays = 'Група %s лишиться, її власником стане %s (%s). Інші пілоти й їхні камери лишаються в ній.' % (
+        stays = 'Група %s лишиться, її власником стане %s. Інші пілоти й їхні камери лишаються в ній.' % (
             name,
             new.get('callsign') or new.get('email') or 'інший пілот',
-            ROLE_TEXT.get(new.get('role'), ''),
         )
     else:
         stays = 'Група %s лишиться, її власник — %s.' % (name, owner_callsign(group) or 'інший пілот')
@@ -260,7 +301,7 @@ def owner_callsign(group) -> str:
 
 class CloudJoin:
     """Joining a group by its cloud code (runs in a worker thread; the same interface as group_client.WireGuardJoin):
-    the request goes to the cloud with this station's WireGuard key; the owner or an admin approves it on any of their
+    the request goes to the cloud with this station's WireGuard key; the owner approves it on any of their
     stations; the hub station puts this one on the hub and the cloud tells it its address."""
 
     def __init__(self, hub, client, session, sleep=time.sleep):
@@ -296,7 +337,7 @@ class CloudJoin:
                 # «offline» (no cloud right now): group_runtime asks again by itself; a refusal stays final.
                 return {'status': 'failed', **({'error': 'offline'} if error.code == 'offline' else {})}
             gid = str(answer.get('id') or '')
-        report('waiting', 'Запит надіслано. Чекаємо, поки власник або адмін групи погодить.', gid)
+        report('waiting', 'Запит надіслано. Чекаємо, поки власник групи погодить.', gid)
         while not self.cancelled:
             try:
                 _, group = self.client.read(session, gid)
@@ -336,7 +377,7 @@ class CloudJoin:
 
 class CloudGroup(QObject):
     """The active account's group in the cloud, for GroupRuntime: its record (a copy kept on this PC, so the group is
-    shown without internet), the actions of the owner and admins, and — on the hub station — following it."""
+    shown without internet), the actions of the owner, and — on the hub station — following it."""
 
     changed = Signal()
     _done = Signal(object)
@@ -356,6 +397,7 @@ class CloudGroup(QObject):
         self._seen = {}  # groups of servers this station is not on, read for the question about leaving them
         self._done.connect(lambda finish: finish())
         self.hub = None  # (group_server state, wireguard hub) on the hub station, set by GroupRuntime
+        self._held = ''  # this PC waits for the owner ('wait') or was taken off by him ('barred')
         self.this_station = None  # GroupRuntime: () -> {node, wgKey, name} of this PC, in the worker thread
         self._applied_said = (0, '')
         self.on_removed = None  # GroupRuntime: this account is no longer in the group (shown, applied on the ground)
@@ -530,11 +572,14 @@ class CloudGroup(QObject):
         if not station.get('node') or not (group or {}).get('members') or my_station(group, station['node']):
             return version, group
         try:
-            self._client.act(session, gid, 'station', station)
+            answer = self._client.act(session, gid, 'station', station)
         except cloud_api.CloudError as error:
             if error.code == 'offline':
                 raise  # asked again with the next read
+            self._held = 'barred' if error.code == 'barred' else ''
             return version, group
+        # a new PC of an account whose PC the owner took off waits for the owner once (group.js «allow»)
+        self._held = 'wait' if (answer or {}).get('pending') else ''
         again = self._client.read(session, gid)
         return again if again[1] is not None else (version, group)
 
@@ -647,12 +692,30 @@ class CloudGroup(QObject):
         return str(self.group.get('role') or '') if self._gid else ''
 
     @property
-    def manager(self) -> bool:
-        return self.role in ('owner', 'admin')
+    def owner(self) -> bool:
+        """This account owns the group: the code, requests, taking access away, handing the group over."""
+        return self.role == 'owner'
 
     @property
     def message(self) -> str:
-        return self._message or (TEXT['offline'] if self._offline and self._gid else '')
+        held = {'wait': TEXT['held'], 'barred': TEXT['barred']}.get(self._held, '')
+        return self._message or held or (TEXT['offline'] if self._offline and self._gid else '')
+
+    def taken(self):
+        """«Доступ забрано» (the owner only: the others are not told who waits where)."""
+        return taken_lines(self.group) if self.owner else []
+
+    def waiting(self):
+        """New PCs of members that wait for the owner's word: [{node, title}]."""
+        group = self.group
+        names = {m.get('id'): str(m.get('callsign') or '') for m in group.get('members') or []}
+        return [
+            {
+                'node': str(w.get('node') or ''),
+                'title': ' · '.join(x for x in (names.get(w.get('account'), ''), str(w.get('name') or '')) if x),
+            }
+            for w in (group.get('waiting') or [] if self.owner else [])
+        ]
 
     def requests(self):
         return [
@@ -670,10 +733,7 @@ class CloudGroup(QObject):
         me, role = group.get('me', ''), group.get('role', '')
         hub = group.get('hub') or {}
         rows = []
-        for m in sorted(
-            group.get('members') or [],
-            key=lambda m: (('owner', 'admin', 'pilot').index(m.get('role', 'pilot')), m.get('callsign', '')),
-        ):
+        for m in sorted(group.get('members') or [], key=lambda m: (m.get('role') != 'owner', m.get('callsign', ''))):
             mine = m.get('id') == me
             nodes = {s.get('node', '') for s in m.get('stations') or []}
             if hub.get('node') and hub.get('account') == m.get('id'):
@@ -683,15 +743,10 @@ class CloudGroup(QObject):
                     'id': m.get('id', ''),
                     'callsign': m.get('callsign', ''),
                     'email': m.get('email', ''),
-                    'role': m.get('role', ''),
-                    'roleText': ROLE_TEXT.get(m.get('role', ''), ''),
                     'owner': m.get('role') == 'owner',
                     'me': mine,
                     'stations': len(nodes),
-                    'removable': not mine
-                    and m.get('role') != 'owner'
-                    and (role == 'owner' or (role == 'admin' and m.get('role') == 'pilot')),
-                    'canRole': role == 'owner' and not mine and m.get('role') != 'owner',
+                    'removable': role == 'owner' and not mine,
                     'canHandOver': role == 'owner' and not mine,
                 }
             )
@@ -710,9 +765,8 @@ class CloudGroup(QObject):
                         'stationName': s.get('name', ''),
                         'callsign': m.get('callsign', ''),
                         'role': 'owner' if s.get('node') == hub.get('node') else 'pilot',
-                        'removable': m.get('id') == me
-                        or role == 'owner'
-                        or (role == 'admin' and m.get('role') == 'pilot'),
+                        'own': m.get('id') == me,
+                        'removable': m.get('id') == me or role == 'owner',
                     }
                 )
         return rows

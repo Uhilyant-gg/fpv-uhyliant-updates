@@ -40,9 +40,10 @@ Group = make('Group', {'role': str, 'status': str, 'message': str, 'serverName':
                        'requests': 'QVariantList', 'pilots': 'QVariantList', 'members': 'QVariantList',
                        'wireguardState': str, 'wireguardText': str, 'inCloud': bool, 'cloudRole': str,
                        'canManage': bool, 'cloudMessage': str, 'cameras': 'QVariantList', 'cameraNotes': 'QVariantList',
+                       'accessTaken': 'QVariantList', 'waitingStations': 'QVariantList',
                        'leaveView': 'QVariantMap', 'leaving': bool, 'leaveError': str},
              {'newInviteCode': ((), None, lambda self: calls.append('newcode')),
-              'setRole': ((str, str), None, lambda self, a, r: calls.append(('role', a, r))),
+              'allowStation': ((str, bool), None, lambda self, n, yes: calls.append(('allow', n, yes))),
               'handOver': ((str,), None, lambda self, a: calls.append(('owner', a))),
               'removePilot': ((str,), None, lambda self, e: calls.append(('remove', e))),
               'removeMember': ((str,), None, lambda self, n: calls.append(('unstation', n))),
@@ -64,7 +65,8 @@ group = Group(role='owner', status='ready', message='Сервер групи п�
               requests=[], pilots=[{'callsign': 'Ухилянт', 'owner': True, 'email': 'o@example.com', 'stations': 1}],
               members=[{'callsign': 'Ухилянт', 'role': 'owner', 'stationName': 'протидія', 'nodeId': 'n0'}],
               wireguardState='bad', wireguardText='…', inCloud=False, cloudRole='owner', canManage=True,
-              cloudMessage='', cameras=[], cameraNotes=[], leaveView=leave_view('owner'), leaving=False, leaveError='')
+              cloudMessage='', cameras=[], cameraNotes=[], accessTaken=[], waitingStations=[], leaveView=leave_view('owner'),
+              leaving=False, leaveError='')
 hub = Hub(state='ready', message='', reach=CLOSED, canInstall=False, groupReach={}, turnKey='',
           turnHelpUrl='https://example.test/README_UA.md')
 
@@ -143,7 +145,7 @@ assert ('ask', '') in calls, 'the cloud is asked whose the group is now'
 # Whose the group is in the cloud decides, not this PC: a member's station whose account was given the group.
 def given(me, **more):
     record = {'name': 'Захід', 'me': me, 'hub': {'account': 'a'}, 'members': [
-        {'id': 'a', 'callsign': 'Ухилянт', 'role': 'admin', 'since': 1}, {'id': 'b', 'callsign': 'Орел', 'role': 'owner', 'since': 2},
+        {'id': 'a', 'callsign': 'Ухилянт', 'role': 'pilot', 'since': 1}, {'id': 'b', 'callsign': 'Орел', 'role': 'owner', 'since': 2},
         {'id': 'c', 'callsign': 'Грім', 'role': 'pilot', 'since': 3}]}
     return dict(record, role=next(m['role'] for m in record['members'] if m['id'] == me), **more)
 def text(name):
@@ -153,7 +155,7 @@ account.set(mode='member')
 group.set(role='member', leaveView=leave_view('member', given('b')))
 assert text('accountLeaveStart') == 'Вийти з сервера…' and find('groupDeleteStart').property('visible') is True
 QMetaObject.invokeMethod(find('accountLeaveStart'), 'clicked')
-assert 'її власником стане Ухилянт (адмін)' in text('accountLeaveText'), text('accountLeaveText')
+assert 'її власником стане Ухилянт. ' in text('accountLeaveText'), text('accountLeaveText')
 QMetaObject.invokeMethod(find('accountLeaveConfirm'), 'clicked')
 assert calls.count('leave') == 2 and 'deleteall' not in calls
 QMetaObject.invokeMethod(find('groupDeleteStart'), 'clicked')
@@ -201,19 +203,20 @@ assert find('groupNetStatus').property('text') == '✓ Дрони з’єдну�
 assert find('groupNetDetail').property('visible') is True
 # The window is as tall as its content.
 assert 200 < panel.property('wantedHeight') < 700, panel.property('wantedHeight')
-# The group in the cloud (plan step 3): roles, an admin made in one press, the group handed over only after two «так»,
-# a pilot removed only after a question; a pilot's station shows no management.
+# The group in the cloud: its owner and its members, no other roles (owner 2026-12-23). The group is handed over only
+# after two «так», a person loses access after one question, a PC in one press; a member's station shows no management.
 group.set(inCloud=True, inviteCode='UH-ABCD-EFGH-JKLM', pilots=[
-    {'id': 'a' * 32, 'callsign': 'Ухилянт', 'roleText': 'власник', 'role': 'owner', 'owner': True, 'me': True,
-     'email': 'o@example.com', 'stations': 1, 'removable': False, 'canRole': False, 'canHandOver': False},
-    {'id': 'b' * 32, 'callsign': 'Орел', 'roleText': 'пілот', 'role': 'pilot', 'owner': False, 'me': False,
-     'email': 'p@example.com', 'stations': 1, 'removable': True, 'canRole': True, 'canHandOver': True}],
-    members=[{'callsign': 'Ухилянт', 'role': 'owner', 'stationName': 'протидія', 'nodeId': 'n0', 'removable': True},
-             {'callsign': 'Орел', 'role': 'pilot', 'stationName': 'Ноут', 'nodeId': 'n1', 'removable': True}],
+    {'id': 'a' * 32, 'callsign': 'Ухилянт', 'owner': True, 'me': True,
+     'email': 'o@example.com', 'stations': 1, 'removable': False, 'canHandOver': False},
+    {'id': 'b' * 32, 'callsign': 'Орел', 'owner': False, 'me': False,
+     'email': 'p@example.com', 'stations': 1, 'removable': True, 'canHandOver': True}],
+    members=[{'callsign': 'Ухилянт', 'role': 'owner', 'stationName': 'протидія', 'nodeId': 'n0', 'removable': True, 'own': True},
+             {'callsign': 'Орел', 'role': 'pilot', 'stationName': 'Ноут', 'nodeId': 'n1', 'removable': True, 'own': False}],
     cloudMessage='Немає зв’язку з хмарою: група працює з копією на цьому ПК. Зміни дійдуть, коли буде інтернет.')
 app.processEvents()
 rows = named('pilotRow')
-assert rows == ['Ухилянт · власник (ви) · o@example.com · станцій: 1', 'Орел · пілот · p@example.com · станцій: 1'], rows
+assert rows == ['Ухилянт · власник (ви) · o@example.com · станцій: 1', 'Орел · p@example.com · станцій: 1'], rows
+assert not any('адмін' in t.lower() for t in texts()), 'no roles anywhere'
 assert any(t.startswith('Немає зв’язку з хмарою') for t in named('cloudGroupMessage'))
 # The group's cameras and whose they are; one the cloud refused is said, not hidden.
 assert named('groupCamera') == [] and not any(t.startswith('Камери групи') for t in texts())
@@ -230,8 +233,26 @@ def press(name):
     app.processEvents()
     return panel.property('pressedText')
 
-assert named('pilotRole') == ['Зробити адміном'], named('pilotRole')
-assert press('pilotRole') == 'Зробити адміном' and ('role', 'b' * 32, 'admin') in calls
+# One button takes a PC's access away, at once; a person is asked about once.
+assert named('pilotRole') == [] and named('stationRemove') == ['Забрати доступ'], named('stationRemove')
+assert press('stationRemove') == 'Забрати доступ' and ('unstation', 'n1') in calls
+assert press('pilotRemove') == 'Забрати доступ' and not any(c[0] == 'remove' for c in calls if isinstance(c, tuple))
+assert any(t.startswith('Забрати доступ у Орел?') for t in texts()), texts()
+assert press('pilotRemoveConfirm') == 'Забрати доступ' and ('remove', 'p@example.com') in calls
+# «Доступ забрано»: a line per camera until each has said it is done; a PC the owner took off can be let back.
+assert named('takenStation') == [] and 'Доступ забрано' not in texts()
+group.set(accessTaken=[{'node': 'n1', 'title': 'Орел · Ноут', 'barred': True, 'lines': [
+    {'text': 'Ніс: доступ забрано ✓', 'done': True}, {'text': 'Хвіст: камера ще не вмикалась', 'done': False},
+    {'text': 'Крило: забере після посадки', 'done': False}, {'text': 'ПК групи ще не вмикався', 'done': False}]}],
+    waitingStations=[{'node': 'n2', 'title': 'Орел · Новий ноут'}])
+app.processEvents()
+assert 'Доступ забрано' in texts() and named('takenStation') == ['Орел · Ноут']
+assert [t.strip() for t in named('takenLine')] == [
+    'Ніс: доступ забрано ✓', 'Хвіст: камера ще не вмикалась', 'Крило: забере після посадки', 'ПК групи ще не вмикався']
+assert press('takenReturn') == 'Повернути доступ' and ('allow', 'n1', True) in calls
+assert named('waitingStation') == ['Орел · Новий ноут'] and 'Нові ПК чекають дозволу' in texts()
+assert press('waitingAllow') == 'Дозволити' and ('allow', 'n2', True) in calls
+assert press('waitingDecline') == 'Відхилити' and ('allow', 'n2', False) in calls
 assert press('pilotHandOver') == 'Передати групу'
 assert press('pilotHandOverConfirm') == 'Так, передати'
 assert not any(c[0] == 'owner' for c in calls if isinstance(c, tuple)), 'asked twice'
@@ -289,7 +310,7 @@ assert popup.startswith(' Popup {'), popup[:80]
 
 def record(role, hub):
     return {'name': 'Захід', 'me': 'b', 'role': role, 'hub': {'account': hub}, 'members': [
-        {'id': 'a', 'callsign': 'Ухилянт', 'role': 'admin', 'since': 1}, {'id': 'b', 'callsign': 'Орел', 'role': role, 'since': 2}]}
+        {'id': 'a', 'callsign': 'Ухилянт', 'role': 'pilot', 'since': 1}, {'id': 'b', 'callsign': 'Орел', 'role': role, 'since': 2}]}
 
 class Group(QObject):
     changed = Signal()

@@ -157,7 +157,7 @@ class CloudCameras(QObject):
         group = self._group.group
         keys = self._keys.get(device_id) or []
         cloud = next((str(c.get('id')) for c in group.get('cameras') or [] if str(c.get('id')) in keys), '')
-        if not cloud or group.get('role') not in ('owner', 'admin') or any(x.get('id') == cloud for x in self._leave):
+        if not cloud or group.get('role') != 'owner' or any(x.get('id') == cloud for x in self._leave):
             return
         self._leave.append({'gid': self._group.gid, 'id': cloud})
         self._save()
@@ -206,7 +206,7 @@ class CloudCameras(QObject):
         for leave in self._leave:
             return {'gid': leave.get('gid', ''), 'action': 'uncamera', 'body': {'camera': leave.get('id', '')}}
         version, me = int(group.get('version') or 0), group['me']
-        manager = group.get('role') in ('owner', 'admin')
+        manager = group.get('role') == 'owner'
         shown = {str(c.get('id')): c for c in group.get('cameras') or []}
         (adders, own_node), releasing = self._adders(), set(self._releasing())
         for item in self._devices.items:

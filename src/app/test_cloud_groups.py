@@ -119,7 +119,7 @@ def test_the_hub_follows_the_cloud_group_on_the_ground_only(tmp_path, monkeypatc
     assert list(on_hub) == [one['node']] and on_hub[one['node']]['wgAddress'].startswith('10.47.0.')
     hub_call = next(c for c in client.calls if c[0] == 'hub')[1]
     assert hub_call['key'] == hub.hub_key() and hub_call['addresses'] == {one['node']: on_hub[one['node']]['wgAddress']}
-    assert [p['callsign'] for p in group.pilots()] == ['Сокіл', 'Пілот0'] and group.manager
+    assert [p['callsign'] for p in group.pilots()] == ['Сокіл', 'Пілот0'] and group.owner
     client.group = a_group(one, hub_node=state.node_id)
     client.group['hub']['account'] = 'o' * 32
     group.refresh()
@@ -218,9 +218,10 @@ def test_the_group_window_uses_the_cloud_when_linked(tmp_path, monkeypatch):
     assert [r['callsign'] for r in runtime.requests] == ['Орел']
     runtime.approve('r' * 32)
     assert ('decide', {'account': 'r' * 32, 'approve': True}) in client.calls
-    runtime.setRole('0' * 32, 'admin')
+    assert not hasattr(runtime, 'setRole'), 'no roles: the owner and the members'
     runtime.handOver('0' * 32)
-    assert ('role', {'account': '0' * 32, 'role': 'admin'}) in client.calls
+    runtime.allowStation('abcdef0123', True)
+    assert ('allow', {'node': 'abcdef0123', 'approve': True}) in client.calls
     assert ('owner', {'account': '0' * 32}) in client.calls
     runtime.removePilot('p0@x.com')
     assert ('remove', {'account': '0' * 32}) in client.calls
@@ -253,7 +254,7 @@ def test_a_server_removed_from_the_list_leaves_its_cloud_group(tmp_path, monkeyp
     for mode, extra, role, action in (
         ('member', CODE, 'pilot', 'leave'),
         ('owner', 'Бета', 'owner', 'delete'),
-        ('owner', 'Гамма', 'admin', 'leave'),
+        ('owner', 'Гамма', 'pilot', 'leave'),
     ):
         assert account.createServer(mode, extra) == ''
         sid = account.lastCreatedId
@@ -434,3 +435,76 @@ def test_the_group_server_says_its_own_ssh_key_with_the_hub(tmp_path, monkeypatc
     count = len(said)
     group.refresh()
     assert len([c for c in client.calls if c[0] == 'hub']) == count, 'said once'
+
+
+def test_the_owner_sees_where_a_pc_he_took_off_is_still_let_in():
+    """«Доступ забрано»: a line per camera that asks the cloud itself, one for the group's own PC, until all is done."""
+    from cloud_groups import taken_lines
+
+    node = 'a' * 10
+    group = a_group()
+    group['passwordGen'] = 3
+    group['hub']['applied'] = 2
+    group['removed'] = [{'node': node, 'account': '0' * 32, 'at': 1000, 'gen': 3, 'name': 'Ноут', 'callsign': 'Грім'}]
+    group['cameras'] = [
+        {'id': 'c1', 'name': 'Ніс', 'meet': 'm' * 32, 'said': {'have': ['b' * 10], 'at': 1500}},
+        {'id': 'c2', 'name': 'Хвіст', 'meet': 'n' * 32, 'said': {'have': [node], 'at': 900}},
+        {'id': 'c3', 'name': 'Крило', 'meet': 'o' * 32, 'said': {'have': [node, 'b' * 10], 'at': 1500}},
+        {'id': 'c4', 'name': 'Стара', 'owner': 'x'},  # never asked the cloud itself: nothing can be said of it
+    ]
+    (row,) = taken_lines(group, now=2000)
+    assert (row['node'], row['title'], row['barred']) == (node, 'Грім · Ноут', False)
+    assert row['lines'] == [
+        {'text': 'Крило: забере після посадки', 'done': False},
+        {'text': 'Ніс: доступ забрано ✓', 'done': True},
+        {'text': 'Хвіст: камера ще не вмикалась', 'done': False},
+        {'text': 'ПК групи ще не вмикався', 'done': False},
+    ]
+    # every camera and the group's PC are done: the removal is not listed any more
+    for camera in group['cameras'][:3]:
+        camera['said'] = {'have': [], 'at': 1600}
+    group['hub']['applied'] = 3
+    assert taken_lines(group, now=2000) == []
+    # … unless the owner can still let that PC back
+    group['barred'] = [{'node': node, 'account': '0' * 32, 'at': 1000}]
+    (row,) = taken_lines(group, now=2000)
+    assert row['barred'] and all(line['done'] for line in row['lines'])
+    # a camera that is never switched on again does not keep the line for ever
+    group['barred'] = []
+    group['cameras'][1]['said'] = {'have': [node], 'at': 900}
+    assert len(taken_lines(group, now=2000)) == 1 and taken_lines(group, now=1000 + 31 * 86400) == []
+    # the PC came back and was taken off again: one row, the latest removal
+    group['removed'].append(dict(group['removed'][0], at=1700))
+    (row,) = taken_lines(group, now=2000)
+    assert [line['done'] for line in row['lines']] == [False, False, False], 'said before the second removal'
+
+
+def test_only_the_owner_is_told_and_a_waiting_pc_is_said_on_both_sides(tmp_path):
+    one = station(1)
+    group = a_group(one)
+    group['removed'] = [
+        {'node': 'a' * 10, 'account': '0' * 32, 'at': 10**10, 'gen': 5, 'name': 'Ноут', 'callsign': 'Грім'}
+    ]
+    group['passwordGen'] = 5
+    group['waiting'] = [{'node': 'b' * 10, 'account': '0' * 32, 'name': 'Новий ноут', 'at': 5}]
+    client = FakeClient(group)
+    mine = cloud(tmp_path, client)
+    mine.link('g' * 32)
+    assert [r['title'] for r in mine.taken()] == ['Грім · Ноут'] and mine.owner
+    assert mine.waiting() == [{'node': 'b' * 10, 'title': 'Пілот0 · Новий ноут'}]
+    rows = {p['callsign']: p for p in mine.pilots()}
+    assert rows['Пілот0']['removable'] and rows['Пілот0']['canHandOver'] and not rows['Сокіл']['removable']
+    assert 'roleText' not in rows['Сокіл'] and 'canRole' not in rows['Сокіл']
+    client.group = dict(group, role='pilot', me='0' * 32)
+    mine.refresh()
+    assert mine.taken() == [] and mine.waiting() == [] and not mine.owner
+    assert [(s['own'], s['removable']) for s in mine.stations()] == [(True, True)], 'only his own PC'
+    # the member's new PC: the cloud holds it until the owner says so, and the station says that
+    client.group = dict(a_group(), role='pilot', me='0' * 32)
+    client.act = lambda session, gid, action, body=None: client.calls.append((action, body)) or {'pending': True}
+    mine.this_station = lambda: dict(one)
+    mine.signed_in()
+    assert mine.message.startswith('Цей ПК чекає дозволу власника групи')
+    client.act = lambda *a: (_ for _ in ()).throw(cloud_api.CloudError('barred'))
+    mine.signed_in()
+    assert mine.message.startswith('Власник групи забрав доступ у цього ПК')
