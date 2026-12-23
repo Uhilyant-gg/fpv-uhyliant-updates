@@ -100,6 +100,7 @@ def build(rt):
                 # What came in: the presets window measures the link by it («радимо» / «канал не витягне»).
                 'kbps': details.get('kbps', 0),
                 'fps': link_monitor.fps,
+                'starved': link_doctor.starved,  # «ЗАРАЗ» never says a bare «канал добрий» over such a picture
             }
         )
         # Packets come but no picture (a new decoder waits for a full frame): ask the camera for one, every time.
@@ -133,6 +134,7 @@ def build(rt):
             'frameSize': link_monitor.frameSize,
             'latencyMs': status.get('latencyMs'),
             'verdictLevel': link_doctor.level,
+            'starved': link_doctor.starved,  # the camera sends almost empty frames (video_starved)
             'verdictCode': link_doctor.code,
             'verdictText': link_doctor.text if link_doctor.level != 'ok' else '',
             'preset': video_preset_runtime.label,
@@ -160,6 +162,9 @@ def build(rt):
         thermal_state = rt.camera_thermal.state() if getattr(rt, 'camera_thermal', None) is not None else ''
         if thermal_state:
             sample['thermal'] = thermal_state
+        if rt.camera_pip.usbTrouble:
+            sample['usbStuck'] = True  # the USB camera does not answer the drone's camera (bench 2.1.48, bug 2)
+        if thermal_state:
             sample['thermalFps'] = rt.camera_thermal.fps
             sample['thermalKbps'] = rt.camera_thermal.kbps
             # What its window really showed (bench 2.1.33: packets came, 0 frames shown, «Політ без проблем»).

@@ -183,6 +183,8 @@ class ExtraWindowsRuntime(QObject):
         self.live = False  # the flight screen shows the windows (restoreSession … suspend)
         self._thermal = None  # camera_thermal.ThermalRuntime (attach_thermal)
         self._thermal_shown = None  # what the screen was last told about camera 2 (_thermal_changed)
+        # Any other `changed` told the screen something else since: the next answer of camera 2 is told again.
+        self.changed.connect(self._forget_shown)
 
     # --- the thermal camera's own stream (camera_thermal) ---------------------------------------------
     def attach_thermal(self, thermal):
@@ -242,10 +244,16 @@ class ExtraWindowsRuntime(QObject):
         # Its tile: listed, sending or not, why. Only when what the screen shows really changed: the camera's answers
         # come every 1-3 s, each came here twice (camera_thermal.changed is also passed on as camera_pip.changed),
         # and every `changed` makes the screen read all the windows again (audit 2.1.48, P2).
-        shown = (self.windows, self.sources)
-        if shown != self._thermal_shown:
-            self._thermal_shown = shown
-            self.changed.emit()
+        try:
+            shown = (self.windows, self.sources)
+        except Exception:
+            shown = None  # cannot tell: say it, as before
+        if shown is None or shown != self._thermal_shown:
+            self.changed.emit()  # forgets what was told (_forget_shown) ...
+            self._thermal_shown = shown  # ... so it is kept only after
+
+    def _forget_shown(self):
+        self._thermal_shown = None
 
     @staticmethod
     def _empty():

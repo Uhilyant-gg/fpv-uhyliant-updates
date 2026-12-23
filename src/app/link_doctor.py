@@ -17,6 +17,7 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import link_advice
+import video_starved
 
 LOSS_WARN_PCT = 3.0
 JITTER_WARN_MS = 30.0
@@ -189,6 +190,8 @@ class LinkDoctor(QObject):
         self._probe_at = None
         self._stream = None
         self._verdict = diagnose("", False)
+        self.set_kbps = None  # () -> the bitrate the camera is set to now (video_starved.set_kbps), None: not known
+        self._starved = video_starved.StarvedWatch()
         self._internetChecked.connect(self._apply_internet)
         self._timer = QTimer(self)
         self._timer.setInterval(tick_ms)
@@ -205,6 +208,21 @@ class LinkDoctor(QObject):
     @Property(str, notify=changed)
     def text(self):
         return self._verdict["text"]
+
+    @Property(bool, notify=changed)
+    def starved(self):
+        """The camera sends full frames with almost nothing in them (video_starved)."""
+        return self._starved.starved
+
+    def _watch_starved(self, lost, now) -> bool:
+        if lost or self._stream is None or getattr(self._monitor, "cameraRestarting", False):
+            self._starved.reset()
+            return False
+        try:
+            target = self.set_kbps() if callable(self.set_kbps) else None
+        except Exception:  # noqa: BLE001 - the doctor never stops on a preset question
+            target = None
+        return self._starved.look(now, self._stream.get("kbps"), target, getattr(self._monitor, "fps", 0))
 
     @Property("QVariantMap", notify=changed)
     def details(self):
@@ -366,6 +384,8 @@ class LinkDoctor(QObject):
                 self._connections.probeSelected(device_id)
         reachable = self._camera_reachable(device_id, kind) if kind else None
         self._verdict = diagnose(kind, lost, self._stream, self._internet, reachable)
+        if self._watch_starved(lost, now) and self._verdict["level"] == "ok":
+            self._verdict = {"code": "video-starved", "level": "warning", "text": video_starved.TEXT}
         if self._starlink is not None:
             if lost and self._lost_at is None:
                 self._lost_at = now

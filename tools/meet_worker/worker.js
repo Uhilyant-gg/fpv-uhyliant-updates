@@ -37,7 +37,8 @@
 // its id can read that, so ids are not to be published.
 
 import { DurableObject } from "cloudflare:workers";
-import { accountRequest, keepMailKey, limited, sessionEmail } from "./account.js";
+import { accountRequest, keepMailKey, limited, sessionEmail, tellDevelopers } from "./account.js";
+import { backupRequest, backupWatch, restore, snapshot } from "./backup.js";
 import { licenceRequest } from "./licence.js";
 import { deleteAccount, groupRequest } from "./group.js";
 import { cameraRequest } from "./camera.js";
@@ -46,12 +47,14 @@ import { network, readsTooOften, readText } from "./limits.js";
 export { Account } from "./account.js";
 export { Licences } from "./licence.js";
 export { Groups } from "./group.js";
+export { Backup } from "./backup.js";
 
 const TTL_S = 7 * 24 * 3600;
 const MAX_TTL = 43200; // TURN credentials live at most 12 h (the station's relay asks for exactly that)
 const TURN_PER_HOUR = 30;
 const MAX_BODY = 2048;
 const ID = /^[0-9a-f]{32}$/;
+const DAILY = "43 5 * * *"; // the same text as in wrangler.toml
 
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), {
@@ -68,7 +71,28 @@ async function sha256hex(text) {
 // A lapsed record keeps only its writer's token hash ({th}): the id is never free for someone else.
 export class Where extends DurableObject {
   async raw() {
-    return (await this.ctx.storage.get("w")) || null;
+    const stored = (await this.ctx.storage.get("w")) || null;
+    if (stored) await this.keepName();
+    return stored;
+  }
+
+  // The object's own name, kept for the cloud's copy (backup.js): a restore into another Cloudflare account needs it,
+  // nothing can list names, and only a call by name knows it.
+  async keepName() {
+    const name = this.ctx.id && this.ctx.id.name;
+    if (this.named || !name) return;
+    if ((await this.ctx.storage.get("n")) !== name) await this.ctx.storage.put("n", name);
+    this.named = true;
+  }
+
+  async snapshot() {
+    return snapshot(this.ctx, "where");
+  }
+
+  async restore(data) {
+    const done = await restore(this.ctx, "where", data);
+    if (done) await this.keepName();
+    return done;
   }
 
   async read() {
@@ -99,12 +123,14 @@ export class Where extends DurableObject {
     // An unchanged record keeps its time only once a day (it lives TTL_S since then): nearly nothing is written.
     if (same && now - fresh.at < 24 * 3600) return { status: 200, body: { ok: true, ip, written: false } };
     await this.ctx.storage.put("w", { th, rec, ip, at: now });
+    await this.keepName();
     await this.ctx.storage.setAlarm(Date.now() + (TTL_S + 60) * 1000);
     return { status: 200, body: { ok: true, ip, written: true } };
   }
 
   async forget() {
     await this.ctx.storage.deleteAll();
+    this.named = false;
   }
 
   // At most `limit` hits an hour on this object (the TURN answers of one hub id, or of one caller address).
@@ -172,9 +198,10 @@ async function turnCredentials(request, env, id, ip) {
 }
 
 export default {
-  // wrangler.toml [triggers]
-  async scheduled(_event, env) {
-    await keepMailKey(env);
+  // wrangler.toml [triggers]: Mondays the Brevo key, every day the watch over the cloud's copy.
+  async scheduled(event, env) {
+    if (event && event.cron === DAILY) await backupWatch(env, tellDevelopers);
+    else await keepMailKey(env);
   },
 
   async fetch(request, env) {
@@ -182,6 +209,7 @@ export default {
     const ip = request.headers.get("cf-connecting-ip") || "";
     const net = network(ip); // what the limits count by
     if (url.pathname === "/v1/ip") return json({ ip });
+    if (url.pathname.startsWith("/v1/backup/")) return backupRequest(request, env, url);
     if (url.pathname === "/v1/account/delete") {
       if (await limited(env, net, "delete", 20)) return json({ error: "too many" }, 429);
       return deleteAccount(request, env);

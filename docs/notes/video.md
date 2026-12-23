@@ -2,6 +2,27 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- VIDEO FAULTS OF THE 2.1.48 BENCH + AUDIT V1, V2, V4, V7, V8 (2026-12-23, for 2.1.49; firmware
+  https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/83; NOTHING of it verified on a real camera).
+  BUG 1, main video at 15–50 kbit/s of ~1029 set at full frames, 0 % loss: the cause is NOT PROVEN (closed rate control in the
+  encoder). Best supported: the vendor driver makes the rate window as long as the GOP; our 30-s GOP (intra refresh) gives
+  25 000 ms, Linux's driver of the same encoder accepts 10–3000 ms, a 1-s GOP gives 1000 ms. The firmware caps it at 1000 ms
+  (mhal_vbv.py) and has a guard (uh_rate: QP ceiling + one full frame, `/tmp/uhrate`). TO PROVE IT on 2.1.48: the same
+  detailed still scene 40 min with `video0.gopSize` 1 against 30; in a collapse read `rc_records` under /sys.
+  The station (`video_starved.py`): under 20 % of the set bitrate for 5 s with frames coming = «Камера шле замало даних…», once,
+  in the verdict, the message line, the black box (`starved` each second) and the summary (never green). A black scene looks the
+  same to the station, the words say so.
+  BUG 2, USB camera silent after a restart (-71): the board has no power switch for USB. The firmware lets the device go before a
+  restart and starts the USB controller again, only disarmed (`uhusb`); the bar says «USB-камера не відповідає» until it is back.
+  BUG 3, MJPG camera 2 at ~9 fps: pictures a few ms early were refused; one busy second paused it ≥10 s. A window whose picture
+  stands still ≥2 s is dimmed and says why (any extra stream). Camera 2 against the main picture: 0–39 ms apart, median ≈6 ms.
+  OUTAGES: a decoder waits for the one before it to free the port (≤6 s), and the main player is not opened again while its
+  decoder still listens (`keepsWaiting`; packets 2 s without a picture = stuck, opened again); a full frame is asked for until the
+  player really decodes; 3000 packets forward (was 512) = a restarted camera, 512 back still is; a network error never ends the
+  relay's thread (port taken anew after 20 in a row); a video card failing on the first frame falls back to software.
+  DELAY on the bar: the agent's own measure of the chosen way every 5 s, older than 35 s in flight = no number.
+  Found, not changed: `test_video_rejoin.py::…clean_picture_back` fails on the owner's PC also without these changes.
+
 - CAMERA 2 SWAPPED: CAPTURE CARD ↔ USB CAMERA (owner 2026-12-22 «камера має працювати і з uvc і з картою захоплення, оприділяти
   автоматично»; NOT released, NOT verified on the drone; firmware fpv-uhyliant-firmware#81, station PR #884). No setting, no button.
   Firmware: his card is 534d:0021 «USB Video»; any 534d / 345f video device is a card now (they only capture), an unknown one is

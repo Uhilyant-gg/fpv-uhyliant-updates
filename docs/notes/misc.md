@@ -75,6 +75,8 @@ technical message). The old «one primary action / recovery action» rules went 
 
 Findings: `audit-2148-station.md` (S1-S18, P1-P5, L1-L18). What the code does now, and what is NOT done.
 
+- **Update sources.** `updater_engine.SOURCES` = the releases repository only (page, then raw); this repository's old
+  addresses are gone (its page still serves a stale 2.0.31).
 - **Update and rollback (S1, S14, S15, L7).** `launcher.py`: a new version is given up after 45 s without a new start stage or
   120 s in all (monotonic clock), the program and its children are ended and WAITED for, the renames are tried for 20 s;
   «rollback wanted» is written first, so a power cut ends in the old version; `app/current` missing = the previous version is put
@@ -98,8 +100,9 @@ Findings: `audit-2148-station.md` (S1-S18, P1-P5, L1-L18). What the code does no
   only; an MKV stays one file. `flight_recorder`: a write error moves the record to `…\FPV-Uhyliant\black-box-spare\<flight>`
   and the summary window says so.
 - **Screen thread (P1-P3).** `extra_windows._camera_data()` reads hand out the kept entry without copying (callers must not change
-  it; `sure=True` gives a copy); camera 2 changes are told only when `windows`/`sources` really differ; `presence` is kept for one
-  burst of questions (50 ms or until `changed`), `devices.seenAll()` is one pass.
+  it; `sure=True` gives a copy); camera 2 changes are told only when `windows`/`sources` really differ (and nothing else was told since); `devices.seenAll()` is one pass. A kept answer of `presence` was
+  tried and REMOVED: the screen reads a changed value BEFORE any Python slot of the same signal runs, so a kept answer
+  can never be forgotten in time — never cache a QML-read property and clear it from its own notify signal.
 - **Small (S13, S16, L11, L13, L16).** `json_store`: readers take the file's lock, a refused replace/read is tried 4 more times;
   `startup_harness` and the logs never stop the start on a full disk; daily copies ignore copies «from the future»;
   `startup-stages.jsonl` (2 MB), `updater.log` (512 KB), `snapshot-*.fub` (20) and `staging/failed` are cleaned; reports are read

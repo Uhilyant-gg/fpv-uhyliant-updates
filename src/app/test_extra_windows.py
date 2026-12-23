@@ -733,6 +733,14 @@ def test_camera_2_answers_that_change_nothing_do_not_make_the_screen_read_everyt
     pip.available = False
     pip.changed.emit()
     assert len(told) > first, "a real change is told at once"
+    # Told something else in between (another window moved): the next answer of camera 2 is told again, or the
+    # screen would keep what the other change showed.
+    pip.available = True
+    pip.changed.emit()
+    seen = len(told)
+    rt.changed.emit()
+    pip.changed.emit()
+    assert len(told) == seen + 2
 
 
 def test_a_file_changed_by_the_accounts_sync_or_a_restore_is_read_again(tmp_path):

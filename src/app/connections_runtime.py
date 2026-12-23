@@ -58,10 +58,11 @@ PUBLIC_EVERY_S = 60.0
 NOTE_KEEP_S = 600.0
 
 PROBE_INTERVAL_MS = 5000
+DELAY_OLD_S = 35.0  # the flight bar shows a delay at most this old, then none (a camera without our agent: 30 s)
 # At start a camera is neither online nor offline («перевіряю») until it is heard or this long passed: two knocks
 # (one at once, one 5 s later), within the 10 s search (owner D6).
 PRESENCE_WINDOW_S = 8.0
-PRESENCE_KEEP_S = 0.05  # `presence` is kept for one burst of the screen's questions (see there)
+
 UNSEEN_LONG_S = 24 * 3600  # not seen for a day longer than another camera: not «checking» at the start, «Не в мережі»
 PROBE_TIMEOUT_S = 1.5
 PUNCH_PORT = 9  # discard: the packet only opens the way, nothing answers it
@@ -208,6 +209,8 @@ class ConnectionsRuntime(QObject):
         self._statuses: dict[str, dict[str, dict]] = {}
         # device -> clock() until which it may still be «checking»; -inf once it was heard (its silence = offline).
         self._unheard_until: dict[str, float] = {}
+        # (device, host) -> the agent's own fresh delay by that way (ms) or None (startup_cameras)
+        self.agent_path_ms = lambda device_id, host: None
         self._probed_at: dict[tuple, float] = {}  # (device, kind) -> clock() of its last probe's result
         self._window_timer = QTimer(self)  # says «offline» the moment the window passes
         self._window_timer.setSingleShot(True)
@@ -239,12 +242,9 @@ class ConnectionsRuntime(QObject):
         self._auto_timer = QTimer(self)
         self._auto_timer.setInterval(link_auto.AUTO_TICK_MS)
         self._auto_timer.timeout.connect(self.auto_tick)
-        self._presence_kept = None  # (when, the answer) of `presence`, for one burst of the screen's questions
-        self.changed.connect(self._forget_presence)
         for name in ("changed", "streamsChanged"):
             signal = getattr(devices, name, None)
             if signal is not None:
-                signal.connect(self._forget_presence)
                 signal.connect(self._devices_changed)
         self._rebuild()
 
@@ -259,11 +259,6 @@ class ConnectionsRuntime(QObject):
         itself restarts or updates it and it is due back) / "offline"}. Only a real
         answer counts: its SSH or agent, or its video — never a router port proven open from outside. A camera not
         heard yet and long unseen is «offline» from the start: it never stands among the live ones."""
-        # The screen asks for this about 11 times per camera after every change; worked out once and kept for that
-        # burst (198 ms on the screen's thread with 30 saved cameras, audit 2.1.48, P3). Any `changed` forgets it.
-        kept = self._presence_kept
-        if kept is not None and 0 <= self._clock() - kept[0] < PRESENCE_KEEP_S:
-            return kept[1]
         out = {}
         unseen = self._long_unseen()
         for device_id in self._statuses:
@@ -278,11 +273,7 @@ class ConnectionsRuntime(QObject):
         if "restarting" in out.values() and not self._restart_timer.isActive():
             self._restart_told = dict(out)
             self._restart_timer.start()
-        self._presence_kept = (self._clock(), out)
         return out
-
-    def _forget_presence(self):
-        self._presence_kept = None
 
     def answerAge(self, device_id, kind) -> float:
         """Seconds since the last probe of this connection ended (it answered or not); inf when never probed. The
@@ -306,7 +297,6 @@ class ConnectionsRuntime(QObject):
         return {d for d, at in seen.items() if newest - at > UNSEEN_LONG_S}
 
     def _look_at_restarts(self):
-        self._forget_presence()  # the timer's own look: always worked out anew
         now = self.presence
         if "restarting" not in now.values():
             self._restart_timer.stop()
@@ -1877,7 +1867,21 @@ class ConnectionsRuntime(QObject):
             rtt = camera_journal.last_state(host).get("rttMs")
             self._apply_probe(device_id, kind, host, max(1, int(rtt)) if isinstance(rtt, (int, float)) else 1)
             return
+        rtt = self.agent_path_ms(device_id, host)
+        if rtt is not None:
+            self._apply_probe(device_id, kind, host, max(1, int(rtt)))
+            return
         if not force and not self._knocks.needed(host, device_id, flying=self._listening_paused):
+            entry = self._statuses[device_id][kind]
+            if (
+                self._listening_paused
+                and kind == self._selected.get(device_id)
+                and entry.get("latencyMs") is not None
+                and self._clock() - self._probed_at.get((device_id, kind), float("-inf")) > DELAY_OLD_S
+            ):
+                # In flight an old number is no number (bench 2.1.48, bug 4: 34 ms for minutes, 1-3 ms in truth).
+                self._statuses[device_id][kind] = cp.status_entry(entry["state"], None, None)
+                self.changed.emit()
             # Answered a knock less than KNOCK_KEEP_S ago, or the camera's agent answers at its other address (its
             # WireGuard / IPv6 address is then knocked only every OTHER_KNOCK_S): its status stays.
             return

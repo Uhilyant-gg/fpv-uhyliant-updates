@@ -320,3 +320,18 @@ def test_the_runtime_says_when_the_camera_cannot_and_when_the_preset_turned_it_o
     presets.fecMode = "auto"
     rt.tick()
     assert agent.pct == 0 and "чекаю відео по UDP" in rt.status["text"]
+
+
+def test_six_hundred_lost_packets_are_loss_not_a_restarted_stream():
+    """Audit 2.1.48 V4: the same limit everywhere (rtp_relay.SEQ_JUMP); a count far back is a new stream at once."""
+    import rtp_relay
+
+    assert vf.JUMP == rtp_relay.SEQ_JUMP
+    r = vf.FecReceiver()
+    r.feed(rtp(4000, 0), 0.0)
+    late = rtp(4601, 135000)
+    got = r.feed(late, 1.5) + r.poll(1.5 + 1.0)
+    assert [seq_of(p) for p, _ in got] == [4601]
+    assert r.window()["lost"] == 600
+    back = rtp(3000, 0)
+    assert r.feed(back, 2.6) == [(back, 2.6)], "never thrown away as «late»"

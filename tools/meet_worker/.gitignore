@@ -1,1 +1,5 @@
 .wrangler/
+# The key and the copies of the cloud never go into the repository (backup_tool.mjs).
+*cloud-copy-key*.json
+*.uhb
+.dev.vars

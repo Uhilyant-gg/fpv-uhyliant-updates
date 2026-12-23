@@ -1,0 +1,36 @@
+# Put into the PRIVATE repository of the copies as .github/workflows/backup.yml (backup_setup.mjs does it).
+# A failed run makes GitHub write to whoever set this schedule: that is how the owner is told.
+name: Cloud copy
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+    inputs:
+      accept_smaller:
+        description: "The cloud really is smaller now (deleted accounts or groups): keep this copy as good"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: cloud-copy
+  cancel-in-progress: false
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Take, check and keep today's copy
+        run: node backup.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BACKUP_TOKEN: ${{ secrets.BACKUP_TOKEN }}
+          MEET_URL: ${{ vars.MEET_URL }}
+          KEY_PRINT: ${{ vars.KEY_PRINT }}
+          ACCEPT_SMALLER: ${{ inputs.accept_smaller }}
