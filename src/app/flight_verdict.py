@@ -196,14 +196,36 @@ def outage_runs(samples: list[dict]) -> tuple[list[dict], dict | None, bool]:
     return runs, current, seen
 
 
+class Camera2Watch:
+    """Camera 2 stopped after it had worked (bench 2.1.49: the thermal camera died when its stream was stopped, its
+    window stood dimmed with «не надсилає: …» for the whole flight and the summary said «Політ без проблем»). The camera
+    then no longer offers the stream at all, so the sample has no «thermal» state to judge by; this remembers, per
+    camera, that its picture was seen on this station, and says «stopped» while its window is open and the camera tells
+    a fault (camera_pip.cannotWhy). A device that never gave a picture (not supported, an old firmware) is no failure
+    of the flight: its window says why."""
+
+    def __init__(self):
+        self._camera, self._worked = "", False
+
+    def look(self, camera: str, window_open: bool, shown_fps, fault: str) -> bool:
+        if camera != self._camera:
+            self._camera, self._worked = camera, False
+        if window_open and (_number(shown_fps) or 0) > 0:
+            self._worked = True
+            return False
+        return bool(self._worked and window_open and fault)
+
+
 def camera2_runs(samples: list[dict]) -> list[dict]:
-    """The seconds camera 2 (the USB device's own stream) had no picture in its open window: its stream lost, or its
-    packets came and the window showed no frame (bench 2.1.33). Paused by the camera for the link, closed or not there
+    """The seconds camera 2 (the USB device's own stream) had no picture in its open window: its stream lost, its
+    packets came and the window showed no frame (bench 2.1.33), or the camera could not run it any more after it had
+    worked («thermalStopped», Camera2Watch; bench 2.1.49). Paused by the camera for the link, closed or not there
     is no failure. Runs shorter than CAMERA2_MIN_S (the window opening, a reconnect) are not told."""
     runs, current = [], None
     for sample in samples:
         state, shown = sample.get("thermal"), sample.get("thermalShownFps")
         bad = shown is not None and (state == "lost" or (state == "live" and not _number(shown)))
+        bad = bad or bool(sample.get("thermalStopped"))
         # Lost, then gone altogether (its stream and window removed while the camera does not offer it): still no
         # picture until it is back (bench 2.1.36 row 16: «тривало 6 с» for 326 s).
         gone = current is not None and not state

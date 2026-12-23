@@ -416,6 +416,37 @@ def test_camera_2_without_a_picture_in_its_window_is_told_amber():
     assert [c["text"] for c in verdict["causes"]] == ["21:00 — камера 2 (USB) без картинки (тривало 1 хв 33 с)"]
 
 
+def test_camera_2_that_stopped_after_it_had_worked_is_one_calm_line():
+    """Bench 2.1.49: the thermal camera died (its stream was stopped), the camera offered no second stream any more (no
+    «thermal» state in the samples), the window stood dimmed with the reason, and the summary said «Політ без проблем»."""
+    watch = fv.Camera2Watch()
+    fault = "не надсилає: USB-пристрій ще не дає картинки: камера пробує знову сама; якщо довго — перепідключіть його"
+    samples = flight(120)
+    for i in range(120):
+        if i < 30:
+            assert not watch.look("cam", True, 25, "")
+            samples[i] = dict(samples[i], thermal="live", thermalFps=25.0, thermalShownFps=25)
+        elif watch.look("cam", True, 0, fault):
+            samples[i] = dict(samples[i], thermalStopped=True)
+    verdict = fv.build(samples, [], STARTED, 120)
+    assert verdict["level"] == "warn" and verdict["noVideoS"] == 0, "calm: amber, never red; the main video was fine"
+    assert verdict["title"] != "Політ без проблем"
+    assert [c["text"] for c in verdict["causes"]] == ["21:00 — камера 2 (USB) без картинки (тривало 1 хв 30 с)"]
+
+
+def test_camera_2_watch_blames_only_a_camera_that_had_worked_and_whose_window_is_open():
+    fault = "не надсилає: цей USB-пристрій не підтримується"
+    watch = fv.Camera2Watch()
+    assert not watch.look("cam", True, 0, fault), "never gave a picture: its window says why, the flight is not blamed"
+    assert not watch.look("cam", True, 25, "")
+    assert not watch.look("cam", True, 0, ""), "no fault told (starting, held for the link): the other lines judge it"
+    assert not watch.look("cam", False, 0, fault), "its window is closed: nothing asked"
+    assert watch.look("cam", True, 0, fault)
+    assert watch.look("cam", True, 0, fault), "remembered for the next flight of this station too"
+    assert not watch.look("other", True, 0, fault), "another camera: its own story"
+    assert not watch.look("cam", True, 12, ""), "it is back"
+
+
 def test_camera_2_opening_paused_or_closed_is_no_cause():
     samples = flight(60)
     for i in range(60):

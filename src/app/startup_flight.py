@@ -119,6 +119,10 @@ def build(rt):
             return 'off'
         return (link.get('state') or 'silent') if link.get('answering') else 'silent'
 
+    from flight_verdict import Camera2Watch
+
+    camera2_watch = Camera2Watch()
+
     def flight_sample():
         # Once a second in flight: what the station sees, for the black box.
         device_id = d.activeId
@@ -173,6 +177,15 @@ def build(rt):
             ]
             if shown:
                 sample['thermalShownFps'] = shown[0]
+        # Camera 2 worked and the camera can no longer run it (bench 2.1.49: «Політ без проблем» over a dead thermal
+        # camera): the camera offers no stream then, so the lines above say nothing.
+        thermal_open = [
+            w.get('fps', 0) for w in extra_windows.windows if w.get('open') and w.get('streamKind') == 'thermal'
+        ]
+        if camera2_watch.look(
+            device_id, bool(thermal_open), thermal_open[0] if thermal_open else 0, rt.camera_pip.cannotWhy
+        ):
+            sample['thermalStopped'] = True
         if wind_runtime.available:
             sample['windMs'] = wind_runtime.wind.get('speedMs')
             sample['windFromDeg'] = wind_runtime.wind.get('fromDeg')
