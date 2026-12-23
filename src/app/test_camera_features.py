@@ -247,3 +247,12 @@ def test_our_firmware_version_in_software_line():
     assert cf.software_text(newer) == "Uhiles 99.0.1 · новіша, ніж знає станція: оновіть станцію"
     official = cf.parse_features(answers(release=(0, LITE_RELEASE)))
     assert cf.software_text(official) == "", "another firmware: «Додати» flashes Uhiles"
+
+
+def test_a_build_that_is_no_release_is_named_as_it_reports_itself():
+    """Bench 2.1.50: «Uhiles 0.0.0» in «Обладнання» for the test build «0.0.0-dev-7378eac»."""
+    assert cf.version_words("2.1.49") == "2.1.49" and cf.version_words("0.2.0-a1261e7") == "0.2.0"
+    assert cf.version_words("0.0.0-dev-7378eac") == "пробна збірка 7378eac"
+    assert cf.version_words("0.0.0") == "пробна збірка" and cf.version_words("") == ""
+    soft = {"version": "0.0.0-dev-7378eac", "trusted": False, "update": "", "newer": False}
+    assert cf.software_text({"software": soft}) == "Uhiles пробна збірка 7378eac · не перевірена"

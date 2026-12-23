@@ -165,7 +165,7 @@ def test_the_tiles_are_four_numbers_in_a_row():
         ("Кадри", "29,7 к/с"),
         ("Затримка", "16 мс"),
     ]
-    assert tiles[1]["hint"] == "2 обриви"
+    assert tiles[1]["hint"] == "зв’язок зникав 2 рази"
     assert fv.lower_first("GPS втрачено") == "GPS втрачено" and fv.lower_first("Starlink: x") == "Starlink: x"
     assert fv.lower_first("Камера гаряча") == "камера гаряча"
     assert fv.times_word(1) == "1 раз" and fv.times_word(5) == "5 разів" and fv.times_word(12) == "12 разів"
@@ -718,3 +718,12 @@ def test_the_picture_settling_after_the_stations_own_restart_is_part_of_it():
     ]
     samples[330] = dict(samples[330], lossPct=4.0, frozenMs=400, hiddenFrames=9)
     assert fv.build(samples, events, STARTED, 480)["level"] == "warn", "a real pause later still counts"
+
+
+def test_the_tile_counts_the_breaks_as_the_line_under_it_does():
+    """Bench 2.1.50: «5 обривів» on the tile and «Зв’язок зникав 4 рази» under it for one flight (one of the five
+    stretches without a picture was the station's own restart of the camera)."""
+    summary = {"durationS": 3000, "lostS": 80, "outages": 5, "breaks": 4}
+    assert fv.tiles(summary)[1]["hint"] == "зв’язок зникав 4 рази"
+    assert fv.tiles(dict(summary, breaks=0))[1]["hint"] == "", "only planned stretches: nothing «зникало»"
+    assert fv.tiles({"durationS": 60, "lostS": 0, "outages": 0, "breaks": 0})[1]["hint"] == ""

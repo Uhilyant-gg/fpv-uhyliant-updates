@@ -706,6 +706,8 @@ def build(rt):
     d.deviceForgotten.connect(second_camera.forget)
     connections.usbVideoRead.connect(second_camera.look)
     camera_pip.answered.connect(second_camera.look_pip)
+    camera_pip.remembers = second_camera.had  # the flight bar says when a camera 2 this drone had is not there
+    second_camera.changed.connect(camera_pip.changed)
     from camera_thermal import ThermalRuntime
 
     # The USB camera's own stream (owner 2026-12-16): its own window (extra_windows) and its own file beside the

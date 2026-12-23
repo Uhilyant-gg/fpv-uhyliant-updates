@@ -44,6 +44,11 @@ NO_PIP_S = 300.0  # a firmware without the USB camera (404) is asked again only 
 # came back 5 min after an in-flight reboot): a 404 this soon is «not ready yet», asked again every PIP_RETRY_S.
 PIP_BOOT_S = 60.0
 PIP_RETRY_S = 3.0
+# A 404 from a camera that started long ago (bench 2.1.50, proven by the flight's black box: the camera's video program
+# was started anew, its first answer 9 s later was 404, and camera 2 was not asked for the next 301 s): asked again
+# after these pauses, each ask costs the camera one local request; after the last one every NO_PIP_S as before. A good
+# answer or a camera that is back starts the row anew.
+PIP_RETRY_STEPS = (3.0, 6.0, 12.0, 24.0, 48.0, 96.0)
 STATION_KEYS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 SAVED_KEYS = ("preset", "dev")  # what the station keeps per camera and gives back
 PRESETS = ("auto", "min", "bal", "max")
@@ -116,6 +121,30 @@ USB_DEAF = {
     USB_AIR: (USB_AIR_TEXT, USB_AIR_TODO),
     USB_LATER: (USB_LATER_TEXT, USB_LATER_TODO),
 }
+# Camera 2 of the flown drone is not there (owner 2026-12-23, bench 2.1.50: the flight bar said «Усе працює» and its
+# button vanished without a word). The flight bar's ONE message, amber, never red: the main video flies the drone. Facts
+# only, no order to the pilot.
+LOST_GONE = "gone"  # the camera says no USB video device is plugged in
+LOST_SILENT = "silent"  # the camera does not answer about its USB camera (its video program restarts)
+LOST_TEXT = {
+    USB_STUCK: "Камера 2 не відповідає · камера дрона пробує повернути її",
+    USB_AIR: "Камера 2 не відповідає · камера дрона пробує повернути її",
+    USB_LATER: "Камера 2 не відповідає · повернеться після посадки або перезапуску її живлення",
+    USB_POWER: "Камера 2 не відповідає · повернеться після перезапуску її живлення",
+    LOST_GONE: "Камеру 2 не видно · дрон не бачить її USB-плату",
+    LOST_SILENT: "Камера 2: чекаю відповіді камери дрона",
+}
+# The same in its window and its button's hint, after «не надсилає: ».
+LOST_WHY = {
+    USB_STUCK: "USB-камера не відповідає, камера дрона пробує повернути її",
+    USB_AIR: "USB-камера не відповідає, камера дрона пробує повернути її",
+    USB_LATER: "USB-камера не відповідає, повернеться після посадки або перезапуску її живлення",
+    USB_POWER: "USB-камера не відповідає, повернеться після перезапуску її живлення",
+    LOST_GONE: "дрон не бачить її USB-плату",
+    LOST_SILENT: "камера дрона ще не відповіла про неї",
+}
+LOST_SURE_S = 8.0  # «not seen» / «no answer» must hold this long (second_camera.SURE_S); a deaf device is said at once
+USB_BOOT_S = 40.0  # a camera that started a moment ago may not have its USB devices up yet (second_camera.BOOT_S)
 NAME_MAX = 24
 CAMERA_LABEL = "Камера 2"  # the side panel's name when the device has none of its own
 SILENT_S = 15.0  # the camera says it sends, nothing comes for this long: «не доходить» (no fallback)
@@ -264,6 +293,10 @@ class CameraPip(QObject):
         self._shown = False  # its window is open on the flight screen (extra_windows)
         self._flown = ""  # the camera flown at the last look (its flight's end holds its USB stream)
         self._composed_off: set[str] = set()  # older firmware told once to stop composing (enabled=0)
+        self._refused: dict[str, int] = {}  # camera -> 404 answers in a row past its start (PIP_RETRY_STEPS)
+        self.remembers = None  # second_camera.had: camera id -> this drone had a camera 2 (kept across restarts)
+        self._lost = ""  # why the flown drone's camera 2 is not there, once it is sure (LOST_TEXT's key)
+        self._lost_since = None  # since when it is not there
         self._got.connect(self._take)
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
@@ -279,6 +312,61 @@ class CameraPip(QObject):
     def available(self):
         """Our firmware answers and a USB video device is plugged into the camera: «Камера 2 · USB» is listed."""
         return bool(self._state and self._usb().get("present"))
+
+    def _known(self, camera) -> bool:
+        """This drone had a camera 2: seen since the station started, or remembered (second_camera)."""
+        if not camera:
+            return False
+        if camera in self._had_usb:
+            return True
+        try:
+            return bool(callable(self.remembers) and self.remembers(camera))
+        except Exception:  # noqa: BLE001 - a memory that cannot be read is no camera 2
+            return False
+
+    @Property(bool, notify=changed)
+    def listed(self):
+        """«Камера 2 · USB» keeps its button and window: it is there, or the flown drone had one and it is gone, deaf or
+        not answered about (its button dimmed, the reason in its hint and window) — it never vanishes without a word."""
+        return self.available or (self._flying(self._camera) and self._known(self._camera))
+
+    def _lost_code(self) -> str:
+        camera = self._camera
+        if self.available or not self._flying(camera) or not self._known(camera):
+            return ""
+        state = self._state
+        if state is None:
+            return LOST_SILENT
+        if state.get("error") in USB_DEAF:
+            return state["error"]
+        if self._usb().get("present") is False:
+            uptime = self._uptime(camera)
+            return "" if uptime is not None and uptime < USB_BOOT_S else LOST_GONE
+        return ""
+
+    def _judge_lost(self) -> bool:
+        """One look at «camera 2 is not there»; True = what the pilot is told changed."""
+        code, now = self._lost_code(), self._clock()
+        if not code:
+            self._lost_since = None
+        elif self._lost_since is None:
+            self._lost_since = now
+        sure = code in USB_DEAF or (code != "" and now - self._lost_since >= LOST_SURE_S)
+        shown = code if sure else ""
+        if shown == self._lost:
+            return False
+        self._lost = shown
+        return True
+
+    @Property(str, notify=changed)
+    def lostText(self):
+        """The flight bar's amber message while the flown drone's camera 2 is not there; "" when it is, or was never."""
+        return LOST_TEXT.get(self._lost, "")
+
+    @Property(str, notify=changed)
+    def lostWhy(self):
+        """The same for its window and its button's hint."""
+        return "не надсилає: " + LOST_WHY[self._lost] if self._lost in LOST_WHY else ""
 
     @Property(bool, notify=changed)
     def noDevice(self):
@@ -454,7 +542,9 @@ class CameraPip(QObject):
     def cannotWhy(self):
         """Why no picture will come (an unsupported device, a fault, an old firmware): camera 2's open window says it too,
         it was only black (bench 2.1.46, a USB camera with MJPG only). "" when it sends, waits, rests or starts."""
-        if not self.available or self.sending:
+        if not self.available:
+            return self.lostWhy
+        if self.sending:
             return ""
         if not self.supported:
             return "не надсилає: " + (problem_text(self._state or {}) or "цей USB-пристрій не підтримується")
@@ -474,7 +564,9 @@ class CameraPip(QObject):
     @Property(str, notify=changed)
     def notSendingWhy(self):
         """Why the camera does not send it now (the tile's hint), "" while it sends."""
-        if not self.available or self.sending:
+        if not self.available:
+            return self.lostWhy
+        if self.sending:
             return ""
         if self.cannotWhy:
             return self.cannotWhy
@@ -644,6 +736,8 @@ class CameraPip(QObject):
 
     @Slot()
     def refresh(self):
+        if self._judge_lost():
+            self.changed.emit()  # «not there» became sure between two answers
         if self._busy or self._polling:
             return
         target = self._target()
@@ -690,14 +784,31 @@ class CameraPip(QObject):
             self._up_at[camera] = self._clock()
         return camera, host
 
+    def _uptime(self, camera):
+        """How long the camera runs (s), by its agent's figures; None = not known."""
+        report_for = getattr(self._agent, "report_for", None)  # the agent's figures for this camera only
+        report = report_for(camera) if callable(report_for) else None
+        uptime = report.get("uptimeS") if isinstance(report, dict) else None
+        return uptime if isinstance(uptime, (int, float)) else None
+
     def _booting(self, camera) -> bool:
         """The camera or its agent started a moment ago: its pip may not answer yet (a 404 is no «old firmware»)."""
         if self._clock() - self._up_at.get(camera, -1e9) < PIP_BOOT_S:
             return True
-        report_for = getattr(self._agent, "report_for", None)  # the agent's figures for this camera only
-        report = report_for(camera) if callable(report_for) else None
-        uptime = report.get("uptimeS") if isinstance(report, dict) else None
-        return isinstance(uptime, (int, float)) and uptime < PIP_BOOT_S
+        uptime = self._uptime(camera)
+        return uptime is not None and uptime < PIP_BOOT_S
+
+    def _retry_after_404(self, camera) -> float:
+        """When a camera that answered 404 is asked again: every PIP_RETRY_S while it starts; past that the video
+        program may have been started anew (it answers 404 until its USB part is up), so a few more asks with growing
+        pauses, then «a firmware without it»: every NO_PIP_S."""
+        if self._booting(camera):
+            return PIP_RETRY_S
+        tries = self._refused.get(camera, 0)
+        if tries >= len(PIP_RETRY_STEPS):
+            return NO_PIP_S
+        self._refused[camera] = tries + 1
+        return PIP_RETRY_STEPS[tries]
 
     @Slot(str, "QVariantMap")
     def cameraEvent(self, kind, data):
@@ -705,6 +816,7 @@ class CameraPip(QObject):
         if kind != "back":
             return
         self._absent.clear()
+        self._refused.clear()
         self._asked_at = -1e9
         QTimer.singleShot(0, self.refresh)
 
@@ -853,13 +965,15 @@ class CameraPip(QObject):
         if camera != self._camera:
             return
         if state is not None and state.get("httpStatus") == 404:
-            # Just started: asked again in PIP_RETRY_S; else a firmware without it, asked again in NO_PIP_S.
-            retry = PIP_RETRY_S if self._booting(camera) else NO_PIP_S
+            # Just started: asked again in PIP_RETRY_S; its video program started anew: a few asks with growing pauses;
+            # else a firmware without it, asked again in NO_PIP_S.
+            retry = self._retry_after_404(camera)
             self._absent[camera] = self._clock() - NO_PIP_S + retry
             state = None
             self._state = None
             if was_busy:
                 self._message = message
+            self._judge_lost()
             self.changed.emit()
             return
         if state is not None:
@@ -868,6 +982,7 @@ class CameraPip(QObject):
             self._state = state
             self._message = ""
             self._misses = 0
+            self._refused.pop(camera, None)
             if self.available:
                 self._had_usb.add(camera)
             if camera not in self._synced and camera in self._saved:
@@ -885,6 +1000,7 @@ class CameraPip(QObject):
                     break
                 step(camera)
             if self._busy:
+                self._judge_lost()
                 self.changed.emit()
                 return
         elif was_busy:
@@ -897,4 +1013,5 @@ class CameraPip(QObject):
             if self._misses >= 3:
                 self._state = None
                 self._synced.discard(camera)
+        self._judge_lost()
         self.changed.emit()

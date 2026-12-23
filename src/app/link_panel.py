@@ -5,6 +5,11 @@ a second (link_panel_runtime.py), it sends nothing to the drone.
 Red only for (a) no fresh picture and (b) commands not reaching the drone. Yellow = clearly worse than this link's own
 normal (learnt in the first seconds) held for a few seconds, or a delay over a fixed ceiling. A colour holds at least
 HOLD_S and changes only on a steady change. No setting: the station decides.
+
+The cause decides the place of the red mark (owner 2026-12-23, bench 2.1.50: he switched his radio off and the red went
+to «Зв’язок»): the PC's own radio, the flight controller and the camera itself are «Обладнання»; the path between the PC
+and the camera (packets, tunnel, Starlink) is «Зв’язок». Still one cause = one red place: ``places`` gives each of the
+two buttons its own colour, the cause's place the red one.
 """
 
 from __future__ import annotations
@@ -56,6 +61,14 @@ TEXT_BREAKS = "Відео з перебоями"
 TEXT_COMMANDS_LATE = "Команди запізнюються"
 TEXT_COMMANDS_LOST = "Команди губляться"
 
+# Why a channel is red → whose it is. Commands: camera_agent.command_watch()'s «lostWhy»; anything else (the camera's
+# agent in hold / failsafe, its answers late) is the path. Video: what link_doctor found («videoWhy»); until it names
+# the camera itself, a standing picture is the path's.
+WHY_RADIO = "пульт не відповідає"
+CONTROL_CAUSE = {WHY_RADIO: "radio", "польотник не бере команди": "fc", "камера перезапустилась": "camera"}
+VIDEO_CAUSE = {"camera-silent": "camera", "camera-service": "camera"}  # the camera answers and sends no video
+PLACE = {"radio": "hardware", "fc": "hardware", "camera": "hardware", "link": "link"}
+
 
 def _message(level, text, detail=""):
     return {"level": level, "text": text, "detail": detail}
@@ -70,6 +83,7 @@ class _Channel:
         self.red_start = None
         self.red_end = -1e9
         self.red_seconds = 0
+        self.cause = "link"  # of the red: «radio», «fc», «camera» or «link» (PLACE); kept until the red is gone
         self._clear_from = None
         self.new_normal()
 
@@ -203,6 +217,7 @@ class LinkPanel:
             ch.learn(now, {"ms": ms, "fps": fps, "loss": loss})
         if ch.red(now, frozen):
             if frozen:
+                ch.cause = VIDEO_CAUSE.get(s.get("videoWhy") or "", "link")
                 ch.red_seconds = max(1, int(max(age or 0, now - ch.red_start)))
                 ch.window.clear()
             ch.set(now, "bad")
@@ -246,6 +261,7 @@ class LinkPanel:
             ch.learn(now, {"ms": ms})
         if ch.red(now, lost):
             if lost:
+                ch.cause = CONTROL_CAUSE.get(s.get("lostWhy") or "", "link")
                 ch.red_seconds = max(1, int(max(silent, now - ch.red_start)))
                 ch.window.clear()
             ch.set(now, "bad")
@@ -278,7 +294,11 @@ class LinkPanel:
         if c.level == "bad":
             if lost:
                 there = " · відео є" if v.level in ("ok", "warn") else ""
-                out.append(_message("bad", f"Команди не доходять {c.red_seconds} с · {self._why_lost(s)}{there}"))
+                if c.cause == "radio":  # the cause first: it is this PC's own radio, not the link
+                    text = f"Пульт не відповідає {c.red_seconds} с · команди не доходять{there}"
+                else:
+                    text = f"Команди не доходять {c.red_seconds} с · {self._why_lost(s)}{there}"
+                out.append(_message("bad", text))
             else:
                 out.append(_message("bad", f"Команди не доходили {c.red_seconds} с · знову доходять"))
         if v.level == "bad":
@@ -312,8 +332,18 @@ class LinkPanel:
             "share": share,
         }
 
+    def _places(self) -> dict:
+        """The colour of each of the two buttons: a red goes to its cause's place, the rest is the path's."""
+        out = {"link": "off", "hardware": "off"}
+        for ch in (self.video, self.controls):
+            place = PLACE[ch.cause] if ch.level == "bad" else "link"
+            if RANK[ch.level] > RANK[out[place]]:
+                out[place] = ch.level
+        return out
+
     def update(self, now: float, s: dict) -> dict:
-        """One look: {controls, video, line, message, other, videoRed, controlsRed, sound}."""
+        """One look: {controls, video, line, message, other, videoRed, controlsRed, videoCause, controlsCause, places,
+        sound}."""
         if self._started is None:
             self._started = now
         late = self._last is not None and now - self._last > LATE_TICK_S
@@ -347,5 +377,8 @@ class LinkPanel:
             "other": messages[1:],
             "videoRed": self.video.level == "bad",
             "controlsRed": self.controls.level == "bad",
+            "videoCause": self.video.cause if self.video.level == "bad" else "",
+            "controlsCause": self.controls.cause if self.controls.level == "bad" else "",
+            "places": self._places(),
             "sound": sound,
         }

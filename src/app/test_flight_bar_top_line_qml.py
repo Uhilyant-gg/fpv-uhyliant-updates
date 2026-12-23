@@ -33,6 +33,11 @@ words = Words(details={'hasStream': True, 'kbps': 4200, 'lossPct': 0.0}, text=''
 alerts = Alerts(active=False, level='warning', text='', alerts=[], telemetrySeen=True, linkQualitySeen=False)
 thresholds = Thresholds(alertThresholds={'showLink': 1}, osdEnabled=True)
 Agent = make('Agent', {'enabled': bool})  # the station holds ARM itself: the chip was red for this event
+# camera_pip: a camera 2 this drone had is not there (lostText), bench 2.1.50
+Pip = make('Pip', {'lostText': str, 'lagging': bool, 'usbTrouble': str, 'usbTroubleTodo': str, 'noDevice': bool})
+pip = Pip(lostText='', lagging=False, usbTrouble='', usbTroubleTodo='', noDevice=False)
+props['cameraPip'] = pip
+ctx.setContextProperty('cameraPip', pip)
 model = LinkPanel()
 linked = Model(state={}, sound=True)
 for name, obj in (('linkMonitor', monitor), ('linkDoctor', words), ('flightAlerts', alerts), ('station', thresholds),
@@ -141,7 +146,7 @@ def lines():
     out = out.toVariant() if hasattr(out, 'toVariant') else out
     return [(m['level'], m['text']) for m in out]
 # The link window's button is yellow for a yellow link.
-linked._v['state'] = dict(linked._v['state'], line='warn'); linked.changed.emit(); settle()
+linked._v['state'] = dict(linked._v['state'], line='warn', places={'link': 'warn', 'hardware': 'off'}); linked.changed.emit(); settle()
 assert part('flightBarLinkOpen').property('level') == 'attention', (lines(), part('flightBarLinkOpen').property('level'))
 good()
 # A ban of its own (never a low battery: that one blocks nothing, owner 2026-12-21) is a message there: red while the station holds ARM.
@@ -157,6 +162,41 @@ emit(props['armBlock'], reason='', zone='')
 settle()
 assert told() == 'Усе працює', told()
 assert red_texts() == ['● REC'], red_texts()  # buttons' own red, always
+
+# The cause decides the place (owner 2026-12-23, bench 2.1.50: he switched his radio off and the red went to «Зв’язок»):
+# this PC's radio is hardware. One red place: the message names the radio, «Обладнання» is red, «Зв’язок» stays green.
+ANTENNA = '\ueccb'
+run_model(4, lostWhy='пульт не відповідає'); settle()
+assert told().startswith('Пульт не відповідає') and told().endswith('команди не доходять · відео є'), told()
+assert value('flightBarLinkControls') == 'немає' and value('flightBarLinkVideo') == '95 мс'
+assert part('flightBarLine').property('color').name() == RED
+assert part('flightBarHardware').property('level') == 'problem', part('flightBarHardware').property('level')
+assert part('flightBarHardware').property('value') == told()
+assert part('flightBarLinkOpen').property('level') == 'ready', part('flightBarLinkOpen').property('level')
+assert ANTENNA not in red_texts() and 'немає' in red_texts() and told() in red_texts(), red_texts()
+assert places() == calm, (calm, places())
+if os.environ.get('UH_TOPBAR_SHOT'):
+    win.grabWindow().save(os.environ['UH_TOPBAR_SHOT'] + '-radio.png')
+good()
+assert told() == 'Усе працює' and part('flightBarHardware').property('level') != 'problem', told()
+
+# A camera 2 this drone had went deaf or left the bus (bench 2.1.50: «Усе працює», a green line, its button gone): one
+# amber message in the slot, never red (the main video flies the drone), gone by itself with its picture.
+DEAF = 'Камера 2 не відповідає · камера дрона пробує повернути її'
+emit(pip, lostText=DEAF); settle()
+assert told() == DEAF and lines() == [('warn', DEAF)], lines()
+assert part('messageLineText').property('color').name() == QColor(bar.property('amber')).name()
+assert part('flightBarLine').property('color').name() == QColor(bar.property('green')).name(), 'the line is the link\'s'
+assert part('flightBarLinkOpen').property('level') == 'ready' and red_texts() == ['● REC'], red_texts()
+assert places() == calm, (calm, places())
+if os.environ.get('UH_TOPBAR_SHOT'):
+    win.grabWindow().save(os.environ['UH_TOPBAR_SHOT'] + '-camera2.png')
+run_model(4, lostWhy='пульт не відповідає'); settle()  # a red cause: it is the one message
+assert told().startswith('Пульт не відповідає') and not any(t == DEAF for _level, t in lines()), lines()
+good()
+assert told() == DEAF
+emit(pip, lostText=''); settle()
+assert told() == 'Усе працює', told()
 
 camera_stopped()
 assert told().startswith('Картинка стоїть 2 с') and told().endswith('керування працює'), told()
@@ -228,7 +268,7 @@ def run(script, cwd=HERE):
 
 def test_one_event_one_red_place_and_nothing_moves():
     mocks = base.SCRIPT[: base.SCRIPT.index("bar = load(")]
-    imports = "from PySide6.QtCore import QPointF\nfrom PySide6.QtGui import QColor\n"
+    imports = "import os\nfrom PySide6.QtCore import QPointF\nfrom PySide6.QtGui import QColor\n"
     result = run(mocks + imports + SCENE + CHECKS)
     assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-3000:]
     assert "ok" in result.stdout
