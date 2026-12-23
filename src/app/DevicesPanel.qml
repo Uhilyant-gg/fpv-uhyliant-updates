@@ -162,7 +162,7 @@ Item {
       id: foundRect
       objectName: "foundCamera"
       required property var modelData
-      readonly property bool adding: root.addKnown && cameraAdd.deviceId === modelData.id && (["check", "confirm", "flash", "reboot", "prepare", "video", "adapter", "claim", "reset"].indexOf(cameraAdd.phase) >= 0 || modelData.onboardingState === "adding")
+      readonly property bool adding: root.addKnown && cameraAdd.deviceId === modelData.id && (["check", "confirm", "flash", "reboot", "prepare", "video", "trial", "adapter", "claim", "reset"].indexOf(cameraAdd.phase) >= 0 || modelData.onboardingState === "adding")
       Layout.fillWidth: true; implicitHeight: foundColumn.implicitHeight + 24; radius: theme.radius; color: theme.surface2; border.color: blue; border.width: 2
       RowLayout {
        anchors.fill: parent; anchors.margins: 12; spacing: 12
