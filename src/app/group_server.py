@@ -21,6 +21,7 @@ from pathlib import Path
 
 import invite_code
 from json_store import read_json, write_bytes_atomic, write_json_atomic
+from plain_names import plain_name
 
 PORT = 47600
 MAX_PENDING = 20
@@ -113,7 +114,7 @@ def norm_email(value):
 
 
 def clean(value, limit=60):
-    return ' '.join(str(value or '').split())[:limit]
+    return plain_name(value, limit)
 
 
 class SealedKeys:
@@ -774,7 +775,7 @@ class GroupServerState:
             cameras = self.data.setdefault('cameras', {})
             old = cameras.get(cid)
             stored = {k: record[k] for k in CAMERA_KEYS if k in record}
-            stored['id'] = cid
+            stored['id'], stored['name'] = cid, clean(record.get('name'))
             if old is not None:
                 adder = self._adder(old)
                 if node != adder and member.get('role') != 'owner':
@@ -957,6 +958,8 @@ class GroupServerState:
         key and public addresses. Blocks until the hub took it (the SYSTEM task, up to ~30 s)."""
         if self.member(node) is None:
             return 403, {'error': 'member'}
+        if wg_node(clean(key, 64)) != node:  # a station's place belongs to its key
+            return 403, {'error': 'key'}
         if WIREGUARD_HUB is None:
             return 503, {'error': 'hub'}
         try:
@@ -1004,7 +1007,10 @@ class GroupServerState:
 
     # --- the group in the cloud (cloud_groups, plan step 3): this hub follows the cloud's membership --------------
     def admit_station(self, node, pilot, station_name, wg_key):
-        """A station the cloud's group has approved: its place on the hub. Its address, or '' (a bad key, no hub)."""
+        """A station the cloud's group has approved: its place on the hub. Its address, or '' (a key that is not this
+        place's, no hub, another key for a station in flight: that waits until it lands)."""
+        if wg_node(wg_key) != node:
+            return ''
         with self.lock:
             if not self.ready or self.data['members'].get(node, {}).get('role') == 'owner':
                 return ''
@@ -1014,6 +1020,8 @@ class GroupServerState:
                     old['callsign'] = pilot['callsign']
                     self.save()
                 return old['wgAddress']
+            if old and old.get('wgKey') != wg_key and node in self.flying_nodes():
+                return ''
             if not self._admit(node, pilot, station_name, wg_key):
                 return ''
             return self.data['members'][node].get('wgAddress', '')

@@ -22,7 +22,7 @@ Dialog {
     Column {
         spacing: 14
         width: 420
-        Text {
+        PlainText {
             objectName: "lostConfirmText"
             width: parent.width
             text: "Камера «" + (lostConfirm.deviceName || "") + "» піде в архів як втрачена. Станція сама:\n• зупинить керування дроном через станцію;\n• запише останню точку дрона, хто й коли натиснув;\n• прибере камеру з мережі групи й перестане приймати її відео;\n• більше не підключатиметься до неї.\nПовернути камеру можна з архіву (її варто перепрошити)."
@@ -40,7 +40,7 @@ Dialog {
                     disconnectDevice();
                 homePanel.openArchive();  // the archive card says what was done
             }
-            contentItem: Text {
+            contentItem: PlainText {
                 text: parent.text
                 font: parent.font
                 color: "white"

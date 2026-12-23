@@ -86,8 +86,8 @@ Item {
         id: tabLines
         spacing: 1
         Layout.fillWidth: true
-        Text { text: tab.modelData.label; color: tab.checked ? theme.winAccentText : theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
-        Text { visible: text !== ""; text: tab.modelData.detail || ""; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideMiddle }
+        PlainText { text: tab.modelData.label; color: tab.checked ? theme.winAccentText : theme.winText; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
+        PlainText { visible: text !== ""; text: tab.modelData.detail || ""; color: theme.winText2; font.family: theme.font; font.pixelSize: 13; Layout.fillWidth: true; elide: Text.ElideMiddle }
        }
       }
      }

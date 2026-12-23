@@ -39,7 +39,7 @@ Item {
   RowLayout {
    visible: !root.inHub
    Layout.fillWidth: true
-   Text { text: "Записи відео"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
+   PlainText { text: "Записи відео"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
    Button { objectName: "recordingClose"; flat: true; Layout.preferredHeight: theme.target; text: "Закрити"; onClicked: root.closeRequested() }
   }
 
@@ -55,7 +55,7 @@ Item {
     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
     anchors.leftMargin: 11; anchors.rightMargin: 11; anchors.topMargin: 8
     spacing: 6
-    Text {
+    PlainText {
      objectName: "recordingDiskText"
      text: root.disk.text || ""
      color: root.disk.low ? theme.winWarnText : theme.winText
@@ -71,7 +71,7 @@ Item {
    }
   }
 
-  Text {
+  PlainText {
    objectName: "recordingState"
    visible: dvrRuntime.recording
    text: "● Іде запис: " + dvrRuntime.elapsedText
@@ -79,7 +79,7 @@ Item {
    Layout.fillWidth: true
   }
 
-  Text {
+  PlainText {
    visible: root.items.length === 0
    text: "Записів ще немає. Під час польоту натисніть «● REC» або F9."
    color: theme.winText2; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
@@ -97,7 +97,7 @@ Item {
    model: root.items
    ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
    section.property: "day"
-   section.delegate: Text {
+   section.delegate: PlainText {
     required property string section
     text: section
     color: theme.winText2; font.family: theme.font; font.pixelSize: 13; font.weight: Font.DemiBold
@@ -134,10 +134,10 @@ Item {
       RowLayout {
        Layout.fillWidth: true
        spacing: 8
-       Text { text: card.modelData.time; color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold }
-       Text { text: card.modelData.camera; color: theme.winText; font.family: theme.font; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+       PlainText { text: card.modelData.time; color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold }
+       PlainText { text: card.modelData.camera; color: theme.winText; font.family: theme.font; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
       }
-      Text {
+      PlainText {
        objectName: "recordingFacts"
        text: [card.preview.duration, card.modelData.size].filter(function(x) { return !!x }).join(" · ")
        color: theme.winText2; font.family: theme.font; font.pixelSize: 13
@@ -148,7 +148,7 @@ Item {
        implicitWidth: badge.implicitWidth + 12
        implicitHeight: badge.implicitHeight + 4
        color: card.modelData.breaks > 0 ? theme.winWarnBg : theme.winOkBg
-       Text {
+       PlainText {
         id: badge
         objectName: "recordingBadge"
         anchors.centerIn: parent
@@ -172,7 +172,7 @@ Item {
       hint: "Відкрити в програвачі, вибраному у Windows."
       onClicked: dvrRuntime.playRecording(card.modelData.path)
      }
-     Text { visible: card.confirming; text: "Видалити в Кошик?"; color: theme.winBadText; font.family: theme.font; font.pixelSize: 14 }
+     PlainText { visible: card.confirming; text: "Видалити в Кошик?"; color: theme.winBadText; font.family: theme.font; font.pixelSize: 14 }
      WindowButton { objectName: "recordingDeleteCancel"; visible: card.confirming; text: "Ні"; onClicked: root.confirmPath = "" }
      WindowButton {
       objectName: "recordingDelete"
@@ -190,8 +190,8 @@ Item {
    objectName: "recordingFolderRow"
    Layout.fillWidth: true
    spacing: 8
-   Text { text: "Папка відео:"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
-   Text {
+   PlainText { text: "Папка відео:"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+   PlainText {
     objectName: "recordingFolderText"
     text: dvrRuntime.folder
     color: theme.winText; font.family: theme.font; font.pixelSize: 13; elide: Text.ElideMiddle; Layout.fillWidth: true

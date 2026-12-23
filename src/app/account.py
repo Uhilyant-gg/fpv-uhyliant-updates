@@ -25,6 +25,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import app_paths
+from plain_names import plain_name
 
 MAX_LEN = 40
 MIN_PASSWORD = 8
@@ -34,7 +35,7 @@ MODES = {'local': 'Локально', 'owner': 'Власний сервер', 'm
 
 
 def _clean(value):
-    return ' '.join(str(value or '').split())[:MAX_LEN]
+    return plain_name(value, MAX_LEN)
 
 
 def norm_email(value):

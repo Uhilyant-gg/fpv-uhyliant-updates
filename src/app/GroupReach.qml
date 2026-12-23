@@ -18,7 +18,7 @@ ColumnLayout {
  onVisibleChanged: if (visible) check()
  Component.onCompleted: if (visible) check()
 
- Text {
+ PlainText {
   objectName: "groupReachStatus"
   text: !root.hubKnown ? "" : root.checking ? "⏳ " + (root.reach.message || "Перевіряю, чи досяжний цей ПК з інтернету…")
     : root.ok ? "✓ Станції й дрони групи дістануться до цього ПК через інтернет: " + root.reach.message

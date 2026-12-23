@@ -4,12 +4,15 @@ name: FPV Uhyliant Stable Channel and Withdrawal
 #                      the same package, a manifest signed for the stable channel.
 #   withdraw           <version> is pulled back: it joins the signed «withdrawn» list of every channel, and a channel
 #                      that offered it goes back to its newest good build. Stations never offer or install it.
-# Nothing is built here; only manifests are signed (the same key and format as a release).
+# Nothing is built here; only manifests are signed (the same key and format as a release). The withdrawn versions are
+# also kept in releases/withdrawn.json of the releases repository, which every release reads.
+# dry_run: everything is prepared, signed, checked and committed in the runner's copy, and nothing is pushed.
 on:
   workflow_dispatch:
     inputs:
       action: {description: What to do, required: true, type: choice, options: [promote-to-stable, withdraw]}
       version: {description: 'Version (for example 2.1.37)', required: true, type: string}
+      dry_run: {description: 'Try it: do everything but publish', required: false, default: false, type: boolean}
 permissions: {contents: read}
 concurrency:
   group: release-channel
@@ -17,6 +20,7 @@ concurrency:
 env:
   ACTION: ${{ inputs.action }}
   VERSION: ${{ inputs.version }}
+  DRY_RUN: ${{ inputs.dry_run }}
 jobs:
   channel:
     runs-on: ubuntu-latest
@@ -51,5 +55,11 @@ jobs:
           git config user.name github-actions[bot]; git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           git add -A
           git commit -m "FPV Uhyliant v$VERSION: $ACTION"
+          if [ "$DRY_RUN" = true ]; then
+            echo '::notice title=Dry run::Nothing was published. What would be pushed is below.'
+            git show --stat --format='%s' HEAD
+            git push --dry-run origin HEAD:main
+            exit 0
+          fi
           # No rebase on a refusal: the manifests were made from the state cloned above; run the action again instead.
           git push origin HEAD:main

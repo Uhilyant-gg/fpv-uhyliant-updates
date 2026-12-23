@@ -1,6 +1,6 @@
 """Pure validation helpers for the release pipeline."""
 
-import hashlib, re
+import ast, hashlib, re
 from pathlib import Path
 
 VERSION_RE = re.compile(r'^\d+\.\d+\.\d+$')
@@ -58,6 +58,9 @@ RELEASE_ONLY_FILES = frozenset(
 NOTES_FOLDER = 'docs/'
 NOTES_FILE = 'CLAUDE.md'
 NOTES_TYPES = ('.md', '.png', '.jpg', '.jpeg', '.webp')  # never a script, a page or data: those are code
+# Release files that are Python: light only while nothing but their literal values changed (audit 2.1.48, R8).
+RELEASE_CODE_FILES = frozenset({'src/app/version.py', 'src/app/firmware_pin.py'})
+CODE_CHANGED = ' (code changed)'  # release_gate.changed adds such a path for them: never a release file, never a note
 LIGHT_JOB = 'release-light'
 GATE_EVENTS = frozenset({'push', 'workflow_dispatch', 'schedule'})  # main's own runs; a PR's run checks another commit
 
@@ -85,6 +88,25 @@ def light_only(paths):
     return bool(paths) and all(p in RELEASE_ONLY_FILES or is_note(p) for p in paths)
 
 
+def _skeleton(source):
+    """A module with the values of its module-level assignments blanked (their types stay); comments are not in it."""
+    tree = ast.parse(source)
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            for part in ast.walk(node.value):
+                if isinstance(part, ast.Constant):
+                    part.value = type(part.value).__name__
+    return ast.dump(tree)
+
+
+def literals_only(old, new):
+    """True when two versions of a release file differ only in assigned literal values and comments. Unreadable = no."""
+    try:
+        return _skeleton(old) == _skeleton(new)
+    except (SyntaxError, ValueError):
+        return False
+
+
 def touches_release(paths):
     """The camera firmware pin is checked then. Not for notes alone: between releases the agent is rightly ahead of it."""
     return any(p in RELEASE_ONLY_FILES for p in _clean(paths))
@@ -99,13 +121,23 @@ def verify_kind(conclusion, jobs):
     return 'light' if jobs.get(LIGHT_JOB) == 'success' else 'full'
 
 
+RED = frozenset({'failure', 'timed_out', 'startup_failure'})  # cancelled and skipped are not a verdict
+
+
 def _pending(runs):
     return [r for r in runs if r.get('status') != 'completed']
 
 
+def _red(runs):
+    return any(r.get('status') == 'completed' and r.get('conclusion') in RED for r in runs)
+
+
 def base_state(runs):
-    """This main commit's verify: 'yes' (a green FULL one), 'light' (a green light one), 'wait' (still running), 'no'."""
+    """This main commit's verify: 'red' (any completed red run), 'yes' (a green FULL one), 'light' (a green light one),
+    'wait' (still running), 'no'."""
     runs = [r for r in runs if r.get('event') in GATE_EVENTS]
+    if _red(runs):
+        return 'red'
     kinds = {r.get('kind') for r in runs}
     if 'full' in kinds:
         return 'yes'
@@ -118,7 +150,7 @@ def light_base(under):
     """Is the code of a commit already fully verified? ``under`` = the commits under it, nearest first, each as (the diff
     from it to the commit, its runs). 'yes': down to one with a green full verify there are only green light ones, and
     the WHOLE diff from it is light. 'wait': a run on that way is not finished. 'code': something else changed on that
-    way. 'no': no such commit."""
+    way. 'no': no such commit. 'red': a run of one of them is red."""
     for paths, runs in under:
         if not light_only(paths):
             return 'code'
@@ -131,12 +163,16 @@ def light_base(under):
 def gate(sha_runs, under):
     """E13 for the release commit: ('ok' | 'wait' | 'fail', reason in English for the log).
 
+    Any completed red run of the commit (a nightly or a manual one too) = fail, whatever else is green.
+
     ok   = a green full verify on the commit itself, or
            the light job is green on it AND its code is already fully verified (``light_base``: the same rule by which
            verify.yml chose the light job).
     wait = a run that could still make it ok has not finished.
-    Each run: {'event', 'status', 'kind'} (kind from verify_kind); ``under`` as in ``light_base``."""
+    Each run: {'event', 'status', 'conclusion', 'kind'} (kind from verify_kind); ``under`` as in ``light_base``."""
     sha = [r for r in sha_runs if r.get('event') in GATE_EVENTS]
+    if _red(sha):
+        return 'fail', 'a verify.yml run of the release commit is red (re-run its failed jobs first)'
     if any(r.get('kind') == 'full' for r in sha):
         return 'ok', 'full verify.yml is green on the release commit'
     light = any(r.get('kind') == 'light' for r in sha)
@@ -145,6 +181,8 @@ def gate(sha_runs, under):
         return 'ok', 'release files and notes only: light job green on it, full verify.yml green on its base'
     if _pending(sha) or base == 'wait':
         return 'wait', 'verify.yml still running'
+    if light and base == 'red':
+        return 'fail', 'a verify.yml run of the base commit is red (re-run its failed jobs first)'
     if light and base == 'code':
         return 'fail', 'only the light job ran, but the commit changes more than the release files and the notes'
     if light:

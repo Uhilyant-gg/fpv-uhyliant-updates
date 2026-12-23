@@ -19,7 +19,7 @@ const env = {
 };
 let caller = "1.1.1.1";
 async function call(method, path, body, token) {
-  const headers = { "cf-connecting-ip": caller, "x-uh-api": "2", ...(token ? { authorization: "Bearer " + token } : {}) };
+  const headers = { "cf-connecting-ip": caller, "x-uh-api": "3", ...(token ? { authorization: "Bearer " + token } : {}) };
   const response = await mod.default.fetch(
     new Request("https://m" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
     env,

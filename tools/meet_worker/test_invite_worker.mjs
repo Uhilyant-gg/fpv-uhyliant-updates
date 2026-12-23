@@ -19,7 +19,7 @@ const env = {
   DEVELOPER_EMAILS: "Dev@Example.com",
 };
 let caller = 1;
-async function call(method, path, body, token, api = "2") {
+async function call(method, path, body, token, api = "3") {
   const headers = { "cf-connecting-ip": "10.0.0." + caller, ...(api ? { "x-uh-api": api } : {}), ...(token ? { authorization: "Bearer " + token } : {}) };
   const response = await mod.default.fetch(
     new Request("https://m" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
@@ -102,9 +102,9 @@ const fresh = await post(`/v1/group/${group.id}/code`, {}, dev);
 assert.equal((await make("new@example.com", fresh.code)).register, 200);
 assert.equal((await stored.ctx.storage.get("g")).codeUses, 1, "one registration counted");
 
-// An older station (API 1-2, no «invite»): exactly as before — a listed e-mail works, others are «closed».
+// The station before (API 2, no «invite»): exactly as before — a listed e-mail works, others are «closed».
 caller += 1;
-assert.equal((await post("/v1/account/signup", { email: "other@example.com" }, undefined, "")).error, "closed");
+assert.equal((await post("/v1/account/signup", { email: "other@example.com" }, undefined, "2")).error, "closed");
 
 // An empty ACCOUNT_EMAILS keeps its meaning: anyone may register.
 env.ACCOUNT_EMAILS = "";

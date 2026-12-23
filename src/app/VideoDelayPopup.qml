@@ -26,7 +26,7 @@ Popup {
             color: videoDelay.bright ? "white" : "black"
             border.color: "#333"
         }
-        Text {
+        PlainText {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
