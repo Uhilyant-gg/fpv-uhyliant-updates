@@ -815,7 +815,8 @@ export class Groups extends DurableObject {
     const print = (x) => JSON.stringify([x.have || [], x.keys || [], x.old || 0, Boolean(x.fly)]);
     const removal = Math.max(0, ...group.removed.map((r) => r.at), ...Object.values(group.barred || {}).map((b) => b.at));
     const same = was && print(was) === print(said);
-    const less = was && !same && Boolean(was.fly) === Boolean(said.fly) && (said.old || 0) <= (was.old || 0) && holds(said).every((node) => holds(was).includes(node));
+    const less = was && !same && (Boolean(was.fly) === Boolean(said.fly) || !said.fly) && (said.old || 0) <= (was.old || 0) && holds(said).every((node) => holds(was).includes(node));
+    // holding less, or landed: kept at once (the owner's line waits for it); anything else not more often than the gap
     const changed = was && !same && (less || t - was.at >= SAID_GAP_S);
     if (!was || changed || was.at <= removal || t - was.at > SAID_AGAIN_S) {
       // after: the latest removal this word was heard after (the second alone does not tell the order)
