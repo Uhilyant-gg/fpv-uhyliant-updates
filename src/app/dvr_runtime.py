@@ -77,7 +77,14 @@ PART_S_BUILT = 60.0
 PART_S = PART_S_BUILT
 NEXT_STEADY = 5
 NEXT_WAIT_S = 15.0  # an encoder that is not steady after this long is given up; the part before goes on
-NEXT_HELD_MAX = 90  # frames kept for a starting encoder (their memory); more = it is given up the same way
+# Frames kept for a starting encoder: at most this many and this much memory (1080p YUV = 3.1 MB a frame, so about
+# 30 frames: half a second at 60 fps, a second at 30); more = the encoder is given up, the part before goes on and the
+# next part is tried a part later. Measured 2026-12-24 (owner's PC, 1080p60): 90 frames = 280 MB, and sending or
+# freeing them in one go held the screen's thread 24–36 ms; so they go to the encoder NEXT_SEND_MAX at a time and are
+# freed in the disk worker.
+NEXT_HELD_MAX = 90
+NEXT_HELD_BYTES = 96 * 1024 * 1024
+NEXT_SEND_MAX = 3
 JOIN_EXIT_S = 20.0  # closing the station waits this long for the record to become one file; else the next start joins
 JOINING_TEXT = "Запис збирається в один файл…"
 UNJOINED_KEY = "dvr/unjoined"
@@ -344,7 +351,7 @@ class DvrRuntime(QObject):
         self._options = None
         self._moving = False
         # The next part's encoder, started ahead: [pipeline, path, since, taken in a row, its first frame's time,
-        # the frames it has not taken yet].
+        # the frames it has not taken yet, their bytes].
         self._next = None
         self._sound_from_us = 0  # where the current part's sound track begins on the record's own time
         self._seen_size = 0
@@ -748,9 +755,10 @@ class DvrRuntime(QObject):
         for item in list(self._closing):
             if item[0] is pipeline:
                 self._closing.remove(item)
-                if item[1] in self._unused or not _non_empty(item[1]):
-                    self._unused.discard(item[1])
-                    _remove_quietly(item[1])
+                # Its file goes when it holds no picture; looked at and removed off the screen's thread.
+                unused, gone = item[1] in self._unused, item[1]
+                self._unused.discard(gone)
+                self._disk(lambda: _remove_quietly(gone) if unused or not _non_empty(gone) else None)
                 self._kick_join()  # the record's last earlier part is a finished file now
                 return
         self._finished(failed)
@@ -881,7 +889,10 @@ class DvrRuntime(QObject):
         if self._next is None:
             return
         pipeline, path = self._next[0], self._next[1]
+        held = self._next[5]
         self._next = None
+        if held:
+            self._disk(held.clear)  # the kept pictures are freed off the screen's thread (tens of MB)
         self._unused.add(path)
         self._close_later(pipeline, path)
         if not any(item[0] is pipeline for item in self._closing):
@@ -895,7 +906,10 @@ class DvrRuntime(QObject):
         entry = self._next
         held = entry[5]
         held.append((frame, start_us))
-        while held:
+        entry[6] += _picture_bytes(frame)
+        sent = 0
+        while held and sent < NEXT_SEND_MAX:  # a few at a time: catching up never holds the screen's thread
+            sent += 1
             try:
                 took = bool(entry[0].send(held[0][0]))
             except Exception:  # noqa: BLE001 - a broken encoder: the part before goes on
@@ -905,7 +919,8 @@ class DvrRuntime(QObject):
             if not took:
                 entry[3] = 0
                 break
-            at = held.popleft()[1]
+            gone, at = held.popleft()
+            entry[6] -= _picture_bytes(gone)
             if entry[4] is None:
                 entry[4] = at  # the part and its sound track begin with this picture
                 self._note(self._dir, self._parts + 1, at)
@@ -914,7 +929,7 @@ class DvrRuntime(QObject):
             self._next = None
             self._sound_from_us = entry[4]
             self._take(entry[0], entry[1])
-        elif len(held) > NEXT_HELD_MAX or self._clock() - entry[2] >= NEXT_WAIT_S:
+        elif len(held) > NEXT_HELD_MAX or entry[6] > NEXT_HELD_BYTES or self._clock() - entry[2] >= NEXT_WAIT_S:
             self._drop_next()
             self._part_started = self._clock()  # tried again a part later
 
@@ -927,7 +942,7 @@ class DvrRuntime(QObject):
             return  # an encoder given up on this very file is still closing: tried at the next tick
         options = dict(self._options, frame_size=self._frame_size) if self._frame_size else self._options
         try:
-            self._next = [self._open(path, options), path, self._clock(), 0, None, deque()]
+            self._next = [self._open(path, options), path, self._clock(), 0, None, deque(), 0]
         except Exception:  # noqa: BLE001 - the recording goes on in the file it has
             self._part_started = self._clock()
 
@@ -1331,6 +1346,19 @@ def _picture_size(frame):
     except (AttributeError, TypeError, ValueError):
         return ()
     return (width, height) if width > 0 and height > 0 else ()
+
+
+def _picture_bytes(frame) -> int:
+    """About how much memory the frame's picture takes (YUV 4:2:0 = 1.5 bytes a pixel, anything else counted as 4)."""
+    size = _picture_size(frame)
+    if not size:
+        return 0
+    try:
+        name = frame.pixelFormat().name
+    except AttributeError:
+        name = ""
+    light = any(word in name for word in ("YUV420", "NV12", "NV21", "YV12", "IMC"))
+    return size[0] * size[1] * 3 // 2 if light else size[0] * size[1] * 4
 
 
 def _non_empty(path: Path) -> bool:

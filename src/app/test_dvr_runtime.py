@@ -876,7 +876,12 @@ def test_a_part_holds_every_frame_from_its_first_one_even_while_its_encoder_star
     assert not first.stopped and len(second.frames) == 1 and len(runtime._next[5]) == 8
     second.accept = True
     frame()
-    assert len(second.frames) == 10 and first.stopped, "the frames that waited went in, then it took over"
+    assert (
+        len(second.frames) == 1 + dvr_runtime.NEXT_SEND_MAX and not first.stopped
+    ), "a few at a time, never all at once"
+    for _ in range(6):
+        frame()
+    assert not runtime._next and first.stopped, "the frames that waited went in, then it took over"
     for _ in range(3):
         frame()
     begins = times.index(second.frames[0])
@@ -934,6 +939,38 @@ def test_an_encoder_that_stays_stuck_after_its_first_frame_is_given_up_before_me
         sink.videoFrameChanged.emit(FakeFrame())
     assert second.stopped and runtime._next is None and not first.stopped and runtime.recording
     assert len(first.frames) == 61 + dvr_runtime.NEXT_HELD_MAX + 2
+
+
+def test_the_kept_frames_are_bounded_by_their_memory_too(make, tmp_path):
+    """1080p frames are 3 MB each: a starting encoder is given up at about 96 MB, long before 90 frames."""
+    import dvr_runtime
+
+    class Big(FakeFrame):
+        def size(self):
+            from PySide6.QtCore import QSize
+
+            return QSize(1920, 1080)
+
+        def pixelFormat(self):
+            from PySide6.QtMultimedia import QVideoFrameFormat
+
+            return QVideoFrameFormat.PixelFormat.Format_YUV420P
+
+    assert dvr_runtime._picture_bytes(Big()) == 1920 * 1080 * 3 // 2
+    runtime, sink = parts(make, tmp_path)
+    assert runtime.start()
+    first = FakePipeline.instances[0]
+    fly(runtime, sink, 61, finish=False)
+    second = FakePipeline.instances[1]
+    second.accept = False
+    most = dvr_runtime.NEXT_HELD_BYTES // (1920 * 1080 * 3 // 2)
+    assert most < 40
+    for index in range(most + 2):
+        runtime.clock.value += 0.01
+        sink.videoFrameChanged.emit(Big())
+        assert (runtime._next is None) == (index >= most), index
+    assert second.stopped and not first.stopped and runtime.recording
+    assert len(first.frames) == 61 + most + 2, "the part before took every frame meanwhile"
 
 
 def test_stopping_while_the_next_part_starts_leaves_no_half_part(make, tmp_path):

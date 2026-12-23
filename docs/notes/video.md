@@ -629,7 +629,7 @@ path in flight on every PC, not proven anywhere.
   the record until it is whole. Why 60 s: a cut loses a minute at most; every seam runs a second encoder for under a second.
 - The seam (no frame twice, none lost, nothing re-encoded): the next part's encoder is started ahead and gets the same
   frames as the part before. Qt refuses frames while an encoder starts (8 frames on CI's Linux): those frames are KEPT
-  (`_offer_next`, at most `NEXT_HELD_MAX` = 90) and sent in order with their own times, so a part holds every frame from
+  (`_offer_next`, at most 90 frames and 96 MB) and sent in order, 3 at a time, with their own times, so a part holds every frame from
   its first one, which is a key frame. The join keeps of the part before only the frames older than the next part's first
   frame and goes on from that key frame. Later parts keep the picture size of the record's first frame (a size change in
   flight would make parts that cannot be joined).
@@ -660,6 +660,16 @@ path in flight on every PC, not proven anywhere.
 **Measured** (owner's PC, 2026-12-24): 20 parts of 61 s, 1080p30, 12 Mbit/s with sound = 1838 MB joined to one 1807 MB
 file of 1201 s in 6.2 s at background priority (3.9 s at normal). Real encoder (`h264_mf`): key frame every 1.4 s, no
 B-frames, no refused frame at a seam here.
+**Seam cost** (owner's PC, 2026-12-24, real Qt recorder, 1080p frames through `QVideoSink` + `LatestFrame`, 5 min, 23
+seams, against one file): longest screen-thread stall at a seam 12.0 ms at 60 fps and 6.9 ms at 30 fps (none over 20 ms;
+the only long stall, 120–150 ms, is the START of any record, with or without parts); no display frame dropped or late;
+every frame taken is in the file (17991 / 17991); record's code per frame 0.06 ms at a seam against 0.04 ms; the encoder's
+CPU about doubles for the 0.15 s of a seam (337 % of one core against 183 % at 60 fps; this PC encodes in software, a GPU
+encoder is not measured); +250 MB of memory for a moment. A second encoder that starts slowly (5 s) or never: the part goes
+on, no frame lost; the 24–36 ms stall found there is fixed (kept frames bounded to 96 MB, sent 3 at a time, freed off the
+screen's thread): 6 ms after. An encoder that is always too slow to start = the record stays one part (as unsafe as 2.1.48),
+silently. Windows' media engine opens the joined file, gives the right length and decodes pictures at every seam; the
+player by eye is the ground check.
 **Tests:** `test_dvr_join.py` (seam by frame times and pictures, sound through seams, interrupted join, timeout, crash,
 no room, disk full while joining, failed check, B-frames, sizes, headers), `test_dvr_runtime.py` (the end of the file),
 `test_dvr_recording_qt.py::test_real_parts_joined_are_one_file_with_every_frame_once_at_its_time` (real encoder and join).
