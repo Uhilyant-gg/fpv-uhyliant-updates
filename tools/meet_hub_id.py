@@ -14,9 +14,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-HUB_PUB = (
-    Path(os.environ.get('ProgramData') or r'C:\ProgramData') / 'FPV-Uhyliant' / 'wireguard' / 'request' / 'hub.pub'
-)
+_WG = Path(os.environ.get('ProgramData') or r'C:\ProgramData') / 'FPV-Uhyliant' / 'wireguard'
+# «state» since the direct tunnels (the SYSTEM task's own folder); «request» on a station set up before them.
+HUB_PUB = _WG / 'state' / 'hub.pub' if (_WG / 'state' / 'hub.pub').is_file() else _WG / 'request' / 'hub.pub'
 
 
 def hub_id(public_key: str) -> str:

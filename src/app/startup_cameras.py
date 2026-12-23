@@ -194,6 +194,9 @@ def build(rt):
         armed = (telemetry.telemetry or {}).get('armed')
         return True if armed is None and rt.account.inFlight else armed
 
+    # A changed tunnel address re-creates the Windows tunnel (seconds without any link): never while a drone is flown.
+    wireguard_hub.flying = lambda: bool(armed_or_unknown_in_flight()) or bool(rt.account.inFlight)
+
     from camera_touch import CameraTouch
 
     # «May this camera be touched?»: this drone, the group's flights, the notes of every station on the camera itself.

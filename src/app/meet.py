@@ -224,7 +224,7 @@ class Client:
                 error = exc
         raise error
 
-    def _call(self, method, path, body=None, token=""):
+    def _call(self, method, path, body=None, token="", limit=8192):
         from version import VERSION
 
         headers = {"User-Agent": "FPV-Uhyliant/" + VERSION, "Accept": "application/json"}
@@ -237,7 +237,7 @@ class Client:
         request = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
         try:
             with self._open(request, timeout=TIMEOUT_S) as response:
-                return response.status, json.loads(response.read(8192) or b"{}")
+                return response.status, json.loads(response.read(limit) or b"{}")
         except urllib.error.HTTPError as error:
             return error.code, {}
         except (OSError, ValueError):
@@ -266,6 +266,15 @@ class Client:
         status, body = self._call("POST", f"/v1/turn/{record_id}", {"ttl": int(ttl)} if ttl else {}, token)
         ice = body.get("iceServers") if status == 200 and isinstance(body, dict) else None
         return status, (ice if isinstance(ice, dict) else None)
+
+    def look(self, box_id: str, secret: str, body: dict) -> tuple[int, dict | None]:
+        """The mailbox of the direct tunnels (tools/meet_worker/box.js): this device's record left for the ids it
+        wants, their letters read, in one call. (status, {ip, letters: [{from, rec, ip, at}]} or None); 403 = the id
+        is not the one this secret and key give, 0 = the worker not reached."""
+        if not ID.fullmatch(str(box_id or "")):
+            return 404, None
+        status, answer = self._call("POST", f"/v1/look/{box_id}", body, secret, limit=65536)
+        return status, (answer if status == 200 and isinstance(answer, dict) else None)
 
     def put(self, record_id: str, token: str, record: dict) -> int:
         if not ID.fullmatch(record_id):

@@ -21,6 +21,11 @@ same way (its own key, made by SYSTEM) and joins the hub as a client (10.47.0.2�
 hub's lobby, group_client); its cameras get their addresses and the hub's key/addresses from the server; the hub
 forwards between its peers, so camera ↔ member station goes camera → hub PC → member station, and station ↔ group
 server goes over the same tunnel (10.47.0.1).
+
+Direct tunnels (plan «прямі тунелі», PR 4): beside all that, the same tunnel on EVERY station (the group's PC or a
+member's) has the station's own address on a second network (10.64.0.0/12, direct_address) and its cameras as its own
+peers (direct_tunnels): camera ↔ station with nobody in between. The tunnel always listens on 51847. Which cameras are
+in that list, and the use of the direct path for a flight, come with the camera's station list (PR 7).
 """
 
 from __future__ import annotations
@@ -70,6 +75,7 @@ STATION_PREFIX = "station:"  # the hub's peers that are member stations (not cam
 LOBBY_IP = "10.46.0.2"
 PORT = 51847
 TUNNEL = "uhhub"
+SPARE_PORTS = 7  # another station behind the same router holds 51847 outside: 51848…51854 are asked for
 KEEPALIVE_S = 15
 NET_EVERY_MS = 1000  # this PC's network looked at (LAN address, IPv6, gateway): a change = it moved
 LOST_LOOK_MS = 1000  # every camera's agent looked at (no packet): a camera that just went silent is looked for at once
@@ -461,16 +467,61 @@ if ($Msi) {
 }
 $wg = Join-Path $env:ProgramFiles 'WireGuard\wg.exe'
 if (-not (Test-Path -LiteralPath $wg)) { exit 11 }
-$base = Join-Path $env:ProgramData 'FPV-Uhyliant\wireguard'
+# The tunnel's folders. «hub»: the private key, SYSTEM and administrators only. «state»: what the task says (the public
+# key, its answer), written by SYSTEM, read by the pilot. «request»: the only one the pilot writes (public data only,
+# every line checked by the task). Rights and the owner are set whole, never added to what was there; a link anywhere
+# in the path stops the setup; a folder that administrators did not make keeps nothing: the key is made anew.
+function Set-Rights([string]$Path, [string]$Extra) {
+  $acl = New-Object System.Security.AccessControl.DirectorySecurity
+  $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)' + $Extra, [System.Security.AccessControl.AccessControlSections]'Owner, Group, Access')
+  [System.IO.Directory]::SetAccessControl($Path, $acl)
+}
+function Clear-Folder([string]$Path, [string[]]$Keep) {
+  foreach ($e in [System.IO.Directory]::GetFileSystemEntries($Path)) {
+    if ($Keep -contains [System.IO.Path]::GetFileName($e)) { continue }
+    $a = [System.IO.File]::GetAttributes($e)
+    if ($a -band [System.IO.FileAttributes]::Directory) {
+      if (-not ($a -band [System.IO.FileAttributes]::ReparsePoint)) { Clear-Folder $e @() }
+      [System.IO.Directory]::Delete($e)
+    } else {
+      [System.IO.File]::SetAttributes($e, [System.IO.FileAttributes]::Normal)
+      [System.IO.File]::Delete($e)
+    }
+  }
+}
+$root = Join-Path $env:ProgramData 'FPV-Uhyliant'
+$base = Join-Path $root 'wireguard'
 $hub = Join-Path $base 'hub'
+$st = Join-Path $base 'state'
 $req = Join-Path $base 'request'
-New-Item -ItemType Directory -Force -Path $hub, $req | Out-Null
-# The hub's private key: SYSTEM and administrators only. The station writes only public data into «request».
-& icacls $hub /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
-& icacls $req /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "*${UserSid}:(OI)(CI)M" | Out-Null
+$read = "(A;OICI;0x1200a9;;;$UserSid)"
+$fresh = $false
+foreach ($d in @($root, $base, $hub, $st, $req)) {
+  if (Test-Path -LiteralPath $d) {
+    $a = [System.IO.File]::GetAttributes($d)
+    if (-not ($a -band [System.IO.FileAttributes]::Directory) -or ($a -band [System.IO.FileAttributes]::ReparsePoint)) { exit 17 }
+    $owner = [System.IO.Directory]::GetAccessControl($d, [System.Security.AccessControl.AccessControlSections]::Owner).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+    if (@('S-1-5-18', 'S-1-5-32-544') -notcontains $owner) { $fresh = $true }
+  } else {
+    New-Item -ItemType Directory -Path $d | Out-Null
+  }
+  if ($d -eq $hub) { Set-Rights $d '' }
+  elseif ($d -eq $req) { Set-Rights $d "(A;OICI;0x1301bf;;;$UserSid)" }
+  else { Set-Rights $d $read }
+}
+if ($fresh) { Clear-Folder $hub @(); Clear-Folder $req @() }
+Clear-Folder $st @()
+# «request» keeps only the pilot's list, and only as a plain file; what the task used to write there is gone.
+Clear-Folder $req @('peers.txt')
+$list = Join-Path $req 'peers.txt'
+if ((Test-Path -LiteralPath $list) -and ([System.IO.File]::GetAttributes($list) -band ([System.IO.FileAttributes]::ReparsePoint -bor [System.IO.FileAttributes]::Directory))) { Clear-Folder $req @() }
+# What is left inside takes the folder's rights and nothing else.
+foreach ($d in @($hub, $req)) {
+  foreach ($e in [System.IO.Directory]::GetFiles($d)) { & icacls $e /setowner '*S-1-5-32-544' /q | Out-Null; & icacls $e /reset /q | Out-Null }
+}
 $key = Join-Path $hub 'hub.key'
 if (-not (Test-Path -LiteralPath $key)) { & $wg genkey | Set-Content -NoNewline -Encoding ascii -LiteralPath $key }
-(Get-Content -Raw -LiteralPath $key).Trim() | & $wg pubkey | Set-Content -Encoding ascii -LiteralPath (Join-Path $req 'hub.pub')
+(Get-Content -Raw -LiteralPath $key).Trim() | & $wg pubkey | Set-Content -Encoding ascii -LiteralPath (Join-Path $st 'hub.pub')
 # The task's script lives where only administrators can change it.
 $prog = Join-Path $env:ProgramFiles 'FPV-Uhyliant WireGuard'
 New-Item -ItemType Directory -Force -Path $prog | Out-Null
@@ -480,78 +531,102 @@ if ((Get-FileHash -InputStream (New-Object IO.MemoryStream (,$bytes)) -Algorithm
 [IO.File]::WriteAllBytes((Join-Path $prog 'apply.ps1'), $bytes)
 Get-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard' -Direction Inbound -Protocol UDP -LocalPort 51847 -Action Allow -Profile Any | Out-Null
-# A WireGuard group: its server answers the member stations (and the lobby) over the tunnel only.
-Get-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard group' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-New-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard group' -Direction Inbound -Protocol TCP -LocalPort 47600 -RemoteAddress 10.46.0.0/15 -Action Allow -Profile Any | Out-Null
+# The group server's own port (TCP 47600) is the task's to open and close: only while this PC is a group's hub.
 $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $prog 'apply.ps1') + '"')
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
 Register-ScheduledTask -TaskName 'FPV Uhyliant WireGuard' -Action $action -Settings $settings -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
-# The pilot may start the task (nothing else): it only applies the cameras' public keys the station wrote.
+# The pilot may start the task (nothing else): it only applies the public keys the station wrote.
 $sched = New-Object -ComObject Schedule.Service
 $sched.Connect()
 $sched.GetFolder('\').GetTask('FPV Uhyliant WireGuard').SetSecurityDescriptor("D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;$UserSid)", 0)
 & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $prog 'apply.ps1')
-$state = Get-Content -Raw -LiteralPath (Join-Path $req 'state.txt') -ErrorAction SilentlyContinue
+$state = Get-Content -Raw -LiteralPath (Join-Path $st 'state.txt') -ErrorAction SilentlyContinue
 if ($state -notlike 'ok*') { exit 12 }
-Set-Content -Encoding ascii -LiteralPath (Join-Path $req 'version.txt') -Value $Version
+Set-Content -Encoding ascii -LiteralPath (Join-Path $st 'version.txt') -Value $Version
 exit 0
 """
 
-# Runs as SYSTEM (the task). Reads only «peer <key> <10.47.x.y>» lines (the hub) or one «hub <key> <endpoint>
-# <10.47.0.n>» line (a member station: a client of the group's hub); anything else stops it. A changed own address
-# (hub ↔ member) re-creates the tunnel; the hub forwards between its peers (camera ↔ member station).
+# Runs as SYSTEM (the task). Reads only the lines below from «request\peers.txt»; anything else stops it:
+#   peer <key> <10.47.x.y> [<endpoint>]   the hub's peers (cameras, member stations)       } this PC is a hub
+#   lobby <key>                           the group's lobby                                }
+#   hub <key> <endpoint> <10.47.0.n>      a member station: a client of the group's hub
+#   join <lobby private key> <hub key> <endpoint>   a station entering a group's lobby (nothing else with it)
+#   self <10.64…71.x.y>                   this station's own address on the direct network (10.64.0.0/12)
+#   cam <key> <10.72…79.x.y> [<endpoint>] a camera as this PC's own peer (direct tunnels), beside the hub's
+#   id <16 hex>                           a number used once: it only makes this list unlike the one before
+# The tunnel always listens on 51847. A changed own address (hub ↔ member, the direct one) re-creates the tunnel; the
+# hub forwards between its peers (camera ↔ member station). The answer ends with the SHA-256 of the list it was
+# made from, so the station knows the answer is to what it wrote. Get-Plan has no side effects (its tests run it).
 APPLY_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
-$base = Join-Path $env:ProgramData 'FPV-Uhyliant\wireguard'
-$hub = Join-Path $base 'hub'
-$req = Join-Path $base 'request'
-$state = Join-Path $req 'state.txt'
-try {
-  $key = (Get-Content -Raw -LiteralPath (Join-Path $hub 'hub.key')).Trim()
+#region plan
+function Get-Plan([string[]]$Lines, [string]$Key) {
   $peers = @()
+  $cams = @()
   $seen = @{}
   $client = $null
   $lobby = $null
-  $file = Join-Path $req 'peers.txt'
-  if (Test-Path -LiteralPath $file) {
-    foreach ($line in (Get-Content -LiteralPath $file -TotalCount 2000)) {
-      if (-not $line.Trim()) { continue }
-      if ($line -match '^join (?<p>[A-Za-z0-9+/]{43}=) (?<k>[A-Za-z0-9+/]{43}=) (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5})$') {
-        if ($client -or $peers.Count -or $lobby) { throw 'mixed lines' }
-        $client = @($Matches['k'], $Matches['e'], '10.46.0.2')
-        $key = $Matches['p']
-        continue
-      }
-      if ($line -match '^lobby (?<k>[A-Za-z0-9+/]{43}=)$') {
-        if ($client -or $lobby) { throw 'mixed lines' }
-        $lobby = $Matches['k']
-        continue
-      }
-      if ($line -match '^hub (?<k>[A-Za-z0-9+/]{43}=) (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5}) 10\.47\.0\.(?<c>\d{1,3})$') {
-        if ($client -or $peers.Count -or $lobby) { throw 'mixed lines' }
-        $c = [int]$Matches['c']
-        if ($c -lt 2 -or $c -gt 255) { throw 'bad address' }
-        $client = @($Matches['k'], $Matches['e'], "10.47.0.$c")
-        continue
-      }
-      if ($client) { throw 'mixed lines' }
-      if ($line -notmatch '^peer ([A-Za-z0-9+/]{43}=) 10\.47\.(\d{1,3})\.(\d{1,3})( (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5}))?$') { throw 'bad line' }
-      $a = [int]$Matches[2]; $b = [int]$Matches[3]
-      if ($a -gt 255 -or $b -gt 255 -or ($a -eq 0 -and $b -lt 2)) { throw 'bad address' }
-      if ($seen.ContainsKey($Matches[1])) { throw 'same key twice' }
-      $seen[$Matches[1]] = 1
-      $peers += , @($Matches[1], "10.47.$a.$b", $Matches['e'])
+  $self = $null
+  $join = $false
+  foreach ($line in $Lines) {
+    if (-not $line.Trim()) { continue }
+    if ($line -match '^id [0-9a-f]{16}$') { continue }
+    if ($line -match '^join (?<p>[A-Za-z0-9+/]{43}=) (?<k>[A-Za-z0-9+/]{43}=) (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5})$') {
+      if ($client -or $peers.Count -or $lobby -or $self -or $cams.Count) { throw 'mixed lines' }
+      $client = @($Matches['k'], $Matches['e'], '10.46.0.2')
+      $Key = $Matches['p']
+      $join = $true
+      continue
     }
+    if ($line -match '^lobby (?<k>[A-Za-z0-9+/]{43}=)$') {
+      if ($client -or $lobby) { throw 'mixed lines' }
+      $lobby = $Matches['k']
+      continue
+    }
+    if ($line -match '^hub (?<k>[A-Za-z0-9+/]{43}=) (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5}) 10\.47\.0\.(?<c>\d{1,3})$') {
+      if ($client -or $peers.Count -or $lobby) { throw 'mixed lines' }
+      $c = [int]$Matches['c']
+      if ($c -lt 2 -or $c -gt 255) { throw 'bad address' }
+      if ($seen.ContainsKey($Matches['k'])) { throw 'same key twice' }
+      $seen[$Matches['k']] = 1
+      $client = @($Matches['k'], $Matches['e'], "10.47.0.$c")
+      continue
+    }
+    if ($line -match '^self 10\.(?<a>\d{1,3})\.(?<b>\d{1,3})\.(?<c>\d{1,3})$') {
+      if ($self -or $join) { throw 'mixed lines' }
+      $a = [int]$Matches['a']; $b = [int]$Matches['b']; $c = [int]$Matches['c']
+      if ($a -lt 64 -or $a -gt 71 -or $b -gt 255 -or $c -gt 255 -or ($a -eq 64 -and $b -eq 0 -and $c -eq 0)) { throw 'bad address' }
+      $self = "10.$a.$b.$c"
+      continue
+    }
+    if ($line -match '^cam (?<k>[A-Za-z0-9+/]{43}=) 10\.(?<a>\d{1,3})\.(?<b>\d{1,3})\.(?<c>\d{1,3})( (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5}))?$') {
+      if ($join) { throw 'mixed lines' }
+      $a = [int]$Matches['a']; $b = [int]$Matches['b']; $c = [int]$Matches['c']
+      if ($a -lt 72 -or $a -gt 79 -or $b -gt 255 -or $c -gt 255 -or ($a -eq 79 -and $b -eq 255 -and $c -eq 255)) { throw 'bad address' }
+      if ($seen.ContainsKey($Matches['k'])) { throw 'same key twice' }
+      $seen[$Matches['k']] = 1
+      $cams += , @($Matches['k'], "10.$a.$b.$c", $Matches['e'])
+      continue
+    }
+    if ($client) { throw 'mixed lines' }
+    if ($line -notmatch '^peer ([A-Za-z0-9+/]{43}=) 10\.47\.(\d{1,3})\.(\d{1,3})( (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5}))?$') { throw 'bad line' }
+    $a = [int]$Matches[2]; $b = [int]$Matches[3]
+    if ($a -gt 255 -or $b -gt 255 -or ($a -eq 0 -and $b -lt 2)) { throw 'bad address' }
+    if ($seen.ContainsKey($Matches[1])) { throw 'same key twice' }
+    $seen[$Matches[1]] = 1
+    $peers += , @($Matches[1], "10.47.$a.$b", $Matches['e'])
   }
+  if ($cams.Count -and -not $self) { throw 'cam without self' }
   $bits = 16
+  $listen = "ListenPort = 51847`r`n"
   if ($client) {
     $address = $client[2]
     $allowed = '10.47.0.0/16'
-    if ($address -eq '10.46.0.2') { $allowed = '10.47.0.1/32'; $bits = 32 }
-    $wgconf = "[Interface]`r`nPrivateKey = $key`r`n`r`n[Peer]`r`nPublicKey = $($client[0])`r`nEndpoint = $($client[1])`r`nAllowedIPs = $allowed`r`nPersistentKeepalive = 25`r`n"
+    if ($join) { $allowed = '10.47.0.1/32'; $bits = 32; $listen = '' }
+    $wgconf = "[Interface]`r`nPrivateKey = $Key`r`n$listen`r`n[Peer]`r`nPublicKey = $($client[0])`r`nEndpoint = $($client[1])`r`nAllowedIPs = $allowed`r`nPersistentKeepalive = 25`r`n"
   } else {
     $address = '10.47.0.1'
-    $wgconf = "[Interface]`r`nPrivateKey = $key`r`nListenPort = 51847`r`n"
+    $wgconf = "[Interface]`r`nPrivateKey = $Key`r`n$listen"
     foreach ($p in $peers) {
       $wgconf += "`r`n[Peer]`r`nPublicKey = $($p[0])`r`nAllowedIPs = $($p[1])/32`r`n"
       # The rendezvous' address of a camera that does not answer: the hub sends toward it (punching both NATs).
@@ -562,18 +637,50 @@ try {
       $wgconf += "`r`n[Peer]`r`nPublicKey = $lobby`r`nAllowedIPs = 10.46.0.2/32`r`n"
     }
   }
-  $full = $wgconf.Replace("PrivateKey = $key`r`n", "PrivateKey = $key`r`nAddress = $address/$bits`r`n")
+  # This station's own cameras: each takes and sends only its own address.
+  foreach ($p in $cams) {
+    $wgconf += "`r`n[Peer]`r`nPublicKey = $($p[0])`r`nAllowedIPs = $($p[1])/32`r`n"
+    if ($p[2]) { $wgconf += "Endpoint = $($p[2])`r`nPersistentKeepalive = 15`r`n" }
+  }
+  # The direct network is the interface's own prefix: syncconf changes peers but adds no Windows route.
+  $addresses = "$address/$bits"
+  if ($self) { $addresses += ", $self/12" }
+  $full = $wgconf.Replace("PrivateKey = $Key`r`n", "PrivateKey = $Key`r`nAddress = $addresses`r`n")
+  return @{ full = $full; strip = $wgconf; mark = ("$address $self").Trim(); hub = (-not $client); count = ($peers.Count + $cams.Count) }
+}
+#endregion plan
+$base = Join-Path $env:ProgramData 'FPV-Uhyliant\wireguard'
+$hub = Join-Path $base 'hub'
+$st = Join-Path $base 'state'
+$req = Join-Path $base 'request'
+foreach ($d in @($base, $hub, $st, $req)) {
+  if ([System.IO.File]::GetAttributes($d) -band [System.IO.FileAttributes]::ReparsePoint) { exit 1 }
+}
+$state = Join-Path $st 'state.txt'
+$sum = ''
+try {
+  $key = (Get-Content -Raw -LiteralPath (Join-Path $hub 'hub.key')).Trim()
+  $file = Join-Path $req 'peers.txt'
+  $bytes = New-Object byte[] 0
+  if (Test-Path -LiteralPath $file) {
+    if ([System.IO.File]::GetAttributes($file) -band ([System.IO.FileAttributes]::ReparsePoint -bor [System.IO.FileAttributes]::Directory)) { throw 'bad list' }
+    if ((Get-Item -LiteralPath $file).Length -gt 262144) { throw 'bad list' }
+    $bytes = [System.IO.File]::ReadAllBytes($file)
+  }
+  $sum = ' ' + [System.BitConverter]::ToString([System.Security.Cryptography.SHA256]::Create().ComputeHash($bytes)).Replace('-', '').ToLower()
+  $lines = @([System.Text.Encoding]::ASCII.GetString($bytes) -split "`r?`n" | Select-Object -First 2000)
+  $plan = Get-Plan $lines $key
   $conf = Join-Path $hub 'uhhub.conf'
   $strip = Join-Path $hub 'uhhub.wg'
-  Set-Content -Encoding ascii -LiteralPath $conf -Value $full
-  Set-Content -Encoding ascii -LiteralPath $strip -Value $wgconf
+  Set-Content -Encoding ascii -LiteralPath $conf -Value $plan.full
+  Set-Content -Encoding ascii -LiteralPath $strip -Value $plan.strip
   $exe = Join-Path $env:ProgramFiles 'WireGuard\wireguard.exe'
   $wg = Join-Path $env:ProgramFiles 'WireGuard\wg.exe'
   $mark = Join-Path $hub 'address.txt'
   $old = '10.47.0.1'
   if (Test-Path -LiteralPath $mark) { $old = (Get-Content -Raw -LiteralPath $mark).Trim() }
   $svc = Get-Service -Name 'WireGuardTunnel$uhhub' -ErrorAction SilentlyContinue
-  if ($svc -and $old -ne $address) {
+  if ($svc -and $old -ne $plan.mark) {
     & $exe /uninstalltunnelservice uhhub
     for ($i = 0; $i -lt 40; $i++) {
       if (-not (Get-Service -Name 'WireGuardTunnel$uhhub' -ErrorAction SilentlyContinue)) { break }
@@ -593,17 +700,23 @@ try {
     & $wg syncconf uhhub $strip
     if ($LASTEXITCODE -ne 0) { throw 'syncconf failed' }
   }
-  Set-Content -Encoding ascii -LiteralPath $mark -Value $address
-  if (-not $client) {
+  Set-Content -Encoding ascii -LiteralPath $mark -Value $plan.mark
+  # A WireGuard group: its server answers the member stations (and the lobby) over the tunnel only, and only while
+  # this PC is a hub.
+  $rule = Get-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard group' -ErrorAction SilentlyContinue
+  if ($plan.hub) {
+    if (-not $rule) { New-NetFirewallRule -DisplayName 'FPV Uhyliant WireGuard group' -Direction Inbound -Protocol TCP -LocalPort 47600 -RemoteAddress 10.46.0.0/15 -Action Allow -Profile Any | Out-Null }
     for ($i = 0; $i -lt 20; $i++) {
       if (Get-NetIPInterface -InterfaceAlias uhhub -AddressFamily IPv4 -ErrorAction SilentlyContinue) { break }
       Start-Sleep -Milliseconds 500
     }
     Set-NetIPInterface -InterfaceAlias uhhub -AddressFamily IPv4 -Forwarding Enabled
+  } elseif ($rule) {
+    $rule | Remove-NetFirewallRule
   }
-  "ok $($peers.Count)" | Set-Content -Encoding ascii -LiteralPath $state
+  "ok $($plan.count)$sum" | Set-Content -Encoding ascii -LiteralPath $state
 } catch {
-  ('error ' + ($_.Exception.Message -replace '\s+', ' ')) | Set-Content -Encoding ascii -LiteralPath $state
+  ('error ' + ($_.Exception.Message -replace '\s+', ' ') + $sum) | Set-Content -Encoding ascii -LiteralPath $state
 }
 """
 
@@ -624,6 +737,10 @@ SETUP_RESULTS = {
     14: ("failed", "Не вдалося визначити користувача Windows."),
     15: ("failed", "Файл налаштування змінено під час запуску — нічого не встановлено. Спробуйте ще раз."),
     16: ("failed", "Інсталятор WireGuard не має підпису WireGuard — його не запущено."),
+    17: (
+        "failed",
+        "Тека налаштувань WireGuard на цьому ПК має не той вигляд — нічого не змінено. Повідомте розробника.",
+    ),
     None: ("failed", "Не вдалося налаштувати WireGuard. Спробуйте ще раз."),
 }
 
@@ -634,19 +751,21 @@ class WindowsHub:
     def __init__(self, env=None, run=subprocess.run, sleep=time.sleep, clock=time.monotonic):
         env = os.environ if env is None else env
         self._program = Path(env.get("ProgramFiles") or r"C:\Program Files")
-        self._request = Path(env.get("ProgramData") or r"C:\ProgramData") / "FPV-Uhyliant" / "wireguard" / "request"
+        base = Path(env.get("ProgramData") or r"C:\ProgramData") / "FPV-Uhyliant" / "wireguard"
+        # «request»: the only folder the pilot writes; «state»: what the SYSTEM task says, read only here.
+        self._request, self._answers = base / "request", base / "state"
         self._run, self._sleep, self._clock = run, sleep, clock
 
     def installed(self) -> bool:
         return (
             (self._program / "WireGuard" / "wireguard.exe").is_file()
-            and (self._request / "hub.pub").is_file()
+            and (self._answers / "hub.pub").is_file()
             and self.version() == SCRIPT_VERSION
         )
 
     def version(self) -> str:
         try:
-            return (self._request / "version.txt").read_text(encoding="ascii", errors="ignore").strip()
+            return (self._answers / "version.txt").read_text(encoding="ascii", errors="ignore").strip()
         except OSError:
             return ""
 
@@ -655,19 +774,22 @@ class WindowsHub:
 
     def public_key(self) -> str:
         try:
-            key = (self._request / "hub.pub").read_text(encoding="ascii").strip()
+            key = (self._answers / "hub.pub").read_text(encoding="ascii").strip()
         except OSError:
             return ""
         return key if valid_key(key) else ""
 
     def apply(self, request_text: str) -> tuple[bool, str]:
-        """Write the cameras' public keys and start the SYSTEM task; (ok, its answer)."""
-        state = self._request / "state.txt"
+        """Write the public keys and start the SYSTEM task; (ok, its answer). The answer counts only when it ends with
+        the hash of exactly this list; a line with a number used once makes every list its own, so an older answer
+        (the station cannot delete it) is never taken for this one."""
+        state = self._answers / "state.txt"
+        data = (request_text + f"id {os.urandom(8).hex()}\n").encode("ascii", "ignore")
+        mark = " " + hashlib.sha256(data).hexdigest()
         try:
             tmp = self._request / "peers.tmp"
-            tmp.write_text(request_text, encoding="ascii")
+            tmp.write_bytes(data)
             os.replace(tmp, self._request / "peers.txt")
-            state.unlink(missing_ok=True)
         except OSError as exc:
             return False, f"request: {exc}"
         try:
@@ -688,8 +810,8 @@ class WindowsHub:
                 text = state.read_text(encoding="ascii", errors="ignore").strip()
             except OSError:
                 text = ""
-            if text:
-                return text.startswith("ok"), text
+            if text.endswith(mark):
+                return text.startswith("ok"), text[: -len(mark)]
             self._sleep(0.3)
         return False, "no answer"
 
@@ -842,6 +964,7 @@ class WireGuardHub(QObject):
         clock=time.monotonic,
         net_look=None,
         heartbeat_send=None,
+        direct=None,
     ):
         super().__init__()
         self._server = server
@@ -865,9 +988,8 @@ class WireGuardHub(QObject):
         self._relay_factory = None  # tests: (ice, camera_ip, camera_port, hub_port) -> Relay-like
         self._opener = None  # the router's port opener of the last check (its mapping given back at exit)
         self._mapped: dict | None = None
-        self._publisher = (
-            _meet.HubPublisher(client, _meet.HubToken(vault), gather or _gather, clock) if client else None
-        )
+        token = _meet.HubToken(vault)  # one secret of this station: the hub's record and its mailbox id
+        self._publisher = _meet.HubPublisher(client, token, gather or _gather, clock) if client else None
         self._finder = _meet.CameraFinder(client, clock) if client else None
         self._alive = alive or _alive
         self._hints: dict[str, str] = {}  # camera id -> the camera's address the hub sends toward (rendezvous)
@@ -877,6 +999,7 @@ class WireGuardHub(QObject):
         self._clock = clock
         # Fast return after this PC changed network (owner, 2026-12-08: video back in under 10 s): the PC's network
         # is looked at every NET_EVERY_MS; a change publishes the new place at once and looks for the cameras fast.
+        self._gather_fn = gather or _gather
         self._net_look = net_look or (lambda: (*(gather or _gather)(), _gateway()))
         self._net_seen = None
         self._net_busy = False
@@ -893,6 +1016,25 @@ class WireGuardHub(QObject):
         # hub is gone when they stop, instead of the 2-minute handshake.
         self._heartbeat_send = heartbeat_send
         self._beat_sock = None
+        # Direct tunnels: this station's own cameras (direct_tunnels) and its look into the cloud's mailbox.
+        import direct_tunnels
+
+        self.flying = lambda: False  # set by the station: a drone is flown now (the own address is never changed then)
+        self._direct_busy = False
+        self._direct = direct
+        if direct is None:
+            self._direct = direct_tunnels.Direct(
+                direct_tunnels.Book(Path(peers_path).with_name("direct-tunnels.json") if peers_path else None),
+                client,
+                token,
+                self.own_key,
+                gather or _gather,
+                lambda camera_id, ip: _agent_alive(ip),
+                lambda ip: self._alive(ip),
+                self.outside_port,
+                clock,
+            )
+        self._client_base = ""
         self._group_book = PeerBook(Path(peers_path).with_name("wireguard-group-peers.json") if peers_path else None)
         self._joined_path = Path(peers_path).with_name("wireguard-group.json") if peers_path else None
         self._joined = self._load_joined()
@@ -935,11 +1077,16 @@ class WireGuardHub(QObject):
         self._lost_timer = QTimer(self)
         self._lost_timer.setInterval(LOST_LOOK_MS)
         self._lost_timer.timeout.connect(self.lostLook)
+        self._direct_timer = QTimer(self)
+        self._direct_timer.setInterval(LOST_LOOK_MS)
+        self._direct_timer.timeout.connect(self.directTick)
         if timer:
             self._timer.start()
             QTimer.singleShot(5000, self.checkReach)
             self._beat_timer.start()
             self._net_timer.start()
+            if client is not None:
+                self._direct_timer.start()
             if self._publisher is not None:
                 self._meet_timer.start()
                 self._lost_timer.start()
@@ -1074,7 +1221,10 @@ class WireGuardHub(QObject):
 
     def remove(self, camera_id) -> bool:
         """«Втрачено» / a camera forgotten: its key off the hub (any thread; a member asks the group's server)."""
+        direct = self._direct.remove(camera_id)  # its direct peer too, on any station
         if self._member():
+            if direct:
+                self._apply_later()
             known = self._group_book.remove(camera_id)
             if not known or self._server is None:
                 return False
@@ -1085,23 +1235,122 @@ class WireGuardHub(QObject):
         if relay is not None:
             threading.Thread(target=relay.stop, name="turn-relay-stop", daemon=True).start()
         if not self._book.remove(camera_id):
+            if direct:
+                self._apply_later()
             return False
         if self._backend is not None and self._backend.installed():
             return self._apply()[0]
         return True
 
     def _apply(self):
+        """The tunnel as this station has it now: a member's place on the group's hub (when it has one), else this
+        PC's own hub; this station's direct cameras in both."""
         with self._apply_lock:
             if self._backend is None:
                 return False, "no hub"
-            self._client_text = ""
+            if self._member() and self._client_base:
+                text = self._client_base + self._direct_text()
+                done = self._backend.apply(text)
+                self._client_text = text if done and done[0] else ""
+                return done
+            self._client_text = self._client_base = ""
             text = self._book.request_text(self._lobby, dict(self._hints))
             probe = self._probe_public()
             if probe and not self._member():
                 text += f"peer {probe} {PROBE_IP}\n"
+            text += self._direct_text({p["key"] for p in self._book.items().values()} | {probe, self._lobby})
             done = self._backend.apply(text)
             self._probe_applied = probe if done and done[0] else ""
             return done
+
+    # --- direct tunnels: this station's own cameras (direct_tunnels) -------------------------------------------------
+    def _direct_text(self, skip_keys=()) -> str:
+        """The «self» and «cam» lines of the request. A camera that is this PC's hub peer already (one key is one
+        WireGuard peer) is left to the hub: camera ↔ hub PC is direct as it is."""
+        return self._direct.lines(skip_keys) if valid_key(self.own_key()) else ""
+
+    def direct_address(self) -> str:
+        """This station's own address on the direct network ("" before WireGuard is set up)."""
+        return self._direct.own_address() if valid_key(self.own_key()) else ""
+
+    def direct_box(self) -> str:
+        """This station's id in the cloud's mailbox: what a camera keeps beside this station's peer."""
+        return self._direct.box_id()
+
+    def direct_of(self, camera_id) -> str:
+        """The camera's direct address when it is this station's own peer, else ""."""
+        return self._direct.book.address_of(camera_id)
+
+    def direct_camera(self, camera_id, camera_key, box=None, n=None) -> str:
+        """The camera as this station's own peer (any thread; blocks until the tunnel took it): its direct address,
+        "" when the tunnel is not set up, did not take it, or the address clashes with another camera of this station
+        (that camera is then flown as before). ``box``: the camera's mailbox id (``uhwg status``); ``n``: the counter
+        the cloud gave after a clash."""
+        if self._backend is None or not self._backend.installed() or not valid_key(self.own_key()):
+            return ""
+        try:
+            address = self._direct.book.put(camera_id, camera_key, box, n)
+        except ValueError:
+            return ""
+        self._direct.hurry()
+        return address if self._apply()[0] else ""
+
+    def direct_own_n(self, n) -> bool:
+        """The counter of this station's own direct address (the cloud gives another after a clash). A changed
+        address re-creates the Windows tunnel, seconds without any link: refused while a drone is flown."""
+        if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 64:
+            return False
+        if n == self._direct.own_n:
+            return True
+        if self.flying():
+            return False
+        self._direct.own_n = n
+        return self._apply()[0] if self._backend is not None and self._backend.installed() else True
+
+    def outside_port(self) -> int:
+        """The UDP port the internet reaches this tunnel at: the router's own, when it gave another one (a second
+        station behind the same router), else 51847."""
+        port = self._reach.get("externalPort") if self._reach.get("map") else 0
+        return port if isinstance(port, int) and 0 < port < 65536 else PORT
+
+    @Slot()
+    def directTick(self):
+        """Every second, nearly always nothing: a look into the mailbox when one is due (direct_tunnels' pace)."""
+        if self._direct_busy or self._backend is None or self._state == "installing" or not self._direct.due():
+            return
+        if not self._backend.installed():
+            return
+        self._direct_busy = True
+
+        def work():
+            try:
+                if self._direct.tick():
+                    self._apply()
+            except Exception as error:  # noqa: BLE001 - looked at again at the next pace
+                job_faults.note("direct-tunnels", error)
+            finally:
+                self._direct_busy = False
+
+        if self._run_async:
+            self._meet_worker.submit(work)
+        else:
+            work()
+
+    @Slot(str, result=str)
+    def directReason(self, camera_id):
+        """Why a camera does not answer on the direct path, in plain words, or "" (it answers / nothing known)."""
+        if camera_id not in self._direct.silent:
+            return ""
+        if self._direct.state == "refused":
+            return "Хмара не прийняла адресу цієї станції. Повідомте розробника."
+        note = self._direct.notes.get(camera_id, "")
+        if note == "unreachable" or self._direct.state == "unreachable":
+            return "Хмара недоступна: не знаю, де зараз камера. Перевірте інтернет на ПК."
+        if note == "unknown":
+            return "Камера ще не повідомила хмарі, де вона: на дроні немає інтернету або її ще не підготовлено."
+        if note == "found":
+            return "Камеру знайдено через хмару, з’єднуюся напряму…"
+        return ""
 
     # --- the group's hub, answering its members (the group's server station; any thread) ---
     def info(self) -> dict:
@@ -1278,7 +1527,7 @@ class WireGuardHub(QObject):
         except ValueError:
             return False
         with self._apply_lock:
-            self._client_text = ""
+            self._client_text = self._client_base = ""
             return self._backend.apply(text)[0]
 
     def own_key(self) -> str:
@@ -1292,8 +1541,9 @@ class WireGuardHub(QObject):
         except (KeyError, ValueError):
             return False
         with self._apply_lock:
-            ok = self._backend is not None and self._backend.apply(text)[0]
-            self._client_text = text if ok else ""
+            full = text + self._direct_text()
+            ok = self._backend is not None and self._backend.apply(full)[0]
+            self._client_text, self._client_base = (full, text) if ok else ("", "")
         if ok:
             self._joined = {
                 "address": wg["address"],
@@ -1317,6 +1567,8 @@ class WireGuardHub(QObject):
         Blocking (the SYSTEM task, up to ~60 s): a worker thread only, never the screen's (code audit 2.1.26, C1)."""
         self._joined = {}
         self._save_joined()
+        with self._apply_lock:
+            self._client_text = self._client_base = ""
         if self._backend is not None and self._backend.installed():
             self._apply()
 
@@ -1368,6 +1620,8 @@ class WireGuardHub(QObject):
         key = self._backend.public_key()
         raw = self._server.wireguard_station(key) if valid_key(key) else None
         info = self._clean_info(raw)
+        if info and "reach" not in raw:  # the hub did not answer over the tunnel: has it moved?
+            self._look_for_hub(info["hubKey"])
         endpoint = self._server.wireguard_hub_endpoint()
         if isinstance(raw, dict) and raw.get("hub") in ("absent", "installing", "failed"):
             return dict(unreachable, state="server-setup", message=SERVER_SETUP_TEXT)
@@ -1378,14 +1632,39 @@ class WireGuardHub(QObject):
         except ValueError:
             return unreachable
         with self._apply_lock:
-            ok = text == self._client_text or self._backend.apply(text)[0]
-            self._client_text = text if ok else ""
+            full = text + self._direct_text()
+            ok = full == self._client_text or self._backend.apply(full)[0]
+            self._client_text, self._client_base = (full, text) if ok else ("", "")
         if not ok:
             return dict(unreachable, message="Хаб WireGuard групи не вдалося підключити на цьому ПК. Спробую ще раз.")
         self._joined = {k: info[k] for k in ("address", "hubKey", "endpoints", "sig", "meetHub")}
         self._joined["endpoint"] = endpoint
         self._save_joined()
         return dict(info["reach"], endpoints=info["endpoints"])
+
+    def _look_for_hub(self, hub_key):
+        """A member whose hub is silent: the hub's addresses as the rendezvous has them now (the hub publishes its
+        place there at every move). New ones go to the group's runtime, which dials them first; until now a hub
+        that moved to an address the member had never been told was lost to it for good (audit 2.1.48)."""
+        import direct_tunnels
+        import meet as _meet
+
+        found = getattr(self._server, "wireguard_hub_found", None)
+        if self._meet_client is None or found is None:
+            return
+        try:
+            lan, v6 = self._gather_fn()
+        except OSError:
+            lan, v6 = "", ""
+        kept = str(self._joined.get("meetHub") or "") if self._joined.get("hubKey") == hub_key else ""
+        for hub_id in dict.fromkeys((kept, _meet.id_for(hub_key))):  # its secret id, then the older public one
+            if not _meet.ID.fullmatch(hub_id):
+                continue
+            _status, answer = self._meet_client.get(hub_id)
+            points = [p for p in direct_tunnels.endpoints_of(answer, bool(v6), lan) if ENDPOINT.fullmatch(p)]
+            if points:
+                found(points)
+                return
 
     def _member_camera(self, camera_id, camera_key, has=None) -> str:
         if self._server is None or not self.ready():
@@ -1425,7 +1704,9 @@ class WireGuardHub(QObject):
                         return
                 self._done.emit("installing", "Налаштовую хаб WireGuard. Windows попросить дозвіл — натисніть «Так».")
                 code = self._backend.setup(target)
-                if code == 0 and self._book.items() and not self._member():
+                with self._apply_lock:
+                    self._client_text = ""  # the setup started the tunnel from the list on disk: told again
+                if code == 0 and (self._book.items() or self._direct.book.items()) and not self._member():
                     self._apply()
                 self._done.emit(*SETUP_RESULTS.get(code, SETUP_RESULTS[None]))
             except Exception as error:  # noqa: BLE001 - never left on «installing» for good (audit 2.1.48, S5)
@@ -1466,6 +1747,8 @@ class WireGuardHub(QObject):
                     if self._joined:  # was a member: this PC is a hub again
                         self._joined = {}
                         self._save_joined()
+                        with self._apply_lock:
+                            self._client_text = self._client_base = ""
                         self._apply()
                     result = self._reach_fn()
             except Exception:  # noqa: BLE001 - shown as «no internet», checked again later
@@ -1578,7 +1861,9 @@ class WireGuardHub(QObject):
 
         lan = pv.lan_address()
         gateway = station_reach.default_gateway()
-        opener = station_reach.PortOpener(pv.Upnp(), lan, gateway) if lan else None
+        own = self.own_key()
+        tag = hashlib.sha256(own.encode("ascii")).hexdigest()[:10] if valid_key(own) else ""
+        opener = station_reach.PortOpener(pv.Upnp(), lan, gateway, tag=tag, spare=SPARE_PORTS) if lan else None
         result = reachability(
             PORT, opener, pv.public_ip_https, lambda: lan, ipv6_check.pc_address, self._probe, gateway
         )
@@ -1596,7 +1881,10 @@ class WireGuardHub(QObject):
         if not mapped or opener is None:
             return False
         try:
-            return bool(opener.close(PORT, mapped.get("method", "")))
+            outside = int(mapped.get("externalPort") or PORT)
+            if outside == PORT:
+                return bool(opener.close(PORT, mapped.get("method", "")))
+            return bool(opener.close(PORT, mapped.get("method", ""), outside))
         except OSError:
             return False
 
@@ -1943,6 +2231,7 @@ class WireGuardHub(QObject):
         import meet as _meet
 
         self._fast_until = self._clock() + _meet.FAST_S
+        self._direct.hurry()
         if self._relays:
             self._drop_relays = True
         self._meet_timer.setInterval(int(_meet.FAST_EVERY_S * 1000))
@@ -1958,6 +2247,7 @@ class WireGuardHub(QObject):
         import meet as _meet
 
         self._fast_until = self._clock() + _meet.FAST_S
+        self._direct.hurry()
         self._meet_timer.setInterval(int(_meet.FAST_EVERY_S * 1000))
         self.meetTick()
         self.checkReach()
@@ -1965,18 +2255,25 @@ class WireGuardHub(QObject):
 
     @Slot()
     def heartbeat(self):
-        """One small packet to each camera through the tunnel (the hub only: a member's cameras are on the group
-        server PC's hub, which sends them). Nothing answers it; uhwg counts the bytes received."""
-        if self._member() or not self.ready():
-            return
-        for camera_id, peer in self._book.items().items():
-            if camera_id.startswith(STATION_PREFIX) or not peer.get("ip"):
-                continue
+        """One small packet to each camera through the tunnel: the hub's cameras at their hub addresses (the hub only:
+        a member's are on the group server PC's hub, which sends them) and, on every station, its own direct cameras
+        at their direct addresses. Nothing answers it; uhwg counts the bytes received from each station."""
+        targets = []
+        if not self._member() and self.ready():
+            targets = [
+                peer["ip"]
+                for camera_id, peer in self._book.items().items()
+                if not camera_id.startswith(STATION_PREFIX) and peer.get("ip")
+            ]
+        if self._backend is not None and self._state != "installing" and self._direct.book.items():
+            keys = set() if self._member() else {p["key"] for p in self._book.items().values()}
+            targets += [one["ip"] for one in self._direct.book.items().values() if one["key"] not in keys]
+        for ip in targets:
             try:
                 if self._heartbeat_send is not None:
-                    self._heartbeat_send(peer["ip"])
+                    self._heartbeat_send(ip)
                 else:
-                    self._beat(peer["ip"])
+                    self._beat(ip)
             except OSError:
                 pass
 
@@ -2092,6 +2389,13 @@ def same_place(before, seen) -> bool:
     if len(a) != 3 or len(b) != 3 or a[:2] != b[:2]:
         return False
     return not a[2] or not b[2]
+
+
+def _agent_alive(ip) -> bool:
+    """The camera's agent answered at this very address just now (camera_journal; no packet sent)."""
+    import camera_journal
+
+    return camera_journal.agent_alive(ip)
 
 
 def _alive(host, port=22, timeout=2.0) -> bool:

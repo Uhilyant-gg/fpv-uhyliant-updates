@@ -1266,6 +1266,21 @@ class GroupRuntime(QObject):
         points = list(wg.get('endpoints') or [])
         return wg.get('endpoint') if wg.get('endpoint') in points else (points[0] if points else '')
 
+    def wireguard_hub_found(self, points) -> bool:
+        """The hub's addresses as the rendezvous has them now (wireguard_hub, when the hub is silent over the tunnel):
+        the ones this station was never told are dialled first. True when there was a new one."""
+        if not self._wireguard_member():
+            return False
+        wg = dict(self._account.server_info().get('wg') or {})
+        known = [str(p) for p in wg.get('endpoints') or []]
+        fresh = [str(p) for p in points if str(p) not in known][:4]
+        if not fresh:
+            return False
+        wg['endpoints'] = (fresh + known)[:8]
+        wg['endpoint'] = fresh[0]
+        self._account.update_server(wg=wg)
+        return True
+
     # --- what QML sees -------------------------------------------------------------------------
     @Property(str, notify=changed)
     def role(self):
