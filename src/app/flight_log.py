@@ -45,7 +45,7 @@ WATCHED = {
     "lost": lambda old, new: "Відео зникло" if new else "Відео повернулося",
     "verdictText": lambda old, new: f"Причина: {new}" if new else "",
     "preset": lambda old, new: f"Пресет відео: {new}" if new else "",
-    "armed": lambda old, new: "Дрон заармлено" if new else "Дрон роззброєно",
+    "armed": lambda old, new: "Мотори увімкнено" if new else "Мотори вимкнено",
     "flightMode": lambda old, new: f"Режим польоту: {new}" if new else "",
     "recording": lambda old, new: "Почато запис відео" if new else "Запис відео зупинено",
     "starlinkObstructed": lambda old, new: "Starlink: перешкода в небі" if new else "Starlink: небо відкрите",

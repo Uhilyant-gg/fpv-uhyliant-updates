@@ -109,7 +109,7 @@ USB_STUCK_TODO = "Камера повертає її сама, поки дрон
 # device with its own power (the owner's thermal camera: its own BEC) is not restarted by the camera's plug, so the
 # true remedy is said, once and calmly, not «камера повертає її сама» for ever.
 USB_POWER = "usb-power"
-USB_POWER_TEXT = "USB-камера не відповідає: вимкніть і ввімкніть її живлення (живлення дрона)"
+USB_POWER_TEXT = "USB-камера не відповідає"
 USB_POWER_TODO = "Камера дрона спробувала все, що могла. Вимкніть і ввімкніть живлення USB-камери (або всього дрона)."
 # Deaf in flight (owner 2026-12-23: «якщо пропаде в польоті, то потрібно відновлювати теж»): the camera resets the USB
 # device's own port, a few times («usb-air»), then once a minute («usb-later»). Calm words, never an order to cut the
@@ -159,7 +159,7 @@ PROBLEMS = {
     "format": "ця USB-камера дає лише {format}: потрібна камера або карта захоплення з форматом YUYV, NV12 чи MJPG",
     # one code, three cases (firmware 2.1.50): it may still be starting, or it is started and quiet (the camera keeps it
     # started and waits; it restarts a quiet stream itself only on the ground and never for a device that dies of it)
-    "usb-stream": "USB-пристрій ще не дає картинки: камера чекає на неї; якщо довго — перезапустіть його живлення",
+    "usb-stream": "USB-пристрій ще не дає картинки: камера чекає на неї",
     "encoder": "камера не змогла запустити кодування другого відео (пробує знову кожні 30 с)",
     "venc": "камера не змогла запустити кодування другого відео",
     "stream": "камера не змогла запустити друге відео",

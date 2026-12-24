@@ -87,8 +87,8 @@ def problems(
             out.append({"label": "GPS", "text": text, "short": short, "group": "hardware", "level": "attention"})
     s = dict(starlink or {})
     if s.get("blocked") is True:
-        text = str(s.get("text") or "антена оновлюється або перезавантажується")
-        short = _fit("Starlink: " + str(s["short"]) if s.get("short") else text, "Starlink: зліт заборонено")
+        text = str(s.get("text") or "антена оновлюється або перезапускається")
+        short = _fit("Starlink: " + str(s["short"]) if s.get("short") else text, "Starlink: ARM заборонено")
         out.append({"label": "Starlink", "text": text, "short": short, "group": "starlink", "level": "problem"})
     return out
 

@@ -837,11 +837,11 @@ def test_the_camera_settings_window_shows_numbers_on_the_home_screen(tmp_path):
     agent._devices.activeId = ""  # the home screen
     agent._ensure()
     assert not agent._session and shell.ran == [], "nothing flown, no window open: no agent"
-    assert agent.healthFor("cam", True, {}) == "На зв’язку · запускаю агента камери…"
+    assert agent.healthFor("cam", True, {}) == "На зв’язку · запускаю прошивку камери…"
     agent.watchFor("cam")
     agent._ensure()
     assert agent._session and agent._device == "cam" and any("start-stop-daemon" in c for c in shell.ran)
-    assert agent.healthFor("cam", True, {}) == "На зв’язку · запускаю агента камери…", "started, not answered yet"
+    assert agent.healthFor("cam", True, {}) == "На зв’язку · запускаю прошивку камери…", "started, not answered yet"
     agent._status = {
         "tempC": 52.0,
         "cpuBusy": 18,
@@ -863,7 +863,7 @@ def test_the_camera_settings_window_shows_numbers_on_the_home_screen(tmp_path):
     assert agent.healthFor("cam2", True, {}) == "На зв’язку · цифри — лише з камери, на якій зараз політ"
     agent._status_at, agent._started_at = 1.0, 0.5  # answered once, then went silent
     agent._devices.activeId = "cam"
-    assert agent.healthFor("cam", True, {}) == "На зв’язку · агент камери не відповідає"
+    assert agent.healthFor("cam", True, {}) == "На зв’язку · прошивка камери не відповідає"
     # The ⚙ tiles: a status that is late (5 s) keeps its numbers instead of «—» (2.1.40); then silent = amber + restart.
     agent._devices.activeId = ""
     agent._status = {"tempC": 52.0, "cpuBusy": 18, "uptimeS": 400}
@@ -2992,7 +2992,7 @@ def test_the_control_switch_says_why_it_cannot_turn_on(tmp_path):
     telemetry.telemetry = {"armed": True}
     assert agent.blockReason == "чекаю, поки дрон на землі (роззброєний)"
     telemetry.telemetry = {"armed": False}
-    assert agent.blockReason == "запускаю агента камери…"
+    assert agent.blockReason == "запускаю прошивку камери…"
     agent._session, agent._device = True, "cam"  # the flown camera's agent
     assert agent.blockReason == ""
     actions.via = "joystick"
@@ -3238,8 +3238,8 @@ def test_the_config_names_the_receiver_input_and_control_is_possible_with_crsf()
     assert "rc_port=/dev/ttyS2\nrc_baud=420000\nrc_protocol=crsf\n" in conf and "control=2" in conf
     only = ca.config_text({"port": "/dev/ttyS2", "baud": 420000, "protocol": "CRSF"}, KEY, "stop", [], switchable=True)
     assert "protocol=crsf" in only and "control=1" in only and "rc_port" not in only, "a CRSF-only FC: the same port"
-    assert ca.rc_route(link) == "CRSF (ttyS2)"
-    assert ca.rc_route({"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP"}) == "MSP (ttyS3)"
+    assert ca.rc_route(link) == "CRSF"
+    assert ca.rc_route({"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP"}) == "MSP"
     assert ca.fc_conf({**link, "rc": {**RC_CRSF, "port": "/dev/ttyS2 key=0"}}) == {
         "port": "/dev/ttyS3",
         "baud": 115200,
@@ -3259,7 +3259,7 @@ def test_the_control_line_says_crsf_and_the_msp_hint_only_for_msp(tmp_path):
     agent._enabled = True
     agent._status = {"state": "active"}
     agent._status_at = time.monotonic()
-    assert "керування йде · через CRSF (ttyS3)" in agent.text
+    assert "керування йде · через CRSF" in agent.text
     telemetry.telemetry = {"armed": False, "rcChannels": [1000] * 4}
     agent._sent = [1500, 1600, 1800, 1400]
     for t in (0.0, 2.0, 4.5):
@@ -3297,7 +3297,7 @@ def test_a_receiver_input_learnt_after_the_controls_went_on_restarts_the_agent_w
     assert agent.enabled and "rc_port" not in shell.files[ca.CONF][0].decode()
     agent._fc_link.rc = RC_OTHER  # the camera's scan was read now
     agent._status = {"state": "active", "switchable": True, "uptimeS": 901}
-    assert "через MSP (ttyS2)" in agent.text, "the running agent's route, not the one it does not have yet"
+    assert "через MSP" in agent.text, "the running agent's route, not the one it does not have yet"
     assert agent.fc_ready({"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP", "rc": RC_OTHER}) == agent.fc_ready(
         {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}
     ), "the flight controller's data go on from the same port meanwhile"
@@ -3315,7 +3315,7 @@ def test_a_receiver_input_learnt_after_the_controls_went_on_restarts_the_agent_w
     assert "control=1" in conf and "rc_port=/dev/ttyS3" in conf and "rc_protocol=crsf" in conf
     assert agent.enabled and agent._fc_conf["rc"] == RC_OTHER
     agent._status, agent._status_at = {"state": "active", "switchable": True}, time.monotonic()
-    assert "через CRSF (ttyS3)" in agent.text
+    assert "через CRSF" in agent.text
     shell.ran.clear()
     agent._ensure()
     assert shell.ran == [], "once: the agent has it now"

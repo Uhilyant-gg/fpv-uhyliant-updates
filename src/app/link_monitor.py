@@ -123,7 +123,7 @@ class LinkMonitor(QObject):
 
     @Property(bool, notify=changed)
     def rebooting(self):
-        """The video is gone because the station itself restarts the camera (an update, «Перезавантажити камеру»)."""
+        """The video is gone because the station itself restarts the camera (an update, «Перезапустити камеру»)."""
         return self.lost and self._restart_s() is not None
 
     @Property(bool, notify=changed)
@@ -230,7 +230,7 @@ class LinkMonitor(QObject):
     def text(self):
         if self.lost and (since := self._restart_s()) is not None:
             left = round(REBOOT_EXPECTED_S - since)
-            return "Камера перезавантажується · " + (f"~{left} с" if left > 0 else "ще кілька секунд")
+            return "Камера перезапускається · " + (f"~{left} с" if left > 0 else "ще кілька секунд")
         if self.lost:
             return f"Зв’язок із камерою втрачено · {self.lostSeconds} с · відновлюю автоматично"
         if self.justRestored:

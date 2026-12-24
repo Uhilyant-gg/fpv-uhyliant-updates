@@ -929,7 +929,8 @@ def test_a_usb_camera_the_drone_camera_gave_up_on_gets_the_true_remedy():
     assert pip.usbTrouble == USB_STUCK_TEXT, "the same short top-bar line"
     assert pip.usbTroubleTodo == USB_POWER_TODO and "сама" not in USB_POWER_TODO
     assert problem_text(pip._state) == USB_POWER_TEXT
-    assert "вимкніть і ввімкніть" in USB_POWER_TEXT and "пробує" not in USB_POWER_TEXT
+    assert "вимкніть" not in USB_POWER_TEXT and "пробує" not in USB_POWER_TEXT
+    assert "Вимкніть і ввімкніть" in USB_POWER_TODO, "the remedy stays in «Обладнання», for a drone on the ground"
 
 
 def test_a_usb_camera_deaf_in_flight_is_told_calmly_and_never_as_an_order():
