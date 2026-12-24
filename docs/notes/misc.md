@@ -97,7 +97,7 @@ Findings: `audit-2148-station.md` (S1-S18, P1-P5, L1-L18). What the code does no
 - **Recording (V5, V6, S17).** `dvr_runtime.py`: the chosen folder, else the system video folder, else `…\FPV-Uhyliant\recordings`
   — at the start and when the disk fills or the file stops growing for 20 s while frames go in (new file opened first, the old one
   finished); one message. A flight stays ONE MP4 file (a power cut loses the whole record, as before);
-  writing it in parts of 60 s without a lost frame is built but OFF until the owner decides: `video.md`, «Record in parts». `flight_recorder`: a write error moves the record to `…\FPV-Uhyliant\black-box-spare\<flight>`
+  from 2026-12-24 it is written in parts of 60 s and joined into one file after the flight: `video.md`, «Record in parts». `flight_recorder`: a write error moves the record to `…\FPV-Uhyliant\black-box-spare\<flight>`
   and the summary window says so.
 - **Screen thread (P1-P3).** `extra_windows._camera_data()` reads hand out the kept entry without copying (callers must not change
   it; `sure=True` gives a copy); camera 2 changes are told only when `windows`/`sources` really differ (and nothing else was told since); `devices.seenAll()` is one pass. A kept answer of `presence` was

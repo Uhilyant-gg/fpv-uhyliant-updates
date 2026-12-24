@@ -90,6 +90,20 @@ class FlightAlertsRuntimeTests(unittest.TestCase):
         telemetry.set(connected=False)
         self.assertEqual(runtime.text, "Телеметрію втрачено")
 
+    def test_after_the_first_arm_the_ground_says_nothing_about_the_battery(self):
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()))
+        low = dict(connected=True, batteryVoltage=13.6, cellCount=4)
+        codes = lambda: [a["code"] for a in runtime.alerts]  # noqa: E731
+        telemetry.set(**low, armed=False)
+        self.assertIn("cell-voltage-low", codes())
+        telemetry.set(**low, armed=True)
+        self.assertIn("cell-voltage-low", codes())
+        telemetry.set(**low, armed=False)
+        self.assertNotIn("cell-voltage-low", codes())
+        runtime.resetSession()  # a new flight: it is told again
+        self.assertIn("cell-voltage-low", codes())
+
     def test_battery_alert_without_a_cell_count_from_anybody(self):
         # Audit 2.1.48, U6: CRSF, old MSP and ArduPilot's default give the pack voltage only: no alert at any voltage.
         now = [0.0]

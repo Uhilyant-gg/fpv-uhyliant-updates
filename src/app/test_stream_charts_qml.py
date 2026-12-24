@@ -157,8 +157,9 @@ def test_the_stream_charts_window():
     assert result.returncode == 0 and "ok" in result.stdout, result.stdout[-3000:] + result.stderr[-3000:]
 
 
-def test_the_delay_graph_opens_it():
-    bar = (HERE / "FlightBar.qml").read_text(encoding="utf-8")
+def test_the_links_window_opens_it():
+    panel = (HERE / "ConnectionPanel.qml").read_text(encoding="utf-8")
+    sheet = (HERE / "ConnectionSheet.qml").read_text(encoding="utf-8")
     main = (HERE / "Main.qml").read_text(encoding="utf-8")
-    assert "TapHandler { onTapped: root.openCharts() }" in bar
-    assert "onOpenCharts: w.toggleSheet(streamChartsPopup)" in main and "streamChartsPopup," in main
+    assert "onClicked: root.openCharts()" in panel
+    assert "onOpenCharts:" in sheet and "streamChartsPopup.open()" in sheet and "streamChartsPopup," in main

@@ -99,7 +99,8 @@ pump()
 root = window.contentItem()
 line = find(root, 'messageLine')
 messages = window.findChild(QObject, 'messages')
-text, more = find(line, 'messageLineText'), find(line, 'messageLineMore')
+text = find(line, 'messageLineText')
+assert find(line, 'messageLineMore') is None, 'no «+3» counter (owner 2026-12-23)'
 assert line is not None and not line.property('enabled') and text.property('text') == '', 'calm: an empty line'
 assert not messages.property('visible'), 'the list is drawn nowhere itself'
 
@@ -111,19 +112,17 @@ if os.environ.get('CONTROL_SHOT'):
 emit(notice, message={})
 assert text.property('text') == ''
 
-# One warning: amber, no counter.
+# One warning: amber.
 emit(alerts, active=True, level='warning', text='Камера гаряча: 85 °C · відео полегшено (бітрейт −25 %, ≤30 к/с)')
-assert text.property('text').startswith('Камера гаряча: 85 °C') and not more.property('visible')
+assert text.property('text').startswith('Камера гаряча: 85 °C')
 def plain(v):
     return v.toVariant() if hasattr(v, 'toVariant') else v
 assert plain(line.property('first'))['level'] == 'warn'
 
-# The link lost on top of it: the red one first, «+1».
+# The link lost on top of it: the red one is shown, the other on a click.
 emit(monitor, lost=True, text='Зв’язок втрачено')
 emit(doctor, text='Starlink: перешкода')
 assert text.property('text') == 'Зв’язок втрачено', text.property('text')
-assert more.property('visible')
-assert '+1' in [c.property('text') for c in more.childItems()], 'the counter'
 assert messages.property('hasBad'), 'red: the bar is shown even in «Чистий екран»'
 
 # A click lists them all, the most serious first, with times; under the line.
@@ -160,7 +159,7 @@ pump()
 assert window.property('acted') == 'starlinkBan' and not popup.property('opened'), 'the list closes, the Starlink window opens'
 emit(dish, safety={'blocked': False, 'text': ''})
 emit(monitor, lost=False, text='')
-assert text.property('text').startswith('Камера гаряча') and not more.property('visible')
+assert text.property('text').startswith('Камера гаряча')
 emit(alerts, active=False, text='')
 assert text.property('text') == '' and not line.property('enabled') and not messages.property('hasBad')
 
@@ -195,18 +194,18 @@ def run(shot=""):
     )
 
 
-def test_the_line_shows_the_worst_message_counts_the_rest_and_lists_them():
+def test_the_line_shows_the_worst_message_and_lists_the_rest():
     result = run(os.environ.get("MESSAGE_LINE_SHOT", ""))
     assert result.returncode == 0 and "ok" in result.stdout, result.stdout[-3000:] + result.stderr[-3000:]
 
 
-def test_the_flight_bar_carries_the_line_between_the_delay_and_the_tiles():
+def test_the_flight_bar_carries_the_line_between_the_link_and_the_icons():
     bar = (HERE / "FlightBar.qml").read_text(encoding="utf-8")
-    line, pulse, link = (
-        bar.index("MessageLine {"),
-        bar.index('objectName: "flightBarLatency"'),
+    link, line, icons = (
         bar.index('objectName: "flightBarLink"'),
+        bar.index("MessageLine {"),
+        bar.index('objectName: "flightBarStarlinkStatus"'),
     )
-    assert pulse < line < link
-    assert "root.sentence()" in bar[line:link], "what is missing is one of the messages"
+    assert link < line < icons
+    assert "items: root.lineItems()" in bar[line:icons] and "root.sentence()" in bar, "what is missing is one of them"
     assert 'objectName: "flightBarSentence"' not in bar

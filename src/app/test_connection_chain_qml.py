@@ -98,7 +98,7 @@ def numbers(key):
 # 1. All well over the local network: green chain, no «Інтернет» link, nothing the station has to do.
 assert [l['level'] for l in links().values()] == ['ok', 'ok', 'ok', 'off', 'ok'], links()
 assert links()['channel']['name'] == 'Локальна мережа' and links()['internet']['hidden']
-assert state('channel') == ('ok', '4 мс') and state('camera') == ('ok', '30 к/с') and state('pc') == ('ok', '≈ 90 мс до екрана')
+assert state('channel') == ('ok', '4 мс') and state('camera') == ('ok', '30 к/с') and state('pc') == ('ok', '≈ 70 мс у ПК')
 assert actions() == [] and check.property('level') == 'ready'
 assert 'DNS Cloudflare' not in numbers('pc'), 'the DNS ping moved to «Для діагностики» (2026-12-15)'
 from PySide6.QtCore import QMetaObject as _M, Q_RETURN_ARG as _R
@@ -119,11 +119,11 @@ assert state('channel') == ('bad', 'втрати 20 %')
 doctor(lossPct=0.0)
 put('videoFec', status={'state': 'ok', 'text': 'Авто · запас не потрібен: втрат немає'})
 
-# 3. «Затримка 300 мс»: the «ПК» link carries the whole delay; over 300 ms it is red.
+# 3. The network's delay, one way, is the channel's line (owner 2026-12-24); over 250 ms it is red.
 put('linkDoctor', delaySplit={'channel': 230, 'pc': 70, 'total': 300, 'measured': False, 'words': ''})
-assert state('pc') == ('warn', 'затримка відео 300 мс')
+assert state('channel') == ('warn', 'затримка по мережі 230 мс') and state('pc')[0] == 'ok'
 put('linkDoctor', delaySplit={'channel': 330, 'pc': 70, 'total': 400, 'measured': False, 'words': ''})
-assert state('pc') == ('bad', 'затримка відео 400 мс') and check.property('reason') == 'затримка відео 400 мс'
+assert state('channel') == ('bad', 'затримка по мережі 330 мс') and check.property('reason') == 'затримка по мережі 330 мс'
 put('linkDoctor', delaySplit={'channel': 20, 'pc': 70, 'total': 90, 'measured': False, 'words': ''})
 
 # 4. «Камера вимкнулась» on the local network: the channel is the broken link, the camera beyond it unknown.
