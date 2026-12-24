@@ -298,13 +298,18 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
   PC was, so `allow {approve: true}` on a barred PC puts it back as it was, with nothing asked of that PC. `allow
   {approve: false}` on a waiting PC bars it. `unstation` bars only with `bar: true` (an older station's call only removes).
   `station {known: true}` only says a station again and never puts one back.
-- **Which PC calls.** A station sends `X-Uh-Station: <node>.<its mailbox secret>` with every group call; the cloud checks it
-  against the `meet` that station said. `access`, `data` and reading `group.data` need it. An account one of whose PCs was
-  barred reads the group only with it (any other PC of it: 403 `barred` with `state`).
-- **`group.direct = {ready, waits}`** is worked out by the cloud: the direct tunnels are in use only while no station of an
-  older kind is at work in the group. A read with no `X-Uh-Station` is an older station's (stamped on its account, 14 days);
-  a station that knew and stays silent while such reads go on for two hours was put back to an older version. A station (or a
-  group server) that never said it knows them and is silent for 14 days is not waited for.
+- **Which PC calls (owner 2026-12-24: old station versions are not served in a group).** A station sends
+  `X-Uh-Station: <node>.<its mailbox secret>` with every group call; the cloud checks it against the `meet` that station
+  said. Every read of a group, `access` and `data` need it. No header at all: 403 `update` for everything but the list of
+  one's groups, making a group and leaving one. A header that does not prove a station: 403 `station` with `state`
+  (`new`: its entry has no mailbox yet, it says it with `station {known: true}` and reads again; `other`; `none`), or 403
+  `barred` with `state` for an account one of whose PCs the owner took off.
+- A station's mailbox and SSH key, once said, change only by a call that proves that very station (the group server's
+  the same). The first word of a PC of an account with a barred PC waits for the owner («Нові ПК чекають дозволу»).
+- There is no `group.direct` any more: every station in a group knows the tunnels. A camera is written the tunnel way
+  when its firmware has them (`uhwg status` `api=2`), the way before otherwise.
+- **«Ask now».** When a station leaves a group in any way, the cloud marks the mailboxes of the group's cameras; a look
+  that does not say what the camera holds is answered `ask: true` until one that does.
 - **The camera's look** carries `have` (who has a tunnel end: stations and the group's server, by key), `keys` (whose SSH key
   it holds by name), `old` (SSH keys with no name) and `fly`. The cloud keeps it as `said` and answers `gone` only when `fly`
   is not set and somebody with a tunnel end stays: the group's server counts, so the only member PC of a two-PC group can go.
@@ -312,9 +317,9 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
   and `allow` are never refused.
 - `said.after` is the time of the latest removal the camera's word was heard after: the station's line for a removed PC
   goes by it (`after >= removal.at`), not by the second of `at`.
-- A read the cloud refuses to a PC (403 `barred`) says where that PC stands: `barred` (the owner took its access: it only
-  says so and comes back by itself when the owner gives the access back), `held` (another PC of that account, not in the
-  group: it asks for its place by itself with `station`, no password), `waiting` (asked, the owner decides).
+- 403 `barred` says where that PC stands: `barred` (the owner took its access: it leaves by itself, and comes back by
+  itself when the owner gives the access back), `held` (another PC of that account: it asks for its place by itself
+  with `station`, no password), `waiting` (asked, the owner decides).
 - `access` answers `ownN`, the number of the asking station's direct address, so that two stations with the same key
   number do not take one address on a camera.
 - A one-time word nobody said is deleted by its alarm a minute after its ten; a mailbox nobody looked into for 30 days is
