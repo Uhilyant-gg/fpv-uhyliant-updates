@@ -1088,11 +1088,6 @@ ApplicationWindow {
         onActivated: w.openService("")
     }
     Shortcut {
-        sequence: "F2"
-        enabled: connected
-        onActivated: startSelected()
-    }
-    Shortcut {
         sequence: "F11"
         enabled: pages.currentIndex !== 1
         onActivated: w.visibility = w.visibility === Window.FullScreen ? Window.Maximized : Window.FullScreen
@@ -1531,7 +1526,7 @@ ApplicationWindow {
                     width: Math.min(parent.width - 48, 560)
                     pilot: w.readOnly ? cameraAgent.pilotLabel : ""
                 }
-                // Only the state: the station starts and restarts the video by itself, F2 too (owner 2026-12-23).
+                // Only the state: the station starts and restarts the video by itself; no key for it (owner 2026-12-25).
                 Column {
                     objectName: "videoStartOverlay"
                     visible: !w.setupMode && !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state !== "error"

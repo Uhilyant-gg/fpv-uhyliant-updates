@@ -2,6 +2,8 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- F2 (restart the video) REMOVED (owner 2026-12-25, «прибери її»): the station restarts the video itself (`recoverPrimary`,
+  untouched). `startSelected()` stays: «Почати політ» and that recovery use it.
 - FLIGHT BAR, THE MOCKUPS THE OWNER APPROVED 2026-12-25 (offscreen only, NOT checked by hand, not with two stations):
   · A chip with the number of red and yellow messages at the message line's right end, from two on (`messageLineCount`).
   · The pilot has no strip over the video any more: `ViewersButton.qml`, an eye with the number of viewers on the bar; its list
