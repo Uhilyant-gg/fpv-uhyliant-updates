@@ -378,6 +378,12 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
 - The text about a lost server PC adds: its access ends only when the camera was on the network and the new group
   prepared it again.
 - The table's further rows run on the camera's real scripts too: `test_camera_list_real.py`, the tests after the table.
+- A member's station learns the server's addresses from the group's cloud too (the server says them there at every
+  move): a server that moved while the member's program was closed is found at its start. The tunnel is pointed at a
+  learned address only while the server is silent and the station is on the ground; in flight the usual change after
+  silence has it next in turn (audit 2.1.48, S10; the look into the rendezvous of PR 4 stays for groups with no cloud).
+- A WireGuard set up by a station before the direct tunnels is set up again once (one «Так» of Windows): its scripts
+  know no end of the PC's own. The rule of 2.1.52 for versions that work the same stays (`COMPATIBLE_VERSIONS`).
 
 **As built after review 4 (2026-12-24), replaces what differs in the review-3 text below:**
 

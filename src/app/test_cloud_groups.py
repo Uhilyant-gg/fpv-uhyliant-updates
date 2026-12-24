@@ -394,6 +394,75 @@ def test_the_tunnel_follows_a_new_address_on_the_ground_only(tmp_path):
     assert len(joined) == 1
 
 
+def test_a_member_finds_the_server_that_moved_while_they_were_apart_from_the_groups_cloud(tmp_path):
+    """Audit 2.1.48, S10. The server says its addresses to the cloud at every move; a member whose program was closed
+    meanwhile knew only the old one and dialled it for good."""
+    from account import AccountRuntime
+    from group_runtime import GroupRuntime
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', CODE) == ''
+    old, new = '203.0.113.5:51847', '198.51.100.77:51847'
+    wg = {'address': '10.47.0.4', 'hubKey': twh.HUB, 'endpoints': [old], 'endpoint': old}
+    account.update_server_for(account.activeId, mode='member', status='approved', wg=wg, cloudGroup='g' * 32)
+    checks = []
+
+    class Hub:
+        own_key = staticmethod(lambda: twh.key(1))
+        connect_group = staticmethod(lambda place: True)
+        checkReach = staticmethod(lambda: checks.append(1))
+
+    runtime = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    runtime.wireguard_hub = Hub()
+    group = a_group(station(1, '10.47.0.4'))
+    client = FakeClient(group)
+    runtime.cloud = cloud(tmp_path, client)
+    runtime._account_changed()
+    runtime.cloud.refresh()
+    assert account.server_info()['wg']['endpoints'] == [old] and checks == [], 'the same addresses: nothing touched'
+    # the program was closed while the server moved: at its start the server is not heard yet, the cloud names the place
+    group['hub']['endpoints'] = [new]
+    runtime.cloud.refresh()
+    assert runtime.wireguard_hub_endpoint() == new and checks == [1]
+    # the server answers at the old address and has one more: learned, the working one stays
+    runtime._ping_ms = 12
+    group['hub']['endpoints'] = [old]
+    account.update_server_for(account.activeId, wg=dict(wg))
+    del checks[:]
+    group['hub']['endpoints'] = [new, old]
+    runtime.cloud.refresh()
+    assert account.server_info()['wg']['endpoints'] == [new, old] and runtime.wireguard_hub_endpoint() == old
+    assert checks == []
+    # the server is silent at the address this station knew, and the cloud names another: dialled at once
+    account.update_server_for(account.activeId, wg=dict(wg))
+    runtime._ping_ms = -2
+    group['hub']['endpoints'] = [new]
+    account.setInFlight(True)
+    runtime.cloud.refresh()
+    assert runtime.wireguard_hub_endpoint() == old and checks == [], 'in flight the tunnel is not turned by the cloud'
+    assert account.server_info()['wg']['endpoints'] == [new, old], 'only learned'
+    for _ in range(3):  # the usual change after silence has the learned address next in turn, in flight too
+        runtime._on_pinged(-2)
+    assert runtime.wireguard_hub_endpoint() == new and checks == [1]
+    account.setInFlight(False)
+    del checks[:]
+    account.update_server_for(account.activeId, wg=dict(wg))  # (the change of the record is a look by itself)
+    assert account.server_info()['wg']['endpoints'] == [new, old] and runtime.wireguard_hub_endpoint() == new
+    assert checks == [1], 'on the ground, the server silent: the tunnel is pointed at it at once'
+    runtime._cloud_place()
+    assert checks == [1], 'once'
+    # another server's key is not this station's server: its addresses are not taken
+    group['hub'] = {'node': '0000000009', 'key': twh.key(77), 'endpoints': ['192.0.2.1:51847']}
+    account.update_server_for(account.activeId, wg=dict(wg))
+    runtime.cloud.refresh()
+    assert account.server_info()['wg']['endpoints'] == [old]
+    # words that are no address are not taken
+    group['hub'] = {'node': '0000000009', 'key': twh.HUB, 'endpoints': ['not an address', old]}
+    runtime.cloud.refresh()
+    runtime._cloud_place()
+    assert account.server_info()['wg']['endpoints'] == [old]
+
+
 def test_a_station_says_what_a_direct_tunnel_needs_of_it_once_and_only_when_it_is_in_the_group(tmp_path):
     one = station(1)
     ssh = 'ssh-ed25519 ' + 'A' * 68
