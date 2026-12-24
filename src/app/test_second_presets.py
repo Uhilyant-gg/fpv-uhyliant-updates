@@ -112,7 +112,9 @@ def test_the_row_menu_says_the_share():
     rt = sp.SecondPresets(pip, main)
     assert "поступається першою" in rt.autoShare["text"]
     main.linkCeilingKbps = 1250
-    assert rt.autoShare["paused"] and "пауза" in rt.autoShare["text"]
+    assert rt.autoShare["paused"] and "пауза" in rt.autoShare["text"], "a firmware up to 2.1.50"
+    pip._state["slow"] = ""
+    assert not rt.autoShare["paused"] and "5 к/с" in rt.autoShare["text"] and "пауза" not in rt.autoShare["text"]
     main.auto, main.bitrateKbps, main.linkCeilingKbps = False, 2560, 3000
     assert rt.autoShare["kbps"] == 400 and not rt.autoShare["paused"], "the main fixed: camera 2 gets what is left"
 

@@ -38,17 +38,21 @@ import json_store
 
 PATH = "/api/v1/pip"
 POLL_MS = 3000
+# Camera 2 of the drone being flown is expected and its picture is not here (power-on, a restart, an outage): looked at
+# this often, for HURRY_S at most (owner 2026-12-24: both cameras back as fast as possible).
+HURRY_MS = 1000
+HURRY_S = 60.0
 NO_USB_S = 5.0  # no USB camera plugged in: asked again only this often (a camera that had one: at every look)
 NO_PIP_S = 300.0  # a firmware without the USB camera (404) is asked again only after this
 # Right after the camera (or its agent) starts, its bridge may answer 404 before it is up (bench 2.1.36 row 16: camera 2
 # came back 5 min after an in-flight reboot): a 404 this soon is «not ready yet», asked again every PIP_RETRY_S.
 PIP_BOOT_S = 60.0
-PIP_RETRY_S = 3.0
+PIP_RETRY_S = 1.0
 # A 404 from a camera that started long ago (bench 2.1.50, proven by the flight's black box: the camera's video program
 # was started anew, its first answer 9 s later was 404, and camera 2 was not asked for the next 301 s): asked again
 # after these pauses, each ask costs the camera one local request; after the last one every NO_PIP_S as before. A good
 # answer or a camera that is back starts the row anew.
-PIP_RETRY_STEPS = (3.0, 6.0, 12.0, 24.0, 48.0, 96.0)
+PIP_RETRY_STEPS = (1.0, 1.0, 2.0, 2.0, 3.0, 6.0, 12.0, 24.0, 48.0, 96.0)
 STATION_KEYS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 SAVED_KEYS = ("preset", "dev")  # what the station keeps per camera and gives back
 PRESETS = ("auto", "min", "bal", "max")
@@ -166,6 +170,10 @@ PROBLEMS = {
 # tells what a device «offers»; an older one refuses it.
 MJPG_OLD_FIRMWARE = "ця USB-камера дає лише MJPG: його вміє новіша прошивка камери, оновіть її"
 MJPG_TOO_BIG = "ця USB-камера дає лише MJPG завеликого розміру"
+# Since the firmware that says why camera 2 is slowed («slow» in its answer, owner 2026-12-24) it is never paused for the
+# link or the processor: fewer frames, told as information. Only an overheated chip stops it. The «пауза» texts are what
+# an older firmware really does.
+HEAT_STOP = "зупинено — камера дрона перегрілась; повернеться саме, коли охолоне"
 PAUSE_LINK = "пауза — слабкий канал, основне відео має перевагу; повернеться саме"
 # Decoding takes the camera's processor: the main video, the controls and the chip's heat come first (uh_mjpeg_gov).
 PAUSE_CAMERA = {
@@ -173,6 +181,7 @@ PAUSE_CAMERA = {
     "heat": "пауза — камера гаряча, основне відео має перевагу; повернеться саме",
 }
 FEWER_FRAMES = {
+    "link": "кадрів менше: слабкий канал, основне відео має перевагу",
     "cpu": "кадрів менше: процесор камери береже основне відео",
     "heat": "кадрів менше: камера гаряча",
 }
@@ -236,8 +245,23 @@ def mjpg_state(state: dict | None) -> dict:
     return found if isinstance(found, dict) else {}
 
 
+def never_paused(state: dict | None) -> bool:
+    """The firmware slows camera 2 for a weak link or a busy processor and stops it only when the chip overheats."""
+    return "slow" in (state or {})
+
+
+def slow_text(state: dict | None) -> str:
+    """Why camera 2 has fewer frames now (information, no fault); "" = all of them."""
+    state = state or {}
+    why = state["slow"] if never_paused(state) else mjpg_state(state).get("why")
+    return FEWER_FRAMES.get(str(why or ""), "")
+
+
 def pause_text(state: dict) -> str:
-    """Why the camera holds camera 2's stream: the link (its level 0), or its own processor and heat (MJPG only)."""
+    """Why the camera holds camera 2's stream: its chip is overheated; an older firmware: the link (its level 0), or
+    its own processor and heat (MJPG only)."""
+    if never_paused(state):
+        return HEAT_STOP
     held = mjpg_state(state)
     if state.get("level") != 0 and held and not held.get("fps"):
         return PAUSE_CAMERA.get(str(held.get("why") or ""), PAUSE_CAMERA["cpu"])
@@ -300,6 +324,8 @@ class CameraPip(QObject):
         self._lost_since = None  # since when it is not there
         self._got.connect(self._take)
         self._timer = QTimer(self)
+        self._poll_ms = poll_ms
+        self._waiting_since = None  # since when the flown drone's camera 2 is expected and shows nothing (HURRY_S)
         self._timer.setInterval(poll_ms)
         self._timer.timeout.connect(self.refresh)
         if poll_ms > 0:
@@ -535,7 +561,7 @@ class CameraPip(QObject):
 
     @Property(bool, notify=changed)
     def sending(self):
-        """The camera sends the USB stream now (the tile green): on, not held, not paused for the link."""
+        """The camera sends the USB stream now (the tile green): on, not held, not stopped by the camera itself."""
         stream = self._stream() or {}
         return bool(self.streamOn and not self.held and not stream.get("paused"))
 
@@ -558,7 +584,8 @@ class CameraPip(QObject):
 
     @Property(str, notify=changed)
     def pauseWhy(self):
-        """Why the camera itself holds camera 2 now (a weak link, its processor, its heat); it comes back by itself."""
+        """Why the camera itself holds camera 2 now (its heat; an older firmware also for a weak link and its
+        processor); it comes back by itself."""
         paused = self.available and self.streamOn and not self.held and (self._stream() or {}).get("paused")
         return pause_text(self._state or {}) if paused and not self.cannotWhy else ""
 
@@ -593,7 +620,7 @@ class CameraPip(QObject):
             parts.append(f"{round(float(kbps))} кбіт/с")
         if stream.get("w") and stream.get("h"):
             parts.append(f"{stream['w']}×{stream['h']}")
-        fewer = FEWER_FRAMES.get(str(mjpg_state(self._state).get("why") or ""))
+        fewer = slow_text(self._state)
         if fewer:
             parts.append(fewer)
         return " · ".join(parts)
@@ -618,11 +645,14 @@ class CameraPip(QObject):
         breaks = int(getattr(thermal, "breaks", 0) or 0) if thermal is not None else 0
         if breaks:
             got.append(f"обривів: {breaks}")
+        fewer = slow_text(self._state)
+        if fewer:
+            got.append(fewer)
         return "надсилає · " + " · ".join(got)
 
     @Property(bool, notify=changed)
     def lagging(self):
-        """Sent and not arriving, or paused («Обладнання» amber)."""
+        """Sent and not arriving, or stopped by the camera («Обладнання» amber); a slowed one is no fault."""
         stream = self._stream() or {}
         thermal = self.thermal
         live = thermal is not None and getattr(thermal, "live", False)
@@ -737,6 +767,11 @@ class CameraPip(QObject):
 
     @Slot()
     def refresh(self):
+        hurry = self._hurry()
+        if self._poll_ms > 0:
+            wanted = min(self._poll_ms, HURRY_MS) if hurry else self._poll_ms
+            if self._timer.interval() != wanted:
+                self._timer.setInterval(wanted)
         if self._judge_lost():
             self.changed.emit()  # «not there» became sure between two answers
         if self._busy or self._polling:
@@ -751,6 +786,7 @@ class CameraPip(QObject):
             self._state is not None
             and not self._usb().get("present")
             and camera not in self._had_usb
+            and not hurry
             and self._clock() - self._asked_at < NO_USB_S
         ):
             return
@@ -759,6 +795,18 @@ class CameraPip(QObject):
         self._run(camera, lambda: self._agent.encoder_json(host, PATH), "")
 
     # --- inside -------------------------------------------------------------------------------
+    def _hurry(self) -> bool:
+        """The flown drone had a camera 2, its window is open and no picture comes: looked at every second, for
+        HURRY_S from when it began to be missed (then the usual pace: a load on the link for nothing)."""
+        camera = getattr(self._devices, "activeId", "") or ""
+        had = bool(camera) and (camera in self._had_usb or bool(callable(self.remembers) and self.remembers(camera)))
+        if not had or not self._shown or self.thermal is None or getattr(self.thermal, "live", False):
+            self._waiting_since = None
+            return False
+        if self._waiting_since is None or self._waiting_since[0] != camera:
+            self._waiting_since = (camera, self._clock())
+        return self._clock() - self._waiting_since[1] < HURRY_S
+
     def _target(self):
         # The flown camera, else the one whose ⚙ is open on the home screen.
         watched = getattr(self._agent, "watched", None)
@@ -818,6 +866,7 @@ class CameraPip(QObject):
             return
         self._absent.clear()
         self._refused.clear()
+        self._waiting_since = None
         self._asked_at = -1e9
         QTimer.singleShot(0, self.refresh)
 

@@ -10,7 +10,7 @@ Owner decisions (the plan for the flight screen's stream rows):
    the camera's own uh_usb_stream_params (Uhiles uh_usbdev.c) so the menu says what the camera will send.
 3. «Авто 1» / «Авто 2» go to the camera with their limits (amin / amax, a firmware that takes them); its device's
    frames stay (smooth before sharp, it is often a thermal camera); on a weak link first less bitrate, then a smaller
-   picture, then a pause. A change of the station's set reaches camera 2 at once.
+   picture, then 5 frames/s (firmware up to 2.1.50: a pause). A change of the station's set reaches camera 2 at once.
 4. Both on «Авто»: the link is shared and camera 2 gives way first (owner decision A, the camera's agent does it:
    uhagent.c th_level); ``split_auto`` is the same rule on the station's figures, for what the menu says.
 
@@ -25,6 +25,7 @@ import math
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import video_presets as vp
+from camera_pip import never_paused
 
 AUTO_KEY = vp.AUTO_KEY
 AUTO2_KEY = vp.AUTO2_KEY
@@ -284,6 +285,8 @@ class SecondPresets(QObject):
             }
         main = self._main_fixed_kbps()
         share = split_auto(link, top, main_auto=main is None, main_kbps=main or 0)
+        if share["paused"] and never_paused(self._state()):
+            return {"kbps": 0, "paused": False, "text": "мінімум, 5 к/с — каналу замало, Кам 1 має перевагу"}
         if share["paused"]:
             return {"kbps": 0, "paused": True, "text": "пауза — каналу замало, Кам 1 має перевагу"}
         return {
