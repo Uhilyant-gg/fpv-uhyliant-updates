@@ -17,6 +17,10 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v2.1.50 (2026-12-24): a new build, fw 62532b37: fw#88 (a started USB device is never stopped, lighter watchers, bounded
+    # recovery of a deaf USB device, in flight only its own port reset) and fw#89 (no «5 s silent → stop», a quiet device is
+    # asked its USB status, gentle picture settings, an end to the search for a device off the bus, a ground-only bounded
+    # restart of a hung stream, the table of devices that do not survive a stop). The same agent, md5 72f66105.
     # v2.1.49 (2026-12-23): a new build, fw 11144071: fw#84 (settings never lost by a power cut, boot without waiting for the
     # internet time, «armed» of any station holds restarts and tunnel changes, watchers kept alive), fw#83 (encoder rate window
     # 1 s and a guard against the bitrate collapse, USB camera back after a restart, more MJPG frames) and fw#86 (the agent of
@@ -124,12 +128,12 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v2.1.49",
-        "version": "2.1.49",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.49/"
+        "build": "v2.1.50",
+        "version": "2.1.50",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.50/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "bab2caa039a83b0f946f6a8f780940f007742eca87c1dcb604d157d3135fc0bb",
-        "size": 7122159,
+        "sha256": "f3db25cc8ab032845a784ba13a5611a6dbb660c7804077b94d8957a2023747fd",
+        "size": 7133214,
         "agent_md5": "72f66105ef8e313822845dfaa2f553b4",
     },
 }
