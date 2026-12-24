@@ -122,8 +122,8 @@ OPTIONS = {
     'size': ('screen', '1080', '720', '480'),
     'fps': ('source', '60', '30'),
     'quality': ('high', 'normal', 'low'),
-    # What goes into the video: the clean main stream, the flight screen as the pilot sees it, or
-    # a choice of the station's OSD and the additional streams' windows (picture in picture).
+    # What goes into the video: the clean main stream, the flight screen as the pilot sees it (also after a swap,
+    # owner 2026-12-24: RecordComposite.qml), or a choice of the station's OSD and the additional windows.
     'content': ('clean', 'screen', 'custom'),
     'osd': ('0', '1'),
     'overlays': ('0', '1'),
@@ -721,6 +721,11 @@ class DvrRuntime(QObject):
     @Property(bool, notify=changed)
     def recordOsd(self):
         return layers(self.options)[0]
+
+    @Property(bool, notify=changed)
+    def recordAsSeen(self):
+        """«Як на екрані»: the wheel zoom, the held target's frame and its zoom window too."""
+        return self.options['content'] == 'screen'
 
     @Property(bool, notify=changed)
     def recordWindows(self):

@@ -409,7 +409,9 @@ Rectangle {
      // Owner, 2.0.45: what the camera really sends (majestic /metrics); amber when much less reaches the station.
      // Кам 1 only until the /metrics names are checked on the camera (venc1 may be the sub-stream, not .usbcam).
      readonly property bool metricsKnown: typeof cameraMetrics !== "undefined" && cameraMetrics !== null
-     readonly property int sentKbps: modelData.channel === 0 && metricsKnown ? Number(cameraMetrics.sent["0"] || 0) : 0
+     // An older agent counts both cameras in one number: while camera 2 plays it says nothing of camera 1.
+     readonly property bool sentMixed: metricsKnown && root.secondRow !== null && cameraMetrics.sent["1"] === undefined
+     readonly property int sentKbps: modelData.channel === 0 && metricsKnown && !sentMixed ? Number(cameraMetrics.sent["0"] || 0) : 0
      readonly property bool kbpsShort: sentKbps > 0 && modelData.kbps > 0 && modelData.kbps < sentKbps * 0.9
      // Amber only when it is short in 3 readings of the camera in a row (≈6 s): one keyframe is not a loss.
      property int shortReadings: 0

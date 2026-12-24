@@ -282,9 +282,9 @@ MESSAGES = {
     "busy": "Камера ще застосовує попередню зміну",
     "no-camera": "Камеру не вибрано",
     "failed": "Камера не прийняла зміну. Спробуйте ще раз",
-    "old-agent": "Агент камери застарий: пресети не перемикаються, поки станція його не оновить (на землі, сама)",
-    "waiting": "Агент камери ще не відповідає: пресет застосується, щойно відповість",
-    "stuck": "Пресет не застосовано: агент камери не відповідає станції — перезапустіть камеру (вимкніть і ввімкніть живлення)",
+    "old-agent": "Прошивка камери застаріла: пресети не перемикаються, поки станція її не оновить (на землі, сама)",
+    "waiting": "Прошивка камери ще не відповідає: пресет застосується, щойно відповість",
+    "stuck": "Пресет не застосовано: прошивка камери не відповідає станції — перезапустіть камеру (вимкніть і ввімкніть живлення)",
     "empty": "Цей слот порожній. Задайте пресет у налаштуваннях пресетів відео.",
     "invalid": "Перевірте значення пресета",
     "fps-bitrate": "{fps} к/с потребують щонайменше {need} — підніміть бітрейт або зменшіть кадри",
@@ -373,7 +373,7 @@ AUTO_REASONS = {
     10: "канал гірший — спершу знижено друге відео (USB), основне без змін",
     11: "канал добрий — друге відео (USB) повертається",
     # The last step (owner 2026-12-16, uhagent.c AU_PAUSE_AFTER): the telemetry and the controls go last.
-    12: "канал не тримає й найнижчого бітрейту — основне відео на 2 с на паузі, щоб пройшли телеметрія й керування",
+    12: "канал не тримає й найнижчого бітрейту — основне відео на 2 с на паузі, щоб пройшли дані польотника й керування",
     # Audit 2.1.37 Є (uhagent.c AU_HOLD_FIRST): a rate that failed lately is tried again only after a clean wait.
     13: "канал добрий, але трохи вище нещодавно не тримав — камера чекає, щоб якість не стрибала",
 }
@@ -780,11 +780,6 @@ class VideoPresetsRuntime(QObject):
         state = self._link.state()
         return {"fresh": state["fresh"], "text": link_text(state)}
 
-    @Property(int, notify=changed)
-    def linkCeilingKbps(self):
-        """What the link carried at most before losses began (the station's own measurement), 0 = not known."""
-        return int(self._link.state().get("ceiling") or 0)
-
     @Property(str, notify=changed)
     def activeKey(self):
         return self._camera().get("active", "") if self._device_id() else ""
@@ -1124,7 +1119,7 @@ class VideoPresetsRuntime(QObject):
     def fecMode(self):
         """«Захист від втрат» now: the active preset's, «Авто»'s own in the «Авто» mode."""
         if self.auto:
-            return self._limits()["fec"]  # «Авто»: its own choice, kept with its limits
+            return self._active_limits()["fec"]  # «Авто 1» / «Авто 2»: its own choice, kept with its limits
         key = self.activeKey
         preset = self._preset(key) if key else None
         return (preset or {}).get("fec", "auto")

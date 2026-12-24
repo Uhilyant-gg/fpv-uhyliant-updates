@@ -165,8 +165,7 @@ def test_the_osd_names_why_starlink_forbids_the_arm():
 
 
 def test_one_name_for_one_thing_in_what_the_pilot_reads():
-    """Rows 15–24, 26: «ARM», «перезапуск», «дані польотника», «прошивка камери»; no technical words. The preset and
-    camera 2 files are another session's."""
+    """Rows 15–24, 26: «ARM», «перезапуск», «дані польотника», «прошивка камери»; no technical words."""
     from pathlib import Path
 
     old = (
@@ -186,10 +185,9 @@ def test_one_name_for_one_thing_in_what_the_pilot_reads():
         "сірими адресами",
         "джитер ",
     )
-    skip = {"video_presets.py", "camera_pip.py", "second_presets.py", "VideoPresetsPanel.qml"}
     here, found = Path(__file__).parent, []
     for path in [*here.glob("*.py"), *here.glob("*.qml")]:
-        if path.name.startswith("test_") or path.name in skip:
+        if path.name.startswith("test_"):
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if line.lstrip().startswith(("#", "//")):

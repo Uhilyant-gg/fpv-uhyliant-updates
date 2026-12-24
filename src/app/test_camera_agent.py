@@ -1224,6 +1224,11 @@ def test_the_agent_passes_encoder_requests_and_counts_the_video(tmp_path, agent_
         def video():
             while not stop.is_set():
                 camera.sendto(rtp_packet(1, 1000, size=1000), ("127.0.0.1", video_port))
+                # camera 2's own stream (RTP type 99), four times as much: counted apart (bench 2.1.51 M5)
+                second = bytearray(rtp_packet(1, 1000, size=1000))
+                second[1] = second[1] & 0x80 | 99
+                for _ in range(4):
+                    camera.sendto(bytes(second), ("127.0.0.1", video_port))
                 time.sleep(0.008)
 
         sender = threading.Thread(target=video, daemon=True)
@@ -1233,7 +1238,8 @@ def test_the_agent_passes_encoder_requests_and_counts_the_video(tmp_path, agent_
         stop.set()
         sender.join()
         assert st["encoderBridge"] and st["metricsOk"]
-        assert 300 <= st["sent"]["0"] <= 3000, st["sent"]
+        assert 300 <= st["sent"]["0"] <= 1500, st["sent"]
+        assert 3 <= st["sent"]["1"] / st["sent"]["0"] <= 5, st["sent"]
     finally:
         proc.kill()
         camera.close()
@@ -1867,6 +1873,11 @@ def test_the_table_goes_when_the_camera_holds_another_and_the_number_with_every_
     agent._ask_status()
     later = struct.unpack_from("<11H", [d for d, _ in sock.sent if d[3] == 2][-1], 9)[6]
     assert later >> 8 == ((first >> 8) + 1) & 0xFF, "the next second: the next number"
+    for big in (True, False):  # the camera on the pilot's full screen (owner 2026-12-24), with every request
+        agent.set_camera_two_big(big)
+        agent._ask_status()
+        flags = struct.unpack_from("<11H", [d for d, _ in sock.sent if d[3] == 2][-1], 9)[6]
+        assert flags == (later | 8 if big else later)
     agent._read_answers()
     state = agent.video_state()
     assert state["presets"] and state["number"] == 2 and state["tableOk"] and state["bitrateKbps"] == 2048
@@ -1900,6 +1911,47 @@ def test_an_agent_without_presets_is_replaced_on_the_ground(tmp_path):
     agent._telemetry.telemetry["armed"] = False
     agent._ensure()
     assert len([c for c in shell.ran if "start-stop-daemon" in c]) == starts + 1, "on the ground: our build replaces it"
+
+
+class CameraTwo:
+    """Camera 2 of our Waybeam (/api/v1/pip) as the agent sees it. cap=False: firmware 2.1.51, levels only."""
+
+    def __init__(self, preset="auto", full=3037, cap=True, amax=6144):
+        self.preset, self.full, self.takes_cap, self.amax = preset, full, cap, amax
+        self.level, self.cap, self.on = 3, 0, True
+        self.log = []  # (time, kbps): every change
+
+    @property
+    def kbps(self):
+        if self.preset != "auto":
+            return int(self.preset[1:]) if self.level else 64
+        if not self.level:
+            return 64
+        whole = self.amax >> (3 - self.level)
+        return min(whole, self.cap) if self.cap else whole
+
+    def ask(self, query):
+        said = dict(item.split("=") for item in query.split("&") if item)
+        if "level" in said:
+            assert "cap" not in said or self.takes_cap, "an older firmware refuses the whole request"
+            before = self.kbps
+            self.level, self.cap = int(said["level"]), int(said.get("cap", 0))
+            if self.kbps != before or not self.log:
+                self.log.append((time.monotonic(), self.kbps))
+        usb = {"present": True, "supported": True, "width": 720, "height": 576, "fps": 25}
+        stream = {"wanted": True, "on": self.on, "kbps": self.kbps, "paused": False}
+        full = self.full if self.preset == "auto" else int(self.preset[1:])
+        extra = {"cap": self.cap, "full": full} if self.takes_cap else {}
+        return {
+            "ok": True,
+            "usb": usb,
+            "stream": stream,
+            "preset": self.preset,
+            "amin": 100,
+            "amax": self.amax,
+            "level": self.level,
+            **extra,
+        }
 
 
 class FakeWaybeam:
@@ -1951,6 +2003,8 @@ class FakeWaybeam:
                     body = json.dumps({"ok": True, "key": query, "value": value}).encode()
                 elif path == "/request/idr":
                     outer.log.append(("idr", 1))
+                elif path == "/api/v1/pip" and isinstance(outer.pip, CameraTwo):
+                    body = json.dumps(outer.pip.ask(query), separators=(",", ":")).encode()
                 elif path == "/api/v1/pip" and outer.pip is not None:
                     body = json.dumps({"ok": True, "usb": {"present": True}, "active": outer.pip}).encode()
                 elif path == "/api/v1/fps/live":
@@ -4263,6 +4317,162 @@ def test_the_usb_picture_no_longer_caps_the_main_video(tmp_path, agent_binary):
         waybeam.close()
 
 
+def table_of(top):
+    return TABLE.replace("lim=512 6144", f"lim=100 {top}")
+
+
+class TwoCameras:
+    """The real agent with camera 2 on, asked twice a second as the pilot's station does."""
+
+    CLEAN = {"lossPct": 0, "jitterMs": 2, "latencyMs": 20}
+
+    def __init__(self, tmp_path, binary, two, top, number=1):
+        self.waybeam, self.number, self.big, self.seq = FakeWaybeam(), number, False, 0
+        self.waybeam.pip = self.two = two
+        (tmp_path / "uhauto.good").write_text("12000 30\n")  # the link carried more than any limit here
+        self.proc, self.sock, self.addr, _ = presets_agent(tmp_path, binary, self.waybeam, floor=64)
+        self.table(top)
+
+    def table(self, top):
+        import zlib
+
+        text = table_of(top)
+        self.seq += 1
+        packet = ca.build_presets_table(self.seq, f"id={zlib.crc32(text.encode()):08x}\n{text}", KEY)
+        self.sock.sendto(packet, self.addr)
+
+    def run(self, seconds, report=None, watch=None):
+        video, end = None, time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.seq += 1
+            want = {"number": self.number, "report": report or self.CLEAN, "cameraTwoBig": self.big}
+            self.sock.sendto(ca.build_status_request(self.seq, 0, KEY, video=want), self.addr)
+            video = ca.parse_status(self.sock.recv(2048), KEY)["video"]
+            until = time.monotonic() + 0.4
+            while time.monotonic() < until:
+                if watch:
+                    watch(self.main, self.two.kbps)
+                time.sleep(0.02)
+        return video
+
+    @property
+    def main(self):
+        return self.waybeam.values["video0.bitrate"]
+
+    def close(self):
+        self.proc.kill()
+        self.waybeam.close()
+
+
+@pytest.mark.parametrize(
+    "top, small, big",
+    [(1000, (936, 64), (500, 500)), (2000, (1500, 500), (600, 1400)), (12000, (9000, 3000), (8963, 3037))],
+)
+def test_the_two_cameras_share_the_limit_and_the_big_one_comes_first(tmp_path, agent_binary, top, small, big):
+    """Bench 2.1.51 (E3822A) at the limits 1, 2 and 12: camera 2 on «Авто» took the main video's budget. Owner
+    2026-12-24: the camera on the full screen comes first, the small one gets less. The swap both ways: only bitrates
+    move, and the two never carry more than the limit together."""
+    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(), top)
+    try:
+        video = cams.run(4)
+        assert (cams.main, cams.two.kbps) == small
+        assert video["bitrateKbps"] == small[0], "the station is told what the main video really gets"
+        before = [entry for entry in cams.waybeam.log if entry[0] in ("video0.size",)]
+        sums = []
+        cams.big = True
+        cams.run(4, watch=lambda one, two: sums.append(one + two))
+        assert (cams.main, cams.two.kbps) == big
+        cams.big = False
+        cams.run(4, watch=lambda one, two: sums.append(one + two))
+        assert (cams.main, cams.two.kbps) == small
+        assert max(sums) <= top, "the camera that gives lowers first"
+        assert [entry for entry in cams.waybeam.log if entry[0] in ("video0.size",)] == before
+    finally:
+        cams.close()
+
+
+def test_a_small_thermal_leaves_the_rest_to_the_main_video(tmp_path, agent_binary):
+    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(full=360), 2000)
+    try:
+        cams.big = True
+        cams.run(5)
+        assert (cams.main, cams.two.kbps) == (1640, 360), "big, but it has no use for more"
+        cams.big = False
+        cams.run(1.5)
+        for _ in range(4):  # swapped to and fro quicker than a second: nothing moves meanwhile
+            cams.big = not cams.big
+            cams.run(0.5)
+        assert (cams.main, cams.two.kbps) == (1640, 360)
+    finally:
+        cams.close()
+
+
+def test_the_station_silent_or_gone_lowers_both_and_the_main_camera_is_first_again(tmp_path, agent_binary):
+    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(), 2000)
+    try:
+        cams.big = True
+        cams.run(4)
+        assert cams.two.kbps == 1400
+        assert wait_until(lambda: (cams.main, cams.two.kbps) == (64, 64), 8.0), "no station: both at their least"
+        cams.big = False  # the next pilot's station with camera 1 big
+        cams.run(6)
+        assert cams.main == 1500 and cams.two.kbps == 500
+    finally:
+        cams.close()
+
+
+def test_an_older_firmware_is_shared_by_levels(tmp_path, agent_binary):
+    """No «cap» in its answer: it is never sent one (it would refuse the level too), the nearest level that fits."""
+    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(cap=False, amax=1229), 4000)
+    try:
+        cams.run(5)
+        assert cams.two.level == 2 and cams.two.kbps == 614 and cams.main == 4000 - 614
+        cams.big = True
+        cams.run(4)
+        assert cams.two.level == 3 and cams.main == 4000 - 1229
+    finally:
+        cams.close()
+
+
+def test_a_step_by_hand_stays_as_chosen(tmp_path, agent_binary):
+    """Main by hand: whole, camera 2 on «Авто» climbs beside it and halves at the first bad second. Camera 2 by hand:
+    whole, the main video gets the rest; both by hand: both as chosen."""
+    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(), 12000, number=7)  # the table's step 7: 2560
+    step = int([line for line in TABLE.splitlines() if line.startswith("7=")][0].split()[-1])
+    try:
+        cams.run(3)
+        assert cams.main == step and 64 < cams.two.kbps < 700, "it starts low"
+        early = cams.two.kbps
+        cams.run(8)
+        climbed = cams.two.kbps
+        assert cams.main == step and climbed > early
+        cams.run(1.6, {"lossPct": 5, "jitterMs": 2, "latencyMs": 20})
+        assert cams.main == step and cams.two.kbps <= climbed / 2, "camera 2 gives way first"
+        cams.two.preset = "k2560"
+        cams.run(4)
+        assert (cams.main, cams.two.kbps) == (step, 2560)
+        cams.number = 1
+        cams.run(4)
+        assert cams.two.kbps == 2560 and cams.main == 12000 - 2560
+    finally:
+        cams.close()
+
+
+def test_a_camera_without_the_second_one_gives_the_main_video_everything(tmp_path, agent_binary):
+    two = CameraTwo()
+    two.on = False
+    cams = TwoCameras(tmp_path, agent_binary, two, 2000)
+    try:
+        cams.run(4)
+        assert cams.main == 2000, "camera 2 not sent now"
+        assert two.cap == 500, "…its share is told beforehand: no burst when its window opens"
+        cams.waybeam.pip = None
+        cams.run(3)
+        assert cams.main == 2000, "no second device's module at all"
+    finally:
+        cams.close()
+
+
 def test_frames_lowered_before_a_reboot_come_back_without_the_grabber(tmp_path, agent_binary):
     """An older agent capped the frames for a composed USB picture and noted the old value: the new agent gives the noted
     60 back once, the USB device plugged in or not."""
@@ -4313,6 +4523,17 @@ def test_the_status_request_asks_for_the_pause_with_bit_2():
     assert struct.unpack_from("<2H", raw, 9)[1] == 4
     raw = ca.build_status_request(1, 0, KEY, fc_data=True, control=True)
     assert struct.unpack_from("<2H", raw, 9)[1] == 3, "no pause unless asked"
+
+
+def test_the_status_request_says_which_camera_is_big():
+    """Bit 3 of the video flags (owner 2026-12-24), beside the second's number; only while camera 2 is on the full screen."""
+    report = {"lossPct": 0, "jitterMs": 1, "latencyMs": 20, "second": 7}
+
+    def flags(**more):
+        raw = ca.build_status_request(1, 0, KEY, video={"number": 1, "report": report, **more})
+        return struct.unpack_from("<11H", raw, 9)[6]
+
+    assert flags(cameraTwoBig=True) == flags() | 8 and flags(cameraTwoBig=False) == flags() == 1 | 4 | 7 << 8
 
 
 def test_the_agents_pause_report_is_read():
