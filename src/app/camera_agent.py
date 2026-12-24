@@ -1426,7 +1426,7 @@ class CameraAgent(QObject):
                 f"Польотник має брати приймач CRSF з того UART, що з’єднаний з {port} камери "
                 "(Betaflight / INAV: «Receiver» → «Serial» · CRSF; «Ports» → «Serial Rx» на цьому UART)."
             )
-        return "Betaflight / INAV: «Receiver» → «MSP RX input» (вкладка «Конфігурація»), зберегти й перезапустити."
+        return "Betaflight / INAV: «Receiver» → «MSP RX input» (вкладка «Конфігурація») і зберегти; подіє після наступного ввімкнення польотника."
 
     # --- what the pilot does ----------------------------------------------------------------
     def _armed(self) -> bool:

@@ -878,7 +878,7 @@ def test_the_scan_saying_none_replaces_an_old_find_and_says_why(tmp_path):
     assert line["ok"] is False
     # …with the speeds the camera tries and what to set in the controller (audit 2.1.48, U15: a port at 460800/921600)
     assert line["text"].startswith("не знайдено: на ttyS2 невідомий потік, а камера його не розпізнала. ")
-    assert "921600" in line["text"] and "115200" in line["text"] and "перезапустіть камеру" in line["text"]
+    assert "921600" in line["text"] and "115200" in line["text"] and "наступного ввімкнення камери" in line["text"]
     rt._store["cam"]["scan"] = {"status": "none", "hung": "/dev/ttyS3 57600", "found": []}
     rt._store["cam"]["streams"] = []
     assert "зависла на ttyS3 57600" in rt.lineFor("cam")["text"]
@@ -886,11 +886,12 @@ def test_the_scan_saying_none_replaces_an_old_find_and_says_why(tmp_path):
     assert rt.lineFor("cam")["text"] == "не знайдено: на ttyS1 LTM (9600) — станція його не читає"
 
 
-def test_no_data_from_a_scanned_flight_controller_says_restart_the_camera(tmp_path):
+def test_no_data_from_a_scanned_flight_controller_says_so_without_an_order(tmp_path):
     rt, _camera = scanning_station(tmp_path, SCAN_BETAFLIGHT)
     rt.surveyOnce()
     rt._state = "waiting"
-    assert "Перезапустіть камеру, щоб вона його знайшла" in rt.lineFor("cam")["text"]
+    said = rt.lineFor("cam")["text"]
+    assert "даних немає: можливо, підключено інший польотник" in said and "ерезапустіть" not in said
 
 
 SCAN_S2 = SCAN_BETAFLIGHT.replace("ttyS2", "ttyS1").replace("ttyS3", "ttyS2")  # the port FakeAgent reads

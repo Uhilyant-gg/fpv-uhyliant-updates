@@ -937,8 +937,7 @@ class FcLinkRuntime(QObject):
         if live and self._state == "waiting":
             if scan:
                 return {
-                    "text": text + " · даних немає: підключили інший польотник? Перезапустіть камеру, щоб вона його"
-                    " знайшла",
+                    "text": text + " · даних немає: можливо, підключено інший польотник",
                     "ok": None,
                 }
             return {"text": text + " · чекаю дані", "ok": None}
