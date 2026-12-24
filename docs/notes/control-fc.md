@@ -2,15 +2,6 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- BUSY PC (bench 2.1.52, 2026-12-25 00:00–00:05: all of Python stood up to 6.2 s, video gone up to 7 s, controls 1–3 s, four times).
-  Found: `fine_timer.raise_this_thread` never worked on a real Windows (2.1.32–2.1.52: the thread's handle cut to 32 bits, error 6;
-  its test used a fake kernel32). Now: that is fixed; the whole process is «above normal» without power throttling from «Почати
-  політ» to «Вийти» (`pc_priority`, through `pc_power.setFlying`); the recorder has `pcCpuPct`, `pcFreeMb`, `pageFaults`, the stall
-  report «увесь ПК: процесор …, вільної пам’яті …». Measure: `tools/virtual_camera/busy_pc.py` (about a minute of full load; never
-  while a drone is flown or tested). Run once (owner's
-  yes), 2x15 s each, 48 busy processes: control frames, longest gap 129 / 139 ms before, 20 / 30 ms after; over 50 ms 24 / 25 times
-  before, never after; video, longest gap 527 / 958 ms before, 68 / 62 ms after. The stalls of 1–8 s themselves were NOT
-  reproduced (memory was not loaded): the new figures of the PC will tell the next time.
 - CONTROL ONLY FROM THE FLIGHT SCREEN (owner 2026-12-24: «головне правило - керування тільки в польотному екрані, якщо станція
   вилетіла то ніякого керування»; «після «Вийти» припиняти команди одразу», also with «Тримати»). NOT tried on the drone. It
   replaces the rule of 2026-12-17 (frames from the home screen while the drone is known armed).
