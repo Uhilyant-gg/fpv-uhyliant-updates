@@ -163,7 +163,7 @@ def test_the_stations_own_camera_restart_is_calm_blue():
     run.feed(15)
     state = run.feed(5, restarting=True, frameAge=5.0, videoMs=None, fps=0, silentS=5.0, agentState="")
     assert state["line"] == "busy" and not state["videoRed"] and not state["controlsRed"]
-    assert state["message"]["level"] == "info" and state["message"]["text"].startswith("Камера перезавантажується")
+    assert state["message"]["level"] == "info" and state["message"]["text"].startswith("Камера перезапускається")
     assert state["video"]["level"] == "busy" and state["video"]["word"] == ""
     assert run.sounds == []
     # Back: the data of the controller and the agent come a little later, still no red for it.

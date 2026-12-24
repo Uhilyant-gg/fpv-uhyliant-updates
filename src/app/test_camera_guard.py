@@ -125,13 +125,13 @@ def test_reboot_only_on_the_ground():
     state = {"armed": True}
     guard = g.CameraGuard(Devices(), Connections(), lambda host: shell, armed=lambda: state["armed"], run_async=False)
     guard.reboot()
-    assert not any("reboot" in c for c in shell.ran) and "заармлено" in guard.message
+    assert not any("reboot" in c for c in shell.ran) and "увімкнено" in guard.message
     state["armed"] = None
     guard.reboot()
     assert not any("reboot" in c for c in shell.ran) and "не знає" in guard.message
     state["armed"] = False
     guard.reboot()
-    assert "reboot" in shell.ran[-1] and guard.message.startswith("Камера перезавантажується")
+    assert "reboot" in shell.ran[-1] and guard.message.startswith("Камера перезапускається")
     assert not guard.busy
 
 
@@ -178,7 +178,7 @@ def test_reboot_one_camera_from_its_settings_on_the_home_screen():
     ), "FC data that say nothing = maybe armed"
     ground["ok"] = True
     guard.rebootFor("other")
-    assert hosts[-1] == "192.168.1.20" and guard.message.startswith("Камера перезавантажується")
+    assert hosts[-1] == "192.168.1.20" and guard.message.startswith("Камера перезапускається")
     guard.reboot()
     assert "не знає" in guard.message, "the flight screen's rule is unchanged"
     guard.rebootFor("nope")
@@ -274,7 +274,7 @@ def test_a_forgotten_camera_is_not_noted_after_a_restart(tmp_path):
 
 
 def test_the_restart_note_goes_away_once_the_camera_is_back_or_its_time_is_over(monkeypatch):
-    # Bench 2.1.44, bug 3: «Камера перезавантажується…» stayed in the camera's ⚙ after it was back.
+    # Bench 2.1.44, bug 3: «Камера перезапускається…» stayed in the camera's ⚙ after it was back.
     import camera_journal
 
     now = [1000.0]
@@ -290,10 +290,10 @@ def test_the_restart_note_goes_away_once_the_camera_is_back_or_its_time_is_over(
     )
     for back in (True, False):
         guard.rebootFor("cam")
-        assert guard.message.startswith("Камера перезавантажується")
+        assert guard.message.startswith("Камера перезапускається")
         now[0] += 20
         guard.armedChanged()
-        assert guard.message.startswith("Камера перезавантажується"), "still away"
+        assert guard.message.startswith("Камера перезапускається"), "still away"
         if back:
             now[0] += 40
             camera_journal.heard("192.168.1.10", agent=True, clock=clock)

@@ -113,7 +113,7 @@ QtObject {
  }
  readonly property var camera: {
   if (none) return line("off")
-  if (rebooting) return line("unknown", "камера перезавантажується")
+  if (rebooting) return line("unknown", "камера перезапускається")
   if (lost) {
    if (code === "camera-silent") return line("bad", "камера на зв’язку, але не надсилає відео", "камера не шле відео")
    if (code === "camera-service") return line("bad", "відеосервіс камери не працює, камера перезапускає його", "відеосервіс камери впав")
@@ -155,10 +155,10 @@ QtObject {
   if (dishWarning !== "") return line("warn", dishWarning, dishShort)
   if (delayMs > 250) return line("bad", "затримка по мережі " + delayMs + " мс")
   if (delayMs > 100) return line("warn", "затримка по мережі " + delayMs + " мс")
-  if (Number(doctor.jitterMs || 0) >= 30) return line("warn", "відео приходить нерівно: " + Math.round(doctor.jitterMs) + " мс", "джитер " + Math.round(doctor.jitterMs) + " мс")
-  if (transport === "tcp") return line("warn", "відео по TCP: UDP не проходить", "відео по TCP")
-  if (fecStatus.state === "attention") return line("warn", "захист від втрат: " + (fecStatus.text || "не працює"), "захист від втрат: збій")
-  if (relayText !== "" && (pushing || playing)) return line("warn", relayText + " (прямого шляху немає: обидві сторони за сірими адресами)", "через ретранслятор")
+  if (Number(doctor.jitterMs || 0) >= 30) return line("warn", "відео приходить нерівно", "відео нерівне")
+  if (transport === "tcp") return line("warn", "відео йде запасним, повільнішим шляхом", "запасний шлях")
+  if (fecStatus.state === "attention") return line("warn", "захист від втрат: " + (fecStatus.text || "не працює"), "захист втрат не діє")
+  if (relayText !== "" && (pushing || playing)) return line("warn", relayText + " (прямого шляху немає)", "запасний сервер")
   if (pushing || link.state === "available" || playing) return line("ok")
   return line("unknown", "перевіряю канал")
  }
@@ -312,12 +312,12 @@ QtObject {
  }
  // --- the window's top line (owner 2026-12-10, point 1) -----------------------------------------------------------
  // What is wrong + what the station does or what the pilot should do, from the same worst link as the bar:
- // «Відео немає: камера не відповідає → перевірте живлення камери»; all well: «Усе гаразд · Локальна · 12 мс».
+ // «Відео немає: камера не відповідає → шукаю камеру й перепідключаю відео»; all well: «Усе гаразд · Локальна · 12 мс».
  readonly property string shortChannel: lan ? "Локальна" : (kind === "cloud" ? "WireGuard" : (kind === "static" ? "Адреса станції" : (kind === "starlink" ? (dish ? "Starlink" : "IPv6") : channelName)))
  readonly property int headMs: link.state === "available" && known(link.latencyMs) ? Number(link.latencyMs) : delayMs
  function cap(text) { text = String(text || ""); return text.length ? text.charAt(0).toUpperCase() + text.slice(1) : text }
- // The camera cannot be seen: first the station looks for it, after 10 s the pilot is told what to check.
- function lostTodo(station, pilot) { return lostSeconds < 10 ? station : pilot }
+ // With the video lost the drone may be flying: never advice to cut power or restart (bench 2.1.51), only what the
+ // station does by itself.
  function todo(l) {
   if (l === pcLink) {
    if (lost && code === "no-picture") return "станція попросила в камери повний кадр"
@@ -326,9 +326,9 @@ QtObject {
   }
   if (l === internet) return "перевірте роутер або інтернет цього ПК"
   if (l === camera) {
-   if (code === "camera-service") return lostTodo("чекаю, поки камера запустить його знову", "вимкніть і ввімкніть живлення камери")
-   if (code === "camera-silent" || code === "video-only") return lostTodo("станція просить у камери відео", "перезапустіть камеру")
-   if (lost) return lostTodo("шукаю причину й перепідключаю відео", "перевірте живлення камери")
+   if (code === "camera-service") return "чекаю, поки камера запустить його знову"
+   if (code === "camera-silent" || code === "video-only") return "станція просить у камери відео"
+   if (lost) return "шукаю причину й перепідключаю відео"
    return "станція підключає відео"
   }
   // the channel
@@ -337,8 +337,7 @@ QtObject {
   if (kind === "static" && (reach.blocked === true || reach.level === "warn")) return "станція просить роутер відкрити порт; не вийде — виберіть WireGuard"
   if (kind === "static" && addressNote.state === "failed") return "у ⚙ камери натисніть «Підготувати ще раз»"
   if (lost) {
-   if (code === "camera-unreachable") return lostTodo("шукаю камеру й перепідключаю відео", kind === "starlink" || dish ? "перевірте Starlink і живлення на дроні" : "перевірте живлення камери")
-   if (code === "no-packets") return lostTodo("чекаю відео від камери", "перевірте живлення камери й тип підключення в її ⚙")
+   if (code === "no-packets") return "чекаю відео від камери; перевірте тип підключення в її ⚙"
    return "шукаю камеру й перепідключаю відео"
   }
   var loss = Number(doctor.lossPct || 0)
@@ -354,7 +353,7 @@ QtObject {
   if (none) return {level: "off", text: setup ? "Дрона немає — налаштування екрана" : "Камеру не вибрано"}
   var f = first("bad") || first("warn")
   if (!f && worsening) return {level: "warn", text: "Зв’язок погіршується: " + trendText + " → тримайте дрон ближче, станція стежить"}
-  if (!f && rebooting) return {level: "busy", text: "Камера перезавантажується → відео повернеться саме, приблизно за хвилину"}
+  if (!f && rebooting) return {level: "busy", text: "Камера перезапускається → відео повернеться саме, приблизно за хвилину"}
   if (!f) {
    // Never «✓» nor a calm «чекаю» while the video is lost (audit E2), whatever the links say.
    if (lost) return {level: "bad", text: "Відео немає " + lostSeconds + " с → " + todo(camera)}

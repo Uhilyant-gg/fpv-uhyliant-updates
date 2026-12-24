@@ -112,6 +112,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "BackupFailurePopup.qml",
                 "MarkPainter.qml",
                 "OsdLogo.qml",
+                "RecordComposite.qml",
                 "OsdOverlay.qml",
                 "OsdIconStyle.qml",
                 "OsdSettingsPanel.qml",
@@ -303,7 +304,9 @@ def test_stream_picture_settings_replace_turn_and_mirror():
     assert (
         window.count("layer.effect: PictureEffect") == 3
     ), "the window, its second-display copy and the set-up picture"
-    assert main.count("layer.effect: PictureEffect") == 4, "+ the set-up picture"
+    assert main.count("layer.effect: PictureEffect") == 3, "+ the set-up picture"
+    composite = (here / "RecordComposite.qml").read_text(encoding="utf-8")
+    assert composite.count("layer.effect: PictureEffect") == 2, "the main video and the swapped one, as on the screen"
     assert (here / "shaders" / "picture.frag.qsb").is_file()
 
 

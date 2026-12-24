@@ -457,6 +457,88 @@ def test_no_answer_puts_back_what_the_camera_had():
     assert pip.preset == "auto" and pip.message
 
 
+def made_with_ladder(clock=None):
+    """A camera that already has an earlier choice of this station (its settings were given back once)."""
+    agent = Agent()
+    agent.st = state(preset="auto", ladder=True, anyKbps=True)
+    pip, agent = make(agent, clock=clock)
+    pip.refresh()
+    pip.setPreset("k6144")
+    pip.refresh()
+    assert agent.st["preset"] == "k6144"
+    return pip, agent
+
+
+def hold_requests(pip):
+    """The camera's answers wait: returns the function that lets them come (in the order asked)."""
+    held, real = [], pip._run
+    pip._run = lambda *a, **k: held.append((a, k))
+
+    def let_go():
+        pip._run = real
+        for a, k in held:
+            real(*a, **k)
+
+    return held, let_go
+
+
+def test_a_change_made_while_another_is_on_its_way_reaches_the_camera():
+    """Bench 2.1.51 M3: it was dropped for good, the panel showed the new step and the camera kept the old one."""
+    pip, agent = made_with_ladder()
+    held, let_go = hold_requests(pip)
+    pip.setPreset("k1946")
+    pip.setPreset("k600")
+    pip.setPreset("k300")
+    assert len(held) == 1, "one request at a time"
+    let_go()
+    assert agent.st["preset"] == "k300" == pip.wantedPreset, "the last choice, at once"
+    assert not any("k600" in c for c in agent.calls), "a step in between is not sent"
+    calls = len(agent.calls)
+    pip.refresh()
+    assert len(agent.calls) == calls + 1, "only the usual look afterwards"
+
+
+def test_a_change_without_an_answer_is_sent_again():
+    clock = [0.0]
+    pip, agent = made_with_ladder(lambda: clock[0])
+    agent.answer = False
+    pip.setPreset("k300")
+    agent.answer = True
+    assert agent.st["preset"] == "k6144"
+    pip.refresh()
+    assert agent.st["preset"] == "k6144", "not at once: a camera in trouble is not flooded"
+    clock[0] += cp.RESEND_S
+    pip.refresh()
+    assert agent.st["preset"] == "k300"
+
+
+def test_a_change_the_camera_refuses_is_not_repeated():
+    clock = [0.0]
+    pip, agent = made_with_ladder(lambda: clock[0])
+    real = agent.encoder_json
+    agent.encoder_json = lambda host, path: (
+        (agent.calls.append(path), {"httpStatus": 400})[1] if "preset" in path else real(host, path)
+    )
+    agent.calls.clear()
+    pip.setPreset("k300")
+    for _ in range(5):
+        clock[0] += 10
+        pip.refresh()
+    assert len([c for c in agent.calls if "preset" in c]) == 1
+
+
+def test_a_look_answered_late_does_not_undo_a_change_on_its_way():
+    pip, agent = made_with_ladder()
+    held, let_go = hold_requests(pip)
+    pip.refresh()  # a look, then a choice before its answer
+    pip.setPreset("k300")
+    assert len(held) == 2
+    pip._take("cam", state(preset="auto", ladder=True, anyKbps=True), "", None)
+    assert pip.busy and pip.preset == "k300", "the older answer says nothing of the choice"
+    let_go()
+    assert agent.st["preset"] == "k300" == pip.preset and not pip.busy
+
+
 def test_lost_polls_hide_it_after_three():
     pip, agent = make()
     pip.refresh()
@@ -847,7 +929,8 @@ def test_a_usb_camera_the_drone_camera_gave_up_on_gets_the_true_remedy():
     assert pip.usbTrouble == USB_STUCK_TEXT, "the same short top-bar line"
     assert pip.usbTroubleTodo == USB_POWER_TODO and "сама" not in USB_POWER_TODO
     assert problem_text(pip._state) == USB_POWER_TEXT
-    assert "вимкніть і ввімкніть" in USB_POWER_TEXT and "пробує" not in USB_POWER_TEXT
+    assert "вимкніть" not in USB_POWER_TEXT and "пробує" not in USB_POWER_TEXT
+    assert "Вимкніть і ввімкніть" in USB_POWER_TODO, "the remedy stays in «Обладнання», for a drone on the ground"
 
 
 def test_a_usb_camera_deaf_in_flight_is_told_calmly_and_never_as_an_order():

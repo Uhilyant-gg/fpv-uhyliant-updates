@@ -69,6 +69,8 @@ NORMALIZED_FIELDS = (
     "fcSwitches",
     # True: that list is the whole of it (or the controller has no such list); False: still being asked for.
     "fcSwitchesKnown",
+    # Would the controller notice that the control frames stopped (fc_failsafe): "ok", what is wrong, None = not read yet.
+    "fcFailsafe",
     # ArduPilot ARMING_RUDDER (0 off / 1 arm / 2 arm+disarm by the rudder stick) as it went by: «Заборона арму» holds only
     # the ARM switch, so this one is named in «Готовність до зльоту» (audit 2.1.37).
     "armingRudder",

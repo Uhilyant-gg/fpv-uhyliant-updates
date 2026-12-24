@@ -11,6 +11,7 @@ from pymavlink import mavutil
 import job_faults
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
+import fc_failsafe  # noqa: E402
 from fc_switches import (  # noqa: E402
     ardupilot_rudder,
     ardupilot_switches,
@@ -223,6 +224,7 @@ class MavlinkWorker(QThread):
                 freshness[field] = field_fresh if field_seen is not None else None
                 if not field_fresh:
                     out[field] = None
+        out["fcFailsafe"] = fc_failsafe.mavlink_failsafe(self._data.get("autopilotType"), self._switch_params)
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")
         out["connected"] = connected
@@ -338,6 +340,9 @@ class MavlinkWorker(QThread):
                 if name == "ARMING_RUDDER":
                     self._emit(armingRudder=int(value))
                 self._emit(rudderArm=ardupilot_rudder(self._switch_params))
+            if name in fc_failsafe.PARAMS and value is not None and math.isfinite(value):
+                self._switch_params[name] = int(value)
+                self._emit()
             if field and value is not None and math.isfinite(value) and value > 0:
                 self._emit(**{field: value})
         elif kind == "SYS_STATUS":
@@ -618,8 +623,8 @@ class MavlinkRuntime(QObject):
 
     @property
     def switches_known(self) -> bool:
-        """The controller named all its switches (fc_link asks once more for the ones that got lost)."""
-        return self._telemetry.get("fcSwitchesKnown") is True
+        """The controller named all its switches and its failsafe (fc_link asks again for the ones that got lost)."""
+        return self._telemetry.get("fcSwitchesKnown") is True and self._telemetry.get("fcFailsafe") is not None
 
     def _restart_after_fault(self):
         if self._restart_generation == self._generation and self._worker is None and self._enabled:
