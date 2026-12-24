@@ -38,12 +38,6 @@ def moved_text(code: str, folder) -> str:
     return _MOVED.get(code, _MOVED["folder-unavailable"]) + str(folder) + "."
 
 
-def part_path(first: Path | str, number: int) -> Path:
-    """The file of part ``number`` (2, 3, …) of a recording that began as ``first``, in the same folder."""
-    first = Path(first)
-    return unique_path(first.parent, f"{first.stem}_частина-{number}{first.suffix}")
-
-
 def first_usable(folders, min_free: int = MIN_FREE_BYTES):
     """(the first folder a recording can start in, the problem of the very first one): ('', problem) when none can."""
     first_problem = None

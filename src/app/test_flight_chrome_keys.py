@@ -66,6 +66,10 @@ def test_clean_screen_hides_both_panels_and_the_edge_shows_them_over_the_video()
     main = text("Main.qml")
     assert 'sequence: "H"' in main and "w.flightBarHidden = !w.flightBarHidden" in main
     assert "readonly property bool chromeShown: !flightBarHidden || chromePeek" in main
+    # The signal line stays when the bar is hidden (owner 2026-12-23): at the top edge, in the line's own colour.
+    assert "onOpenCharts: w.toggleSheet(streamChartsPopup)" in main
+    line = main[main.index('objectName: "cleanScreenLine"') :][:400]
+    assert "visible: !flightBar.visible && flightBar.signalLevel !==" in line and "color: flightBar.signalColor" in line
     assert (
         main.count("visible: w.chromeShown") == 2
         and "visible: w.chromeShown && extraWindows.sources.length > 0" in main
@@ -86,5 +90,5 @@ def test_leave_asks_while_the_drone_may_be_armed():
 
 def test_rec_shows_its_time_and_no_free_space():
     bar = text("FlightBar.qml")
-    assert '"● REC " + dvrRuntime.elapsedText' in bar
+    assert '"● REC\\n" + dvrRuntime.elapsedText' in bar
     assert "freeSpaceText" not in bar and "flightBarLowSpace" not in bar

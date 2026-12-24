@@ -54,7 +54,7 @@ def test_the_badge_counts_the_same_breaks_as_the_details(tmp_path):
 def test_video_gone_seconds_are_counted(tmp_path):
     summary = fl.summarize(SAMPLES, EVENTS, "2026-12-16 10:45:34", "", 40)
     assert (summary["lostS"], summary["outages"], summary["breaks"]) == (1, 1, 1)
-    assert "Без відео: 1 с (1 обрив)" in fl.summary_lines(summary)
+    assert "Без відео: 1 с (зв’язок зникав 1 раз)" in fl.summary_lines(summary)
     assert "Кадри: 10 к/с середнє · 10 к/с найменше" in fl.summary_lines(summary)
 
 

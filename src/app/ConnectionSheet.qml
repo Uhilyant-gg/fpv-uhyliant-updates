@@ -40,6 +40,10 @@ SideSheet {
                     connectionPopup.close();
                     hardwarePopup.open();
                 }
+                onOpenCharts: {
+                    connectionPopup.close();
+                    streamChartsPopup.open();
+                }
                 onOpenStarlink: {
                     connectionPopup.close();
                     starlinkPopup.open();

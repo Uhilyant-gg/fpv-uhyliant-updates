@@ -154,6 +154,11 @@ class SecondCamera(QObject):
         """{camera id: the line} for the cameras whose camera 2 is not seen any more."""
         return {k: TEXT_GONE for k, v in self._known.items() if v["gone"]}
 
+    def had(self, camera) -> bool:
+        """This drone had a camera 2 that its own firmware described (its USB id is known): the flight bar says when it
+        is not there (camera_pip). Not after «Не нагадувати»."""
+        return bool((self._known.get(camera) or {}).get("id"))
+
     @Slot(str)
     def forget(self, camera):
         """«Прибрати» (there is no camera 2 any more), or the camera itself was deleted."""

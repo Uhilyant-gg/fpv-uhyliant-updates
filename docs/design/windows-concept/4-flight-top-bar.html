@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="uk"><head><meta charset="utf-8"><title>Верхня панель польоту (затверджено 2026-12-23)</title>
+<link rel="stylesheet" href="_theme.css">
+<style>
+.bar{display:flex;align-items:center;gap:6px;background:var(--surface-2);border:1px solid var(--border);padding:0 8px;height:46px;font-size:14px}
+.line{height:4px;margin-bottom:18px}
+.fix{flex:0 0 auto;overflow:hidden;white-space:nowrap}
+.preset{width:264px;font-weight:700}
+.link{width:216px;font-size:12px;line-height:17px;color:var(--text-secondary)}
+.link b{color:var(--text-primary);float:right;width:66px;text-align:right}
+.msg{flex:1 1 0;min-width:0;border-radius:7px;padding:4px 8px;line-height:16px;max-height:32px;overflow:hidden}
+.calm{color:var(--text-secondary)} .warn{background:var(--bg-warning);color:var(--text-warning)}
+.bad{background:var(--bg-danger);color:var(--text-danger);border:1px solid var(--fill-danger)}
+.icon{width:36px;text-align:center}.rec{width:108px}.live{width:100px}
+.g{color:var(--fill-success)} .y{color:var(--fill-warning)} .r{color:var(--text-danger)}
+h2{font-size:15px}
+</style></head><body>
+<h2>Усі повідомлення — тільки в одному полі, і заборона арму теж («ARM заборонено: …»).</h2>
+<h2>Кожен елемент має своє місце й свою ширину; довгий текст переноситься на другий рядок і обрізається «…», усе — по кліку.</h2>
+
+<p>Усе працює</p>
+<div class="bar"><div class="fix preset">Авто 1 · 30 к/с · 4,2 Мбіт/с</div>
+<div class="fix link">Керування <b>40 мс →</b><br>Відео <b>95 мс →</b></div>
+<div class="msg calm">✓ Усе працює</div>
+<div class="fix icon" title="Графіки потоків">📈</div><div class="fix icon" title="Зв’язок">📶</div><div class="fix icon g">🛰</div><div class="fix icon g">▣</div><button class="fix rec">● REC</button><button class="fix live">◉ LIVE</button><button>?</button><button>⌂</button></div>
+<div class="line" style="background:var(--fill-success)"></div>
+
+<p>Відео запізнюється (жовте: що відбувається; порад пілотові нема — лише якщо щось треба натиснути в станції)</p>
+<div class="bar"><div class="fix preset">Авто 1 · 30 к/с · 2,1 Мбіт/с</div>
+<div class="fix link">Керування <b>48 мс →</b><br>Відео <b class="y">190 мс ↑</b></div>
+<div class="msg warn">! Відео запізнюється</div>
+<div class="fix icon" title="Графіки потоків">📈</div><div class="fix icon" title="Зв’язок">📶</div><div class="fix icon g">🛰</div><div class="fix icon g">▣</div><button class="fix rec">● REC</button><button class="fix live">◉ LIVE</button><button>?</button><button>⌂</button></div>
+<div class="line" style="background:var(--fill-warning)"></div>
+
+<p>Картинки немає (червоне тільки тут; решта сіра «—»; заборона арму з тієї ж причини окремо не пишеться)</p>
+<div class="bar"><div class="fix preset">Авто 1 · — к/с · — Мбіт/с</div>
+<div class="fix link">Керування <b>40 мс →</b><br>Відео <b class="r">стоїть</b></div>
+<div class="msg bad">✕ Картинка стоїть 2 с · керування працює</div>
+<div class="fix icon" title="Графіки потоків">📈</div><div class="fix icon" title="Зв’язок">📶</div><div class="fix icon g">🛰</div><div class="fix icon">▣</div><button class="fix rec">● REC</button><button class="fix live">◉ LIVE</button><button>?</button><button>⌂</button></div>
+<div class="line" style="background:var(--fill-danger)"></div>
+</body></html>
