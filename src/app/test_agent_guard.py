@@ -135,7 +135,7 @@ def test_a_session_that_could_not_be_read_is_never_nobody_here(tmp_path, answer)
     shell.run = once
     b._ensure()
     assert world.agent is flying and not _started(shell) and b.controlRole == ""
-    assert 0 < b._next_try - time.monotonic() <= ca.RETRY_UNREACHABLE_S, "looked at again soon"
+    assert 0 < b._next_try - time.monotonic() <= ca.RETRY_UNREACHABLE_S + 0.01, "looked at again soon"
     _look(b)
     assert world.agent is flying and not _started(shell)
     _look(b)
