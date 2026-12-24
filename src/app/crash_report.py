@@ -2,7 +2,8 @@
 
 No button and no window: every report is a small JSON file in DATA/crash-reports, read by the developer on the
 pilot's PC. What is caught: an error in the program (also in a background thread), a hard crash of the process
-(Python's faulthandler writes the stacks; the next start turns them into a report), the station closing without
+(Python's faulthandler writes the stack of the thread that died, Windows' own journal names the library; the next start
+turns them into a report), the station closing without
 its normal exit, errors on the screens (QML), and a frozen screen (no answer for FREEZE_S: the stacks of every
 thread are written while it hangs). Passwords and keys never go in (diagnostics_bundle's sanitising); only the
 newest KEEP files stay.
@@ -13,11 +14,14 @@ from __future__ import annotations
 import faulthandler
 import json
 import os
+import re
+import subprocess
 import sys
 import threading
 import time
 import traceback
 from collections import deque
+from datetime import datetime
 from pathlib import Path
 
 from diagnostics_bundle import _sanitize
@@ -32,11 +36,12 @@ FATAL = 'fatal.log'
 
 
 class CrashReporter:
-    def __init__(self, folder, version, clock=time.monotonic, wall=time.time):
+    def __init__(self, folder, version, clock=time.monotonic, wall=time.time, windows_crash=None):
         self.folder = Path(folder)
         self.version = version
         self._clock = clock
         self._wall = wall
+        self._windows_crash = windows_crash or read_windows_crash
         self._log = deque(maxlen=200)  # the newest messages of this run, for the context of a report
         self._qml_seen = set()
         # None until the screen's first beat: loading the screen (QML compiled afresh after an update, ≈5 s)
@@ -99,14 +104,30 @@ class CrashReporter:
             return
         running = self.folder / RUNNING
         fatal = self.folder / FATAL
-        crashed = fatal.exists() and fatal.stat().st_size > 0
-        if running.exists() or crashed:
-            before = read_json(running, {}) if running.exists() else {}
-            stacks = fatal.read_text(encoding='utf-8', errors='replace')[-20000:] if crashed else ''
+        stacks = ''
+        if fatal.exists():
+            try:
+                stacks = fatal.read_text(encoding='utf-8', errors='replace')[-20000:]
+            except OSError:
+                pass
+        ran = running.exists()
+        before = (read_json(running, {}) or {}) if ran else {}
+        windows = self._windows_crash(before) if ran else ''
+        real = bool(last_real_fault(stacks))
+        if ran or real:
+            if real or windows:
+                parts = [fatal_summary(stacks) if real else '', windows, stacks]
+            else:
+                parts = [
+                    'Станція минулого разу закрилася без звичайного виходу '
+                    '(зависла, її зупинили або вимкнулося живлення).',
+                    'До того Windows позначала безпечні винятки (вони станцію не закривають):\n' + stacks
+                    if stacks.strip()
+                    else '',
+                ]
             self.write(
-                'crash' if crashed else 'abnormal-exit',
-                (fatal_summary(stacks) + '\n\n' + stacks if stacks else '')
-                or 'Станція минулого разу закрилася без звичайного виходу (зависла, її зупинили або вимкнулося живлення).',
+                'crash' if real or windows else 'abnormal-exit',
+                '\n\n'.join(p for p in parts if p.strip()),
                 {'previousRun': before},
             )
         try:
@@ -117,7 +138,11 @@ class CrashReporter:
                 encoding='utf-8',
             )
             self._fatal = open(fatal, 'w', encoding='utf-8')  # noqa: SIM115 - kept open for faulthandler
-            faulthandler.enable(file=self._fatal, all_threads=True)
+            # Only the thread that faulted. faulthandler also runs on exceptions Windows raises and handles itself (any
+            # program that reads the screen makes Qt's window raise 0x8001010d, handled inside rpcrt4), and with all
+            # threads it reads their stacks without the GIL: a frame just freed = a second fault, which ends the
+            # station (2.1.51, owner's drone, 2026-12-24 19:09; test_crash_report reproduces it).
+            faulthandler.enable(file=self._fatal, all_threads=False)
         except OSError:
             self._fatal = None
 
@@ -223,37 +248,92 @@ class CrashReporter:
         return timer
 
 
-def fatal_summary(stacks: str) -> str:
-    """The first line of a hard crash's report: which thread died and where the screen's thread stood.
+FAULT = re.compile(r'(?=Windows fatal exception: |Fatal Python error: )')
+HANDLED_CODE = re.compile(r'Windows fatal exception: code 0x([0-9a-fA-F]+)')
 
-    faulthandler marks the thread that faulted «Current thread» only when it runs Python; a fault in a thread without
-    Python (Qt, the sound or video libraries, Python's own C watchdog) has no such mark, and the screen's line under
-    it is only where the screen stood then, not the cause (2.1.34, 2026-12-17: «camera_audio.py 745» was read as the
-    cause; the crash was in faulthandler's watchdog thread)."""
-    lines = stacks.splitlines()
+
+def last_real_fault(log: str) -> str:
+    """The part of fatal.log from the last fault that can end a program; '' when there is none.
+
+    faulthandler sees every exception first, also those Windows raises and handles itself (COM and RPC results such as
+    0x8001010d). A fault of the processor or of Windows has the code 0xC…… or a name («access violation»)."""
+    for part in reversed(FAULT.split(log)):
+        code = HANDLED_CODE.match(part)
+        if FAULT.match(part) and not (code and int(code[1], 16) >> 30 != 3):
+            return part
+    return ''
+
+
+def fatal_summary(stacks: str) -> str:
+    """The first line of a hard crash's report: which thread died and where it stood.
+
+    faulthandler writes the stack of the thread that faulted («Stack», in logs up to 2.1.51 «Current thread» among all
+    the others) only when that thread runs Python; a fault in a thread without Python (Qt, the sound or video
+    libraries) has none, and the other threads' lines of an old log are only where they stood then, not the cause
+    (2.1.34, 2026-12-17: «camera_audio.py 745» was read as the cause)."""
+    lines = (last_real_fault(stacks) or stacks).splitlines()
     head = next((x.strip() for x in lines if 'fatal exception' in x or x.startswith('Fatal Python error')), '')
     kind = head.split(':', 1)[-1].strip() if head else 'аварія'
 
-    def first_frame(marker):
-        for i, line in enumerate(lines):
-            if line.startswith(marker):
-                for frame in lines[i + 1 :]:
-                    frame = frame.strip()
-                    if frame.startswith('File '):
-                        return frame
-                    if not frame:
-                        break
-                return ''
-        return None
+    for i, line in enumerate(lines):
+        if not line.startswith(('Current thread ', 'Stack (')):
+            continue
+        frames = []
+        for frame in lines[i + 1 :]:
+            if not frame.strip().startswith('File '):
+                break
+            frames.append(frame.strip())
+        if line.startswith('Current thread '):
+            who = f'потоці Python {line.split()[2]}'
+        elif frames and frames[-1].endswith(' in <module>'):
+            who = 'потоці екрана'
+        else:
+            who = 'фоновому потоці Python'
+        return f'Аварія ({kind}) у {who}: {frames[0] if frames else "без рядка Python"}'
+    text = f'Аварія ({kind}) не в потоці Python: у бібліотеці (Qt, звук, відео)'
+    if any(line.startswith('Thread 0x') for line in lines):
+        text += ' або у сторожі Python; рядки нижче — лише де стояли потоки Python у ту мить, не причина'
+    return text
 
-    current = next((x for x in lines if x.startswith('Current thread ')), None)
-    if current is not None:
-        where = first_frame(current) or 'без рядка Python'
-        return f'Аварія ({kind}) у потоці Python {current.split()[2]}: {where}'
-    return (
-        f'Аварія ({kind}) не в потоці Python: у бібліотеці (Qt, звук, відео) або у сторожі Python; '
-        'рядки нижче — лише де стояли потоки Python у ту мить, не причина'
-    )
+
+def windows_crash_line(events: str, previous: dict) -> str:
+    """The last run's crash in Windows' own journal («Application Error» records as XML): the code, the library and
+    the place in it; '' when the journal has none for that process."""
+    try:
+        pid = int(previous['pid'])
+        started = time.mktime(time.strptime(previous['started'], '%Y-%m-%d %H:%M:%S'))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return ''
+    for event in re.findall(r'<Event .*?</Event>', events, re.S):
+        data = dict(re.findall(r"<Data Name=['\"](\w+)['\"]>([^<]*)</Data>", event))
+        at = re.search(r"SystemTime=['\"](\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)", event)
+        try:
+            if at is None or int(data['ProcessId'], 16) != pid:
+                continue
+            if datetime.fromisoformat(at[1] + '+00:00').timestamp() < started - 5:
+                continue  # the same process number, long ago
+            place = f'{data["ModuleName"]}+0x{int(data["FaultingOffset"], 16):x}'
+            return f'Windows: аварія {data["ExceptionCode"]} у {place}'
+        except (KeyError, ValueError):
+            continue
+    return ''
+
+
+def read_windows_crash(previous: dict) -> str:
+    """Read once, at the start after a run that did not close normally (≈0.1 s)."""
+    if sys.platform != 'win32' or not previous.get('pid'):
+        return ''
+    query = "/q:*[System[Provider[@Name='Application Error'] and (EventID=1000)]]"
+    try:
+        out = subprocess.run(
+            ['wevtutil', 'qe', 'Application', query, '/c:20', '/rd:true', '/f:xml'],
+            capture_output=True,
+            timeout=3,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return windows_crash_line(out.decode('utf-8', errors='replace'), previous)
 
 
 def install(app, folder, version):

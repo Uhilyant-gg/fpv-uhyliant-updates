@@ -589,7 +589,13 @@ Item {
  }
  function checkPan() { if (Date.now() - zoomedAt > 300) root.follow = false }
 
+ // The buttons, the points panel and the notices: the station's own, so the window puts them outside of what the
+ // recording and the broadcast copy (ExtraVideoWindow.mapChrome).
+ property Item chromeParent: root
+ Item { id: chrome; objectName: "flightMapChrome"; parent: root.chromeParent; anchors.fill: parent; z: 2 }
+
  Column {
+  parent: chrome
   z: 2
   visible: root.controlsShown || root.marksOpen
   anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 6
@@ -638,6 +644,7 @@ Item {
 
  Rectangle {
   objectName: "flightMapMarksPanel"
+  parent: chrome
   visible: root.marksOpen && root.marksAvailable
   z: 3
   anchors.left: parent.left; anchors.leftMargin: 46
@@ -809,6 +816,7 @@ Item {
  Column {
   id: notes
   objectName: "flightMapNotes"
+  parent: chrome
   z: 4
   width: root.width
   spacing: 3

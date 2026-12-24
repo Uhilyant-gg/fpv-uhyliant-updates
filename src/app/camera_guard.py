@@ -41,7 +41,7 @@ RESTART_NET_S = 180
 REBOOT_S = 900
 REBOOT_GONE_S = 10.0  # a camera told to reboot cannot have come back sooner
 REBOOT_WAIT_S = camera_journal.RESTART_CALM_S  # not back by then: no more «перезавантажується…», what it sees is shown
-REBOOT_NOTE = "Камера перезавантажується — відео повернеться приблизно за хвилину"
+REBOOT_NOTE = "Камера перезапускається — відео повернеться приблизно за хвилину"
 GUARD = "/usr/bin/uhguard"
 INIT = "/etc/init.d/S99uhguard"
 FORGET = "/etc/init.d/S01uhforget"
@@ -49,7 +49,7 @@ NOTE = STATION_NOTE  # the single old file; every station's own one is NOTE.<its
 UPTIME = "/proc/uptime"  # seconds since boot: never jumps, unlike `date +%s`
 
 
-FLOWN_NOTE = "На цій камері зараз летять: камеру не перезавантажую"
+FLOWN_NOTE = "На цій камері зараз летять: камеру не перезапускаю"
 STATION_ID = re.compile(r"[0-9a-f]{6,16}")
 
 
@@ -294,9 +294,9 @@ class CameraGuard(QObject):
         self._report_for = device
         on_ground = ground and self._on_ground is not None and bool(self._on_ground())
         if not confirmed and self._armed_now() is None and not on_ground:
-            self._message = "Станція не знає, чи дрон заармлено (немає телеметрії): камеру не перезавантажую"
+            self._message = "Станція не знає, чи увімкнені мотори (немає даних польотника): камеру не перезапускаю"
         elif not confirmed and self._armed_now() is True:
-            self._message = "Дрон заармлено: камеру не перезавантажую"
+            self._message = "Мотори увімкнено: камеру не перезапускаю"
         elif not host:
             self._message = "Камера не підключена"
         elif not confirmed and self._touch.why(device) == "flying":
@@ -304,7 +304,7 @@ class CameraGuard(QObject):
         else:
             self._busy = True
             self._reboot_at = time.monotonic() if confirmed else None
-            self._message = "Перезавантажую камеру…"
+            self._message = "Перезапускаю камеру…"
             self._restarting = device or host
             camera_journal.restart_begins(self._restarting, (host,))
             self.changed.emit()

@@ -1,7 +1,14 @@
 """Crash reports the station collects by itself (owner, 2026-12-05)."""
 
+import ast
 import json
+import os
+import subprocess
+import sys
 import threading
+import time
+
+import pytest
 
 import crash_report as cr
 
@@ -123,3 +130,154 @@ def test_loading_the_screen_before_its_first_beat_is_not_a_freeze(tmp_path):
     rep.beat()
     now[0] = 36.0
     assert rep.check_freeze()
+
+
+# 2.1.51, owner's drone, 2026-12-24 19:09: a program that reads the screen asked Qt's window for its accessibility
+# object; Windows raised 0x8001010d inside itself and handled it, faulthandler still printed the stacks of ALL threads,
+# read a frame a running thread had just freed, and that second fault ended the station in the middle of the control.
+HARMLESS_RUN = r"""
+import ctypes, sys, threading, time
+import crash_report
+
+k = ctypes.WinDLL("kernel32")
+k.SetErrorMode(0x8003)
+rep = crash_report.CrashReporter(sys.argv[1], "test")
+rep.start()
+
+def deep(n):
+    return n and deep(n - 1)
+
+def marker_of_another_thread():
+    while True:
+        deep(400)
+
+for _ in range(4):
+    threading.Thread(target=marker_of_another_thread, daemon=True).start()
+bad = 0
+end = time.monotonic() + 1.5
+while time.monotonic() < end:
+    try:
+        k.RaiseException(0x8001010D, 0, 0, None)
+    except OSError as e:  # ctypes catches any fault: the dump's own one comes back as an access violation
+        bad += "access violation" in str(e)
+print("faults in the dump:", bad, flush=True)
+if sys.argv[2] == "die":
+    import faulthandler
+    faulthandler._sigsegv()
+import os
+os._exit(0)
+"""
+
+
+def run_child(folder, how):
+    here = os.path.dirname(os.path.abspath(cr.__file__))
+    return subprocess.run(
+        [sys.executable, '-c', HARMLESS_RUN, str(folder), how], cwd=here, capture_output=True, text=True, timeout=60
+    )
+
+
+windows_only = pytest.mark.skipif(sys.platform != 'win32', reason='Windows exceptions')
+
+
+@windows_only
+def test_a_harmless_windows_exception_never_reads_other_threads(tmp_path):
+    out = run_child(tmp_path, 'live')
+    assert out.returncode == 0 and 'faults in the dump: 0' in out.stdout, out.stdout + out.stderr
+    log = (tmp_path / cr.FATAL).read_text(encoding='utf-8')
+    assert 'code 0x8001010d' in log, 'the exception did reach faulthandler'
+    assert 'marker_of_another_thread' not in log and 'access violation' not in log
+
+
+@windows_only
+def test_a_real_crash_after_a_harmless_exception_names_the_place(tmp_path):
+    assert run_child(tmp_path, 'die').returncode != 0
+    rep = cr.CrashReporter(tmp_path, 'next', windows_crash=lambda previous: '')
+    rep.start()
+    rep.finish()
+    data = json.loads(reports(tmp_path)[0].read_text(encoding='utf-8'))
+    assert data['kind'] == 'crash'
+    first = data['text'].splitlines()[0]
+    assert '0x8001010d' not in first and 'у потоці екрана' in first and 'File "<string>"' in first, first
+
+
+HARMLESS = (
+    'Windows fatal exception: code 0x8001010d\n\nStack (most recent call first):\n  File "main.py", line 9 in main\n\n'
+)
+
+
+def start_after(folder, fatal, running=True, windows=''):
+    (folder / cr.FATAL).write_text(fatal, encoding='utf-8')
+    if running:
+        (folder / cr.RUNNING).write_text('{"pid": 7}', encoding='utf-8')
+    rep = cr.CrashReporter(folder, '2.1.52', windows_crash=lambda previous: windows)
+    rep.start()
+    rep.finish()
+    return [json.loads(p.read_text(encoding='utf-8')) for p in reports(folder)]
+
+
+def test_a_harmless_exception_alone_is_not_called_a_crash(tmp_path):
+    (data,) = start_after(tmp_path, HARMLESS)
+    assert data['kind'] == 'abnormal-exit' and '0x8001010d' in data['text']
+
+
+def test_a_harmless_exception_before_a_normal_exit_reports_nothing(tmp_path):
+    assert start_after(tmp_path, HARMLESS, running=False) == []
+
+
+def test_the_windows_record_names_the_library_even_without_stacks(tmp_path):
+    (data,) = start_after(tmp_path, '', windows='Windows: аварія c0000409 у Qt6Core.dll+0x1234')
+    assert data['kind'] == 'crash' and 'Qt6Core.dll+0x1234' in data['text']
+
+
+def test_the_report_is_about_the_last_real_fault(tmp_path):
+    # the log of 2026-12-24 word for word at its end: the second fault begins in the middle of a line
+    (data,) = start_after(tmp_path, HARMLESS + '  File Windows fatal exception: access violation\n\n')
+    assert data['kind'] == 'crash' and data['text'].startswith('Аварія (access violation)')
+
+
+EVENT = (
+    "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><TimeCreated "
+    "SystemTime='{time}'/></System><EventData><Data Name='ModuleName'>python311.dll</Data>"
+    "<Data Name='ExceptionCode'>c0000005</Data><Data Name='FaultingOffset'>0000000000259cf3</Data>"
+    "<Data Name='ProcessId'>{pid}</Data></EventData></Event>"
+)
+
+
+def test_the_windows_record_of_the_last_run_is_found_by_its_number_and_time():
+    started = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(1_800_000_000))
+    previous = {'pid': 20968, 'started': started}
+
+    def utc(seconds):
+        return time.strftime('%Y-%m-%dT%H:%M:%S.8049445Z', time.gmtime(seconds))
+
+    other = EVENT.format(time=utc(1_800_000_200), pid='0x51e9')
+    old = EVENT.format(time=utc(1_799_000_000), pid='0x51e8')  # the same number of a process long ago
+    mine = EVENT.format(time=utc(1_800_000_100), pid='0x51e8')
+    assert cr.windows_crash_line(other + '\n' + mine + old, previous) == (
+        'Windows: аварія c0000005 у python311.dll+0x259cf3'
+    )
+    assert cr.windows_crash_line(other + old, previous) == ''
+    assert cr.windows_crash_line('not xml', previous) == '' and cr.windows_crash_line(mine, {}) == ''
+
+
+def test_the_station_never_asks_faulthandler_for_all_threads():
+    # the default of enable() is all threads: every use in the station's modules must say all_threads=False
+    folder = os.path.dirname(os.path.abspath(cr.__file__))
+    seen = 0
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith('.py') or name.startswith('test_') or name == 'conftest.py':
+            continue
+        with open(os.path.join(folder, name), encoding='utf-8') as f:
+            tree = ast.parse(f.read())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                assert node.module != 'faulthandler', name
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
+            if getattr(node.func.value, 'id', '') != 'faulthandler' or node.func.attr in ('disable', 'is_enabled'):
+                continue
+            seen += 1
+            flags = [w.value for w in node.keywords if w.arg == 'all_threads']
+            ok = len(flags) == 1 and isinstance(flags[0], ast.Constant) and flags[0].value is False
+            assert node.func.attr == 'enable' and ok, f'{name}:{node.lineno}'
+    assert seen == 1

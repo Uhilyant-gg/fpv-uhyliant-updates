@@ -9,7 +9,7 @@ import QtMultimedia
 // default; the mouse wheel over it changes it, remembered): the station crops the decoded picture on the graphics card
 // (a ShaderEffectSource of the video item: the decoded frame's own pixels, no second stream, nothing asked from the
 // camera). «Стежити за ціллю»: it follows the tracked target (zoneTracker.shown, as TargetFrame); «Точка на екрані»: the
-// fixed point. Never in the recording or the broadcast (they copy only their own items: the clean picture).
+// fixed point. In the recording «Як на екрані» and the broadcast «Усе як на екрані» only (owner 2026-12-24).
 // Where: the free corner, by itself (`auto`): never over the other windows («Камера 2 · USB» too), the OSD's tiles, the
 // flight screen's panels (`obstacles`) or the target itself; flush with the area's edges and the windows next to it (no
 // slit, as the other windows: owner 2026-12-17 «не прилягає до країв екрану і не магнітиться до інших вікон»). Dragged
@@ -279,10 +279,6 @@ Item {
  }
 
  // --- the picture ---------------------------------------------------------------------------------------------------
- Rectangle {
-  anchors.fill: parent
-  color: "black"
- }
  // Sharp (owner 2026-12-17 «картинка в області зуму не чітка»): the cut is copied at the video's OWN pixels (never
  // stretched to the window first: that was a bilinear ×3 blur) and enlarged on the graphics card by the main video's
  // shader: Catmull-Rom (bicubic) + contrast-adaptive sharpening at the stream's pixels, «Антитуман» as on the main video.
@@ -336,8 +332,17 @@ Item {
   smooth: true
   textureSize: root.regionPixels
  }
+ // What the recording and the broadcast copy (RecordComposite.qml): the picture, not the edge, the buttons and handles.
+ readonly property Item recordItem: recorded
+ Item { id: recorded; anchors.fill: parent }
+ Rectangle {
+  parent: recorded
+  anchors.fill: parent
+  color: "black"
+ }
  PictureEffect {
   objectName: "targetZoomSharp"
+  parent: recorded
   anchors.fill: parent
   property var source: root.steady ? steadyPicture : picture
   settings: root.pictureSettings
@@ -374,6 +379,7 @@ Item {
  }
  Rectangle {
   objectName: "targetZoomFactor"
+  parent: recorded
   anchors.left: parent.left
   anchors.bottom: parent.bottom
   anchors.margins: 6

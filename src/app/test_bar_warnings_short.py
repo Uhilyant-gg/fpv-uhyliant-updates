@@ -17,7 +17,7 @@ BAR_MAX = 30
 def test_preflight_problems_have_a_short_line():
     link = {"level": "bad", "cause": "відео зникало 6 с", "title": "Зв’язок поганий", "lines": ["a", "b"]}
     tel = {"connected": True, "cellVoltage": 3.41, "gpsFix": 0, "provider": "MSP"}
-    dish = {"blocked": True, "text": "Потрібне перезавантаження Starlink", "short": "потрібен рестарт"}
+    dish = {"blocked": True, "text": "Потрібен перезапуск Starlink", "short": "потрібен рестарт"}
     found = preflight_check.problems(link, tel, dish, retesting=True)
     shorts = {p["label"]: p["short"] for p in found}
     assert shorts == {
@@ -39,7 +39,7 @@ def test_a_long_link_cause_falls_back_to_short_words():
     found = preflight_check.problems({"level": "bad", "cause": "x" * 60}, {}, {})
     assert found[0]["short"] == "зв’язок поганий"
     old = preflight_check.problems({}, {}, {"blocked": True, "text": "y" * 60})
-    assert old[0]["short"] == "Starlink: зліт заборонено"
+    assert old[0]["short"] == "Starlink: ARM заборонено"
 
 
 def test_link_test_causes_are_short():

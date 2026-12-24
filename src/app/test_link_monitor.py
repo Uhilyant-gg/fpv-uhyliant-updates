@@ -301,9 +301,9 @@ def test_the_stations_own_camera_reboot_is_said_instead_of_a_lost_link():
     monitor.evaluate()
     assert monitor.lost and not monitor.rebooting and monitor.text.startswith("Зв’язок із камерою втрачено")
     restart[0] = 17.0
-    assert monitor.rebooting and monitor.text == "Камера перезавантажується · ~43 с"
+    assert monitor.rebooting and monitor.text == "Камера перезапускається · ~43 с"
     restart[0] = 75.0
-    assert monitor.text == "Камера перезавантажується · ще кілька секунд"
+    assert monitor.text == "Камера перезапускається · ще кілька секунд"
     restart[0] = None
     assert not monitor.rebooting and monitor.text.startswith("Зв’язок із камерою втрачено")
     sink.videoFrameChanged.emit(object())

@@ -95,7 +95,7 @@ def test_each_flight_gets_its_own_folder_with_seconds_events_and_summary(tmp_pat
     assert len((folder / "seconds.jsonl").read_text(encoding="utf-8").splitlines()) == 35
     events = [json.loads(x)["text"] for x in (folder / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     assert events == [
-        "Дрон заармлено",
+        "Мотори увімкнено",
         "Відео зникло",
         "Причина: Starlink: перешкода в небі",
         "Відео повернулося",

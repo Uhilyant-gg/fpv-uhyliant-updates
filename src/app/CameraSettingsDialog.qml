@@ -233,7 +233,7 @@ Popup {
   VerdictCard {
    visible: !root.online
    level: root.restarting ? "busy" : "warn"
-   title: !root.restarting ? root.seenText : (root.stockState.state === "working" ? root.stockState.text : (root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId ? "Оновлюю камеру" : "Камера перезавантажується"))
+   title: !root.restarting ? root.seenText : (root.stockState.state === "working" ? root.stockState.text : (root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId ? "Оновлюю камеру" : "Камера перезапускається"))
    text: root.restarting ? "Повернеться сама приблизно за " + (root.stockState.state === "working" || (root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId) ? "5 хв." : "хвилину.") : ""
    titleName: "cameraOfflineState"
   }
@@ -288,13 +288,13 @@ Popup {
    objectName: "cameraAgentSilent"
    visible: root.ours && root.online && !!root.numbers.silent
    level: "warn"
-   title: "Агент не відповідає"
+   title: "Прошивка камери не відповідає"
    textName: "cameraAgentSilentWhy"
-   text: "Камера на зв’язку, але її агент не дає цифр (чип, процесор, час роботи). Станція сама пробує запустити його знову."
+   text: "Камера на зв’язку, але не дає цифр (чип, процесор, час роботи). Станція сама пробує це виправити."
    RowLayout {
     visible: !!root.numbers.canRestart
     spacing: 6
-    WindowButton { objectName: "cameraAgentRestart"; text: "Перезапустити агент"; hint: "Статусний агент запускається на камері заново; відео не зупиняється."; onClicked: cameraAgent.restartFor(root.deviceId) }
+    WindowButton { objectName: "cameraAgentRestart"; text: "Перезапустити службу камери"; hint: "Служба стану запускається на камері заново; відео не зупиняється."; onClicked: cameraAgent.restartFor(root.deviceId) }
     Item { Layout.fillWidth: true }
    }
   }
@@ -666,7 +666,7 @@ Popup {
     objectName: "cameraReboot"
     visible: root.guardKnown
     enabled: root.guardKnown && !cameraGuard.busy && root.flyingBy === ""
-    text: "Перезавантажити камеру"
+    text: "Перезапустити камеру"
     hint: "Камера перезапуститься; відео зникне приблизно на хвилину. Лише на землі."
     onClicked: root.confirmReboot = true
    }
@@ -728,7 +728,7 @@ Popup {
    objectName: "cameraRebootRow"
    visible: root.confirmReboot
    level: "warn"
-   title: "Відео зникне приблизно на хвилину. Перезавантажити?"
+   title: "Відео зникне приблизно на хвилину. Перезапустити?"
    RowLayout {
     spacing: 6
     WindowButton { objectName: "cameraRebootYes"; text: "Так"; primary: true; onClicked: { root.confirmReboot = false; cameraGuard.rebootFor(root.deviceId) } }

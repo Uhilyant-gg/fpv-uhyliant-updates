@@ -34,7 +34,9 @@ assert line is not None and line.property('value') == '2.6.11.25 · камера
 assert line.property('level') == 'warn'
 hw.setProperty('cameraOpen', True); app.processEvents()
 video_row = find('hardwareCameraVideo')
-assert video_row.property('text').startswith(note + ' · H.265 · 1280×720'), video_row.property('text')
+# The sentence is said once, by the «Увага» line above; the «Відео» row keeps the figures (bench 2.1.50, remark 8).
+assert video_row.property('text').startswith('H.265 · 1280×720'), video_row.property('text')
+assert find('hardwareCameraAttention0').property('text').lower().startswith(note), find('hardwareCameraAttention0').property('text')
 import os
 shot = os.environ.get('UH_SHOT')
 if shot:

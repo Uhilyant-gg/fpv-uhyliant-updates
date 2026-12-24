@@ -65,8 +65,8 @@ RELAY_LOOK_MS = 5000
 RELAY_IDLE_S = 60
 TURN_HELP_URL = "https://github.com/Uhilyant-gg/fpv-uhyliant-updates/blob/main/tools/meet_worker/README_UA.md"
 NO_TURN_TEXT = (
-    "Прямого шляху до камери немає (обидві сторони за сірими адресами), а ретранслятора немає: у довіднику не"
-    " поставлено ключ TURN. Один крок власника — «Налаштування сервера» → «Як поставити ключ»."
+    "Прямого шляху до камери немає, а запасний сервер не налаштований. Один крок власника — «Налаштування"
+    " сервера» → «Як поставити ключ»."
 )
 STATION_PREFIX = "station:"  # the hub's peers that are member stations (not cameras)
 # A WireGuard group's lobby (owner, 2026-12-07): whoever has the invitation code enters the hub with the lobby's key
@@ -359,7 +359,7 @@ REACH_TEXT = {
     "closed-public": "З інтернету до цього ПК не доходить: його закриває брандмауер.",
     "manual": "Роутер не відкрив порт сам, а перевірити ззовні не вдалося.",
     "ipv6": "Дрони з’єднуються з цим ПК через IPv6.",
-    "cgnat": "Інтернет зі спільною (сірою) адресою, як у Starlink чи SIM: з інтернету до цього ПК не дістатися.",
+    "cgnat": "Інтернет Starlink чи SIM: з інтернету до цього ПК не дістатися.",
     "double-nat": "Два роутери один за одним (модем провайдера й ваш роутер): порт відкрито лише на ближньому.",
     "no-internet": "На цьому ПК немає інтернету.",
 }
@@ -372,10 +372,7 @@ CGNAT_HELP = (
     " Польоти в локальній мережі працюють."
 )
 # With the rendezvous (meet.py) a CGNAT hub may still meet its cameras directly when both NATs let it (no relay yet).
-CGNAT_MEET_TEXT = (
-    "Спільна (сіра) адреса, як у Starlink чи SIM: камери знаходять ПК через довідник, але пряме з’єднання вдається"
-    " не завжди."
-)
+CGNAT_MEET_TEXT = "Інтернет Starlink чи SIM: камери знаходять ПК самі, але пряме з’єднання вдається" " не завжди."
 LEASE_S = 3600  # the router's mapping, renewed at every check (≤ 10 min apart)
 CHECK_OK_S = 600  # an open port is checked again this often
 CHECK_BAD_S = 45  # not open: looked at again soon, so a port forwarded by hand turns green by itself
@@ -791,6 +788,12 @@ try {
 # The installed scripts' version: an older install (before the group's lobby) is set up again (one «Так»).
 SCRIPT_VERSION = hashlib.sha256((ELEVATED_SCRIPT + APPLY_SCRIPT).encode("utf-8")).hexdigest()[:16]
 
+# Hubs set up by these versions work exactly as this one's (a change of the one-time installer's own checks alone goes
+# here: counting such a hub «absent» showed «WireGuard ще не налаштовано» over a live tunnel, bench 2.1.51). A hub from
+# before the direct tunnels is NOT one of them: its scripts know no end of this PC's own and answer in another folder,
+# so it is set up again (one «Так»).
+COMPATIBLE_VERSIONS = frozenset({SCRIPT_VERSION})
+
 SERVER_SETUP_TEXT = (
     "На ПК сервера групи WireGuard ще не налаштовано: там з’явився запит Windows — його треба один раз погодити"
     " («Так»). Далі дрони цієї станції літатимуть через інтернет самі."
@@ -838,7 +841,7 @@ class WindowsHub:
         return (
             (self._program / "WireGuard" / "wireguard.exe").is_file()
             and (self._answers / "hub.pub").is_file()
-            and self.version() == SCRIPT_VERSION
+            and self.version() in COMPATIBLE_VERSIONS
         )
 
     def version(self) -> str:
@@ -2567,15 +2570,15 @@ class WireGuardHub(QObject):
         if note == "found" and relay_note == "failed":
             return "Прямого шляху немає, ретранслятор Cloudflare зараз не відповідає: пробую ще."
         if note == "unknown":
-            return "Камера не повідомила довіднику, де вона: на дроні немає інтернету або стара прошивка камери."
+            return "Камера не повідомила, де вона: на дроні немає інтернету або стара прошивка камери."
         if note == "unreachable":
-            return "Довідник недоступний: не знаю, де зараз камера."
+            return "Немає зв’язку з сервером: не знаю, де зараз камера."
         if note == "found":
             if self._reach.get("ok") is False and self._reach.get("state") == "cgnat":
-                return "ПК за сірою адресою (Starlink/SIM): пряме з’єднання з камерою не вдалося."
+                return "Інтернет ПК не приймає з’єднань (Starlink/SIM): пряме з’єднання з камерою не вдалося."
             if self._reach.get("ok") is False and self._reach.get("state") in (*FORWARD_HELP, "closed-public"):
                 return "Роутер ПК не пропускає камеру з інтернету: пряме з’єднання не вдалося (див. «Налаштування сервера»)."
-            return "Камеру знайдено через довідник, з’єднуюся… (якщо довго — обидві сторони за сірими адресами)"
+            return "Камеру знайдено, з’єднуюся… (якщо довго — пряме з’єднання між ними не виходить)"
         return ""
 
 

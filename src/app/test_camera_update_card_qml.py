@@ -271,7 +271,7 @@ def single_shot(delay, callback):
             dish.changed.emit()
             app.processEvents()
             fly = one(window, 'cameraFly')
-            assert dish.safety['blocked'] and 'арм заборонено' in dish.safety['message']
+            assert dish.safety['blocked'] and 'ARM заборонено' in dish.safety['message']
             assert fly.property('enabled') and fly.property('live'), 'the card’s «▶» stays active'
             assert fly.property('text') == '▶  Політ'
         dish._safety = {'blocked': False}; dish._safety_device = ''

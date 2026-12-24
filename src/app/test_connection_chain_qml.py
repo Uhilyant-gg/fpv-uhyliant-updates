@@ -184,7 +184,7 @@ put('connectionsRuntime', selected={'c1': 'static'}, statuses={'c1': {'static': 
 assert links()['channel']['name'] == 'SIM / інтернет' and state('channel') == ('ok', 'відео надходить')
 check.setProperty('transport', 'tcp')
 put('linkMonitor', held=True)
-assert state('channel') == ('warn', 'відео по TCP: UDP не проходить')
+assert state('channel') == ('warn', 'відео йде запасним, повільнішим шляхом')
 assert actions() == ['показую відео по TCP, кожні 30 с пробую UDP', 'тримаю останній чистий кадр і попросила в камери новий'], actions()
 check.setProperty('transport', 'udp')
 put('linkMonitor', held=False)

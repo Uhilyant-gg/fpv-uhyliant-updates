@@ -17,6 +17,9 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v2.1.52 (2026-12-24): a new build, fw 221aa097: fw#91 (camera 2's bitrate ceiling from the agent, and how much it needs)
+    # and fw#93 (the agent of station 0a4ecea1, md5 466e41cb: the camera on the full screen comes first in a shared channel,
+    # #930; ArduPilot's two failsafe parameters are read, #934).
     # v2.1.51 (2026-12-24): a new build, fw 23fde7fe: fw#90 (camera 2 slowed to 5 fps at the least, never paused for the link or
     # the processor; only an overheated chip stops it, any USB camera; it goes on by itself after the video program's restart)
     # with the agent of station #923, md5 85c610d2 (camera 2 back faster after an outage).
@@ -131,13 +134,13 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v2.1.51",
-        "version": "2.1.51",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.51/"
+        "build": "v2.1.52",
+        "version": "2.1.52",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.52/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "791667b1ecd43f4609a973a25ab8896ac2bcbf85b4f62b12614899f65b8724b8",
-        "size": 7134747,
-        "agent_md5": "85c610d2157b1efd7dea7ec67bd72324",
+        "sha256": "9dbf7dd42e88c597a7119142e82ece67d37053f5e201150371a0b039e905a0b4",
+        "size": 7137822,
+        "agent_md5": "466e41cb294e7e9dcd5889c0fd8e1707",
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
