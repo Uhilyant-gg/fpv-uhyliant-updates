@@ -52,6 +52,8 @@ ALLOWED = {
     "camera_flash.py": None,  # flashing on the bench, its own steps
     "uboot_console.py": None,
     "InstructionsPanel.qml": None,  # the manual
+    # Silent for 7 min after this station's own update, which starts only on a drone known disarmed; says «на землі» itself.
+    "camera_copies.py": ["На землі вимкніть і знову ввімкніть її живлення"],
     "UpdatePanel.qml": ["Перезапустіть станцію"],
     "StarlinkPanel.qml": ["перезапустіть антену"],  # the dish, its own window
     "starlink_runtime.py": ["перезапустіть антену"],

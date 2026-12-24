@@ -2,14 +2,19 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- TWO COPIES OF THE FIRMWARE (A/B) (2026-12-23; two DRAFT PRs, NOT merged, NOT released, NOT run on any camera). Design and what was built:
+- TWO COPIES OF THE FIRMWARE (A/B) (two DRAFT PRs, meant for 2.1.53, NOT merged; one day on E3822A, 2026-12-23:
+  change, updates both ways, bad images and cuts passed, the way back to one copy locked the camera once and is repaired, NOT run
+  on a camera since). Design and what was built:
   `docs/superpowers/specs/2026-12-22-camera-ab-update-design.md` («Built 2026-12»). On the camera `uhupgrade` (status, install, leave) writes
   the copy that does not run; the loader's script tries it three times; the camera keeps it only with video, agent and a station heard.
   In the station `camera_copies.py`: `Install` (called by `camera_reflash._with_copies`), `CopiesWatch` (the trial: ▶ and ARM wait, «Камера
   перевіряє нову прошивку…»), `copies_text` for «ПЗ камери». It starts to work only with a firmware whose package holds `uhupgrade`: with
-  the pin of 2.1.49 nothing changes. Merged with 2.1.49: `uh.sh` rules, a note per station, `camera_touch` before `uhupgrade`.
+  the pin of 2.1.52 nothing changes. Merged with 2.1.52: `uh.sh` rules, a note per station, `camera_touch` before `uhupgrade`.
   Texts are all in `camera_copies.TEXT` / `ERRORS` / `MISSING`. The words of `uhupgrade` (`uhu: step=`, `done=`, `error=`,
   `status`) are the contract of the two repositories: change both, and the virtual camera's stand-in (`rootfs.UHUPGRADE`).
+  THE PROGRAMMER AND TWO COPIES (2026-12-24, PC only): a chip written from scratch has one copy again and no name of two copies left
+  in the loader's settings (`nor_layout.TWO_COPIES`: an old `uh_probe` would have refused two copies for good); lost loader settings
+  are taken from the camera's own copy (`env_copy`); `kernsize` is never below 2 MiB. A saved copy of the chip goes back as it was.
 - FLASH BY UART OR PROGRAMMER REFUSES ANOTHER CHIP OR SENSOR (audit 2.1.48, U2 and U3, 2026-12-23; NOT verified on
   hardware): `camera_flash.check_chip` reads `soc` and `sensor` of the camera's own U-Boot settings on both ways (the
   programmer: from the copy just read, before it is saved and again before the writing) and stops with a plain text when

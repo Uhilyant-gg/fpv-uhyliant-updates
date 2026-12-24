@@ -684,6 +684,9 @@ class CameraFlash(QObject):
                 out = s.run(f"setenv {name} {quote(value)}")
                 if _said_error(out):
                     raise FlashError(f"Камера не прийняла налаштування «{name}»: {out.strip()[:120]}")
+        for name in self._env:
+            if name not in wanted:
+                s.run(f"setenv {name}")  # no value = removed (what two copies of the firmware kept there)
         out = s.run("saveenv", 30)
         if _said_error(out) or not (_said_ok(out) or "done" in out.lower()):
             raise FlashError(

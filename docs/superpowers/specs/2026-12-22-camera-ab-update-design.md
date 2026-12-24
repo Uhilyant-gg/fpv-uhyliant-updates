@@ -1,6 +1,6 @@
 # Design: safe A/B update of the Uhiles camera (stage 4 before the first stable)
 
-Status: design of 2026-12-22; the code is in two draft PRs since 2026-12-23 («Built 2026-12»), waiting for its own day on the drone. Owner approved A/B, then signed firmware, before the first stable release
+Status: design of 2026-12-22; the code is in two draft PRs since 2026-12-23 («Built 2026-12»), meant for 2.1.53 after a second day on the bench. Owner approved A/B, then signed firmware, before the first stable release
 (2026-12-22); this replaces «A/B — ідея на потім» in `docs/OWN_FIRMWARE_PLAN_UA.md` §3.
 
 **Коротко (для власника):** дві повні копії прошивки на камері. Нова пишеться в запасну копію, стара не чіпається;
@@ -8,7 +8,7 @@ Status: design of 2026-12-22; the code is in two draft PRs since 2026-12-23 («B
 після 3 спроб. Завантажувач камери (U-Boot) не міняємо — лише його налаштування, тож перехід на дві копії йде по
 мережі, без адаптера.
 
-## Built 2026-12 (drafts, not merged; nothing of it has run on a real camera)
+## Built 2026-12 (drafts, not merged; what ran on a real camera: `docs/notes/testing.md`)
 
 Firmware: `uhupgrade`, its hooks and `tools/two_copies` in fpv-uhyliant-firmware. Station: `src/app/camera_copies.py`. Where this
 section and the text below differ, this section is right.
