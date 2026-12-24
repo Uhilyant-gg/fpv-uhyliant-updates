@@ -319,9 +319,10 @@ console.log("  refused with nothing written: not empty, another key, cut, change
 }
 
 // --- failed, empty and suddenly smaller copies; old ones ------------------------------------------------------
-assert.equal((await post("/v1/account/delete", { authKey: password(1) }, owner)).status, 200);
+// (the one whose PC is the group's server goes last: with others in the group his account is not deleted, group.js)
 assert.equal((await post("/v1/account/delete", { authKey: password(8) }, admin)).status, 200);
 assert.equal((await post("/v1/account/delete", { authKey: password(3) }, pilot)).status, 200);
+assert.equal((await post("/v1/account/delete", { authKey: password(1) }, owner)).status, 200);
 await assert.rejects(backup(noon + DAY), /much SMALLER/);
 let kept = await store.list();
 assert.deepEqual(kept.map((c) => c.good).sort(), [false, true, true], "the good ones stay, the small one is «suspect»");

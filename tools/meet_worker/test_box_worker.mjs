@@ -32,6 +32,12 @@ async function call(method, path, body, token) {
   return { status: response.status, ...(await response.json()) };
 }
 const post = (path, body, token) => call("POST", path, body ?? {}, token);
+// … as a PC that names itself: «<node>.<its mailbox secret>»
+async function callAs(method, path, body, token, pc) {
+  const headers = { "cf-connecting-ip": caller, "x-uh-api": "3", "x-uh-station": pc, authorization: "Bearer " + token };
+  const response = await mod.default.fetch(new Request("https://m" + path, { method, headers, body: JSON.stringify(body) }), env);
+  return { status: response.status, ...(await response.json()) };
+}
 const get = (path, token) => call("GET", path, undefined, token);
 const sha = (text) => createHash("sha256").update(text).digest("hex");
 const key = (n) => Buffer.alloc(32, n).toString("base64");
@@ -367,6 +373,52 @@ assert.equal((await post(`/v1/group/${g4.id}/remove`, { account: idOf(mate) }, s
 later(3);
 assert.equal((await look(cam4)).ask, true);
 await look(cam4, { have: [node(70)], keys: [node(70)] });
+// The question is answered only by a camera that may act on the answer: one that says it is flown keeps it for the
+// landing (nobody goes in a flight), and so does one whose group could not be read.
+assert.equal((await post(`/v1/group/${g4.id}/station`, { node: node(73), wgKey: key(73), name: "Ще ноут" }, solo)).status, 200);
+assert.equal((await post(`/v1/group/${g4.id}/unstation`, { node: node(73) }, solo)).status, 200);
+later(3);
+assert.equal((await look(cam4)).ask, true);
+seen = await look(cam4, { have: [node(70)], keys: [node(70)], fly: true });
+assert.deepEqual([seen.ask, seen.gone], [undefined, undefined]);
+assert.equal((await look(cam4)).ask, true, "still asked after the landing");
+await look(cam4, { have: [node(70)], keys: [node(70)] });
+assert.equal((await look(cam4)).ask, undefined);
+
+// --- «whole»: only then may a camera drop the keys that bear no name ----------------------------------------------
+// Every PC of the group and its server have said their own key, AND this camera holds each of them by name. A PC that
+// is not updated yet logs in with a key that bears no name: while there is one, nothing is dropped.
+const ssh = (n) => "ssh-ed25519 " + Buffer.alloc(51, n).toString("base64");
+const says = (n, name = "ПК") => ({ node: node(n), wgKey: key(n), name, v: "2.1.51", ssh: ssh(n), meet: device(n).id });
+const g6 = await post("/v1/group/create", { name: "Ціла", callsign: "Сам" }, solo);
+await post(`/v1/group/${g6.id}/station`, says(80), solo);
+await post(`/v1/group/${g6.id}/hub`, { node: node(80), key: key(80), endpoints: ["1.2.3.4:51847"], meet: device(80).id }, solo);
+await post("/v1/group/join", { code: g6.code, callsign: "Друг", station: { node: node(81), wgKey: key(81), name: "Старий ноут" } }, mate);
+await post(`/v1/group/${g6.id}/decide`, { account: idOf(mate), approve: true }, solo);
+const cam6 = device(65);
+put = await post(`/v1/group/${g6.id}/camera`, { camera: hash("camera-6"), name: "Ціла", bind: true }, solo);
+assert.equal((await look(cam6, { word: put.word })).bound, true);
+const pcs = [node(80), node(81)].sort();
+const pc80 = node(80) + "." + device(80).secret;
+const access6 = async () => (await callAs("POST", `/v1/group/${g6.id}/access`, { camera: hash("camera-6") }, solo, pc80)).whole;
+assert.equal((await look(cam6, { have: pcs, keys: [], old: 2 })).whole, undefined, "nobody said a key yet");
+assert.equal(await access6(), false);
+// the server says its key; the member's PC is still on the version before
+await callAs("POST", `/v1/group/${g6.id}/hub`, { node: node(80), key: key(80), endpoints: ["1.2.3.4:51847"], ssh: ssh(80), meet: device(80).id }, solo, pc80);
+assert.equal((await look(cam6, { have: pcs, keys: [node(80)], old: 1 })).whole, undefined, "one PC has not said its key");
+assert.equal(await access6(), false);
+// it is updated and says it: the group is whole, the camera not yet (it does not hold that PC's key by name)
+assert.equal((await post(`/v1/group/${g6.id}/station`, { ...says(81), known: true }, mate)).status, 200);
+assert.equal(await access6(), true);
+assert.equal((await look(cam6, { have: pcs, keys: [node(80)], old: 1 })).whole, undefined, "its named key is not on the camera yet");
+assert.equal((await look(cam6, { have: pcs, keys: pcs, old: 1 })).whole, true);
+// in a flight nothing is said of it
+assert.equal((await look(cam6, { have: pcs, keys: pcs, old: 1, fly: true })).whole, undefined);
+// a new PC that has said nothing yet: not whole again
+await post(`/v1/group/${g6.id}/station`, { node: node(82), wgKey: key(82), name: "Третій" }, mate);
+assert.equal((await look(cam6, { have: pcs, keys: pcs, old: 1 })).whole, undefined);
+assert.equal(await access6(), false);
+
 // A mailbox nobody ever looked into is not made by the mark.
 assert.equal((await look(device(69))).ask, undefined);
 // A camera with no server and one station: that one never goes (nobody could come in any more).

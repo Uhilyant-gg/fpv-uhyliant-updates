@@ -77,7 +77,7 @@ assert.equal(g.code, made.code);
 assert.deepEqual((await get("/v1/group/mine", owner)).groups, [{ id: gid, name: "Альфа", role: "owner" }]);
 
 // The hub (the owner's PC) publishes itself.
-assert.equal((await post(`/v1/group/${gid}/hub`, { node: node(9), key: key(9), endpoints: ["1.2.3.4:51847"] }, owner)).status, 200);
+assert.equal((await post(`/v1/group/${gid}/hub`, { node: node(97), key: key(9), endpoints: ["1.2.3.4:51847"] }, owner)).status, 200);
 assert.equal((await group(gid, owner)).hub.key, key(9));
 
 // A stranger sees nothing of the group, by id or by a wrong code.
@@ -131,7 +131,7 @@ assert.equal(pilotStation.node, node(3));
 assert.equal(pilotStation.wgAddress, "");
 
 // The hub gives the pilot's station its address; the pilot's station reads it.
-await post(`/v1/group/${gid}/hub`, { node: node(9), key: key(9), endpoints: ["1.2.3.4:51847"], addresses: { [node(3)]: "10.47.0.5" } }, owner);
+await post(`/v1/group/${gid}/hub`, { node: node(97), key: key(9), endpoints: ["1.2.3.4:51847"], addresses: { [node(3)]: "10.47.0.5" } }, owner);
 g = await group(gid, pilot);
 assert.equal(g.members.find((m) => m.id === idOf(pilot)).stations[0].wgAddress, "10.47.0.5");
 assert.equal(g.hub.endpoints[0], "1.2.3.4:51847");
@@ -253,9 +253,18 @@ g = await group(gid, owner);
 assert.deepEqual(g.members.find((m) => m.id === idOf(pilot)).stations.map((x) => x.node).sort(), [node(3), node(6)].sort());
 assert.deepEqual(g.barred.map((x) => x.node), [node(4)]);
 assert.ok(!g.removed.some((r) => r.node === node(6)));
-// Allowed once: the account's next new PC needs nothing again. The PC taken off is still off until allowed.
-assert.equal((await post(`/v1/group/${gid}/station`, { node: node(7), wgKey: key(7), name: "Четвертий" }, pilot)).pending, undefined);
+// Giving one PC back opens nothing for another: while a PC of the account is still off, its next new PC waits (the
+// PC that is off could come back under a new key otherwise). The PC taken off is still off until allowed.
+assert.equal((await post(`/v1/group/${gid}/station`, { node: node(7), wgKey: key(7), name: "Четвертий" }, pilot)).pending, true);
+assert.deepEqual((await group(gid, owner)).waiting.map((x) => x.node), [node(7)]);
+assert.ok(!(await group(gid, owner)).members.find((m) => m.id === idOf(pilot)).stations.some((x) => x.node === node(7)));
 assert.equal((await post(`/v1/group/${gid}/station`, off, pilot)).error, "barred");
+// the owner lets that new one in himself; the one that is off stays off, and the next new one waits again
+assert.equal((await post(`/v1/group/${gid}/allow`, { node: node(7), approve: true }, owner)).status, 200);
+{ const r = await post(`/v1/group/${gid}/station`, { node: node(88), wgKey: key(88), name: "Ще один" }, pilot); assert.equal(r.pending, true, JSON.stringify(r)); }
+assert.equal((await post(`/v1/group/${gid}/allow`, { node: node(88), approve: false }, owner)).status, 200);
+assert.equal((await post(`/v1/group/${gid}/allow`, { node: node(88), approve: true }, owner)).status, 200);
+assert.equal((await post(`/v1/group/${gid}/unstation`, { node: node(88) }, pilot)).status, 200);
 assert.equal((await post(`/v1/group/${gid}/allow`, { node: node(4), approve: false }, owner)).status, 200, "nothing to decline");
 assert.equal((await group(gid, owner)).barred.length, 1);
 assert.equal((await post(`/v1/group/${gid}/allow`, { node: node(4), approve: true }, owner)).status, 200);
@@ -305,8 +314,16 @@ assert.equal(g.role, "pilot");
 assert.equal(g.members.find((m) => m.id === idOf(admin)).role, "owner");
 assert.deepEqual(g.log, [], "the log is the owner's");
 assert.ok((await group(gid, admin)).log.some((l) => l.what === "owner"));
-assert.equal((await post(`/v1/group/${gid}/leave`, {}, owner)).status, 200);
-assert.equal((await get("/v1/group/" + gid, owner)).status, 404);
+// The group's server runs on his PC: he cannot leave and cannot be removed while others are in the group (the cameras
+// and the stations would keep that PC as their way to each other: nothing would end its access). Said plainly.
+let stuck = await post(`/v1/group/${gid}/leave`, {}, owner);
+assert.deepEqual([stuck.status, stuck.error], [409, "server mine"]);
+stuck = await post(`/v1/group/${gid}/remove`, { account: idOf(owner) }, admin);
+assert.deepEqual([stuck.status, stuck.error], [409, "server"]);
+stuck = await post("/v1/account/delete", { authKey: "1".repeat(64) }, owner);
+assert.deepEqual([stuck.status, stuck.error], [409, "server mine"], "nor by deleting his account");
+assert.equal((await get("/v1/group/mine", owner)).status, 200, "the account is still there");
+assert.ok((await group(gid, admin)).members.some((m) => m.id === idOf(owner)));
 
 // The reserved service address («свій сервер»): only https, only the owner.
 assert.equal((await post(`/v1/group/${gid}/service`, { url: "http://x.example" }, admin)).status, 400);
@@ -315,8 +332,9 @@ assert.equal((await group(gid, admin)).service, "https://groups.example.com");
 
 // Deleting the group: its code stops working, its members lose it.
 await post(`/v1/group/${gid}/camera`, { camera: camera("b") }, admin);
-assert.equal((await post(`/v1/group/${gid}/delete`, {}, admin)).status, 200);
+assert.equal((await post(`/v1/group/${gid}/delete`, { everyone: true }, admin)).status, 200);
 assert.equal((await get("/v1/group/" + gid, admin)).status, 404);
+assert.equal((await get("/v1/group/" + gid, owner)).status, 404);
 assert.deepEqual((await get("/v1/group/mine", admin)).groups, []);
 assert.equal((await post("/v1/group/join", { code: fresh.code }, stranger)).status, 403);
 // The camera of the deleted group may join another group of its owner.
@@ -376,11 +394,13 @@ assert.ok(await left(t1.id, b));
 assert.deepEqual((await get("/v1/group/mine", b)).groups, []);
 assert.equal((await post("/v1/group/join", { code: t1.code }, c)).state, "member"); // the code still works
 assert.equal((await post(`/v1/group/${t1.id}/camera`, { camera: camera("t-b") }, a)).error, "owned"); // still his
-// Again the oldest member. The last one leaving takes the group with him: nobody else loses anything.
-assert.equal((await post(`/v1/group/${t1.id}/leave`, {}, a)).status, 200);
-assert.deepEqual(await roles(t1.id, c), { В: "owner" });
-assert.deepEqual(await post(`/v1/group/${t1.id}/leave`, {}, c), { status: 200, ok: true });
-assert.ok(await left(t1.id, c));
+// The one whose PC is the group's server does not leave a group with somebody else in it (see above): a member who
+// is not leaves freely, and the last one leaving takes the group with him.
+assert.equal((await post(`/v1/group/${t1.id}/leave`, {}, a)).error, "server mine");
+assert.deepEqual(await roles(t1.id, c), { А: "owner", В: "pilot" });
+assert.equal((await post(`/v1/group/${t1.id}/leave`, {}, c)).status, 200);
+assert.deepEqual(await post(`/v1/group/${t1.id}/leave`, {}, a), { status: 200, ok: true });
+assert.ok((await left(t1.id, c)) && (await left(t1.id, a)));
 assert.equal((await post("/v1/group/join", { code: t1.code }, b)).status, 403);
 assert.deepEqual((await get("/v1/group/mine", c)).groups, []);
 
@@ -669,6 +689,62 @@ assert.equal((await post(`/v1/group/${t8.id}/me`, { callsign: "Е" }, e)).status
 assert.equal((await post(`/v1/group/${t8.id}/unstation`, { node: node(53), bar: true }, e)).status, 200);
 assert.equal((await post(`/v1/group/${t8.id}/allow`, { node: node(53), approve: true }, e)).status, 200);
 assert.equal((await post(`/v1/group/${t8.id}/remove`, { account: idOf(f) }, e)).status, 200);
+
+// --- a PC that lost its own secret (the key store was cleared, the WireGuard key stayed) ---------------------------
+// It cannot prove itself, and no other PC of the account may speak for it. Right after the account's password was
+// typed on it, it says its new mailbox itself, and reads again. The group's server the same.
+later(3601);
+const lost = (n) => "new-secret-of-station-" + n;
+const boxNow = (n) => sha("uh-meet-hub-2\n" + lost(n) + "\n" + key(n)).slice(0, 32);
+const pcNow = (n) => node(n) + "." + lost(n);
+assert.deepEqual(await read7(f, pcNow(44)), [403, "barred", "held", false], "one of the account's PCs is off: it waits for the owner");
+assert.equal((await post(`/v1/group/${t7.id}/allow`, { node: node(43), approve: true }, e)).status, 200);
+assert.deepEqual(await read7(f, pcNow(44)), [403, "station", "other", false]);
+await post(`/v1/group/${t7.id}/station`, { ...full(44), meet: boxNow(44), known: true }, f, pcNow(44));
+assert.deepEqual(await read7(f, pcNow(44)), [403, "station", "other", false], "a session of long ago is not enough");
+const typed = (await post("/v1/account/login", { email: "f@example.com", authKey: "4".repeat(64) })).session;
+assert.equal((await post(`/v1/group/${t7.id}/station`, { ...full(44), meet: boxNow(44), known: true }, typed, pcNow(46))).status, 200);
+assert.deepEqual(await read7(typed, pcNow(44)), [403, "station", "other", false], "only for the PC that says it is that one");
+assert.equal((await post(`/v1/group/${t7.id}/station`, { ...full(44), meet: boxNow(44), known: true }, typed, pcNow(44))).status, 200);
+assert.deepEqual(await read7(typed, pcNow(44)), [200, undefined, undefined, true]);
+assert.deepEqual(await read7(f, pcOf(44)), [403, "station", "other", false], "the old secret is worth nothing now");
+// … never in an account one of whose PCs the owner took off (that PC knows the password too)
+assert.equal((await post(`/v1/group/${t7.id}/unstation`, { node: node(43), bar: true }, e)).status, 200);
+assert.equal((await post(`/v1/group/${t7.id}/station`, { ...full(46), meet: boxNow(46), known: true }, typed, pcNow(46))).status, 200);
+assert.deepEqual(await read7(typed, pcNow(46)), [403, "barred", "held", false]);
+assert.deepEqual(await read7(typed, pcOf(46)), [200, undefined, undefined, true]);
+// the server's PC: a session of long ago changes nothing, the password just typed does
+assert.deepEqual(await read7(e, pcNow(41)), [403, "station", "other", false]);
+await post(`/v1/group/${t7.id}/hub`, { ...hub7, meet: boxNow(41) }, e, pcNow(41));
+assert.equal((await group(t7.id, e)).hub.meet, box(41));
+const typedE = (await post("/v1/account/login", { email: "e@example.com", authKey: "3".repeat(64) })).session;
+await post(`/v1/group/${t7.id}/hub`, { ...hub7, meet: boxNow(41) }, typedE, pcNow(43));
+assert.equal((await group(t7.id, e)).hub.meet, box(41), "only as the server's own PC");
+await post(`/v1/group/${t7.id}/hub`, { ...hub7, meet: boxNow(41) }, typedE, pcNow(41));
+assert.equal((await group(t7.id, e)).hub.meet, boxNow(41));
+assert.deepEqual(await read7(typedE, pcNow(41)), [200, undefined, undefined, true]);
+
+// --- the count of one network (several PCs behind one router) -------------------------------------------------------
+// Reading is not counted in storage: a group PC that reads every few seconds, with two more PCs beside it, is never
+// refused, hour after hour. Changes from one network are; taking access away and giving it back never.
+caller = "6.6.6.6";
+let seenNet = 200;
+for (let n = 0; n < 1500 && seenNet === 200; n += 1) {
+  later(2);
+  seenNet = (await get("/v1/group/" + t7.id, typedE, pcNow(41))).status;
+}
+assert.equal(seenNet, 200, "1500 reads in under an hour from one address");
+const many = [];
+for (let n = 0; n < 5; n += 1) many.push(await account(`net${n}@example.com`, 5));
+let wrote = 200;
+for (let n = 0; n < 1300 && wrote !== 429; n += 1) wrote = (await post("/v1/group/" + t7.id + "/me", { callsign: "х" }, many[n % 5])).status;
+assert.equal(wrote, 429, "changes from one network are counted");
+assert.equal((await post(`/v1/group/${t7.id}/me`, { callsign: "Е" }, typedE, pcNow(41))).status, 429);
+later(61);
+assert.equal((await get("/v1/group/" + t7.id, typedE, pcNow(41))).status, 200, "reading goes on");
+assert.equal((await post(`/v1/group/${t7.id}/unstation`, { node: node(44), bar: true }, typedE, pcNow(41))).status, 200, "the owner takes a PC off");
+assert.equal((await post(`/v1/group/${t7.id}/allow`, { node: node(44), approve: true }, typedE, pcNow(41))).status, 200);
+caller = "5.5.5.5";
 Date.now = realNow;
 
 // Taking a camera out of the group: the owner or the camera's own account, nobody else.
