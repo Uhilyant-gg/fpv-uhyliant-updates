@@ -124,11 +124,28 @@ colour = find("agentFailsafeText").property("color")
 field.setProperty("text", "600"); field.editingFinished.emit(); app.processEvents()
 assert agent.holdSeconds == 600 and text("agentHoldField") == "600"
 assert text("agentFailsafeText") == said and find("agentFailsafeText").property("color") == colour, "the same for every value"
-panel.setProperty("width", 336); app.processEvents()  # the window is 360 px wide: nothing past its edge
-for name in ("agentFailsafe_stop", "agentFailsafe_hold", "agentHoldField", "agentFailsafeText"):
-    item = find(name)
-    right = item.mapToItem(find("agentDetails"), item.width(), 0).x()
-    assert right <= find("agentDetails").width() + 0.5 <= 336, (name, right, find("agentDetails").width())
+# The window is 360 px wide: nothing past its edge. In a real window: without one Qt never finishes the layout (CI on Linux
+# measured 346 px in the middle of it, Windows 0).
+from PySide6.QtQuick import QQuickWindow
+import time
+window = QQuickWindow()
+window.resize(360, 700)
+assert panel.setProperty("parent", window.contentItem())
+panel.setProperty("width", 336); panel.setProperty("height", 700)
+window.show()
+def past_the_edge():
+    details, out = find("agentDetails"), []
+    for name in ("agentFailsafe_stop", "agentFailsafe_hold", "agentHoldField", "agentFailsafeText"):
+        item = find(name)
+        right = item.mapToItem(details, item.width(), 0).x()
+        if not (item.width() > 20 and 200 < details.width() <= 316 and right <= details.width() + 0.5):
+            out.append((name, item.width(), right, details.width()))
+    return out
+until, good = time.monotonic() + 5, 0
+while time.monotonic() < until and good < 20:  # the layout takes several turns: right only when it stays right
+    app.processEvents(); time.sleep(0.01)
+    good = 0 if past_the_edge() else good + 1
+assert good == 20, past_the_edge()
 assert text("agentMessage") == "" and not find("agentHoldNote").property("visible"), "no question, no warning"
 agent._session, agent._status = True, {"holdLive": True}  # an older agent on this camera
 agent.changed.emit(); app.processEvents()
@@ -320,6 +337,8 @@ print("ok")
 class ControllerPanelQmlTests(unittest.TestCase):
     def test_panel_shows_status_and_drives_wizard(self):
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+        if sys.platform == "win32":
+            env["QT_QPA_FONTDIR"] = "C:/Windows/Fonts"  # else no text has any width there
         result = subprocess.run(
             [sys.executable, "-c", SCRIPT],
             cwd=Path(__file__).resolve().parent,
