@@ -195,6 +195,35 @@ def test_a_saved_copy_goes_back_as_it_was(tmp_path):
     assert "як було в копії" in wiz.steps[wiz.step]["body"]
 
 
+def test_the_copy_just_made_is_offered_and_one_of_the_network_stays(tmp_path):
+    """Three network copies of yesterday hid the programmer's one of today (E3822A, 2026-12-24)."""
+    net, own = tmp_path / "net", tmp_path / "b"
+    own.mkdir()
+    for hour in (19, 20, 21):
+        network_copy(net, f"E3822A 2026-12-23_{hour}-00-00", camera(fill=hour))
+    now = camera(fill=0x55)
+
+    def offered():
+        return [copy.label for copy in fc.saved_copies(now, now, own, net)]
+
+    def programmer_copy(stamp, fill):
+        (own / f"ssc30kq-chip-{stamp}-full.bin").write_bytes(camera(fill=fill))
+
+    programmer_copy("20261224-200000", 0x66)
+    assert offered() == ["24.12.2026 20:00 · програматором", "23.12.2026 21:00 · E3822A", "23.12.2026 20:00 · E3822A"]
+    programmer_copy("20261224-201000", 0x66)  # the same content read again takes no place
+    programmer_copy("20261224-202000", 0x77)
+    programmer_copy("20261224-203000", 0x88)
+    assert offered() == [
+        "24.12.2026 20:30 · програматором",
+        "24.12.2026 20:20 · програматором",
+        "23.12.2026 21:00 · E3822A",
+    ], "a camera that broke later still has its copy from when it worked"
+    for folder in net.iterdir():
+        (folder / fc.WHOLE).unlink()
+    assert len(offered()) == 3 and offered()[2] == "24.12.2026 20:10 · програматором"
+
+
 def test_a_chip_without_its_loader_settings_takes_a_copy(tmp_path):
     """The rescue of E3822A: no settings on the chip, so a new firmware cannot be made for it, but a copy is there."""
     root = tmp_path / "net"

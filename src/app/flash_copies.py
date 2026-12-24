@@ -63,12 +63,13 @@ def _whole(path: Path) -> bool:
 
 
 def saved_copies(now: bytes, camera: bytes, programmer: Path, network: Path | None) -> list[SavedCopy]:
-    """The copies of this camera that differ from what the chip holds: from a running camera first, the newest first.
+    """The copies of this camera that differ from what the chip holds, the newest first; one content once. At least one
+    is from a running camera when there is one: the programmer may have copied an already broken camera many times.
 
     now: the chip's content; camera: a content whose loader settings are whole, when the chip's are lost."""
     found = []
-    places = [(p, p.parent.name, 0) for p in Path(network).glob("*/" + WHOLE)] if network else []
-    places += [(p, p.name, 1) for p in Path(programmer).glob("*-full.bin")]
+    places = [(p, p.parent.name, False) for p in Path(network).glob("*/" + WHOLE)] if network else []
+    places += [(p, p.name, True) for p in Path(programmer).glob("*-full.bin")]
     for path, name, by_programmer in places:
         try:
             if path.stat().st_size != len(now):
@@ -76,21 +77,33 @@ def saved_copies(now: bytes, camera: bytes, programmer: Path, network: Path | No
             with open(path, "rb") as file:
                 head = file.read(HEAD)
             if nl.env_in(head) and same_camera(camera, head):
-                found.append((by_programmer, -_when(name, path), path, name))
+                found.append((-_when(name, path), by_programmer, path, name))
         except OSError:
             continue
-    out = []
-    for by_programmer, when, path, name in sorted(found, key=lambda item: item[:2]):
+    seen, out, spare, running = {hashlib.sha256(now).digest()}, [], None, False
+    for when, by_programmer, path, name in sorted(found, key=lambda item: item[:2]):
+        last = len(out) == SHOWN - 1
+        if last and not running and by_programmer and spare:
+            continue
         try:
-            if path.read_bytes() == now or not _whole(path):
+            content = hashlib.sha256(path.read_bytes()).digest()
+            if content in seen or not _whole(path):
                 continue
         except OSError:
             continue
+        seen.add(content)
         date = time.strftime("%d.%m.%Y %H:%M", time.localtime(-when))
         who = "програматором" if by_programmer else STAMPS[0][0].split(name)[0].strip() or "з камери"
-        out.append(SavedCopy(path, f"{date} · {who}"))
+        copy = SavedCopy(path, f"{date} · {who}")
+        if last and not running and by_programmer:
+            spare = copy  # its place is kept for one from a running camera
+            continue
+        out.append(copy)
+        running = running or not by_programmer
         if len(out) == SHOWN:
             break
+    if spare and len(out) < SHOWN:
+        out.append(spare)
     return out
 
 
