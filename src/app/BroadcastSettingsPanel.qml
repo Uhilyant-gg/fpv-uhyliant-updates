@@ -151,7 +151,7 @@ Item {
      color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap
      Layout.fillWidth: true; Layout.leftMargin: 130
     }
-    // The drone's place is on the map: hidden until the pilot shows it (owner 2026-12-24), may change while on air.
+    // The drone's place is on the map: shown unless the pilot hides it (owner 2026-12-24), may change while on air.
     WinCheckBox {
      objectName: "broadcastOption-map"
      visible: root.opts.content === "screen"
@@ -162,7 +162,7 @@ Item {
     }
     PlainText {
      objectName: "broadcastMapNote"
-     visible: root.opts.content === "screen"
+     visible: root.opts.content === "screen" && root.opts.map === "1"
      text: "Глядачі побачать, де дрон і дім."
      color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap
      Layout.fillWidth: true; Layout.leftMargin: 26

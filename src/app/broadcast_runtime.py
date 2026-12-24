@@ -6,7 +6,7 @@ What goes on air is the pilot's choice:
 - `osd`    - the picture that is big on the screen (never the map) with the station OSD;
 - `screen` - everything as on the flight screen: the big picture, the OSD and every window over it, also after a
              swap (owner 2026-12-24); never the station's own bars, panels, buttons and notices;
-             the map only when the pilot shows it to the viewers.
+             the map too, unless the pilot hides it from the viewers.
 
 The station never opens a second connection to the camera for this, so a broadcast adds no
 traffic on the drone link. The picture comes from what the station already receives:
@@ -55,8 +55,8 @@ OPTIONS = {
     # The camera's sound on air (owner 2026-12-16: «галочки … звук чи ні»). '0': the track stays (RTMP servers expect
     # one) but carries silence. Changes live: it only lets the sound through or not.
     'sound': ('1', '0'),
-    # The map (the drone's place, its coordinates, the track, the pilot's points) in «Усе як на екрані»: hidden from the
-    # viewers until the pilot shows it (owner 2026-12-24). Changes live.
+    # The map (the drone's place, its coordinates, the track, the pilot's points) in «Усе як на екрані»: shown to
+    # the viewers unless the pilot hides it (owner 2026-12-24: «ні, типово не прихована»). Changes live.
     'map': ('0', '1'),
 }
 DEFAULTS = {
@@ -66,7 +66,7 @@ DEFAULTS = {
     'quality': 'normal',
     'second': '0',
     'sound': '1',
-    'map': '0',
+    'map': '1',
 }
 LIVE_OPTIONS = {'sound', 'map'}  # may change while on air
 HEIGHTS = {'screen': 1080, '1080': 1080, '720': 720, '480': 480}
@@ -297,7 +297,7 @@ class BroadcastRuntime(QObject):
 
     @Property(bool, notify=changed)
     def withMap(self):
-        """The viewers see the map too (only when the pilot chose it, and only with the windows)."""
+        """The viewers see the map too (unless the pilot hid it, and only with the windows)."""
         return self.withWindows and self.options['map'] == '1'
 
     @Property(int, notify=changed)

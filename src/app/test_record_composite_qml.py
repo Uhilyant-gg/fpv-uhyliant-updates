@@ -360,8 +360,8 @@ def test_the_flight_screen_gives_the_composite_what_the_operator_sees():
     assert "osdForRecord:primaryDetached&&recordComposite.visible" in main, "the OSD goes on for the file"
 
 
-def test_viewers_see_the_map_only_when_the_pilot_shows_it_to_them():
-    """Owner 2026-12-24: «так, ховай мапу в трансляції типово»; in the recording it stays."""
+def test_a_map_hidden_from_the_viewers_stays_in_the_recording():
+    """The switch «Показувати мапу глядачам» off (on by default, owner 2026-12-24)."""
     run("""
 dvr.set(recording=True); air.set(needsFrames=True); pump(0.3)
 assert seen(last(air), *W2) == "main" and seen(last(dvr), *W2) != "main", "a window: hidden from the viewers only"

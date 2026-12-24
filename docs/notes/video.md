@@ -14,8 +14,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     On air camera 2 is big only with «Основна + камера 2».
   - «Усе як на екрані» / «Як на екрані»: everything, also the big picture's wheel zoom, the held target's frame and its zoom
     window (without its buttons). On air camera 2 is always there (its row in the settings is then not used).
-    THE MAP ON AIR (owner 2026-12-24: «так, ховай мапу в трансляції типово»): hidden, big → camera 1 full size; «Показувати мапу
-    глядачам» (broadcast option `map`, also while on air) shows it. The recording keeps it.
+    THE MAP ON AIR (owner 2026-12-24, asked whether it stays hidden by default: «ні, типово не прихована»; replaces his «так, ховай
+    мапу в трансляції типово» of the same day): shown by default, also on a station updated with no saved choice. «Показувати мапу
+    глядачам» (broadcast option `map`, also while on air) off = hidden, big → camera 1 full size. The recording keeps it.
   Recording and broadcast with different contents: each gets only its own layers. Before, the viewers of «Відео з OSD» also got the
   windows and the map while the recording was «Як на екрані».
   Cost (owner's PC, 1920x1080, tools of the test, 60 asked): 47–48 pictures a second before and after, swapped or not; different
