@@ -13,6 +13,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   - «Відео з OSD» / «Вибрати» without windows: the picture that is big (a camera or a stream) + OSD; the MAP big → camera 1 stays big.
     On air camera 2 is big only with «Основна + камера 2».
   - «Усе як на екрані» / «Як на екрані»: everything. On air camera 2 still needs «Основна + камера 2».
+    THE MAP ON AIR (owner 2026-12-24: «так, ховай мапу в трансляції типово»): hidden, big → camera 1 full size; «Показувати мапу
+    глядачам» (broadcast option `map`, also while on air) shows it. The recording keeps it.
   Recording and broadcast with different contents: each gets only its own layers. Before, the viewers of «Відео з OSD» also got the
   windows and the map while the recording was «Як на екрані».
   Cost (owner's PC, 1920x1080, tools of the test, 60 asked): 47–48 pictures a second before and after, swapped or not; different

@@ -32,14 +32,14 @@ Item {
         }
         return -1;
     }
-    // osdOn, windowsOn, secondOn (camera 2's window), secondBig (camera 2 may be the big picture), logoOn: the mode's.
+    // osdOn, windowsOn, mapOn, secondOn (camera 2's window), secondBig (camera 2 may be the big picture), logoOn: the mode's.
     // A mode without windows still follows a camera or a stream that is big, alone; never the map: such a mode does not
     // promise it, and it tells where the drone is. What may not be shown leaves the main video big.
-    function layers(osdOn, windowsOn, secondOn, secondBig, logoOn) {
+    function layers(osdOn, windowsOn, mapOn, secondOn, secondBig, logoOn) {
         var shown = [], big = bigOnScreen;
         for (var i = 0; i < 3; i++) {
             var x = windowAt(i);
-            shown.push(!!x && x.visible && !x.detached && (x.second ? secondOn : windowsOn));
+            shown.push(!!x && x.visible && !x.detached && (x.isMap ? mapOn : (x.second ? secondOn : windowsOn)));
         }
         if (big >= 0 && !shown[big]) {
             var b = windowAt(big);
@@ -55,8 +55,8 @@ Item {
         };
     }
     readonly property bool logoThere: logo !== null && logo.present
-    readonly property var dvrLayers: layers(dvrRuntime.recordOsd, dvrRuntime.recordWindows, dvrRuntime.recordWindows, true, logoThere && osdLogo.inRecording)
-    readonly property var airLayers: layers(broadcastRuntime.withOsd, broadcastRuntime.withWindows, broadcastRuntime.withSecond, broadcastRuntime.withSecond, logoThere && osdLogo.inBroadcast)
+    readonly property var dvrLayers: layers(dvrRuntime.recordOsd, dvrRuntime.recordWindows, dvrRuntime.recordWindows, dvrRuntime.recordWindows, true, logoThere && osdLogo.inRecording)
+    readonly property var airLayers: layers(broadcastRuntime.withOsd, broadcastRuntime.withWindows, broadcastRuntime.withMap, broadcastRuntime.withSecond, broadcastRuntime.withSecond, logoThere && osdLogo.inBroadcast)
     readonly property bool apart: dvrWants && broadcastWants && JSON.stringify(dvrLayers) !== JSON.stringify(airLayers)
 
     // --- the pictures: [0] the recording's (or the only one), [1] the broadcast's own while the two differ -----------

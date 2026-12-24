@@ -5,7 +5,8 @@ What goes on air is the pilot's choice:
 - `clean`  - the main camera's picture only, also while another picture is big on the screen;
 - `osd`    - the picture that is big on the screen (never the map) with the station OSD;
 - `screen` - everything as on the flight screen: the big picture, the OSD and every window over it, also after a
-             swap (owner 2026-12-24); never the station's own bars, panels, buttons and notices.
+             swap (owner 2026-12-24); never the station's own bars, panels, buttons and notices;
+             the map only when the pilot shows it to the viewers.
 
 The station never opens a second connection to the camera for this, so a broadcast adds no
 traffic on the drone link. The picture comes from what the station already receives:
@@ -54,9 +55,20 @@ OPTIONS = {
     # The camera's sound on air (owner 2026-12-16: «галочки … звук чи ні»). '0': the track stays (RTMP servers expect
     # one) but carries silence. Changes live: it only lets the sound through or not.
     'sound': ('1', '0'),
+    # The map (the drone's place, its coordinates, the track, the pilot's points) in «Усе як на екрані»: hidden from the
+    # viewers until the pilot shows it (owner 2026-12-24). Changes live.
+    'map': ('0', '1'),
 }
-DEFAULTS = {'content': 'clean', 'size': '720', 'fps': '30', 'quality': 'normal', 'second': '0', 'sound': '1'}
-LIVE_OPTIONS = {'sound'}  # may change while on air
+DEFAULTS = {
+    'content': 'clean',
+    'size': '720',
+    'fps': '30',
+    'quality': 'normal',
+    'second': '0',
+    'sound': '1',
+    'map': '0',
+}
+LIVE_OPTIONS = {'sound', 'map'}  # may change while on air
 HEIGHTS = {'screen': 1080, '1080': 1080, '720': 720, '480': 480}
 RETRY_SECONDS = 5  # owner decision: retry every 5 s for as long as LIVE is on
 # A failure that waiting cannot fix: the pilot has to change something first.
@@ -281,6 +293,11 @@ class BroadcastRuntime(QObject):
     @Property(bool, notify=changed)
     def withWindows(self):
         return self.options['content'] == 'screen'
+
+    @Property(bool, notify=changed)
+    def withMap(self):
+        """The viewers see the map too (only when the pilot chose it, and only with the windows)."""
+        return self.withWindows and self.options['map'] == '1'
 
     @Property(int, notify=changed)
     def composeFps(self):

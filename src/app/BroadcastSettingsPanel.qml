@@ -25,7 +25,7 @@ Item {
  readonly property var contents: [
   {value: "clean", text: "Чисте відео", detail: "Лише картинка основної камери, навіть коли на екрані велика інша. Без OSD станції і без вікон. OSD камери чи польотника, якщо він є у відео, лишається."},
   {value: "osd", text: "Відео з OSD", detail: "Велике відео, як на екрані, і OSD станції: телеметрія, батарея, зв’язок. Без додаткових вікон і без мапи."},
-  {value: "screen", text: "Усе як на екрані", detail: "Велике відео, OSD і всі вікна додаткових потоків там, де вони на екрані, також після обміну місцями. Кнопки, панелі й повідомлення станції глядачі не бачать."}
+  {value: "screen", text: "Усе як на екрані", detail: "Велике відео, OSD і всі вікна додаткових потоків там, де вони на екрані, також після обміну місцями. Кнопки, панелі й повідомлення станції глядачі не бачать, мапу — лише за окремою галочкою."}
  ]
  function contentDetail() {
   for (var i = 0; i < contents.length; i++) if (contents[i].value === root.opts.content) return contents[i].detail
@@ -143,6 +143,15 @@ Item {
      onChosen: function(value) { broadcastRuntime.setOption("second", value) }
      values: [{value: "0", text: "Лише основна", hint: "У трансляції лише відео з камери."},
               {value: "1", text: "Основна + камера 2", hint: "Вікно другого відео (USB-пристрій) поверх основного, там, де воно на екрані."}]
+    }
+    // The drone's place is on the map: hidden until the pilot shows it (owner 2026-12-24), may change while on air.
+    WinCheckBox {
+     objectName: "broadcastOption-map"
+     visible: root.opts.content === "screen"
+     text: "Показувати мапу глядачам"
+     checked: root.opts.map === "1"
+     onToggled: broadcastRuntime.setOption("map", checked ? "1" : "0")
+     hint: "На мапі видно місце й координати дрона. Вимкнено: глядачі мапи не бачать, а коли вона на весь екран, бачать основну камеру. У записі мапа лишається."
     }
     // The camera's sound on air (owner 2026-12-16): on by default, may change while on air.
     WinCheckBox {

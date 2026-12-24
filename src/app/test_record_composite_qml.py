@@ -41,7 +41,7 @@ def model(name, fields, slots=()):
 
 push = ("pushImage", ("QVariant",), None, lambda self, image: self.images.append(image))
 Dvr = model("Dvr", {"recording": bool, "composed": bool, "recordOsd": bool, "recordWindows": bool, "composeFps": int}, [push])
-Air = model("Air", {"needsFrames": bool, "withOsd": bool, "withWindows": bool, "withSecond": bool, "composeFps": int}, [push])
+Air = model("Air", {"needsFrames": bool, "withOsd": bool, "withWindows": bool, "withSecond": bool, "withMap": bool, "composeFps": int}, [push])
 nothing = lambda *a: None
 Windows = model("Windows", {"windows": "QVariantList", "demo": bool, "mainDisplay": "QVariantMap"}, [
     ("fitPicture", (int, float), None, nothing), ("setWindowZoom", (int, float, float, float), None, nothing),
@@ -54,7 +54,7 @@ WINDOWS = [
     dict(open=True, kind="map", streamKind="map", number=0, name="Мапа", x=0.40, y=0.65, w=0.25, h=0.25, locked=True, display={}),
 ]
 dvr = Dvr(recording=False, composed=True, recordOsd=True, recordWindows=True, composeFps=30)
-air = Air(needsFrames=False, withOsd=True, withWindows=True, withSecond=True, composeFps=30)
+air = Air(needsFrames=False, withOsd=True, withWindows=True, withSecond=True, withMap=False, composeFps=30)
 if os.environ.get("UH_REC"):  # the real recorder instead
     from PySide6.QtCore import QSettings
     import dvr_own, own_encoder
@@ -284,6 +284,21 @@ swap(2)
 for runtime in (dvr, air):
     assert look(runtime) == ["main"] * 3 + ["osd"], look(runtime)
     assert seen(last(runtime), *W2) == "main"
+quit_ok()
+""")
+
+
+def test_viewers_see_the_map_only_when_the_pilot_shows_it_to_them():
+    """Owner 2026-12-24: «так, ховай мапу в трансляції типово»; in the recording it stays."""
+    run("""
+dvr.set(recording=True); air.set(needsFrames=True); pump(0.3)
+assert seen(last(air), *W2) == "main" and seen(last(dvr), *W2) != "main", "a window: hidden from the viewers only"
+assert look(air) == ["main", "cam2", "stream", "osd"], look(air)
+swap(2)
+assert look(air) == ["main", "cam2", "stream", "osd"], ("the map is big: camera 1 for the viewers", look(air))
+assert seen(last(air), *W2) == "main" and seen(last(dvr), *BIG) != "main"
+air.set(withMap=True); pump(0.2)
+assert seen(last(air), *BIG) != "main" and seen(last(air), *W2) == "main", "shown at once, also while on air"
 quit_ok()
 """)
 

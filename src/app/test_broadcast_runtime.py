@@ -182,6 +182,22 @@ def test_the_live_button_toggles():
     assert not runtime.active and made[0][1].stopped
 
 
+def test_the_map_is_hidden_from_the_viewers_until_the_pilot_shows_it():
+    """Owner 2026-12-24: «так, ховай мапу в трансляції типово»: the drone's place is on it. May change while on air."""
+    runtime, _, _, _ = make()
+    runtime.setOption('content', 'screen')
+    assert runtime.withWindows and not runtime.withMap
+    runtime.setVideoAvailable(True)
+    runtime.start()
+    settle(runtime)
+    assert runtime.setOption('map', '1') and runtime.withMap
+    assert runtime.setOption('map', '0') and not runtime.withMap
+    runtime.stop()
+    runtime.setOption('map', '1')
+    runtime.setOption('content', 'osd')
+    assert not runtime.withMap, 'a mode without windows never has it'
+
+
 def test_three_choices_of_what_goes_on_air():
     runtime, made, _, _ = make()
     runtime.setVideoAvailable(True)
