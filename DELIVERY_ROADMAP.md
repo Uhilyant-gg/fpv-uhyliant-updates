@@ -85,6 +85,8 @@ Stage 6 — licences on (payment after ФОП), project protection.
 ## Deferred (after stable only)
 - Herelink as an IP bridge; Raspberry Pi as a device (`misc.md`).
 - Additional third-party video streams (archive, P2.6).
+- Далеке майбутнє (owner 2026-12-24): relay on a Raspberry Pi, on the ground and on a carrier drone; HDMI and other video sources,
+  control through an ELRS module, Walksnail Ascent — `docs/RASPBERRY_RELAY_PLAN_UA.md`.
 
 ## Release readiness
 Production release only when software, packaged-app and physical evidence gates are all met; keep signed manifest/package
