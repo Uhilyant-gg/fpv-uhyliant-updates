@@ -1266,20 +1266,35 @@ class GroupRuntime(QObject):
         points = list(wg.get('endpoints') or [])
         return wg.get('endpoint') if wg.get('endpoint') in points else (points[0] if points else '')
 
-    def wireguard_hub_found(self, points) -> bool:
-        """The hub's addresses as the rendezvous has them now (wireguard_hub, when the hub is silent over the tunnel):
-        the ones this station was never told are dialled first. True when there was a new one."""
-        if not self._wireguard_member():
-            return False
-        wg = dict(self._account.server_info().get('wg') or {})
-        known = [str(p) for p in wg.get('endpoints') or []]
-        fresh = [str(p) for p in points if str(p) not in known][:4]
+    def _hub_points_learned(self, have, fresh, turn) -> bool:
+        """The server's addresses this station was never told (``fresh``) join the ones it knows. ``turn``: the tunnel
+        is pointed at the first of them now. Otherwise they are only learned, NEXT in turn after the address in use:
+        the usual change after silence (_on_pinged) tries them first. Never turned in flight or with a drone armed:
+        the server may be well and the new address may not work from here. True when the tunnel is to be turned."""
+        known = [str(p) for p in have.get('endpoints') or []]
+        fresh = [p for p in dict.fromkeys(str(p) for p in fresh) if p not in known][:4]
         if not fresh:
             return False
-        wg['endpoints'] = (fresh + known)[:8]
-        wg['endpoint'] = fresh[0]
+        current = have.get('endpoint') if have.get('endpoint') in known else (known[0] if known else '')
+        turn = bool(turn and not self._in_air() and not getattr(self._devices, 'activeId', '')) or not current
+        if turn:
+            wg = dict(have, endpoints=(fresh + known)[:8], endpoint=fresh[0])
+        else:
+            at = known.index(current) + 1
+            room = max(0, 8 - len(known))  # the known ones are never pushed out by what was only heard of
+            wg = dict(have, endpoints=known[:at] + fresh[:room] + known[at:], endpoint=current)
+            if not room:
+                return False
         self._account.update_server(wg=wg)
-        return True
+        return turn
+
+    def wireguard_hub_found(self, points) -> bool:
+        """The hub's addresses as the rendezvous has them now (wireguard_hub, when the hub is silent over the tunnel):
+        the ones this station was never told are dialled first, on the ground; in flight they are only learned.
+        True when the tunnel is to be pointed at a new one."""
+        if not self._wireguard_member():
+            return False
+        return self._hub_points_learned(dict(self._account.server_info().get('wg') or {}), points, True)
 
     # --- what QML sees -------------------------------------------------------------------------
     @Property(str, notify=changed)
