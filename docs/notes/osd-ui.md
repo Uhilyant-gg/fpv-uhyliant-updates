@@ -20,9 +20,12 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     with the number so colours turn where they did: ceiling 150 → 100 ms, «half of the normal over it» still counts
     VIDEO_PC_MS 50 (`link_panel`); chain and charts >100 amber, >250 red, now on the «Канал» link, not «ПК». The black
     box and the flight summary are unchanged (they keep the ping and the smoothing).
-  · Top bar rows: names, numbers, arrow and bars larger (block 216/184 → 260/200 px; 184 kept under 1000 px = 1366 at
-    150 %). Picture `docs/design/top-bar-rows-bylo-stalo.png` (drawn data). Already before and still so: at 125 % a long
-    message is cut; at 150 % on a 1366 px screen the message slot is ≈10 px.
+  · Top bar rows: larger names, numbers and arrow, and long state bars («розширити полоски стану»): 110 px at 1366
+    (to 180 on a wider window), 60 at 125 %, 44 at 150 % (2.1.50: 48 / 34 / 34); a filled part is never under 9 px. The
+    width follows the window only, so nothing moves with a message or a digit. The room came from the preset column
+    (264 → 240), the gaps (2 px) and the icons (32): the message slot is not narrower than in 2.1.50 at
+    1366, 1280, 1100 and at 125 / 150 % (on 1920 it is narrower, ≈865 px). Picture
+    `docs/design/top-bar-rows-bylo-stalo.png` (drawn data). Still so: at 150 % on 1366 px the message slot is ≈45 px.
   · The decode probe was one frame too long: it did not send the relay's frame-end mark (`frame_flush`). It does now; a
     stored result of the old way is measured again (`decode_probe.METHOD`).
     Measured on the owner's PC (the real player class, video-card decoding, 3 runs of each): 47–54 ms before, 13–20 ms
