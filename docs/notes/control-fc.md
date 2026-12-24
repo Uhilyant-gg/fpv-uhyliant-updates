@@ -7,7 +7,23 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   its test used a fake kernel32). Now: that is fixed; the whole process is «above normal» without power throttling from «Почати
   політ» to «Вийти» (`pc_priority`, through `pc_power.setFlying`); the recorder has `pcCpuPct`, `pcFreeMb`, `pageFaults`, the stall
   report «увесь ПК: процесор …, вільної пам’яті …». Measure: `tools/virtual_camera/busy_pc.py` (about a minute of full load; never
-  while a drone is flown or tested). NOT yet run under load: whether it cures the stalls is not proven.
+  while a drone is flown or tested). Run once (owner's
+  yes), 2x15 s each, 48 busy processes: control frames, longest gap 129 / 139 ms before, 20 / 30 ms after; over 50 ms 24 / 25 times
+  before, never after; video, longest gap 527 / 958 ms before, 68 / 62 ms after. The stalls of 1–8 s themselves were NOT
+  reproduced (memory was not loaded): the new figures of the PC will tell the next time.
+- CONTROL ONLY FROM THE FLIGHT SCREEN (owner 2026-12-24: «головне правило - керування тільки в польотному екрані, якщо станція
+  вилетіла то ніякого керування»; «після «Вийти» припиняти команди одразу», also with «Тримати»). NOT tried on the drone. It
+  replaces the rule of 2026-12-17 (frames from the home screen while the drone is known armed).
+  * `_frames_allowed`: only while that camera's flight screen is open, whatever the arm state.
+  * `_leave_control`: leaving (home or another camera) switches the control bit off at once; the request goes every 0.1 s until the
+    agent confirms (5 s at most), then 2x/s as ever with the same bit. The agent then writes NOTHING to the controller (no neutral,
+    no zeros) and drops its queue: the flight controller sees a lost signal. A confirmed quit of the station: `_off_at_close`.
+  * Back in the flight screen, the drone left maybe in the air: on again at once (`_back_in_flight`), the first frame = the sticks as
+    they are now, ARM guarded as ever. Left on the ground: the usual switch-on.
+  * Unchanged: a lost link and a crashed station (the hold goes on as chosen), the station reopened in flight, the handover.
+  * An agent that cannot switch (`switchable` false, control=1): no more frames, but «Тримати» runs to its end there; the question
+    before leaving says so. On the known ground it is started again without the controls.
+
 - A WARNING WHERE THE CONTROLLER WOULD NOT NOTICE THE LOSS (2026-12-24, for 2.1.52; station + a new agent; read in the
   firmwares' sources, NOT tried in a SITL or on a drone; `fc_failsafe.py` has every source, tests `test_fc_failsafe.py`,
   `drone_e2e.run_control`):

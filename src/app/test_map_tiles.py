@@ -4,6 +4,8 @@ import urllib.request
 
 from PySide6.QtCore import QCoreApplication
 
+from pathlib import Path
+
 import map_tiles as mt
 
 APP = QCoreApplication.instance() or QCoreApplication([])
@@ -332,3 +334,27 @@ def test_the_counter_never_says_more_than_all(tmp_path):
     said = [s for s in said if s[0] >= 0]
     assert [d for d, _t in said] == [1, 2, 3, 4, 5]
     assert all(done <= total for done, total in said) and said[-1] == (5, 5), said
+
+
+def test_no_internet_is_told_after_three_failures_and_goes_with_the_first_answer(tmp_path):
+    online = [False]
+
+    def fetch(z, x, y, **_k):
+        if not online[0]:
+            raise OSError("no network")
+        return b"\xff\xd8picture"
+
+    rt = mt.MapTilesRuntime(tmp_path, Telemetry(), fetcher=fetch, serve=False, run_async=False)
+    store = rt._stores[mt.IMAGERY]
+    for x in range(2):
+        store.get_or_fetch(10, x, 0, fetch)
+    assert rt.offline is False, "one slow answer is no lost internet"
+    store.get_or_fetch(10, 2, 0, fetch)
+    assert rt.offline is True
+    rt.check()
+    assert rt.offline is True
+    online[0] = True
+    rt.check()  # a tile is asked again by itself
+    assert rt.offline is False
+    qml = (Path(mt.__file__).with_name("FlightMap.qml")).read_text(encoding="utf-8")
+    assert "Немає інтернету: видно лише збережені знімки мапи" in qml and "mapTiles.offline === true" in qml

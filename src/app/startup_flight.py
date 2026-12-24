@@ -541,6 +541,7 @@ def build(rt):
         reports=station_reports,
         gps_quiet=lambda: gps_source.quiet,
         gps=lambda: gps_source.state,
+        cell_low=lambda: rt.s.alertThresholds['cellVoltageMin'],
     )
     preflight_check.problemFound.connect(lambda: black_box.notePreflight(preflight_check.problems))
     # «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» + the arm switch held low (control on).
@@ -573,6 +574,7 @@ def build(rt):
     from hardware_trends import HardwareTrends
 
     hardware_trends = HardwareTrends(
+        cell_low=lambda: rt.s.alertThresholds['cellVoltageMin'],
         camera_temp=lambda: ((camera_features.features or {}).get('health') or {}).get('tempC'),
         telemetry=lambda: telemetry.telemetry or {},
         timer=not x.first_run_acceptance_smoke,

@@ -11,6 +11,7 @@ Rectangle {
     property string level: "off"
     property string titleName: ""
     property string textName: ""
+    property string hint: ""
     default property alias extra: more.data
     Theme { id: theme }
     readonly property color tone: theme.winTextOf(level)
@@ -18,6 +19,7 @@ Rectangle {
     implicitHeight: col.implicitHeight + 16
     radius: 10
     color: theme.winBgOf(level)
+    HoverHint { text: card.hint; delay: 700 }
     ColumnLayout {
         id: col
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top

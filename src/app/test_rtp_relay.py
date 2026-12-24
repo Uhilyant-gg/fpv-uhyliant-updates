@@ -287,12 +287,14 @@ def test_relay_with_smoothing_still_delivers_everything_in_order():
     assert relay.start()
     try:
         camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        started = time.monotonic()
+        started = (
+            time.perf_counter()
+        )  # the relay's own clock: time.monotonic steps by 15.6 ms on Windows (30 read as 15)
         for seq in range(10):
             camera.sendto(packet(seq, seq * 3000), ("127.0.0.1", listen))
         received = [parse_rtp(player.recv(2048))[0] for _ in range(10)]
         assert received == list(range(10))
-        assert time.monotonic() - started >= 0.025, "held for the smoothing delay"
+        assert time.perf_counter() - started >= 0.030, "held for the smoothing delay"
     finally:
         relay.stop()
         player.close()

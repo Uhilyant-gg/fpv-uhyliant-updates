@@ -101,7 +101,10 @@ Item {
   // The controls are off until the pilot lowers the ARM switch: that is what keeps him on the ground, and what to do.
   if (check.level === "problem" && check.controlOff.level === "bad" && check.controlOff.mayFly !== true)
    return {level: "problem", text: "Летіти не можна · " + check.controlOff.brief, hint: check.controlOff.todo || ""}
-  if (check.level === "problem") return {level: "problem", text: "Є несправність · " + check.first("bad").brief, hint: "Станція вже пробує виправити сама. Що зробити — нижче."}
+  if (check.level === "problem") return {level: "problem", text: "Є несправність · " + check.first("bad").brief, hint: check.first("bad").todo || cap(check.first("bad").reason) + "."}
+  // Never «Летіти можна» over a flight controller that went silent.
+  if (check.level === "attention" && check.fcSeen && !check.fcLive && check.fc.level === "warn")
+   return {level: "attention", text: "Немає даних польотника", hint: check.fc.todo}
   if (check.level === "attention") return {level: "attention", text: "Летіти можна · " + warnBrief(), hint: warnTodo()}
   if (root.trendWarning) return {level: "attention", text: "Летіти можна · " + root.trendWarning.split(":")[0], hint: root.trendWarning}
   if (check.level === "unknown") return {level: "unknown", text: "Перевіряю обладнання…", hint: "Ще не все перевірено."}
@@ -134,7 +137,7 @@ Item {
    level: check.power.level === "bad" ? "bad" : "", hint: "Напруга батареї дрона від польотника."},
   {obj: "hardwareTileCell", label: "На елемент", value: cellV > 0 ? num(cellV, 2) : "—", unit: cellArrow === "" ? "В" : "",
    trend: cellArrow, alert: cellV > 0 && cellArrow === "↓" && telemetry.armed !== false && (check.power.level !== "ok" || (trends !== null && trends.cellWarning !== "")),
-   level: check.power.level === "bad" ? "bad" : "", hint: "Напруга на одну банку: від 3,5 В — добре, нижче 3,5 В — жовтий; у польоті нижче 3,3 В — червоний. Стрілка — куди вона йде."},
+   level: check.power.level === "bad" ? "bad" : "", hint: (check.cellMin > 0 ? "Напруга на одну банку. Нижче " + num(check.cellMin, 2) + " В (поріг попередження): на землі жовтий, у польоті червоний." : "Напруга на одну банку. Попередження про неї вимкнено.") + " Стрілка — куди вона йде."},
   {obj: "hardwareTileLeft", label: "Залишок", value: leftState.available === true && leftState.seconds !== null && leftState.seconds !== undefined ? "~" + Math.max(0, Math.round(Number(leftState.seconds) / 60)) : "—",
    unit: "хв", alert: leftState.level === "bad", level: leftState.level === "bad" ? "bad" : "",
    hint: leftState.hint || "Скільки ще летіти, поки треба повертатися додому: рахується з батареї в польоті."},
@@ -374,7 +377,7 @@ Item {
     text: root.verdict.hint
     titleName: "hardwareTopText"
     textName: "hardwareSummary"
-    HoverHint { text: "Головне про обладнання: чи можна летіти, а якщо ні — чому і що зробити."; delay: 700 }
+    hint: "Головне про обладнання: чи можна летіти, а якщо ні — чому і що зробити."
    }
    // Six numbers.
    MetricTiles {
@@ -400,9 +403,9 @@ Item {
     decimals: 2
     values: root.hist.cell || []
     capacity: root.hist.span && root.hist.step ? root.hist.span / root.hist.step : 180
-    threshold: 3.5
+    threshold: check.cellMin > 0 ? check.cellMin : NaN
     inverted: true
-    low: 3.3
+    low: check.cellMin > 0 ? Math.min(3.3, check.cellMin) : 3.3
    }
    // One row per part: a click unfolds its numbers or opens its window.
    FoldSection {
