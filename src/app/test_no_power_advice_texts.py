@@ -55,6 +55,7 @@ ALLOWED = {
     "UpdatePanel.qml": ["Перезапустіть станцію"],
     "StarlinkPanel.qml": ["перезапустіть антену"],  # the dish, its own window
     "starlink_runtime.py": ["перезапустіть антену"],
+    "starlink_control.py": ["вимкнути й увімкнути"],  # the confirm question: what that button cannot undo
 }
 
 
