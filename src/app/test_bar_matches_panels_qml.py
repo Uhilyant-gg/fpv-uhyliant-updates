@@ -92,6 +92,20 @@ assert lvl('power') == 'warn' and block.property('level') == 'attention', 'on th
 bar.setProperty('telemetry', dict(empty, armed=True)); hw.setProperty('telemetry', dict(empty, armed=True))
 app.processEvents()
 assert lvl('power') == 'bad' and block.property('value') == 'батарея: 3,20 В/банку', block.property('value')
+# П4: the station does not repair a battery.
+assert child(hw, 'hardwareSummary').property('text') == 'Батарея розряджена: 3,20 В/банку.', child(hw, 'hardwareSummary').property('text')
+# Н6 (audit 2.1.52): judged by the threshold of the battery message: Li-Ion at 3,2 V with 2,9 set is fine.
+limits = make('Limits', {'alertThresholds': 'QVariantMap'})(alertThresholds={'cellVoltageMin': 2.9})
+keep.append(limits); ctx.setContextProperty('station', limits); app.processEvents()
+assert lvl('power') == 'ok' and block.property('level') != 'problem', (lvl('power'), block.property('value'))
+limits._v['alertThresholds'] = {'cellVoltageMin': 3.6}; limits.changed.emit()
+bar.setProperty('telemetry', dict(empty, armed=True, cellVoltage=3.55)); hw.setProperty('telemetry', dict(empty, armed=True, cellVoltage=3.55))
+app.processEvents()
+assert lvl('power') == 'bad', 'red in flight as its message'
+bar.setProperty('telemetry', dict(empty, armed=False, cellVoltage=3.55)); hw.setProperty('telemetry', dict(empty, armed=False, cellVoltage=3.55))
+app.processEvents()
+assert lvl('power') == 'warn'
+limits._v['alertThresholds'] = {'cellVoltageMin': 3.5}; limits.changed.emit()
 bar.setProperty('telemetry', tele); hw.setProperty('telemetry', tele)
 app.processEvents()
 

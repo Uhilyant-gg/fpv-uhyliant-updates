@@ -256,7 +256,8 @@ emit('linkMonitor', lost=False, lostSeconds=0, rebooting=False, cameraRestarting
 hw.setProperty('telemetry', {'connected': False}); app.processEvents()
 assert find('hardwareTopText').property('text') == 'Перевіряю обладнання…', find('hardwareTopText').property('text')
 emit('linkMonitor', cameraRestarting=False)
-assert 'польотник: немає даних' in find('hardwareTopText').property('text'), 'they did not come back: the real alarm'
+# П5 (audit 2.1.52): amber as its message, and never «Летіти можна» over it.
+assert find('hardwareTopText').property('text') == 'Немає даних польотника' and find('hardwareTop').property('level') == 'attention', find('hardwareTopText').property('text')
 # «▶» just pressed: the controller's data are due in a few seconds, no amber «польотник не видно» yet (bench 2.1.46).
 put('flightAlerts', Seen(telemetrySeen=False))
 Expecting = make('Expecting', {'expecting': bool, 'text': str, 'streaming': bool, 'manual': 'QVariantMap', 'bauds': 'QVariantList', 'ports': 'QVariantList', 'auditBusy': bool, 'uartAuditText': str}, {})

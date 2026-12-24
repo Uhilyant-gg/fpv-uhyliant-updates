@@ -80,6 +80,21 @@ QMetaObject.invokeMethod(panel, "openGuide", Q_ARG("QVariant", "wiring"), Q_ARG(
 app.processEvents()
 assert panel.property("openKey") == "wiring" and panel.property("openStep") == 4
 assert find("instructionsBody_wiring").property("visible") and not find("instructionsBody_preflight").property("visible")
+# A guide opened without a step: its title comes into view in a small window (audit 2.1.52).
+from PySide6.QtCore import QPointF
+from PySide6.QtQuick import QQuickWindow
+from PySide6.QtTest import QTest
+small = QQuickWindow(); small.resize(680, 420); panel.setParentItem(small.contentItem())
+panel.setWidth(680); panel.setHeight(420); small.show()
+QTest.qWait(50)
+for key in ("radio", "preflight"):
+    QMetaObject.invokeMethod(panel, "openGuide", Q_ARG("QVariant", key), Q_ARG("QVariant", 0))
+    for _ in range(40):  # a slow CI computer
+        QTest.qWait(50)
+        y = find("instructionsGuide_" + key).mapToScene(QPointF(0, 0)).y()
+        if 0 <= y <= 200: break
+    y = find("instructionsGuide_" + key).mapToScene(QPointF(0, 0)).y()
+    assert 0 <= y <= 200, (key, y)
 print("ok")
 """
 
