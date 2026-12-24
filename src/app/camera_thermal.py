@@ -32,6 +32,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
+import crash_mp4
 import flight_recorder
 import frame_flush
 import push_video as pv
@@ -189,7 +190,7 @@ class ThermalRecorder:
         if av is None:
             import av  # noqa: PLC0415 - PyAV only when a recording runs
         depack = Depacketizer()
-        out = stream = None
+        out = stream = disk = None
         last_pts = None
         unwrapped = 0
         prev_ts = None
@@ -204,7 +205,9 @@ class ThermalRecorder:
                             continue  # the file starts at a full frame with its parameter sets
                         template = av.open(io.BytesIO(annexb(nals)), format="hevc")
                         try:
-                            out = av.open(str(self.path), "w", format="mp4")
+                            # A crash or a power cut keeps what was recorded, as in the main file (crash_mp4).
+                            disk = crash_mp4.DiskFile(self.path)
+                            out = crash_mp4.open_output(av, disk)
                             stream = out.add_stream_from_template(template.streams.video[0])
                         finally:
                             template.close()
@@ -231,6 +234,8 @@ class ThermalRecorder:
                     out.close()
                 except Exception:  # noqa: BLE001
                     pass
+                disk.finish(3.0)
+                self.error = self.error or disk.problem
 
 
 def _forget_sdp(url: str):

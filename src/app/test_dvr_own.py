@@ -1,0 +1,456 @@
+"""The station's own recorder with real encoders: one file that opens after a crash (owner, 2026-12-24)."""
+
+import errno
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+import av
+import numpy as np
+import pytest
+from PySide6.QtCore import QCoreApplication, QSettings, QSize
+from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat
+
+import crash_mp4
+import dvr_join
+import dvr_own
+import own_encoder
+from dvr_runtime import DvrRuntime, FineClock
+from test_dvr_runtime import FakePipeline, FakeSink
+
+PF = QVideoFrameFormat.PixelFormat
+
+
+def app():
+    return QCoreApplication.instance() or QCoreApplication([])
+
+
+def until(condition, seconds=20.0):
+    end = time.monotonic() + seconds
+    while not condition() and time.monotonic() < end:
+        app().processEvents()
+        time.sleep(0.005)
+    return condition()
+
+
+def picture(number, width=320, height=180, kind=PF.Format_YUV420P):
+    """A picture that carries its number: ten wide bars, dark or bright, and a slow gradient under them."""
+    frame = QVideoFrame(QVideoFrameFormat(QSize(width, height), kind))
+    assert frame.map(QVideoFrame.MapMode.WriteOnly)
+    for plane in range(frame.planeCount()):
+        np.frombuffer(frame.bits(plane), np.uint8)[:] = 128
+    line = frame.bytesPerLine(0)
+    luma = np.frombuffer(frame.bits(0), np.uint8)[: line * height].reshape(height, line)
+    for bit in range(10):
+        luma[: height // 2, bit * width // 10 : (bit + 1) * width // 10] = 220 if number >> bit & 1 else 30
+    frame.unmap()
+    return frame
+
+
+def numbers(path):
+    """(the numbers of the pictures, their times in µs) of a file, decoded."""
+    found, times = [], []
+    with av.open(str(path)) as file:
+        for packet in file.demux(video=0):
+            try:
+                frames = packet.decode()
+            except av.error.InvalidDataError:
+                continue  # the last picture of a cut file
+            for frame in frames:
+                row = frame.to_ndarray(format="gray")[frame.height // 4]
+                found.append(sum(int(row[(2 * b + 1) * frame.width // 20] > 125) << b for b in range(10)))
+                times.append(round(float(frame.pts * frame.time_base) * 1_000_000))
+    return found, times
+
+
+@pytest.fixture
+def make(tmp_path, monkeypatch):
+    """A runtime with the real own recorder and, for the parts, the fake encoder of test_dvr_runtime."""
+    app()
+    monkeypatch.setattr(dvr_own, "_picker", own_encoder.Picker(tmp_path / "encoders.json"))
+    monkeypatch.setattr(dvr_own, "STOP_S", 1.0)
+    FakePipeline.instances = []
+    built = []
+
+    def build(**kwargs):
+        runtime = DvrRuntime(
+            settings=QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat),
+            pipeline_factory=FakePipeline,
+            own_factory=dvr_own.OwnRecorderPipeline,
+            now=lambda: datetime(2026, 12, 24, 12, 0, 0),
+            default_folder=str(tmp_path / "rec"),
+            disk=lambda job: job(),
+            join_worker=lambda job: job(),
+            **kwargs,
+        )
+        runtime.sink = FakeSink()
+        runtime.setVideoSink(runtime.sink)
+        runtime.setVideoAvailable(True)
+        built.append(runtime)
+        return runtime
+
+    yield build
+    for runtime in built:
+        runtime._timer.stop()
+        runtime._closed = True
+
+
+def fly(runtime, first, count, step=0.01, **kwargs):
+    """Show pictures; returns {number: its time on the record's clock}."""
+    shown = {}
+    for number in range(first, first + count):
+        before = runtime._frames
+        runtime.sink.videoFrameChanged.emit(picture(number, **kwargs))
+        if runtime._frames > before:
+            shown[number] = runtime._last_sent_us
+        app().processEvents()
+        time.sleep(step)
+    return shown
+
+
+def test_every_picture_is_in_the_one_file_once_at_its_time_also_when_the_size_changes(make, tmp_path):
+    runtime = make()
+    assert runtime.start()
+    final = tmp_path / "rec" / "FPV_2026-12-24_12-00-00.mp4"
+    assert runtime.current_path() == final
+    shown = fly(runtime, 0, 60)
+    shown.update(fly(runtime, 60, 40, width=640, height=360))
+    shown.update(fly(runtime, 100, 30, kind=PF.Format_NV12))
+    runtime.shutdown()
+    assert [p.name for p in final.parent.iterdir()] == [final.name], "one file, no parts folder"
+    found, times = numbers(final)
+    assert found == list(shown) == list(range(130))
+    assert max(abs(a - b) for a, b in zip(times, shown.values())) <= 100
+    assert not crash_mp4.is_unfinished(final), "an ordinary MP4"
+    assert runtime.status == "Запис збережено: " + final.name and runtime._unjoined() == []
+    with av.open(str(final)) as file:
+        assert (file.streams.video[0].width, file.streams.video[0].height) == (320, 180)
+        assert abs(file.duration / 1e6 - times[-1] / 1e6) < 0.2
+
+
+CHILD = r"""
+import sys, time
+from pathlib import Path
+from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtMultimedia import QVideoSink
+import dvr_own, own_encoder
+from dvr_runtime import DvrRuntime
+from test_dvr_own import picture
+app = QGuiApplication(sys.argv)
+tmp = Path(sys.argv[1])
+dvr_own._picker = own_encoder.Picker(None)
+runtime = DvrRuntime(settings=QSettings(str(tmp / "s.ini"), QSettings.IniFormat), default_folder=str(tmp / "rec"))
+sink = QVideoSink(); runtime.setVideoSink(sink); runtime.setVideoAvailable(True)
+n = [0]
+def push():
+    before = runtime._frames
+    sink.setVideoFrame(picture(n[0] % 1024))
+    if n[0] == 40:
+        runtime.start()
+    if runtime._frames > before:
+        print(n[0], runtime._last_sent_us, flush=True)
+    n[0] += 1
+timer = QTimer(); timer.timeout.connect(push); timer.start(25)
+app.exec()
+"""
+
+
+@pytest.mark.flaky(reruns=1)
+@pytest.mark.parametrize("seconds", (2.6, 5.2))
+def test_a_hard_kill_loses_two_seconds_at_most_and_the_next_start_finishes_the_file(make, tmp_path, seconds):
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", LOCALAPPDATA=str(tmp_path), PYTHONIOENCODING="utf-8")
+    log, errors = tmp_path / "taken.txt", tmp_path / "errors.txt"
+    with log.open("w") as out, errors.open("w") as err:
+        child = subprocess.Popen(
+            [sys.executable, "-c", CHILD, str(tmp_path)],
+            cwd=Path(__file__).resolve().parent,
+            env=env,
+            stdout=out,
+            stderr=err,
+        )
+        try:
+            begun = until(lambda: log.stat().st_size > 0 or child.poll() is not None, 40)
+            assert begun and child.poll() is None, errors.read_text(errors="replace")
+            time.sleep(seconds)
+        finally:
+            child.kill()  # TerminateProcess / SIGKILL: nothing is closed
+            child.wait()
+    rows = [line.split() for line in log.read_text().splitlines() if len(line.split()) == 2]
+    taken = [(int(n) % 1024, int(at)) for n, at in rows]
+    files = list((tmp_path / "rec").iterdir())
+    assert len(files) == 1 and files[0].suffix == ".mp4", files
+    assert crash_mp4.is_unfinished(files[0])
+    found, times = numbers(files[0])
+    assert found == [n for n, _ in taken][: len(found)], "every picture up to the cut, once"
+    lost = (taken[-1][1] - times[-1]) / 1_000_000
+    print("lost", round(lost, 2), "s of", round(taken[-1][1] / 1e6, 2))
+    assert lost <= 2.0
+    runtime = make()  # the next start
+    runtime.joinLeftovers()
+    assert not crash_mp4.is_unfinished(files[0])
+    assert numbers(files[0])[0] == found, "nothing lost by finishing it"
+    assert "що обірвався, збережено" in runtime.status and list((tmp_path / "rec").iterdir()) == files
+
+
+@pytest.mark.parametrize("zeroes", (0, 70_000))
+@pytest.mark.parametrize("share", (0.41, 0.73))
+def test_a_file_cut_anywhere_or_ending_in_zeroes_is_mended(make, tmp_path, share, zeroes, monkeypatch):
+    """A power cut: the file ends in the middle of a picture, or its last blocks were never written."""
+    path = tmp_path / "rec" / "FPV_a.mp4"
+    runtime = make()
+    # Never closed: the end is not written.
+    monkeypatch.setattr(dvr_own._Writer, "close", lambda self, flush=True: True)
+    runtime.start()
+    shown = fly(runtime, 0, 200)
+    runtime.stop()
+    until(lambda: not runtime._finishing)
+    source = next((tmp_path / "rec").glob("*.mp4"))
+    data = source.read_bytes()
+    source.unlink()
+    path.write_bytes(data[: int(len(data) * share)] + bytes(zeroes))
+    os.utime(path, (1_700_000_000, 1_700_000_000))
+    before = numbers(path)[0]
+    result = dvr_join.join(path)
+    assert result.ok, result
+    found, _ = numbers(path)
+    assert found == list(shown)[: len(found)] and len(before) - 3 <= len(found) and len(found) > 40
+    assert path.stat().st_mtime == 1_700_000_000, "the time of the flight, not of the mending"
+    assert dvr_join.join(path).status == "whole" and [p.name for p in path.parent.iterdir()] == [path.name]
+
+
+def test_without_room_the_cut_file_stays_as_it_was(tmp_path):
+    path = tmp_path / "a.mp4"
+    path.write_bytes(b"\0\0\0\x1cftyp" + bytes(20) + b"\0\0\0\x08free\0\0\0\x08free\0\0\0\x10moov" + bytes(500))
+    before = path.read_bytes()
+    assert crash_mp4.is_unfinished(path)
+    assert dvr_join.join(path, free=lambda _: 100).status == "no-space"
+    assert dvr_join.join(path, free=lambda _: None).status in ("failed", "empty")
+    assert path.read_bytes() == before and list(tmp_path.iterdir()) == [path]
+
+
+def broken(monkeypatch, after, how):
+    real, count = dvr_own._Writer.picture, [0]
+
+    def picture_(self, frame, at):
+        count[0] += 1
+        if count[0] > after:
+            how()
+        real(self, frame, at)
+
+    monkeypatch.setattr(dvr_own._Writer, "picture", picture_)
+
+
+def dies():
+    raise RuntimeError("the driver is gone")
+
+
+@pytest.mark.parametrize("why", ("dies", "slow", "hangs"))
+def test_an_encoder_that_fails_in_flight_hands_the_record_to_the_parts_without_a_lost_picture(
+    make, tmp_path, monkeypatch, why
+):
+    assert dvr_own.picker().warm(320, 180, 120, 12_000_000), "found before REC, as the station does"
+    monkeypatch.setattr(dvr_own, "WAIT_FRAMES", 30)
+    monkeypatch.setattr(dvr_own, "STUCK_S", 0.4)
+    how = {"dies": dies, "slow": lambda: time.sleep(0.12), "hangs": lambda: time.sleep(6)}[why]
+    broken(monkeypatch, 40, how)
+    runtime = make(joiner=lambda directory, **_: dvr_join.Result("done", path=dvr_join.final_path(directory), parts=1))
+    assert runtime.start()
+    shown = fly(runtime, 0, 110)
+    assert runtime.recording and runtime._in_parts, "the record goes on, REC never went off"
+    assert len(FakePipeline.instances) == 1
+    until(lambda: not runtime._closing)
+    first = tmp_path / "rec" / "FPV_2026-12-24_12-00-00.mp4"
+    found, times = numbers(first)
+    rest = FakePipeline.instances[0].frames
+    runtime._next = None
+    fly(runtime, 110, 20)  # what waited goes in a few at a time
+    at = dict((v, k) for k, v in shown.items())
+    assert found == list(range(len(found))) and len(found) >= 20
+    went = [at[t] for t in rest if t in at]
+    assert went == list(range(len(found), 110)), "from the first picture not in the file: none lost, none twice"
+    assert not crash_mp4.is_unfinished(first), "also with an encoder that hangs the file gets its end"
+    runtime.stop()
+    FakePipeline.instances[0].finish()
+    until(lambda: runtime.canStart)
+    assert "у двох файлах" in runtime.status and first.name in runtime.status
+
+
+def test_an_encoder_that_hangs_at_the_stop_does_not_hold_the_station(make, tmp_path, monkeypatch):
+    runtime = make()
+    assert runtime.start()
+    broken(monkeypatch, 60, lambda: time.sleep(8))
+    fly(runtime, 0, 65)
+    began = time.monotonic()
+    runtime.shutdown()
+    assert time.monotonic() - began < 5 and not runtime._finishing
+    path = next((tmp_path / "rec").glob("*.mp4"))
+    assert numbers(path)[0] == list(range(len(numbers(path)[0]))) and len(numbers(path)[0]) > 40
+    assert not crash_mp4.is_unfinished(path)
+
+
+def test_when_no_encoder_opens_the_whole_record_is_in_parts(make, tmp_path, monkeypatch):
+    monkeypatch.setattr(dvr_own, "_picker", own_encoder.Picker(None, names=["no-such-encoder"]))
+    runtime = make(joiner=lambda directory, **_: dvr_join.Result("done", path=dvr_join.final_path(directory), parts=1))
+    assert runtime.start()
+    shown = fly(runtime, 0, 60)
+    assert runtime._in_parts and runtime.current_path().name == "FPV_2026-12-24_12-00-00.mp4"
+    assert FakePipeline.instances[0].frames == list(shown.values()), "from the very first picture"
+    runtime.stop()
+    FakePipeline.instances[0].finish()
+    until(lambda: runtime.canStart)
+    assert runtime.status == "Запис збережено: FPV_2026-12-24_12-00-00.mp4"
+
+
+def test_a_disk_that_fills_up_moves_the_record_to_the_spare_folder(make, tmp_path, monkeypatch):
+    class Full:
+        def __init__(self, file):
+            self.file, self.left = file, 1
+
+        def write(self, data):
+            if not self.left:
+                raise OSError(errno.ENOSPC, "full")
+            self.left -= 1
+            return self.file.write(data)
+
+        def __getattr__(self, name):
+            return getattr(self.file, name)
+
+    spare = tmp_path / "spare"
+
+    def disk(path):
+        full = spare not in Path(path).parents
+        return crash_mp4.DiskFile(path, opener=lambda p: Full(open(p, "wb", buffering=0)) if full else open(p, "wb"))
+
+    runtime = make(fallbacks=[str(tmp_path / "rec"), str(spare)])
+    runtime._own_factory = lambda path, done: dvr_own.OwnRecorderPipeline(path, done, disk_factory=disk)
+    assert runtime.start()
+    fly(runtime, 0, 200)
+    assert runtime.recording and runtime.current_path().parent == spare, runtime.status
+    assert "запасній папці" in runtime.status
+    runtime.shutdown()
+    assert len(numbers(next(spare.glob("*.mp4")))[0]) > 30
+
+
+@pytest.mark.parametrize("kind", list(dvr_own.LAYOUTS), ids=lambda k: k.name)
+def test_every_picture_format_becomes_the_same_picture(kind):
+    frame = QVideoFrame(QVideoFrameFormat(QSize(322, 182), kind))
+    assert frame.map(QVideoFrame.MapMode.WriteOnly)
+    grey = {PF.Format_UYVY: (128, 200), PF.Format_YUYV: (200, 128)}.get(kind, (200,))
+    for plane in range(frame.planeCount()):
+        data = np.frombuffer(frame.bits(plane), np.uint8)
+        data[:] = np.resize(np.array(grey if plane == 0 else (128,), np.uint8), len(data))
+    frame.unmap()
+    made = dvr_own.to_av(av, np, frame).reformat(320, 180, format="gray").to_ndarray()
+    assert made.shape == (180, 320) and made.min() >= 170 and made.max() <= 235
+
+
+def test_the_composed_flight_screen_is_recorded_too(make, tmp_path):
+    from PySide6.QtGui import QColor, QImage
+
+    runtime = make()
+    assert runtime.setOption("content", "screen") and runtime.setOption("sound", "0")
+    assert runtime.start()
+    image = QImage(321, 181, QImage.Format_RGB32)  # a window's odd size
+    image.fill(QColor(200, 40, 40))
+    for _ in range(40):
+        runtime.pushImage(image)
+        time.sleep(0.01)
+    runtime.shutdown()
+    with av.open(str(next((tmp_path / "rec").glob("*.mp4")))) as file:
+        frames = list(file.decode(video=0))
+        assert len(frames) == 40 and not file.streams.audio
+        made = frames[20].reformat(format="rgb24", src_colorspace="ITU709").to_ndarray()[90, 160]
+    assert np.abs(made.astype(int) - (200, 40, 40)).max() <= 12, made
+
+
+def test_the_thermal_file_is_whole_after_a_crash_too(tmp_path):
+    """The camera's own H.265 as it came, through the real writer: the file is read while it is still being written."""
+    from camera_thermal import ThermalRecorder
+
+    encoder = av.CodecContext.create("libx265", "w")
+    encoder.width, encoder.height, encoder.pix_fmt = 256, 192, "yuv420p"
+    encoder.time_base, encoder.framerate = own_encoder.US, 25
+    encoder.options = {"preset": "ultrafast", "x265-params": "bframes=0:keyint=25:repeat-headers=1:log-level=none"}
+    recorder, seq = ThermalRecorder(tmp_path / "a_thermal.mp4"), 0
+    packets = []
+    for number in range(75):
+        frame = av.VideoFrame.from_ndarray(np.full((288, 256), 60 + number, np.uint8), format="yuv420p")
+        frame.pts = number * 40_000
+        packets += encoder.encode(frame)
+    packets += encoder.encode(None)
+    for number, packet in enumerate(packets):
+        nals = [n.strip(b"\0") for n in bytes(packet).replace(b"\0\0\0\1", b"\0\0\1").split(b"\0\0\1") if n]
+        for index, nal in enumerate(nals):
+            marker = 0x80 if index == len(nals) - 1 else 0
+            head = bytes([0x80, marker | 99]) + seq.to_bytes(2, "big") + (number * 3600).to_bytes(4, "big") + bytes(4)
+            recorder.feed(head + nal)
+            seq += 1
+    path = tmp_path / "a_thermal.mp4"
+    assert until(lambda: path.exists() and path.stat().st_size > 0 and recorder.frames == 75)
+    time.sleep(0.3)
+    cut = tmp_path / "cut.mp4"
+    cut.write_bytes(path.read_bytes())
+    recorder.stop(wait_s=5)
+    assert recorder.error == "" and not crash_mp4.is_unfinished(path) and len(numbers(path)[0]) == 75
+    assert crash_mp4.is_unfinished(cut) and len(numbers(cut)[0]) >= 55
+    assert dvr_join.join(cut).ok and len(numbers(cut)[0]) >= 55
+
+
+def test_the_first_encoder_that_really_works_is_taken_and_each_is_tried_once():
+    tried = []
+
+    def tester(name, *_):
+        tried.append(name)
+        return {"a": "slow", "b": ""}.get(name, "RuntimeError")
+
+    picker = own_encoder.Picker(None, names=["a", "b", "c"], tester=tester)
+    assert picker.warm(1920, 1080, 58.7, 1) == "b" and tried == ["a", "b"]
+    assert picker.warm(1920, 1080, 60.2, 1) == "b" and picker.warm(1280, 720, 30, 1) == "b" and tried.count("b") == 1
+    picker.bad("b")  # it failed in a flight
+    assert picker.warm(1920, 1080, 60, 1) == ""
+
+
+def test_a_trial_refuses_what_does_not_work():
+    works = next(iter(own_encoder.Picker(None).names(320, 180, 30, 1_000_000)), "")
+    assert works, "an encoder works on every machine the tests run on"
+    assert own_encoder.trial("no-such-encoder", 320, 180, 30, 1_000_000)
+    assert own_encoder.trial(works, 320, 180, 100_000, 1_000_000) == "slow"
+
+
+def test_an_encoder_that_took_the_station_down_is_not_tried_again(tmp_path):
+    own_encoder.Marker(tmp_path / "m.json").trying("a")  # …and the station died here
+    tried = []
+    picker = own_encoder.Picker(tmp_path / "m.json", names=["a", "b"], tester=lambda name, *_: tried.append(name) or "")
+    assert picker.warm(320, 180, 30, 1) == "b" and tried == ["b"]
+    again = own_encoder.Picker(tmp_path / "m.json", names=["a", "b"], tester=lambda name, *_: tried.append(name) or "")
+    assert again.warm(320, 180, 30, 1) == "b", "remembered"
+
+
+def test_the_frame_clock_has_fine_steps_and_stays_on_the_sounds_clock():
+    now = [100.0]
+    clock = FineClock(coarse=lambda: now[0] // 0.0156 * 0.0156, fine=lambda: now[0] - 60)
+    seen = []
+    for _ in range(300):
+        now[0] += 0.003
+        seen.append((clock(), now[0]))
+    assert all(a[0] < b[0] for a, b in zip(seen, seen[1:])), "never two pictures at one time, never back"
+    assert all(abs(at - true) < 0.004 for at, true in seen[20:])
+
+
+def test_the_disk_never_holds_the_encoder_and_a_stuck_one_is_told(tmp_path):
+    import threading
+
+    gate = threading.Event()
+    disk = crash_mp4.DiskFile(tmp_path / "a", opener=lambda p: gate.wait(20) and open(p, "wb"), waiting_max=1000)
+    began = time.monotonic()
+    disk.write(b"x" * 900)
+    assert time.monotonic() - began < 0.5 and disk.problem == ""
+    with pytest.raises(OSError):
+        disk.write(b"x" * 900)
+    assert disk.problem == "disk"
+    gate.set()
+    disk.finish(5)
