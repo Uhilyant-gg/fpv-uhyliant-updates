@@ -80,7 +80,9 @@ def netns_up():
     netns_down()
     sh("ip", "netns", "add", CAM)
     sh("ip", "netns", "add", PC)
-    sh("ip", "link", "add", "uhq-c", "netns", CAM, "type", "veth", "peer", "name", "uhq-p", "netns", PC)
+    from virtual_camera.wg_video import cable
+
+    sh("ip", *cable("uhq-c", "uhq-p", 1, CAM, PC))
     for ns, dev, ip in ((CAM, "uhq-c", CAM_IP), (PC, "uhq-p", PC_IP)):
         sh("ip", "-n", ns, "addr", "add", f"{ip}/24", "dev", dev)
         sh("ip", "-n", ns, "link", "set", dev, "up")

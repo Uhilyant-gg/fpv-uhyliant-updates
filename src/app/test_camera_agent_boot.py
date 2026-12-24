@@ -771,21 +771,27 @@ def test_an_agent_whose_port_the_station_only_does_not_know_is_never_restarted_i
     assert not later.works
 
 
-def test_a_drone_left_armed_on_the_home_screen_gets_its_controls_back_too(tmp_path):
-    """«Вийти» in flight, the camera restarts, the start's answer is lost: a drone known armed is flown from the home
-    screen as well, so the agent found there must not wait for the flight screen."""
+def test_a_drone_left_armed_gets_its_controls_back_only_in_the_flight_screen(tmp_path):
+    """The camera restarts in flight, the start's answer is lost, the pilot leaves («Вийти»): nothing steers from the home
+    screen (owner 2026-12-24), an agent is there again, and the flight screen opened again switches the controls on."""
     agent, shell, sock, boot, later = _repairing(tmp_path, armed=True)
     later.works.clear()
     agent._busy = False
-    agent._home, agent._devices.activeId = "cam", ""
-    key = bytes([0x5A]) * 16
-    session = ca.session_text("control=1\nfailsafe=hold\n", key, agent._resume_secret(), "PC")
-    _camera_with_an_agent(shell, lambda: session)
+    agent._home, agent._seen_active = "cam", "cam"
+    agent._status = {"switchable": True}
+    agent._devices.activeId = ""
+    agent._active_changed()
+    assert not agent.enabled and agent._left == "cam"
     _looks(agent, later, quiet=ca.SILENT_S + 1)
-    assert agent._key == key and agent.enabled
+    agent._send_frame()
+    assert not agent.enabled and not [d for d, _ in sock.sent if d[3] == 1 and _signed_by(d, agent._key)]
+    agent._status, agent._status_at = {"switchable": True}, time.monotonic()
+    agent._devices.activeId = "cam"
+    agent._active_changed()
+    assert agent.enabled
     sock.sent.clear()
     agent._send_frame()
-    assert [d for d, _ in sock.sent if d[3] == 1 and _signed_by(d, key)], "the sticks go on"
+    assert [d for d, _ in sock.sent if d[3] == 1 and _signed_by(d, agent._key)], "the sticks go on"
 
 
 def test_an_agent_with_the_port_is_never_restarted_in_the_air(tmp_path):

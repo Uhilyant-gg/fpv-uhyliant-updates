@@ -145,6 +145,9 @@ ApplicationWindow {
     function mayBeArmed() {
         if (t.connected === true && t.health !== "stale")
             return t.armed !== false;
+        // This station's radio steers it: leaving ends that at once, so it is asked also with no data seen in this flight.
+        if (typeof cameraAgent !== "undefined" && cameraAgent !== null && (cameraAgent.leaveWarning || "") !== "")
+            return true;
         return typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true;
     }
     property var vd: setupMode ? setupScreen.video : videoRuntime.diagnostics
