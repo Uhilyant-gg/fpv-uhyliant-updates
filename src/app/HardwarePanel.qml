@@ -439,7 +439,7 @@ Item {
       objectName: "hardwareStreamRow" + modelData.number
       icon: "camera"
       name: modelData.name
-      value: modelData.slot < 0 ? "на паузі" : (modelData.fps > 0 ? modelData.fps + " к/с" : (modelData.why !== "" ? "не надсилає" : (modelData.rest !== "" ? "пауза" : "підключення…")))
+      value: modelData.slot < 0 ? "на паузі" : (modelData.fps > 0 ? modelData.fps + " к/с" : (modelData.why !== "" ? "не надсилає" : (modelData.rest !== "" ? modelData.rest.split(" — ")[0] : "підключення…")))
       dots: [check.streams[index] ? check.streams[index].level : "off"]
       topLine: true
       showChevron: root.expanded

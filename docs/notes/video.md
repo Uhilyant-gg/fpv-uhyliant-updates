@@ -2,6 +2,22 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- CAMERA 2 IS SLOWED, NEVER PAUSED (owner 2026-12-24; firmware https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/90,
+  a draft; NOTHING of it measured on the drone). Three causes on the bench of 2.1.50:
+  1. Processor: the start-up peak (~90 %) faded by 0.2 %/s, so camera 2 stood 36–63 s, or crawled at 5 fps for over 70 s, with half of
+     the core free. Now the busiest of the last 4 s counts (30 s once it runs calmly); the floor is 5 fps.
+  2. The link's level 0 was a pause. Now 5 fps, 64 kbit/s, the same encoder, a whole picture every 2 s.
+  3. The agent waited 10 clean seconds + 5 s a level after an outage. Now it goes back to the level it had, a step every 2 clean
+     seconds, once the main video is back at its rate of before; a step down for losses ends that. THE FIRMWARE'S PIN OF THE
+     AGENT (`AGENT_COMMIT`, `AGENT_MD5`) IS NOT CHANGED: sync it at the release, else only 1 and 2 work.
+  The only stop is an overheated chip, for any USB camera (raw ones had no protection before): MJPG 15 fps from 86 °C, both kinds
+  8 fps from 92, stop at 100, back at 96. «slow» (`link`, `cpu`, `heat`, empty) in `/api/v1/pip` marks this firmware; without it
+  the station keeps the «пауза» texts, which are true there. An old station with this firmware calls a raw camera's heat stop «слабкий канал».
+  Return: the camera remembers the wish for camera 2 over a restart of its video program (/tmp, once in 60 s); an encoder that is
+  ahead of the main video's output tries again in 0.5 s (was 30); the station asks every second for up to 60 s while camera 2 is missing.
+  Not done (gain / risk): the camera starts camera 2 by itself at power-on (~1–3 s / sends to a station that does not want it);
+  USB driver loaded earlier in the boot (~1–2 s / the boot order touches `uh.sh`, busy in fw#85 and fw#87); a smaller picture on a busy
+  core (~3 % of the core / the encoder opens anew, a gap); most of camera 1's 23–31 s is the boot itself (`camera-firmware.md`).
 - VIDEO FAULTS OF THE 2.1.48 BENCH + AUDIT V1, V2, V4, V7, V8 (2026-12-23, for 2.1.49; firmware
   https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/83; NOTHING of it verified on a real camera).
   BUG 1, main video at 15–50 kbit/s of ~1029 set at full frames, 0 % loss: the cause is NOT PROVEN (closed rate control in the
