@@ -68,7 +68,9 @@ class Station:
         self.group, self.hub = wg_runtime(folder, world.monkeypatch, self.account)
         if n:
             self.hub = self.group.wireguard_hub = MemberHub(n)
-        # the PC's own SSH key: with its mailbox it is what the station says of itself to its group
+        # the PC's own SSH key: with its mailbox it is what the station says of itself to its group; and its account's
+        letter = chr(ord('a') + sum(name.encode()) % 26)
+        self.group.pc_key = SimpleNamespace(public_line=lambda: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI' + letter * 43)
         self.group.ssh_key = SimpleNamespace(public_line=lambda: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI' + 'K' * 43)
         self.group.cloud = CloudGroup(
             '',
@@ -200,14 +202,15 @@ def test_the_new_owner_leaving_does_not_delete_the_group(world):
 
 def test_the_station_names_the_heir_the_cloud_chooses(world):
     a, b, c, gid = handed_over(world)
-    assert a.leave() == ['leave']
     b.look()
-    assert 'її власником стане Грім. ' in b.group.leaveView['text'], 'the member who is in it the longest'
-    assert b.leave() == ['leave'] and roles(world.group_of(c, gid)) == {'Грім': 'owner'}
+    assert 'її власником стане Сокіл. ' in b.group.leaveView['text'], 'the member who is in it the longest'
+    assert b.leave() == ['leave'] and roles(world.group_of(c, gid)) == {'Сокіл': 'owner', 'Грім': 'pilot'}
     c.look()
-    view = c.group.leaveView
-    assert view['action'] == 'leave' and 'лише ви: вона зникне' in view['text'] and view['everyone'] == ''
-    assert c.leave() == ['leave'] and world.group_of(c, gid) is None
+    assert c.leave() == ['leave'] and roles(world.group_of(a, gid)) == {'Сокіл': 'owner'}
+    a.look()
+    view = a.group.leaveView
+    assert view['action'] == 'delete' and 'лише ви: вона зникне' in view['text']
+    assert a.leave() == ['delete'] and world.group_of(a, gid) is None
 
 
 def test_the_new_owner_deletes_the_group_only_by_the_separate_choice(world):
@@ -222,16 +225,20 @@ def test_the_new_owner_deletes_the_group_only_by_the_separate_choice(world):
     assert a.leave() == ['leave'] and a.restarts == 1, 'the rest of it on his PC goes without the cloud\'s group'
 
 
-def test_the_former_owner_whose_pc_is_the_server_leaves_it_to_the_new_one(world):
+def test_the_former_owner_whose_pc_is_the_server_cannot_leave_while_others_are_in_the_group(world):
+    """The group's network is his PC: gone from the list, he would still hold all of it (review 3). So no way out is
+    offered, and the cloud refuses whatever a station sends; the owner deletes the group for everyone."""
     a, b, c, gid = handed_over(world)
     assert a.account.mode == 'owner' and a.group.cloudRole == 'pilot'
     view = a.group.leaveView
-    assert (view['title'], view['everyone']) == ('Вийти з сервера', '')
-    assert 'лишиться, її власник — Орел' in view['text']
-    assert 'Мережа групи працює через цей ПК і зупиниться' in view['text']
-    assert a.leave() == ['leave'] and a.restarts == 1
-    assert roles(world.group_of(b, gid)) == {'Орел': 'owner', 'Грім': 'pilot'}
-    assert 'created' not in a.group._state.data, 'the server of the group on his PC is gone'
+    assert (view['action'], view['title'], view['everyone']) == ('', 'Вийти з сервера', '')
+    assert 'працює на цьому ПК, тому вийти з неї не можна' in view['text'] and 'її власник — Орел' in view['text']
+    assert a.group.cloud.leave_job(gid, 'leave')() == 'server mine'
+    with pytest.raises(cloud_api.CloudError) as refused:
+        b.group.cloud._client.act(b.session, gid, 'remove', {'account': a.me})
+    assert refused.value.code == 'server'
+    assert roles(world.group_of(b, gid)) == {'Сокіл': 'pilot', 'Орел': 'owner', 'Грім': 'pilot'}
+    assert 'created' in a.group._state.data and a.restarts == 0, 'nothing changed on his PC'
 
 
 def test_the_owners_other_pc_never_calls_it_leaving(world):
@@ -257,8 +264,9 @@ def test_the_owners_other_pc_never_calls_it_leaving(world):
     a.group.handOver(b.me)
     second.look()
     view = second.group.leaveView
-    assert view['title'] == 'Вийти з сервера' and 'через ваш інший ПК і зупиниться' in view['text']
-    assert second.leave() == ['leave'] and roles(world.group_of(b, gid)) == {'Орел': 'owner'}
+    assert view['action'] == '' and 'працює на вашому іншому ПК, тому вийти з неї не можна' in view['text']
+    assert second.group.cloud.leave_job(gid, 'leave')() == 'server mine'
+    assert roles(world.group_of(b, gid)) == {'Сокіл': 'pilot', 'Орел': 'owner'}
 
 
 def test_the_owner_deletes_his_group_and_the_question_names_everyone(world):
@@ -281,7 +289,9 @@ def test_the_owner_deletes_his_group_and_the_question_names_everyone(world):
 def test_without_the_clouds_answer_nothing_changes(world, why):
     a, b, c, gid = handed_over(world)
     session = b.session
-    for station in (a, b):
+    # (A's PC is the group's server and others are in the group: no way out is offered to him at all)
+    assert a.group.leaveView['action'] == '' and not a.group.leaveServer() and a.restarts == 0
+    for station in (b,):
         if why == 'offline':
             station.online = False
         else:
@@ -407,9 +417,14 @@ def test_the_account_deleted_for_good_hands_the_group_over(world):
     world.client.delete_account(b.session, PASSWORD)
     assert roles(world.group_of(c, gid)) == {'Сокіл': 'owner', 'Грім': 'pilot'}
     a.group.handOver(c.me)
-    world.client.delete_account(a.session, PASSWORD)
+    # the account whose PC is the group's server is not deleted while others are in the group
+    with pytest.raises(cloud_api.CloudError) as refused:
+        world.client.delete_account(a.session, PASSWORD)
+    assert refused.value.code == 'server mine'
+    assert roles(world.group_of(c, gid)) == {'Сокіл': 'pilot', 'Грім': 'owner'}
+    world.client.delete_account(c.session, PASSWORD)
+    world.client.delete_account(a.session, PASSWORD)  # alone in it now: the group goes with him
     a.group.leave_all_job()()
-    assert roles(world.group_of(c, gid)) == {'Грім': 'owner'}
 
 
 def test_a_server_without_a_cloud_group_is_as_before():

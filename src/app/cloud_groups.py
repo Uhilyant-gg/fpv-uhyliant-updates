@@ -325,6 +325,15 @@ def leave_view(mode, group=None, out='') -> dict:
         return _view('delete', 'Видалити сервер групи', what + elsewhere)
     if not others:
         return _view('leave', 'Вийти з сервера', alone % name)
+    if hub_mine and role != 'owner':
+        # the cloud refuses it («server mine»): the group's network is this person's PC, so nothing is offered
+        here = 'цьому ПК' if mode == 'owner' else 'вашому іншому ПК'
+        return _view(
+            '',
+            'Вийти з сервера',
+            'Сервер групи %s працює на %s, тому вийти з неї не можна, поки в ній є інші люди. '
+            'Видалити групу для всіх може її власник — %s.' % (name, here, owner_callsign(group) or 'інший пілот'),
+        )
     if role == 'owner':
         new = heir(group)
         stays = 'Група %s лишиться, її власником стане %s. Інші пілоти й їхні камери лишаються в ній.' % (
