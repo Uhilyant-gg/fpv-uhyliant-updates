@@ -236,6 +236,15 @@ for width in (1000, 1366, 1920):
     win.resize(width, 60); bar.setProperty('width', width); settle()
     last = part('flightBarHide')
     assert last.mapToScene(QPointF(last.property('width'), 0)).x() <= width + 0.5, width
+# A narrow window (1366 at 150 %) gives the message a line of its own under the bar; a wide one keeps it in the row.
+line = part('messageLine')
+for width, narrow in ((911, True), (1366, False), (911, True), (1920, False)):
+    win.resize(width, 100); bar.setProperty('width', width); settle()
+    assert bar.property('narrowMessage') is narrow, (width, line.property('width'))
+    assert (line.property('width') == width - 16) is narrow, (width, line.property('width'))
+    below = line.mapToItem(bar, QPointF(0, 0)).y() >= part('flightBarHide').mapToItem(bar, QPointF(0, part('flightBarHide').property('height'))).y()
+    assert below is narrow, (width, line.mapToItem(bar, QPointF(0, 0)).y())
+    assert bar.property('implicitHeight') == (76 if narrow else 50), bar.property('implicitHeight')
 # Camera 2 (USB): sent video and stopped: told in the slot (owner 2026-12-23), never «Усе працює» over it.
 import time
 def second(fps):

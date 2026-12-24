@@ -56,7 +56,11 @@ Rectangle {
  property color red: theme.bad
  // One stream: one line in a readable size (owner 2026-12-10); several: one smaller line each.
  readonly property int rowFont: streamRows.length > 1 ? 13 : 15
- implicitHeight: Math.max(46, streamRows.length * (rowFont + 6) + 8) + signalLine.height
+ // A narrow window (1366 at 150 %: 84 px for the message) gives the message a thin line of its own under the bar (owner
+ // 2026-12-24). It depends on the width only, never on what is said: the video does not jump when a message comes.
+ readonly property bool narrowMessage: messageSlot.width < 200
+ readonly property int messageRowHeight: narrowMessage ? 26 : 0
+ implicitHeight: Math.max(46, streamRows.length * (rowFont + 6) + 8) + messageRowHeight + signalLine.height
  // The station's one judgement of the link (link_panel_runtime.py); {} = none yet.
  property var panel: typeof linkPanel !== "undefined" && linkPanel !== null ? linkPanel.state : ({})
  readonly property bool judged: panel.line !== undefined
@@ -365,8 +369,9 @@ Rectangle {
  }
 
  RowLayout {
+  id: barRow
   anchors.fill: parent
-  anchors.bottomMargin: signalLine.height
+  anchors.bottomMargin: signalLine.height + root.messageRowHeight
   anchors.leftMargin: 8
   anchors.rightMargin: 8
   spacing: 2  // the room is the state bars’ and the message’s (owner 2026-12-24)
@@ -689,17 +694,15 @@ Rectangle {
    HoverHint { text: linkInfo.hint }
   }
   // ONE message (owner 2026-12-23): calm when all works, else what happens and what to do; the other ones on a click.
-  MessageLine {
-   id: messageLine
+  // The message's room in the row; the message itself is placed over it (or under the bar when the room is too small).
+  Item {
+   id: messageSlot
    Layout.fillWidth: true
    Layout.minimumWidth: 0
    Layout.preferredWidth: 0
    Layout.leftMargin: 3
    Layout.rightMargin: 3
-   Layout.alignment: Qt.AlignVCenter
-   calmText: root.judged && !root.sim ? "Усе працює" : ""
-   onActionRequested: function (key) { key === "arm" ? root.openHardware() : root.messageAction(key) }
-   items: root.lineItems()
+   Layout.fillHeight: true
   }
   // «Графіки потоків» (owner 2026-12-23): one click, as from the delay graph the bar had before.
   StateIcon {
@@ -839,5 +842,16 @@ Rectangle {
    HoverHint {
     visible: !root.cleanScreen; text: "Чистий екран (H або F10): сховати верхню й бічну панелі — лишаються відео й OSD. Мишу до краю екрана — панелі з’являться." }
   }
+ }
+
+ MessageLine {
+  id: messageLine
+  x: root.narrowMessage ? 8 : barRow.x + messageSlot.x
+  width: root.narrowMessage ? root.width - 16 : messageSlot.width
+  height: root.narrowMessage ? root.messageRowHeight - 2 : implicitHeight
+  y: root.narrowMessage ? root.height - signalLine.height - root.messageRowHeight : (barRow.height - height) / 2
+  calmText: root.judged && !root.sim ? "Усе працює" : ""
+  onActionRequested: function (key) { key === "arm" ? root.openHardware() : root.messageAction(key) }
+  items: root.lineItems()
  }
 }
