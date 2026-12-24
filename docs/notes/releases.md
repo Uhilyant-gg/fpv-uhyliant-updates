@@ -2,7 +2,9 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- 2.1.51 (2026-12-24): RELEASE PR of 2.1.51 (run id and published hashes: see the next notes PR). Owner's word for this release:
+- 2.1.51 (2026-12-24): RELEASED 2.1.51 (run 51568124346, channel test; station commit 0964b81c, release PR #925; published test/release.json = 2.1.51,
+  package sha256 95651ea1…, 161644839 bytes; uh-meet deployed version 29f458eb-bf30-45d6-84c5-9f0c32299e9c; verify of `main` green).
+  Owner's word for this release:
   «давай випуск версії, нова сесія і далі по плану», and on the untried firmware «Випустити разом» (2026-12-24); the rule
   «release only on his word» stands for every next one. Content: station #922 (map without the blinking strip, a standing
   picture red on «Зв’язок» and «Обладнання» at once, wider state bars, the video delay = the network's part only), #921 (the
