@@ -170,6 +170,20 @@ Item {
      checked: cameraFlash.voltageConfirmed
      onToggled: cameraFlash.confirmVoltage(checked)
     }
+    // Only when the camera itself did not name its chip (owner, 2026-12-25).
+    CheckBox {
+     objectName: "flashChip"
+     visible: root.cur.key === "flash" && cameraFlash.chipToConfirm !== ""
+     enabled: !cameraFlash.busy
+     text: "Звірено: чип камери — " + cameraFlash.chipToConfirm
+     checked: cameraFlash.chipConfirmed
+     onToggled: cameraFlash.confirmChip(checked)
+    }
+    PlainText {
+     visible: root.cur.key === "flash" && cameraFlash.chipToConfirm !== ""
+     text: "Камера не називає свого чипа. Його назва — на самому чипі (часто під радіатором) або в описі від продавця. Якщо там інша назва чи ви не певні, не прошивайте."
+     color: theme.winText2; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
+    }
     WindowButton { objectName: "flashDriver"; visible: root.cur.key === "driver"; text: "Поставити драйвер (CH341 від WCH)"; onClicked: cameraFlash.openDriverTool() }
     // A saved copy of this very camera can go back instead of a new firmware.
     PlainText {

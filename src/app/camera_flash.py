@@ -24,6 +24,11 @@ from nor_layout import FlashError
 
 BACKUP_BOOT_SIZE = 0x50000  # the boot loader and its settings: what the console can save in ~2 minutes
 
+CHIP_ASK = (
+    "Камера не називає свого чипа. Звірте його й позначте, що він той самий. Якщо чип інший або ви не певні, "
+    "не прошивайте: чужа прошивка може зіпсувати плату. Нічого не записано."
+)
+
 UART_STEPS = [
     {
         "key": "need",
@@ -437,6 +442,9 @@ class CameraFlash(QObject):
         if (self._way, key) == ("clip", "voltage") and not self._confirmed:
             self._say("Прочитайте попередження про напругу й позначте «Зрозуміло, продовжити».", False)
             return
+        if key == "flash" and self._unnamed and not self._chip_confirmed:
+            self._say(CHIP_ASK, False)
+            return
         action = actions.get((self._way, key))
         if action is None:
             self._advance("")
@@ -451,6 +459,35 @@ class CameraFlash(QObject):
     @Property(bool, notify=changed)
     def voltageConfirmed(self):
         return self._confirmed
+
+    @Property(str, notify=changed)
+    def chipToConfirm(self):
+        """The chip the person must compare before the writing, "" when the camera named it (owner, 2026-12-25)."""
+        return self._unnamed
+
+    @Slot(bool)
+    def confirmChip(self, yes):
+        self._chip_confirmed = bool(yes)
+        self.changed.emit()
+
+    @Property(bool, notify=changed)
+    def chipConfirmed(self):
+        return self._chip_confirmed
+
+    def _identified(self, env):
+        """The model of the camera that was just read (check_chip). A chip it does not name is a question for the
+        person; an earlier camera's answer does not count."""
+        model = check_chip(env)
+        self._unnamed = "" if camera_models.chip_name((env or {}).get("soc")) else model.chip.upper()
+        self._chip_confirmed = False
+        return model
+
+    def _writable(self, env):
+        """The model whose image may be written now: asked once more right before the writing."""
+        model = check_chip(env)
+        if not camera_models.chip_name((env or {}).get("soc")) and not self._chip_confirmed:
+            raise FlashError(CHIP_ASK)
+        return model
 
     @Slot()
     def openDriverTool(self):
@@ -480,6 +517,8 @@ class CameraFlash(QObject):
         self._copies = []
         self._began = False  # this chip has been written to since it was read
         self._restored = False
+        self._unnamed = ""  # the chip our image is for, while the camera itself names none: the person compares it
+        self._chip_confirmed = False
 
     def _say(self, text, ok):
         self._message, self._ok = text, ok
@@ -589,7 +628,7 @@ class CameraFlash(QObject):
         chip, size = parse_flash(self._session.run("sf probe 0", 10))
         self._flash = (chip, size)
         self._env = nl.parse_printenv(self._session.run("printenv", 10))
-        check_chip(self._env)  # stops here when U-Boot names another chip or sensor: Uhiles is built for one
+        self._identified(self._env)  # stops here when U-Boot names another chip or sensor: Uhiles is built for one
         nl.check_size(size)
         nl.memory_split(self._env)  # stops here when the memory split is unknown
         return f"Завантажувач зупинено. Пам’ять камери: {chip or 'SPI NOR'}, {size // nl.MIB} МБ."
@@ -647,7 +686,7 @@ class CameraFlash(QObject):
         s = self._session
         if not self._backup_path:
             raise FlashError("Спершу збережіть копію завантажувача камери (попередній крок)")
-        model = check_chip(self._env)
+        model = self._writable(self._env)
         self._licence_ok(self._env)
         kernel, rootfs = self._package(model)
         first_start = self._first_start()
@@ -771,7 +810,7 @@ class CameraFlash(QObject):
         began_before = flash_copies.unfinished(first, self._backup_dir)
         saved = began_before.read_bytes() if began_before else b""
         original = first if nl.env_in(first) or not saved else saved
-        model = check_chip(nl.env_in(original))  # another chip or sensor: no step to the writing at all
+        model = self._identified(nl.env_in(original))  # another chip or sensor: no step to the writing at all
         path = self._backup_file(self._flash[0], "part" if began_before else "full", model.chip)
         path.write_bytes(first)
         if path.read_bytes() != first:
@@ -785,7 +824,7 @@ class CameraFlash(QObject):
 
     def _clip_flash(self):
         env = nl.env_in(self._original)
-        model = check_chip(env)
+        model = self._writable(env)
         self._licence_ok(env)
         kernel, rootfs = self._package(model)
         image = nl.compose_image(self._original, kernel, rootfs, self._first_start())
