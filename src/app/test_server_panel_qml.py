@@ -242,14 +242,14 @@ assert press('pilotRemoveConfirm') == 'Забрати доступ' and ('remove
 # «Доступ забрано»: a line per camera until each has said it is done; a PC the owner took off can be let back.
 assert named('takenStation') == [] and 'Доступ забрано' not in texts()
 group.set(accessTaken=[{'node': 'n1', 'title': 'Орел · Ноут', 'barred': True, 'lines': [
-    {'text': 'Ніс: доступ забрано ✓', 'done': True}, {'text': 'Хвіст: камера ще не вмикалась', 'done': False},
-    {'text': 'Крило: забере після посадки', 'done': False}, {'text': 'ПК групи ще не вмикався', 'done': False}]},
+    {'text': 'Ніс: доступ забрано ✓', 'done': True}, {'text': 'Хвіст: камера ще не виходила на зв’язок', 'done': False},
+    {'text': 'Крило: забере після посадки', 'done': False}, {'text': 'ПК групи ще не забрав: вимкнений або забере за хвилину', 'done': False}]},
     {'node': 'n5', 'title': 'Грім · Старий ноут', 'barred': True, 'lines': []}],
     waitingStations=[{'node': 'n2', 'title': 'Орел · Новий ноут'}])
 app.processEvents()
 assert 'Доступ забрано' in texts() and named('takenStation') == ['Орел · Ноут', 'Грім · Старий ноут']
 assert [t.strip() for t in named('takenLine')] == [
-    'Ніс: доступ забрано ✓', 'Хвіст: камера ще не вмикалась', 'Крило: забере після посадки', 'ПК групи ще не вмикався']
+    'Ніс: доступ забрано ✓', 'Хвіст: камера ще не виходила на зв’язок', 'Крило: забере після посадки', 'ПК групи ще не забрав: вимкнений або забере за хвилину']
 assert press('takenReturn') == 'Повернути доступ' and ('allow', 'n1', True) in calls
 assert named('waitingStation') == ['Орел · Новий ноут'] and 'Нові ПК чекають дозволу' in texts()
 assert press('waitingAllow') == 'Дозволити' and ('allow', 'n2', True) in calls

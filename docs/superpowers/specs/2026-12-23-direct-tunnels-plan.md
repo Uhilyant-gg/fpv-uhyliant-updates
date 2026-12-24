@@ -358,6 +358,31 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
 - Direct mode is switched on by itself when the camera says `api=2` and every station of the group seen in the last 14
   days reports a version that knows it. Reason: section 7.
 
+**As built after review 4 (2026-12-24), replaces what differs in the review-3 text below:**
+
+- Three kinds of SSH key on a camera, four rules, no rule per event: (1) a PC's own key is there exactly while that PC
+  is a station of the group or its server; (2) ONE account key per ACCOUNT in a group (kept on the member, not on a
+  PC), wanted on the cameras that belong to that account; (3) an account key from before leaves a camera only once
+  the camera itself says it holds the new one; (4) a key with no station's name stays until the group is whole and
+  the writer's own key is on the camera, and the last login is never removed.
+- Taking a PC of one's own account out removes that PC's own key only. Its line in «Доступ забрано» is never «✓»
+  while the account's key that PC knows is on a camera; it names the step that ends it («Акаунт» → «Вийти на всіх
+  інших ПК»; that step asks for the old and a new password, so it is not one click from the row).
+- A new PC of an account that is already in the group, and a PC that was taken out, get a place only right after
+  the account's password was typed on that PC (a session not older than 10 minutes).
+- The group's server: never a PC that was taken out or whose access was taken away; its mailbox and SSH key change
+  only by the server PC's own proven call. A server PC that lost its key store has no way back: the group is deleted
+  and made anew (the screen says so).
+- «Вийти на всіх інших ПК» pressed while the group's server is the account's other PC says that this PC keeps its
+  access and what to do if it is lost; it never says «done» for it.
+- The change of keys reaches a camera with station lists as a station list (every PC keeps its own key). A station's
+  list drops a key that bears a station's or an account's name and is not wanted, also on a camera with no internet.
+- The count of reads from one network refuses reads only, never a change.
+- A PC that was taken out while its program is closed is cut from the server's tunnel at the server PC's next read:
+  within 5 s when a station is at work there, else within a minute; the row shows «ПК групи ще не забрав…» until then.
+- One table of key kinds × events is one test: `test_camera_list_real.py::test_the_table_of_keys_and_events` (the real
+  cloud, the camera's real scripts, sh and BusyBox).
+
 **As built after review 3 (2026-12-24), replaces what differs above:**
 
 - Two SSH keys. Each PC has its OWN key (`station/pc-ssh-key`, made on that PC, never in the cloud account): a camera

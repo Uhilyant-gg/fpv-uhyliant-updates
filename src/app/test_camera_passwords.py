@@ -336,6 +336,15 @@ def test_the_station_key_comes_first_only_for_a_camera_with_our_firmware():
     # Our firmware takes the key only: no password is ever tried there (each refused try costs the camera).
     assert len(runtime.logins(HOST)) == 1 and len(runtime.with_factory(HOST)) == 1
     assert isinstance(runtime.first_login(HOST)[1], station_ssh_key.KeyLogin), "the Starlink/FC/agent shell too"
+    # a camera that holds the group's station lists knows this PC by its OWN key (it may have dropped the account's)
+    runtime.pc_key = station_ssh_key.StationSshKey(KeyStore(), station_ssh_key.PC_KEY_NAME)
+    account = runtime.first_login(HOST)[1]
+    runtime._devices.items[0]["openipcIdentity"]["prepared"]["peers"] = {"state": "ok"}
+    own = runtime.first_login(HOST)[1]
+    blob = lambda login: login.pkey.get_base64()  # noqa: E731
+    assert isinstance(own, station_ssh_key.KeyLogin) and blob(own) != blob(account)
+    assert blob(own) == station_ssh_key.key_blob(runtime.pc_key.public_line())
+    runtime.pc_key = None
     runtime.ssh_key = None
     assert runtime.logins(HOST) == [] and runtime.first_login(HOST) is None, "no key: nothing tried at all"
 

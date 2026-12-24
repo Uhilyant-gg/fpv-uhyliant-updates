@@ -21,7 +21,15 @@ globalThis.fetch = async (url, init) => {
   return new Response("{}", { status: 201 });
 };
 
-const { port } = await listen(mod, env, async (url) => (url.pathname === "/__mail" ? new Response(JSON.stringify(mail)) : null));
+// GET /__later?s=700: the worker's clock goes that many seconds on (a session grows old without the test waiting).
+const realNow = Date.now;
+let ahead = 0;
+Date.now = () => realNow() + ahead;
+const { port } = await listen(mod, env, async (url) => {
+  if (url.pathname === "/__later") ahead += 1000 * Number(url.searchParams.get("s") || 0);
+  if (url.pathname === "/__later") return new Response("{}");
+  return url.pathname === "/__mail" ? new Response(JSON.stringify(mail)) : null;
+});
 console.log(port);
 // The test that started it closed its end: the worker stops.
 process.stdin.resume();

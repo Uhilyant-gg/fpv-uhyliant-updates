@@ -26,11 +26,11 @@ import direct_address
 import meet
 import pytest
 from camera_agent_wire import STATION_NOTE
-from cloud_groups import GroupClient, taken_lines
+from cloud_groups import GroupClient, account_key_name, taken_lines
 from group_server import wg_node
 from PySide6.QtCore import QCoreApplication
 from test_camera_prepare import Passwords, make
-from test_cloud_api import new_account
+from test_cloud_api import PASSWORD, new_account
 from test_cloud_cameras import NODES, WG, Side, camera, mac
 
 WHY = 'the camera\'s real scripts need Linux, sh, curl and the firmware (UH_FIRMWARE_DIR)'
@@ -245,8 +245,9 @@ class Pc:
         self.side = Side(world.url, who, world.sessions[ACCOUNT[who]], world.gid, folder)
         # which PC it is, as the world's fixture said it to the group (the helper's own default is another secret)
         said = {'node': NODES[who], 'wgKey': WG[who], 'name': 'Ноут', 'v': '2.2.0', 'ssh': SSH[who]}
-        said['acc'] = ACC[ACCOUNT[who]]
-        self.side.group.this_station = lambda: dict(said, meet=meet.hub_id_for(WG[who], SECRET[who]))
+        self.side.group.this_station = lambda: dict(
+            said, acc=ACC[ACCOUNT[who]], meet=meet.hub_id_for(WG[who], SECRET[who])
+        )
         self.side.group.proof = lambda: f'{NODES[who]}.{SECRET[who]}'
         mine = ACCOUNT[who] == 'owner'
         self.side.items = [camera('c1', mac(1), 'Ніс', **({} if mine else {'identity': {'groupAddedBy': 'x'}}))]
@@ -300,7 +301,8 @@ def world(local_cloud, tmp_path):
     mates.station = lambda: f'{MATE}.{SECRET["pilot"]}'
     mates.join(sessions['pilot'], made['code'], 'Грім', mate)
     client.act(sessions['owner'], gid, 'decide', {'account': sessions['pilot'].token.split('.')[0], 'approve': True})
-    world = SimpleNamespace(url=local_cloud.url, sessions=sessions, gid=gid, client=client, fw=fw)
+    world = SimpleNamespace(url=local_cloud.url, sessions=sessions, gid=gid, client=client, fw=fw, cloud=local_cloud)
+    world.hub_said = said
     world.camera = RealCamera(fw, tmp_path / 'camera', local_cloud.url)
     world.owner = Pc(world, 'owner', tmp_path / 'owner')
     world.mate = Pc(world, 'pilot', tmp_path / 'mate')
@@ -359,7 +361,7 @@ def test_the_only_member_pc_is_taken_off_by_the_camera_itself(world):
     camera = world.camera
     bound(world)
     world.take_off()
-    assert world.line() == [{'text': 'Ніс: камера ще не вмикалась', 'done': False}], 'nothing heard since'
+    assert world.line() == [{'text': 'Ніс: камера ще не виходила на зв’язок', 'done': False}], 'nothing heard since'
     camera.look()
     assert camera.peers() == set(), 'its tunnel end is gone'
     assert camera.logins() == [HUB], 'and its SSH key'
@@ -643,3 +645,97 @@ def test_the_last_key_that_opens_the_camera_is_never_taken(world):
     assert camera.run('/usr/bin/uhkeys apply')[0] == 0 and camera.opens() == {'B': f'uh-{MATE}'}
     code, _ = camera.run(f'/usr/bin/uhkeys remove {MATE}')
     assert code != 0 and camera.opens() == {'B': f'uh-{MATE}'}
+
+
+# --- THE TABLE: every kind of key × every event → who can log in, and what the owner's screen says (review 4) -------
+# Camera «Ніс» is the owner's. A = the group PC's own key, C = his second PC's, B = the member PC's, D = the owner's
+# ACCOUNT key (every PC of his account has it), G = that key made anew. One walk through the events, on the real cloud
+# and the camera's real scripts; after every event: which keys open the camera, and the line of «Доступ забрано».
+def _rows(world, node):
+    """The owner's lines about that PC: [text, …] ([] = nothing to show)."""
+    return [x['text'] for row in taken_lines(world.owner.group()) if row['node'] == node for x in row['lines']]
+
+
+@pytest.mark.parametrize('updated', [True, False], ids=['second PC said its keys', 'second PC of a station before'])
+def test_the_table_of_keys_and_events(world, monkeypatch, updated):
+    camera, owner = world.camera, world.sessions['owner']
+    theirs = GroupClient(world.url)
+    theirs.station = lambda: f'{SECOND}.{SECRET["second"]}'
+    box = meet.hub_id_for(WG['second'], SECRET['second'])
+    full = {'node': SECOND, 'wgKey': WG['second'], 'name': 'Другий', 'meet': box, 'v': '2.2.0', 'ssh': SSH['second']}
+    full['acc'] = ACC['owner']
+    # 1. flashed by a station before the tunnels: the account's key alone, with no station's name
+    camera.flashed_before()
+    # 2. the second PC joins (a station before said no key of its own: it logs in with D); the first list only adds
+    theirs.act(
+        owner, world.gid, 'station', full if updated else {k: full[k] for k in ('node', 'wgKey', 'name', 'meet')}
+    )
+    assert world.owner.write(camera)['state'] == 'ok'
+    assert set(camera.opens()) == (set('ABCD') if updated else set('ABD'))
+    # 3. the camera holds the writer's own key: every key bears its name now
+    camera.look()
+    world.owner.write(camera)
+    camera.turn(14)
+    names = {'A': f'uh-{HUB}', 'B': f'uh-{MATE}', 'D': f'uh-{WAY}'}
+    assert camera.opens() == (dict(names, C=f'uh-{SECOND}') if updated else names)
+    # 4. the owner takes his second PC out. The camera has not asked yet: the line says so, and the next list of a
+    #    station drops that PC's own key without waiting for it
+    world.client.act(owner, world.gid, 'unstation', {'node': SECOND})
+    assert _rows(world, SECOND)[0] == 'Ніс: камера ще не виходила на зв’язок'
+    world.owner.write(camera)
+    assert camera.opens() == names, 'its own key is gone; the account key stays: the owner is never out'
+    camera.look()
+    camera.turn(14)
+    assert camera.opens() == names
+    # … and that PC knows the account's key (also one that never said anything): never «✓», and the step is named
+    rows = _rows(world, SECOND)
+    assert rows[0] == 'Ніс: ще відкривається ключем вашого акаунта', rows
+    assert rows[-1] == 'Щоб завершити: «Акаунт» → «Вийти на всіх інших ПК»' and not any('✓' in x for x in rows)
+    # 5. the group PC set up anew would sign in and have D from the cloud: D opens the camera (no dead end)
+    assert camera.opens()['D'] == f'uh-{WAY}'
+    # 8. the PC that was taken out comes with the session it still has, long after: not let back in
+    world.cloud.later(700)
+    with pytest.raises(cloud_api.CloudError) as refused:
+        theirs.act(owner, world.gid, 'station', full)
+    assert refused.value.code == 'password'
+    assert SECOND not in [s['node'] for m in world.owner.group()['members'] for s in m['stations']]
+    # 6. «Вийти на всіх інших ПК»: the account's key is made anew (G). The old one stays on the camera until the camera
+    #    holds the new one: at no moment is the owner without a key of his account there
+    new_key = f'ssh-ed25519 {BLOB}{"G" * 43}'
+    monkeypatch.setitem(ACC, 'owner', new_key)
+    new_way = account_key_name(new_key)
+    world.client.act(owner, world.gid, 'hub', dict(world.hub_said, acc=new_key, v='2.2.0'))
+    camera.jump(125)
+    camera.look()
+    camera.turn(14)
+    assert camera.opens() == names, 'the new key is not on it yet: the old one is not taken'
+    assert _rows(world, SECOND)[0] == 'Ніс: забирає'
+    # 18. the change of keys reaches the camera as a list of stations: every PC keeps its own key
+    done = world.owner.prep._rekey_session(camera.session(), 'c1', True)
+    assert done['ok'] is True
+    after = {'A': f'uh-{HUB}', 'B': f'uh-{MATE}', 'G': f'uh-{new_way}'}
+    assert camera.opens() == after, 'D opens nothing any more: the PC that was taken out is out'
+    camera.jump(125)
+    camera.look()
+    camera.turn(14)
+    assert camera.opens() == after
+    rows = _rows(world, SECOND)
+    assert all('✓' in x or x.startswith('ПК групи') for x in rows), rows
+    # 9. the owner types his password on that PC: it is his decision, it comes back with its own key
+    typed = world.client.login('owner@example.com', PASSWORD)
+    theirs.act(typed, world.gid, 'station', dict(full, acc=new_key))
+    world.owner.write(camera)
+    assert camera.opens() == dict(after, C=f'uh-{SECOND}')
+    assert _rows(world, SECOND) == []
+    # 10. the owner takes the member PC's access away: the camera drops it itself
+    world.take_off()
+    camera.jump(125)
+    camera.look()
+    camera.turn(14)
+    assert camera.opens() == {'A': f'uh-{HUB}', 'C': f'uh-{SECOND}', 'G': f'uh-{new_way}'}
+    assert _rows(world, MATE)[0] == 'Ніс: доступ забрано ✓'
+    # 11. «Повернути доступ»: back with the next list
+    world.client.act(owner, world.gid, 'allow', {'node': MATE, 'approve': True})
+    world.owner.write(camera)
+    assert camera.opens() == dict(after, C=f'uh-{SECOND}')
+    assert _rows(world, MATE) == []

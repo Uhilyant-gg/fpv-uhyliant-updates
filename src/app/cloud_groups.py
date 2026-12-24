@@ -228,7 +228,7 @@ def taken_lines(group, now=None) -> list:
     [{node, title, lines: [{text, done}], barred}] — a line per camera of the group that asks the cloud itself, by what
     the camera said it holds after the removal (``said``: who has a tunnel end, whose SSH key, whether it is flown):
 
-    * nothing heard since: «камера ще не вмикалась»;
+    * nothing heard since: «камера ще не виходила на зв’язок»;
     * it still holds the PC and is flown: «забере після посадки»; on the ground: «забирає» (its next look, minutes);
     * the PC's tunnel end and key are gone, but it holds SSH keys with no name on them (written the older way, nobody
       can tell whose): «забере, коли камеру підготує станція групи» — never «✓» while the PC may still log in;
@@ -242,6 +242,7 @@ def taken_lines(group, now=None) -> list:
     bars = {str(b.get('node')): b for b in group.get('barred') or [] if b.get('node')}
     hub = group.get('hub') or {}
     cameras = [c for c in group.get('cameras') or [] if c.get('meet')]
+    ans = {str(m.get('id')): str(m.get('an') or '') for m in group.get('members') or []}  # each account's key now
     rows, seen = [], set()
     for removal in reversed(group.get('removed') or []):
         node, at = str(removal.get('node') or ''), int(removal.get('at') or 0)
@@ -249,8 +250,13 @@ def taken_lines(group, now=None) -> list:
             continue
         seen.add(node)
         lines = []
-        # a PC of the owner's own account that he took out knows the account's key too: no «✓» while a camera holds it
-        still = str(removal.get('an') or '-') if removal.get('off') else '-'
+        # A PC that was taken out knows its ACCOUNT's key too (also one that never said anything), and that key opens
+        # the account's own cameras: no «✓» while a camera holds it. It ends by being made anew («Вийти на всіх інших
+        # ПК», the account's own step); a PC that left by itself is not somebody to keep out.
+        still = str(removal.get('an') or '-') if removal.get('off') or node in bars else '-'
+        whose = str(removal.get('account') or '')
+        anew = still != ans.get(whose, still)  # the account's key was made anew since: the cameras drop the old one
+        finish = False
         for camera in sorted(cameras, key=lambda c: str(c.get('name') or '').casefold()):
             said = camera.get('said') or {}
             name = str(camera.get('name') or 'камера')
@@ -258,8 +264,24 @@ def taken_lines(group, now=None) -> list:
             # alone does not tell the order)
             heard = int(said['after']) >= at if 'after' in said else int(said.get('at') or 0) > at
             if not heard:
-                lines.append({'text': name + ': камера ще не вмикалась', 'done': False})
-            elif node in (said.get('have') or []) or node in (said.get('keys') or []) or still in said_keys(said):
+                lines.append({'text': name + ': камера ще не виходила на зв’язок', 'done': False})
+            elif node in (said.get('have') or []) or node in (said.get('keys') or []):
+                wait = 'забере після посадки' if said.get('fly') else 'забирає'
+                lines.append({'text': f'{name}: {wait}', 'done': False})
+            elif still in said_keys(said) and not anew and node not in bars:
+                if whose == group.get('me'):
+                    finish = True
+                    lines.append({'text': name + ': ще відкривається ключем вашого акаунта', 'done': False})
+                else:
+                    who = str(removal.get('callsign') or 'пілота')
+                    lines.append(
+                        {
+                            'text': f'{name}: ще відкривається ключем акаунта {who} (завершує він сам: «Вийти на всіх '
+                            'інших ПК»)',
+                            'done': False,
+                        }
+                    )
+            elif still in said_keys(said):
                 wait = 'забере після посадки' if said.get('fly') else 'забирає'
                 lines.append({'text': f'{name}: {wait}', 'done': False})
             elif int(said.get('old') or 0) > 0:
@@ -269,9 +291,15 @@ def taken_lines(group, now=None) -> list:
         gen = int(removal.get('gen') or group.get('passwordGen') or 0)
         if hub.get('node') and int(hub.get('applied') or 0) < gen:
             seen_it = int(hub.get('saw') or 0) >= gen
-            lines.append(
-                {'text': 'ПК групи: забере після посадки' if seen_it else 'ПК групи ще не вмикався', 'done': False}
+            # (not seen: it is off, or it reads the group once a minute while no station is at work on its network)
+            wait = (
+                'ПК групи: забере після посадки'
+                if seen_it
+                else 'ПК групи ще не забрав: вимкнений або забере за хвилину'
             )
+            lines.append({'text': wait, 'done': False})
+        if finish:
+            lines.append({'text': 'Щоб завершити: «Акаунт» → «Вийти на всіх інших ПК»', 'done': False})
         waits = any(not line['done'] for line in lines)
         if node not in bars and (not waits or now - at > TAKEN_SHOWN_S):
             continue

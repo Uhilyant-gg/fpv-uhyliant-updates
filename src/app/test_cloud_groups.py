@@ -525,8 +525,8 @@ def test_the_owner_sees_where_a_pc_he_took_off_is_still_let_in():
         {'text': 'Жало: забере, коли камеру підготує станція групи', 'done': False},  # keys nobody can tell whose
         {'text': 'Крило: забере після посадки', 'done': False},
         {'text': 'Ніс: доступ забрано ✓', 'done': True},
-        {'text': 'Хвіст: камера ще не вмикалась', 'done': False},
-        {'text': 'ПК групи ще не вмикався', 'done': False},
+        {'text': 'Хвіст: камера ще не виходила на зв’язок', 'done': False},
+        {'text': 'ПК групи ще не забрав: вимкнений або забере за хвилину', 'done': False},
     ]
     # the group's PC has seen the removal and waits for a landing: said so, not «it was not on»
     group['hub']['saw'] = 3
@@ -558,17 +558,42 @@ def test_the_owner_sees_where_a_pc_he_took_off_is_still_let_in():
     group['barred'] = [{'node': node, 'account': '0' * 32, 'at': 1700}]
     assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: доступ забрано ✓', 'done': True}
     # a PC of the owner's own account: the account's key it knew is on the camera yet (under the cloud's name)
-    way = 'd' * 10
-    group['removed'][-1].update(an=way, off=True)
+    # It knows the ACCOUNT's key too, and that key opens the account's own cameras: never «✓» while a camera holds
+    # it and it was not made anew. The line names the step that ends it.
+    way, new_way, bars, record = 'd' * 10, 'e' * 10, group['barred'], dict(group['removed'][-1])
+    group['barred'] = []
+    group['removed'][-1].update(an=way, off=True, account='x' * 32)
+    group['me'] = 'x' * 32
+    group['members'].append({'id': 'x' * 32, 'an': way, 'callsign': 'Сокіл', 'stations': []})
     group['cameras'][0]['said'] = said([other], [other, way], at=1800)
+    lines = taken_lines(group, now=2000)[0]['lines']
+    assert lines[0] == {'text': 'Ніс: ще відкривається ключем вашого акаунта', 'done': False}
+    assert lines[-1] == {'text': 'Щоб завершити: «Акаунт» → «Вийти на всіх інших ПК»', 'done': False}
+    # another person's PC taken out without «забрати доступ»: his account's key is his to end
+    group['me'] = 'o' * 32
+    assert taken_lines(group, now=2000)[0]['lines'][0]['text'].startswith('Ніс: ще відкривається ключем акаунта Грім')
+    group['me'] = 'x' * 32
+    # the key was made anew: the camera drops the old one once it holds the new one
+    group['members'][-1]['an'] = new_way
     assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: забирає', 'done': False}
-    group['removed'][-1].pop('off')  # it left by itself: that key is the account's way back, nothing to wait for
-    assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: доступ забрано ✓', 'done': True}
+    group['cameras'][0]['said'] = said([other], [other, new_way], at=1900)
+    assert taken_lines(group, now=2000) == [], 'done: nothing left to show'
+    # a PC that left by itself is nobody to keep out: its account's key is the way back, nothing to wait for
+    group['members'][-1]['an'] = way
+    group['cameras'][0]['said'] = said([other], [other, way], at=1800)
+    group['removed'][-1].pop('off')
+    assert taken_lines(group, now=2000) == []
+    group['members'].pop()
+    group['removed'][-1], group['barred'] = record, bars
+    group['cameras'][0]['said'] = said([other], [other], at=1800)
     # heard within the second of the removal: the cloud's mark tells the order
     group['cameras'][0]['said'] = said([other], [other], at=1700, after=1700)
     assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: доступ забрано ✓', 'done': True}
     group['cameras'][0]['said'] = said([other], [other], at=1700, after=1000)
-    assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: камера ще не вмикалась', 'done': False}
+    assert taken_lines(group, now=2000)[0]['lines'][0] == {
+        'text': 'Ніс: камера ще не виходила на зв’язок',
+        'done': False,
+    }
 
 
 def test_a_pc_whose_access_was_taken_says_so_after_a_restart_and_comes_back_by_itself(tmp_path):

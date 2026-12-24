@@ -798,5 +798,23 @@ assert.deepEqual([moved.status, moved.error], [403, "password"]);
 const typedH = (await post("/v1/account/login", { email: "h@example.com", authKey: "8".repeat(64) })).session;
 await post(`/v1/group/${t9.id}/hub`, { ...hub9, ssh: ssh(58), meet: box(58) }, typedH, node(51) + "." + secret(58));
 assert.deepEqual([(await group(t9.id, h)).hub.ssh, (await group(t9.id, h)).hub.meet], [ssh(51), box(51)]);
+// «Вийти на всіх інших ПК» pressed on a PC while the group's server is ANOTHER PC of the account: the answer says so
+// (the station tells him that PC keeps its access), also when no station left by it; on the server's PC there is
+// nothing to say
+const room9 = env.GROUPS.get(env.GROUPS.idFromName("g:" + t9.id));
+const told9 = await room9.dropOthers(idOf(h), node(57));
+assert.deepEqual([told9.mine, told9.here], [true, false]);
+assert.equal(await room9.dropOthers(idOf(h), node(51)), null);
+// The account's key belongs to the account, not to a PC: the member's only PC is gone (taken out), and his camera
+// still wants his account's key, so signing in on a new PC opens it
+const k = await account("k@example.com", 2);
+const kKey = "ssh-ed25519 " + Buffer.alloc(51, 99).toString("base64");
+await post("/v1/group/join", { code: t9.code, callsign: "К", station: { ...told(61), acc: kKey } }, k, pcOf(61));
+await post(`/v1/group/${t9.id}/decide`, { account: idOf(k), approve: true }, j, pcOf(53));
+assert.equal((await post(`/v1/group/${t9.id}/camera`, { camera: sha("camera-k"), name: "Хвіст" }, k, pcOf(61))).status, 200);
+assert.equal((await post(`/v1/group/${t9.id}/unstation`, { node: node(61) }, k, pcOf(61))).status, 200);
+const forK = await post(`/v1/group/${t9.id}/access`, { camera: sha("camera-k") }, j, pcOf(53));
+assert.equal(forK.own.length, 1);
+assert.equal(forK.own[0].split(" ").slice(0, 2).join(" "), kKey);
 Date.now = realNow;
 console.log("group worker (review 4): ok");
