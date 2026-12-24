@@ -145,6 +145,9 @@ ApplicationWindow {
     function mayBeArmed() {
         if (t.connected === true && t.health !== "stale")
             return t.armed !== false;
+        // This station's radio steers it: leaving ends that at once, so it is asked also with no data seen in this flight.
+        if (typeof cameraAgent !== "undefined" && cameraAgent !== null && (cameraAgent.leaveWarning || "") !== "")
+            return true;
         return typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true;
     }
     property var vd: setupMode ? setupScreen.video : videoRuntime.diagnostics
@@ -1401,6 +1404,15 @@ ApplicationWindow {
                     // «Вписати» (the whole frame, bars) or «Заповнити» (no bars, edges cut off; never stretched), owner
                     // 2026-12-07. Swapped into a window it keeps the whole frame.
                     fillMode: w.videoFill && !box ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
+                    // In a window's place: its bars are black, never the big picture under them (bench 2.1.52). A child behind
+                    // the picture, so the recording's and the broadcast's copy has it too.
+                    Rectangle {
+                        objectName: "mainSmallBackdrop"
+                        anchors.fill: parent
+                        z: -1
+                        color: "black"
+                        visible: videoOut.box !== null
+                    }
                     // «Антитуман» (its ⚙) and «Чіткість відео» on the graphics card; the wheel zoom.
                     layer.enabled: extraWindows.mainDisplay.antifog === true || mainZoom.zoomed || station.videoSharpen === true
                     layer.textureSize: mainZoom.layerSize

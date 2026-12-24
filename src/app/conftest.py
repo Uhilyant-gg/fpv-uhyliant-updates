@@ -8,6 +8,10 @@ import faulthandler
 import gc
 import sys
 
+import real_data_guard
+
+real_data_guard.start()  # before any module of the station: they read LOCALAPPDATA when imported
+
 import pytest
 from _pytest.faulthandler import fault_handler_stderr_fd_key
 
@@ -25,6 +29,12 @@ def _hang_watchdog(request):
         yield
     finally:
         faulthandler.cancel_dump_traceback_later()
+
+
+@pytest.fixture(autouse=True)
+def _the_real_data_is_never_touched():
+    yield
+    real_data_guard.check()
 
 
 @pytest.fixture(autouse=True)

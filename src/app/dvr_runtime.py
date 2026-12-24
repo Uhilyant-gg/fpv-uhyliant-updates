@@ -52,6 +52,7 @@ import dvr
 import dvr_join
 import dvr_own
 import flight_recorder
+from camera_only import CameraOnly
 from local_path import local_path
 from frame_tap import LatestFrame
 
@@ -499,6 +500,7 @@ class DvrRuntime(QObject):
         self._audio_samples = 0  # sound written so far (samples from the first video frame)
         self._sound = True  # this file carries the camera's sound (options['sound'] when it started)
         self._composing = False
+        self._camera_only = CameraOnly(self._clock, self._camera_picture, self)
         # Code audit 2.1.26 (C7): the free space is read off the screen's thread (a sleeping USB disk or a network folder
         # may answer in seconds) and kept; the bindings read the kept value (before: two disk reads every second).
         self._disk = disk or gui_offload.Worker('dvr-disk').submit
@@ -751,6 +753,17 @@ class DvrRuntime(QObject):
             self._measure(frame)
         if not self._composing:
             self._frame(frame)
+        elif self._recording:  # the window is minimised: the camera's picture instead of a hole
+            self._camera_only.offer(frame)
+
+    def _camera_picture(self, image):
+        if self._recording and self._composing:
+            self._record_image(image)
+
+    @Slot(bool)
+    def setScreenHidden(self, hidden):
+        """The station's window is minimised: Windows draws nothing of it, no screen picture comes (camera_only)."""
+        self._camera_only.set_hidden(hidden)
 
     def _measure(self, frame):
         """How many pictures a second come (the encoder is told), and once their size is known the encoder that works on
@@ -790,6 +803,10 @@ class DvrRuntime(QObject):
         """A picture of the composed flight screen (the flight screen grabs it at the chosen rate)."""
         if not self._recording or not self._composing or image is None or image.isNull():
             return
+        self._camera_only.screen(image)
+        self._record_image(image)
+
+    def _record_image(self, image):
         self._frame(QVideoFrame(image.convertToFormat(QImage.Format.Format_RGBA8888)))
 
     @Slot(bool)
@@ -968,6 +985,7 @@ class DvrRuntime(QObject):
         self._watch_growth()
         self._min_frame_us = 1_000_000 // int(options['fps']) - 2000 if options['fps'] != 'source' else 0
         self._composing = any(layers(options))
+        self._camera_only.begin()
         self._last_sent_us = None
         self._audio_samples = 0
         self._sound_from_us = 0
