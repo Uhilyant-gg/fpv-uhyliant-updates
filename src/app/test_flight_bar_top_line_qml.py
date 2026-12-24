@@ -33,7 +33,7 @@ words = Words(details={'hasStream': True, 'kbps': 4200, 'lossPct': 0.0}, text=''
               delaySplit={'total': 95}, advice=[])
 alerts = Alerts(active=False, level='warning', text='', alerts=[], telemetrySeen=True, linkQualitySeen=False)
 thresholds = Thresholds(alertThresholds={'showLink': 1}, osdEnabled=True)
-Agent = make('Agent', {'enabled': bool})  # the station holds ARM itself: the chip was red for this event
+Agent = make('Agent', {'enabled': bool, 'agentText': str, 'stuckText': str, 'controlOff': 'QVariantMap'})  # the station holds ARM itself: the chip was red for this event
 # camera_pip: a camera 2 this drone had is not there (lostText), bench 2.1.50
 Pip = make('Pip', {'lostText': str, 'lagging': bool, 'usbTrouble': str, 'usbTroubleTodo': str, 'noDevice': bool})
 pip = Pip(lostText='', lagging=False, usbTrouble='', usbTroubleTodo='', noDevice=False)
@@ -42,7 +42,7 @@ ctx.setContextProperty('cameraPip', pip)
 model = LinkPanel()
 linked = Model(state={}, sound=True)
 for name, obj in (('linkMonitor', monitor), ('linkDoctor', words), ('flightAlerts', alerts), ('station', thresholds),
-                  ('linkPanel', linked), ('cameraAgent', Agent(enabled=True))):
+                  ('linkPanel', linked), ('cameraAgent', Agent(enabled=True, agentText='працює', stuckText='', controlOff={}))):
     props[name] = obj
     ctx.setContextProperty(name, obj)
 GOOD = dict(frameAge=0.03, seenFrame=True, videoMs=95, fps=30, lossPct=0.0, frozenMs=0, controls=True, lostWhy='',
@@ -66,6 +66,8 @@ def emit(obj, **values):
 video = {'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720}
 tele = {'connected': True, 'batteryVoltage': 16.4, 'freshness': {}}
 props['extraWindows']._v.update(windows=[], sources=[])
+# Every line of «Обладнання» is well: «Усе працює» is said only then (audit 2.1.52, П3).
+props['cameraFeatures']._v['features'] = {'usb': {}, 'health': {'videoService': True, 'tempC': 61}}
 bar = load('FlightBar.qml', linkKind='local', linkKindLabel='Локальна мережа', linkStatus=statuses['c1']['local'],
            linkFps=30, video=video, telemetry=tele)
 messages = load('FlightMessages.qml')
@@ -205,6 +207,38 @@ good()
 assert told() == DEAF
 emit(pip, lostText=''); settle()
 assert told() == 'Усе працює', told()
+
+# Audit 2.1.52. Н1: «Чистий екран» opens the bar for every red message, those the bar makes itself too, alone and with
+# «Керування з пульта втрачено» of flightMessages.
+assert bar.property('hasBad') is False
+CONTROL_LOST = [{'key': 'control', 'order': 0, 'level': 'bad', 'text': 'Керування з пульта втрачено', 'detail': ''}]
+def with_control(on):
+    bar.setProperty('messages', CONTROL_LOST if on else []); app.processEvents()
+for together in (False, True):
+    for cause, first in ((dict(silentS=3), 'Команди не доходять'), (dict(frameAge=3, fps=0, videoMs=None), 'Картинка стоїть')):
+        good(); run_model(3, **cause); settle(); with_control(together)
+        assert bar.property('hasBad') is True and any(first in t for _l, t in lines()), (cause, together, lines())
+    good()
+    emit(props['cameraAgent'], enabled=True); emit(props['armBlock'], reason='камера: перегрів', zone='other'); settle(); with_control(together)
+    assert bar.property('hasBad') is True and any('ARM заборонено' in t for _l, t in lines()), (together, lines())
+    emit(props['armBlock'], reason='', zone=''); emit(props['cameraAgent'], enabled=False)
+good()
+assert bar.property('hasBad') is False and told() == 'Усе працює', lines()
+# Н3: no button of the bar keeps the keyboard (the space bar pressed REC again).
+for name in ('flightBarStream1', 'flightBarLink', 'messageLine', 'flightBarChartsOpen', 'flightBarHardware', 'dvrToggle',
+             'broadcastToggle', 'flightBarLeave', 'flightBarHide'):
+    policy = part(name).property('focusPolicy')
+    assert getattr(policy, 'value', policy) == 0, (name, policy)
+# П3: «Усе працює» is never said beside a coloured icon.
+emit(props['dvrRuntime'], lowSpace=True); settle()
+assert part('flightBarHardware').property('level') == 'attention' and told() == '', told()
+emit(props['dvrRuntime'], lowSpace=False); settle()
+assert told() == 'Усе працює', told()
+# П6: the station's own restart is blue on «Зв’язок» too.
+emit(monitor, lost=True, rebooting=True, cameraRestarting=True); bar.setProperty('linkLost', True); settle()
+assert part('flightBarLinkOpen').property('level') == 'busy', part('flightBarLinkOpen').property('level')
+emit(monitor, lost=False, rebooting=False, cameraRestarting=False); bar.setProperty('linkLost', False); good()
+run_model.gone = 0.0
 
 camera_stopped()
 assert told().startswith('Картинка стоїть 2 с') and told().endswith('керування працює'), told()

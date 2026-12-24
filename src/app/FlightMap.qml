@@ -850,6 +850,11 @@ Item {
    text: root.noCoordsText() !== "" ? "Немає GPS на дроні" : (root.noFix ? "GPS: чекаю фікс" : "Чекаю координати від польотника")
    HoverHint { text: root.noCoordsText() !== "" ? root.noCoordsText() : "Дрон з’явиться на мапі, щойно будуть координати."; delay: 500 }
   }
+  Note { // why the map is dark: only the pictures kept on this PC are shown
+   objectName: "flightMapOffline"
+   visible: root.lookKnown && mapTiles.offline === true
+   text: "Немає інтернету: видно лише збережені знімки мапи"
+  }
   Note {
    objectName: "flightMapOverlayNote"
    visible: text !== ""

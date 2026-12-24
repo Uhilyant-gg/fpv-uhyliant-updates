@@ -274,6 +274,18 @@ if stock_shot:
     for _ in range(40): app.processEvents()
     win.grabWindow().save(stock_shot)
     item('cameraSettingsScroll').setProperty('contentY', 0)
+# The question comes into view whole, and nothing else can be asked beside it (audit 2.1.52).
+from PySide6.QtTest import QTest
+def in_view(name):
+    from PySide6.QtCore import QPointF
+    flick, it = item('cameraSettingsScroll'), item(name)
+    top = flick.mapToScene(QPointF(0, 0)).y(); y = it.mapToScene(QPointF(0, 0)).y()
+    return top - 1 <= y and y + it.height() <= top + flick.height() + 1
+for _ in range(40):  # a slow CI computer
+    QTest.qWait(50)
+    if in_view('cameraRestoreStockYes') and in_view('cameraRestoreStockNo'): break
+assert in_view('cameraRestoreStockYes') and in_view('cameraRestoreStockNo')
+assert not visible('cameraReboot')
 item('cameraRestoreStockNo').clicked.emit()
 for _ in range(5): app.processEvents()
 assert not visible('cameraRestoreStockAsk') and stock_calls == []
