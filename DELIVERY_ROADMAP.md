@@ -28,9 +28,15 @@ Prepared in parallel, released one at a time: one drone, so two risky firmware c
 3. 2.1.53 = the camera's two copies (#894, fw#85), after a bench day with the programmer near (move to two copies, a spoilt
    update, a power cut in the middle of a write, back to one copy), plus the fixes found on 2.1.52. If the bench fails, they
    wait and the tunnels go next.
+   With it the audit leftovers of 2.1.48: S7 (controller data lost after a quick leave), S12 (settings files after a power
+   cut), S18 (group server keys), L18 (a hung background queue), the flaky tests (`docs/notes/testing.md`).
 4. 2.1.54 = direct tunnels (#904-#912, fw#87), with what step 2 showed, after a repeated code review and the ground day
-   with two PCs.
-5. A full ground check through Starlink of exactly what will fly, then the first short flight.
+   with two PCs. With them S10 and the cloud security: record encryption, hub key rotation.
+5. A FULL audit of the code that will fly (owner, 2026-12-24: everything is checked thoroughly before the flight): controls,
+   loss of the link, station and camera failures, video, firmware, network, cloud, security; the serious findings fixed.
+6. A full ground check through Starlink of exactly that version: the whole owner's test page, a long run, every kind of loss
+   of the link with motors on (no propellers). Any later change of code = the touched checks again.
+7. The first short flight, only when 1-6 have passed and no serious finding is open.
 Beside it: research (no code) of control in its own process that survives a crash of the station window (24.12 a crash took
 the controls away with the video); decided before the flight.
 After the first good flight: other camera chips, Raspberry Pi, new flight controller protocols (`docs/FC_PROTOCOLS_ANALYSIS_UA.md`).
