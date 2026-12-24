@@ -91,7 +91,8 @@ if shot:
 search = one("archiveSearch")
 start = time.perf_counter()
 search.setProperty("text", "крило"); settle()
-assert time.perf_counter() - start < 1.0
+took = time.perf_counter() - start
+assert took < 0.5, f"searching 200 cameras took {took:.2f} s"  # 0.7-1.2 s while QML re-read the list per element
 assert all("Крило" in x["displayName"] for x in shown()) and len(shown()) == 34
 search.setProperty("text", ids[7][:6].upper()); settle()
 assert [x["id"] for x in shown()] == [ids[7]]

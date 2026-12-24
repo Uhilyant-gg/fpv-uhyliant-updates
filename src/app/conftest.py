@@ -27,6 +27,18 @@ def _hang_watchdog(request):
         faulthandler.cancel_dump_traceback_later()
 
 
+@pytest.fixture(autouse=True)
+def _settings_copies_only_where_asked(request, monkeypatch):
+    # The second copy of a settings file is made a moment later in a worker thread (json_store): it could appear in a
+    # temporary folder while a test removes it. Only a test file with SETTINGS_COPIES = True gets them (and settles).
+    import json_store
+
+    if not getattr(request.module, "SETTINGS_COPIES", False):
+        monkeypatch.setattr(json_store, "_copy_later", lambda path, data: None)
+    yield
+    json_store.forget_session()  # a damaged file of this test is never told in the next one (CI: test_station_db)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _no_automatic_gc_in_worker_threads():
     # Automatic collection runs in whichever thread allocates next; a Qt object freed there (a timer of a past test in a

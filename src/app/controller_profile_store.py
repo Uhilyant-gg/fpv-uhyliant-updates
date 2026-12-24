@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from controller_profile import validate_controller_profile
-from json_store import write_json_atomic
+from json_store import mend, write_json_atomic
 
 SCHEMA = "fpv-uhyliant-controller-profiles"
 VERSION = 1
@@ -49,6 +49,7 @@ class JsonControllerProfileStore:
         self.path = Path(path)
 
     def load(self) -> dict[str, dict[str, Any]]:
+        mend(self.path)
         if not self.path.exists():
             return {}
         try:

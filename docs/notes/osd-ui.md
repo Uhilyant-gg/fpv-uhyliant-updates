@@ -16,6 +16,10 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   · The rest of the windows (2026-12-24, off screen): in «Прошивка без мережі» the words and the picture scroll, «Далі» and the
     red message stay in sight; a narrow home header shows «Оновити» alone; the camera's ⚙ brings each question into view and
     forgets the stock-firmware question when another camera is opened; an own video window says «немає сигналу» too.
+- R / F9 STOP THE RECORDING IN FLIGHT ONLY WHEN HELD 1 s (owner 2026-12-25; offscreen only, NOT checked by hand): `key_hold.py`
+  (a QML Shortcut has no release), `recordKey()` in Main.qml. «In flight» = `mayBeArmed()`, as for «Вийти». Starting, the click on
+  «● REC» and the radio's switch act at once. REFUSED by the owner the same day, do not propose again: the line under the bar
+  going red for alarms other than the link; OSD figures moving away from the map or the camera 2 window.
 - AFTER 2.1.50, two owner remarks (2026-12-24; NOT checked on the station):
   · A standing or missing picture is red on «Зв’язок» AND «Обладнання» at once and stays so until the picture is back, also
     when the cause becomes known (`link_panel._places`). Every other red keeps one place (his radio = «Обладнання» only).
