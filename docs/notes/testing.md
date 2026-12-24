@@ -293,11 +293,6 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     tested — owner: «зараз не міні старлінк», moved to a later test.
 
 - AUDIT 2.1.48 LEFTOVERS (2026-12-23, after the release of 2.1.49; nothing here is started).
-  Flakes seen on Windows runners in one night, each green on a re-run of the failed job: `test_flight_log.py`
-  (`test_leaving_the_flight_screen_reads_the_journal_off_the_gui_thread`, a 3 s deadline), `test_osd_tiles_font_qml.py` (the QML
-  child process ended with 0xC0000005), `test_archive_dialog_qml.py` (search under 1 s; it stopped the release run once). Order-
-  dependent: `test_group_runtime.py` with `test_no_gui_blocking.py::test_deleting_the_own_group_never_waits_on_the_screen_thread`;
-  `test_video_rejoin.py` fails on the owner's PC on clean 2.1.48.
   For the audit of 2.1.53: 22 `QTimer.singleShot(…, self.method)` in `src/app` (camera_agent, camera_prepare, fc_link, wireguard_hub,
   camera_pip and others) fire after their object was closed or deleted; #939 fixed the group's own ones.
   Flakes of these nights, causes and fixes (2026-12-24). FOUND in a log or by an experiment: `test_control_handover.py` («the agent
