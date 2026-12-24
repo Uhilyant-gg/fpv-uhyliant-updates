@@ -1033,6 +1033,23 @@ def test_pip_stand_in_sends_the_usb_camera_as_its_own_stream_to_the_next_port(tm
     assert pip.stream_step() == 0 and pip.status()["devices"][0]["why"] == "h264"
 
 
+def test_the_stand_in_really_sends_fewer_pictures_of_a_slowed_camera_2(tmp_path):
+    from types import SimpleNamespace
+
+    from virtual_camera import camera, waybeam
+
+    load = {"now": ""}
+    pip = waybeam.Pip(tmp_path / "uhpip.conf", lambda: "mjpg", lambda: load["now"])
+    pip.apply("stream=1&pdelta=1")
+    clip = SimpleNamespace(fps=30)
+    cam = SimpleNamespace(pip=pip, clip=clip, _second_due=0.0, _outgoing=lambda: ("10.0.0.9", 5600))
+    for level, load["now"], fps in ((3, "", 25), (0, "", 5), (3, "busy", 13), (3, "full", 5), (3, "hot", 0)):
+        pip.apply(f"level={level}")
+        sent = [camera.VirtualCamera._second_outgoing(cam) for _ in range(300)]  # 10 s of the clip
+        assert abs(sum(t is not None for t in sent) - 10 * fps) <= 1, (level, load["now"])
+        assert set(sent) <= {None, ("10.0.0.9", 5601)}
+
+
 def test_pip_stand_in_swaps_its_usb_device_and_is_held_as_the_camera(tmp_path):
     """A capture card, a USB camera, the card again (owner 2026-12-22): the stream the station asked for goes on with
     whatever is plugged in; held, nothing is sent."""
