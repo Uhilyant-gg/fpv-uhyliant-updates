@@ -232,9 +232,11 @@ def test_the_flight_bar_carries_the_line_between_the_link_and_the_icons():
     bar = (HERE / "FlightBar.qml").read_text(encoding="utf-8")
     link, line, icons = (
         bar.index('objectName: "flightBarLink"'),
-        bar.index("MessageLine {"),
+        bar.index("id: messageSlot"),  # its room in the row
         bar.index('objectName: "flightBarStarlinkStatus"'),
     )
     assert link < line < icons
-    assert "items: root.lineItems()" in bar[line:icons] and "root.sentence()" in bar, "what is missing is one of them"
+    assert (
+        "items: root.lineItems()" in bar[bar.index("MessageLine {") :] and "root.sentence()" in bar
+    ), "what is missing is one of them"
     assert 'objectName: "flightBarSentence"' not in bar
