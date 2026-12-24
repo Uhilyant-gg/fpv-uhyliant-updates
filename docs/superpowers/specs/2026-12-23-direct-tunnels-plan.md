@@ -358,6 +358,26 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
 - Direct mode is switched on by itself when the camera says `api=2` and every station of the group seen in the last 14
   days reports a version that knows it. Reason: section 7.
 
+**As built after review 5 (2026-12-24), replaces what differs in the review-4 text below:**
+
+- Rule (2) has no exception: an account's key stays on the cameras that belong to that account whatever the group's
+  owner does. «Забрати доступ» takes a PC's own key only; a person's own camera stays that person's and leaves the
+  group with him, his account's key on it. The owner's line for such a camera says: «це камера пілота «…», ключ його
+  акаунта лишається на ній».
+- Rule (4): for a camera the group is whole only once the account of the camera's owner has said its account key.
+- The cloud remembers as many names of an account key from before as a station keeps keys (`OLD_KEYS` in group.js,
+  `key_history.KEEP`; a test compares them). The record of a PC that was taken out keeps every such name, and «Вийти
+  на всіх інших ПК» marks its records like the removal of one PC: the line is never «✓» while any of them opens a camera.
+- What only the owner does (decide, remove, owner, delete, code, allow, service), taking another PC or another
+  person's camera out, and a station's first word about itself after the update: from a PC that proved it is in the
+  group, or right after the account's password was typed (10 minutes). From a PC in the group nothing is asked.
+  After the update from a station before the tunnels each PC asks for the password once («Після оновлення цей ПК має
+  назватися групі…»).
+- The group's server that said its mailbox is spoken for by that PC alone (its address, what it has applied and seen).
+- The text about a lost server PC adds: its access ends only when the camera was on the network and the new group
+  prepared it again.
+- The table's further rows run on the camera's real scripts too: `test_camera_list_real.py`, the tests after the table.
+
 **As built after review 4 (2026-12-24), replaces what differs in the review-3 text below:**
 
 - Three kinds of SSH key on a camera, four rules, no rule per event: (1) a PC's own key is there exactly while that PC
