@@ -116,7 +116,9 @@ def router(name, kind):
     n = ROUTERS[name]
     sh("ip", "netns", "add", P + name)
     sh("ip", "-n", P + name, "link", "set", "lo", "up")
-    sh("ip", "link", "add", "wan", "netns", P + name, "type", "veth", "peer", "name", f"to{name}", "netns", P + "inet")
+    from virtual_camera.wg_video import cable
+
+    sh("ip", *cable("wan", f"to{name}", 1, P + name, P + "inet"))
     sh("ip", "-n", P + "inet", "address", "add", f"45.{n}.0.1/24", "dev", f"to{name}")
     sh("ip", "-n", P + name, "address", "add", f"{v4_wan(n)}/24", "dev", "wan")
     for side, dev in (("inet", f"to{name}"), (name, "wan")):
@@ -161,7 +163,9 @@ def attach(host, name, kind):
     sh("ip", "-n", P + host, "link", "del", "eth0", check=False)
     for other in ROUTERS:
         sh("ip", "-n", P + other, "link", "del", f"lan{host}", check=False)
-    sh("ip", "link", "add", "eth0", "netns", P + host, "type", "veth", "peer", "name", f"lan{host}", "netns", P + name)
+    from virtual_camera.wg_video import cable
+
+    sh("ip", *cable("eth0", f"lan{host}", 1, P + host, P + name))
     sh("ip", "-n", P + name, "address", "add", f"192.168.{n}.1/24", "dev", f"lan{host}")
     sh("ip", "-n", P + host, "address", "add", f"192.168.{n}.10/24", "dev", "eth0")
     if kind not in NO_V6:

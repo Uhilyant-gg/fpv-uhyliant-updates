@@ -109,6 +109,7 @@ class Real:
         deadline = time.monotonic() + 3
         while (self.keys / ident).exists() and time.monotonic() < deadline:
             time.sleep(0.05)
+        assert self.proc.poll() is None, f"the agent ended by itself with {self.proc.returncode}"
         assert not (self.keys / ident).exists(), "the agent reads a station's key and deletes it"
 
     def status(self, key, control=False):
@@ -123,6 +124,7 @@ class Real:
 
     def close(self):
         self.proc.kill()
+        self.proc.wait(10)  # its port is free only now: the next agent on it ended with «Address already in use»
 
 
 def test_the_real_agent_hands_the_drone_over_only_when_the_reader_accepts(tmp_path, agent_binary):

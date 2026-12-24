@@ -132,6 +132,8 @@ Rectangle {
  // What is missing, said in words (nothing when everything works).
  // The flight screen's messages from Main.qml (FlightMessages.qml): shown in the message line, never over the video.
  property var messages: []
+ // A red message of any kind is told now: «Чистий екран» shows the bar for it.
+ readonly property bool hasBad: messageLine.first !== null && messageLine.first.level === "bad"
  // The bar's own windows, for the flight screen's one «click outside / Esc closes» (FlightCatcher.qml).
  readonly property var menus: [messageLine.listPopup]
  function sentence() {
@@ -209,6 +211,9 @@ Rectangle {
  onSecondHeldChanged: if (secondHeld) { secondSilent = false; secondAfter = true }
  onSecondDryChanged: if (!secondDry) { secondSilent = false; secondAfter = false }
  Timer { interval: root.secondAfter ? 8000 : 3000; running: root.secondDry && root.secondSeen && !root.secondHeld; onTriggered: root.secondSilent = true }
+ // «Усе працює» is said only while no icon beside it says otherwise (grey Starlink = no dish, nothing wrong).
+ readonly property bool iconsCalm: root.hardwareLevel() === "ready" && ["attention", "problem", "busy"].indexOf(root.linkButtonLevel()) < 0
+   && ["attention", "problem", "busy"].indexOf(starlinkStatus.level) < 0
  // «ARM заборонено» (arm_block) is a message like any other (owner 2026-12-23: all messages in the one slot). Nothing
  // more while its cause is already told: the red message's, a restart's, or the dish's own («… · арм заборонено»).
  function armMessage() {
@@ -223,6 +228,8 @@ Rectangle {
  function linkButtonLevel() {
   var level = root.judged ? ({ok: "ready", warn: "attention", bad: "problem", busy: "busy"})[root.places.link] || "" : ""
   if (level === "") return ""
+  // The station's own restart of the camera is the cause of all the rest: blue here too, as the line under the bar.
+  if (level === "busy" || (root.restarting && level !== "problem")) return "busy"
   if (connectionCheck.reasons.length) level = worse(level, "attention")
   return root.preflightLink.length ? worse(level, problemsLevel(root.preflightLink)) : level
  }
@@ -289,14 +296,16 @@ Rectangle {
  readonly property var watchGraph: typeof linkWatch !== "undefined" && linkWatch !== null ? (linkWatch.graph || ({})) : ({})
  readonly property bool dishShown: linkKind === "starlink" && typeof starlinkDish !== "undefined" && starlinkDish !== null
 
+ // No button of the bar takes the keyboard: after a click on REC the space bar pressed it again.
  component BarButton: Button {
+  focusPolicy: Qt.NoFocus
   font.pixelSize: 14
   Layout.preferredHeight: 34
   Layout.minimumWidth: 34
   background: Rectangle { radius: 7; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: parent.hovered ? theme.lineStrong : theme.line }
  }
  // Fixed widths (owner 2026-12-23): a text never moves anything on the bar.
- readonly property int presetWidth: compact ? 210 : 240
+ readonly property int presetWidth: 240  // «Авто 1» and «Авто 2» both read «Авт…» at 210
  readonly property bool tight: width < 1000  // 1366 px at Windows scaling 150 %
  // The state bars are long (owner 2026-12-24, «розширити полоски стану»): 110 px at 1366, longer on a wider window up to
  // 180; by the window's width only, so a message or one more digit moves nothing.
@@ -348,6 +357,7 @@ Rectangle {
   Layout.preferredWidth: root.iconWidth; Layout.minimumWidth: root.iconWidth; Layout.maximumWidth: root.iconWidth
   flat: true
   padding: 0
+  focusPolicy: Qt.NoFocus
   Accessible.name: caption + ": " + value
   background: Rectangle { radius: 7; color: stateButton.hovered ? theme.surface2 : "transparent"; border.color: stateButton.hovered ? theme.line : "transparent" }
   contentItem: Item {
@@ -394,6 +404,7 @@ Rectangle {
      required property int index
      readonly property var modelData: root.streamRows[index] || ({number: 0, channel: -1, name: "", fps: 0, kbps: 0, main: false})
      objectName: "flightBarStream" + modelData.number
+     focusPolicy: Qt.NoFocus
      flat: true
      padding: 0
      height: root.rowFont + 5
@@ -669,6 +680,7 @@ Rectangle {
   Button {
    id: linkInfo
    objectName: "flightBarLink"
+   focusPolicy: Qt.NoFocus
    visible: !root.sim
    flat: true
    padding: 0; leftPadding: 6
@@ -852,7 +864,7 @@ Rectangle {
   width: root.narrowMessage ? root.width - 16 : messageSlot.width
   height: root.narrowMessage ? root.messageRowHeight - 2 : implicitHeight
   y: root.narrowMessage ? root.height - signalLine.height - root.messageRowHeight : (barRow.height - height) / 2
-  calmText: root.judged && !root.sim ? "Усе працює" : ""
+  calmText: root.judged && !root.sim && root.iconsCalm ? "Усе працює" : ""
   onActionRequested: function (key) { key === "arm" ? root.openHardware() : root.messageAction(key) }
   items: root.lineItems()
  }
