@@ -348,7 +348,6 @@ def test_the_station_marks_what_the_link_carries_and_never_switches(tmp_path):
     for loss in (5, 4, 6):  # 1.9 Mbit/s set, only ~1.5 come through with losses: the link is full
         clock[0] += 1
         rt.observe({"kbps": 1500, "lossPct": loss, "lost": False, "fps": 30})
-    assert rt.linkCeilingKbps == 1500
     fit = {s["key"]: s.get("fit", "") for s in rt.slots}
     assert [k for k, f in fit.items() if f == "over"] == ["8", "9", "0"], fit
     assert [k for k, f in fit.items() if f == "best"] == ["7"], "the best one with a fifth spare (≤1,2 Мбіт/с)"

@@ -780,11 +780,6 @@ class VideoPresetsRuntime(QObject):
         state = self._link.state()
         return {"fresh": state["fresh"], "text": link_text(state)}
 
-    @Property(int, notify=changed)
-    def linkCeilingKbps(self):
-        """What the link carried at most before losses began (the station's own measurement), 0 = not known."""
-        return int(self._link.state().get("ceiling") or 0)
-
     @Property(str, notify=changed)
     def activeKey(self):
         return self._camera().get("active", "") if self._device_id() else ""

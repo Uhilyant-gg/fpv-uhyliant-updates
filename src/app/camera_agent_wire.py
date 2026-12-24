@@ -410,9 +410,9 @@ def build_status_request(
     pause (bit 2: the home screen, no flight; agents from 2026-12-16 keep the pause only while these requests come). With ``video`` (the presets
     on the camera, owner 2026-12-09): the chosen preset's number (0 none, 1 «Авто», 2…10 the keys 2…9 and 0, 11 the
     pilot's own values), the link's last second as the station saw it (losses ×100 %, uneven arrival ms, ping ms or
-    0xFFFF, flags: bit 0 measured, bit 1 the video is lost, bit 2 numbered with that second's own number 0…255 in bits
+    0xFFFF, flags: bit 0 measured, bit 1 the video is lost, bit 3 camera 2 is on the pilot's full screen, bit 2 numbered with that second's own number 0…255 in bits
     8–15: the request goes 2×/s and on every path probed, «Авто» on the camera judges each second once — audit 2.1.37
-    Є; older agents read bits 0–1 only) and the pilot's own kbps, fps, width, height."""
+    Є; older agents read the bits they know) and the pilot's own kbps, fps, width, height."""
     pct = max(0, min(50, int(fec_pct)))
     flags = (1 if fc_data else 0) | (2 if control else 0) | (4 if pause_video else 0)
     if follow_port and hold_ms is None:
@@ -429,7 +429,10 @@ def build_status_request(
             _u16(float(report.get("lossPct") or 0) * 100),
             _u16(report.get("jitterMs") or 0),
             0xFFFF if ping is None else _u16(ping, 0, 0xFFFE),
-            (1 if report else 0) | (2 if report.get("lost") else 0) | _second_flags(report),
+            (1 if report else 0)
+            | (2 if report.get("lost") else 0)
+            | _second_flags(report)
+            | (8 if video.get("cameraTwoBig") else 0),
             *(_u16(v) for v in own[:4]),
         ]
         values += [0] * (4 - len(own[:4]))
