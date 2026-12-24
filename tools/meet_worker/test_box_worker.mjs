@@ -444,13 +444,21 @@ await callAs("POST", `/v1/group/${g6.id}/station`, { ...says(80), acc: acc(3), k
 later(5);
 assert.deepEqual((await look(cam6, { have: pcs, keys: held6 })).gone, [accName(1)]);
 assert.equal((await look(cam6, { have: pcs, keys: [...pcs, accName(3)].sort() })).gone, undefined);
-// a PC of his that left the group is remembered with the key it knew (the owner's line «ще має ключ акаунта»)
+// a PC of his own account whose access he took away knows the account's key too: while it is «забрано», that key is
+// no way back (it goes from his cameras with the PC's own key); given back, it is one again
 await post(`/v1/group/${g6.id}/station`, { ...says(83), acc: acc(3) }, solo);
-await post(`/v1/group/${g6.id}/unstation`, { node: node(83) }, solo);
-assert.equal((await group(g6.id, solo)).removed.find((r) => r.node === node(83)).an, accName(3));
+await callAs("POST", `/v1/group/${g6.id}/unstation`, { node: node(83) }, solo, pc80);
+list6 = await callAs("POST", `/v1/group/${g6.id}/access`, { camera: hash("camera-6") }, solo, pc80);
+assert.deepEqual(list6.own, []);
+later(5);
+assert.deepEqual((await look(cam6, { have: pcs, keys: [...pcs, accName(3)].sort() })).gone, [accName(3)]);
+// the account's key made anew («Вийти на всіх інших ПК»): the new one is the way back again
+await callAs("POST", `/v1/group/${g6.id}/station`, { ...says(80), acc: acc(4), known: true }, solo, pc80);
+list6 = await callAs("POST", `/v1/group/${g6.id}/access`, { camera: hash("camera-6") }, solo, pc80);
+assert.deepEqual(list6.own, [`${acc(4)} uh-${accName(4)}`]);
 // the camera leaves the group: its own account's stations and its way back stay on it
 assert.equal((await post(`/v1/group/${g6.id}/uncamera`, { camera: hash("camera-6") }, solo)).status, 200);
-assert.deepEqual((await look(cam6, { have: pcs, keys: [...pcs, accName(3)].sort() })).gone, [node(81)]);
+assert.deepEqual((await look(cam6, { have: pcs, keys: [...pcs, accName(4)].sort() })).gone, [node(81)]);
 
 // A mailbox nobody ever looked into is not made by the mark.
 assert.equal((await look(device(69))).ask, undefined);

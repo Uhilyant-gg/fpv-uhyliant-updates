@@ -91,7 +91,9 @@ class Side:
             clock=lambda: self.now,
         )
         self.group.changed.connect(self.cameras.look)
-        says(self, {'owner': 1, 'pilot': 2}[self.who])  # which PC it is: the cloud gives a group only to its stations
+        says(
+            self, {'owner': 1, 'pilot': 2}.get(self.who, 3)
+        )  # which PC it is: the cloud gives a group only to its stations
         self.group.link(self.gid)
 
     def look(self):
@@ -455,7 +457,7 @@ def test_a_deleted_camera_leaves_the_cloud_once_and_is_not_registered_again(worl
 # --- the stations a camera lets in (direct tunnels, PR 7) -------------------------------------------------------
 def says(side, n):
     """This PC's station as group_runtime gives it once WireGuard and the SSH key are there."""
-    who = {'owner': 'A', 'pilot': 'B'}[side.who]
+    who = {'owner': 'A', 'pilot': 'B'}.get(side.who, 'C')
     ssh = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI' + who * 43
     station = {'node': NODES[side.who], 'wgKey': WG[side.who], 'name': f'ПК {n}', 'v': '2.2.0', 'ssh': ssh}
     secret = f'{n:048x}'  # its mailbox secret: the cloud tells by it which PC of the account calls

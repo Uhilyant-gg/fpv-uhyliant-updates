@@ -12,6 +12,7 @@ step of its own, under sh and under BusyBox, where a skip is a failure: ``-p no_
 need a POSIX shell and /proc.
 """
 
+import hashlib
 import importlib.util
 import os
 import shutil
@@ -26,6 +27,7 @@ import meet
 import pytest
 from camera_agent_wire import STATION_NOTE
 from cloud_groups import GroupClient
+from group_server import wg_node
 from PySide6.QtCore import QCoreApplication
 from test_camera_prepare import Passwords, make
 from test_cloud_api import new_account
@@ -33,8 +35,16 @@ from test_cloud_cameras import NODES, WG, Side, camera, mac
 
 WHY = 'the camera\'s real scripts need Linux, sh, curl and the firmware (UH_FIRMWARE_DIR)'
 HUB, MATE = NODES['owner'], NODES['pilot']  # the group server's PC (the hub's end on a camera) and the one member PC
-SECRET = {'owner': '1' * 48, 'pilot': '2' * 48}  # each PC's mailbox secret
-SSH = {who: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI' + letter * 43 for who, letter in (('owner', 'A'), ('pilot', 'B'))}
+# «second»: another PC of the OWNER's account. Both have the account's one key (ACC) and each its own (SSH).
+WG['second'] = 'C' * 42 + 'A='
+NODES['second'] = SECOND = wg_node(WG['second'])
+SECRET = {'owner': '1' * 48, 'pilot': '2' * 48, 'second': '3' * 48}  # each PC's mailbox secret
+BLOB = 'AAAAC3NzaC1lZDI1NTE5AAAAI'
+SSH = {who: f'ssh-ed25519 {BLOB}{letter * 43}' for who, letter in (('owner', 'A'), ('pilot', 'B'), ('second', 'C'))}
+ACCOUNT = {'owner': 'owner', 'second': 'owner', 'pilot': 'pilot'}
+ACC = {'owner': f'ssh-ed25519 {BLOB}{"D" * 43}', 'pilot': f'ssh-ed25519 {BLOB}{"E" * 43}'}  # each ACCOUNT's key
+WAY = hashlib.sha256(('uh-account-key\n' + ACC['owner']).encode()).hexdigest()[:10]  # the name the cloud gives it
+OLD_LINE = ACC['owner'] + ' uhyliant-station'  # how a camera flashed before the tunnels holds the account's key
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -116,6 +126,7 @@ class RealCamera:
         if any(part in command for part in self.lost):
             return 255, ''
         mapped = command.replace(camera_peers.UHWG, f'{" ".join(self.sh)} {self.fw.UHWG}')
+        mapped = mapped.replace('/usr/bin/uhkeys', f'{" ".join(self.sh)} {self.fw.UHKEYS}')
         mapped = mapped.replace('/etc/uhyliant/', f'{self.root}/etc/uhyliant/').replace(
             STATION_NOTE, f'{self.root}{STATION_NOTE}'
         )
@@ -168,7 +179,21 @@ class RealCamera:
             text = (self.root / 'etc/dropbear/authorized_keys').read_text()
         except OSError:
             text = (self.root / 'etc/uhyliant/station_keys').read_text()
-        return sorted(x.split()[2][3:] for x in text.splitlines() if len(x.split()) > 2)
+        names = sorted(x.split()[2][3:] for x in text.splitlines() if len(x.split()) > 2)
+        return [n for n in names if n != WAY]  # (the way back of the camera's own account: ``opens``)
+
+    def opens(self):
+        """Which keys open the camera now: {the key's letter: the name on it} (authorized_keys, what dropbear reads)."""
+        text = (self.root / 'etc/dropbear/authorized_keys').read_text()
+        return {
+            x.split()[1][-1]: (x.split() + [''])[2] for x in text.splitlines() if x.startswith('ssh-ed25519 ' + BLOB)
+        }
+
+    def flashed_before(self):
+        """The camera as a station before the tunnels left it: the owner's ACCOUNT key, with no station's name."""
+        (self.root / 'etc/uhyliant/station_keys').write_text(OLD_LINE + '\n')
+        code, _ = self.run('/usr/bin/uhkeys apply')
+        assert code == 0 and self.opens() == {'D': 'uhyliant-station'}
 
     def remade(self):
         """How many times the link was taken down and made anew (since the camera started, once ``made`` is set)."""
@@ -194,6 +219,8 @@ class Tunnel:
     def member_now(self):
         return self.who != 'owner'
 
+    hub_key = own_key
+
     def direct_own_n(self, n):
         return n == 0
 
@@ -205,7 +232,9 @@ class Tunnel:
 class Keys(Passwords):
     def __init__(self, who):
         super().__init__()
-        self.ssh_key = SimpleNamespace(public_line=lambda: SSH[who] + ' uhyliant-station')
+        # this PC's own key, and its account's (the same on every PC of the account)
+        self.pc_key = SimpleNamespace(public_line=lambda: SSH[who] + ' uhyliant-station')
+        self.ssh_key = SimpleNamespace(public_line=lambda: ACC[ACCOUNT[who]] + ' uhyliant-station')
 
 
 class Pc:
@@ -213,12 +242,13 @@ class Pc:
 
     def __init__(self, world, who, folder):
         self.who = who
-        self.side = Side(world.url, who, world.sessions[who], world.gid, folder)
+        self.side = Side(world.url, who, world.sessions[ACCOUNT[who]], world.gid, folder)
         # which PC it is, as the world's fixture said it to the group (the helper's own default is another secret)
         said = {'node': NODES[who], 'wgKey': WG[who], 'name': 'Ноут', 'v': '2.2.0', 'ssh': SSH[who]}
+        said['acc'] = ACC[ACCOUNT[who]]
         self.side.group.this_station = lambda: dict(said, meet=meet.hub_id_for(WG[who], SECRET[who]))
         self.side.group.proof = lambda: f'{NODES[who]}.{SECRET[who]}'
-        mine = who == 'owner'
+        mine = ACCOUNT[who] == 'owner'
         self.side.items = [camera('c1', mac(1), 'Ніс', **({} if mine else {'identity': {'groupAddedBy': 'x'}}))]
         self.tunnel = Tunnel(who)
         self.prep, self.devices = make(
@@ -260,10 +290,12 @@ def world(local_cloud, tmp_path):
         'key': WG['owner'],
         'endpoints': ['192.0.2.1:51847'],
         'ssh': SSH['owner'],
+        'acc': ACC['owner'],
         'meet': box['owner'],
     }
     client.act(sessions['owner'], gid, 'hub', dict(said, v='2.2.0'))
     mate = {'node': MATE, 'wgKey': WG['pilot'], 'name': 'Ноут', 'v': '2.2.0', 'ssh': SSH['pilot'], 'meet': box['pilot']}
+    mate['acc'] = ACC['pilot']
     mates = GroupClient(local_cloud.url)  # each PC says which one it is (its place and its mailbox secret)
     mates.station = lambda: f'{MATE}.{SECRET["pilot"]}'
     mates.join(sessions['pilot'], made['code'], 'Грім', mate)
@@ -272,6 +304,7 @@ def world(local_cloud, tmp_path):
     world.camera = RealCamera(fw, tmp_path / 'camera', local_cloud.url)
     world.owner = Pc(world, 'owner', tmp_path / 'owner')
     world.mate = Pc(world, 'pilot', tmp_path / 'mate')
+    world.tmp = tmp_path
     world.take_off = lambda: client.act(sessions['owner'], gid, 'unstation', {'node': MATE, 'bar': True})
     world.said = lambda: (world.owner.group().get('cameras') or [{}])[0].get('said') or {}
     return world
@@ -327,7 +360,7 @@ def test_the_only_member_pc_is_taken_off_by_the_camera_itself(world):
     assert camera.logins() == [HUB], 'and its SSH key'
     camera.turn(3)
     said = world.said()
-    assert (said['have'], said['keys'], said['old'], said['fly']) == ([HUB], [HUB], 0, False)
+    assert (said['have'], said['keys'], said['old'], said['fly']) == ([HUB], sorted([HUB, WAY]), 0, False)
     assert camera.status()['renew'] == 'yes', 'its mailbox secret is made anew at the next preparation'
     # the group's PC looks at it again: an empty station list is what it should hold; a new word, a new mailbox id
     before = camera.status()['box']
@@ -470,3 +503,108 @@ def test_a_pc_whose_place_is_another_pcs_proves_nothing(world):
     with pytest.raises(cloud_api.CloudError) as refused:
         stranger.act(world.sessions['pilot'], world.gid, 'access', {'camera': world.owner.group()['cameras'][0]['id']})
     assert refused.value.code == 'station'
+
+
+# --- two PCs of ONE account, with the account's one key (review 3) ---------------------------------------------------
+def second_pc(world, bar=False):
+    """The owner's account gets a second PC in the group; → that PC."""
+    theirs = GroupClient(world.url)
+    theirs.station = lambda: f'{SECOND}.{SECRET["second"]}'
+    said = {'node': SECOND, 'wgKey': WG['second'], 'name': 'Другий', 'v': '2.2.0', 'ssh': SSH['second']}
+    said.update(acc=ACC['owner'], meet=meet.hub_id_for(WG['second'], SECRET['second']))
+    theirs.act(world.sessions['owner'], world.gid, 'station', said)
+    return Pc(world, 'second', world.tmp / 'second')
+
+
+def test_a_camera_flashed_before_goes_over_to_each_pcs_own_key_and_nobody_is_ever_out(world):
+    """The camera holds the account's key only, with no station's name. Every step of the way to «each PC its own key»
+    leaves the rightful owner a login, also when the power goes after any of them."""
+    camera = world.camera
+    camera.flashed_before()
+    second = second_pc(world)
+    # the group PC's first list only ADDS: its own named key is not on the camera yet, the old line stays
+    assert world.owner.write(camera)['state'] == 'ok'
+    opens = camera.opens()
+    assert 'D' in opens, 'the key it came by still opens it'
+    assert (opens['A'], opens['B'], opens['C']) == (f'uh-{HUB}', f'uh-{MATE}', f'uh-{SECOND}')
+    camera.look()
+    # … and only now, its own key being on the camera, the line with no name goes: the account's key stays as the
+    # way back of the camera's own account, under the name the cloud gave it
+    world.owner.write(camera)
+    camera.turn(14)
+    assert camera.opens() == {'A': f'uh-{HUB}', 'B': f'uh-{MATE}', 'C': f'uh-{SECOND}', 'D': f'uh-{WAY}'}
+    # the second PC of the account looks at it: nothing to write, and nothing of the first PC's is touched
+    wrote = len([c for c in camera.ran if c.endswith(' apply')])
+    assert second.write(camera)['state'] == 'same'
+    assert len([c for c in camera.ran if c.endswith(' apply')]) == wrote
+
+
+def test_one_pc_of_an_account_taken_out_loses_its_own_key_and_the_other_pc_keeps_its_own(world):
+    """The fault of review 3: both PCs had the same key under two names, so taking one out either removed nothing or
+    locked the other out with it."""
+    camera = world.camera
+    camera.flashed_before()
+    second = second_pc(world)
+    world.owner.write(camera)
+    camera.look()
+    world.owner.write(camera)
+    camera.turn(14)
+    assert set(camera.opens()) == set('ABCD')
+    # the owner takes his second PC out (that PC knows the account's key too)
+    world.client.act(world.sessions['owner'], world.gid, 'unstation', {'node': SECOND})
+    camera.look()
+    camera.turn(14)
+    opens = camera.opens()
+    assert 'C' not in opens, 'its own key is gone'
+    assert 'D' not in opens, 'and the account key it knew opens nothing'
+    assert opens == {'A': f'uh-{HUB}', 'B': f'uh-{MATE}'}, 'the group PC and the member keep their own'
+    assert WG['second'] not in camera.peers()
+    # the group PC still gets in and has nothing to repair; the PC taken out writes nothing
+    wrote = len([c for c in camera.ran if c.endswith(' apply')])
+    assert world.owner.write(camera)['state'] in ('same', 'ok') and set(camera.opens()) == set('AB')
+    assert second.write(camera)['state'] in ('wait', 'not-listed')
+    assert len([c for c in camera.ran if c.endswith(' apply')]) <= wrote + 1
+
+
+def test_while_a_pc_of_the_group_has_not_said_its_own_key_nothing_is_dropped(world):
+    """A PC that is not updated yet logs in with a key that bears no name. Until the cloud says every PC of the group
+    said its own key, a list only adds (the owner could end up outside otherwise: the camera has no password)."""
+    camera = world.camera
+    camera.flashed_before()
+    keys = camera.root / 'etc/uhyliant/station_keys'
+    keys.write_text(keys.read_text() + f'ssh-ed25519 {BLOB}{"F" * 43} uhyliant-station\n')  # what that PC logs in with
+    assert camera.run('/usr/bin/uhkeys apply')[0] == 0
+    # a PC of the owner's account that is in the group and never said a key of its own (an older station)
+    old = GroupClient(world.url)
+    old.station = lambda: f'{SECOND}.{SECRET["second"]}'
+    said = {
+        'node': SECOND,
+        'wgKey': WG['second'],
+        'name': 'Старий',
+        'meet': meet.hub_id_for(WG['second'], SECRET['second']),
+    }
+    old.act(world.sessions['owner'], world.gid, 'station', said)
+    for _ in range(3):
+        world.mate.write(camera)  # the member's PC writes, again and again
+        world.owner.write(camera)
+        camera.look()
+        camera.jump(125)
+        camera.turn(14)
+        assert camera.opens().get('F') == 'uhyliant-station', 'the key the old PC logs in with stays'
+    assert {'A', 'B', 'D'} <= set(camera.opens())
+    # the old PC is updated and says its key: the list is whole, the line with no name may go
+    old.act(world.sessions['owner'], world.gid, 'station', dict(said, v='2.2.0', ssh=SSH['second'], acc=ACC['owner']))
+    world.owner.write(camera)
+    camera.look()
+    world.owner.write(camera)
+    camera.turn(14)
+    assert camera.opens() == {'A': f'uh-{HUB}', 'B': f'uh-{MATE}', 'C': f'uh-{SECOND}', 'D': f'uh-{WAY}'}
+
+
+def test_the_last_key_that_opens_the_camera_is_never_taken(world):
+    """Whatever the cloud says: a camera with one login left keeps it."""
+    camera = world.camera
+    (camera.root / 'etc/uhyliant/station_keys').write_text(f'{SSH["pilot"]} uh-{MATE}\n')
+    assert camera.run('/usr/bin/uhkeys apply')[0] == 0 and camera.opens() == {'B': f'uh-{MATE}'}
+    code, _ = camera.run(f'/usr/bin/uhkeys remove {MATE}')
+    assert code != 0 and camera.opens() == {'B': f'uh-{MATE}'}

@@ -107,6 +107,10 @@ def build(rt):
 
     station_ssh = StationSshKey(WindowsCredentialSecretStore())
     group.ssh_key = station_ssh  # published to the group's server: who may log in to the group's cameras (audit №5)
+    from station_ssh_key import PC_KEY_NAME
+
+    # this PC's own key: a camera with station lists knows this station by it (never synced, never in a file)
+    group.pc_key = StationSshKey(WindowsCredentialSecretStore(), PC_KEY_NAME)
     camera_flash = CameraFlash(acquisition, DATA / 'camera-backups', marks=flash_marks, ssh_key=station_ssh)
     credentials = CameraCredentials()
     presets = CameraPresets(d)

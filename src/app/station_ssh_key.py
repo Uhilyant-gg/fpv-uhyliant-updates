@@ -5,6 +5,15 @@ Ed25519, made once per station, kept only in Windows Credential Manager (station
 file: paramiko gets it from memory. The camera learns the public part when the station flashes it (U-Boot env
 ``uh_keys``, read once by the camera's S02uhfirstboot and then deleted). Cameras with the official firmware keep their
 password login (camera_passwords); this key is only for ours.
+
+Two keys (direct tunnels, review 3):
+
+* the ACCOUNT's key (``station/ssh-key``): every PC of the account has the same one, through the cloud account
+  (cloud_station). It opens cameras whose firmware has no station lists, and it is the way back into the account's
+  own cameras (a PC set up anew signs in and has it).
+* this PC's OWN key (``station/pc-ssh-key``): made on this PC, never sent anywhere. A camera with station lists holds
+  it under this station's name, so taking ONE PC of an account out of a group takes that PC's login away and nobody
+  else's.
 """
 
 from __future__ import annotations
@@ -16,6 +25,7 @@ import threading
 import key_history
 
 KEY_NAME = "station/ssh-key"
+PC_KEY_NAME = "station/pc-ssh-key"  # this PC's own: never in the cloud account, never in a file
 COMMENT = "uhyliant-station"
 PUBLIC_LINE = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}(?: [\w.@-]{1,64})?")
 ENV_MAX = 1024  # U-Boot env value: a few keys at most
@@ -35,8 +45,9 @@ class KeyLogin:
 
 
 class StationSshKey:
-    def __init__(self, vault):
+    def __init__(self, vault, name=KEY_NAME):
         self._vault = vault
+        self._name = name
         self._private = None
         self._lock = threading.Lock()
 
@@ -49,7 +60,7 @@ class StationSshKey:
         if not getattr(self._vault, "available", False):
             return None
         try:
-            raw = self._vault.get(KEY_NAME)
+            raw = self._vault.get(self._name)
         except Exception:  # noqa: BLE001 - an unreadable store is never answered with a new key
             return None
         if raw:
@@ -63,7 +74,7 @@ class StationSshKey:
             serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()
         )
         try:
-            self._vault.put(KEY_NAME, raw)
+            self._vault.put(self._name, raw)
         except Exception:  # noqa: BLE001 - no key = no login to our firmware (the station says so)
             return None
         self._private = key
@@ -101,7 +112,7 @@ class StationSshKey:
             return []
         return [
             self._paramiko(Ed25519PrivateKey.from_private_bytes(raw))
-            for raw in key_history.old_keys(self._vault, KEY_NAME)
+            for raw in key_history.old_keys(self._vault, self._name)
         ]
 
     def old_blobs(self) -> set:
@@ -112,7 +123,7 @@ class StationSshKey:
         if not getattr(self._vault, "available", False):
             return set()
         out = set()
-        for raw in key_history.old_keys(self._vault, KEY_NAME):
+        for raw in key_history.old_keys(self._vault, self._name):
             public = Ed25519PrivateKey.from_private_bytes(raw).public_key()
             line = public.public_bytes(serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH)
             out.add(key_blob(line.decode("ascii")))

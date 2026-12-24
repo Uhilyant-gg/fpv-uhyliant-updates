@@ -163,6 +163,7 @@ def build(rt):
     camera_passwords.group_rotate = group.rotate_camera_password
     station_ssh = rt.station_ssh  # Uhiles takes the station's key only (made before the adapter flashing)
     camera_passwords.ssh_key = station_ssh
+    camera_passwords.pc_key = group.pc_key  # this PC's own key, for a camera with station lists
     import route_discovery as _rd
 
     def read_ours(host):

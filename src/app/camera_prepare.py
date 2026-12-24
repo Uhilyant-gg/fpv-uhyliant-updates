@@ -951,7 +951,8 @@ class CameraPreparation(QObject):
         address = hub.direct_address() if key and hasattr(hub, "direct_address") else ""
         if not key or not address:
             return {}
-        ssh_key = getattr(self._passwords, "ssh_key", None)
+        # this PC's own key (a camera with station lists knows the station by it); the account's where there is none
+        ssh_key = getattr(self._passwords, "pc_key", None) or getattr(self._passwords, "ssh_key", None)
         try:
             ssh = ssh_key.public_line() if ssh_key is not None else ""
         except Exception:  # noqa: BLE001
@@ -1040,6 +1041,17 @@ class CameraPreparation(QObject):
         config = camera_peers.with_direct_address(config_now, address)
         word = str(access.get("word") or "")
         _, keys_now = session.run(station_ssh_key.READ_CAMERA_KEYS)
+        if want["keys"]:
+            # Logins are only added until every PC of the group has said its own key, and nothing is ever dropped by a
+            # station whose own named key is not on the camera yet (camera_peers.keys_to_write).
+            _, open_now = session.run(camera_peers.OPEN_KEYS_COMMAND)
+            own_line = camera_peers.ssh_line(own.get("ssh"), own.get("node"))
+            want = dict(
+                want,
+                keys=camera_peers.keys_to_write(
+                    want["keys"], keys_now, open_now, own_line, whole=access.get("whole") is True
+                ),
+            )
         result = {"state": "same", "stations": len(want["peers"]), "added": []}
         if word or camera_peers.differs(want, current, keys_now, config, config_now):
             if self._touch.now(device_id, session):

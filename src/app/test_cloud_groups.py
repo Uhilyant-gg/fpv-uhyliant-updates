@@ -1,3 +1,5 @@
+import time
+
 import cloud_api
 import cloud_groups
 import test_wireguard_hub as twh
@@ -488,3 +490,69 @@ def test_a_station_says_which_pc_it_is_with_every_call_about_its_group():
     client.station = lambda: (_ for _ in ()).throw(OSError('no key store'))
     client.read(session, 'g' * 32)
     assert asked[-1][1] is None
+
+
+def test_the_group_is_read_often_only_while_another_station_is_on_the_hub(tmp_path, monkeypatch):
+    """Every read is a request to the cloud, counted by the day: the group server reads every few seconds only while
+    there is somebody to take off its hub (review 3)."""
+    import cloud_groups
+
+    assert cloud_groups.MEMBER_EVERY_MS >= 60_000 and cloud_groups.HUB_EVERY_MS <= 5_000
+    state, hub, _ = wg_group(tmp_path, monkeypatch)
+    client = FakeClient(a_group(hub_node=state.node_id))
+    group = cloud(tmp_path, client)
+    group.link('g' * 32, (state, hub))
+    reads = lambda: len([c for c in client.calls if c[0] == 'read'])  # noqa: E731
+    first = reads()
+    for _ in range(5):
+        group._tick()
+    assert reads() == first, 'nobody else on its hub: the calm pace'
+    group._read_at -= cloud_groups.CALM_EVERY_S
+    group._tick()
+    assert reads() == first + 1
+    one = station(1)
+    state.admit_station(one['node'], {'callsign': 'P', 'email': 'p@x.com'}, 'ПК', one['wgKey'])
+    client.group = a_group(one, hub_node=state.node_id)
+    group._tick()
+    assert reads() == first + 1, 'a station of the group that is switched off: still calm'
+    state.heard[one['node']] = time.monotonic()  # it asked the group server something just now
+    group._tick()
+    group._tick()
+    assert reads() == first + 3, 'a station is at work on the hub: every turn'
+    state.heard[one['node']] -= 200
+    group._tick()
+    assert reads() == first + 3, 'it went silent: calm again'
+    group.refresh()
+    assert reads() == first + 4, 'its own click is followed by a read at once'
+
+
+def test_a_pc_whose_key_store_was_cleared_says_its_new_mailbox_only_after_the_password_was_typed(tmp_path):
+    one = station(1)
+    client = FakeClient(a_group(one))
+    group = cloud(tmp_path, client)
+    said = {
+        'node': one['node'],
+        'wgKey': one['wgKey'],
+        'name': 'ПК 1',
+        'meet': 'b' * 32,
+        'ssh': 'ssh-ed25519 ' + 'A' * 68,
+    }
+    group.this_station = lambda: dict(said)
+
+    class Other(FakeClient):
+        def read(self, session, gid, since=-1):
+            if self.reads:
+                self.calls.append(('read', gid))
+                error = cloud_api.CloudError('station')
+                error.answer = {'state': self.reads.pop(0)}
+                raise error
+            return super().read(session, gid, since)
+
+    client.__class__ = Other
+    client.reads = ['other']
+    group.link('g' * 32)
+    assert not [c for c in client.calls if c[0] == 'station'], 'not by itself: the cloud holds another mailbox'
+    client.reads = ['other']
+    group.signed_in()
+    told = [c[1] for c in client.calls if c[0] == 'station']
+    assert told and told[0]['meet'] == 'b' * 32 and told[0]['known'] is True

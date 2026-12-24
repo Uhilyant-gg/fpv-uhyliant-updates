@@ -358,6 +358,24 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
 - Direct mode is switched on by itself when the camera says `api=2` and every station of the group seen in the last 14
   days reports a version that knows it. Reason: section 7.
 
+**As built after review 3 (2026-12-24), replaces what differs above:**
+
+- Two SSH keys. Each PC has its OWN key (`station/pc-ssh-key`, made on that PC, never in the cloud account): a camera
+  with station lists holds it under the station's name. The ACCOUNT's key (the same on every PC of an account) stays
+  for cameras without lists, and as the way back into the account's own cameras: the cloud gives it to a camera of that
+  account under a name of its own (`access.own`), so a PC set up anew signs in and gets in. On anybody else's camera a PC
+  has its own key only. A PC of the account that another PC took out of the group: the account key it knew stops being
+  a way back until it is made anew («Вийти на всіх інших ПК»).
+- Logins are only added until the cloud says the group is whole (`whole`: every PC of it and its server said its own
+  key) AND the writer's own named key is already on the camera; the camera drops keys with no name by the same word, and
+  never its last login. So no step, and no power cut between steps, leaves the rightful owner outside.
+- The person whose PC is the group's server cannot be removed, leave or delete the account while others are in the
+  group (the cloud refuses with a text): the group is deleted for everybody and made anew. A camera-side rule that ends
+  the server PC's access is not built.
+- Reads of the group: the server's PC every 5 s only while another station is at work on its hub, else every 60 s; any
+  other PC every 60 s and at once after its own click. The camera's own look is unchanged.
+- One PC given back opens nothing for another: a new PC of that account waits for the owner while any PC of it is «забрано».
+
 ### PR 8 — Station: group without roles, «доступ забрано ✓»
 `cloud_groups.py`, `group_runtime.py`, `ServerPanel.qml`, `AccountPanel.qml` (all text through `PlainText.qml`);
 `test_cloud_groups.py`, `test_cloud_ui_qml.py`. One screenshot for the owner.
@@ -593,6 +611,13 @@ A group read by a station costs 3 object requests (session, limit, group), an ac
 side, `access` one call per preparation. Rows written stay below about 10,000: mostly the group limit counter, one row per
 request. **[U]**: the GB-s figure, to be read on the dashboard after release A, and what the daily backup of #892 adds. The
 three-fold cost of a group read can go (no `limited` for a signed-in member) if ever needed. Paid plan: not needed at this size.
+
+**After review 3:** the reads of a group are counted in memory, not in a stored counter; the paces are those of «As built
+after review 3» (PR 7). 5 PCs around the clock then read the group 4 × 1,440 + 1,440 (server PC, nobody at work on its hub)
+= 7,200 times a day instead of about 52,000; with a station at work on the hub all day the server PC alone adds up to
+17,280. When the daily limit is hit, group reads fail until 00:00 UTC: a flight in progress goes on (tunnel, video and
+controls need no cloud); finding a camera again after its address changed needs the mailbox (`/v1/look`, `/v1/where`),
+which fails with it; removals wait.
 
 TURN: Cloudflare's pages say 1,000 GB a month are free, then $0.05/GB, but its overview page reads as if that held only
 together with its SFU. Not needed for this plan.

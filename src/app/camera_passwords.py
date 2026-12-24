@@ -145,6 +145,9 @@ class CameraPasswords(QObject):
         # The station's SSH key (station_ssh_key) for cameras with our firmware, set by main: first for a camera known
         # to run ours, last for the others (one extra login try only when nothing else worked).
         self.ssh_key = None
+        # This PC's own key (station_ssh_key.PC_KEY_NAME): what a camera with station lists holds under this station's
+        # name. Tried first; the account's key after it (a camera not written yet, or one of the account's own).
+        self.pc_key = None
         # Set by main: in a group, the group's server gives a camera (device id) or every camera ('') a new password
         # (group_runtime.rotate_camera_password; blocking, called from a worker thread). None outside a group.
         self.group_rotate = None
@@ -416,7 +419,8 @@ class CameraPasswords(QObject):
     def key_logins(self) -> list:
         """The station's key as the only login ([] without it)."""
         key = self._key()
-        return ([("root", key)] if key else []) + self._old_logins()
+        own = self.pc_key.login() if self.pc_key is not None else None
+        return ([("root", own)] if own else []) + ([("root", key)] if key else []) + self._old_logins()
 
     def _old_logins(self) -> list:
         old = getattr(self.ssh_key, "old_logins", None)

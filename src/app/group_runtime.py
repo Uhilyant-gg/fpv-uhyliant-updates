@@ -496,11 +496,15 @@ class GroupRuntime(QObject):
         out = {'node': wg_node(key), 'wgKey': key, 'name': self._account.stationName[:40]}
         # what a direct tunnel needs of this PC: said only when all of it is there (cloud_groups._say_station)
         box = getattr(hub, 'direct_box', lambda: '')()
-        ssh = ' '.join(self._own_ssh_key().split()[:2])
+        ssh = ' '.join(self._pc_ssh_key().split()[:2])
         if box and ssh:
             from version import VERSION
 
             out.update(v=str(VERSION), ssh=ssh, meet=box)
+            # the account's key: the way back into this account's OWN cameras (a PC set up anew signs in and has it)
+            acc = ' '.join(self._own_ssh_key().split()[:2])
+            if acc and acc != ssh:
+                out['acc'] = acc
         return out
 
     def camera_access(self, device_id, camera_key, box) -> dict:
@@ -1178,6 +1182,14 @@ class GroupRuntime(QObject):
     def camera_adders(self):
         """Who added which camera of the group, and this station's own node (cloud_cameras: whose camera it is)."""
         return dict(self._adders), self._my_node
+
+    def _pc_ssh_key(self) -> str:
+        """This PC's own key (never synced): the one a camera with station lists holds under this station's name."""
+        key = getattr(self, 'pc_key', None)
+        try:
+            return key.public_line() if key is not None else ''
+        except Exception:  # noqa: BLE001 - no key store: said without it
+            return ''
 
     def _own_ssh_key(self) -> str:
         key = getattr(self, 'ssh_key', None)

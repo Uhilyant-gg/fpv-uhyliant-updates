@@ -197,10 +197,15 @@ const accountName = async (acc) => (await sha256hex("uh-account-key\n" + acc)).s
 // camera therefore also keeps the ACCOUNT's key of the account it belongs to (the key every PC of that account gets
 // from the cloud, station_ssh_key): signing in on any PC opens that account's own cameras. Only theirs: on anybody
 // else's camera a PC has its own key alone. «Вийти на всіх інших ПК» makes that key anew (key_rotation).
+// A PC of that account whose access the owner took away knows this key too: while it is «забрано», the key it knew is
+// no way back (the cameras drop it with the PC's own), until the account's key is made anew or the PC is given back.
 function wayBack(group, owner) {
   const found = new Map();
   for (const s of Object.values((group.members[owner] || {}).stations || {})) if (s.acc && s.an) found.set(s.an, s.acc);
   if (group.hub && group.hub.account === owner && group.hub.acc && group.hub.an) found.set(group.hub.an, group.hub.acc);
+  for (const b of Object.values(group.barred || {})) if (b.account === owner && b.an) found.delete(b.an);
+  // … and a PC of the account that another PC took out of the group (not one that left by itself)
+  for (const r of group.removed || []) if (r.account === owner && r.an && r.off) found.delete(r.an);
   return [...found].slice(0, 4).map(([name, key]) => ({ name, ssh: `${key} uh-${name}` }));
 }
 
@@ -681,7 +686,9 @@ export class Groups extends DurableObject {
         // (a station before the direct tunnels) the PC only leaves, as it always did.
         if (id !== me && body.bar === true) bar(node, id, st);
         delete m.stations[node];
-        group.removed = [...group.removed, gone(group, node, id, m, st)].slice(-MAX.removed);
+        // off: taken out by another PC, not gone by itself (wayBack)
+        const record = { ...gone(group, node, id, m, st), ...((who || {}).node !== node ? { off: true } : {}) };
+        group.removed = [...group.removed, record].slice(-MAX.removed);
         group.passwordGen += 1;
         return done();
       }
