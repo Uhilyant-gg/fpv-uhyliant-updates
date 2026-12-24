@@ -1602,7 +1602,8 @@ class WireGuardHub(QObject):
             return False
 
     @Slot()
-    def shutdown(self):
+    def shutdown(self, wait_s=4.0):
+        """Returns the thread that gives the router's port back (None: there is none), waited for wait_s at most."""
         self._timer.stop()
         for camera_id in list(self._relays):  # the relay addresses given back (Refresh 0)
             relay = self._relays.pop(camera_id)
@@ -1611,10 +1612,11 @@ class WireGuardHub(QObject):
             except OSError:
                 pass
         if not self._mapped:
-            return
+            return None
         worker = threading.Thread(target=self.close_port, name="wireguard-close-port", daemon=True)
         worker.start()
-        worker.join(4.0)
+        worker.join(wait_s)
+        return worker
 
     # --- the rendezvous (meet.py) ---------------------------------------------------------------------------------
 
@@ -1642,7 +1644,8 @@ class WireGuardHub(QObject):
             self._met.emit(moved)
 
         if self._run_async:
-            self._meet_worker.submit(work)  # one long-lived thread (its HTTP may take 30 s: not the network look's)
+            # one long-lived thread (its HTTP may take 30 s: not the network look's)
+            self._meet_worker.submit(work, gave_up=lambda: self._met.emit(False))
         else:
             work()
 
@@ -1922,7 +1925,8 @@ class WireGuardHub(QObject):
             self._netLooked.emit(seen)
 
         if self._run_async:
-            self._net_worker.submit(work)  # one long-lived thread: no Thread.start() on the screen every second
+            # one long-lived thread: no Thread.start() on the screen every second
+            self._net_worker.submit(work, gave_up=lambda: self._netLooked.emit(None))
         else:
             work()
 

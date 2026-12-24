@@ -38,6 +38,7 @@ STATE_TEXT = {
     'failed': 'Не вдалося',
 }
 RETRY_S = (15, 30, 60, 120, 240, 300)  # the waits between the station's own tries of a join nobody answered
+KEYS_AGAIN_MS = 5000  # the group's keys could not be read from Credential Manager: read again after this
 RETRY_NOTE = 'Станція спробує ще раз сама.'
 ERRORS = {
     'password': 'Неправильний пароль для цієї пошти.',
@@ -566,7 +567,11 @@ class GroupRuntime(QObject):
         if self._sync is not None and not self._sync_timer.isActive():
             self._sync_timer.start()
         if mode == 'owner':
-            if self._state.ready:
+            if not self._state.ready and self._state.sealed.unread:
+                # Credential Manager did not answer (audit 2.1.48, S18): the group is there, its keys are read again.
+                self._status, self._message = 'failed', 'Windows ще не віддала ключі групи. Станція пробує ще раз.'
+                QTimer.singleShot(KEYS_AGAIN_MS, self.start)
+            elif self._state.ready:
                 # «Назва цієї станції» changed here: the group's list of stations shows it at once.
                 if self._state.set_station_name(self._state.node_id, self._account.stationName)[0] == 200:
                     self._name_sent = self._account.stationName
@@ -1030,7 +1035,7 @@ class GroupRuntime(QObject):
         sync saved the group's state (JSON + sealed keys from Credential Manager) on the screen every 5 s (audit after
         the bench run 2026-12-10)."""
         if self._run_async:
-            self._sync_worker.submit(fn)
+            self._sync_worker.submit(fn, gave_up=lambda: self._synced.emit(self._no_answer()))
         else:
             fn()
 
@@ -1041,15 +1046,19 @@ class GroupRuntime(QObject):
             return self._owner_sync_steps(changes, flash_out, outgoing, release, active, deleted)
         except Exception as error:  # noqa: BLE001 - as the member's sync: always an answer (audit 2.1.48, S4)
             self._sync_fault(error)
-            return {
-                'sent': [],
-                'cameras': None,
-                'me': self._my_node,
-                'refused': '',
-                'settingsSent': [],
-                'settings': {},
-                'settingsPending': [],
-            }
+            return self._no_answer()
+
+    def _no_answer(self):
+        """What a sync that got nowhere says: nothing was sent, nothing is known; the next one may run."""
+        return {
+            'sent': [],
+            'cameras': None,
+            'me': self._my_node,
+            'refused': '',
+            'settingsSent': [],
+            'settings': {},
+            'settingsPending': [],
+        }
 
     def _owner_sync_steps(self, changes, flash_out, outgoing, release, active, deleted=()):
         node = self._state.node_id

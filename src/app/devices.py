@@ -3,6 +3,7 @@ from contextlib import closing, contextmanager
 from PySide6.QtCore import QObject, Property, Signal, Slot
 from camera_identity import normalize_chip, normalize_mac
 from device_center import device_center_fields
+import json_store
 import station_db
 
 
@@ -173,7 +174,7 @@ class Devices(QObject):
     @Property(str, constant=True)
     def storageNotice(self):
         """What the pilot is told once when the list of cameras had to be put back ('' = nothing happened)."""
-        return station_db.notice(self.storage)
+        return ' '.join(x for x in (station_db.notice(self.storage), json_store.notice()) if x)
 
     def cloud_unsynced(self):
         """True until the cloud sync has seen that this file was new, restored or emptied: what it lacks is not the
