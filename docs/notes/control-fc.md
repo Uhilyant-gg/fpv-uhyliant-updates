@@ -2,6 +2,12 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- BUSY PC (bench 2.1.52, 2026-12-25 00:00–00:05: all of Python stood up to 6.2 s, video gone up to 7 s, controls 1–3 s, four times).
+  Found: `fine_timer.raise_this_thread` never worked on a real Windows (2.1.32–2.1.52: the thread's handle cut to 32 bits, error 6;
+  its test used a fake kernel32). Now: that is fixed; the whole process is «above normal» without power throttling from «Почати
+  політ» to «Вийти» (`pc_priority`, through `pc_power.setFlying`); the recorder has `pcCpuPct`, `pcFreeMb`, `pageFaults`, the stall
+  report «увесь ПК: процесор …, вільної пам’яті …». Measure: `tools/virtual_camera/busy_pc.py` (about a minute of full load; never
+  while a drone is flown or tested). NOT yet run under load: whether it cures the stalls is not proven.
 - A WARNING WHERE THE CONTROLLER WOULD NOT NOTICE THE LOSS (2026-12-24, for 2.1.52; station + a new agent; read in the
   firmwares' sources, NOT tried in a SITL or on a drone; `fc_failsafe.py` has every source, tests `test_fc_failsafe.py`,
   `drone_e2e.run_control`):
