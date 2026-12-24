@@ -769,7 +769,7 @@ def test_a_device_that_gives_no_picture_yet_is_not_sent_away():
     pip, agent = make()
     plugged(agent, CORE, error="usb-stream", stream={**agent.st["stream"], "wanted": True, "on": False})
     pip.refresh()
-    assert "пробує знову" in pip.cannotWhy and "не підтримується" not in pip.cannotWhy
+    assert "чекає на неї" in pip.cannotWhy and "не підтримується" not in pip.cannotWhy
 
 
 def test_a_usb_camera_that_does_not_answer_after_a_restart_is_said():
