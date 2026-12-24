@@ -28,7 +28,6 @@ from PySide6.QtCore import (
     QCoreApplication,
     QEventLoop,
     QObject,
-    QStandardPaths,
     QTimer,
     QUrl,
     Signal,
@@ -108,8 +107,8 @@ def _local_path(value) -> str:
 
 
 def system_default_folder() -> str:
-    movies = QStandardPaths.writableLocation(QStandardPaths.MoviesLocation)
-    return str(Path(movies) / "FPV Uhyliant") if movies else dvr.default_recordings_folder()
+    movies = app_paths.user_folder("Videos")
+    return str(movies / "FPV Uhyliant") if movies else dvr.default_recordings_folder()
 
 
 # About 30 minutes of high-bitrate FPV video.
