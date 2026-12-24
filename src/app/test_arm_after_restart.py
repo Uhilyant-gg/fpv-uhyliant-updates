@@ -69,7 +69,9 @@ class Flight:
 
     def says(self, armed):
         """The controller's data at the station (None: gone, its switches with them)."""
-        self.telemetry.telemetry = {"armed": armed} | ({} if armed is None else {"fcSwitches": self.switches})
+        self.telemetry.telemetry = {"armed": armed} | (
+            {} if armed is None else {"fcSwitches": self.switches, "fcFailsafe": "ok"}
+        )
 
     def hears(self):
         self.agent._status = {"switchable": True, "state": "active"}
@@ -292,7 +294,7 @@ def test_with_the_arm_ban_of_a_lost_picture_the_same(tmp_path, armed):
     reason = [""]
     fly.agent.arm_hold = arm_block.ArmHold(lambda: reason[0])
     fly.frame()
-    reason[0] = "камера перезавантажується"
+    reason[0] = "камера перезапускається"
     fly.frame()
     fly.camera_goes()
     fly.frame()
@@ -408,11 +410,11 @@ def test_the_message_line_says_it_during_an_ordered_restart_and_the_restart_is_n
     assert "ввімкнено" in tick()
     restarting[0] = True
     fly.camera_goes()
-    assert "перезавантажується" in tick()
+    assert "перезапускається" in tick()
     fly.switch(True)
     assert "опустіть тумблер ARM" in tick() and notice.message["level"] == "bad"
     fly.switch(False)
-    assert "перезавантажується" in tick(), "lowered while it is still away: the restart goes on"
+    assert "перезапускається" in tick(), "lowered while it is still away: the restart goes on"
     fly.switch(True)
     tick()
     fly.camera_comes("signed request")

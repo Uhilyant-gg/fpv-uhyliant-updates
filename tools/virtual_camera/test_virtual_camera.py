@@ -1021,7 +1021,16 @@ def test_pip_stand_in_sends_the_usb_camera_as_its_own_stream_to_the_next_port(tm
     st = pip.apply("level=0")[1]
     assert (st["stream"]["paused"], st["stream"]["fps"], st["stream"]["kbps"], st["slow"]) == (False, 5.0, 64, "link")
     assert pip.stream_step() == 3, "a weak link: a crawl, never a pause"
+    st = pip.apply("level=3&cap=200")[1]
+    assert (st["cap"], st["full"], st["stream"]["kbps"], st["stream"]["fps"]) == (
+        200,
+        400,
+        200,
+        25.0,
+    ), "the agent's share"
+    assert pip.apply("level=3&cap=64")[1]["slow"] == "link" and pip.apply("level=3")[1]["stream"]["kbps"] == 400
     old = waybeam.Pip(tmp_path / "old.conf", lambda: "yuyv", old=True)
+    assert old.apply("level=3&cap=200")[0] == 400 and "cap" not in old.status(), "an older firmware knows no share"
     old.apply("stream=1&pdelta=1")
     assert old.apply("level=0")[1]["stream"]["paused"] is True and old.stream_step() == 0 and "slow" not in old.status()
     assert pip.apply("level=3&preset=min")[1]["preset"] == "min" and pip.stream_step() == 3

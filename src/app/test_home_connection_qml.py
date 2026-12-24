@@ -223,7 +223,7 @@ def single_shot(delay, callback):
         app.processEvents()
         dialog = window.findChild(QObject, 'cameraSettingsDialog')
         state = dialog.findChild(QObject, 'cameraOfflineState')
-        assert state.property('visible') and state.property('text') == 'Камера перезавантажується', state.property('text')
+        assert state.property('visible') and state.property('text') == 'Камера перезапускається', state.property('text')
         assert not dialog.findChild(QObject, 'cameraOfflineActions').property('visible')
         assert not dialog.findChild(QObject, 'cameraOnlineSettings').property('visible')
         camera_journal._restarts['c1']['ended'] -= camera_journal.RESTART_CALM_S + 1

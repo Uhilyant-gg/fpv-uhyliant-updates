@@ -433,7 +433,7 @@ def test_runtime_with_upnp_off_says_so():
     reach._make_opener = lambda lan: sr.PortOpener(NoUpnp(), lan)
     reach.tick()
     verdict = reach.verdict("c1")
-    assert verdict["blocked"] and verdict["text"].startswith("Роутер не дозволяє відкрити порт (UPnP вимкнено)")
+    assert verdict["blocked"] and verdict["text"].startswith("Роутер не дозволяє відкрити порт")
 
 
 def sender(arrive=True, sent=True, calls=None):
@@ -473,7 +473,7 @@ def test_at_home_a_lost_packet_is_the_routers_missing_loopback_not_a_failure(mon
     reach, conns, _ = runtime(FakeIgd(), sender(arrive=False))
     reach.tick()
     verdict = reach.verdict("c1")
-    assert verdict["level"] == "warn" and not verdict["blocked"] and "NAT loopback" in verdict["text"]
+    assert verdict["level"] == "warn" and not verdict["blocked"] and "не повертає пакети" in verdict["text"]
 
 
 def test_a_hand_forwarded_port_proven_by_the_camera_is_fine():

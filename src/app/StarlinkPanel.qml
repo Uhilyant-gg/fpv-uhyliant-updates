@@ -69,8 +69,8 @@ Item {
  // One short line: what to do.
  readonly property string adviceText: {
   if (!dishUp) return "Перевірте живлення і кабель антени; станція підключається сама."
-  if (banned) return safety.reason === "faulted" ? "Оновлення не вдалося: перезапустіть антену в «Керування антеною»."
-                   : (safety.reason === "reboot-required" ? "Потрібен перезапуск антени: зробіть його на землі." : "Зачекайте: антена впорається сама. Арм заборонений, поки вона не стабілізується.")
+  if (banned) return safety.reason === "faulted" ? "Оновлення не вдалося: на землі перезапустіть антену в «Керування антеною»."
+                   : (safety.reason === "reboot-required" ? "Потрібен перезапуск антени: зробіть його на землі." : "Зачекайте: антена впорається сама. ARM заборонено, поки вона не стабілізується.")
   if (pathStep !== 3) return "Антена шукає зв’язок. Зачекайте: станція підключиться сама."
   if (shutOff) return "Літати не варто: антена вимкнулась від перегріву. Дайте їй охолонути."
   if (water) return "Літати не варто: у приладі вода. Огляньте антену на землі."
@@ -87,7 +87,7 @@ Item {
  readonly property bool selfFailed: det.selfTest === "failed"
  readonly property string verdictTitle: {
   if (!dishUp) return "Антена не відповідає"
-  if (banned) return (safety.text || "Антена оновлюється") + " · арм заборонено"
+  if (banned) return (safety.text || "Антена оновлюється") + " · ARM заборонено"
   if (pathStep !== 3) return "Антена: " + (st.stateText || "стан невідомий")
   return "Антена на зв’язку · " + (statusLevel === "problem" ? "літати не варто" : "летіти можна")
  }
@@ -202,7 +202,7 @@ Item {
  readonly property var diagRows: [
   {k: "Модель / апаратна версія", v: det.hardware ? (/mini/i.test(det.hardware) ? "Starlink Mini · " : "") + det.hardware : "—"},
   {k: "Версія ПЗ", v: det.software || st.software || "—"},
-  {k: "Оновлення", v: st.softwareUpdateText ? st.softwareUpdateText + (st.softwareUpdateState === 2 || st.softwareUpdateState === 3 || st.softwareUpdateState === 4 ? " · " + num(st.softwareUpdateProgress) + "%" : "") + (st.updateRequiresReboot ? " · потрібне перезавантаження" : "") : "—"},
+  {k: "Оновлення", v: st.softwareUpdateText ? st.softwareUpdateText + (st.softwareUpdateState === 2 || st.softwareUpdateState === 3 || st.softwareUpdateState === 4 ? " · " + num(st.softwareUpdateProgress) + "%" : "") + (st.updateRequiresReboot ? " · потрібен перезапуск" : "") : "—"},
   {k: "ID антени", v: det.dishId || "—"},
   // The dish's own address (192.168.100.1 is the dish, not the router) and its cable to the router (2.1.32 bench).
   {k: "Адреса антени", v: dishUp ? "192.168.100.1" : "—", obj: "starlinkDishAddress"},

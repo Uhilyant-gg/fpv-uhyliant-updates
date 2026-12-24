@@ -2266,7 +2266,7 @@ def run_ours_crsf(t, host, shell, login, agent, fc, actions, ask_status, fly):
         (got, actions.channels),
     )
     t.check("у порт MAVLink канали не йшли", t.admin.state()["fc"]["frames"] == mavlink_before)
-    t.check("рядок керування: «через CRSF (ttyS4)»", "через CRSF (ttyS4)" in agent.text, agent.text)
+    t.check("рядок керування: «через CRSF»", "через CRSF" in agent.text, agent.text)
     t.check("камера: порт каналів на своїй швидкості", not agent._status.get("rcBad"), agent._status)
     msp_bytes = bytearray()
     agent.fc_start(msp_bytes.extend)
@@ -2686,8 +2686,8 @@ def run_ours_meet(t, host, shell, login):
             backend.requests[-1:],
         )
         t.check(
-            "«Зв’язок» пояснює: ПК за сірою адресою",
-            hub.meetReason(DEVICE_ID).startswith("ПК за сірою адресою (Starlink/SIM)"),
+            "«Зв’язок» пояснює: інтернет ПК не приймає з’єднань",
+            hub.meetReason(DEVICE_ID).startswith("Інтернет ПК не приймає з’єднань (Starlink/SIM)"),
             hub.meetReason(DEVICE_ID),
         )
         camera("uhwg meet-tick 1")
