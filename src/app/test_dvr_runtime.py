@@ -583,7 +583,7 @@ def test_a_minimised_window_leaves_no_hole_in_the_recording(make, monkeypatch):
 
     # A text needs a GUI application: the mark is looked at in test_camera_only.
     monkeypatch.setattr('camera_only.draw_mark', lambda *a: None)
-    monkeypatch.setattr('camera_only.MAKER', camera_only.Maker(submit=lambda job: job()))  # at once, no thread
+    monkeypatch.setattr('camera_only.MAKER', camera_only.Maker(submit=lambda job, gave_up: job()))  # at once, no thread
 
     class Camera(FakeFrame):
         def toImage(self):
