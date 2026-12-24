@@ -199,15 +199,17 @@ QtObject {
   var lv = pcPower.level
   return lv === "warn" ? line("warn", "ПК: " + pcPower.text, pcPower.brief, "Поставте ПК на живлення й вимкніть сон у налаштуваннях електроживлення Windows.") : line(lv === "ok" ? "ok" : "off")
  }
- // A window with no frames. Camera 2 knows why (extra_windows: «why» = it cannot send, «rest» = the camera paused it):
+ // A window with no frames. Camera 2 knows why (extra_windows: «why» = it cannot send, «rest» = the camera itself stopped it: its heat, or a pause of an older firmware):
  // that is told, as its own window does, never «відновлює потік сама» (bench 2.1.47).
  function silent(name, w) {
   // The window's top says the short words and, under them, the reason itself.
   function told(text, head) { text = text.indexOf(head) === 0 ? text.slice(head.length) : text; return text.charAt(0).toUpperCase() + text.slice(1) }
   if (w.why) return line("warn", name + ": " + w.why, fit(name + ": не надсилає", "потік: не надсилає"), told(w.why, "не надсилає: ") + ". Для польоту камера 2 не потрібна.")
-  if (w.rest) return line("warn", name + ": " + w.rest, fit(name + ": пауза", "потік: пауза"), told(w.rest, "пауза — ") + ".")
+  if (w.rest) return line("warn", name + ": " + w.rest, fit(name + ": " + restWord(w.rest), "потік: " + restWord(w.rest)), told(w.rest, restWord(w.rest) + " — ") + ".")
   return line("warn", name + ": немає кадрів", fit(name + ": немає кадрів", "потік: немає кадрів"), "Станція відновлює потік сама; якщо кадрів нема — перевірте цю камеру.")
  }
+ // «пауза», «зупинено»: the first word of camera 2's own reason (camera_pip).
+ function restWord(text) { return text.split(" — ")[0] }
  // The camera's other streams (their windows): a window with no frames is amber.
  readonly property var streams: {
   var out = []

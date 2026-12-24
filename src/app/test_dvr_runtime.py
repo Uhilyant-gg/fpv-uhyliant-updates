@@ -1,5 +1,6 @@
 """DvrRuntime logic with a fake encoder; the real Qt encoder is in test_dvr_recording_qt."""
 
+import inspect
 from datetime import datetime
 from pathlib import Path
 
@@ -790,7 +791,9 @@ def test_parts_are_on_and_a_flight_of_twenty_minutes_is_one_file(make, tmp_path)
     import dvr_runtime
 
     assert dvr_runtime.PART_S == dvr_runtime.PART_S_BUILT == 60.0
-    assert DvrRuntime.__init__.__defaults__[-3] == dvr_runtime.PART_S, "the station records in parts"
+    assert (
+        inspect.signature(DvrRuntime).parameters["part_s"].default == dvr_runtime.PART_S
+    ), "the station records in parts"
     runtime, sink = parts(make, tmp_path)
     assert runtime.start()
     final = tmp_path / "Videos" / "FPV Uhyliant" / "FPV_2026-11-27_12-00-00.mp4"
