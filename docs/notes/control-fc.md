@@ -2,6 +2,14 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- «БЕЗ СИГНАЛУ» SAYS WHAT THIS CONTROLLER DOES (owner 2026-12-24): `fc_failsafe.msp_action / mavlink_action / sentence`, shown by
+  `cameraAgent.failsafeDoes`. NOT tried on the drone or a simulator; through the camera it needs the agent of the 600 s change (an
+  older one refuses the questions: the general sentence stays).
+  * Betaflight and INAV: MSP 75, the 8th byte; INAV also its distance rule. ArduCopter: FS_THR_ENABLE; Rover: FS_ACTION; ArduPlane:
+    FS_LONG_ACTN and only with Q_ENABLE = 0 (a plane that hovers says FIXED_WING too and lands in its hover modes). A small board
+    that has no Q_ENABLE, PX4, any other firmware, an unknown number, a controller that does not notice the loss: the general one.
+  * Asked only while the controller says «disarmed»; nothing is written. The GPS line only when the controller itself says it has none.
+  * Left out on purpose, it depends on the moment: motors off when the throttle was at zero, a mission that goes on (FS_OPTIONS).
 - «ТРИМАТИ» UP TO 600 s (owner 2026-12-24: «600»; the default 3 s and the saved values stay). Needs a new camera firmware. NOT
   tried on the drone.
   * Agent: `hold_of` in uhagent.c. The old field (value 11, `hold_ms=`) never carries more than 10 s, the longer time goes in value
