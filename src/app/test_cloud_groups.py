@@ -255,7 +255,7 @@ def test_a_server_removed_from_the_list_leaves_its_cloud_group(tmp_path, monkeyp
     for mode, extra, role, action in (
         ('member', CODE, 'pilot', 'leave'),
         ('owner', 'Бета', 'owner', 'delete'),
-        ('owner', 'Гамма', 'admin', 'leave'),
+        ('owner', 'Гамма', 'admin', ''),  # the group's server is this PC and others are in it: no way out
     ):
         assert account.createServer(mode, extra) == ''
         sid = account.lastCreatedId
@@ -263,9 +263,9 @@ def test_a_server_removed_from_the_list_leaves_its_cloud_group(tmp_path, monkeyp
         client.group = dict(a_group(station(1), role=role), me='0' * 32 if role != 'owner' else 'o' * 32)
         runtime.askLeave(sid)
         client.calls.clear()
-        assert runtime.removeServer(sid)
-        assert [c[0] for c in client.calls] == [action]
-        assert [s['mode'] for s in account.servers] == ['local']
+        assert runtime.removeServer(sid) == bool(action)
+        assert [c[0] for c in client.calls] == ([action] if action else [])
+        assert [s['mode'] for s in account.servers] == (['local'] if action else ['local', 'owner'])
 
 
 def test_the_group_window_lists_the_cameras_and_the_adders_come_from_the_server(tmp_path, monkeypatch):
