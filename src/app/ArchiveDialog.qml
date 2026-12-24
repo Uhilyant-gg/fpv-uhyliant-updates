@@ -23,7 +23,8 @@ Popup {
  property var selected: ({})
  // "" / "restore" / "delete": the one confirmation for the selected cameras.
  property string bulk: ""
- readonly property var allItems: devicesModel.archivedItems
+ // archivedItems says when to read, archivedList() is the list itself, read once (devices.py says why).
+ readonly property var allItems: devicesModel.archivedItems.length ? devicesModel.archivedList() : []
  readonly property int lostTotal: allItems.filter(function (x) { return x.lost }).length
  readonly property var shown: {
   var q = root.query.trim().toLowerCase()
