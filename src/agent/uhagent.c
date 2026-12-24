@@ -277,7 +277,7 @@ static int heat_warm_dc = HEAT_WARM_DC, heat_hot_dc = HEAT_HOT_DC;
 /* 0 none, 1 warm, 2 hot: written by the health thread only, read by the presets thread (an int: no lock needed). */
 static volatile int heat_level = 0;
 /* The USB device's OWN second stream (Waybeam's uh_thermal: its own port, owner 2026-12-16). Owner decision A: on a
- * weak link it gives way FIRST — its level (3 full … 1 fewer frames, 0 paused) goes down before the main video's
+ * weak link it gives way FIRST — its level (3 full … 1 fewer frames, 0 a crawl; firmware up to 2.1.50: paused) goes down before the main video's
  * bitrate, and comes back by itself once the link is clean. Its bitrate comes out of the link's budget too (the main
  * video's encoder is given the rest, as the spares' share), the budget it had at its full level: what it gives up
  * is not handed to the main video, so the whole stream really gets smaller. */
@@ -286,6 +286,18 @@ static int th_level = 3, th_sent = -1, th_top_kbps = 0;
 static int64_t th_sent_ms = 0;
 #define TH_LEVEL_TOP 3
 #define TH_UP_EVERY 5  /* clean seconds between its steps back up (after AU_CLEAN_BEFORE clean ones) */
+/* After an outage (no station, no figures) that is not what the link showed: it goes back to the level it had before
+ * (th_back) a step every TH_BACK_EVERY clean seconds, once the main video is back at its rate of then (th_main; bench 2.1.50:
+ * the main video was back in 1–2 s after 15 s without a link, camera 2 only 12–18 s later). A step down for losses or
+ * ping ends it: from then on the usual wait. 0 = none. */
+#define TH_BACK_EVERY 2
+static int th_back = 0, th_main = 0;
+static int au_good_k;
+/* An outage takes the second stream down: what it goes back to, and the main video's proven rate before it. */
+static void th_outage(void) {
+    if (th_level > th_back) th_back = th_level;
+    if (au_good_k > th_main) th_main = au_good_k;
+}
 static char usbfps_path[128] = "/etc/uhusbfps";
 static uint32_t heat_rises = 0;  /* how many times a level went up, ever (the station's report) */
 static int fec_pct = 0, fec_test_port = 0;
@@ -2629,6 +2641,7 @@ static void au_quiet_second(int kind, int w, int h) {
     au_fast = 0;
     au_clean_run = au_episode_short = 0;
     au_quiet_stepped = 1;
+    th_outage();
     if (usb_th_on && th_level > 0) { th_level--; au_reason = AR_SECOND_DOWN; au_why = 0; au_trend = 1; return; }
     au_step_down(w, h);
     au_reason = kind; au_why = 0; au_trend = 1;
@@ -2690,6 +2703,7 @@ static void au_second(int w, int h) {
         au_episode_short = 0;
         au_why = why; au_trend = 1;
         if (usb_th_on && th_level > 0) {
+            th_back = th_main = 0;
             th_level--;  /* owner decision A: the second stream gives way first, the main video stays */
             au_reason = AR_SECOND_DOWN;
         } else if (au_step_down(w, h)) {
@@ -2705,6 +2719,10 @@ static void au_second(int w, int h) {
                 au_reason = AR_PAUSE;
             }
         }
+    } else if (usb_th_on && th_level < th_back && good && au_clean_run % TH_BACK_EVERY == 0 &&
+               (au_kbps >= th_main || au_kbps >= high)) {
+        if (++th_level >= th_back) th_back = th_main = 0;  /* back after an outage (see th_back) */
+        au_reason = AR_SECOND_UP; au_why = 0; au_trend = 2;
     } else if (usb_th_on && th_level < TH_LEVEL_TOP && good && au_clean_run >= AU_CLEAN_BEFORE &&
                (au_kbps >= au_good_k || au_kbps >= high || au_clean_run >= 3 * AU_CLEAN_BEFORE) &&
                au_clean_run % TH_UP_EVERY == 0) {
@@ -2903,7 +2921,8 @@ static void *vp_loop(void *unused) {
                     int c = fps_ceiling(au_kbps, lim_min_f, fhigh);
                     if (au_fps > c) au_fps = c;
                     au_reason = AR_NO_STATION; au_why = 0; au_trend = 1; au_bad = au_good = 0;
-                    th_level = 0;  /* the second stream paused at once: whatever gets through is the main video */
+                    th_outage();
+                    th_level = 0;  /* the second stream at its least at once: whatever gets through is the main video */
                     au_clean_run = au_episode_short = 0;  /* a real outage: the link proves itself again */
                 }
                 au_quiet = au_figs_seen = 0;  /* figures expected again only once they come */
@@ -2959,7 +2978,7 @@ static void *vp_loop(void *unused) {
             au_on = 0;
             rep_q_n = 0;
             pause_until = 0;  /* a preset by hand: never paused */
-            th_level = out ? 0 : TH_LEVEL_TOP;  /* a preset by hand: the second stream as chosen, paused only without the station */
+            th_level = out ? 0 : TH_LEVEL_TOP;  /* a preset by hand: the second stream as chosen, at its least only without the station */
             vpreset p = vp_slots[sel];
             if (p.ok) {
                 w = p.w; h = p.h; fps = p.fps; kbps = p.kbps;

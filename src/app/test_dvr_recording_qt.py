@@ -7,6 +7,14 @@ from pathlib import Path
 
 import pytest
 
+# Both recorders of the station: its own (dvr_own) and Qt's, which the record in parts and the fallback use.
+BOTH = pytest.mark.parametrize("own", (True, False), ids=("own", "qt"))
+
+
+def recorder(own):
+    return f"import dvr_runtime\ndvr_runtime.OWN_RECORDER = {own}\n"
+
+
 SCRIPT = r"""
 import sys, tempfile
 from pathlib import Path
@@ -54,16 +62,17 @@ print("ok", len(data))
 
 # The OS's own encoder (Media Foundation on Windows) on a shared runner: one rerun, said in the job summary.
 @pytest.mark.flaky(reruns=1)
-def test_frames_from_a_video_sink_are_saved_to_a_file(tmp_path):
+@BOTH
+def test_frames_from_a_video_sink_are_saved_to_a_file(tmp_path, own):
     # Qt Multimedia may start an audio daemon (PulseAudio autospawn) that outlives the
     # child and keeps inherited pipes open, so output goes to files and autospawn is off.
     client_conf = tmp_path / "pulse-client.conf"
     client_conf.write_text("autospawn = no\n")
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PULSE_CLIENTCONFIG=str(client_conf))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PULSE_CLIENTCONFIG=str(client_conf), LOCALAPPDATA=str(tmp_path))
     out_path, err_path = tmp_path / "out.txt", tmp_path / "err.txt"
     with out_path.open("w") as out, err_path.open("w") as err:
         process = subprocess.Popen(
-            [sys.executable, "-c", SCRIPT],
+            [sys.executable, "-c", recorder(own) + SCRIPT],
             cwd=Path(__file__).resolve().parent,
             env=env,
             stdout=out,
@@ -133,14 +142,15 @@ print("ok", kinds, round(quiet, 3), round(loud, 3))
 """
 
 
-def test_the_cameras_sound_goes_into_the_recording(tmp_path):
+@BOTH
+def test_the_cameras_sound_goes_into_the_recording(tmp_path, own):
     client_conf = tmp_path / "pulse-client.conf"
     client_conf.write_text("autospawn = no\n")
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PULSE_CLIENTCONFIG=str(client_conf))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PULSE_CLIENTCONFIG=str(client_conf), LOCALAPPDATA=str(tmp_path))
     out_path, err_path = tmp_path / "out.txt", tmp_path / "err.txt"
     with out_path.open("w") as out, err_path.open("w") as err:
         process = subprocess.Popen(
-            [sys.executable, "-c", SOUND_SCRIPT],
+            [sys.executable, "-c", recorder(own) + SOUND_SCRIPT],
             cwd=Path(__file__).resolve().parent,
             env=env,
             stdout=out,
@@ -174,16 +184,17 @@ NO_SOUND_SCRIPT = (
 )
 
 
-def test_without_sound_the_file_has_no_sound_track(tmp_path):
+@BOTH
+def test_without_sound_the_file_has_no_sound_track(tmp_path, own):
     """Owner 2026-12-16: «Записувати звук» off = a video file without a sound track at all."""
     assert "setOption('sound', '0')" in NO_SOUND_SCRIPT and '["video"]' in NO_SOUND_SCRIPT
     client_conf = tmp_path / "pulse-client.conf"
     client_conf.write_text("autospawn = no\n")
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PULSE_CLIENTCONFIG=str(client_conf))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PULSE_CLIENTCONFIG=str(client_conf), LOCALAPPDATA=str(tmp_path))
     out_path, err_path = tmp_path / "out.txt", tmp_path / "err.txt"
     with out_path.open("w") as out, err_path.open("w") as err:
         process = subprocess.Popen(
-            [sys.executable, "-c", NO_SOUND_SCRIPT],
+            [sys.executable, "-c", recorder(own) + NO_SOUND_SCRIPT],
             cwd=Path(__file__).resolve().parent,
             env=env,
             stdout=out,
@@ -270,7 +281,7 @@ print("ok")
 def _run(script, tmp_path):
     client_conf = tmp_path / "pulse-client.conf"
     client_conf.write_text("autospawn = no\n")
-    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PULSE_CLIENTCONFIG=str(client_conf))
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PULSE_CLIENTCONFIG=str(client_conf), LOCALAPPDATA=str(tmp_path))
     out_path, err_path = tmp_path / "out.txt", tmp_path / "err.txt"
     with out_path.open("w") as out, err_path.open("w") as err:
         process = subprocess.Popen(
