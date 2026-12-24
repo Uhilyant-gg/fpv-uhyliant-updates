@@ -916,8 +916,9 @@ ApplicationWindow {
     Shortcut {
         objectName: "keyRecord"
         sequence: "R"
+        autoRepeat: false
         enabled: pages.currentIndex === 1 && (dvrRuntime.recording || dvrRuntime.canStart)
-        onActivated: dvrRuntime.toggle()
+        onActivated: w.recordKey()
     }
     Shortcut {
         objectName: "keyCleanScreen"
@@ -1050,8 +1051,28 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "F9"
+        autoRepeat: false
         enabled: connected
-        onActivated: dvrRuntime.toggle()
+        onActivated: w.recordKey()
+    }
+    // In flight one stray press must not end the file (owner 2026-12-24): R / F9 are held 1 s to stop. Starting, the click on
+    // «● REC» and the radio's switch act at once.
+    function recordKey() {
+        if (dvrRuntime.recording && mayBeArmed()) {
+            flightMessages.showCaptureHint("Тримайте клавішу 1 с, щоб зупинити запис");
+            keyHold.begin();
+        } else {
+            dvrRuntime.toggle();
+        }
+    }
+    Connections {
+        target: keyHold
+        function onHeld() {
+            if (!dvrRuntime.recording)
+                return;
+            dvrRuntime.toggle();
+            flightMessages.showCaptureHint("Запис зупинено");
+        }
     }
     // F1 or «?» opens «Гарячі клавіші» (owner 2026-12-11): every key, from HotkeyList.qml. Not while arranging the OSD.
     Shortcut {
