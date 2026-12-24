@@ -68,7 +68,8 @@ def published_problems(pins: dict, fetch=download) -> list[str]:
         folder, _, name = url.rpartition("/")
         try:
             image = fetch(url)
-            manifest = json.loads(fetch(f"{folder}/manifest.json"))
+            # A second camera's manifest has its chip in the name (manifest.<chip>.json): its pin says so.
+            manifest = json.loads(fetch(f"{folder}/{pin.get('manifest', 'manifest.json')}"))
             package = manifest["packages"][name]
             published = {"sha256": package["sha256"], "size": package["size"], "agent_md5": manifest["agent_md5"]}
         except (OSError, ValueError, KeyError, TypeError) as error:

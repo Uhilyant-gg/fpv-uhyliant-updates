@@ -20,6 +20,7 @@ import secrets
 import socket
 
 import camera_identity
+import camera_models
 import camera_setup
 
 VAR = "uh_flash"
@@ -28,7 +29,7 @@ SSH_PORT = 22
 HTTP_PORT = 80
 WORKERS = 48
 # mDNS names the official firmware answers to (mdns is on by default): <chip>-<sensor>.local
-MDNS_NAMES = ("ssc30kq-imx335.local",)
+MDNS_NAMES = tuple(f"{model.id}.local" for model in camera_models.supported())
 
 
 def new_token() -> str:

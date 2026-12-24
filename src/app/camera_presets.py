@@ -3,25 +3,21 @@
 from copy import deepcopy
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
+import camera_models
+
+_MOUNTS = (("fpv", "FPV", "normal"), ("fpv-inverted", "FPV · перевернутий", "rotate_180"))
 PRESETS = {
-    "ssc30kq-imx335-fpv-v1": {
-        "key": "ssc30kq-imx335-fpv-v1",
-        "id": "ssc30kq-imx335-fpv",
+    f"{model.id}-{kind}-v1": {
+        "key": f"{model.id}-{kind}-v1",
+        "id": f"{model.id}-{kind}",
         "version": 1,
-        "name": "SSC30KQ / IMX335 FPV",
-        "platform": "ssc30kq",
-        "sensor": "imx335",
-        "settings": {"role": "fpv", "orientation": "normal"},
-    },
-    "ssc30kq-imx335-fpv-inverted-v1": {
-        "key": "ssc30kq-imx335-fpv-inverted-v1",
-        "id": "ssc30kq-imx335-fpv-inverted",
-        "version": 1,
-        "name": "SSC30KQ / IMX335 FPV · перевернутий",
-        "platform": "ssc30kq",
-        "sensor": "imx335",
-        "settings": {"role": "fpv", "orientation": "rotate_180"},
-    },
+        "name": f"{model.chip.upper()} / {model.sensor.upper()} {label}",
+        "platform": model.chip,
+        "sensor": model.sensor,
+        "settings": {"role": "fpv", "orientation": orientation},
+    }
+    for model in camera_models.supported()
+    for kind, label, orientation in _MOUNTS
 }
 
 

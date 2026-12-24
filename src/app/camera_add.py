@@ -53,7 +53,6 @@ STEPS = (
 )
 QUESTION = "Камеру буде прошито прошивкою Uhiles з нуля, усе на ній зітреться. Продовжити?"
 QUESTION_ADAPTER = "Камеру буде прошито прошивкою Uhiles з нуля, все на ній зітреться. Продовжити?"
-PLATFORM = "ssc30kq"
 WAIT_S = 420.0  # after a flash: the camera writes it and boots again (owner's SSC30KQ, 2026-12-10: ~4 min)
 CHECK_S = 90.0  # the first look at the camera
 TICK_MS = 3000

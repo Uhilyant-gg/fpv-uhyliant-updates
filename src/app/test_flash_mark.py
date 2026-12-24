@@ -9,6 +9,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QObject, Signal
 
 import camera_identity
+import camera_models
 import camera_prepare
 import camera_refind
 import camera_reflash
@@ -190,6 +191,7 @@ class Camera:
         self.files, self.ran = {}, []
         self.env = {}  # U-Boot's settings (fw_printenv / fw_setenv): a flash never wipes them
         self.soc = "ssc30kq"  # what the camera names as its chip (camera_reflash.CHIP_COMMAND)
+        self.sensor = "env imx335\ndriver imx335\n"  # and its sensor (camera_models.SENSOR_COMMAND)
         # sysupgrade: None = it flashes and the camera reboots (the session drops); a text = it refuses with it
         self.upgrade_log = upgrade_log
 
@@ -233,6 +235,8 @@ class Camera:
                     return 0, camera.release
                 if command == camera_reflash.CHIP_COMMAND:
                     return 0, camera.soc
+                if command == camera_models.SENSOR_COMMAND:
+                    return 0, camera.sensor
                 if command.startswith("fw_printenv -n ethaddr"):
                     camera.env.setdefault("ethaddr", command.split("fw_setenv ethaddr ")[1].split()[0])
                     return 0, ""
@@ -381,13 +385,13 @@ class Key:
         return "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIStation station"
 
 
-def package(tmp_path):
+def package(tmp_path, soc="ssc30kq"):
     import io
     import tarfile
 
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for name, data in (("uImage.ssc30kq", b"K" * 1000), ("rootfs.squashfs.ssc30kq", b"R" * 2000)):
+        for name, data in ((f"uImage.{soc}", b"K" * 1000), (f"rootfs.squashfs.{soc}", b"R" * 2000)):
             info = tarfile.TarInfo(name)
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
@@ -519,6 +523,71 @@ def test_network_reflash_asks_the_camera_its_chip_and_never_assumes_one(tmp_path
     assert flash("ssc33x", known="ssc30kq")[0]["state"] == "done", "the family here, the chip learned by the search"
     assert flash("SSC30KQ\n")[0]["state"] == "done"
     assert flash("ssc338q", known="ssc30kq")[1] is False, "the camera's own word wins over an old record"
+
+
+def _wrote(camera):
+    return bool(camera.files) or any("sysupgrade --" in c or "fw_setenv" in c for c in camera.ran)
+
+
+@pytest.mark.parametrize("keep", [False, True], ids=["from scratch", "update"])
+@pytest.mark.parametrize(
+    "sensor, known, needle",
+    [
+        ("env imx415\ndriver imx415\n", "imx335", "IMX415"),  # the camera's own word wins over an old record
+        ("env os04a10\n", "", "OS04A10"),
+        ("env imx335\ndriver gc4653\n", "", "різні сенсори"),
+        ("env auto\n", "", "не змогла визначити сенсор"),
+        ("env \n", "", "не змогла визначити сенсор"),
+        ("env \n", "imx415", "IMX415"),  # nothing from the camera: what the search learned
+    ],
+)
+def test_network_reflash_writes_nothing_to_another_or_an_unknown_sensor(tmp_path, sensor, known, needle, keep):
+    camera = Camera(release=OFFICIAL_RELEASE)
+    camera.sensor = sensor
+    reflash, marks = make_reflash(tmp_path, camera)
+    reflash._devices.items[0]["openipcIdentity"] = {"sensor": known} if known else {}
+    reflash.start("c1", keep)
+    state = reflash.stateFor("c1")
+    assert state["state"] == "failed" and needle in state["text"] and "Нічого не записано" in state["text"]
+    assert not _wrote(camera) and not marks.pending_for("c1", [MAC])
+
+
+def test_network_reflash_takes_the_sensor_from_whatever_names_it(tmp_path):
+    # An emptied U-Boot (after a rescue) still has the loaded driver; a camera that says nothing, the search's record.
+    for sensor, known in (("env \ndriver imx335\n", ""), ("env imx335_fpv\n", ""), ("", "imx335")):
+        camera = Camera(release=OFFICIAL_RELEASE)
+        camera.sensor = sensor
+        reflash, _ = make_reflash(tmp_path, camera)
+        reflash._devices.items[0]["openipcIdentity"] = {"sensor": known} if known else {}
+        reflash.start("c1")
+        assert reflash.stateFor("c1")["state"] == "done", (sensor, known)
+
+
+def test_a_second_supported_model_needs_only_its_line_and_its_image(tmp_path, monkeypatch):
+    # Universality rule: another chip and sensor than the bench camera's; the camera is asked which image it needs.
+    second = camera_models.Model("ssc338q", "imx415", "infinity6e", "supported", 256, pin="ssc338q")
+    monkeypatch.setattr(camera_models, "MODELS", (*camera_models.MODELS, second))
+    monkeypatch.setitem(firmware_pin.OWN, "ssc338q", dict(firmware_pin.OWN["ssc30kq"], platform="ssc338q"))
+    fetched = []
+
+    def flash(soc, sensor):
+        camera = Camera(release=OFFICIAL_RELEASE)
+        camera.soc, camera.sensor = soc, sensor
+        reflash, _ = make_reflash(tmp_path, camera)
+        reflash._devices.items[0]["openipcIdentity"] = {}
+        monkeypatch.setattr(
+            reflash._acq, "fetch_own_bytes", lambda pin: fetched.append(pin) or package(tmp_path, soc).read_bytes()
+        )
+        fetched.clear()
+        reflash.start("c1")
+        return reflash.stateFor("c1"), camera
+
+    for soc, sensor in (("ssc338q", "env imx415\n"), ("ssc30kq", "env imx335\n")):
+        state, _ = flash(soc, sensor)
+        assert state["state"] == "done" and fetched == [soc]
+    for soc, sensor in (("ssc338q", "env imx335\n"), ("ssc30kq", "env imx415\n"), ("ssc377de", "env imx335\n")):
+        state, camera = flash(soc, sensor)
+        assert state["state"] == "failed" and not _wrote(camera) and not fetched, (soc, sensor)
 
 
 # --- the adapter path and the camera's old SSH key --------------------------------------------------------
@@ -1050,11 +1119,11 @@ def test_an_older_sysupgrade_gets_the_kernel_and_the_file_system_apart(tmp_path)
     camera = OldCamera()
     reflash = _reflash(tmp_path, camera, marks)
     reflash.start("c1")
-    assert camera.files[camera_reflash.KERNEL_FILE] == b"K" * 1000
-    assert camera.files[camera_reflash.ROOTFS_FILE] == b"R" * 2000
+    assert camera.files["/tmp/uImage.ssc30kq"] == b"K" * 1000
+    assert camera.files["/tmp/rootfs.squashfs.ssc30kq"] == b"R" * 2000
     assert PACKAGE not in camera.files
     upgrade = next(c for c in camera.ran if "sysupgrade --" in c)
-    assert camera_reflash.UPGRADE_PARTS in upgrade and "--archive" not in upgrade
+    assert camera_reflash.upgrade_parts("ssc30kq") in upgrade and "--archive" not in upgrade
     assert reflash.stateFor("c1")["state"] == "done" and marks.pending_for("c1", [MAC])
 
 
