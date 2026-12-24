@@ -713,16 +713,19 @@ assert.equal((await post(`/v1/group/${t7.id}/unstation`, { node: node(43), bar: 
 assert.equal((await post(`/v1/group/${t7.id}/station`, { ...full(46), meet: boxNow(46), known: true }, typed, pcNow(46))).status, 200);
 assert.deepEqual(await read7(typed, pcNow(46)), [403, "barred", "held", false]);
 assert.deepEqual(await read7(typed, pcOf(46)), [200, undefined, undefined, true]);
-// the server's PC: a session of long ago changes nothing, the password just typed does
+// the server's PC: a session of long ago changes nothing
 assert.deepEqual(await read7(e, pcNow(41)), [403, "station", "other", false]);
 await post(`/v1/group/${t7.id}/hub`, { ...hub7, meet: boxNow(41) }, e, pcNow(41));
 assert.equal((await group(t7.id, e)).hub.meet, box(41));
 const typedE = (await post("/v1/account/login", { email: "e@example.com", authKey: "3".repeat(64) })).session;
 await post(`/v1/group/${t7.id}/hub`, { ...hub7, meet: boxNow(41) }, typedE, pcNow(43));
 assert.equal((await group(t7.id, e)).hub.meet, box(41), "only as the server's own PC");
+// … and not for the server at all (review 4): who the server is changes only by the PC that proves it is the server.
+// A server PC that lost its secret has no way back in: its group is made anew.
 await post(`/v1/group/${t7.id}/hub`, { ...hub7, meet: boxNow(41) }, typedE, pcNow(41));
-assert.equal((await group(t7.id, e)).hub.meet, boxNow(41));
-assert.deepEqual(await read7(typedE, pcNow(41)), [200, undefined, undefined, true]);
+assert.equal((await group(t7.id, e)).hub.meet, box(41));
+assert.deepEqual(await read7(typedE, pcNow(41)), [403, "station", "other", false]);
+assert.deepEqual(await read7(typedE, pcOf(41)), [200, undefined, undefined, true]);
 
 // --- the count of one network (several PCs behind one router) -------------------------------------------------------
 // Reading is not counted in storage: a group PC that reads every few seconds, with two more PCs beside it, is never
@@ -731,7 +734,7 @@ caller = "6.6.6.6";
 let seenNet = 200;
 for (let n = 0; n < 1500 && seenNet === 200; n += 1) {
   later(2);
-  seenNet = (await get("/v1/group/" + t7.id, typedE, pcNow(41))).status;
+  seenNet = (await get("/v1/group/" + t7.id, typedE, pcOf(41))).status;
 }
 assert.equal(seenNet, 200, "1500 reads in under an hour from one address");
 const many = [];
@@ -739,11 +742,11 @@ for (let n = 0; n < 5; n += 1) many.push(await account(`net${n}@example.com`, 5)
 let wrote = 200;
 for (let n = 0; n < 1300 && wrote !== 429; n += 1) wrote = (await post("/v1/group/" + t7.id + "/me", { callsign: "х" }, many[n % 5])).status;
 assert.equal(wrote, 429, "changes from one network are counted");
-assert.equal((await post(`/v1/group/${t7.id}/me`, { callsign: "Е" }, typedE, pcNow(41))).status, 429);
+assert.equal((await post(`/v1/group/${t7.id}/me`, { callsign: "Е" }, typedE, pcOf(41))).status, 429);
 later(61);
-assert.equal((await get("/v1/group/" + t7.id, typedE, pcNow(41))).status, 200, "reading goes on");
-assert.equal((await post(`/v1/group/${t7.id}/unstation`, { node: node(44), bar: true }, typedE, pcNow(41))).status, 200, "the owner takes a PC off");
-assert.equal((await post(`/v1/group/${t7.id}/allow`, { node: node(44), approve: true }, typedE, pcNow(41))).status, 200);
+assert.equal((await get("/v1/group/" + t7.id, typedE, pcOf(41))).status, 200, "reading goes on");
+assert.equal((await post(`/v1/group/${t7.id}/unstation`, { node: node(44), bar: true }, typedE, pcOf(41))).status, 200, "the owner takes a PC off");
+assert.equal((await post(`/v1/group/${t7.id}/allow`, { node: node(44), approve: true }, typedE, pcOf(41))).status, 200);
 caller = "5.5.5.5";
 Date.now = realNow;
 
@@ -755,3 +758,45 @@ assert.equal((await post(`/v1/group/${t6.id}/uncamera`, { camera: camera("t6") }
 assert.equal((await post(`/v1/group/${t6.id}/uncamera`, { camera: camera("t6") }, e)).status, 200);
 
 console.log("group worker: ok");
+
+// --- review 4 -------------------------------------------------------------------------------------------------------
+// The count of reads from one address refuses reads only: the owner's removal goes through a flood from his network.
+caller = "9.9.9.9";
+clock = realNow() + 7200000;
+Date.now = () => clock;
+let flood = 200;
+for (let n = 0; n < 1400 && flood !== 429; n += 1) flood = (await get("/v1/group/" + t7.id, typedE, pcOf(41))).status;
+assert.equal(flood, 429, "the reads themselves are refused");
+assert.equal((await post(`/v1/group/${t7.id}/unstation`, { node: node(44), bar: true }, typedE, pcOf(41))).status, 200);
+later(61);
+// A PC whose access was taken never becomes the group's server: the group was handed over, the server's account is a
+// plain member now, and the new owner took the access of its second PC. Neither does a PC that was taken out.
+await post(`/v1/group/${t7.id}/allow`, { node: node(44), approve: true }, typedE, pcOf(41));
+const h = await account("h@example.com", 8);
+const j = await account("j@example.com", 9);
+const t9 = await post("/v1/group/create", { name: "Дев'ята", callsign: "Г" }, h);
+const hub9 = { node: node(51), key: key(51), endpoints: ["1.2.3.4:51847"] };
+assert.equal((await post(`/v1/group/${t9.id}/hub`, { ...hub9, ssh: ssh(51), meet: box(51), v: "2.2.0" }, h, pcOf(51))).status, 200);
+assert.equal((await post(`/v1/group/${t9.id}/station`, told(52), h, pcOf(52))).status, 200, "his second PC, the password just typed");
+assert.equal((await post(`/v1/group/${t9.id}/station`, told(54), h, pcOf(54))).status, 200);
+await post("/v1/group/join", { code: t9.code, callsign: "Й", station: told(53) }, j, pcOf(53));
+await post(`/v1/group/${t9.id}/decide`, { account: idOf(j), approve: true }, h, pcOf(51));
+assert.equal((await post(`/v1/group/${t9.id}/owner`, { account: idOf(j) }, h, pcOf(51))).status, 200);
+assert.equal((await post(`/v1/group/${t9.id}/unstation`, { node: node(52), bar: true }, j, pcOf(53))).status, 200);
+assert.equal((await post(`/v1/group/${t9.id}/unstation`, { node: node(54) }, j, pcOf(53))).status, 200);
+for (const n of [52, 54]) {
+  const takes = await post(`/v1/group/${t9.id}/hub`, { node: node(n), key: key(n), endpoints: ["1.2.3.4:5"], ssh: ssh(n), meet: box(n) }, h, pcOf(n));
+  assert.deepEqual([takes.status, takes.error], [403, "barred"]);
+}
+assert.equal((await group(t9.id, h)).hub.key, key(51));
+// the server moves to another key only by a station that proved itself, or right after the password
+later(700);
+const moved = await post(`/v1/group/${t9.id}/hub`, { node: node(57), key: key(57), endpoints: ["1.2.3.4:5"] }, h, pcOf(57));
+assert.deepEqual([moved.status, moved.error], [403, "password"]);
+// … and who the server is (its mailbox, its SSH key) only by the server's own proven word: another PC of the account
+// does not speak for it, however lately the password was typed
+const typedH = (await post("/v1/account/login", { email: "h@example.com", authKey: "8".repeat(64) })).session;
+await post(`/v1/group/${t9.id}/hub`, { ...hub9, ssh: ssh(58), meet: box(58) }, typedH, node(51) + "." + secret(58));
+assert.deepEqual([(await group(t9.id, h)).hub.ssh, (await group(t9.id, h)).hub.meet], [ssh(51), box(51)]);
+Date.now = realNow;
+console.log("group worker (review 4): ok");
