@@ -213,7 +213,8 @@ Item {
     Layout.fillWidth: true; Layout.maximumWidth: 360; Layout.minimumWidth: 0
     PlainText {
      id: updateProgressText
-     Layout.fillWidth: true; elide: Text.ElideRight
+     // Cut in the middle while it downloads: the percent stays.
+     Layout.fillWidth: true; elide: updater.updateState === "download" ? Text.ElideMiddle : Text.ElideRight
      text: updater.updateState === "available" ? "Є " + updater.availableVersion + " · завантажу після польоту"
            : "Оновлення до " + updater.availableVersion + ": " + updater.progress + "%"
      color: theme.text; font.pixelSize: 14; font.bold: true
@@ -224,10 +225,16 @@ Item {
     objectName: "homeUpdateReady"
     visible: updater.updateState === "ready"
     spacing: 6
-    Layout.maximumWidth: 420; Layout.minimumWidth: 0
+    Layout.fillWidth: true; Layout.preferredWidth: 420; Layout.maximumWidth: 420; Layout.minimumWidth: 0
+    // A narrow window: the short word alone, whole and not under «Акаунти»; «Що нового» is in the menu too.
+    TextMetrics { id: restartWords; font: updateRestart.font; text: "⟳  Перезапустити й оновити" }
+    readonly property bool roomy: width >= restartWords.width + updateRestart.leftPadding + updateRestart.rightPadding + spacing + updateNotes.implicitWidth + 2
     Button {
+     id: updateRestart
      objectName: "homeUpdateRestart"
-     text: "⟳  Перезапустити й оновити"
+     text: parent.roomy ? restartWords.text : "Оновити"
+     Accessible.name: "Перезапустити й оновити"
+     Layout.minimumWidth: 0; Layout.maximumWidth: implicitWidth; Layout.fillWidth: true
      font.pixelSize: 15; font.bold: true
      Layout.preferredHeight: theme.target
      onClicked: updater.install()
@@ -236,7 +243,9 @@ Item {
      HoverHint { text: "Оновлення " + updater.availableVersion + " завантажене. Станція закриється, встановить нову версію і відкриється знову." }
     }
     Button {
+     id: updateNotes
      objectName: "homeUpdateNotes"
+     visible: parent.roomy
      text: "Що нового"; flat: true
      Layout.preferredHeight: theme.target
      onClicked: root.openWhatsNew()

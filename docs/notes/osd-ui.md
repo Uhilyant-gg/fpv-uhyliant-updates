@@ -12,6 +12,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     можна»; the station's restart of the camera is blue everywhere, the camera tile's dot too.
   · The map says «Немає інтернету…» after 3 tiles in a row not reached and asks one tile again every 10 s.
   · `Theme.glass` (0.72) is gone: windows over the video are `glassDense`. The video's size buttons are at the bottom right.
+  · The rest of the windows (2026-12-24, off screen): in «Прошивка без мережі» the words and the picture scroll, «Далі» and the
+    red message stay in sight; a narrow home header shows «Оновити» alone; the camera's ⚙ brings each question into view and
+    forgets the stock-firmware question when another camera is opened; an own video window says «немає сигналу» too.
 - AFTER 2.1.50, two owner remarks (2026-12-24; NOT checked on the station):
   · A standing or missing picture is red on «Зв’язок» AND «Обладнання» at once and stays so until the picture is back, also
     when the cause becomes known (`link_panel._places`). Every other red keeps one place (his radio = «Обладнання» only).

@@ -1176,8 +1176,11 @@ Item {
    y: Math.max(0, (compass.boxHeight - height) / 2)
    width: Math.max(0, (compass.width - compassBox.width) / 2 - 4 * compass.k)
    spacing: -2 * compass.k
+   // Two lines above the scale with any system font: a taller one only loses its empty space.
+   readonly property real lineRoom: Math.max(compass.smallFont, compass.tapeTop / 2)
    PlainText {
     id: windSpeed
+    height: Math.min(implicitHeight, parent.lineRoom); verticalAlignment: Text.AlignVCenter
     width: parent.width; elide: Text.ElideRight
     text: root.compassWind.speedMs !== undefined ? "вітер " + Math.round(Number(root.compassWind.speedMs)) + " м/с" : ""
     color: "#9fd8ff"
@@ -1186,6 +1189,7 @@ Item {
    }
    PlainText {
     id: windKind
+    height: Math.min(implicitHeight, parent.lineRoom); verticalAlignment: Text.AlignVCenter
     visible: text !== ""
     width: parent.width; elide: Text.ElideRight
     text: root.compassWind.source === "forecast" ? "прогноз" : ""
