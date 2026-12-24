@@ -2,6 +2,7 @@
 
 import pytest
 
+import camera_flash
 import camera_models as cm
 import camera_onboarding
 import camera_presets
@@ -87,3 +88,12 @@ def test_names_as_the_camera_writes_them():
 def test_the_sensor_is_never_probed():
     # `ipcinfo --short-sensor` hung the real camera twice (camera_inspect).
     assert "ipcinfo" not in cm.SENSOR_COMMAND
+
+
+@pytest.mark.parametrize("model", [m for m in cm.MODELS if m.state != cm.SUPPORTED], ids=lambda m: m.id)
+def test_the_adapter_and_the_programmer_refuse_every_model_without_a_checked_image(model):
+    # Both cable paths ask check_chip before they write (test_camera_flash drives them whole).
+    for env in ({"soc": model.chip}, {"soc": model.chip.upper(), "sensor": model.sensor}):
+        with pytest.raises(nor_layout.FlashError, match="нічого не записано"):
+            camera_flash.check_chip(env)
+    camera_flash.check_chip({})  # an emptied U-Boot must not stop the rescue of a supported camera
