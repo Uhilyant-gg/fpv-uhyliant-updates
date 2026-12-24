@@ -126,8 +126,14 @@ Item {
    var lo = kbpsOf(curMin), hi = kbpsOf(curMax)
    if (hi !== pair.maxKbps) videoPresets.setAutoKbps(mode, "maxKbps", hi)
    if (lo !== pair.minKbps) videoPresets.setAutoKbps(mode, "minKbps", lo)
+   sync()  // what the station took
   }
-  onPairChanged: { hint = ""; sync() }
+  // The station tells its set anew every second in flight: only limits that really changed are written over what is
+  // being typed (a map always counts as new, its numbers do not).
+  readonly property int pairMin: pair.minKbps
+  readonly property int pairMax: pair.maxKbps
+  onPairMinChanged: { hint = ""; sync() }
+  onPairMaxChanged: { hint = ""; sync() }
   Component.onCompleted: sync()
   Label2 { text: "Бітрейт"; Layout.preferredWidth: 150 }
   RateField {
@@ -327,11 +333,14 @@ Item {
      Label2 { text: "клавіші 3…9, 0 · клік — змінити бітрейт"; Layout.fillWidth: true; elide: Text.ElideRight }
     }
     Repeater {
-     model: videoPresets.slots
+     // By number: a new list every second would build the rows anew, with what is being typed in them.
+     model: videoPresets.slots.length
      ColumnLayout {
       id: step
-      required property var modelData
-      readonly property bool open: root.editKey === modelData.key
+      required property int index
+      readonly property var modelData: videoPresets.slots[index] || ({key: "", empty: true})
+      readonly property bool open: root.editKey !== "" && root.editKey === modelData.key
+      onOpenChanged: if (open) field.text = root.mbps(modelData.bitrateKbps || 1024)
       Layout.fillWidth: true
       spacing: 6
       Rectangle {
@@ -368,7 +377,6 @@ Item {
         objectName: "videoPresetBitrate"
         readonly property bool bad: text !== "" && isNaN(root.parseKbps(text))
         Layout.preferredWidth: 80
-        text: step.open ? root.mbps(step.modelData.bitrateKbps || 1024) : ""
         horizontalAlignment: Text.AlignRight
         font.family: theme.mono; font.pixelSize: 13
         color: bad ? theme.winBadText : theme.winText
@@ -383,7 +391,6 @@ Item {
         objectName: "videoPresetSave"
         primary: true; text: "Зберегти"
         enabled: !field.bad
-        // Closed first: the saved step rebuilds the rows (this one goes with them).
         onClicked: { var key = step.modelData.key, kbps = root.parseKbps(field.text); root.editKey = ""; videoPresets.setStepKbps(key, kbps) }
        }
        WindowButton { objectName: "videoPresetCancel"; text: "Скасувати"; onClicked: root.editKey = "" }

@@ -255,9 +255,56 @@ static volatile int heat_level = 0;
  * video's encoder is given the rest, as the spares' share), the budget it had at its full level: what it gives up
  * is not handed to the main video, so the whole stream really gets smaller. */
 static volatile int usb_th_on = 0, usb_th_kbps = 0, usb_th_paused = 0;
-static int th_level = 3, th_sent = -1, th_top_kbps = 0;
+static int th_level = 3, th_sent = -1;
 static int64_t th_sent_ms = 0;
 #define TH_LEVEL_TOP 3
+/* The two cameras share ONE channel (owner 2026-12-24: «пріоритет має та камера, яка відкрита на ввесь екран, для маленького
+ * вікончка потрібно менше бітрейту»): «Авто»'s rate is the channel, both pictures and the spares in it. th_split says
+ * camera 2's part, the main video gets the rest, so the sum never passes the pilot's limit. Camera 2 is told its part as
+ * a cap («cap=» of /api/v1/pip, unsaved, only its bitrate: the encoder is not opened anew). A firmware without it
+ * (no "cap" in its answer) is given the highest level that fits. A step by hand is never cut by the split. */
+#define TH_LEAST 64           /* camera 2's least, 5 frames a second: slowed, never paused */
+#define TH_MAIN_WHOLE 1200    /* the main video on the full screen: camera 2 gets a part only over this */
+#define TH_MAIN_SMALL 600     /* the main video in the small window: this, or half of a smaller channel */
+#define TH_HOLD_MS 500        /* the camera that gives lowers first, the other rises this much later */
+#define TH_BIG_LEASE_MS 3000  /* the station says «camera 2 is big» with every request; silent this long = the main one */
+#define TH_BIG_CALM_MS 1000   /* swapped to and fro: only what stays this long counts */
+static volatile int pip_there = 0, pip_cap_ok = 0, pip_auto = 0, pip_full = 0;  /* read_usb_pic */
+static int th_big = 0, th_big_raw = 0;
+static int64_t th_big_heard_ms = -1, th_big_since_ms = 0;
+static int th_share = 0;      /* camera 2's whole part now */
+static int th_cap = 0, th_cap_was = 0;  /* the cap it was given last; the higher one before it… */
+static int64_t th_cap_ms = 0;           /* …until TH_HOLD_MS after this */
+
+static int th_split(int ch, int big, int full) {
+    int most = big ? ch - (ch / 2 < TH_MAIN_SMALL ? ch / 2 : TH_MAIN_SMALL)
+                   : (ch / 4 < ch - TH_MAIN_WHOLE ? ch / 4 : ch - TH_MAIN_WHOLE);
+    if (full > 0 && most > full) most = full;
+    return most < 100 ? TH_LEAST : most;
+}
+
+/* A firmware without «cap»: the highest level whose bitrate fits (3 all, 2 half, 1 a quarter). Never 0: up to 2.1.50
+ * that is a pause. */
+static int th_fit(int budget, int full) {
+    if (full <= budget) return TH_LEVEL_TOP;
+    return full / 2 <= budget ? 2 : 1;
+}
+
+/* Camera 2's cap to send now. Lower: at once. Higher: only into the room the main video has really left (room), and
+ * not for a trifle, unless it is time to say it again anyway (due). */
+static int th_cap_next(int want, int was, int room, int full, int due) {
+    if (was <= 0 || want <= was) return want;
+    if (want > room) want = room;
+    if (want <= was || (!due && want != full && want * 100 < was * 115)) return was;
+    return want;
+}
+
+/* Which camera is on the full screen, as the pilot's station says it (under vp_lock). */
+static void th_big_look(int64_t now) {
+    int raw = th_big_heard_ms >= 0 && now - th_big_heard_ms <= TH_BIG_LEASE_MS;
+    if (raw != th_big_raw) { th_big_raw = raw; th_big_since_ms = now; }
+    if (th_big != raw && now - th_big_since_ms >= TH_BIG_CALM_MS) th_big = raw;
+}
 #define TH_UP_EVERY 5  /* clean seconds between its steps back up (after AU_CLEAN_BEFORE clean ones) */
 /* After an outage (no station, no figures) that is not what the link showed: it goes back to the level it had before
  * (th_back) a step every TH_BACK_EVERY clean seconds, once the main video is back at its rate of then (th_main; bench 2.1.50:
@@ -265,7 +312,14 @@ static int64_t th_sent_ms = 0;
  * ping ends it: from then on the usual wait. 0 = none. */
 #define TH_BACK_EVERY 2
 static int th_back = 0, th_main = 0;
-static int au_good_k;
+static int au_good_k = 0, au_kbps = 0, lim_min_k = 100;  /* «Авто» (below): its proven rate, its rate now, the lowest */
+/* Camera 2 has something to give before the main video does: it is the small one and not at its least yet. On the full
+ * screen the main video gives first (th_split does it); a step by hand then goes only when nothing else is left. */
+static int th_gives(void) {
+    if (!usb_th_on || th_level <= 0) return 0;
+    if (th_big) return !pip_auto && au_kbps <= lim_min_k;
+    return !(pip_cap_ok && pip_auto && th_share > 0 && th_share <= TH_LEAST);
+}
 /* An outage takes the second stream down: what it goes back to, and the main video's proven rate before it. */
 static void th_outage(void) {
     if (th_level > th_back) th_back = th_level;
@@ -877,24 +931,36 @@ static int http_get(const char *host, int port, const char *path, char *buf, siz
 /* What the agent counted itself of the video it watches (bytes, ever) and the bitrate made of it each second. */
 static int fec_sock;  /* defined with the spares below */
 static pthread_mutex_t video_lock = PTHREAD_MUTEX_INITIALIZER;
-static uint64_t video_bytes = 0;
-static int video_kbps = -1;
+static uint64_t video_bytes = 0, second_bytes = 0;
+static int video_kbps = -1, second_kbps = -1;  /* the main video's; the USB camera's own stream's */
 
-static void count_video(int n) {
+#define AUDIO_PT 98     /* Waybeam's Opus (the microphone, in the video's own stream): never protected */
+#define THERMAL_PT 99   /* the USB camera's own H.265 (its own port): never protected */
+
+/* One RTP packet (its first bytes, n of its payload): the two cameras apart (bench 2.1.51: both in one number, and
+ * the station said «втрачається 54 %» with nothing lost). The microphone is no video. */
+static void count_video(const uint8_t *rtp, int n) {
+    int pt = n >= 2 ? rtp[1] & 0x7F : 0;
+    if (pt == AUDIO_PT) return;
     pthread_mutex_lock(&video_lock);
-    video_bytes += (uint64_t)n;
+    if (pt == THERMAL_PT) second_bytes += (uint64_t)n;
+    else video_bytes += (uint64_t)n;
     pthread_mutex_unlock(&video_lock);
 }
 
 static void update_video_kbps(void) {
-    static uint64_t last = 0;
+    static uint64_t last = 0, last2 = 0;
     static int64_t last_ms = -1;
     int64_t now = now_ms();
     pthread_mutex_lock(&video_lock);
-    uint64_t bytes = video_bytes;
+    uint64_t bytes = video_bytes, bytes2 = second_bytes;
     pthread_mutex_unlock(&video_lock);
-    if (last_ms >= 0 && now > last_ms) video_kbps = (int)((bytes - last) * 8 / (uint64_t)(now - last_ms));
+    if (last_ms >= 0 && now > last_ms) {
+        video_kbps = (int)((bytes - last) * 8 / (uint64_t)(now - last_ms));
+        second_kbps = (int)((bytes2 - last2) * 8 / (uint64_t)(now - last_ms));
+    }
     last = bytes;
+    last2 = bytes2;
     last_ms = now;
 }
 
@@ -1023,7 +1089,8 @@ static void read_metrics(void) {
     }
     update_video_kbps();
     if (!ok && fec_sock >= 0 && video_kbps >= 0) {
-        used = (size_t)snprintf(kept, sizeof kept, "venc0_bitrate_kbps %d\n", video_kbps);
+        used = (size_t)snprintf(kept, sizeof kept, "venc0_bitrate_kbps %d\nvenc1_bitrate_kbps %d\n", video_kbps,
+                                second_kbps);
         ok = 1;
     }
     read_real_fps();
@@ -1234,12 +1301,35 @@ static void read_usb_pic(void) {
     if (!enc_host[0]) return;
     int status = http_get(enc_host, enc_port, "/api/v1/pip", buf, sizeof buf, 1000, &body);
     if (status == 200) {
-        const char *st = strstr(body, "\"stream\":{");
+        const char *st = strstr(body, "\"stream\":{"), *preset = strstr(body, "\"preset\":");
+        int level = strstr(body, "\"level\":") ? json_int_after(body, "\"level\":") : TH_LEVEL_TOP;
+        int full = 0, step = 0;
         usb_th_on = json_true_after(st, "\"on\"");
         usb_th_kbps = usb_th_on ? json_int_after(st, "\"kbps\"") : 0;
         usb_th_paused = usb_th_on && json_true_after(st, "\"paused\"");
+        if (preset) preset += strspn(preset + 9, " \"") + 9;  /* its value: auto, k2560… */
+        /* What it can use at its best: the firmware says it («full»), else by its preset and its picture. */
+        int is_auto = preset && !strncmp(preset, "auto\"", 5);
+        if (strstr(body, "\"full\":")) {
+            full = json_int_after(body, "\"full\":");
+        } else if (preset && sscanf(preset, "k%d", &step) == 1) {
+            full = step;
+        } else if (usb_th_kbps > 0 && level > 0) {
+            int most = json_int_after(body, "\"amax\":"), w = json_int_after(body, "\"width\":");
+            int h = json_int_after(body, "\"height\":"), f = json_int_after(body, "\"fps\":");
+            full = !is_auto ? usb_th_kbps : most > 0 ? most : usb_th_kbps << (TH_LEVEL_TOP - (level > 3 ? 3 : level));
+            if (is_auto && w > 0 && h > 0 && w <= 8192 && h <= 8192) {
+                int need = (int)((int64_t)w * h * (f <= 0 || f > 30 ? 25 : f) * 3 / 10 / 1024);
+                if (need < 350) need = 350;
+                if (full > need) full = need;
+            }
+        }
+        if (full > 0) pip_full = full;
+        pip_auto = is_auto;
+        pip_cap_ok = strstr(body, "\"cap\":") != NULL;
+        pip_there = json_true_after(body, "\"present\"");
     }
-    else if (status == 404) usb_th_on = usb_th_kbps = usb_th_paused = 0;
+    else if (status == 404) usb_th_on = usb_th_kbps = usb_th_paused = pip_there = pip_cap_ok = pip_full = 0;
 }
 
 static void *health_loop(void *unused) {
@@ -1264,8 +1354,6 @@ static void *health_loop(void *unused) {
 #define FEC_FLOWS 4
 #define FEC_GROUP_MS 40 /* a group with no new packet this long is closed (its spares go out) */
 #define ZT_PORT 9993    /* ZeroTier's own UDP: never taken for video */
-#define AUDIO_PT 98     /* Waybeam's Opus (the microphone, in the video's own stream): never protected */
-#define THERMAL_PT 99   /* the thermal camera's own H.265 (in the video's own stream): never protected */
 
 static uint8_t gf_exp[512], gf_log[256], gf_mul[256][256];
 static uint32_t fec_data = 0, fec_spares = 0;
@@ -1546,12 +1634,13 @@ static void watch_drain(void) {
         if (got <= 0) return;
         for (int i = 0; i < got; i++) {
             int n = (int)m[i].msg_len;
-            if (fec_test_port) { count_video(n); continue; }
+            if (fec_test_port) { count_video(head[i], n); continue; }
             if (from[i].sll_pkttype != PACKET_OUTGOING) continue;
             int v6 = ntohs(from[i].sll_protocol) == ETH_P_IPV6;
             if (!v6 && ntohs(from[i].sll_protocol) != ETH_P_IP) continue;
             int len = udp_payload(head[i], n < WATCH_HEAD ? n : WATCH_HEAD, v6);
-            if (len >= 0) count_video(len);
+            /* past the IP header (IPv6: 40 bytes, no extensions, as the filter reads it) and UDP's 8 bytes */
+            if (len >= 0) count_video(head[i] + (v6 ? 40 : (head[i][0] & 0x0F) * 4) + 8, len);
         }
         if (got < BATCH) return;
     }
@@ -1565,7 +1654,7 @@ static void fec_read(int64_t now) {
         if (fec_test_port) {
             int n = (int)recv(fec_sock, b, sizeof b, MSG_DONTWAIT);
             if (n <= 0) return;
-            count_video(n);
+            count_video(b, n);
             if (!fec_pct) continue;
             uint8_t src[16] = {127, 0, 0, 1}, dst[16] = {0};
             inet_pton(AF_INET, fec_to_host, dst);
@@ -1581,8 +1670,8 @@ static void fec_read(int64_t now) {
         if (!v6 && ntohs(from.sll_protocol) != ETH_P_IP) continue;
         int len = udp_payload(b, n, v6);
         if (len < 0) continue;
-        count_video(len);
         int ihl = v6 ? 40 : (b[0] & 0x0F) * 4;
+        count_video(b + ihl + 8, len);
         /* Kept before the spares were wanted (headers only): counted, never protected. */
         if (!fec_pct || n < ihl + 8 + len) continue;
         const uint8_t *u = b + ihl;
@@ -1946,7 +2035,7 @@ static pthread_mutex_t vp_lock = PTHREAD_MUTEX_INITIALIZER;
 static char vp_path[128] = "/etc/uhpresets.conf";
 static vpreset vp_slots[VP_OWN + 1];
 static uint32_t vp_id = 0;
-static int lim_min_k = 100, lim_max_k = 6144, lim_min_f = 10, lim_max_f = 60, lim_delay = 150, lim_react = 1;
+static int lim_max_k = 6144, lim_min_f = 10, lim_max_f = 60, lim_delay = 150, lim_react = 1;
 static char vp_text[VP_TABLE_MAX + 1];
 static int vp_dirty = 0;              /* a new table to be written to vp_path */
 static int vp_sel = 0;                /* 0 nothing, 1 «Авто», 2…10 the keys 2…9 and 0, 11 the pilot's own values */
@@ -1985,8 +2074,9 @@ static int vp_report_next(void) {
     rep_loss100 = r.loss100; rep_jitter = r.jitter; rep_ping = r.ping; rep_lost = r.lost;
     return 1;
 }
-/* What the encoder holds (as the agent set or read it), the pilot's bitrate before the spares' share. */
-static int ap_known = 0, ap_w = 0, ap_h = 0, ap_fps = 0, ap_kbps = 0, ap_enc = 0, ap_failed = 0, vp_out = 0;
+/* What the encoder holds (as the agent set or read it), the main video's bitrate before the spares' share; ap_ch: the whole
+ * channel's («Авто»'s rate: camera 2's part in it too). */
+static int ap_known = 0, ap_w = 0, ap_h = 0, ap_fps = 0, ap_kbps = 0, ap_ch = 0, ap_enc = 0, ap_failed = 0, vp_out = 0;
 /* The picture size Waybeam runs with is known (read from it, or set by us). video0.size is NOT one of Waybeam's live
  * keys: every write of it, even of the same size, makes Waybeam start itself again (fork+exec), and a restart can
  * wedge the camera's MI pipeline (vpe/vif/venc in D state → watchdog reset; seen 2026-12-09 on the SSC30KQ, and
@@ -1997,7 +2087,7 @@ static int ap_size_known = 0;
 static int ap_qp = -1;  /* video0.max_qp as the agent set it (-1 not yet) */
 static int share_pct = 0;
 /* «Авто»: its bitrate/frames, the reason of its last step (codes the station turns into words), the trend. */
-static int au_on = 0, au_kbps = 0, au_fps = 0, au_bad = 0, au_good = 0, au_reason = 0, au_why = 0, au_trend = 0;
+static int au_on = 0, au_fps = 0, au_bad = 0, au_good = 0, au_reason = 0, au_why = 0, au_trend = 0;
 /* Where «Авто» starts and how fast it climbs (2.1.5 on the owner's drone, 2026-12-10: every flight began at 0.1 Mbit/s ·
  * 10 fps and took ~4 minutes to reach 3 Mbit/s). It began from what the encoder held, and the encoder keeps the last
  * rate set: the lowest after a no-station drop (LINK_OUT_MS, e.g. at «Вийти» or a lost link), then ×1.1 every 10 clean
@@ -2005,7 +2095,7 @@ static int au_on = 0, au_kbps = 0, au_fps = 0, au_bad = 0, au_good = 0, au_reaso
  * than the middle of its limits, and climbs quickly while the link stays clean (au_fast): ×2 each clean second up to
  * that proven rate (after a start or a drop), ×1.25 every 2 clean seconds above it; the first bad second ends the quick
  * climb (the usual rules from then on). The drop to the lowest without the station stays. */
-static int au_good_k = 0, au_good_f = 0, au_fast = 0, au_target = 0;
+static int au_good_f = 0, au_fast = 0, au_target = 0;
 #define AU_FAST_TO_TARGET 2.0  /* up to the proven rate: ×2 each clean second */
 #define AU_FAST_BEYOND 1.25    /* above it (or none proven yet): ×1.25 every 2 clean seconds */
 /* Short outages (owner 2026-12-11, Starlink proposal 6: «обрив до 1,5 с — якість не знижувати»). A satellite handover
@@ -2033,6 +2123,11 @@ static int au_clean_run = 0, au_episode_short = 0;
 #define AU_HOLD_MAX 480
 #define AU_FAIL_MEMORY 600
 #define AU_JITTER_ONLY_X 2
+/* The pilot's highest limit raised while «Авто» was held at the old one (bench 2.1.51: «Авто 2» 1,2 → «Авто 1»: minutes at
+ * the usual pace): a quick climb, ×1.25 each clean second up to the rate proven before, then the usual quick one. Its
+ * first bad second (ping, losses or uneven arrival) ends it: back to the rate before the last step at once, and the one
+ * that failed waits (au_fail_note). */
+static int au_high_was = 0, au_raise = 0, au_raise_from = 0;
 static int au_fail_k = 0, au_fail_last_k = 0, au_fail_hold = 0, au_since_fail = AU_FAIL_MEMORY;
 static int au_ep_steps = 0;  /* steps down in this bad episode: only its first names the rate that failed */
 /* The station heard, but no figures to decide by (owner 2026-12-15, «Авто на камері»: «no reports = degrade step by
@@ -2236,7 +2331,7 @@ static void vp_read_encoder(void) {
     int kbps = atoi(v);
     if (w <= 0 || h <= 0 || fps <= 0 || kbps <= 0) return;
     fps = vp_check_fps(fps, w, h);
-    ap_w = w; ap_h = h; ap_fps = fps; ap_kbps = kbps;
+    ap_w = w; ap_h = h; ap_fps = fps; ap_kbps = ap_ch = kbps;
     ap_enc = kbps < vp_floor ? vp_floor : kbps;  /* what the encoder really runs at */
     ap_known = 1;
 }
@@ -2424,6 +2519,8 @@ static int au_gate(int want) {
 static void au_good_note(void) {
     if (au_fail_k > 0 && au_kbps >= au_fail_k * AU_FAIL_NEAR) au_fail_k = 0;  /* proven good there: the gate opens */
     if (au_kbps == au_good_k && au_fps == au_good_f) return;
+    /* Held by the pilot's limit, not by the link: the rate proven before stays known. */
+    if (au_kbps < au_good_k && au_kbps >= (lim_max_k < VP_KBPS_CAP ? lim_max_k : VP_KBPS_CAP)) return;
     au_good_k = au_kbps;
     au_good_f = au_fps;
     char tmp[140];
@@ -2453,6 +2550,8 @@ static void au_start(int kbps, int fps, int w, int h) {
      * stored pair's. The sensor's own most (fps_cap_for) caps it; vp_check_fps lowers it to what it really gives. */
     au_fps = fps_ceiling(au_kbps, lim_min_f, fhigh);
     au_bad = au_good = 0;
+    au_high_was = high;
+    au_raise = au_raise_from = 0;
     au_clean_run = au_episode_short = 0;
     au_reason = AR_START; au_why = 0; au_trend = 0;
     au_fast = 1;
@@ -2500,7 +2599,7 @@ static void au_quiet_second(int kind, int w, int h) {
     au_clean_run = au_episode_short = 0;
     au_quiet_stepped = 1;
     th_outage();
-    if (usb_th_on && th_level > 0) { th_level--; au_reason = AR_SECOND_DOWN; au_why = 0; au_trend = 1; return; }
+    if (th_gives()) { th_level--; au_reason = AR_SECOND_DOWN; au_why = 0; au_trend = 1; return; }
     au_step_down(w, h);
     au_reason = kind; au_why = 0; au_trend = 1;
 }
@@ -2547,7 +2646,21 @@ static void au_second(int w, int h) {
     int needed = react[r][0];
     if (why == 4) needed *= AU_JITTER_ONLY_X;  /* uneven arrival alone: a weaker, lagging sign */
     if (au_episode_short && needed <= AU_SHORT_BAD) needed = AU_SHORT_BAD + 1;
-    if (why) au_fast = 0;  /* the quick climb ends at the first bad second */
+    if (why && au_raise && au_raise_from > 0 && au_raise_from < au_kbps) {
+        au_fail_note(au_kbps);  /* a raised limit: the link did not carry the last step, back at once */
+        au_kbps = au_raise_from;
+        au_fps = fps_ceiling(au_kbps, flow, fhigh);
+        au_ep_steps = 1;
+        au_reason = AR_DOWN; au_why = why; au_trend = 1;
+    }
+    if (why) au_fast = au_raise = 0;  /* the quick climb ends at the first bad second */
+    if (high > au_high_was && au_high_was > 0 && au_kbps >= au_high_was && !why) {
+        au_fast = au_raise = 1;
+        au_raise_from = 0;
+        au_target = au_good_k;
+    }
+    au_high_was = high;
+    if (!au_fast) au_raise = 0;
     /* The pilot may have moved the limits: inside them at once. */
     int k0 = au_kbps, f0 = au_fps;
     if (au_kbps < low) au_kbps = low;
@@ -2560,7 +2673,7 @@ static void au_second(int w, int h) {
         au_bad = 0;
         au_episode_short = 0;
         au_why = why; au_trend = 1;
-        if (usb_th_on && th_level > 0) {
+        if (th_gives()) {
             th_back = th_main = 0;
             th_level--;  /* owner decision A: the second stream gives way first, the main video stays */
             au_reason = AR_SECOND_DOWN;
@@ -2601,7 +2714,8 @@ static void au_second(int w, int h) {
         } else if (au_good >= (below ? 1 : 2)) {
             au_good = 0;
             au_good_note();  /* clean at this rate: proven */
-            int stepped = round64(au_kbps * (below ? AU_FAST_TO_TARGET : AU_FAST_BEYOND));
+            int stepped = round64(au_kbps * (below && !au_raise ? AU_FAST_TO_TARGET : AU_FAST_BEYOND));
+            au_raise_from = au_kbps;
             if (stepped <= au_kbps) stepped = au_kbps / 64 * 64 + 64;
             au_kbps = stepped < top ? stepped : top;
             au_fps = fps_ceiling(au_kbps, flow, fhigh);
@@ -2629,6 +2743,50 @@ static void au_second(int w, int h) {
         else if (held) { au_reason = AR_HOLD; au_trend = 0; }
         else { au_reason = AR_TOP; au_trend = 0; }
     }
+}
+
+/* The main video on a step by hand, camera 2 on «Авто»: the step is given whole, and camera 2 looks for what is left. It
+ * starts low, rises ×1.25 every 2 clean seconds (×2 each up to a rate it held before), and halves at EVERY bad second, the
+ * first one too, so the main video does not lose for it. A rate that failed for longer than a satellite handover waits
+ * MC_HOLD_FIRST clean seconds, twice as long each next time. */
+#define MC_START 300
+#define MC_HOLD_FIRST 30
+#define MC_HOLD_MAX 240
+static int mc_kbps = 0, mc_ok = 0, mc_good = 0, mc_clean = 0, mc_bad = 0, mc_from = 0, mc_fail = 0, mc_hold = 0;
+
+static void mc_start(int full, int has_cap) {
+    mc_kbps = has_cap || full <= 0 ? MC_START : full / 4;
+    if (full > 0 && mc_kbps > full) mc_kbps = full;
+    if (mc_kbps < TH_LEAST) mc_kbps = TH_LEAST;
+    mc_ok = mc_good = mc_clean = mc_bad = mc_from = mc_fail = mc_hold = 0;
+}
+
+static void mc_second(int full) {
+    int bad = rep_lost || rep_loss100 >= 200 || (rep_ping >= 0 && rep_ping > lim_delay) || rep_jitter >= 30;
+    int good = !bad && rep_loss100 < 50 && rep_jitter < 15 && (rep_ping < 0 || rep_ping * 10 < lim_delay * 8);
+    if (full > 0 && mc_kbps > full) mc_kbps = full;
+    if (bad) {
+        if (mc_bad++ == 0) mc_from = mc_kbps;
+        if (mc_bad == AU_SHORT_BAD + 1) {
+            mc_hold = mc_hold ? (mc_hold * 2 < MC_HOLD_MAX ? mc_hold * 2 : MC_HOLD_MAX) : MC_HOLD_FIRST;
+            mc_fail = mc_from;
+            if (mc_ok >= mc_fail) mc_ok = mc_fail / 2;
+        }
+        mc_good = mc_clean = 0;
+        mc_kbps = mc_kbps / 2 > TH_LEAST ? mc_kbps / 2 : TH_LEAST;
+        return;
+    }
+    if (!good) { mc_good = 0; return; }
+    mc_bad = 0;
+    mc_clean++;
+    if (mc_fail && mc_clean >= mc_hold) mc_fail = 0;
+    if (++mc_good < (mc_kbps < mc_ok ? 1 : 2)) return;
+    mc_good = 0;
+    if (mc_kbps > mc_ok) mc_ok = mc_kbps;
+    int next = mc_kbps < mc_ok ? (mc_kbps * 2 < mc_ok ? mc_kbps * 2 : mc_ok) : mc_kbps * 5 / 4;
+    if (mc_fail && next > mc_fail * 9 / 10) next = mc_fail * 9 / 10;
+    if (full > 0 && next > full) next = full;
+    if (next > mc_kbps) mc_kbps = next;
 }
 
 /* The spares' real share of what the camera sends (a frame of few packets gets relatively more), in %. */
@@ -2734,6 +2892,8 @@ static void *vp_loop(void *unused) {
     int waited = 0, got_second = 0;  /* ticks with no new numbered second (rep_numbered); one came in this tick */
     int was_sel = 0;
     int64_t read_ms = -10000, floor_ms = 0;
+    int mc_main = 0, main_was = 0;          /* the step camera 2 was started beside (0 none); the encoder's higher rate… */
+    int64_t main_ms = 0, pip_bad_ms = -1000;  /* …until TH_HOLD_MS after this; camera 2's last refusal */
     for (;;) {
         usleep(100 * 1000);
         int64_t now = now_ms();
@@ -2760,6 +2920,11 @@ static void *vp_loop(void *unused) {
         usb_own_tick(now, 1);
         if ((!ap_known || !ap_size_known) && now - read_ms > 5000) { read_ms = now; vp_read_encoder(); }
         pthread_mutex_lock(&vp_lock);
+        th_big_look(now);
+        if (th_big && pip_auto) {  /* on the full screen it does not give way: th_split takes from the main video */
+            th_level = TH_LEVEL_TOP;
+            th_back = th_main = 0;
+        }
         int second = now >= next_second;
         if (second) next_second = now + 1000;
         if (second && now - floor_ms >= 10000) {
@@ -2770,7 +2935,7 @@ static void *vp_loop(void *unused) {
         }
         int w = 0, h = 0, fps = 0, kbps = 0;
         if (sel == 1) {
-            if (!au_on || was_sel != 1) au_start(ap_known ? ap_kbps : 0, ap_known ? ap_fps : 0, ap_w, ap_h);
+            if (!au_on || was_sel != 1) au_start(ap_known ? ap_ch : 0, ap_known ? ap_fps : 0, ap_w, ap_h);
             int fhigh = lim_max_f < fps_cap_for(ap_w, ap_h) ? lim_max_f : fps_cap_for(ap_w, ap_h);
             if (out) {
                 /* No station (owner «1 А»): the lowest bitrate at once, climbing back the usual way later. */
@@ -2832,8 +2997,22 @@ static void *vp_loop(void *unused) {
                 }
             }
             kbps = au_kbps; fps = au_fps;  /* the picture size stays */
+            mc_main = 0;
         } else {
             au_on = 0;
+            if (!usb_th_on || !pip_auto || out || !vp_slots[sel].ok) {
+                mc_main = 0;
+            } else if (!mc_main || vp_slots[sel].kbps > mc_main) {
+                mc_start(pip_full, pip_cap_ok);
+                mc_main = vp_slots[sel].kbps;
+            } else {
+                mc_main = vp_slots[sel].kbps;
+                if (now >= skip_until && rep_valid) {  /* no figures: no climb */
+                    if (rep_numbered) while (vp_report_next()) mc_second(pip_full);
+                    else if (second && rep_count != seen) mc_second(pip_full);
+                }
+            }
+            if (second) seen = rep_count;
             rep_q_n = 0;
             pause_until = 0;  /* a preset by hand: never paused */
             th_level = out ? 0 : TH_LEVEL_TOP;  /* a preset by hand: the second stream as chosen, at its least only without the station */
@@ -2853,6 +3032,58 @@ static void *vp_loop(void *unused) {
         was_sel = sel;
         vp_out = out;
         pthread_mutex_unlock(&vp_lock);
+        if (second) share_pct = vp_share();
+        int ch = (int)((int64_t)kbps * (100 - share_pct) / 100), enc = ch;
+        if (kbps && (usb_th_on || (pip_there && pip_cap_ok))) {
+            /* Camera 2's part (see th_split), told to it before its stream starts too, so it never starts with a burst. */
+            int full = pip_full, is_auto = pip_auto, has_cap = pip_cap_ok, level, cap = 0, split = sel == 1 && is_auto;
+            int least = ch / 2;  /* the main video's, whatever camera 2 carries by hand */
+            if (th_big && least > TH_MAIN_SMALL) least = TH_MAIN_SMALL;
+            th_share = split || full <= 0 ? th_split(ch, th_big, full) : full;
+            if (split && !has_cap && full > 0) th_share = full >> (TH_LEVEL_TOP - th_fit(th_share, full));
+            if (sel == 1) {
+                cap = th_share >> (TH_LEVEL_TOP - th_level);
+                level = is_auto && !has_cap && th_level ? th_fit(cap, full) : th_level;
+                if (th_level == 0) cap = TH_LEAST;
+            } else {
+                cap = mc_main ? mc_kbps : MC_START;
+                level = is_auto && !has_cap && mc_main ? (cap <= TH_LEAST ? 0 : th_fit(cap, full)) : TH_LEVEL_TOP;
+            }
+            if (cap < TH_LEAST) cap = TH_LEAST;
+            if (out) { cap = TH_LEAST; level = 0; }
+            if (has_cap && is_auto) level = TH_LEVEL_TOP;  /* the cap says it all: the picture keeps its size */
+            int due = th_sent < 0 || now - th_sent_ms >= 5000;  /* said again: the firmware forgets it (its restart, 15 s) */
+            if (has_cap && split && usb_th_on) {
+                int main_now = now - main_ms < TH_HOLD_MS && main_was > ap_enc ? main_was : ap_enc;
+                cap = th_cap_next(cap, th_cap, ch - main_now, full, due);
+            }
+            if (!has_cap) cap = 0;
+            if ((due || level != th_sent || cap != th_cap) && now - pip_bad_ms >= 1000) {
+                char path[48], *body;
+                static char tb[2048];
+                if (cap) snprintf(path, sizeof path, "/api/v1/pip?level=%d&cap=%d", level, cap);
+                else snprintf(path, sizeof path, "/api/v1/pip?level=%d", level);
+                if (http_get(enc_host, enc_port, path, tb, sizeof tb, 1000, &body) == 200) {
+                    if (cap < th_cap) { th_cap_was = th_cap; th_cap_ms = now; }
+                    th_sent = level;
+                    th_cap = cap;
+                    th_sent_ms = now;
+                } else {
+                    pip_bad_ms = now;
+                }
+            }
+            if (sel == 1 && usb_th_on) {
+                enc = ch - th_share;
+                if (has_cap && is_auto) {  /* up only into what camera 2 has really left */
+                    int two = now - th_cap_ms < TH_HOLD_MS && th_cap_was > th_cap ? th_cap_was : th_cap;
+                    if (enc > ch - two) enc = ch - two;
+                }
+                if (enc < least) enc = least;
+            }
+        } else {
+            th_sent = -1;
+            th_cap = th_cap_was = th_share = 0;
+        }
         if (st_pause) {
             vp_station_pause(1, now);
             continue;  /* nothing to the paused encoder: the preset is applied when the video is back */
@@ -2861,22 +3092,12 @@ static void *vp_loop(void *unused) {
         if ((now < pause_until) != vp_paused) vp_pause_set(now < pause_until, 0);  /* a refusal: again in 100 ms */
         if (second && !vp_paused) fps_watch();  /* a paused (resting) video's frames say nothing */
         if (!kbps) continue;  /* an empty slot: the encoder keeps what it has */
-        if (second) share_pct = vp_share();
-        int enc = (int)((int64_t)kbps * (100 - share_pct) / 100);
-        if (usb_th_on) {
-            /* the second stream's budget at its full level comes out of the link's (see usb_th_on) */
-            if (th_sent == TH_LEVEL_TOP && !usb_th_paused && usb_th_kbps > 0) th_top_kbps = usb_th_kbps;
-            enc -= th_top_kbps ? th_top_kbps : usb_th_kbps;
-            if (enc < kbps / 2) enc = kbps / 2;  /* the main video keeps at least half of the link, whatever it carries */
+        int mine = share_pct ? (int)((int64_t)enc * 100 / (100 - share_pct)) : enc;  /* the main video's own, as it is told */
+        if (enc == ch) mine = kbps;
+        if (sel == 1) {  /* the frames go with what the main video really gets */
+            int c = fps_ceiling(mine, lim_min_f, fps);
+            if (fps > c) fps = c;
         }
-        if (second && usb_th_on && (th_level != th_sent || now - th_sent_ms >= 5000)) {
-            /* the level to Waybeam (again every 5 s: it forgets it when it starts again) */
-            char path[40], *body;
-            static char tb[2048];
-            snprintf(path, sizeof path, "/api/v1/pip?level=%d", th_level);
-            if (http_get(enc_host, enc_port, path, tb, sizeof tb, 1000, &body) == 200) { th_sent = th_level; th_sent_ms = now; }
-        }
-        if (!usb_th_on) th_sent = -1, th_top_kbps = 0;
         if (enc < vp_floor) enc = vp_floor;  /* the encoder gives no less (see VP_ENC_FLOOR_OLD) */
         char v[32];
         int ok = 1, idr = 0;
@@ -2903,6 +3124,7 @@ static void *vp_loop(void *unused) {
         if (ok && (!ap_known || enc != ap_enc)) {
             snprintf(v, sizeof v, "%d", enc);
             if (enc_set("video0.bitrate", v)) {
+                if (enc < ap_enc) { main_was = ap_enc; main_ms = now_ms(); }
                 ap_enc = enc;
                 if (enc < VP_ENC_FLOOR_OLD) {
                     /* Our Waybeam notes a refused low rate before it answers: then it runs at the old floor. */
@@ -2912,7 +3134,8 @@ static void *vp_loop(void *unused) {
             } else ok = 0;
         }
         if (ok) {
-            ap_kbps = kbps;
+            ap_kbps = mine;
+            ap_ch = kbps;
             ap_known = 1;
             if (idr) {
                 char *body;
@@ -2936,6 +3159,7 @@ static void vp_request(const uint8_t *v, int count, int64_t now) {
     pthread_mutex_lock(&vp_lock);
     vp_sel = sel;
     vp_heard_ms = now;
+    th_big_heard_ms = flags & 8 ? now : -1;  /* bit 3: camera 2 is on the pilot's full screen (never kept) */
     rep_valid = flags & 1;
     rep_numbered = (flags & 4) != 0;
     if (!rep_valid) {

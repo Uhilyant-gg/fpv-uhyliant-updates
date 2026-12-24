@@ -780,11 +780,6 @@ class VideoPresetsRuntime(QObject):
         state = self._link.state()
         return {"fresh": state["fresh"], "text": link_text(state)}
 
-    @Property(int, notify=changed)
-    def linkCeilingKbps(self):
-        """What the link carried at most before losses began (the station's own measurement), 0 = not known."""
-        return int(self._link.state().get("ceiling") or 0)
-
     @Property(str, notify=changed)
     def activeKey(self):
         return self._camera().get("active", "") if self._device_id() else ""
@@ -1124,7 +1119,7 @@ class VideoPresetsRuntime(QObject):
     def fecMode(self):
         """«Захист від втрат» now: the active preset's, «Авто»'s own in the «Авто» mode."""
         if self.auto:
-            return self._limits()["fec"]  # «Авто»: its own choice, kept with its limits
+            return self._active_limits()["fec"]  # «Авто 1» / «Авто 2»: its own choice, kept with its limits
         key = self.activeKey
         preset = self._preset(key) if key else None
         return (preset or {}).get("fec", "auto")

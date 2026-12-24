@@ -610,6 +610,10 @@ try {
 # The installed scripts' version: an older install (before the group's lobby) is set up again (one «Так»).
 SCRIPT_VERSION = hashlib.sha256((ELEVATED_SCRIPT + APPLY_SCRIPT).encode("utf-8")).hexdigest()[:16]
 
+# Hubs set up by these versions work exactly as this one's: only the one-time installer's own checks changed since (2.1.48:
+# work/school Windows accounts). Counting them «absent» showed «WireGuard ще не налаштовано» over a live tunnel.
+COMPATIBLE_VERSIONS = frozenset({SCRIPT_VERSION, "af9abfb69be3e47e"})
+
 SERVER_SETUP_TEXT = (
     "На ПК сервера групи WireGuard ще не налаштовано: там з’явився запит Windows — його треба один раз погодити"
     " («Так»). Далі дрони цієї станції літатимуть через інтернет самі."
@@ -641,7 +645,7 @@ class WindowsHub:
         return (
             (self._program / "WireGuard" / "wireguard.exe").is_file()
             and (self._request / "hub.pub").is_file()
-            and self.version() == SCRIPT_VERSION
+            and self.version() in COMPATIBLE_VERSIONS
         )
 
     def version(self) -> str:

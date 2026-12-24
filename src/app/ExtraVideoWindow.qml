@@ -26,9 +26,13 @@ Item {
  signal picked(real fx, real fy)
  // Main says when a right click may capture (not read-only, «Захват цілі» on, the OSD not being arranged).
  property bool pickAllowed: false
- // The picture's own item (the recording copies it into the window's place while it is swapped onto the big screen;
- // the target's frame and zoom window draw over it while it is the big view) and its wheel zoom.
+ // The picture's own item (the target's frame and zoom window draw over it while it is the big view) and its wheel zoom.
  readonly property Item videoItem: out
+ // For the recording and the broadcast (RecordComposite.qml): the window's picture with what is written on it, without
+ // the frame and its buttons; what is on the big screen while swapped (the video or the map); camera 2's window or not.
+ readonly property Item recordItem: content
+ readonly property Item bigItem: isMap ? mapContent : out
+ readonly property bool second: win.streamKind === "thermal"
  readonly property Item zoomItem: outZoom
  // The window itself on the flight screen (this item fills the whole area): what the zoom window sticks to.
  readonly property Item box: frame
@@ -109,91 +113,6 @@ Item {
  // Moving the picture to another display: the player is re-opened there once.
  onDetachedChanged: { livePlayer.stop(); livePlayer.videoOutput = detached ? detachedOut : out; if (root.live && root.win.url) livePlayer.play(); Qt.callLater(fitToPicture) }
 
- Rectangle { // backdrop behind the small picture
-  visible: !root.detached && !root.fullscreen && !root.shownAsMain
-  x: frame.x; y: frame.y; width: frame.width; height: frame.height
-  radius: 0; color: "black"; z: root.baseZ  // square: flush in the corner, no slit (owner 2026-12-10)
- }
- // A click or the wheel inside the window stays in it (owner, 2.1.0: a right click on the map also opened «Зона»
- // on the main video below). It lies under the window's own content: the map, the picture and the buttons get
- // the mouse first; whatever they leave ends here instead of on the main video.
- MouseArea {
-  objectName: "extraWindowCatch" + root.slot
-  visible: root.win.open === true && !root.detached && !root.shownAsMain
-  x: frame.x; y: frame.y; width: frame.width; height: frame.height
-  z: root.fullscreen ? 59.5 : root.baseZ
-  acceptedButtons: Qt.AllButtons
-  onWheel: function(wheel) { wheel.accepted = true }
- }
- Rectangle { // full screen hides the main video completely, even before the first frame
-  visible: root.fullscreen && !root.detached
-  anchors.fill: parent
-  color: "black"
-  z: 59
- }
- Loader {
-  id: mapContent
-  objectName: "extraMap" + root.slot
-  active: root.isMap && root.win.open === true
-  // Made over several frames (2.1.2, 2026-12-09: the screen stood ~420 ms at every flight start while the map the
-  // pilot had open last time was made at once, inside the camera's choice).
-  asynchronous: true
-  // In its own Windows window the map moves there (the map itself stays, nothing is reloaded).
-  parent: root.detached ? detachedWindow.contentItem : (root.shownAsMain && !root.fullscreen ? root.parent : root)
-  readonly property bool big: root.fullscreen || root.shownAsMain
-  x: root.detached || big ? 0 : frame.x
-  y: root.detached || big ? 0 : frame.y
-  width: root.detached ? detachedWindow.width : (big ? root.width : frame.width)
-  height: root.detached ? detachedWindow.height : (big ? root.height : frame.height)
-  z: root.fullscreen ? 60 : (root.shownAsMain ? 1 : root.baseZ + 1)
-  // The map's own buttons too show only under the mouse, like the window's (or while its points are open).
-  sourceComponent: Component { FlightMap { controlsShown: tools.running || (root.detached && detachedHover.hovered) } }
- }
- VideoOutput {
-  id: out
-  // On the big screen the stream lies over the black background and under the OSD (z 2).
-  parent: root.shownAsMain && !root.fullscreen ? root.parent : root
-  objectName: "extraVideoOutput" + root.slot
-  readonly property bool big: root.fullscreen || root.shownAsMain
-  visible: !root.detached && !root.isMap  // a map window shows only the map
-  x: big ? 0 : frame.x
-  y: big ? 0 : frame.y
-  width: big ? root.width : frame.width
-  height: big ? root.height : frame.height
-  z: root.fullscreen ? 60 : (root.shownAsMain ? 1 : root.baseZ + 1)
-  // How the pilot wants this stream shown: fit or fill (the button by the number), and its picture
-  // settings (brightness, contrast...: the stream's ⚙), drawn on the graphics card.
-  fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-  layer.enabled: root.picture.antifog === true || root.pcPicture || outZoom.zoomed || (station.videoSharpen === true && !root.isMap)
-  layer.textureSize: outZoom.layerSize
-  layer.smooth: true
-  layer.effect: PictureEffect { settings: root.picture; zoom: outZoom.rect; sourceSize: outZoom.layerSize }
-  clip: true
-  // The mouse wheel zooms this window's picture, towards the cursor (owner, 2026-12-03).
-  VideoZoom {
-   id: outZoom; objectName: "extraVideoZoom" + root.slot; visible: !root.isMap
-   // On the big screen in place of the main video (swapped): a right click captures here, as on the main video.
-   pickEnabled: root.pickAllowed && root.shownAsMain && !root.fullscreen
-   onPicked: function(fx, fy) { root.picked(fx, fy) }
-   // A stream's zoom is remembered with the session (owner, 2026-12-08) and comes back with the window.
-   onTargetFactorChanged: zoomSave.restart()
-   onRxChanged: zoomSave.restart()
-   onRyChanged: zoomSave.restart()
-   Timer { id: zoomSave; interval: 500; onTriggered: if (root.win.open === true && !root.isMap) extraWindows.setWindowZoom(root.slot, outZoom.targetFactor, outZoom.rx, outZoom.ry) }
-  }
- }
- Image { // setting up the flight screen: the still picture in place of the stream
-  id: still
-  objectName: "extraSetupPicture" + root.slot
-  parent: out.parent
-  visible: extraWindows.demo && !root.isMap && !root.detached && root.win.open === true
-  x: out.x; y: out.y; width: out.width; height: out.height; z: out.z
-  source: visible ? (root.win.streamKind === "thermal" ? "setup-field-thermal.jpg" : "setup-field.jpg") : ""
-  asynchronous: true
-  fillMode: (root.win.display || {}).fill ? Image.PreserveAspectCrop : Image.PreserveAspectFit
-  layer.enabled: visible && (root.picture.antifog === true || root.pcPicture)
-  layer.effect: PictureEffect { settings: root.picture }
- }
  // No picture: the player waits for it, or camera 2 cannot send it at all and says why (the player counts as playing
  // then, the window was only black).
  readonly property string why: root.win.why || ""
@@ -201,65 +120,163 @@ Item {
   color: root.fg; font.bold: true
   horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
  }
- WhyText {
-  objectName: "extraNoPicture" + root.slot
-  readonly property bool big: root.fullscreen || root.shownAsMain
-  width: Math.min(implicitWidth, Math.max(80, Math.min(520, (big ? root.width : frame.width) - 24)))
-  visible: !root.isMap && !root.detached && (root.whyShown !== "" || !root.playing)
-  x: root.fullscreen || root.shownAsMain ? (root.width - width) / 2 : frame.x + (frame.width - width) / 2
-  y: root.fullscreen || root.shownAsMain ? (root.height - height) / 2 : frame.y + (frame.height - height) / 2
-  z: root.fullscreen ? 61 : root.baseZ + 2
-  text: root.whyShown !== "" ? root.whyShown : "немає сигналу · відновлюю"
- }
- Rectangle { // the last picture of a stream that stands still
-  objectName: "extraFrozen" + root.slot
-  parent: out.parent
-  visible: root.frozen && !root.detached
-  x: out.x; y: out.y; width: out.width; height: out.height; z: out.z + 0.5
-  color: "#a0000000"
- }
+ // Everything the window shows, apart from the frame with the buttons: what the recording copies.
+ Item {
+  id: content
+  anchors.fill: parent
+  Rectangle { // backdrop behind the small picture
+   visible: !root.detached && !root.fullscreen && !root.shownAsMain
+   x: frame.x; y: frame.y; width: frame.width; height: frame.height
+   radius: 0; color: "black"; z: root.baseZ  // square: flush in the corner, no slit (owner 2026-12-10)
+  }
+  // A click or the wheel inside the window stays in it (owner, 2.1.0: a right click on the map also opened «Зона»
+  // on the main video below). It lies under the window's own content: the map, the picture and the buttons get
+  // the mouse first; whatever they leave ends here instead of on the main video.
+  MouseArea {
+   objectName: "extraWindowCatch" + root.slot
+   visible: root.win.open === true && !root.detached && !root.shownAsMain
+   x: frame.x; y: frame.y; width: frame.width; height: frame.height
+   z: root.fullscreen ? 59.5 : root.baseZ
+   acceptedButtons: Qt.AllButtons
+   onWheel: function(wheel) { wheel.accepted = true }
+  }
+  Rectangle { // full screen hides the main video completely, even before the first frame
+   visible: root.fullscreen && !root.detached
+   anchors.fill: parent
+   color: "black"
+   z: 59
+  }
+  Loader {
+   id: mapContent
+   objectName: "extraMap" + root.slot
+   active: root.isMap && root.win.open === true
+   // Made over several frames (2.1.2, 2026-12-09: the screen stood ~420 ms at every flight start while the map the
+   // pilot had open last time was made at once, inside the camera's choice).
+   asynchronous: true
+   // In its own Windows window the map moves there (the map itself stays, nothing is reloaded).
+   parent: root.detached ? detachedWindow.contentItem : (root.shownAsMain && !root.fullscreen ? root.parent : content)
+   readonly property bool big: root.fullscreen || root.shownAsMain
+   x: root.detached || big ? 0 : frame.x
+   y: root.detached || big ? 0 : frame.y
+   width: root.detached ? detachedWindow.width : (big ? root.width : frame.width)
+   height: root.detached ? detachedWindow.height : (big ? root.height : frame.height)
+   z: root.fullscreen ? 60 : (root.shownAsMain ? 1 : root.baseZ + 1)
+   // The map's own buttons too show only under the mouse, like the window's (or while its points are open).
+   sourceComponent: Component { FlightMap { controlsShown: tools.running || (root.detached && detachedHover.hovered); chromeParent: mapChrome } }
+  }
+  VideoOutput {
+   id: out
+   // On the big screen the stream lies over the black background and under the OSD (z 2).
+   parent: root.shownAsMain && !root.fullscreen ? root.parent : content
+   objectName: "extraVideoOutput" + root.slot
+   readonly property bool big: root.fullscreen || root.shownAsMain
+   visible: !root.detached && !root.isMap  // a map window shows only the map
+   x: big ? 0 : frame.x
+   y: big ? 0 : frame.y
+   width: big ? root.width : frame.width
+   height: big ? root.height : frame.height
+   z: root.fullscreen ? 60 : (root.shownAsMain ? 1 : root.baseZ + 1)
+   // How the pilot wants this stream shown: fit or fill (the button by the number), and its picture
+   // settings (brightness, contrast...: the stream's ⚙), drawn on the graphics card.
+   fillMode: (root.win.display || {}).fill ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
+   layer.enabled: root.picture.antifog === true || root.pcPicture || outZoom.zoomed || (station.videoSharpen === true && !root.isMap)
+   layer.textureSize: outZoom.layerSize
+   layer.smooth: true
+   layer.effect: PictureEffect { settings: root.picture; zoom: outZoom.rect; sourceSize: outZoom.layerSize }
+   clip: true
+   // The mouse wheel zooms this window's picture, towards the cursor (owner, 2026-12-03).
+   VideoZoom {
+    id: outZoom; objectName: "extraVideoZoom" + root.slot; visible: !root.isMap
+    // On the big screen in place of the main video (swapped): a right click captures here, as on the main video.
+    pickEnabled: root.pickAllowed && root.shownAsMain && !root.fullscreen
+    onPicked: function(fx, fy) { root.picked(fx, fy) }
+    // A stream's zoom is remembered with the session (owner, 2026-12-08) and comes back with the window.
+    onTargetFactorChanged: zoomSave.restart()
+    onRxChanged: zoomSave.restart()
+    onRyChanged: zoomSave.restart()
+    Timer { id: zoomSave; interval: 500; onTriggered: if (root.win.open === true && !root.isMap) extraWindows.setWindowZoom(root.slot, outZoom.targetFactor, outZoom.rx, outZoom.ry) }
+   }
+  }
+  Image { // setting up the flight screen: the still picture in place of the stream
+   id: still
+   objectName: "extraSetupPicture" + root.slot
+   parent: out.parent
+   visible: extraWindows.demo && !root.isMap && !root.detached && root.win.open === true
+   x: out.x; y: out.y; width: out.width; height: out.height; z: out.z
+   source: visible ? (root.win.streamKind === "thermal" ? "setup-field-thermal.jpg" : "setup-field.jpg") : ""
+   asynchronous: true
+   fillMode: (root.win.display || {}).fill ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+   layer.enabled: visible && (root.picture.antifog === true || root.pcPicture)
+   layer.effect: PictureEffect { settings: root.picture }
+  }
+  WhyText {
+   objectName: "extraNoPicture" + root.slot
+   readonly property bool big: root.fullscreen || root.shownAsMain
+   width: Math.min(implicitWidth, Math.max(80, Math.min(520, (big ? root.width : frame.width) - 24)))
+   visible: !root.isMap && !root.detached && (root.whyShown !== "" || !root.playing)
+   x: root.fullscreen || root.shownAsMain ? (root.width - width) / 2 : frame.x + (frame.width - width) / 2
+   y: root.fullscreen || root.shownAsMain ? (root.height - height) / 2 : frame.y + (frame.height - height) / 2
+   z: root.fullscreen ? 61 : root.baseZ + 2
+   text: root.whyShown !== "" ? root.whyShown : "немає сигналу · відновлюю"
+  }
+  Rectangle { // the last picture of a stream that stands still
+   objectName: "extraFrozen" + root.slot
+   parent: out.parent
+   visible: root.frozen && !root.detached
+   x: out.x; y: out.y; width: out.width; height: out.height; z: out.z + 0.5
+   color: "#a0000000"
+  }
 
- // The probable landing ring over this stream (never over the map).
- LandingAreaMarker {
-  objectName: "extraLandingMarker" + root.slot
-  visible: !root.isMap && !root.detached && root.win.open === true && available  // no prediction: no mark in the middle
-  x: root.fullscreen || root.shownAsMain ? 0 : frame.x
-  y: root.fullscreen || root.shownAsMain ? 0 : frame.y
-  width: root.fullscreen || root.shownAsMain ? root.width : frame.width
-  height: root.fullscreen || root.shownAsMain ? root.height : frame.height
-  z: root.fullscreen ? 61.6 : root.baseZ + 2.6
-  active: !root.isMap && root.win.open === true && root.playing && root.whyShown === ""
-  prediction: typeof landingZoneRuntime !== "undefined" && landingZoneRuntime ? landingZoneRuntime.prediction : ({})
-  heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.fields.heading) : NaN
-  scaleFactor: Math.max(0.6, Math.min(1.2, width / 900))
- }
+  // The probable landing ring over this stream (never over the map).
+  LandingAreaMarker {
+   objectName: "extraLandingMarker" + root.slot
+   visible: !root.isMap && !root.detached && root.win.open === true && available  // no prediction: no mark in the middle
+   x: root.fullscreen || root.shownAsMain ? 0 : frame.x
+   y: root.fullscreen || root.shownAsMain ? 0 : frame.y
+   width: root.fullscreen || root.shownAsMain ? root.width : frame.width
+   height: root.fullscreen || root.shownAsMain ? root.height : frame.height
+   z: root.fullscreen ? 61.6 : root.baseZ + 2.6
+   active: !root.isMap && root.win.open === true && root.playing && root.whyShown === ""
+   prediction: typeof landingZoneRuntime !== "undefined" && landingZoneRuntime ? landingZoneRuntime.prediction : ({})
+   heading: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? Number(telemetryRuntime.fields.heading) : NaN
+   scaleFactor: Math.max(0.6, Math.min(1.2, width / 900))
+  }
 
- // The OSD in this window, when the pilot turned it on here (same look as on the main video).
- OsdOverlay {
-  objectName: "extraOsd" + root.slot + "Overlay"
-  visible: !root.isMap && !root.detached && (root.win.display || {}).osd === true && station.osdSourceMode !== "video"
-  x: (root.fullscreen || root.shownAsMain ? 0 : frame.x) + 6
-  y: (root.fullscreen || root.shownAsMain ? 0 : frame.y) + 6
-  width: (root.fullscreen || root.shownAsMain ? root.width : frame.width) - 12
-  height: (root.fullscreen || root.shownAsMain ? root.height : frame.height) - 12
-  z: root.fullscreen ? 61.5 : root.baseZ + 2.5
-  source: station.osdSourceMode; fontColor: station.osdFontColor; osdStyle: station.osdStyle || "classic"; outline: station.osdOutline || station.osdFontColor === "auto"
-  thresholds: station.alertThresholds
-  fcActive: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.active : false
-  fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0
-  fcScreen: typeof fcOsd !== "undefined" && fcOsd ? fcOsd : null
-  fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
-  fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
-  fcLook: station.osdFcLook
-  videoItem: extraWindows.demo ? null : out  // the controller's OSD covers this stream's picture
-  positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
-  marks: station.osdMarks
-  opacityValue: station.osdOpacity
-  scaleFactor: station.osdScale * Math.max(0.6, Math.min(1, width / 900))
-  telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? telemetryRuntime.fields : ({})
-  starlinkAvailable: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.available : false
-  starlinkStatus: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.status : ({})
-  starlinkSafety: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.safety : ({})
+  // The OSD in this window, when the pilot turned it on here (same look as on the main video).
+  OsdOverlay {
+   objectName: "extraOsd" + root.slot + "Overlay"
+   visible: !root.isMap && !root.detached && (root.win.display || {}).osd === true && station.osdSourceMode !== "video"
+   x: (root.fullscreen || root.shownAsMain ? 0 : frame.x) + 6
+   y: (root.fullscreen || root.shownAsMain ? 0 : frame.y) + 6
+   width: (root.fullscreen || root.shownAsMain ? root.width : frame.width) - 12
+   height: (root.fullscreen || root.shownAsMain ? root.height : frame.height) - 12
+   z: root.fullscreen ? 61.5 : root.baseZ + 2.5
+   source: station.osdSourceMode; fontColor: station.osdFontColor; osdStyle: station.osdStyle || "classic"; outline: station.osdOutline || station.osdFontColor === "auto"
+   thresholds: station.alertThresholds
+   fcActive: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.active : false
+   fcFrame: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.frame : 0
+   fcScreen: typeof fcOsd !== "undefined" && fcOsd ? fcOsd : null
+   fcColumns: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.columns : 30
+   fcRows: typeof fcOsd !== "undefined" && fcOsd ? fcOsd.rows : 16
+   fcLook: station.osdFcLook
+   videoItem: extraWindows.demo ? null : out  // the controller's OSD covers this stream's picture
+   positions: station.osdElements; enabledElements: station.osdEnabledElements; corner: station.osdPosition
+   marks: station.osdMarks
+   opacityValue: station.osdOpacity
+   scaleFactor: station.osdScale * Math.max(0.6, Math.min(1, width / 900))
+   telemetry: typeof telemetryRuntime !== "undefined" && telemetryRuntime ? telemetryRuntime.fields : ({})
+   starlinkAvailable: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.available : false
+   starlinkStatus: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.status : ({})
+   starlinkSafety: typeof starlinkDish !== "undefined" && starlinkDish ? starlinkDish.safety : ({})
+  }
+ }
+ // The map's own buttons, points panel and notices lie over it, outside of what is recorded.
+ Item {
+  id: mapChrome
+  parent: root.detached ? detachedWindow.contentItem : (root.shownAsMain && !root.fullscreen ? root.parent : root)
+  x: mapContent.x; y: mapContent.y; width: mapContent.width; height: mapContent.height
+  z: mapContent.z + 0.5
+  visible: root.isMap && root.win.open === true
  }
 
  // The frame the pilot handles: always where the window is (or over everything in full screen).

@@ -239,6 +239,7 @@ def wait(seconds):
         app.processEvents(); time.sleep(0.05)
 def silent():
     return [t for level, t in lines() if t == 'Камера 2 не шле відео']
+bar.setProperty('linkLost', False)  # the earlier scene's lost video is over
 good(); second(0); wait(3.5)
 assert not silent(), 'never sent anything yet: it may still be starting'
 second(25); wait(0.3); second(0); wait(1.0)
@@ -249,6 +250,13 @@ second(25); wait(0.2)
 assert not silent(), lines()
 second(0); wait(3.5); emit(props['extraWindows'], windows=[], sources=[]); wait(0.2)
 assert not silent(), 'the window was closed'
+# A camera restart: camera 2 comes a moment after the main video, no «не шле відео» for that second (bench 2.1.51).
+second(25); wait(0.2); second(0)
+emit(monitor, cameraRestarting=True); bar.setProperty('linkLost', True); wait(3.5)
+emit(monitor, cameraRestarting=False); bar.setProperty('linkLost', False); wait(4.0)
+assert not silent(), 'still starting after the restart'
+wait(5.0)
+assert silent(), 'a camera 2 that really stays silent is still told'
 print('ok')
 """
 

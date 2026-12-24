@@ -26,6 +26,11 @@ static void fresh(int kbps) {
     au_fail_k = au_fail_last_k = au_fail_hold = au_ep_steps = 0;
     au_since_fail = AU_FAIL_MEMORY;
     th_back = th_main = 0;
+    th_big = th_big_raw = th_share = th_cap = 0;
+    th_big_heard_ms = -1;
+    th_big_since_ms = 0;
+    pip_cap_ok = pip_auto = pip_full = 0;
+    au_high_was = au_raise = au_raise_from = 0;
     au_start(kbps, 30, W, H);
     au_kbps = kbps;
     au_fps = fps_ceiling(kbps, lim_min_f, 60);
@@ -380,6 +385,159 @@ static void test_restart_waits_for_the_first_picture(void) {
     th_level = TH_LEVEL_TOP;
 }
 
+/* The two cameras in one channel (bench 2.1.51 on E3822A: limit 2, camera 2 took it whole; owner 2026-12-24: the camera on
+ * the full screen first). 360 = a 256x192 thermal, 3037 = a 720x576 grabber. */
+static void test_the_channel_is_shared(void) {
+    static const struct { int ch, big, full, two; } T[] = {
+        {1000, 0, 3037, 64}, {2000, 0, 3037, 500}, {12000, 0, 3037, 3000}, {12000, 0, 360, 360}, {2000, 0, 360, 360},
+        {1000, 1, 3037, 500}, {2000, 1, 3037, 1400}, {12000, 1, 3037, 3037}, {12000, 1, 360, 360}, {2000, 1, 360, 360},
+        {1000, 1, 360, 360}, {100, 0, 3037, 64}, {100, 1, 3037, 64}, {1300, 0, 3037, 100}, {1299, 0, 3037, 64}};
+    int ok = 1;
+    for (int i = 0; i < (int)(sizeof T / sizeof T[0]); i++) ok &= th_split(T[i].ch, T[i].big, T[i].full) == T[i].two;
+    CHECK("camera 2's part at the limits 1, 2, 12, small and big, thermal and grabber", ok);
+    ok = 1;
+    for (int full = 100; full <= 6144; full += 37)
+        for (int ch = 200; ch <= 12288; ch += 64)
+            for (int big = 0; big < 2; big++) {
+                int two = th_split(ch, big, full), one = ch - two;
+                ok &= two >= TH_LEAST && (two <= full || two == TH_LEAST) && one > 0;
+                if (big) ok &= one >= (ch / 2 < 600 ? ch / 2 : 600);
+                else if (two > TH_LEAST) ok &= one >= 1200 && two * 4 <= ch;
+                ok &= th_split(ch + 64, big, full) >= two;
+            }
+    CHECK("any channel: both go on, the small one keeps its least, a wider channel never means less", ok);
+    CHECK("an older firmware: the highest level that fits, never its pause", th_fit(500, 1229) == 1 &&
+          th_fit(700, 1229) == 2 && th_fit(1229, 1229) == 3 && th_fit(64, 6144) == 1);
+}
+
+static void test_the_cap_moves_calmly(void) {
+    CHECK("lower: at once", th_cap_next(500, 1400, 0, 3037, 0) == 500);
+    CHECK("the first word: as it is", th_cap_next(500, 0, 0, 3037, 0) == 500);
+    CHECK("higher: only into the room left", th_cap_next(1400, 500, 500, 3037, 0) == 500 &&
+          th_cap_next(1400, 500, 900, 3037, 0) == 900 && th_cap_next(1400, 500, 1400, 3037, 0) == 1400);
+    CHECK("a trifle higher: only when it is said again anyway, or it is all it can use",
+          th_cap_next(550, 500, 2000, 3037, 0) == 500 && th_cap_next(550, 500, 2000, 3037, 1) == 550 &&
+          th_cap_next(360, 350, 2000, 360, 0) == 360);
+}
+
+static void test_which_camera_is_big(void) {
+    fresh(2048);
+    for (int64_t t = 0; t <= 900; t += 100) { th_big_heard_ms = t; th_big_look(t); }
+    CHECK("camera 2 on the full screen for under a second: not yet", !th_big);
+    th_big_heard_ms = -1;
+    th_big_look(1000);
+    for (int64_t t = 1100; t <= 2000; t += 100) { th_big_heard_ms = t; th_big_look(t); }
+    CHECK("swapped to and fro: the second starts again", !th_big);
+    th_big_look(2100);
+    CHECK("a second on: it counts", th_big);
+    th_big_look(2000 + TH_BIG_LEASE_MS);
+    CHECK("the station silent 3 s: still", th_big);
+    for (int64_t t = 5100; t <= 6200; t += 100) th_big_look(t);
+    CHECK("silent longer: the main camera is first again", !th_big);
+}
+
+static void test_the_small_one_gives_way_first(void) {
+    fresh(4096);
+    usb_th_on = 1; th_level = TH_LEVEL_TOP; pip_auto = pip_cap_ok = 1; pip_full = 3037; th_share = 500;
+    clean(12);
+    int before = au_kbps;
+    for (int i = 0; i < 4; i++) figures(500, 20, 0);
+    CHECK("camera 2 small: it gives way, the main video stays", th_level == 2 && au_kbps == before);
+    fresh(1024);
+    th_level = TH_LEVEL_TOP; pip_auto = pip_cap_ok = 1; pip_full = 3037; th_share = TH_LEAST;
+    clean(12);
+    int start = au_kbps;
+    for (int i = 0; i < 4; i++) figures(500, 20, 0);
+    CHECK("camera 2 at its least already: no empty steps, the main video steps down at once",
+          th_level == TH_LEVEL_TOP && au_kbps < start);
+    fresh(4096);
+    th_level = TH_LEVEL_TOP; pip_auto = pip_cap_ok = 1; pip_full = 3037; th_share = 3037; th_big = 1;
+    clean(12);
+    for (int i = 0; i < 4; i++) figures(500, 20, 0);
+    CHECK("camera 2 big: the channel steps down, camera 2 keeps all it can use",
+          th_level == TH_LEVEL_TOP && au_kbps < 4096 && th_split(au_kbps, 1, 2000) == 2000);
+    fresh(4096);
+    pip_auto = 0; th_big = 1; pip_full = 2560; th_level = TH_LEVEL_TOP;
+    for (int i = 0; i < 10; i++) figures(500, 20, 0);
+    CHECK("camera 2 big on a step by hand: it stays while the main video has something to give", th_level == TH_LEVEL_TOP);
+    for (int i = 0; i < 60; i++) figures(500, 20, 0);
+    CHECK("…and only then goes to its least", au_kbps == lim_min_k && th_level == 0);
+    usb_th_on = 0; th_level = TH_LEVEL_TOP;
+    fresh(4096);
+}
+
+static void mc(int loss100, int ping, int n) {
+    rep_lost = 0; rep_loss100 = loss100; rep_jitter = 1; rep_ping = ping;
+    for (int i = 0; i < n; i++) mc_second(3037);
+}
+
+static void test_camera_two_beside_a_step_by_hand(void) {
+    fresh(2048);
+    mc_start(3037, 1);
+    CHECK("it starts low", mc_kbps == MC_START);
+    mc(0, 20, 30);
+    CHECK("a clean link: all it can use within half a minute", mc_kbps == 3037);
+    mc(300, 20, 1);
+    CHECK("the first lossy second: half", mc_kbps == 3037 / 2);
+    mc(0, 400, 1);
+    CHECK("ping over the limit: half again", mc_kbps == 3037 / 4);
+    mc(0, 20, 3);
+    CHECK("a short outage: back in 3 clean seconds", mc_kbps == 3037);
+    mc(300, 20, 8);
+    CHECK("a bad link: the least within seconds, never none", mc_kbps == TH_LEAST);
+    mc(0, 20, MC_HOLD_FIRST - 1);
+    CHECK("the rate that failed waits", mc_kbps <= 3037 * 9 / 10 && mc_kbps > 1000);
+    mc(0, 20, 12);
+    CHECK("…and is tried again", mc_kbps == 3037);
+    mc(300, 20, 5);
+    CHECK("it failed again: twice the wait", mc_hold == 2 * MC_HOLD_FIRST);
+    mc_start(360, 1);
+    rep_loss100 = 0;
+    for (int i = 0; i < 20; i++) mc_second(360);
+    CHECK("a small thermal: no more than its picture needs", mc_kbps == 360);
+}
+
+/* Bench 2.1.51: «Авто 2» (at most 1229) and back to «Авто 1» (6144): minutes to climb back to a rate proven before. */
+static void test_a_raised_limit_climbs_quickly(void) {
+    fresh(6144);
+    clean(30);
+    CHECK("6 Mbit/s proven", au_good_k == 6144);
+    lim_max_k = 1229;
+    clean(40);
+    CHECK("held by the lower limit: the proven rate stays known", au_kbps <= 1229 && au_good_k == 6144);
+    lim_max_k = 6144;
+    clean(4);
+    CHECK("raised: ×1.25 a second, no jump", au_kbps > 2000 && au_kbps < 3700);
+    clean(6);
+    CHECK("raised: back at the proven rate within 10 clean seconds", au_kbps == 6144);
+    for (int ping = 0; ping < 2; ping++) {
+        fresh(6144);
+        clean(30);
+        lim_max_k = 1229;
+        clean(20);
+        lim_max_k = 6144;
+        clean(3);
+        int high = au_kbps;
+        if (ping) figures(0, 400, 0); else figures(400, 20, 0);
+        CHECK(ping ? "raised on a weak link: ping up, back a step at the first bad second"
+                   : "raised on a weak link: losses, back a step at the first bad second", au_kbps < high && au_kbps >= 1229);
+        clean(30);
+        CHECK("…and the rate that failed waits", au_kbps < high);
+    }
+    fresh(1229);
+    lim_max_k = 1229;
+    clean(30);
+    lim_max_k = 6144;
+    clean(2);
+    CHECK("nothing proven above: ×1.25 every 2 seconds", au_kbps <= 1600);
+    fresh(2048);
+    clean(3);
+    lim_max_k = 12000;
+    clean(3);
+    CHECK("not held by the limit: a raised one changes nothing", au_kbps == 2048 && !au_fast);
+    fresh(4096);
+}
+
 int main(void) {
     snprintf(au_good_path, sizeof au_good_path, "%s", "uhauto-test.good");
     test_video_lost_steps_down_step_by_step();
@@ -398,6 +556,12 @@ int main(void) {
     test_middle_band_keeps_the_count();
     test_numbered_seconds_once_each();
     test_restart_waits_for_the_first_picture();
+    test_the_channel_is_shared();
+    test_the_cap_moves_calmly();
+    test_which_camera_is_big();
+    test_the_small_one_gives_way_first();
+    test_camera_two_beside_a_step_by_hand();
+    test_a_raised_limit_climbs_quickly();
     remove(au_good_path);
     printf("%d failure(s)\n", failures);
     return failures;

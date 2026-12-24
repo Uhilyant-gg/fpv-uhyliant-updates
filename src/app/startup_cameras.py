@@ -726,6 +726,9 @@ def build(rt):
 
     # Camera 2's own presets (owner 2026-12-16): the same ladder as the main camera, its own «Авто», chosen from its row.
     second_presets = SecondPresets(camera_pip, video_preset_runtime)
+    second_presets.on_big = (
+        camera_agent.set_camera_two_big
+    )  # the camera on the full screen comes first (owner 2026-12-24)
     camera_thermal.attach_dvr(dvr_runtime)
     from camera_zone import CameraZone
 
