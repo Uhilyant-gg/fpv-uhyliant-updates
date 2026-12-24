@@ -30,7 +30,7 @@ Popup {
     readonly property string level: blackBox.lastVerdict.level || "warn"
     readonly property color levelColor: level === "bad" ? theme.bad : level === "ok" ? theme.ok : theme.warn
     background: Rectangle {
-        color: theme.glassDense
+        color: theme.glass
         border.color: theme.lineStrong
         radius: 14
     }

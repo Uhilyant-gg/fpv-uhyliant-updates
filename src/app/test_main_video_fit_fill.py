@@ -152,8 +152,8 @@ def test_main_qml_has_both_buttons_with_keys_and_follows_the_choice():
     tools = read_source(HERE / "MainVideoTools.qml")
     for name in ('"mainVideoTools"', '"mainVideoFit"', '"mainVideoFullscreen"'):
         assert name in tools
-    # Owner «Б»: never in the way: bottom-right (off the OSD's battery, audit 2.1.52), half see-through, gone 2 s after the mouse stops.
-    assert "anchors.right: parent.right; anchors.bottom: parent.bottom" in tools
+    # Owner «Б»: never in the way: top-left, half see-through, gone 2 s after the mouse stops.
+    assert "anchors.left: parent.left; anchors.top: parent.top" in tools
     assert "interval: 2000" in tools and ": 0.6) : 0" in tools
     # The keys, told in the hints.
     assert 'objectName: "videoFullShortcut"' in main and 'objectName: "videoFillShortcut"' in main

@@ -22,7 +22,7 @@ Popup {
  anchors.centerIn: Overlay.overlay
  width: Math.min(460, Overlay.overlay ? Overlay.overlay.width - 40 : 460)
  padding: 22
- background: Rectangle { color: theme.glassDense; radius: 14; border.color: theme.lineStrong }
+ background: Rectangle { color: theme.glass; radius: 14; border.color: theme.lineStrong }
  contentItem: ColumnLayout {
   spacing: 12
   PlainText {

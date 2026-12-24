@@ -1281,7 +1281,7 @@ ApplicationWindow {
                 y: streamsSidebar.y + streamsSidebar.popupY(streamsSidebar.anchorBottom - height, height)
                 padding: 0
                 background: Rectangle {
-                    color: theme.glassDense
+                    color: theme.glass
                     border.color: theme.lineStrong
                     radius: 12
                 }
@@ -1741,7 +1741,7 @@ ApplicationWindow {
                         }
                     }
                 }
-                // The main video's own buttons (owner, 2026-12-07, «Б»): bottom-right, only while the mouse moves over the
+                // The main video's own buttons (owner, 2026-12-07, «Б»): top-left, only while the mouse moves over the
                 // video; under the small windows, so a window over this corner keeps its own.
                 MainVideoTools {
                     id: mainVideoTools

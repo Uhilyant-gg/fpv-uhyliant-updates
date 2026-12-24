@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 
 // The main video's own buttons on the flight screen (owner, 2026-12-07, option «Б»: never in the way): small,
-// half see-through, bottom-RIGHT (the battery and the arming time of the OSD are at the top left); they appear only when the mouse moves over the video and fade out 2 s after it stops
+// half see-through, top-LEFT; they appear only when the mouse moves over the video and fade out 2 s after it stops
 // (they stay while the mouse is on them); never shown with the mouse outside the video or resting. «▭ / ▣» = «Вписати» (the whole frame,
 // black bars) or «Заповнити» (no bars, the frame's edges cut off; never stretched); «⤢» = on the whole screen.
 // Put it over the video area; it takes no clicks but its buttons'.
@@ -41,7 +41,7 @@ Item {
   opacity: wanted ? (fitButton.hovered || fullButton.hovered ? 1 : 0.6) : 0
   Behavior on opacity { NumberAnimation { duration: 250 } }
   visible: opacity > 0.01
-  anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 8
+  anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 8
   spacing: 3
   VideoTool {
    id: fitButton

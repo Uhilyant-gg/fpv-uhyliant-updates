@@ -19,7 +19,9 @@ QtObject {
  readonly property color pressed: dark ? "#2a3a4d" : "#d8e0e9"
  readonly property color line: dark ? "#273443" : "#d3dae2"
  readonly property color lineStrong: dark ? "#3a4b5e" : "#a9b5c2"
- // Windows over the video: only slightly see-through, so that their words are read over any picture.
+ // Windows and menus over the video: half see-through, the flight stays visible (owner, 2026-12-02).
+ readonly property color glass: Qt.rgba(surface.r, surface.g, surface.b, 0.72)
+ // Denser, for a window with a lot to read over the video (the presets window).
  readonly property color glassDense: Qt.rgba(surface.r, surface.g, surface.b, 0.95)
  readonly property color scrim: dark ? "#99000000" : "#66000000"
 

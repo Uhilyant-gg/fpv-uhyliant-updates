@@ -12,7 +12,7 @@ Popup {
     width: Math.min(460, w.width - 40)
     padding: 22
     background: Rectangle {
-        color: theme.glassDense
+        color: theme.glass
         radius: 14
         border.color: theme.lineStrong
     }
