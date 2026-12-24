@@ -223,7 +223,7 @@ def test_the_camera_itself_says_it_flies(tmp_path, monkeypatch, since):
     assert "sysupgrade" not in order
 
 
-# --- «Перезавантажити камеру» (F5) ----------------------------------------------------------------------------------
+# --- «Перезапустити камеру» (F5) ----------------------------------------------------------------------------------
 @pytest.mark.parametrize("known", ["group", "note"])
 def test_the_home_screen_never_restarts_a_flown_camera(known):
     shell = Shell({"uh_touch=": (0, "flying")} if known == "note" else {})
@@ -326,8 +326,8 @@ def test_the_account_says_so_before_anything_is_changed(tmp_path):
     account = AccountRuntime(tmp_path / "accounts.json")
     account.createPerson("Сокіл", "s@x.com", "sokil-pass")
     account.droneArmed = lambda: True
-    assert "Дрон заармлено" in account.switchAccount(account.personId, "")
-    assert "Дрон заармлено" in account.removePerson(account.personId, "sokil-pass")
+    assert "Мотори увімкнено" in account.switchAccount(account.personId, "")
+    assert "Мотори увімкнено" in account.removePerson(account.personId, "sokil-pass")
 
 
 def test_it_is_wired():

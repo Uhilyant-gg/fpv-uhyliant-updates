@@ -167,7 +167,7 @@ def test_hub_points_at_a_silent_camera_and_lets_go_when_it_answers(tmp_path):
     assert wh.plain_config(config) == wh.camera_config(h.address_of("cam-1"), HUB, h.endpoints())
     # the camera has not published yet: «Зв’язок» says why
     h.meetTick()
-    assert "не повідомила довіднику" in h.meetReason("cam-1")
+    assert "не повідомила" in h.meetReason("cam-1")
     # it published from a SIM card
     server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.20.3")
     clock.now += meet.CAMERA_EVERY_S
@@ -199,7 +199,9 @@ def test_cgnat_pc_says_so_in_plain_words(tmp_path):
     h._book.put("cam-2", camera_key)
     server.records[meet.id_for(camera_key)] = ({"v": 1, "port": 51848}, "100.64.20.3")
     h.meetTick()
-    assert h.meetReason("cam-2") == "ПК за сірою адресою (Starlink/SIM): пряме з’єднання з камерою не вдалося."
+    assert (
+        h.meetReason("cam-2") == "Інтернет ПК не приймає з’єднань (Starlink/SIM): пряме з’єднання з камерою не вдалося."
+    )
     server.up = False
     h._publisher._sent = {}
     h.meetTick()

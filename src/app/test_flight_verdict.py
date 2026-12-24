@@ -209,7 +209,7 @@ def test_a_short_stall_or_a_long_outage_keeps_the_doctors_cause():
 
 
 def test_a_restart_with_no_camera_gone_in_this_flight_is_a_cause():
-    # 2026-12-09 22:53: the station's own «Перезавантажити» just before «Почати політ» (back at 22:53:58, expected),
+    # 2026-12-09 22:53: the station's own «Перезапустити» just before «Почати політ» (back at 22:53:58, expected),
     # then the camera hung at 22:54 while the agent was being started: no agent answered, only its uptime told the
     # watchdog restart. The summary said nothing of it.
     never = [{"t": i, "fps": 0, "lost": True} for i in range(150)]
@@ -313,7 +313,7 @@ def test_every_outage_says_how_fast_video_telemetry_and_control_came_back():
     back = fv.build(samples, [], STARTED, 40)["recovery"]
     assert back["text"] == "Зв’язок зникав 2 рази: повернувся за 4 с і 5 с"
     assert back["lines"] == [
-        "21:00 — відео — за 3 с, телеметрія — за 4 с, керування — за 3 с",
+        "21:00 — відео — за 3 с, дані польотника — за 4 с, керування — за 3 с",
         "21:00 — відео — за 5 с, керування — за 5 с",
     ]
 
@@ -486,7 +486,7 @@ def test_a_drone_without_camera_2_never_gets_its_cause():
 
 
 def _bench_2136_reboot(camera2_back_at=None):
-    """Bench 2.1.36 row 16: «Перезавантажити камеру» in flight at 21:00:26; the main video back 29 s later; the
+    """Bench 2.1.36 row 16: «Перезапустити камеру» in flight at 21:00:26; the main video back 29 s later; the
     camera's boot read 48.7 s in (uptime 10 s); camera 2 lost, its stream and window gone, back at ``camera2_back_at``."""
     samples = flight(400)
     for i in range(400):
@@ -503,7 +503,7 @@ def _bench_2136_reboot(camera2_back_at=None):
         {
             "t": 31,
             "kind": "alert",
-            "data": {"code": "telemetry-lost", "level": "critical", "text": "Телеметрію втрачено"},
+            "data": {"code": "telemetry-lost", "level": "critical", "text": "Дані польотника втрачено"},
         },
         {
             "t": 48.7,
@@ -526,7 +526,7 @@ def test_the_stations_own_camera_reboot_is_said_in_one_line_never_a_failure():
     verdict = fv.build(samples, events, STARTED, 400)
     assert verdict["level"] == "ok" and verdict["title"] == "Політ без проблем"
     assert [c["text"] for c in verdict["causes"]] == [
-        "21:00 — камеру перезавантажила станція (так задумано) (без відео 29 с)"
+        "21:00 — камеру перезапустила станція (так задумано) (без відео 29 с)"
     ]
     assert verdict["noVideoS"] == 29 and verdict["recovery"]["outages"] == []
 
@@ -580,9 +580,9 @@ def alert(t, code, text, **data):
 
 def test_only_a_disarm_in_the_air_is_a_trouble():
     """Bench 2.1.45, bug 3: every landing was «мотори вимкнулись у повітрі» and made the summary yellow."""
-    landed = fv.build(flight(), [alert(200, "disarmed", "Мотори вимкнено (disarm)")], STARTED, 480)
+    landed = fv.build(flight(), [alert(200, "disarmed", "Мотори вимкнено")], STARTED, 480)
     assert (landed["level"], landed["title"]) == ("ok", "Політ без проблем")
-    assert [c["text"] for c in landed["causes"]] == ["21:03 — мотори вимкнено (disarm)"]
+    assert [c["text"] for c in landed["causes"]] == ["21:03 — мотори вимкнено"]
     text = "Мотори вимкнено у повітрі · висота 30 м"
     air = fv.build(flight(), [alert(200, "disarmed-air", text)], STARTED, 480)
     assert air["level"] == "warn" and air["causes"][0]["text"] == "21:03 — мотори вимкнено у повітрі · висота 30 м"
@@ -602,7 +602,7 @@ def test_the_battery_unplugged_after_the_landing_is_told_with_its_time_and_is_no
         samples = lost(flight(armed=False), 334, 146, verdictCode="camera-unreachable")
         if camera2:
             with_camera2(samples, gone_from=332)
-        gone = [alert(337, "telemetry-lost", "Телеметрію втрачено")]  # the controller has no power either
+        gone = [alert(337, "telemetry-lost", "Дані польотника втрачено")]  # the controller has no power either
         verdict = fv.build(samples, gone, STARTED, 480)
         assert (verdict["level"], verdict["title"]) == ("ok", "Політ без проблем"), verdict["causes"]
         assert verdict["noVideoS"] == 146 and verdict["outages"] == 0
@@ -625,7 +625,7 @@ def powered_off(start=334, total=480, armed=False, silent_from=None):
 def test_the_battery_unplugged_long_enough_for_the_station_to_miss_the_camera_is_no_failure_either():
     """Bench 2.1.46, row 4 (18:29:38): «Камера не відповідає» comes ~11 s after the cut and made it «Серйозні збої»."""
     events = [
-        alert(337, "telemetry-lost", "Телеметрію втрачено"),
+        alert(337, "telemetry-lost", "Дані польотника втрачено"),
         {"t": 345, "kind": "camera-lost", "data": {"host": "h"}},
     ]
     for camera2 in (False, True):
@@ -651,7 +651,7 @@ def test_the_battery_changed_on_the_ground_is_no_failure():
     back = {"host": "h", "restarted": True, "reason": "power-on", "uptimeS": 20, "expected": False}
     events = [
         {"t": 211, "kind": "camera-lost", "data": {"host": "h"}},
-        alert(203, "telemetry-lost", "Телеметрію втрачено"),
+        alert(203, "telemetry-lost", "Дані польотника втрачено"),
         {"t": 262, "kind": "camera-back", "data": back},
     ]
     verdict = fv.build(samples, events, STARTED, 480)
@@ -705,7 +705,7 @@ def test_a_pause_nobody_can_see_does_not_make_a_clean_flight_yellow():
 
 
 def test_the_picture_settling_after_the_stations_own_restart_is_part_of_it():
-    """Bench 2.1.45, bug 1: «Були збої» next to «камеру перезавантажила станція (так задумано)»."""
+    """Bench 2.1.45, bug 1: «Були збої» next to «камеру перезапустила станція (так задумано)»."""
     samples = lost(flight(), 100, 30, verdictCode="camera-restart")
     samples[131] = dict(samples[131], lossPct=4.0, frozenMs=400, hiddenFrames=9)
     back = {"host": "h", "restarted": True, "expected": True, "uptimeS": 20}
@@ -716,7 +716,7 @@ def test_the_picture_settling_after_the_stations_own_restart_is_part_of_it():
     verdict = fv.build(samples, events, STARTED, 480)
     assert verdict["level"] == "ok", verdict["causes"]
     assert [c["text"] for c in verdict["causes"]] == [
-        "21:01 — камеру перезавантажила станція (так задумано) (без відео 30 с)"
+        "21:01 — камеру перезапустила станція (так задумано) (без відео 30 с)"
     ]
     samples[330] = dict(samples[330], lossPct=4.0, frozenMs=400, hiddenFrames=9)
     assert fv.build(samples, events, STARTED, 480)["level"] == "warn", "a real pause later still counts"
@@ -729,3 +729,27 @@ def test_the_tile_counts_the_breaks_as_the_line_under_it_does():
     assert fv.tiles(summary)[1]["hint"] == "зв’язок зникав 4 рази"
     assert fv.tiles(dict(summary, breaks=0))[1]["hint"] == "", "only planned stretches: nothing «зникало»"
     assert fv.tiles({"durationS": 60, "lostS": 0, "outages": 0, "breaks": 0})[1]["hint"] == ""
+
+
+def test_a_break_after_the_video_came_back_from_a_restart_is_no_planned_one():
+    """Bench 2.1.50 (remark 10): the video program killed 80 s after a restart was «так задумано»."""
+    samples = lost(flight(), 100, 25, verdictCode="camera-restart")
+    samples = lost(samples, 185, 15, verdictCode="video-only")
+    back = {"host": "h", "restarted": True, "expected": True, "uptimeS": 20}
+    events = [
+        {"t": 101, "kind": "camera-lost", "data": {"host": "h", "expected": True}},
+        {"t": 131, "kind": "camera-back", "data": back},
+    ]
+    texts = [c["text"] for c in fv.build(samples, events, STARTED, 480)["causes"]]
+    assert len(texts) == 2 and "без відео 25 с" in texts[0] and "15 с" in texts[1], texts
+    assert "так задумано" not in texts[1], texts
+    assert [o["start"] for o in fv.breaks(samples, events)] == [185], fv.breaks(samples, events)
+
+
+def test_a_second_blink_right_after_the_restart_is_still_part_of_it():
+    samples = lost(flight(), 100, 25, verdictCode="camera-restart")
+    samples = lost(samples, 130, 4, verdictCode="video-only")
+    back = {"host": "h", "restarted": True, "expected": True, "uptimeS": 20}
+    events = [{"t": 131, "kind": "camera-back", "data": back}]
+    verdict = fv.build(samples, events, STARTED, 480)
+    assert verdict["level"] == "ok", verdict["causes"]

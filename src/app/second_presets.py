@@ -11,8 +11,9 @@ Owner decisions (the plan for the flight screen's stream rows):
 3. «Авто 1» / «Авто 2» go to the camera with their limits (amin / amax, a firmware that takes them); its device's
    frames stay (smooth before sharp, it is often a thermal camera); on a weak link first less bitrate, then a smaller
    picture, then 5 frames/s (firmware up to 2.1.50: a pause). A change of the station's set reaches camera 2 at once.
-4. Both on «Авто»: the link is shared and camera 2 gives way first (owner decision A, the camera's agent does it:
-   uhagent.c th_level); ``split_auto`` is the same rule on the station's figures, for what the menu says.
+4. The channel is shared by the camera's agent alone (uhagent.c th_split): the camera on the full screen comes first, the
+   one in the small window gets less and gives way first (owner 2026-12-24). The station only says which one is big
+   (``setBig``, with every status request, kept nowhere) and shows the figures the camera reports; it computes no share.
 
 A firmware with an older ladder or without one gets the nearest of its own steps (camera_pip.wire); a firmware
 without «Авто»'s limits keeps its own tuning; the menu says so.
@@ -40,11 +41,7 @@ FEW_FPS = 15
 AUTO_REF_KBPS = 400
 REF_PX = 720 * 576
 SRC_FPS_DEFAULT = 25
-# The link shared by two «Авто» (decision A): camera 2 takes at most a quarter, never so much that the main video
-# falls under 1,2 Mbit/s; under 0,1 Mbit/s for it — paused.
-SECOND_SHARE = 0.25
-MAIN_FLOOR_KBPS = 1200
-SECOND_MIN_KBPS = 100
+CRAWL_KBPS = 64  # its least on a weak link: 5 frames a second, never a pause
 
 
 # Owner 2026-12-17: a firmware without the station's set says so, honestly, with what to do.
@@ -103,21 +100,6 @@ def preset_of(key: str, steps=None) -> str:
     return f"k{steps[key]}" if key in steps else ("auto2" if key == AUTO2_KEY else "auto")
 
 
-def split_auto(link_kbps: int, second_top_kbps: int, main_auto: bool = True, main_kbps: int = 0) -> dict:
-    """How the link is shared (decision A, camera 2 gives way first): {main, second, paused}. Both «Авто»: camera 2
-    gets at most SECOND_SHARE of the link and only what leaves the main video MAIN_FLOOR_KBPS; the main camera on a
-    fixed preset: camera 2 gets what that leaves."""
-    link = max(0, int(link_kbps or 0))
-    top = max(0, int(second_top_kbps or 0))
-    if main_auto:
-        second = min(top, int(link * SECOND_SHARE), max(0, link - MAIN_FLOOR_KBPS))
-    else:
-        second = min(top, max(0, link - int(main_kbps or 0)))
-    if second < SECOND_MIN_KBPS:
-        return {"main": link if main_auto else int(main_kbps or 0), "second": 0, "paused": True}
-    return {"main": (link - second) if main_auto else int(main_kbps or 0), "second": second, "paused": False}
-
-
 def size_text(w: int, h: int) -> str:
     return f"{int(w)}×{int(h)}" if w and h else ""
 
@@ -131,6 +113,8 @@ class SecondPresets(QObject):
         super().__init__()
         self._pip = pip  # camera_pip.CameraPip: the USB device, its preset, the firmware's ladder
         self._main = main_presets  # video_presets.VideoPresetsRuntime: the main camera's choice and the link
+        self._big = False  # camera 2 is on the full screen now
+        self.on_big = None  # callable(bool): camera_agent tells the camera
         self._sent = None  # what camera 2 was last given from the station's set (its preset name and limits)
         if hasattr(pip, "auto_limits"):
             pip.auto_limits = self._limits
@@ -190,15 +174,6 @@ class SecondPresets(QObject):
 
     def _mode(self) -> int:
         return vp.mode_of_key(self._key())
-
-    def _link_kbps(self) -> int:
-        return int(getattr(self._main, "linkCeilingKbps", 0) or 0)
-
-    def _main_fixed_kbps(self):
-        """The main camera's bitrate when it is on a fixed preset, None on «Авто»."""
-        if bool(getattr(self._main, "auto", False)):
-            return None
-        return int(getattr(self._main, "bitrateKbps", 0) or 0) or None
 
     # --- QML ---------------------------------------------------------------------------------------------------
     @Property(bool, notify=changed)
@@ -271,29 +246,37 @@ class SecondPresets(QObject):
 
     @Property("QVariantMap", notify=changed)
     def autoShare(self):
-        """{kbps, paused, text}: what «Авто» of camera 2 gets of the link now (decision A)."""
+        """{kbps, paused, text}: what «Авто» of camera 2 gets of the channel now, as the camera itself says it."""
         w, h, fps, scale = self._source()
         top = stream_params(AUTO_KEY, w, h, fps, scale)["kbps"]
         if self.limitsTaken:
             top = self._limits(self._mode() or 1)["maxKbps"]
-        link = self._link_kbps()
-        if not link:
-            return {
-                "kbps": top,
-                "paused": False,
-                "text": f"до {vp.mbps(top)} Мбіт/с · канал ділить з Кам 1, поступається першою",
-            }
-        main = self._main_fixed_kbps()
-        share = split_auto(link, top, main_auto=main is None, main_kbps=main or 0)
-        if share["paused"] and never_paused(self._state()):
-            return {"kbps": 0, "paused": False, "text": "мінімум, 5 к/с — каналу замало, Кам 1 має перевагу"}
-        if share["paused"]:
-            return {"kbps": 0, "paused": True, "text": "пауза — каналу замало, Кам 1 має перевагу"}
-        return {
-            "kbps": share["second"],
-            "paused": False,
-            "text": f"≈{vp.mbps(share['second'])} з ~{vp.mbps(link)} Мбіт/с · поступається Кам 1 першою",
-        }
+        full = int(self._state().get("full") or 0)  # no more than its picture needs (the camera's own word)
+        top = min(top, full) if full else top
+        # A step by hand of the main camera is given whole: camera 2 takes what it leaves, big or small.
+        first = self._big and bool(getattr(self._main, "auto", False))
+        who = "на весь екран, першою поступається Кам 1" if first else "поступається першою"
+        now = self.now
+        if now.get("paused"):
+            why = "" if never_paused(self._state()) else " — Кам 1 має перевагу"
+            return {"kbps": 0, "paused": True, "text": f"пауза{why}"}
+        kbps = now.get("bitrateKbps") or 0
+        if not kbps:
+            return {"kbps": top, "paused": False, "text": f"до {vp.mbps(top)} Мбіт/с · канал ділить з Кам 1, {who}"}
+        if kbps <= CRAWL_KBPS:
+            return {"kbps": kbps, "paused": False, "text": f"мінімум, 5 к/с — каналу замало, {who}"}
+        return {"kbps": kbps, "paused": False, "text": f"зараз {vp.mbps(kbps)} Мбіт/с · {who}"}
+
+    @Slot(bool)
+    def setBig(self, big):
+        """The flight screen: camera 2 is (not) the one on the full screen now."""
+        big = bool(big)
+        if big == self._big:
+            return
+        self._big = big
+        if callable(self.on_big):
+            self.on_big(big)
+        self.changed.emit()
 
     @Property("QVariantMap", notify=changed)
     def now(self):

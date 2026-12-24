@@ -173,7 +173,7 @@ def make_fix(armed=None, agent="працює · відповідь 12 мс", sta
 def test_agent_silent_is_started_again_and_reported():
     fix, agent, _p, _fc, _s, events, now = make_fix(agent="не відповідає")
     fix.tick()
-    assert agent.calls == ["ensure"] and fix.working.startswith("запускаю агента")
+    assert agent.calls == ["ensure"] and fix.working.startswith("запускаю прошивку камери")
     fix.tick()
     assert agent.calls == ["ensure"], "asked once per silence"
     agent.agentText = "працює · відповідь 9 мс"

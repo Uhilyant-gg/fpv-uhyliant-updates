@@ -2,6 +2,20 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.52 (2026-12-24): the release PR; run id and sums are added after the publication. Owner's word: «так, випускай 2.1.52 разом із
+  прошивкою камери». Content: station #927 (the crash of 2.1.51: faulthandler no longer reads the other threads' stacks), #928
+  (no advice to cut the power unless the drone is surely disarmed), #929 (the record and the broadcast show what the operator
+  sees; the map visible to viewers by default), #930 + fw#91 (two cameras in one channel: the one on the full screen first; preset
+  faults of the 2.1.51 bench), #931 (all alarms, the most important first), #935 (narrow window: the message in its own row),
+  #934 (WARNING ONLY before ARM when the controller would not notice a lost link; the owner refused a block), #913 (programmer:
+  driver, the whole chip compared, the saved copy written back), #932 (document). Uhiles v2.1.52 = a new build, fw 221aa097,
+  agent md5 466e41cb (package 7137822 bytes, sha256 9dbf7dd4…).
+  BENCH before it on E3822A: only the programmer (a test build: Uhiles 2.1.51 written and compared, the day's copy written back).
+  LIMITS / NOT verified on the drone: everything else, the new firmware and agent too; the lost link itself was not reproduced in
+  SITL or on a drone. NOT fixed: camera 2 at 5–17 fps for long after power-on at the limit of 12 Mbit/s.
+  CI: the first full verify of 0a4ecea1 had two failures, green on the re-run of the same commit: `test_rtp_relay.py` (30 ms measured
+  as 15 on Windows, the clock's step) and the e2e `10г-WG` (0 packets even by the cable; cause NOT found).
+  NOT IN 2.1.52: two copies (#894, fw#85), the direct tunnels (#904–#912, fw#87), other boards (#933, #936, fw#92).
 - 2.1.51 (2026-12-24): RELEASED 2.1.51 (run 51568124346, channel test; station commit 0964b81c, release PR #925; published test/release.json = 2.1.51,
   package sha256 95651ea1…, 161644839 bytes; uh-meet deployed version 29f458eb-bf30-45d6-84c5-9f0c32299e9c; verify of `main` green).
   Owner's word for this release:
