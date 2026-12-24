@@ -11,6 +11,10 @@ def expose(rt):
 
     rt.osd_logo = OsdLogo(ACCOUNT_DATA)
     ctx.setContextProperty('osdLogo', rt.osd_logo)
+    from key_hold import KeyHold
+
+    rt.key_hold = KeyHold()  # R / F9 held 1 s in flight stop the recording
+    ctx.setContextProperty('keyHold', rt.key_hold)
     for name, obj in [
         ('station', rt.s),
         ('devicesModel', rt.d),

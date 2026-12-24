@@ -706,6 +706,16 @@ class DvrRuntime(QObject):
         return self._status_level
 
     @Property(str, notify=changed)
+    def trouble(self):
+        """Why REC is yellow (owner 2026-12-25): nothing to record, the record goes on somewhere else, or the last one
+        broke and none has been started since; "" = all is well."""
+        if not self._recording and not self._video_available:
+            return dvr.problem_text("no-video")
+        if self._status_level == "error" and (self._recording or dvr.is_failure(self._status)):
+            return self._status
+        return ""
+
+    @Property(str, notify=changed)
     def lastFileName(self):
         return self._last_file
 

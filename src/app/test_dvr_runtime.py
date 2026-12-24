@@ -271,6 +271,26 @@ def test_stop_of_an_encoder_that_already_finished_does_not_wait(make):
     assert not runtime.recording and runtime.canStart
 
 
+def test_rec_says_its_trouble_until_a_record_goes_well(make):
+    """The yellow REC on the flight bar (owner 2026-12-25)."""
+    runtime = make()
+    assert runtime.trouble == dvr.problem_text("no-video")
+    runtime.start()  # pressed all the same: the reason goes with the video's coming
+    runtime.setVideoAvailable(True)
+    assert runtime.trouble == ""
+    good = runtime._pipeline_factory
+
+    def broken(path, on_finished):
+        raise RuntimeError("codec")
+
+    runtime._pipeline_factory = broken
+    assert not runtime.start() and runtime.trouble == dvr.problem_text("recorder-failed")
+    runtime._pipeline_factory = good
+    assert runtime.start() and runtime.trouble == ""
+    runtime._set_status(dvr.moved_text("disk-full", "D:/запас"), "error")
+    assert "запасній папці" in runtime.trouble, "it goes on, but not where the pilot chose"
+
+
 def test_encoder_that_cannot_start_reports_failure(make):
     def broken(path, on_finished):
         raise RuntimeError("codec")

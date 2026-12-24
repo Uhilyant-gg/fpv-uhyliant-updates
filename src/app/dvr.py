@@ -63,6 +63,11 @@ def problem_text(code: str) -> str:
     return _PROBLEMS.get(code, _PROBLEMS["recorder-failed"])
 
 
+def is_failure(text: str) -> bool:
+    """``text`` says that a record did not start or broke (not merely that there is no video to record)."""
+    return text != _PROBLEMS["no-video"] and text in _PROBLEMS.values()
+
+
 def _safe_camera_name(name: str) -> str:
     cleaned = re.sub(r"[^\w-]+", "-", str(name or ""), flags=re.UNICODE).strip("-_")
     return cleaned[:MAX_CAMERA_NAME]
