@@ -200,7 +200,7 @@ Item {
   [{k: "Працює", v: agentNums.uptimeText || "—", obj: "hardwareCameraUptime"},
   {k: "Звук", v: audioShown ? cameraAudio.text : "вимкнено", obj: "hardwareCameraAudio", level: check.audio.level === "warn" ? "warn" : ""}],
   // «Тепловізор» / the USB device (owner 2026-12-16): how it is shown, what really arrives, its breaks.
-  usbShown ? [{k: cameraPip.deviceName || "Тепловізор", v: cameraPip.summary, obj: "hardwareCameraUsb", level: cameraPip.lagging ? "warn" : ""}] : secondGone !== "" ? [{k: "Камера 2", v: secondGone, obj: "hardwareSecondCameraGone"}] : [])
+  usbShown ? [{k: cameraPip.deviceName || "Камера 2", v: cameraPip.summary, obj: "hardwareCameraUsb", level: cameraPip.lagging ? "warn" : ""}] : secondGone !== "" ? [{k: "Камера 2", v: secondGone, obj: "hardwareSecondCameraGone"}] : [])
  // What the station advises about the camera and what it is doing by itself.
  function cameraNotes() {
   var out = []

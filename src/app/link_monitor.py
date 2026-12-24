@@ -108,6 +108,13 @@ class LinkMonitor(QObject):
         """Frames shown since this video was opened (counted per frame, told once a second with the fps)."""
         return self._frames_total
 
+    def frame_age(self):
+        """(seconds since the newest frame, whether any frame came at all); (None, False) off the flight screen or
+        before the first one (link_panel)."""
+        if not self._active or not self._seen_frame:
+            return None, False
+        return max(0.0, self._clock() - self._last_frame), True
+
     def _restart_s(self):
         try:
             return self.station_restart()

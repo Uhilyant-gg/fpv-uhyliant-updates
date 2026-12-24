@@ -24,7 +24,7 @@ from osd_presets import OsdPresetsRuntime
 presets = OsdPresetsRuntime(station, tmp / "osd-presets.json")
 engine.rootContext().setContextProperty("station", station)
 engine.rootContext().setContextProperty("osdPresets", presets)
-from PySide6.QtCore import Property, Signal
+from PySide6.QtCore import Property, Signal, Slot
 
 
 class FakeFcOsd(QObject):
@@ -90,6 +90,20 @@ class FakeAlerts(QObject):
 
 alerts = FakeAlerts()
 engine.rootContext().setContextProperty("flightAlerts", alerts)
+
+
+class FakeLink(QObject):
+    changed = Signal()
+    tones = []
+    sound = Property(bool, lambda self: True, notify=changed)
+
+    @Slot(bool)
+    def setSound(self, value):
+        self.tones.append(value)
+
+
+link_panel = FakeLink()
+engine.rootContext().setContextProperty("linkPanel", link_panel)
 errors = []
 engine.warnings.connect(lambda ws: errors.extend(w.toString() for w in ws))
 component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("OsdSettingsPanel.qml").resolve())))
@@ -382,6 +396,22 @@ app.processEvents()
 assert station.alertThresholds["cellVoltageMin"] == 3.4 and station.alertSources["cellVoltageMin"] == "fc"
 assert panel.findChild(QObject, "alertReset") is None
 assert not [e for e in errors if 'of null' not in e and 'image provider: image://fcosd' not in e and 'HoverHint: Detected anchors' not in e]  # the latter: KeyValueGrid's own row hint, errors
+# A camera with no microphone has no sound window: the link's tone switch (owner 2026-12-23) is with the warnings.
+tones = item(panel, "osdLinkTones")
+assert tones.property("visible") and tones.property("checked")
+tones.toggle(); tones.toggled.emit()
+assert FakeLink.tones == [False], FakeLink.tones
+
+
+class FakeAudio(QObject):
+    changed = Signal()
+    available = Property(bool, lambda self: True, notify=changed)
+
+
+audio = FakeAudio()
+engine.rootContext().setContextProperty("cameraAudio", audio)
+app.processEvents()
+assert not tones.property("visible"), "with a microphone the switch is in «Звук з камери»: one switch"
 # Audit E15: in a low window (1024x640) the preview gives way, the switches under it are seen without scrolling.
 from PySide6.QtQuick import QQuickWindow
 _window = QQuickWindow(); _window.resize(980, 520); _window.show()

@@ -8,7 +8,7 @@ from pathlib import Path
 SCRIPT = r"""
 import sys, tempfile
 from pathlib import Path
-from PySide6.QtCore import QObject, QSettings, QUrl
+from PySide6.QtCore import Property, QObject, QSettings, QUrl, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent, QQmlEngine
 from dvr_runtime import DvrRuntime
@@ -22,8 +22,23 @@ runtime = DvrRuntime(
     disk=lambda job: job(),
     open_url=lambda url: opened.append(str(Path(url.toLocalFile()))) or True,
 )
+class Library(QObject):
+    changed = Signal()
+    rows = []
+    @Property("QVariantList", notify=changed)
+    def items(self):
+        return list(self.rows)
+    @Property("QVariantMap", notify=changed)
+    def previews(self):
+        return {}
+    @Property("QVariantMap", notify=changed)
+    def disk(self):
+        return {}
+
+library = Library()
 engine = QQmlEngine()
 engine.rootContext().setContextProperty("dvrRuntime", runtime)
+engine.rootContext().setContextProperty("videoLibrary", library)
 records_component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("RecordingPanel.qml").resolve())))
 records = records_component.create()
 assert records is not None
@@ -91,6 +106,20 @@ rec("recordingSettings").clicked.emit()
 assert asked == [1]
 rec("openRecordingFolder").clicked.emit()
 assert opened[-1] == str(tmp / "default")
+# A record still in parts (owner 2026-12-23): one calm line, the folder opens on a click, nothing to delete.
+parts_dir = tmp / "default" / "FPV_cam_2026-12-23_10-00-00.parts"
+parts_dir.mkdir(parents=True)
+row = {"path": str(parts_dir), "key": "k", "day": "Сьогодні", "time": "10:00", "camera": "cam", "size": "1,8 ГБ", "flight": "", "breaks": -1}
+for note, button in (("запис збирається…", "Відкрити папку"), ("запис у 20 частинах", "Відкрити папку"), ("", "Переглянути")):
+    library.rows = [dict(row, note=note)]
+    library.changed.emit()
+    app.processEvents()
+    assert rec("recordingFacts").property("text") == (note + " · " if note else "") + "1,8 ГБ", rec("recordingFacts").property("text")
+    assert rec("recordingPlay").property("text") == button
+    assert rec("recordingDelete").property("visible") == (note == "")
+    if note:
+        rec("recordingPlay").clicked.emit()
+        assert opened[-1] == str(parts_dir)
 print("ok")
 """
 

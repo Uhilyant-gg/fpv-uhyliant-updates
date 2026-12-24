@@ -20,7 +20,8 @@ BIG_SMOOTHING_MS = round(0.9 * SMOOTHING_MAX_MS)
 
 
 def delay_split(drone_ms, smoothing_ms=0, measured_ms=0, decode_ms=0) -> dict | None:
-    """{channel, pc, total, measured}: the channel = half the ping to the drone (one way)."""
+    """{channel, pc, total, measured}: the channel = half the ping to the drone (one way, the network alone). It is the
+    video's delay the flight bar and the top of «Зв’язок» show (owner 2026-12-24); the rest is in the details."""
     if drone_ms is None or drone_ms < 0:
         return None
     channel = round(drone_ms / 2)
