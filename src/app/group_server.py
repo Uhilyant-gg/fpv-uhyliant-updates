@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import invite_code
+import json_store
 from json_store import read_json, write_bytes_atomic, write_json_atomic
 from plain_names import plain_name
 
@@ -122,11 +123,18 @@ class SealedKeys:
 
     They are encrypted (AES-GCM) into <state>.keys with a random key that lives in the Windows
     Credential Manager of this user (vault). Without a vault they stay in memory only.
+
+    ``unread``: the file is there but could not be opened NOW (Credential Manager did not answer, the file is locked).
+    «No keys» and «not read yet» are two things (audit 2.1.48, S18): nothing is saved over an unread file.
     """
+
+    READ_AGAIN_S = 3.0
 
     def __init__(self, path, vault):
         self.path = Path(path)
         self.vault = vault
+        self.unread = False
+        self._retry_at = 0.0
         self.name = 'group/' + hashlib.sha256(str(self.path.resolve()).encode('utf-8')).hexdigest()[:24]
 
     @property
@@ -139,9 +147,7 @@ class SealedKeys:
         try:
             key = self.vault.get(self.name)
         except Exception:
-            if create:
-                raise OSError('the key vault did not answer') from None
-            return None
+            raise OSError('the key vault did not answer') from None
         if key is None and create:
             key = os.urandom(32)
             self.vault.put(self.name, key)
@@ -150,19 +156,56 @@ class SealedKeys:
     def load(self):
         if not self.persistent:
             return {}
+        self.unread = False
         try:
             sealed = self.path.read_bytes()
             key = self._key(False)
-            if not key or len(sealed) < 13:
-                return {}
-            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-            return json.loads(AESGCM(bytes(key)).decrypt(sealed[:12], sealed[12:], None).decode('utf-8'))
-        except Exception:
+        except FileNotFoundError:
             return {}
+        except OSError:
+            self.unread, self._retry_at = True, time.monotonic() + self.READ_AGAIN_S
+            return {}
+        keys = self._open(sealed, key)
+        if keys is not None:
+            return keys
+        # Damaged, or its key is gone from the vault: nothing opens it any more. Kept aside, never written over.
+        copy = self._second_copy()
+        keys = self._open(copy, key)
+        if not json_store.set_aside(self.path):
+            self.unread, self._retry_at = True, time.monotonic() + self.READ_AGAIN_S
+            return {}
+        if keys is not None:
+            try:
+                write_bytes_atomic(self.path, copy)
+            except OSError:
+                pass  # the next save writes them
+        json_store.tell(self.path, keys is not None)
+        return keys or {}
+
+    def _second_copy(self):
+        try:
+            return json_store.copy_path(self.path).read_bytes()
+        except OSError:
+            return b''
+
+    @staticmethod
+    def _open(sealed, key):
+        if not key or len(sealed) < 13:
+            return None
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        try:
+            keys = json.loads(AESGCM(bytes(key)).decrypt(sealed[:12], sealed[12:], None).decode('utf-8'))
+        except Exception:  # noqa: BLE001 - cut, zeroed or sealed with another key
+            return None
+        return keys if isinstance(keys, dict) else None
+
+    def due(self):
+        """An unread file: is it time to read it again?"""
+        return self.unread and time.monotonic() >= self._retry_at
 
     def save(self, keys):
-        if not self.persistent:
+        if not self.persistent or self.unread:
             return False
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -220,7 +263,29 @@ class GroupServerState:
     def save(self):
         with self.lock:
             write_json_atomic(self.path, self.data, ensure_ascii=False, indent=1)
+            self._keys_read()
             self.sealed.save(self.keys)
+
+    def _keys_read(self):
+        """True when the secrets are the stored ones. Read again after a failure (audit 2.1.48, S18): what was changed
+        meanwhile stays changed, what was removed stays removed, the rest comes back from the file."""
+        if not self.sealed.unread:
+            return True
+        with self.lock:
+            if not self.sealed.due():
+                return not self.sealed.unread
+            stored = self.sealed.load()
+            if self.sealed.unread:
+                return False
+            for kind in ('pilots', 'requests'):
+                known = self.data.get(kind) or {}
+                old = {norm_email(k) if kind == 'pilots' else k: v for k, v in (stored.get(kind) or {}).items()}
+                self.keys[kind] = {**{k: v for k, v in old.items() if k in known}, **self.keys[kind]}
+            if self.data.get('created') and stored.get('wgSecret'):
+                self.keys.setdefault('wgSecret', stored['wgSecret'])
+            if stored.get('cameraPassword'):
+                self.keys['cameraPassword'] = stored['cameraPassword']
+            return True
 
     def password_of(self, email):
         salt, digest = (self.keys['pilots'].get(email) or ['', ''])[:2]
@@ -235,6 +300,7 @@ class GroupServerState:
 
     @property
     def ready(self):
+        self._keys_read()
         # A group made by an older build on ZeroTier has no WireGuard secret: not ready, made again (dev only).
         return bool(self.data.get('nodeId') and self.data.get('created') and self.keys.get('wgSecret'))
 
@@ -273,6 +339,9 @@ class GroupServerState:
         with self.lock:
             if self.ready:
                 return ''
+            if self.sealed.unread:
+                self.last_problem = 'keys: Credential Manager did not answer'
+                return 'Windows ще не віддала ключі групи. Спробуйте ще раз за кілька секунд.'
             hub = WIREGUARD_HUB
             key = hub.hub_key() if hub is not None else ''
             node = wg_node(key)
@@ -665,6 +734,8 @@ class GroupServerState:
             member = self.member(node)
             if member is None:
                 return 403, {'error': 'member'}
+            if not self._keys_read():
+                return 503, {'error': 'vault'}  # the server has passwords it cannot read now: never «none yet»
             record = self.keys.get('cameraPassword') or {}
             gens = cp.clean_gens(record.get('gens'))
             cams = cp.clean_cameras(record.get('cams'))

@@ -592,9 +592,9 @@ def test_a_second_supported_model_needs_only_its_line_and_its_image(tmp_path, mo
 
 # --- the adapter path and the camera's old SSH key --------------------------------------------------------
 def test_uart_install_erases_the_old_settings_partition():
-    layout = nl.layout_for(16 * nl.MIB)
+    layout = nl.layout_for(16 * nl.MIB, b"k" * 10, b"r" * 10)
     steps = nl.install_commands(layout, "k", b"k" * 10, "r", b"r" * 10, 16 * nl.MIB)
-    assert steps[-1] == (f"sf erase {0xD50000:#x} {16 * nl.MIB - 0xD50000:#x}", None)
+    assert steps[-1] == (f"sf erase {0x70000:#x} {16 * nl.MIB - 0x70000:#x}", None)
 
 
 def test_forget_host_drops_only_that_cameras_key(tmp_path):

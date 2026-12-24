@@ -443,7 +443,7 @@ class AccountRuntime(QObject):
             return (
                 'Спершу завершіть політ.'
                 if self._in_flight
-                else 'Дрон заармлено. Спершу посадіть його й вимкніть мотори.'
+                else 'Мотори увімкнено. Спершу посадіть його й вимкніть мотори.'
             )
         if me is not None and person['id'] == me['id']:
             return ''
@@ -487,7 +487,7 @@ class AccountRuntime(QObject):
             return (
                 'Спершу завершіть політ.'
                 if self._in_flight
-                else 'Дрон заармлено. Спершу посадіть його й вимкніть мотори.'
+                else 'Мотори увімкнено. Спершу посадіть його й вимкніть мотори.'
             )
         if person.get('password') and not check_password(password, person['password']):
             return 'Пароль неправильний.'

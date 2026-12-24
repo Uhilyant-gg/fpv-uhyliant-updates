@@ -190,7 +190,7 @@ assert find('groupNetTurn').property('visible') is False
 hub.set(turnKey='missing')
 app.processEvents()
 assert find('groupNetTurn').property('visible') is True and find('turnHow').property('text') == 'Як поставити ключ'
-assert any('ключ TURN' in t for t in texts()), texts()
+assert any('Запасний сервер не налаштований' in t for t in texts()), texts()
 hub.set(turnKey='ok')
 app.processEvents()
 assert find('groupNetTurn').property('visible') is False

@@ -1,6 +1,7 @@
 import socket
 import time
 
+import pytest
 from PySide6.QtCore import QCoreApplication
 
 import fc_link as fl
@@ -353,7 +354,7 @@ def test_the_data_come_through_the_agent_without_ssh_when_it_can(tmp_path):
     agent.sink(msp_variant_reply(b"INAV"))
     APP.processEvents()
     assert msp.telemetry["link"]["fcVariant"] == "INAV" and rt.streaming
-    assert rt.text.endswith("через агента камери")
+    assert rt.text.endswith("через камеру")
     rt._ask_msp()
     rt._ask_msp()
     assert agent.asked == [101, 34], "the station's MSP questions go to the agent: armed, then which switch is ARM"
@@ -456,7 +457,7 @@ def test_a_reader_station_takes_the_data_from_the_pilots_agent_only(tmp_path):
     assert rt.route == "agent", "the reader's link is the pilot agent's port: it stays"
     agent.link = {}
     rt._restart()
-    assert shells == [] and rt.text == "чекаю дані від агента камери (керує інша станція)"
+    assert shells == [] and rt.text == "чекаю дані від камери (керує інша станція)"
     rt.setActive(False)
 
 
@@ -878,7 +879,7 @@ def test_the_scan_saying_none_replaces_an_old_find_and_says_why(tmp_path):
     assert line["ok"] is False
     # …with the speeds the camera tries and what to set in the controller (audit 2.1.48, U15: a port at 460800/921600)
     assert line["text"].startswith("не знайдено: на ttyS2 невідомий потік, а камера його не розпізнала. ")
-    assert "921600" in line["text"] and "115200" in line["text"] and "перезапустіть камеру" in line["text"]
+    assert "921600" in line["text"] and "115200" in line["text"] and "наступного ввімкнення камери" in line["text"]
     rt._store["cam"]["scan"] = {"status": "none", "hung": "/dev/ttyS3 57600", "found": []}
     rt._store["cam"]["streams"] = []
     assert "зависла на ttyS3 57600" in rt.lineFor("cam")["text"]
@@ -886,11 +887,12 @@ def test_the_scan_saying_none_replaces_an_old_find_and_says_why(tmp_path):
     assert rt.lineFor("cam")["text"] == "не знайдено: на ttyS1 LTM (9600) — станція його не читає"
 
 
-def test_no_data_from_a_scanned_flight_controller_says_restart_the_camera(tmp_path):
+def test_no_data_from_a_scanned_flight_controller_says_so_without_an_order(tmp_path):
     rt, _camera = scanning_station(tmp_path, SCAN_BETAFLIGHT)
     rt.surveyOnce()
     rt._state = "waiting"
-    assert "Перезапустіть камеру, щоб вона його знайшла" in rt.lineFor("cam")["text"]
+    said = rt.lineFor("cam")["text"]
+    assert "даних немає: можливо, підключено інший польотник" in said and "ерезапустіть" not in said
 
 
 SCAN_S2 = SCAN_BETAFLIGHT.replace("ttyS2", "ttyS1").replace("ttyS3", "ttyS2")  # the port FakeAgent reads
@@ -1172,3 +1174,65 @@ def test_right_after_the_flight_screen_opens_the_data_are_expected_not_missing(t
     rt.setActive(True)
     rt.setActive(False)
     assert not rt.expecting
+
+
+# --- audit 2.1.48, S7: the pilot leaves the flight while the controller's SSH login still runs ------------------------
+class SlowLogin(Shell):
+    """A login (or a step after it) during which something else happens in the station."""
+
+    def __init__(self, session, channel, meanwhile, at="login"):
+        super().__init__(session, channel)
+        self.closed = []
+        channel.close = lambda: self.closed.append("channel")
+        self.meanwhile, self.at = meanwhile, at
+        if at == "command":
+            real = channel.exec_command
+            channel.exec_command = lambda command: (real(command), meanwhile())
+
+    def __enter__(self):
+        if self.at == "login":
+            self.meanwhile()
+        return self.session
+
+    def __exit__(self, *exc):
+        self.closed.append("shell")
+        return False
+
+
+@pytest.mark.parametrize("at", ["login", "command"])
+def test_leaving_the_flight_during_the_login_never_blocks_the_next_flights_data(tmp_path, at):
+    msp = MspRuntime()
+    logins = []
+
+    def shell(host):
+        if not logins:
+            late = SlowLogin(Session(), Channel([msp_variant_reply(b"OLD1")]), lambda: rt.setActive(False), at)
+            logins.append(late)
+            return late
+        logins.append(Shell(Session(), Channel([msp_variant_reply(b"INAV")])))
+        return logins[-1]
+
+    rt = fl.FcLinkRuntime(Devices(), Connections(), shell, tmp_path / "fc.json", msp=msp, run_async=False)
+    set_found(rt, "/dev/ttyS2", 115200, "MSP")
+    rt.setActive(True)
+    assert rt._channel is None and rt.route == "", "a flight that was left keeps no reader"
+    assert logins[0].closed == ["channel", "shell"] or (at == "login" and logins[0].closed == ["shell"])
+    if at == "login":
+        assert logins[0].channel.command == "", "the port is not opened for a flight that is over"
+    rt.setActive(True)
+    assert len(logins) == 2, "the next flight logs in"
+    assert msp.telemetry["link"]["fcVariant"] == "INAV"
+
+
+def test_a_reader_that_fails_after_the_login_leaves_no_session_open(tmp_path):
+    channel = Channel([])
+    late = SlowLogin(Session(), channel, lambda: None)
+
+    def refused(command):
+        raise OSError("the camera went away")
+
+    channel.exec_command = refused
+    rt = fl.FcLinkRuntime(Devices(), Connections(), lambda h: late, tmp_path / "fc.json", run_async=False)
+    set_found(rt, "/dev/ttyS2", 115200, "MSP")
+    rt.setActive(True)
+    assert "shell" in late.closed and rt._channel is None

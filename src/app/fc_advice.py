@@ -20,7 +20,7 @@ QUIET_AFTER_S = 8.0
 
 QUIET_ADVICE = (
     "ArduPilot: для порту, де камера, поставте SRn_EXT_STAT, SRn_POSITION, SRn_EXTRA1, SRn_EXTRA2 і SRn_RC_CHAN = 2 "
-    "(n — номер порту телеметрії) і перезавантажте польотник; тоді з’являться батарея, висота, GPS."
+    "(n — номер порту телеметрії) у польотнику (подіє після його наступного ввімкнення); тоді з’являться батарея, висота, GPS."
 )
 
 
@@ -32,7 +32,7 @@ def unknown_stream(ports) -> str:
     return (
         f"на {names} невідомий потік, а камера його не розпізнала. Вона перевіряє швидкості до {tried}: якщо порт "
         "польотника швидший (460800 чи 921600), поставте на ньому 115200 (Betaflight, INAV: «Порти» → MSP) або 57600 "
-        "(ArduPilot: SERIALn_BAUD = 57), збережіть і перезапустіть камеру"
+        "(ArduPilot: SERIALn_BAUD = 57), збережіть; зміна подіє після наступного ввімкнення камери"
     )
 
 
@@ -48,7 +48,7 @@ def mavlink_control_hint(telemetry: Mapping[str, Any] | None) -> str:
     if seen and seen != AGENT_MAV_SYSTEM:
         return (
             f"Польотник має номер системи {seen}, а камера надсилає керування лише номеру {AGENT_MAV_SYSTEM}. "
-            f"Поставте в польотнику SYSID_THISMAV = {AGENT_MAV_SYSTEM} (PX4: MAV_SYS_ID) і перезавантажте його."
+            f"Поставте в польотнику SYSID_THISMAV = {AGENT_MAV_SYSTEM} (PX4: MAV_SYS_ID); подіє після наступного ввімкнення польотника."
         )
     return "ArduPilot: перевірте SYSID_MYGCS = 255 і що RC_OVERRIDE_TIME не 0."
 

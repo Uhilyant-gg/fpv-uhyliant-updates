@@ -208,17 +208,17 @@ def test_after_the_block_the_rudder_stays_held_until_the_stick_comes_back():
 
 def test_an_ordered_camera_restart_holds_arm_calmly_and_then_the_real_alarm():
     # Bench 2.1.44, bug 3: «Відео втрачено» in red for the restart the pilot asked for.
-    assert ab.critical_zone([], {}, True, restarting=True) == ("камера перезавантажується", "restart")
+    assert ab.critical_zone([], {}, True, restarting=True) == ("камера перезапускається", "restart")
     assert ab.critical_zone([], {}, False, restarting=True) == ("", ""), "the video is there: nothing blocks"
     battery = {"label": "Батарея", "text": "3,40 В на банку", "group": "hardware", "level": "problem"}
     assert ab.critical_zone([battery], {}, True, restarting=True)[1] == "other", "a real problem is named first"
     dish = {"label": "Starlink", "text": "оновлення 25%", "group": "starlink", "level": "problem"}
-    assert ab.critical_zone([dish], {}, True, restarting=True) == ("камера перезавантажується", "restart")
+    assert ab.critical_zone([dish], {}, True, restarting=True) == ("камера перезапускається", "restart")
     now = {"restarting": True}
     block = ab.ArmBlock(video_lost=lambda: True, restarting=lambda: now["restarting"])
     block.setActive(True)
     video = [i for i in block.checklist if i["key"] == "video"][0]
-    assert block.zone == "restart" and (video["level"], video["text"]) == ("unknown", "камера перезавантажується")
+    assert block.zone == "restart" and (video["level"], video["text"]) == ("unknown", "камера перезапускається")
     now["restarting"] = False
     block.update()
     assert (block.reason, block.zone) == ("відео втрачено", "other")

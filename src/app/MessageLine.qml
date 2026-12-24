@@ -6,7 +6,8 @@ import QtQuick.Layouts
 // its colour (red, amber; plain for a note) — on two lines when one has no room, then cut with «…», the whole of it in the hint; nothing to say =
 // `calmText` in grey. No «+N» counter: a click lists the other ones with their times, under the line. A new message is lit once, briefly; a red one stays lit until it is gone. Nothing over the video.
 //
-// items: {key, level: "bad" | "warn" | "info" | "ok", text, detail}, any order.
+// items: {key, level: "bad" | "warn" | "info" | "ok", text, detail, order}, any order. Within one level the most important
+// is first, not the newest (`order`): 0 control, 1 motors / return home, 2 battery, 3 heat, 4 link and video, then the rest.
 Button {
     id: root
     objectName: "messageLine"
@@ -23,7 +24,8 @@ Button {
         var rank = { bad: 3, warn: 2, info: 1, ok: 0 };
         var seen = root.since;
         var list = (root.items || []).map(function (m) { return Object.assign({ since: seen[m.key] || 0 }, m) });
-        list.sort(function (a, b) { return (rank[b.level] || 0) - (rank[a.level] || 0) || b.since - a.since });
+        function order(m) { return m.order === undefined ? 5 : m.order }
+        list.sort(function (a, b) { return (rank[b.level] || 0) - (rank[a.level] || 0) || order(a) - order(b) || b.since - a.since });
         return list;
     }
     readonly property var first: sorted.length > 0 ? sorted[0] : null

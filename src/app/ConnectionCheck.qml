@@ -113,7 +113,7 @@ QtObject {
  }
  readonly property var camera: {
   if (none) return line("off")
-  if (rebooting) return line("unknown", "камера перезавантажується")
+  if (rebooting) return line("unknown", "камера перезапускається")
   if (lost) {
    if (code === "camera-silent") return line("bad", "камера на зв’язку, але не надсилає відео", "камера не шле відео")
    if (code === "camera-service") return line("bad", "відеосервіс камери не працює, камера перезапускає його", "відеосервіс камери впав")
@@ -155,10 +155,10 @@ QtObject {
   if (dishWarning !== "") return line("warn", dishWarning, dishShort)
   if (delayMs > 250) return line("bad", "затримка по мережі " + delayMs + " мс")
   if (delayMs > 100) return line("warn", "затримка по мережі " + delayMs + " мс")
-  if (Number(doctor.jitterMs || 0) >= 30) return line("warn", "відео приходить нерівно: " + Math.round(doctor.jitterMs) + " мс", "джитер " + Math.round(doctor.jitterMs) + " мс")
-  if (transport === "tcp") return line("warn", "відео по TCP: UDP не проходить", "відео по TCP")
-  if (fecStatus.state === "attention") return line("warn", "захист від втрат: " + (fecStatus.text || "не працює"), "захист від втрат: збій")
-  if (relayText !== "" && (pushing || playing)) return line("warn", relayText + " (прямого шляху немає: обидві сторони за сірими адресами)", "через ретранслятор")
+  if (Number(doctor.jitterMs || 0) >= 30) return line("warn", "відео приходить нерівно", "відео нерівне")
+  if (transport === "tcp") return line("warn", "відео йде запасним, повільнішим шляхом", "запасний шлях")
+  if (fecStatus.state === "attention") return line("warn", "захист від втрат: " + (fecStatus.text || "не працює"), "захист втрат не діє")
+  if (relayText !== "" && (pushing || playing)) return line("warn", relayText + " (прямого шляху немає)", "запасний сервер")
   if (pushing || link.state === "available" || playing) return line("ok")
   return line("unknown", "перевіряю канал")
  }
@@ -353,7 +353,7 @@ QtObject {
   if (none) return {level: "off", text: setup ? "Дрона немає — налаштування екрана" : "Камеру не вибрано"}
   var f = first("bad") || first("warn")
   if (!f && worsening) return {level: "warn", text: "Зв’язок погіршується: " + trendText + " → тримайте дрон ближче, станція стежить"}
-  if (!f && rebooting) return {level: "busy", text: "Камера перезавантажується → відео повернеться саме, приблизно за хвилину"}
+  if (!f && rebooting) return {level: "busy", text: "Камера перезапускається → відео повернеться саме, приблизно за хвилину"}
   if (!f) {
    // Never «✓» nor a calm «чекаю» while the video is lost (audit E2), whatever the links say.
    if (lost) return {level: "bad", text: "Відео немає " + lostSeconds + " с → " + todo(camera)}

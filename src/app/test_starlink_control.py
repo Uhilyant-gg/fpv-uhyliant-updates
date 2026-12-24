@@ -241,7 +241,7 @@ def test_reboot_question_says_one_to_two_minutes_and_failsafe_and_a_closed_conne
     rt = runtime(drone_dish=dish)
     c = rt.control
     q = c.question("reboot")
-    assert q["title"] == "Перезавантажити антену на дроні?"
+    assert q["title"] == "Перезапустити антену на дроні?"
     assert "1–2 хв без зв’язку" in q["text"] and "failsafe" in q["text"] and q["risky"]
     c.run("reboot")
     app.processEvents()

@@ -44,7 +44,7 @@ class TimelineRuntimeTests(unittest.TestCase):
 
         self.assertEqual(
             [item["title"] for item in timeline.items],
-            ["Зв’язок із телеметрією втрачено", "Телеметрію підключено", "Станцію запущено"],
+            ["Зв’язок із польотником втрачено", "Дані польотника надходять", "Станцію запущено"],
         )
 
     def test_device_discovery_lifecycle_is_human_readable_and_deduplicated(self):

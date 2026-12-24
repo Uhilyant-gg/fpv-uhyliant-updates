@@ -296,7 +296,7 @@ def test_the_runtime_asks_the_camera_for_spares_and_says_their_real_share():
     connections.relay.windows = [{"expected": 900, "lost": 9, "scattered": 9, "burst": 0, "recovered": 0}]
     rt.tick()
     assert agent.pct == 12, "0.5 % scattered → 12 %"
-    assert "агент камери не відповідає" in rt.status["text"]
+    assert "прошивка камери не відповідає" in rt.status["text"]
     agent.state = {"pct": 12, "watching": True, "data": 1000, "spares": 0}
     rt.tick()
     agent.state = {"pct": 12, "watching": True, "data": 1800, "spares": 200}

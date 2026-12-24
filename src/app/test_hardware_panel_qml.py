@@ -115,13 +115,13 @@ assert row_opens('hardwareRadioRow') == ['openController']
 assert row_opens('hardwareStarlinkRow') == ['openStarlink']
 assert row_opens('hardwareRecord') == ['openRecording']
 hw.setProperty('fcOpen', False); app.processEvents()
-# «Перезавантажити камеру»: always asks; in the air the warning is stronger, never blocked (owner 2026-12-16).
+# «Перезапустити камеру»: always asks; in the air the warning is stronger, never blocked (owner 2026-12-16).
 def inside(name):
     found = hw.findChild(QObject, name) or [o for o in items(win.contentItem()) if o.objectName() == name][0]
     keep.append(found)
     return found
 hw.setProperty('cameraOpen', True); app.processEvents()
-for armed, button in ((False, 'Перезавантажити'), (True, 'Перезавантажити в польоті')):
+for armed, button in ((False, 'Перезапустити'), (True, 'Перезапустити в польоті')):
     hw.setProperty('telemetry', dict(tele, armed=armed)); app.processEvents()
     find('hardwareCameraReboot').clicked.emit(); app.processEvents()
     assert inside('hardwareRebootDialog').property('visible') and reboots == ([] if not armed else [])
@@ -135,9 +135,9 @@ find('hardwareCameraReboot').clicked.emit(); app.processEvents()
 inside('hardwareRebootYes').clicked.emit(); app.processEvents()
 assert reboots == [1]
 emit('cameraGuard', rebooting=True)
-assert find('hardwareCamera').property('value') == 'перезавантажується…' and not find('hardwareCameraReboot').property('enabled')
+assert find('hardwareCamera').property('value') == 'перезапускається…' and not find('hardwareCameraReboot').property('enabled')
 emit('cameraGuard', rebooting=False)
-assert find('hardwareCamera').property('value') != 'перезавантажується…'
+assert find('hardwareCamera').property('value') != 'перезапускається…'
 hw.setProperty('telemetry', tele); app.processEvents()
 # The broadcast: its numbers, «Зупинити».
 assert find('hardwareBroadcast').property('value') == '18:04 · 2,5 Мбіт/с'
@@ -181,9 +181,9 @@ def texts():
     return ' | '.join(str(i.property('text')) for i in items(hw) if i.property('visible') and i.property('text'))
 emit('linkMonitor', lost=True, lostSeconds=20, rebooting=True, cameraRestarting=True)
 emit('cameraAgent', agentText='не відповідає')
-emit('armBlock', reason='камера перезавантажується', zone='restart')
+emit('armBlock', reason='камера перезапускається', zone='restart')
 hw.setProperty('telemetry', {'connected': False}); app.processEvents()
-assert find('hardwareTopText').property('text') == 'Камера перезавантажується', find('hardwareTopText').property('text')
+assert find('hardwareTopText').property('text') == 'Камера перезапускається', find('hardwareTopText').property('text')
 assert 'саме' in find('hardwareSummary').property('text') or 'самі' in find('hardwareSummary').property('text')
 said = texts()
 assert 'имкніть і ввімкніть дрон' not in said and 'Летіти не можна' not in said and 'немає кадрів' not in said, said
@@ -234,6 +234,16 @@ assert find('hardwareSummary').property('text') == CONTROL_ARM_UP['todo'], find(
 assert hw.property('radioValue') == 'опустіть тумблер ARM', hw.property('radioValue')
 if os.environ.get('UH_SHOT_ARM'):
     win.grabWindow().save(os.environ['UH_SHOT_ARM'])
+# The controller would not notice a lost link: red, but a warning only (owner 2026-12-24), so never «Летіти не можна».
+import fc_failsafe
+hole = fc_failsafe.line(fc_failsafe.FS_THR)
+emit('cameraAgent', controlOff=hole)
+assert find('hardwareTopText').property('text') == 'Летіти небезпечно · увімкніть FS_THR_ENABLE', find('hardwareTopText').property('text')
+assert find('hardwareSummary').property('text') == hole['todo'], find('hardwareSummary').property('text')
+if os.environ.get('UH_SHOT_FAILSAFE'):
+    win.grabWindow().save(os.environ['UH_SHOT_FAILSAFE'])
+emit('cameraAgent', controlOff=fc_failsafe.line(fc_failsafe.UNKNOWN))
+assert find('hardwareTopText').property('text') == 'Летіти можна · failsafe не перевірено', find('hardwareTopText').property('text')
 # Which switch is ARM is not known yet (bench 2.1.46, bug 1): no green over controls that are off, and no alarm.
 from camera_agent_wire import CONTROL_MAP_WAIT
 emit('cameraAgent', controlOff=dict(CONTROL_MAP_WAIT))

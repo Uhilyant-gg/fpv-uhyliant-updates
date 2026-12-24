@@ -12,7 +12,7 @@ AGENT = Path(__file__).resolve().parents[1] / "agent" / "uhagent.c"
 
 def test_unknown_stream_names_the_port_the_speeds_and_the_step():
     text = fc_advice.unknown_stream(["/dev/ttyS2", "/dev/ttyS3"])
-    for part in ("ttyS2, ttyS3", "460800", "921600", "115200", "57600", "перезапустіть камеру"):
+    for part in ("ttyS2, ttyS3", "460800", "921600", "115200", "57600", "наступного ввімкнення камери"):
         assert part in text
     assert "/dev/" not in text and "до 230400" in text
     assert text.startswith("на ttyS2, ttyS3 невідомий потік, а камера його не розпізнала")

@@ -55,7 +55,7 @@ def test_a_reboot_requirement_blocks_and_survives_the_dish_disappearing():
     assert result['blocked'] is True
     assert result['reason'] == 'reboot-required'
     assert result['rebootRequired'] is True
-    assert 'перезавантаження' in result['text']
+    assert 'перезапуск' in result['text']
     offline = instance.observe(False, None)
     assert offline['blocked'] is True, 'the ban stays while the dish reboots'
 

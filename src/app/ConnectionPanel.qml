@@ -82,8 +82,9 @@ Item {
  readonly property string verdictText: {
   var t = root.headParts[0]
   if (headLevel === "off" || headLevel === "unknown" || headLevel === "busy") return t
-  if (headLevel === "ok") return "Летіти можна"
-  if (headLevel === "warn") return "Летіти можна · " + root.lowerFirst(t)
+  // This window judges the link only: whether to fly is «Обладнання»'s and ARM's to say.
+  if (headLevel === "ok") return "Зв’язок у порядку"
+  if (headLevel === "warn") return check.cap(t)
   return /^Відео немає/.test(t) ? t : "Проблема: " + root.lowerFirst(t)
  }
  readonly property string verdictLine: {

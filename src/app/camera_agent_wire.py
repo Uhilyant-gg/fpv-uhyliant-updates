@@ -50,7 +50,7 @@ ANSWER_MAX_AGE = 1.5  # s: an older status = «камера не відпові�
 NUMBERS_MAX_AGE = (
     8.0  # s: the camera ⚙ keeps the last numbers this long when a status is late (2.1.40: «—» flickered over WireGuard)
 )
-SILENT_REASON = "агент камери не відповідає"
+SILENT_REASON = "прошивка камери не відповідає"
 LOSS_WINDOW = 10  # status answers (≈5 s) the loss of control frames is counted over
 LOSS_MIN_SENT = 50  # fewer frames sent in the window: no loss figure yet
 AUTO_RETRY_S = 10.0  # the controls did not come on by themselves: looked at again after this
@@ -92,15 +92,23 @@ CRSF_ONLY_REASON = "польотник на зв’язку лише через 
 CONTROL_CRSF_ONLY = {
     "key": "crsf",
     "level": "bad",
-    "text": "Керування вимкнено: польотник не каже, чи він заармлений",
+    "text": "Керування вимкнено: польотник не каже, чи увімкнені мотори",
     "brief": "потрібен UART з MSP",
     "todo": "Через CRSF польотник цього не передає. Під’єднайте до камери ще його UART з MSP або MAVLink.",
 }
+# The ban is over and the station still sends the ARM switch off: the pilot's own was not lowered since (arm_block.ArmHold).
+CONTROL_ARM_HELD = {
+    "key": "held",
+    "level": "warn",
+    "text": "ARM ще вимкнено станцією: тумблер ARM на пульті лишився увімкненим",
+    "brief": "опустіть тумблер ARM",
+    "todo": "Причина заборони минула. Опустіть тумблер ARM і ввімкніть знову — тоді дрон заармиться.",
+}
 CONTROL_NOT_TAKEN = {
     "key": "takes",
-    "level": "warn",
-    "text": "Польотник не бере канали пульта",
-    "brief": "польотник не бере канали",
+    "level": "bad",
+    "text": "Дрон не слухає пульт",
+    "brief": "дрон не слухає пульт",
 }
 # The controls wait this long at most for the controller to name its ARM switch. It is asked for that first (msp_runtime
 # POLL_FIRST, fc_link PARAM_ORDER: under a second as a rule); 3 s ended before the answer came (bench 2.1.46, bug 1).
@@ -135,7 +143,7 @@ UNPARK_WAIT_S = 3.0  # the controls wait this long for the camera to hear that a
 # 2026-12-11: 73 s after a close the old agent kept running, the station got no status and no FC data for good).
 VAULT_KEY = "station/camera-agent-session"
 # The facts only: what to do about it, «Обладнання» says for a drone known disarmed (HardwareCheck.grounded).
-ORPHAN_TEXT = "агент камери не відповідає станції"
+ORPHAN_TEXT = "прошивка камери не відповідає станції"
 # After ADOPT_S this many more asks go unanswered before a resume is given up (a GUI stall at the station's start).
 ADOPT_LATE_ASKS = 3
 ENSURE_MS = 5000  # how often the station checks that the agent runs on the connected camera (and at once on a new one)
@@ -1277,9 +1285,9 @@ def own_receiver(telemetry: dict) -> str:
 
 
 def rc_route(link) -> str:
-    """«CRSF (ttyS2)»: how and where the channels go, for the pilot."""
+    """«CRSF»: how the channels go, for the pilot (the port is in the developer's report)."""
     rc = rc_of(link)
-    return f"{rc['protocol']} ({rc['port'].replace('/dev/', '')})" if rc else ""
+    return str(rc["protocol"]) if rc else ""
 
 
 def start_command(link, start: str = START) -> str:

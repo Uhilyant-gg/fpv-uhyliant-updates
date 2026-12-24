@@ -600,7 +600,7 @@ def test_the_cameras_status_agent_is_no_flight_controller_that_ignores_the_chann
     agent, shell, sock, boot, later = _repairing(tmp_path)
     agent._judge._miss_since = time.monotonic() - 60  # the silent camera's last frames, matched by nobody
     _boot_agent_answers(agent, sock, boot, metrics=b"")
-    agent._telemetry.telemetry = {"armed": False, "rcChannels": [1000, 1000, 1000, 1000]}
+    agent._telemetry.telemetry = {"armed": False, "fcFailsafe": "ok", "rcChannels": [1000, 1000, 1000, 1000]}
     for _ in range(2):
         agent._send_frame()
         agent._judge_read()

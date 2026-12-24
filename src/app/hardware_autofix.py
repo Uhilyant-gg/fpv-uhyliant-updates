@@ -26,7 +26,7 @@ PREPARE_TRIES = 3
 PREPARE_RETRY = ("failed", "no-video")  # «no-access» (password refused) and «update» are not fixed by trying again
 FC_WAIT_S = 120.0  # a scan read that did not bring the controller back within this is forgotten
 
-AGENT_DONE = "агент камери знову відповідає"
+AGENT_DONE = "прошивка камери знову відповідає"
 PREPARE_DONE = "камеру підготовлено ще раз"
 FC_DONE = "польотник знайдено (камера знайшла його сама після перезапуску)"
 
@@ -69,7 +69,7 @@ class HardwareAutoFix(QObject):
     @Property(str, notify=changed)
     def working(self):
         """What the station is fixing right now, "" when nothing."""
-        words = {"agent": "запускаю агента камери знову", "prepare": "готую камеру ще раз", "fc": "шукаю польотника"}
+        words = {"agent": "запускаю прошивку камери знову", "prepare": "готую камеру ще раз", "fc": "шукаю польотника"}
         return " · ".join(words[k] for k in ("agent", "prepare", "fc") if k in self._pending)
 
     def _note(self, key, text, started=True):
@@ -109,7 +109,7 @@ class HardwareAutoFix(QObject):
                 self._finish("agent", AGENT_DONE)
         elif text.startswith("не відповідає") and "agent" not in self._pending:
             self._pending["agent"] = self._clock()
-            self._note("agent", "агент камери не відповідає — запускаю знову")
+            self._note("agent", "прошивка камери не відповідає — запускаю знову")
             self._agent.ensureNow()
 
     def _prepare_fix(self, device, now):
