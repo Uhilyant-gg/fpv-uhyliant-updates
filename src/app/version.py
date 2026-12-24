@@ -1,6 +1,6 @@
 import os
 
-VERSION = "2.1.50"
+VERSION = "2.1.51"
 PRODUCT_NAME = "ФПВ Ухилянт"
 # «Станція (розробка)» (tools/dev_station): main run from a clone, «<commit> <date>» in the environment.
 DEV_STATION = os.environ.get("FPV_DEV_STATION", "")

@@ -156,6 +156,7 @@ class VirtualCamera:
         self.streamer = None
         self.keys_on_request = False  # console `кадр на запит`: a full frame only when asked (Uhiles' intra refresh)
         self.audio = None  # rtsp.AudioStreamer (our image: the microphone's test tone)
+        self._second_due = 0.0  # its pictures let through (_second_outgoing)
         self.second = None  # rtsp.Streamer: our image's USB camera as its own stream (type 99, the video's port + 1)
         self.control = None
         self.boots = 0
@@ -314,6 +315,11 @@ class VirtualCamera:
     def _second_outgoing(self):
         """Where the USB camera's own stream goes: the video's address, its port + pdelta (None: not sent now)."""
         step = self.pip.stream_step() if self.pip is not None else 0
+        if step:  # asked at each picture of the clip: only as many go on as the camera lets through now
+            self._second_due += min(1.0, self.pip.status()["stream"]["fpsSet"] / self.clip.fps)
+            if self._second_due < 1.0:
+                return None
+            self._second_due -= 1.0
         target = self._outgoing() if step else None
         return (target[0], target[1] + step) if target else None
 

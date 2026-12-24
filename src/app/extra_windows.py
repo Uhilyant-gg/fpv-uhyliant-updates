@@ -350,7 +350,7 @@ class ExtraWindowsRuntime(QObject):
                     "transport": self._transport.get(index, "") if slot["open"] else "",
                     # camera 2 cannot send at all: the window says why instead of staying black
                     "why": self._pip_says(slot, "cannotWhy"),
-                    # the camera paused it (the link, its processor, its heat): «Обладнання» tells it
+                    # the camera itself stopped it (its heat; an older firmware also the link, its processor): «Обладнання» tells it
                     "rest": self._pip_says(slot, "pauseWhy"),
                 }
             )

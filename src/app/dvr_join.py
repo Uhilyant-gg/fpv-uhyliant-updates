@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
+import crash_mp4
 import dvr
 
 PARTS_SUFFIX = ".parts"
@@ -263,8 +264,16 @@ def join(
     clock=time.monotonic,
     av=None,
 ) -> Result:
-    """Join the parts of ``directory`` into ``final`` (the name the folder stands for). Never raises."""
+    """Join the parts of ``directory`` into ``final`` (the name the folder stands for). Never raises. A file instead of
+    a folder = a record of the station's own recorder that was cut: crash_mp4.mend (status ``whole``: nothing to do)."""
     directory = Path(directory)
+    if directory.suffix.lower() == ".mp4" and not directory.is_dir():
+        began = clock()
+        try:
+            status, _ = crash_mp4.mend(directory, cancel, began + max_s, clock, free(directory.parent), av)
+        except Exception as error:  # noqa: BLE001 - the cut file is as it was and plays
+            return Result("failed", path=directory, reason=type(error).__name__, seconds=clock() - began)
+        return Result(status, path=directory, seconds=clock() - began)
     final = Path(final) if final else final_path(directory)
     began = clock()
     try:
