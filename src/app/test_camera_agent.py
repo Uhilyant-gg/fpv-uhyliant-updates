@@ -5064,7 +5064,7 @@ def test_the_real_agent_writes_nothing_after_the_control_bit_goes_off(tmp_path, 
     controls on again wait for the first new sticks."""
     values = [1500, 1500, 1000, 1500] if failsafe == "values" else None
     proc, sock, addr, out = start(
-        tmp_path, agent_binary, failsafe=failsafe, values=values, switchable=True, hold_ms=10000
+        tmp_path, agent_binary, failsafe=failsafe, values=values, control=False, switchable=True, hold_ms=10000
     )
     try:
         sock.sendto(ca.build_status_request(1, 0, KEY, control=True, hold_ms=10000), addr)
