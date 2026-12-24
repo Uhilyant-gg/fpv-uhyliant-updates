@@ -31,11 +31,12 @@ def _hang_watchdog(request):
 def _settings_copies_only_where_asked(request, monkeypatch):
     # The second copy of a settings file is made a moment later in a worker thread (json_store): it could appear in a
     # temporary folder while a test removes it. Only a test file with SETTINGS_COPIES = True gets them (and settles).
-    if not getattr(request.module, "SETTINGS_COPIES", False):
-        import json_store
+    import json_store
 
+    if not getattr(request.module, "SETTINGS_COPIES", False):
         monkeypatch.setattr(json_store, "_copy_later", lambda path, data: None)
     yield
+    json_store.forget_session()  # a damaged file of this test is never told in the next one (CI: test_station_db)
 
 
 @pytest.fixture(autouse=True, scope="session")
