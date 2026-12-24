@@ -307,3 +307,48 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   camera (ON THE GROUND only: the USB controller is restarted by vendor code, read `dmesg`); 10 power cuts 3-15 s after power-on;
   start with no internet; ARM and motors; video cut at the moment of ARM; two PCs: the second station never stops a flown
   agent, handover by throttle, a viewer never becomes the pilot by itself.
+
+## The station's own recorder: ground check before the first flight with it (2026-12-24, NOT checked on the drone)
+
+On the ground, no propellers, the camera's picture on the screen (`video.md`, «The station's own recorder»):
+1. Record 3–4 minutes with sound and stop. Expected: «Запис збережено: …» at once (nothing is joined), ONE file; it plays in
+   the standard Windows player and VLC, seek works, the length is the recorded time, the sound is in step.
+2. Record 2 minutes and end the station with the Task Manager («Зняти завдання»). BEFORE starting it again open the file:
+   it plays up to the last 1–2 seconds (the Windows player shows no length yet). Start the station: in about 10 s «Запис, що
+   обірвався, збережено: …»; now the length is right too.
+3. Watch fps and delay on the OSD while a record starts, runs and stops: no dip.
+4. The thermal window on: its file lies beside the main one and also plays after step 2.
+5. A record of «все як на екрані» (content «screen»): one file, the picture is right.
+If a flight gives «Запис збережено у двох файлах», the encoder failed in flight: the black box event `record-fallback` says
+which and why.
+
+## Record in parts: ground check before the first flight with it (2026-12-24; now the fallback)
+
+On the ground, no propellers, the camera's picture on the screen:
+1. Record 3–4 minutes and stop. Expected: «Запис збирається в один файл…», then «Запис збережено: …»; ONE file in the
+   folder, no `.parts` folder; it plays in the standard Windows player and VLC, seek works, the length is the recorded
+   time, the sound is in step. Look at the picture at 1:00, 2:00, 3:00: no jump, no repeated moment, no click in the sound.
+2. Watch the flight screen at each full minute of a record (fps and delay on the OSD): no dip while the next part starts.
+3. Record 2–3 minutes and end the station with the Task Manager («Зняти завдання»), start it again. Expected in about
+   10 s: «Запис відновлено: …» and one file that holds all but the last minute.
+4. Start a new record right after stopping a long one: REC starts at once; both become one file each after it.
+5. The thermal window on: its file lies beside the main one, with the same name start.
+
+## Camera 2 slowed, never paused: ground check with the numbers to beat (2026-12-24)
+
+Needs a test build with fw#90 AND the new agent. On the ground, no propellers, the thermal camera's window open, a fan on the camera.
+Read the times from the black box as `return-times.txt` of the 2.1.50 bench did. «Expected» is calculated, not measured.
+
+| Check | 2.1.50, measured | Expected |
+|---|---|---|
+| Power off/on, 5 times | camera 1 in 23–31 s, camera 2 in 26–38 s; paused 45–63 s in 3 of 5, ~5 fps in the other 2 | camera 2 not later than before, 0 s of pause, 20+ fps within 30 s of its first picture |
+| Camera restart, 3 times | camera 2 in 27–29 s; paused 36 s and 40+ s, ~5 fps once | the same |
+| Video program killed, 2 times | camera 1 in 16 s, camera 2 in 21 and 32 s | camera 2 within 3 s of camera 1 |
+| Cut 2 s | both in 1 s | the same |
+| Cut 5 s | both in 4 s, then a pause of 31+ s | no pause |
+| Cut 15 s | camera 1 in 14–15 s, camera 2 in 26–30 s | camera 2 within 3 s of camera 1 (5 fps), full within 15 s |
+| Main video through all of it | median 1057 kbit/s, 0 lost | not less |
+
+Also: no line «paused» in the camera's log except «the chip is overheated»; the texts say «кадрів менше: …», never «пауза», and the
+row is not amber for it; the summary has no fault for a slowed camera 2. A capture card instead of the thermal camera: the same cuts.
+Not on the bench: the stop at 100 °C (tests only).

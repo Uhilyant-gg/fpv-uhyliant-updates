@@ -351,6 +351,15 @@ props['preflightCheck'].changed.emit(); app.processEvents()
 assert (hw.property('level'), ln.property('hint')) == before, 'cleared: the blocks show their own state again'
 # The Starlink block's hint reads the block's own «safety» (2.1.2: «ReferenceError: safety is not defined»).
 _sl_block = child(bar, 'flightBarStarlinkStatus')
+# No dish seen and the link is not Starlink: the icon keeps its place, grey, no warning (owner 2026-12-23).
+_sl_was = dict(props['starlinkDish']._v)
+props['starlinkDish']._v['available'] = False; props['starlinkDish']._v['safety'] = {}
+props['starlinkDish'].changed.emit(); app.processEvents()
+assert _sl_block.property('visible') is True and _sl_block.property('level') == 'unknown', (
+    _sl_block.property('visible'), _sl_block.property('level'))
+assert 'антена не відповідає' in _sl_block.property('value'), _sl_block.property('value')
+props['starlinkDish']._v.clear(); props['starlinkDish']._v.update(_sl_was)
+props['starlinkDish'].changed.emit(); app.processEvents()
 props['starlinkDish']._v['safety'] = {'blocked': True, 'text': 'Антена оновлюється', 'short': 'оновлення', 'progress': 40}
 props['starlinkDish'].changed.emit(); app.processEvents()
 assert any(str(o.property('text') or '').startswith('Антена оновлюється: зліт заборонено.')
@@ -545,7 +554,7 @@ def unfold(panel, key):
 # «Зв’язок» as a chain (owner, 2026-12-05, option «В»): the channel is named by the station, each link coloured.
 assert chain_link(cp, 'camera').property('level') == 'ok' and chain_link(cp, 'camera').property('reason') == '30 к/с' and chain_link(cp, 'camera').property('value') == 'відео є'
 # R2 ideas 1 and 8: the delay in two parts (under «ПК») and the advice.
-assert unfold(cp, 'pc')['Затримка відео'] == '≈ 129 мс: канал 29 · цей ПК 100'
+assert unfold(cp, 'pc')['Затримка по мережі'] == '29 мс в один бік' and unfold(cp, 'pc')['Цей ПК'] == '≈ 100 мс · камера й монітор не враховані'
 assert child(cp, 'connectionMeasureDelay').property('visible'), '«Виміряти точно» stays inside «ПК»'
 cp.setProperty('openKey', '')
 def _items(it):
@@ -878,7 +887,7 @@ _verdict = child(_cp, 'connectionVerdict').property('text')
 assert _verdict == 'Проблема: інтернет ПК: немає' and child(_cp, 'connectionHeadline').property('level') == 'bad', _verdict
 assert child(_cp, 'connectionVerdictLine').property('text') != ''
 _vals = {n: child(_cp, n).property('valueText') for n in ('tileDelay', 'tileLoss', 'tileOutages')}
-assert _vals['tileDelay'] == '129' and _vals['tileOutages'] == '2' and _vals['tileLoss'] == '2,5', _vals
+assert _vals['tileDelay'] == '29' and _vals['tileOutages'] == '2' and _vals['tileLoss'] == '2,5', _vals
 _boxes = [chain_link(_cp, k) for k in ('camera', 'channel', 'internet', 'pc')]
 assert [b.property('value') for b in _boxes][1] != '' and all(len(b.property('value')) <= 16 for b in _boxes), [b.property('value') for b in _boxes]
 assert child(_cp, 'latencyChart').property('visible') and child(_cp, 'lossChart').property('visible'), 'the delay and the loss, 15 minutes'

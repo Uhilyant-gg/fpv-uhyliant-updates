@@ -134,6 +134,10 @@ emit('extraWindows', windows=[dict(thermal_win, fps=0, why='', rest=pause)])
 assert block.property('level') == 'attention' and block.property('value') == 'Кам 2: пауза', block.property('value')
 assert pause in said() and 'підключення' not in said() and 'перевірте' not in said(), said()
 assert todo() == 'Процесор камери зайнятий основним відео; повернеться саме.', todo()
+hot = 'зупинено — камера дрона перегрілась; повернеться саме, коли охолоне'
+emit('extraWindows', windows=[dict(thermal_win, fps=0, why='', rest=hot)])
+assert block.property('value') == 'Кам 2: зупинено' and hot in said() and 'пауза' not in said(), said()
+assert todo() == 'Камера дрона перегрілась; повернеться саме, коли охолоне.', todo()
 emit('extraWindows', windows=[dict(thermal_win, why='', rest='')])
 assert block.property('level') == 'ready' and '25 к/с' in said(), said()
 emit('extraWindows', windows=[thermal_win], sources=[dict(thermal_src, slot=-1)])
@@ -179,8 +183,8 @@ def now_said():
     return hint.split('Зараз: ')[1].split('. ')[0] if 'Зараз: ' in hint else ''
 assert 'пінг до дрона 3 мс' in link.property('hint') and now_said() == '', link.property('hint')
 emit('linkDoctor', delaySplit={'channel': 290, 'pc': 100, 'total': 390, 'measured': False, 'words': ''})
-assert chain_link('pc').property('dot').name() == red and chain_link('pc').property('reason') == 'затримка відео 390 мс'
-assert now_said() == 'затримка відео 390 мс', link.property('hint')
+assert chain_link('channel').property('dot').name() == red and chain_link('channel').property('reason') == 'затримка по мережі 290 мс'
+assert now_said() == 'затримка по мережі 290 мс', link.property('hint')
 emit('linkDoctor', delaySplit={'channel': 29, 'pc': 100, 'total': 129, 'measured': False, 'words': ''})
 assert now_said() == ''
 

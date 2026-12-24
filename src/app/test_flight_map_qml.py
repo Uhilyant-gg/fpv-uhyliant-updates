@@ -380,10 +380,13 @@ for position in ({"lat": 48.5, "lon": 35.0, "alt": 150.0}, {}):
     for w, h in ((240, 135), (360, 220), (900, 600), (480, 270), (700, 500)):
         item.setWidth(w); item.setHeight(h); window.resize(w, h)
         pump(0.3)
-        for nm in ("flightMapLayer_streets", "flightMapLayer_places", "flightMapItems"):
+        # The picture layers reach one tile beyond the window on every side, centred on it (test_flight_map_edge_qml).
+        spare = item.property("overscan")
+        for nm, out in (("flightMapLayer_streets", spare), ("flightMapLayer_places", spare), ("flightMapItems", 0)):
             m = child(nm)
-            assert abs(m.property("width") - w) < 0.5 and abs(m.property("height") - h) < 0.5, (nm, w, h)
-            assert abs(m.mapToScene(QPointF(0, 0)).x()) < 0.5, (nm, "map starts at the window's left edge")
+            assert abs(m.property("width") - w - 2 * out) < 0.5 and abs(m.property("height") - h - 2 * out) < 0.5, (nm, w, h)
+            corner = m.mapToScene(QPointF(0, 0))
+            assert abs(corner.x() + out) < 0.5 and abs(corner.y() + out) < 0.5, (nm, "centred on the window", w, h)
         lay, top = child("flightMapLayer_streets"), child("flightMapItems")
         assert abs(lay.property("zoomLevel") - top.property("zoomLevel")) < 1e-6, "layer zoom follows the map"
     for w, h in ((240, 135), (360, 220), (900, 600)):

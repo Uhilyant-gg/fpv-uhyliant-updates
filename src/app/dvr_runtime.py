@@ -17,7 +17,9 @@ import app_paths
 import gui_offload
 
 import os
+import threading
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -45,7 +47,11 @@ from PySide6.QtMultimedia import (
     QVideoSink,
 )
 
+import crash_mp4
 import dvr
+import dvr_join
+import dvr_own
+import flight_recorder
 from local_path import local_path
 from frame_tap import LatestFrame
 
@@ -56,19 +62,40 @@ DISK_CHECK_EVERY_TICKS = 10
 SIZE_CHECK_EVERY_TICKS = 5
 GROW_S = 20.0
 GROW_FRAMES = 60
-# A flight is ONE file (PART_S = 0), as in 2.1.48: a power cut or a station crash during the record loses it whole
-# (an MP4's index is written last, and Qt's recorder cannot write one that survives). Writing it in parts is built and
-# tested but OFF until the owner decides (docs/notes/video.md, «Record in parts»): with PART_S = 60 a cut loses the
-# last part only, every earlier one is a finished file. No frame is lost between parts: Qt's input takes an encoder's
-# first frame and then refuses frames until the encoder runs (8 frames on the CI's Linux, up to a second with Media
-# Foundation), so the next part's encoder is started ahead and gets the SAME frames as the part before until it took
-# NEXT_STEADY of them in a row; only then the part before is closed. That half a second is in both files. The frames
-# keep their times: Qt counts a file's time from its first frame (measured: a first frame at 60 s gives a 3 s file
-# from 150 frames).
-PART_S = 0.0
-PART_S_BUILT = 60.0  # the part length the tests run and option (a) would switch on
+# A flight is recorded in parts of a minute and is ONE file after it (owner, 2026-12-23; docs/notes/video.md, «Record
+# in parts»). An MP4's index is written last, and Qt's recorder cannot write one that survives a cut: a power cut or a
+# station crash during a one-file record loses it whole, with parts it loses the last part only. The parts live in
+# ``<name>.parts`` beside where the record will be and are joined when the record ends (dvr_join: packets copied,
+# nothing encoded again), or at the next start after a crash. PART_S = 0 is the one-file record of 2.1.48.
+# The seam: Qt's input takes an encoder's first frame and then refuses frames until the encoder runs (8 frames on the
+# CI's Linux, up to a second with Media Foundation). So the next part's encoder is started ahead and gets the SAME
+# frames as the part before; the ones it refuses are KEPT and sent in order once it takes frames again (they carry
+# their own times), so a part holds every frame from its first one on. When it took NEXT_STEADY in a row and nothing
+# waits, the part before is closed. The join cuts the tail of the part before at the next part's first frame.
+# Qt counts a file's time from its first frame (measured: a first frame at 60 s gives a 3 s file from 150 frames);
+# the moment of each part's first frame on the record's clock goes to the parts' journal.
+# Why a minute: a cut loses a minute at most, and every seam costs a second encoder for under a second; shorter
+# parts mean more seams for little more safety.
+PART_S_BUILT = 60.0
+PART_S = PART_S_BUILT
 NEXT_STEADY = 5
 NEXT_WAIT_S = 15.0  # an encoder that is not steady after this long is given up; the part before goes on
+# Frames kept for a starting encoder: at most this many and this much memory (1080p YUV = 3.1 MB a frame, so about
+# 30 frames: half a second at 60 fps, a second at 30); more = the encoder is given up, the part before goes on and the
+# next part is tried a part later. Measured 2026-12-24 (owner's PC, 1080p60): 90 frames = 280 MB, and sending or
+# freeing them in one go held the screen's thread 24–36 ms; so they go to the encoder NEXT_SEND_MAX at a time and are
+# freed in the disk worker.
+NEXT_HELD_MAX = 90
+NEXT_HELD_BYTES = 96 * 1024 * 1024
+NEXT_SEND_MAX = 3
+# The station's own recorder (dvr_own.py, owner 2026-12-24): one file that opens after a crash, nothing to join. The
+# record in parts above stays for the PC where no encoder passes its trial, and takes a record over when the own encoder
+# fails in flight. False = always in parts (2.1.50).
+OWN_RECORDER = True
+RESUME_WAIT_S = 15.0  # the Qt encoder that takes over did not start within this: the record stops and says so
+JOIN_EXIT_S = 20.0  # closing the station waits this long for the record to become one file; else the next start joins
+JOINING_TEXT = "Запис збирається в один файл…"
+UNJOINED_KEY = "dvr/unjoined"
 AUDIO_RATE = 48000  # camera_audio.RATE
 AUDIO_PIECE_US = 20_000  # one Opus frame: it came this long after its first sample
 AUDIO_LATE_US = 150_000  # the camera's sound is waited for this long, then silence stands in
@@ -190,7 +217,8 @@ class QtRecorderPipeline:
         if options.get('sound') == '0':  # no sound track at all (the pilot's choice): the input is taken away
             self.session.setAudioBufferInput(None)
             self.audio = None
-        size = SIZES.get(options.get('size'))
+        # A later part of a record keeps the picture size of the first one (frame_size): the parts are joined.
+        size = SIZES.get(options.get('size')) or options.get('frame_size')
         if size:
             from PySide6.QtCore import QSize
 
@@ -235,6 +263,103 @@ class QtRecorderPipeline:
             self._on_finished(self._failed)
 
 
+class FineClock:
+    """time.monotonic() with fine steps: on Windows with Python 3.11 it moves 15.6 ms at a time, and the pictures' times
+    in the file were rounded to that. The same clock otherwise (the camera's sound is timed by it); never goes back."""
+
+    def __init__(self, coarse=time.monotonic, fine=time.perf_counter):
+        self._coarse, self._fine = coarse, fine
+        self._apart = None
+
+    def __call__(self):
+        fine = self._fine()
+        apart = self._coarse() - fine
+        if self._apart is None or apart > self._apart:  # just after a step the coarse clock is right
+            self._apart = apart
+        return fine + self._apart
+
+
+class ResumedPipeline:
+    """The record goes on in ``factory``'s encoder after the station's own one failed: the pictures and the sound that did
+    not get into its file wait here and go first, in order and with their own times, a few at a time."""
+
+    def __init__(self, frames, sounds, clock):
+        self._frames = deque(frames)
+        self._sounds = deque(sounds)
+        self._clock = clock
+        self._since = clock()
+        self._inner = None
+        self._went = False
+        self._heard = False
+        self.first_us = self._frames[0][1] if self._frames else None
+        self.done = False
+        self.lost = 0
+
+    def begin(self, pipeline):
+        self._inner = pipeline
+        self._since = self._clock()
+
+    @property
+    def trouble(self):
+        return "" if self._went or self._clock() - self._since < RESUME_WAIT_S else "never-started"
+
+    def send(self, frame) -> bool:
+        at = frame.startTime()
+        if self.first_us is None:
+            self.first_us = at
+        self._frames.append((frame, at))
+        if len(self._frames) > dvr_own.WAIT_FRAMES * 2:  # bounded: the oldest go
+            self._frames.popleft()
+            self.lost += 1
+        for _ in range(NEXT_SEND_MAX):
+            if self._inner is None or not self._frames:
+                break
+            waiting, at = self._frames[0]
+            waiting.setStartTime(at)
+            if not self._inner.send(waiting):
+                break
+            self._frames.popleft()
+            if not self._went:
+                self._went, self.first_us = True, at
+        self._send_sounds()
+        return True
+
+    absolute_sound = True
+
+    def send_audio(self, pcm, start_us) -> bool:
+        self._sounds.append((pcm, start_us))
+        self._send_sounds()
+        return True
+
+    def _send_sounds(self):
+        """What the encoder refuses (it is busy with the piece before) waits its turn: a piece lost here would shift the
+        sound after it."""
+        if not self._went or not hasattr(self._inner, "send_audio"):
+            return
+        while self._sounds:
+            pcm, start_us = self._sounds[0]
+            if start_us < self.first_us:
+                self._sounds.popleft()
+                continue
+            if not self._heard and start_us > self.first_us:
+                # Qt puts the first piece it gets at the file's beginning: silence up to it keeps the sound in step.
+                self._heard = True
+                gap = (start_us - self.first_us) * AUDIO_RATE // 1_000_000
+                self._sounds.appendleft((bytes(2 * gap), self.first_us))
+                continue
+            self._heard = True
+            if not self._inner.send_audio(pcm, start_us - self.first_us):
+                break
+            self._sounds.popleft()
+
+    def stop(self):
+        if self._inner is None:
+            self.done = True
+            return
+        self._inner.stop()
+        self.done = bool(getattr(self._inner, "done", False))
+
+
 def list_recordings(folder) -> list:
     """The video files of ``folder``, newest first, by day (touches the disk: never on the screen's thread)."""
     from datetime import date
@@ -276,23 +401,27 @@ class DvrRuntime(QObject):
     _freeLooked = Signal(object)  # free bytes (or None), from the disk worker
     _sizeLooked = Signal(object, object)  # (the file, its size or None), from the disk worker
     _diskDone = Signal(object, object)  # (what to do with the answer, the answer), from the disk worker
+    _joinDone = Signal(object, object)  # (the parts folder, dvr_join.Result), from the join worker
 
     def __init__(
         self,
         settings=None,
         pipeline_factory=QtRecorderPipeline,
-        clock=time.monotonic,
+        clock=None,
         now=datetime.now,
         default_folder=None,
         open_url=QDesktopServices.openUrl,
         disk=None,
         fallbacks=None,
         part_s=PART_S,
+        joiner=dvr_join.join,
+        join_worker=None,
+        own_factory=None,
     ):
         super().__init__()
         self._settings = settings or app_paths.settings()
         self._pipeline_factory = pipeline_factory
-        self._clock = clock
+        self._clock = clock or FineClock()
         self._now = now
         self._default_folder = default_folder or system_default_folder()
         # Where a recording goes when the chosen folder cannot take it (full, unplugged, no access): the system's
@@ -304,6 +433,32 @@ class DvrRuntime(QObject):
                 fallbacks.append(str(app_paths.BASE / "recordings"))
         self._fallbacks = [str(f) for f in fallbacks]
         self._part_s = float(part_s or 0)
+        # The own recorder is the station's; a caller that names the encoder or the part length gets the parts.
+        if own_factory is None and OWN_RECORDER and pipeline_factory is QtRecorderPipeline and part_s == PART_S_BUILT:
+            own_factory = dvr_own.OwnRecorderPipeline
+        self._own_factory = own_factory
+        self._own = False  # this record is written by the own recorder
+        self._before = ""  # the file the own recorder left when the record in parts took over
+        self._warm_at = -1e18
+        self._warmed = set()
+        self._warming = None  # the thread the encoders are tried in
+        self._rate = 0.0  # pictures a second that come (smoothed)
+        self._rate_at = None
+        self._joiner = joiner
+        self._join_submit = join_worker  # its own thread (made at the first join): a join never holds the disk checks
+        self._in_parts = False  # this record is written in parts
+        self._final = None  # the file the record will be
+        self._dir = None  # the parts folder being written
+        self._groups = []  # the record's earlier parts folders (it moved to a spare folder)
+        self._unnoted = False  # the current part's first frame is not in the journal yet
+        self._frame_size = None  # the picture size of the record's first frame; () when the frame does not say
+        self._join_queue = []  # parts folders waiting to become one file
+        self._joining = None
+        self._join_cancel = None
+        self._join_notes = {}  # parts folder -> what is known of its record, for the line said when it is joined
+        self._held = {}  # parts folders that could not be joined (tried again by itself): folder -> why
+        self._closed = False
+        self._joinDone.connect(self._join_done)
         self._closing = []  # earlier parts whose files are still being finished: (pipeline, path)
         self._frame_at = -1e18  # when the last frame came
         self._unused = set()  # files of encoders started ahead and never used: removed when they close
@@ -312,7 +467,9 @@ class DvrRuntime(QObject):
         self._part_started = 0.0
         self._options = None
         self._moving = False
-        self._next = None  # the next part's encoder, started ahead: [pipeline, path, since, taken in a row, sound from]
+        # The next part's encoder, started ahead: [pipeline, path, since, taken in a row, its first frame's time,
+        # the frames it has not taken yet, their bytes].
+        self._next = None
         self._sound_from_us = 0  # where the current part's sound track begins on the record's own time
         self._seen_size = 0
         self._grew_at = 0.0
@@ -395,7 +552,26 @@ class DvrRuntime(QObject):
 
     @Slot(str, result=bool)
     def playRecording(self, path):
+        """Open the video; a record still in parts opens its folder."""
+        if dvr_join.is_parts_dir(path):
+            try:
+                ours = Path(path).resolve().parent == Path(self.folder).resolve()
+            except OSError:
+                ours = False
+            return ours and bool(self._open_url(QUrl.fromLocalFile(str(path))))
         return self._inside(path) and bool(self._open_url(QUrl.fromLocalFile(str(path))))
+
+    def parts_states(self):
+        """{parts folder: 'recording' | 'joining'} for the folders the station is busy with; any other parts folder
+        is a record that waits in parts (video_library shows each with its own line)."""
+        states = {}
+        for directory in self._join_queue + ([self._joining] if self._joining is not None else []):
+            states[os.path.normcase(str(directory))] = 'joining'
+        if self._recording or self._finishing:
+            for directory in self._groups + [self._dir]:
+                if directory is not None:
+                    states[os.path.normcase(str(directory))] = 'recording'
+        return states
 
     @Slot(str, result=bool)
     def deleteRecording(self, path):
@@ -421,8 +597,11 @@ class DvrRuntime(QObject):
         return self._recording
 
     def current_path(self):
-        """The file being recorded now (camera_thermal puts its own beside it); None when nothing is."""
-        return self._path if self._recording else None
+        """The file being recorded now (camera_thermal puts its own beside it); None when nothing is. A record in
+        parts answers with the file it will be."""
+        if not self._recording:
+            return None
+        return self._final if self._in_parts else self._path
 
     @Property(bool, notify=changed)
     def canStart(self):
@@ -553,8 +732,43 @@ class DvrRuntime(QObject):
         return int(fps) if fps != 'source' else 30
 
     def _sink_frame(self, frame):
+        if self._own_factory is not None:
+            self._measure(frame)
         if not self._composing:
             self._frame(frame)
+
+    def _measure(self, frame):
+        """How many pictures a second come (the encoder is told), and once their size is known the encoder that works on
+        this PC is found in the background, before the pilot presses REC."""
+        now = self._clock()
+        if self._rate_at is not None and 0.001 < now - self._rate_at < 0.5:
+            seen = 1.0 / (now - self._rate_at)
+            self._rate = seen if not self._rate else self._rate + (seen - self._rate) * 0.05
+        self._rate_at = now
+        if self._recording or now - self._warm_at < 1.0:
+            return
+        self._warm_at = now
+        size = _picture_size(frame)
+        if not size or self._rate <= 0 or self._own_factory is not dvr_own.OwnRecorderPipeline:
+            return
+        options = self.options
+        size = dvr_own.output_size(options, *size)
+        rate = self._record_rate(options)
+        key = (size, round(rate / 30))
+        if key in self._warmed:
+            return
+        self._warmed.add(key)
+        encoders, bitrate, source = dvr_own.picker(), BITRATES[options['quality']], dvr_own.source_name(frame)
+        if self._warming is None:
+            self._warming = gui_offload.Worker('dvr-encoder').submit
+        self._warming(lambda: encoders.warm(*size, rate, bitrate, source))
+
+    def _record_rate(self, options):
+        """Pictures a second the file will get."""
+        if any(layers(options)):
+            return float(self.composeFps)
+        coming = self._rate or 60.0
+        return min(coming, float(options['fps'])) if options['fps'] != 'source' else coming
 
     @Slot(QImage)
     def pushImage(self, image):
@@ -635,11 +849,13 @@ class DvrRuntime(QObject):
         name = dvr.recording_file_name(self._now(), self._camera_name)
 
         fallbacks = list(self._fallbacks)
+        place = self._place
+        self._own = self._own_factory is not None
 
         def work():
             # The chosen folder, else the first spare one that can take a recording (audit 2.1.48, V6).
             usable, problem = dvr.first_usable([folder] + fallbacks)
-            return problem, (dvr.unique_path(usable, name) if usable else None)
+            return problem, (place(usable, name) if usable else None)
 
         def done(answer):
             self._starting = False
@@ -661,11 +877,25 @@ class DvrRuntime(QObject):
         self.changed.emit()
         return self._off_gui(work, done)
 
+    def _place(self, folder, name):
+        """The record's file in ``folder`` (touches the disk); a record in parts gets its parts folder made."""
+        if self._own:
+            return dvr_join.unique_final(folder, name)
+        if not self._part_s:
+            return dvr.unique_path(folder, name)
+        path = dvr_join.unique_final(folder, name)
+        dvr_join.parts_dir(path).mkdir(parents=True, exist_ok=True)
+        return path
+
     def _open(self, path, options):
         """A started encoder writing ``path`` (raises when it cannot be made). Each knows itself when it finishes:
         an earlier part closing must not be taken for the end of the recording."""
         holder = []
-        pipeline = self._pipeline_factory(path, lambda failed: self._pipeline_finished(holder, failed))
+        factory = self._pipeline_factory
+        if self._own:
+            factory = self._own_factory
+            options = dict(options, rate=self._record_rate(options))
+        pipeline = factory(path, lambda failed: self._pipeline_finished(holder, failed))
         holder.append(pipeline)
         if hasattr(pipeline, 'configure'):
             pipeline.configure(options)
@@ -684,18 +914,36 @@ class DvrRuntime(QObject):
         for item in list(self._closing):
             if item[0] is pipeline:
                 self._closing.remove(item)
-                if item[1] in self._unused or not _non_empty(item[1]):
-                    self._unused.discard(item[1])
-                    _remove_quietly(item[1])
+                # Its file goes when it holds no picture; looked at and removed off the screen's thread.
+                unused, gone = item[1] in self._unused, item[1]
+                self._unused.discard(gone)
+                self._disk(lambda: _remove_quietly(gone) if unused or not _non_empty(gone) else None)
+                self._settle(pipeline, gone)
+                self._kick_join()  # the record's last earlier part is a finished file now
                 return
         self._finished(failed)
 
     def _begin(self, path, options):
+        parts = bool(self._part_s) and not self._own
+        self._before = ""
+        final, directory = path, (dvr_join.parts_dir(path) if parts else None)
+        if parts:
+            path = dvr_join.part_file(directory, 1)
         try:
             pipeline = self._open(path, options)
         except Exception:
+            if parts:
+                self._disk(lambda: dvr_join.clear(directory))
             self._set_status(dvr.problem_text("recorder-failed"), "error")
             return False
+        if self._join_cancel is not None:
+            self._join_cancel.set()  # a record being joined waits: it goes on after this recording
+        self._in_parts, self._final, self._dir, self._groups = parts, final, directory, []
+        self._unnoted, self._frame_size = parts, None
+        if parts:
+            self._remember(directory)
+        elif self._own:
+            self._remember(path)
         self._pipeline = pipeline
         self._path = path
         self._first_path = path
@@ -728,18 +976,28 @@ class DvrRuntime(QObject):
         self._stop("")
 
     @Slot()
-    def shutdown(self, timeout_ms=5000):
-        """Stop and wait until the file is finalized, so closing the app keeps the video playable."""
+    def shutdown(self, timeout_ms=5000, join_s=JOIN_EXIT_S):
+        """Stop and wait until the file is finalized, so closing the app keeps the video playable. A record in parts
+        becomes one file here when that takes a moment (join_s at most); else the next start joins it."""
         self._stop("")
         app = QCoreApplication.instance()
-        if not self._finishing or app is None:
-            return
-        # Poll instead of a nested event loop: bounded by the real clock whatever
-        # the state of Qt timers and signals during application shutdown.
-        deadline = time.monotonic() + timeout_ms / 1000
-        while self._finishing and time.monotonic() < deadline:
-            app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 20)
-            time.sleep(0.01)
+
+        def wait(busy, seconds):
+            # Poll instead of a nested event loop: bounded by the real clock whatever
+            # the state of Qt timers and signals during application shutdown.
+            deadline = time.monotonic() + seconds
+            while app is not None and busy() and time.monotonic() < deadline:
+                app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 20)
+                time.sleep(0.01)
+
+        wait(lambda: self._finishing or self._closing, timeout_ms / 1000)
+        if not self._finishing and not self._closing:
+            self._kick_join()
+            wait(lambda: self._joining is not None or self._join_queue, join_s)
+        self._closed = True
+        if self._join_cancel is not None:
+            self._join_cancel.set()  # the half-made file is removed, the parts stay for the next start
+            wait(lambda: self._joining is not None, 2.0)
 
     def _watch_growth(self):
         self._part_started = self._clock()
@@ -750,11 +1008,23 @@ class DvrRuntime(QObject):
     def _switch(self, path):
         """Go on recording into ``path`` at once (the disk of the file before is gone or full, so there is nothing to
         wait for). False when the new encoder cannot be made (the old file goes on)."""
+        final, directory = path, None
+        if self._in_parts:
+            directory = dvr_join.parts_dir(path)
+            path = dvr_join.part_file(directory, 1)
         try:
             pipeline = self._open(path, self._options)
         except Exception:  # noqa: BLE001 - the recording goes on in the file it has
             return False
         self._drop_next()
+        if self._in_parts:
+            # The record goes on as a record of its own in the spare folder; what the folder before holds is joined
+            # there, each to one file.
+            self._groups.append(self._dir)
+            self._final, self._dir, self._parts, self._unnoted = final, directory, 0, True
+            self._remember(directory)
+        elif self._own:
+            self._remember(path)
         self._take(pipeline, path)
         self._sound_from_us = self._audio_samples * 1_000_000 // AUDIO_RATE
         return True
@@ -784,7 +1054,10 @@ class DvrRuntime(QObject):
         if self._next is None:
             return
         pipeline, path = self._next[0], self._next[1]
+        held = self._next[5]
         self._next = None
+        if held:
+            self._disk(held.clear)  # the kept pictures are freed off the screen's thread (tens of MB)
         self._unused.add(path)
         self._close_later(pipeline, path)
         if not any(item[0] is pipeline for item in self._closing):
@@ -792,44 +1065,62 @@ class DvrRuntime(QObject):
             self._disk(lambda: _remove_quietly(path))
 
     def _offer_next(self, frame, start_us):
-        """The frame the current part took goes to the next part's encoder too. Once that took NEXT_STEADY frames in a
-        row it runs: the record goes on there and the part before is closed."""
+        """The frame the current part took goes to the next part's encoder too. A frame it refuses (it is starting)
+        waits and is sent before any later one, so the part holds every frame from its first on. Once it took
+        NEXT_STEADY frames in a row and none waits, the record goes on there and the part before is closed."""
         entry = self._next
-        try:
-            took = bool(entry[0].send(frame))
-        except Exception:  # noqa: BLE001 - a broken encoder: the part before goes on
-            took = None
-        if took:
+        held = entry[5]
+        held.append((frame, start_us))
+        entry[6] += _picture_bytes(frame)
+        sent = 0
+        while held and sent < NEXT_SEND_MAX:  # a few at a time: catching up never holds the screen's thread
+            sent += 1
+            try:
+                took = bool(entry[0].send(held[0][0]))
+            except Exception:  # noqa: BLE001 - a broken encoder: the part before goes on
+                self._drop_next()
+                self._part_started = self._clock()
+                return
+            if not took:
+                entry[3] = 0
+                break
+            gone, at = held.popleft()
+            entry[6] -= _picture_bytes(gone)
             if entry[4] is None:
-                entry[4] = start_us  # its sound track begins with its first picture
+                entry[4] = at  # the part and its sound track begin with this picture
+                self._note(self._dir, self._parts + 1, at)
             entry[3] += 1
-            if entry[3] >= NEXT_STEADY:
-                self._next = None
-                self._sound_from_us = entry[4]
-                self._take(entry[0], entry[1])
-            return
-        entry[3] = 0
-        if took is None or self._clock() - entry[2] >= NEXT_WAIT_S:
+        if not held and entry[3] >= NEXT_STEADY:
+            self._next = None
+            self._sound_from_us = entry[4]
+            self._take(entry[0], entry[1])
+        elif len(held) > NEXT_HELD_MAX or entry[6] > NEXT_HELD_BYTES or self._clock() - entry[2] >= NEXT_WAIT_S:
             self._drop_next()
             self._part_started = self._clock()  # tried again a part later
 
     def _next_part(self):
-        """Start the next part's encoder ahead (see PART_S); the record moves to it in _take_next."""
-        if self._moving or self._next is not None or self._path is None:
+        """Start the next part's encoder ahead (see PART_S); the record moves to it in _offer_next."""
+        if self._moving or self._next is not None or self._path is None or self._dir is None:
             return
-        first, number = self._first_path, self._parts + 1
-        self._moving = True
+        path = dvr_join.part_file(self._dir, self._parts + 1)
+        if any(item[1] == path for item in self._closing):
+            return  # an encoder given up on this very file is still closing: tried at the next tick
+        options = dict(self._options, frame_size=self._frame_size) if self._frame_size else self._options
+        try:
+            self._next = [self._open(path, options), path, self._clock(), 0, None, deque(), 0]
+        except Exception:  # noqa: BLE001 - the recording goes on in the file it has
+            self._part_started = self._clock()
 
-        def done(path):
-            self._moving = False
-            if path is None or not self._recording or self._next is not None:
-                return
+    def _note(self, directory, number, start_us):
+        """The part's first frame goes to the parts' journal (the join puts the part at this moment of the record)."""
+
+        def job():
             try:
-                self._next = [self._open(path, self._options), path, self._clock(), 0, None]
-            except Exception:  # noqa: BLE001 - the recording goes on in the file it has
-                self._part_started = self._clock()
+                dvr_join.note_part(directory, number, start_us)
+            except OSError:
+                pass  # the disk is gone: the record moves or stops by the disk checks
 
-        self._off_gui(lambda: dvr.part_path(first, number), done)
+        self._disk(job)
 
     def _move(self, reason):
         """The disk filled up or the file stopped growing: the recording goes on in a spare folder and says so once;
@@ -838,14 +1129,16 @@ class DvrRuntime(QObject):
             return
         if self._moving:
             return
-        here = str(self._path.parent) if self._path is not None else ''
-        name = self._path.name if self._path is not None else 'FPV.mp4'
+        now = self._final if self._in_parts else self._path
+        here = str(now.parent) if now is not None else ''
+        name = now.name if now is not None else 'FPV.mp4'
         spare = [f for f in self._fallbacks if os.path.normcase(f) != os.path.normcase(here)]
         self._moving = True
+        place = self._place
 
         def work():
             usable, _ = dvr.first_usable(spare)
-            return dvr.unique_path(usable, name) if usable else None
+            return place(usable, name) if usable else None
 
         def done(path):
             self._moving = False
@@ -857,6 +1150,83 @@ class DvrRuntime(QObject):
                 self._stop(reason)
 
         self._off_gui(work, done)
+
+    def _settle(self, pipeline, path):
+        """A file of the own recorder is closed: an ordinary MP4, or (its encoder or disk hung) one to be mended."""
+        whole = getattr(pipeline, "whole", None)
+        if whole is None:
+            return
+        if whole or not pipeline.packets:
+            self._forget(path)
+        else:
+            self._wait_join(path, {"quiet": True})
+
+    def _look_trouble(self):
+        """The encoder of this record failed, hangs or does not keep up, or its disk is gone: the record goes on another
+        way, by itself."""
+        pipeline = self._pipeline
+        why = getattr(pipeline, "trouble", "") if self._recording else ""
+        if not why:
+            return
+        if isinstance(pipeline, ResumedPipeline):
+            self._stop("recorder-failed")
+        elif why in ("disk", "disk-full"):
+            self._move("disk-full" if why == "disk-full" else "not-growing")
+        elif not self._moving:
+            self._fall_back(why)
+
+    def _fall_back(self, why):
+        """The own encoder failed: the record goes on in parts (Qt's encoder) from the first picture that is not in the
+        file, in a file of its own beside it."""
+        old, old_path = self._pipeline, self._path
+        frames, sounds = old.take_back()
+        flight_recorder.event(
+            "record-fallback",
+            "запис: власний кодувальник не впорався, запис іде частинами",
+            why=why,
+            encoder=getattr(old, "encoder", ""),
+            kept=len(frames),
+        )
+        waiting = ResumedPipeline(frames, sounds, self._clock)
+        started = bool(getattr(old, "packets", 0))
+        self._own = False
+        self._pipeline = waiting
+        self._before = old_path.name if started else ""
+        self._close_later(old, old_path)
+        if getattr(old, "done", False):
+            self._settle(old, old_path)
+        folder, name, place = str(old_path.parent), old_path.name, self._place
+
+        def done(path):
+            if not self._recording or self._pipeline is not waiting:
+                if path is not None:
+                    self._disk(lambda: dvr_join.clear(dvr_join.parts_dir(path)))
+                return
+            if path is None:
+                self._stop("recorder-failed")
+                return
+            directory = dvr_join.parts_dir(path)
+            part = dvr_join.part_file(directory, 1)
+            holder = [waiting]
+            try:
+                pipeline = self._pipeline_factory(part, lambda failed: self._pipeline_finished(holder, failed))
+                if hasattr(pipeline, "configure"):
+                    size = dvr_own.output_size(self._options, *self._frame_size) if self._frame_size else None
+                    pipeline.configure(dict(self._options, frame_size=size) if size else self._options)
+                pipeline.start()
+            except Exception:  # noqa: BLE001 - neither encoder works here
+                self._disk(lambda: dvr_join.clear(directory))
+                self._stop("recorder-failed")
+                return
+            self._in_parts, self._final, self._dir, self._groups = True, path, directory, []
+            self._path, self._parts, self._first_path = part, 1, part
+            self._remember(directory)
+            self._note(directory, 1, waiting.first_us or 0)
+            waiting.begin(pipeline)
+            self._watch_growth()
+            self.changed.emit()
+
+        self._off_gui(lambda: place(folder, name) if self._part_s else None, done)
 
     def _look_size(self):
         path = self._path
@@ -924,10 +1294,22 @@ class DvrRuntime(QObject):
         except AttributeError:
             pass
         try:
-            if self._pipeline.send(frame):
+            took = self._pipeline.send(frame)
+            if not took and self._own:
+                self._look_trouble()  # its encoder failed: this picture goes the new way too
+                took = self._recording and not self._own and self._pipeline.send(frame)
+            if took:
                 self._frames += 1
+                if self._unnoted:
+                    self._unnoted = False
+                    self._note(self._dir, self._parts, start_us)
+                if self._frame_size is None:
+                    self._frame_size = _picture_size(frame)
         except Exception:
             self._stop("recorder-failed")
+            return
+        self._look_trouble()
+        if not self._recording:
             return
         if self._next is not None:
             self._offer_next(frame, start_us)
@@ -969,7 +1351,8 @@ class DvrRuntime(QObject):
         start_us = self._audio_samples * 1_000_000 // AUDIO_RATE
         self._audio_samples += len(pcm) // 2
         try:
-            self._pipeline.send_audio(pcm, max(0, start_us - self._sound_from_us))
+            absolute = getattr(self._pipeline, "absolute_sound", False)
+            self._pipeline.send_audio(pcm, start_us if absolute else max(0, start_us - self._sound_from_us))
         except Exception:  # noqa: BLE001 - the sound never stops the video's recording
             pass
         entry = self._next
@@ -988,8 +1371,11 @@ class DvrRuntime(QObject):
             self._look_free()  # a full disk moves or stops the recording when the answer comes (_free_done)
         if self._ticks % SIZE_CHECK_EVERY_TICKS == 0 and self._path is not None:
             self._look_size()
+        self._look_trouble()  # an encoder that hangs is seen also when no picture comes
+        if not self._recording:
+            return
         # Only while the picture comes: an encoder started ahead waits for its first frame.
-        due = self._part_s and self._clock() - self._part_started >= self._part_s
+        due = self._part_s and self._in_parts and self._clock() - self._part_started >= self._part_s
         if due and self._clock() - self._frame_at < 2.0:
             self._next_part()
         self.changed.emit()
@@ -1009,9 +1395,14 @@ class DvrRuntime(QObject):
         if not self._finishing:
             return
         self._finishing = False
-        self._pipeline = None
+        pipeline, self._pipeline = self._pipeline, None
         path, self._path = self._path, None
         reason = self._stop_reason
+        if self._in_parts:
+            self._finish_parts(failed, reason)
+            return
+        if path is not None:
+            self._settle(pipeline, path)
         first, parts = self._first_path or path, self._parts
         saved = path is not None and self._frames > 0 and _non_empty(path)
         if not saved and path is not None:
@@ -1033,11 +1424,219 @@ class DvrRuntime(QObject):
         else:
             self._set_status("Запис збережено: " + path.name, "info")
         self.refreshRecordings()
+        self._kick_join()
+
+    # --- the parts become one file -------------------------------------------------------------------
+    def _finish_parts(self, failed, reason):
+        """The record ended: its parts folder (and the ones it left when it moved) wait to be joined."""
+        groups = [d for d in self._groups + [self._dir] if d is not None]
+        self._groups = []
+        saved = self._frames > 0
+        if saved:
+            self._last_file = self._final.name
+        note = {
+            "failed": bool(failed),
+            "reason": reason,
+            "saved": saved,
+            "folders": len(groups),
+            "before": self._before,
+        }
+        self._join_notes[str(groups[-1])] = note
+        # The folder the record ended in first: its line is the record's. The ones before it say a word only when
+        # they could not be joined.
+        for directory in [groups[-1]] + groups[:-1]:
+            self._wait_join(directory, {"earlier": True})
+        for key, why in list(self._held.items()):
+            if why == "no-space":  # there may be room now
+                self._wait_join(Path(key), {"recovered": True})
+        if saved and (self._parts > 1 or self._closing):
+            self._set_status(JOINING_TEXT, "info")
+        self._kick_join()
+        if self._joining is None and not self._join_queue:
+            self.refreshRecordings()
+
+    def _wait_join(self, directory, note):
+        """Put the parts folder in the line to be joined (once); ``note`` is what is known of it unless more is."""
+        key = os.path.normcase(str(directory))
+        self._join_notes.setdefault(str(directory), note)
+        waiting = self._join_queue + ([self._joining] if self._joining is not None else [])
+        if not any(os.path.normcase(str(d)) == key for d in waiting):
+            self._join_queue.append(directory)
+
+    def _kick_join(self):
+        """Join the next waiting record, one at a time, never while a recording runs or its files are closing."""
+        if self._closed or self._joining is not None or not self._join_queue:
+            return
+        if self._recording or self._finishing or self._closing:
+            return
+        directory = self._join_queue.pop(0)
+        self._held.pop(str(directory), None)
+        cancel = threading.Event()
+        self._joining, self._join_cancel = directory, cancel
+        joiner = self._joiner
+
+        def job():
+            try:
+                with dvr_join.Background():
+                    result = joiner(directory, cancel=cancel.is_set)
+            except Exception as error:  # noqa: BLE001 - the parts are as they were
+                result = dvr_join.Result("failed", reason=str(error) or type(error).__name__)
+            self._joinDone.emit(directory, result)
+
+        if self._join_submit is None:
+            self._join_submit = gui_offload.Worker('dvr-join').submit
+        self._join_submit(job)
+        if self._joining is directory:
+            self.refreshRecordings()  # the list says «запис збирається…»
+
+    def _join_done(self, directory, result):
+        if self._joining is directory:
+            self._joining = self._join_cancel = None
+        key = str(directory)
+        if result.status == "cancelled":
+            self._wait_join(directory, {})  # after the recording that interrupted it
+        else:
+            note = self._join_notes.pop(key, {})
+            if result.status in ("done", "empty", "whole"):
+                self._forget(directory)
+                self._say_joined(result, note)
+            else:
+                self._held[key] = result.status
+                self._say_unjoined(directory, result)
+        self.refreshRecordings()
+        self._kick_join()
+
+    def _say_joined(self, result, note):
+        name = result.path.name if result.path is not None else ""
+        if not note or note.get("quiet") or result.status == "whole":
+            return
+        if note.get("cut"):
+            if result.ok:
+                self._set_status(f"Запис, що обірвався, збережено: {name} (без останніх 1–2 секунд).", "info")
+            return
+        if note.get("recovered"):
+            # A record the station could not finish last time (it was closed by a crash or the power went).
+            if result.ok and result.left_out:
+                self._set_status(f"Запис відновлено: {name}. Остання хвилина не збереглася: запис обірвався.", "error")
+            elif result.ok:
+                self._set_status("Запис зібрано в один файл: " + name, "info")
+            elif result.left_out:
+                self._set_status("Запис, що обірвався в першу хвилину, не зберігся.", "error")
+            return
+        if note.get("earlier"):
+            return  # the record's line is its last folder's
+        failed, reason = note.get("failed"), note.get("reason", "")
+        if result.ok:
+            self._last_file = name
+        if not result.ok or not note.get("saved"):
+            self._set_status(dvr.problem_text("recorder-failed" if failed else "no-video"), "error")
+        elif reason in ("disk-full", "not-growing"):
+            self._set_status(dvr.problem_text(reason), "error")
+        elif failed or reason:
+            self._set_status("Запис перервано. Збережено: " + name, "error")
+        elif note.get("before"):
+            self._set_status(f"Запис збережено у двох файлах: {note['before']} і {name}", "info")
+        elif note.get("folders", 1) > 1:
+            self._set_status(
+                f"Запис збережено у {note['folders']} папках (диск змінився під час запису): {name}", "info"
+            )
+        else:
+            self._set_status("Запис збережено: " + name, "info")
+
+    def _say_unjoined(self, directory, result):
+        if Path(directory).suffix.lower() == ".mp4":
+            return  # a cut file of the own recorder: it plays as it is, there is nothing to say
+        parts = dvr_join.parts_text(result.parts).capitalize()
+        if result.status == "no-space":
+            why = "на диску замало місця, щоб зібрати його в один файл. Звільніть місце — станція збере його сама."
+        else:
+            why = "зібрати в один файл не вдалося, частини збережено в папці " + Path(directory).name + "."
+        self._set_status(f"{parts}: {why}", "error")
+
+    def _unjoined(self):
+        value = self._settings.value(UNJOINED_KEY, [])
+        if isinstance(value, str):
+            value = [value] if value else []
+        return [str(item) for item in (value or []) if item]
+
+    def _remember(self, directory):
+        """The parts folder is kept in the settings, so the next start finds it even when the recordings folder was
+        changed meanwhile."""
+        known = self._unjoined()
+        if str(directory) not in known:
+            self._settings.setValue(UNJOINED_KEY, known + [str(directory)])
+
+    def _forget(self, directory):
+        known = self._unjoined()
+        if str(directory) in known:
+            self._settings.setValue(UNJOINED_KEY, [item for item in known if item != str(directory)])
+
+    @Slot()
+    def joinLeftovers(self):
+        """The station started: records left in parts (a crash or a power cut in flight, a join that was interrupted or
+        had no room) become one file by themselves."""
+        folders = [self.folder] + list(self._fallbacks)
+        known = self._unjoined()
+
+        def work():
+            found = dvr_join.leftovers(folders) + crash_mp4.unfinished(folders)
+            seen = {os.path.normcase(str(path)) for path in found}
+            for item in known:
+                if os.path.normcase(item) not in seen and (
+                    dvr_join.is_parts_dir(item) or crash_mp4.is_unfinished(item)
+                ):
+                    found.append(Path(item))
+            return found
+
+        def done(found):
+            found = found or []
+            busy = self.parts_states()
+            writing = [p for p in [self._path] + [item[1] for item in self._closing] if p is not None]
+            for directory in found:
+                if os.path.normcase(str(directory)) in busy or directory in writing:
+                    continue
+                file = directory.suffix.lower() == ".mp4"
+                self._wait_join(directory, {"cut": True} if file else {"recovered": True})
+            here = (
+                {str(directory) for directory in found}
+                | {str(path) for path in writing}
+                | {str(d) for d in self._groups + [self._dir] if d}
+            )
+            gone = [item for item in known if item not in here]
+            if gone:
+                self._settings.setValue(UNJOINED_KEY, [item for item in self._unjoined() if item not in gone])
+            self._kick_join()
+            return len(found)
+
+        return self._off_gui(work, done)
 
     def _set_status(self, text, level):
         self._status = text
         self._status_level = level
         self.changed.emit()
+
+
+def _picture_size(frame):
+    """(width, height) of a frame; () when it does not say."""
+    try:
+        size = frame.size()
+        width, height = int(size.width()), int(size.height())
+    except (AttributeError, TypeError, ValueError):
+        return ()
+    return (width, height) if width > 0 and height > 0 else ()
+
+
+def _picture_bytes(frame) -> int:
+    """About how much memory the frame's picture takes (YUV 4:2:0 = 1.5 bytes a pixel, anything else counted as 4)."""
+    size = _picture_size(frame)
+    if not size:
+        return 0
+    try:
+        name = frame.pixelFormat().name
+    except AttributeError:
+        name = ""
+    light = any(word in name for word in ("YUV420", "NV12", "NV21", "YV12", "IMC"))
+    return size[0] * size[1] * 3 // 2 if light else size[0] * size[1] * 4
 
 
 def _non_empty(path: Path) -> bool:

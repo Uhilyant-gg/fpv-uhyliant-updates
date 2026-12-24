@@ -250,7 +250,8 @@ def test_an_mjpg_camera_an_older_firmware_refuses_needs_a_newer_firmware_not_ano
 
 
 def test_an_mjpg_camera_says_what_holds_its_frames_the_link_or_the_cameras_processor():
-    """Owner 2026-12-22: decoded on the camera's processor, the main video first: fewer frames, then a pause."""
+    """Owner 2026-12-22: decoded on the camera's processor, the main video first: fewer frames, then a pause (what a
+    firmware up to 2.1.50 does)."""
     pip, agent = make()
     pip.set_shown(True)
     stream = {"wanted": True, "on": True, "fps": 12.6, "kbpsReal": 402, "w": 640, "h": 512, "pdelta": 1}
@@ -284,6 +285,55 @@ def test_an_mjpg_camera_says_what_holds_its_frames_the_link_or_the_cameras_proce
     assert "кабель" in problem_text(agent.st)
     look()
     assert pip.pauseWhy == ""
+
+
+def test_a_slowed_camera_2_is_information_and_only_an_overheated_chip_stops_it():
+    """Owner 2026-12-24: the firmware that says «slow» never pauses camera 2 for the link or the processor."""
+    pip, agent = make()
+    pip.set_shown(True)
+    pip.thermal.live, pip.thermal.fps, pip.thermal.kbps = True, 5.0, 66
+
+    def look(slow, level=3, paused=False, **over):
+        stream = {"wanted": True, "on": True, "fps": 5.0, "kbpsReal": 64, "w": 352, "h": 288, "pdelta": 1}
+        agent.st = state(level=level, slow=slow, stream={**stream, "paused": paused}, **over)
+        pip.refresh()
+
+    for slow, level, word in (("link", 0, "канал"), ("cpu", 3, "процесор"), ("heat", 3, "гаряча")):
+        look(slow, level)
+        assert pip.sending and not pip.lagging and pip.pauseWhy == pip.notSendingWhy == pip.cannotWhy == ""
+        assert word in pip.streamInfo and word in pip.summary and "пауза" not in pip.summary + pip.streamInfo
+    look("", mjpg={"half": False, "fps": 25, "ms": 9.1, "bad": 0, "why": ""})
+    assert pip.streamInfo == "5 к/с · 64 кбіт/с · 352×288"
+    look("heat", 0, paused=True)
+    assert pip.lagging and not pip.sending and pip.pauseWhy == cp.HEAT_STOP == pip.notSendingWhy
+    assert "перегрілась" in pip.pauseWhy and "пауза" not in pip.pauseWhy and "канал" not in pip.pauseWhy
+
+
+def test_the_flown_drones_camera_2_is_looked_at_every_second_until_its_picture_comes():
+    now = [100.0]
+    pip, agent = make(clock=lambda: now[0])
+    pip._poll_ms = cp.POLL_MS
+    pip.remembers = lambda camera: camera == "cam"
+    pip.set_shown(True)
+    plugged(agent, None)  # the camera has just started: its USB device is not up yet
+    asked = len(agent.calls)
+    for _ in range(4):
+        now[0] += 1
+        pip.refresh()
+    assert len(agent.calls) == asked + 4 and pip._timer.interval() == cp.HURRY_MS
+    now[0] += cp.HURRY_S
+    pip.refresh()
+    assert pip._timer.interval() == cp.POLL_MS, "bounded: a camera 2 that never comes back is no load"
+    pip.cameraEvent("back", {"host": "10.0.0.2"})
+    pip.refresh()
+    assert pip._timer.interval() == cp.HURRY_MS, "the camera is back: anew"
+    pip.thermal.live = True
+    pip.refresh()
+    assert pip._timer.interval() == cp.POLL_MS
+    pip.thermal.live = False
+    pip.set_shown(False)
+    pip.refresh()
+    assert pip._timer.interval() == cp.POLL_MS, "its window is closed: nobody waits for it"
 
 
 def test_an_older_firmware_opening_its_stream_is_never_switched_off():
@@ -418,36 +468,119 @@ def test_lost_polls_hide_it_after_three():
     assert not pip.available
 
 
-def test_a_firmware_without_it_is_asked_again_only_after_five_minutes():
+def test_a_firmware_without_it_is_asked_a_few_times_then_only_every_five_minutes():
     now = [0.0]
     agent = Agent()
-    pip, _ = make(agent=agent, clock=lambda: now[0])
-    pip.refresh()  # the camera is reached: it has run long enough by the time camera 2 is missing
-    now[0] = 100.0
     agent.missing = True
-    asked = len(agent.calls)
-    pip.refresh()
-    pip.refresh()
-    now[0] = 399.0
-    pip.refresh()
-    assert agent.calls[asked:] == ["/api/v1/pip"] and not pip.available
-    now[0] = 401.0
+    agent.report_for = lambda camera: {"uptimeS": 5000}  # the camera has run for long: no «it still starts»
+    pip, _ = make(agent=agent, clock=lambda: now[0])
+    now[0] = 100.0  # reached long ago
+    pip._up_at["cam"] = 0.0
+    pip._reachable = "cam"
+    asked_at = []
+    for second in range(100, 1300):
+        now[0] = float(second)
+        before = len(agent.calls)
+        pip.refresh()
+        if len(agent.calls) > before:
+            asked_at.append(second - 100)
+    # bounded tries with growing pauses, never a flood: 11 asks in the first 3 minutes, then one every 5 minutes
+    assert asked_at == [0, 1, 2, 4, 6, 9, 15, 27, 51, 99, 195, 495, 795, 1095], asked_at
+    assert agent.calls == ["/api/v1/pip"] * len(asked_at) and not pip.available
+
+
+def test_the_video_program_started_anew_is_asked_about_camera_two_again_in_seconds():
+    """Bench 2.1.50, fault C, by the flight's black box of 23:08: camera 2 ran, the camera's video program was killed
+    (23:20:28), two asks got no answer, the third (9 s after the kill, the new program 5 s old) got HTTP 404 — and the
+    next ask went out 301 s later, though the camera had the device «present, not wanted» from the 12th second."""
+    now = [0.0]
+    agent = Agent()
+    agent.report_for = lambda camera: {"uptimeS": 800 + now[0]}  # the camera itself did not restart
+    pip, _ = make(agent=agent, clock=lambda: now[0])
+    asked_at = []
+
+    def tick(second):
+        now[0] = float(second)
+        before = len(agent.calls)
+        pip.refresh()
+        if any(call == "/api/v1/pip" for call in agent.calls[before:]):
+            asked_at.append(second)
+
+    for second in range(0, 701, 3):  # 11 min of camera 2, asked every 3 s
+        tick(second)
+    assert pip.available and pip.streamOn
+    del asked_at[:]
+    agent.answer = False  # the video program is gone
+    tick(702)
+    tick(705)
+    agent.answer, agent.missing = True, True  # the new one answers, its USB part is not up yet
+    tick(708)
+    assert not pip.available and asked_at == [702, 705, 708]
     agent.missing = False
+    agent.st = state()  # as the camera said it from then on: the device there, its stream not wanted
+    sent = len(agent.calls)
+    for second in range(709, 730):
+        tick(second)
+    assert asked_at[3] == 709, asked_at  # a second after the 404, not 300
+    assert pip.available and "/api/v1/pip?stream=1&pdelta=1" in agent.calls[sent:]  # and its stream is asked for again
+
+
+def test_without_the_new_tries_the_same_restart_is_the_five_minutes_of_the_bench(monkeypatch):
+    """The cause of fault C, proven: the station before this change (no tries past the camera's start) asks 300 s after
+    that one 404, as the black box shows (404 at 716,3 s of the flight, the next ask 301 s later)."""
+    monkeypatch.setattr(cp, "PIP_RETRY_STEPS", ())
+    now = [0.0]
+    agent = Agent()
+    agent.report_for = lambda camera: {"uptimeS": 800 + now[0]}
+    pip, _ = make(agent=agent, clock=lambda: now[0])
+    pip.refresh()
+    now[0] = 708.0
+    agent.missing = True
+    pip.refresh()  # the one 404
+    agent.missing = False
+    asked = len(agent.calls)
+    for second in range(709, 1008):
+        now[0] = float(second)
+        pip.refresh()
+    assert len(agent.calls) == asked and not pip.available  # 299 s: not one ask
+    now[0] = 1008.0
     pip.refresh()
     assert pip.available
 
 
-def test_a_404_right_after_the_camera_is_reached_is_asked_again_in_three_seconds():
+def test_a_video_program_that_stays_away_is_asked_with_growing_pauses():
+    now = [0.0]
+    agent = Agent()
+    agent.report_for = lambda camera: {"uptimeS": 800 + now[0]}
+    pip, _ = make(agent=agent, clock=lambda: now[0])
+    pip.refresh()
+    agent.missing = True
+    asked_at = []
+    for second in range(100, 300):
+        now[0] = float(second)
+        before = len(agent.calls)
+        pip.refresh()
+        if len(agent.calls) > before:
+            asked_at.append(second - 100)
+    assert asked_at == [0, 1, 2, 4, 6, 9, 15, 27, 51, 99, 195], asked_at
+    agent.missing = False
+    now[0] = 400.0
+    pip.cameraEvent("back", {"host": "10.0.0.2"})  # the camera is back: asked at once, the row starts anew
+    pip.refresh()
+    assert pip.available and pip._refused == {}
+
+
+def test_a_404_right_after_the_camera_is_reached_is_asked_again_at_once():
     # Bench 2.1.36 row 16: the pip answered 404 right after an in-flight reboot and camera 2 came back after 5 min.
     now = [0.0]
     agent = Agent()
     agent.missing = True
     pip, _ = make(agent=agent, clock=lambda: now[0])
     pip.refresh()
-    now[0] = 2.0
+    now[0] = 0.5
     pip.refresh()
     assert agent.calls == ["/api/v1/pip"]
-    now[0] = 3.5
+    now[0] = 1.5
     agent.missing = False
     pip.refresh()
     assert pip.available
@@ -475,9 +608,9 @@ def test_the_camera_back_event_asks_for_camera_two_again_at_once():
     pip.refresh()
     now[0] = 100.0
     agent.missing = True
-    pip.refresh()  # 404 from a camera reached long ago: five minutes
+    pip.refresh()  # 404 from a camera reached long ago: asked again in 1 s
     agent.missing = False
-    now[0] = 110.0
+    now[0] = 100.5
     pip.cameraEvent("lost", {"host": "10.0.0.2"})
     pip.refresh()
     assert not pip.available
@@ -686,7 +819,7 @@ def test_a_device_that_gives_no_picture_yet_is_not_sent_away():
     pip, agent = make()
     plugged(agent, CORE, error="usb-stream", stream={**agent.st["stream"], "wanted": True, "on": False})
     pip.refresh()
-    assert "пробує знову" in pip.cannotWhy and "не підтримується" not in pip.cannotWhy
+    assert "чекає на неї" in pip.cannotWhy and "не підтримується" not in pip.cannotWhy
 
 
 def test_a_usb_camera_that_does_not_answer_after_a_restart_is_said():
@@ -733,3 +866,111 @@ def test_a_usb_camera_deaf_in_flight_is_told_calmly_and_never_as_an_order():
         pip._state = state(error=code, usb={"present": True})
         for text in (problem_text(pip._state), pip.usbTroubleTodo):
             assert "вимкніть" not in text.lower() and "!" not in text
+
+
+# --- a camera 2 the drone had is not there: said in flight, its button stays (bench 2.1.50, fault B) -------------------
+DEAF = {"usb": {"present": False, "supported": False, "name": "", "id": ""}, "error": "usb-stuck"}  # as E3822A said it
+
+
+def flown(remembers=True, uptime=5000):
+    now = [0.0]
+    agent = Agent()
+    agent.report_for = lambda camera: {"uptimeS": uptime + now[0]}
+    pip, _ = make(agent=agent, clock=lambda: now[0])
+    pip.remembers = lambda camera: remembers and camera == "cam"
+
+    def look(second):
+        now[0] = float(second)
+        pip._asked_at = -1e9
+        pip.refresh()
+
+    return pip, agent, look
+
+
+def test_a_deaf_usb_camera_keeps_its_button_and_is_told_at_once():
+    pip, agent, look = flown()
+    look(0)
+    assert pip.available and pip.listed and pip.lostText == ""
+    agent.st = state(**DEAF)
+    look(3)
+    assert not pip.available and pip.listed, "the button and the window stay"
+    assert pip.lostText == "Камера 2 не відповідає · камера дрона пробує повернути її"
+    assert pip.cannotWhy == pip.notSendingWhy == pip.lostWhy
+    assert pip.lostWhy == "не надсилає: USB-камера не відповідає, камера дрона пробує повернути її"
+    for code, text in (
+        ("usb-air", "Камера 2 не відповідає · камера дрона пробує повернути її"),
+        ("usb-later", "Камера 2 не відповідає · повернеться після посадки або перезапуску її живлення"),
+        ("usb-power", "Камера 2 не відповідає · повернеться після перезапуску її живлення"),
+    ):
+        agent.st = state(**dict(DEAF, error=code))
+        look(6)
+        assert pip.lostText == text and pip.listed, code
+    agent.st = state()  # its picture is back: the message goes by itself
+    look(9)
+    assert pip.available and pip.lostText == "" and pip.lostWhy == ""
+
+
+def test_a_camera_two_that_left_the_bus_is_told_once_it_is_sure():
+    pip, agent, look = flown()
+    look(0)
+    agent.st = state(usb={"present": False, "supported": False})
+    look(3)
+    assert pip.listed and pip.lostText == "", "one odd answer is no loss"
+    look(9)
+    assert pip.lostText == "", "not sure yet"
+    look(12)
+    assert pip.lostText == "Камеру 2 не видно · дрон не бачить її USB-плату"
+    assert pip.lostWhy == "не надсилає: дрон не бачить її USB-плату"
+
+
+def test_at_the_start_of_a_flight_a_remembered_camera_two_that_is_not_there_is_told():
+    pip, agent, look = flown()
+    agent.st = state(**DEAF)
+    look(0)  # the first answer of this flight: never seen since the station started, remembered from before
+    assert pip.listed and pip.lostText.startswith("Камера 2 не відповідає")
+    pip, agent, look = flown(uptime=5)
+    agent.st = state(usb={"present": False, "supported": False})
+    for second in range(0, 30, 3):
+        look(second)
+    assert pip.lostText == "", "the camera started a moment ago: its USB devices may not be up yet"
+    for second in range(30, 60, 3):
+        look(second)
+    assert pip.lostText == "Камеру 2 не видно · дрон не бачить її USB-плату"
+
+
+def test_a_drone_that_never_had_a_camera_two_is_told_nothing():
+    pip, agent, look = flown(remembers=False)
+    agent.st = state(**DEAF)
+    for second in range(0, 30, 3):
+        look(second)
+    assert not pip.listed and pip.lostText == "" and pip.lostWhy == ""
+    assert pip.usbTrouble  # «Обладнання» still says a plugged-in device is deaf
+
+
+def test_a_camera_that_does_not_answer_about_camera_two_keeps_the_button():
+    pip, agent, look = flown()
+    look(0)
+    agent.missing = True  # its video program was started anew
+    look(3)
+    assert pip.listed and not pip.available and pip.lostText == ""
+    agent.missing = False
+    look(6)
+    assert pip.available and pip.lostText == ""
+    agent.answer = False
+    for second in range(9, 40, 3):
+        look(second)
+    assert pip.listed and pip.lostText == "Камера 2: чекаю відповіді камери дрона"
+    agent.answer = True
+    look(42)
+    assert pip.lostText == ""
+
+
+def test_on_the_home_screen_nothing_is_said_of_a_lost_camera_two():
+    now = [0.0]
+    agent = Agent()
+    agent.st = state(**DEAF)
+    agent.watched = lambda: "cam"  # its ⚙ is open on the home screen, nothing flies
+    pip, _ = make(agent=agent, active="", clock=lambda: now[0])
+    pip.remembers = lambda camera: True
+    pip.refresh()
+    assert not pip.listed and pip.lostText == ""

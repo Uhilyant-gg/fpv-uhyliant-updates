@@ -73,8 +73,8 @@ class LinkPanelRuntime(QObject):
 
     @Property("QVariantMap", notify=changed)
     def state(self):
-        """{controls, video: {level, ms, word, trend, share}, line, message, other, videoRed, controlsRed}; {} off the
-        flight screen."""
+        """{controls, video: {level, ms, word, trend, share}, line, message, other, videoRed, controlsRed, videoCause,
+        controlsCause, places: {link, hardware}}; {} off the flight screen."""
         return dict(self._state)
 
     @Property(bool, notify=soundChanged)
@@ -101,10 +101,11 @@ class LinkPanelRuntime(QObject):
         return {
             "frameAge": age,
             "seenFrame": seen,
-            "videoMs": split.get("total"),
+            "videoMs": split.get("channel"),  # the network's, one way (owner 2026-12-24)
             "fps": monitor.fps,
             "lossPct": details.get("lossPct", 0),
             "frozenMs": details.get("frozenMs", 0),
+            "videoWhy": str(getattr(self._doctor, "code", "") or ""),  # the cause of a standing picture, once known
             "restarting": bool(monitor.cameraRestarting or monitor.rebooting),
             "key": (*self._key(), monitor.frameSize),
             **self._commands(),

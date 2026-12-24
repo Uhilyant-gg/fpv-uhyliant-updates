@@ -814,7 +814,11 @@ def tiles(summary: dict) -> list[dict]:
     elif no_video and not summary.get("outages") and summary.get("endLostS"):
         hint = "наприкінці польоту"
     else:
-        hint = "" if not no_video else times_word(int(summary.get("outages") or 0)).replace("раз", "обрив", 1)
+        # One count and one wording with the line under the tiles («Зв’язок зникав 4 рази: …», bench 2.1.50: the tile
+        # said «5 обривів» for the same flight): the list of breaks(), not every stretch without a picture (a camera
+        # restart by the station is no break).
+        count = int(summary.get("breaks", summary.get("outages")) or 0)
+        hint = "зв’язок зникав " + times_word(count) if no_video and count else ""
     return [
         {"label": "Тривалість", "value": short_duration(summary.get("durationS", 0)), "hint": ""},
         {

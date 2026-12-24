@@ -116,7 +116,7 @@ def test_the_failsafe_is_named_only_as_far_as_the_station_knows_it():
     run = Run()
     run.feed(15)
     state = run.feed(1, lostWhy="пульт не відповідає")
-    assert state["message"]["text"] == "Команди не доходять 1 с · пульт не відповідає · відео є"
+    assert state["message"]["text"] == "Пульт не відповідає 1 с · команди не доходять · відео є"
 
 
 def test_both_lost_is_one_message():
@@ -173,14 +173,14 @@ def test_the_stations_own_camera_restart_is_calm_blue():
 
 def test_the_first_ten_seconds_have_no_baseline_only_the_ceiling():
     run = Run()
-    assert run.feed(8, videoMs=120)["line"] == "ok"  # high, but nothing to compare with yet and under 150
+    assert run.feed(8, videoMs=90)["line"] == "ok"  # high, but nothing to compare with yet and under 100
     run = Run()
-    assert run.feed(5, videoMs=190)["line"] == "warn"  # over the ceiling from the first seconds
+    assert run.feed(5, videoMs=120)["line"] == "warn"  # over the ceiling from the first seconds
 
 
 def test_a_link_that_is_slow_by_nature_is_not_yellow_for_it():
     run = Run()
-    state = run.feed(30, videoMs=110, rttMs=120)
+    state = run.feed(30, videoMs=60, rttMs=120)
     assert state["line"] == "ok"
 
 
@@ -269,3 +269,106 @@ def test_an_unknown_hold_time_is_not_said_as_zero():
     run.feed(15)
     text = run.feed(1, agentState="hold")["message"]["text"]
     assert "камера тримає, далі failsafe" in text and " 0 с" not in text
+
+
+# --- the cause decides the place of the red (owner 2026-12-23, bench 2.1.50: his radio off was red on «Зв’язок») --------
+def test_the_radio_of_this_pc_not_answering_is_red_on_hardware_and_the_link_keeps_its_colour():
+    run = Run()
+    run.feed(15)
+    state = run.feed(4, lostWhy="пульт не відповідає")
+    assert state["controlsRed"] and state["controlsCause"] == "radio" and state["line"] == "bad"
+    assert state["places"] == {"link": "ok", "hardware": "bad"}  # one red place; the path itself is fine
+    assert state["message"] == {
+        "level": "bad",
+        "text": "Пульт не відповідає 3 с · команди не доходять · відео є",
+        "detail": "",
+    }
+    assert state["other"] == []  # one message
+    state = run.feed(0.4)  # the radio is back: the red's last moment stays where it was
+    assert state["message"]["text"].endswith("знову доходять") and state["places"]["hardware"] == "bad"
+    state = run.feed(4)
+    assert state["places"] == {"link": "ok", "hardware": "off"} and state["controlsCause"] == ""
+
+
+def test_every_red_cause_has_its_place():
+    def place(seconds=2, **sample):
+        run = Run()
+        run.feed(15)
+        state = run.feed(seconds, **sample)
+        assert state["line"] == "bad", sample
+        return state["places"], state["controlsCause"], state["videoCause"]
+
+    # the hardware: the PC's radio, the flight controller, the camera itself
+    assert place(lostWhy="пульт не відповідає") == ({"link": "ok", "hardware": "bad"}, "radio", "")
+    assert place(lostWhy="польотник не бере команди") == ({"link": "ok", "hardware": "bad"}, "fc", "")
+    assert place(lostWhy="камера перезапустилась") == ({"link": "ok", "hardware": "bad"}, "camera", "")
+    # the path between the PC and the camera
+    assert place(agentState="hold", holdS=3.0) == ({"link": "bad", "hardware": "off"}, "link", "")
+    assert place(agentState="failsafe") == ({"link": "bad", "hardware": "off"}, "link", "")
+    assert place(silentS=2.0) == ({"link": "bad", "hardware": "off"}, "link", "")
+
+
+# A standing or missing picture (owner 2026-12-24, after 2.1.50): «Зв’язок» and «Обладнання» go red together, at once,
+# whatever its cause turns out to be, and stay so until the picture is back: nothing changes over during the event.
+BOTH = {"link": "bad", "hardware": "bad"}
+STILL = dict(frameAge=2.0, videoMs=None, fps=0)
+
+
+def test_a_standing_picture_is_red_on_both_at_once():
+    for why in ("", "checking", "no-packets", "camera-unreachable", "pc-offline", "camera-silent", "camera-service"):
+        run = Run()
+        run.feed(15)
+        state = run.feed(TICK_S, videoWhy=why, frameAge=0.6, videoMs=None, fps=0)  # the first red look
+        assert state["places"] == BOTH, why
+        assert state["other"] == [] and state["message"]["text"] == "Картинка стоїть 1 с · керування працює"
+
+
+def test_a_missing_picture_is_red_on_both():
+    run = Run()
+    assert run.feed(9, seenFrame=False, frameAge=None, videoMs=None, fps=0)["places"] == BOTH
+
+
+def test_the_colours_do_not_change_over_when_the_cause_becomes_known():
+    run = Run()
+    run.feed(15)
+    for why in ("", "checking", "camera-silent", "camera-unreachable"):
+        assert run.feed(3, videoWhy=why, **STILL)["places"] == BOTH, why
+    state = run.feed(0.4)  # the picture is back: the red's last moment, still on both
+    assert state["message"]["text"].endswith("знову йде") and state["places"] == BOTH
+    assert run.feed(4)["places"] == {"link": "ok", "hardware": "off"}
+
+
+def test_a_standing_picture_with_the_radio_silent_too_is_red_on_both_still():
+    run = Run()
+    run.feed(15)
+    state = run.feed(2, lostWhy="пульт не відповідає", **STILL)
+    assert state["places"] == BOTH and state["other"] == []
+
+
+def test_yellow_is_always_the_links_and_two_causes_keep_their_own_places():
+    run = Run()
+    run.feed(15)
+    state = run.feed(5, videoMs=400)
+    assert state["line"] == "warn" and state["places"] == {"link": "warn", "hardware": "off"}
+    state = run.feed(2, videoMs=400, lostWhy="пульт не відповідає")  # the radio goes too
+    assert state["places"] == {"link": "warn", "hardware": "bad"} and state["line"] == "bad"
+    assert [m["level"] for m in [state["message"], *state["other"]]] == ["bad", "warn"]
+
+
+def test_the_stations_own_camera_restart_is_no_red_place():
+    run = Run()
+    run.feed(15)
+    state = run.feed(3, restarting=True, frameAge=3.0, agentState="", silentS=3.0, videoMs=None)
+    assert state["places"] == {"link": "busy", "hardware": "off"} and state["line"] == "busy"
+
+
+def test_the_networks_delay_turns_yellow_where_the_whole_delay_did():
+    # Owner 2026-12-24: the number is the network's alone, one way. Before, ≈50 ms of this PC's share was in it.
+    for normal in (3, 30, 60):
+        for now_ms in (normal + 35, normal + 45, normal + 75, 95, 105):
+            run = Run()
+            run.feed(15, videoMs=normal)
+            got = run.feed(6, videoMs=now_ms)["video"]["level"]
+            total, base = now_ms + 50, normal + 50
+            was = total > 150 or total > base + max(40, base * 0.5)
+            assert got == ("warn" if was else "ok"), (normal, now_ms)

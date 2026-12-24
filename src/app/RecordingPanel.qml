@@ -139,7 +139,8 @@ Item {
       }
       PlainText {
        objectName: "recordingFacts"
-       text: [card.preview.duration, card.modelData.size].filter(function(x) { return !!x }).join(" · ")
+       // A record still in parts (dvr_join): «запис збирається…» while the station joins it, «запис у N частинах» when it could not.
+       text: [card.modelData.note || card.preview.duration, card.modelData.size].filter(function(x) { return !!x }).join(" · ")
        color: theme.winText2; font.family: theme.font; font.pixelSize: 13
       }
       Rectangle {
@@ -168,14 +169,15 @@ Item {
       objectName: "recordingPlay"
       visible: !card.confirming
       primary: true
-      text: "Переглянути"
-      hint: "Відкрити в програвачі, вибраному у Windows."
+      text: card.modelData.note ? "Відкрити папку" : "Переглянути"
+      hint: card.modelData.note ? "Частини запису: станція збере їх в один файл сама." : "Відкрити в програвачі, вибраному у Windows."
       onClicked: dvrRuntime.playRecording(card.modelData.path)
      }
      PlainText { visible: card.confirming; text: "Видалити в Кошик?"; color: theme.winBadText; font.family: theme.font; font.pixelSize: 14 }
      WindowButton { objectName: "recordingDeleteCancel"; visible: card.confirming; text: "Ні"; onClicked: root.confirmPath = "" }
      WindowButton {
       objectName: "recordingDelete"
+      visible: !card.modelData.note
       danger: true
       text: card.confirming ? "Так, у Кошик" : "Видалити"
       hint: "Запис піде в Кошик Windows — його можна відновити."

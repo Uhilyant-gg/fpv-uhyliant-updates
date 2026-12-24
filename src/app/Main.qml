@@ -918,7 +918,7 @@ ApplicationWindow {
     Shortcut {
         objectName: "keyUsbPip"
         sequence: "U"
-        enabled: pages.currentIndex === 1 && !w.readOnly && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available
+        enabled: pages.currentIndex === 1 && !w.readOnly && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.listed
         onActivated: w.toggleUsbCamera()
     }
     Shortcut {
