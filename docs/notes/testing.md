@@ -293,6 +293,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     tested — owner: «зараз не міні старлінк», moved to a later test.
 
 - AUDIT 2.1.48 LEFTOVERS (2026-12-23, after the release of 2.1.49; nothing here is started).
+  For the audit of 2.1.53: 22 `QTimer.singleShot(…, self.method)` in `src/app` (camera_agent, camera_prepare, fc_link, wireguard_hub,
+  camera_pip and others) fire after their object was closed or deleted; #939 fixed the group's own ones.
   Flakes of these nights, causes and fixes (2026-12-24). FOUND in a log or by an experiment: `test_control_handover.py` («the agent
   reads a station's key and deletes it»: the killed agent still held the port, now waited for); `test_rtp_relay.py` (30 ms read
   as 15: `time.monotonic` steps by 15.6 ms on Windows, now the relay's own clock and the full 30 ms); `test_group_runtime.py`
