@@ -690,13 +690,13 @@ UPDATE_ADVICE = "оновіть прошивку камери (Uhiles 0.2.14+ с
 def scan_reason(scan: dict, streams=None) -> str:
     """Why the camera's own scan found no flight controller the station can read."""
     if scan.get("status") == "failed":
-        return "камера не змогла перевірити порти; перезапустіть камеру"
+        return "камера не змогла перевірити порти"
     others = [f for f in scan.get("found") or [] if f["protocol"] not in PROTOCOLS]
     if others:
         item = others[0]
         return f"на {item['port'].replace('/dev/', '')} {item['protocol']} ({item['baud']}) — станція його не читає"
     hung = scan.get("hung", "")
-    text = "на портах камери нічого не відповідає; підключіть польотник і перезапустіть камеру"
+    text = "на портах камери нічого не відповідає; підключіть польотник"
     names = [p.replace("/dev/", "") for p in streams or scan.get("unknown") or []]
     if names:
         text = fc_advice.unknown_stream(names)  # which speeds the camera tries and what to set (audit 2.1.48, U15)

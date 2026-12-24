@@ -134,7 +134,8 @@ UNPARK_WAIT_S = 3.0  # the controls wait this long for the camera to hear that a
 # no key was ever kept and a station opened again in flight could not talk to its agent (2.1.15, owner's drone
 # 2026-12-11: 73 s after a close the old agent kept running, the station got no status and no FC data for good).
 VAULT_KEY = "station/camera-agent-session"
-ORPHAN_TEXT = "агент камери не відповідає станції — перезапустіть камеру (вимкніть і ввімкніть живлення)"
+# The facts only: what to do about it, «Обладнання» says for a drone known disarmed (HardwareCheck.grounded).
+ORPHAN_TEXT = "агент камери не відповідає станції"
 # After ADOPT_S this many more asks go unanswered before a resume is given up (a GUI stall at the station's start).
 ADOPT_LATE_ASKS = 3
 ENSURE_MS = 5000  # how often the station checks that the agent runs on the connected camera (and at once on a new one)
@@ -1085,7 +1086,7 @@ def config_text(
 
 
 def foreign_text(name: str) -> str:
-    return f"камерою керує інша станція («{name}»): цю камеру не чіпаю — перезапустіть камеру, щоб керувати звідси"
+    return f"камерою керує інша станція («{name}»): цю камеру не чіпаю"
 
 
 def wrap_key(secret: bytes, key: bytes) -> str:
@@ -1312,9 +1313,7 @@ def wait_text(why: str, seconds: float) -> str:
         return f"камера щойно ввімкнулась, порт польотника налаштую за {left} с."
     if why == "busy":
         return "процесор камери зайнятий: порт польотника налаштую, щойно він звільниться."
-    return (
-        "швидкість порту польотника вже мінялась після ввімкнення камери: перезавантажте камеру (вимкнути й увімкнути)."
-    )
+    return "швидкість порту польотника вже мінялась після ввімкнення камери: вдруге станція її не змінює."
 
 
 def _uptime_text(seconds) -> str:

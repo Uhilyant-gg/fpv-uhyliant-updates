@@ -2627,7 +2627,7 @@ def test_the_fc_port_goes_in_when_the_agents_report_says_calm_and_once_only_afte
         agent._status, agent._status_at = {"uptimeS": uptime, "cpuBusy": 5}, time.monotonic()
         agent._ensure()
     assert starts() == 2, "«once»: never again in the same boot"
-    assert "перезавантажте камеру" in agent.blockReason
+    assert "вдруге станція її не змінює" in agent.blockReason  # the facts; no restart told: armed not known here
     agent._status, agent._status_at = {"uptimeS": 300, "cpuBusy": 5}, time.monotonic()  # it restarted
     agent._ensure()
     assert starts() == 3 and agent._fc_conf is not None and agent._fc_wait_why == ""
@@ -4062,7 +4062,7 @@ def test_an_agent_nobody_can_talk_to_is_never_killed_and_the_pilot_is_told(tmp_p
     assert not any("kill" in c or "start-stop-daemon" in c for c in shell.ran), "never killed while it may fly"
     assert agent.stuck_for("cam") and agent.stuckText == ca.ORPHAN_TEXT
     assert agent.blockReason == ca.ORPHAN_TEXT and agent.state["level"] == "bad"
-    assert "перезапустіть камеру" in agent.agentText
+    assert agent.agentText.startswith("не відповідає станції") and "перезапустіть" not in agent.agentText
     agent.close()
     assert json.loads((tmp_path / "agent.json").read_text())["steering"] is True, "the next start is just as careful"
     # The pilot restarted the camera: no agent there any more, a fresh one starts and everything comes back.

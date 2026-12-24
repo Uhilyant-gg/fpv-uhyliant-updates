@@ -97,6 +97,13 @@ def test_no_picture_is_the_cameras_full_frames_not_the_pcs_internet():
     tips = la.advice(outages=[{"side": side}, {"side": side}])
     assert not any("інтернет ПК:" in t for t in tips)
     assert not any("камери" in t for t in tips), "«Зв’язок» does not talk about the camera"
-    assert any("повні кадри з камери не доходять цілими" in t for t in la.camera_advice(outages=[{"side": side}] * 2))
     assert any("повні кадри" in t for t in la.camera_advice("no-picture"))
     assert any("інтернет ПК" in t for t in la.advice(outages=[{"side": "станція"}] * 2)), "real PC-side losses keep it"
+
+
+def test_camera_advice_goes_with_its_cause_and_has_no_technical_word():
+    """Bench 2.1.51 (remark 9): the «qpDelta» advice stayed for the whole flight after the video was good again."""
+    stream = {"keyframeKb": 1.7, "frameKb": 8.7, "keyframeS": 1.0}
+    said = la.camera_advice("no-picture", stream)
+    assert len(said) == 2 and not any("qpDelta" in t for t in said), said
+    assert la.camera_advice("ok", {"keyframeKb": 9.0, "frameKb": 8.7}) == []

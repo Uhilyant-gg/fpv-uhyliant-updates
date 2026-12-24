@@ -1199,10 +1199,7 @@ class CameraAgent(QObject):
             parts.append("через " + route)
         if st.get("rcBad"):
             rc = rc_of(self._running_link()) or {}
-            parts.append(
-                f"⚠ порт {str(rc.get('port', '')).replace('/dev/', '')} не на швидкості {rc.get('baud', '')}: "
-                "перезапустіть камеру"
-            )
+            parts.append(f"⚠ порт {str(rc.get('port', '')).replace('/dev/', '')} не на швидкості {rc.get('baud', '')}")
         if self._rtt_ms is not None:
             parts.append(f"затримка {self._rtt_ms} мс")
         takes = self.takes
@@ -1364,7 +1361,7 @@ class CameraAgent(QObject):
         if self.foreign_for(self._wanted()):
             return f"працює для іншої станції («{self.foreign_for(self._wanted())}»): ця станція його не чіпає"
         if self.stuck_for(self._wanted()):
-            return "не відповідає станції (лишився від станції до перезапуску) — перезапустіть камеру"
+            return "не відповідає станції (лишився від станції до перезапуску)"
         if not self._session:
             return "ще не запущено"
         if not report:
@@ -2289,9 +2286,7 @@ class CameraAgent(QObject):
                     camera_journal.note(
                         self._host_of(self._device), "агент: ключа сесії немає, станція не може з ним говорити", "ні"
                     )
-                    self._message = (
-                        "Агент камери не відповідає станції: перезапустіть камеру (вимкніть і ввімкніть живлення)."
-                    )
+                    self._message = "Агент камери не відповідає станції."
             elif status in ("failed", "unreachable"):
                 # «unreachable» = no login at all (the camera restarts: ⚙, an update). Bench 2.1.33: it waited 60 s too,
                 # so a flight begun right after the restart had no agent (no full frame on request, first picture at

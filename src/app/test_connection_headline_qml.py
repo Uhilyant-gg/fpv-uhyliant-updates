@@ -36,7 +36,7 @@ put('linkMonitor', lost=True, lostSeconds=4, fps=0)
 put('linkDoctor', code='camera-unreachable', level='lost', text='Камера не відповідає в локальній мережі')
 assert head() == ('bad', 'Відео немає: камера не відповідає в локальній мережі → шукаю камеру й перепідключаю відео'), head()
 put('linkMonitor', lostSeconds=12)
-assert head() == ('bad', 'Відео немає: камера не відповідає в локальній мережі → перевірте живлення камери'), head()
+assert head() == ('bad', 'Відео немає: камера не відповідає в локальній мережі → шукаю камеру й перепідключаю відео'), head()
 
 # The firewall: only the pilot can give Windows' «Так».
 put('videoFirewall', state='blocked')

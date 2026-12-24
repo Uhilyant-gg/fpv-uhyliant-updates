@@ -262,10 +262,7 @@ def test_camera_health_names_its_own_causes():
     assert "живлення" not in doctor.text
     clock.now += 2
     doctor.evaluate()
-    assert (
-        doctor.text
-        == "Відеосервіс камери не працює вже 21 с і сам не повернувся · вимкніть і ввімкніть живлення камери"
-    )
+    assert doctor.text == "Відеосервіс камери не працює вже 21 с і сам не повернувся · станція перепідключає відео сама"
     camera.down = False
     doctor.evaluate()
     camera.down = True
@@ -425,3 +422,32 @@ def test_local_chosen_but_the_camera_is_elsewhere_says_what_to_choose():
     clock.now += 1
     doctor.evaluate()
     assert doctor.code == "ok"
+
+
+def _outage(packets_by_second):
+    """One outage on the local network; ``packets_by_second`` = the video's packets in each lost second."""
+    doctor, monitor, connections, clock, _ = make("local")
+    doctor.setActive(True)
+    monitor.lost = True
+    said = []
+    for packets in packets_by_second:
+        connections.statuses["c1"]["local"]["state"] = "unavailable" if not packets else "available"
+        connections.windows = [{"packets": packets}]
+        clock.now += 1
+        doctor.evaluate()
+        said.append((doctor.code, list(doctor.cameraAdvice)))
+    monitor.lost = False
+    clock.now += 1
+    doctor.evaluate()
+    return doctor.outages[-1], said
+
+
+def test_a_cut_link_coming_back_is_not_the_cameras_fault():
+    """Bench 2.1.51 (L): a network cut was recorded «бік: камера», for the second in which packets were back and the
+    first full frame not yet."""
+    entry, said = _outage([0, 0, 0, 400])
+    assert entry["side"] != "камера" and "показується" not in entry["cause"], entry
+    assert said[-1] == ("picture-wait", []), said[-1]
+    # Packets all the way and no whole frame: that is the camera's.
+    entry, said = _outage([400, 400, 400])
+    assert entry["side"] == "камера" and said[-1][0] == "no-picture" and said[-1][1], (entry, said[-1])
