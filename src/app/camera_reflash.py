@@ -45,6 +45,7 @@ import camera_flash_backup
 import camera_identity
 import camera_journal
 import camera_models
+import device_models
 import camera_refind
 import camera_setup
 import firmware_pin
@@ -271,11 +272,15 @@ class CameraReflash(QObject):
         return host or str(item.get("host", "")).strip()
 
     def _refuses(self, device_id) -> bool:
+        item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         why = self._touch.why(device_id)
-        if why:
-            self._states[device_id] = {"state": "failed", "text": TEXT[why]}
+        text = TEXT[why] if why else ""
+        if not device_models.is_camera(item):
+            text = camera_setup.MESSAGES["not-camera"]
+        if text:
+            self._states[device_id] = {"state": "failed", "text": text}
             self.changed.emit()
-        return bool(why)
+        return bool(text)
 
     @Slot(str)
     @Slot(str, bool)
@@ -491,6 +496,8 @@ class CameraReflash(QObject):
                 result = {"state": "failed", "text": answer["text"], "backup": True}
             elif state in ("no-access", "unreachable"):
                 result = {"state": "failed", "text": TEXT[state], "adapter": state == "no-access"}
+            elif state == "not-camera":
+                result = {"state": "failed", "text": camera_setup.MESSAGES[state]}
             elif answer.get("text"):
                 result = {"state": "failed", "text": answer["text"]}
                 if answer.get("adapter"):
@@ -519,6 +526,8 @@ class CameraReflash(QObject):
         why = self._touch.now(device_id, session)  # the camera's own notes too: a station outside the group
         if why:
             return {"state": "failed", "text": TEXT[why]}
+        if device_models.kind_of_model(session.run(device_models.MODEL_COMMAND)[1]):
+            return {"state": "failed", "text": camera_setup.MESSAGES["not-camera"]}
         # The chip, from the camera itself: only the chip the image is built for is flashed, an unknown one never.
         _, out = session.run(CHIP_COMMAND)
         chip = chip_of(out)

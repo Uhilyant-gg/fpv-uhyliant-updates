@@ -106,6 +106,9 @@ jobs:
         run: |
           python tools/build_agent.py
           python tools/check_release_pin.py --published
+      - name: Agent for ARM64 - an experiment for a Raspberry Pi (tools/build_agent.py --arm64), never fails the job
+        continue-on-error: true
+        run: python tools/build_agent.py --arm64
       - name: Version, «Що нового» and firmware pin tests
         working-directory: src/app
         run: >-

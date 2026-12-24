@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 
 import camera_models
+import device_models
 import nor_layout as nl
 
 # U-Boot's settings whose VALUE may be reported: the hardware and the flash and memory layout. Of any other (uh_wg,
@@ -65,10 +66,22 @@ SECTIONS = {
     "firmware": "grep -hE '^(NAME|OPENIPC_VERSION|BUILD_OPTION|BUILD_PLATFORM|UHYLIANT_VERSION|UHYLIANT_BOARD_STATE)=' "
     "/etc/os-release",
     "modules": "cut -d' ' -f1 /proc/modules | tr '\\n' ' '",
-    "serial": "ls /dev/ttyS* /dev/ttyAMA* 2>/dev/null",
+    "serial": "ls /dev/ttyS* /dev/ttyAMA* /dev/ttyUSB* /dev/ttyACM* 2>/dev/null; "
+    "p=$(readlink -f /dev/serial0 2>/dev/null) && [ -e /dev/serial0 ] && echo \"serial0 = $p\"",
+    # A Raspberry Pi (a camera answers these with little or nothing). Names only, from the kernel: no camera or encoder
+    # is opened, so a running picture is not disturbed.
+    "model": device_models.MODEL_COMMAND,
+    "system": "grep -E '^(PRETTY_NAME|VERSION_CODENAME)=' /etc/os-release; getconf LONG_BIT; "
+    "dpkg --print-architecture; command -v rpicam-vid gst-launch-1.0 ffmpeg",
+    "video": "for d in /sys/class/video4linux/*; do [ -r $d/name ] && echo \"${d##*/} $(cat $d/name)\"; done; "
+    "for d in /sys/bus/usb/devices/*:1.0; do [ \"$(cat $d/bInterfaceClass 2>/dev/null)\" = 0e ] && "
+    "echo \"usb $(cat ${d%:*}/product 2>/dev/null || echo camera)\"; done",
+    "audio": "for d in /dev/snd/pcmC*c; do [ -e $d ] && echo \"capture ${d##*/}\"; done; "
+    "sed -n 's/^ *[0-9]* \\[[^]]*\\]: *//p' /proc/asound/cards",
     "env-names": "fw_printenv 2>/dev/null | sed -n 's/^\\([A-Za-z0-9_.-]*\\)=.*/\\1/p' | tr '\\n' ' '",
     "env": f"for n in {' '.join(ENV_VALUES)}; do v=$(fw_printenv -n $n 2>/dev/null) && echo \"$n=$v\"; done",
 }
+PI_SECTIONS = ("system", "video", "audio")
 MARK = "@@ "
 SCRIPT = (
     "".join(f"echo '{MARK}{name}'\n{{ {command}; }} 2>/dev/null\n" for name, command in SECTIONS.items()) + "true\n"
@@ -103,8 +116,21 @@ def _env(values: dict) -> dict:
 
 
 def _report(chip, family, sensors, facts) -> dict:
+    pi = device_models.pi_name(facts.get("board", ""))
+    if pi:
+        return {
+            "device": device_models.RASPBERRY_PI,
+            "name": pi,
+            "chip": "",
+            "chipSaid": "",
+            "sensors": [],
+            "family": "",
+            "refusal": device_models.NOT_SUPPORTED,
+            **facts,
+        }
     model = next((m for m in camera_models.MODELS if m.chip == chip), None)
     return {
+        "device": device_models.CAMERA,
         "chip": chip,
         "chipSaid": family,
         "sensors": sorted(sensors),
@@ -131,6 +157,7 @@ def from_answer(answer) -> dict:
     sizes = [int(size, 16) for size in re.findall(r"(?m)^mtd\d+:\s+([0-9a-fA-F]+)\s", parts.get("flash", ""))]
     facts = {
         "from": "camera",
+        "board": clean(parts.get("model", "")).strip(),
         "cores": cores,
         "linuxRamKb": int(total.group(1)) if total else 0,
         "flashMb": round(sum(sizes) / nl.MIB),
@@ -138,10 +165,25 @@ def from_answer(answer) -> dict:
         "envNames": sorted(set(re.findall(r"[\w.-]+", parts.get("env-names", "")))),
         "sections": {
             k: clean(parts[k]).strip()
-            for k in ("kernel", "cpu", "memory", "heap", "cmdline", "flash", "firmware", "modules", "serial")
+            for k in (
+                "kernel",
+                "cpu",
+                "memory",
+                "heap",
+                "cmdline",
+                "flash",
+                "firmware",
+                "modules",
+                "serial",
+                *PI_SECTIONS,
+            )
             if parts.get(k, "").strip()
         },
     }
+    if device_models.pi_name(facts["board"]):
+        facts["can"] = device_models.capabilities(
+            facts["board"], parts.get("video", ""), parts.get("audio", ""), parts.get("serial", "")
+        )
     return _report(chip, clean(" ".join(said)), camera_models.sensors_said(parts.get("sensor", "")), facts)
 
 
@@ -203,10 +245,39 @@ TITLES = {
     "firmware": "Прошивка",
     "modules": "Модулі ядра",
     "serial": "Послідовні порти",
+    "system": "Система",
+    "video": "Камери й кодувальники",
+    "audio": "Звук",
 }
 
 
+def _pi_text(report: dict) -> str:
+    can = report["can"]
+    cameras = ", ".join(f"{c['name']} ({c['bus']})" for c in can["cameras"]) or "не знайдено"
+    h264 = "апаратний" if can["codecs"]["h264"] == "hardware" else "лише процесором"
+    if can["h264Limit"]:
+        h264 += f", за документацією до {can['h264Limit']}"
+    lines = [
+        "Звіт про Raspberry Pi (FPV Uhyliant)",
+        "Джерело: сам пристрій, лише читання. Без ключів, паролів і адрес.",
+        "",
+        f"Модель: {report['name']}",
+        f"Пам’ять Linux: {report['linuxRamKb'] // 1024} МБ",
+        f"Ядер процесора: {report['cores']}",
+        f"Кодувальник H.264: {h264}",
+        f"Камери: {cameras}",
+        f"Мікрофон: {'є' if can['sound'] else 'не знайдено'}",
+        f"Послідовні порти: {', '.join(can['serial']) or 'не знайдено'}",
+        report["refusal"],
+    ]
+    for name, body in report["sections"].items():
+        lines += ["", f"== {TITLES[name]} ==", body]
+    return "\n".join(lines) + "\n"
+
+
 def text(report: dict) -> str:
+    if report["device"] == device_models.RASPBERRY_PI:
+        return _pi_text(report)
     unknown = "не вдалося дізнатися"
     source = "копія флешки з програматора" if report["from"] == "dump" else "камера, лише читання"
     lines = [
