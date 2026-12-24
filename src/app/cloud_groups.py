@@ -255,9 +255,15 @@ def taken_lines(group, now=None) -> list:
         # from before as well), and that key opens the account's own cameras: no «✓» while a camera holds one of
         # them. It ends by being made anew («Вийти на всіх інших ПК», the account's own step); a PC that left by
         # itself is not somebody to keep out.
-        knows = {str(x) for x in removal.get('ans') or [removal.get('an')] if x}
-        knows = knows if removal.get('off') or node in bars else set()
         whose = str(removal.get('account') or '')
+        knows = {str(x) for x in removal.get('ans') or [removal.get('an')] if x}
+        # A record that does not say which keys the PC may know (made by the cloud of a station before, or before the
+        # account said any key) is «not known», never «nothing»: the account's present key may be the one. The cloud
+        # writes the keys there were into the record when the account closes its other sessions (`closed`).
+        if not knows and not removal.get('closed') and ans.get(whose):
+            knows = {ans[whose]}
+        # (a record of a station before does not say how the PC left either: counted as taken out)
+        knows = knows if removal.get('off') or node in bars or 'gen' not in removal else set()
         # the account's key was made anew since: the cameras drop the old one once they hold the new
         anew = whose in ans and ans[whose] not in knows
         finish = False

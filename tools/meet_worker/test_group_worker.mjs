@@ -926,5 +926,54 @@ assert.equal((await post(`/v1/group/${t11.id}/hub`, hub11, m, pcOf(75))).status,
 assert.equal((await post(`/v1/group/${t11.id}/hub`, { ...hub11, ssh: ssh(75), meet: box(75) }, m, pcOf(71))).error, "password", "not from another PC");
 assert.equal((await post(`/v1/group/${t11.id}/hub`, { ...hub11, ssh: ssh(75), meet: box(75) }, m, pcOf(75))).status, 200);
 assert.equal((await get("/v1/group/" + t11.id, m, pcOf(75))).status, 200);
+
+// --- review 6 -------------------------------------------------------------------------------------------------------
+// N1. A PC that was taken out still holds a session of the account. It does not end the group and does not free the
+// account's cameras with it: only a PC that proves itself, or right after the password. With no PC taken out both
+// stay as they were (a plain exit and a camera's reset ask nothing).
+const p = await account("p@example.com", 1);
+const t12 = await post("/v1/group/create", { name: "Дванадцята", callsign: "П" }, p);
+const hub12 = { node: node(91), key: key(91), endpoints: ["1.2.3.4:51847"], ssh: ssh(91), meet: box(91), v: "2.2.0" };
+assert.equal((await post(`/v1/group/${t12.id}/hub`, hub12, p, pcOf(91))).status, 200);
+assert.equal((await post(`/v1/group/${t12.id}/station`, told(92), p, pcOf(92))).status, 200);
+assert.equal((await post(`/v1/group/${t12.id}/camera`, { camera: sha("camera-p"), name: "Ніс" }, p, pcOf(91))).status, 200);
+assert.equal((await post(`/v1/group/${t12.id}/camera`, { camera: sha("camera-q"), name: "Хвіст" }, p, pcOf(91))).status, 200);
+later(900);
+// nobody taken out: the account's camera is freed with nothing asked, from a PC that proves nothing too
+assert.equal((await post("/v1/group/release", { cameras: [sha("camera-q")] }, p)).status, 200);
+assert.equal((await post(`/v1/group/${t12.id}/unstation`, { node: node(92) }, p, pcOf(91))).status, 200);
+for (const pc of [pcOf(92), undefined, null]) {
+  assert.equal((await post(`/v1/group/${t12.id}/leave`, {}, p, pc)).error, "password", "the group is not ended by it");
+  assert.equal((await post("/v1/group/release", { cameras: [sha("camera-p")] }, p, pc)).error, "password", "nor its camera freed");
+}
+assert.deepEqual((await group(t12.id, p, pcOf(91))).cameras.map((c) => c.name), ["Ніс"]);
+// N6. … nor says the account's first key
+assert.equal((await post(`/v1/group/${t12.id}/hub`, { ...hub12, name: "x" }, p, pcOf(91))).status, 200);
+const said12 = await post(`/v1/group/${t12.id}/station`, { node: node(91), wgKey: key(91), name: "ПК", acc: accKey(40), known: true }, p, NOBODY);
+assert.ok(!(await env.GROUPS.get(env.GROUPS.idFromName("g:" + t12.id)).group()).members[idOf(p)].acc, "said by no proven PC: " + said12.status);
+// the server PC itself (proven), and any PC right after the password: as before
+assert.equal((await post("/v1/group/release", { cameras: [sha("camera-p")] }, p, pcOf(91))).status, 200);
+const left12 = await post(`/v1/group/${t12.id}/leave`, {}, await justTyped(p), null);
+assert.equal(left12.status, 200);
+assert.ok(!(await get("/v1/group/mine", p)).groups.some((g_) => g_.id === t12.id), "alone in it: the group is gone");
+
+// N3. A removal recorded by the cloud of a station before says neither how the PC left nor which keys it may know:
+// such a PC counts as taken out, until its account closes its other sessions; the keys there were are written into
+// the record then (the owner's line compares the cameras with them).
+const t13 = await post("/v1/group/create", { name: "Тринадцята", callsign: "П" }, p);
+const hub13 = { node: node(93), key: key(93), endpoints: ["1.2.3.4:51847"], ssh: ssh(93), meet: box(93), v: "2.2.0" };
+assert.equal((await post(`/v1/group/${t13.id}/hub`, { ...hub13, acc: accKey(50) }, p, pcOf(93))).status, 200);
+assert.equal((await post(`/v1/group/${t13.id}/camera`, { camera: sha("camera-r"), name: "Ніс" }, p, pcOf(93))).status, 200);
+const room13 = env.GROUPS.get(env.GROUPS.idFromName("g:" + t13.id));
+const raw13 = await room13.ctx.storage.get("g");
+raw13.removed = [{ node: node(95), account: idOf(p), at: Date.now() - 1000 }];
+await room13.ctx.storage.put("g", raw13);
+later(900);
+assert.equal((await post(`/v1/group/${t13.id}/leave`, {}, p)).error, "password", "a PC taken out before the update is one too");
+assert.equal((await room13.dropOthers(idOf(p), node(93))), null, "no other PC of the account is in the group");
+const rec95 = (await room13.group()).removed[0];
+assert.deepEqual([rec95.ans, rec95.closed], [[accName(accKey(50))], true]);
+// its sessions are closed now: nothing more is asked of the account's PCs because of it
+assert.equal((await post(`/v1/group/${t13.id}/uncamera`, { camera: sha("camera-r") }, p)).status, 200);
 Date.now = realNow;
-console.log("group worker (review 5): ok");
+console.log("group worker (review 6): ok");

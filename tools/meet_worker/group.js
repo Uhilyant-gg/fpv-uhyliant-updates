@@ -255,6 +255,27 @@ function gone(group, node, account, member, st) {
   return { node, account, at: now(), gen, name: clean((st || {}).name), callsign: clean((member || {}).callsign), ...(ans.length ? { ans } : {}) };
 }
 
+// A record of a PC that was taken out by somebody else (a record made by the cloud of a station before the direct
+// tunnels says nothing of how the PC left, and has no `gen`: counted as taken out) …
+const wasTaken = (r) => Boolean(r.off) || !("gen" in r);
+// … and whose account has not closed its other sessions since: that PC may still hold a session of the account.
+const stillOut = (group, account) => group.removed.some((r) => r.account === account && wasTaken(r) && !r.closed);
+
+// The account closed its other sessions («Вийти на всіх інших ПК», a new password): what its PCs that were taken out
+// may know ends here. The keys there were are written into each record that does not say them (the account's key is
+// made anew right after, and the owner's line compares with these). → true when a record changed.
+function closeRecords(group, account) {
+  const ans = keysKnown(group.members[account]);
+  let changed = false;
+  for (const r of group.removed) {
+    if (r.account !== account || r.closed) continue;
+    if (!(r.ans || []).length && ans.length) r.ans = ans;
+    r.closed = true;
+    changed = true;
+  }
+  return changed;
+}
+
 // A station's entry from what it said now and what was there: the key's own things stay with the key.
 async function entryOf(group, st, old) {
   const same = old && old.wgKey === st.wgKey ? old : null;
@@ -556,12 +577,16 @@ export class Groups extends DurableObject {
     const hub = (group && group.hub) || {};
     // (the group's server is another PC of this account: said even when no station left, it keeps its access)
     const elsewhere = Boolean(group && group.members[me]) && hub.account === me && !(Boolean(keep) && hub.node === keep);
-    if (!others.length) return elsewhere ? { name: clean(group.name), gen: group.passwordGen, mine: true, here: false, wake: [] } : null;
+    const closed = Boolean(group && group.members[me]) && closeRecords(group, me);
+    if (!others.length) {
+      if (closed) await this.save(group, me, "closed", me);
+      return elsewhere ? { name: clean(group.name), gen: group.passwordGen, mine: true, here: false, wake: [] } : null;
+    }
     for (const node of others) {
       const st = stations[node];
       delete stations[node];
       // (off: taken out by another PC, as in `unstation`: it knows the account's key until that is made anew)
-      group.removed = [...group.removed, { ...gone(group, node, me, group.members[me], st), off: true, key: st.wgKey }].slice(-MAX.removed);
+      group.removed = [...group.removed, { ...gone(group, node, me, group.members[me], st), off: true, key: st.wgKey, closed: true }].slice(-MAX.removed);
     }
     group.passwordGen += 1;
     await this.save(group, me, "others", me);
@@ -589,9 +614,12 @@ export class Groups extends DurableObject {
     const trusted = proved || fresh;
     // a PC of this account was taken out of this group (by the owner, or by the account's other PC): it may still
     // hold a session of the account, so what nothing else proves is then taken only right after the password
-    const takenOut = holds(group, me) || group.removed.some((r) => r.off && r.account === me);
+    const takenOut = holds(group, me) || stillOut(group, me);
     const guarded = ["decide", "remove", "owner", "delete", "code", "allow", "service"];
     if (guarded.includes(action) && !trusted) return fail("password", 403);
+    // … and while a PC of the account is taken out, a session alone does not take the account out of the group (alone
+    // in it, that ends the group) and does not take its camera out
+    if (takenOut && !trusted && (action === "leave" || action === "uncamera")) return fail("password", 403);
     // Reading is not counted; what the owner does to take access away or give it back is never refused.
     const free = action === "access" || (manager && ["remove", "unstation", "allow"].includes(action));
     if (!free && this.written(me) >= WRITES_PER_HOUR) return fail("too many", 429);
@@ -722,7 +750,9 @@ export class Groups extends DurableObject {
         if (!entry.address) return fail("full", 409);
         const said = { address: entry.address };
         // the account's key: by a station that proved itself, or the first one said for the account
-        const keyed = st.acc && ((proved && who.node === st.node) || !group.members[me].acc) ? await noteAcc(group, me, st.acc) : false;
+        // (the first one, while a PC of the account is taken out: only by a proven PC or right after the password)
+        const first = !group.members[me].acc && (trusted || !takenOut);
+        const keyed = st.acc && ((proved && who.node === st.node) || first) ? await noteAcc(group, me, st.acc) : false;
         if (old && !keyed && JSON.stringify(old) === JSON.stringify(entry)) return answer({ version: group.version, freed, ...said });
         mine[st.node] = entry;
         group.removed = group.removed.filter((r) => r.node !== st.node);
@@ -1221,7 +1251,9 @@ export async function groupRequest(request, env, url, net) {
     return json({ groups });
   }
 
-  if (path === "release" && request.method === "POST") return releaseCamera(env, me, body);
+  // (a call with no station named still says how old its session is: «right after the password»)
+  const said = pc || { node: "", secret: "", age: who.age };
+  if (path === "release" && request.method === "POST") return releaseCamera(env, me, body, said);
 
   if (path === "create" && request.method === "POST") {
     if (await limited(env, net, "group-create", 20)) return json({ error: "too many" }, 429);
@@ -1290,7 +1322,7 @@ export async function groupRequest(request, env, url, net) {
     if (!ACCOUNT_ID.test(String(body.account || ""))) return json({ error: "bad request" }, 400);
   }
 
-  const result = await group.act(me, action, body, pc);
+  const result = await group.act(me, action, body, said);
   if (result.status !== 200) {
     // The camera was claimed for this group above, but the group did not take it (full, too many writes): its record
     // must not say it is here, or no other group could ever have it.
@@ -1344,7 +1376,7 @@ export async function inviteLetsIn(env, code, spend = false) {
 // POST /v1/group/release {cameras: [key, …]} (owner 2026-12-22, «Повернути стандартну прошивку»): the camera's own
 // account lets it go — out of its group and no longer its. Nobody else can (a group's owner or member who does not
 // own it gets 403 «owned» and nothing changes); a camera the cloud does not know is simply done (a repeat is harmless).
-async function releaseCamera(env, me, body) {
+async function releaseCamera(env, me, body, who = null) {
   const hashes = (Array.isArray(body.cameras) ? body.cameras : []).map(String).filter((k) => CAMERA.test(k)).slice(0, 8);
   if (!hashes.length) return json({ error: "bad request" }, 400);
   const { records, keys } = await cameraRecords(env, hashes);
@@ -1353,8 +1385,9 @@ async function releaseCamera(env, me, body) {
   for (const [, r] of records) {
     if (!r.group || done.has(r.group + r.id)) continue;
     done.add(r.group + r.id);
-    const result = await object(env, "g:" + r.group).act(me, "uncamera", { camera: r.id });
+    const result = await object(env, "g:" + r.group).act(me, "uncamera", { camera: r.id }, who);
     if (result.status === 200) await follow(env, r.group, result.body);
+    else if (result.body.error === "password") return json(result.body, 403); // nothing of it is forgotten
   }
   for (const key of keys) await object(env, "c:" + key).forget();
   await object(env, "a:" + me).disown(keys);

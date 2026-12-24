@@ -496,7 +496,8 @@ later(700);
 assert.equal((await post(`/v1/group/${g6.id}/station`, says(83), typedSolo)).error, "password");
 assert.equal((await post(`/v1/group/${g6.id}/station`, says(84), typedSolo)).error, "password");
 // the camera leaves the group: its own account's stations and its way back stay on it
-assert.equal((await post(`/v1/group/${g6.id}/uncamera`, { camera: hash("camera-6") }, solo)).status, 200);
+assert.equal((await post(`/v1/group/${g6.id}/uncamera`, { camera: hash("camera-6") }, solo)).error, "password", "not by a session alone now");
+assert.equal((await post(`/v1/group/${g6.id}/uncamera`, { camera: hash("camera-6") }, await justTyped(solo))).status, 200);
 assert.deepEqual((await look(cam6, { have: pcs, keys: [...pcs, accName(3)].sort() })).gone, [node(81)]);
 
 // A mailbox nobody ever looked into is not made by the mark.

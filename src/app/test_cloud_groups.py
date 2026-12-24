@@ -664,6 +664,26 @@ def test_the_owner_sees_where_a_pc_he_took_off_is_still_let_in():
     group['cameras'][0]['said'] = said([other], [other, way], at=1800)
     group['removed'][-1].pop('off')
     assert taken_lines(group, now=2000) == []
+    # a PC taken out under the cloud of a station before (the record says neither how it left nor which keys it may
+    # know): «not known» is never «nothing». The account's present key on the camera may be the one it knows.
+    kept = dict(group['removed'][-1])
+    group['removed'][-1] = {'node': kept['node'], 'account': 'x' * 32, 'at': kept['at']}
+    lines = taken_lines(group, now=2000)[0]['lines']
+    assert lines[0] == {'text': 'Ніс: ще відкривається ключем вашого акаунта', 'done': False}
+    assert lines[-1] == {'text': 'Щоб завершити: «Акаунт» → «Вийти на всіх інших ПК»', 'done': False}
+    # «Вийти на всіх інших ПК»: the cloud writes into the record the keys there were, the account makes a new one
+    group['removed'][-1].update(ans=[way], closed=True)
+    group['members'][-1]['an'] = new_way
+    assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: забирає', 'done': False}
+    group['cameras'][0]['said'] = said([other], [other, new_way], at=1900)
+    assert taken_lines(group, now=2000) == []
+    # the same for a PC taken out before its account said any key, when the key came later
+    group['removed'][-1] = dict(kept, off=True, account='x' * 32)
+    group['removed'][-1].pop('an', None)
+    assert taken_lines(group, now=2000)[0]['lines'][0]['text'] == 'Ніс: ще відкривається ключем вашого акаунта'
+    group['removed'][-1] = kept
+    group['members'][-1]['an'] = way
+    group['cameras'][0]['said'] = said([other], [other, way], at=1800)
     group['members'].pop()
     group['removed'][-1], group['barred'] = record, bars
     group['cameras'][0]['said'] = said([other], [other], at=1800)
