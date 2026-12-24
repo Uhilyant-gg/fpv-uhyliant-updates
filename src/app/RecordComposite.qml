@@ -1,4 +1,6 @@
 import QtQuick
+import QtMultimedia
+import Uhyliant.Video
 
 // What the recording and the broadcast show (owner 2026-12-24: «запис і трансляція має показувати те, що бачить
 // оператор, приховує тільки системну інформацію»): the same big picture and the same small windows, in the same places,
@@ -11,6 +13,13 @@ Item {
     id: root
     property Item mainVideo  // the main VideoOutput; its `box` is the window's place it was swapped into, or null
     property bool mainFill: false
+    property Item mainZoom  // its wheel zoom (VideoZoom)
+    // The main video moved to another monitor: `detachedVideo` gets the frames there, the picture here stays full size.
+    property bool mainDetached: false
+    property Item detachedVideo
+    property Item targetFrame  // the held target's frame and its zoom window (only «Як на екрані» / «Усе як на екрані»)
+    property Item targetZoom
+    readonly property Item mainSource: mainDetached ? mirrored : mainVideo
     property var windows  // the Repeater of ExtraVideoWindow
     property Item osd
     property bool osdMoving: false
@@ -18,6 +27,20 @@ Item {
     readonly property bool dvrWants: dvrRuntime.recording && dvrRuntime.composed
     readonly property bool broadcastWants: broadcastRuntime.needsFrames
     visible: dvrWants || broadcastWants
+
+    // An item of another Windows window cannot be copied here: its frames (shared, nothing decoded again) are shown in an
+    // output of our own, under everything.
+    VideoOutput {
+        id: mirrored
+        width: root.mainVideo ? root.mainVideo.width : 0
+        height: root.mainVideo ? root.mainVideo.height : 0
+        fillMode: root.mainFill && root.bigOnScreen < 0 ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
+    }
+    FrameMirror {
+        active: root.mainDetached && root.visible
+        source: root.detachedVideo
+        target: mirrored
+    }
 
     // --- which layers ---------------------------------------------------------------------------------------------
     function windowAt(i) {
@@ -32,10 +55,11 @@ Item {
         }
         return -1;
     }
-    // osdOn, windowsOn, mapOn, secondOn (camera 2's window), secondBig (camera 2 may be the big picture), logoOn: the mode's.
+    // osdOn, windowsOn, mapOn, secondOn (camera 2's window), secondBig (camera 2 may be the big picture), logoOn,
+    // asSeen (the zoom and the target too): the mode's.
     // A mode without windows still follows a camera or a stream that is big, alone; never the map: such a mode does not
     // promise it, and it tells where the drone is. What may not be shown leaves the main video big.
-    function layers(osdOn, windowsOn, mapOn, secondOn, secondBig, logoOn) {
+    function layers(osdOn, windowsOn, mapOn, secondOn, secondBig, logoOn, asSeen) {
         var shown = [], big = bigOnScreen;
         for (var i = 0; i < 3; i++) {
             var x = windowAt(i);
@@ -49,14 +73,15 @@ Item {
         return {
             osd: osdOn && osd !== null && osd.visible && !osdMoving,
             logo: logoOn,
+            asSeen: asSeen,
             windows: shown,
             big: big,
             boxed: big >= 0 && shown[big]
         };
     }
     readonly property bool logoThere: logo !== null && logo.present
-    readonly property var dvrLayers: layers(dvrRuntime.recordOsd, dvrRuntime.recordWindows, dvrRuntime.recordWindows, dvrRuntime.recordWindows, true, logoThere && osdLogo.inRecording)
-    readonly property var airLayers: layers(broadcastRuntime.withOsd, broadcastRuntime.withWindows, broadcastRuntime.withMap, broadcastRuntime.withSecond, broadcastRuntime.withSecond, logoThere && osdLogo.inBroadcast)
+    readonly property var dvrLayers: layers(dvrRuntime.recordOsd, dvrRuntime.recordWindows, dvrRuntime.recordWindows, dvrRuntime.recordWindows, true, logoThere && osdLogo.inRecording, dvrRuntime.recordAsSeen)
+    readonly property var airLayers: layers(broadcastRuntime.withOsd, broadcastRuntime.withWindows, broadcastRuntime.withMap, broadcastRuntime.withSecond, broadcastRuntime.withSecond, logoThere && osdLogo.inBroadcast, broadcastRuntime.withWindows)
     readonly property bool apart: dvrWants && broadcastWants && JSON.stringify(dvrLayers) !== JSON.stringify(airLayers)
 
     // --- the pictures: [0] the recording's (or the only one), [1] the broadcast's own while the two differ -----------
@@ -83,12 +108,13 @@ Item {
                 readonly property bool swapped: root.bigOnScreen >= 0
                 // Swapped on the screen but big here: its picture without the window's bars, fitted into the whole area.
                 readonly property bool enlarged: swapped && pic.now.big < 0
-                readonly property rect picture: root.mainVideo.contentRect !== undefined && root.mainVideo.contentRect.width > 0 ? root.mainVideo.contentRect : Qt.rect(0, 0, root.mainVideo.width, root.mainVideo.height)
+                readonly property rect picture: root.mainSource.contentRect !== undefined && root.mainSource.contentRect.width > 0 ? root.mainSource.contentRect : Qt.rect(0, 0, root.mainVideo.width, root.mainVideo.height)
                 readonly property real k: {
                     var kx = root.width / Math.max(1, picture.width), ky = root.height / Math.max(1, picture.height);
                     return root.mainFill ? Math.max(kx, ky) : Math.min(kx, ky);
                 }
-                sourceItem: pic.active ? root.mainVideo : null
+                readonly property bool zoomed: pic.now.asSeen && !enlarged && !root.mainDetached && root.mainZoom !== null && root.mainZoom.zoomed
+                sourceItem: pic.active ? root.mainSource : null
                 sourceRect: enlarged ? picture : Qt.rect(0, 0, 0, 0)
                 live: true
                 visible: !swapped || enlarged || pic.now.boxed
@@ -96,11 +122,15 @@ Item {
                 height: enlarged ? picture.height * k : root.mainVideo.height
                 x: enlarged ? (root.width - width) / 2 : root.mainVideo.x
                 y: enlarged ? (root.height - height) / 2 : root.mainVideo.y
-                textureSize: Qt.size(Math.max(1, width), Math.max(1, height))
+                textureSize: zoomed ? root.mainZoom.layerSize : Qt.size(Math.max(1, width), Math.max(1, height))
                 z: enlarged ? 0 : root.mainVideo.z
-                layer.enabled: extraWindows.mainDisplay.antifog === true || station.videoSharpen === true
+                layer.enabled: zoomed || extraWindows.mainDisplay.antifog === true || station.videoSharpen === true
+                layer.textureSize: textureSize
+                layer.smooth: true
                 layer.effect: PictureEffect {
                     settings: extraWindows.mainDisplay
+                    zoom: mainCopy.zoomed ? root.mainZoom.rect : Qt.vector4d(0, 0, 1, 1)
+                    sourceSize: mainCopy.textureSize
                 }
             }
             // The window's picture that is big on the screen; under the OSD (z 2), as there.
@@ -109,15 +139,21 @@ Item {
                 objectName: "recordBig"
                 readonly property Item win: root.windowAt(root.bigOnScreen)
                 readonly property var picture: win ? win.picture : ({})
+                readonly property bool zoomed: pic.now.asSeen && win !== null && !win.isMap && win.zoomItem.zoomed
                 sourceItem: win && pic.active ? win.bigItem : null
                 live: true
                 visible: win !== null && pic.now.big >= 0
                 width: root.width
                 height: root.height
                 z: 1
-                layer.enabled: win !== null && !win.isMap && (picture.antifog === true || win.pcPicture || station.videoSharpen === true)
+                textureSize: zoomed ? win.zoomItem.layerSize : Qt.size(Math.max(1, width), Math.max(1, height))
+                layer.textureSize: textureSize
+                layer.smooth: true
+                layer.enabled: win !== null && !win.isMap && (zoomed || picture.antifog === true || win.pcPicture || station.videoSharpen === true)
                 layer.effect: PictureEffect {
                     settings: bigCopy.picture
+                    zoom: bigCopy.zoomed ? bigCopy.win.zoomItem.rect : Qt.vector4d(0, 0, 1, 1)
+                    sourceSize: bigCopy.textureSize
                 }
             }
             // A picture that stands still is dimmed, as on the screen: never shown as live.
@@ -147,7 +183,45 @@ Item {
                 y: root.osd ? root.osd.y : 0
                 width: root.osd ? root.osd.width : 0
                 height: root.osd ? root.osd.height : 0
-                z: root.osd ? root.osd.z : 0
+                z: 2
+            }
+            // How much the main and the big picture are zoomed («4×»), as beside them on the screen.
+            Repeater {
+                model: [mainCopy, bigCopy]
+                ShaderEffectSource {
+                    required property var modelData
+                    readonly property Item zoomItem: modelData === mainCopy ? root.mainZoom : (bigCopy.win ? bigCopy.win.zoomItem : null)
+                    readonly property Item mark: zoomItem ? zoomItem.markItem : null
+                    visible: pic.active && modelData.visible && modelData.zoomed && mark !== null && mark.visible
+                    sourceItem: visible ? mark : null
+                    live: true
+                    x: mark ? mark.x : 0
+                    y: mark ? mark.y : 0
+                    width: mark ? mark.width : 0
+                    height: mark ? mark.height : 0
+                    z: mark ? mark.z : 0
+                }
+            }
+            // The held target's frame and its zoom window (without its buttons), over the camera they belong to.
+            ShaderEffectSource {
+                visible: pic.active && pic.now.asSeen && !mainCopy.enlarged && root.targetFrame !== null && root.targetFrame.visible && !root.mainDetached
+                sourceItem: visible ? root.targetFrame : null
+                live: true
+                x: root.targetFrame ? root.targetFrame.x : 0
+                y: root.targetFrame ? root.targetFrame.y : 0
+                width: root.targetFrame ? root.targetFrame.width : 0
+                height: root.targetFrame ? root.targetFrame.height : 0
+                z: root.targetFrame ? root.targetFrame.z : 0
+            }
+            ShaderEffectSource {
+                visible: pic.active && pic.now.asSeen && root.targetZoom !== null && root.targetZoom.visible
+                sourceItem: visible ? root.targetZoom.recordItem : null
+                live: true
+                x: root.targetZoom ? root.targetZoom.x : 0
+                y: root.targetZoom ? root.targetZoom.y : 0
+                width: root.targetZoom ? root.targetZoom.width : 0
+                height: root.targetZoom ? root.targetZoom.height : 0
+                z: root.targetZoom ? root.targetZoom.z : 0
             }
             // The station's logo (owner 2026-12-09): in the recording and / or the broadcast, as the pilot chose; the same place
             // and size as on the screen.

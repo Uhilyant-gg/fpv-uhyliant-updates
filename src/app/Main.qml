@@ -1343,6 +1343,11 @@ ApplicationWindow {
                     z: -3
                     mainVideo: videoOut
                     mainFill: w.videoFill
+                    mainZoom: mainZoom
+                    mainDetached: primaryDetached
+                    detachedVideo: primaryStreamWindow.videoOut
+                    targetFrame: mainTargetFrame
+                    targetZoom: targetZoom
                     windows: extraRepeater
                     osd: flightOsd
                     osdMoving: w.osdMoving
@@ -1413,6 +1418,7 @@ ApplicationWindow {
                 }
                 // The held target's frame over the main video, never inside its layer.
                 TargetFrame {
+                    id: mainTargetFrame
                     objectName: "mainTargetFrame"
                     // Over the camera that is big now (the main one or a window's swapped in).
                     video: w.setupMode ? setupPicture : (w.bigWindow ? w.bigWindow.videoItem : videoOut)
@@ -1423,8 +1429,8 @@ ApplicationWindow {
                 }
                 // The zoom window of the held target (owner 2026-12-16 «Разом із захватом»): opens with a capture (mouse or
                 // switch), closes with the release; the free corner, never over the thermal picture or the OSD; it sticks to the
-                // windows' frames (`box`) and the panels, flush, as the other windows. Not in
-                // the recording or the broadcast (recordComposite copies only its own items).
+                // windows' frames (`box`) and the panels, flush, as the other windows. In the
+                // recording and the broadcast only «як на екрані» (RecordComposite).
                 TargetZoom {
                     id: targetZoom
                     video: w.setupMode ? setupPicture : (w.bigWindow ? w.bigWindow.videoItem : videoOut)
@@ -1535,10 +1541,13 @@ ApplicationWindow {
                     topInset: compassBottom
                     // Above whatever is on the big screen (the main video or a swapped-in window), under the windows;
                     // above the windows while it is being arranged.
-                    z: w.osdMoving ? 70 : 2
+                    // The main video on another monitor: the OSD is there; here it goes on for the recording alone, unseen
+                    // (under the black background).
+                    readonly property bool osdForRecord: primaryDetached && recordComposite.visible && station.osdEnabled && station.osdSourceMode !== "video" && !landingZoneRuntime.enabled
+                    z: w.osdMoving ? 70 : (osdForRecord ? -4 : 2)
                     // The whole video area (it already starts right of the side panel): elements go anywhere, to the edge.
                     anchors.fill: parent
-                    visible: w.osdMoving || (station.osdEnabled && station.osdSourceMode !== "video" && !primaryDetached) || (station.osdEnabled && landingZoneRuntime.enabled)
+                    visible: w.osdMoving || (station.osdEnabled && station.osdSourceMode !== "video" && !primaryDetached) || osdForRecord || (station.osdEnabled && landingZoneRuntime.enabled)
                     editing: w.osdMoving
                     source: station.osdSourceMode
                     fontColor: station.osdFontColor
@@ -1553,7 +1562,7 @@ ApplicationWindow {
                     fcLook: station.osdFcLook
                     // The controller's OSD covers the main video's picture (a window swapped onto the big screen:
                     // the whole area).
-                    videoItem: videoOut.box ? null : (w.setupMode ? setupPicture : videoOut)
+                    videoItem: videoOut.box ? null : (w.setupMode ? setupPicture : recordComposite.mainSource)
                     positions: station.osdElements
                     enabledElements: station.osdEnabledElements
                     corner: station.osdPosition

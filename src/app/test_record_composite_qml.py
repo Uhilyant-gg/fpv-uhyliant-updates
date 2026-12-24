@@ -40,7 +40,7 @@ def model(name, fields, slots=()):
 
 
 push = ("pushImage", ("QVariant",), None, lambda self, image: self.images.append(image))
-Dvr = model("Dvr", {"recording": bool, "composed": bool, "recordOsd": bool, "recordWindows": bool, "composeFps": int}, [push])
+Dvr = model("Dvr", {"recording": bool, "composed": bool, "recordOsd": bool, "recordWindows": bool, "recordAsSeen": bool, "composeFps": int}, [push])
 Air = model("Air", {"needsFrames": bool, "withOsd": bool, "withWindows": bool, "withSecond": bool, "withMap": bool, "composeFps": int}, [push])
 nothing = lambda *a: None
 Windows = model("Windows", {"windows": "QVariantList", "demo": bool, "mainDisplay": "QVariantMap"}, [
@@ -53,7 +53,7 @@ WINDOWS = [
     dict(open=True, kind="stream", streamKind="extra", number=3, name="3", x=0.05, y=0.65, w=0.20, h=0.20, locked=True, display={}),
     dict(open=True, kind="map", streamKind="map", number=0, name="Мапа", x=0.40, y=0.65, w=0.25, h=0.25, locked=True, display={}),
 ]
-dvr = Dvr(recording=False, composed=True, recordOsd=True, recordWindows=True, composeFps=30)
+dvr = Dvr(recording=False, composed=True, recordOsd=True, recordWindows=True, recordAsSeen=True, composeFps=30)
 air = Air(needsFrames=False, withOsd=True, withWindows=True, withSecond=True, withMap=False, composeFps=30)
 if os.environ.get("UH_REC"):  # the real recorder instead
     from PySide6.QtCore import QSettings
@@ -79,9 +79,14 @@ Window {
  id: win; objectName: "win"; width: 1280; height: 720; x: 0; y: 0; opacity: 0; visible: true; color: "black"
  flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
  property int big: -1
+ property bool far: false
+ property bool held: false
+ Window { width: 640; height: 360; visible: true; opacity: 0; flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+  VideoOutput { id: farOut; objectName: "farOut"; anchors.fill: parent } }
  Item {
   anchors.fill: parent
-  RecordComposite { objectName: "composite"; anchors.fill: parent; z: -3; mainVideo: mainOut; windows: rep; osd: osd; logo: logo }
+  RecordComposite { objectName: "composite"; anchors.fill: parent; z: -3; mainVideo: mainOut; windows: rep; osd: osd; logo: logo
+   mainZoom: mainZoom; mainDetached: root_.far; detachedVideo: farOut; targetFrame: mark; targetZoom: close }
   Rectangle { anchors.fill: parent; color: "black"; z: -2 }
   VideoOutput {
    id: mainOut; objectName: "mainOut"
@@ -89,7 +94,14 @@ Window {
    x: box ? box.x : 0; y: box ? box.y : 0
    width: box ? box.width : parent.width; height: box ? box.height : parent.height
    z: box ? rep.itemAt(win.big).contentZ : 0
+   layer.enabled: mainZoom.zoomed; layer.textureSize: mainZoom.layerSize
+   layer.effect: PictureEffect { zoom: mainZoom.rect; sourceSize: mainZoom.layerSize }
+   VideoZoom { id: mainZoom; objectName: "mainZoom" }
   }
+  Item { id: mark; anchors.fill: parent; z: 2.5; visible: root_.held; Rectangle { x: 600; y: 230; width: 30; height: 30; color: "#ff00ff" } }
+  Item { id: close; x: 300; y: 0; width: 200; height: 100; z: 29.2; visible: root_.held; readonly property Item recordItem: closeIn
+   Rectangle { id: closeIn; anchors.fill: parent; color: "#00ffff" }
+   Rectangle { width: 30; height: 30; color: "white" } }
   Repeater { id: rep; model: 3
    ExtraVideoWindow { slot: index; win: extraWindows.windows[index] || ({}); shownAsMain: win_.big === index; baseZ: 30 + index * 4 } }
   Item { id: osd; anchors.fill: parent; z: 2; Rectangle { x: 20; y: 330; width: 200; height: 40; color: "yellow" } }
@@ -115,6 +127,8 @@ def items(item):
 
 
 def find(name):
+    if name == "farOut":  # in the second Windows window
+        return window.findChild(QQuickItem, name)
     return next((i for i in items(window.contentItem()) if i.objectName() == name), None)
 
 
@@ -136,7 +150,7 @@ show("mainOut", "#ff0000"); show("extraVideoOutput0", "#00ff00"); show("extraVid
 
 def seen(image, x, y):
     c = image.pixelColor(int(x * image.width() / 1280), int(y * image.height() / 720))
-    for name, want in {"main": (255, 0, 0), "cam2": (0, 255, 0), "stream": (0, 0, 255), "osd": (255, 255, 0), "black": (0, 0, 0)}.items():
+    for name, want in {"main": (255, 0, 0), "cam2": (0, 255, 0), "stream": (0, 0, 255), "osd": (255, 255, 0), "black": (0, 0, 0), "mark": (255, 0, 255), "close": (0, 255, 255)}.items():
         if all(abs(a - b) < 40 for a, b in zip((c.red(), c.green(), c.blue()), want)):
             return name
     return c.name()
@@ -286,6 +300,64 @@ for runtime in (dvr, air):
     assert seen(last(runtime), *W2) == "main"
 quit_ok()
 """)
+
+
+def test_the_wheel_zoom_and_the_held_target_are_recorded_only_as_on_the_screen():
+    run("""
+from PySide6.QtCore import QMetaObject, Q_ARG
+from PySide6.QtGui import QPainter
+def halves(name, left, right):
+    image = QImage(1280, 720, QImage.Format_RGB32); image.fill(QColor(right))
+    p = QPainter(image); p.fillRect(0, 0, 640, 720, QColor(left)); p.end()
+    find(name).property("videoSink").setVideoFrame(QVideoFrame(image))
+halves("mainOut", "#ff0000", "#0000ff")
+window.setProperty("held", True)
+QMetaObject.invokeMethod(find("mainZoom"), "showView", Q_ARG("QVariant", {"f": 4.0, "rx": 0.0, "ry": 0.0}))
+dvr.set(recording=True); air.set(needsFrames=True, withWindows=False, withSecond=False, withMap=False); pump(0.4)
+assert seen(last(dvr), 1240, 500) == "main", "zoomed onto the left half, as on the screen"
+assert seen(last(air), 1240, 500) == "stream", "the other modes: the whole picture"
+assert seen(last(dvr), 615, 245) == "mark" and seen(last(dvr), 400, 50) == "close" and seen(last(dvr), 310, 10) == "close", "without its buttons"
+assert seen(last(air), 615, 245) != "mark" and seen(last(air), 400, 50) == "main"
+halves("extraVideoOutput0", "#00ff00", "#0000ff")
+swap(0)
+QMetaObject.invokeMethod(find("extraVideoZoom0"), "showView", Q_ARG("QVariant", {"f": 4.0, "rx": 0.0, "ry": 0.0})); pump(0.4)
+assert seen(last(dvr), 1240, 500) == "cam2", "camera 2 big and zoomed"
+bad = [p for p in same_as_the_screen() if not (300 <= p[0] < 330 and p[1] < 30)]  # the zoom window's button
+assert bad == [], (len(bad), bad[:20])
+quit_ok()
+""")
+
+
+def test_the_main_video_on_another_monitor_stays_big_in_the_recording():
+    run("""
+show("farOut", "#00ff00", 640, 360)
+dvr.set(recording=True); window.setProperty("far", True); pump(0.4)
+assert look(dvr) == ["cam2", "cam2", "stream", "osd"], ("the picture that is on the other monitor now", look(dvr))
+show("farOut", "#ff0000", 640, 360); pump(0.2)
+assert look(dvr)[0] == "main", "it goes on"
+gone = [dict(w) for w in WINDOWS]; gone[0]["detached"] = True
+wins.set(windows=gone); pump(0.3)
+assert look(dvr)[1] == "main", "another window moved out is not in it"
+window.setProperty("far", False); show("mainOut", "#ff0000"); pump(0.3)
+assert look(dvr) == ["main", "main", "stream", "osd"], look(dvr)
+quit_ok()
+""")
+
+
+def test_the_target_zooms_buttons_are_outside_of_what_is_recorded():
+    text = (HERE / "TargetZoom.qml").read_text(encoding="utf-8")
+    inside = text[text.index("id: recorded") : text.index("// Locked: no outline")]
+    assert text.count("parent: recorded") == 3 and "readonly property Item recordItem: recorded" in text
+    for button in ("WindowEdge", "ResizeHandles", "HoverHandler"):
+        assert button not in inside and button + " {" in text
+
+
+def test_the_flight_screen_gives_the_composite_what_the_operator_sees():
+    main = "".join((HERE / "Main.qml").read_text(encoding="utf-8").split())
+    for wired in ("mainZoom:mainZoom", "mainDetached:primaryDetached", "detachedVideo:primaryStreamWindow.videoOut",
+                  "targetFrame:mainTargetFrame", "targetZoom:targetZoom", "mainFill:w.videoFill"):  # fmt: skip
+        assert wired in main, wired
+    assert "osdForRecord:primaryDetached&&recordComposite.visible" in main, "the OSD goes on for the file"
 
 
 def test_viewers_see_the_map_only_when_the_pilot_shows_it_to_them():

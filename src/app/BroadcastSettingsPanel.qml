@@ -139,10 +139,17 @@ Item {
     }
     // The USB camera's second stream (owner decision C): on air as its window over the main video, or not.
     SettingRow {
-     label: "Камера 2 · USB"; prefix: "broadcastOption-second"; current: root.opts.second; enabled: !root.locked
+     label: "Камера 2 · USB"; prefix: "broadcastOption-second"; current: root.opts.second; enabled: !root.locked && root.opts.content !== "screen"
      onChosen: function(value) { broadcastRuntime.setOption("second", value) }
      values: [{value: "0", text: "Лише основна", hint: "У трансляції лише відео з камери."},
               {value: "1", text: "Основна + камера 2", hint: "Вікно другого відео (USB-пристрій) поверх основного, там, де воно на екрані."}]
+    }
+    PlainText {
+     objectName: "broadcastSecondNote"
+     visible: root.opts.content === "screen"
+     text: "Не використовується: «Усе як на екрані» — камера 2 вже є в трансляції, якщо вона на екрані."
+     color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap
+     Layout.fillWidth: true; Layout.leftMargin: 130
     }
     // The drone's place is on the map: hidden until the pilot shows it (owner 2026-12-24), may change while on air.
     WinCheckBox {
@@ -152,6 +159,13 @@ Item {
      checked: root.opts.map === "1"
      onToggled: broadcastRuntime.setOption("map", checked ? "1" : "0")
      hint: "На мапі видно місце й координати дрона. Вимкнено: глядачі мапи не бачать, а коли вона на весь екран, бачать основну камеру. У записі мапа лишається."
+    }
+    PlainText {
+     objectName: "broadcastMapNote"
+     visible: root.opts.content === "screen"
+     text: "Глядачі побачать, де дрон і дім."
+     color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap
+     Layout.fillWidth: true; Layout.leftMargin: 26
     }
     // The camera's sound on air (owner 2026-12-16): on by default, may change while on air.
     WinCheckBox {

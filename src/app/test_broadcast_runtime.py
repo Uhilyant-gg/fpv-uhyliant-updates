@@ -182,10 +182,18 @@ def test_the_live_button_toggles():
     assert not runtime.active and made[0][1].stopped
 
 
+def test_everything_as_on_the_screen_has_camera_2_too():
+    runtime, _, _, _ = make()
+    runtime.setOption('second', '0')
+    for content, second in (('screen', True), ('osd', False), ('clean', False)):
+        runtime.setOption('content', content)
+        assert runtime.withSecond is second, content
+
+
 def test_the_map_is_hidden_from_the_viewers_until_the_pilot_shows_it():
     """Owner 2026-12-24: «так, ховай мапу в трансляції типово»: the drone's place is on it. May change while on air."""
-    runtime, _, _, _ = make()
-    runtime.setOption('content', 'screen')
+    # a station updated from before the switch: only the old choices are stored
+    runtime, _, _, _ = make({'video-broadcast/content': 'screen', 'video-broadcast/second': '1'})
     assert runtime.withWindows and not runtime.withMap
     runtime.setVideoAvailable(True)
     runtime.start()

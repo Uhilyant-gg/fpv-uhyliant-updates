@@ -723,6 +723,11 @@ class DvrRuntime(QObject):
         return layers(self.options)[0]
 
     @Property(bool, notify=changed)
+    def recordAsSeen(self):
+        """«Як на екрані»: the wheel zoom, the held target's frame and its zoom window too."""
+        return self.options['content'] == 'screen'
+
+    @Property(bool, notify=changed)
     def recordWindows(self):
         return layers(self.options)[1]
 

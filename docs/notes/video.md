@@ -12,14 +12,18 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   - «Чисте відео»: camera 1's own frames, also after a swap; the broadcast with «Основна + камера 2» also camera 2, as on the screen.
   - «Відео з OSD» / «Вибрати» without windows: the picture that is big (a camera or a stream) + OSD; the MAP big → camera 1 stays big.
     On air camera 2 is big only with «Основна + камера 2».
-  - «Усе як на екрані» / «Як на екрані»: everything. On air camera 2 still needs «Основна + камера 2».
+  - «Усе як на екрані» / «Як на екрані»: everything, also the big picture's wheel zoom, the held target's frame and its zoom
+    window (without its buttons). On air camera 2 is always there (its row in the settings is then not used).
     THE MAP ON AIR (owner 2026-12-24: «так, ховай мапу в трансляції типово»): hidden, big → camera 1 full size; «Показувати мапу
     глядачам» (broadcast option `map`, also while on air) shows it. The recording keeps it.
   Recording and broadcast with different contents: each gets only its own layers. Before, the viewers of «Відео з OSD» also got the
   windows and the map while the recording was «Як на екрані».
   Cost (owner's PC, 1920x1080, tools of the test, 60 asked): 47–48 pictures a second before and after, swapped or not; different
   contents 30 + 30 asked = 30 + 30 made, 60 + 30 asked = 39 + 30 (before 48, but one wrong picture for both).
-  Not in the file or on air: the big picture's wheel zoom, the target's frame and its zoom window; windows moved to another monitor.
+  The screen itself draws 86 times a second then (100 with the recording alone): not below the video.
+  Another monitor: camera 1 moved out stays full size with the OSD (FrameMirror into an output of the composite; the whole picture,
+  without that window's zoom and target frame); other windows moved out are not in it.
+  The flight controller's own OSD may show coordinates if set so there: the station cannot take them out of the picture.
 - CAMERA 2 IS SLOWED, NEVER PAUSED (owner 2026-12-24; firmware https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/90,
   a draft; NOTHING of it measured on the drone). Three causes on the bench of 2.1.50:
   1. Processor: the start-up peak (~90 %) faded by 0.2 %/s, so camera 2 stood 36–63 s, or crawled at 5 fps for over 70 s, with half of
@@ -226,8 +230,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   remembered). Corner `auto`: the top corner opposite cameraPip.corner first, then the least covered one (thermal ×100,
   the target, OSD «osd-» tiles, flight bar/side panel/tool buttons/extra windows), re-checked every 1 s with hysteresis;
   a left drag → nearest corner kept (targetLook.zoomCorner) unless the thermal picture is moved under it. Right click
-  on it = release (camera_zone.click). NOT in the DVR recording or the broadcast (recordComposite copies only its own
-  items: the clean picture). Test: test_target_zoom_qml.py.
+  on it = release (camera_zone.click). In the recording and the broadcast only «як на екрані» since 2026-12-24
+  (RecordComposite.qml). Test: test_target_zoom_qml.py.
 - CAPTURE REDESIGN (owner 2026-12-16; NOT released, NOT verified on hardware; station PR + firmware PR #58, the
   coordinator pins the new Uhiles): «Зона» removed from the station (window, notice, Z key, settings, autozoom; the
   firmware's PiP window code stays, the station turns it off if found on). Mouse: left = nothing (wheel zoom and drag

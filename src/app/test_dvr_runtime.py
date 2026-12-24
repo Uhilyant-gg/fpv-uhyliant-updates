@@ -557,8 +557,9 @@ def test_composed_recording_takes_the_flight_screen_pictures_not_the_raw_stream(
     runtime = make()
     assert not runtime.composed, 'clean video by default'
     assert runtime.setOption('content', 'screen') and runtime.composed and runtime.recordOsd and runtime.recordWindows
+    assert runtime.recordAsSeen
     assert runtime.setOption('content', 'custom') and runtime.setOption('overlays', '0')
-    assert runtime.recordOsd and not runtime.recordWindows
+    assert runtime.recordOsd and not runtime.recordWindows and not runtime.recordAsSeen
     assert runtime.setOption('osd', '0') and not runtime.composed, 'custom with nothing chosen is the clean video'
     assert runtime.setOption('osd', '1') and runtime.composed and runtime.composeFps == 30
     sink = FakeSink()

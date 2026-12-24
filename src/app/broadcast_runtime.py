@@ -278,8 +278,9 @@ class BroadcastRuntime(QObject):
 
     @Property(bool, notify=changed)
     def withSecond(self):
-        """The USB camera's window goes on air (only when the pilot chose «основне + тепловізор»)."""
-        return self.options['second'] == '1'
+        """The USB camera's picture goes on air: always with «Усе як на екрані» (the viewers see what the operator sees,
+        owner 2026-12-24), else only when the pilot chose «Основна + камера 2»."""
+        return self.withWindows or self.options['second'] == '1'
 
     @Property(bool, notify=changed)
     def needsFrames(self):
