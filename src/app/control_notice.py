@@ -104,7 +104,7 @@ class ControlNotice(QObject):
         if key == self._off:
             return
         self._off = key
-        self._off_message = {"level": off["level"], "text": off["text"], "detail": off.get("todo", "")} if key else {}
+        self._off_message = {"level": off["level"], "text": off["text"], "detail": off.get("todo", "") if key != "takes" else ""} if key else {}
         if key:
             self._note(off["level"], off["text"])
         self.changed.emit()

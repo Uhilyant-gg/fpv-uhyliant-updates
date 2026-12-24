@@ -23,7 +23,7 @@ app = QGuiApplication(sys.argv)
 def fake(**values):
     attrs = {'changed': Signal()}
     for k, v in values.items():
-        kind = 'QVariantMap' if isinstance(v, dict) else type(v)
+        kind = 'QVariantMap' if isinstance(v, dict) else ('QVariantList' if isinstance(v, list) else type(v))
         attrs[k] = Property(kind, (lambda n: lambda self: self.v[n])(k), notify=attrs['changed'])
     obj = type('Fake_' + '_'.join(values), (QObject,), attrs)()
     obj.v = dict(values)
@@ -37,7 +37,7 @@ def emit(obj, **values):
 
 
 dish = fake(safety={'blocked': False, 'text': ''}, lastOutageCause='')
-alerts = fake(active=False, level='warning', text='')
+alerts = fake(active=False, level='warning', text='', alerts=[])
 monitor = fake(lost=False, justRestored=False, text='', held=False, lastFrameShown=False, lastFramePhoto=False, photoSeconds=0)
 doctor = fake(level='ok', text='')
 station = fake(alertThresholds={'showLink': 1})
@@ -113,7 +113,7 @@ emit(notice, message={})
 assert text.property('text') == ''
 
 # One warning: amber.
-emit(alerts, active=True, level='warning', text='Камера гаряча: 85 °C · відео полегшено (бітрейт −25 %, ≤30 к/с)')
+emit(alerts, active=True, level='warning', text='Камера гаряча: 85 °C', alerts=[{'code': 'camera-hot', 'level': 'warning', 'text': 'Камера гаряча: 85 °C'}])
 assert text.property('text').startswith('Камера гаряча: 85 °C')
 def plain(v):
     return v.toVariant() if hasattr(v, 'toVariant') else v
@@ -141,9 +141,9 @@ if SHOT:
 popup.close()
 pump()
 
-# The Starlink ban (#713) replaces the flight alert (as the banner did); its row opens the Starlink window's controls.
+# The Starlink ban (#713) stands beside the flight alert, never instead of it; its row opens the Starlink window's controls.
 emit(dish, safety={'blocked': True, 'text': 'Антена оновлюється', 'message': 'Starlink оновлюється: 42 % · арм заборонено'})
-assert [m['key'] for m in plain(messages.property('items'))] == ['starlinkBan', 'link']
+assert sorted(m['key'] for m in plain(messages.property('items'))) == ['flightAlert', 'link', 'starlinkBan']
 # The banner's colour follows the cause: a process is info, a restart wanted is a warning, a failed update is an error.
 for _reason, _level in (('updating', 'info'), ('rebooting', 'info'), ('reboot-required', 'warn'), ('faulted', 'bad')):
     emit(dish, safety={'blocked': True, 'reason': _reason, 'text': 'Антена', 'message': 'Starlink: ' + _reason})
@@ -160,8 +160,25 @@ assert window.property('acted') == 'starlinkBan' and not popup.property('opened'
 emit(dish, safety={'blocked': False, 'text': ''})
 emit(monitor, lost=False, text='')
 assert text.property('text').startswith('Камера гаряча')
-emit(alerts, active=False, text='')
+emit(alerts, active=False, text='', alerts=[])
 assert text.property('text') == '' and not line.property('enabled') and not messages.property('hasBad')
+
+def crit(code, said):
+    return {'code': code, 'level': 'critical', 'text': said}
+several = [crit('camera-hot', 'Камера перегрівається: 91 °C'), crit('cell-voltage-low', 'Низька напруга: 3,20 В на банку'),
+           crit('return-home', 'Дрон повертається додому')]
+emit(alerts, active=True, level='critical', text='', alerts=several)
+emit(monitor, lost=True, text='Зв’язок втрачено')
+emit(dish, safety={'blocked': True, 'reason': 'faulted', 'message': 'Starlink: оновлення не вдалося'})
+assert [m['text'] for m in plain(line.property('sorted'))] == [
+    'Дрон повертається додому', 'Низька напруга: 3,20 В на банку', 'Камера перегрівається: 91 °C', 'Зв’язок втрачено',
+    'Starlink: оновлення не вдалося'], plain(line.property('sorted'))
+emit(notice, message={'level': 'bad', 'text': 'Дрон не слухає пульт'})
+assert text.property('text') == 'Дрон не слухає пульт', text.property('text')
+emit(notice, message={})
+emit(dish, safety={'blocked': False, 'text': ''})
+emit(monitor, lost=False, text='')
+emit(alerts, active=False, level='warning', text='', alerts=[])
 
 # Elide: a long message is cut in the room left, the whole of it in the hint; the line gives way first.
 long_text = 'Зв’язок погіршується: ' + 'дуже довгий опис причини, ' * 8

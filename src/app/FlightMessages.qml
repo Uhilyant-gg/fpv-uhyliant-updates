@@ -26,20 +26,23 @@ Item {
     readonly property var panel: typeof linkPanel !== "undefined" && linkPanel !== null ? linkPanel.state : ({})
     readonly property bool judged: panel.line !== undefined
     readonly property bool linkRed: panel.videoRed === true || panel.controlsRed === true
-    // The alert to tell: the first one that is not the red message's own cause; the data of the controller gone over
-    // a live picture are a warning, not a third red.
-    function alert() {
-        var all = flightAlerts.alerts;
-        if (!root.judged || !all)
-            return flightAlerts.active ? {level: flightAlerts.level, text: flightAlerts.text} : null;
+    // Every alert but the red message's own cause; the data of the controller gone over a live picture are a warning,
+    // not a third red.
+    readonly property var alertOrder: ({"failsafe": 1, "return-home": 1, "disarmed-air": 1, "disarmed": 1,
+                                        "cell-voltage-low": 2, "camera-hot": 3,
+                                        "link-quality-low": 4, "telemetry-lost": 4, "telemetry-stale": 4})
+    function alerts() {
+        var all = flightAlerts.alerts || [], out = [];
+        if (!all.length)
+            return flightAlerts.active ? [{level: flightAlerts.level, text: flightAlerts.text}] : [];
         for (var i = 0; i < all.length; i++) {
             var telemetry = all[i].code === "telemetry-lost" || all[i].code === "telemetry-stale";
-            if (!telemetry)
-                return all[i];
-            if (!root.linkRed)
-                return {level: "warning", text: all[i].text};
+            if (!root.judged || !telemetry)
+                out.push(all[i]);
+            else if (!root.linkRed)
+                out.push({code: all[i].code, level: "warning", text: all[i].text});
         }
-        return null;
+        return out;
     }
 
     readonly property var items: {
@@ -49,31 +52,30 @@ Item {
             // opens the Starlink window at «Керування антеною».
             out.push({ key: "starlinkBan", level: root.judged && root.dishBanLevel === "bad" ? "warn" : root.dishBanLevel, text: (starlinkDish.safety && starlinkDish.safety.message) || "Starlink оновлюється · арм заборонено",
                        detail: "", action: "Керування антеною ›" });
-        else {
-            var alert = root.alert();
-            if (alert)
-                out.push({ key: "flightAlert", level: alert.level === "critical" ? "bad" : "warn", text: alert.text, detail: "" });
-        }
+        var alerts = root.alerts();
+        for (var i = 0; i < alerts.length; i++)
+            out.push({ key: i === 0 ? "flightAlert" : "flightAlert_" + alerts[i].code, level: alerts[i].level === "critical" ? "bad" : "warn",
+                       text: alerts[i].text, detail: "", order: root.alertOrder[alerts[i].code] });
         // Control from the USB radio started / stopped / lost (control_notice.py, owner 2026-12-16).
         if (typeof controlNotice !== "undefined" && controlNotice !== null && controlNotice.message.text)
-            out.push({ key: "control", level: controlNotice.message.level, text: controlNotice.message.text, detail: controlNotice.message.detail || "" });
+            out.push({ key: "control", order: 0, level: controlNotice.message.level, text: controlNotice.message.text, detail: controlNotice.message.detail || "" });
         if (!root.readOnly && linkMonitor.lost && linkMonitor.rebooting === true) {
             // The station's own reboot of the camera (bench 2.1.36 row 16): no red loss, no causes from the doctor.
-            out.push({ key: "link", level: "info", text: linkMonitor.text,
+            out.push({ order: 4, key: "link", level: "info", text: linkMonitor.text,
                        detail: "Перезавантаження запустила станція: відео повернеться саме" });
         } else if (!root.readOnly && linkMonitor.lost) {
             var frozen = linkMonitor.lastFrameShown ? (linkMonitor.lastFramePhoto
                 ? "На екрані — фото з камери" + (linkMonitor.photoSeconds > 0 ? " · " + linkMonitor.photoSeconds + " с тому" : "")
                 : "На екрані — останній кадр перед втратою" + (root.lostSeconds > 0 ? " · " + root.lostSeconds + " с тому" : "")) : "";
-            out.push({ key: "link", level: "bad", text: linkMonitor.text, detail: [frozen, linkDoctor.text].filter(function (s) { return s !== "" }).join(". ") });
+            out.push({ order: 4, key: "link", level: "bad", text: linkMonitor.text, detail: [frozen, linkDoctor.text].filter(function (s) { return s !== "" }).join(". ") });
         } else if (!root.readOnly && root.linkWarning) {
-            out.push({ key: "linkWarn", level: "warn", text: linkDoctor.text, detail: "" });
+            out.push({ order: 4, key: "linkWarn", level: "warn", text: linkDoctor.text, detail: "" });
         } else if (!root.readOnly && linkMonitor.text !== "") {
-            out.push({ key: "linkBack", level: "ok", text: linkMonitor.text,
+            out.push({ order: 4, key: "linkBack", level: "ok", text: linkMonitor.text,
                        detail: linkMonitor.justRestored && root.dishKnown && starlinkDish.lastOutageCause !== "" ? "Причина за даними Starlink: " + starlinkDish.lastOutageCause : "" });
         }
         if (!root.readOnly && videoHeld.longHold && linkMonitor.held === true && !linkMonitor.lost)
-            out.push({ key: "held", level: "info", text: "⏸ втрати: на екрані останній чистий кадр", detail: "Частина пакетів загубилась: станція вже попросила в камери повний кадр." });
+            out.push({ order: 4, key: "held", level: "info", text: "⏸ втрати: на екрані останній чистий кадр", detail: "Частина пакетів загубилась: станція вже попросила в камери повний кадр." });
         if (captureHint.shown && captureHint.text !== "")
             out.push({ key: "capture", level: "info", text: captureHint.text, detail: "" });
         if (root.displayNotice !== "")

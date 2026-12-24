@@ -98,9 +98,9 @@ CONTROL_CRSF_ONLY = {
 }
 CONTROL_NOT_TAKEN = {
     "key": "takes",
-    "level": "warn",
-    "text": "Польотник не бере канали пульта",
-    "brief": "польотник не бере канали",
+    "level": "bad",
+    "text": "Дрон не слухає пульт",
+    "brief": "дрон не слухає пульт",
 }
 # The controls wait this long at most for the controller to name its ARM switch. It is asked for that first (msp_runtime
 # POLL_FIRST, fc_link PARAM_ORDER: under a second as a rule); 3 s ended before the answer came (bench 2.1.46, bug 1).

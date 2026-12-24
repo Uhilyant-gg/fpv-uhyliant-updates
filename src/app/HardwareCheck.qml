@@ -156,13 +156,19 @@ QtObject {
   if (!fcSeen && typeof fcLink !== "undefined" && fcLink !== null && fcLink.expecting === true) return line("unknown", "чекаю дані польотника", "", "Зачекайте кілька секунд.")
   return fcSeen ? line("bad", "польотник: немає даних") : line("warn", "польотник не видно", "", "Перевірте живлення польотника й дріт до камери; без нього політ буде без телеметрії.")
  }
+ // The flight message about the same thing (flight_alerts): the line here is never calmer than it.
+ function alertLevel(code) {
+  var all = typeof flightAlerts !== "undefined" && flightAlerts !== null ? (flightAlerts.alerts || []) : []
+  for (var i = 0; i < all.length; i++) if (all[i].code === code) return all[i].level === "critical" ? "bad" : "warn"
+  return ""
+ }
  readonly property var power: {
   var t = telemetry
   if (!fcLive || !known(t.batteryVoltage) || Number(t.batteryVoltage) <= 0) return line("off")
   var cell = known(t.cellVoltage) ? Number(t.cellVoltage) : -1, left = known(t.batteryRemaining) ? Number(t.batteryRemaining) : -1
   var words = cell > 0 ? String(cell.toFixed(2)).replace(".", ",") + " В/банку" : Math.round(left) + "%"
   // On the ground a low battery is only amber, however low (owner 2026-12-21); red stays for a drone that flies.
-  if (t.armed === true && ((cell > 0 && cell < 3.3) || (left >= 0 && left < 10))) return line("bad", "батарея розряджена: " + words, "батарея: " + words)
+  if ((t.armed === true && ((cell > 0 && cell < 3.3) || (left >= 0 && left < 10))) || alertLevel("cell-voltage-low") === "bad") return line("bad", "батарея розряджена: " + words, "батарея: " + words)
   if ((cell > 0 && cell < 3.5) || (left >= 0 && left < 20)) return line("warn", "батарея низька: " + words, "батарея: " + words, "Замініть акумулятор на заряджений перед польотом.", "батарея: " + words + " — низька")
   return line("ok")
  }

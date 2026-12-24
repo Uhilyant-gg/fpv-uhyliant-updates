@@ -157,7 +157,7 @@ Rectangle {
   var mine = [p.message].concat(p.other || []).filter(function (m) { return m && m.text })
   var why = told.filter(function (m) { return m.key === "link" })
   for (var i = 0; i < mine.length; i++)
-   out.push({key: "link" + i + mine[i].level, level: mine[i].level, detail: i === 0 && why.length ? [why[0].text, why[0].detail].filter(function (t) { return t }).join(". ") : (mine[i].detail || ""), text: mine[i].text})
+   out.push({key: "link" + i + mine[i].level, order: i === 0 && p.controlsRed === true ? 0 : 4, level: mine[i].level, detail: i === 0 && why.length ? [why[0].text, why[0].detail].filter(function (t) { return t }).join(". ") : (mine[i].detail || ""), text: mine[i].text})
   out = out.concat(ban)
   // Camera 2: one amber message, never red (the main video flies the drone); gone by itself with its picture.
   var second = root.secondLost !== "" ? root.secondLost : (root.secondSilent ? "Камера 2 не шле відео" : "")
@@ -168,7 +168,7 @@ Rectangle {
    var m = told[j]
    if (m.key === "link" || (root.linkRed && (m.key === "held" || m.key === "linkBack")) || (p.controlsRed === true && m.key === "control" && m.level === "bad")) continue
    if (m.key === "linkWarn") { if (!trouble) out.push(Object.assign({}, m, {level: "info"})); continue }
-   if (m.key === "flightAlert") telemetryTold = true
+   if (String(m.key).indexOf("flightAlert") === 0) telemetryTold = true
    out.push(m)
   }
   // The data of the flight controller missing over a good link; with no picture it is the same cause, said above.

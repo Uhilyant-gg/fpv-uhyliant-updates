@@ -72,7 +72,7 @@ def test_a_controller_that_does_not_take_the_channels_is_told_as_well(tmp_path):
     agent._ask_status()
     assert agent.enabled
     agent._judge.verdict = False
-    assert agent.controlOff["level"] == "warn" and "не бере канали" in agent.controlOff["text"]
+    assert agent.controlOff["level"] == "bad" and agent.controlOff["text"] == "Дрон не слухає пульт"
 
 
 def test_the_controls_wait_a_moment_for_the_controllers_switches(tmp_path):
