@@ -585,7 +585,8 @@ class CameraFlash(QObject):
         self._flash = (chip, size)
         self._env = nl.parse_printenv(self._session.run("printenv", 10))
         check_chip(self._env)  # stops here when U-Boot names another chip or sensor: Uhiles is built for one
-        nl.boot_settings(self._env, nl.layout_for(size))  # stops here when the memory split is unknown
+        nl.check_size(size)
+        nl.memory_split(self._env)  # stops here when the memory split is unknown
         return f"Завантажувач зупинено. Пам’ять камери: {chip or 'SPI NOR'}, {size // nl.MIB} МБ."
 
     def _uart_network(self):
@@ -644,7 +645,7 @@ class CameraFlash(QObject):
         self._licence_ok(self._env)
         kernel, rootfs = self._package()
         first_start = self._first_start()
-        layout = nl.layout_for(self._flash[1])
+        layout = nl.layout_for(self._flash[1], kernel, rootfs)
         names = {f"uImage.{PLATFORM}": kernel, f"rootfs.squashfs.{PLATFORM}": rootfs}
         # Windows Firewall blocks the camera's download by default: one rule for the station, asked once.
         from firewall_rule import ensure_tftp_allowed

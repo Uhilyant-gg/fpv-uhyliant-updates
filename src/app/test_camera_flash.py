@@ -54,21 +54,89 @@ def test_env_round_trip_and_crc():
     assert nl.parse_env(broken) == {}, "a wrong CRC is not trusted"
 
 
+# What a camera with Uhiles really has (E3822A, read from its chip 2026-12-24); U-Boot fills in the ${...} by «run setargs».
+UHILES_ENV = {
+    "baseaddr": "0x21000000",
+    "bootargs": "console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init "
+    "mtdparts=NOR_FLASH:256k(boot),64k(env),-(firmware) LX_MEM=${memlx} "
+    "mma_heap=mma_heap_name0,miu=0,sz=${memsz} cma=2M",
+    "bootcmd": "sf probe 0; setenv setargs setenv bootargs ${bootargs}; run setargs; "
+    "sf read ${baseaddr} ${kernaddr} ${kernsize}; bootm ${baseaddr}",
+    "bootdelay": "0",
+    "kernaddr": "0x50000",
+    "kernsize": "0x200000",
+    "memlx": "0xFFE0000",
+    "memsz": "0x9E9C000",
+    "rootaddr": "0x250000",
+    "rootmtd": "8192k",
+    "rootsize": "0x500000",
+    "soc": "ssc30kq",
+}
+UHILES_KERNEL = 0x1F6330  # v2.1.51
+
+
+def layout(kernel=UHILES_KERNEL, rootfs=0x4D9000, size=16 * MIB):
+    return nl.layout_for(size, b"k" * kernel, b"r" * rootfs)
+
+
+def test_a_camera_that_starts_uhiles_keeps_its_boot_settings_to_the_letter():
+    """Before 2026-12-24 «${memlx}» stayed and what fills it in was dropped: the kernel got no memory size."""
+    assert nl.boot_settings(UHILES_ENV, layout()) == UHILES_ENV
+
+
+def test_the_settings_an_older_station_broke_are_mended():
+    broken = dict(
+        UHILES_ENV,
+        bootargs="console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=NOR_FLASH:256k(boot),64k(env),"
+        "3072k(kernel),10240k(rootfs),-(rootfs_data) LX_MEM=${memlx} mma_heap=mma_heap_name0,miu=0,sz=${memsz}",
+        bootcmd="sf probe 0; sf read 0x21000000 0x50000 0x300000; bootm 0x21000000",
+        kernsize="0x300000",
+        rootaddr="0x350000",
+    )
+    new = nl.boot_settings(broken, layout())
+    assert {k: new[k] for k in ("bootargs", "bootcmd", "kernsize", "rootaddr")} == {
+        k: UHILES_ENV[k] for k in ("bootargs", "bootcmd", "kernsize", "rootaddr")
+    }
+
+
 def test_boot_settings_keep_the_cameras_memory_split():
-    new = nl.boot_settings(ENV, nl.layout_for(16 * MIB))
+    new = nl.boot_settings(ENV, layout())
     assert "LX_MEM=0x7f00000" in new["bootargs"] and "mma_heap=mma_heap_name0,miu=0,sz=0x1C00000" in new["bootargs"]
-    assert "3072k(kernel),10240k(rootfs)" in new["bootargs"] and new["baudrate"] == "115200"
-    assert new["bootcmd"].startswith("sf probe 0; sf read 0x21000000 0x50000 0x300000")
+    assert "mtdparts=NOR_FLASH:256k(boot),64k(env),-(firmware) " in new["bootargs"] and new["baudrate"] == "115200"
+    assert new["bootcmd"] == "sf probe 0; sf read ${baseaddr} ${kernaddr} ${kernsize}; bootm ${baseaddr}"
+    assert (new["baseaddr"], new["kernaddr"], new["kernsize"]) == ("0x21000000", "0x50000", "0x200000")
+    assert (
+        "cma=2M" in new["bootargs"]
+        and "cma=8M" in nl.boot_settings(dict(ENV, bootargs=ENV["bootargs"] + " cma=8M"), layout())["bootargs"]
+    ), "the camera's own, else what Uhiles runs with everywhere"
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"bootargs": "console=ttyS0"},
+        {"bootargs": "LX_MEM=${memlx} mma_heap=x,sz=1"},  # nobody says how much ${memlx} is
+        dict(UHILES_ENV, memsz=""),
+        dict(UHILES_ENV, memlx="${memlx}"),
+    ],
+)
+def test_an_unknown_memory_size_stops_before_anything_is_written(env):
     with pytest.raises(FlashError, match="LX_MEM"):
-        nl.boot_settings({"bootargs": "console=ttyS0"}, nl.layout_for(8 * MIB))
+        nl.boot_settings(env, layout())
 
 
-def test_layouts_and_sizes():
-    assert nl.layout_for(8 * MIB).rootfs_addr == 0x250000 and nl.layout_for(32 * MIB).rootfs_addr == 0x350000
-    with pytest.raises(FlashError):
-        nl.layout_for(4 * MIB)
-    with pytest.raises(FlashError, match="Ядро"):
-        nl.check_fits(nl.layout_for(8 * MIB), b"k" * (0x200000 + 1), b"r")
+def test_the_parts_lie_where_the_kernel_looks_for_them():
+    """The kernel finds the system at the first 64 KiB border behind itself (split_layout.c), its settings behind it."""
+    for size in (8 * MIB, 16 * MIB, 32 * MIB):
+        at = layout(size=size)
+        assert (at.kernel_size, at.rootfs_addr, at.rootfs_size) == (0x200000, 0x250000, 0x4E0000)
+    assert layout(kernel=0x1F0000).rootfs_addr == 0x240000 and layout(kernel=0x1F0001).rootfs_addr == 0x250000
+    with pytest.raises(FlashError, match="замала"):
+        layout(size=4 * MIB)
+    with pytest.raises(FlashError, match="не вміщується"):
+        layout(rootfs=0x580000, size=8 * MIB)
+    with pytest.raises(FlashError, match="немає ядра"):
+        nl.layout_for(8 * MIB, b"", b"r")
 
 
 def test_compose_keeps_the_boot_loader_and_writes_openipc():
@@ -76,7 +144,8 @@ def test_compose_keeps_the_boot_loader_and_writes_openipc():
     kernel, rootfs = nl.unpack_firmware(package())
     image = nl.compose_image(chip, kernel, rootfs)
     assert image[: nl.BOOT_SIZE] == chip[: nl.BOOT_SIZE], "the camera's own boot loader stays"
-    assert image[0x50000 : 0x50000 + len(kernel)] == kernel and image[0x350000 : 0x350000 + len(rootfs)] == rootfs
+    assert image[0x50000 : 0x50000 + len(kernel)] == kernel and image[0xA0000 : 0xA0000 + len(rootfs)] == rootfs
+    assert set(image[0xA0000 + len(rootfs) :]) == {0xFF}, "no old settings behind the new system"
     env = nl.parse_env(image[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE])
     assert "LX_MEM=0x7f00000" in env["bootargs"]
     with pytest.raises(FlashError, match="прищепка"):
@@ -85,9 +154,12 @@ def test_compose_keeps_the_boot_loader_and_writes_openipc():
 
 def test_install_commands_check_every_part_twice():
     kernel, rootfs = b"k" * 1000, b"r" * 3000
-    steps = nl.install_commands(nl.layout_for(8 * MIB), "uImage.ssc30kq", kernel, "rootfs.squashfs.ssc30kq", rootfs)
+    steps = nl.install_commands(
+        nl.layout_for(8 * MIB, kernel, rootfs), "uImage.ssc30kq", kernel, "rootfs.squashfs.ssc30kq", rootfs
+    )
     commands = [c for c, _ in steps]
-    assert commands[0] == "tftpboot 0x21000000 uImage.ssc30kq" and "sf erase 0x250000 0x500000" in commands
+    assert commands[0] == "tftpboot 0x21000000 uImage.ssc30kq" and "sf erase 0x60000 0x10000" in commands
+    assert commands[-1] == "sf erase 0x70000 0x790000", "the old settings go: from behind the system to the end"
     crcs = [crc for _, crc in steps if crc is not None]
     assert crcs == [zlib.crc32(kernel)] * 2 + [zlib.crc32(rootfs)] * 2
 

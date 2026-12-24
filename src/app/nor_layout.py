@@ -5,15 +5,18 @@ the kernel and the root file system the station serves by TFTP) or with a CH341A
 (the station writes the whole chip). Both keep the camera's own boot loader (the first 256 KiB): only the
 kernel, the root file system and the boot settings change, so the camera always boots the way it did.
 
-The layouts are OpenIPC's (docs.openipc.org, «Sysupgrade»; the OpenFPV / QuadroFleet SSC30KQ guide):
-  8 MiB chip:  boot 256k · env 64k · kernel 2048k @0x50000 · rootfs 5120k @0x250000 · rootfs_data
-  16 MiB chip: boot 256k · env 64k · kernel 3072k @0x50000 · rootfs 10240k @0x350000 · rootfs_data
+The map is the one Uhiles itself has after an update over the network, on a chip of any size («split»): boot 256k ·
+env 64k · then one «firmware» partition the kernel divides by itself: the kernel @0x50000, the root file system at the
+first 64 KiB border behind it, the camera's settings behind that. Before 2026-12-24 the station wrote OpenIPC's old map
+here (kernel and rootfs of fixed sizes) and lost the command that fills in the memory sizes: a camera with OpenIPC's
+own settings would have started with no memory size at all (found on E3822A's chip before the first writing).
 """
 
 from __future__ import annotations
 
 import hashlib
 import io
+import re
 import tarfile
 import zlib
 from dataclasses import dataclass
@@ -28,6 +31,11 @@ KERNEL_ADDR = 0x50000
 LOAD_ADDR = 0x21000000
 
 
+BLOCK = 64 * KIB
+MIN_SETTINGS = 5 * BLOCK  # the smallest settings partition its file system (JFFS2) takes
+MTDPARTS = "mtdparts=NOR_FLASH:256k(boot),64k(env),-(firmware)"
+
+
 @dataclass(frozen=True)
 class Layout:
     flash: int
@@ -35,40 +43,29 @@ class Layout:
     rootfs_addr: int
     rootfs_size: int
 
-    @property
-    def mtdparts(self) -> str:
-        return (
-            f"mtdparts=NOR_FLASH:256k(boot),64k(env),{self.kernel_size // KIB}k(kernel),"
-            f"{self.rootfs_size // KIB}k(rootfs),-(rootfs_data)"
-        )
-
-
-LAYOUTS = {
-    8 * MIB: Layout(8 * MIB, 0x200000, 0x250000, 0x500000),
-    16 * MIB: Layout(16 * MIB, 0x300000, 0x350000, 0xA00000),
-}
-
 
 class FlashError(Exception):
     """A plain-language reason the station stops before writing anything."""
 
 
-def layout_for(flash_size: int) -> Layout:
-    """The layout for a chip of this size; a 32 MiB chip uses the 16 MiB layout (the rest is data)."""
-    if flash_size >= 16 * MIB:
-        return LAYOUTS[16 * MIB]
-    if flash_size >= 8 * MIB:
-        return LAYOUTS[8 * MIB]
-    raise FlashError(f"Пам’ять камери замала ({flash_size // MIB} МБ): потрібно щонайменше 8 МБ")
+def _blocks(size: int) -> int:
+    return (size + BLOCK - 1) // BLOCK * BLOCK
 
 
-def check_fits(layout: Layout, kernel: bytes, rootfs: bytes):
+def check_size(flash_size: int):
+    if flash_size < 8 * MIB:
+        raise FlashError(f"Пам’ять камери замала ({flash_size // MIB} МБ): потрібно щонайменше 8 МБ")
+
+
+def layout_for(flash_size: int, kernel: bytes, rootfs: bytes) -> Layout:
+    """Where this firmware lies on a chip of this size: each part at the first border behind the one before it."""
+    check_size(flash_size)
     if not kernel or not rootfs:
         raise FlashError("У прошивці немає ядра або файлової системи")
-    if len(kernel) > layout.kernel_size:
-        raise FlashError("Ядро прошивки більше за місце для нього на камері")
-    if len(rootfs) > layout.rootfs_size:
-        raise FlashError("Файлова система прошивки більша за місце для неї на камері")
+    kernel_size, rootfs_size = _blocks(len(kernel)), _blocks(len(rootfs))
+    if KERNEL_ADDR + kernel_size + rootfs_size + MIN_SETTINGS > flash_size:
+        raise FlashError("Прошивка не вміщується в пам’ять цієї камери")
+    return Layout(flash_size, kernel_size, KERNEL_ADDR + kernel_size, rootfs_size)
 
 
 # --- the firmware package -------------------------------------------------------------------------------
@@ -167,34 +164,45 @@ def parse_printenv(text: str) -> dict[str, str]:
     return out
 
 
-def boot_settings(old: dict[str, str], layout: Layout) -> dict[str, str]:
-    """The camera's own settings with OpenIPC's boot: its memory split (LX_MEM, mma_heap) is kept from the
-    camera, never guessed — without it the station stops."""
+def memory_split(old: dict[str, str]) -> tuple[str, str]:
+    """(LX_MEM, mma_heap) as the camera has them, never guessed: without them the station stops. They may name the
+    camera's own settings («${memlx}», filled in at every start): each of those must be there."""
     old_args = old.get("bootargs", "")
     memlx = _arg(old_args, "LX_MEM") or old.get("memlx", "")
     heap = _arg(old_args, "mma_heap")
     memsz = old.get("memsz", "")
     if not heap and memsz:
         heap = f"mma_heap_name0,miu=0,sz={memsz}"
-    if not memlx or not heap:
+    names = re.findall(r"\$\{(\w+)\}", memlx + heap)
+    filled = re.sub(r"\$\{\w+\}", "", memlx + heap)
+    if not memlx or not heap or "$" in filled or any(not old.get(n) or "$" in old[n] for n in names):
         raise FlashError(
             "Камера не сказала, як ділиться її пам’ять (LX_MEM): станція не прошиватиме навмання. "
             "Надішліть розробникам журнал з вікна прошивки."
         )
+    return memlx, heap
+
+
+def boot_settings(old: dict[str, str], layout: Layout) -> dict[str, str]:
+    """The camera's own settings with the start of Uhiles: the same words an update over the network leaves, so a camera
+    that already runs Uhiles keeps them to the letter (E3822A). Its memory split and cma are its own."""
+    memlx, heap = memory_split(old)
+    cma = _arg(old.get("bootargs", ""), "cma") or "2M"
     args = (
-        f"console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init {layout.mtdparts} "
-        f"LX_MEM={memlx} mma_heap={heap}"
+        f"console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init {MTDPARTS} "
+        f"LX_MEM={memlx} mma_heap={heap} cma={cma}"
     )
+    # U-Boot passes bootargs as they are saved: «run setargs» is what fills in their ${...}.
+    fill = "setenv setargs setenv bootargs ${bootargs}; run setargs; " if "$" in args else ""
     new = dict(old)
     new.update(
         {
+            "baseaddr": old.get("baseaddr") or f"{LOAD_ADDR:#x}",
             "bootargs": args,
-            "bootcmd": f"sf probe 0; sf read {LOAD_ADDR:#x} {KERNEL_ADDR:#x} {layout.kernel_size:#x}; bootm {LOAD_ADDR:#x}",
+            "bootcmd": f"sf probe 0; {fill}sf read ${{baseaddr}} ${{kernaddr}} ${{kernsize}}; bootm ${{baseaddr}}",
             "kernaddr": f"{KERNEL_ADDR:#x}",
             "kernsize": f"{layout.kernel_size:#x}",
             "rootaddr": f"{layout.rootfs_addr:#x}",
-            "rootsize": f"{layout.rootfs_size:#x}",
-            "rootmtd": f"{layout.rootfs_size // KIB}k",
             "bootdelay": old.get("bootdelay") or "1",
         }
     )
@@ -214,8 +222,7 @@ def compose_image(original: bytes, kernel: bytes, rootfs: bytes, extra_env: dict
     """The new contents of the whole chip: the camera's own boot loader, its settings with OpenIPC's boot (and
     ``extra_env``: what Uhiles reads at its first start), the kernel and the root file system; the data partition is
     cleared (the firmware's first start fills it)."""
-    layout = layout_for(len(original))
-    check_fits(layout, kernel, rootfs)
+    layout = layout_for(len(original), kernel, rootfs)
     env = parse_env(original[ENV_ADDR : ENV_ADDR + ENV_SIZE])
     if not env:
         raise FlashError(
@@ -237,7 +244,6 @@ def install_commands(
     """What U-Boot runs, step by step: each file is received, checked by its CRC32 in RAM, written, read back
     and checked again; then the data partition (the old overlay: settings, passwords, keys) is erased, so the
     camera starts as flashed from scratch (owner, 2026-12-05). Entries are (command, expected crc or None)."""
-    check_fits(layout, kernel, rootfs)
     steps = []
     for name, data, addr, size in (
         (kernel_name, kernel, KERNEL_ADDR, layout.kernel_size),

@@ -84,7 +84,7 @@ def key(wiz):
 def is_flashed(chip, was):
     kernel, rootfs = nl.unpack_firmware(package())
     env = nl.env_in(chip.mem)
-    at = nl.layout_for(SIZE).rootfs_addr
+    at = nl.layout_for(SIZE, kernel, rootfs).rootfs_addr
     return (
         chip.mem[: nl.BOOT_SIZE] == was[: nl.BOOT_SIZE]
         and chip.mem[nl.KERNEL_ADDR : nl.KERNEL_ADDR + len(kernel)] == kernel
