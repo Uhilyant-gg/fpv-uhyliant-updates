@@ -66,10 +66,12 @@ RESTART_CODE = "camera-restart"
 RESTART_VERDICT = {
     "code": RESTART_CODE,
     "level": "lost",
-    "text": "Камера перезавантажується за командою станції · відео повернеться саме",
+    "text": "Камера перезапускається за командою станції · відео повернеться саме",
 }
 
 PICTURE_WAIT_VERDICT = {"code": "picture-wait", "level": "lost", "text": "Зв’язок повертається · чекаю повного кадру"}
+
+LOSS_HOLD_S = 5.0
 
 # Where an outage happened (owner, 2026-12-03: «де обірвався зв’язок»), from the verdict while it lasted.
 SIDE_BY_CODE = {
@@ -176,6 +178,7 @@ class LinkDoctor(QObject):
         self._outage_start = None  # (monotonic, wall-clock text) while the video is lost
         self._outage_verdict = None  # the most telling verdict while it lasted
         self._packets_stopped = False  # no packet at all at some moment of this loss
+        self._loss_held = None  # (verdict, until): the loss warning that just cleared
         self._outages: list[dict] = []
         self._refine_until = None  # the dish's answer may still name the cause of the last one
         self._wall = wall_clock or (lambda: time.strftime("%H:%M:%S"))
@@ -307,7 +310,7 @@ class LinkDoctor(QObject):
     @staticmethod
     def _line(entry):
         if entry["code"] == RESTART_CODE:
-            return f"Камера перезавантажувалась за командою станції: без відео {entry['seconds']} с"
+            return f"Камера перезапускалась за командою станції: без відео {entry['seconds']} с"
         return f"Обрив зв’язку {entry['seconds']} с · бік: {entry['side']}" + (
             f" · {entry['cause']}" if entry["cause"] else ""
         )
@@ -387,6 +390,13 @@ class LinkDoctor(QObject):
                 self._connections.probeSelected(device_id)
         reachable = self._camera_reachable(device_id, kind) if kind else None
         self._verdict = diagnose(kind, lost, self._stream, self._internet, reachable)
+        # A loss warning stays LOSS_HOLD_S after the loss is over (no blinking around the threshold).
+        if lost:
+            self._loss_held = None
+        elif self._verdict["code"] == "loss":
+            self._loss_held = (dict(self._verdict), now + LOSS_HOLD_S)
+        elif self._loss_held is not None and self._verdict["level"] == "ok" and now <= self._loss_held[1]:
+            self._verdict = dict(self._loss_held[0])
         # Packets stopped during this loss: the link broke. The second in which they are back and the first full frame
         # not yet is its end, no fault of the camera (bench 2.1.51: network cuts recorded «бік: камера»).
         if not lost:

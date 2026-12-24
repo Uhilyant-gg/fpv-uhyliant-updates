@@ -242,7 +242,7 @@ def test_the_block_says_why_it_shows_nothing(tmp_path):
     assert "не на зв’язку" in pic.stateFor("stream-uuid")["reason"], "a stream's id has no camera address"
     camera.ours = False
     pic.watch("cam")
-    assert "Агент камери ще не відповідає" in pic.stateFor("cam")["reason"]
+    assert "Прошивка камери ще не відповідає" in pic.stateFor("cam")["reason"]
     camera.ours, camera.silent = True, True
     pic._watched_at = -1e9
     pic.tick()

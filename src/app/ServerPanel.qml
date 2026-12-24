@@ -159,7 +159,7 @@ Item {
      Layout.fillWidth: true
      spacing: 8
      PlainText {
-      text: "Ретранслятора немає: у довіднику не поставлено ключ TURN. Без нього дрон за сірою адресою (Starlink, SIM) не з’єднається з ПК, який теж за сірою адресою (роздача з телефона)."
+      text: "Запасний сервер не налаштований. Без нього дрон на Starlink чи SIM не з’єднається з ПК, який бере інтернет із телефона."
       color: theme.warn; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
      }
      Button {

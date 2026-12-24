@@ -1529,9 +1529,9 @@ ApplicationWindow {
                     visible: !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state === "error"
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 48, 560)
-                    what: "Не вдалося підключитися до пристрою."
+                    what: "Не вдалося підключитися до камери."
                     meaning: "Відео поки не буде."
-                    cause: "пристрій ще вмикається або мережа не готова."
+                    cause: "камера ще вмикається або мережа не готова."
                     actionText: "Спробувати ще раз"
                     details: videoRuntime.error
                     onActionRequested: startSelected()
@@ -1988,7 +1988,7 @@ ApplicationWindow {
     AskPopup {
         id: leaveFlightConfirm
         objectName: "leaveFlightConfirm"
-        heading: t.connected === true && t.health !== "stale" && t.armed === true ? "Дрон заармлено. Вийти з польоту?" : "Дрон може бути заармлено. Вийти з польоту?"
+        heading: t.connected === true && t.health !== "stale" && t.armed === true ? "Мотори увімкнено. Вийти з польоту?" : "Мотори можуть бути увімкнені. Вийти з польоту?"
         cancelText: "Лишитися"
         confirmText: "Вийти"
         textName: "leaveFlightText"
@@ -1998,7 +1998,7 @@ ApplicationWindow {
         readonly property string cameraWarning: typeof cameraAgent !== "undefined" && cameraAgent !== null ? (cameraAgent.leaveWarning || "") : ""
         warning: cameraWarning !== ""
         message: (t.connected === true && t.health !== "stale" ? "" : "Даних польотника зараз немає: станція не знає, чи дрон на землі. ")
-            + (cameraWarning !== "" ? cameraWarning : "Відео і телеметрія на станції зупиняться. Керує дроном не ця станція, тож на сам дрон це не вплине.")
+            + (cameraWarning !== "" ? cameraWarning : "Відео й дані польотника на станції зупиняться. Керує дроном не ця станція, тож на сам дрон це не вплине.")
     }
     VideoPresetsPopup {
         id: videoPresetsPopup

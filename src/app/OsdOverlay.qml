@@ -384,9 +384,9 @@ Item {
    root.optionalTelemetryText("rssiDbm", telemetry.rssiDbm, " дБм", 0)
  }
  function linkLabel() {
-  if (telemetry.connected === true) return "Телеметрія: зв’язок є"
-  if (telemetry.connected === false) return "Телеметрія: немає зв’язку"
-  return "Телеметрія: не підтверджена"
+  if (telemetry.connected === true) return "Дані польотника: є"
+  if (telemetry.connected === false) return "Дані польотника: немає"
+  return "Дані польотника: не підтверджені"
  }
  function centerPercent(name, axis, defaultValue) {
   var saved = positions[name]
@@ -484,7 +484,9 @@ Item {
    var age = c.ageMs === null || c.ageMs === undefined ? "-" : root.osdNum(c.ageMs) + "МС"
    return "КЕР " + age + (c.lossPct === null || c.lossPct === undefined ? "" : " " + root.osdNum(c.lossPct, 1) + "%")
   case "starlink":
-   if ((root.starlinkSafety || {}).blocked === true) return "СТАРЛІНК ОНОВЛЮЄТЬСЯ"
+   if ((root.starlinkSafety || {}).blocked === true)
+    return ({"updating": "СТАРЛІНК ОНОВЛЮЄТЬСЯ", "rebooting": "СТАРЛІНК ПЕРЕЗАПУСК", "reboot-required": "СТАРЛІНК ЧЕКАЄ ПЕРЕЗАПУСКУ",
+             "faulted": "СТАРЛІНК ПОМИЛКА ОНОВЛЕННЯ"})[root.starlinkSafety.reason] || "СТАРЛІНК: ARM ЗАБОРОНЕНО"
    status = root.starlinkStatus || {}
    return "СТАРЛІНК" + (root.starlinkAvailable && isFinite(Number(status.latencyMs)) && status.latencyMs !== null ? " " + root.osdNum(status.latencyMs) + "МС" : "")
   case "starlinkQuality":

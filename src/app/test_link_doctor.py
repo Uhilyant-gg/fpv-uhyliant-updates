@@ -127,11 +127,11 @@ def test_a_restart_the_station_ordered_gets_no_cause_and_no_advice():
         clock.now += 1
         doctor.evaluate()
     assert doctor.code == "camera-restart" and doctor.level == "lost", "the summary still knows there was no video"
-    assert "WireGuard" not in doctor.text and "перезавантажується" in doctor.text
+    assert "WireGuard" not in doctor.text and "перезапускається" in doctor.text
     monitor.lost = False
     clock.now += 1
     doctor.evaluate()
-    assert lines == ["Камера перезавантажувалась за командою станції: без відео 30 с"], lines
+    assert lines == ["Камера перезапускалась за командою станції: без відео 30 с"], lines
     # a camera that does not come back: the calm time is over, the usual cause and the advice are said again
     monitor.lost = True
     doctor.evaluate()

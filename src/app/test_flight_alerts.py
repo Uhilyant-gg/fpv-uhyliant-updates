@@ -18,7 +18,7 @@ class EvaluateTests(unittest.TestCase):
         # Owner 2026-12-10: the voltage per cell is the battery warning; no «% заряду» one any more.
         self.assertEqual(codes(alerts), ["link-quality-low", "cell-voltage-low"])
         self.assertEqual([a["level"] for a in alerts], ["critical", "critical"])
-        self.assertIn("3.40 В на банку", alerts[1]["text"])
+        self.assertIn("3,40 В на банку", alerts[1]["text"])
 
     def test_cell_voltage_needs_operator_cell_count(self):
         telemetry = {"connected": True, "batteryVoltage": 10.0}
@@ -80,7 +80,7 @@ class NewAlertsTests(unittest.TestCase):
     def test_stale_failsafe_gps_far_and_disarm(self):
         telemetry = {"connected": True, "health": "stale", "flightMode": "RTL", "gpsFix": 1, "homeDistance": 2400}
         alerts = evaluate_alerts(telemetry, {}, {"gpsSeen": True, "disarmedRecently": True})
-        self.assertEqual(codes(alerts), ["telemetry-stale", "failsafe", "gps-lost", "far-from-home", "disarmed"])
+        self.assertEqual(codes(alerts), ["telemetry-stale", "return-home", "gps-lost", "far-from-home", "disarmed"])
         self.assertIn("2,4 км", alerts[3]["text"])
         # A drone that never had a fix is not «GPS втрачено».
         self.assertNotIn("gps-lost", codes(evaluate_alerts(telemetry, {}, {"gpsSeen": False})))
@@ -94,20 +94,19 @@ class NewAlertsTests(unittest.TestCase):
         self.assertEqual(codes(alerts), ["camera-hot"])
         self.assertEqual(alerts[0]["level"], "critical")
         self.assertEqual(codes(evaluate_alerts({}, {}, None, {"cameraTempC": 80})), ["camera-hot"])
-        self.assertEqual(alerts[0]["text"], "Камера перегріта: 92 °C · вона пригальмовує, дайте їй охолонути")
+        self.assertEqual(alerts[0]["text"], "Камера перегрівається: 92 °C")
         warm = evaluate_alerts({}, {}, None, {"cameraTempC": 83})
         self.assertEqual(warm[0]["level"], "warning")
-        self.assertEqual(warm[0]["text"], "Камера гаряча: 83 °C · стежте, від 87 °C вона полегшує відео")
+        self.assertEqual(warm[0]["text"], "Камера гаряча: 83 °C")
         self.assertEqual(evaluate_alerts({}, {}, None, {"cameraTempC": 79}), [])
         # The camera's agent eased the video for the heat (audit №9): the OSD says what it did, one alert only.
         eased = evaluate_alerts({}, {}, None, {"cameraTempC": 88, "cameraHeatLevel": 1})
         self.assertEqual(codes(eased), ["camera-hot"])
         self.assertEqual(eased[0]["level"], "warning")
-        self.assertEqual(eased[0]["text"], "Камера гаряча: 88 °C · відео полегшено (бітрейт −25 %, ≤30 к/с)")
+        self.assertEqual(eased[0]["text"], "Камера гаряча: 88 °C · відео полегшено")
         hot = evaluate_alerts({}, {}, None, {"cameraTempC": 101, "cameraHeatLevel": 2})
         self.assertEqual(hot[0]["level"], "critical")
-        self.assertIn("бітрейт −50 %", hot[0]["text"])
-        self.assertTrue(hot[0]["text"].startswith("Камера перегріта: 101 °C"), hot[0]["text"])
+        self.assertEqual(hot[0]["text"], "Камера перегрівається: 101 °C · відео полегшено")
         hidden = evaluate_alerts({"connected": True}, {"showCameraHot": 0}, None, station)
         self.assertEqual(hidden, [])
 
@@ -177,7 +176,7 @@ class AnyControllerTests(unittest.TestCase):
         self.assertEqual(evaluate_alerts(telemetry, {}), [])
         alerts = evaluate_alerts(telemetry, {}, {"cellsGuess": 6})
         self.assertEqual(codes(alerts), ["cell-voltage-low"])
-        self.assertIn("3.40 В на банку", alerts[0]["text"])
+        self.assertIn("3,40 В на банку", alerts[0]["text"])
         self.assertIn("6S за напругою", alerts[0]["text"])
         # a count from the controller or typed by the pilot outranks the guess, and is not called a guess
         typed = evaluate_alerts(telemetry, {"cellCount": 5}, {"cellsGuess": 6})

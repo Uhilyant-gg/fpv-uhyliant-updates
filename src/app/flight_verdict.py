@@ -57,7 +57,7 @@ USB_STUCK = "USB-камера не відповідала камері дрон�
 # it boots, by design (bench 2.1.36 row 16: «Серйозні збої» for it). A break inside [boot − BEFORE, boot + AFTER] is
 # told as this line, never a failure; one that lasts past it is told as usual.
 SAME_CAMERA_S = 10.0  # two addresses that boot, or fall silent, within this are one camera (camera_blackbox's slack)
-STATION_RESTART = "камеру перезавантажила станція (так задумано)"
+STATION_RESTART = "камеру перезапустила станція (так задумано)"
 STATION_RESTART_BEFORE_S = 25  # the camera goes down this long before its new boot (shutdown + reset, bench: 13 s)
 STATION_RESTART_AFTER_S = 90  # the main video and camera 2 are back within this after the boot
 BACK_STEADY_S = 20  # the main video back this long after that boot: the restart is over (main_video_restarts)
@@ -80,7 +80,7 @@ CAUSE_BY_CODE = {
     "camera-service": "камера на зв’язку, але перестала надсилати відео",
     "video-only": "камера на зв’язку, але перестала надсилати відео",
     "no-packets": "від камери не приходило відео",
-    "camera-restart": "камеру перезавантажувала станція",
+    "camera-restart": "камеру перезапускала станція",
 }
 CAUSE_BY_TEXT = {  # the doctor's own sentences (camera-unreachable says the channel only in its text)
     "Камера не відповідає · ймовірно, зник зв’язок Starlink на дроні": "зник зв’язок Starlink на дроні",
@@ -111,8 +111,9 @@ GUI_FROZEN_MANY = "станція на ПК підвисала (до {s}), ві�
 
 # Flight alerts (flight_alerts.evaluate_alerts codes): their own words, a few said shorter; red only for failsafe.
 ALERT_TEXT = {
-    "failsafe": "спрацював failsafe: дрон повертався додому",
-    "disarmed": "мотори вимкнено (disarm)",
+    "failsafe": "спрацював failsafe польотника",
+    "return-home": "дрон повертався додому",
+    "disarmed": "мотори вимкнено",
     "telemetry-lost": "зникали дані польотника",
     "telemetry-stale": "дані польотника не оновлювались",
 }
@@ -120,7 +121,8 @@ ALERT_RED = {"failsafe"}
 # Said, never a failure: a disarm is the usual end of a flight; «у повітрі» is its own code, with the height
 # (flight_alerts.DisarmWatch; bench 2.1.45, bug 3).
 ALERT_NEUTRAL = {"disarmed"}
-ALERT_SKIP = {"far-from-home"}  # a distance the pilot chose to fly is no failure
+# «camera-restarted» is told by the camera's own events, with its reason.
+ALERT_SKIP = {"far-from-home", "camera-restarted"}  # a distance the pilot chose to fly is no failure
 
 
 def short_duration(seconds) -> str:
@@ -514,7 +516,7 @@ def _disturbed(samples: list[dict]) -> list[dict]:
     ]
 
 
-PARTS = (("video", "відео"), ("fc", "телеметрія"), ("control", "керування"))
+PARTS = (("video", "відео"), ("fc", "дані польотника"), ("control", "керування"))
 NOT_BACK = {"video": "не повернулось", "fc": "не повернулась", "control": "не повернулось"}
 
 

@@ -115,7 +115,7 @@ reboot = find("starlinkActionButton-reboot")
 reboot.clicked.emit()
 for _ in range(5): app.processEvents()
 confirm = item.findChild(QObject, "starlinkConfirm")
-assert confirm.property("visible") and confirm.property("title") == "Перезавантажити антену на дроні?"
+assert confirm.property("visible") and confirm.property("title") == "Перезапустити антену на дроні?"
 assert visible("starlinkConfirmArmed") and find("starlinkConfirmArmed").property("text") == "ДРОН У ПОВІТРІ!"
 assert "1–2 хв без зв’язку" in find("starlinkConfirmText").property("text")
 assert confirm.property("width") <= 460, "a compact card, not a window across the screen"
