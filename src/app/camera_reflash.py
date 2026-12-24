@@ -105,7 +105,7 @@ TEXT = {
     "armed": "Дрон може бути в польоті: прошивати не можна.",
     "no-access": "Станція не може увійти на камеру. Прошийте її через адаптер або програматор.",
     "unreachable": "Камера не відповідає по мережі.",
-    "chip": "Ця камера не SSC30KQ: прошивка по мережі для неї не підтримується. Скористайтеся адаптером.",
+    "no-image": "У станції немає прошивки Uhiles для цієї камери. Нічого не записано.",
     "same": "На камері вже стоїть ця сама прошивка Uhiles {version}: нічого не записано, станція камеру не чіпала.",
     "chip-other": "Чип цієї камери — {chip}: прошивки Uhiles для нього немає, нічого не записано.",
     "chip-unknown": "Станція не змогла визначити чип камери, тому нічого не записала: чужа прошивка може зіпсувати "
@@ -295,7 +295,10 @@ class CameraReflash(QObject):
         # unknown one is asked on the camera itself (_flash, chip_of) before anything is sent.
         platform = str(identity.get("platform") or "").strip().lower()
         if platform and platform not in {m.chip for m in camera_models.supported()}:
-            self._states[device_id] = {"state": "failed", "text": TEXT["chip"], "adapter": True}
+            # The adapter writes the same images and refuses the same chips: it is offered only while the chip has no name.
+            self._states[device_id] = {"state": "failed", "text": camera_models.refusal(platform, set())}
+            if not camera_models.chip_name(platform):
+                self._states[device_id]["adapter"] = True
             self.changed.emit()
             return
         host = self._host(device_id, item)
@@ -310,7 +313,7 @@ class CameraReflash(QObject):
         # The models it can still be; the camera itself says which before anything is sent (_flash).
         models = camera_models.candidates(platform)
         if all(own_firmware.pinned(m.pin) is None for m in models):
-            self._states[device_id] = {"state": "failed", "text": TEXT["chip"], "adapter": True}
+            self._states[device_id] = {"state": "failed", "text": TEXT["no-image"]}
             self.changed.emit()
             return
         self._states[device_id] = {"state": "working", "text": TEXT["download-own"], "step": "send"}

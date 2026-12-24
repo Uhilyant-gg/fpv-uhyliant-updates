@@ -495,6 +495,10 @@ def test_network_reflash_refuses_while_armed_and_other_chips(tmp_path):
     items = [{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {"platform": "gk7205v300"}}]
     reflash = CameraReflash(Devices(items), Passwords(), Camera().shell, None, marks, run_async=False)
     reflash.start("c1")
+    state = reflash.stateFor("c1")  # the adapter would refuse the same chip: it is not offered
+    assert state["state"] == "failed" and "GK7205V300" in state["text"] and "adapter" not in state
+    items[0]["openipcIdentity"] = {"platform": "ssc33x"}  # only a family: a person with the adapter may still help
+    reflash.start("c1")
     assert reflash.stateFor("c1")["adapter"] is True
     items[0]["openipcIdentity"] = {}
     reflash = CameraReflash(Devices(items), Passwords(), Camera().shell, None, marks, armed=lambda: True)

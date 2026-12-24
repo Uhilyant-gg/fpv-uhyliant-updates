@@ -92,7 +92,7 @@ Item {
   }
   PlainText {
    visible: root.known && cameraFlash.way === ""
-   text: "Для камери SigmaStar SSC30KQ, яка ще не в мережі, має заводську прошивку або не запускається. Станція веде крок за кроком і перед записом зберігає рідну прошивку."
+   text: !root.known ? "" : "Для камери " + cameraFlash.models + ", яка ще не в мережі, має заводську прошивку або не запускається. Станція веде крок за кроком і перед записом зберігає рідну прошивку."
    color: theme.winText2; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
 

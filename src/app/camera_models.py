@@ -92,6 +92,27 @@ def candidates(chip="") -> tuple[Model, ...]:
     return tuple(m for m in supported() if chip_name(chip) in ("", m.chip))
 
 
+def cable_model(env) -> tuple[Model | None, str]:
+    """For the adapter and the programmer: (the model whose image is written, "") or (None, why nothing is written).
+
+    U-Boot's settings are all these ways have, and a vendor's or a damaged U-Boot may not name the chip or the sensor.
+    What it names must be supported; what it does not name is taken from the catalogue only while a single supported
+    model is left. With two of them nothing is guessed."""
+    env = env or {}
+    soc, chip = str(env.get("soc") or "").strip().lower(), chip_name(env.get("soc"))
+    sensor = sensor_name(env.get("sensor"))
+    if soc and not chip and not soc.endswith("x"):  # a word that is no chip we can read: not the same as silence
+        return None, refusal("", sensor)
+    if chip and not candidates(chip):
+        return None, refusal(chip, sensor)
+    fits = [m for m in candidates(chip) if sensor in ("", m.sensor)]
+    if len(fits) == 1:
+        return fits[0], ""
+    if chip or (sensor and not fits):
+        return None, refusal(chip or supported()[0].chip, sensor)
+    return None, refusal("", sensor)
+
+
 def supported_text() -> str:
     """«SSC30KQ з сенсором IMX335», every supported model."""
     return ", ".join(m.name for m in supported())

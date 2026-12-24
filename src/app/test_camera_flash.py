@@ -698,6 +698,8 @@ def test_the_console_stops_when_u_boot_names_another_chip():
         ({"soc": "ssc338q"}, "SSC338Q"),
         ({"soc": "ssc30kq", "sensor": "imx415"}, "IMX415"),
         ({"sensor": "gc4653"}, "GC4653"),
+        ({"soc": "ssc30kq", "sensor": "os04a10"}, "OS04A10"),
+        ({"sensor": "jxf37"}, "JXF37"),
     ],
 )
 def test_the_programmer_refuses_another_chip_or_sensor(tmp_path, named, said):
@@ -727,8 +729,17 @@ def test_the_programmer_refuses_another_chip_or_sensor(tmp_path, named, said):
     assert bytes(fake.mem) == bytes(chip)
 
 
-def test_the_console_stops_when_u_boot_names_another_sensor(tmp_path):
-    cam = FakeUboot(env={**ENV, "soc": "ssc30kq", "sensor": "imx415"})
+@pytest.mark.parametrize(
+    "named, said",
+    [
+        ({"soc": "ssc338q", "sensor": "imx335"}, "SSC338Q"),
+        ({"soc": "gk7205v300"}, "GK7205V300"),
+        ({"soc": "ssc30kq", "sensor": "imx415"}, "IMX415"),
+        ({"sensor": "os04a10"}, "OS04A10"),
+    ],
+)
+def test_the_console_stops_when_u_boot_names_another_chip_or_sensor(tmp_path, named, said):
+    cam = FakeUboot(env={**ENV, **named})
     ports = [{"name": "COM7", "label": "USB-SERIAL CH340 (COM7)"}]
     wiz = cf.CameraFlash(
         Acq(tmp_path), tmp_path / "b", ssh_key=Key(), run_async=False, serial_open=lambda name: cam, ports=lambda: ports
@@ -739,7 +750,14 @@ def test_the_console_stops_when_u_boot_names_another_sensor(tmp_path):
     wiz.refresh()
     wiz.next()
     wiz.next()
-    assert "IMX415" in wiz.message and not wiz.messageOk
+    assert said in wiz.message and not wiz.messageOk
+    assert wiz.steps[wiz.step]["key"] == "boot"
+    session = ConsoleSession([], {**ENV, **named})  # and the writing itself asks again, before the first command
+    late = console_wizard(tmp_path, session)
+    late._backup_path, late._env = "x", {**ENV, **named}
+    with pytest.raises(FlashError, match=said):
+        late._uart_flash()
+    assert not session.ran
     wiz.close()
 
 
