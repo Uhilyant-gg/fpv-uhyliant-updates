@@ -23,9 +23,9 @@ Item {
  }
 
  readonly property var contents: [
-  {value: "clean", text: "Чисте відео", detail: "Лише картинка камери, без OSD станції і без вікон. OSD камери чи польотника, якщо він є у відео, лишається."},
-  {value: "osd", text: "Відео з OSD", detail: "Основний потік і OSD станції: телеметрія, батарея, зв’язок — як на польотному екрані, але без додаткових вікон."},
-  {value: "screen", text: "Усе як на екрані", detail: "Основний потік, OSD і всі вікна додаткових потоків поверх нього — рівно те, що бачить пілот."}
+  {value: "clean", text: "Чисте відео", detail: "Лише картинка основної камери, навіть коли на екрані велика інша. Без OSD станції і без вікон. OSD камери чи польотника, якщо він є у відео, лишається."},
+  {value: "osd", text: "Відео з OSD", detail: "Велике відео, як на екрані, і OSD станції: дані польотника, батарея, зв’язок. Без додаткових вікон і без мапи."},
+  {value: "screen", text: "Усе як на екрані", detail: "Велике відео, OSD і всі вікна додаткових потоків там, де вони на екрані, також після обміну місцями. Кнопки, панелі й повідомлення станції глядачі не бачать. Мапу можна сховати галочкою нижче."}
  ]
  function contentDetail() {
   for (var i = 0; i < contents.length; i++) if (contents[i].value === root.opts.content) return contents[i].detail
@@ -139,10 +139,33 @@ Item {
     }
     // The USB camera's second stream (owner decision C): on air as its window over the main video, or not.
     SettingRow {
-     label: "Камера 2 · USB"; prefix: "broadcastOption-second"; current: root.opts.second; enabled: !root.locked
+     label: "Камера 2 · USB"; prefix: "broadcastOption-second"; current: root.opts.second; enabled: !root.locked && root.opts.content !== "screen"
      onChosen: function(value) { broadcastRuntime.setOption("second", value) }
      values: [{value: "0", text: "Лише основна", hint: "У трансляції лише відео з камери."},
               {value: "1", text: "Основна + камера 2", hint: "Вікно другого відео (USB-пристрій) поверх основного, там, де воно на екрані."}]
+    }
+    PlainText {
+     objectName: "broadcastSecondNote"
+     visible: root.opts.content === "screen"
+     text: "Не використовується: «Усе як на екрані» — камера 2 вже є в трансляції, якщо вона на екрані."
+     color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap
+     Layout.fillWidth: true; Layout.leftMargin: 130
+    }
+    // The drone's place is on the map: shown unless the pilot hides it (owner 2026-12-24), may change while on air.
+    WinCheckBox {
+     objectName: "broadcastOption-map"
+     visible: root.opts.content === "screen"
+     text: "Показувати мапу глядачам"
+     checked: root.opts.map === "1"
+     onToggled: broadcastRuntime.setOption("map", checked ? "1" : "0")
+     hint: "На мапі видно місце й координати дрона. Вимкнено: глядачі мапи не бачать, а коли вона на весь екран, бачать основну камеру. У записі мапа лишається."
+    }
+    PlainText {
+     objectName: "broadcastMapNote"
+     visible: root.opts.content === "screen" && root.opts.map === "1"
+     text: "Глядачі побачать, де дрон і дім."
+     color: theme.winText2; font.family: theme.font; font.pixelSize: 13; wrapMode: Text.WordWrap
+     Layout.fillWidth: true; Layout.leftMargin: 26
     }
     // The camera's sound on air (owner 2026-12-16): on by default, may change while on air.
     WinCheckBox {

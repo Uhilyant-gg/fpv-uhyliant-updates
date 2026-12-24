@@ -122,6 +122,29 @@ type_into('autoMin2', '0,4')
 assert not all_named('autoHint2')[0].property('visible')
 # «Авто 1» is its own.
 assert runtime.autoKbpsAll['1']['maxKbps'] == 6144
+# Bench 2.1.51 M4: what is being typed stays when the station's data comes again (every second in flight).
+view.requestActivate()
+f = all_named('autoMax2')[0]
+f.forceActiveFocus()
+app.processEvents()
+assert f.property('activeFocus'), 'typing needs the focus'
+f.setProperty('text', '1,')
+for _ in range(3):
+    runtime.changed.emit()
+    app.processEvents()
+assert f.property('text') == '1,', f.property('text')
+f.setProperty('text', '1,5')
+runtime.setAutoSetting(2, 'reaction', 'slow')
+app.processEvents()
+assert f.property('text') == '1,5'
+f.editingFinished.emit()
+app.processEvents()
+assert runtime.autoKbpsAll['2']['maxKbps'] == 1536 and f.property('text') == '1,5'
+# Limits changed elsewhere still show, also in a field that has the focus with nothing being typed.
+runtime.setAutoKbps(2, 'maxKbps', 3072)
+app.processEvents()
+assert f.property('text') == '3', f.property('text')
+panel.forceActiveFocus()
 # The slider follows the fields.
 r = all_named('autoRange2')[0]
 assert r.property('lowPos') < r.property('highPos')
@@ -134,6 +157,11 @@ open_ = [e for e in all_named('videoPresetEditor') if e.property('visible')]
 assert len(open_) == 1
 field = [f for f in all_named('videoPresetBitrate') if f.property('visible')][0]
 assert field.property('text') == '1,9'
+field.setProperty('text', '2,')
+runtime.changed.emit()
+app.processEvents()
+field = [f for f in all_named('videoPresetBitrate') if f.property('visible')][0]
+assert field.property('text') == '2,', 'the station\'s data comes every second: the typing stays'
 field.setProperty('text', '50000')
 app.processEvents()
 assert not [b for b in all_named('videoPresetSave') if b.property('visible')][0].property('enabled'), 'out of range'

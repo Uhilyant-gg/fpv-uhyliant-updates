@@ -313,7 +313,7 @@ class LinkPanel:
             else:
                 out.append(_message("bad", f"Картинка стояла {v.red_seconds} с · знову йде"))
         if "busy" in (v.level, c.level):
-            out.append(_message("info", "Камера перезавантажується · відео повернеться саме"))
+            out.append(_message("info", "Камера перезапускається · відео повернеться саме"))
         if v.level == "warn":
             out.append(_message("warn", v.why))
         if c.level == "warn":

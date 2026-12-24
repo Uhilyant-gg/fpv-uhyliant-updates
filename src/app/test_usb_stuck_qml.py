@@ -11,7 +11,8 @@ STUCK = r"""
 Pip = make('Pip', {'noDevice': bool, 'available': bool, 'usbTrouble': str, 'usbTroubleTodo': str})
 pip = Pip(noDevice=True, available=False, usbTrouble='', usbTroubleTodo='Вимкніть і ввімкніть живлення дрона.')
 ctx.setContextProperty('cameraPip', pip)
-check = load('HardwareCheck.qml', video={'streamId': 's1', 'state': 'playing'}, telemetry={})
+check = load('HardwareCheck.qml', video={'streamId': 's1', 'state': 'playing'},
+             telemetry={'connected': True, 'armed': False})  # on the ground: the power advice may be said
 def usb():
     v = check.property('usb')
     return v.toVariant() if hasattr(v, 'toVariant') else v

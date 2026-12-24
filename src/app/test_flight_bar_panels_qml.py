@@ -362,7 +362,7 @@ props['starlinkDish']._v.clear(); props['starlinkDish']._v.update(_sl_was)
 props['starlinkDish'].changed.emit(); app.processEvents()
 props['starlinkDish']._v['safety'] = {'blocked': True, 'text': 'Антена оновлюється', 'short': 'оновлення', 'progress': 40}
 props['starlinkDish'].changed.emit(); app.processEvents()
-assert any(str(o.property('text') or '').startswith('Антена оновлюється: зліт заборонено.')
+assert any(str(o.property('text') or '').startswith('Антена оновлюється: ARM заборонено.')
            for o in _sl_block.findChildren(QObject)), 'the dish blocking the take-off is in its hint'
 # One event, one place (audit 2026-12-19): «Starlink оновлюється 25 %» forbids ARM, but only the Starlink tile speaks;
 # «Зв’язок» and «Обладнання» keep their own colour (the link and the hardware are fine).
@@ -401,9 +401,9 @@ def camera_restart(on, zone, reason):
     props['armBlock']._v.update(reason=reason, zone=zone)
     bar.setProperty('linkLost', True)
     props['linkMonitor'].changed.emit(); props['armBlock'].changed.emit(); app.processEvents()
-camera_restart(True, 'restart', 'камера перезавантажується')
+camera_restart(True, 'restart', 'камера перезапускається')
 link = bar.findChild(QObject, 'flightBarLink')
-assert (hw.property('level'), hw.property('value')) == ('busy', 'Камера перезавантажується'), (hw.property('level'), hw.property('value'))
+assert (hw.property('level'), hw.property('value')) == ('busy', 'Камера перезапускається'), (hw.property('level'), hw.property('value'))
 assert arm_lines() == [], 'a restart is told as a restart, not as a second ban'
 # Bench 2.1.45, bug 1: red numbers on the stream's row, and yellow «Немає ні відео, ні даних польотника» after
 # the video was back but not yet the controller's data.
@@ -588,6 +588,26 @@ props['cameraMetrics']._v['sent'] = {'0': 3300}
 props['cameraMetrics'].changed.emit()
 app.processEvents()
 assert kbps.property('color').name() != lost_color, 'within 10 % is not a loss'
+# Bench 2.1.51 M5: an older agent counts both cameras in one number («втрачається 54 %» with 0 lost): nothing is said
+# of losses while camera 2 plays; an agent that counts them apart is believed.
+_win = props['extraWindows']
+_windows = _win._v['windows']
+_win._v['windows'] = [dict(number=2, channel=1, kind='video', open=True, name='USB', fps=25, kbps=7300)]
+_win.changed.emit()
+def _sent(value):
+    props['cameraMetrics']._v['sent'] = value
+    for _ in range(4):
+        props['cameraMetrics'].changed.emit()
+        app.processEvents()
+_sent({'0': 13700})
+hint = child(bar, 'flightBarStreamHint1')
+assert 'втрачається' not in hint.property('text') and kbps.property('color').name() != lost_color, hint.property('text')
+_sent({'0': 6400, '1': 7300})
+assert 'втрачається 50%' in hint.property('text'), hint.property('text')
+_sent({'0': 3300, '1': 7300})
+assert 'втрачається' not in hint.property('text')
+_win._v['windows'] = _windows
+_win.changed.emit()
 bar.setProperty('linkKind', 'starlink')
 bar.setProperty('linkLost', True)
 bar.setProperty('linkLostSeconds', 4)
@@ -613,7 +633,7 @@ hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'wid
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
 app.processEvents()
 # Owner (2026-12-05, «менше кнопок»): «Обладнання» is state only; the actions are in the camera's ⚙ on the home screen.
-# Except «Перезавантажити камеру», which the owner asked back here (2026-12-16; test_hardware_panel_qml).
+# Except «Перезапустити камеру», which the owner asked back here (2026-12-16; test_hardware_panel_qml).
 for gone in ('cameraCheck', 'hardwareCameraReport', 'hardwarePrepareAgain',
              'fcUartAudit', 'fcLinkManualToggle', 'fcLinkApply', 'hardwarePreflight'):
     assert hw.findChild(QObject, gone) is None, gone

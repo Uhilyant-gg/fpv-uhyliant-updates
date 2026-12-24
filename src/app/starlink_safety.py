@@ -21,14 +21,14 @@ RECENT_REBOOT_UPTIME_S = 180
 
 REASONS = {
     'updating': 'Оновлення Starlink',
-    'reboot-required': 'Потрібне перезавантаження Starlink',
-    'rebooting': 'Starlink перезавантажується',
+    'reboot-required': 'Потрібен перезапуск Starlink',
+    'rebooting': 'Starlink перезапускається',
     'faulted': 'Помилка оновлення Starlink',
 }
 # The flight bar's one line after «Starlink: » (owner 2026-12-09: «скороти опис, тільки конкретика»).
 SHORT = {
     'updating': 'оновлення',
-    'reboot-required': 'треба рестарт',
+    'reboot-required': 'треба перезапуск',
     'rebooting': 'перезапуск',
     'faulted': 'помилка',
 }
@@ -37,11 +37,11 @@ SHORT = {
 MESSAGE = {
     'updating': 'Starlink оновлюється',
     'reboot-required': 'Starlink: потрібен перезапуск',
-    'rebooting': 'Starlink перезавантажується',
+    'rebooting': 'Starlink перезапускається',
     'faulted': 'Starlink: помилка оновлення',
 }
-GROUND_TAIL = ' · арм заборонено'
-AIR_TAIL = ' · у повітрі нічого не змінюється, арм заборонено після посадки'
+GROUND_TAIL = ' · ARM заборонено'
+AIR_TAIL = ' · у повітрі нічого не змінюється, ARM заборонено після посадки'
 
 
 def message(safety, armed=None) -> str:
@@ -51,7 +51,7 @@ def message(safety, armed=None) -> str:
     if safety.get('blocked') is not True:
         return ''
     reason = str(safety.get('reason') or '')
-    text = MESSAGE.get(reason, 'Starlink: зліт заборонено')
+    text = MESSAGE.get(reason, 'Starlink: ARM заборонено')
     if reason == 'updating':
         text = f'{text}: {int(safety.get("progress") or 0)} %'
     return text + (AIR_TAIL if armed is True else GROUND_TAIL)
@@ -127,7 +127,7 @@ class StarlinkUpdateGate:
         text = short = ''
         if self._blocked:
             text = REASONS.get(self._reason, 'Зліт заборонено')
-            short = SHORT.get(self._reason, 'зліт заборонено')
+            short = SHORT.get(self._reason, 'ARM заборонено')
             if self._reason == 'updating':
                 text = f'{text} {int(self._progress)}%'
                 short = f'{short} {int(self._progress)}%'
