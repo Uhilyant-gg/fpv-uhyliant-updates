@@ -39,6 +39,8 @@ SYSTEM, COMPONENT = 1, 1
 MESSAGES = {
     0: (50, "<IBBBBB"),  # HEARTBEAT
     1: (124, "<IIIHHhHHHHHHb"),  # SYS_STATUS
+    20: (214, "<hBB16s"),  # PARAM_REQUEST_READ (the station's questions, by name)
+    22: (220, "<fHH16sB"),  # PARAM_VALUE
     24: (24, "<QiiiHHHHBB"),  # GPS_RAW_INT
     30: (39, "<Iffffff"),  # ATTITUDE
     33: (104, "<IiiiihhhH"),  # GLOBAL_POSITION_INT
@@ -49,6 +51,7 @@ MESSAGES = {
     242: (104, "<iiifff4ffff"),  # HOME_POSITION
 }
 RC_OVERRIDE = 70
+PARAM_READ, PARAM_VALUE = 20, 22
 
 # What the station's «Сценарії» switch on the flight controller (key -> words); the others are in scenarios.py.
 FLIGHT_KEYS = ("flight", "battery", "noGps", "far", "failsafe", "disarm")
@@ -330,6 +333,7 @@ class FakeFc:
         self.line = Line(baud)
         self.master, self.slave, self.slave_path = self.line.master, self.line.slave, self.line.slave_path
         self.drone = Drone()
+        self.params = {"FS_THR_ENABLE": 1.0}  # what it answers when asked by name (a drone profile may change it)
         self.channels: list[int] = []
         self.frames = 0
         self.bytes_in = 0  # everything the camera wrote to this port (status only: nothing at all)
@@ -459,6 +463,11 @@ class FakeFc:
 
     # --- what the agent sends ----------------------------------------------------------------------
     def take(self, msgid: int, payload: bytes):
+        if msgid == PARAM_READ:
+            answer = self.param_answer(payload)
+            if answer:
+                self.line.send(answer)
+            return
         if msgid != RC_OVERRIDE:
             return
         payload = payload + bytes(42 - len(payload)) if len(payload) < 42 else payload
@@ -469,6 +478,14 @@ class FakeFc:
         self.channels = channels
         self.frames += 1
         self.last_at = time.monotonic()
+
+    def param_answer(self, payload: bytes) -> bytes:
+        """PARAM_VALUE for a parameter it has; a name it does not know stays without an answer, as on ArduPilot."""
+        _, _, _, name = struct.unpack(MESSAGES[PARAM_READ][1], payload.ljust(20, b"\0"))
+        value = self.params.get(name.rstrip(b"\0").decode("ascii", "replace"))
+        if value is None:
+            return b""
+        return frame(PARAM_VALUE, (value, len(self.params), 0xFFFF, name, 2))
 
     def _read(self):
         buffer = b""
@@ -485,6 +502,10 @@ class FakeFc:
             packets, buffer = parse(buffer + data)
             for msgid, payload in packets:
                 self.take(msgid, payload)
+
+
+MSP_MODE_RANGES = 34
+ARM_RANGE = bytes((0, 0, 32, 48))  # ARM on AUX1, 1700–2100 µs
 
 
 def msp_frame(command: int, payload: bytes) -> bytes:
@@ -516,13 +537,15 @@ class FakeBetaflight:
     # MSP_API_VERSION, MSP_FC_VARIANT, MSP_FC_VERSION, MSP_BOARD_INFO of the bench drone's Betaflight 4.5.1.
     ANSWERS = {1: bytes((0, 1, 46)), 2: b"BTFL", 3: bytes((4, 5, 1)), 4: b"S7X2"}
 
-    def identify(self, variant: str = "BTFL", version=(4, 5, 1), api=(1, 46), board: str = "S7X2"):
-        """Which flight controller firmware answers (a drone profile: an older Betaflight, INAV…)."""
+    def identify(self, variant: str = "BTFL", version=(4, 5, 1), api=(1, 46), board: str = "S7X2", ranges=b""):
+        """Which flight controller firmware answers (a drone profile: an older Betaflight, INAV…) and its modes
+        (MSP_MODE_RANGES; empty = that question stays without an answer)."""
         self.ANSWERS = {
             1: bytes((0, *api)),
             2: variant.encode("ascii")[:4],
             3: bytes(version),
             4: board.encode("ascii")[:4],
+            **({MSP_MODE_RANGES: ranges} if ranges else {}),
         }
 
     def identity(self) -> dict:

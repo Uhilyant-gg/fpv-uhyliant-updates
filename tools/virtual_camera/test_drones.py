@@ -136,4 +136,25 @@ def test_every_other_drone_says_what_the_station_must_show_and_leaves_control_to
         shows = drones.PROFILES[name]["shows"]
         assert set(shows) == {"fc", "cells", "cannot"}, name
         assert "control" in drones.PROFILES[name], "the hook of the control checks (drone_e2e.run_control)"
-    assert drone_e2e.run_control(None, None, None, None, drones.PROFILES["inav"]) is None
+    assert drone_e2e.run_control(None, None, None, None, drones.PROFILES["no-fc"]) is None
+
+
+@pytest.mark.parametrize("name", [n for n in drones.OTHER if drones.PROFILES[n]["control"]])
+def test_whether_each_other_drone_would_notice_the_loss_of_the_frames(name):
+    """The judgement drone_e2e.run_control makes in CI through the real agent, here over the same answers."""
+    pytest.importorskip("PySide6")
+    pytest.importorskip("pymavlink")
+    from virtual_camera import drone_e2e, e2e, fakefc
+
+    sys.path.insert(0, str(e2e.APP))
+    profile = drones.PROFILES[name]
+    if profile["mavlink"]:
+        ask = b"\xff\xff\x00\x00" + b"FS_THR_ENABLE\0\0\0"
+        controller = SimpleNamespace(params=profile["params"])
+        answer = fakefc.FakeFc.param_answer(controller, ask.rstrip(b"\0"))
+        assert fakefc.FakeFc.param_answer(controller, b"\xff\xff\x00\x00THR_FAILSAFE") == b"", "a copter has none"
+        telemetry = drone_e2e.mavlink_telemetry(_mavlink_bytes() + answer)
+    else:
+        bf = profile["betaflight"]
+        telemetry = drone_e2e.msp_telemetry(_msp_bytes(bf) + fakefc.msp_frame(34, bf["ranges"]))
+    assert telemetry["fcFailsafe"] == profile["control"]["failsafe"]

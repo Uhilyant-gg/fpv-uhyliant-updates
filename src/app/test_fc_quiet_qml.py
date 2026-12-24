@@ -13,7 +13,7 @@ def level(item, prop):
     v = item.property(prop)
     return v.toVariant() if hasattr(v, 'toVariant') else v
 
-live = {'connected': True, 'health': 'ok', 'provider': 'MAVLink', 'link': {'onlyHeartbeat': False, 'quietAdvice': ''}}
+live = {'connected': True, 'health': 'ok', 'armed': False, 'provider': 'MAVLink', 'link': {'onlyHeartbeat': False, 'quietAdvice': ''}}
 hw = load('HardwareCheck.qml', video={'streamId': 's1', 'state': 'playing'}, telemetry=live)
 app.processEvents()
 assert level(hw, 'fc')['level'] == 'ok', level(hw, 'fc')

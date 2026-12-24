@@ -2,10 +2,11 @@
 
 What goes on air is the pilot's choice:
 
-- `clean`  - the camera's picture only;
-- `osd`    - the main stream with the station OSD;
-- `screen` - everything as on the flight screen: the main stream, the OSD and every extra video
-             window over it.
+- `clean`  - the main camera's picture only, also while another picture is big on the screen;
+- `osd`    - the picture that is big on the screen (never the map) with the station OSD;
+- `screen` - everything as on the flight screen: the big picture, the OSD and every window over it, also after a
+             swap (owner 2026-12-24); never the station's own bars, panels, buttons and notices;
+             the map too, unless the pilot hides it from the viewers.
 
 The station never opens a second connection to the camera for this, so a broadcast adds no
 traffic on the drone link. The picture comes from what the station already receives:
@@ -54,9 +55,20 @@ OPTIONS = {
     # The camera's sound on air (owner 2026-12-16: «галочки … звук чи ні»). '0': the track stays (RTMP servers expect
     # one) but carries silence. Changes live: it only lets the sound through or not.
     'sound': ('1', '0'),
+    # The map (the drone's place, its coordinates, the track, the pilot's points) in «Усе як на екрані»: shown to
+    # the viewers unless the pilot hides it (owner 2026-12-24: «ні, типово не прихована»). Changes live.
+    'map': ('0', '1'),
 }
-DEFAULTS = {'content': 'clean', 'size': '720', 'fps': '30', 'quality': 'normal', 'second': '0', 'sound': '1'}
-LIVE_OPTIONS = {'sound'}  # may change while on air
+DEFAULTS = {
+    'content': 'clean',
+    'size': '720',
+    'fps': '30',
+    'quality': 'normal',
+    'second': '0',
+    'sound': '1',
+    'map': '1',
+}
+LIVE_OPTIONS = {'sound', 'map'}  # may change while on air
 HEIGHTS = {'screen': 1080, '1080': 1080, '720': 720, '480': 480}
 RETRY_SECONDS = 5  # owner decision: retry every 5 s for as long as LIVE is on
 # A failure that waiting cannot fix: the pilot has to change something first.
@@ -266,8 +278,9 @@ class BroadcastRuntime(QObject):
 
     @Property(bool, notify=changed)
     def withSecond(self):
-        """The USB camera's window goes on air (only when the pilot chose «основне + тепловізор»)."""
-        return self.options['second'] == '1'
+        """The USB camera's picture goes on air: always with «Усе як на екрані» (the viewers see what the operator sees,
+        owner 2026-12-24), else only when the pilot chose «Основна + камера 2»."""
+        return self.withWindows or self.options['second'] == '1'
 
     @Property(bool, notify=changed)
     def needsFrames(self):
@@ -281,6 +294,11 @@ class BroadcastRuntime(QObject):
     @Property(bool, notify=changed)
     def withWindows(self):
         return self.options['content'] == 'screen'
+
+    @Property(bool, notify=changed)
+    def withMap(self):
+        """The viewers see the map too (unless the pilot hid it, and only with the windows)."""
+        return self.withWindows and self.options['map'] == '1'
 
     @Property(int, notify=changed)
     def composeFps(self):

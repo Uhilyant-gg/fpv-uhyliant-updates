@@ -202,7 +202,7 @@ def test_update_fields_are_read_from_the_dish():
     reboot = msg(1, msg(3, b"2026.11.1.mr1")) + msg(1026, vint(1, 6)) + vint(1030, 1)
     s = sd.status(sd.decode(reboot))
     assert s["updateRequiresReboot"] is True
-    assert s["softwareUpdateText"] == "потрібне перезавантаження"
+    assert s["softwareUpdateText"] == "потрібен перезапуск"
 
 
 def test_signal_gps_and_pointing_are_read_and_absent_ones_stay_unknown():

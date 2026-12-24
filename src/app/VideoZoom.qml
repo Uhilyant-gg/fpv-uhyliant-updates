@@ -6,7 +6,8 @@ import QtQuick.Controls
 // crop on the camera: any firmware). Put it inside the video item and give the item's PictureEffect its `rect`:
 //   layer.enabled: ... || zoom.zoomed; layer.textureSize: zoom.layerSize
 //   layer.effect: PictureEffect { ...; zoom: zoom.rect; sourceSize: zoom.layerSize }
-// Only the picture zooms (the OSD and the window's buttons stay); the recording keeps the whole picture.
+// Only the picture zooms (the OSD and the window's buttons stay). The recording and the broadcast show the zoom only
+// «як на екрані» (owner 2026-12-24), else the whole picture.
 // A zoom held on one point: `centred` and `minFactor` 2.
 Item {
  id: root
@@ -247,7 +248,9 @@ Item {
  }
  // How much it is zoomed: only a mark, no button (owner, 2026-12-07: the wheel only; all the way out = 1×).
  // It lies beside the video item, not in it: the item's own layer would zoom it away with the picture.
+ readonly property Item markItem: mark  // the recording and the broadcast show it too (RecordComposite.qml)
  Rectangle {
+  id: mark
   objectName: "videoZoomMark"
   readonly property Item video: root.parent
   parent: video && video.parent ? video.parent : root

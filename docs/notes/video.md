@@ -2,6 +2,53 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- THE RECORDING AND THE BROADCAST SHOW WHAT THE OPERATOR SEES (owner 2026-12-24: «запис і трансляція має показувати те, що бачить
+  оператор, приховує тільки системну інформацію»; replaces «what they carry never follows the swap» of 2026-12-16; NOT released, NOT
+  verified on the drone). `RecordComposite.qml` (was inside Main.qml): the big picture and the windows in their places, also after a
+  swap; the picture size never changes. Hidden always: bars, menus, panels, notices, and of a window its frame, buttons and number
+  (`ExtraVideoWindow.recordItem`), of the map its buttons, points panel and notices (`FlightMap.chromeParent`): before, a window's and
+  the map's buttons were recorded while the mouse was over it. Kept: «немає сигналу» / «картинка стоїть» and the dimming.
+  What each mode shows (broadcast / recording):
+  - «Чисте відео»: camera 1's own frames, also after a swap; the broadcast with «Основна + камера 2» also camera 2, as on the screen.
+  - «Відео з OSD» / «Вибрати» without windows: the picture that is big (a camera or a stream) + OSD; the MAP big → camera 1 stays big.
+    On air camera 2 is big only with «Основна + камера 2».
+  - «Усе як на екрані» / «Як на екрані»: everything, also the big picture's wheel zoom, the held target's frame and its zoom
+    window (without its buttons). On air camera 2 is always there (its row in the settings is then not used).
+    THE MAP ON AIR (owner 2026-12-24, asked whether it stays hidden by default: «ні, типово не прихована»; replaces his «так, ховай
+    мапу в трансляції типово» of the same day): shown by default, also on a station updated with no saved choice. «Показувати мапу
+    глядачам» (broadcast option `map`, also while on air) off = hidden, big → camera 1 full size. The recording keeps it.
+  Recording and broadcast with different contents: each gets only its own layers. Before, the viewers of «Відео з OSD» also got the
+  windows and the map while the recording was «Як на екрані».
+  Cost (owner's PC, 1920x1080, tools of the test, 60 asked): 47–48 pictures a second before and after, swapped or not; different
+  contents 30 + 30 asked = 30 + 30 made, 60 + 30 asked = 39 + 30 (before 48, but one wrong picture for both).
+  The screen itself draws 86 times a second then (100 with the recording alone): not below the video.
+  Another monitor: camera 1 moved out stays full size with the OSD (FrameMirror into an output of the composite; the whole picture,
+  without that window's zoom and target frame); other windows moved out are not in it.
+  The flight controller's own OSD may show coordinates if set so there: the station cannot take them out of the picture.
+- ONE CHANNEL FOR TWO CAMERAS (owner 2026-12-24: «пріоритет має та камера, яка відкрита на ввесь екран, для маленького вікончка
+  потрібно менше бітрейту»; NOTHING of it measured on the drone). Firmware draft: https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/91. «Авто»'s rate is the channel: both pictures and the spares fit in it.
+  - Shares (uhagent.c `th_split`): camera 1 big: camera 2 gets min(what it can use, ¼, all over 1200 kbit/s). Camera 2 big: camera 1
+    gets 600 kbit/s or half of a smaller channel, camera 2 the rest up to what it can use (`full`: a 256x192 thermal ≈ 0,36 Mbit/s,
+    a 720x576 grabber ≈ 3). At its least camera 2 goes on at 64 kbit/s, 5 fps.
+  - Which one is big: bit 3 of the video flags of the pilot's status request (`Main.qml` cameraTwoBig → `second_presets.setBig`),
+    counts after 1 s, forgotten 3 s after the last one, never saved. A swap moves bitrates only: the one that gives lowers first, the
+    other rises 0,5 s later; no encoder is opened anew.
+  - The firmware takes `cap=N` beside `level=` (`/api/v1/pip`; unsaved, «Авто» only, gone after 15 s or by a `level=` without it) and
+    says `cap` and `full`. No `cap` in its answer (Uhiles up to 2.1.51): the nearest of the levels, coarser.
+  - A step by hand is whole. Main by hand + camera 2 «Авто»: camera 2 starts at 300, ×1,25 every 2 clean seconds (≈20 s to 3 Mbit/s),
+    halves at EVERY bad second, the first one too; a rate that failed for over 3 s waits 30 s, then twice as long.
+  - The bar, the menu and the black box get the main video's real rate (without camera 2's part); the menu of camera 2 shows its figure.
+  - A lower limit («Авто 2» 1,2) no longer forgets the rate proven before; a raised one climbs ×1,25 a second up to it, and steps back
+    at the first bad second (losses, ping or uneven arrival).
+  - NOT claimed: camera 2 at 5–17 fps after a power-on at limit 12 is another matter (the processor), not fixed by this.
+  Bench: limits 1, 2, 12; by hand 1,9 and 6; «Авто 2» → «Авто 1»; one power-on; the swap both ways on «Авто» at 2 and 12; what a
+  720x576 picture really takes at 64 kbit/s, 5 fps.
+- PRESET FAULTS OF THE 2.1.51 BENCH (2026-12-24; NOTHING of it verified on the drone). «Захист від втрат» of «Авто 2» is its own
+  (was «Авто 1»'s). Camera 2's choice made while another request is on its way goes with that one's answer (the last one wins); one
+  without an answer goes again after 2 s; a refused one does not. «Відеопотоки»: typed numbers stay while the station's data
+  comes every second (the limits and the steps' bitrate). The agent counts the two cameras apart (`venc0_bitrate_kbps` the main
+  video without the microphone, `venc1_bitrate_kbps` camera 2, RTP type 99): the bar said «втрачається 54 %» with nothing lost. With
+  an older agent the bar says nothing of losses while camera 2 plays. NEEDS the new agent in the firmware (`AGENT_COMMIT`, `AGENT_MD5`).
 - CAMERA 2 IS SLOWED, NEVER PAUSED (owner 2026-12-24; firmware https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/90,
   a draft; NOTHING of it measured on the drone). Three causes on the bench of 2.1.50:
   1. Processor: the start-up peak (~90 %) faded by 0.2 %/s, so camera 2 stood 36–63 s, or crawled at 5 fps for over 70 s, with half of
@@ -158,7 +205,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   «Окремим вікном»/«У кутку основного відео», preset, real numbers); window/recording named after the device;
   «Обладнання» row (camera_pip.summary), «Зв’язок» bitrate = both; black box `thermal`/`thermalFps`/`thermalKbps`
   + WATCHED events, extraFps without it; DVR/broadcast option `second` (default 0): DVR = own file
-  `<main> — <device>.mp4`, broadcast = its window composited (recordComposite). Capture only on the main video (B).
+  `<main> — <device>.mp4`, broadcast = its window composited (RecordComposite.qml). Capture only on the main video (B).
   E3822A CPU: PiP ~97 % busy (thermal 13–18 fps) → stream+DIVP ~92 % (thermal 22–25 fps); rest = uvcvideo's
   uncached copy (linux-uvc-cached-urbs.patch, NOT hardware-tested).
 - ZOOM WINDOW HELD STILL (owner 2026-12-17, 2.1.35 «проблема змазування це тремтіння картинки в вікні зуму, потрібна
@@ -208,8 +255,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   remembered). Corner `auto`: the top corner opposite cameraPip.corner first, then the least covered one (thermal ×100,
   the target, OSD «osd-» tiles, flight bar/side panel/tool buttons/extra windows), re-checked every 1 s with hysteresis;
   a left drag → nearest corner kept (targetLook.zoomCorner) unless the thermal picture is moved under it. Right click
-  on it = release (camera_zone.click). NOT in the DVR recording or the broadcast (recordComposite copies only its own
-  items: the clean picture). Test: test_target_zoom_qml.py.
+  on it = release (camera_zone.click). In the recording and the broadcast only «як на екрані» since 2026-12-24
+  (RecordComposite.qml). Test: test_target_zoom_qml.py.
 - CAPTURE REDESIGN (owner 2026-12-16; NOT released, NOT verified on hardware; station PR + firmware PR #58, the
   coordinator pins the new Uhiles): «Зона» removed from the station (window, notice, Z key, settings, autozoom; the
   firmware's PiP window code stays, the station turns it off if found on). Mouse: left = nothing (wheel zoom and drag
@@ -572,7 +619,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   1,2 · 2,5 · 4 · 6 Мбіт/с» (main: keys 2…8, keys 9/0 free for own presets, LADDER_VERSION 3; camera 2: second_presets.py,
   each step with that device's own frames/picture, mirrors uh_usbdev.c). Camera 2 «Авто» keeps its frames (smooth over
   sharp): bitrate down, then a smaller picture, then pause; both «Авто» share the link, camera 2 yields first
-  (split_auto; on the camera th_level). No overload warning (owner correction 2026-12-16). Firmware fw#65
+  (on the camera th_split, th_level). No overload warning (owner correction 2026-12-16). Firmware fw#65
   (k100…k6144, "ladder":true) — older firmware gets its nearest min/bal/max. Camera 2 is BLUE (badge, row, chart
   lines); each row shows its own ping (camera 2 = ping + its jitter beyond the main video's), loss shown when ≥3 %;
   the pulse's big number is gone (graph only); «Зв’язок» has a «Швидкість» chart, all three with camera 2's line.
