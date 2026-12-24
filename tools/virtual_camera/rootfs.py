@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
 import os
 import shutil
 import subprocess
@@ -902,12 +903,13 @@ exit 0
 """
 
 
-FETCH_TRIES = 4  # an overloaded file server (HTTP 5xx) is asked again: 2, 4, 8 s apart
+FETCH_TRIES = 4  # an overloaded file server or a failing network is asked again: 2, 4, 8 s apart
 
 
 def fetch(url: str) -> bytes:
-    """The file at ``url``. A server that is overloaded for a moment (5xx) is asked a few times; every other answer
-    (no such file, no network) is the answer. What came is checked by its caller: a wrong checksum is never retried."""
+    """The file at ``url``. A server that is overloaded for a moment (5xx, 429) and a network that fails (no route, a timeout,
+    a reset) are asked a few times; every other answer (no such file) is the answer. What came is checked by its caller: a
+    wrong checksum is never retried."""
     import urllib.error
     import urllib.request
 
@@ -915,10 +917,11 @@ def fetch(url: str) -> bytes:
         try:
             with urllib.request.urlopen(url, timeout=60) as response:
                 return response.read()
-        except urllib.error.HTTPError as error:
-            if not 500 <= error.code < 600 or attempt == FETCH_TRIES:
+        except (OSError, http.client.HTTPException) as error:  # HTTPError and URLError are OSError too
+            code = error.code if isinstance(error, urllib.error.HTTPError) else 0
+            if (code and code != 429 and not 500 <= code < 600) or attempt == FETCH_TRIES:
                 raise
-            print(f"{url}: HTTP {error.code}, try {attempt} of {FETCH_TRIES}", flush=True)
+            print(f"{url}: {error}, try {attempt} of {FETCH_TRIES}", flush=True)
             time.sleep(2**attempt)
     raise AssertionError("unreachable")
 
@@ -948,7 +951,7 @@ def install_wireguard(root: Path, cache: Path, log=print) -> bool:
     try:
         text = uhwg_text(cache)
         ircut = uhwg_text(cache, "uhircut", UHIRCUT_SHA256)
-    except (OSError, SystemExit) as error:
+    except (OSError, http.client.HTTPException, SystemExit) as error:
         log(f"⚠ uhwg не завантажено ({error}): камера без WireGuard, станція бачить її як стару прошивку.")
         return False
     curl = shutil.which("curl")
