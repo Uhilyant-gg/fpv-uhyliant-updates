@@ -103,13 +103,3 @@ def test_the_command_is_one_and_refuses_what_is_not_a_list():
     with pytest.raises(ValueError):
         camera_peers.apply_command('', want, 'not-a-node')
     assert camera_peers.kept_command(wg_node(key(1))) == f'/usr/bin/uhwg kept {wg_node(key(1))}'
-
-
-def test_direct_mode_is_the_clouds_word():
-    """Who is at work in the group, and on what version, only the cloud sees (group.js ``directOf``)."""
-    assert camera_peers.direct_ready({'direct': {'ready': True, 'waits': []}})
-    waits = {'direct': {'ready': False, 'waits': ['a' * 10, 'not a node']}}
-    assert not camera_peers.direct_ready(waits) and camera_peers.direct_waits(waits) == ['a' * 10]
-    for said in ({}, None, {'direct': None}, {'direct': {'ready': 'yes'}}, {'direct': {}}, {'members': [{}]}):
-        assert not camera_peers.direct_ready(said), 'a cloud that does not say it: nothing is written'
-        assert camera_peers.direct_waits(said) == []

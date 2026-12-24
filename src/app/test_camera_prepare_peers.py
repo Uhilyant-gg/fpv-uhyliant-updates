@@ -140,6 +140,9 @@ class Uhwg(Camera):
                     return 2, ''
                 camera.pending, camera.before = '', None
                 return 0, ''
+            if command == camera_peers.LOOK_NOW:
+                camera.asked_now = getattr(camera, 'asked_now', 0) + 1
+                return 0, ''
             if '| /usr/bin/uhwg set' in command:
                 camera.conf = ''.join(x + '\n' for x in command.split("'")[3::2] if '=' in x)
                 return 0, ''
@@ -354,6 +357,27 @@ def test_a_list_in_place_is_looked_at_again_now_and_then():
     # a note from before the checks (no time in it) is looked at once
     del noted['at']
     assert prep._peers_due('c1', {'peers': noted})
+
+
+def test_a_station_left_the_group_and_the_camera_is_told_to_ask_the_cloud_now():
+    """CloudGroup.left: every camera this station reaches asks the cloud at once who goes, then its list is looked
+    at; the camera obeys only the cloud's answer."""
+    camera = Uhwg()
+    prep, devices = make(
+        camera, passwords=KeyStore(1), wireguard=Hub(1), access=group_access(1, 2), access_sig=lambda d: 's'
+    )
+    prep.check()
+    prepared(devices)
+    prep.check()
+    assert getattr(camera, 'asked_now', 0) == 0 and not prep._peers_due(
+        'c1', prepared(devices)['openipcIdentity']['prepared']
+    )
+    prep.hurry()
+    assert camera.asked_now == 1, 'at once, not at the five-minute pace'
+    assert devices.prepared['c1']['peers']['state'] in ('ok', 'same')
+    prep._wg_next.clear()
+    prep.check()
+    assert camera.asked_now == 1, 'once per removal'
 
 
 def test_a_mailbox_secret_made_anew_takes_a_word_and_its_new_id_is_used_at_once():

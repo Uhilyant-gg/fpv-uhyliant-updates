@@ -216,7 +216,8 @@ static int takeover_ms = TAKEOVER_MS; /* config takeover_ms= (tests; never below
  * A station that did not say start=1 (2.1.49 and older) is taken with its key as it is, for one more release.
  *
  * A station forgotten (a file with «gone=<id>» in keys_dir, written by the camera itself when that station was taken
- * out of the group): its slot is freed at once and its key is refused from the next packet on; also slot 0. The
+ * out of the group; the camera names it by its place in the group, which the station says as «node=»): its slot
+ * is freed at once and its key is refused from the next packet on; also slot 0. The
  * pilot's slot is never freed while the drone is armed, or may be (unknown, and its channels go out): the file stays
  * and is looked at again every second. With no pilot left the controls are off and any reader may take them at once. */
 struct slot {
@@ -225,6 +226,7 @@ struct slot {
     uint8_t key[KEY_LEN];
     uint8_t base[KEY_LEN];
     char id[SLOT_ID + 1];
+    char node[SLOT_ID + 1];   /* its place in the group, as the camera names it («gone=<node>»); "" = not said */
     char name[SLOT_NAME + 1]; /* percent-encoded: no spaces or control characters */
     uint32_t last_seq;        /* everything but the channels: status, questions, offers, claims */
     uint8_t last_tag[MAC_LEN];
@@ -481,6 +483,7 @@ static void load_config(const char *path) {
         else if (!strcmp(line, "failsafe")) failsafe = !strcmp(v, "hold") ? FS_HOLD : !strcmp(v, "values") ? FS_VALUES : FS_STOP;
         else if (!strcmp(line, "key")) have_key = parse_key(v, slots[0].key);
         else if (!strcmp(line, "id")) slot_id(slots[0].id, v);
+        else if (!strcmp(line, "node")) slot_id(slots[0].node, v);
         else if (!strcmp(line, "name")) slot_name(slots[0].name, v);
         else if (!strcmp(line, "keys")) snprintf(keys_dir, sizeof keys_dir, "%s", v);
         else if (!strcmp(line, "takeover_ms")) takeover_ms = atoi(v) < 1000 ? 1000 : atoi(v); else if (!strcmp(line, "fs")) {
@@ -3405,6 +3408,7 @@ static void keys_take(int64_t now) {
     while ((e = readdir(d))) {
         if (e->d_name[0] == '.') continue;
         char path[400], line[256], id[SLOT_ID + 1] = "", name[SLOT_NAME + 1] = "", gone[SLOT_ID + 1] = "";
+        char node[SLOT_ID + 1] = "";
         uint8_t k[KEY_LEN];
         int have = 0, fresh = 0;
         snprintf(path, sizeof path, "%s/%s", keys_dir, e->d_name);
@@ -3417,6 +3421,7 @@ static void keys_take(int64_t now) {
                 v[strcspn(v, "\r\n")] = 0;
                 if (!strcmp(line, "key")) have = parse_key(v, k);
                 else if (!strcmp(line, "id")) slot_id(id, v);
+                else if (!strcmp(line, "node")) slot_id(node, v);
                 else if (!strcmp(line, "name")) slot_name(name, v);
                 else if (!strcmp(line, "start")) fresh = atoi(v) == 1;
                 else if (!strcmp(line, "gone")) slot_id(gone, v);
@@ -3424,13 +3429,20 @@ static void keys_take(int64_t now) {
             fclose(f);
         }
         if (gone[0]) {
-            if (slot_forget(slot_of(gone), now)) unlink(path);  /* not now (the pilot, armed): looked at again */
+            /* by the id it gave itself or by its place in the group: the camera knows a station by the second */
+            int all = slot_forget(slot_of(gone), now);
+            for (int i = 0; i < SLOT_MAX; i++)
+                if (slots[i].used && slots[i].node[0] && !strcmp(slots[i].node, gone) && !slot_forget(i, now)) all = 0;
+            if (all) unlink(path);  /* not now (the pilot, armed): looked at again */
             continue;
         }
         unlink(path);
         if (!have || !id[0]) continue;
         int s = slot_of(id);
-        if (s >= 0 && s == pilot) continue;
+        if (s >= 0 && s == pilot) {
+            if (node[0]) snprintf(slots[s].node, sizeof slots[s].node, "%s", node);
+            continue;
+        }
         if (s < 0) {
             /* A free slot, the pilot's own last (a station that lands there is the pilot); none free: the reader
              * heard longest ago gives its slot up. */
@@ -3449,6 +3461,7 @@ static void keys_take(int64_t now) {
         memcpy(slots[s].key, k, KEY_LEN);
         if (fresh) slot_fresh(&slots[s]);
         snprintf(slots[s].id, sizeof slots[s].id, "%s", id);
+        snprintf(slots[s].node, sizeof slots[s].node, "%s", node);
         snprintf(slots[s].name, sizeof slots[s].name, "%s", name);
         slots[s].heard_ms = now;
         slots[s].used = 1;

@@ -182,6 +182,7 @@ class CameraPreparation(QObject):
         self._access = access
         # access_sig(device id): changes when that list may have changed (cloud_cameras.access_sig; nothing is asked)
         self._access_sig = access_sig
+        self._hurried = set()  # cameras to ask the cloud at once who goes (hurry)
         self._access_notes = []  # «Нова станція отримала доступ: …», the last few, until the station is closed
         self._wg_next = {}  # device id -> not before (the hub's addresses not written yet)
         # «Вийти на всіх інших ПК» (key_rotation): cameras still on the old keys / password, reached on the ground.
@@ -908,6 +909,8 @@ class CameraPreparation(QObject):
         sig = self._sig(device_id)
         if not sig:
             return False
+        if device_id in self._hurried:
+            return True
         if noted.get("sig") != sig:
             return True
         if noted.get("state") not in ("ok", "same", "old", "hub") or bool(noted.get("word")):
@@ -928,6 +931,14 @@ class CameraPreparation(QObject):
         name = item.get("displayName") or item.get("name") or "камера"
         self._access_notes = (self._access_notes + [f"{name}: нова станція отримала доступ: {', '.join(added)}."])[-8:]
         self.stationAdded.emit(device_id, ", ".join(added))
+
+    def own_node(self) -> str:
+        """This station's place in its group, as a camera names it ('' without a tunnel end of its own)."""
+        from group_server import wg_node
+
+        hub = self._wireguard
+        key = hub.own_key() if hub is not None and hasattr(hub, "own_key") else ""
+        return wg_node(key) if key else ""
 
     def _own_station(self) -> dict:
         """This station as a camera knows it: {node, key, ssh, box, address}, {} without a tunnel end of its own."""
@@ -1247,8 +1258,34 @@ class CameraPreparation(QObject):
         self.changed.emit()
         self._soon()
 
+    def hurry(self):
+        """A station left the group (CloudGroup.left): every camera this station reaches asks the cloud now who goes,
+        and has its list looked at, instead of at its own pace. The camera obeys only the cloud's answer, and nothing
+        is done to a camera that is flown (``_unless_flown``, and the camera's own rule)."""
+        for item in self._devices.items:
+            prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
+            if item.get("archived") or not prepared.get("ours"):
+                continue
+            self._hurried.add(item.get("id", ""))
+            self._wg_next.pop(item.get("id", ""), None)
+        self.check()
+
     def _wg_sync(self, device_id, host):
         answer = {"state": "failed"}
+        if device_id in self._hurried:
+            self._hurried.discard(device_id)
+            try:
+                # its own session: a camera that takes a station away closes the open sessions, this one too
+                camera_setup.with_camera(
+                    host,
+                    self._logins(device_id, host),
+                    self._shell,
+                    self._unless_flown(
+                        device_id, lambda session: {"state": "done", "look": session.run(camera_peers.LOOK_NOW)}
+                    ),
+                )
+            except Exception:  # noqa: BLE001 - the list is looked at below all the same
+                pass
         try:
             answer = camera_setup.with_camera(
                 host,

@@ -301,15 +301,26 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
 - **Which PC calls (owner 2026-12-24: old station versions are not served in a group).** A station sends
   `X-Uh-Station: <node>.<its mailbox secret>` with every group call; the cloud checks it against the `meet` that station
   said. Every read of a group, `access` and `data` need it. No header at all: 403 `update` for everything but the list of
-  one's groups, making a group and leaving one. A header that does not prove a station: 403 `station` with `state`
-  (`new`: its entry has no mailbox yet, it says it with `station {known: true}` and reads again; `other`; `none`), or 403
-  `barred` with `state` for an account one of whose PCs the owner took off.
+  one's groups, making a group, leaving one and freeing the account's own camera (`release`). Joining sends it too, with
+  the station's SSH key and mailbox, so the accepted PC reads the group at once. A header that does not prove a station: 403 `station` with `state`
+  (`new`: its entry has no mailbox yet, it says it with `station {known: true}` and reads again: so a PC updated to
+  this version is back in its group with nothing typed, on the ground; the group server's PC says it with `hub`, also
+  for a group just made (`none`); `other`; `none`), or 403 `barred` with `state` for an account one of whose PCs the
+  owner took off.
 - A station's mailbox and SSH key, once said, change only by a call that proves that very station (the group server's
   the same). The first word of a PC of an account with a barred PC waits for the owner («Нові ПК чекають дозволу»).
 - There is no `group.direct` any more: every station in a group knows the tunnels. A camera is written the tunnel way
   when its firmware has them (`uhwg status` `api=2`), the way before otherwise.
 - **«Ask now».** When a station leaves a group in any way, the cloud marks the mailboxes of the group's cameras; a look
-  that does not say what the camera holds is answered `ask: true` until one that does.
+  that does not say what the camera holds is answered `ask: true` until one that does. The camera, on the ground, then
+  says what it holds in its next look and is told who goes; with a station connected it looks every 10 s on the ground
+  (60 s in a flight, where the mark speeds nothing up). The stations of the group help: one that sees a new removal
+  (the group is read every 5 s by the group's PC and every 10 s by the others, on the ground) runs `uhwg look` on
+  every camera it reaches (`camera_prepare.hurry`). The camera obeys only the cloud's answer.
+- **Keys with no station's name.** A camera of a cloud group that has at least one named station key keeps only named
+  ones (`uhkeys named`, at a look on the ground; the open sessions are closed once).
+- **The agent knows a station's place in the group** (`node=` in its config, in a reader's key file and in the boot
+  file): the camera names who goes by that place (`gone=<node>`), the agent's own id of a station is another one.
 - **The camera's look** carries `have` (who has a tunnel end: stations and the group's server, by key), `keys` (whose SSH key
   it holds by name), `old` (SSH keys with no name) and `fly`. The cloud keeps it as `said` and answers `gone` only when `fly`
   is not set and somebody with a tunnel end stays: the group's server counts, so the only member PC of a two-PC group can go.
@@ -480,7 +491,7 @@ on known addresses.
 |---|---|
 | New station, old camera firmware | hub path as today; a removal reaches that camera as today, through the hub and the next preparation |
 | New camera firmware, 2.1.48 stations | hub config unchanged, works as today |
-| Group with a 2.1.48 PC | direct stays off for the group. Reason: `_wireguard_step` of an old station writes the config back when it differs, and the two would overwrite each other at every preparation. A PC unseen for 14 days does not count |
+| Group with a PC on a version before the tunnels | (owner 2026-12-24) not served: the cloud gives it no group (`update`). It goes on with the copy on its disk and with the cameras it has; nothing of the group reaches it or comes from it until it is updated, then it is back by itself |
 | Group that has admins | they become members by themselves; an old station shows them as «пілот», its «Зробити адміном» is refused |
 | Group PC still 2.1.48, members new | hub path; members' new tunnel ends keep the old hub peer |
 | Release B, camera with old firmware | only the former group PC reaches it over the internet (its key and port are the same); it, or anybody on the LAN, updates the camera |

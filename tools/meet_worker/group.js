@@ -1045,7 +1045,8 @@ export async function groupRequest(request, env, url, net) {
   // A station from before the direct tunnels is not served in a group any more: it reads nothing and changes nothing
   // (it may still leave). What it has on its own disk and on its cameras goes on working.
   // (the list of one's groups, making a group and leaving one are the account's own things)
-  const free = path === "mine" || path === "create" || /^[0-9a-f]{32}\/(leave|delete)$/.test(path);
+  // (freeing the account's own camera is the account's act too: a camera reset to the stock firmware never waits)
+  const free = path === "mine" || path === "create" || path === "release" || /^[0-9a-f]{32}\/(leave|delete)$/.test(path);
   if (!pc && !free) return json({ error: "update" }, 403);
 
   if (path === "mine" && request.method === "GET") {

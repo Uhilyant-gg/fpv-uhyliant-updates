@@ -31,6 +31,16 @@ class MemberHub:
     def own_key(self):
         return self.key
 
+    def direct_box(self):
+        import meet
+
+        return meet.hub_id_for(self.key, 'm' * 40)
+
+    def direct_proof(self):
+        from group_server import wg_node
+
+        return f'{wg_node(self.key)}.' + 'm' * 40  # which PC calls: its place and its mailbox secret
+
     def connect_group(self, wg):
         return True
 
@@ -51,6 +61,8 @@ class Station:
         self.group, self.hub = wg_runtime(folder, world.monkeypatch, self.account)
         if n:
             self.hub = self.group.wireguard_hub = MemberHub(n)
+        # the PC's own SSH key: with its mailbox it is what the station says of itself to its group
+        self.group.ssh_key = SimpleNamespace(public_line=lambda: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI' + 'K' * 43)
         self.group.cloud = CloudGroup(
             '',
             lambda: self.session,
@@ -101,6 +113,7 @@ class Station:
 @pytest.fixture
 def world(local_cloud, tmp_path, monkeypatch):
     client = GroupClient(local_cloud.url)
+    client.station = lambda: '0000000000.' + 'x' * 24  # a PC of the new kind (what it may read, the group decides)
     w = SimpleNamespace(url=local_cloud.url, folder=tmp_path, monkeypatch=monkeypatch, client=client, stations=[])
 
     def owner(name='a', callsign='Сокіл'):
@@ -120,7 +133,9 @@ def world(local_cloud, tmp_path, monkeypatch):
                 a.group.approve(request['requestId'])
             a.look()
 
-        s.group.cloud.joiner = lambda hub: CloudJoin(hub, s.group.cloud._client, lambda: s.session, approve)
+        s.group.cloud.joiner = lambda hub: CloudJoin(
+            hub, s.group.cloud._client, lambda: s.session, approve, station=s.group.cloud.this_station
+        )
         assert s.account.createAccount('member', callsign, name + '@example.com', '', a.group.inviteCode) == ''
         s.group.setUp(s.account.lastCreatedId, PASSWORD)
         assert s.account.server_info()['status'] == 'approved' and s.group.cloudRole == 'pilot'
@@ -130,7 +145,7 @@ def world(local_cloud, tmp_path, monkeypatch):
     def group_of(station, gid):
         """The group as this account sees it now, None when it is not in it."""
         try:
-            return client.read(station.session, gid)[1]
+            return station.group.cloud._client.read(station.session, gid)[1]  # as this PC: it says which one it is
         except cloud_api.CloudError as error:
             assert error.code == 'not found'
             return None
@@ -219,7 +234,11 @@ def test_the_owners_other_pc_never_calls_it_leaving(world):
     gid = a.gid
     second = Station(world, 'a2', a.session, 5)
     second.group.cloud.joiner = lambda hub: CloudJoin(
-        hub, second.group.cloud._client, lambda: a.session, lambda _seconds: a.look()
+        hub,
+        second.group.cloud._client,
+        lambda: a.session,
+        lambda _seconds: a.look(),
+        station=second.group.cloud.this_station,
     )
     assert second.account.createAccount('member', 'Сокіл', 'a@example.com', '', a.group.inviteCode) == ''
     second.group.setUp(second.account.lastCreatedId, PASSWORD)

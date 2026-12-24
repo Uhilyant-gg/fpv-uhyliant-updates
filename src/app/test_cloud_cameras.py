@@ -91,6 +91,7 @@ class Side:
             clock=lambda: self.now,
         )
         self.group.changed.connect(self.cameras.look)
+        says(self, {'owner': 1, 'pilot': 2}[self.who])  # which PC it is: the cloud gives a group only to its stations
         self.group.link(self.gid)
 
     def look(self):
@@ -108,6 +109,7 @@ class Side:
 @pytest.fixture
 def world(local_cloud, tmp_path):
     client = GroupClient(local_cloud.url)
+    client.station = lambda: '0000000000.' + 'x' * 24  # some PC of the new kind: what it may do, its account decides
     owner = new_account(client, local_cloud, 'owner@example.com')
     pilot = new_account(client, local_cloud, 'pilot@example.com')
     made = client.create(owner, 'Альфа', 'Сокіл')
@@ -236,6 +238,7 @@ def test_the_refusals_are_said_plainly_and_asked_again_only_later(world):
     two.look()
     assert two.take_sent() == ['camera'], 'another account\'s in the same group is seen without asking'
     beta = world.client.create(world.pilot, 'Бета', 'Грім')['id']
+    world.client.act(world.pilot, beta, 'station', {'node': NODES['pilot'], 'wgKey': WG['pilot'], 'name': 'ПК 2'})
     other = world.side('pilot', beta, 'beta')
     other.items = two.items
     other.look()
@@ -399,6 +402,7 @@ def test_the_confirmation_says_what_the_cloud_really_does(world):
     assert one.release.note_for('c1') == TEXT['leaves']
     # Refused as another account's, in a group that does not show whose it is.
     beta = world.client.create(world.pilot, 'Бета', 'Грім')['id']
+    world.client.act(world.pilot, beta, 'station', {'node': NODES['pilot'], 'wgKey': WG['pilot'], 'name': 'ПК 2'})
     other = world.side('pilot', beta, 'beta')
     other.items = [camera('x1', mac(1), 'Куплена')]
     other.look()
@@ -470,19 +474,17 @@ def camera_says(url, secret, wg, word):
     return box
 
 
-def test_the_stations_of_a_camera_come_from_the_cloud_once_every_station_knows_the_direct_tunnels(world):
-    one, two = world.side('owner'), world.side('pilot')
+def test_the_stations_of_a_camera_come_from_the_cloud(world):
+    """Every PC that reads the group said which one it is (its first read does it by itself), so the list is whole."""
+    one = world.side('owner')
     one.items = [camera('c1', mac(1), 'Ніс')]
     one.look()
-    two.look()
     wg, secret = 'C' * 43 + '=', 's' * 40
-    assert one.cameras.access_for('c1', wg, 'd' * 32) == {'state': 'wait'}, 'no station said it knows them yet'
+    alone = one.cameras.access_for('c1', wg, 'd' * 32)
+    assert alone['state'] == 'ok' and [s['node'] for s in alone['stations']] == [NODES['owner']]
     first_sig = one.cameras.access_sig('c1')
-    ssh_one = says(one, 1)
-    one.look()
-    assert one.cameras.access_for('c1', wg, 'd' * 32) == {'state': 'wait'}, 'the other PC is at work and is older'
-    assert one.group.group['direct'] == {'ready': False, 'waits': [NODES['pilot']]}
-    ssh_two = says(two, 2)
+    two = world.side('pilot')
+    ssh_one, ssh_two = says(one, 1), says(two, 2)
     two.look()
     one.look()
     assert one.cameras.access_sig('c1') != first_sig, 'the cameras are looked at again'
@@ -513,6 +515,46 @@ def test_the_stations_of_a_camera_come_from_the_cloud_once_every_station_knows_t
     # offline: nothing is given, nothing is written
     one.online = False
     assert one.cameras.access_for('c1', wg, box)['state'] == 'wait'
+
+
+def test_an_updated_pc_gets_back_into_its_group_by_itself(world):
+    """The cloud gives a group only to a PC that says which one it is. A PC that was in the group before that rule
+    says itself at its first read, with nothing typed; in a flight nothing is said."""
+    old = GroupClient(world.url)  # a station of the kind before: no word of which PC it is
+    with pytest.raises(cloud_api.CloudError) as refused:
+        old.read(world.pilot, world.gid)
+    assert refused.value.code == 'update'
+    assert old.mine(world.pilot), 'its account still sees that it is in the group'
+    two = world.side('pilot')
+    assert two.group.group.get('members'), 'read at its first look'
+    mine = next(s for m in two.group.group['members'] for s in m['stations'] if s['node'] == NODES['pilot'])
+    assert mine['meet'] and mine['ssh'], 'the cloud knows its mailbox and SSH key now'
+    # the same place said with another secret is another PC: nothing for it, and nothing changes
+    other = GroupClient(world.url)
+    other.station = lambda: f'{NODES["pilot"]}.' + 'z' * 40
+    with pytest.raises(cloud_api.CloudError) as refused:
+        other.read(world.pilot, world.gid)
+    assert (refused.value.code, refused.value.answer.get('state')) == ('station', 'other')
+    # … and a PC of the account that is not in the group is not put into it by a read
+    world.client.act(world.owner, world.gid, 'unstation', {'node': NODES['pilot']})
+    with pytest.raises(cloud_api.CloudError) as refused:
+        two.group._client.read(world.pilot, world.gid)
+    assert refused.value.code in ('station', 'barred')
+
+
+def test_a_station_that_left_the_group_is_said_once(world):
+    one = world.side('owner')
+    world.side('pilot').look()
+    one.look()
+    left = []
+    one.group.left.connect(lambda: left.append(1))
+    one.look()
+    assert left == []
+    world.client.act(world.owner, world.gid, 'unstation', {'node': NODES['pilot']})
+    one.look()
+    assert left == [1], 'the cameras this PC reaches are told now'
+    one.look()
+    assert left == [1]
 
 
 def test_a_station_in_no_group_is_alone_on_its_camera(world, tmp_path):

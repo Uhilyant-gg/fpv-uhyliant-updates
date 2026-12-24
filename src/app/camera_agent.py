@@ -219,6 +219,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     slot_label,
     parse_slots,
     join_command,
+    node_line,
     owner_command,
     ZONE_KIND,
     ZONE_OFF,
@@ -486,6 +487,7 @@ class CameraAgent(QObject):
         self._foreign: dict[str, str] = {}  # camera -> the other station whose agent runs there (never stopped by us)
         self._secret = None  # RESUME_SECRET, read once
         self._station_name = socket.gethostname()
+        self.station_node = None  # () -> this station's place in its group (startup_cameras)
         # One pilot for the group's stations (owner 2026-12-11, «А»): who steers, the offers and the takeovers.
         self.reports = None  # station_reports.StationReports (set by the station): every change goes to «Звіти»
         self.pilot_name = None  # callable: the account's name, shown to the other stations beside the station's
@@ -1889,6 +1891,7 @@ class CameraAgent(QObject):
             owner_id=self._me(),
             name=self._slot_name(),
             start=True,
+            node=self._node(),
         )
         session = session_text(conf, key, self._resume_secret(), self._station_name)
         boot = self._boot_for(device, link)
@@ -3563,6 +3566,13 @@ class CameraAgent(QObject):
         secret = self._resume_secret()
         return owner_of(secret) if secret else "0"
 
+    def _node(self) -> str:
+        """This station's place in its group ('' = none): the name the camera takes a station away by."""
+        try:
+            return str(self.station_node() or "") if self.station_node is not None else ""
+        except Exception:  # noqa: BLE001
+            return ""
+
     def _slot_name(self) -> str:
         person = ""
         try:
@@ -3599,13 +3609,13 @@ class CameraAgent(QObject):
         if me == "0" or self._busy:
             return  # no Credential Manager: no id of its own on the camera
         key = self._random(16)
-        name = self._slot_name()
+        name, node = self._slot_name(), self._node()
         self._busy = True
 
         def work():
             try:
                 with self._shell_for(host) as shell:
-                    code, _out = shell.run(join_command(me, key, name, start=True))
+                    code, _out = shell.run(join_command(me, key, name, start=True, node=node))
                 ok = code == 0
                 record["oldAgent"] = code == 3
             except Exception:  # noqa: BLE001 - the camera does not answer now: tried again later
@@ -4054,6 +4064,7 @@ class CameraAgent(QObject):
             hold_ms=self.hold_ms(),
             owner_id=self._me(),
             name=self._slot_name(),
+            node=self._node(),
         )
         return text, boot_digest(text), record
 

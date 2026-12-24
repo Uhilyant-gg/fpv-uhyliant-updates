@@ -550,11 +550,20 @@ def parse_slots(metrics: str) -> dict:
     }
 
 
-def join_command(owner_id: str, key: bytes, name: str, start: bool = False) -> str:
-    """A reader's key for the agent (KEYS_DIR, root only, read once and deleted by the agent). start: as config_text's."""
+def node_line(node: str) -> str:
+    """«node=<the station's place in its group>» for the agent, '' when it has none: the camera names a station it
+    takes away by it (uhwg take_away), so the agent can forget that station's controls key."""
+    import re
+
+    return f"node={node}\n" if re.fullmatch(r"[0-9a-f]{10}", str(node or "")) else ""
+
+
+def join_command(owner_id: str, key: bytes, name: str, start: bool = False, node: str = "") -> str:
+    """A reader's key for the agent (KEYS_DIR, root only, read once and deleted by the agent). start: as config_text's;
+    node: see node_line."""
     import shlex
 
-    text = f"id={owner_id}\nkey={key.hex()}\nname={name}\n" + ("start=1\n" if start else "")
+    text = f"id={owner_id}\nkey={key.hex()}\nname={name}\n" + ("start=1\n" if start else "") + node_line(node)
     path = f"{KEYS_DIR}/{owner_id}"
     return (
         f"[ -d {KEYS_DIR} ] || exit 3; umask 077; printf %s {shlex.quote(text)} > {path}.tmp && mv -f {path}.tmp {path}"
@@ -1058,6 +1067,7 @@ def config_text(
     owner_id: str = "",
     name: str = "",
     start: bool = False,
+    node: str = "",
 ) -> str:
     """The agent's config. start: this station knows «a key of its own per start» (start_key); the station always says
     so (camera_agent.py, boot_text), an older agent skips the line. link: the flight controller's port (read on the station's request; written only with
@@ -1072,6 +1082,7 @@ def config_text(
     lines = [f"udp={UDP_PORT}", f"key={key.hex()}", f"control={mode}"] + (["start=1"] if start else [])
     if owner_id:  # the starting station = the first pilot (group stations, owner 2026-12-11)
         lines += [f"id={owner_id}", f"name={''.join(c for c in name if c not in chr(10) + chr(13))[:60]}"]
+        lines += [node_line(node).strip()] if node_line(node) else []
     if link:
         lines += [
             f"port={link['port']}",
