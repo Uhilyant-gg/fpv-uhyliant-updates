@@ -524,24 +524,16 @@ class GroupRuntime(QObject):
     def _cloud_hub_moved(self, have):
         """The server's addresses as the group's cloud has them now (the server says them there at every move): the
         ones this station was never told are learned, so a server that moved while this station was off is found
-        (audit 2.1.48). The tunnel is pointed at one only while the server is silent, on the ground; a server that
-        answers keeps its address, and in flight the usual change after silence (_on_pinged) has them next in turn."""
+        (audit 2.1.48). The tunnel is pointed at one at once only while the server was not heard yet (the program
+        just started), on the ground; otherwise it is next in turn for the usual change after three missed checks
+        (_hub_points_learned): one missed check or a flight never turns a tunnel that may be working."""
         import wireguard_hub as _wh
 
         told = (self.cloud.group or {}).get('hub') or {}
         if not have.get('hubKey') or told.get('key') != have.get('hubKey'):
             return
-        known = [str(p) for p in have.get('endpoints') or []]
-        fresh = [str(p) for p in told.get('endpoints') or [] if _wh.ENDPOINT.fullmatch(str(p)) and str(p) not in known]
-        if not fresh:
-            return
-        wg = dict(have, endpoints=(fresh[:4] + known)[:8])
-        current = have.get('endpoint') if have.get('endpoint') in known else (known[0] if known else '')
-        busy = self._account.inFlight or bool(getattr(self._devices, 'activeId', ''))
-        turn = not busy and (self._ping_ms < 0 or not current)  # silent, or not heard yet (the program just started)
-        wg['endpoint'] = fresh[0] if turn else current
-        self._account.update_server(wg=wg)
-        if turn:
+        fresh = [str(p) for p in told.get('endpoints') or [] if _wh.ENDPOINT.fullmatch(str(p))]
+        if self._hub_points_learned(have, fresh, self._ping_ms == -1):
             self._wg_fails = 0
             self.wireguard_hub.checkReach()
 
@@ -554,7 +546,7 @@ class GroupRuntime(QObject):
             return
         self._cloud_hub_moved(have)
         have = dict(self._account.server_info().get('wg') or {})
-        if self._account.inFlight or getattr(self._devices, 'activeId', '') or self._moving:
+        if self._in_air() or getattr(self._devices, 'activeId', '') or self._moving:
             return
         account_id, group = self._account.activeId, self.cloud.group
         stations = [s for m in group.get('members') or [] for s in m.get('stations') or []]

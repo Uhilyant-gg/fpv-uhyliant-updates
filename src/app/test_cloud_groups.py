@@ -467,33 +467,37 @@ def test_a_member_finds_the_server_that_moved_while_they_were_apart_from_the_gro
     group['hub']['endpoints'] = [new]
     runtime.cloud.refresh()
     assert runtime.wireguard_hub_endpoint() == new and checks == [1]
-    # the server answers at the old address and has one more: learned, the working one stays
+    # the server answers at an address this station knows and has one more: learned NEXT in turn, the working one stays
+    two = '[2001:db8::5]:51847'
+    both = dict(wg, endpoints=[old, two])
+    runtime._ping_ms = 12
+    group['hub']['endpoints'] = [old, two]
+    account.update_server_for(account.activeId, wg=dict(both))
+    del checks[:]
+    group['hub']['endpoints'] = [new, old, two]
+    runtime.cloud.refresh()
+    assert account.server_info()['wg']['endpoints'] == [old, new, two] and runtime.wireguard_hub_endpoint() == old
+    assert checks == []
+    # one missed check is not silence, and a drone that is armed is flown: learned, not turned (review 6)
+    for held in ('missed once', 'in flight', 'armed'):
+        group['hub']['endpoints'] = [old, two]
+        account.update_server_for(account.activeId, wg=dict(both))
+        runtime._ping_ms = -2 if held == 'missed once' else -1
+        account.setInFlight(held == 'in flight')
+        account.droneArmed = lambda held=held: held == 'armed'
+        del checks[:]
+        group['hub']['endpoints'] = [new]
+        runtime.cloud.refresh()
+        assert runtime.wireguard_hub_endpoint() == old and checks == [], held
+        assert account.server_info()['wg']['endpoints'] == [old, new, two], held
+        for _ in range(3):  # the usual change after three missed checks has the learned address next in turn
+            runtime._on_pinged(-2)
+        assert runtime.wireguard_hub_endpoint() == new and checks == [1], held
+    account.setInFlight(False)
+    account.droneArmed = lambda: False
     runtime._ping_ms = 12
     group['hub']['endpoints'] = [old]
-    account.update_server_for(account.activeId, wg=dict(wg))
     del checks[:]
-    group['hub']['endpoints'] = [new, old]
-    runtime.cloud.refresh()
-    assert account.server_info()['wg']['endpoints'] == [new, old] and runtime.wireguard_hub_endpoint() == old
-    assert checks == []
-    # the server is silent at the address this station knew, and the cloud names another: dialled at once
-    account.update_server_for(account.activeId, wg=dict(wg))
-    runtime._ping_ms = -2
-    group['hub']['endpoints'] = [new]
-    account.setInFlight(True)
-    runtime.cloud.refresh()
-    assert runtime.wireguard_hub_endpoint() == old and checks == [], 'in flight the tunnel is not turned by the cloud'
-    assert account.server_info()['wg']['endpoints'] == [new, old], 'only learned'
-    for _ in range(3):  # the usual change after silence has the learned address next in turn, in flight too
-        runtime._on_pinged(-2)
-    assert runtime.wireguard_hub_endpoint() == new and checks == [1]
-    account.setInFlight(False)
-    del checks[:]
-    account.update_server_for(account.activeId, wg=dict(wg))  # (the change of the record is a look by itself)
-    assert account.server_info()['wg']['endpoints'] == [new, old] and runtime.wireguard_hub_endpoint() == new
-    assert checks == [1], 'on the ground, the server silent: the tunnel is pointed at it at once'
-    runtime._cloud_place()
-    assert checks == [1], 'once'
     # another server's key is not this station's server: its addresses are not taken
     group['hub'] = {'node': '0000000009', 'key': twh.key(77), 'endpoints': ['192.0.2.1:51847']}
     account.update_server_for(account.activeId, wg=dict(wg))

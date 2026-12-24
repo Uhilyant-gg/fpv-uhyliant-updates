@@ -408,6 +408,7 @@ def build(rt):
         d,
         DATA / 'camera-release.json',
         group=lambda: group.cloud.group,
+        proof=lambda: group.cloud.proof() if callable(getattr(group.cloud, 'proof', None)) else '',
     )
     camera_reflash.cloud_release = camera_release
     rt.camera_flash.cloud_release = camera_release

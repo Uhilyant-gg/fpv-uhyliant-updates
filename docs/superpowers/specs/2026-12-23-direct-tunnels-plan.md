@@ -379,9 +379,16 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
   prepared it again.
 - The table's further rows run on the camera's real scripts too: `test_camera_list_real.py`, the tests after the table.
 - A member's station learns the server's addresses from the group's cloud too (the server says them there at every
-  move): a server that moved while the member's program was closed is found at its start. The tunnel is pointed at a
-  learned address only while the server is silent and the station is on the ground; in flight the usual change after
-  silence has it next in turn (audit 2.1.48, S10; the look into the rendezvous of PR 4 stays for groups with no cloud).
+  move): a server that moved while the member's program was closed is found at its start. A learned address is next in
+  turn after the one in use; the tunnel is pointed at it at once only when the server was not heard yet (the program
+  just started) and the station is on the ground. One missed check, a flight or an armed drone never turn the tunnel:
+  the usual change after three missed checks does. The same for an address found in the rendezvous (PR 4) while flying
+  (audit 2.1.48, S10; review 6).
+- While a PC of an account is taken out of the group and the account has not closed its other sessions («Вийти на
+  всіх інших ПК»), leaving the group and taking the account's camera out of it need a PC that proves itself or the
+  password just typed, like the owner's acts. With no PC taken out nothing is asked.
+- A PC taken out under the cloud of a station before the tunnels has its line in «Доступ забрано» too: «ще
+  відкривається ключем вашого акаунта» until «Вийти на всіх інших ПК» was done after the update.
 - A WireGuard set up by a station before the direct tunnels is set up again once (one «Так» of Windows): its scripts
   know no end of the PC's own. The rule of 2.1.52 for versions that work the same stays (`COMPATIBLE_VERSIONS`).
 
