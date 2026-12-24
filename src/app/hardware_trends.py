@@ -24,7 +24,7 @@ WARN_AFTER_S = 300.0  # warn when the limit is this close (5 min)
 CLEAR_AFTER_S = 420.0
 TEMP_HOT_C = 90.0  # HardwareCheck: from 90 °C the camera may slow down or restart
 TEMP_MIN_RISE = 0.5  # °C a minute: slower is no trend
-CELL_LOW_V = 3.3  # HardwareCheck: below 3.3 V a cell is red
+CELL_LOW_V = 3.5  # the default of the warning threshold (flight_alerts); the station gives the one in force
 CELL_MIN_FALL = 0.02  # V a minute
 HISTORY_S = 900  # the charts of the window: the last 15 minutes
 HISTORY_STEP_S = 5  # a chart point = this many seconds (180 points)
@@ -134,9 +134,12 @@ def temp_warning(trend: Trend) -> str:
     return "" if eta is None else f"камера гріється: {minutes_text(eta)} буде перегріта ({round(TEMP_HOT_C)} °C)"
 
 
-def cell_warning(trend: Trend) -> str:
-    eta = trend.judge(CELL_LOW_V, False, CELL_MIN_FALL)
-    limit = f"{CELL_LOW_V:.1f}".replace(".", ",")
+def cell_warning(trend: Trend, low: float = CELL_LOW_V) -> str:
+    if low <= 0:  # the pilot switched the battery warning off
+        trend.warning = False
+        return ""
+    eta = trend.judge(low, False, CELL_MIN_FALL)
+    limit = f"{low:.2f}".rstrip("0").rstrip(".").replace(".", ",")
     return "" if eta is None else f"батарея сідає: {minutes_text(eta)} буде {limit} В на банку"
 
 
@@ -159,8 +162,16 @@ class HardwareTrends(QObject):
     changed = Signal()
     historyChanged = Signal()
 
-    def __init__(self, camera_temp=lambda: None, telemetry=lambda: {}, clock=time.monotonic, timer=True):
+    def __init__(
+        self,
+        camera_temp=lambda: None,
+        telemetry=lambda: {},
+        clock=time.monotonic,
+        timer=True,
+        cell_low=lambda: CELL_LOW_V,
+    ):
         super().__init__()
+        self._cell_low = cell_low  # () -> the battery message's own threshold (V a cell, 0 = off)
         self._camera_temp, self._telemetry, self._clock = camera_temp, telemetry, clock
         self.temp, self.cell = Trend(), Trend()
         self._warnings = {"temp": "", "cell": ""}
@@ -193,7 +204,7 @@ class HardwareTrends(QObject):
             self.cell.clear()
         else:
             self.cell.add(now, cell)
-        self._warnings = {"temp": temp_warning(self.temp), "cell": cell_warning(self.cell)}
+        self._warnings = {"temp": temp_warning(self.temp), "cell": cell_warning(self.cell, self._cell_low())}
         self._hist["temp"].append(temp)
         self._hist["cell"].append(cell)
         self._hist["volts"].append(self._pack_volts())

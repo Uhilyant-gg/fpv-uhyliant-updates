@@ -10,6 +10,7 @@ never stored.
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
@@ -453,7 +454,11 @@ class GroupRuntime(QObject):
     def _path_for(self, account_id):
         if self._state_path is not None and account_id == self._account.activeId:
             return self._state_path
-        return app_paths.account_data(account_id) / 'group-server.json'
+        # Beside the registry this runtime works with, never always the station's own folder: every test run left stray
+        # account folders in the owner's real data (2026-12-24).
+        registry = getattr(self._account, '_path', None)
+        base = Path(registry).parent if registry else None
+        return app_paths.account_data(account_id, base) / 'group-server.json'
 
     def _one_shot(self, ms, slot):
         timer = QTimer(self)

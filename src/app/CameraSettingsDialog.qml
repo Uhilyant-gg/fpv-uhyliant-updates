@@ -153,7 +153,7 @@ Popup {
  // A click outside or Esc closes it (owner 2.1.14; the name is saved on close), not while «Перезавантажити / Видалити?»
  // waits: only its buttons then.
  focus: true
- closePolicy: confirmReboot || confirmArchive ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
+ closePolicy: confirmReboot || confirmArchive || confirmStock ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
  padding: 13
  width: Math.min(540, parent ? parent.width - 40 : 540)
  height: Math.min(implicitHeight, parent ? parent.height - 40 : implicitHeight)
@@ -169,6 +169,7 @@ Popup {
   error = ""
   confirmReboot = false
   confirmArchive = false
+  confirmStock = false  // asked for another camera
   confirmAllow = ""; confirmBroken = ""
   openKinds = []
   focusedKind = ""
@@ -190,6 +191,22 @@ Popup {
  function showLinks() {
   var y = linksSection.mapToItem(settingsColumn, 0, 0).y - 8
   settingsScroll.contentY = Math.max(0, Math.min(y, settingsScroll.contentHeight - settingsScroll.height))
+ }
+ // A question opened by a button further down or up: straight into view, with its «Так / Скасувати».
+ function showAsk(item) { askTimer.item = item; askTimer.restart() }
+ // After the layout has placed the question.
+ Timer {
+  id: askTimer
+  property Item item: null
+  interval: 60
+  onTriggered: {
+   if (!item || !item.visible) return
+   var y = item.mapToItem(settingsColumn, 0, 0).y
+   var top = settingsScroll.contentY, end = Math.max(0, settingsScroll.contentHeight - settingsScroll.height)
+   if (y < top) top = y - 8
+   else if (y + item.height > top + settingsScroll.height) top = y + item.height - settingsScroll.height + 8
+   settingsScroll.contentY = Math.max(0, Math.min(top, end))
+  }
  }
  function showUpdate() {
   var y = firmwareRow.mapToItem(settingsColumn, 0, 0).y - 8
@@ -414,6 +431,7 @@ Popup {
   VerdictCard {
    objectName: "cameraArchiveRow"
    visible: root.confirmArchive
+   onVisibleChanged: if (visible) root.showAsk(this)
    level: "warn"
    title: "Камера зникне з головного екрана. Повернути її можна в архіві. Прибрати?"
    RowLayout {
@@ -659,7 +677,7 @@ Popup {
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 2; color: theme.winBorder }
   PlainText { visible: root.flyingBy !== ""; text: "Зараз на цій камері летить " + root.flyingBy + ": обслуговування — лише на землі."; color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   RowLayout {
-   visible: !root.confirmReboot
+   visible: !root.confirmReboot && !root.confirmStock
    Layout.fillWidth: true
    spacing: 6
    WindowButton {
@@ -688,6 +706,7 @@ Popup {
   }
   VerdictCard {
    objectName: "cameraRestoreStockAsk"
+   onVisibleChanged: if (visible) root.showAsk(this)
    visible: root.confirmStock
    level: "warn"
    title: "Повернути стандартну прошивку OpenIPC?"
@@ -726,6 +745,7 @@ Popup {
   }
   VerdictCard {
    objectName: "cameraRebootRow"
+   onVisibleChanged: if (visible) root.showAsk(this)
    visible: root.confirmReboot
    level: "warn"
    title: "Відео зникне приблизно на хвилину. Перезапустити?"

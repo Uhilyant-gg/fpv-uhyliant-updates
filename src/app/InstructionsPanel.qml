@@ -55,12 +55,18 @@ Item {
  property string openKey: ""
  property int openStep: 0
  function openGuide(key, step) { openStep = step || 0; openKey = key }
- function scrollToItem(item) {
-  Qt.callLater(function() {
+ function scrollToItem(item) { scrollTimer.item = item; scrollTimer.restart() }
+ // After the layout has folded one guide and unfolded the other.
+ Timer {
+  id: scrollTimer
+  property Item item: null
+  interval: 60
+  onTriggered: {
+   if (!item) return
    var flick = scroll.contentItem
    var y = item.mapToItem(flick.contentItem, 0, 0).y
    flick.contentY = Math.max(0, Math.min(y - 24, flick.contentHeight - flick.height))
-  })
+  }
  }
 
  component Step: RowLayout {
@@ -136,6 +142,9 @@ Item {
   property string summary: ""
   property color summaryColor: theme.textDim
   readonly property bool open: root.openKey === key
+  // Opened with no step to jump to: its title comes into view (it may stand below the window's edge).
+  onOpenChanged: if (open && root.openStep === 0) root.scrollToItem(guide)
+  Component.onCompleted: if (open && root.openStep === 0) root.scrollToItem(guide)
   default property alias content: guideBody.data
   Layout.fillWidth: true
   spacing: 10
