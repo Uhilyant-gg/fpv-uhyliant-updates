@@ -63,7 +63,13 @@ SWITCH_FOR = {
 }
 FAILSAFE_MODES = {"FAILSAFE", "!FS!", "FS"}
 # The pilot switches these on himself as well: said as what happens, never as a failsafe.
-RETURN_MODES = {"RTL", "SMART_RTL", "RTH", "GPS RESCUE", "GPS_RESCUE"}
+# The one list with the OSD's «ДОДОМУ» (OsdOverlay.modeWords; test_flight_modes.py keeps the two the same).
+RETURN_MODES = {
+    *("RTL", "SMART_RTL", "SMARTRTL", "AUTO_RTL", "QRTL"),  # ArduPilot: copter, plane, rover, VTOL
+    *("RTH", "WRTH"),  # INAV; WRTH = the return at the end of a mission
+    *("GPS RESCUE", "GPS_RESCUE", "RESC"),  # Betaflight
+    *("RTGS", "RETURN"),  # PX4
+}
 EMPTY_PCT = 10  # this little left in flight is red («Обладнання»'s own rule too)
 CAMERA_WARM_C = camera_temp.WARM_C  # owner, 2026-12-06: amber from 80 °C
 CAMERA_HOT_C = camera_temp.HOT_C  # red from 90 °C
