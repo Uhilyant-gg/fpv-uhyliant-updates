@@ -882,11 +882,13 @@ class CameraPreparation(QObject):
 
     # --- WireGuard (our firmware only) -----------------------------------------------------------------
     def _link_steps(self, session, device_id) -> dict:
-        """The camera's tunnel and who may come in: the hub's part, then the stations (direct tunnels). A camera or a
-        group that is not there yet keeps the way before: the group's SSH keys and the camera's pass."""
+        """The camera's tunnel and who may come in: the hub's part, then the stations (direct tunnels). Only a camera
+        whose firmware has no station lists, and a station with no cloud group, keep the way before (the group's SSH
+        keys, the camera's pass). A camera that has them is never written the way before, also when its list could
+        not be written now (the cloud silent, armed, this station not in the list): it keeps what it holds."""
         wireguard = self._wireguard_step(session, device_id)
         peers = self._peers_step(session, device_id)
-        if peers.get("state") in ("ok", "same", "unkept"):
+        if peers.get("state") not in ("old", "no-hub", "hub"):
             return {"wireguard": wireguard, "keys": "direct", "cloudPass": {"state": "direct"}, "peers": peers}
         return {
             "wireguard": wireguard,
