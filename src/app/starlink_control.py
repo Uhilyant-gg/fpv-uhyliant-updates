@@ -172,9 +172,9 @@ class StarlinkControl(QObject):
         rows = [
             {
                 "key": "reboot",
-                "title": "Перезавантажити антену",
+                "title": "Перезапустити антену",
                 "kind": "button",
-                "button": "Перезавантажити",
+                "button": "Перезапустити",
                 "risky": True,
                 "state": "",
             },
@@ -251,9 +251,9 @@ class StarlinkControl(QObject):
                 rows.append(
                     {
                         "key": "routerReboot",
-                        "title": "Перезавантажити роутер Starlink",
+                        "title": "Перезапустити роутер Starlink",
                         "kind": "button",
-                        "button": "Перезавантажити",
+                        "button": "Перезапустити",
                         "risky": True,
                         "state": "",
                         "router": True,
@@ -282,21 +282,21 @@ class StarlinkControl(QObject):
         drone_dish = side in ("drone", "same")
         if key == "reboot":
             return {
-                "title": f"Перезавантажити {SIDE_WHAT.get(side, '')}?",
+                "title": f"Перезапустити {SIDE_WHAT.get(side, '')}?",
                 "text": "Антена перезапуститься: 1–2 хв без зв’язку."
                 + (" Дрон піде у failsafe." if drone_dish else " Відео й керування дроном через інтернет зникнуть.")
                 + pc,
                 "risky": True,
-                "button": "Перезавантажити",
+                "button": "Перезапустити",
             }
         if key == "routerReboot":
             return {
-                "title": f"Перезавантажити {ROUTER_NAME.get(side, 'роутер')}?",
+                "title": f"Перезапустити {ROUTER_NAME.get(side, 'роутер')}?",
                 "text": "Роутер перезапуститься: 1–2 хв без зв’язку через нього."
                 + (" Дрон піде у failsafe." if drone_dish else " Відео й керування дроном через інтернет зникнуть.")
                 + pc,
                 "risky": True,
-                "button": "Перезавантажити",
+                "button": "Перезапустити",
             }
         if key == "rf" and bool(value):
             back = (

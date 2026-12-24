@@ -876,9 +876,9 @@ class FcLinkRuntime(QObject):
         if self._state == "searching":
             return "шукаю польотник на портах камери…"
         if self._reader_link() is not None and not link:
-            return "чекаю дані від агента камери (керує інша станція)"
+            return "чекаю дані від камери (керує інша станція)"
         if self._state == "streaming" and link:
-            return "дані надходять · " + link_text(link) + (" · через агента камери" if self._via_agent else "")
+            return "дані надходять · " + link_text(link) + (" · через камеру" if self._via_agent else "")
         if self._state == "waiting" and link:
             return "чекаю дані · " + link_text(link)
         if link:
@@ -933,12 +933,11 @@ class FcLinkRuntime(QObject):
             parts.append(f"приймач CRSF: {link['rc']['port'].replace('/dev/', '')}")
         text = " · ".join(parts)
         if live and self._state == "streaming":
-            return {"text": text + " ✓" + (" · через агента камери" if self._via_agent else ""), "ok": True}
+            return {"text": text + " ✓" + (" · через камеру" if self._via_agent else ""), "ok": True}
         if live and self._state == "waiting":
             if scan:
                 return {
-                    "text": text + " · даних немає: підключили інший польотник? Перезапустіть камеру, щоб вона його"
-                    " знайшла",
+                    "text": text + " · даних немає: можливо, підключено інший польотник",
                     "ok": None,
                 }
             return {"text": text + " · чекаю дані", "ok": None}
@@ -962,8 +961,8 @@ class FcLinkRuntime(QObject):
         base = f"{link['detail']} ({link['protocol']})" if link.get("detail") else link["protocol"]
         rest = line["text"][len(" · ".join([base] + parts)) :]
         tech = " · ".join(parts)
-        if "через агента" in rest:
-            tech += " · через агента камери"
+        if "через камеру" in rest:
+            tech += " · через камеру"
         if rest.startswith(" ✓"):
             note = "працює"
         elif rest.startswith(" · даних немає") or rest.startswith(" · чекаю дані"):

@@ -5,6 +5,7 @@ down. Any drone: the controller's ARM switch may be on any channel (or unknown),
 import time
 from pathlib import Path
 
+from arm_block import ArmHold
 import camera_agent as ca
 from control_notice import ControlNotice
 from test_camera_agent import make
@@ -72,7 +73,7 @@ def test_a_controller_that_does_not_take_the_channels_is_told_as_well(tmp_path):
     agent._ask_status()
     assert agent.enabled
     agent._judge.verdict = False
-    assert agent.controlOff["level"] == "warn" and "не бере канали" in agent.controlOff["text"]
+    assert agent.controlOff["level"] == "bad" and agent.controlOff["text"] == "Дрон не слухає пульт"
 
 
 def test_the_controls_wait_a_moment_for_the_controllers_switches(tmp_path):
@@ -295,3 +296,19 @@ def test_the_message_line_says_it_with_an_event_and_a_black_box_note(tmp_path):
         notice.tick()
         now[0] += 60
     assert notice.message["text"] == "Керування вимкнено"
+
+
+def test_an_arm_switch_still_held_after_the_ban_is_over_is_told(tmp_path):
+    """Row 28: the picture is back, the ban is gone, the switch still goes out off until the pilot lowers his own."""
+    agent, *_ = flight(tmp_path)
+    actions = agent._actions
+    actions.channels[4] = 1000
+    agent._ask_status()
+    assert agent.enabled and agent.controlOff == {}
+    reason = [""]
+    hold = agent.arm_hold = ArmHold(lambda: reason[0])
+    hold.holding, reason[0] = True, "відео втрачено"
+    assert agent.controlOff == {}, "while the ban stands, its own message tells it"
+    reason[0] = ""
+    off = agent.controlOff
+    assert (off["key"], off["level"]) == ("held", "warn") and "ARM" in off["text"], off

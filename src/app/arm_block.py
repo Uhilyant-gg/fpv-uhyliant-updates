@@ -23,7 +23,7 @@ from preflight_check import problems as _preflight_problems
 
 ARM_LOW = 1000  # where a held switch goes when that is outside its arming range (the usual case)
 EVERY_MS = 500
-RESTARTING = "камера перезавантажується"
+RESTARTING = "камера перезапускається"
 # ArduPilot's rudder arming (ARMING_RUDDER ≥ 1) needs the yaw stick over 4000 of 4500 (≈1945 µs on 1000…2000 with its
 # dead zone) for 2 s. While «Заборона арму» holds a drone KNOWN disarmed, the yaw goes out no further than this: 60 % of
 # its travel, far from the gesture whatever the radio's end points; a disarmed drone does nothing with its yaw.
@@ -118,7 +118,7 @@ def checklist(
         items.append(
             (
                 "armrudder",
-                "Арм стіком",
+                "ARM стіком",
                 "warn",
                 "ARMING_RUDDER: польотник армиться стіком; під час «ARM заборонено» станція не дає стіку дійти до "
                 "арму, лише коли керування йде через станцію",
@@ -287,6 +287,11 @@ class ArmHold:
     def unknown(self) -> bool:
         return not self._targets
 
+    @property
+    def stuck(self) -> bool:
+        """Held with no reason left: only the pilot's own switch going off ends it."""
+        return self.holding and not self._reason()
+
     def apply(self, channels, armed, switches=None, rudder=None, may_start=True):
         """``rudder``: telemetry's rudderArm (None = not given now: the last one stands; {} = rudder arming off)."""
         channels = list(channels)
@@ -373,14 +378,14 @@ def handover_why(mine, flying, switches, armed, take=False, throttle=THROTTLE, d
         if flying is not None and ch < len(flying):
             should = _in(flying[ch], ranges)
         elif armed is None:
-            return "Немає даних польотника: не видно, чи дрон заармлено. Зачекайте даних."
+            return "Немає даних польотника: не видно, чи увімкнені мотори. Зачекайте даних."
         else:
             should = bool(armed)
         if on and not should:
-            return f"Тумблер ARM (канал {ch + 1}) на вашому пульті увімкнено, а дрон не заармлено: вимкніть його."
+            return f"Тумблер ARM (канал {ch + 1}) на вашому пульті увімкнено, а мотори вимкнені: вимкніть його."
         if should and not on:
             return (
-                f"Тумблер ARM (канал {ch + 1}) на вашому пульті вимкнено, а дрон заармлено: увімкніть ARM, інакше дрон "
+                f"Тумблер ARM (канал {ch + 1}) на вашому пульті вимкнено, а мотори увімкнені: увімкніть ARM, інакше дрон "
                 "вимкне мотори в повітрі."
             )
     if flying is None:
