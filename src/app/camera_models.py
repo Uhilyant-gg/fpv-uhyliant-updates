@@ -137,7 +137,7 @@ def refusal(chip, sensors) -> str:
         return f"Станція не змогла визначити сенсор камери. {NOTHING} З чужим сенсором камера лишилася б без відео."
     if len(sensors) > 1:
         named = " і ".join(sorted(s.upper() for s in sensors))
-        return f"Камера називає різні сенсори: {named}. {NOTHING} Перезапустіть камеру й спробуйте ще раз."
+        return f"Камера називає різні сенсори: {named}. {NOTHING}"
     sensor = next(iter(sensors))
     if not any(m.chip == chip and m.sensor == sensor for m in supported()):
         ours = ", ".join(m.sensor.upper() for m in supported() if m.chip == chip)
