@@ -1335,126 +1335,18 @@ ApplicationWindow {
                         font.pixelSize: 12
                     }
                 }
-                // What a recording of the flight screen shows: the video, and if chosen the station's OSD and the
-                // additional windows. It lies under everything (never seen) and is grabbed at the chosen rate;
-                // banners, menus and buttons are not in it.
-                Item {
+                // What a recording of the flight screen shows (RecordComposite.qml); it lies under everything, never seen.
+                RecordComposite {
                     id: recordComposite
                     objectName: "recordComposite"
                     anchors.fill: parent
                     z: -3
-                    // Recording and broadcasting share one composed picture: the video, and if chosen the
-                    // station's OSD and the additional windows.
-                    readonly property bool dvrWants: dvrRuntime.recording && dvrRuntime.composed
-                    readonly property bool broadcastWants: broadcastRuntime.needsFrames
-                    // The pilot's choice: the main stream with the OSD, or everything with all the video windows.
-                    readonly property bool bOsd: broadcastWants && broadcastRuntime.withOsd
-                    readonly property bool bWindows: broadcastWants && broadcastRuntime.withWindows
-                    visible: dvrWants || broadcastWants
-                    property bool grabbing: false
-                    Rectangle {
-                        anchors.fill: parent
-                        color: "black"
-                    }
-                    // A copy of an item leaves out the item's own effect: «Антитуман» and «Чіткість відео» are put on again.
-                    // Swapped into a window (Shift+U, ⇄) on the screen, the recording and the broadcast keep the main
-                    // video full size (owner 2026-12-16): what they carry never follows the swap.
-                    ShaderEffectSource {
-                        sourceItem: videoOut
-                        live: true
-                        x: videoOut.box ? 0 : videoOut.x
-                        y: videoOut.box ? 0 : videoOut.y
-                        width: videoOut.box ? recordComposite.width : videoOut.width
-                        height: videoOut.box ? recordComposite.height : videoOut.height
-                        textureSize: Qt.size(width, height)
-                        z: videoOut.box ? 0 : videoOut.z
-                        layer.enabled: extraWindows.mainDisplay.antifog === true || station.videoSharpen === true
-                        layer.effect: PictureEffect {
-                            settings: extraWindows.mainDisplay
-                        }
-                    }
-                    Repeater {
-                        model: 3
-                        ShaderEffectSource {
-                            readonly property Item win: extraRepeater.count > index ? extraRepeater.itemAt(index) : null
-                            // the USB camera's window on air only when chosen (owner decision C: «основне + тепловізор»)
-                            readonly property bool second: win !== null && (win.win || {}).streamKind === "thermal"
-                            visible: (recordComposite.dvrWants && dvrRuntime.recordWindows && win !== null && win.visible) || (recordComposite.broadcastWants && win !== null && win.visible && (second ? broadcastRuntime.withSecond : recordComposite.bWindows))
-                            sourceItem: visible ? win : null
-                            live: true
-                            x: win ? win.x : 0
-                            y: win ? win.y : 0
-                            width: win ? win.width : 0
-                            height: win ? win.height : 0
-                            z: win ? win.z : 0
-                            // Its picture is on the big screen (swapped): in the recording it stays in the window's place.
-                            ShaderEffectSource {
-                                visible: parent.visible && parent.win !== null && parent.win.shownAsMain && parent.win.videoItem !== null
-                                sourceItem: visible ? parent.win.videoItem : null
-                                live: true
-                                x: visible ? parent.win.windowRect.x : 0
-                                y: visible ? parent.win.windowRect.y : 0
-                                width: visible ? parent.win.windowRect.width : 0
-                                height: visible ? parent.win.windowRect.height : 0
-                            }
-                        }
-                    }
-                    ShaderEffectSource {
-                        visible: (recordComposite.dvrWants && dvrRuntime.recordOsd && flightOsd.visible && !w.osdMoving) || (recordComposite.bOsd && flightOsd.visible && !w.osdMoving)
-                        sourceItem: visible ? flightOsd : null
-                        live: true
-                        x: flightOsd.x
-                        y: flightOsd.y
-                        width: flightOsd.width
-                        height: flightOsd.height
-                        z: flightOsd.z
-                    }
-                    // The station's logo (owner 2026-12-09): in the recording and / or the broadcast, as the pilot chose;
-                    // the same place and size as on the screen.
-                    readonly property bool logoDvr: dvrWants && screenLogo.present && osdLogo.inRecording
-                    readonly property bool logoBroadcast: broadcastWants && screenLogo.present && osdLogo.inBroadcast
-                    // Both run and only one wants the logo: two pictures a tick, «dvr» then «broadcast».
-                    property string logoFor: ""
-                    OsdLogo {
-                        objectName: "recordLogo"
-                        follow: screenLogo
-                        z: 60
-                        visible: recordComposite.logoFor === "dvr" ? recordComposite.logoDvr : (recordComposite.logoFor === "broadcast" ? recordComposite.logoBroadcast : (recordComposite.logoDvr || recordComposite.logoBroadcast))
-                    }
-                    function grabFor(target, after) {
-                        logoFor = target;
-                        if (!recordComposite.grabToImage(function (result) {
-                            if (target !== "broadcast" && recordComposite.dvrWants)
-                                dvrRuntime.pushImage(result.image);
-                            if (target !== "dvr" && recordComposite.broadcastWants)
-                                broadcastRuntime.pushImage(result.image);
-                            if (after)
-                                after();
-                            else {
-                                recordComposite.logoFor = "";
-                                recordComposite.grabbing = false;
-                            }
-                        })) {
-                            logoFor = "";
-                            grabbing = false;
-                        }
-                    }
-                    Timer {
-                        interval: Math.max(15, Math.round(1000 / Math.max(recordComposite.dvrWants ? dvrRuntime.composeFps : 0, recordComposite.broadcastWants ? broadcastRuntime.composeFps : 0, 1)))
-                        repeat: true
-                        running: recordComposite.visible
-                        onTriggered: {
-                            if (recordComposite.grabbing || recordComposite.width < 2)
-                                return;
-                            recordComposite.grabbing = true;
-                            if (recordComposite.dvrWants && recordComposite.broadcastWants && recordComposite.logoDvr !== recordComposite.logoBroadcast)
-                                recordComposite.grabFor("dvr", function () {
-                                    recordComposite.grabFor("broadcast", null);
-                                });
-                            else
-                                recordComposite.grabFor("", null);
-                        }
-                    }
+                    mainVideo: videoOut
+                    mainFill: w.videoFill
+                    windows: extraRepeater
+                    osd: flightOsd
+                    osdMoving: w.osdMoving
+                    logo: screenLogo
                 }
                 VideoOutput {
                     id: videoOut

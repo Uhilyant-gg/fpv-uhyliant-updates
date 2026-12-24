@@ -2,10 +2,10 @@
 
 What goes on air is the pilot's choice:
 
-- `clean`  - the camera's picture only;
-- `osd`    - the main stream with the station OSD;
-- `screen` - everything as on the flight screen: the main stream, the OSD and every extra video
-             window over it.
+- `clean`  - the main camera's picture only, also while another picture is big on the screen;
+- `osd`    - the picture that is big on the screen (never the map) with the station OSD;
+- `screen` - everything as on the flight screen: the big picture, the OSD and every window over it, also after a
+             swap (owner 2026-12-24); never the station's own bars, panels, buttons and notices.
 
 The station never opens a second connection to the camera for this, so a broadcast adds no
 traffic on the drone link. The picture comes from what the station already receives:

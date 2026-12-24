@@ -428,7 +428,7 @@ def test_shift_u_swaps_camera_2_and_the_capture_follows_the_big_view():
     """Owner 2026-12-16: Shift+U is the generic swap of «Камера 2 · USB» with the main video (the main video in the small
     window, never gone); «основна камера — це та, яка розгорнута на весь екран»: the right click captures on the camera
     that is big, its player feeds the station's tracker, the target's frame and zoom draw over it, a held target is let go
-    on the swap with a line; the recording keeps the main video full size and camera 2 in its window's place."""
+    on the swap with a line. The recording and the broadcast follow the swap: test_record_composite_qml.py."""
     here = Path(__file__).parent
     main = (here / "Main.qml").read_text(encoding="utf-8")
     window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
@@ -442,8 +442,6 @@ def test_shift_u_swaps_camera_2_and_the_capture_follows_the_big_view():
     assert "onPicked: function(fx, fy) { root.picked(fx, fy) }" in window and "cameraZone.click(fx, fy);" in main
     assert "function showCaptureHint(text)" in notes and "Ціль відпущено" in main
     assert "лише на основному відео" not in notes + main
-    assert "width: videoOut.box ? recordComposite.width : videoOut.width" in main
-    assert "sourceItem: visible ? parent.win.videoItem : null" in main
 
 
 def test_the_second_stream_counts_its_own_losses_and_unevenness(tmp_path):
