@@ -219,8 +219,8 @@ class PcPowerRuntime(QObject):
         if not self._held:
             return 'Windows не дала заборонити сон — ПК може заснути'
         if self._pending:
-            return 'не засне · Windows чекає перезавантаження: перезавантажте після польоту'
-        return 'не засне й не перезавантажиться під час польоту'
+            return 'не засне · Windows чекає перезапуску: перезапустіть після польоту'
+        return 'не засне й не перезапуститься під час польоту'
 
     @Property(str, notify=changed)
     def brief(self):
@@ -231,7 +231,7 @@ class PcPowerRuntime(QObject):
 
     @Property(str, notify=changed)
     def pendingText(self):
-        return 'Windows чекає перезавантаження — краще перезавантажте ПК до польоту' if self._pending else ''
+        return 'Windows чекає перезапуску — краще перезапустіть ПК до польоту' if self._pending else ''
 
     # --- the flight -------------------------------------------------------------------------------------------------
     @Slot(bool)
@@ -256,7 +256,7 @@ class PcPowerRuntime(QObject):
             return
         self._pending = pending
         if pending and self._flying:
-            self._event('pc-restart-pending', 'Windows чекає перезавантаження')
+            self._event('pc-restart-pending', 'Windows чекає перезапуску')
         self.changed.emit()
 
     def shutdown(self):
@@ -323,9 +323,7 @@ class PcPowerRuntime(QObject):
 
     def _refused(self, lparam: int):
         self._refusals += 1
-        self._event(
-            'pc-restart-refused', 'Windows хотіла перезавантажити ПК — станція не дала: іде політ', flags=lparam
-        )
+        self._event('pc-restart-refused', 'Windows хотіла перезапустити ПК — станція не дала: іде політ', flags=lparam)
 
     def _ending(self):
         self._event('pc-ending', 'Windows однаково завершує роботу (примусово)')

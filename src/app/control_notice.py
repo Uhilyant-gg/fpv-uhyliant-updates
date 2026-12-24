@@ -88,7 +88,7 @@ class ControlNotice(QObject):
             if now != self._told:
                 self._told = now
                 if calm:  # the pilot (or an update) ordered it: said calmly, as at home (bench 2.1.45, bug 1)
-                    self._say("info", "Камера перезавантажується: керування повернеться саме", keep=True)
+                    self._say("info", "Камера перезапускається: керування повернеться саме", keep=True)
                 else:
                     self._say("bad", f"Керування з пульта втрачено: {why or 'дрон його ще не бере'}", keep=True)
         if self._until is not None and self._clock() >= self._until:
@@ -104,7 +104,15 @@ class ControlNotice(QObject):
         if key == self._off:
             return
         self._off = key
-        self._off_message = {"level": off["level"], "text": off["text"], "detail": off.get("todo", "") if key != "takes" else ""} if key else {}
+        self._off_message = (
+            {
+                "level": off["level"],
+                "text": off["text"],
+                "detail": off.get("todo", "") if key not in ("takes", "held") else "",
+            }
+            if key
+            else {}
+        )
         if key:
             self._note(off["level"], off["text"])
         self.changed.emit()

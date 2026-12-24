@@ -32,8 +32,8 @@ Rectangle {
  border.width: framed ? 1 : 0
  border.color: theme.winBorder
  // Short words for the buttons and their answers.
- readonly property var shortTitle: ({reboot: "Перезавантажити", rf: "Тиша в ефірі", gps: "Ігнорувати GPS", deferral: "Відкладати оновлення",
-                                     snow: "Танення снігу", speed: "Тест швидкості (≈30 с)", ping: "Пінг з роутера", routerReboot: "Перезавантажити роутер"})
+ readonly property var shortTitle: ({reboot: "Перезапустити", rf: "Тиша в ефірі", gps: "Ігнорувати GPS", deferral: "Відкладати оновлення",
+                                     snow: "Танення снігу", speed: "Тест швидкості (≈30 с)", ping: "Пінг з роутера", routerReboot: "Перезапустити роутер"})
  function label(a) { return root.shortTitle[a.key] || a.title }
  // An answer's name without the button's «(≈30 с)»: «Тест швидкості: ↓ 300 Мбіт/с» (2.1.32 bench).
  function noteLabel(a) { return root.label(a).replace(/\s*\([^)]*\)\s*$/, "") }
@@ -96,8 +96,8 @@ Rectangle {
    visible: root.mode === "main" && safety.blocked === true && (safety.rebootRequired === true || safety.updating === true)
    text: safety.rebootRequired === true
     ? (root.mayBeArmed ? "Антена чекає перезапуску, щоб завершити оновлення. Дрон може бути в повітрі: перезапускайте лише після посадки."
-                       : "Антена чекає перезапуску, щоб завершити оновлення: натисніть «Перезавантажити» (≈1–2 хв без зв’язку). Арм заборонено до перезапуску.")
-    : "Антена оновлюється (" + (safety.progress || 0) + " %). Арм заборонено, поки оновлення не завершиться."
+                       : "Антена чекає перезапуску, щоб завершити оновлення: натисніть «Перезапустити» (≈1–2 хв без зв’язку). ARM заборонено до перезапуску.")
+    : "Антена оновлюється (" + (safety.progress || 0) + " %). ARM заборонено, поки оновлення не завершиться."
    color: theme.bad
    font.family: theme.font; font.pixelSize: 13
    wrapMode: Text.Wrap

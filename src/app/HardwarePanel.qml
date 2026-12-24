@@ -87,13 +87,13 @@ Item {
   if (check.setup) return {level: "unknown", text: "Налаштування екрана · дрона немає", hint: "Камера й польотник не перевіряються."}
   // The restart the station itself ordered: said calmly until the camera is back or its time runs out (arm_block).
   if (root.armByRestart || (root.armReason === "" && check.level === "busy"))
-   return {level: "busy", text: "Камера перезавантажується",
-           hint: "Відео й дані польотника повернуться самі, приблизно за хвилину. " + (root.armHeld ? "Доти станція тримає тумблер ARM вимкненим." : "Доти не армте.")}
+   return {level: "busy", text: "Камера перезапускається",
+           hint: "Відео й дані польотника повернуться самі, приблизно за хвилину. " + (root.armHeld ? "Доти станція тримає тумблер ARM вимкненим." : "Доти не вмикайте ARM.")}
   if (root.armReason !== "" && !root.armByDishOnly) {
    var act = check.armAction(root.armReason)
    return {level: "problem", text: "Летіти не можна · " + root.armReason,
            hint: (act ? cap(act) + ". " : "") + (root.armHeld ? "Станція тримає тумблер ARM вимкненим, поки проблема не зникне."
-                 : "Керування йде не через станцію: вона не може заборонити арм — не армте.")}
+                 : "Керування йде не через станцію: вона не може заборонити ARM — не вмикайте ARM.")}
   }
   // The controls are off until the pilot lowers the ARM switch: that is what keeps him on the ground, and what to do.
   if (check.level === "problem" && check.controlOff.level === "bad")
@@ -153,7 +153,7 @@ Item {
  readonly property string fpsNote: presetsKnown && videoPresets.fpsNote ? videoPresets.fpsNote : ""
  readonly property string cameraValue: {
   if (check.setup) return "дрона немає · налаштування екрана"
-  if (check.restartShown) return "перезавантажується…"
+  if (check.restartShown) return "перезапускається…"
   if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.lost) return "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю"
   var parts = [facts.version || "", fpsNote ? (presetsKnown && videoPresets.fpsBrief ? videoPresets.fpsBrief : fpsNote) : fpsWord(), hasTarget ? "ціль" : ""]
   return parts.filter(function(p) { return p !== "" }).join(" · ")
@@ -414,7 +414,7 @@ Item {
      readonly property string level: root.worst(check.cameraLines)
      icon: "cpu"
      name: "Камера"
-     value: root.cameraRebooting ? "перезавантажується…" : root.cameraValue
+     value: root.cameraRebooting ? "перезапускається…" : root.cameraValue
      dots: [level]
      topLine: false
      expanded: root.cameraOpen
@@ -432,7 +432,7 @@ Item {
        visible: root.guardKnown && !check.setup
        enabled: !root.cameraRebooting
        danger: true
-       text: "Перезавантажити камеру"
+       text: "Перезапустити камеру"
        hint: "Станція спитає ще раз і скаже, що зникне на цей час."
        onClicked: rebootDialog.open()
       }
@@ -548,16 +548,16 @@ Item {
   contentItem: ColumnLayout {
    spacing: 10
    PlainText {
-    text: "Перезавантажити камеру?"
+    text: "Перезапустити камеру?"
     color: theme.winText; font.family: theme.font; font.pixelSize: 18; font.weight: Font.DemiBold
     Layout.fillWidth: true; wrapMode: Text.WordWrap
    }
    PlainText {
     objectName: "hardwareRebootText"
     text: root.mayBeInAir
-     ? (root.telemetry.armed === true && root.fcLive ? "Дрон у повітрі" : "Дрон може бути в повітрі") + ": відео зникне на ~60 с, поки камера перезавантажується."
+     ? (root.telemetry.armed === true && root.fcLive ? "Дрон у повітрі" : "Дрон може бути в повітрі") + ": відео зникне на ~60 с, поки камера перезапускається."
        + (root.steering ? " Керування з пульта через станцію теж зникне — польотник увімкне failsafe." : "")
-     : "Відео зникне приблизно на 60 с, поки камера перезавантажується."
+     : "Відео зникне приблизно на 60 с, поки камера перезапускається."
     color: root.mayBeInAir ? theme.winBadText : theme.winText2
     font.family: theme.font; font.pixelSize: 15; font.weight: root.mayBeInAir ? Font.DemiBold : Font.Normal
     Layout.fillWidth: true; wrapMode: Text.WordWrap
@@ -569,7 +569,7 @@ Item {
     WindowButton {
      objectName: "hardwareRebootYes"
      danger: true
-     text: root.mayBeInAir ? "Перезавантажити в польоті" : "Перезавантажити"
+     text: root.mayBeInAir ? "Перезапустити в польоті" : "Перезапустити"
      onClicked: { rebootDialog.close(); cameraGuard.rebootConfirmed() }
     }
     WindowButton { objectName: "hardwareRebootCancel"; text: "Скасувати"; onClicked: rebootDialog.close() }

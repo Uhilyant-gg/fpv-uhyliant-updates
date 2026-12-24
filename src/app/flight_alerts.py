@@ -40,7 +40,7 @@ THRESHOLD_SPEC = {
 # The «показувати» switches: (switch name, label in the OSD preset). 1 = shown, 0 = hidden.
 SWITCHES = (
     ("showCellVoltage", "Низька напруга на банку"),
-    ("showTelemetry", "Телеметрію втрачено або застаріла"),
+    ("showTelemetry", "Дані польотника втрачені або застарілі"),
     ("showFarFromHome", "Далеко від дому"),
     ("showFailsafe", "Failsafe: повернення додому"),
     ("showDisarmed", "Мотори вимкнено в польоті"),
@@ -196,7 +196,7 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
     if not isinstance(telemetry, Mapping):
         return []
     if telemetry.get("connected") is False:
-        return [{"code": "telemetry-lost", "level": "critical", "text": "Телеметрію втрачено"}]
+        return [{"code": "telemetry-lost", "level": "critical", "text": "Дані польотника втрачено"}]
     if telemetry.get("connected") is not True:
         return []
 
@@ -233,7 +233,7 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
         text = "Мотори вимкнено у повітрі" + (f" · висота {height:.0f} м" if height is not None else "")
         alerts.append({"code": "disarmed-air", "level": "critical", "text": text})
     elif session.get("disarmedRecently"):
-        alerts.append({"code": "disarmed", "level": "warning", "text": "Мотори вимкнено (disarm)"})
+        alerts.append({"code": "disarmed", "level": "warning", "text": "Мотори вимкнено"})
     return alerts
 
 
@@ -267,7 +267,7 @@ def _battery_alert(telemetry, limits, session) -> list[dict[str, str]]:
         guessed = f" ({cells}S за напругою)"
     if not 0 < cells <= MAX_CELLS or voltage / cells >= limits["cellVoltageMin"]:
         return []
-    text = f"Низька напруга: {voltage / cells:.2f} В на банку{guessed}"
+    text = f"Низька напруга: {voltage / cells:.2f}".replace(".", ",") + f" В на банку{guessed}"
     return [{"code": "cell-voltage-low", "level": level, "text": text}]
 
 

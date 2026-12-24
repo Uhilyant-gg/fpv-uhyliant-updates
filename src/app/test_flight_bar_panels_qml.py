@@ -362,7 +362,7 @@ props['starlinkDish']._v.clear(); props['starlinkDish']._v.update(_sl_was)
 props['starlinkDish'].changed.emit(); app.processEvents()
 props['starlinkDish']._v['safety'] = {'blocked': True, 'text': 'Антена оновлюється', 'short': 'оновлення', 'progress': 40}
 props['starlinkDish'].changed.emit(); app.processEvents()
-assert any(str(o.property('text') or '').startswith('Антена оновлюється: зліт заборонено.')
+assert any(str(o.property('text') or '').startswith('Антена оновлюється: ARM заборонено.')
            for o in _sl_block.findChildren(QObject)), 'the dish blocking the take-off is in its hint'
 # One event, one place (audit 2026-12-19): «Starlink оновлюється 25 %» forbids ARM, but only the Starlink tile speaks;
 # «Зв’язок» and «Обладнання» keep their own colour (the link and the hardware are fine).
@@ -401,9 +401,9 @@ def camera_restart(on, zone, reason):
     props['armBlock']._v.update(reason=reason, zone=zone)
     bar.setProperty('linkLost', True)
     props['linkMonitor'].changed.emit(); props['armBlock'].changed.emit(); app.processEvents()
-camera_restart(True, 'restart', 'камера перезавантажується')
+camera_restart(True, 'restart', 'камера перезапускається')
 link = bar.findChild(QObject, 'flightBarLink')
-assert (hw.property('level'), hw.property('value')) == ('busy', 'Камера перезавантажується'), (hw.property('level'), hw.property('value'))
+assert (hw.property('level'), hw.property('value')) == ('busy', 'Камера перезапускається'), (hw.property('level'), hw.property('value'))
 assert arm_lines() == [], 'a restart is told as a restart, not as a second ban'
 # Bench 2.1.45, bug 1: red numbers on the stream's row, and yellow «Немає ні відео, ні даних польотника» after
 # the video was back but not yet the controller's data.
@@ -613,7 +613,7 @@ hw = load('HardwarePanel.qml', video={'streamId': 's1', 'state': 'playing', 'wid
           telemetry={'connected': True, 'batteryVoltage': 16.4, 'satellites': 12})
 app.processEvents()
 # Owner (2026-12-05, «менше кнопок»): «Обладнання» is state only; the actions are in the camera's ⚙ on the home screen.
-# Except «Перезавантажити камеру», which the owner asked back here (2026-12-16; test_hardware_panel_qml).
+# Except «Перезапустити камеру», which the owner asked back here (2026-12-16; test_hardware_panel_qml).
 for gone in ('cameraCheck', 'hardwareCameraReport', 'hardwarePrepareAgain',
              'fcUartAudit', 'fcLinkManualToggle', 'fcLinkApply', 'hardwarePreflight'):
     assert hw.findChild(QObject, gone) is None, gone

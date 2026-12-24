@@ -9,6 +9,10 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import camera_journal
 from flight_alerts import SWITCHES, CellGuess, DisarmWatch, HomeWatch, evaluate_alerts, unavailable
 
+RESTARTED_SHOWN_S = 30  # «Камера перезапустилась сама» after it is back
+HOLD_S = (
+    5  # a battery warning stays this long after it clears (no blinking at the threshold); it appears as fast as ever
+)
 DISARM_SHOWN_S = 15  # «Мотори вимкнено» stays this long after the motors stop in the air
 
 
@@ -29,6 +33,8 @@ class FlightAlertsRuntime(QObject):
         self._armed = None
         self._armed_seen = False
         self._disarmed_at = None
+        self._battery = None  # (alert, shown until): the battery warning just seen
+        self._restarted_at = None  # the camera restarted by itself
         self._disarm_watch = DisarmWatch()
         self._disarmed_where = ("", None)
         # Any controller (audit 2.1.48): the cells the voltage shows, the distance from the arming point, and what
@@ -126,6 +132,42 @@ class FlightAlertsRuntime(QObject):
         if isinstance(armed, bool):
             self._armed = armed
 
+    def _held(self, alerts, telemetry):
+        """The battery warning kept HOLD_S after it cleared (the voltage goes to and fro around the threshold)."""
+        now = self._clock()
+        current = next((a for a in alerts if a["code"] == "cell-voltage-low"), None)
+        if current is not None:
+            self._battery = (current, now + HOLD_S)
+        elif self._battery is not None:
+            if telemetry.get("connected") is True and telemetry.get("armed") is not False and now < self._battery[1]:
+                alerts = alerts + [self._battery[0]]
+                if not self._expiry.isActive():
+                    self._expiry.start()
+            else:
+                self._battery = None
+        return alerts
+
+    def _restarted_note(self):
+        if self._restarted_at is None:
+            return []
+        if self._clock() - self._restarted_at >= RESTARTED_SHOWN_S:
+            self._restarted_at = None
+            return []
+        if not self._expiry.isActive():
+            self._expiry.start()
+        return [{"code": "camera-restarted", "level": "warning", "text": "Камера перезапустилась сама"}]
+
+    @Slot(str, "QVariantMap")
+    def cameraEvent(self, kind, info):
+        """camera_blackbox: the camera answers again. A restart nobody here asked for is told (the camera's own guard's
+        too); the station's reboot and an update are not."""
+        info = dict(info or {})
+        if kind != "back" or not info.get("restarted") or (info.get("expected") and info.get("reason") != "guard"):
+            return
+        self._restarted_at = self._clock()
+        self._expiry.start()
+        self.refresh()
+
     def _camera_restarting(self) -> bool:
         try:
             return self.station_restart() is not None
@@ -142,6 +184,8 @@ class FlightAlertsRuntime(QObject):
         recent = self._disarmed_at is not None and self._clock() - self._disarmed_at < DISARM_SHOWN_S
         if self._disarmed_at is not None and not recent:
             self._disarmed_at = None
+            self._battery = None  # (alert, shown until): the battery warning just seen
+            self._restarted_at = None  # the camera restarted by itself
         if recent and not self._expiry.isActive():
             self._expiry.start()
         elif not recent:
@@ -158,6 +202,7 @@ class FlightAlertsRuntime(QObject):
             "homeDistanceM": self._home_m,
         }
         alerts = evaluate_alerts(telemetry, self._station.alertThresholds, session, self._station_state())
+        alerts = self._held(alerts, telemetry) + self._restarted_note()
         if not self._seen_connected or self._camera_restarting():
             # The station's own camera reboot: the FC's data come through the camera and are back with it (bench
             # 2.1.36 row 16: a critical «Телеметрію втрачено» for the reboot the pilot asked for).

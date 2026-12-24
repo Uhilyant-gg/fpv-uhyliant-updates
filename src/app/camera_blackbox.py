@@ -62,7 +62,7 @@ def planned(found: dict) -> bool:
 
 REASONS = {
     "watchdog": "сторожовий таймер (камера зависла і перезапустилася сама)",
-    "reboot": "перезавантаження командою",
+    "reboot": "перезапуск командою",
     "power-on": "увімкнення живлення (живлення зникало)",
     # Uhiles 0.2.19+ (S03uhlastboot): who restarted it on purpose, noted on the camera before the restart.
     "guard": "камера перезапустилась сама: станції не було 3 хв (так задумано)",
@@ -83,7 +83,7 @@ def state_text(state: dict) -> str:
     if sent:
         parts.append("відео " + " + ".join(f"{round(float(v))} кбіт/с" for v in sent.values()))
     if state.get("control"):
-        parts.append("керування по IP увімкнено")
+        parts.append("керування з пульта увімкнено")
     return " · ".join(parts)
 
 

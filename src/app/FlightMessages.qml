@@ -29,7 +29,7 @@ Item {
     // Every alert but the red message's own cause; the data of the controller gone over a live picture are a warning,
     // not a third red.
     readonly property var alertOrder: ({"failsafe": 1, "return-home": 1, "disarmed-air": 1, "disarmed": 1,
-                                        "cell-voltage-low": 2, "camera-hot": 3,
+                                        "cell-voltage-low": 2, "camera-hot": 3, "camera-restarted": 4,
                                         "link-quality-low": 4, "telemetry-lost": 4, "telemetry-stale": 4})
     function alerts() {
         var all = flightAlerts.alerts || [], out = [];
@@ -50,7 +50,7 @@ Item {
         if (root.dishBlocked)
             // «Starlink оновлюється: 42 % · арм заборонено» / «Starlink: потрібен перезапуск · арм заборонено» (#713); its row
             // opens the Starlink window at «Керування антеною».
-            out.push({ key: "starlinkBan", level: root.judged && root.dishBanLevel === "bad" ? "warn" : root.dishBanLevel, text: (starlinkDish.safety && starlinkDish.safety.message) || "Starlink оновлюється · арм заборонено",
+            out.push({ key: "starlinkBan", level: root.judged && root.dishBanLevel === "bad" ? "warn" : root.dishBanLevel, text: (starlinkDish.safety && starlinkDish.safety.message) || "Starlink оновлюється · ARM заборонено",
                        detail: "", action: "Керування антеною ›" });
         var alerts = root.alerts();
         for (var i = 0; i < alerts.length; i++)
@@ -62,7 +62,7 @@ Item {
         if (!root.readOnly && linkMonitor.lost && linkMonitor.rebooting === true) {
             // The station's own reboot of the camera (bench 2.1.36 row 16): no red loss, no causes from the doctor.
             out.push({ order: 4, key: "link", level: "info", text: linkMonitor.text,
-                       detail: "Перезавантаження запустила станція: відео повернеться саме" });
+                       detail: "Перезапуск замовила станція: відео повернеться саме" });
         } else if (!root.readOnly && linkMonitor.lost) {
             var frozen = linkMonitor.lastFrameShown ? (linkMonitor.lastFramePhoto
                 ? "На екрані — фото з камери" + (linkMonitor.photoSeconds > 0 ? " · " + linkMonitor.photoSeconds + " с тому" : "")

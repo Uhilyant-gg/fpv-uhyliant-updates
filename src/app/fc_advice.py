@@ -20,7 +20,7 @@ QUIET_AFTER_S = 8.0
 
 QUIET_ADVICE = (
     "ArduPilot: для порту, де камера, поставте SRn_EXT_STAT, SRn_POSITION, SRn_EXTRA1, SRn_EXTRA2 і SRn_RC_CHAN = 2 "
-    "(n — номер порту телеметрії) і перезавантажте польотник; тоді з’являться батарея, висота, GPS."
+    "(n — номер порту телеметрії) і перезапустіть польотник; тоді з’являться батарея, висота, GPS."
 )
 
 
@@ -48,7 +48,7 @@ def mavlink_control_hint(telemetry: Mapping[str, Any] | None) -> str:
     if seen and seen != AGENT_MAV_SYSTEM:
         return (
             f"Польотник має номер системи {seen}, а камера надсилає керування лише номеру {AGENT_MAV_SYSTEM}. "
-            f"Поставте в польотнику SYSID_THISMAV = {AGENT_MAV_SYSTEM} (PX4: MAV_SYS_ID) і перезавантажте його."
+            f"Поставте в польотнику SYSID_THISMAV = {AGENT_MAV_SYSTEM} (PX4: MAV_SYS_ID) і перезапустіть його."
         )
     return "ArduPilot: перевірте SYSID_MYGCS = 255 і що RC_OVERRIDE_TIME не 0."
 

@@ -353,7 +353,7 @@ def test_the_data_come_through_the_agent_without_ssh_when_it_can(tmp_path):
     agent.sink(msp_variant_reply(b"INAV"))
     APP.processEvents()
     assert msp.telemetry["link"]["fcVariant"] == "INAV" and rt.streaming
-    assert rt.text.endswith("через агента камери")
+    assert rt.text.endswith("через камеру")
     rt._ask_msp()
     rt._ask_msp()
     assert agent.asked == [101, 34], "the station's MSP questions go to the agent: armed, then which switch is ARM"
@@ -456,7 +456,7 @@ def test_a_reader_station_takes_the_data_from_the_pilots_agent_only(tmp_path):
     assert rt.route == "agent", "the reader's link is the pilot agent's port: it stays"
     agent.link = {}
     rt._restart()
-    assert shells == [] and rt.text == "чекаю дані від агента камери (керує інша станція)"
+    assert shells == [] and rt.text == "чекаю дані від камери (керує інша станція)"
     rt.setActive(False)
 
 

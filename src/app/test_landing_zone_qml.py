@@ -203,6 +203,6 @@ def test_no_banner_over_the_video():
     messages = (here / "FlightMessages.qml").read_text(encoding="utf-8")
     assert "visible: false" in messages and "Rectangle" not in messages, "a list, nothing drawn"
     for key in ("starlinkBan", "flightAlert", "link", "linkWarn", "linkBack", "held", "capture", "display"):
-        assert 'key: "%s"' % key in messages, key
+        assert '"%s"' % key in messages, key
     assert "messages: flightMessages.items" in main
     assert "topInset: compassBottom" in main and "bannerWidth:" not in main

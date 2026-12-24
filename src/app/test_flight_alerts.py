@@ -18,7 +18,7 @@ class EvaluateTests(unittest.TestCase):
         # Owner 2026-12-10: the voltage per cell is the battery warning; no «% заряду» one any more.
         self.assertEqual(codes(alerts), ["link-quality-low", "cell-voltage-low"])
         self.assertEqual([a["level"] for a in alerts], ["critical", "critical"])
-        self.assertIn("3.40 В на банку", alerts[1]["text"])
+        self.assertIn("3,40 В на банку", alerts[1]["text"])
 
     def test_cell_voltage_needs_operator_cell_count(self):
         telemetry = {"connected": True, "batteryVoltage": 10.0}
@@ -176,7 +176,7 @@ class AnyControllerTests(unittest.TestCase):
         self.assertEqual(evaluate_alerts(telemetry, {}), [])
         alerts = evaluate_alerts(telemetry, {}, {"cellsGuess": 6})
         self.assertEqual(codes(alerts), ["cell-voltage-low"])
-        self.assertIn("3.40 В на банку", alerts[0]["text"])
+        self.assertIn("3,40 В на банку", alerts[0]["text"])
         self.assertIn("6S за напругою", alerts[0]["text"])
         # a count from the controller or typed by the pilot outranks the guess, and is not called a guess
         typed = evaluate_alerts(telemetry, {"cellCount": 5}, {"cellsGuess": 6})

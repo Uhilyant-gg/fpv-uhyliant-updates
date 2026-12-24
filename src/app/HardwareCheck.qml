@@ -51,7 +51,7 @@ QtObject {
  readonly property var camera: follows(cameraNow, noPicture && !pictureHere)
  readonly property var cameraNow: {
   if (setup) return line("off")
-  if (rebooting && (lost || video.state !== "playing")) return line("unknown", "камера перезавантажується")
+  if (rebooting && (lost || video.state !== "playing")) return line("unknown", "камера перезапускається")
   if (!video.streamId) return line("bad", "камера: немає відео")
   if (lost) return line("bad", "камера: немає кадрів")
   if (video.state === "error") return line("bad", "камера: помилка відео")
@@ -118,15 +118,15 @@ QtObject {
     ? (connectionsRuntime.cameraFacts[devicesModel.activeId] || {}) : {}
   var cf = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? cameraFeatures : null
   if (cf && cf.softwareText !== "") return cf.softwareUpdate ? line("warn", "є нова прошивка камери", "", "Оновіть камеру на землі (⚙ камери → «Обслуговування»); у польоті не оновлюйте.") : line("ok")
-  return f.firmware || f.variant || f.version ? line("ok") : line(setup ? "off" : "unknown", "версію ПЗ камери ще не прочитано", "прошивка: ще читаю")
+  return f.firmware || f.variant || f.version ? line("ok") : line(setup ? "off" : "unknown", "версію прошивки камери ще не прочитано", "прошивка: ще читаю")
  }
  readonly property var agent: {
   var s = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.agentText : ""
   if (s === "" || rebooting) return line("off")
   if (s.indexOf("працює") === 0) return line("ok")
-  if (s === "не відповідає") return line("warn", "агент камери не відповідає", "", grounded ? "Перезавантажте камеру (вимкніть і ввімкніть дрон); без агента Авто-режим і керування по IP не працюють."
-    : (lost ? "Зв’язок з камерою втрачено: станція перепідключається сама." : "Станція пробує зв’язатися сама. Без агента Авто-режим і керування по IP не працюють."))
-  return line("unknown", "агент камери: " + s, fit("агент камери: " + s, "агент камери: невідомо"))
+  if (s === "не відповідає") return line("warn", "прошивка камери не відповідає", "", grounded ? "Перезапустіть камеру (вимкніть і ввімкніть дрон); без цього Авто-режим і керування з пульта не працюють."
+    : (lost ? "Зв’язок з камерою втрачено: станція перепідключається сама." : "Станція пробує зв’язатися сама. Без цього Авто-режим і керування з пульта не працюють."))
+  return line("unknown", "прошивка камери: " + s, fit("прошивка камери: " + s, "прошивка камери: невідомо"))
  }
  readonly property var prepare: {
   var id = typeof devicesModel !== "undefined" && devicesModel !== null ? devicesModel.activeId : ""
@@ -151,7 +151,7 @@ QtObject {
   // for 9 s, and the data did not come at all; bench 2.1.47: a green dot at «немає даних» while the camera restarted).
   if (rebooting) return line("unknown", "чекаю дані польотника", "", "Зачекайте кілька секунд.")
   var stuck = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.stuckText : ""
-  if (stuck) return line("bad", "польотник: немає даних — " + stuck, "агент камери не відповідає", grounded ? "Перезавантажте камеру (вимкніть і ввімкніть дрон)." : "Станція пробує зв’язатися сама.")
+  if (stuck) return line("bad", "польотник: немає даних — " + stuck, "прошивка камери не відповідає", grounded ? "Перезапустіть камеру (вимкніть і ввімкніть дрон)." : "Станція пробує зв’язатися сама.")
   // The flight screen has just opened: the data are due in a few seconds (bench 2.1.46: amber for 2–5 s at every «▶»).
   if (!fcSeen && typeof fcLink !== "undefined" && fcLink !== null && fcLink.expecting === true) return line("unknown", "чекаю дані польотника", "", "Зачекайте кілька секунд.")
   return fcSeen ? line("bad", "польотник: немає даних") : line("warn", "польотник не видно", "", "Перевірте живлення польотника й дріт до камери; без нього політ буде без телеметрії.")
@@ -283,7 +283,7 @@ QtObject {
   if (r.indexOf("Зв’язок") === 0) return "подробиці — у «Зв’язок»"
   if (r.indexOf("Starlink") === 0) return "дочекайтеся, поки антена оновиться"
   if (r.indexOf("відео") === 0) return "станція відновлює відео сама"
-  if (r.indexOf("камера перезавантажується") === 0) return "відео повернеться саме"
+  if (r.indexOf("камера перезапускається") === 0) return "відео повернеться саме"
   if (r.indexOf("камера:") === 0) return r.indexOf("Оновити") >= 0 ? "оновіть прошивку камери на головному екрані" : "станція готує камеру сама"
   return ""
  }

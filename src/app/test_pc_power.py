@@ -83,7 +83,7 @@ def test_flight_holds_sleep_and_screen_and_gives_them_back():
     rt.setFlying(True)
     assert kernel.calls == [FLIGHT]
     assert rt.held and rt.level == 'ok'
-    assert rt.text == 'не засне й не перезавантажиться під час польоту'
+    assert rt.text == 'не засне й не перезапуститься під час польоту'
     assert user.blocked == {4242: 'Іде політ'}
     assert filters.installed == [rt.filter] and rt.filter.blocking
     rt.setFlying(True)  # repeated: nothing new asked
@@ -182,7 +182,7 @@ def test_restart_pending_is_shown_and_recorded_in_flight():
     state['pending'] = True
     rt.checkPending()  # on the ground: the home screen says it, nothing recorded
     assert rt.restartPending
-    assert rt.pendingText == 'Windows чекає перезавантаження — краще перезавантажте ПК до польоту'
+    assert rt.pendingText == 'Windows чекає перезапуску — краще перезапустіть ПК до польоту'
     assert events == []
     state['pending'] = False
     rt.checkPending()
@@ -190,7 +190,7 @@ def test_restart_pending_is_shown_and_recorded_in_flight():
     state['pending'] = True
     rt.checkPending()
     assert rt.level == 'warn' and rt.brief == 'ПК: чекає перезапуску'
-    assert ('pc-restart-pending', 'Windows чекає перезавантаження', {}) in events
+    assert ('pc-restart-pending', 'Windows чекає перезапуску', {}) in events
 
 
 REAL_WINDOW = r"""

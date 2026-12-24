@@ -5,6 +5,7 @@ down. Any drone: the controller's ARM switch may be on any channel (or unknown),
 import time
 from pathlib import Path
 
+from arm_block import ArmHold
 import camera_agent as ca
 from control_notice import ControlNotice
 from test_camera_agent import make
@@ -295,3 +296,19 @@ def test_the_message_line_says_it_with_an_event_and_a_black_box_note(tmp_path):
         notice.tick()
         now[0] += 60
     assert notice.message["text"] == "Керування вимкнено"
+
+
+def test_an_arm_switch_still_held_after_the_ban_is_over_is_told(tmp_path):
+    """Row 28: the picture is back, the ban is gone, the switch still goes out off until the pilot lowers his own."""
+    agent, *_ = flight(tmp_path)
+    actions = agent._actions
+    actions.channels[4] = 1000
+    agent._ask_status()
+    assert agent.enabled and agent.controlOff == {}
+    reason = [""]
+    hold = agent.arm_hold = ArmHold(lambda: reason[0])
+    hold.holding, reason[0] = True, "відео втрачено"
+    assert agent.controlOff == {}, "while the ban stands, its own message tells it"
+    reason[0] = ""
+    off = agent.controlOff
+    assert (off["key"], off["level"]) == ("held", "warn") and "ARM" in off["text"], off
