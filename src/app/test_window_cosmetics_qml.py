@@ -51,6 +51,8 @@ print("ok")
 
 def test_a_narrow_chart_and_the_one_close_button():
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", PYTHONIOENCODING="utf-8")
+    if sys.platform == "win32":  # off the screen Windows gives no fonts: every text would be 0 wide
+        env.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
     out = subprocess.run(
         [sys.executable, "-c", SCRIPT], cwd=HERE, env=env, capture_output=True, text=True, encoding="utf-8", timeout=60
     )

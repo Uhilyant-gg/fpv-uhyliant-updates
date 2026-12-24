@@ -140,6 +140,8 @@ print("ok")
 
 def test_archive_dialog_with_many_cameras():
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    if sys.platform == "win32":  # off the screen Windows gives no fonts: every text would be 0 wide
+        env.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
     result = subprocess.run(
         [sys.executable, "-c", SCRIPT],
         cwd=Path(__file__).resolve().parent,
