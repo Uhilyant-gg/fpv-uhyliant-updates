@@ -87,6 +87,12 @@ shot = os.environ.get("ARCHIVE_SHOT")
 if shot:
     v.grabWindow().save(shot)
 
+# A long name takes two lines (owner 2026-12-25), the row grows with it; a short one keeps the compact row.
+label = one("archiveName"); short, kept = label.property("height"), label.property("text")
+label.setProperty("text", "Дуже довга назва камери на другому розвідувальному крилі біля складу"); settle()
+assert label.property("lineCount") == 2 and label.property("height") > short, label.property("lineCount")
+label.setProperty("text", kept); settle()
+
 # Search by name and by ID; a search with no match = one short line.
 search = one("archiveSearch")
 start = time.perf_counter()
@@ -134,6 +140,8 @@ print("ok")
 
 def test_archive_dialog_with_many_cameras():
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    if sys.platform == "win32":  # off the screen Windows gives no fonts: every text would be 0 wide
+        env.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
     result = subprocess.run(
         [sys.executable, "-c", SCRIPT],
         cwd=Path(__file__).resolve().parent,

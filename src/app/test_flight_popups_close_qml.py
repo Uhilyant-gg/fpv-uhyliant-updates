@@ -263,9 +263,8 @@ def test_every_window_has_its_close_button_above_what_scrolls():
             i
             for i in (
                 text.find('text: "Закрити"'),
-                text.find('text: "✕"'),
+                text.find("CloseButton {"),
                 text.find("WindowHeader {"),
-                text.find('objectName: "osdClose"'),
             )
             if i >= 0
         )

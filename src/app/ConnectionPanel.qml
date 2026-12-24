@@ -225,6 +225,7 @@ Item {
   titleName: "connectionTitle"
   subtitle: flightClock.text
   closeName: "closeConnection"
+  pad: 12
   onCloseRequested: root.closeRequested()
  }
  // «політ 12:40»: how long this flight goes, ticking only while the window is open.

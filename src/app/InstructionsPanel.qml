@@ -195,7 +195,7 @@ Item {
   RowLayout {
    Layout.fillWidth: true
    PlainText { text: "ІНСТРУКЦІЇ"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-   Button { text: "✕"; onClicked: root.closeRequested() }
+   CloseButton { onClicked: root.closeRequested() }
   }
 
   ScrollView {
