@@ -31,7 +31,9 @@ const source = database(mod, { ...mail, BACKUP_KEY: workerKey(key), BACKUP_TOKEN
 const here = await listen(mod, source);
 
 async function call(server, method, path, body, token) {
-  const headers = { "x-uh-api": "3", "x-uh-station": "0000000000." + "x".repeat(24), ...(token ? { authorization: "Bearer " + token } : {}) };
+  // (the group's server names its own place when it speaks of itself)
+  const pc = path.endsWith("/hub") && body && body.node ? body.node : "0000000000";
+  const headers = { "x-uh-api": "3", "x-uh-station": pc + "." + "x".repeat(24), ...(token ? { authorization: "Bearer " + token } : {}) };
   const response = await real(server.url + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, ...(await response.json()) };
 }

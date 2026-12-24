@@ -369,10 +369,11 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
   `key_history.KEEP`; a test compares them). The record of a PC that was taken out keeps every such name, and «Вийти
   на всіх інших ПК» marks its records like the removal of one PC: the line is never «✓» while any of them opens a camera.
 - What only the owner does (decide, remove, owner, delete, code, allow, service), taking another PC or another
-  person's camera out, and a station's first word about itself after the update: from a PC that proved it is in the
-  group, or right after the account's password was typed (10 minutes). From a PC in the group nothing is asked.
-  After the update from a station before the tunnels each PC asks for the password once («Після оновлення цей ПК має
-  назватися групі…»).
+  person's camera out: from a PC that proved it is in the group, or right after the account's password was typed
+  (10 minutes). From a PC in the group nothing is asked.
+- A station's first word about itself after the update from a station before the tunnels: said by that PC itself, with
+  nothing asked. Only while a PC of the same account is taken out of the group is it taken right after the password
+  alone («Після оновлення цей ПК має назватися групі…»). The same for the first mailbox of the group's server.
 - The group's server that said its mailbox is spoken for by that PC alone (its address, what it has applied and seen).
 - The text about a lost server PC adds: its access ends only when the camera was on the network and the new group
   prepared it again.

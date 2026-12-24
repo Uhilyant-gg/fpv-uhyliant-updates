@@ -66,7 +66,7 @@
 // A station's mailbox and SSH key, once said, are changed only by a call that proves that very station, or by that
 // PC right after the account's password was typed on it (FRESH_S; never in an account one of whose PCs is off).
 // 403 {error: "password"}: the call needs a station that proved itself or a session this young, and has neither: a
-// station's first mailbox, the owner's decide, remove, owner, delete, code, allow and service, taking another PC out
+// station's first mailbox while a PC of its account is taken out of the group, the owner's decide, remove, owner, delete, code, allow and service, taking another PC out
 // or another person's camera. The group's server that said its mailbox is spoken for by that PC alone (403 station).
 // When a station leaves a group in any way, the group's cameras are told to ask at once who goes (box.js askCameras).
 // Changes are counted per account (WRITES_PER_HOUR) and per network (worker.js); reading is counted in memory only;
@@ -587,6 +587,9 @@ export class Groups extends DurableObject {
     // proved it is in the group, or right after the account's password was typed. A session a PC still has from
     // before it was taken out does none of it. (A station in the group is never asked for the password by this.)
     const trusted = proved || fresh;
+    // a PC of this account was taken out of this group (by the owner, or by the account's other PC): it may still
+    // hold a session of the account, so what nothing else proves is then taken only right after the password
+    const takenOut = holds(group, me) || group.removed.some((r) => r.off && r.account === me);
     const guarded = ["decide", "remove", "owner", "delete", "code", "allow", "service"];
     if (guarded.includes(action) && !trusted) return fail("password", 403);
     // Reading is not counted; what the owner does to take access away or give it back is never refused.
@@ -701,9 +704,10 @@ export class Groups extends DurableObject {
         } else if ((st.meet && st.meet !== old.meet) || (st.ssh && st.ssh !== old.ssh)) {
           // (or the PC lost its own secret: right after the account's password, in an account none of whose PCs is off)
           const own = (proved && who.node === st.node) || (again && who.node === st.node);
-          // its first word (a station from before the direct tunnels, updated): nothing proves which PC says it, so
-          // only right after the password was typed there; another PC's old session cannot speak for it
-          if (!old.meet && !(fresh && who.node === st.node)) return fail("password", 403);
+          // its first word (a station from before the direct tunnels, updated): said by that PC itself (the header
+          // names its place), with nothing asked. While a PC of the account is taken out of the group nothing proves
+          // which PC says it: then only right after the password was typed there
+          if (!old.meet && ((who || {}).node !== st.node || (takenOut && !fresh))) return fail("password", 403);
           if (old.meet && !own) {
             // said once, the mailbox and the SSH key change only by that station's own proven word
             st.meet = old.meet;
@@ -815,18 +819,18 @@ export class Groups extends DurableObject {
         const out = (group.barred || {})[node] || (group.barred || {})[await nodeOf(key)] || group.removed.some((r) => r.off && (r.node === node || r.key === key));
         if (out) return fail("barred", 403);
         // Who speaks for the group's server. The server that said its mailbox: that PC alone, proven (its address,
-        // what it has applied and seen are its own words too). Its first mailbox, or a first server in a group one of
-        // whose PCs of this account was taken out: right after the password. Another key: as before.
+        // what it has applied and seen are its own words too). Its first mailbox: the PC that names the server's
+        // place, with nothing asked; while a PC of this account is taken out of the group, as for a first server
+        // then: only right after the password. Another key: as before.
         const mine_ = group.members[me].stations || {};
         const asHub = provedAs === "hub" || (provedAs === "station" && (mine_[who.node] || {}).wgKey === key);
-        const takenOut = holds(group, me) || group.removed.some((r) => r.off && r.account === me);
         if (!group.hub) {
           if (!trusted && takenOut) return fail("password", 403);
         } else if (group.hub.key !== key) {
           if (!proved && !again) return fail("password", 403);
         } else if (group.hub.meet) {
           if (!asHub) return fail("station", 403);
-        } else if (!asHub && !fresh) return fail("password", 403);
+        } else if (!asHub && ((who.node !== node && who.node !== (await nodeOf(key))) || (takenOut && !fresh))) return fail("password", 403);
         if (Object.entries(group.members).some(([id, m]) => id !== mineHub && Object.entries(m.stations || {}).some(([n, s]) => n === node || s.wgKey === key)))
           return fail("taken", 409);
         const endpoints = (Array.isArray(body.endpoints) ? body.endpoints : []).map(String).filter((e) => ENDPOINT.test(e)).slice(0, 8);

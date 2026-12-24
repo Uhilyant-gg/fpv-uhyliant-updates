@@ -23,6 +23,8 @@ let caller = "1.1.1.1";
 const NOBODY = "0000000000." + "x".repeat(24);
 // pc null: no header at all (a station from before the tunnels)
 async function call(method, path, body, token, pc) {
+  // (the group's server names its own place when it speaks of itself, as a station does)
+  if (pc === undefined && path.endsWith("/hub") && body && body.node) pc = body.node + "." + "x".repeat(24);
   const headers = { "cf-connecting-ip": caller, "x-uh-api": "3", ...(token ? { authorization: "Bearer " + token } : {}), ...(pc === null ? {} : { "x-uh-station": pc || NOBODY }) };
   const response = await mod.default.fetch(
     new Request("https://m" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
@@ -877,14 +879,19 @@ assert.deepEqual([await whole10("camera-m"), await whole10("camera-n")], [true, 
 assert.equal((await post(`/v1/group/${t10.id}/station`, { ...told(73), acc: accKey(20), known: true }, n, pcOf(73))).status, 200);
 assert.equal(await whole10("camera-n"), true);
 
-// A station's first word about itself (a PC of a station before, updated): only on that PC right after the password.
-assert.equal((await post(`/v1/group/${t10.id}/station`, { node: node(74), wgKey: key(74), name: "Старий" }, n, pcOf(74))).status, 200);
+// A station's first word about itself (a PC of a station before, updated): said by that PC, and an ordinary update
+// asks nothing, however old the session. Another PC does not say it for it.
+for (const pc of [74, 76]) assert.equal((await post(`/v1/group/${t10.id}/station`, { node: node(pc), wgKey: key(pc), name: "Старий" }, n, pcOf(pc))).status, 200);
 later(700);
-const first = (token, pc) => post(`/v1/group/${t10.id}/station`, { ...told(74), known: true }, token, pc).then((r) => r.error || r.status);
-assert.equal(await first(n, pcOf(74)), "password", "a session from before speaks for no PC");
-assert.equal(await first(await justTyped(n), node(73) + "." + secret(74)), "password", "nor another PC for it");
-assert.equal(await first(await justTyped(n), pcOf(74)), 200);
-assert.equal(await first(n, pcOf(74)), 200, "said once, it proves itself: nothing is asked again");
+const first = (token, pc, of = 74) => post(`/v1/group/${t10.id}/station`, { ...told(of), known: true }, token, pc).then((r) => r.error || r.status);
+assert.equal(await first(await justTyped(n), node(73) + "." + secret(74)), "password", "another PC does not speak for it");
+assert.equal(await first(n, pcOf(74)), 200, "the update: no password asked");
+assert.equal(await first(n, pcOf(74)), 200, "said once, it proves itself");
+// While a PC of that account is taken out of the group (it may still hold a session of the account), a first word is
+// taken only right after the password was typed on the PC that says it.
+assert.equal((await post(`/v1/group/${t10.id}/unstation`, { node: node(74) }, n, pcOf(73))).status, 200);
+assert.equal(await first(n, pcOf(76), 76), "password", "a session from before speaks for no PC now");
+assert.equal(await first(await justTyped(n), pcOf(76), 76), 200);
 
 // What only the owner may do: from a PC that proves it is in the group, or right after the password; a session a PC
 // still has from before does none of it. From his PC in the group nothing is asked, however old the session.
@@ -912,12 +919,12 @@ assert.deepEqual([lied.status, lied.error], [403, "station"]);
 assert.deepEqual((await group(t10.id, m)).hub.endpoints, ["1.2.3.4:51847"]);
 assert.equal((await post(`/v1/group/${t10.id}/hub`, { ...hub10, endpoints: ["1.2.3.5:51847"] }, m, pcOf(71))).status, 200);
 // A group just made: its first server is said with nothing typed (nobody was taken out of it). A server that has said
-// no mailbox (a station before) says its first one right after the password.
+// no mailbox (a station before) says its first one with nothing typed too, from the PC that names the server's place.
 const t11 = await post("/v1/group/create", { name: "Одинадцята", callsign: "М" }, m);
 const hub11 = { node: node(75), key: key(75), endpoints: ["1.2.3.4:51847"] };
 assert.equal((await post(`/v1/group/${t11.id}/hub`, hub11, m, pcOf(75))).status, 200);
-assert.equal((await post(`/v1/group/${t11.id}/hub`, { ...hub11, ssh: ssh(75), meet: box(75) }, m, pcOf(75))).error, "password");
-assert.equal((await post(`/v1/group/${t11.id}/hub`, { ...hub11, ssh: ssh(75), meet: box(75) }, await justTyped(m), pcOf(75))).status, 200);
+assert.equal((await post(`/v1/group/${t11.id}/hub`, { ...hub11, ssh: ssh(75), meet: box(75) }, m, pcOf(71))).error, "password", "not from another PC");
+assert.equal((await post(`/v1/group/${t11.id}/hub`, { ...hub11, ssh: ssh(75), meet: box(75) }, m, pcOf(75))).status, 200);
 assert.equal((await get("/v1/group/" + t11.id, m, pcOf(75))).status, 200);
 Date.now = realNow;
 console.log("group worker (review 5): ok");

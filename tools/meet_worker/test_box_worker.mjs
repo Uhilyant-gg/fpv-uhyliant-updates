@@ -426,9 +426,9 @@ await callAs("POST", `/v1/group/${g6.id}/hub`, { node: node(80), key: key(80), e
 assert.equal((await look(cam6, { have: pcs, keys: [node(80)], old: 1 })).whole, undefined, "one PC has not said its key");
 assert.equal(await access6(), false);
 // it is updated and says it: the group is whole, the camera not yet (it does not hold that PC's key by name)
-// (its first word: on that PC, right after the account's password was typed there)
+// (its first word: said by that PC itself, nothing asked)
 assert.equal((await post(`/v1/group/${g6.id}/station`, { ...says(81), known: true }, mate)).error, "password");
-assert.equal((await callAs("POST", `/v1/group/${g6.id}/station`, { ...says(81), known: true }, await justTyped(mate), node(81) + "." + "s".repeat(24))).status, 200);
+assert.equal((await callAs("POST", `/v1/group/${g6.id}/station`, { ...says(81), known: true }, mate, node(81) + "." + "s".repeat(24))).status, 200);
 // … but the camera's own account has said no key of its ACCOUNT yet: the key with no name on his camera may be the
 // only one he has (review 5), so for his camera the group is not whole
 assert.equal(await access6(), false);
