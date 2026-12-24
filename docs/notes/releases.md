@@ -2,7 +2,9 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- 2.1.52 (2026-12-24): the release PR; run id and sums are added after the publication. Owner's word: «так, випускай 2.1.52 разом із
+- 2.1.52 (2026-12-24): RELEASED 2.1.52 (run 51663174523, channel test; station commit c058d0fe, release PR #937; published test/release.json =
+  2.1.52, package sha256 ff6796cb…, 161678474 bytes, downloaded and compared; uh-meet deployed version 85d6f84b-bbf8-471c-b990-389f407c442d; verify of `main` green).
+  Owner's word: «так, випускай 2.1.52 разом із
   прошивкою камери». Content: station #927 (the crash of 2.1.51: faulthandler no longer reads the other threads' stacks), #928
   (no advice to cut the power unless the drone is surely disarmed), #929 (the record and the broadcast show what the operator
   sees; the map visible to viewers by default), #930 + fw#91 (two cameras in one channel: the one on the full screen first; preset
