@@ -2,6 +2,30 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.50 (2026-12-24): RELEASE PR of 2.1.50 (run id and published hashes: see the next notes PR). Owner's one-time word for
+  this release (2026-12-23, late): «давай після всіх зливів автоматично випускай версію. працюй автономно, тести завтра»; the
+  rule «release only on his word» stands for every next one. Content: station #909 (flight top bar by the owner's mock-up: one
+  cause = one red place, thresholds as he approved), #914 (Starlink icon always in its place, home screen: amber gear instead
+  of the «Камеру 2 не видно» line), #907 (summary: camera 2 stopped after working = a calm line), #915 (fixes of the bench of
+  the test build 7378eac: camera 2 never vanishes silently, 404 of a restarted video program asked again in 3…96 s, the cause
+  decides the red place: radio/FC/camera = «Обладнання», the path = «Зв’язок», one count of breaks in the summary), #916 (the
+  record in parts joined into ONE file after the flight, owner's decision «1»; `PART_S` = 60, ON; a crash-safe single file is
+  NOT possible with Qt's recorder, it needs the station's own recorder: a separate owner decision), #917 (the text of
+  `usb-stream`). Uhiles v2.1.50 = a NEW build, fw 62532b37 (fw#88, fw#89; package 7133214 bytes, sha256 f3db25cc…; the same
+  agent md5 72f66105).
+  BENCH before it (test build 0.0.0-dev-7378eac = fw#88 only, 2026-12-23, never armed; `bench-2150.md` in the bench session's
+  notes): forks 56–72 → 12–16 a second, CPU idle in flight 35 → 60 %, camera 2 median 25 fps, no bitrate collapse in 20 calm
+  minutes; faults A (the 5 s silence rule killed the thermal camera 2 of 3 starts), B, C, D, E and the owner's remark on the
+  radio: fixed in fw#89 and #915 and NOT run on the drone after that.
+  LIMITS / NOT verified: everything of fw#89 on the real camera (the USB status question during a stream, usbfs from Waybeam,
+  whether fewer control requests keep the thermal camera alive; why it went silent at power-on with the flight screen open is
+  NOT proven); a camera restart and a camera update with a live thermal camera; a device off the bus for 15 min; port reset
+  armed; the tones of the top bar; the record in parts on a real flight, a real power cut, a PC with a GPU encoder (measured
+  only with the software encoder: seam stall ≤ 12 ms, no late frame), the joined file by eye and ear; a PC whose encoder always
+  needs > 0.5 s to start keeps one growing part and is not told. A webcam or capture card that answers on USB and whose stream
+  hangs is restarted by the camera only on the ground, 3 times.
+  NOT IN 2.1.50: #913 (programmer method: needs one real chip write with the clip first), the direct tunnels (#904–#912, fw#87:
+  review 2 fixed in the drafts, 48 ground checks, its own day with two PCs), two copies (#894, fw#85: its own drone day).
 - 2.1.49 (2026-12-23): RELEASED 2.1.49 (run 51235704723, channel test; station commit d883c42a, release PR #902; published
   test/release.json = 2.1.49, package sha256 18db3526…, 161553586 bytes; stable still has no release; uh-meet deployed version
   6083dfa7-6d37-4582-982e-dc6be122c425; firmware run of the tag v2.1.49 green). The first run of the new pipeline (#895): the
