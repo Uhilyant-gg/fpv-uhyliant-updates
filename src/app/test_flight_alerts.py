@@ -117,6 +117,13 @@ class NewAlertsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_threshold("showFailsafe", 2)
 
+    def test_uncharged_battery_on_the_ground_is_told_only_before_the_first_arm(self):
+        """Owner 2026-12-23. In flight the low voltage is still told: that is not an uncharged battery."""
+        low = {"connected": True, "batteryVoltage": 13.6, "cellCount": 4}
+        for armed, seen, told in ((False, False, True), (True, True, True), (False, True, False)):
+            found = evaluate_alerts({**low, "armed": armed}, {}, {"armedSeen": seen})
+            self.assertEqual("cell-voltage-low" in codes(found), told, (armed, seen))
+
     def test_low_voltage_is_amber_on_the_ground_and_critical_in_flight(self):
         """Owner 2026-12-21: a low battery on the ground is only a warning."""
         for armed, level in ((False, "warning"), (True, "critical")):
