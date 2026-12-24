@@ -3,7 +3,7 @@
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
 - ONE CHANNEL FOR TWO CAMERAS (owner 2026-12-24: «пріоритет має та камера, яка відкрита на ввесь екран, для маленького вікончка
-  потрібно менше бітрейту»; NOTHING of it measured on the drone). «Авто»'s rate is the channel: both pictures and the spares fit in it.
+  потрібно менше бітрейту»; NOTHING of it measured on the drone). Firmware draft: https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/91. «Авто»'s rate is the channel: both pictures and the spares fit in it.
   - Shares (uhagent.c `th_split`): camera 1 big: camera 2 gets min(what it can use, ¼, all over 1200 kbit/s). Camera 2 big: camera 1
     gets 600 kbit/s or half of a smaller channel, camera 2 the rest up to what it can use (`full`: a 256x192 thermal ≈ 0,36 Mbit/s,
     a 720x576 grabber ≈ 3). At its least camera 2 goes on at 64 kbit/s, 5 fps.
