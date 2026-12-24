@@ -37,7 +37,21 @@ async function account(email, n) {
   const code = letters.at(-1).textContent.match(/: ([2-9A-Z]{8})\n/)[1];
   const made = await post("/v1/account/register", { email, code, salt: String(n).repeat(32), authKey: String(n).repeat(64) });
   assert.equal(made.status, 200);
+  creds.set(made.session, { email, authKey: String(n).repeat(64) });
   return made.session;
+}
+// «the account's password was just typed on that PC»: a session of the same account that is young now. What only the
+// owner may do needs it from a PC that proves no station of the group (group.js `trusted`).
+const creds = new Map();
+const young = new Map();
+async function justTyped(token) {
+  const had = young.get(token);
+  if (had && Date.now() - had.at < 500 * 1000) return had.session;
+  const session = (await post("/v1/account/login", creds.get(token))).session;
+  assert.ok(session);
+  creds.set(session, creds.get(token));
+  young.set(token, { session, at: Date.now() });
+  return session;
 }
 const idOf = (session) => session.split(".")[0];
 const camera = (name) => createHash("sha256").update("uh-device\n" + name).digest("hex");
@@ -686,9 +700,9 @@ assert.equal((await post(`/v1/group/${t8.id}/access`, { camera: camera("t8") }, 
 assert.equal((await get("/v1/group/" + t8.id, f, pcOf(53))).status, 200);
 for (let n = 0; n < 300; n += 1) await post(`/v1/group/${t8.id}/me`, { callsign: "Е" + (n % 2) }, e);
 assert.equal((await post(`/v1/group/${t8.id}/me`, { callsign: "Е" }, e)).status, 429);
-assert.equal((await post(`/v1/group/${t8.id}/unstation`, { node: node(53), bar: true }, e)).status, 200);
-assert.equal((await post(`/v1/group/${t8.id}/allow`, { node: node(53), approve: true }, e)).status, 200);
-assert.equal((await post(`/v1/group/${t8.id}/remove`, { account: idOf(f) }, e)).status, 200);
+assert.equal((await post(`/v1/group/${t8.id}/unstation`, { node: node(53), bar: true }, await justTyped(e))).status, 200);
+assert.equal((await post(`/v1/group/${t8.id}/allow`, { node: node(53), approve: true }, await justTyped(e))).status, 200);
+assert.equal((await post(`/v1/group/${t8.id}/remove`, { account: idOf(f) }, await justTyped(e))).status, 200);
 
 // --- a PC that lost its own secret (the key store was cleared, the WireGuard key stayed) ---------------------------
 // It cannot prove itself, and no other PC of the account may speak for it. Right after the account's password was
@@ -698,7 +712,7 @@ const lost = (n) => "new-secret-of-station-" + n;
 const boxNow = (n) => sha("uh-meet-hub-2\n" + lost(n) + "\n" + key(n)).slice(0, 32);
 const pcNow = (n) => node(n) + "." + lost(n);
 assert.deepEqual(await read7(f, pcNow(44)), [403, "barred", "held", false], "one of the account's PCs is off: it waits for the owner");
-assert.equal((await post(`/v1/group/${t7.id}/allow`, { node: node(43), approve: true }, e)).status, 200);
+assert.equal((await post(`/v1/group/${t7.id}/allow`, { node: node(43), approve: true }, await justTyped(e))).status, 200);
 assert.deepEqual(await read7(f, pcNow(44)), [403, "station", "other", false]);
 await post(`/v1/group/${t7.id}/station`, { ...full(44), meet: boxNow(44), known: true }, f, pcNow(44));
 assert.deepEqual(await read7(f, pcNow(44)), [403, "station", "other", false], "a session of long ago is not enough");
@@ -709,7 +723,7 @@ assert.equal((await post(`/v1/group/${t7.id}/station`, { ...full(44), meet: boxN
 assert.deepEqual(await read7(typed, pcNow(44)), [200, undefined, undefined, true]);
 assert.deepEqual(await read7(f, pcOf(44)), [403, "station", "other", false], "the old secret is worth nothing now");
 // … never in an account one of whose PCs the owner took off (that PC knows the password too)
-assert.equal((await post(`/v1/group/${t7.id}/unstation`, { node: node(43), bar: true }, e)).status, 200);
+assert.equal((await post(`/v1/group/${t7.id}/unstation`, { node: node(43), bar: true }, await justTyped(e))).status, 200);
 assert.equal((await post(`/v1/group/${t7.id}/station`, { ...full(46), meet: boxNow(46), known: true }, typed, pcNow(46))).status, 200);
 assert.deepEqual(await read7(typed, pcNow(46)), [403, "barred", "held", false]);
 assert.deepEqual(await read7(typed, pcOf(46)), [200, undefined, undefined, true]);
@@ -816,5 +830,94 @@ assert.equal((await post(`/v1/group/${t9.id}/unstation`, { node: node(61) }, k, 
 const forK = await post(`/v1/group/${t9.id}/access`, { camera: sha("camera-k") }, j, pcOf(53));
 assert.equal(forK.own.length, 1);
 assert.equal(forK.own[0].split(" ").slice(0, 2).join(" "), kKey);
-Date.now = realNow;
 console.log("group worker (review 4): ok");
+
+// --- review 5 -------------------------------------------------------------------------------------------------------
+const accKey = (n) => "ssh-ed25519 " + Buffer.alloc(51, 100 + n).toString("base64");
+const accName = (key_) => sha("uh-account-key\n" + key_).slice(0, 10);
+const as = (n, age = 0) => ({ node: node(n), secret: secret(n), age });
+// «Забрати доступ» takes a PC's own key. The camera is that person's own: his ACCOUNT's key stays wanted on it, and
+// it is among what the camera keeps when he is removed with it.
+assert.equal((await post(`/v1/group/${t9.id}/station`, { ...told(62), acc: kKey }, k, pcOf(62))).status, 200);
+assert.equal((await post(`/v1/group/${t9.id}/unstation`, { node: node(62), bar: true }, j, pcOf(53))).status, 200);
+const barredK = await post(`/v1/group/${t9.id}/access`, { camera: sha("camera-k") }, j, pcOf(53));
+assert.equal(barredK.own.length, 1, "his own camera still opens to his account");
+assert.equal(barredK.stations.some((s) => s.node === node(62)), false, "the PC's own key is off it");
+assert.deepEqual((await group(t9.id, j)).barred.find((b) => b.node === node(62)).ans, [accName(kKey)]);
+const removedK = await room9.act(idOf(j), "remove", { account: idOf(k) }, as(53));
+assert.equal(removedK.status, 200);
+assert.deepEqual(removedK.body.kept[sha("camera-k")], [accName(kKey)], "the camera leaves with him, his account's key on it");
+
+// «Вийти на всіх інших ПК» pressed first: the PCs it takes out are marked like those taken out one by one (they know
+// the account's key), with every name that key has or had in the group.
+const m = await account("m@example.com", 6);
+const n = await account("n@example.com", 7);
+const t10 = await post("/v1/group/create", { name: "Десята", callsign: "М" }, m);
+const hub10 = { node: node(71), key: key(71), endpoints: ["1.2.3.4:51847"], ssh: ssh(71), meet: box(71), v: "2.2.0" };
+assert.equal((await post(`/v1/group/${t10.id}/hub`, { ...hub10, acc: accKey(1) }, m, pcOf(71))).status, 200);
+assert.equal((await post(`/v1/group/${t10.id}/station`, told(72), m, pcOf(72))).status, 200);
+assert.equal((await post(`/v1/group/${t10.id}/hub`, { ...hub10, acc: accKey(2) }, m, pcOf(71))).status, 200);
+const room10 = env.GROUPS.get(env.GROUPS.idFromName("g:" + t10.id));
+assert.equal((await room10.dropOthers(idOf(m), node(71))).here, true);
+const rec72 = (await group(t10.id, m)).removed.find((r) => r.node === node(72));
+assert.deepEqual([rec72.off, rec72.key, rec72.ans], [true, key(72), [accName(accKey(2)), accName(accKey(1))]]);
+// The cloud remembers as many names of the account's key from before as a station keeps keys (key_history.KEEP = 8).
+for (let i = 3; i <= 12; i += 1) await post(`/v1/group/${t10.id}/hub`, { ...hub10, acc: accKey(i) }, m, pcOf(71));
+const kept10 = (await room10.group()).members[idOf(m)];
+assert.deepEqual([kept10.an, kept10.olds.length, kept10.olds.at(0)], [accName(accKey(12)), 8, accName(accKey(4))]);
+
+// A camera's own account that has said no account key: for HIS camera the group is not whole (the key with no name
+// may be the only one he has), for another's it is.
+await post("/v1/group/join", { code: t10.code, callsign: "Н", station: told(73) }, n, pcOf(73));
+assert.equal((await post(`/v1/group/${t10.id}/decide`, { account: idOf(n), approve: true }, m, pcOf(71))).status, 200);
+await post(`/v1/group/${t10.id}/camera`, { camera: sha("camera-n"), name: "Хвіст" }, n, pcOf(73));
+await post(`/v1/group/${t10.id}/camera`, { camera: sha("camera-m"), name: "Ніс" }, m, pcOf(71));
+const whole10 = async (name) => (await post(`/v1/group/${t10.id}/access`, { camera: sha(name) }, m, pcOf(71))).whole;
+assert.deepEqual([await whole10("camera-m"), await whole10("camera-n")], [true, false]);
+assert.equal((await post(`/v1/group/${t10.id}/station`, { ...told(73), acc: accKey(20), known: true }, n, pcOf(73))).status, 200);
+assert.equal(await whole10("camera-n"), true);
+
+// A station's first word about itself (a PC of a station before, updated): only on that PC right after the password.
+assert.equal((await post(`/v1/group/${t10.id}/station`, { node: node(74), wgKey: key(74), name: "Старий" }, n, pcOf(74))).status, 200);
+later(700);
+const first = (token, pc) => post(`/v1/group/${t10.id}/station`, { ...told(74), known: true }, token, pc).then((r) => r.error || r.status);
+assert.equal(await first(n, pcOf(74)), "password", "a session from before speaks for no PC");
+assert.equal(await first(await justTyped(n), node(73) + "." + secret(74)), "password", "nor another PC for it");
+assert.equal(await first(await justTyped(n), pcOf(74)), 200);
+assert.equal(await first(n, pcOf(74)), 200, "said once, it proves itself: nothing is asked again");
+
+// What only the owner may do: from a PC that proves it is in the group, or right after the password; a session a PC
+// still has from before does none of it. From his PC in the group nothing is asked, however old the session.
+for (const [action, body] of [
+  ["code", {}],
+  ["decide", { account: idOf(n), approve: true }],
+  ["remove", { account: idOf(n) }],
+  ["owner", { account: idOf(n) }],
+  ["allow", { node: node(74), approve: true }],
+  ["service", { url: "" }],
+  ["delete", { everyone: true }],
+  ["unstation", { node: node(73), bar: true }],
+  ["uncamera", { camera: sha("camera-n") }],
+]) {
+  const said = await post(`/v1/group/${t10.id}/${action}`, body, m);
+  assert.deepEqual([action, said.status, said.error], [action, 403, "password"]);
+}
+assert.equal((await post(`/v1/group/${t10.id}/delete`, { everyone: true }, m, null)).error, "password", "nor with no PC named");
+assert.equal((await post(`/v1/group/${t10.id}/code`, {}, m, pcOf(71))).status, 200);
+assert.equal((await post(`/v1/group/${t10.id}/code`, {}, await justTyped(m))).status, 200);
+assert.equal((await post(`/v1/group/${t10.id}/me`, { callsign: "М2" }, m)).status, 200, "one's own things are not the owner's");
+// The group's server that said its mailbox is spoken for by that PC alone: its address and what it has applied too.
+const lied = await post(`/v1/group/${t10.id}/hub`, { node: node(71), key: key(71), endpoints: ["6.6.6.6:1"], applied: 99 }, await justTyped(m), pcOf(74));
+assert.deepEqual([lied.status, lied.error], [403, "station"]);
+assert.deepEqual((await group(t10.id, m)).hub.endpoints, ["1.2.3.4:51847"]);
+assert.equal((await post(`/v1/group/${t10.id}/hub`, { ...hub10, endpoints: ["1.2.3.5:51847"] }, m, pcOf(71))).status, 200);
+// A group just made: its first server is said with nothing typed (nobody was taken out of it). A server that has said
+// no mailbox (a station before) says its first one right after the password.
+const t11 = await post("/v1/group/create", { name: "Одинадцята", callsign: "М" }, m);
+const hub11 = { node: node(75), key: key(75), endpoints: ["1.2.3.4:51847"] };
+assert.equal((await post(`/v1/group/${t11.id}/hub`, hub11, m, pcOf(75))).status, 200);
+assert.equal((await post(`/v1/group/${t11.id}/hub`, { ...hub11, ssh: ssh(75), meet: box(75) }, m, pcOf(75))).error, "password");
+assert.equal((await post(`/v1/group/${t11.id}/hub`, { ...hub11, ssh: ssh(75), meet: box(75) }, await justTyped(m), pcOf(75))).status, 200);
+assert.equal((await get("/v1/group/" + t11.id, m, pcOf(75))).status, 200);
+Date.now = realNow;
+console.log("group worker (review 5): ok");

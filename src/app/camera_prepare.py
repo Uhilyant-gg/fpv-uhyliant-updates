@@ -1245,7 +1245,9 @@ class CameraPreparation(QObject):
             if lists.get("state") in ("old", "no-hub") or self._sig(device_id) in ("", "alone"):
                 ok = self._keys_step(session, device_id, rekey=True) in ("ok", "same") and ok
                 if lists.get("state") not in ("old", "no-hub"):
-                    self._peers_step(session, device_id)  # (its own named key back at once)
+                    # (its list again where the cloud gives one. A camera in no group has none: it opens to the
+                    # account's new key alone, which every PC of the account has)
+                    self._peers_step(session, device_id)
             else:
                 ok = lists.get("state") in ("ok", "same") and ok
         return {"state": "done", "ok": ok, "by": by}

@@ -572,7 +572,19 @@ def test_the_owner_sees_where_a_pc_he_took_off_is_still_let_in():
     # another person's PC taken out without «забрати доступ»: his account's key is his to end
     group['me'] = 'o' * 32
     assert taken_lines(group, now=2000)[0]['lines'][0]['text'].startswith('Ніс: ще відкривається ключем акаунта Грім')
+    # … with «забрати доступ» too: the PC's own key went, the camera is that person's own and stays his (review 5)
+    group['barred'] = [{'node': group['removed'][-1]['node'], 'account': 'x' * 32, 'ans': [way]}]
+    line = taken_lines(group, now=2000)[0]['lines'][0]
+    assert line == {'text': 'Ніс: це камера пілота «Грім», ключ його акаунта лишається на ній', 'done': False}
+    group['barred'] = []
     group['me'] = 'x' * 32
+    # the PC may know a key of the account from before as well (the camera was off while it was made anew and still
+    # holds the old one): not done either
+    group['removed'][-1].update(ans=[new_way, way])
+    group['members'][-1]['an'] = new_way
+    assert taken_lines(group, now=2000)[0]['lines'][0]['text'] == 'Ніс: ще відкривається ключем вашого акаунта'
+    group['removed'][-1].pop('ans')
+    group['members'][-1]['an'] = way
     # the key was made anew: the camera drops the old one once it holds the new one
     group['members'][-1]['an'] = new_way
     assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: забирає', 'done': False}

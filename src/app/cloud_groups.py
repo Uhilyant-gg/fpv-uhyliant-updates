@@ -54,7 +54,8 @@ TEXT = {
     'too many': 'Забагато запитів. Зачекайте.',
     'not found': 'Групи вже немає або вас у ній немає.',
     'pc out': 'Цей ПК прибрано з групи. Щоб повернути його, введіть пароль акаунта («Акаунт»).',
-    'password': 'Щоб додати цей ПК до групи, введіть пароль акаунта ще раз («Акаунт»).',
+    'password': 'Хмара має впевнитися, що це ви: введіть пароль акаунта ще раз («Акаунт») і повторіть.',
+    'first word': 'Після оновлення цей ПК має назватися групі: введіть пароль акаунта ще раз («Акаунт»).',
     'server': 'Сервер групи працює на ПК цієї людини, тому забрати в неї доступ не вийде. '
     'Видаліть групу і створіть нову на своєму ПК.',
     'server mine': 'Ваш ПК — сервер цієї групи: поки в ній є інші люди, вийти не можна. '
@@ -250,12 +251,15 @@ def taken_lines(group, now=None) -> list:
             continue
         seen.add(node)
         lines = []
-        # A PC that was taken out knows its ACCOUNT's key too (also one that never said anything), and that key opens
-        # the account's own cameras: no «✓» while a camera holds it. It ends by being made anew («Вийти на всіх інших
-        # ПК», the account's own step); a PC that left by itself is not somebody to keep out.
-        still = str(removal.get('an') or '-') if removal.get('off') or node in bars else '-'
+        # A PC that was taken out knows its ACCOUNT's key too (also one that never said anything; it may know the ones
+        # from before as well), and that key opens the account's own cameras: no «✓» while a camera holds one of
+        # them. It ends by being made anew («Вийти на всіх інших ПК», the account's own step); a PC that left by
+        # itself is not somebody to keep out.
+        knows = {str(x) for x in removal.get('ans') or [removal.get('an')] if x}
+        knows = knows if removal.get('off') or node in bars else set()
         whose = str(removal.get('account') or '')
-        anew = still != ans.get(whose, still)  # the account's key was made anew since: the cameras drop the old one
+        # the account's key was made anew since: the cameras drop the old one once they hold the new
+        anew = whose in ans and ans[whose] not in knows
         finish = False
         for camera in sorted(cameras, key=lambda c: str(c.get('name') or '').casefold()):
             said = camera.get('said') or {}
@@ -268,12 +272,18 @@ def taken_lines(group, now=None) -> list:
             elif node in (said.get('have') or []) or node in (said.get('keys') or []):
                 wait = 'забере після посадки' if said.get('fly') else 'забирає'
                 lines.append({'text': f'{name}: {wait}', 'done': False})
-            elif still in said_keys(said) and not anew and node not in bars:
+            elif knows & set(said_keys(said)) and not anew:
+                who = str(removal.get('callsign') or '')
                 if whose == group.get('me'):
                     finish = True
                     lines.append({'text': name + ': ще відкривається ключем вашого акаунта', 'done': False})
+                elif node in bars:
+                    # «Забрати доступ» takes the PC's own key; the camera is that person's own and stays his
+                    whom = f'пілота «{who}»' if who else 'цього пілота'
+                    text_ = f'{name}: це камера {whom}, ключ його акаунта лишається на ній'
+                    lines.append({'text': text_, 'done': False})
                 else:
-                    who = str(removal.get('callsign') or 'пілота')
+                    who = who or 'пілота'
                     lines.append(
                         {
                             'text': f'{name}: ще відкривається ключем акаунта {who} (завершує він сам: «Вийти на всіх '
@@ -281,7 +291,7 @@ def taken_lines(group, now=None) -> list:
                             'done': False,
                         }
                     )
-            elif still in said_keys(said):
+            elif knows & set(said_keys(said)):
                 wait = 'забере після посадки' if said.get('fly') else 'забирає'
                 lines.append({'text': f'{name}: {wait}', 'done': False})
             elif int(said.get('old') or 0) > 0:
@@ -537,6 +547,7 @@ class CloudGroup(QObject):
             self._client.station = lambda: self.proof() if callable(self.proof) else ''
         self._applied_said = (0, '')
         self._acc_said = ('', '')
+        self._asks_password = False
         self._read_at = -1e9
         self._saw_said = (0, '')
         self.on_removed = None  # GroupRuntime: this account is no longer in the group (shown, applied on the ground)
@@ -667,6 +678,7 @@ class CloudGroup(QObject):
         asks = self.this_station if idle and hub is None else None
 
         def job():
+            self._asks_password = False
             try:
                 version, group = self._client.read(session, gid, since)
             except cloud_api.CloudError as error:
@@ -710,10 +722,14 @@ class CloudGroup(QObject):
                 elif outcome.code == 'station' and state == 'none' and gid == self._gid:
                     # this PC was taken out of the group, its account is still in it: said, not silent
                     self._message = TEXT['pc out']
+                elif outcome.code == 'station' and self._asks_password and gid == self._gid:
+                    self._message = TEXT['first word']
                 self.changed.emit()
                 return
             version, group, followed = outcome
             self._offline = False
+            if self._message in (TEXT['pc out'], TEXT['first word']):
+                self._message = ''  # the group is read again: this PC is in it
             if held_before in ('barred', 'asks') and self._held == held_before:
                 self._held = ''  # the group is read again: the owner gave the access back, nothing was typed here
             values = {'version': version, 'group': group, 'out': '', 'held': self._held}
@@ -764,6 +780,8 @@ class CloudGroup(QObject):
         except cloud_api.CloudError as error:
             if error.code == 'offline':
                 raise
+            # its first word after the update is taken only right after the password was typed on this PC: said
+            self._asks_password = error.code == 'password'
             return False
         return True
 
