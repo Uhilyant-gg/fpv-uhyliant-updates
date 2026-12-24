@@ -79,7 +79,7 @@ def settle():
         obj.changed.emit()
     bar.setProperty('messages', messages.property('items'))
     import time
-    end = time.monotonic() + 0.4
+    end = time.monotonic() + 0.12
     while time.monotonic() < end:
         app.processEvents(); time.sleep(0.01)
 
@@ -101,6 +101,12 @@ def camera_stopped():
 
 CHECKS = r"""
 RED = QColor(bar.property('red')).name()
+from PySide6.QtCore import Property, Signal
+class Pilot(QObject):
+    changed = Signal()
+    controlRole = Property(str, lambda s: 'pilot', notify=changed)
+    stations = Property('QVariantList', lambda s: [{'id': 'b', 'station': 'ПК Б', 'pilot': '', 'label': 'станція «ПК Б»'}] * 2, notify=changed)
+    offer = Property('QVariantMap', lambda s: {}, notify=changed)
 def walk(item):
     yield item
     for c in item.childItems():
@@ -164,7 +170,7 @@ emit(props['cameraAgent'], enabled=True)
 emit(props['armBlock'], reason='', zone='')
 settle()
 assert told() == 'Усе працює', told()
-assert red_texts() == ['● REC'], red_texts()  # buttons' own red, always
+assert red_texts() == [], red_texts()  # REC is never red (owner 2026-12-25)
 # Another alert in the line does not hide that the controller's data are missing; a telemetry alert says it itself.
 bar.setProperty('telemetry', {'connected': False}); settle()
 for _code, _hidden in (('cell-voltage-low', False), ('telemetry-lost', True)):
@@ -197,7 +203,7 @@ emit(pip, lostText=DEAF); settle()
 assert told() == DEAF and lines() == [('warn', DEAF)], lines()
 assert part('messageLineText').property('color').name() == QColor(bar.property('amber')).name()
 assert part('flightBarLine').property('color').name() == QColor(bar.property('green')).name(), 'the line is the link\'s'
-assert part('flightBarLinkOpen').property('level') == 'ready' and red_texts() == ['● REC'], red_texts()
+assert part('flightBarLinkOpen').property('level') == 'ready' and red_texts() == [], red_texts()
 assert places() == calm, (calm, places())
 if os.environ.get('UH_TOPBAR_SHOT'):
     win.grabWindow().save(os.environ['UH_TOPBAR_SHOT'] + '-camera2.png')
@@ -249,7 +255,7 @@ assert part('flightBarLinkOpen').property('level') == 'problem' and part('flight
 assert not any('ARM' in text for _level, text in lines()), ('held for the same cause: nothing more to say', lines())
 assert part('flightBarHardware').property('level') == 'problem', part('flightBarHardware').property('value')
 assert part('flightBarStreamKbps1').property('text') == '— Мбіт/с'
-assert sorted(t for t in red_texts() if t != '✕') == sorted(['стоїть', told(), '\ueccb', '\uef8e', '● REC']), red_texts()  # and the icons of the two buttons
+assert sorted(t for t in red_texts() if t != '✕') == sorted(['стоїть', told(), '\ueccb', '\uef8e']), red_texts()  # and the icons of the two buttons
 
 # What happened AND the state of the other channel are both seen on a laptop: the message takes a second line.
 import time as _time
@@ -293,6 +299,22 @@ for width, height in ((1099, 76), (1101, 50)):
             seen.add((bar.property('implicitHeight'), round(part('messageSlot').property('width'))))
     assert {h for h, _ in seen} == {height}, (width, seen)
     print('SLOT', width, sorted({w for _, w in seen}))
+# Another station watches (owner 2026-12-25): the eye takes the message's room, no icon moves, all stay on the bar.
+def widths_with_eye():
+    out = []
+    for width in (911, 1024, 1093, 1366, 1920):
+        win.resize(width, 100); bar.setProperty('width', width)
+        viewers.setProperty('agent', None); settle()
+        still = places()
+        viewers.setProperty('agent', pilot); settle()
+        last = part('flightBarHide')
+        out.append((width, viewers.property('visible'), places() == still, last.mapToScene(QPointF(last.property('width'), 0)).x() <= width + 0.5))
+    return out
+viewers = part('viewersButton')
+pilot = Pilot()
+seen = widths_with_eye()
+assert all(row[1:] == (True, True, True) for row in seen), seen
+viewers.setProperty('agent', None); settle()
 emit(alerts, active=False, level='warning', text='', alerts=[], telemetrySeen=True)
 bar.setProperty('linkLost', False); bar.setProperty('linkFps', 30); good()
 # Camera 2 (USB): sent video and stopped: told in the slot (owner 2026-12-23), never «Усе працює» over it.

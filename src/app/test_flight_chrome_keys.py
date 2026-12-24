@@ -35,7 +35,10 @@ def test_map_key_is_the_map_and_sound_moved_to_s():
     main = text("Main.qml")
     assert re.search(r'sequence: "M"\s*\n\s*enabled: [^\n]*\n\s*onActivated: streamsSidebar.toggleMap\(\)', main)
     assert re.search(r'sequence: "S"\s*\n\s*enabled: [^\n]*\n\s*onActivated: cameraAudio.toggleMute\(\)', main)
-    assert re.search(r'sequence: "R"\s*\n\s*enabled: [^\n]*\n\s*onActivated: dvrRuntime.toggle\(\)', main)
+    for key in ("R", "F9"):  # held in flight (test_key_hold); no autoRepeat: a held key would start a new file
+        assert re.search(
+            rf'sequence: "{key}"\s*\n\s*autoRepeat: false\n\s*enabled: [^\n]*\n\s*onActivated: w.recordKey\(\)', main
+        )
     assert "function toggleMap()" in text("StreamsSidebar.qml")
 
 
