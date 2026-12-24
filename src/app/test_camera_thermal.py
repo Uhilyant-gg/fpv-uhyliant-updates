@@ -170,8 +170,11 @@ class FakeAv:
         self.closed = False
         self.opened = []
 
-    def open(self, target, mode="r", format=None):  # noqa: A002 - PyAV's own name
+    def open(self, target, mode="r", format=None, **options):  # noqa: A002 - PyAV's own name
         av = self
+        if mode == "w":  # the crash-safe writer (crash_mp4): a file of its own, FFmpeg's hybrid MP4
+            assert "hybrid_fragmented" in options["container_options"]["movflags"]
+            target = str(target.path)
 
         class Container:
             streams = type("S", (), {"video": ["tmpl"]})()
@@ -371,6 +374,8 @@ def test_the_station_counts_what_really_arrives_and_its_breaks(tmp_path):
     assert rt.state() == "paused-camera", "an MJPG camera 2 gives way to the main video"
     rt.pip._state = {"level": 0, "mjpg": {"fps": 0, "why": "cpu"}}
     assert rt.state() == "paused"
+    rt.pip._state = {"level": 0, "slow": "heat"}
+    assert rt.state() == "overheated", "the only stop of a firmware that slows it instead"
     rt.pip.streamOn = False
     assert rt.state() == ""
     dvr = Dvr()
@@ -388,6 +393,7 @@ def test_the_black_box_tells_the_second_streams_breaks_apart():
     assert tell("live", "lost") == "Друге відео (USB) зникло"
     assert tell("live", "paused").startswith("Друге відео (USB) на паузі")
     assert "процесор" in tell("live", "paused-camera")
+    assert "перегрілась" in tell("live", "overheated") and "пауз" not in tell("live", "overheated")
     assert tell("live", "") == "Друге відео (USB) вимкнено" and tell("", "") == ""
 
 
@@ -422,13 +428,16 @@ def test_shift_u_swaps_camera_2_and_the_capture_follows_the_big_view():
     """Owner 2026-12-16: Shift+U is the generic swap of «Камера 2 · USB» with the main video (the main video in the small
     window, never gone); «основна камера — це та, яка розгорнута на весь екран»: the right click captures on the camera
     that is big, its player feeds the station's tracker, the target's frame and zoom draw over it, a held target is let go
-    on the swap with a line; the recording keeps the main video full size and camera 2 in its window's place."""
+    on the swap with a line. The recording and the broadcast follow the swap: test_record_composite_qml.py."""
     here = Path(__file__).parent
     main = (here / "Main.qml").read_text(encoding="utf-8")
     window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
     notes = (here / "FlightMessages.qml").read_text(encoding="utf-8")
     assert 'sequence: "Shift+U"' in main and "onActivated: w.swapThermal()" in main
     assert 'win.streamKind === "thermal"' in main and "swapWithWindow(i);" in main
+    # the camera is told which one is big: swapped in, or its window opened whole (owner 2026-12-24)
+    assert "win.channel === 1 && (i === mainSource || win.fullscreen === true)" in main
+    assert "secondPresets.setBig(cameraTwoBig);" in main
     assert "readonly property Item bigWindow:" in main and "cameraZone.setOnSecond(bigWindow !== null)" in main
     assert "tracked: w.bigWindow === null" in main and "tracked: root.shownAsMain" in window
     assert "video: w.setupMode ? setupPicture : (w.bigWindow ? w.bigWindow.videoItem : videoOut)" in main
@@ -436,8 +445,6 @@ def test_shift_u_swaps_camera_2_and_the_capture_follows_the_big_view():
     assert "onPicked: function(fx, fy) { root.picked(fx, fy) }" in window and "cameraZone.click(fx, fy);" in main
     assert "function showCaptureHint(text)" in notes and "Ціль відпущено" in main
     assert "лише на основному відео" not in notes + main
-    assert "width: videoOut.box ? recordComposite.width : videoOut.width" in main
-    assert "sourceItem: visible ? parent.win.videoItem : null" in main
 
 
 def test_the_second_stream_counts_its_own_losses_and_unevenness(tmp_path):

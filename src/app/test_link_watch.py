@@ -39,7 +39,7 @@ def test_delay_and_jitter_rise_too_small_changes_do_not():
 def test_levels_follow_the_chain_and_worse_at():
     assert lw.level_of("loss", 2.9) == "ok" and lw.level_of("loss", 3) == "warn" and lw.level_of("loss", 10) == "bad"
     assert (
-        lw.level_of("delay", 150) == "ok" and lw.level_of("delay", 151) == "warn" and lw.level_of("delay", 301) == "bad"
+        lw.level_of("delay", 100) == "ok" and lw.level_of("delay", 101) == "warn" and lw.level_of("delay", 251) == "bad"
     )
     assert lw.level_of("kbps", 3000) == "" and lw.level_of("loss", None) == ""
     levels = ["ok", "ok", "warn", "warn", "ok", "bad", "bad"]
@@ -59,7 +59,7 @@ class Clock:
 def make(**details):
     doctor = SimpleNamespace(
         details={"hasStream": True, "lossPct": 0.0, "jitterMs": 3, "kbps": 2000, **details},
-        delaySplit={"total": 90},
+        delaySplit={"channel": 90, "total": 140},
     )
     monitor = SimpleNamespace(lost=False)
     devices = SimpleNamespace(activeId="c1")
@@ -101,7 +101,7 @@ def test_graph_model_changes_at_most_once_a_second():
         watch.sample()
     long = watch.longGraph
     assert len(long["delay"]) == len(long["lost"]) == len(long["at"]) == lw.LONG_KEEP == 300
-    assert long["bands"] == [150.0, 300.0]
+    assert long["bands"] == [100.0, 250.0]
 
 
 def test_watch_raises_and_holds_the_warning_then_drops_it():

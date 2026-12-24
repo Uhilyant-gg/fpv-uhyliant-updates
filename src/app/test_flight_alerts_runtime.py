@@ -88,7 +88,21 @@ class FlightAlertsRuntimeTests(unittest.TestCase):
         station.setAlertThreshold("linkQualityMin", 40)
         self.assertFalse(runtime.active)
         telemetry.set(connected=False)
-        self.assertEqual(runtime.text, "Телеметрію втрачено")
+        self.assertEqual(runtime.text, "Дані польотника втрачено")
+
+    def test_after_the_first_arm_the_ground_says_nothing_about_the_battery(self):
+        telemetry = Telemetry()
+        runtime = FlightAlertsRuntime(telemetry, Station(Settings()))
+        low = dict(connected=True, batteryVoltage=13.6, cellCount=4)
+        codes = lambda: [a["code"] for a in runtime.alerts]  # noqa: E731
+        telemetry.set(**low, armed=False)
+        self.assertIn("cell-voltage-low", codes())
+        telemetry.set(**low, armed=True)
+        self.assertIn("cell-voltage-low", codes())
+        telemetry.set(**low, armed=False)
+        self.assertNotIn("cell-voltage-low", codes())
+        runtime.resetSession()  # a new flight: it is told again
+        self.assertIn("cell-voltage-low", codes())
 
     def test_battery_alert_without_a_cell_count_from_anybody(self):
         # Audit 2.1.48, U6: CRSF, old MSP and ArduPilot's default give the pack voltage only: no alert at any voltage.
@@ -100,7 +114,7 @@ class FlightAlertsRuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.active)
         now[0] = 5.0
         telemetry.set(connected=True, armed=True, batteryVoltage=20.4)
-        self.assertIn("3.40 В на банку (6S за напругою)", runtime.text)
+        self.assertIn("3,40 В на банку (6S за напругою)", runtime.text)
         self.assertEqual(runtime.level, "critical")
 
     def test_cells_typed_or_from_the_controller_are_not_a_guess(self):
@@ -150,12 +164,12 @@ class FlightAlertsRuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.active, "a drone without a flight-controller link is not an emergency")
         telemetry.set(connected=True)
         telemetry.set(connected=False)
-        self.assertEqual(runtime.text, "Телеметрію втрачено")
+        self.assertEqual(runtime.text, "Дані польотника втрачено")
         runtime.resetSession()
         self.assertFalse(runtime.active, "a new flight starts clean")
 
     def test_no_lost_telemetry_alert_while_the_station_reboots_the_camera(self):
-        # Bench 2.1.36 row 16: a critical «Телеметрію втрачено» for the reboot the pilot asked for (the FC's data
+        # Bench 2.1.36 row 16: a critical «Дані польотника втрачено» for the reboot the pilot asked for (the FC's data
         # come through the camera).
         telemetry = Telemetry()
         runtime = FlightAlertsRuntime(telemetry, Station(Settings()))
@@ -166,10 +180,10 @@ class FlightAlertsRuntimeTests(unittest.TestCase):
         self.assertFalse(runtime.active)
         restart[0] = None
         telemetry.set(connected=False)
-        self.assertEqual(runtime.text, "Телеметрію втрачено", "not back after the reboot: a real loss")
+        self.assertEqual(runtime.text, "Дані польотника втрачено", "not back after the reboot: a real loss")
 
     def test_no_lost_alert_after_the_flight_ended_or_at_the_next_start(self):
-        # Bench 2026-12-11: the FC link stops on the ground, «Телеметрію втрачено» stayed on after the flight and the
+        # Bench 2026-12-11: the FC link stops on the ground, «Дані польотника втрачено» stayed on after the flight and the
         # next flight's black box wrote it at t=0 every start.
         telemetry = Telemetry()
         runtime = FlightAlertsRuntime(telemetry, Station(Settings()))

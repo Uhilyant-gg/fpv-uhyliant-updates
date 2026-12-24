@@ -38,12 +38,22 @@ import json_store
 
 PATH = "/api/v1/pip"
 POLL_MS = 3000
+# Camera 2 of the drone being flown is expected and its picture is not here (power-on, a restart, an outage): looked at
+# this often, for HURRY_S at most (owner 2026-12-24: both cameras back as fast as possible).
+HURRY_MS = 1000
+HURRY_S = 60.0
+RESEND_S = 2.0  # a choice the camera did not answer goes again at the first look after this
 NO_USB_S = 5.0  # no USB camera plugged in: asked again only this often (a camera that had one: at every look)
 NO_PIP_S = 300.0  # a firmware without the USB camera (404) is asked again only after this
 # Right after the camera (or its agent) starts, its bridge may answer 404 before it is up (bench 2.1.36 row 16: camera 2
 # came back 5 min after an in-flight reboot): a 404 this soon is «not ready yet», asked again every PIP_RETRY_S.
 PIP_BOOT_S = 60.0
-PIP_RETRY_S = 3.0
+PIP_RETRY_S = 1.0
+# A 404 from a camera that started long ago (bench 2.1.50, proven by the flight's black box: the camera's video program
+# was started anew, its first answer 9 s later was 404, and camera 2 was not asked for the next 301 s): asked again
+# after these pauses, each ask costs the camera one local request; after the last one every NO_PIP_S as before. A good
+# answer or a camera that is back starts the row anew.
+PIP_RETRY_STEPS = (1.0, 1.0, 2.0, 2.0, 3.0, 6.0, 12.0, 24.0, 48.0, 96.0)
 STATION_KEYS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
 SAVED_KEYS = ("preset", "dev")  # what the station keeps per camera and gives back
 PRESETS = ("auto", "min", "bal", "max")
@@ -95,6 +105,51 @@ WHY_TEXT = {
 USB_STUCK = "usb-stuck"
 USB_STUCK_TEXT = "USB-камера не відповідає"
 USB_STUCK_TODO = "Камера повертає її сама, поки дрон роззброєний. Якщо за хвилину не повернулась — вимкніть і ввімкніть живлення дрона."
+# The camera tried all that reaches a USB device over its wires and gave up (firmware 2.1.50, uhusb «state=power»). A
+# device with its own power (the owner's thermal camera: its own BEC) is not restarted by the camera's plug, so the
+# true remedy is said, once and calmly, not «камера повертає її сама» for ever.
+USB_POWER = "usb-power"
+USB_POWER_TEXT = "USB-камера не відповідає"
+USB_POWER_TODO = "Камера дрона спробувала все, що могла. Вимкніть і ввімкніть живлення USB-камери (або всього дрона)."
+# Deaf in flight (owner 2026-12-23: «якщо пропаде в польоті, то потрібно відновлювати теж»): the camera resets the USB
+# device's own port, a few times («usb-air»), then once a minute («usb-later»). Calm words, never an order to cut the
+# power in flight, never red.
+USB_AIR = "usb-air"
+USB_AIR_TEXT = "USB-камера не відповідає · камера дрона пробує повернути її"
+USB_AIR_TODO = "Камера дрона пробує повернути її сама. Основне відео й керування це не зачіпає."
+USB_LATER = "usb-later"
+USB_LATER_TEXT = "USB-камера не відповідає · повернеться після посадки або перезапуску її живлення"
+USB_LATER_TODO = "Повернеться після посадки або після перезапуску її живлення. Основне відео й керування працюють."
+USB_DEAF = {
+    USB_STUCK: (USB_STUCK_TEXT, USB_STUCK_TODO),
+    USB_POWER: (USB_POWER_TEXT, USB_POWER_TODO),
+    USB_AIR: (USB_AIR_TEXT, USB_AIR_TODO),
+    USB_LATER: (USB_LATER_TEXT, USB_LATER_TODO),
+}
+# Camera 2 of the flown drone is not there (owner 2026-12-23, bench 2.1.50: the flight bar said «Усе працює» and its
+# button vanished without a word). The flight bar's ONE message, amber, never red: the main video flies the drone. Facts
+# only, no order to the pilot.
+LOST_GONE = "gone"  # the camera says no USB video device is plugged in
+LOST_SILENT = "silent"  # the camera does not answer about its USB camera (its video program restarts)
+LOST_TEXT = {
+    USB_STUCK: "Камера 2 не відповідає · камера дрона пробує повернути її",
+    USB_AIR: "Камера 2 не відповідає · камера дрона пробує повернути її",
+    USB_LATER: "Камера 2 не відповідає · повернеться після посадки або перезапуску її живлення",
+    USB_POWER: "Камера 2 не відповідає · повернеться після перезапуску її живлення",
+    LOST_GONE: "Камеру 2 не видно · дрон не бачить її USB-плату",
+    LOST_SILENT: "Камера 2: чекаю відповіді камери дрона",
+}
+# The same in its window and its button's hint, after «не надсилає: ».
+LOST_WHY = {
+    USB_STUCK: "USB-камера не відповідає, камера дрона пробує повернути її",
+    USB_AIR: "USB-камера не відповідає, камера дрона пробує повернути її",
+    USB_LATER: "USB-камера не відповідає, повернеться після посадки або перезапуску її живлення",
+    USB_POWER: "USB-камера не відповідає, повернеться після перезапуску її живлення",
+    LOST_GONE: "дрон не бачить її USB-плату",
+    LOST_SILENT: "камера дрона ще не відповіла про неї",
+}
+LOST_SURE_S = 8.0  # «not seen» / «no answer» must hold this long (second_camera.SURE_S); a deaf device is said at once
+USB_BOOT_S = 40.0  # a camera that started a moment ago may not have its USB devices up yet (second_camera.BOOT_S)
 NAME_MAX = 24
 CAMERA_LABEL = "Камера 2"  # the side panel's name when the device has none of its own
 SILENT_S = 15.0  # the camera says it sends, nothing comes for this long: «не доходить» (no fallback)
@@ -102,8 +157,9 @@ SILENT_S = 15.0  # the camera says it sends, nothing comes for this long: «не
 # The camera's reason codes (uh_pip.c) → what the operator reads after «не надсилає: ».
 PROBLEMS = {
     "format": "ця USB-камера дає лише {format}: потрібна камера або карта захоплення з форматом YUYV, NV12 чи MJPG",
-    # just plugged in it may still be starting: the camera tries it again by itself (owner 2026-12-22: a swap needs nothing)
-    "usb-stream": "USB-пристрій ще не дає картинки: камера пробує знову сама; якщо довго — перепідключіть його",
+    # one code, three cases (firmware 2.1.50): it may still be starting, or it is started and quiet (the camera keeps it
+    # started and waits; it restarts a quiet stream itself only on the ground and never for a device that dies of it)
+    "usb-stream": "USB-пристрій ще не дає картинки: камера чекає на неї",
     "encoder": "камера не змогла запустити кодування другого відео (пробує знову кожні 30 с)",
     "venc": "камера не змогла запустити кодування другого відео",
     "stream": "камера не змогла запустити друге відео",
@@ -115,6 +171,10 @@ PROBLEMS = {
 # tells what a device «offers»; an older one refuses it.
 MJPG_OLD_FIRMWARE = "ця USB-камера дає лише MJPG: його вміє новіша прошивка камери, оновіть її"
 MJPG_TOO_BIG = "ця USB-камера дає лише MJPG завеликого розміру"
+# Since the firmware that says why camera 2 is slowed («slow» in its answer, owner 2026-12-24) it is never paused for the
+# link or the processor: fewer frames, told as information. Only an overheated chip stops it. The «пауза» texts are what
+# an older firmware really does.
+HEAT_STOP = "зупинено — камера дрона перегрілась; повернеться саме, коли охолоне"
 PAUSE_LINK = "пауза — слабкий канал, основне відео має перевагу; повернеться саме"
 # Decoding takes the camera's processor: the main video, the controls and the chip's heat come first (uh_mjpeg_gov).
 PAUSE_CAMERA = {
@@ -122,6 +182,7 @@ PAUSE_CAMERA = {
     "heat": "пауза — камера гаряча, основне відео має перевагу; повернеться саме",
 }
 FEWER_FRAMES = {
+    "link": "кадрів менше: слабкий канал, основне відео має перевагу",
     "cpu": "кадрів менше: процесор камери береже основне відео",
     "heat": "кадрів менше: камера гаряча",
 }
@@ -164,15 +225,15 @@ def device_name(dev: dict, names: dict | None = None) -> str:
         return KIND_TEXT["grabber"]
     if kind in KIND_TEXT:
         return f"{KIND_TEXT[kind]} ({label})" if label else KIND_TEXT[kind]
-    return label or "USB-пристрій"
+    return label or CAMERA_LABEL
 
 
 def problem_text(state: dict) -> str:
     code = str(state.get("error") or "")
     if not code or code == "no-usb":
         return ""
-    if code == USB_STUCK:
-        return USB_STUCK_TEXT
+    if code in USB_DEAF:
+        return USB_DEAF[code][0]
     usb = state.get("usb") or {}
     if code == "format" and usb.get("format") == "MJPG":
         return MJPG_TOO_BIG if "offers" in state else MJPG_OLD_FIRMWARE
@@ -185,8 +246,23 @@ def mjpg_state(state: dict | None) -> dict:
     return found if isinstance(found, dict) else {}
 
 
+def never_paused(state: dict | None) -> bool:
+    """The firmware slows camera 2 for a weak link or a busy processor and stops it only when the chip overheats."""
+    return "slow" in (state or {})
+
+
+def slow_text(state: dict | None) -> str:
+    """Why camera 2 has fewer frames now (information, no fault); "" = all of them."""
+    state = state or {}
+    why = state["slow"] if never_paused(state) else mjpg_state(state).get("why")
+    return FEWER_FRAMES.get(str(why or ""), "")
+
+
 def pause_text(state: dict) -> str:
-    """Why the camera holds camera 2's stream: the link (its level 0), or its own processor and heat (MJPG only)."""
+    """Why the camera holds camera 2's stream: its chip is overheated; an older firmware: the link (its level 0), or
+    its own processor and heat (MJPG only)."""
+    if never_paused(state):
+        return HEAT_STOP
     held = mjpg_state(state)
     if state.get("level") != 0 and held and not held.get("fps"):
         return PAUSE_CAMERA.get(str(held.get("why") or ""), PAUSE_CAMERA["cpu"])
@@ -207,7 +283,8 @@ def usb_text(usb: dict) -> str:
 class CameraPip(QObject):
     changed = Signal()
     answered = Signal(str, object)  # camera id, what the camera said about its USB camera (second_camera)
-    _got = Signal(str, object, str)  # camera id, the camera's state (or None), message
+    # camera id, the camera's state (or None), message, the keys that were sent (None = only a look)
+    _got = Signal(str, object, str, object)
 
     def __init__(
         self, devices, connections, agent, store_path=None, run_async=True, poll_ms=POLL_MS, clock=time.monotonic
@@ -219,6 +296,7 @@ class CameraPip(QObject):
             k: clean(v) for k, v in json_store.read_json_dict(self._path).items() if isinstance(v, dict) and clean(v)
         }
         self._synced: set[str] = set()  # cameras given their saved settings since they were heard again
+        self._resend_at: dict[str, float] = {}  # camera -> its last choice had no answer: not again before this
         self._absent: dict[str, float] = {}
         self._up_at: dict[str, float] = {}  # camera -> when the station could reach its agent again (not before)
         self._reachable = ""  # the camera whose agent the last look reached
@@ -243,8 +321,14 @@ class CameraPip(QObject):
         self._shown = False  # its window is open on the flight screen (extra_windows)
         self._flown = ""  # the camera flown at the last look (its flight's end holds its USB stream)
         self._composed_off: set[str] = set()  # older firmware told once to stop composing (enabled=0)
+        self._refused: dict[str, int] = {}  # camera -> 404 answers in a row past its start (PIP_RETRY_STEPS)
+        self.remembers = None  # second_camera.had: camera id -> this drone had a camera 2 (kept across restarts)
+        self._lost = ""  # why the flown drone's camera 2 is not there, once it is sure (LOST_TEXT's key)
+        self._lost_since = None  # since when it is not there
         self._got.connect(self._take)
         self._timer = QTimer(self)
+        self._poll_ms = poll_ms
+        self._waiting_since = None  # since when the flown drone's camera 2 is expected and shows nothing (HURRY_S)
         self._timer.setInterval(poll_ms)
         self._timer.timeout.connect(self.refresh)
         if poll_ms > 0:
@@ -259,6 +343,61 @@ class CameraPip(QObject):
         """Our firmware answers and a USB video device is plugged into the camera: «Камера 2 · USB» is listed."""
         return bool(self._state and self._usb().get("present"))
 
+    def _known(self, camera) -> bool:
+        """This drone had a camera 2: seen since the station started, or remembered (second_camera)."""
+        if not camera:
+            return False
+        if camera in self._had_usb:
+            return True
+        try:
+            return bool(callable(self.remembers) and self.remembers(camera))
+        except Exception:  # noqa: BLE001 - a memory that cannot be read is no camera 2
+            return False
+
+    @Property(bool, notify=changed)
+    def listed(self):
+        """«Камера 2 · USB» keeps its button and window: it is there, or the flown drone had one and it is gone, deaf or
+        not answered about (its button dimmed, the reason in its hint and window) — it never vanishes without a word."""
+        return self.available or (self._flying(self._camera) and self._known(self._camera))
+
+    def _lost_code(self) -> str:
+        camera = self._camera
+        if self.available or not self._flying(camera) or not self._known(camera):
+            return ""
+        state = self._state
+        if state is None:
+            return LOST_SILENT
+        if state.get("error") in USB_DEAF:
+            return state["error"]
+        if self._usb().get("present") is False:
+            uptime = self._uptime(camera)
+            return "" if uptime is not None and uptime < USB_BOOT_S else LOST_GONE
+        return ""
+
+    def _judge_lost(self) -> bool:
+        """One look at «camera 2 is not there»; True = what the pilot is told changed."""
+        code, now = self._lost_code(), self._clock()
+        if not code:
+            self._lost_since = None
+        elif self._lost_since is None:
+            self._lost_since = now
+        sure = code in USB_DEAF or (code != "" and now - self._lost_since >= LOST_SURE_S)
+        shown = code if sure else ""
+        if shown == self._lost:
+            return False
+        self._lost = shown
+        return True
+
+    @Property(str, notify=changed)
+    def lostText(self):
+        """The flight bar's amber message while the flown drone's camera 2 is not there; "" when it is, or was never."""
+        return LOST_TEXT.get(self._lost, "")
+
+    @Property(str, notify=changed)
+    def lostWhy(self):
+        """The same for its window and its button's hint."""
+        return "не надсилає: " + LOST_WHY[self._lost] if self._lost in LOST_WHY else ""
+
     @Property(bool, notify=changed)
     def noDevice(self):
         """The camera itself says that no USB video device is plugged in (False also while it is not known)."""
@@ -267,11 +406,12 @@ class CameraPip(QObject):
     @Property(str, notify=changed)
     def usbTrouble(self):
         """A USB device is plugged in and does not answer the camera at all: the top bar says it until it is back."""
-        return USB_STUCK_TEXT if (self._state or {}).get("error") == USB_STUCK else ""
+        return USB_STUCK_TEXT if (self._state or {}).get("error") in USB_DEAF else ""
 
-    @Property(str, constant=True)
+    @Property(str, notify=changed)
     def usbTroubleTodo(self):
-        return USB_STUCK_TODO
+        """What to do about usbTrouble: wait while the camera still tries, the device's power once it gave up."""
+        return USB_DEAF.get((self._state or {}).get("error"), USB_DEAF[USB_STUCK])[1]
 
     @Property(bool, notify=changed)
     def supported(self):
@@ -424,7 +564,7 @@ class CameraPip(QObject):
 
     @Property(bool, notify=changed)
     def sending(self):
-        """The camera sends the USB stream now (the tile green): on, not held, not paused for the link."""
+        """The camera sends the USB stream now (the tile green): on, not held, not stopped by the camera itself."""
         stream = self._stream() or {}
         return bool(self.streamOn and not self.held and not stream.get("paused"))
 
@@ -432,7 +572,9 @@ class CameraPip(QObject):
     def cannotWhy(self):
         """Why no picture will come (an unsupported device, a fault, an old firmware): camera 2's open window says it too,
         it was only black (bench 2.1.46, a USB camera with MJPG only). "" when it sends, waits, rests or starts."""
-        if not self.available or self.sending:
+        if not self.available:
+            return self.lostWhy
+        if self.sending:
             return ""
         if not self.supported:
             return "не надсилає: " + (problem_text(self._state or {}) or "цей USB-пристрій не підтримується")
@@ -445,14 +587,17 @@ class CameraPip(QObject):
 
     @Property(str, notify=changed)
     def pauseWhy(self):
-        """Why the camera itself holds camera 2 now (a weak link, its processor, its heat); it comes back by itself."""
+        """Why the camera itself holds camera 2 now (its heat; an older firmware also for a weak link and its
+        processor); it comes back by itself."""
         paused = self.available and self.streamOn and not self.held and (self._stream() or {}).get("paused")
         return pause_text(self._state or {}) if paused and not self.cannotWhy else ""
 
     @Property(str, notify=changed)
     def notSendingWhy(self):
         """Why the camera does not send it now (the tile's hint), "" while it sends."""
-        if not self.available or self.sending:
+        if not self.available:
+            return self.lostWhy
+        if self.sending:
             return ""
         if self.cannotWhy:
             return self.cannotWhy
@@ -478,7 +623,7 @@ class CameraPip(QObject):
             parts.append(f"{round(float(kbps))} кбіт/с")
         if stream.get("w") and stream.get("h"):
             parts.append(f"{stream['w']}×{stream['h']}")
-        fewer = FEWER_FRAMES.get(str(mjpg_state(self._state).get("why") or ""))
+        fewer = slow_text(self._state)
         if fewer:
             parts.append(fewer)
         return " · ".join(parts)
@@ -503,11 +648,14 @@ class CameraPip(QObject):
         breaks = int(getattr(thermal, "breaks", 0) or 0) if thermal is not None else 0
         if breaks:
             got.append(f"обривів: {breaks}")
+        fewer = slow_text(self._state)
+        if fewer:
+            got.append(fewer)
         return "надсилає · " + " · ".join(got)
 
     @Property(bool, notify=changed)
     def lagging(self):
-        """Sent and not arriving, or paused («Обладнання» amber)."""
+        """Sent and not arriving, or stopped by the camera («Обладнання» amber); a slowed one is no fault."""
         stream = self._stream() or {}
         thermal = self.thermal
         live = thermal is not None and getattr(thermal, "live", False)
@@ -555,7 +703,18 @@ class CameraPip(QObject):
         if valid_choice(preset) and self.hasPreset:
             self._keep(preset=preset)
             query = self.wire(preset)
-            self._send(query, dict(query))
+            self._choose(query)
+
+    def _choose(self, query):
+        """The pilot's choice, already kept: sent now; while another request is on its way, given to the camera with
+        that one's answer (the last choice wins; bench 2.1.51: it was dropped and the panel showed what the camera
+        did not have)."""
+        if self._busy:
+            self._synced.discard(self._camera)
+            self._resend_at.pop(self._camera, None)
+            self.changed.emit()
+            return
+        self._send(query, dict(query), fail_text="Камера не відповіла. Пробую ще раз")
 
     def keep_key(self, key: str):
         """The station's key of camera 2's preset («1»…«0»), kept with it: its preset follows the set's edits."""
@@ -584,7 +743,7 @@ class CameraPip(QObject):
         """Several devices plugged in: this one is used (one at a time)."""
         if dev_id_ok(dev) and self.hasDevices:
             self._keep(dev=dev)
-            self._send({"dev": dev}, {"dev": dev})
+            self._choose({"dev": dev})
 
     @Slot(str)
     def setName(self, name):
@@ -622,6 +781,13 @@ class CameraPip(QObject):
 
     @Slot()
     def refresh(self):
+        hurry = self._hurry()
+        if self._poll_ms > 0:
+            wanted = min(self._poll_ms, HURRY_MS) if hurry else self._poll_ms
+            if self._timer.interval() != wanted:
+                self._timer.setInterval(wanted)
+        if self._judge_lost():
+            self.changed.emit()  # «not there» became sure between two answers
         if self._busy or self._polling:
             return
         target = self._target()
@@ -634,6 +800,7 @@ class CameraPip(QObject):
             self._state is not None
             and not self._usb().get("present")
             and camera not in self._had_usb
+            and not hurry
             and self._clock() - self._asked_at < NO_USB_S
         ):
             return
@@ -642,6 +809,18 @@ class CameraPip(QObject):
         self._run(camera, lambda: self._agent.encoder_json(host, PATH), "")
 
     # --- inside -------------------------------------------------------------------------------
+    def _hurry(self) -> bool:
+        """The flown drone had a camera 2, its window is open and no picture comes: looked at every second, for
+        HURRY_S from when it began to be missed (then the usual pace: a load on the link for nothing)."""
+        camera = getattr(self._devices, "activeId", "") or ""
+        had = bool(camera) and (camera in self._had_usb or bool(callable(self.remembers) and self.remembers(camera)))
+        if not had or not self._shown or self.thermal is None or getattr(self.thermal, "live", False):
+            self._waiting_since = None
+            return False
+        if self._waiting_since is None or self._waiting_since[0] != camera:
+            self._waiting_since = (camera, self._clock())
+        return self._clock() - self._waiting_since[1] < HURRY_S
+
     def _target(self):
         # The flown camera, else the one whose ⚙ is open on the home screen.
         watched = getattr(self._agent, "watched", None)
@@ -668,14 +847,31 @@ class CameraPip(QObject):
             self._up_at[camera] = self._clock()
         return camera, host
 
+    def _uptime(self, camera):
+        """How long the camera runs (s), by its agent's figures; None = not known."""
+        report_for = getattr(self._agent, "report_for", None)  # the agent's figures for this camera only
+        report = report_for(camera) if callable(report_for) else None
+        uptime = report.get("uptimeS") if isinstance(report, dict) else None
+        return uptime if isinstance(uptime, (int, float)) else None
+
     def _booting(self, camera) -> bool:
         """The camera or its agent started a moment ago: its pip may not answer yet (a 404 is no «old firmware»)."""
         if self._clock() - self._up_at.get(camera, -1e9) < PIP_BOOT_S:
             return True
-        report_for = getattr(self._agent, "report_for", None)  # the agent's figures for this camera only
-        report = report_for(camera) if callable(report_for) else None
-        uptime = report.get("uptimeS") if isinstance(report, dict) else None
-        return isinstance(uptime, (int, float)) and uptime < PIP_BOOT_S
+        uptime = self._uptime(camera)
+        return uptime is not None and uptime < PIP_BOOT_S
+
+    def _retry_after_404(self, camera) -> float:
+        """When a camera that answered 404 is asked again: every PIP_RETRY_S while it starts; past that the video
+        program may have been started anew (it answers 404 until its USB part is up), so a few more asks with growing
+        pauses, then «a firmware without it»: every NO_PIP_S."""
+        if self._booting(camera):
+            return PIP_RETRY_S
+        tries = self._refused.get(camera, 0)
+        if tries >= len(PIP_RETRY_STEPS):
+            return NO_PIP_S
+        self._refused[camera] = tries + 1
+        return PIP_RETRY_STEPS[tries]
 
     @Slot(str, "QVariantMap")
     def cameraEvent(self, kind, data):
@@ -683,6 +879,8 @@ class CameraPip(QObject):
         if kind != "back":
             return
         self._absent.clear()
+        self._refused.clear()
+        self._waiting_since = None
         self._asked_at = -1e9
         QTimer.singleShot(0, self.refresh)
 
@@ -802,42 +1000,55 @@ class CameraPip(QObject):
         self._state = {**(self._state or {}), **optimistic}
         self.changed.emit()
         path = PATH + "?" + urllib.parse.urlencode(query)
-        self._run(camera, lambda: self._agent.encoder_json(host, path), fail_text)
+        self._run(camera, lambda: self._agent.encoder_json(host, path), fail_text, sent=tuple(query))
 
-    def _run(self, camera, call, fail_text):
+    def _run(self, camera, call, fail_text, sent=None):
         def work():
             try:
                 state = call()
             except Exception:
                 state = None
             if state is not None and state.get("httpStatus") == 404:
-                self._got.emit(camera, {"httpStatus": 404}, fail_text)
+                self._got.emit(camera, {"httpStatus": 404}, fail_text, sent)
             elif state is not None and state.get("httpStatus") == 400:
-                self._got.emit(camera, None, "Камера не прийняла це значення")
+                self._got.emit(camera, {"httpStatus": 400}, "Камера не прийняла це значення", sent)
             elif state is None or not state.get("ok"):
-                self._got.emit(camera, None, fail_text)
+                self._got.emit(camera, None, fail_text, sent)
             else:
-                self._got.emit(camera, state, "")
+                self._got.emit(camera, state, "", sent)
 
         if self._run_async:
             threading.Thread(target=work, name="camera-pip", daemon=True).start()
         else:
             work()
 
-    def _take(self, camera, state, message):
-        was_busy = self._busy
-        self._busy = False
-        self._polling = False
+    def _take(self, camera, state, message, sent=None):
+        was_busy = sent is not None
+        if was_busy:
+            self._busy = False
+        else:
+            self._polling = False
+            if self._busy:
+                return  # asked before the change now on its way: that one's answer tells the camera's state
+        refused = state is not None and state.get("httpStatus") == 400
+        if refused:
+            state = None
+        elif was_busy and set(sent) & set(SAVED_KEYS) and (state is None or state.get("httpStatus") == 404):
+            # No answer to the pilot's choice: what is kept is given to the camera again, once it is heard.
+            self._synced.discard(camera)
+            self._resend_at[camera] = self._clock() + RESEND_S
         if camera != self._camera:
             return
         if state is not None and state.get("httpStatus") == 404:
-            # Just started: asked again in PIP_RETRY_S; else a firmware without it, asked again in NO_PIP_S.
-            retry = PIP_RETRY_S if self._booting(camera) else NO_PIP_S
+            # Just started: asked again in PIP_RETRY_S; its video program started anew: a few asks with growing pauses;
+            # else a firmware without it, asked again in NO_PIP_S.
+            retry = self._retry_after_404(camera)
             self._absent[camera] = self._clock() - NO_PIP_S + retry
             state = None
             self._state = None
             if was_busy:
                 self._message = message
+            self._judge_lost()
             self.changed.emit()
             return
         if state is not None:
@@ -846,9 +1057,14 @@ class CameraPip(QObject):
             self._state = state
             self._message = ""
             self._misses = 0
+            self._refused.pop(camera, None)
             if self.available:
                 self._had_usb.add(camera)
-            if camera not in self._synced and camera in self._saved:
+            if (
+                camera not in self._synced
+                and camera in self._saved
+                and self._clock() >= self._resend_at.get(camera, -1e9)
+            ):
                 self._give_back(camera)
             if self.available != was_there and not self._busy:
                 # a device plugged in or out: its window opens or closes first, or the camera is asked to hold a stream
@@ -863,6 +1079,7 @@ class CameraPip(QObject):
                     break
                 step(camera)
             if self._busy:
+                self._judge_lost()
                 self.changed.emit()
                 return
         elif was_busy:
@@ -875,4 +1092,5 @@ class CameraPip(QObject):
             if self._misses >= 3:
                 self._state = None
                 self._synced.discard(camera)
+        self._judge_lost()
         self.changed.emit()

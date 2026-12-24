@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import time
 
-from nor_layout import FlashError
+from nor_layout import KERNEL_ADDR, FlashError
 
 VENDOR, PRODUCT = 0x1A86, 0x5512
 EP_OUT, EP_IN = 0x02, 0x82
@@ -31,6 +31,19 @@ SPEED_750K = 0x03  # the fastest the CH341A's SPI stream takes reliably with a c
 
 PAGE = 256
 BLOCK = 64 * 1024
+# One read: WCH's driver refuses a call of 4004 bytes and more and takes 2052 (tried on a CH341A, 2026-12-23).
+READ_STEP = 2048
+
+PROTECTED = 0x3C  # the status register's block protection bits (BP0-BP2 and what vendors keep at bit 5)
+
+NOT_THERE = (
+    "Мікросхема не відповідає. Перевірте прищепку: червоний провід — до точки (ніжка 1) на "
+    "мікросхемі, прищепка сидить рівно на всіх 8 ніжках; живлення камери вимкнене."
+)
+NO_DRIVER = (
+    "Програматор видно, але Windows не має для нього драйвера. Натисніть «Поставити драйвер», завантажте й запустіть "
+    "CH341PAR, натисніть INSTALL. Потім вийміть програматор з USB і вставте знову: далі станція піде сама."
+)
 
 # Known chips on these cameras (JEDEC ID → name, size); any other with a sane size code still works.
 MAX_3BYTE = 16 << 20  # what 3-byte addresses reach
@@ -50,6 +63,7 @@ CHIPS = {
     0x0B4018: ("XTX XT25F128", 16 << 20),
     0x5E4017: ("Zbit ZB25VQ64", 8 << 20),
     0x5E4018: ("Zbit ZB25VQ128", 16 << 20),
+    0x684018: ("Boya / BoHong 25Q128AS", 16 << 20),  # flashrom's list; on E3822A
 }
 
 _REV = bytes(int(f"{i:08b}"[::-1], 2) for i in range(256))
@@ -57,6 +71,10 @@ _REV = bytes(int(f"{i:08b}"[::-1], 2) for i in range(256))
 
 def reverse(data: bytes) -> bytes:
     return data.translate(_REV)
+
+
+class NoDriver(FlashError):
+    """This driver is not what the programmer has; another one may be."""
 
 
 class UsbTransport:
@@ -80,11 +98,9 @@ class UsbTransport:
             raise FlashError("Програматор CH341A не видно: вставте його в USB")
         try:
             dev.set_configuration()
-        except usb.core.USBError as exc:
-            raise FlashError(
-                "Програматор видно, але Windows не дає станції з ним працювати: потрібен драйвер WinUSB "
-                "(один раз, кнопка «Поставити драйвер»)."
-            ) from exc
+        except (usb.core.USBError, NotImplementedError) as exc:
+            # NotImplementedError is pyusb's word for a device with no driver, or with WCH's instead of WinUSB.
+            raise NoDriver(NO_DRIVER) from exc
         self._dev = dev
 
     def write(self, data: bytes):
@@ -117,10 +133,13 @@ class DllSpi:
             except (OSError, AttributeError):
                 continue
         if dll is None:
-            raise FlashError("Драйвер WCH для програматора не знайдено")
+            raise NoDriver(NO_DRIVER)
         self._dll = dll
         if dll.CH341OpenDevice(0) in (-1, 0xFFFFFFFF):
-            raise FlashError("Програматор CH341A не відкривається: вийміть його з USB і вставте знову")
+            raise FlashError(
+                "Драйвер є, але програматор не відкривається. Закрийте інші програми для програматора, вийміть його з "
+                "USB і вставте знову."
+            )
         dll.CH341SetStream(0, 0x80 | SPEED_750K)  # bit 7: SPI most significant bit first
 
     def transfer(self, out: bytes, read: int = 0) -> bytes:
@@ -138,25 +157,18 @@ class DllSpi:
 
 def open_programmer():
     """WinUSB (pyusb) first, then WCH's own driver; a plain reason when neither works."""
-    errors = []
+    if not present():
+        raise FlashError("Програматор CH341A не видно: вставте його в USB")
     try:
         return Ch341aSpi(UsbTransport())
-    except FlashError as exc:
-        errors.append(str(exc))
-    try:
-        return DllSpi()
-    except FlashError as exc:
-        errors.append(str(exc))
-    if any("не видно" in e for e in errors[:1]) and not present():
-        raise FlashError("Програматор CH341A не видно: вставте його в USB")
-    raise FlashError(
-        "Програматор видно, але немає драйвера. Натисніть «Поставити драйвер», запустіть SETUP і натисніть "
-        "INSTALL (драйвер CH341 від WCH), потім вийміть програматор з USB і вставте знову."
-    )
+    except FlashError:
+        return DllSpi()  # its own reason: no driver at all, or one that does not open
 
 
 def present() -> bool:
     """Whether a CH341A is plugged in (seen even before its driver is right)."""
+    if windows_problem() is not None:
+        return True
     try:
         import usb.core
 
@@ -169,6 +181,39 @@ def present() -> bool:
         return usb.core.find(idVendor=VENDOR, idProduct=PRODUCT, backend=backend) is not None
     except Exception:
         return False
+
+
+def driver_missing() -> bool:
+    """Windows itself says the plugged-in programmer has no working driver (Device Manager's problem code)."""
+    return bool(windows_problem())
+
+
+def windows_problem() -> int | None:
+    """The programmer's problem code in Windows: 0 = its driver works, 28 = no driver; None = not plugged in, or
+    not Windows."""
+    try:
+        import ctypes
+
+        cfg = ctypes.WinDLL("cfgmgr32")
+        flags = 0x1 | 0x100  # CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT
+        size = ctypes.c_ulong()
+        if cfg.CM_Get_Device_ID_List_SizeW(ctypes.byref(size), "USB", flags) or not size.value:
+            return None
+        names = ctypes.create_unicode_buffer(size.value)
+        if cfg.CM_Get_Device_ID_ListW("USB", names, size, flags):
+            return None
+        wanted = f"USB\\VID_{VENDOR:04X}&PID_{PRODUCT:04X}"
+        for name in names[: size.value].split("\0"):
+            if not name.upper().startswith(wanted):
+                continue
+            node, status, problem = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_ulong()
+            if cfg.CM_Locate_DevNodeW(ctypes.byref(node), name, 0):
+                continue
+            if cfg.CM_Get_DevNode_Status(ctypes.byref(status), ctypes.byref(problem), node, 0) == 0:
+                return problem.value
+    except Exception:  # not Windows
+        pass
+    return None
 
 
 class Ch341aSpi:
@@ -219,10 +264,7 @@ class SpiNor:
         """The chip's name and size; refuses a missing or badly clipped chip (all 00 or FF)."""
         jid = self.jedec()
         if jid in (0, 0xFFFFFF):
-            raise FlashError(
-                "Мікросхема не відповідає. Перевірте прищепку: червоний провід — до точки (ніжка 1) на "
-                "мікросхемі, прищепка сидить рівно на всіх 8 ніжках; живлення камери вимкнене."
-            )
+            raise FlashError(NOT_THERE)
         if jid in CHIPS:
             return CHIPS[jid]
         size_code = jid & 0xFF
@@ -245,9 +287,8 @@ class SpiNor:
     def read(self, address: int, size: int, progress=None) -> bytes:
         self._check_address(address, size)
         out = bytearray()
-        step = 4096
-        for off in range(0, size, step):
-            n = min(step, size - off)
+        for off in range(0, size, READ_STEP):
+            n = min(READ_STEP, size - off)
             a = address + off
             out += self._spi.transfer(bytes([0x03, (a >> 16) & 0xFF, (a >> 8) & 0xFF, a & 0xFF]), n)
             if progress:
@@ -256,6 +297,20 @@ class SpiNor:
 
     def _status(self) -> int:
         return self._spi.transfer(b"\x05", 1)[0]
+
+    def check_writable(self):
+        """Before the first erase: a chip that protects its blocks takes the commands and keeps its content."""
+        status = self._status()
+        if status == 0xFF:  # nothing on the wire
+            raise FlashError(NOT_THERE)
+        if status & PROTECTED:
+            raise FlashError(self._protected(status))
+
+    def _protected(self, status: int) -> str:
+        return (
+            "Мікросхема захищена від запису: програматором станція її не змінить. Спробуйте спосіб «Через USB-UART "
+            f"адаптер» або надішліть розробникам цей текст (JEDEC {self.jedec():06X}, стан {status:02X})."
+        )
 
     def _wait(self, timeout: float):
         end = self._clock() + timeout
@@ -267,7 +322,7 @@ class SpiNor:
     def _enable_write(self):
         self._spi.transfer(b"\x06")
         if not self._status() & 2:
-            raise FlashError("Мікросхема не дозволяє запис (захист від запису або погана прищепка)")
+            raise FlashError("Мікросхема не приймає команду запису. Поправте прищепку й натисніть «Спробувати ще раз».")
 
     def erase_block(self, address: int):
         self._check_address(address, BLOCK)
@@ -284,17 +339,23 @@ class SpiNor:
         self._wait(0.1)
 
     def write_image(self, image: bytes, current: bytes, progress=None):
-        """Write only the 64 KiB blocks that differ from what the chip holds, then read each back."""
+        """Write only the 64 KiB blocks that differ from what the chip holds, and read each back. The boot loader and
+        its settings go last: a writing cut before its end leaves the camera's own ones."""
         changed = [a for a in range(0, len(image), BLOCK) if image[a : a + BLOCK] != current[a : a + BLOCK]]
+        changed.sort(key=lambda a: a < KERNEL_ADDR)
         for i, a in enumerate(changed):
             self.erase_block(a)
             block = image[a : a + BLOCK]
             for p in range(0, len(block), PAGE):
                 self.program_page(a + p, block[p : p + PAGE])
-            if self.read(a, len(block)) != block:
+            got = self.read(a, len(block))
+            if got != block and got == current[a : a + BLOCK]:
+                raise FlashError(self._protected(self._status()))  # neither erased nor written: protected another way
+            if got != block:
                 raise FlashError(
                     f"Записане не збіглося з прочитаним (адреса {a:#x}). Прищепка могла зрушити: "
-                    "не торкайтеся її й запустіть запис ще раз — станція допише лише те, що не збіглося."
+                    "камеру не вмикайте, поправте прищепку й натисніть «Спробувати ще раз» — станція допише лише те, що "
+                    "не збіглося."
                 )
             if progress:
                 progress(i + 1, len(changed))

@@ -401,6 +401,9 @@ def build(rt):
     cloud.on_invite = file_invite
     camera_reflash.licence = licences.use
     rt.camera_flash.licence = licences.use
+    rt.camera_flash.network_copies = lambda: camera_flash_backup.default_root(
+        getattr(getattr(rt, 'black_box', None), 'folder', None)
+    )
     # «Повернути стандартну прошивку» frees the camera in the cloud too (owner 2026-12-22): sent once the stock image is
     # really on it; no internet or no sign-in = kept here and sent at the next sign-in or start.
     from camera_release import CameraRelease
@@ -724,6 +727,8 @@ def build(rt):
     d.deviceForgotten.connect(second_camera.forget)
     connections.usbVideoRead.connect(second_camera.look)
     camera_pip.answered.connect(second_camera.look_pip)
+    camera_pip.remembers = second_camera.had  # the flight bar says when a camera 2 this drone had is not there
+    second_camera.changed.connect(camera_pip.changed)
     from camera_thermal import ThermalRuntime
 
     # The USB camera's own stream (owner 2026-12-16): its own window (extra_windows) and its own file beside the
@@ -739,6 +744,9 @@ def build(rt):
 
     # Camera 2's own presets (owner 2026-12-16): the same ladder as the main camera, its own «Авто», chosen from its row.
     second_presets = SecondPresets(camera_pip, video_preset_runtime)
+    second_presets.on_big = (
+        camera_agent.set_camera_two_big
+    )  # the camera on the full screen comes first (owner 2026-12-24)
     camera_thermal.attach_dvr(dvr_runtime)
     from camera_zone import CameraZone
 

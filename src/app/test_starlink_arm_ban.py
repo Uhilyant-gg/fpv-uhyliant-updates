@@ -42,11 +42,11 @@ def blocked_by(gate_result):
 def test_message_texts_and_progress():
     gate = ss.StarlinkUpdateGate(Clock())
     up = gate.observe(True, updating(42))
-    assert up["message"] == "Starlink оновлюється: 42 % · арм заборонено"
-    assert ss.message(up, armed=False) == "Starlink оновлюється: 42 % · арм заборонено"
-    assert gate.observe(True, updating(87))["message"] == "Starlink оновлюється: 87 % · арм заборонено"
+    assert up["message"] == "Starlink оновлюється: 42 % · ARM заборонено"
+    assert ss.message(up, armed=False) == "Starlink оновлюється: 42 % · ARM заборонено"
+    assert gate.observe(True, updating(87))["message"] == "Starlink оновлюється: 87 % · ARM заборонено"
     reboot = gate.observe(True, reboot_required())
-    assert reboot["message"] == "Starlink: потрібен перезапуск · арм заборонено" and reboot["rebootRequired"]
+    assert reboot["message"] == "Starlink: потрібен перезапуск · ARM заборонено" and reboot["rebootRequired"]
     # In the air the station changes nothing: the text says only that the ban starts after the landing.
     air = ss.message(reboot, armed=True)
     assert "у повітрі нічого не змінюється" in air and air.startswith("Starlink: потрібен перезапуск")
@@ -65,7 +65,7 @@ def test_update_on_the_ground_blocks_arming():
 def test_reboot_required_on_the_ground_blocks_arming():
     gate = ss.StarlinkUpdateGate(Clock())
     block, _ = blocked_by(gate.observe(True, reboot_required()))
-    assert "перезавантаження" in block.reason.lower(), block.reason
+    assert "перезапуск" in block.reason.lower(), block.reason
     assert ab.ArmHold(block.current).apply(UP, False, ARM5)[4] == ab.ARM_LOW
     control = next(i for i in block.checklist if i["key"] == "starlink")
     assert control["level"] == "bad" and "Starlink" in control["text"]
@@ -180,7 +180,7 @@ def test_the_runtime_message_follows_the_arm_state_and_logs_events():
     rt.safetyChanged.connect(events.append)
     rt._apply(updating(42))
     s = rt.safety
-    assert s["blocked"] and s["message"] == "Starlink оновлюється: 42 % · арм заборонено" and s["deviceId"] == "c1"
+    assert s["blocked"] and s["message"] == "Starlink оновлюється: 42 % · ARM заборонено" and s["deviceId"] == "c1"
     assert events and events[-1]["reason"] == "updating" and events[-1]["text"] == s["message"]
     rt._apply(updating(43))
     assert len(events) == 1, "the progress alone is not an event"
@@ -188,7 +188,7 @@ def test_the_runtime_message_follows_the_arm_state_and_logs_events():
     assert "у повітрі нічого не змінюється" in rt.safety["message"]
     tel.telemetry = {"connected": True, "armed": False}
     rt._apply(reboot_required())
-    assert rt.safety["message"] == "Starlink: потрібен перезапуск · арм заборонено"
+    assert rt.safety["message"] == "Starlink: потрібен перезапуск · ARM заборонено"
     assert events[-1]["reason"] == "reboot-required" and events[-1]["was"] == "updating"
     rt._apply(LIVE)
     assert rt.safety["blocked"], "held for a stable minute after the reboot"
@@ -209,11 +209,11 @@ def test_the_black_box_gets_the_ban_events(tmp_path):
             logged.append((text, kind, data))
 
     box._log = Log()
-    box.noteStarlinkSafety({"reason": "updating", "text": "Starlink оновлюється: 42 % · арм заборонено"})
+    box.noteStarlinkSafety({"reason": "updating", "text": "Starlink оновлюється: 42 % · ARM заборонено"})
     assert logged == [
         (
-            "Starlink оновлюється: 42 % · арм заборонено",
+            "Starlink оновлюється: 42 % · ARM заборонено",
             "starlink-update",
-            {"reason": "updating", "text": "Starlink оновлюється: 42 % · арм заборонено"},
+            {"reason": "updating", "text": "Starlink оновлюється: 42 % · ARM заборонено"},
         )
     ]

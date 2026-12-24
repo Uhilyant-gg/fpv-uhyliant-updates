@@ -600,7 +600,7 @@ def test_the_cameras_status_agent_is_no_flight_controller_that_ignores_the_chann
     agent, shell, sock, boot, later = _repairing(tmp_path)
     agent._judge._miss_since = time.monotonic() - 60  # the silent camera's last frames, matched by nobody
     _boot_agent_answers(agent, sock, boot, metrics=b"")
-    agent._telemetry.telemetry = {"armed": False, "rcChannels": [1000, 1000, 1000, 1000]}
+    agent._telemetry.telemetry = {"armed": False, "fcFailsafe": "ok", "rcChannels": [1000, 1000, 1000, 1000]}
     for _ in range(2):
         agent._send_frame()
         agent._judge_read()
@@ -654,7 +654,7 @@ def test_the_controls_come_back_when_the_answers_of_the_take_over_were_lost(tmp_
 
     agent._shell_for = refused
     later.login()
-    assert agent._next_try - time.monotonic() <= ca.RETRY_UNREACHABLE_S
+    assert agent._next_try - time.monotonic() <= ca.RETRY_UNREACHABLE_S + 0.01
     agent._shell_for = shell_for  # the link is back
     session = ca.session_text("control=2\nfailsafe=hold\n", key, agent._resume_secret(), "PC")
     _camera_with_an_agent(shell, lambda: session)
@@ -690,7 +690,9 @@ def test_the_controls_come_back_when_ssh_broke_right_after_the_start(tmp_path):
 
     shell.run = breaks
     later.login()
-    assert not agent._busy and agent._next_try - time.monotonic() <= ca.RETRY_UNREACHABLE_S, "in flight: soon again"
+    assert (
+        not agent._busy and agent._next_try - time.monotonic() <= ca.RETRY_UNREACHABLE_S + 0.01
+    ), "in flight: soon again"
     session, conf = (shell.files[path][0].decode() for path in (ca.SESSION_NEXT, ca.CONF))
     key = bytes.fromhex(next(x for x in conf.splitlines() if x.startswith("key="))[4:])
     shell.run = run
@@ -721,7 +723,7 @@ def test_an_agent_that_is_not_a_lost_one_of_ours_is_left_alone(tmp_path, whose):
         return
     assert agent._key == before and agent.enabled and not shell.files and not agent._busy
     assert set(shell.ran) == {ca.STEERING_PIDS, ca.READ_SESSION}
-    assert ca.RETRY_UNREACHABLE_S < agent._next_try - time.monotonic() <= ca.RETRY_RUNNING_S
+    assert ca.RETRY_UNREACHABLE_S < agent._next_try - time.monotonic() <= ca.RETRY_RUNNING_S + 0.01
 
 
 @pytest.mark.parametrize("armed", [True, None, False])

@@ -33,19 +33,6 @@ def test_each_step_shows_the_frames_and_picture_of_that_camera():
     assert sp.stream_params("1", 720, 576, 25) == {"w": 720, "h": 576, "fps": 25, "kbps": 400}
 
 
-def test_both_on_auto_share_the_link_and_camera_two_gives_way_first():
-    big = sp.split_auto(6000, 400)
-    assert big == {"main": 5600, "second": 400, "paused": False}, "a good link: camera 2 its full «Авто»"
-    mid = sp.split_auto(2000, 400)
-    assert mid["second"] == 400 and mid["main"] == 1600
-    tight = sp.split_auto(1500, 400)
-    assert tight["second"] == 300 and tight["main"] == 1200, "camera 2 shrinks before the main falls under 1,2"
-    weak = sp.split_auto(1250, 400)
-    assert weak == {"main": 1250, "second": 0, "paused": True}, "too little: camera 2 pauses, the main keeps it all"
-    fixed = sp.split_auto(3000, 1000, main_auto=False, main_kbps=2560)
-    assert fixed["second"] == 440 and fixed["main"] == 2560, "the main on a fixed preset: camera 2 gets what is left"
-
-
 class Pip(QObject):
     changed = Signal()
 
@@ -78,7 +65,6 @@ class Main(QObject):
     changed = Signal()
     auto = True
     bitrateKbps = 0
-    linkCeilingKbps = 0
 
 
 def test_each_camera_its_own_preset_from_its_own_row():
@@ -107,14 +93,36 @@ def test_an_mjpg_camera_too_big_for_the_cameras_processor_is_shown_at_half_its_s
     assert (rows[0]["size"], rows[-1]["size"], rows[-1]["fps"]) == ("320x256", "640x512", 25)
 
 
-def test_the_row_menu_says_the_share():
+def test_the_row_menu_says_the_cameras_own_figures():
+    """The station computes no share: what the camera reports is what the menu shows (bench 2.1.51: it said a quarter
+    while camera 2 had the whole channel)."""
     pip, main = Pip(), Main()
     rt = sp.SecondPresets(pip, main)
-    assert "поступається першою" in rt.autoShare["text"]
-    main.linkCeilingKbps = 1250
-    assert rt.autoShare["paused"] and "пауза" in rt.autoShare["text"]
-    main.auto, main.bitrateKbps, main.linkCeilingKbps = False, 2560, 3000
-    assert rt.autoShare["kbps"] == 400 and not rt.autoShare["paused"], "the main fixed: camera 2 gets what is left"
+    assert rt.autoShare["text"].startswith("до 0,4 Мбіт/с") and "поступається першою" in rt.autoShare["text"]
+    pip._state.update(slow="", cap=500, full=3037, stream={"on": True, "kbps": 500})
+    assert rt.autoShare == {"kbps": 500, "paused": False, "text": "зараз 0,5 Мбіт/с · поступається першою"}
+    assert rt.autoRows[0]["details"].endswith(rt.autoShare["text"])
+    pip._state["stream"]["kbps"] = 64
+    assert "5 к/с" in rt.autoShare["text"] and "пауза" not in rt.autoShare["text"]
+    del pip._state["slow"]
+    pip._state["stream"]["paused"] = True
+    assert rt.autoShare["paused"] and "пауза" in rt.autoShare["text"], "a firmware up to 2.1.50"
+
+
+def test_the_camera_on_the_full_screen_comes_first():
+    """Owner 2026-12-24: the one in the small window gives way; a step by hand of the main camera stays whole."""
+    pip, main, told = Pip(), Main(), []
+    rt = sp.SecondPresets(pip, main)
+    rt.on_big = told.append
+    pip._state["stream"] = {"on": True, "kbps": 1400}
+    rt.setBig(True)
+    rt.setBig(True)
+    assert told == [True] and "першою поступається Кам 1" in rt.autoShare["text"]
+    main.auto = False
+    assert rt.autoShare["text"].endswith("поступається першою")
+    main.auto = True
+    rt.setBig(False)
+    assert told == [True, False] and rt.autoShare["text"].endswith("· поступається першою")
 
 
 def test_an_older_firmware_gets_its_nearest_preset():

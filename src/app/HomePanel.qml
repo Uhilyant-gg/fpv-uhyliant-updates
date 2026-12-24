@@ -104,7 +104,7 @@ Item {
   var presence = cameraPresence(deviceId)
   if (presence === "offline") return "Не в мережі"
   if (presence === "checking") return "Перевіряю…"
-  if (presence === "restarting" && !updatingNow(deviceId)) return "Перезавантажується…"
+  if (presence === "restarting" && !updatingNow(deviceId)) return "Перезапускається…"
   if (updatingNow(deviceId)) return "Оновлюю камеру"
   if (firmwareUpdate(deviceId)) return "Оновіть камеру ⚙"
   if (prepareBlock(deviceId).state) return prepareBlock(deviceId).state === "waiting" ? "Перевіряю прошивку…" : ""
@@ -115,8 +115,8 @@ Item {
  }
  function flyHint(deviceId) {
   if (updater.updateRequired) return "Ця версія станції надто стара: спершу оновіть її до " + updater.requiredVersion + "."
-  if (cameraPresence(deviceId) === "checking") return "Перевіряю, чи пристрій увімкнений…"
-  if (cameraPresence(deviceId) === "offline") return "Пристрій не в мережі."
+  if (cameraPresence(deviceId) === "checking") return "Перевіряю, чи увімкнена камера…"
+  if (cameraPresence(deviceId) === "offline") return "Камера не в мережі."
   if (cameraPresence(deviceId) === "restarting") return "Камера повернеться сама приблизно за хвилину."
   if (prepareBlock(deviceId).text) return prepareBlock(deviceId).text
   if (!canEnterFpv(deviceId)) return "Для камери ще не налаштовано відео."
@@ -614,26 +614,6 @@ Item {
       Button { objectName: "homePasswordsSave"; text: "Зберегти копію"; highlighted: true; onClicked: root.openBackup() }
      }
     }
-    // A drone that had a camera 2 and does not see it any more (second_camera): one calm line, one click ends it.
-    Rectangle {
-     id: secondGone
-     objectName: "homeSecondCameraGone"
-     readonly property var lines: typeof secondCamera !== "undefined" && secondCamera !== null ? secondCamera.missing : ({})
-     // Only a camera that answers now: of the others nothing is known.
-     readonly property var first: root.onlineCameras.filter(function (c) { return !!lines[c.id] && root.cameraPresence(c.id) === "online" })[0] || null
-     visible: first !== null
-     Layout.fillWidth: true
-     implicitHeight: 52
-     radius: 10
-     color: theme.surface2
-     border.color: theme.line
-     RowLayout {
-      anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
-      PlainText { objectName: "homeSecondCameraText"; text: secondGone.first ? "«" + secondGone.first.displayName + "». " + secondGone.lines[secondGone.first.id] : ""; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
-      Button { objectName: "homeSecondCameraForget"; text: "Камери 2 більше немає"; flat: true; onClicked: secondCamera.forget(secondGone.first.id)
-       HoverHint { text: "Станція більше не нагадуватиме. Підключите камеру 2 знову — вона з’явиться сама." } }
-     }
-    }
     // Windows waits to restart after an update (pc_power): during a flight the station refuses it, but a forced
     // restart cannot be refused — better restart before flying (owner, 2026-12-10).
     Rectangle {
@@ -819,7 +799,7 @@ Item {
            NumberAnimation { to: 0.25; duration: 600 }
            NumberAnimation { to: 1; duration: 600 }
           }
-          HoverHint { text: cameraCell.checking ? "Перевіряю, чи пристрій увімкнений…" : cameraCell.restarting ? "Камера повернеться сама приблизно за хвилину." : (cameraCell.modelData.healthLabel || "") + (cameraCell.modelData.lastObservedAt ? " · " + root.lastSeenText(cameraCell.modelData.lastObservedAt) : "") }
+          HoverHint { text: cameraCell.checking ? "Перевіряю, чи увімкнена камера…" : cameraCell.restarting ? "Камера повернеться сама приблизно за хвилину." : (cameraCell.modelData.healthLabel || "") + (cameraCell.modelData.lastObservedAt ? " · " + root.lastSeenText(cameraCell.modelData.lastObservedAt) : "") }
          }
          ColumnLayout {
           spacing: 0
@@ -893,7 +873,7 @@ Item {
             anchors.fill: parent
             verticalAlignment: Text.AlignVCenter
             visible: statusSlot.restarting
-            text: "Перезавантажується…"
+            text: "Перезапускається…"
             color: theme.textDim
             font.pixelSize: 13
             elide: Text.ElideRight
@@ -980,14 +960,17 @@ Item {
           id: gearButton
           objectName: "cameraSettings"
           readonly property bool updatePending: root.firmwareUpdate(cameraCell.cameraId) && !root.updatingNow(cameraCell.cameraId)
+          // A drone that had a camera 2 and does not see it any more (second_camera): the gear is amber, the words and
+          // «Не нагадувати» are in the camera's settings (owner 2026-12-23: no line at home).
+          readonly property bool secondGone: typeof secondCamera !== "undefined" && secondCamera !== null && !!secondCamera.missing[cameraCell.cameraId] && root.cameraPresence(cameraCell.cameraId) === "online"
           flat: true
           anchors.fill: parent
           visible: !updatingSpinner.visible
           onClicked: cameraSettings.show(cameraCell.modelData, updatePending ? "update" : "")
           Accessible.name: "Налаштування камери"
-          HoverHint { delay: 400; text: gearButton.updatePending ? "Є оновлення — відкрийте налаштування" : "Налаштування камери" }
+          HoverHint { delay: 400; text: gearButton.updatePending ? "Є оновлення — відкрийте налаштування" : gearButton.secondGone ? "Камера 2 не відповідає — подробиці в налаштуваннях" : "Налаштування камери" }
           background: Rectangle { radius: 8; color: "transparent"; border.color: theme.text; border.width: gearButton.visualFocus ? 2 : 0 }
-          contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "gear"; color: gearButton.updatePending ? theme.warn : theme.textDim } }
+          contentItem: Item { SidebarIcon { anchors.centerIn: parent; width: 18; height: 18; kind: "gear"; color: gearButton.updatePending || gearButton.secondGone ? theme.warn : theme.textDim } }
          }
          }
          // The ONE main button of the card: a small «▶», no words (owner 2026-12-16). While the camera's firmware is older than the station's it is

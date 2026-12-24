@@ -23,7 +23,7 @@ app = QGuiApplication(sys.argv)
 def fake(**values):
     attrs = {'changed': Signal()}
     for k, v in values.items():
-        kind = 'QVariantMap' if isinstance(v, dict) else type(v)
+        kind = 'QVariantMap' if isinstance(v, dict) else ('QVariantList' if isinstance(v, list) else type(v))
         attrs[k] = Property(kind, (lambda n: lambda self: self.v[n])(k), notify=attrs['changed'])
     obj = type('Fake_' + '_'.join(values), (QObject,), attrs)()
     obj.v = dict(values)
@@ -37,7 +37,7 @@ def emit(obj, **values):
 
 
 dish = fake(safety={'blocked': False, 'text': ''}, lastOutageCause='')
-alerts = fake(active=False, level='warning', text='')
+alerts = fake(active=False, level='warning', text='', alerts=[])
 monitor = fake(lost=False, justRestored=False, text='', held=False, lastFrameShown=False, lastFramePhoto=False, photoSeconds=0)
 doctor = fake(level='ok', text='')
 station = fake(alertThresholds={'showLink': 1})
@@ -99,7 +99,8 @@ pump()
 root = window.contentItem()
 line = find(root, 'messageLine')
 messages = window.findChild(QObject, 'messages')
-text, more = find(line, 'messageLineText'), find(line, 'messageLineMore')
+text = find(line, 'messageLineText')
+assert find(line, 'messageLineMore') is None, 'no «+3» counter (owner 2026-12-23)'
 assert line is not None and not line.property('enabled') and text.property('text') == '', 'calm: an empty line'
 assert not messages.property('visible'), 'the list is drawn nowhere itself'
 
@@ -111,19 +112,17 @@ if os.environ.get('CONTROL_SHOT'):
 emit(notice, message={})
 assert text.property('text') == ''
 
-# One warning: amber, no counter.
-emit(alerts, active=True, level='warning', text='Камера гаряча: 85 °C · відео полегшено (бітрейт −25 %, ≤30 к/с)')
-assert text.property('text').startswith('Камера гаряча: 85 °C') and not more.property('visible')
+# One warning: amber.
+emit(alerts, active=True, level='warning', text='Камера гаряча: 85 °C', alerts=[{'code': 'camera-hot', 'level': 'warning', 'text': 'Камера гаряча: 85 °C'}])
+assert text.property('text').startswith('Камера гаряча: 85 °C')
 def plain(v):
     return v.toVariant() if hasattr(v, 'toVariant') else v
 assert plain(line.property('first'))['level'] == 'warn'
 
-# The link lost on top of it: the red one first, «+1».
+# The link lost on top of it: the red one is shown, the other on a click.
 emit(monitor, lost=True, text='Зв’язок втрачено')
 emit(doctor, text='Starlink: перешкода')
 assert text.property('text') == 'Зв’язок втрачено', text.property('text')
-assert more.property('visible')
-assert '+1' in [c.property('text') for c in more.childItems()], 'the counter'
 assert messages.property('hasBad'), 'red: the bar is shown even in «Чистий екран»'
 
 # A click lists them all, the most serious first, with times; under the line.
@@ -142,9 +141,9 @@ if SHOT:
 popup.close()
 pump()
 
-# The Starlink ban (#713) replaces the flight alert (as the banner did); its row opens the Starlink window's controls.
+# The Starlink ban (#713) stands beside the flight alert, never instead of it; its row opens the Starlink window's controls.
 emit(dish, safety={'blocked': True, 'text': 'Антена оновлюється', 'message': 'Starlink оновлюється: 42 % · арм заборонено'})
-assert [m['key'] for m in plain(messages.property('items'))] == ['starlinkBan', 'link']
+assert sorted(m['key'] for m in plain(messages.property('items'))) == ['flightAlert_camera-hot', 'link', 'starlinkBan']
 # The banner's colour follows the cause: a process is info, a restart wanted is a warning, a failed update is an error.
 for _reason, _level in (('updating', 'info'), ('rebooting', 'info'), ('reboot-required', 'warn'), ('faulted', 'bad')):
     emit(dish, safety={'blocked': True, 'reason': _reason, 'text': 'Антена', 'message': 'Starlink: ' + _reason})
@@ -160,9 +159,38 @@ pump()
 assert window.property('acted') == 'starlinkBan' and not popup.property('opened'), 'the list closes, the Starlink window opens'
 emit(dish, safety={'blocked': False, 'text': ''})
 emit(monitor, lost=False, text='')
-assert text.property('text').startswith('Камера гаряча') and not more.property('visible')
-emit(alerts, active=False, text='')
+assert text.property('text').startswith('Камера гаряча')
+emit(alerts, active=False, text='', alerts=[])
 assert text.property('text') == '' and not line.property('enabled') and not messages.property('hasBad')
+
+def crit(code, said):
+    return {'code': code, 'level': 'critical', 'text': said}
+several = [crit('camera-hot', 'Камера перегрівається: 91 °C'), crit('cell-voltage-low', 'Низька напруга: 3,20 В на банку'),
+           crit('return-home', 'Дрон повертається додому')]
+emit(alerts, active=True, level='critical', text='', alerts=several)
+emit(monitor, lost=True, text='Зв’язок втрачено')
+emit(dish, safety={'blocked': True, 'reason': 'faulted', 'message': 'Starlink: оновлення не вдалося'})
+assert [m['text'] for m in plain(line.property('sorted'))] == [
+    'Дрон повертається додому', 'Низька напруга: 3,20 В на банку', 'Камера перегрівається: 91 °C', 'Зв’язок втрачено',
+    'Starlink: оновлення не вдалося'], plain(line.property('sorted'))
+# A more important red alert taking the first place is a new message: its own key, its own time.
+import time as _t
+emit(monitor, lost=False, text='')
+emit(dish, safety={'blocked': False, 'text': ''})
+emit(alerts, alerts=[several[1]])
+before = plain(line.property('first'))
+top = line.property('topKey')
+_t.sleep(0.05)
+emit(alerts, alerts=[several[1], several[2]])
+first = plain(line.property('first'))
+assert first['text'] == 'Дрон повертається додому' and line.property('topKey') != top, (top, line.property('topKey'))
+assert first['since'] > before['since'], (first, before)
+emit(notice, message={'level': 'bad', 'text': 'Дрон не слухає пульт'})
+assert text.property('text') == 'Дрон не слухає пульт', text.property('text')
+emit(notice, message={})
+emit(dish, safety={'blocked': False, 'text': ''})
+emit(monitor, lost=False, text='')
+emit(alerts, active=False, level='warning', text='', alerts=[])
 
 # Elide: a long message is cut in the room left, the whole of it in the hint; the line gives way first.
 long_text = 'Зв’язок погіршується: ' + 'дуже довгий опис причини, ' * 8
@@ -195,18 +223,20 @@ def run(shot=""):
     )
 
 
-def test_the_line_shows_the_worst_message_counts_the_rest_and_lists_them():
+def test_the_line_shows_the_worst_message_and_lists_the_rest():
     result = run(os.environ.get("MESSAGE_LINE_SHOT", ""))
     assert result.returncode == 0 and "ok" in result.stdout, result.stdout[-3000:] + result.stderr[-3000:]
 
 
-def test_the_flight_bar_carries_the_line_between_the_delay_and_the_tiles():
+def test_the_flight_bar_carries_the_line_between_the_link_and_the_icons():
     bar = (HERE / "FlightBar.qml").read_text(encoding="utf-8")
-    line, pulse, link = (
-        bar.index("MessageLine {"),
-        bar.index('objectName: "flightBarLatency"'),
+    link, line, icons = (
         bar.index('objectName: "flightBarLink"'),
+        bar.index("id: messageSlot"),  # its room in the row
+        bar.index('objectName: "flightBarStarlinkStatus"'),
     )
-    assert pulse < line < link
-    assert "root.sentence()" in bar[line:link], "what is missing is one of the messages"
+    assert link < line < icons
+    assert (
+        "items: root.lineItems()" in bar[bar.index("MessageLine {") :] and "root.sentence()" in bar
+    ), "what is missing is one of them"
     assert 'objectName: "flightBarSentence"' not in bar

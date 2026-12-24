@@ -306,8 +306,9 @@ def list_sound_outputs() -> bool:
     return True
 
 
-def qt_sink():
-    """The PC's default sound output (48 kHz mono 16-bit), or None when it has none."""
+def qt_sink(queue_s=MAX_QUEUE_S):
+    """The PC's default sound output (48 kHz mono 16-bit), or None when it has none. ``queue_s``: how much may wait
+    in it (the camera's sound keeps it short; link_panel_runtime's tones are handed over whole)."""
     from PySide6.QtMultimedia import QAudio, QAudioFormat, QAudioSink, QMediaDevices
 
     list_sound_outputs()  # the slow first look, without holding the whole station
@@ -319,7 +320,7 @@ def qt_sink():
     fmt.setChannelCount(1)
     fmt.setSampleFormat(QAudioFormat.Int16)
     sink = QAudioSink(device, fmt)
-    size = int(RATE * 2 * MAX_QUEUE_S)
+    size = int(RATE * 2 * queue_s)
     sink.setBufferSize(size)
 
     class Sink:

@@ -40,9 +40,9 @@ THRESHOLD_SPEC = {
 # The «показувати» switches: (switch name, label in the OSD preset). 1 = shown, 0 = hidden.
 SWITCHES = (
     ("showCellVoltage", "Низька напруга на банку"),
-    ("showTelemetry", "Телеметрію втрачено або застаріла"),
+    ("showTelemetry", "Дані польотника втрачені або застарілі"),
     ("showFarFromHome", "Далеко від дому"),
-    ("showFailsafe", "Failsafe: повернення додому"),
+    ("showFailsafe", "Failsafe і повернення додому"),
     ("showDisarmed", "Мотори вимкнено в польоті"),
     ("showCameraHot", "Камера перегрівається"),
     ("showLink", "Зв’язок і відео (жовті попередження)"),
@@ -56,11 +56,15 @@ SWITCH_FOR = {
     "telemetry-stale": "showTelemetry",
     "far-from-home": "showFarFromHome",
     "failsafe": "showFailsafe",
+    "return-home": "showFailsafe",
     "disarmed": "showDisarmed",
     "disarmed-air": "showDisarmed",
     "camera-hot": "showCameraHot",
 }
-FAILSAFE_MODES = {"RTL", "SMART_RTL", "FAILSAFE", "!FS!", "FS", "RTH", "GPS RESCUE", "GPS_RESCUE"}
+FAILSAFE_MODES = {"FAILSAFE", "!FS!", "FS"}
+# The pilot switches these on himself as well: said as what happens, never as a failsafe.
+RETURN_MODES = {"RTL", "SMART_RTL", "RTH", "GPS RESCUE", "GPS_RESCUE"}
+EMPTY_PCT = 10  # this little left in flight is red («Обладнання»'s own rule too)
 CAMERA_WARM_C = camera_temp.WARM_C  # owner, 2026-12-06: amber from 80 °C
 CAMERA_HOT_C = camera_temp.HOT_C  # red from 90 °C
 CAMERA_EASE_C = camera_temp.EASE_C  # the camera eases its video from 87 °C (owner 2026-12-16)
@@ -156,7 +160,7 @@ def evaluate_alerts(
     """Return active alerts, most severe first: {"code", "level", "text"}.
 
     session: what this flight has seen (gpsSeen: a 3D fix was there; gpsQuiet: gps_source says the GPS is no
-    problem — no GPS on this drone, the pilot said so, or Starlink gives the position; disarmedRecently: the motors
+    problem — no GPS on this drone, the pilot said so, or Starlink gives the position; armedSeen: the drone was armed in this flight; disarmedRecently: the motors
     were switched off after being armed, within the last seconds: "air" = in the air for sure, disarmedAtM the height;
     True = where is not known). station: cameraTempC, cameraHeatLevel (the camera's
     agent eased the video for the heat: 1 or 2). Alerts switched off by the operator are left out.
@@ -172,34 +176,17 @@ def _station_alerts(station: Mapping[str, Any]) -> list[dict[str, str]]:
     alerts: list[dict[str, str]] = []
     temp = _number(station.get("cameraTempC"))
     heat = _number(station.get("cameraHeatLevel")) or 0
-    if heat >= 1:
-        # The agent eased the video itself (audit №9): what it did, in words. Never stopped: the picture stays.
-        # Level 1 (from 87 °C) is «гаряча», amber; level 2 (from 100 °C) «перегріта», red.
-        hot = heat >= 2
-        eased = "бітрейт −50 %" if hot else "бітрейт −25 %"
+    # One rule with «Обладнання»: red from HOT_C (or the agent's second step of easing), however it is known.
+    hot = heat >= 2 or (temp is not None and temp >= CAMERA_HOT_C)
+    if heat >= 1 or (temp is not None and temp >= CAMERA_WARM_C):
         degrees = f": {temp:.0f} °C" if temp is not None else ""
+        # The agent eases the video itself (audit №9). Never stopped: the picture stays.
+        eased = " · відео полегшено" if heat >= 1 else ""
         alerts.append(
             {
                 "code": "camera-hot",
                 "level": "critical" if hot else "warning",
-                "text": (
-                    f"Камера {'перегріта' if hot else 'гаряча'}{degrees}"
-                    f" · відео полегшено ({eased}, ≤30 к/с){', дайте їй охолонути' if hot else ''}"
-                ),
-            }
-        )
-        return alerts
-    if temp is not None and temp >= CAMERA_WARM_C:
-        hot = temp >= CAMERA_HOT_C
-        alerts.append(
-            {
-                "code": "camera-hot",
-                "level": "critical" if hot else "warning",
-                "text": (
-                    f"Камера перегріта: {temp:.0f} °C · вона пригальмовує, дайте їй охолонути"
-                    if hot
-                    else f"Камера гаряча: {temp:.0f} °C · стежте, від {CAMERA_EASE_C} °C вона полегшує відео"
-                ),
+                "text": f"Камера {'перегрівається' if hot else 'гаряча'}{degrees}{eased}",
             }
         )
     return alerts
@@ -209,7 +196,7 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
     if not isinstance(telemetry, Mapping):
         return []
     if telemetry.get("connected") is False:
-        return [{"code": "telemetry-lost", "level": "critical", "text": "Телеметрію втрачено"}]
+        return [{"code": "telemetry-lost", "level": "critical", "text": "Дані польотника втрачено"}]
     if telemetry.get("connected") is not True:
         return []
 
@@ -219,7 +206,9 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
 
     mode = str(telemetry.get("flightMode") or "").strip().upper()
     if mode in FAILSAFE_MODES:
-        alerts.append({"code": "failsafe", "level": "critical", "text": f"Failsafe: дрон повертається додому ({mode})"})
+        alerts.append({"code": "failsafe", "level": "critical", "text": f"Failsafe польотника ({mode})"})
+    elif mode in RETURN_MODES:
+        alerts.append({"code": "return-home", "level": "critical", "text": "Дрон повертається додому"})
 
     quality = _fresh(telemetry, "linkQuality")  # only CRSF reports it: with control over IP there is none
     if limits["linkQualityMin"] and quality is not None and quality < limits["linkQualityMin"]:
@@ -242,9 +231,9 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
     if session.get("disarmedRecently") == "air":
         height = _number(session.get("disarmedAtM"))
         text = "Мотори вимкнено у повітрі" + (f" · висота {height:.0f} м" if height is not None else "")
-        alerts.append({"code": "disarmed-air", "level": "warning", "text": text})
+        alerts.append({"code": "disarmed-air", "level": "critical", "text": text})
     elif session.get("disarmedRecently"):
-        alerts.append({"code": "disarmed", "level": "warning", "text": "Мотори вимкнено (disarm)"})
+        alerts.append({"code": "disarmed", "level": "warning", "text": "Мотори вимкнено"})
     return alerts
 
 
@@ -254,7 +243,14 @@ def _volts(value: float) -> str:
 
 def _battery_alert(telemetry, limits, session) -> list[dict[str, str]]:
     voltage = _fresh(telemetry, "batteryVoltage")
+    left = _fresh(telemetry, "batteryRemaining")
+    # 0 is what a controller with no capacity set sends: not «empty».
+    if telemetry.get("armed") is True and left is not None and 0 < left < EMPTY_PCT:
+        return [{"code": "cell-voltage-low", "level": "critical", "text": f"Батарея розряджена: {left:.0f}%"}]
     if not limits["cellVoltageMin"] or voltage is None or voltage <= 0:
+        return []
+    # An uncharged battery is told on the ground only before the first arm (owner 2026-12-23).
+    if telemetry.get("armed") is False and session.get("armedSeen"):
         return []
     # On the ground (disarmed) only amber (owner 2026-12-21); in flight it stays critical.
     level = "warning" if telemetry.get("armed") is False else "critical"
@@ -271,7 +267,7 @@ def _battery_alert(telemetry, limits, session) -> list[dict[str, str]]:
         guessed = f" ({cells}S за напругою)"
     if not 0 < cells <= MAX_CELLS or voltage / cells >= limits["cellVoltageMin"]:
         return []
-    text = f"Низька напруга: {voltage / cells:.2f} В на банку{guessed}"
+    text = f"Низька напруга: {voltage / cells:.2f}".replace(".", ",") + f" В на банку{guessed}"
     return [{"code": "cell-voltage-low", "level": level, "text": text}]
 
 

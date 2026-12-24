@@ -20,6 +20,19 @@ QtObject {
  readonly property bool fcSeen: typeof flightAlerts !== "undefined" && flightAlerts !== null && flightAlerts.telemetrySeen === true
  readonly property var health: typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).health || {}) : ({})
 
+ // No picture / no commands (link_panel.py): what follows from it is told in the flight bar's red message, so these
+ // lines are grey «—», never a second red (owner 2026-12-23).
+ readonly property var panel: typeof linkPanel !== "undefined" && linkPanel !== null ? linkPanel.state : ({})
+ readonly property bool noPicture: panel.videoRed === true
+ readonly property bool noCommands: panel.controlsRed === true
+ // …unless the cause is here (link_panel's cause: the PC's radio, the flight controller, the camera itself): then its
+ // own line is the one red place and «Зв’язок» keeps its colour (owner 2026-12-23, bench 2.1.50).
+ readonly property bool pictureHere: noPicture && panel.videoCause !== undefined && panel.videoCause !== "link"
+ readonly property bool commandsHere: noCommands && panel.controlsCause !== undefined && panel.controlsCause !== "link"
+ // Advice to cut power, restart or reflash only for a drone known disarmed on fresh data; a lost link means unknown
+ // (bench 2.1.51: «вимкніть і ввімкніть дрон» 7 s after the link was lost).
+ readonly property bool grounded: !setup && !lost && fcLive && telemetry.armed === false && (telemetry.freshness || {}).armed !== false
+ function follows(l, same) { return same && (l.level === "bad" || l.level === "warn") ? line("unknown", l.reason, l.brief) : l }
  function known(v) { return v !== undefined && v !== null && v !== "" && isFinite(Number(v)) && Number(v) >= 0 }
  // reason: the whole cause (the panel, the hover hint); brief («short» is a reserved word in older Qt JS): what the flight bar shows in one line, «<що>: <стан>»
  // ≤ shortMax characters (owner 2026-12-09: «скороти опис, тільки конкретика»).
@@ -35,19 +48,21 @@ QtObject {
  }
  function deg(v) { return String(Math.round(Number(v))) + " °C" }
 
- readonly property var camera: {
+ readonly property var camera: follows(cameraNow, noPicture && !pictureHere)
+ readonly property var cameraNow: {
   if (setup) return line("off")
-  if (rebooting && (lost || video.state !== "playing")) return line("unknown", "камера перезавантажується")
+  if (rebooting && (lost || video.state !== "playing")) return line("unknown", "камера перезапускається")
   if (!video.streamId) return line("bad", "камера: немає відео")
   if (lost) return line("bad", "камера: немає кадрів")
   if (video.state === "error") return line("bad", "камера: помилка відео")
   if (video.state !== "playing") return line("warn", "камера: підключення…", "", "Зачекайте кілька секунд: станція підключає відео сама.")
   // Fewer frames than set (real SSC30KQ 2026-12-10: 5 instead of 30 after a reboot; the camera's agent reads them).
   var vp = typeof videoPresets !== "undefined" && videoPresets !== null ? videoPresets : null
-  if (vp !== null && vp.fpsNote) return line("warn", vp.fpsNote, vp.fpsBrief, "Нічого робити не треба: станція повертає частоту кадрів сама. Якщо не минає — вимкніть і ввімкніть дрон.")
+  if (vp !== null && vp.fpsNote) return line("warn", vp.fpsNote, vp.fpsBrief, "Нічого робити не треба: станція повертає частоту кадрів сама." + (grounded ? " Якщо не минає — вимкніть і ввімкніть дрон." : ""))
   return line("ok")
  }
- readonly property var cameraHealth: {
+ readonly property var cameraHealth: follows(cameraHealthNow, noPicture && !pictureHere && health.videoService === false)
+ readonly property var cameraHealthNow: {
   if (rebooting) return line("off")  // silent on purpose, back with the camera
   if (health.videoService === false) return line("bad", "камера: відеосервіс не працює", "відеосервіс камери впав")
   var t = health.tempC
@@ -66,7 +81,11 @@ QtObject {
   var u = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? ((cameraFeatures.features || {}).usb || {}) : {}
   // Plugged in and silent after the camera's restart: not listed as camera 2 at all, so it is said here (bench 2.1.48).
   var trouble = typeof cameraPip !== "undefined" && cameraPip !== null ? (cameraPip.usbTrouble || "") : ""
-  if (trouble !== "" && !rebooting && !setup) return line("warn", trouble, trouble, cameraPip.usbTroubleTodo)
+  // …and once: a camera 2 that keeps its window says it on its own line (`streams`).
+  if (trouble !== "" && !rebooting && !setup && !secondShownLost) {
+   var said = grounded ? trouble : trouble.split(": вимкніть")[0]
+   return line("warn", said, said, grounded ? cameraPip.usbTroubleTodo : "Камера дрона пробує повернути її сама. Для польоту камера 2 не потрібна.")
+  }
   if (rebooting || setup || !u.device || typeof extraWindows === "undefined" || extraWindows === null) return line("off")
   // …nor one the camera had when it was read once: it says itself that nothing is plugged in (a device being swapped)
   if (typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.noDevice === true) return line("off")
@@ -77,6 +96,13 @@ QtObject {
    return list[i].slot >= 0 && (w.fps || 0) > 0 ? line("ok") : line("off")
   }
   return video.state === "playing" ? line("warn", "камера 2 (USB) не передає відео", "камера 2: немає відео", "Перевірте кабель USB-пристрою на дроні; для польоту камера 2 не потрібна.") : line("off")
+ }
+ // Camera 2 the drone had is not there and its window is open: that window's line tells it.
+ readonly property bool secondShownLost: {
+  if (typeof extraWindows === "undefined" || extraWindows === null) return false
+  var list = extraWindows.sources || []
+  for (var i = 0; i < list.length; i++) if (list[i].kind === "thermal" && list[i].lost === true && list[i].slot >= 0) return true
+  return false
  }
  // Sound from the camera's microphone (Uhiles 0.2.8+). An older image sends none: said on the line, not a fault.
  readonly property var audio: {
@@ -92,14 +118,15 @@ QtObject {
     ? (connectionsRuntime.cameraFacts[devicesModel.activeId] || {}) : {}
   var cf = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? cameraFeatures : null
   if (cf && cf.softwareText !== "") return cf.softwareUpdate ? line("warn", "є нова прошивка камери", "", "Оновіть камеру на землі (⚙ камери → «Обслуговування»); у польоті не оновлюйте.") : line("ok")
-  return f.firmware || f.variant || f.version ? line("ok") : line(setup ? "off" : "unknown", "версію ПЗ камери ще не прочитано", "прошивка: ще читаю")
+  return f.firmware || f.variant || f.version ? line("ok") : line(setup ? "off" : "unknown", "версію прошивки камери ще не прочитано", "прошивка: ще читаю")
  }
  readonly property var agent: {
   var s = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.agentText : ""
   if (s === "" || rebooting) return line("off")
   if (s.indexOf("працює") === 0) return line("ok")
-  if (s === "не відповідає") return line("warn", "агент камери не відповідає", "", "Перезавантажте камеру (вимкніть і ввімкніть дрон); без агента Авто-режим і керування по IP не працюють.")
-  return line("unknown", "агент камери: " + s, fit("агент камери: " + s, "агент камери: невідомо"))
+  if (s === "не відповідає") return line("warn", "прошивка камери не відповідає", "", grounded ? "Перезапустіть камеру (вимкніть і ввімкніть дрон); без цього Авто-режим і керування з пульта не працюють."
+    : (lost ? "Зв’язок з камерою втрачено: станція перепідключається сама." : "Станція пробує зв’язатися сама. Без цього Авто-режим і керування з пульта не працюють."))
+  return line("unknown", "прошивка камери: " + s, fit("прошивка камери: " + s, "прошивка камери: невідомо"))
  }
  readonly property var prepare: {
   var id = typeof devicesModel !== "undefined" && devicesModel !== null ? devicesModel.activeId : ""
@@ -112,21 +139,28 @@ QtObject {
   if (typeof fcLink === "undefined" || fcLink === null) return line("off")
   if (fcLink.streaming) return line("ok")
   if (setup || rebooting) return line("off")
-  return fcLink.text.indexOf("не знайдено") >= 0 ? line("warn", "польотник на портах камери не знайдено", "польотник: не знайдено", "Перезапустіть камеру: під час увімкнення вона сама шукає польотник. Перевірте дріт UART.") : line("unknown", "порт польотника: " + fcLink.text, fit("порт польотника: " + fcLink.text, "порт польотника: шукаю"))
+  return fcLink.text.indexOf("не знайдено") >= 0 ? line("warn", "польотник на портах камери не знайдено", "польотник: не знайдено", grounded ? "Перезапустіть камеру: під час увімкнення вона сама шукає польотник. Перевірте дріт UART." : "Перевірте дріт UART між камерою й польотником: камера шукає польотник під час увімкнення.") : line("unknown", "порт польотника: " + fcLink.text, fit("порт польотника: " + fcLink.text, "порт польотника: шукаю"))
  }
- readonly property var fc: {
+ readonly property var fc: follows(fcNow, noPicture)
+ readonly property var fcNow: {
   if (setup) return line("off")
   // There (heartbeats) and sending nothing else: its telemetry rates are 0 (audit 2.1.48; mavlink_runtime, fc_advice).
-  if (fcLive && telemetry.link && telemetry.link.quietAdvice) return line("warn", "польотник на зв’язку, але не надсилає свої дані", "польотник: без даних", telemetry.link.quietAdvice)
+  if (fcLive && telemetry.link && telemetry.link.quietAdvice) return line("warn", "польотник на зв’язку, але не надсилає свої дані", "польотник: без даних", grounded ? telemetry.link.quietAdvice : "Польотник треба налаштувати, коли дрон на землі й роззброєний; зараз нічого не робіть.")
   if (fcLive) return line("ok")
   // Silent on purpose, back with the camera: still checking until its data come, never green (bench 2.1.46: «усе працює»
   // for 9 s, and the data did not come at all; bench 2.1.47: a green dot at «немає даних» while the camera restarted).
   if (rebooting) return line("unknown", "чекаю дані польотника", "", "Зачекайте кілька секунд.")
   var stuck = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.stuckText : ""
-  if (stuck) return line("bad", "польотник: немає даних — " + stuck, "агент камери: перезапустіть камеру")
+  if (stuck) return line("bad", "польотник: немає даних — " + stuck, "прошивка камери не відповідає", grounded ? "Перезапустіть камеру (вимкніть і ввімкніть дрон)." : "Станція пробує зв’язатися сама.")
   // The flight screen has just opened: the data are due in a few seconds (bench 2.1.46: amber for 2–5 s at every «▶»).
   if (!fcSeen && typeof fcLink !== "undefined" && fcLink !== null && fcLink.expecting === true) return line("unknown", "чекаю дані польотника", "", "Зачекайте кілька секунд.")
   return fcSeen ? line("bad", "польотник: немає даних") : line("warn", "польотник не видно", "", "Перевірте живлення польотника й дріт до камери; без нього політ буде без телеметрії.")
+ }
+ // The flight message about the same thing (flight_alerts): the line here is never calmer than it.
+ function alertLevel(code) {
+  var all = typeof flightAlerts !== "undefined" && flightAlerts !== null ? (flightAlerts.alerts || []) : []
+  for (var i = 0; i < all.length; i++) if (all[i].code === code) return all[i].level === "critical" ? "bad" : "warn"
+  return ""
  }
  readonly property var power: {
   var t = telemetry
@@ -134,7 +168,7 @@ QtObject {
   var cell = known(t.cellVoltage) ? Number(t.cellVoltage) : -1, left = known(t.batteryRemaining) ? Number(t.batteryRemaining) : -1
   var words = cell > 0 ? String(cell.toFixed(2)).replace(".", ",") + " В/банку" : Math.round(left) + "%"
   // On the ground a low battery is only amber, however low (owner 2026-12-21); red stays for a drone that flies.
-  if (t.armed === true && ((cell > 0 && cell < 3.3) || (left >= 0 && left < 10))) return line("bad", "батарея розряджена: " + words, "батарея: " + words)
+  if ((t.armed === true && ((cell > 0 && cell < 3.3) || (left >= 0 && left < 10))) || alertLevel("cell-voltage-low") === "bad") return line("bad", "батарея розряджена: " + words, "батарея: " + words)
   if ((cell > 0 && cell < 3.5) || (left >= 0 && left < 20)) return line("warn", "батарея низька: " + words, "батарея: " + words, "Замініть акумулятор на заряджений перед польотом.", "батарея: " + words + " — низька")
   return line("ok")
  }
@@ -166,7 +200,7 @@ QtObject {
  // flight bar's «Обладнання» and in «Готово до польоту»; the station only watches, it does not control the drone.
  readonly property bool radioMissing: !setup && controller.level === "off" && typeof controllerRuntime !== "undefined"
    && controllerRuntime !== null && controllerRuntime.absent === true
- readonly property var radio: radioMissing ? line("warn", "пульт не підключено: станція не керує дроном, лише дивиться", "пульт не підключено", "Підключіть пульт кабелем USB і натисніть «Налаштувати».") : controller
+ readonly property var radio: commandsHere && panel.controlsCause === "radio" ? line("bad", "пульт не відповідає: команди не доходять до дрона", "пульт не відповідає") : radioMissing ? line("warn", "пульт не підключено: станція не керує дроном, лише дивиться", "пульт не підключено", "Підключіть пульт кабелем USB і натисніть «Налаштувати».") : follows(controller, noCommands && !commandsHere)
  readonly property var recording: {
   if (typeof dvrRuntime === "undefined" || dvrRuntime === null) return line("off")
   if (dvrRuntime.lowSpace) return line("warn", "мало місця для запису", "", "Звільніть місце на диску ПК або видаліть старі записи.")
@@ -178,15 +212,18 @@ QtObject {
   var lv = pcPower.level
   return lv === "warn" ? line("warn", "ПК: " + pcPower.text, pcPower.brief, "Поставте ПК на живлення й вимкніть сон у налаштуваннях електроживлення Windows.") : line(lv === "ok" ? "ok" : "off")
  }
- // A window with no frames. Camera 2 knows why (extra_windows: «why» = it cannot send, «rest» = the camera paused it):
+ // A window with no frames. Camera 2 knows why (extra_windows: «why» = it cannot send, «rest» = the camera itself stopped it: its heat, or a pause of an older firmware):
  // that is told, as its own window does, never «відновлює потік сама» (bench 2.1.47).
  function silent(name, w) {
   // The window's top says the short words and, under them, the reason itself.
   function told(text, head) { text = text.indexOf(head) === 0 ? text.slice(head.length) : text; return text.charAt(0).toUpperCase() + text.slice(1) }
-  if (w.why) return line("warn", name + ": " + w.why, fit(name + ": не надсилає", "потік: не надсилає"), told(w.why, "не надсилає: ") + ". Для польоту камера 2 не потрібна.")
-  if (w.rest) return line("warn", name + ": " + w.rest, fit(name + ": пауза", "потік: пауза"), told(w.rest, "пауза — ") + ".")
+  var why = grounded ? String(w.why || "") : String(w.why || "").split(": вимкніть")[0]
+  if (why) return line("warn", name + ": " + why, fit(name + ": не надсилає", "потік: не надсилає"), told(why, "не надсилає: ") + ". Для польоту камера 2 не потрібна.")
+  if (w.rest) return line("warn", name + ": " + w.rest, fit(name + ": " + restWord(w.rest), "потік: " + restWord(w.rest)), told(w.rest, restWord(w.rest) + " — ") + ".")
   return line("warn", name + ": немає кадрів", fit(name + ": немає кадрів", "потік: немає кадрів"), "Станція відновлює потік сама; якщо кадрів нема — перевірте цю камеру.")
  }
+ // «пауза», «зупинено»: the first word of camera 2's own reason (camera_pip).
+ function restWord(text) { return text.split(" — ")[0] }
  // The camera's other streams (their windows): a window with no frames is amber.
  readonly property var streams: {
   var out = []
@@ -212,7 +249,7 @@ QtObject {
   if (level === "busy") return camera.reason
   var lv = level === "problem" ? "bad" : (level === "attention" ? "warn" : (level === "unknown" ? "unknown" : ""))
   if (lv === "") return "усе працює"
-  if (lv === "unknown") return setup ? "дрона немає" : "ще перевіряю"
+  if (lv === "unknown") return setup ? "дрона немає" : (noPicture ? camera.reason : "ще перевіряю")
   var n = count(lv), f = first(lv)
   var tail = n > 1 ? " (+" + (n - 1) + ")" : ""
   return (f.brief + tail).length <= barMax ? f.brief + tail : f.brief
@@ -237,7 +274,7 @@ QtObject {
    else if (rank(l.level) === rank(worst.level)) n++
   }
   if (worst === null) return {level: setup ? "off" : "ok", brief: setup ? "дрона немає" : "усе працює", problem: false}
-  if (worst.level === "unknown") return {level: "unknown", brief: restartShown && lines.indexOf(camera) >= 0 ? camera.reason : "ще перевіряю", problem: false}
+  if (worst.level === "unknown") return {level: "unknown", brief: (restartShown || noPicture) && lines.indexOf(camera) >= 0 ? camera.reason : "ще перевіряю", problem: false}
   return {level: worst.level, brief: worst.brief + (n > 1 ? " (+" + (n - 1) + ")" : ""), problem: true}
  }
  // What the pilot should do about «ARM заборонено» (arm_block.critical's reasons), in a few words.
@@ -246,7 +283,7 @@ QtObject {
   if (r.indexOf("Зв’язок") === 0) return "подробиці — у «Зв’язок»"
   if (r.indexOf("Starlink") === 0) return "дочекайтеся, поки антена оновиться"
   if (r.indexOf("відео") === 0) return "станція відновлює відео сама"
-  if (r.indexOf("камера перезавантажується") === 0) return "відео повернеться саме"
+  if (r.indexOf("камера перезапускається") === 0) return "відео повернеться саме"
   if (r.indexOf("камера:") === 0) return r.indexOf("Оновити") >= 0 ? "оновіть прошивку камери на головному екрані" : "станція готує камеру сама"
   return ""
  }
@@ -261,7 +298,7 @@ QtObject {
   var lv = level === "problem" ? "bad" : (level === "attention" ? "warn" : "")
   if (lv !== "") return {level: level, text: "⚠ " + first(lv).reason}
   if (trendWarning) return {level: "attention", text: "⚠ " + trendWarning}
-  if (level === "unknown") return {level: "unknown", text: "Перевіряю обладнання…"}
+  if (level === "unknown") return {level: "unknown", text: noPicture ? "Відео немає — решту обладнання видно, коли повернеться картинка" : "Перевіряю обладнання…"}
   return {level: "ready", text: "✓ Готово до польоту"}
  }
  // A dot's colour for a level (the panel's lines).

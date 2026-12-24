@@ -20,7 +20,8 @@ BIG_SMOOTHING_MS = round(0.9 * SMOOTHING_MAX_MS)
 
 
 def delay_split(drone_ms, smoothing_ms=0, measured_ms=0, decode_ms=0) -> dict | None:
-    """{channel, pc, total, measured}: the channel = half the ping to the drone (one way)."""
+    """{channel, pc, total, measured}: the channel = half the ping to the drone (one way, the network alone). It is the
+    video's delay the flight bar and the top of «Зв’язок» show (owner 2026-12-24); the rest is in the details."""
     if drone_ms is None or drone_ms < 0:
         return None
     channel = round(drone_ms / 2)
@@ -101,22 +102,21 @@ def starved_keyframes(stream) -> bool:
     return bool(key and frame and frame >= 2 and key < STARVED_KEYFRAME * frame)
 
 
-def camera_advice(code="", stream=None, outages=()) -> list[str]:
+def camera_advice(code="", stream=None) -> list[str]:
     """Tips about the camera itself: «Обладнання»'s, never «Зв’язок»'s (owner 2026-12-15, again 2026-12-16)."""
     stream = stream or {}
     tips: list[str] = []
-    sides = [o.get("side", "") for o in outages or ()]
     if starved_keyframes(stream):
         tips.append(
             f"Повний кадр ({kb(stream['keyframeKb'])} КБ) набагато менший за звичайний ({kb(stream['frameKb'])} КБ) "
-            f"→ раз на {kb(stream.get('keyframeS') or 1)} с картинка на мить розмивається: це стиснення в камері "
-            "(qpDelta), не зв’язок."
+            f"→ раз на {kb(stream.get('keyframeS') or 1)} с картинка на мить розмивається: це стиснення в камері, "
+            "не зв’язок."
         )
-    if code == "no-picture" or sides.count("камера") >= 2:
+    if code == "no-picture":  # only while it lasts: an earlier one is in the flight's summary
         # Not the PC's internet: packets arrive, the camera's full frames do not come out whole.
         tips.append(
-            "Відео приходить, але повні кадри з камери не доходять цілими → причина на боці камери: стиснення "
-            "(qpDelta) або рідкі повні кадри, не інтернет ПК."
+            "Відео приходить, але повні кадри з камери не доходять цілими → причина на боці камери, "
+            "не в інтернеті ПК."
         )
     return tips
 

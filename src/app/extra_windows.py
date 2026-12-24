@@ -199,7 +199,12 @@ class ExtraWindowsRuntime(QObject):
         return getattr(self._thermal, "pip", None) if self._thermal is not None else None
 
     def _thermal_on(self) -> bool:
-        """«Камера 2 · USB» is listed: a USB video device is plugged into the flown camera."""
+        """«Камера 2 · USB» is listed: a USB video device is plugged into the flown camera, or the flown drone had one
+        and it is gone or deaf now (camera_pip.listed: its button and window stay, with the reason)."""
+        pip = self._pip()
+        return bool(not self._demo and pip is not None and getattr(pip, "listed", pip.available))
+
+    def _thermal_there(self) -> bool:
         pip = self._pip()
         return bool(not self._demo and pip is not None and pip.available)
 
@@ -236,7 +241,7 @@ class ExtraWindowsRuntime(QObject):
         if not self._thermal_on():
             if index >= 0 and not self._demo:
                 self._close(index)  # unplugged (or another camera): the window goes, the pilot's choice stays
-        elif index < 0 and self.live and not self._usb_off():
+        elif index < 0 and self.live and not self._usb_off() and self._thermal_there():
             # The camera tells of its USB device a moment after the flight screen is there (and again after a
             # reconnect): the window comes back as it was, not as a new one (owner, 2.1.32: its size was lost).
             self._reopen(THERMAL_ID, self.thermal_place(), as_left=True)
@@ -345,7 +350,7 @@ class ExtraWindowsRuntime(QObject):
                     "transport": self._transport.get(index, "") if slot["open"] else "",
                     # camera 2 cannot send at all: the window says why instead of staying black
                     "why": self._pip_says(slot, "cannotWhy"),
-                    # the camera paused it (the link, its processor, its heat): «Обладнання» tells it
+                    # the camera itself stopped it (its heat; an older firmware also the link, its processor): «Обладнання» tells it
                     "rest": self._pip_says(slot, "pauseWhy"),
                 }
             )
@@ -393,6 +398,8 @@ class ExtraWindowsRuntime(QObject):
                 # the camera sends this stream now (the tile green, owner 2026-12-16): a pulled stream while its
                 # window is open, «Камера 2 · USB» while the camera says so
                 "sending": self._sending(s.get("id"), open_by_stream),
+                # camera 2 the drone had is not there now: its button stays, dimmed, the reason in «why»
+                "lost": s.get("id") == THERMAL_ID and not self._thermal_there(),
                 "why": self._why(s.get("id")),
             }
             for s in self._streams()
@@ -412,7 +419,7 @@ class ExtraWindowsRuntime(QObject):
     def _sending(self, stream_id, open_by_stream) -> bool:
         if stream_id == THERMAL_ID:
             pip = self._pip()
-            return bool(pip is not None and pip.sending and stream_id in open_by_stream)
+            return bool(pip is not None and pip.sending and stream_id in open_by_stream and self._thermal_there())
         return stream_id in open_by_stream
 
     def _why(self, stream_id) -> str:
@@ -612,7 +619,8 @@ class ExtraWindowsRuntime(QObject):
             entry = self._camera_data(sure=True)
             _keep_place(entry, slot["streamId"], _geometry(slot))
             self._write_camera(entry)
-            thermal = slot["streamId"] == THERMAL_ID
+            # A window of a camera 2 that is not there is only put away: back by itself when the camera 2 is.
+            thermal = slot["streamId"] == THERMAL_ID and self._thermal_there()
         else:
             thermal = False
         self._close(index)

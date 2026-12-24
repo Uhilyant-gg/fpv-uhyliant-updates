@@ -12,6 +12,8 @@ Item {
  id: root
  signal closeRequested()
  signal openStarlink()
+ // «Графіки потоків» (owner 2026-12-16), from here since the delay graph left the flight bar.
+ signal openCharts()
  signal measureDelay()
  signal openUdpGuide()
  signal openPreflight()
@@ -80,8 +82,9 @@ Item {
  readonly property string verdictText: {
   var t = root.headParts[0]
   if (headLevel === "off" || headLevel === "unknown" || headLevel === "busy") return t
-  if (headLevel === "ok") return "Летіти можна"
-  if (headLevel === "warn") return "Летіти можна · " + root.lowerFirst(t)
+  // This window judges the link only: whether to fly is «Обладнання»'s and ARM's to say.
+  if (headLevel === "ok") return "Зв’язок у порядку"
+  if (headLevel === "warn") return check.cap(t)
   return /^Відео немає/.test(t) ? t : "Проблема: " + root.lowerFirst(t)
  }
  readonly property string verdictLine: {
@@ -311,7 +314,8 @@ Item {
     cols: 3
     items: [
      {obj: "tileDelay", label: "Затримка", value: root.delayNow >= 0 ? String(root.delayNow) : "—", unit: "мс",
-      level: root.delayNow < 0 ? "" : (root.delayNow > 300 ? "bad" : (root.delayNow > 150 ? "warn" : "ok"))},
+      level: root.delayNow < 0 ? "" : (root.delayNow > 250 ? "bad" : (root.delayNow > 100 ? "warn" : "ok")),
+      hint: "Затримка відео по мережі, в один бік. Камера, цей ПК і монітор сюди не входять («Цей ПК» — у подробицях нижче)."},
      {obj: "tileLoss", label: "Втрати", value: root.num(root.lossNow, 1), unit: "%",
       level: root.lossNow < 0 ? "" : (root.lossNow >= 10 ? "bad" : (root.lossNow >= 1.5 ? "warn" : "ok"))},
      {obj: "tileOutages", label: "Обриви", value: String(root.outageCount), unit: "за політ",
@@ -335,7 +339,7 @@ Item {
     values2: root.hist.delay2 || []  // camera 2's own line, blue (owner 2026-12-16)
     lost: root.hist.lost || []
     capacity: root.hist.span && root.hist.step ? root.hist.span / root.hist.step : 180
-    threshold: 150
+    threshold: 100
     low: 0
    }
    UnifiedChart {
@@ -449,6 +453,7 @@ Item {
     Flow {
      Layout.fillWidth: true
      spacing: 6
+     WindowButton { objectName: "connectionStreamCharts"; text: "Графіки потоків ›"; onClicked: root.openCharts() }
      WindowButton { objectName: "connectionMeasure"; text: "Виміряти точно"; onClicked: root.measureDelay() }
      WindowButton { objectName: "connectionCopyReport"; text: copied.running ? "Скопійовано ✓" : "Скопіювати звіт"; onClicked: root.copyReport() }
     }

@@ -233,7 +233,7 @@ Popup {
   VerdictCard {
    visible: !root.online
    level: root.restarting ? "busy" : "warn"
-   title: !root.restarting ? root.seenText : (root.stockState.state === "working" ? root.stockState.text : (root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId ? "Оновлюю камеру" : "Камера перезавантажується"))
+   title: !root.restarting ? root.seenText : (root.stockState.state === "working" ? root.stockState.text : (root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId ? "Оновлюю камеру" : "Камера перезапускається"))
    text: root.restarting ? "Повернеться сама приблизно за " + (root.stockState.state === "working" || (root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId) ? "5 хв." : "хвилину.") : ""
    titleName: "cameraOfflineState"
   }
@@ -268,18 +268,33 @@ Popup {
      hint: "Місце для налаштувань камери. Прошивка пишеться через пам’ять камери і цього місця не потребує."})
    readonly property var uptimeTile: ({obj: "cameraNumber-uptime", label: "Працює", value: root.numbers.uptimeText || "—", unit: ""})
   }
+  // A drone that had a camera 2 and does not see it any more (second_camera; owner 2026-12-23: the amber gear leads here).
+  VerdictCard {
+   objectName: "cameraSecondGone"
+   readonly property string line: root.ours && typeof secondCamera !== "undefined" && secondCamera !== null ? (secondCamera.missing[root.deviceId] || "") : ""
+   visible: root.online && line !== ""
+   level: "warn"
+   title: "Камера 2 не відповідає"
+   textName: "cameraSecondGoneWhy"
+   text: "Дрон більше не бачить другу камеру на USB. Перевірте її кабель і живлення; з’явиться — станція побачить сама."
+   RowLayout {
+    spacing: 6
+    WindowButton { objectName: "cameraSecondForget"; text: "Не нагадувати"; hint: "Камери 2 на дроні більше немає. Підключите знову — станція запам’ятає її сама."; onClicked: secondCamera.forget(root.deviceId) }
+    Item { Layout.fillWidth: true }
+   }
+  }
   // The agent answers nowhere while the camera is «На зв’язку»: said once, in amber (2.1.40), instead of four «—».
   VerdictCard {
    objectName: "cameraAgentSilent"
    visible: root.ours && root.online && !!root.numbers.silent
    level: "warn"
-   title: "Агент не відповідає"
+   title: "Прошивка камери не відповідає"
    textName: "cameraAgentSilentWhy"
-   text: "Камера на зв’язку, але її агент не дає цифр (чип, процесор, час роботи). Станція сама пробує запустити його знову."
+   text: "Камера на зв’язку, але не дає цифр (чип, процесор, час роботи). Станція сама пробує це виправити."
    RowLayout {
     visible: !!root.numbers.canRestart
     spacing: 6
-    WindowButton { objectName: "cameraAgentRestart"; text: "Перезапустити агент"; hint: "Статусний агент запускається на камері заново; відео не зупиняється."; onClicked: cameraAgent.restartFor(root.deviceId) }
+    WindowButton { objectName: "cameraAgentRestart"; text: "Перезапустити службу камери"; hint: "Служба стану запускається на камері заново; відео не зупиняється."; onClicked: cameraAgent.restartFor(root.deviceId) }
     Item { Layout.fillWidth: true }
    }
   }
@@ -651,7 +666,7 @@ Popup {
     objectName: "cameraReboot"
     visible: root.guardKnown
     enabled: root.guardKnown && !cameraGuard.busy && root.flyingBy === ""
-    text: "Перезавантажити камеру"
+    text: "Перезапустити камеру"
     hint: "Камера перезапуститься; відео зникне приблизно на хвилину. Лише на землі."
     onClicked: root.confirmReboot = true
    }
@@ -713,7 +728,7 @@ Popup {
    objectName: "cameraRebootRow"
    visible: root.confirmReboot
    level: "warn"
-   title: "Відео зникне приблизно на хвилину. Перезавантажити?"
+   title: "Відео зникне приблизно на хвилину. Перезапустити?"
    RowLayout {
     spacing: 6
     WindowButton { objectName: "cameraRebootYes"; text: "Так"; primary: true; onClicked: { root.confirmReboot = false; cameraGuard.rebootFor(root.deviceId) } }

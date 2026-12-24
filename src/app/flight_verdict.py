@@ -57,9 +57,10 @@ USB_STUCK = "USB-камера не відповідала камері дрон�
 # it boots, by design (bench 2.1.36 row 16: «Серйозні збої» for it). A break inside [boot − BEFORE, boot + AFTER] is
 # told as this line, never a failure; one that lasts past it is told as usual.
 SAME_CAMERA_S = 10.0  # two addresses that boot, or fall silent, within this are one camera (camera_blackbox's slack)
-STATION_RESTART = "камеру перезавантажила станція (так задумано)"
+STATION_RESTART = "камеру перезапустила станція (так задумано)"
 STATION_RESTART_BEFORE_S = 25  # the camera goes down this long before its new boot (shutdown + reset, bench: 13 s)
 STATION_RESTART_AFTER_S = 90  # the main video and camera 2 are back within this after the boot
+BACK_STEADY_S = 20  # the main video back this long after that boot: the restart is over (main_video_restarts)
 STATION_RESTART_ALERTS = {"telemetry-lost", "telemetry-stale"}  # the FC's data come through the camera
 GUI_FREEZE_MS = 1000  # the station's screen stood still this long around an outage = the station's fault
 GUI_FREEZE_BEFORE_S = 3  # a stall up to this long before the outage began (the video is noticed lost late)
@@ -79,7 +80,7 @@ CAUSE_BY_CODE = {
     "camera-service": "камера на зв’язку, але перестала надсилати відео",
     "video-only": "камера на зв’язку, але перестала надсилати відео",
     "no-packets": "від камери не приходило відео",
-    "camera-restart": "камеру перезавантажувала станція",
+    "camera-restart": "камеру перезапускала станція",
 }
 CAUSE_BY_TEXT = {  # the doctor's own sentences (camera-unreachable says the channel only in its text)
     "Камера не відповідає · ймовірно, зник зв’язок Starlink на дроні": "зник зв’язок Starlink на дроні",
@@ -110,8 +111,9 @@ GUI_FROZEN_MANY = "станція на ПК підвисала (до {s}), ві�
 
 # Flight alerts (flight_alerts.evaluate_alerts codes): their own words, a few said shorter; red only for failsafe.
 ALERT_TEXT = {
-    "failsafe": "спрацював failsafe: дрон повертався додому",
-    "disarmed": "мотори вимкнено (disarm)",
+    "failsafe": "спрацював failsafe польотника",
+    "return-home": "дрон повертався додому",
+    "disarmed": "мотори вимкнено",
     "telemetry-lost": "зникали дані польотника",
     "telemetry-stale": "дані польотника не оновлювались",
 }
@@ -119,7 +121,8 @@ ALERT_RED = {"failsafe"}
 # Said, never a failure: a disarm is the usual end of a flight; «у повітрі» is its own code, with the height
 # (flight_alerts.DisarmWatch; bench 2.1.45, bug 3).
 ALERT_NEUTRAL = {"disarmed"}
-ALERT_SKIP = {"far-from-home"}  # a distance the pilot chose to fly is no failure
+# «camera-restarted» is told by the camera's own events, with its reason.
+ALERT_SKIP = {"far-from-home", "camera-restarted"}  # a distance the pilot chose to fly is no failure
 
 
 def short_duration(seconds) -> str:
@@ -196,14 +199,37 @@ def outage_runs(samples: list[dict]) -> tuple[list[dict], dict | None, bool]:
     return runs, current, seen
 
 
+class Camera2Watch:
+    """Camera 2 stopped after it had worked (bench 2.1.49: the thermal camera died when its stream was stopped, its
+    window stood dimmed with «не надсилає: …» for the whole flight and the summary said «Політ без проблем»). The camera
+    then no longer offers the stream at all, so the sample has no «thermal» state to judge by; this remembers, per
+    camera, that its picture was seen on this station, and says «stopped» while its window is open and the camera tells
+    a fault (camera_pip.cannotWhy). A device that never gave a picture (not supported, an old firmware) is no failure
+    of the flight: its window says why."""
+
+    def __init__(self):
+        self._camera, self._worked = "", False
+
+    def look(self, camera: str, window_open: bool, shown_fps, fault: str) -> bool:
+        if camera != self._camera:
+            self._camera, self._worked = camera, False
+        if window_open and (_number(shown_fps) or 0) > 0:
+            self._worked = True
+            return False
+        return bool(self._worked and window_open and fault)
+
+
 def camera2_runs(samples: list[dict]) -> list[dict]:
-    """The seconds camera 2 (the USB device's own stream) had no picture in its open window: its stream lost, or its
-    packets came and the window showed no frame (bench 2.1.33). Paused by the camera for the link, closed or not there
+    """The seconds camera 2 (the USB device's own stream) had no picture in its open window: its stream lost, its
+    packets came and the window showed no frame (bench 2.1.33), or the camera could not run it any more after it had
+    worked («thermalStopped», Camera2Watch; bench 2.1.49). Paused by the camera for the link, closed or not there
     is no failure. Runs shorter than CAMERA2_MIN_S (the window opening, a reconnect) are not told."""
     runs, current = [], None
     for sample in samples:
         state, shown = sample.get("thermal"), sample.get("thermalShownFps")
         bad = shown is not None and (state == "lost" or (state == "live" and not _number(shown)))
+        # (the camera says the USB device does not answer: that second is told by its own line, USB_STUCK, not twice)
+        bad = bad or bool(sample.get("thermalStopped") and not sample.get("usbStuck"))
         # Lost, then gone altogether (its stream and window removed while the camera does not offer it): still no
         # picture until it is back (bench 2.1.36 row 16: «тривало 6 с» for 326 s).
         gone = current is not None and not state
@@ -254,7 +280,7 @@ def _run_code_cause(run: dict, outage_events: list[dict]) -> str:
         return max(counts, key=counts.get)
     # A cause the doctor named in its own words (a Starlink dish's reason): told as it said it.
     texts = [str(s.get("verdictText") or "") for s in run["samples"]]
-    texts = [t for t in texts if t and t != "Визначаю причину…"]
+    texts = [t for t in texts if t and t not in ("Визначаю причину…", "Зв’язок повертається · чекаю повного кадру")]
     return lower_first(texts[-1]) if texts else UNKNOWN_CAUSE
 
 
@@ -347,6 +373,24 @@ def station_restarts(events: list[dict]) -> list[tuple[float, float]]:
             continue
         boot = (_number(e.get("t")) or 0.0) - uptime
         found.append((boot - STATION_RESTART_BEFORE_S, boot + STATION_RESTART_AFTER_S))
+    return found
+
+
+def main_video_restarts(samples: list[dict], events: list[dict]) -> list[tuple[float, float]]:
+    """station_restarts as the main video saw them: once it was back for BACK_STEADY_S in a row, the restart is over, and
+    a later break is its own (bench 2.1.50: the video program killed 80 s after a restart was «так задумано»)."""
+    found = []
+    for start, end in station_restarts(events):
+        boot, good = start + STATION_RESTART_BEFORE_S, 0
+        for sample in samples:
+            t = _number(sample.get("t")) or 0.0
+            if t < boot or t > end:
+                continue
+            good = 0 if sample.get("lost") else good + 1
+            if good >= BACK_STEADY_S:
+                end = t
+                break
+        found.append((start, end))
     return found
 
 
@@ -472,7 +516,7 @@ def _disturbed(samples: list[dict]) -> list[dict]:
     ]
 
 
-PARTS = (("video", "відео"), ("fc", "телеметрія"), ("control", "керування"))
+PARTS = (("video", "відео"), ("fc", "дані польотника"), ("control", "керування"))
 NOT_BACK = {"video": "не повернулось", "fc": "не повернулась", "control": "не повернулось"}
 
 
@@ -547,7 +591,7 @@ def breaks(samples: list[dict], events: list[dict] = ()) -> list[dict]:
     if found and armed and armed[-1] is False and (unplugged or not _camera_events(list(events))):
         if all(value is None for value in found[-1]["back"].values()):
             found = found[:-1]
-    planned = station_restarts(list(events)) + off
+    planned = main_video_restarts(own, list(events)) + off
     return [o for o in found if not _within(o["start"], o["start"] + o["seconds"], planned)]
 
 
@@ -605,6 +649,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     # A camera the station itself restarted (an update, «Перезавантажити») is no failure.
     camera_lost = _camera_events(events)
     planned = station_restarts(events)
+    video_planned = main_video_restarts([s for s in samples if not s.get("reader")], events)
     expected_s = 0  # seconds without video by design (the station's own restart) or after the landing: told, never red
     end_s = 0  # … of them those at the very end
     unplugged_at = math.inf  # the drone's power went off after the landing: the controller's data went with the video
@@ -634,7 +679,7 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     def add_run(run, lost):
         nonlocal expected_s
         clock = _clock_at(started, run["start"])
-        if lost is None and _within(run["start"], run["end"], planned):
+        if lost is None and _within(run["start"], run["end"], video_planned):
             add(STATION_RESTART, run["start"], clock, LEVEL_OK, run["seconds"])
             expected_s += run["seconds"]
             return
@@ -791,7 +836,11 @@ def tiles(summary: dict) -> list[dict]:
     elif no_video and not summary.get("outages") and summary.get("endLostS"):
         hint = "наприкінці польоту"
     else:
-        hint = "" if not no_video else times_word(int(summary.get("outages") or 0)).replace("раз", "обрив", 1)
+        # One count and one wording with the line under the tiles («Зв’язок зникав 4 рази: …», bench 2.1.50: the tile
+        # said «5 обривів» for the same flight): the list of breaks(), not every stretch without a picture (a camera
+        # restart by the station is no break).
+        count = int(summary.get("breaks", summary.get("outages")) or 0)
+        hint = "зв’язок зникав " + times_word(count) if no_video and count else ""
     return [
         {"label": "Тривалість", "value": short_duration(summary.get("durationS", 0)), "hint": ""},
         {

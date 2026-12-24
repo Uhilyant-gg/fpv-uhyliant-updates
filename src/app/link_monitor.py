@@ -108,6 +108,13 @@ class LinkMonitor(QObject):
         """Frames shown since this video was opened (counted per frame, told once a second with the fps)."""
         return self._frames_total
 
+    def frame_age(self):
+        """(seconds since the newest frame, whether any frame came at all); (None, False) off the flight screen or
+        before the first one (link_panel)."""
+        if not self._active or not self._seen_frame:
+            return None, False
+        return max(0.0, self._clock() - self._last_frame), True
+
     def _restart_s(self):
         try:
             return self.station_restart()
@@ -116,7 +123,7 @@ class LinkMonitor(QObject):
 
     @Property(bool, notify=changed)
     def rebooting(self):
-        """The video is gone because the station itself restarts the camera (an update, «Перезавантажити камеру»)."""
+        """The video is gone because the station itself restarts the camera (an update, «Перезапустити камеру»)."""
         return self.lost and self._restart_s() is not None
 
     @Property(bool, notify=changed)
@@ -223,7 +230,7 @@ class LinkMonitor(QObject):
     def text(self):
         if self.lost and (since := self._restart_s()) is not None:
             left = round(REBOOT_EXPECTED_S - since)
-            return "Камера перезавантажується · " + (f"~{left} с" if left > 0 else "ще кілька секунд")
+            return "Камера перезапускається · " + (f"~{left} с" if left > 0 else "ще кілька секунд")
         if self.lost:
             return f"Зв’язок із камерою втрачено · {self.lostSeconds} с · відновлюю автоматично"
         if self.justRestored:

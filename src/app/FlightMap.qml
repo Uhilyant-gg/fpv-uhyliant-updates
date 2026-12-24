@@ -180,15 +180,19 @@ Item {
      : [{ key: "imagery", url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/%z/%y/%x", cache: "" }]
  readonly property var layerChoices: lookKnown ? mapTiles.layerChoices : []
  readonly property string cacheRoot: typeof mapTilesDir !== "undefined" ? mapTilesDir : StandardPaths.writableLocation(StandardPaths.AppLocalDataLocation).toString().replace("file://", "") + "/map-tiles"
+ // Every picture layer is this much wider than the map on each side (cut off by it). Qt asks for a tile only once it is
+ // on the map's view and shows nothing there until it has it: a dark strip blinked at the small map's edge while the map
+ // moved a little (owner, 2.1.50). With one tile spare the next ones are loaded before they are seen.
+ readonly property int overscan: 256
+
  // One picture layer of the map (the base or a layer over it): Qt's own map with its own tile cache, turned and
- // zoomed exactly with the map the drone is drawn on; it takes no mouse.
+ // zoomed exactly with the map the drone is drawn on (same centre, spare edges all round); it takes no mouse.
  component TileLayer: Map {
   required property var choice
   required property Map master  // the map the drone is drawn on (an inline component sees no ids of this file)
   required property string cacheRoot
   property bool base: false
   objectName: "flightMapLayer_" + choice.key
-  anchors.fill: parent
   enabled: false
   color: base ? "#0b1420" : "transparent"
   copyrightsVisible: false
@@ -207,8 +211,6 @@ Item {
    center = master.center
    zoomLevel = master.zoomLevel
    bearing = master.bearing
-   // The whole new area is asked for again (an empty pan makes the tile grid cover the new size).
-   pan(0, 0)
   }
   Component.onCompleted: follow()
   onWidthChanged: Qt.callLater(follow)
@@ -251,6 +253,7 @@ Item {
     id: baseLoader
     required property var modelData
     anchors.fill: parent
+    anchors.margins: -root.overscan
     active: root.baseMap === modelData.key
     sourceComponent: Component { TileLayer { choice: baseLoader.modelData; master: map; cacheRoot: root.cacheRoot; base: true } }
    }
@@ -261,6 +264,7 @@ Item {
     id: layerLoader
     required property var modelData
     anchors.fill: parent
+    anchors.margins: -root.overscan
     active: root.layers.indexOf(modelData.key) >= 0
     sourceComponent: Component { TileLayer { choice: layerLoader.modelData; master: map; cacheRoot: root.cacheRoot } }
    }
@@ -280,6 +284,8 @@ Item {
    anchors.fill: parent
    plugin: Plugin { name: "itemsoverlay" }
    color: "transparent"
+   // Never so far out that the world is smaller than the picture layers: Qt would zoom them in on their own.
+   minimumZoomLevel: Math.log2((Math.max(width, height, 1) + 2 * root.overscan) / 256)
    // Never deeper than Esri has real pictures where the map looks (else its grey «Map data not yet available»).
    maximumZoomLevel: root.lookKnown ? mapTiles.detailZoom : 19
    // A view saved at 0, 0 (an older station followed a drone without a GPS fix there): the overview instead.
@@ -583,7 +589,13 @@ Item {
  }
  function checkPan() { if (Date.now() - zoomedAt > 300) root.follow = false }
 
+ // The buttons, the points panel and the notices: the station's own, so the window puts them outside of what the
+ // recording and the broadcast copy (ExtraVideoWindow.mapChrome).
+ property Item chromeParent: root
+ Item { id: chrome; objectName: "flightMapChrome"; parent: root.chromeParent; anchors.fill: parent; z: 2 }
+
  Column {
+  parent: chrome
   z: 2
   visible: root.controlsShown || root.marksOpen
   anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 6
@@ -632,6 +644,7 @@ Item {
 
  Rectangle {
   objectName: "flightMapMarksPanel"
+  parent: chrome
   visible: root.marksOpen && root.marksAvailable
   z: 3
   anchors.left: parent.left; anchors.leftMargin: 46
@@ -803,6 +816,7 @@ Item {
  Column {
   id: notes
   objectName: "flightMapNotes"
+  parent: chrome
   z: 4
   width: root.width
   spacing: 3

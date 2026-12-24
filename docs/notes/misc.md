@@ -44,6 +44,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   «процесор: …» (per-thread CPU). Never use dump_traceback_later in the running station (test guards it). The 12:23
   stalls themselves: MainThread busy 0.4–1.3 s CPU (_state_look, _apply_ground, telemetry_fields.update) — open. Also: NoiseCleaner (numpy import ≈0.3 s)
   is made by the decoding thread, not on the screen at the flight's start.
+- STATION CRASH OF 2.1.51 (owner's drone, 2026-12-24 19:09:45, python311.dll+0x259cf3), cause proven from the dump: a program that
+  reads the screen (computer use, a screen reader, the touch keyboard…) asks Qt's window for its accessibility object
+  (WM_GETOBJECT → qwindows.dll → UiaReturnRawElementProvider → CoCreateInstance); inside a sent message COM may not call out, so
+  rpcrt4 raises 0x8001010d and handles it itself. faulthandler sees every exception first and, with all_threads=True, read the
+  other threads' stacks without the GIL → a second fault → the end. One chance per run of the station (only the first query
+  raises). Reproduced on 3.11 with a real Qt window and busy threads: 3 deaths of 4, with all_threads=False 0 of 4. Rule: in the running station
+  faulthandler only with all_threads=False (test guards it). A report now has the dead thread's stack and the library+offset from
+  Windows' own journal, not the other threads' stacks. Trap: ctypes catches the second fault («access violation» OSError),
+  so a ctypes repro «survives» unless that text is counted.
 - NOT wanted (owner, 2026-12-04, R2 Defense ideas; the wanted ones were done in 2.0.43): replay player, B/W
   mode, observer mode, push-to-talk.
 - Herelink as an IP bridge (owner, 2026-12-04): LATER, the owner returns to it; recorded in
@@ -97,7 +106,7 @@ Findings: `audit-2148-station.md` (S1-S18, P1-P5, L1-L18). What the code does no
 - **Recording (V5, V6, S17).** `dvr_runtime.py`: the chosen folder, else the system video folder, else `…\FPV-Uhyliant\recordings`
   — at the start and when the disk fills or the file stops growing for 20 s while frames go in (new file opened first, the old one
   finished); one message. A flight stays ONE MP4 file (a power cut loses the whole record, as before);
-  writing it in parts of 60 s without a lost frame is built but OFF until the owner decides: `video.md`, «Record in parts». `flight_recorder`: a write error moves the record to `…\FPV-Uhyliant\black-box-spare\<flight>`
+  from 2026-12-24 it is written in parts of 60 s and joined into one file after the flight: `video.md`, «Record in parts». `flight_recorder`: a write error moves the record to `…\FPV-Uhyliant\black-box-spare\<flight>`
   and the summary window says so.
 - **Screen thread (P1-P3).** `extra_windows._camera_data()` reads hand out the kept entry without copying (callers must not change
   it; `sure=True` gives a copy); camera 2 changes are told only when `windows`/`sources` really differ (and nothing else was told since); `devices.seenAll()` is one pass. A kept answer of `presence` was

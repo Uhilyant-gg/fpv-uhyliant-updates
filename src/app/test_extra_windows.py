@@ -810,3 +810,42 @@ def test_camera_2s_window_follows_a_swapped_device(tmp_path):
     pip.changed.emit()
     win = rt.windows[rt._thermal_index()]
     assert win["name"] == "Камера 2 · USB" and win["why"] == ""
+
+
+def test_a_camera_2_the_drone_had_keeps_its_button_and_window_when_it_is_gone(tmp_path):
+    """Bench 2.1.50, fault B: the thermal camera went deaf and its button and window vanished without a word."""
+    rt, pip, thermal, tid = thermal_rt(tmp_path)
+    pip.listed = True  # camera_pip: the flown drone had a camera 2
+    pip.cannotWhy = pip.notSendingWhy = "не надсилає: USB-камера не відповідає, камера дрона пробує повернути її"
+    pip.available = False
+    thermal.live = False
+    pip.changed.emit()
+    index = rt._thermal_index()
+    assert index >= 0, "the window stays where it was"
+    assert rt.windows[index]["why"] == pip.cannotWhy and rt.windows[index]["state"] == "connecting"
+    source = next(s for s in rt.sources if s["id"] == tid)
+    assert source["lost"] is True and source["sending"] is False and source["why"] == pip.cannotWhy
+    rt.close(index)  # the pilot puts the dead window away: the button stays, dimmed
+    source = next(s for s in rt.sources if s["id"] == tid)
+    assert rt._thermal_index() == -1 and source["lost"] is True and source["slot"] == -1
+    pip.changed.emit()
+    assert rt._thermal_index() == -1, "nothing opens by itself while camera 2 is not there"
+    pip.available, thermal.live = True, True  # it is back: its window too, by itself
+    pip.cannotWhy = pip.notSendingWhy = ""
+    pip.changed.emit()
+    source = next(s for s in rt.sources if s["id"] == tid)
+    assert rt._thermal_index() >= 0 and source["lost"] is False
+
+
+def test_a_flight_that_starts_without_its_camera_2_lists_it_and_opens_no_window(tmp_path):
+    from extra_windows import THERMAL_ID
+
+    rt, _devices = make(tmp_path)
+    pip = Pip()
+    pip.available, pip.listed = False, True
+    rt.attach_thermal(Thermal(pip))
+    rt.restoreSession()
+    pip.changed.emit()
+    source = next(s for s in rt.sources if s["id"] == THERMAL_ID)
+    assert source["lost"] is True and rt._thermal_index() == -1
+    assert rt.open(THERMAL_ID) >= 0, "the pilot may open it to read why"

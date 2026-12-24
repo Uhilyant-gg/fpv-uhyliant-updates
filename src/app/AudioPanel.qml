@@ -93,5 +93,15 @@ Item {
    text: "Звук гучніший, ніж витримує мікрофон камери — найгучніше обрізається."
    color: theme.warn; font.pixelSize: 11; wrapMode: Text.Wrap; Layout.fillWidth: true
   }
+  WinCheckBox { // the station's own tones, not the camera's sound: one short on yellow, two on red (link_panel.py)
+   objectName: "audioLinkTones"
+   visible: typeof linkPanel !== "undefined" && linkPanel !== null
+   text: "Сигнал, коли зв’язок погіршується"
+   font.pixelSize: 12
+   Layout.fillWidth: true
+   checked: visible && linkPanel.sound
+   onToggled: linkPanel.setSound(checked)
+   hint: "Короткий тон, коли смужка під верхньою панеллю стає жовтою, і подвійний — коли червоною. Гучність камери й «Вимкнути звук» на нього не впливають."
+  }
  }
 }

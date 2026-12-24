@@ -253,7 +253,7 @@ class CameraPicture(QObject):
         if not host:
             return "Камера не на зв’язку: налаштування з’являться, коли вона відповість."
         if not self._agent.runs_ours_at(host):
-            return "Агент камери ще не відповідає: налаштування з’являться, щойно він запрацює."
+            return "Прошивка камери ще не відповідає: налаштування з’являться, щойно вона запрацює."
         if all((camera, p.split("?")[0]) in self._notfound for p in PATHS):
             return "Прошивка камери не має цих налаштувань: оновіть Uhiles."
         if camera in self._unanswered:

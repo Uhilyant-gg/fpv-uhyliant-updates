@@ -2,16 +2,18 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// The flight bar's message line (owner 2026-12-16: «в зоні між затримкою і плиткою зв'язку додамо строку повідомлень»):
-// one line, the most serious message now — icon and text in its colour (red, amber; plain for a note) — cut with «…»
-// to the room left, the whole of it in the hint; «+N» when there are more. A click lists them all with their times,
-// under the line. A new message is lit once, briefly; a red one stays lit until it is gone. Nothing over the video.
+// The flight bar's one message slot (owner 2026-12-16, 2026-12-23): the most serious message now — icon and text in
+// its colour (red, amber; plain for a note) — on two lines when one has no room, then cut with «…», the whole of it in the hint; nothing to say =
+// `calmText` in grey. No «+N» counter: a click lists the other ones with their times, under the line. A new message is lit once, briefly; a red one stays lit until it is gone. Nothing over the video.
 //
-// items: {key, level: "bad" | "warn" | "info" | "ok", text, detail}, any order.
+// items: {key, level: "bad" | "warn" | "info" | "ok", text, detail, order}, any order. Within one level the most important
+// is first, not the newest (`order`): 0 control, 1 motors / return home, 2 battery, 3 heat, 4 link and video, then the rest.
 Button {
     id: root
     objectName: "messageLine"
     property var items: []
+    // Said in grey when there is nothing to tell.
+    property string calmText: ""
     // A message's own button in the list (its `action` text), e.g. the Starlink ban → the Starlink window.
     signal actionRequested(string key)
     // The list, for the flight screen's one «click outside / Esc closes» (FlightCatcher.qml).
@@ -22,7 +24,8 @@ Button {
         var rank = { bad: 3, warn: 2, info: 1, ok: 0 };
         var seen = root.since;
         var list = (root.items || []).map(function (m) { return Object.assign({ since: seen[m.key] || 0 }, m) });
-        list.sort(function (a, b) { return (rank[b.level] || 0) - (rank[a.level] || 0) || b.since - a.since });
+        function order(m) { return m.order === undefined ? 5 : m.order }
+        list.sort(function (a, b) { return (rank[b.level] || 0) - (rank[a.level] || 0) || order(a) - order(b) || b.since - a.since });
         return list;
     }
     readonly property var first: sorted.length > 0 ? sorted[0] : null
@@ -61,7 +64,7 @@ Button {
     padding: 0
     leftPadding: 8
     rightPadding: 8
-    implicitHeight: 30
+    implicitHeight: 36
     // The line gives way first on a narrow bar: no width of its own to defend, and nothing drawn past its edge.
     implicitWidth: 0
     clip: true
@@ -79,33 +82,27 @@ Button {
     }
     contentItem: RowLayout {
         spacing: 6
-        visible: root.first !== null
+        visible: root.first !== null || root.calmText !== ""
         PlainText {
             objectName: "messageLineIcon"
-            text: root.first ? root.levelIcon(root.first.level) : ""
-            color: root.first ? root.levelColor(root.first.level) : theme.text
+            text: root.first ? root.levelIcon(root.first.level) : "✓"
+            color: root.first ? root.levelColor(root.first.level) : theme.textDim
             font.pixelSize: 14
             font.bold: true
         }
         PlainText {
             objectName: "messageLineText"
-            text: root.first ? root.first.text : ""
-            color: root.first ? root.levelColor(root.first.level) : theme.text
+            text: root.first ? root.first.text : root.calmText
+            color: root.first ? root.levelColor(root.first.level) : theme.textDim
             font.pixelSize: 14
             font.bold: root.first !== null && root.first.level !== "info"
+            // What happened and the other channel's state are both read on a laptop: a second line before «…».
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            lineHeight: 0.9
             elide: Text.ElideRight
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-        }
-        Rectangle {
-            objectName: "messageLineMore"
-            visible: root.more > 0
-            Layout.preferredWidth: moreText.implicitWidth + 12
-            Layout.preferredHeight: 20
-            radius: 10
-            color: theme.surface2
-            border.color: theme.line
-            PlainText { id: moreText; anchors.centerIn: parent; text: "+" + root.more; color: theme.text; font.pixelSize: 12; font.bold: true }
         }
     }
     HoverHint {

@@ -180,6 +180,11 @@ Canvas {
    ctx.lineWidth = Math.max(1.5, s * 0.08)
    ctx.beginPath(); ctx.arc(0.5 * s, 0.4 * s, 0.12 * s, Math.PI * 1.1, Math.PI * 2.35); ctx.quadraticCurveTo(0.5 * s, 0.5 * s, 0.5 * s, 0.6 * s); ctx.stroke()
    ctx.beginPath(); ctx.arc(0.5 * s, 0.73 * s, 0.045 * s, 0, Math.PI * 2); ctx.fill()
+  } else if (kind === "home") {
+   // Leave the flight: a house, the home screen.
+   ctx.beginPath(); ctx.moveTo(0.1 * s, 0.5 * s); ctx.lineTo(0.5 * s, 0.14 * s); ctx.lineTo(0.9 * s, 0.5 * s); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.22 * s, 0.42 * s); ctx.lineTo(0.22 * s, 0.86 * s); ctx.lineTo(0.78 * s, 0.86 * s); ctx.lineTo(0.78 * s, 0.42 * s); ctx.stroke()
+   ctx.beginPath(); ctx.moveTo(0.42 * s, 0.86 * s); ctx.lineTo(0.42 * s, 0.62 * s); ctx.lineTo(0.58 * s, 0.62 * s); ctx.lineTo(0.58 * s, 0.86 * s); ctx.stroke()
   } else if (kind === "power") {
    // The power sign: leave the program.
    ctx.beginPath(); ctx.arc(0.5 * s, 0.54 * s, 0.28 * s, -Math.PI * 0.32, Math.PI * 1.32); ctx.stroke()
