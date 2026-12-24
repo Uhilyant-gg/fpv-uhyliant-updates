@@ -173,14 +173,14 @@ def test_the_stations_own_camera_restart_is_calm_blue():
 
 def test_the_first_ten_seconds_have_no_baseline_only_the_ceiling():
     run = Run()
-    assert run.feed(8, videoMs=120)["line"] == "ok"  # high, but nothing to compare with yet and under 150
+    assert run.feed(8, videoMs=90)["line"] == "ok"  # high, but nothing to compare with yet and under 100
     run = Run()
-    assert run.feed(5, videoMs=190)["line"] == "warn"  # over the ceiling from the first seconds
+    assert run.feed(5, videoMs=120)["line"] == "warn"  # over the ceiling from the first seconds
 
 
 def test_a_link_that_is_slow_by_nature_is_not_yellow_for_it():
     run = Run()
-    state = run.feed(30, videoMs=110, rttMs=120)
+    state = run.feed(30, videoMs=60, rttMs=120)
     assert state["line"] == "ok"
 
 
@@ -360,3 +360,15 @@ def test_the_stations_own_camera_restart_is_no_red_place():
     run.feed(15)
     state = run.feed(3, restarting=True, frameAge=3.0, agentState="", silentS=3.0, videoMs=None)
     assert state["places"] == {"link": "busy", "hardware": "off"} and state["line"] == "busy"
+
+
+def test_the_networks_delay_turns_yellow_where_the_whole_delay_did():
+    # Owner 2026-12-24: the number is the network's alone, one way. Before, ≈50 ms of this PC's share was in it.
+    for normal in (3, 30, 60):
+        for now_ms in (normal + 35, normal + 45, normal + 75, 95, 105):
+            run = Run()
+            run.feed(15, videoMs=normal)
+            got = run.feed(6, videoMs=now_ms)["video"]["level"]
+            total, base = now_ms + 50, normal + 50
+            was = total > 150 or total > base + max(40, base * 0.5)
+            assert got == ("warn" if was else "ok"), (normal, now_ms)

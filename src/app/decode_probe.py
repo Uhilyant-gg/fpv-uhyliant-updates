@@ -2,9 +2,10 @@
 
 Once per station version, in the background and only while nothing flies, the station sends a short test
 recording (3 s of real flight, 1280×720 H.265 like the camera, a white square every half second) to its own
-player over the same path the camera's video takes (RTP over UDP on this PC, an SDP file) and times each
-square: from its last packet leaving to its frame coming out of the decoder. The median is this PC's share
-of the video delay, without the monitor (no program can see the monitor's own delay; «Виміряти» can).
+player over the same path the camera's video takes (RTP over UDP on this PC, an SDP file, each frame's end marked by
+frame_flush as the relay does, the player's own pacing) and times each square: from its last packet leaving to its
+frame handed to the screen. The median is this PC's share of the video delay, without the monitor (no program can see
+the monitor's own delay; «Виміряти» can).
 
 The recording is built by tools/build_decode_probe.py and shipped as probe/decode-probe.h265.
 """
@@ -18,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 
+import frame_flush
 from json_store import read_json_dict, write_json_atomic
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
@@ -28,6 +30,8 @@ PAYLOAD = 97  # H.265, as the camera's pushed video
 MTU = 1400
 START_DELAY_MS = 20000  # after the start, not to slow it down
 GIVE_UP_S = 12
+# How it measures; a result of an older way is not used (1: no frame-end mark, ≈1 frame (33 ms) more than in flight).
+METHOD = 2
 # Every time here is time.perf_counter: time.monotonic steps by 15.6 ms on Windows (Python 3.11), so the squares'
 # delays came out in whole steps (47 ms measured as 63).
 FLASH_LEVEL = 225.0  # the white square; the recording itself is darkened below it
@@ -131,7 +135,7 @@ class DecodeProbe(QObject):
     def _load(self):
         try:
             data = read_json_dict(self._store)
-            if data.get("version") == self._version and int(data.get("ms", 0)) > 0:
+            if data.get("version") == self._version and data.get("method") == METHOD and int(data.get("ms", 0)) > 0:
                 self._result = int(data["ms"])
         except (OSError, ValueError, TypeError, AttributeError):
             pass
@@ -167,6 +171,9 @@ class DecodeProbe(QObject):
         self._running = True
         self._pairs, self._sent_at, self._waiting = [], {}, []
         self.changed.emit()
+        flush = frame_flush.FrameFlush("h265", "main")  # as rtp_relay marks the camera's frames for the player
+        frame_flush.register(port, flush)
+        self._port = port
         self._player = self._factory(port, self._store.parent, self._frame)
         stop = threading.Event()
         self._stop = stop
@@ -182,7 +189,8 @@ class DecodeProbe(QObject):
                 if stop.is_set():
                     break
                 for p in packets(frame, seq, n * (90000 // FPS)):
-                    sock.sendto(p, ("127.0.0.1", port))
+                    for q in flush.out(p):
+                        sock.sendto(q, ("127.0.0.1", port))
                     seq += 1
                 if n in flashes:
                     self._sent.emit(n, time.perf_counter())
@@ -233,11 +241,14 @@ class DecodeProbe(QObject):
             except Exception:
                 pass
             self._player = None
+        if getattr(self, "_port", 0):
+            frame_flush.register(self._port, None)
+            self._port = 0
         ms = pc_share(self._pairs)
         if ms:
             self._result = ms
             try:
-                write_json_atomic(self._store, {"version": self._version, "ms": ms})
+                write_json_atomic(self._store, {"version": self._version, "ms": ms, "method": METHOD})
             except OSError:
                 pass
         self.changed.emit()

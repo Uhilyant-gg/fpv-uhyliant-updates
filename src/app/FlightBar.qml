@@ -286,34 +286,37 @@ Rectangle {
  }
  // Fixed widths (owner 2026-12-23): a text never moves anything on the bar.
  readonly property int presetWidth: compact ? 210 : 264
- readonly property int linkWidth: compact ? 184 : 216
- // One row of the link block: the name, a short bar, the delay or «немає» / «стоїть», the trend.
+ readonly property bool tight: width < 1000  // 1366 px at Windows scaling 150 %: the link block keeps its old width
+ readonly property int linkWidth: tight ? 184 : (compact ? 200 : 260)
+ // One row of the link block: the name, its bar, the delay or «немає» / «стоїть», the trend. Read at a glance from the
+ // pilot's seat (owner 2026-12-24).
  component LinkRow: Row {
   id: linkRow
   property string title: ""
   property var channel: ({})
   readonly property string level: channel.level || "off"
   readonly property color tone: level === "ok" ? root.green : level === "warn" ? root.amber : level === "bad" ? root.red : level === "busy" ? theme.busy : root.sub
-  spacing: 6
-  height: 17
-  PlainText { width: root.compact ? 62 : 74; anchors.verticalCenter: parent.verticalCenter; text: linkRow.title; color: root.sub; font.pixelSize: 12; elide: Text.ElideRight }
+  spacing: root.compact ? 4 : 5
+  height: 23
+  PlainText { width: root.compact ? 72 : 86; anchors.verticalCenter: parent.verticalCenter; text: linkRow.title; color: root.fg; font.pixelSize: root.compact ? 13 : 15; font.bold: true; elide: Text.ElideRight }
   Rectangle {
-   width: root.compact ? 34 : 48; height: 5; radius: 2.5; color: theme.line; anchors.verticalCenter: parent.verticalCenter
-   Rectangle { objectName: "linkShare"; width: parent.width * (linkRow.channel.share || 0); height: parent.height; radius: 2.5; color: linkRow.tone }
+   objectName: "linkTrack"
+   width: root.tight ? 20 : (root.compact ? 30 : 64); height: 11; radius: 4; color: theme.lineStrong; anchors.verticalCenter: parent.verticalCenter
+   Rectangle { objectName: "linkShare"; width: parent.width * (linkRow.channel.share || 0); height: parent.height; radius: 4; color: linkRow.tone }
   }
   PlainText {
    objectName: "linkValue"
-   width: 54; anchors.verticalCenter: parent.verticalCenter; horizontalAlignment: Text.AlignRight
+   width: root.compact ? 62 : 66; anchors.verticalCenter: parent.verticalCenter; horizontalAlignment: Text.AlignRight
    text: linkRow.channel.word ? linkRow.channel.word : (linkRow.channel.ms === null || linkRow.channel.ms === undefined ? "—" : linkRow.channel.ms + " мс")
    color: linkRow.level === "ok" ? root.fg : linkRow.tone
-   font.pixelSize: 13; font.bold: true; font.features: { "tnum": 1 }
+   font.pixelSize: root.tight ? 15 : (root.compact ? 16 : 17); font.bold: true; font.features: { "tnum": 1 }
   }
   PlainText {
    objectName: "linkTrend"
-   width: 12; anchors.verticalCenter: parent.verticalCenter
+   width: 17; anchors.verticalCenter: parent.verticalCenter
    text: linkRow.channel.trend === "up" ? "↑" : linkRow.channel.trend === "down" ? "↓" : linkRow.channel.trend === "flat" ? "→" : ""
-   color: linkRow.channel.trend === "up" && linkRow.level !== "ok" ? linkRow.tone : root.sub
-   font.pixelSize: 13
+   color: linkRow.channel.trend === "up" && linkRow.level !== "ok" ? linkRow.tone : root.fg
+   font.pixelSize: 17; font.bold: true
   }
  }
  // «Starlink» and «Обладнання»: an icon in its state's colour with the state's sign; the words in the hint and panel.
@@ -663,7 +666,7 @@ Rectangle {
    onClicked: root.openConnection()
    readonly property string hint: {
     var server = typeof groupServer !== "undefined" && groupServer ? groupServer.serverPingMs : -1
-    return "Керування: як швидко камера відповідає на команди. Відео: затримка картинки до екрана (оцінка станції). Стрілка — росте чи падає. Зв’язок"
+    return "Керування: команда до камери й відповідь (туди й назад). Відео: затримка по мережі в один бік, без камери, ПК й монітора. Стрілка — росте чи падає. Зв’язок"
       + (root.linkKindLabel ? ": " + root.linkKindLabel : "")
       + (root.droneMs >= 0 ? " · пінг до дрона " + root.droneMs + " мс" : "")
       + (server > 0 ? " · сервер " + server + " мс" : (server === -2 ? " · сервер не відповідає" : "")) + ". "

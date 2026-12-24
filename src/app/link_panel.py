@@ -37,7 +37,10 @@ LEAVE_S = 3.0  # and be gone this long
 RED_LEAVE_S = 1.0
 HOLD_S = 2.0  # a colour is shown at least this long
 EASE = 0.85  # while yellow the thresholds are a little lower: no flicker on the edge
-VIDEO_CEILING_MS = 150.0  # the picture's delay, whatever the link's normal
+# The video's delay here is the network's alone, one way (link_advice.delay_split «channel»; owner 2026-12-24). The
+# whole to the screen used to be judged, against 150 ms; this PC's share in it was a constant ≈50 ms.
+VIDEO_CEILING_MS = 100.0
+VIDEO_PC_MS = 50.0  # …which «half of the normal over the normal» still counts, so it turns yellow where it did
 CONTROL_CEILING_MS = 200.0  # the round trip of the commands (the red band of the ping on the charts)
 DELAY_OVER_MS = 40.0  # over the normal by this…
 DELAY_OVER_SHARE = 0.5  # …or by half of it, whichever is more
@@ -165,12 +168,12 @@ class _Channel:
         return "up" if now_ms - was >= step else ("down" if was - now_ms >= step else "flat")
 
 
-def _over(value, base, ceiling, ease) -> bool:
+def _over(value, base, ceiling, ease, extra=0.0) -> bool:
     if value is None:
         return False
     if value > ceiling * ease:
         return True
-    return base is not None and value > base + max(DELAY_OVER_MS, base * DELAY_OVER_SHARE) * ease
+    return base is not None and value > base + max(DELAY_OVER_MS, (base + extra) * DELAY_OVER_SHARE) * ease
 
 
 class LinkPanel:
@@ -207,7 +210,7 @@ class LinkPanel:
             fps, loss = s.get("fps"), float(s.get("lossPct") or 0)
             base_fps, base_loss = ch.base.get("fps"), ch.base.get("loss", 0.0)
             why = ""
-            if _over(ms, ch.base.get("ms"), VIDEO_CEILING_MS, ease):
+            if _over(ms, ch.base.get("ms"), VIDEO_CEILING_MS, ease, VIDEO_PC_MS):
                 why = TEXT_DELAY
             elif (
                 (loss >= LOSS_PCT * ease and loss >= base_loss + LOSS_OVER_PCT * ease)

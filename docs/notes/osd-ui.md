@@ -14,6 +14,20 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     small map, jitter 16/240 → 0, slow drag 34/300 → 2; full screen 21/240 → 0, 24/300 → 0. NOT proven: that this is all
     of what his recording showed (why the side panel matters, and three blinks in 3 s). A zoom step or a jump further than
     one tile still loads in sight. Test: `test_flight_map_edge_qml.py` (no timing: the server stops answering).
+  · Video delay, owner: «давай показувати тільки затримку по мережі». «Відео» on the top bar, its bar and arrow, the top
+    of «Зв’язок», its tile and chart show `delay_split` «channel» only (half the ping, ONE WAY; «Керування» stays the
+    command there and back). This PC's share, the smoothing and «Виміряти» are in the details, named. Thresholds moved
+    with the number so colours turn where they did: ceiling 150 → 100 ms, «half of the normal over it» still counts
+    VIDEO_PC_MS 50 (`link_panel`); chain and charts >100 amber, >250 red, now on the «Канал» link, not «ПК». The black
+    box and the flight summary are unchanged (they keep the ping and the smoothing).
+  · Top bar rows: names, numbers, arrow and bars larger (block 216/184 → 260/200 px; 184 kept under 1000 px = 1366 at
+    150 %). Picture `docs/design/top-bar-rows-bylo-stalo.png` (drawn data). Already before and still so: at 125 % a long
+    message is cut; at 150 % on a 1366 px screen the message slot is ≈10 px.
+  · The decode probe was one frame too long: it did not send the relay's frame-end mark (`frame_flush`). It does now; a
+    stored result of the old way is measured again (`decode_probe.METHOD`).
+    Measured on the owner's PC (the real player class, video-card decoding, 3 runs of each): 47–54 ms before, 13–20 ms
+    after. Of what is left ≈5 ms is decoding and hand-over, the rest the player's smoothing wait (10–30 ms,
+    `frame_pacing`). `link_test.py` still adds its own constant 60 ms (encoder, decoder, screen): not changed.
 
 - FLIGHT SCREEN TOP BAR (owner approved 2026-12-23, «так, роби панель за макетом», for 2.1.50; mockup
   `docs/design/windows-concept/4-flight-top-bar.html`; CI and offscreen only, NOT checked by hand or in flight):
