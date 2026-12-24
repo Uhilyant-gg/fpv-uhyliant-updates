@@ -2,7 +2,15 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- 2.1.50 (2026-12-24): RELEASE PR of 2.1.50 (run id and published hashes: see the next notes PR). Owner's one-time word for
+- 2.1.50 (2026-12-24): RELEASED 2.1.50 (run 51493324637, channel test; station commit 88f92867, release PR #918; published
+  test/release.json = 2.1.50, package sha256 1ebbe2ca…, 161602443 bytes; stable still has no release; uh-meet deployed version
+  ac93d133-899b-41ad-9ef5-69797c985a74; firmware run of the tag v2.1.50 green). Owner page «Тести 2.1.50»:
+  https://claude.ai/artifact/JiWWmTpadtwnnDqwhPPGha (69 items: new ones + the unchecked of 2.1.49). BEFORE the release the
+  Windows full suite on main was red since #915 (not seen then: it runs on pushes to main only): `test_flight_log.py`
+  «leaving the flight screen…» — the event-loop tail left by earlier test files took over 3 s in one processEvents() call on the
+  runner; the test now drains it first (#919; proven by a diagnostic run on Windows). The real-encoder seam test of #916 failed
+  ONCE on main («frames 189 taken 190»), passed on the re-run and in ~70 loaded local runs: cause NOT found (in the tests page).
+  RULE from this: after every merge look at the main verify run, not only the PR's checks. Owner's one-time word for
   this release (2026-12-23, late): «давай після всіх зливів автоматично випускай версію. працюй автономно, тести завтра»; the
   rule «release only on his word» stands for every next one. Content: station #909 (flight top bar by the owner's mock-up: one
   cause = one red place, thresholds as he approved), #914 (Starlink icon always in its place, home screen: amber gear instead
