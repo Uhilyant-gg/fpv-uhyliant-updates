@@ -85,6 +85,8 @@ def test_leave_asks_while_the_drone_may_be_armed():
     body = main.split("function mayBeArmed() {", 1)[1].split("\n    }", 1)[0]
     assert 't.connected === true && t.health !== "stale"' in body and "return t.armed !== false;" in body
     assert "flightAlerts.telemetrySeen === true" in body
+    # This station's radio steers it: asked also when the controller has said nothing in this flight (owner 2026-12-24).
+    assert "cameraAgent.leaveWarning" in body and body.index("leaveWarning") < body.index("telemetrySeen")
     assert "else if (w.mayBeArmed())\n                        leaveFlightConfirm.open();" in main
 
 
