@@ -2,11 +2,42 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- AFTER 2.1.50, two owner remarks (2026-12-24; NOT checked on the station):
+  · A standing or missing picture is red on «Зв’язок» AND «Обладнання» at once and stays so until the picture is back, also
+    when the cause becomes known (`link_panel._places`). Every other red keeps one place (his radio = «Обладнання» only).
+  · «Small map: a dark strip blinks at the left edge». Found: Qt asks for a tile only once it is on the map's view and
+    draws nothing there until it has it (≈0,1 s from the station's own tile server); a tile that leaves the view before it
+    came is cancelled and asked again next time. Fix (`FlightMap.qml`, `overscan`): every picture layer is one tile
+    (256 px) larger than the map on each side and cut off by it; the items map is not zoomed out further than those layers
+    can show. `pan(0, 0)` in `follow()` did nothing (Qt 6.8 returns at once) and is gone; the #771 fix is the by-hand
+    follow. Measured (GPU render into memory, drawn tiles, server slowed to 0,1 s), frames with a bare edge, before → after:
+    small map, jitter 16/240 → 0, slow drag 34/300 → 2; full screen 21/240 → 0, 24/300 → 0. NOT proven: that this is all
+    of what his recording showed (why the side panel matters, and three blinks in 3 s). A zoom step or a jump further than
+    one tile still loads in sight. Test: `test_flight_map_edge_qml.py` (no timing: the server stops answering).
+  · Video delay, owner: «давай показувати тільки затримку по мережі». «Відео» on the top bar, its bar and arrow, the top
+    of «Зв’язок», its tile and chart show `delay_split` «channel» only (half the ping, ONE WAY; «Керування» stays the
+    command there and back). This PC's share, the smoothing and «Виміряти» are in the details, named. Thresholds moved
+    with the number so colours turn where they did: ceiling 150 → 100 ms, «half of the normal over it» still counts
+    VIDEO_PC_MS 50 (`link_panel`); chain and charts >100 amber, >250 red, now on the «Канал» link, not «ПК». The black
+    box and the flight summary are unchanged (they keep the ping and the smoothing).
+  · Top bar rows: larger names, numbers and arrow, and long state bars («розширити полоски стану»): 110 px at 1366
+    (to 180 on a wider window), 60 at 125 %, 44 at 150 % (2.1.50: 48 / 34 / 34); a filled part is never under 9 px. The
+    width follows the window only, so nothing moves with a message or a digit. The room came from the preset column
+    (264 → 240), the gaps (2 px) and the icons (32): the message slot is not narrower than in 2.1.50 at
+    1366, 1280, 1100 and at 125 / 150 % (on 1920 it is narrower, ≈865 px). Picture
+    `docs/design/top-bar-rows-bylo-stalo.png` (drawn data). Still so: at 150 % on 1366 px the message slot is ≈45 px.
+  · The decode probe was one frame too long: it did not send the relay's frame-end mark (`frame_flush`). It does now; a
+    stored result of the old way is measured again (`decode_probe.METHOD`).
+    Measured on the owner's PC (the real player class, video-card decoding, 3 runs of each): 47–54 ms before, 13–20 ms
+    after. Of what is left ≈5 ms is decoding and hand-over, the rest the player's smoothing wait (10–30 ms,
+    `frame_pacing`). `link_test.py` still adds its own constant 60 ms (encoder, decoder, screen): not changed.
+
 - FLIGHT SCREEN TOP BAR (owner approved 2026-12-23, «так, роби панель за макетом», for 2.1.50; mockup
   `docs/design/windows-concept/4-flight-top-bar.html`; CI and offscreen only, NOT checked by hand or in flight):
   fixed places: preset · «Керування»/«Відео» (bar, ms, trend) · ONE message · «Графіки потоків» (plain) and «Зв’язок» (green / yellow for a trouble that does not stop the flight / red critical) (owner asked), Starlink and «Обладнання» icons · REC ·
-  LIVE · help · «Вийти»; a 4 px line under the bar = the worst of the two channels. ONE CAUSE, ONE RED PLACE: red only
-  for no new frame (0,5 s) or commands not reaching the drone; what follows is grey or «—». ALL MESSAGES IN THE ONE SLOT
+  LIVE · help · «Вийти»; a 4 px line under the bar = the worst of the two channels. ONE CAUSE, ONE RED PLACE (a standing
+  picture: two, see «AFTER 2.1.50» above): red only for no new frame (0,5 s) or commands not reaching the drone; what
+  follows is grey or «—». ALL MESSAGES IN THE ONE SLOT
   (owner 2026-12-23): no ARM chip, «ARM заборонено: …» is a message; nothing more while its cause is already told. Model:
   `link_panel.py` (pure; thresholds are its constants, no setting), fed by `link_panel_runtime.py`; yellow = worse than
   this link's own normal (first 10 s) for 3 s, or picture delay over 150 ms; a colour holds 2 s. The FC failsafe time is

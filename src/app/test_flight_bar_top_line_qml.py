@@ -1,4 +1,5 @@
-"""The flight bar by the owner's design of 2026-12-23: fixed places, one message, one cause = one red place.
+"""The flight bar by the owner's design of 2026-12-23: fixed places, one message. A standing picture is red on «Зв’язок»
+and «Обладнання» at once (owner 2026-12-24), every other cause on one of them.
 
 The bar is fed by the real model (link_panel.py); the event is the owner's «це жах»: the camera stops sending video
 while the controls work, the controller's data go with it and ARM is held for it. Before: five red places."""
@@ -205,9 +206,9 @@ assert part('flightBarLine').property('color').name() == RED
 assert places() == calm, (calm, places())
 assert part('flightBarLinkOpen').property('level') == 'problem' and part('flightBarLinkOpen').property('stateless') is False
 assert not any('ARM' in text for _level, text in lines()), ('held for the same cause: nothing more to say', lines())
-assert part('flightBarHardware').property('level') != 'problem', part('flightBarHardware').property('value')
+assert part('flightBarHardware').property('level') == 'problem', part('flightBarHardware').property('value')
 assert part('flightBarStreamKbps1').property('text') == '— Мбіт/с'
-assert sorted(t for t in red_texts() if t != '✕') == sorted(['стоїть', told(), '\ueccb', '● REC']), red_texts()  # and the link button's antenna
+assert sorted(t for t in red_texts() if t != '✕') == sorted(['стоїть', told(), '\ueccb', '\uef8e', '● REC']), red_texts()  # and the icons of the two buttons
 
 # What happened AND the state of the other channel are both seen on a laptop: the message takes a second line.
 import time as _time

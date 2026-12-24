@@ -17,7 +17,7 @@ class Monitor:
 
 class Doctor:
     details = {"lossPct": 0, "frozenMs": 0}
-    delaySplit = {"total": 40}
+    delaySplit = {"channel": 12, "pc": 28, "total": 40}
 
 
 class Sink:
@@ -54,7 +54,7 @@ def test_the_station_measurements_reach_the_bar_and_red_sounds_once(tmp_path):
     monitor, sink = Monitor(), Sink()
     panel, run = runtime(tmp_path, monitor, sink)
     run(12)
-    assert panel.state["line"] == "ok" and panel.state["video"]["ms"] == 40 and panel.state["controls"]["ms"] == 8
+    assert panel.state["line"] == "ok" and panel.state["video"]["ms"] == 12 and panel.state["controls"]["ms"] == 8
     assert sink.written == []
     monitor.age = 3.0
     run(5)
@@ -125,6 +125,6 @@ def test_the_cause_of_a_standing_picture_comes_from_the_link_doctor(tmp_path):
         run(12)
         monitor.age = 3.0
         run(2)
-        assert panel.state["videoCause"] == "camera" and panel.state["places"] == {"link": "ok", "hardware": "bad"}
+        assert panel.state["videoCause"] == "camera" and panel.state["places"] == {"link": "bad", "hardware": "bad"}
     finally:
         del panel._doctor.code

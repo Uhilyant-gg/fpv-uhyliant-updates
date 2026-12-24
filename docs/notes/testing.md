@@ -308,7 +308,21 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   start with no internet; ARM and motors; video cut at the moment of ARM; two PCs: the second station never stops a flown
   agent, handover by throttle, a viewer never becomes the pilot by itself.
 
-## Record in parts: ground check before the first flight with it (2026-12-24)
+## The station's own recorder: ground check before the first flight with it (2026-12-24, NOT checked on the drone)
+
+On the ground, no propellers, the camera's picture on the screen (`video.md`, «The station's own recorder»):
+1. Record 3–4 minutes with sound and stop. Expected: «Запис збережено: …» at once (nothing is joined), ONE file; it plays in
+   the standard Windows player and VLC, seek works, the length is the recorded time, the sound is in step.
+2. Record 2 minutes and end the station with the Task Manager («Зняти завдання»). BEFORE starting it again open the file:
+   it plays up to the last 1–2 seconds (the Windows player shows no length yet). Start the station: in about 10 s «Запис, що
+   обірвався, збережено: …»; now the length is right too.
+3. Watch fps and delay on the OSD while a record starts, runs and stops: no dip.
+4. The thermal window on: its file lies beside the main one and also plays after step 2.
+5. A record of «все як на екрані» (content «screen»): one file, the picture is right.
+If a flight gives «Запис збережено у двох файлах», the encoder failed in flight: the black box event `record-fallback` says
+which and why.
+
+## Record in parts: ground check before the first flight with it (2026-12-24; now the fallback)
 
 On the ground, no propellers, the camera's picture on the screen:
 1. Record 3–4 minutes and stop. Expected: «Запис збирається в один файл…», then «Запис збережено: …»; ONE file in the
