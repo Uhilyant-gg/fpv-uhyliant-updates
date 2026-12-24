@@ -1640,6 +1640,16 @@ def test_an_answers_age_is_from_when_the_camera_answered(tmp_path):
         rt._prober = slow
         rt._probe("c1", "local", force=True)
         assert rt.answerAge("c1", "local") == 3
+
+        def answered_meanwhile(host, port):  # the agent's answer comes while the knock is on its way
+            clock.now += 1
+            rt._apply_probe("c1", "local", host, 2, clock.now)
+            clock.now += 2
+            return 5
+
+        rt._prober = answered_meanwhile
+        rt._probe("c1", "local", force=True)
+        assert rt.answerAge("c1", "local") == 3, "the late knock keeps its own time"
     finally:
         camera_journal.clear()
 

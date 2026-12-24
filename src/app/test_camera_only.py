@@ -21,6 +21,9 @@ assert only.picture(QVideoFrame(image)) is None, "not more often than FPS"
 only.screen(QImage(1280, 720, QImage.Format.Format_RGB32)); now[0] += 1
 picture = only.picture(QVideoFrame(image))
 assert (picture.width(), picture.height()) == (1280, 720)
+other = CameraOnly(lambda: now[0]); other.set_hidden(True); other.screen(QImage(1280, 720, QImage.Format.Format_RGB32))
+now[0] += 1; first = only.picture(QVideoFrame(image))
+assert other.picture(QVideoFrame(image)).cacheKey() == first.cacheKey(), "made once for the recording and the broadcast"
 # (which letters are drawn depends on this PC's fonts; the mark's dark plate does not)
 green = lambda x, y: picture.pixelColor(x, y).green()
 assert green(640, 360) > 200 and green(18, 720 - 18) < 120, "the mark in the corner"

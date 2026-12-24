@@ -3,6 +3,8 @@ picture of the flight screen can be made (bench 2.1.52: 15 s minimised = a hole 
 on). The camera's own frames still come: they take the screen picture's place, in its size, with a mark that says why
 the OSD and the windows are gone. Fewer a second than usual: they are made on the screen's thread."""
 
+import time
+
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
 
@@ -26,6 +28,7 @@ class CameraOnly:
 
     def set_hidden(self, hidden):
         self._hidden = bool(hidden)
+        _made.clear()
 
     def screen(self, image):
         """A picture of the flight screen came."""
@@ -38,11 +41,27 @@ class CameraOnly:
         silent = self._screen_at is not None and now - self._screen_at >= SILENT_S
         if not (self._hidden or silent) or now - self._last < 0.9 / FPS:
             return None
-        image = frame.toImage()
-        if image is None or image.isNull():
-            return None
-        self._last = now
-        return fitted(image, self._size, MARK if self._hidden else MARK_SILENT)
+        image = shared(frame, self._size, MARK if self._hidden else MARK_SILENT)
+        if image is not None:
+            self._last = now
+        return image
+
+
+_made = {}  # {(size, mark): (time.monotonic(), picture)}, the newest only
+
+
+def shared(frame, size, mark):
+    """The recording and the broadcast together get one picture: it is made once for both, on the screen's thread."""
+    at, picture = _made.get((size, mark), (float("-inf"), None))
+    if picture is not None and time.monotonic() - at < 0.8 / FPS:
+        return picture
+    image = frame.toImage()
+    if image is None or image.isNull():
+        return None
+    picture = fitted(image, size, mark)
+    _made.clear()
+    _made[(size, mark)] = (time.monotonic(), picture)
+    return picture
 
 
 def fitted(image, size, mark):
