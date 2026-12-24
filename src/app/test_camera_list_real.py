@@ -715,6 +715,7 @@ def test_the_table_of_keys_and_events(world, monkeypatch, updated):
     assert done['ok'] is True
     after = {'A': f'uh-{HUB}', 'B': f'uh-{MATE}', 'G': f'uh-{new_way}'}
     assert camera.opens() == after, 'D opens nothing any more: the PC that was taken out is out'
+    world.cloud.later(700)  # (a word that is not simply «less» is kept by the cloud after its gap, not at once)
     camera.jump(125)
     camera.look()
     camera.turn(14)
