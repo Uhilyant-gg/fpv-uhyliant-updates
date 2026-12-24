@@ -54,33 +54,33 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-24): RELEASED 2.1.50 (run 51493324637, channel test; station commit 88f92867; Uhiles v2.1.50 = fw
-  62532b37, a new build, the same agent md5 72f66105). Content, limits, PRs: `docs/notes/releases.md`. Owner page «Тести 2.1.50»
-  (new items and the unchecked ones of 2.1.49). The owner let this ONE release go out at night without him («після всіх зливів
-  автоматично випускай»); the rule «release only on his word» stands for every next one.
-  2.1.50 = the flight top bar by his mock-up, the fixes of the bench of the test build 7378eac (thermal camera never stopped,
-  camera 2 never vanishes silently, an end to the USB search), the record in parts joined into one file after the flight.
-  NOT verified on the drone: everything of fw#89 and #915 (made after the bench), the record in parts on a real flight.
-  FIRST CHECK of 2.1.50: on the ground, no propellers: update the camera (E3822A sits on the TEST build 0.0.0-dev-7378eac),
-  then power the drone off and on (the thermal camera is deaf until then), then the page's first groups; ARM and motors and the
-  two-PC group are still unchecked since 2.1.49: until then one station on, no handover in the air.
+- CURRENT STATE (2026-12-24): RELEASED 2.1.51 (run 51568124346, channel test; station commit 0964b81c; Uhiles v2.1.51 = fw
+  23fde7fe, a new build, a new agent md5 85c610d2). Content, limits, PRs: `docs/notes/releases.md`. Owner page «Тести 2.1.51»
+  (new items and the unchecked ones of 2.1.50). The rule «release only on his word» stands for every next one.
+  2.1.51 = camera 2 slowed and never paused (only an overheated chip stops it), the station's own flight recorder (one file that
+  opens after a crash), wider bars and the network-only video delay on the top bar, the small map without the blinking strip.
+  NOT verified on the drone: the WHOLE new firmware and agent (the owner chose to release first and check on 2.1.51), the own
+  recorder on a real flight. 2.1.50 on E3822A: thermal camera alive in 5/5 power-ons, 37 min of clean main video, ARM step 1 passed.
+  FIRST CHECK of 2.1.51: on the ground, no propellers, a fan: update the camera, power the drone off and on once, ARM once, then
+  the ARM steps still open (video lost at ARM, ARM during a restart, restart with motors on, closing armed), then camera 2 by
+  `docs/notes/testing.md` («Camera 2 slowed, never paused»). Two PCs unchecked since 2.1.49: until then one station on, no
+  handover in the air, no flight before the ground check.
   Cloud: one account, group in the cloud; ROLES ARE GOING (owner + members; the camera drops a removed person by the cloud's
-  list): step 5, drafts #904–#912 + fw#87, review 2 fixed in the drafts (private `tunnels-review-2.md`, `tunnels-code-5.md` in
-  the coordinator's notes folder), 48 ground checks, nothing merged. Licences foundation OFF until Worker secret LICENCES=on.
+  list): drafts #904–#912 + fw#87, review 4 answered in the drafts (private `tunnels-review-4.md`, `tunnels-code-8.md` in the
+  coordinator's notes folder), an independent review 5 comes before the ground day, nothing merged. Licences foundation OFF until
+  Worker secret LICENCES=on.
   Daily encrypted copy of the cloud (#892) OFF until the owner's steps (`tools/meet_worker/README_UA.md`). The release deploys
-  uh-meet itself (2.1.50: version ac93d133). Keep the old worker until all cameras have the new address.
-  OPEN OWNER DECISIONS: a crash-safe single record file needs the station's own recorder (Qt's cannot: `video.md`, «Record in
-  parts»); the answers of the page «Аудит повідомлень 2.1.47»; three choices of #915 and two limits of the tunnels fixes told to
-  him on 2026-12-24 (no answer yet).
+  uh-meet itself (2.1.51: version 29f458eb). Keep the old worker until all cameras have the new address.
+  OPEN OWNER DECISIONS: the answers of the page «Аудит повідомлень 2.1.47».
   OWNER-ONLY STEPS (security, he does them himself): 2FA on the mail, GitHub, Cloudflare, Brevo; the `release` environment for
   the secrets; remove `scenario-ci` from the ruleset of `main` (keep `verify`); GitHub private e-mail; the cloud-copy steps.
-  NOT IN 2.1.50: #913 (programmer method: the driver fix and safer writes; needs ONE real chip write with the clip, 15 min of
+  NOT IN 2.1.51: #913 (programmer method: the driver fix and safer writes; needs ONE real chip write with the clip, 15 min of
   the owner's hands, before merge); the camera update with two copies (drafts #894 and fw#85: the way back to one copy locked
   the camera on the bench, repaired in the draft in the simulator only; its own drone day with the programmer near);
   second-wave findings of the audit (`docs/notes/testing.md`, «AUDIT 2.1.48 LEFTOVERS»).
   Audit 2.1.37 leftovers: D (tests/CI), E (uh-meet record encryption, hub key rotation), Ж (tidy-up) — not started.
-  NEXT: check of 2.1.50 on E3822A (ground, then ARM, two PCs) -> one chip write for #913 -> the direct tunnels' ground day
-  (two PCs) -> the camera's two copies. Then (order in `DELIVERY_ROADMAP.md`) own server (VPS), cloud security check, Starlink
+  NEXT: check of 2.1.51 on E3822A (ground, ARM, camera 2) -> review 5 and the ground day of the direct tunnels (two PCs) -> one
+  chip write for #913 -> the camera's two copies. Then (order in `DELIVERY_ROADMAP.md`) own server (VPS), cloud security check, Starlink
   test day, first promote-to-stable (release-channel.yml, never run) -> theme Ж.
   After every merge look at the main verify run (the Windows full suite runs on main only), not only the PR's checks.
 
