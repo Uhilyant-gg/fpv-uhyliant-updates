@@ -1,9 +1,12 @@
 """This PC's own share of the video delay, timed by the station (decode_probe.py)."""
 
 import json
+import socket
 import struct
+import threading
 
 import decode_probe as dp
+import frame_flush
 from PySide6.QtCore import QCoreApplication
 
 app = QCoreApplication.instance() or QCoreApplication([])
@@ -72,7 +75,7 @@ def test_squares_are_timed_and_the_result_is_kept_per_version(tmp_path):
         probe._frame(40.0, sent + 0.01)  # a dark frame is not the square
         probe._frame(250.0, seen)
     assert not probe.running and probe.resultMs == 105
-    assert json.loads(store.read_text()) == {"version": "2.0.43", "ms": 105}
+    assert json.loads(store.read_text()) == {"version": "2.0.43", "ms": 105, "method": dp.METHOD}
     again = dp.DecodeProbe(store, "2.0.43")
     assert again.resultMs == 105, "measured once per version"
     assert dp.DecodeProbe(store, "2.0.44").resultMs == 0, "a new station version measures again"
@@ -102,3 +105,44 @@ def test_a_numbered_frame_pairs_with_the_nearest_square_not_the_first(tmp_path):
     probe._frame(250.0, 2.04, number=37)
     probe._frame(250.0, 2.54, number=52)
     assert not probe.running and probe.resultMs == 40
+
+
+def test_a_result_of_the_old_way_is_not_used_again(tmp_path):
+    store = tmp_path / "probe.json"
+    store.write_text(json.dumps({"version": "2.0.43", "ms": 50}))  # without the frame-end mark: a frame too long
+    assert dp.DecodeProbe(store, "2.0.43").resultMs == 0
+
+
+def test_each_frame_is_sent_with_the_relays_end_mark(tmp_path):
+    got = []
+
+    class Listener:
+        def __init__(self, port, folder, on_frame):
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.bind(("127.0.0.1", port))
+            sock.settimeout(3)
+
+            def read():
+                try:
+                    while True:
+                        got.append(sock.recv(4000))
+                except OSError:
+                    sock.close()
+
+            self.thread = threading.Thread(target=read, daemon=True)
+            self.thread.start()
+            assert frame_flush.for_port(port) is not None, "the player finds it, as it does the relay's"
+            self.port = port
+
+        def close(self):
+            pass
+
+    clip = tmp_path / "clip.h265"
+    clip.write_bytes(annexb([nal(19, 100), nal(1, 100), nal(1, 100)]))
+    probe = dp.DecodeProbe(tmp_path / "probe.json", "1", player_factory=Listener, clip=clip)
+    probe.maybeRun()
+    player = probe._player
+    player.thread.join(5)
+    probe._finish()
+    assert [len(p) for p in got if len(p) == 12 + 3] == [15, 15, 15], "one delimiter after each of the 3 frames"
+    assert frame_flush.for_port(player.port) is None

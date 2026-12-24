@@ -15,7 +15,10 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
 
 import app_paths
+import os
+
 import dvr
+import dvr_join
 import flight_journal
 import flight_log
 from dvr_runtime import BITRATES, LOW_SPACE_BYTES
@@ -91,9 +94,21 @@ def match_flight(spans: list[dict], start: datetime, end: datetime) -> dict | No
     return best
 
 
-def scan(folder: str, box_folder: str, today: date, skip: str = "") -> tuple[list[dict], int]:
-    """(recordings newest first, their total size)."""
+def scan(
+    folder: str, box_folder: str, today: date, skip: str = "", states: dict | None = None
+) -> tuple[list[dict], int]:
+    """(recordings newest first, their total size). A record still in parts (dvr_join) is one line too, with a note:
+    «запис збирається…» while the station joins it (``states``: dvr_runtime.parts_states), «запис у N частинах» when
+    it could not; the one being recorded now is not listed."""
     found, used = [], 0
+    waiting = []
+    for directory in dvr_join.leftovers([folder]):
+        state = (states or {}).get(os.path.normcase(str(directory)), "")
+        info = dvr_join.describe(directory)
+        used += info["bytes"]
+        if state != "recording" and info["parts"]:
+            note = "запис збирається…" if state == "joining" else dvr_join.parts_text(info["parts"])
+            waiting.append((directory, info, note))
     try:
         files = [p for p in Path(folder).iterdir() if p.suffix.lower() in (".mp4", ".mkv") and p.is_file()]
     except OSError:
@@ -105,18 +120,21 @@ def scan(folder: str, box_folder: str, today: date, skip: str = "") -> tuple[lis
         except OSError:
             continue
     spans = flight_spans(Path(box_folder))
-    for path, stat in sorted(stats, key=lambda item: item[1].st_mtime, reverse=True):
-        used += stat.st_size
+    rows = [(stat.st_mtime, path, stat.st_size, stat.st_mtime_ns, "") for path, stat in stats]
+    rows += [(info["mtime"], d, info["bytes"], int(info["mtime"] * 1e9), note) for d, info, note in waiting]
+    for mtime, path, size, mtime_ns, note in sorted(rows, key=lambda row: row[0], reverse=True):
+        if not note:
+            used += size
         if str(path) == skip or len(found) >= 500:
             continue
-        written = datetime.fromtimestamp(stat.st_mtime)
-        span = flight_journal.recording_span(path, written)
+        written = datetime.fromtimestamp(mtime)
+        span = flight_journal.recording_span(dvr_join.final_path(path) if note else path, written)
         start, end = span if span else (written, written)
         flight = match_flight(spans, start, end)
         name = flight["camera"] if flight else ""
         if not name and path.name.startswith("FPV_") and path.name.count("_") >= 3:
             name = path.name.split("_")[1]
-        key = hashlib.sha1(f"{path}|{stat.st_size}|{stat.st_mtime_ns}".encode()).hexdigest()[:20]
+        key = hashlib.sha1(f"{path}|{size}|{mtime_ns}".encode()).hexdigest()[:20]
         found.append(
             {
                 "path": str(path),
@@ -124,9 +142,10 @@ def scan(folder: str, box_folder: str, today: date, skip: str = "") -> tuple[lis
                 "day": flight_log.day_label(start.date(), today),
                 "time": start.strftime("%H:%M"),
                 "camera": name or "Камера",
-                "size": size_text(stat.st_size),
+                "size": size_text(size),
                 "flight": flight["path"] if flight else "",
                 "breaks": flight["breaks"] if flight else -1,
+                "note": note,  # '' for a video file; a record in parts says what it waits for (its path is the folder)
             }
         )
     return found, used
@@ -253,9 +272,10 @@ class VideoLibrary(QObject):
         quality = self._dvr.options.get("quality", "high")
         writing = str(self._dvr._path or "") if self._dvr.recording else ""
         today = self._today()
+        states = self._dvr.parts_states() if hasattr(self._dvr, "parts_states") else {}
 
         def work():
-            items, used = scan(folder, box, today, writing)
+            items, used = scan(folder, box, today, writing, states)
             place = Path(folder)
             while not place.exists() and place.parent != place:
                 place = place.parent
@@ -277,8 +297,8 @@ class VideoLibrary(QObject):
         missing = []
         for item in self._items:
             key = item["key"]
-            if key in self._previews:
-                continue
+            if key in self._previews or item.get("note"):
+                continue  # a record in parts has no picture yet
             meta = read_json_dict(self._cache / f"{key}.json")
             if meta:
                 picture = self._cache / f"{key}.jpg"

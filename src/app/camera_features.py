@@ -201,12 +201,22 @@ def software_of(release_answer) -> dict:
     }
 
 
+def version_words(version: str) -> str:
+    """The camera's own version as the pilot reads it: «2.1.49»; a build that is no release says so with what it
+    reports of itself («пробна збірка 7378eac», bench 2.1.50: «Uhiles 0.0.0» for «0.0.0-dev-7378eac»)."""
+    head, _, tail = str(version or "").partition("-")
+    if head.strip("0.") or not head:
+        return head
+    build = tail.removeprefix("dev").strip("-")
+    return "пробна збірка" + (f" {build}" if build else "")
+
+
 def software_text(features: dict) -> str:
     """«Обладнання» → «ПЗ камери» on our firmware: «Uhiles 0.2.1 · перевірена» / «… · є нова v0.2.2»; "" otherwise."""
     soft = (features or {}).get("software") or {}
     if not soft.get("version"):
         return ""
-    short = soft["version"].split("-")[0]
+    short = version_words(soft["version"])
     if soft.get("update"):
         newer = str(soft["update"]).removeprefix(firmware_pin.OWN_NAME + " ")
         return f"{firmware_pin.OWN_NAME} {short} · є нова {newer}"

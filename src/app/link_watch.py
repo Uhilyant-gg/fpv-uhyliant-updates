@@ -28,15 +28,16 @@ LONG_KEEP = 300  # the window's «Останні 5 хвилин»: the delay and
 # short list once a second, never 900 raw samples.
 HISTORY_S = 900
 HISTORY_STEP_S = 5
-# The chain's thresholds (ConnectionCheck.qml): loss ≥3 % amber, ≥10 % red; delay to the screen >150 ms amber, >300 red.
+# The chain's thresholds (ConnectionCheck.qml): loss ≥3 % amber, ≥10 % red; the video's delay = the network's alone, one
+# way (owner 2026-12-24): >100 ms amber, >250 red (150 / 300 to the screen less this PC's ≈50).
 # «ping» = the network's round trip to the camera alone (owner 2026-12-11: «на верхній панелі тільки пінг мережі»):
-# >100 ms amber, >200 red (≈ the delay's 150/300 to the screen less this PC's share).
-BANDS = {"loss": (3.0, 10.0), "delay": (150.0, 300.0), "jitter": (30.0, 60.0), "ping": (100.0, 200.0)}
+# >100 ms amber, >200 red.
+BANDS = {"loss": (3.0, 10.0), "delay": (100.0, 250.0), "jitter": (30.0, 60.0), "ping": (100.0, 200.0)}
 # The trend: the last RECENT seconds against the first RECENT of a WINDOW-second stretch.
 WINDOW = 10
 RECENT = 4
 # name: (how much it must rise, the least it must reach) — loss in percentage points, delay/jitter in ms.
-RISE = {"loss": (1.5, 1.5), "delay": (40.0, 100.0), "jitter": (12.0, 20.0)}
+RISE = {"loss": (1.5, 1.5), "delay": (40.0, 50.0), "jitter": (12.0, 20.0)}
 HOLD_S = 5.0  # once said, kept this long after the rise stops: no flicker of the amber chip
 WORDS = {"loss": "втрати ростуть", "delay": "затримка росте", "jitter": "відео йде дедалі нерівніше"}
 UNITS = {"loss": " %", "delay": " мс", "jitter": " мс"}
@@ -287,9 +288,10 @@ class LinkWatch(QObject):
     # --- sampling ----------------------------------------------------------------------------------------------
     def _delay(self, device_id):
         split = getattr(self._doctor, "delaySplit", None) or {}
-        if split.get("total") is not None:
-            return float(split["total"])
-        return self._ping(device_id)
+        if split.get("channel") is not None:
+            return float(split["channel"])
+        ping = self._ping(device_id)
+        return None if ping is None else float(round(ping / 2))
 
     def _ping(self, device_id):
         """The network's round trip to the active camera over the chosen link (ms), None when unknown."""

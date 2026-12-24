@@ -27,6 +27,7 @@ class FlightAlertsRuntime(QObject):
         # threshold row in «Налаштування OSD» and its warning (owner 2026-12-10; none with control over IP).
         self._lq_seen = False
         self._armed = None
+        self._armed_seen = False
         self._disarmed_at = None
         self._disarm_watch = DisarmWatch()
         self._disarmed_where = ("", None)
@@ -117,6 +118,7 @@ class FlightAlertsRuntime(QObject):
             if self._disarmed_where[0] != "ground":  # a landing is no warning
                 self._disarmed_at = self._clock()
         if armed is True:
+            self._armed_seen = True
             self._disarmed_at = None
             self._disarm_watch.note_armed(self._clock(), telemetry)
         elif armed is False:
@@ -147,6 +149,7 @@ class FlightAlertsRuntime(QObject):
         quiet = bool(getattr(self._gps, "quiet", False)) if self._gps is not None else False
         where, height = self._disarmed_where
         session = {
+            "armedSeen": self._armed_seen,
             "gpsSeen": self._gps_seen,
             "gpsQuiet": quiet,
             "disarmedRecently": (where or True) if recent else False,
@@ -170,6 +173,7 @@ class FlightAlertsRuntime(QObject):
         self._seen_connected = False
         self._gps_seen = False
         self._armed = None
+        self._armed_seen = False
         self._disarmed_at = None
         self._disarm_watch.reset()
         self.changed.emit()
