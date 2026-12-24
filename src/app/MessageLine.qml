@@ -4,7 +4,8 @@ import QtQuick.Layouts
 
 // The flight bar's one message slot (owner 2026-12-16, 2026-12-23): the most serious message now — icon and text in
 // its colour (red, amber; plain for a note) — on two lines when one has no room, then cut with «…», the whole of it in the hint; nothing to say =
-// `calmText` in grey. No «+N» counter: a click lists the other ones with their times, under the line. A new message is lit once, briefly; a red one stays lit until it is gone. Nothing over the video.
+// `calmText` in grey. Two or more alarms (red and yellow): a chip with their number at the right end, in the colour of the most serious one (owner
+// 2026-12-25). A click lists them all with their times, under the line. A new message is lit once, briefly; a red one stays lit until it is gone. Nothing over the video.
 //
 // items: {key, level: "bad" | "warn" | "info" | "ok", text, detail, order}, any order. Within one level the most important
 // is first, not the newest (`order`): 0 control, 1 motors / return home, 2 battery, 3 heat, 4 link and video, then the rest.
@@ -29,6 +30,7 @@ Button {
         return list;
     }
     readonly property var first: sorted.length > 0 ? sorted[0] : null
+    readonly property int alarms: sorted.filter(function (m) { return m.level === "bad" || m.level === "warn" }).length
     readonly property int more: Math.max(0, sorted.length - 1)
     readonly property string topKey: first ? first.key + "|" + first.level : ""
 
@@ -104,6 +106,16 @@ Button {
             elide: Text.ElideRight
             Layout.fillWidth: true
             Layout.minimumWidth: 0
+        }
+        Rectangle {
+            objectName: "messageLineCount"
+            visible: root.alarms > 1
+            Layout.alignment: Qt.AlignVCenter
+            implicitWidth: Math.max(20, countText.implicitWidth + 10)
+            implicitHeight: 20
+            radius: 10
+            color: root.first ? root.levelColor(root.first.level) : "transparent"
+            PlainText { id: countText; objectName: "messageLineCountText"; anchors.centerIn: parent; text: root.alarms; color: theme.surface; font.pixelSize: 13; font.bold: true }
         }
     }
     HoverHint {

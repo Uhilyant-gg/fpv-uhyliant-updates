@@ -920,8 +920,9 @@ ApplicationWindow {
     Shortcut {
         objectName: "keyRecord"
         sequence: "R"
+        autoRepeat: false
         enabled: pages.currentIndex === 1 && (dvrRuntime.recording || dvrRuntime.canStart)
-        onActivated: dvrRuntime.toggle()
+        onActivated: w.recordKey()
     }
     Shortcut {
         objectName: "keyCleanScreen"
@@ -1054,8 +1055,28 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "F9"
+        autoRepeat: false
         enabled: connected
-        onActivated: dvrRuntime.toggle()
+        onActivated: w.recordKey()
+    }
+    // In flight one stray press must not end the file (owner 2026-12-24): R / F9 are held 1 s to stop. Starting, the click on
+    // «● REC» and the radio's switch act at once.
+    function recordKey() {
+        if (dvrRuntime.recording && mayBeArmed()) {
+            flightMessages.showCaptureHint("Тримайте клавішу 1 с, щоб зупинити запис");
+            keyHold.begin();
+        } else {
+            dvrRuntime.toggle();
+        }
+    }
+    Connections {
+        target: keyHold
+        function onHeld() {
+            if (!dvrRuntime.recording)
+                return;
+            dvrRuntime.toggle();
+            flightMessages.showCaptureHint("Запис зупинено");
+        }
     }
     // F1 or «?» opens «Гарячі клавіші» (owner 2026-12-11): every key, from HotkeyList.qml. Not while arranging the OSD.
     Shortcut {
@@ -1068,11 +1089,6 @@ ApplicationWindow {
     Shortcut {
         sequence: "Ctrl+Shift+D"
         onActivated: w.openService("")
-    }
-    Shortcut {
-        sequence: "F2"
-        enabled: connected
-        onActivated: startSelected()
     }
     Shortcut {
         sequence: "F11"
@@ -1153,7 +1169,7 @@ ApplicationWindow {
             Timer {
                 id: peekHide
                 interval: 1000
-                onTriggered: if (!streamSettingsPopup.opened && !audioPopup.opened) w.chromePeek = false
+                onTriggered: if (!streamSettingsPopup.opened && !audioPopup.opened && !flightBar.menuOpen) w.chromePeek = false
             }
             // Who steers the drone when several stations of the group see it (owner 2026-12-11, «А»).
             ControlHandover {
@@ -1522,7 +1538,7 @@ ApplicationWindow {
                     width: Math.min(parent.width - 48, 560)
                     pilot: w.readOnly ? cameraAgent.pilotLabel : ""
                 }
-                // Only the state: the station starts and restarts the video by itself, F2 too (owner 2026-12-23).
+                // Only the state: the station starts and restarts the video by itself; no key for it (owner 2026-12-25).
                 Column {
                     objectName: "videoStartOverlay"
                     visible: !w.setupMode && !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state !== "error"

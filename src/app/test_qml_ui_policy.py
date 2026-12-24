@@ -37,6 +37,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "CameraLinkDetails.qml",
                 "ControllerPanel.qml",
                 "ControlHandover.qml",
+                "ViewersButton.qml",
                 "ReadOnlyNotice.qml",
                 "ResizeHandles.qml",
                 "WindowEdge.qml",
