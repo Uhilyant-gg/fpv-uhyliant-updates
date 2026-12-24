@@ -42,6 +42,7 @@ POLL_MS = 3000
 # this often, for HURRY_S at most (owner 2026-12-24: both cameras back as fast as possible).
 HURRY_MS = 1000
 HURRY_S = 60.0
+RESEND_S = 2.0  # a choice the camera did not answer goes again at the first look after this
 NO_USB_S = 5.0  # no USB camera plugged in: asked again only this often (a camera that had one: at every look)
 NO_PIP_S = 300.0  # a firmware without the USB camera (404) is asked again only after this
 # Right after the camera (or its agent) starts, its bridge may answer 404 before it is up (bench 2.1.36 row 16: camera 2
@@ -282,7 +283,8 @@ def usb_text(usb: dict) -> str:
 class CameraPip(QObject):
     changed = Signal()
     answered = Signal(str, object)  # camera id, what the camera said about its USB camera (second_camera)
-    _got = Signal(str, object, str)  # camera id, the camera's state (or None), message
+    # camera id, the camera's state (or None), message, the keys that were sent (None = only a look)
+    _got = Signal(str, object, str, object)
 
     def __init__(
         self, devices, connections, agent, store_path=None, run_async=True, poll_ms=POLL_MS, clock=time.monotonic
@@ -294,6 +296,7 @@ class CameraPip(QObject):
             k: clean(v) for k, v in json_store.read_json_dict(self._path).items() if isinstance(v, dict) and clean(v)
         }
         self._synced: set[str] = set()  # cameras given their saved settings since they were heard again
+        self._resend_at: dict[str, float] = {}  # camera -> its last choice had no answer: not again before this
         self._absent: dict[str, float] = {}
         self._up_at: dict[str, float] = {}  # camera -> when the station could reach its agent again (not before)
         self._reachable = ""  # the camera whose agent the last look reached
@@ -700,7 +703,18 @@ class CameraPip(QObject):
         if valid_choice(preset) and self.hasPreset:
             self._keep(preset=preset)
             query = self.wire(preset)
-            self._send(query, dict(query))
+            self._choose(query)
+
+    def _choose(self, query):
+        """The pilot's choice, already kept: sent now; while another request is on its way, given to the camera with
+        that one's answer (the last choice wins; bench 2.1.51: it was dropped and the panel showed what the camera
+        did not have)."""
+        if self._busy:
+            self._synced.discard(self._camera)
+            self._resend_at.pop(self._camera, None)
+            self.changed.emit()
+            return
+        self._send(query, dict(query), fail_text="Камера не відповіла. Пробую ще раз")
 
     def keep_key(self, key: str):
         """The station's key of camera 2's preset («1»…«0»), kept with it: its preset follows the set's edits."""
@@ -729,7 +743,7 @@ class CameraPip(QObject):
         """Several devices plugged in: this one is used (one at a time)."""
         if dev_id_ok(dev) and self.hasDevices:
             self._keep(dev=dev)
-            self._send({"dev": dev}, {"dev": dev})
+            self._choose({"dev": dev})
 
     @Slot(str)
     def setName(self, name):
@@ -986,32 +1000,43 @@ class CameraPip(QObject):
         self._state = {**(self._state or {}), **optimistic}
         self.changed.emit()
         path = PATH + "?" + urllib.parse.urlencode(query)
-        self._run(camera, lambda: self._agent.encoder_json(host, path), fail_text)
+        self._run(camera, lambda: self._agent.encoder_json(host, path), fail_text, sent=tuple(query))
 
-    def _run(self, camera, call, fail_text):
+    def _run(self, camera, call, fail_text, sent=None):
         def work():
             try:
                 state = call()
             except Exception:
                 state = None
             if state is not None and state.get("httpStatus") == 404:
-                self._got.emit(camera, {"httpStatus": 404}, fail_text)
+                self._got.emit(camera, {"httpStatus": 404}, fail_text, sent)
             elif state is not None and state.get("httpStatus") == 400:
-                self._got.emit(camera, None, "Камера не прийняла це значення")
+                self._got.emit(camera, {"httpStatus": 400}, "Камера не прийняла це значення", sent)
             elif state is None or not state.get("ok"):
-                self._got.emit(camera, None, fail_text)
+                self._got.emit(camera, None, fail_text, sent)
             else:
-                self._got.emit(camera, state, "")
+                self._got.emit(camera, state, "", sent)
 
         if self._run_async:
             threading.Thread(target=work, name="camera-pip", daemon=True).start()
         else:
             work()
 
-    def _take(self, camera, state, message):
-        was_busy = self._busy
-        self._busy = False
-        self._polling = False
+    def _take(self, camera, state, message, sent=None):
+        was_busy = sent is not None
+        if was_busy:
+            self._busy = False
+        else:
+            self._polling = False
+            if self._busy:
+                return  # asked before the change now on its way: that one's answer tells the camera's state
+        refused = state is not None and state.get("httpStatus") == 400
+        if refused:
+            state = None
+        elif was_busy and set(sent) & set(SAVED_KEYS) and (state is None or state.get("httpStatus") == 404):
+            # No answer to the pilot's choice: what is kept is given to the camera again, once it is heard.
+            self._synced.discard(camera)
+            self._resend_at[camera] = self._clock() + RESEND_S
         if camera != self._camera:
             return
         if state is not None and state.get("httpStatus") == 404:
@@ -1035,7 +1060,11 @@ class CameraPip(QObject):
             self._refused.pop(camera, None)
             if self.available:
                 self._had_usb.add(camera)
-            if camera not in self._synced and camera in self._saved:
+            if (
+                camera not in self._synced
+                and camera in self._saved
+                and self._clock() >= self._resend_at.get(camera, -1e9)
+            ):
                 self._give_back(camera)
             if self.available != was_there and not self._busy:
                 # a device plugged in or out: its window opens or closes first, or the camera is asked to hold a stream

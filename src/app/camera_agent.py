@@ -550,6 +550,7 @@ class CameraAgent(QObject):
         self._video_want: dict | None = None
         self._video_report: dict = {}
         self._video_report_at = 0.0
+        self._camera_two_big = False
         self._video_report_no = 0  # each second's own number (0…255): the camera judges each second once
         self._video_report_no_at = -1e9
         self._table: tuple[str, int] | None = None
@@ -3449,6 +3450,11 @@ class CameraAgent(QObject):
         request to that camera's agent."""
         self._video_device, self._video_want = device or "", want
 
+    def set_camera_two_big(self, big: bool):
+        """Camera 2 is on the pilot's full screen: said with every status request, the camera forgets it 3 s after the
+        last one (never saved; a station that only looks sends no such word)."""
+        self._camera_two_big = bool(big)
+
     def set_video_report(self, report: dict):
         """Once a second in flight: the link as the station saw it (losses, uneven arrival, ping, video lost)."""
         now = time.monotonic()
@@ -3470,7 +3476,8 @@ class CameraAgent(QObject):
         if self._video_want is None or not self._video_device or self._video_device != self._device:
             return {"number": 0} if self._table else None
         fresh = time.monotonic() - self._video_report_at < 2.5  # figures older than this are not «this second»
-        return {**self._video_want, "report": self._video_report if fresh else {}}
+        report = self._video_report if fresh else {}
+        return {**self._video_want, "report": report, "cameraTwoBig": self._camera_two_big}
 
     def _send_table(self):
         """The table to the camera's agent when its status shows another one (≤ once a second: a lost one goes again)."""

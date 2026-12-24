@@ -2,6 +2,30 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- ONE CHANNEL FOR TWO CAMERAS (owner 2026-12-24: «пріоритет має та камера, яка відкрита на ввесь екран, для маленького вікончка
+  потрібно менше бітрейту»; NOTHING of it measured on the drone). Firmware draft: https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/91. «Авто»'s rate is the channel: both pictures and the spares fit in it.
+  - Shares (uhagent.c `th_split`): camera 1 big: camera 2 gets min(what it can use, ¼, all over 1200 kbit/s). Camera 2 big: camera 1
+    gets 600 kbit/s or half of a smaller channel, camera 2 the rest up to what it can use (`full`: a 256x192 thermal ≈ 0,36 Mbit/s,
+    a 720x576 grabber ≈ 3). At its least camera 2 goes on at 64 kbit/s, 5 fps.
+  - Which one is big: bit 3 of the video flags of the pilot's status request (`Main.qml` cameraTwoBig → `second_presets.setBig`),
+    counts after 1 s, forgotten 3 s after the last one, never saved. A swap moves bitrates only: the one that gives lowers first, the
+    other rises 0,5 s later; no encoder is opened anew.
+  - The firmware takes `cap=N` beside `level=` (`/api/v1/pip`; unsaved, «Авто» only, gone after 15 s or by a `level=` without it) and
+    says `cap` and `full`. No `cap` in its answer (Uhiles up to 2.1.51): the nearest of the levels, coarser.
+  - A step by hand is whole. Main by hand + camera 2 «Авто»: camera 2 starts at 300, ×1,25 every 2 clean seconds (≈20 s to 3 Mbit/s),
+    halves at EVERY bad second, the first one too; a rate that failed for over 3 s waits 30 s, then twice as long.
+  - The bar, the menu and the black box get the main video's real rate (without camera 2's part); the menu of camera 2 shows its figure.
+  - A lower limit («Авто 2» 1,2) no longer forgets the rate proven before; a raised one climbs ×1,25 a second up to it, and steps back
+    at the first bad second (losses, ping or uneven arrival).
+  - NOT claimed: camera 2 at 5–17 fps after a power-on at limit 12 is another matter (the processor), not fixed by this.
+  Bench: limits 1, 2, 12; by hand 1,9 and 6; «Авто 2» → «Авто 1»; one power-on; the swap both ways on «Авто» at 2 and 12; what a
+  720x576 picture really takes at 64 kbit/s, 5 fps.
+- PRESET FAULTS OF THE 2.1.51 BENCH (2026-12-24; NOTHING of it verified on the drone). «Захист від втрат» of «Авто 2» is its own
+  (was «Авто 1»'s). Camera 2's choice made while another request is on its way goes with that one's answer (the last one wins); one
+  without an answer goes again after 2 s; a refused one does not. «Відеопотоки»: typed numbers stay while the station's data
+  comes every second (the limits and the steps' bitrate). The agent counts the two cameras apart (`venc0_bitrate_kbps` the main
+  video without the microphone, `venc1_bitrate_kbps` camera 2, RTP type 99): the bar said «втрачається 54 %» with nothing lost. With
+  an older agent the bar says nothing of losses while camera 2 plays. NEEDS the new agent in the firmware (`AGENT_COMMIT`, `AGENT_MD5`).
 - CAMERA 2 IS SLOWED, NEVER PAUSED (owner 2026-12-24; firmware https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/90,
   a draft; NOTHING of it measured on the drone). Three causes on the bench of 2.1.50:
   1. Processor: the start-up peak (~90 %) faded by 0.2 %/s, so camera 2 stood 36–63 s, or crawled at 5 fps for over 70 s, with half of
@@ -572,7 +596,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   1,2 · 2,5 · 4 · 6 Мбіт/с» (main: keys 2…8, keys 9/0 free for own presets, LADDER_VERSION 3; camera 2: second_presets.py,
   each step with that device's own frames/picture, mirrors uh_usbdev.c). Camera 2 «Авто» keeps its frames (smooth over
   sharp): bitrate down, then a smaller picture, then pause; both «Авто» share the link, camera 2 yields first
-  (split_auto; on the camera th_level). No overload warning (owner correction 2026-12-16). Firmware fw#65
+  (on the camera th_split, th_level). No overload warning (owner correction 2026-12-16). Firmware fw#65
   (k100…k6144, "ladder":true) — older firmware gets its nearest min/bal/max. Camera 2 is BLUE (badge, row, chart
   lines); each row shows its own ping (camera 2 = ping + its jitter beyond the main video's), loss shown when ≥3 %;
   the pulse's big number is gone (graph only); «Зв’язок» has a «Швидкість» chart, all three with camera 2's line.
