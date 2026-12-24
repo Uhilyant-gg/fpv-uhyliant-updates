@@ -60,7 +60,7 @@ Item {
                 values2: root.hist.delay2 || []
                 lost: root.hist.lost || []
                 capacity: root.capacity
-                threshold: 150
+                threshold: 100
                 low: 0
             }
             UnifiedChart {

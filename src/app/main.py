@@ -206,6 +206,7 @@ def make_shutdown(rt, log=None):
         ('group', lambda: rt.group.shutdown()),
         ('credentials', lambda: rt.credentials.clear()),
         ('camera audio', lambda: rt.camera_audio.shutdown()),
+        ('link tones', lambda: rt.link_panel.stop()),
         ('broadcast', lambda: rt.broadcast.shutdown()),
         ('connections', lambda: rt.connections.stop()),
         ('camera features', lambda: rt.camera_features.stop()),

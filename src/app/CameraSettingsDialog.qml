@@ -268,6 +268,21 @@ Popup {
      hint: "Місце для налаштувань камери. Прошивка пишеться через пам’ять камери і цього місця не потребує."})
    readonly property var uptimeTile: ({obj: "cameraNumber-uptime", label: "Працює", value: root.numbers.uptimeText || "—", unit: ""})
   }
+  // A drone that had a camera 2 and does not see it any more (second_camera; owner 2026-12-23: the amber gear leads here).
+  VerdictCard {
+   objectName: "cameraSecondGone"
+   readonly property string line: root.ours && typeof secondCamera !== "undefined" && secondCamera !== null ? (secondCamera.missing[root.deviceId] || "") : ""
+   visible: root.online && line !== ""
+   level: "warn"
+   title: "Камера 2 не відповідає"
+   textName: "cameraSecondGoneWhy"
+   text: "Дрон більше не бачить другу камеру на USB. Перевірте її кабель і живлення; з’явиться — станція побачить сама."
+   RowLayout {
+    spacing: 6
+    WindowButton { objectName: "cameraSecondForget"; text: "Не нагадувати"; hint: "Камери 2 на дроні більше немає. Підключите знову — станція запам’ятає її сама."; onClicked: secondCamera.forget(root.deviceId) }
+    Item { Layout.fillWidth: true }
+   }
+  }
   // The agent answers nowhere while the camera is «На зв’язку»: said once, in amber (2.1.40), instead of four «—».
   VerdictCard {
    objectName: "cameraAgentSilent"

@@ -67,7 +67,9 @@ QtObject {
  readonly property var ipv6: rtKnown && deviceId !== "" && connectionsRuntime.ipv6 ? (connectionsRuntime.ipv6[deviceId] || ({})) : ({})
  readonly property var split: doctorKnown ? (linkDoctor.delaySplit || ({})) : ({})
  readonly property bool delayKnown: typeof videoDelay !== "undefined" && videoDelay !== null
- readonly property int delayMs: split.total !== undefined ? Number(split.total) : (delayKnown ? Number(videoDelay.resultMs || 0) : 0)
+ // The video's delay as the flight bar shows it: the network's alone, one way (owner 2026-12-24). This PC's share, the
+ // smoothing and «Виміряти» are in the details, named for what they are.
+ readonly property int delayMs: split.channel !== undefined ? Number(split.channel) : 0
  // «cloud» is the group's WireGuard hub (wireguard_hub): only our firmware Uhiles has it.
  readonly property bool wg: kind === "cloud" && rtKnown && deviceId !== "" && connectionsRuntime.wireguardFor(deviceId) === true
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
@@ -151,6 +153,8 @@ QtObject {
   var loss = Number(doctor.lossPct || 0)
   if (loss >= 3) return line(loss >= 10 ? "bad" : "warn", "втрати " + pct(loss))
   if (dishWarning !== "") return line("warn", dishWarning, dishShort)
+  if (delayMs > 250) return line("bad", "затримка по мережі " + delayMs + " мс")
+  if (delayMs > 100) return line("warn", "затримка по мережі " + delayMs + " мс")
   if (Number(doctor.jitterMs || 0) >= 30) return line("warn", "відео приходить нерівно: " + Math.round(doctor.jitterMs) + " мс", "джитер " + Math.round(doctor.jitterMs) + " мс")
   if (transport === "tcp") return line("warn", "відео по TCP: UDP не проходить", "відео по TCP")
   if (fecStatus.state === "attention") return line("warn", "захист від втрат: " + (fecStatus.text || "не працює"), "захист від втрат: збій")
@@ -170,8 +174,6 @@ QtObject {
   if (none) return line("off")
   if (lost && !rebooting && code === "no-picture") return line("bad", "відео приходить, але не показується: чекаю повного кадру", "чекаю повного кадру")
   if (pc.state === "problem") return line("bad", "Мережа ПК: " + (pc.text || "немає"), fit("Мережа ПК: " + (pc.text || "немає"), fit(pc.text, "Мережа ПК пропала")))
-  if (delayMs > 300) return line("bad", "затримка відео " + delayMs + " мс")
-  if (delayMs > 150) return line("warn", "затримка відео " + delayMs + " мс")
   return lost ? line("unknown") : line("ok")
  }
 
@@ -191,7 +193,7 @@ QtObject {
   {key: "internet", name: "Інтернет", level: internet.level, reason: internet.reason, hidden: lan,
    value: value(internet, dnsBest >= 0 ? "✓ " + dnsBest + " мс" : "є")},
   {key: "pc", name: "ПК", level: pcLink.level, reason: pcLink.reason,
-   value: value(pcLink, delayMs > 0 ? "≈ " + delayMs + " мс до екрана" : "працює")}
+   value: value(pcLink, split.pc !== undefined ? "≈ " + split.pc + " мс у ПК" : "працює")}
  ]
 
  function row(k, v, tip) { return {k: k, v: String(v), tip: tip || ""} }
@@ -245,7 +247,10 @@ QtObject {
   }
   if (key === "pc") {
    out.unshift(row("Мережа ПК", pc.text || "перевіряю…"))
-   if (split.total !== undefined) out.push(row("Затримка відео", (split.measured ? "" : "≈ ") + split.total + " мс: канал " + split.channel + " · цей ПК " + split.pc))
+   if (split.total !== undefined) {
+    out.push(row("Затримка по мережі", split.channel + " мс в один бік"))
+    out.push(row(split.measured ? "Камера, ПК і монітор" : "Цей ПК", (split.measured ? "" : "≈ ") + split.pc + " мс" + (split.measured ? "" : " · камера й монітор не враховані")))
+   }
    if (delayKnown && videoDelay.resultMs > 0) out.push(row("Виміряно точно", videoDelay.resultMs + " мс о " + videoDelay.resultAt))
   }
   return out
@@ -317,7 +322,7 @@ QtObject {
   if (l === pcLink) {
    if (lost && code === "no-picture") return "станція попросила в камери повний кадр"
    if (pc.state === "problem") return "перевірте Wi-Fi або кабель цього ПК"
-   return "знизьте пресет відео або виміряйте затримку точно"
+   return "знизьте пресет відео"
   }
   if (l === internet) return "перевірте роутер або інтернет цього ПК"
   if (l === camera) {
@@ -339,6 +344,7 @@ QtObject {
   var loss = Number(doctor.lossPct || 0)
   if (loss >= 3) return "станція вмикає захист від втрат; не мине — знизьте пресет"
   if (dishWarning !== "") return "тримайте дрон під відкритим небом"
+  if (delayMs > 100) return "знизьте пресет відео або виберіть швидший спосіб зв’язку"
   if (Number(doctor.jitterMs || 0) >= 30) return "станція згладжує відео"
   if (transport === "tcp") return "натисніть «Дозволити UDP» (ланка каналу)"
   if (fecStatus.state === "attention") return "станція пробує знову"

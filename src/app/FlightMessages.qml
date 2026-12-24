@@ -22,15 +22,38 @@ Item {
     readonly property string dishBanLevel: !dishBlocked ? "info" : (starlinkDish.safety.reason === "faulted" ? "bad" : (starlinkDish.safety.reason === "reboot-required" ? "warn" : "info"))
     readonly property bool linkWarning: !linkMonitor.lost && !linkMonitor.justRestored && linkDoctor.level === "warning" && station.alertThresholds.showLink !== 0
 
+    // The flight bar's judgement of the link (link_panel.py): red is only its own two causes (owner 2026-12-23).
+    readonly property var panel: typeof linkPanel !== "undefined" && linkPanel !== null ? linkPanel.state : ({})
+    readonly property bool judged: panel.line !== undefined
+    readonly property bool linkRed: panel.videoRed === true || panel.controlsRed === true
+    // The alert to tell: the first one that is not the red message's own cause; the data of the controller gone over
+    // a live picture are a warning, not a third red.
+    function alert() {
+        var all = flightAlerts.alerts;
+        if (!root.judged || !all)
+            return flightAlerts.active ? {level: flightAlerts.level, text: flightAlerts.text} : null;
+        for (var i = 0; i < all.length; i++) {
+            var telemetry = all[i].code === "telemetry-lost" || all[i].code === "telemetry-stale";
+            if (!telemetry)
+                return all[i];
+            if (!root.linkRed)
+                return {level: "warning", text: all[i].text};
+        }
+        return null;
+    }
+
     readonly property var items: {
         var out = [];
         if (root.dishBlocked)
             // «Starlink оновлюється: 42 % · арм заборонено» / «Starlink: потрібен перезапуск · арм заборонено» (#713); its row
             // opens the Starlink window at «Керування антеною».
-            out.push({ key: "starlinkBan", level: root.dishBanLevel, text: (starlinkDish.safety && starlinkDish.safety.message) || "Starlink оновлюється · арм заборонено",
+            out.push({ key: "starlinkBan", level: root.judged && root.dishBanLevel === "bad" ? "warn" : root.dishBanLevel, text: (starlinkDish.safety && starlinkDish.safety.message) || "Starlink оновлюється · арм заборонено",
                        detail: "", action: "Керування антеною ›" });
-        else if (flightAlerts.active)
-            out.push({ key: "flightAlert", level: flightAlerts.level === "critical" ? "bad" : "warn", text: flightAlerts.text, detail: "" });
+        else {
+            var alert = root.alert();
+            if (alert)
+                out.push({ key: "flightAlert", level: alert.level === "critical" ? "bad" : "warn", text: alert.text, detail: "" });
+        }
         // Control from the USB radio started / stopped / lost (control_notice.py, owner 2026-12-16).
         if (typeof controlNotice !== "undefined" && controlNotice !== null && controlNotice.message.text)
             out.push({ key: "control", level: controlNotice.message.level, text: controlNotice.message.text, detail: controlNotice.message.detail || "" });

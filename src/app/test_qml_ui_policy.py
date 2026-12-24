@@ -131,7 +131,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "RecordingSettingsPanel.qml",
                 "TabbedHub.qml",
                 "GroupReach.qml",
-                "LatencyPulse.qml",
                 "ConnectionPanel.qml",
                 "UpdatePanel.qml",
                 "VideoPresetsPanel.qml",

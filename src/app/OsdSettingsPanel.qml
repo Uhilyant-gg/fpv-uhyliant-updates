@@ -613,6 +613,16 @@ Item {
         text: "Польотник ще не надіслав свої пороги — поки стоять звичайні. Щойно надішле, станція візьме їх сама."
         color: theme.winText2; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
        }
+       WinCheckBox {
+        // The link's tones (owner 2026-12-23); a camera with a microphone has the switch in «Звук з камери».
+        objectName: "osdLinkTones"
+        visible: typeof linkPanel !== "undefined" && linkPanel !== null && !(typeof cameraAudio !== "undefined" && cameraAudio !== null && cameraAudio.available)
+        text: "Звуковий сигнал, коли зв’язок погіршується"
+        Layout.fillWidth: true
+        checked: typeof linkPanel !== "undefined" && linkPanel !== null && linkPanel.sound
+        onToggled: linkPanel.setSound(checked)
+        hint: "Короткий тон, коли смужка під верхньою панеллю польоту стає жовтою, і подвійний — коли червоною."
+       }
        PlainText { text: "Які попередження показувати"; color: theme.winText; font.bold: true; Layout.topMargin: 6 }
        GridLayout {
         objectName: "alertSwitches"

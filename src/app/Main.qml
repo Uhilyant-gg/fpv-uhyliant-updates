@@ -918,7 +918,7 @@ ApplicationWindow {
     Shortcut {
         objectName: "keyUsbPip"
         sequence: "U"
-        enabled: pages.currentIndex === 1 && !w.readOnly && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.available
+        enabled: pages.currentIndex === 1 && !w.readOnly && typeof cameraPip !== "undefined" && cameraPip !== null && cameraPip.listed
         onActivated: w.toggleUsbCamera()
     }
     Shortcut {
@@ -1144,6 +1144,17 @@ ApplicationWindow {
                 anchors.top: flightBar.bottom
                 anchors.topMargin: 6
                 anchors.horizontalCenter: parent.horizontalCenter
+            }
+            // «Чистий екран» hides the bar, never its signal (owner 2026-12-23): the same line at the top edge.
+            Rectangle {
+                objectName: "cleanScreenLine"
+                visible: !flightBar.visible && flightBar.signalLevel !== "off"
+                color: flightBar.signalColor
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 4
+                z: 39
             }
             FlightBar {
                 id: flightBar
