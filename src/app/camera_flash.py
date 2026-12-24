@@ -2,8 +2,9 @@
 SOIC-8 clip, step by step for someone who never did it. One step on the screen at a time; the station checks each
 step by itself and says plainly what to fix; it saves the camera's own firmware before writing anything.
 
-For now the SigmaStar SSC30KQ (with the IMX335) only. NOT verified on hardware yet: the console prompt and the
-memory split are read from the camera itself and the station stops when anything does not match.
+For now the SigmaStar SSC30KQ (with the IMX335) only. The programmer way is verified on a real camera (2026-12-24, WCH's
+driver); the USB-UART way is NOT: the console prompt and the memory split are read from the camera itself and the station
+stops when anything does not match.
 """
 
 from __future__ import annotations
