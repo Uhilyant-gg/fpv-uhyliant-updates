@@ -182,6 +182,32 @@ def test_the_live_button_toggles():
     assert not runtime.active and made[0][1].stopped
 
 
+def test_everything_as_on_the_screen_has_camera_2_too():
+    runtime, _, _, _ = make()
+    runtime.setOption('second', '0')
+    for content, second in (('screen', True), ('osd', False), ('clean', False)):
+        runtime.setOption('content', content)
+        assert runtime.withSecond is second, content
+
+
+def test_the_viewers_see_the_map_until_the_pilot_hides_it():
+    """Owner 2026-12-24: «ні, типово не прихована». May change while on air; a saved choice stays."""
+    assert make({'video-broadcast/content': 'screen'})[0].withMap, 'a new station'
+    assert not make({'video-broadcast/content': 'screen', 'video-broadcast/map': '0'})[0].withMap, 'hidden by the pilot'
+    # a station updated from before the switch: only the old choices are stored
+    runtime, _, _, _ = make({'video-broadcast/content': 'screen', 'video-broadcast/second': '1'})
+    assert runtime.withWindows and runtime.withMap
+    runtime.setVideoAvailable(True)
+    runtime.start()
+    settle(runtime)
+    assert runtime.setOption('map', '0') and not runtime.withMap
+    assert runtime.setOption('map', '1') and runtime.withMap
+    runtime.stop()
+    for content in ('clean', 'osd'):
+        runtime.setOption('content', content)
+        assert not runtime.withMap, 'a mode without windows never has it'
+
+
 def test_three_choices_of_what_goes_on_air():
     runtime, made, _, _ = make()
     runtime.setVideoAvailable(True)

@@ -2,6 +2,29 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- THE RECORDING AND THE BROADCAST SHOW WHAT THE OPERATOR SEES (owner 2026-12-24: «запис і трансляція має показувати те, що бачить
+  оператор, приховує тільки системну інформацію»; replaces «what they carry never follows the swap» of 2026-12-16; NOT released, NOT
+  verified on the drone). `RecordComposite.qml` (was inside Main.qml): the big picture and the windows in their places, also after a
+  swap; the picture size never changes. Hidden always: bars, menus, panels, notices, and of a window its frame, buttons and number
+  (`ExtraVideoWindow.recordItem`), of the map its buttons, points panel and notices (`FlightMap.chromeParent`): before, a window's and
+  the map's buttons were recorded while the mouse was over it. Kept: «немає сигналу» / «картинка стоїть» and the dimming.
+  What each mode shows (broadcast / recording):
+  - «Чисте відео»: camera 1's own frames, also after a swap; the broadcast with «Основна + камера 2» also camera 2, as on the screen.
+  - «Відео з OSD» / «Вибрати» without windows: the picture that is big (a camera or a stream) + OSD; the MAP big → camera 1 stays big.
+    On air camera 2 is big only with «Основна + камера 2».
+  - «Усе як на екрані» / «Як на екрані»: everything, also the big picture's wheel zoom, the held target's frame and its zoom
+    window (without its buttons). On air camera 2 is always there (its row in the settings is then not used).
+    THE MAP ON AIR (owner 2026-12-24, asked whether it stays hidden by default: «ні, типово не прихована»; replaces his «так, ховай
+    мапу в трансляції типово» of the same day): shown by default, also on a station updated with no saved choice. «Показувати мапу
+    глядачам» (broadcast option `map`, also while on air) off = hidden, big → camera 1 full size. The recording keeps it.
+  Recording and broadcast with different contents: each gets only its own layers. Before, the viewers of «Відео з OSD» also got the
+  windows and the map while the recording was «Як на екрані».
+  Cost (owner's PC, 1920x1080, tools of the test, 60 asked): 47–48 pictures a second before and after, swapped or not; different
+  contents 30 + 30 asked = 30 + 30 made, 60 + 30 asked = 39 + 30 (before 48, but one wrong picture for both).
+  The screen itself draws 86 times a second then (100 with the recording alone): not below the video.
+  Another monitor: camera 1 moved out stays full size with the OSD (FrameMirror into an output of the composite; the whole picture,
+  without that window's zoom and target frame); other windows moved out are not in it.
+  The flight controller's own OSD may show coordinates if set so there: the station cannot take them out of the picture.
 - ONE CHANNEL FOR TWO CAMERAS (owner 2026-12-24: «пріоритет має та камера, яка відкрита на ввесь екран, для маленького вікончка
   потрібно менше бітрейту»; NOTHING of it measured on the drone). Firmware draft: https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/91. «Авто»'s rate is the channel: both pictures and the spares fit in it.
   - Shares (uhagent.c `th_split`): camera 1 big: camera 2 gets min(what it can use, ¼, all over 1200 kbit/s). Camera 2 big: camera 1
@@ -182,7 +205,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   «Окремим вікном»/«У кутку основного відео», preset, real numbers); window/recording named after the device;
   «Обладнання» row (camera_pip.summary), «Зв’язок» bitrate = both; black box `thermal`/`thermalFps`/`thermalKbps`
   + WATCHED events, extraFps without it; DVR/broadcast option `second` (default 0): DVR = own file
-  `<main> — <device>.mp4`, broadcast = its window composited (recordComposite). Capture only on the main video (B).
+  `<main> — <device>.mp4`, broadcast = its window composited (RecordComposite.qml). Capture only on the main video (B).
   E3822A CPU: PiP ~97 % busy (thermal 13–18 fps) → stream+DIVP ~92 % (thermal 22–25 fps); rest = uvcvideo's
   uncached copy (linux-uvc-cached-urbs.patch, NOT hardware-tested).
 - ZOOM WINDOW HELD STILL (owner 2026-12-17, 2.1.35 «проблема змазування це тремтіння картинки в вікні зуму, потрібна
@@ -232,8 +255,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   remembered). Corner `auto`: the top corner opposite cameraPip.corner first, then the least covered one (thermal ×100,
   the target, OSD «osd-» tiles, flight bar/side panel/tool buttons/extra windows), re-checked every 1 s with hysteresis;
   a left drag → nearest corner kept (targetLook.zoomCorner) unless the thermal picture is moved under it. Right click
-  on it = release (camera_zone.click). NOT in the DVR recording or the broadcast (recordComposite copies only its own
-  items: the clean picture). Test: test_target_zoom_qml.py.
+  on it = release (camera_zone.click). In the recording and the broadcast only «як на екрані» since 2026-12-24
+  (RecordComposite.qml). Test: test_target_zoom_qml.py.
 - CAPTURE REDESIGN (owner 2026-12-16; NOT released, NOT verified on hardware; station PR + firmware PR #58, the
   coordinator pins the new Uhiles): «Зона» removed from the station (window, notice, Z key, settings, autozoom; the
   firmware's PiP window code stays, the station turns it off if found on). Mouse: left = nothing (wheel zoom and drag
