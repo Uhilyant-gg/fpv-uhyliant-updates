@@ -298,21 +298,51 @@ def test_every_red_cause_has_its_place():
         assert state["line"] == "bad", sample
         return state["places"], state["controlsCause"], state["videoCause"]
 
-    still = dict(frameAge=2.0, videoMs=None, fps=0)
     # the hardware: the PC's radio, the flight controller, the camera itself
     assert place(lostWhy="пульт не відповідає") == ({"link": "ok", "hardware": "bad"}, "radio", "")
     assert place(lostWhy="польотник не бере команди") == ({"link": "ok", "hardware": "bad"}, "fc", "")
     assert place(lostWhy="камера перезапустилась") == ({"link": "ok", "hardware": "bad"}, "camera", "")
-    assert place(videoWhy="camera-silent", **still) == ({"link": "ok", "hardware": "bad"}, "", "camera")
-    assert place(videoWhy="camera-service", **still) == ({"link": "ok", "hardware": "bad"}, "", "camera")
     # the path between the PC and the camera
     assert place(agentState="hold", holdS=3.0) == ({"link": "bad", "hardware": "off"}, "link", "")
     assert place(agentState="failsafe") == ({"link": "bad", "hardware": "off"}, "link", "")
     assert place(silentS=2.0) == ({"link": "bad", "hardware": "off"}, "link", "")
-    for why in ("", "checking", "no-packets", "camera-unreachable", "pc-offline", "no-picture", "video-only"):
-        assert place(videoWhy=why, **still) == ({"link": "bad", "hardware": "off"}, "", "link"), why
-    # both at once, the link away: one red place, the link's
-    assert place(agentState="failsafe", videoWhy="camera-unreachable", **still)[0] == {"link": "bad", "hardware": "off"}
+
+
+# A standing or missing picture (owner 2026-12-24, after 2.1.50): «Зв’язок» and «Обладнання» go red together, at once,
+# whatever its cause turns out to be, and stay so until the picture is back: nothing changes over during the event.
+BOTH = {"link": "bad", "hardware": "bad"}
+STILL = dict(frameAge=2.0, videoMs=None, fps=0)
+
+
+def test_a_standing_picture_is_red_on_both_at_once():
+    for why in ("", "checking", "no-packets", "camera-unreachable", "pc-offline", "camera-silent", "camera-service"):
+        run = Run()
+        run.feed(15)
+        state = run.feed(TICK_S, videoWhy=why, frameAge=0.6, videoMs=None, fps=0)  # the first red look
+        assert state["places"] == BOTH, why
+        assert state["other"] == [] and state["message"]["text"] == "Картинка стоїть 1 с · керування працює"
+
+
+def test_a_missing_picture_is_red_on_both():
+    run = Run()
+    assert run.feed(9, seenFrame=False, frameAge=None, videoMs=None, fps=0)["places"] == BOTH
+
+
+def test_the_colours_do_not_change_over_when_the_cause_becomes_known():
+    run = Run()
+    run.feed(15)
+    for why in ("", "checking", "camera-silent", "camera-unreachable"):
+        assert run.feed(3, videoWhy=why, **STILL)["places"] == BOTH, why
+    state = run.feed(0.4)  # the picture is back: the red's last moment, still on both
+    assert state["message"]["text"].endswith("знову йде") and state["places"] == BOTH
+    assert run.feed(4)["places"] == {"link": "ok", "hardware": "off"}
+
+
+def test_a_standing_picture_with_the_radio_silent_too_is_red_on_both_still():
+    run = Run()
+    run.feed(15)
+    state = run.feed(2, lostWhy="пульт не відповідає", **STILL)
+    assert state["places"] == BOTH and state["other"] == []
 
 
 def test_yellow_is_always_the_links_and_two_causes_keep_their_own_places():

@@ -125,6 +125,6 @@ def test_the_cause_of_a_standing_picture_comes_from_the_link_doctor(tmp_path):
         run(12)
         monitor.age = 3.0
         run(2)
-        assert panel.state["videoCause"] == "camera" and panel.state["places"] == {"link": "ok", "hardware": "bad"}
+        assert panel.state["videoCause"] == "camera" and panel.state["places"] == {"link": "bad", "hardware": "bad"}
     finally:
         del panel._doctor.code
