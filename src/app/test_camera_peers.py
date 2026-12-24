@@ -145,3 +145,13 @@ def test_the_way_back_of_the_camera_s_own_account_is_in_the_list():
     access = {'stations': [station(1)], 'hub': None, 'own': [line(5, 'uh-0123456789'), 'rubbish', line(5, 'uh-x y')]}
     want = camera_peers.wanted(access, own(1), hub_pc=False)
     assert want['keys'][-1] == line(5, 'uh-0123456789') and len(want['keys']) == 2
+
+
+def test_a_named_key_the_list_does_not_want_never_stays():
+    """A PC that left the group, or an account key from before: its line bears a name the cloud gave, and a list that
+    does not want it drops it, whole group or not (a camera with no internet would keep it for ever otherwise)."""
+    me = wg_node(key(1))
+    want = [line(1, f'uh-{me}')]
+    left, no_name = line(3, 'uh-' + 'a' * 10), line(7, 'uhyliant-station')
+    held = f'{left}\n{no_name}\n'
+    assert camera_peers.keys_to_write(want, held, held, want[0], whole=False) == want + [no_name]

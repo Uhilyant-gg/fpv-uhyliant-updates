@@ -17,6 +17,7 @@ session or a key.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 
@@ -51,6 +52,7 @@ TEXT = {
     'too many': 'Забагато запитів. Зачекайте.',
     'not found': 'Групи вже немає або вас у ній немає.',
     'pc out': 'Цей ПК прибрано з групи. Щоб повернути його, введіть пароль акаунта («Акаунт»).',
+    'password': 'Щоб додати цей ПК до групи, введіть пароль акаунта ще раз («Акаунт»).',
     'server': 'Сервер групи працює на ПК цієї людини, тому забрати в неї доступ не вийде. '
     'Видаліть групу і створіть нову на своєму ПК.',
     'server mine': 'Ваш ПК — сервер цієї групи: поки в ній є інші люди, вийти не можна. '
@@ -169,6 +171,18 @@ def hub_plan(group, on_hub, flying=(), applied_gen=0):
         'wait': wait,
         'rotate': bool(gen > applied_gen and applied_gen and not remove),
     }
+
+
+def account_key_name(acc) -> str:
+    """The name the cloud gives an account's SSH key on that account's cameras (group.js accountName)."""
+    key = ' '.join(str(acc or '').split()[:2])
+    return hashlib.sha256(('uh-account-key\n' + key).encode()).hexdigest()[:10] if key else ''
+
+
+def my_account_key(group) -> str:
+    """The name of this account's key as the group has it now ('' none said yet)."""
+    me = (group or {}).get('me')
+    return next((str(m.get('an') or '') for m in (group or {}).get('members') or [] if m.get('id') == me), '')
 
 
 def my_station(group, node):
@@ -424,6 +438,7 @@ class CloudGroup(QObject):
         if isinstance(self._client, GroupClient):
             self._client.station = lambda: self.proof() if callable(self.proof) else ''
         self._applied_said = (0, '')
+        self._acc_said = ('', '')
         self._read_at = -1e9
         self._saw_said = (0, '')
         self.on_removed = None  # GroupRuntime: this account is no longer in the group (shown, applied on the ground)
@@ -637,9 +652,16 @@ class CloudGroup(QObject):
         group does not have it yet (worker thread, on the ground). A PC that is not in the group is not put into it
         here (``_put_back`` does that, only after the password was typed)."""
         mine = my_station(group, station.get('node', ''))
-        said = {k: station.get(k) for k in ('v', 'ssh', 'meet', 'acc') if station.get(k)}
-        if not mine or not said or all(mine.get(k) == v for k, v in said.items()):
+        said = {k: station.get(k) for k in ('v', 'ssh', 'meet') if station.get(k)}
+        # the account's key is the ACCOUNT's in the group, one for all its PCs: said when the group has another one
+        # (it was made anew), once: a key the cloud does not take (an older one) is not said at every read
+        acc = str(station.get('acc') or '')
+        keyed = bool(acc) and account_key_name(acc) != my_account_key(group) and self._acc_said != (acc, gid)
+        if not mine or not said or (all(mine.get(k) == v for k, v in said.items()) and not keyed):
             return version, group
+        if not keyed:
+            station = {k: v for k, v in station.items() if k != 'acc'}
+        self._acc_said = (acc, gid)
         try:
             # «known»: only said again, a PC that is not in the group is never put into it by this
             answer = self._client.act(session, gid, 'station', dict(station, known=True))
@@ -767,7 +789,9 @@ class CloudGroup(QObject):
         # its mailbox and version: the cloud tells by them that this PC knows the direct tunnels and which PC calls
         own = self.this_station() if self.this_station else {}
         ssh = ' '.join(str(own.get('ssh') or '').split()[:2])
-        more = {k: str(own[k]) for k in ('meet', 'v', 'acc') if own.get(k) and own.get('wgKey') == body['key']}
+        more = {k: str(own[k]) for k in ('meet', 'v') if own.get(k) and own.get('wgKey') == body['key']}
+        acc = str(own.get('acc') or '') if own.get('wgKey') == body['key'] else ''
+        keyed = bool(acc) and account_key_name(acc) != my_account_key(group) and self._acc_said != (acc, gid)
         # the generation it has SEEN (it may wait for a landing to reach it): «забере після посадки», not «не вмикався»
         saw = gen if int(hub_info.get('saw') or 0) < gen else 0
         known = {
@@ -780,10 +804,14 @@ class CloudGroup(QObject):
             or any(known.get(n, a) != a for n, a in addresses.items())
             or (ssh and hub_info.get('ssh') != ssh)
             or any(hub_info.get(k) != v for k, v in more.items())
+            or keyed
             or (applied > int(hub_info.get('applied') or 0) and self._applied_said != (applied, gid))
             or (saw and self._saw_said != (saw, gid))
         ):
             said = dict(body, addresses=addresses, applied=applied, **({'ssh': ssh} if ssh else {}), **more)
+            if keyed:
+                said['acc'] = acc
+                self._acc_said = (acc, gid)
             if saw:
                 said['saw'] = saw
             self._client.act(session, gid, 'hub', said)

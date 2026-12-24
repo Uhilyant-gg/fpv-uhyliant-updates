@@ -318,7 +318,9 @@ class CloudCameras(QObject):
             if camera_peers.knows_direct(s)
         )
         hub = group.get('hub') or {}
-        whole = [gid, said, hub.get('node'), hub.get('ssh')]
+        # (the accounts' own keys too: one made anew is written at once, not at the next half-hourly look)
+        ways = sorted(str(m.get('an') or '') for m in group.get('members') or [])
+        whole = [gid, said, hub.get('node'), hub.get('ssh'), ways]
         whole += [cloud.get('id'), cloud.get('meet'), cloud.get('wg'), cloud.get('address')]
         return hashlib.sha256(json.dumps(whole, sort_keys=True).encode('utf-8')).hexdigest()[:16]
 

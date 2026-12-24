@@ -131,6 +131,13 @@ class KeyRotation(QObject):
         self._save(dict(self._load(), groups=groups, until=int(self._clock()) + WAIT_S, who=self._who()))
         self._wait_on()
         self.changed.emit()
+        if all(g.get("mine") and not g.get("here") for g in groups):
+            # the group's server is another PC of this account: this button did not take its access away
+            names = ", ".join("«%s»" % (g.get("name") or "без назви") for g in groups)
+            return (
+                "УВАГА: сервер групи %s — ваш інший ПК, і він далі має доступ до її камер. Якщо цей ПК втрачено, "
+                "видаліть групу і створіть нову на цьому ПК." % names
+            )
         return "Щойно їхні станції приберуть із групи, ключі станції й пароль камер зміняться самі."
 
     def _waited(self) -> list:
@@ -167,7 +174,8 @@ class KeyRotation(QObject):
         names = ", ".join("«%s»" % (g.get("name") or "без назви") for g in groups)
         if all(g.get("mine") and not g.get("here") for g in groups):
             return (
-                "Сервер групи %s — ваш інший ПК. Введіть на ньому новий пароль в «Акаунті»: він прибере інші станції, і "
+                "Сервер групи %s — ваш інший ПК, і він далі має доступ до камер групи. Якщо цей ПК втрачено, видаліть "
+                "групу і створіть нову на цьому ПК. Якщо він у вас, введіть на ньому новий пароль в «Акаунті»: він прибере інші станції, і "
                 "ключі зміняться ще раз самі." % names
             )
         return (

@@ -94,6 +94,7 @@ def ssh_line(line, node) -> str:
 
 OPEN_KEYS_COMMAND = "/usr/bin/uhkeys list 2>/dev/null"  # what may log in now (authorized_keys)
 MAX_KEYS = 64  # uhwg apply
+NAMED_KEY = re.compile(r"uh-[0-9a-f]{10}")  # a station's key, or its account's (the cloud names both)
 
 
 def _key_lines(text) -> list[str]:
@@ -111,10 +112,16 @@ def keys_to_write(want_keys, current_text, open_text, own_line, whole: bool) -> 
     * this station's own named key is on the camera already and may log in (``open_text``): the writer never cuts the
       login it came by. Its first list therefore only adds, the next one may drop.
 
-    Otherwise what the camera holds stays, after the wanted lines (at most MAX_KEYS in all)."""
+    Otherwise the lines with NO station's name stay, after the wanted lines (at most MAX_KEYS in all). A line that
+    bears a name (``uh-<place>``) and is not wanted is a PC that left the group, or a key of the account from before:
+    it never stays by this, also on a camera that cannot ask the cloud itself."""
     want_keys = list(want_keys)
     named = {line.split()[1] for line in want_keys}
-    extra = [line for line in _key_lines(current_text) if line.split()[1] not in named]
+    extra = [
+        line
+        for line in _key_lines(current_text)
+        if line.split()[1] not in named and not NAMED_KEY.fullmatch((line.split() + [''])[2])
+    ]
     if not extra:
         return want_keys
     own = str(own_line or "").split()
