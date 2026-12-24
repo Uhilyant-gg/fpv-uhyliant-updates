@@ -333,6 +333,7 @@ Item {
   titleName: "hardwareTitle"
   subtitle: typeof devicesModel !== "undefined" && devicesModel !== null ? devicesModel.activeName : ""
   closeName: "closeHardware"
+  pad: 12
   onCloseRequested: root.closeRequested()
  }
 

@@ -2,6 +2,22 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- FOUR SMALL CHANGES OF THE LOOK (owner 2026-12-25, «роби всі чотири»; NOT looked at on the station): the card says «Ввести
+  пароль ›», the reason is in its hint; a narrow chart puts «мін · сер · макс» on its own line (`UnifiedChart.statsBelow`, shared
+  by charts side by side); one `CloseButton.qml` in every window, 10 px from the right edge (`pad` = the space the window leaves
+  around its content, 16 in the windows in the middle); a long camera name takes two lines in the archive.
+- F2 (restart the video) REMOVED (owner 2026-12-25, «прибери її»): the station restarts the video itself (`recoverPrimary`,
+  untouched). `startSelected()` stays: «Почати політ» and that recovery use it.
+- FLIGHT BAR, THE MOCKUPS THE OWNER APPROVED 2026-12-25 (offscreen only, NOT checked by hand, not with two stations):
+  · A chip with the number of red and yellow messages at the message line's right end, from two on (`messageLineCount`).
+  · The pilot has no strip over the video any more: `ViewersButton.qml`, an eye with the number of viewers on the bar; its list
+    offers the drone. With «Чистий екран» the eye is hidden with the bar. `ControlHandover.qml` is the viewer's side only.
+  · REC and LIVE: white off, green running, yellow with a trouble (`dvrRuntime.trouble`) or no address; never red. White house.
+  · «Графіки потоків» = `SidebarIcon` kind «activity» (Tabler's shape, drawn), so the icon font is unchanged.
+- R / F9 STOP THE RECORDING IN FLIGHT ONLY WHEN HELD 1 s (owner 2026-12-25; offscreen only, NOT checked by hand): `key_hold.py`
+  (a QML Shortcut has no release), `recordKey()` in Main.qml. «In flight» = `mayBeArmed()`, as for «Вийти». Starting, the click on
+  «● REC» and the radio's switch act at once. REFUSED by the owner the same day, do not propose again: the line under the bar
+  going red for alarms other than the link; OSD figures moving away from the map or the camera 2 window.
 - UI AUDIT 2.1.52, the fixes that needed no answer of the owner (for 2.1.53; checked off screen only, NOT on the drone):
   · «Чистий екран» opens the bar for every red message, those the bar itself makes too (`FlightBar.hasBad`).
   · The buttons of the bar and the side panel never take the keyboard (the space bar pressed REC again).

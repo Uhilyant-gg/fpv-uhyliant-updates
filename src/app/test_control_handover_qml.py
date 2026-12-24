@@ -1,4 +1,4 @@
-"""The strip «Ви керуєте» / «Керує станція …» and its three windows (owner 2026-12-11, «А»), with a stand-in agent."""
+"""The viewer's strip and its questions, the pilot's eye on the bar with its list (owner 2026-12-11, 2026-12-25); a stand-in agent."""
 
 import os
 import subprocess
@@ -70,6 +70,7 @@ ApplicationWindow {
  Rectangle { anchors.fill: parent; color: "#2d3b2a" }
  Rectangle { id: bar; anchors.left: parent.left; anchors.right: parent.right; height: 48; color: "#101820" }
  ControlHandover { id: handover; objectName: "handover"; anchors.top: bar.bottom; anchors.topMargin: 6; anchors.horizontalCenter: parent.horizontalCenter }
+ ViewersButton { objectName: "viewers"; anchors.right: bar.right; anchors.rightMargin: 60; anchors.verticalCenter: bar.verticalCenter }
  ReadOnlyNotice { objectName: "notice"; anchors.centerIn: parent; width: 520; visible: cameraAgent.controlRole === "reader"; pilot: cameraAgent.pilotLabel }
 }
 '''.encode('utf-8'), QUrl.fromLocalFile(str(Path.cwd() / "probe.qml")))
@@ -101,6 +102,7 @@ pump()
 assert find("handover").property("visible"), "a reader always sees who steers"
 assert find("controlWho").property("text") == "Лише перегляд · керує станція «ПК А» (Іван)"
 assert not find("takeOverButton").property("visible"), "the pilot is alive: no takeover"
+assert not find("viewers").property("visible"), "the eye is the pilot's"
 assert find("notice").property("visible"), "a reader is told it only looks, where the video would be"
 assert find("readOnlyPilot").property("text") == "Дроном керує станція «ПК А» (Іван)."
 assert "лише станції, що керує" in find("readOnlyVideo").property("text"), "and that the video goes to the pilot only"
@@ -151,22 +153,36 @@ find("takeOverButton").clicked.emit(); pump(0.4)
 find("confirmTakeOver").clicked.emit(); pump(0.4)
 assert agent.calls[-1] == ("takeOver",) and not find("takeOverPopup").property("opened")
 
-# The pilot: hidden while no other station reads the camera; then «Передати керування».
+# The pilot: nothing over the video; an eye on the bar only while another station watches.
 agent.set(controlRole="pilot", stations=[], canTakeOver=False)
 assert not find("notice").property("visible"), "the pilot station sees its video, no notice"
 pump()
-assert not find("handover").property("visible"), "alone: nothing to show"
-agent.set(stations=[{"id": "bbbb", "station": "ПК Б", "pilot": "Олена", "label": "станція «ПК Б» (Олена)"}])
+eye, listed = find("viewers"), find("viewersList")
+assert not find("handover").property("visible") and not eye.property("visible"), "alone: nothing to show"
+agent.set(stations=[{"id": "bbbb", "station": "ПК Б", "pilot": "Олена", "label": "станція «ПК Б» (Олена)"},
+                    {"id": "cccc", "station": "ПК В", "pilot": "Іван", "label": "станція «ПК В» (Іван)"}])
 pump()
-assert find("controlWho").property("text") == "Ви керуєте"
-find("handOverButton").clicked.emit(); pump(0.4)
-assert find("handOverPopup").property("opened")
-find("handOverTo_bbbb").clicked.emit(); pump(0.4)
-assert agent.calls[-1] == ("offerTo", "bbbb")
-agent.set(offer={"station": "ПК Б", "label": "станція «ПК Б» (Олена)", "leftS": 14})
-pump()
-assert find("controlWho").property("text") == "Ви керуєте · чекаю відповіді станції «ПК Б»… 14 с"
-assert find("cancelOfferButton").property("visible") and not find("handOverButton").property("visible")
+assert not find("handover").property("visible"), "the strip over the video is the viewer's only (owner 2026-12-25)"
+assert eye.property("visible") and find("viewersCount").property("text") == "2"
+eye.clicked.emit(); pump(0.4)
+assert listed.property("opened") and find("viewersTitle").property("text") == "Дивляться: 2"
+assert find("viewersNote").property("text") == "Кому передати керування?" and not find("cancelOfferButton").property("visible")
+find("handOverTo_cccc").clicked.emit(); pump(0.2)
+assert agent.calls[-1] == ("offerTo", "cccc")
+agent.set(offer={"station": "ПК В", "label": "станція «ПК В» (Іван)", "leftS": 12}); pump()
+assert listed.property("opened"), "the same place says what it waits for"
+assert find("viewersTitle").property("text").replace("\u00a0", " ") == "Чекаю відповіді: станція «ПК В» (Іван) · 12 с"
+assert find("viewersNote").property("text") == "Поки не прийме, керуєте ви."
+find("cancelOfferButton").clicked.emit(); pump()
+assert agent.calls[-1] == ("cancelOffer",)
+agent.set(offer={}); pump()
+assert find("viewersTitle").property("text") == "Дивляться: 2", "no answer: whom to hand it to, again"
+# Waiting, and the other station went away: the offer can still be taken back.
+agent.set(offer={"station": "ПК В", "label": "станція «ПК В» (Іван)", "leftS": 3}, stations=[]); pump()
+assert eye.property("visible") and find("cancelOfferButton").property("visible")
+# It accepted: this station only watches now, the list goes by itself.
+agent.set(offer={}, controlRole="reader"); pump(0.4)
+assert not listed.property("opened") and not eye.property("visible") and find("handover").property("visible")
 print("ok", flush=True)
 # QML goes first, the way main.py ends the station. os._exit with the engine still alive crashed on Windows with
 # PySide6 6.8.3 (0xC0000005 after «ok», every run): find() above made PySide wrap QML's own popup items, and the

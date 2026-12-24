@@ -1103,7 +1103,7 @@ def test_pip_stand_in_decodes_an_mjpg_camera_as_its_cpu_allows(tmp_path):
 
 
 def _download(monkeypatch, answers):
-    """rootfs.fetch against a server that gives ``answers`` in turn (bytes, or an HTTP status to fail with)."""
+    """rootfs.fetch against a server that gives ``answers`` in turn (bytes, an HTTP status to fail with, or a network error)."""
     import io
     import urllib.error
     import urllib.request
@@ -1115,6 +1115,8 @@ def _download(monkeypatch, answers):
         answer = answers[min(len(asked), len(answers)) - 1]
         if isinstance(answer, int):
             raise urllib.error.HTTPError(url, answer, "refused", None, io.BytesIO(b""))
+        if isinstance(answer, OSError):
+            raise answer
         return io.BytesIO(answer)
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
@@ -1144,8 +1146,39 @@ def test_a_download_is_tried_again_when_the_file_server_is_overloaded(tmp_path, 
     assert len(asked) == 1 and waits == []
 
 
+def test_a_download_is_tried_again_when_the_network_fails(tmp_path, monkeypatch):
+    """One lost connection left the virtual camera without uhwg for a whole start (CI 2026-12-24, job 159725441864)."""
+    import hashlib
+    import urllib.error
+
+    text = b"#!/bin/sh\nexit 0\n"
+    monkeypatch.setattr(rootfs, "UHWG_SHA256", hashlib.sha256(text).hexdigest())
+    fails = [urllib.error.URLError("no route"), TimeoutError("timed out"), ConnectionResetError("reset")]
+    for n, fail in enumerate([*fails, 429]):
+        asked, waits = _download(monkeypatch, [fail, text])
+        assert rootfs.uhwg_text(tmp_path / str(n)) == text.decode()
+        assert len(asked) == 2 and len(waits) == 1
+    asked, waits = _download(monkeypatch, [fails[0]])
+    with pytest.raises(urllib.error.URLError):
+        rootfs.uhwg_text(tmp_path / "down")
+    assert len(asked) == rootfs.FETCH_TRIES
+
+
 def test_a_download_with_a_wrong_checksum_fails_and_is_not_asked_again(tmp_path, monkeypatch):
     asked, waits = _download(monkeypatch, [b"something else"])
     with pytest.raises(SystemExit):
         rootfs.uhwg_text(tmp_path / "a")
     assert len(asked) == 1 and waits == [] and not list((tmp_path / "a").glob("*")), "nothing is kept"
+
+
+def test_a_camera_left_without_uhwg_says_so(tmp_path, monkeypatch):
+    """CI 2026-12-24 (job 159725441864): the camera started without uhwg, «Підготовка» took it for an older firmware and
+    gave no pass; the next start had uhwg, and the check failed two minutes later with «none»."""
+
+    def refused(*_):
+        raise OSError("503")
+
+    monkeypatch.setattr(rootfs, "fetch", refused)
+    said = []
+    assert rootfs.install_wireguard(tmp_path / "root", tmp_path / "cache", said.append) is False
+    assert "uhwg" in said[0] and "503" in said[0]

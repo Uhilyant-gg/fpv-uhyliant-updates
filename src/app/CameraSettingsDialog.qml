@@ -223,6 +223,7 @@ Popup {
  contentItem: Item {
   implicitHeight: settingsHeader.implicitHeight + 8 + settingsColumn.implicitHeight
  WindowHeader {
+  pad: 13
   id: settingsHeader
   objectName: "cameraSettingsHeader"
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top

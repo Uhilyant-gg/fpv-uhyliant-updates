@@ -27,7 +27,7 @@ Popup {
         sourceComponent: Component {
             DevicesPanel {
                 anchors.fill: parent
-                anchors.margins: 18
+                anchors.margins: 1
                 onCloseRequested: devices.close()
                 onFlashRequested: {
                     devices.close();

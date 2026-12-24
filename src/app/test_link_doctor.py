@@ -402,6 +402,31 @@ def test_an_answer_from_before_the_loss_is_no_advice():
     assert doctor.code == "camera-silent"
 
 
+def test_nothing_to_choose_when_the_station_goes_there_by_itself():
+    """Bench 2.1.52: connection «WireGuard», the LAN used by itself, and the text still said «виберіть «Локальна мережа»»."""
+    doctor, monitor, connections, clock, _ = make("cloud")
+    connections.statuses["c1"].update(cloud={"state": "unavailable"}, local={"state": "available"})
+    auto, allowed, moving = [True], {"local": True}, [""]
+    connections.autoFor = lambda device_id: auto[0]
+    connections.linkPrefsFor = lambda device_id: {"allowed": allowed}
+    connections.switchingFor = lambda device_id: moving[0]
+    doctor.setActive(True)
+    monitor.lost = True
+
+    def text():
+        clock.now += 1
+        doctor.evaluate()
+        return doctor.text
+
+    assert text() == "Камера не відповідає через WireGuard"
+    allowed["local"] = False  # «Авто» may not take it: only the pilot can
+    assert "виберіть «" in text()
+    auto[0] = False
+    assert "виберіть «" in text()
+    moving[0] = "local"
+    assert "виберіть «" not in text()
+
+
 def test_local_chosen_but_the_camera_is_elsewhere_says_what_to_choose():
     """Owner 2026-12-11: Starlink BYPASS on — the router's LAN is gone, the camera answers over WireGuard. The station
     never switches the type (owner 2026-12-08); it says clearly what to choose."""

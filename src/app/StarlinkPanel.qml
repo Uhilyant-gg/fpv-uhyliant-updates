@@ -289,6 +289,7 @@ Item {
   titleName: "starlinkTitle"
   subtitle: root.sideName + root.modelName
   closeName: "closeStarlink"
+  pad: 12
   onCloseRequested: root.closeRequested()
  }
  // «Керування антеною» brought into view (the message «Starlink: потрібен перезапуск» was clicked).
@@ -330,12 +331,12 @@ Item {
     columns: content.cols
     columnSpacing: 10; rowSpacing: 10
     Layout.fillWidth: true
-    UnifiedChart { objectName: "starlinkChartQuality"; Layout.preferredWidth: 10; title: "Якість"; unit: "%"; values: root.qualityValues; lost: root.lostValues; threshold: 80; inverted: true; low: 0; high: 100; capacity: 180 }
-    UnifiedChart { objectName: "starlinkChartLatency"; Layout.preferredWidth: 10; title: "Затримка антени"; unit: "мс"; values: root.hist.latency || []; lost: root.lostValues; threshold: 60; low: 0; capacity: 180 }
+    UnifiedChart { id: qualityChart; statsBelow: qualityChart.crowded || latencyChart.crowded; objectName: "starlinkChartQuality"; Layout.preferredWidth: 10; title: "Якість"; unit: "%"; values: root.qualityValues; lost: root.lostValues; threshold: 80; inverted: true; low: 0; high: 100; capacity: 180 }
+    UnifiedChart { id: latencyChart; statsBelow: qualityChart.crowded || latencyChart.crowded; objectName: "starlinkChartLatency"; Layout.preferredWidth: 10; title: "Затримка антени"; unit: "мс"; values: root.hist.latency || []; lost: root.lostValues; threshold: 60; low: 0; capacity: 180 }
     // No threshold on the download: it is what is being received, little by nature (the video goes up).
-    UnifiedChart { objectName: "starlinkChartDown"; Layout.preferredWidth: 10; title: "Швидкість вниз"; unit: "Мбіт/с"; values: root.hist.down || []; lost: root.lostValues; low: 0; decimals: 1; capacity: 180 }
+    UnifiedChart { id: downChart; statsBelow: downChart.crowded || upChart.crowded; objectName: "starlinkChartDown"; Layout.preferredWidth: 10; title: "Швидкість вниз"; unit: "Мбіт/с"; values: root.hist.down || []; lost: root.lostValues; low: 0; decimals: 1; capacity: 180 }
     // The drone's upload carries the video: under 1 Мбіт/с the picture is weak. The PC's own dish sends only control.
-    UnifiedChart { objectName: "starlinkChartUp"; Layout.preferredWidth: 10; title: "Швидкість вгору"; unit: "Мбіт/с"; values: root.hist.up || []; lost: root.lostValues; threshold: root.sideName === "антена на дроні" ? 1 : NaN; inverted: true; low: 0; decimals: 1; capacity: 180 }
+    UnifiedChart { id: upChart; statsBelow: downChart.crowded || upChart.crowded; objectName: "starlinkChartUp"; Layout.preferredWidth: 10; title: "Швидкість вгору"; unit: "Мбіт/с"; values: root.hist.up || []; lost: root.lostValues; threshold: root.sideName === "антена на дроні" ? 1 : NaN; inverted: true; low: 0; decimals: 1; capacity: 180 }
    }
 
    GridLayout {
