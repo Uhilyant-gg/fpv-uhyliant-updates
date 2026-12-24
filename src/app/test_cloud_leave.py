@@ -31,11 +31,28 @@ class MemberHub:
     def own_key(self):
         return self.key
 
+    def direct_box(self):
+        import meet
+
+        return meet.hub_id_for(self.key, 'm' * 40)
+
+    def direct_proof(self):
+        from group_server import wg_node
+
+        return f'{wg_node(self.key)}.' + 'm' * 40  # which PC calls: its place and its mailbox secret
+
+    joined = False
+
     def connect_group(self, wg):
+        self.joined = True
         return True
+
+    def member_now(self):
+        return self.joined
 
     def leave_group_tunnel(self):
         self.left += 1
+        self.joined = False
 
 
 class Station:
@@ -51,6 +68,8 @@ class Station:
         self.group, self.hub = wg_runtime(folder, world.monkeypatch, self.account)
         if n:
             self.hub = self.group.wireguard_hub = MemberHub(n)
+        # the PC's own SSH key: with its mailbox it is what the station says of itself to its group
+        self.group.ssh_key = SimpleNamespace(public_line=lambda: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI' + 'K' * 43)
         self.group.cloud = CloudGroup(
             '',
             lambda: self.session,
@@ -101,6 +120,7 @@ class Station:
 @pytest.fixture
 def world(local_cloud, tmp_path, monkeypatch):
     client = GroupClient(local_cloud.url)
+    client.station = lambda: '0000000000.' + 'x' * 24  # a PC of the new kind (what it may read, the group decides)
     w = SimpleNamespace(url=local_cloud.url, folder=tmp_path, monkeypatch=monkeypatch, client=client, stations=[])
 
     def owner(name='a', callsign='Сокіл'):
@@ -120,7 +140,9 @@ def world(local_cloud, tmp_path, monkeypatch):
                 a.group.approve(request['requestId'])
             a.look()
 
-        s.group.cloud.joiner = lambda hub: CloudJoin(hub, s.group.cloud._client, lambda: s.session, approve)
+        s.group.cloud.joiner = lambda hub: CloudJoin(
+            hub, s.group.cloud._client, lambda: s.session, approve, station=s.group.cloud.this_station
+        )
         assert s.account.createAccount('member', callsign, name + '@example.com', '', a.group.inviteCode) == ''
         s.group.setUp(s.account.lastCreatedId, PASSWORD)
         assert s.account.server_info()['status'] == 'approved' and s.group.cloudRole == 'pilot'
@@ -130,7 +152,7 @@ def world(local_cloud, tmp_path, monkeypatch):
     def group_of(station, gid):
         """The group as this account sees it now, None when it is not in it."""
         try:
-            return client.read(station.session, gid)[1]
+            return station.group.cloud._client.read(station.session, gid)[1]  # as this PC: it says which one it is
         except cloud_api.CloudError as error:
             assert error.code == 'not found'
             return None
@@ -219,7 +241,11 @@ def test_the_owners_other_pc_never_calls_it_leaving(world):
     gid = a.gid
     second = Station(world, 'a2', a.session, 5)
     second.group.cloud.joiner = lambda hub: CloudJoin(
-        hub, second.group.cloud._client, lambda: a.session, lambda _seconds: a.look()
+        hub,
+        second.group.cloud._client,
+        lambda: a.session,
+        lambda _seconds: a.look(),
+        station=second.group.cloud.this_station,
     )
     assert second.account.createAccount('member', 'Сокіл', 'a@example.com', '', a.group.inviteCode) == ''
     second.group.setUp(second.account.lastCreatedId, PASSWORD)
@@ -308,6 +334,41 @@ def test_nothing_of_it_runs_in_flight(world):
     assert roles(world.group_of(a, gid)) == {'Сокіл': 'owner', 'Грім': 'pilot'}
 
 
+def test_a_pc_the_owner_took_off_leaves_the_group_by_itself_on_the_ground(world):
+    """The cloud's word is enough: its tunnel to the group goes down and the group's list leaves this PC; nothing is
+    said to the cloud (the account stays in the group). Never while it flies."""
+    from group_server import wg_node
+
+    a = world.owner()
+    b = world.member(a, 'b', 'Орел', 3)
+    gid, node = a.gid, wg_node(twh.key(3))
+    b.look()
+    assert b.hub.left == 0 and b.restarts == 0
+    # taken off while it flies: nothing on this PC changes until it has landed
+    b.account.setInFlight(True)
+    b.group.cloud._read_at = -1e9
+    world.client.act(a.session, gid, 'unstation', {'node': node, 'bar': True})
+    b.sent.clear()
+    b.look()
+    assert b.hub.left == 0 and b.hub.joined and b.group.cloud.group.get('members'), 'in flight: as it was'
+    assert 'забрав доступ у цього ПК' in b.group.cloud.message
+    b.account.setInFlight(False)
+    b.look()
+    assert b.hub.left == 1 and not b.hub.joined and b.restarts == 0, 'at the first read after the landing'
+    assert not b.group.cloud.group.get('members') and 'leave' not in b.sent
+    assert roles(world.group_of(a, gid)) == {'Сокіл': 'owner', 'Орел': 'pilot'}, 'the person is still a member'
+
+
+def test_a_removed_person_s_pc_leaves_by_itself_too(world):
+    a = world.owner()
+    b = world.member(a, 'b', 'Орел', 3)
+    gid = a.gid
+    b.look()
+    a.group.cloud.act('remove', {'account': b.me})
+    b.look()
+    assert b.hub.left == 1 and b.restarts == 1 and b.account.server_info().get('cloudGroup') != gid
+
+
 def on_a_local_server(station):
     """The station works on another server of the account now; the group's one is only in the list."""
     sid = station.account.activeId
@@ -371,8 +432,15 @@ def test_the_owner_takes_a_pcs_access_away_and_gives_it_back_with_nothing_typed_
     group = world.group_of(a, a.gid)
     assert [x['node'] for x in group['barred']] == [node], 'another person\'s PC: taken off for good'
     assert [(r['node'], r['barred']) for r in a.group.accessTaken] == [(node, True)]
+    assert b.hub.joined and b.group.cloud.group.get('members')
     b.look()
     assert b.group.cloud.message.startswith('Власник групи забрав доступ у цього ПК')
+    # … and it left by itself: its tunnel to the group is down, the group's list is off this PC; no new start, and
+    # the group stays among its servers (the owner may give the access back)
+    assert (b.hub.left, b.hub.joined, b.restarts) == (1, False, 0) and not b.group.cloud.group.get('members')
+    assert b.account.server_info().get('cloudGroup') == a.gid
+    b.look()
+    assert b.hub.left == 1, 'once'
     sent = len(b.sent)
     # that PC's program is started again: it says the same and asks nothing
     again = CloudGroup(
@@ -382,7 +450,7 @@ def test_the_owner_takes_a_pcs_access_away_and_gives_it_back_with_nothing_typed_
         run_async=False,
         client=GroupClient(world.url, b._transport),
     )
-    again.this_station = b.group._this_station
+    again.this_station, again.proof = b.group._this_station, b.group.cloud.proof
     again.link(b.gid)
     assert again.message.startswith('Власник групи забрав доступ у цього ПК') and len(b.sent) == sent
     # «Повернути доступ»: back in the group as it was, nothing typed on that PC
@@ -391,6 +459,7 @@ def test_the_owner_takes_a_pcs_access_away_and_gives_it_back_with_nothing_typed_
     b.look()
     again.refresh()
     assert b.group.cloud.message == '' and again.message == '' and len(b.sent) == sent
+    assert b.hub.joined and b.group.cloud.group.get('members'), 'the tunnel and the list are back by themselves'
     group = world.group_of(a, a.gid)
     assert group['barred'] == [] and node in [s['node'] for m in group['members'] for s in m['stations']]
     assert a.group.accessTaken == []

@@ -614,25 +614,6 @@ def test_a_pc_whose_access_was_taken_says_so_after_a_restart_and_comes_back_by_i
     assert flying.message.startswith('Власник групи забрав доступ в одного з ваших ПК')
 
 
-def test_the_pcs_the_direct_tunnels_wait_for_are_named(tmp_path):
-    one, two = station(1), station(2)
-    group = a_group(one, two)
-    client = FakeClient(group)
-    mine = cloud(tmp_path, client)
-    mine.link('g' * 32)
-    assert mine.direct_note() == '' and not any(s['old'] for s in mine.stations())
-    group['direct'] = {'ready': False, 'waits': [two['node']]}
-    mine.refresh()
-    assert [s['old'] for s in mine.stations()] == [False, True]
-    assert mine.direct_note() == 'Прямий зв’язок із камерами ввімкнеться, коли оновите станцію на: ' + two['name'] + '.'
-    group['direct'] = {'ready': False, 'waits': [group['hub']['node']]}
-    mine.refresh()
-    assert mine.direct_note().endswith('на: ПК групи.')
-    group['direct'] = {'ready': True, 'waits': []}
-    mine.refresh()
-    assert mine.direct_note() == ''
-
-
 def test_only_the_owner_is_told_and_a_waiting_pc_is_said_on_both_sides(tmp_path):
     one = station(1)
     group = a_group(one)

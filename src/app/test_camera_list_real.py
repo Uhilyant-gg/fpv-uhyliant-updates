@@ -67,6 +67,12 @@ class RealCamera:
         for name, text in stubs.items():
             (folder / 'bin' / name).write_text(text, newline='\n')
             (folder / 'bin' / name).chmod(0o755)
+        # two open SSH sessions beside the listener (uhkeys hangup: UH_PIDOF, UH_KILL)
+        (folder / 'var/run/dropbear.pid').write_text('100\n')
+        (folder / 'bin/pids').write_text('#!/bin/sh\necho 100 200 201\n', newline='\n')
+        (folder / 'bin/hang').write_text(f'#!/bin/sh\necho "$1" >>"{folder}/closed"\n', newline='\n')
+        for name in ('pids', 'hang'):
+            (folder / 'bin' / name).chmod(0o755)
         (folder / 'etc/uhyliant/wg.key').write_text('private\n')
         (folder / 'boot_id').write_text('boot-1\n')
         self.sh = os.environ.get('UHWG_SH', 'sh').split()
@@ -85,7 +91,20 @@ class RealCamera:
         env['PATH'] = f'{self.root / "bin"}{os.pathsep}{os.environ["PATH"]}'
         env['UHWG_KEYS'] = f'{" ".join(self.sh)} {self.fw.UHKEYS}'
         env['UHWG_CLOCK'] = str(self.root / 'clock')
+        env['UH_PIDOF'], env['UH_KILL'] = str(self.root / 'bin/pids'), str(self.root / 'bin/hang')
         return env
+
+    def closed(self):
+        """The SSH sessions the camera closed (their process numbers)."""
+        try:
+            return sorted(set((self.root / 'closed').read_text().split()))
+        except OSError:
+            return []
+
+    def alive(self, key):
+        """That station's bytes come through its tunnel end now (the stand-in kernel's counter)."""
+        self.bytes = getattr(self, 'bytes', 1000) + 100
+        (self.root / 'strx').write_text(f'{key} {self.bytes}\n')
 
     def uhwg(self, *args, stdin=''):
         command = [*self.sh, str(self.fw.UHWG), *args]
@@ -228,6 +247,7 @@ def world(local_cloud, tmp_path):
         'owner': new_account(client, local_cloud, 'owner@example.com'),
         'pilot': new_account(client, local_cloud, 'pilot@example.com'),
     }
+    client.station = lambda: f'{HUB}.{SECRET["owner"]}'
     made = client.create(sessions['owner'], 'Двоє', 'Сокіл')
     gid = made['id']
     box = {who: meet.hub_id_for(WG[who], SECRET[who]) for who in WG}
@@ -241,7 +261,9 @@ def world(local_cloud, tmp_path):
     }
     client.act(sessions['owner'], gid, 'hub', dict(said, v='2.2.0'))
     mate = {'node': MATE, 'wgKey': WG['pilot'], 'name': 'Ноут', 'v': '2.2.0', 'ssh': SSH['pilot'], 'meet': box['pilot']}
-    client.join(sessions['pilot'], made['code'], 'Грім', mate)
+    mates = GroupClient(local_cloud.url)  # each PC says which one it is (its place and its mailbox secret)
+    mates.station = lambda: f'{MATE}.{SECRET["pilot"]}'
+    mates.join(sessions['pilot'], made['code'], 'Грім', mate)
     client.act(sessions['owner'], gid, 'decide', {'account': sessions['pilot'].token.split('.')[0], 'approve': True})
     world = SimpleNamespace(url=local_cloud.url, sessions=sessions, gid=gid, client=client, fw=fw)
     world.camera = RealCamera(fw, tmp_path / 'camera', local_cloud.url)
@@ -267,7 +289,6 @@ def bound(world):
 
 def test_the_group_pc_prepares_its_camera_and_the_member_pc_gets_in(world):
     camera = world.camera
-    assert world.owner.group()['direct'] == {'ready': True, 'waits': []}
     noted = bound(world)
     assert noted['stations'] == 1 and noted['kept'] is True
     assert camera.status()['pending'] == 'no' and camera.remade() == 0, 'the link it was written over stayed up'
@@ -327,6 +348,70 @@ def test_the_only_member_pc_is_taken_off_by_the_camera_itself(world):
     wrote = len([c for c in camera.ran if c.endswith(' apply')])
     assert world.mate.write(camera)['state'] in ('wait', 'not-listed')
     assert len([c for c in camera.ran if c.endswith(' apply')]) == wrote
+
+
+def test_taken_off_while_connected_is_gone_within_one_look_and_its_open_session_is_closed(world):
+    """The promise: seconds, not minutes. The removed PC is connected, so the camera looks into its mailbox every
+    10 s; the cloud marked it «ask now» at the removal."""
+    camera = world.camera
+    bound(world)
+    for _ in range(25):  # the calm state: connected, on the ground
+        camera.alive(WG['pilot'])
+        camera.turn()
+    assert camera.peers() == {WG['pilot']} and camera.closed() == []
+    world.take_off()
+    took = None
+    for second in range(1, 31):
+        camera.alive(WG['pilot'])
+        camera.turn()
+        if not camera.peers():
+            took = second
+            break
+    assert took is not None and took <= 16, took  # one look hears «ask», the next one asks who goes
+    assert camera.logins() == [HUB] and camera.closed() == ['200', '201'], 'its key, and the sessions that were open'
+    assert camera.status()['renew'] == 'yes'
+
+
+def test_taken_off_while_armed_and_connected_nothing_is_touched_until_the_landing(world):
+    camera = world.camera
+    bound(world)
+    camera.armed = True
+    camera.turn(2)
+    world.take_off()
+    for _ in range(140):
+        camera.alive(WG['pilot'])
+        camera.turn()
+    assert camera.peers() == {WG['pilot']} and camera.logins() == sorted([HUB, MATE]) and camera.closed() == []
+    assert world.said()['fly'] is True, (world.said(), camera.uhwg('status').stdout, world.owner.group().get('removed'))
+    camera.armed = False
+    took = None
+    for second in range(1, 200):
+        camera.alive(WG['pilot'])
+        camera.turn()
+        if not camera.peers():
+            took = second
+            break
+    assert took is not None and took <= 16, (took, camera.uhwg('status').stdout, (camera.root / 'var/run').glob('*'))
+    assert camera.logins() == [HUB] and camera.closed() == ['200', '201']
+
+
+def test_a_key_with_no_stations_name_goes_from_the_groups_camera_on_the_ground_only(world):
+    camera = world.camera
+    bound(world)
+    keys = camera.root / 'etc/uhyliant/station_keys'
+    keys.write_text(keys.read_text() + 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIold stationkey\n')
+    camera.armed = True
+    camera.turn(2)
+    camera.jump(125)
+    camera.turn(3)
+    assert 'stationkey' in keys.read_text() and camera.closed() == [], 'armed: nothing is touched'
+    camera.armed = False
+    camera.turn(14)
+    assert 'stationkey' not in keys.read_text() and camera.logins() == sorted([HUB, MATE])
+    assert camera.peers() == {WG['pilot']}, 'nobody was taken away'
+    camera.jump(125)
+    camera.turn(3)
+    assert world.said()['old'] == 0
 
 
 def test_taken_off_while_the_drone_is_flown_goes_after_the_landing(world):

@@ -264,6 +264,7 @@ def build(rt):
         access_sig=lambda device_id: group.camera_access_sig(device_id),
     )
     group.access_notes = camera_prepare.access_notes
+    group.cloud.left.connect(camera_prepare.hurry)  # a station left the group: its cameras are told at once
     camera_prepare.stationAdded.connect(lambda _device_id, _who: group.changed.emit())
     connections.changed.connect(camera_prepare.look)
     rt.account.changed.connect(camera_prepare.look)  # «Вийти»: a camera that restarted in flight is checked now
@@ -582,6 +583,7 @@ def build(rt):
         vault=WindowsCredentialSecretStore(),
     )
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
+    camera_agent.station_node = camera_prepare.own_node  # the name a camera takes this station away by
     # One pilot among the group's stations: only it gets the camera's video; the others see «Керує станція X».
     connections.video_owner = camera_agent.video_mine
     # The camera's video paused on the home screen (camera_agent.pause_video): its chips stay green meanwhile.

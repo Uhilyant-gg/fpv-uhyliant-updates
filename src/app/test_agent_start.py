@@ -30,7 +30,7 @@ def agent_binary(tmp_path_factory, agent_cc):
 class Camera:
     """One agent on a pty that plays the flight controller."""
 
-    def __init__(self, tmp_path, binary, protocol="MSP", start=True, control=False):
+    def __init__(self, tmp_path, binary, protocol="MSP", start=True, control=False, node=""):
         self.tmp, self.binary = tmp_path, binary
         import termios  # Linux only, as the agent itself
 
@@ -41,7 +41,16 @@ class Camera:
         self.heard = tmp_path / "heard"
         link = {"port": path, "baud": 115200, "protocol": protocol}
         conf = ca.config_text(
-            link, KEY, "stop", [], control=control, switchable=True, owner_id=PILOT_ID, name="pilot", start=start
+            link,
+            KEY,
+            "stop",
+            [],
+            control=control,
+            switchable=True,
+            owner_id=PILOT_ID,
+            name="pilot",
+            start=start,
+            node=node,
         )
         conf = conf.replace(f"udp={ca.UDP_PORT}", f"udp={self.port}")
         conf += f"keys={self.keys}\narmed={self.armed}\nheard={self.heard}\ntakeover_ms=1000\n"
@@ -95,9 +104,9 @@ class Camera:
         assert hello and hello["start"], "the agent names its start to a station that said start=1"
         return ca.start_key(key, hello["start"])
 
-    def join(self, station=READER_ID, key=READER_KEY, start=True):
+    def join(self, station=READER_ID, key=READER_KEY, start=True, node=""):
         self.keys.mkdir(exist_ok=True)
-        text = f"id={station}\nkey={key.hex()}\nname=reader\n" + ("start=1\n" if start else "")
+        text = f"id={station}\nkey={key.hex()}\nname=reader\n" + ("start=1\n" if start else "") + ca.node_line(node)
         (self.keys / (station + ".tmp")).write_text(text)
         os.replace(self.keys / (station + ".tmp"), self.keys / station)
         assert wait_until(lambda: not (self.keys / station).exists(), 3), "the agent took the key file"
@@ -346,6 +355,43 @@ def test_the_pilot_is_forgotten_on_the_ground_and_a_reader_may_take_the_drone_at
     cam.seq += 1
     cam.sock.sendto(ca.build_claim(cam.seq, ca.TAKE_KIND, reader), cam.addr)
     assert wait_until(lambda: (cam.ask(reader) or {}).get("slots", {}).get("pilot", {}).get("id") == READER_ID, 3)
+
+
+def test_the_camera_names_a_station_by_its_place_in_the_group_not_by_its_own_id(camera):
+    """The camera takes a station away by its place in the group («gone=<node>», uhwg take_away); the station's own
+    id on the agent is another one. A station that said its place is forgotten by it: a reader, then the pilot."""
+    pilot_node, reader_node = "1111aaaa11", "2222bbbb22"
+    cam = camera(node=pilot_node)
+    pilot = cam.session()
+    cam.join(node=reader_node)
+    reader = cam.session(READER_KEY)
+    assert cam.ask(reader) is not None
+    cam.forget(reader_node)
+    assert wait_until(lambda: not (cam.keys / ("gone-" + reader_node)).exists(), 3)
+    assert cam.ask(reader) is None and cam.ask(READER_KEY) is None
+    assert cam.ask(pilot)["slots"]["pilot"]["id"] == PILOT_ID
+    cam.ask(pilot, fc_data=True)
+    cam.fc_says(msp_status(True))
+    assert wait_until(lambda: (cam.ask(pilot, fc_data=True) or {}).get("fcArmed") is True, 3)
+    cam.forget(pilot_node)
+    for _ in range(6):  # armed: the pilot stays, whatever name it is asked by
+        cam.fc_says(msp_status(True))
+        assert cam.ask(pilot, fc_data=True) is not None
+        time.sleep(0.25)
+    assert (cam.keys / ("gone-" + pilot_node)).exists(), "kept for after the landing"
+    cam.fc_says(msp_status(False))
+    assert wait_until(lambda: cam.ask(pilot, fc_data=True) is None, 4)
+    assert not (cam.keys / ("gone-" + pilot_node)).exists()
+
+
+def test_the_station_says_its_place_in_the_group_to_the_agent():
+    link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}
+    said = ca.config_text(link, KEY, "stop", [], owner_id="ab" * 8, name="pc", node="1111aaaa11")
+    assert "node=1111aaaa11" in said.splitlines() and "id=" + "ab" * 8 in said.splitlines()
+    assert "node=" not in ca.config_text(link, KEY, "stop", [], owner_id="ab" * 8, name="pc"), "in no group: no line"
+    assert "node=" not in ca.config_text(link, KEY, "stop", [], owner_id="ab" * 8, name="pc", node="x; rm -rf /")
+    assert "node=1111aaaa11" in ca.join_command("ab" * 8, KEY, "pc", node="1111aaaa11")
+    assert "node=1111aaaa11" in ca.boot_text(link, KEY, None, "pc", owner_id="ab" * 8, name="pc", node="1111aaaa11")
 
 
 def test_the_pilot_is_never_forgotten_while_the_drone_is_armed(camera):

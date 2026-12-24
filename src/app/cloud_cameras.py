@@ -318,29 +318,25 @@ class CloudCameras(QObject):
             if camera_peers.knows_direct(s)
         )
         hub = group.get('hub') or {}
-        whole = [gid, camera_peers.direct_ready(group), said, hub.get('node'), hub.get('ssh')]
+        whole = [gid, said, hub.get('node'), hub.get('ssh')]
         whole += [cloud.get('id'), cloud.get('meet'), cloud.get('wg'), cloud.get('address')]
         return hashlib.sha256(json.dumps(whole, sort_keys=True).encode('utf-8')).hexdigest()[:16]
 
     def access_for(self, device_id, camera_key, box, renew=False, new_word=True) -> dict:
         """What this station writes onto the camera now: {state, stations, hub, word, address, names, ownN}.
-        renew: the camera makes its mailbox secret anew with the next word (somebody was taken off it); new_word=False: no
-        new word now (the camera has not reached the cloud since the last one). ownN: which of its addresses the group
-        gave this station (None: the first, as ever).
+                renew: the camera makes its mailbox secret anew with the next word (somebody was taken off it); new_word=False: no
+                new word now (the camera has not reached the cloud since the last one). ownN: which of its addresses the group
+                gave this station (None: the first, as ever).
 
-        state: «ok» (the cloud's list for a camera of the group), «alone» (in no group: this station is added to what
-        the camera has), «wait» (not every station of the group knows the direct tunnels yet, or the cloud did not
-        answer: nothing is written). word: the cloud's one-time word for a camera of THIS account that the cloud has
-        not heard from itself yet (it then says the word in its next look, and only so do its key and mailbox get into
-        the group). address: the camera's own direct address as the group has it ('' = by the rule). names: {node:
-        «call sign · PC»} for what is said to the pilot."""
-        import camera_peers
+                state: «ok» (the cloud's list for a camera of the group), «alone» (in no group: this station is added to what
+        the camera has), «wait» (the cloud did not answer, or the camera cannot be told: nothing is written). word: the cloud's one-time word for a camera of THIS account that the cloud has
+                not heard from itself yet (it then says the word in its next look, and only so do its key and mailbox get into
+                the group). address: the camera's own direct address as the group has it ('' = by the rule). names: {node:
+                «call sign · PC»} for what is said to the pilot."""
 
         group, gid = self._group.group, self._group.gid
         if not gid or not group.get('me'):
             return {'state': 'alone'}
-        if not camera_peers.direct_ready(group):
-            return {'state': 'wait'}
         item = next((x for x in self._devices.items if x.get('id') == device_id), None)
         keys = camera_hashes(item)[:8] if item else []
         if not keys:

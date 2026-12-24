@@ -31,7 +31,7 @@ const source = database(mod, { ...mail, BACKUP_KEY: workerKey(key), BACKUP_TOKEN
 const here = await listen(mod, source);
 
 async function call(server, method, path, body, token) {
-  const headers = { "x-uh-api": "3", ...(token ? { authorization: "Bearer " + token } : {}) };
+  const headers = { "x-uh-api": "3", "x-uh-station": "0000000000." + "x".repeat(24), ...(token ? { authorization: "Bearer " + token } : {}) };
   const response = await real(server.url + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, ...(await response.json()) };
 }
@@ -211,7 +211,7 @@ const data = await get("/v1/data?since=1", again.session, there);
 assert.deepEqual(data.data, document, "the account's data, camera passwords included");
 assert.equal(data.version, 1000001, "a version no station has seen");
 assert.deepEqual((await get("/v1/group/mine", again.session, there)).groups, [{ id: gid, name: "Альфа", role: "owner" }]);
-const group = (await get("/v1/group/" + gid, again.session, there)).group;
+const group = (await target.GROUPS.get(target.GROUPS.idFromName("g:" + gid)).read(again.session.split(".")[0], -1)).body.group;
 assert.deepEqual(group.members.map((m) => m.role).sort(), ["owner", "pilot", "pilot"]);
 assert.equal(group.cameras.length, 2);
 assert.equal(group.code, code);

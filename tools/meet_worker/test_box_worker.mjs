@@ -24,7 +24,7 @@ Date.now = () => clock;
 const later = (s) => (clock += s * 1000);
 
 async function call(method, path, body, token) {
-  const headers = { "cf-connecting-ip": caller, "x-uh-api": "3", ...(token ? { authorization: "Bearer " + token } : {}) };
+  const headers = { "cf-connecting-ip": caller, "x-uh-api": "3", "x-uh-station": "0000000000." + "x".repeat(24), ...(token ? { authorization: "Bearer " + token } : {}) };
   const response = await mod.default.fetch(
     new Request("https://m" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
     env,
@@ -53,7 +53,8 @@ async function account(email, n) {
   assert.equal(made.status, 200);
   return made.session;
 }
-const group = async (id, token) => (await get("/v1/group/" + id, token)).group;
+// what the account sees of the group: the Worker's own read (the same view; over the API a station proves itself)
+const group = async (id, token) => (await env.GROUPS.get(env.GROUPS.idFromName("g:" + id)).read(token.split(".")[0], -1)).body.group;
 
 // --- an id that proves itself ---------------------------------------------------------------------------------
 const A = device(1), B = device(2), C = device(3);
@@ -347,6 +348,27 @@ await look(cam4, { have: [node(70)], keys: [], old: 2 });
 assert.equal((await said4()).old, 2);
 assert.equal((await look(cam4, { have: [node(70)], old: 65 })).status, 400);
 assert.equal((await look(cam4, { have: [node(70)], fly: "yes" })).status, 400);
+// A station leaves the group in any way: the group's cameras are told to ask at once who goes. The mark stays until
+// the camera says what it holds; a look that says it is answered at once and needs no mark.
+later(5);
+assert.equal((await look(cam4)).ask, undefined, "nothing to ask about");
+await post(`/v1/group/${g4.id}/allow`, { node: node(71), approve: true }, solo);
+assert.equal((await look(cam4)).ask, undefined, "somebody came: nobody goes");
+assert.equal((await post(`/v1/group/${g4.id}/unstation`, { node: node(71), bar: true }, solo)).status, 200);
+later(3);
+assert.equal((await look(cam4)).ask, true);
+assert.equal((await look(cam4)).ask, true, "until it is answered");
+seen = await look(cam4, { have: two, keys: two });
+assert.deepEqual([seen.ask, seen.gone], [undefined, [node(71)]]);
+assert.equal((await look(cam4)).ask, undefined);
+// … also when the person himself is taken out, and when he leaves.
+await post(`/v1/group/${g4.id}/allow`, { node: node(71), approve: true }, solo);
+assert.equal((await post(`/v1/group/${g4.id}/remove`, { account: idOf(mate) }, solo)).status, 200);
+later(3);
+assert.equal((await look(cam4)).ask, true);
+await look(cam4, { have: [node(70)], keys: [node(70)] });
+// A mailbox nobody ever looked into is not made by the mark.
+assert.equal((await look(device(69))).ask, undefined);
 // A camera with no server and one station: that one never goes (nobody could come in any more).
 const g5 = await post("/v1/group/create", { name: "Без сервера", callsign: "Сам" }, solo);
 await post("/v1/group/join", { code: g5.code, callsign: "Друг", station: { node: node(71), wgKey: key(71), name: "Ноут" } }, mate);

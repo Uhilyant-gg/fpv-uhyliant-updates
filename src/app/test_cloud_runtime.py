@@ -606,10 +606,20 @@ def in_the_group(pcs, monkeypatch):
     two.use()
     two.cloud.signIn(EMAIL, PASSWORD)
     two.boot()
+    import meet
+
     client, session = GroupClient(pcs.cloud.url), one.cloud.current_session()
+    # the test's own calls come as the first PC: the cloud gives a group only to a station that says which one it is
+    secret = "s" * 40
+    client.station = lambda: f"{wg_node(twh.key(1))}.{secret}"
     gid = client.create(session, "Альфа", "Сокіл")["id"]
     for n in (1, 2):
-        client.act(session, gid, "station", {"node": wg_node(twh.key(n)), "wgKey": twh.key(n), "name": "ПК %d" % n})
+        said = {"node": wg_node(twh.key(n)), "wgKey": twh.key(n), "name": "ПК %d" % n}
+        if n == 1:
+            said.update(
+                ssh="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "K" * 43, meet=meet.hub_id_for(twh.key(1), secret)
+            )
+        client.act(session, gid, "station", said)
     hub = {"node": wg_node(twh.key(9)), "key": twh.key(9), "endpoints": ["203.0.113.5:51847"], "addresses": {}}
     client.act(session, gid, "hub", hub)
 

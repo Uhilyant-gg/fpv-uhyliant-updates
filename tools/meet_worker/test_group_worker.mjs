@@ -19,8 +19,11 @@ const env = {
 };
 let caller = "1.1.1.1";
 // pc: which PC of the account calls, «<node>.<its mailbox secret>» (a station that knows the direct tunnels)
+// a header that names no station of any group: a PC on a version with the tunnels that has said nothing yet
+const NOBODY = "0000000000." + "x".repeat(24);
+// pc null: no header at all (a station from before the tunnels)
 async function call(method, path, body, token, pc) {
-  const headers = { "cf-connecting-ip": caller, "x-uh-api": "3", ...(token ? { authorization: "Bearer " + token } : {}), ...(pc ? { "x-uh-station": pc } : {}) };
+  const headers = { "cf-connecting-ip": caller, "x-uh-api": "3", ...(token ? { authorization: "Bearer " + token } : {}), ...(pc === null ? {} : { "x-uh-station": pc || NOBODY }) };
   const response = await mod.default.fetch(
     new Request("https://m" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
     env,
@@ -40,7 +43,10 @@ const idOf = (session) => session.split(".")[0];
 const camera = (name) => createHash("sha256").update("uh-device\n" + name).digest("hex");
 const key = (n) => Buffer.alloc(32, n).toString("base64");
 const node = (n) => createHash("sha256").update(key(n)).digest("hex").slice(0, 10); // group_server.wg_node
-const group = async (id, token, pc) => (await get("/v1/group/" + id, token, pc)).group;
+// what the account sees of the group (the Worker's own read: the same view, no station asked for) and, `overApi`, what a
+// PC is told over the API
+const group = async (id, token) => (await env.GROUPS.get(env.GROUPS.idFromName("g:" + id)).read(idOf(token), -1)).body.group;
+const overApi = async (id, token, pc) => (await get("/v1/group/" + id, token, pc)).group;
 const sha = (text) => createHash("sha256").update(text).digest("hex");
 const secret = (n) => "secret-of-station-" + String(n).padStart(4, "0");
 const box = (n) => sha("uh-meet-hub-2\n" + secret(n) + "\n" + key(n)).slice(0, 32); // box.js idFor
@@ -133,7 +139,9 @@ assert.equal(g.hub.endpoints[0], "1.2.3.4:51847");
 assert.equal((await post(`/v1/group/${gid}/hub`, { node: node(8), key: key(8) }, pilot)).status, 403);
 
 // Nothing new since this version: no group in the answer.
-const since = await get(`/v1/group/${gid}?since=${g.version}`, pilot);
+assert.equal((await post(`/v1/group/${gid}/station`, told(3), pilot, pcOf(3))).status, 200);
+g = await group(gid, pilot);
+const since = await get(`/v1/group/${gid}?since=${g.version}`, pilot, pcOf(3));
 assert.equal(since.group, null);
 assert.equal(since.version, g.version);
 
@@ -214,8 +222,8 @@ assert.equal((await post("/v1/group/join", { code: fresh.code, station: off }, p
 // that does not prove its station reads nothing, and is told where that PC stands.
 assert.equal((await post(`/v1/group/${gid}/station`, told(3), pilot)).status, 200);
 assert.equal((await group(gid, pilot, pcOf(3))).barred.length, 0, "a member is not shown it");
-let shut = await get("/v1/group/" + gid, pilot);
-assert.deepEqual([shut.status, shut.error, shut.state, shut.group], [403, "barred", "barred", undefined]);
+let shut = await get("/v1/group/" + gid, pilot, null);
+assert.deepEqual([shut.status, shut.error, shut.group], [403, "update", undefined], "a station from before the tunnels");
 assert.equal((await get("/v1/group/" + gid, pilot, pcOf(4))).state, "barred");
 assert.equal((await get("/v1/group/" + gid, pilot, node(3) + "." + secret(4))).status, 403, "another PC's place with a wrong secret");
 assert.equal((await get("/v1/group/" + gid, pilot, pcOf(6))).state, "held");
@@ -580,12 +588,11 @@ assert.deepEqual(Object.keys(g.data).sort(), ["passwords", "settings"]);
 const quietData = g.version;
 await post(`/v1/group/${t6.id}/data`, { kind: "settings", value: { presets: [1, 2] } }, e, pcOf(32));
 assert.equal((await group(t6.id, e, pcOf(32))).version, quietData, "the same again costs no write");
-assert.deepEqual((await group(t6.id, f, pcOf(34))).data, {}, "a PC that is not a station of the group");
-assert.deepEqual((await group(t6.id, f)).data, {});
+assert.equal((await get("/v1/group/" + t6.id, f, pcOf(34))).group, undefined, "a PC that is not a station of the group reads nothing");
 // The group server's own PC proves itself by the mailbox it said with the hub.
-assert.deepEqual((await group(t6.id, e, pcOf(31))).data.settings.value, { presets: [1, 2] }, "it has a station entry of its own here");
+assert.deepEqual((await overApi(t6.id, e, pcOf(31))).data.settings.value, { presets: [1, 2] }, "it has a station entry of its own here");
 
-// --- are the direct tunnels in use: only when no station of an older kind is at work in the group -----------------
+// --- every read of a group is a station's own: it proves itself by the mailbox it said ----------------------------
 const realNow = Date.now;
 let clock = realNow();
 Date.now = () => clock;
@@ -595,50 +602,53 @@ const hub7 = { node: node(41), key: key(41), endpoints: ["1.2.3.4:51847"] };
 await post(`/v1/group/${t7.id}/hub`, { ...hub7, ssh: ssh(41), meet: box(41), v: "2.1.51" }, e);
 await post("/v1/group/join", { code: t7.code, callsign: "Ф", station: full(43) }, f);
 await post(`/v1/group/${t7.id}/decide`, { account: idOf(f), approve: true }, e);
-const direct = async (pc = pcOf(43)) => (await group(t7.id, f, pc)).direct;
-assert.deepEqual(await direct(), { ready: true, waits: [] });
-// A PC that joined long ago and never said it knows them, switched off: nobody waits for it.
+const read7 = async (token, pc) => {
+  const r = await get("/v1/group/" + t7.id, token, pc);
+  return [r.status, r.error, r.state, Boolean(r.group)];
+};
+assert.deepEqual(await read7(f, pcOf(43)), [200, undefined, undefined, true], "it said its mailbox when it joined");
+assert.deepEqual(await read7(e, pcOf(41)), [200, undefined, undefined, true], "the group's server");
+assert.equal((await get("/v1/group/" + t7.id, f, pcOf(43))).group.direct, undefined, "no older kind of station to wait for");
+// A station from before the tunnels (no word of its own at all): it reads nothing and changes nothing; it may leave.
+assert.deepEqual(await read7(f, null), [403, "update", undefined, false]);
+assert.deepEqual(await read7(e, null), [403, "update", undefined, false], "the owner's too");
+assert.equal((await post(`/v1/group/${t7.id}/me`, { callsign: "Х" }, f, null)).error, "update");
+assert.equal((await post("/v1/group/join", { code: t7.code, callsign: "Ж" }, stranger, null)).error, "update");
+assert.equal((await get("/v1/group/mine", f, null)).status, 200, "the list of one's groups is the account's own");
+// A PC that was in the group before its update: its entry has no mailbox yet. It says it once, and reads.
 await post(`/v1/group/${t7.id}/station`, at(44, "Старий"), f);
-assert.deepEqual(await direct(), { ready: true, waits: [] });
-// …it is at work (its account reads the group with no station's word): everybody waits for it, at once.
-const seenBy = (await group(t7.id, e, pcOf(41))).version;
-assert.equal((await get("/v1/group/" + t7.id, f)).status, 200);
-assert.deepEqual(await direct(), { ready: false, waits: [node(44)] });
-assert.ok((await group(t7.id, e, pcOf(41))).version > seenBy, "the others read it again");
-// Used every day, whenever it joined: it stays waited for. Silent for 14 days: not any more.
-later(13 * 24 * 3600);
-assert.equal((await direct()).ready, false);
-await get("/v1/group/" + t7.id, f);
-later(13 * 24 * 3600);
-assert.equal((await direct()).ready, false);
-later(2 * 24 * 3600);
-assert.deepEqual(await direct(), { ready: true, waits: [] });
-// It is updated: it says everything and reads as itself.
-await post(`/v1/group/${t7.id}/station`, full(44), f);
-assert.deepEqual(await direct(pcOf(44)), { ready: true, waits: [] });
-// One of an account's two PCs is put back to the older version while the other works on: it stops saying which PC it
-// is, the account's reads without a word go on: waited for within hours, not days.
-for (let hour = 0; hour < 4; hour += 1) {
-  later(3600);
-  await get("/v1/group/" + t7.id, f);
-  await direct(pcOf(43));
-}
-assert.deepEqual(await direct(), { ready: false, waits: [node(44)] });
-// Both PCs of an account at work, one of them without an entry in the group (so nothing to wait for): no flicker.
-later(3600);
-await direct(pcOf(44));
-assert.deepEqual(await direct(), { ready: true, waits: [] }, "it reads as itself again");
-// The group's server that never said it knows them and is never switched on again does not hold the group for ever.
+assert.deepEqual(await read7(f, pcOf(44)), [403, "station", "new", false]);
+assert.equal((await post(`/v1/group/${t7.id}/station`, { ...full(44), known: true }, f, pcOf(44))).status, 200);
+assert.deepEqual(await read7(f, pcOf(44)), [200, undefined, undefined, true], "back by itself, nothing typed");
+// A wrong secret for a PC's place, a PC that is not in the group.
+assert.deepEqual(await read7(f, node(44) + "." + secret(43)), [403, "station", "other", false]);
+assert.deepEqual(await read7(f, pcOf(45)), [403, "station", "none", false]);
+// Said once, a station's mailbox and SSH key change only by its own proven word: not by another PC of the account.
+await post(`/v1/group/${t7.id}/station`, { ...full(44), ssh: ssh(99), meet: box(99) }, f, pcOf(43));
+let st44 = (await group(t7.id, f)).members.find((m) => m.id === idOf(f)).stations.find((x) => x.node === node(44));
+assert.deepEqual([st44.ssh, st44.meet], [ssh(44), box(44)]);
+await post(`/v1/group/${t7.id}/station`, { ...full(44), ssh: ssh(98) }, f, pcOf(44));
+st44 = (await group(t7.id, f)).members.find((m) => m.id === idOf(f)).stations.find((x) => x.node === node(44));
+assert.equal(st44.ssh, ssh(98), "its own word");
+// … and the group server's the same way.
+await post(`/v1/group/${t7.id}/hub`, { ...hub7, ssh: ssh(97), meet: box(97) }, e, pcOf(43));
+assert.deepEqual([(await group(t7.id, e)).hub.ssh, (await group(t7.id, e)).hub.meet], [ssh(41), box(41)]);
+// An account one of whose PCs the owner took off: its PC that says its mailbox for the first time waits for him.
+await post(`/v1/group/${t7.id}/station`, at(46, "Третій"), f);
+assert.equal((await post(`/v1/group/${t7.id}/unstation`, { node: node(43), bar: true }, e)).status, 200);
+assert.deepEqual(await read7(f, pcOf(43)), [403, "barred", "barred", false]);
+assert.deepEqual(await read7(f, pcOf(46)), [403, "barred", "held", false]);
+assert.equal((await post(`/v1/group/${t7.id}/station`, { ...full(46), known: true }, f, pcOf(46))).pending, true);
+assert.deepEqual(await read7(f, pcOf(46)), [403, "barred", "waiting", false]);
+assert.deepEqual(await read7(f, pcOf(44)), [200, undefined, undefined, true], "his PC that had said it is not touched");
+assert.equal((await post(`/v1/group/${t7.id}/allow`, { node: node(46), approve: true }, e)).status, 200);
+assert.deepEqual(await read7(f, pcOf(46)), [200, undefined, undefined, true]);
+// The group's server that never said its mailbox: the same.
 const t8 = await post("/v1/group/create", { name: "Дев’ята", callsign: "Е" }, e);
 await post(`/v1/group/${t8.id}/hub`, { node: node(51), key: key(51), endpoints: ["1.2.3.4:51847"] }, e);
 await post("/v1/group/join", { code: t8.code, callsign: "Ф", station: full(53) }, f);
 await post(`/v1/group/${t8.id}/decide`, { account: idOf(f), approve: true }, e);
-const direct8 = async () => (await group(t8.id, f, pcOf(53))).direct;
-assert.deepEqual(await direct8(), { ready: true, waits: [] });
-await get("/v1/group/" + t8.id, e); // it is on, an older version
-assert.deepEqual(await direct8(), { ready: false, waits: [node(51)] });
-later(15 * 24 * 3600);
-assert.deepEqual(await direct8(), { ready: true, waits: [] });
+assert.equal((await get("/v1/group/" + t8.id, e, node(51) + "." + secret(51))).state, "new");
 assert.equal((await post(`/v1/group/${t8.id}/camera`, { camera: camera("t8"), name: "Д" }, f)).status, 200);
 assert.equal((await post(`/v1/group/${t8.id}/access`, { camera: camera("t8") }, f, pcOf(53))).hub, null);
 // A server that is on and waits for a landing says the generation it has seen.

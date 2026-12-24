@@ -74,7 +74,7 @@ const box = (env, id) => env.WHERE.get(env.WHERE.idFromName("box:" + id));
 // --- inside one box (methods of worker.js Where call these with the object itself) ---------------------------
 
 // The owner looks: → {letters, push: [ids to write a letter to], cam} or null (too often).
-export async function boxLook(self, { want, print, write }) {
+export async function boxLook(self, { want, print, write, said }) {
   const own = String((self.ctx.id && self.ctx.id.name) || "").slice(4); // «box:<id>»
   if (want) want = want.filter((id) => id !== own);
   const minute = Math.floor(Date.now() / 60000);
@@ -120,7 +120,13 @@ export async function boxLook(self, { want, print, write }) {
     await self.ctx.storage.put("b", { want, sent, al });
     await self.keepName();
   }
-  return { letters, push, cam: (await self.ctx.storage.get("cam")) || null };
+  // said: this look says what the owner holds, so the question «ask now» is answered by it
+  let ask = Boolean(await self.ctx.storage.get("ask"));
+  if (ask && said) {
+    await self.ctx.storage.delete("ask");
+    ask = false;
+  }
+  return { letters, push, ask, cam: (await self.ctx.storage.get("cam")) || null };
 }
 
 // The box's alarm (worker.js Where.alarm): → true when this object is a box. One nobody looked into for BOX_IDLE_S is
@@ -154,6 +160,12 @@ export async function boxRefused(self, ids) {
   await self.ctx.storage.put("b", stored);
 }
 
+// «Ask who goes now»: kept until the box's owner looks saying what it holds.
+export async function boxAsk(self) {
+  if (!(await self.ctx.storage.get("b"))) return; // nobody ever looked into it: no box is made by this
+  await self.ctx.storage.put("ask", seconds());
+}
+
 // The camera this box is. keep: it left its group, these stations (its own account's) stay on it.
 export async function boxCamera(self, id, keep) {
   const cam = keep ? { id, keep } : { id };
@@ -173,6 +185,11 @@ function netTooOften(net) {
   const count = (nets.by.get(net) || 0) + 1;
   nets.by.set(net, count);
   return count > NET_A_MINUTE;
+}
+
+// A station left a group (group.js): its cameras ask who goes with their very next look (the answer `ask`).
+export async function askCameras(env, meets) {
+  for (const meet of meets || []) if (ID.test(String(meet || ""))) await box(env, meet).boxAsk();
 }
 
 // A camera left its group (group.js): its box remembers which stations stay.
@@ -215,13 +232,14 @@ export async function lookRequest(request, env, id, ip) {
   // requests one call may make.
   const mine = box(env, id);
   const print = rec ? await sha256hex(ip + "\n" + JSON.stringify(rec)) : "";
-  const looked = await mine.boxLook({ want, print, write: Boolean(rec) && !word });
+  const looked = await mine.boxLook({ want, print, write: Boolean(rec) && !word, said: Boolean(have) });
   if (!looked) return json({ error: "too many" }, 429);
   const refused = [];
   for (const to of looked.push) if (!(await box(env, to).boxLetter(id, rec, ip))) refused.push(to);
   if (refused.length) await mine.boxRefused(refused);
 
   const answer = { ip, letters: looked.letters };
+  if (looked.ask) answer.ask = true;
   let cam = looked.cam;
   if (word && env.GROUPS) {
     const camera = await bindCamera(env, id, key, word);

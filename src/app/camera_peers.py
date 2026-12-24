@@ -33,6 +33,8 @@ PEER_LIST_COMMAND = f"{UHWG} peer list 2>/dev/null"
 API = 2  # `uhwg status` says api=2: apply, kept, a line per station, the mailbox
 CHECK_S = 1800  # a list that is in place is looked at again this often (a camera on the ground, nobody flying it)
 UNKEPT_S = 20  # a list its writer could not confirm: looked at again this soon (the camera waits 120 s for it)
+# the camera looks into its mailbox now and asks the cloud who goes (a firmware without it: nothing happens)
+LOOK_NOW = "uhwg look >/dev/null 2>&1; true"
 UNKEPT_TRIES = 2  # … so many times in a row, then at the calm pace: no writing in a loop
 MAX_STATIONS = 32
 KEY = re.compile(r"[A-Za-z0-9+/]{43}=")
@@ -80,21 +82,6 @@ def parse_peers(text) -> list[tuple]:
 def knows_direct(station) -> bool:
     """A station that knows the direct tunnels says where its mailbox is, its SSH key, and has its address."""
     return bool(station.get("meet") and station.get("ssh") and station.get("address"))
-
-
-def direct_ready(group) -> bool:
-    """The group's cameras take station lists now: the cloud's word (``group.direct.ready``, tools/meet_worker/group.js
-    ``directOf``). It is false while a station of an older kind is at work in the group (its login would go off the
-    cameras, and it would write its own list back), the group server's PC too; a cloud that does not say it: false."""
-    direct = (group or {}).get("direct")
-    return isinstance(direct, dict) and direct.get("ready") is True
-
-
-def direct_waits(group) -> list[str]:
-    """The stations (their places in the group) the direct tunnels wait for: they are to be updated."""
-    direct = (group or {}).get("direct")
-    waits = direct.get("waits") if isinstance(direct, dict) else None
-    return [str(n) for n in waits if NODE.fullmatch(str(n))] if isinstance(waits, list) else []
 
 
 def ssh_line(line, node) -> str:

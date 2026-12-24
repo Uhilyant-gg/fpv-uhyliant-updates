@@ -528,14 +528,17 @@ class GroupRuntime(QObject):
             return
         account_id, group = self._account.activeId, self.cloud.group
         stations = [s for m in group.get('members') or [] for s in m.get('stations') or []]
-        if not any(s.get('wgAddress') not in ('', None, have.get('address')) for s in stations):
+        # the tunnel was taken down when the owner took this PC's access (_cloud_removed), and he gave it back: the
+        # group names this station again, so the tunnel comes back by itself
+        down = not getattr(hub, 'member_now', lambda: True)() and bool(cloud_groups.member_wg(group, self.this_node()))
+        if not down and not any(s.get('wgAddress') not in ('', None, have.get('address')) for s in stations):
             return
         self._moving = True
 
         def work():
             wg = cloud_groups.member_wg(group, self.this_node())
             moved = {}
-            if wg and wg['hubKey'] == have.get('hubKey') and wg['address'] != have.get('address'):
+            if wg and wg['hubKey'] == have.get('hubKey') and (down or wg['address'] != have.get('address')):
                 moved = dict(have, address=wg['address'])
                 moved = moved if hub.connect_group(moved) else {}
             self._moved.emit(account_id, moved)
@@ -570,12 +573,36 @@ class GroupRuntime(QObject):
         self._cloud_follow()
 
     def _cloud_removed(self, gid, state):
-        """The cloud says this account is no longer in its group: said here; the station leaves the group's network
-        only by the pilot's «Вийти з сервера» (never by itself, and never in flight)."""
-        if self._account.mode == 'member' and self._account.server_info().get('cloudGroup') == gid:
-            self._status = 'declined'
-            self._message = 'Вас вилучено з групи. Доступ до її мережі закрито — натисніть «Вийти з сервера».'
+        """The cloud says this account («removed»), or this PC of it («barred»), is no longer in its group: said here,
+        and on the ground the station leaves by itself. A removed person's PC does what «Вийти з сервера» does on it
+        (its tunnel to the group down, the group with its cameras and their secrets off this PC, a new start); nothing
+        is said to the cloud. Never in a flight or with an armed drone: asked again at every read, so it happens after
+        the landing. A group that is simply gone («none») is only said."""
+        if self._account.mode != 'member' or self._account.server_info().get('cloudGroup') != gid:
+            return
+        hub = self.wireguard_hub
+        if state == 'barred':
+            # this PC only: its tunnel to the group goes down and the group's list leaves its disk and screen. The
+            # group stays among its servers, so the owner's «Повернути доступ» brings it back with nothing typed here
+            # (_cloud_place). What the PC still holds of a camera is worth nothing: the camera took its keys away.
+            if self._in_air() or self._leaving or hub is None or not getattr(hub, 'member_now', lambda: False)():
+                return
+            self.cloud.forget(gid)
+            self._work(hub.leave_group_tunnel)
             self.changed.emit()
+            return
+        self._status = 'declined'
+        self._message = 'Вас вилучено з групи. Доступ до її мережі закрито — натисніть «Вийти з сервера».'
+        self.changed.emit()
+        if state != 'removed' or self._in_air() or self._leaving or not self._on_a_server():
+            return
+        self._message = 'Вас вилучено з групи. Станція виходить із неї.'
+
+        def work():
+            if hub is not None:
+                hub.leave_group_tunnel()
+
+        self._leave_in_worker('current', work)
 
     def _account_changed(self):
         mode = self._account.mode
@@ -1347,11 +1374,6 @@ class GroupRuntime(QObject):
     def accessTaken(self):
         """«Доступ забрано»: the PCs taken out of the group and where each is still let in (cloud_groups.taken_lines)."""
         return plain(self.cloud.taken()) if self._cloud_on() else []
-
-    @Property(str, notify=changed)
-    def directNote(self):
-        """Which PCs are to be updated before the group's cameras take the direct tunnels ('' = nothing waits)."""
-        return self.cloud.direct_note() if self._cloud_on() else ''
 
     @Property('QVariantList', notify=changed)
     def waitingStations(self):

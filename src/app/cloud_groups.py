@@ -22,14 +22,14 @@ import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-import camera_peers
 import cloud_api
 from gui_offload import Worker
 from json_store import read_json_dict, write_json_atomic
 from plain_names import plain_texts
 
-HUB_EVERY_MS = 20_000  # the hub station: approvals reach the hub within ~20 s
-MEMBER_EVERY_MS = 60_000  # another station of the group: who is in it, «вилучено»
+HUB_EVERY_MS = 5_000  # the hub station: an approval or a removal reaches the hub within seconds (on the ground)
+MEMBER_EVERY_MS = 10_000  # another station of the group: who is in it, «вилучено» (on the ground)
+FLIGHT_EVERY_S = 60  # … while this station flies: nothing of the group is acted on then, it is only read
 JOIN_POLL_S = 6
 CODE_SIGNS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
 CODE_RE = re.compile('^[%s]{12}$' % CODE_SIGNS)
@@ -49,6 +49,7 @@ TEXT = {
     'asks': 'Власник групи забрав доступ в одного з ваших ПК: цей ПК попросить у нього дозволу сам.',
     'too many': 'Забагато запитів. Зачекайте.',
     'not found': 'Групи вже немає або вас у ній немає.',
+    'update': 'Цей ПК ще не може працювати з групою: увімкніть тунель станції (WireGuard) або оновіть станцію.',
 }
 
 
@@ -102,7 +103,7 @@ class GroupClient(cloud_api.CloudClient):
         body = {'code': code, 'callsign': callsign}
         if station:
             body['station'] = station
-        return self._call('POST', '/v1/group/join', body, session.token)
+        return self._call('POST', '/v1/group/join', body, session.token, headers=self._as())
 
     def read(self, session, gid, since=-1):
         """(version, group view or None when nothing is newer). CloudError 'not found' with ``.answer['state']``."""
@@ -336,8 +337,10 @@ class CloudJoin:
     the request goes to the cloud with this station's WireGuard key; the owner approves it on any of their
     stations; the hub station puts this one on the hub and the cloud tells it its address."""
 
-    def __init__(self, hub, client, session, sleep=time.sleep):
+    def __init__(self, hub, client, session, sleep=time.sleep, station=None):
         self.hub, self.client, self.session, self.sleep = hub, client, session, sleep
+        # () -> this PC's station as it says itself to a group (its SSH key, its mailbox): GroupRuntime.this_station
+        self.station = station
         self.cancelled = False
 
     def run(self, code, profile, report, request_id=''):
@@ -360,6 +363,13 @@ class CloudJoin:
         own_key = self.hub.own_key()
         node = wg_node(own_key)
         station = {'node': node, 'wgKey': own_key, 'name': str(profile.get('stationName') or '')[:40]}
+        try:
+            said = dict(self.station() or {}) if callable(self.station) else {}
+        except Exception:  # noqa: BLE001 - no key store: said without it
+            said = {}
+        if said.get('node') == node and said.get('wgKey') == own_key:
+            # its SSH key and mailbox: the cloud gives the group only to a PC that said them
+            station.update({k: said[k] for k in ('v', 'ssh', 'meet') if said.get(k)})
         gid = request_id
         if not gid:
             try:
@@ -370,6 +380,7 @@ class CloudJoin:
                 return {'status': 'failed', **({'error': 'offline'} if error.code == 'offline' else {})}
             gid = str(answer.get('id') or '')
         report('waiting', 'Запит надіслано. Чекаємо, поки власник групи погодить.', gid)
+        told = False
         while not self.cancelled:
             try:
                 _, group = self.client.read(session, gid)
@@ -378,9 +389,29 @@ class CloudJoin:
                 if state == 'declined':
                     report('declined', 'Власник групи відхилив запит.')
                     return {'status': 'declined'}
-                if state in ('none', 'removed'):
+                if error.code == 'not found' and state in ('none', 'removed'):
                     report('failed', 'Група не знає цього запиту. Надішліть запит ще раз.')
                     return {'status': 'failed'}
+                if error.code in ('update', 'barred') or (error.code == 'station' and state == 'other'):
+                    report('failed', text(error.code if error.code != 'station' else 'update'))
+                    return {'status': 'failed'}
+                if error.code == 'station' and told:
+                    report('failed', text('update'))  # said, and still not known: this PC has no mailbox or SSH key
+                    return {'status': 'failed'}
+                if error.code == 'station':
+                    told = True
+                    # accepted, and the cloud has not heard this PC's own word yet («new»), or the account is in the
+                    # group from another PC («none»): said once, then read again
+                    try:
+                        self.client.act(
+                            session, gid, 'station', dict(station, **({'known': True} if state == 'new' else {}))
+                        )
+                    except cloud_api.CloudError as refusal:
+                        if refusal.code != 'offline':
+                            report('failed', text(refusal.code))
+                            return {'status': 'failed'}
+                    else:
+                        continue
                 group = None  # pending, or offline: asked again
             if group is not None:
                 if not my_station(group, node):
@@ -412,6 +443,7 @@ class CloudGroup(QObject):
     shown without internet), the actions of the owner, and — on the hub station — following it."""
 
     changed = Signal()
+    left = Signal()  # a station left the group (taken off, its person removed or gone): seen in what was just read
     _done = Signal(object)
 
     def __init__(self, url, session, cache_path, idle=lambda: True, run_async=True, client=None, clock=time.time):
@@ -437,6 +469,7 @@ class CloudGroup(QObject):
         if isinstance(self._client, GroupClient):
             self._client.station = lambda: self.proof() if callable(self.proof) else ''
         self._applied_said = (0, '')
+        self._read_at = -1e9
         self._saw_said = (0, '')
         self.on_removed = None  # GroupRuntime: this account is no longer in the group (shown, applied on the ground)
         self._timer = QTimer(self)
@@ -496,6 +529,12 @@ class CloudGroup(QObject):
             except OSError:
                 pass  # only a copy: the cloud is asked again
 
+    def forget(self, gid):
+        """The copy of the group leaves this PC (its list, its cameras' names): the cloud took this PC's access. Why it
+        is held stays, so the screen says it and the PC goes on asking."""
+        self._store(gid, group={}, version=-1)
+        self.changed.emit()
+
     def _hold(self, gid, held):
         self._held = held
         self._store(gid, held=held)
@@ -530,10 +569,15 @@ class CloudGroup(QObject):
         session = self._session()
         if session is None:
             return
+        idle = bool(self._idle())
+        now = time.monotonic()
+        if not idle and now - self._read_at < FLIGHT_EVERY_S:
+            return
+        self._read_at = now
         self._busy = True
         since = int(self._entry().get('version', -1)) if self._entry().get('group') else -1
         hub = self.hub
-        idle = bool(self._idle())
+        gone_before = self._left_nodes()
         applied = int(self._entry().get('appliedGen') or 0)
         again = self.this_station if self._cache.get('again') and idle and hub is None else None
         say = self.this_station if idle and hub is None else None
@@ -552,7 +596,13 @@ class CloudGroup(QObject):
                     # owner sees the request and decides); nothing is typed here
                     self._client.act(session, gid, 'station', station)
                     error.answer = dict(told, state='waiting')
-                raise
+                    raise
+                # the cloud does not know this PC's mailbox yet (its first read after the update), or the PC is not
+                # in the group: it says itself once and reads again, with nothing typed
+                state = str(told.get('state') or '')
+                if error.code != 'station' or not idle or not self._first_word(session, gid, hub, state, again):
+                    raise
+                version, group = self._client.read(session, gid, -1)
             group = group if group is not None else self.group
             if again is not None:
                 version, group = self._put_back(session, gid, version, group, again())
@@ -569,6 +619,8 @@ class CloudGroup(QObject):
                 if outcome.code == 'barred' and gid == self._gid:
                     # the cloud tells this PC nothing of the group: the owner took its access, or has to allow it
                     self._hold(gid, {'barred': 'barred', 'waiting': 'wait'}.get(state, 'asks'))
+                    if state == 'barred' and self.on_removed is not None:
+                        self.on_removed(gid, 'barred')  # this PC was taken off: it leaves by itself (on the ground)
                 if outcome.code == 'not found' and state in ('removed', 'none') and gid == self._gid:
                     self._store(gid, out=state)
                     self._message = 'Вас вилучено з групи.' if state == 'removed' else TEXT['not found']
@@ -587,8 +639,42 @@ class CloudGroup(QObject):
                 values['appliedGen'] = followed
             self._store(gid, **values)
             self.changed.emit()
+            if gid == self._gid and self._left_nodes() - gone_before:
+                self.left.emit()  # a station left the group: the cameras this PC reaches are told at once
 
         self._background(job, finish)
+
+    def _left_nodes(self) -> set:
+        return {(str(r.get('node')), int(r.get('at') or 0)) for r in self.group.get('removed') or []}
+
+    def _first_word(self, session, gid, hub, state, again) -> bool:
+        """This PC says which station it is (worker thread) → True when the group may be read again. «new»: it is in
+        the group, the cloud has no mailbox of it yet; «none»: it is not in the group and its password was just typed
+        (``signed_in``). The group server's PC says it with its hub."""
+        own = dict(self.this_station() if self.this_station else {})
+        if not (own.get('node') and own.get('meet') and own.get('ssh')):
+            return False
+        try:
+            if hub is not None:
+                state_of, wg = hub
+                if state not in ('new', 'none') or wg is None or own.get('wgKey') != wg.hub_key():
+                    return False  # («none»: a group just made, nobody said its server yet)
+                known = list(((self.group.get('hub') or {}).get('endpoints')) or wg.endpoints() or [])[:8]
+                word = {'node': state_of.node_id, 'key': wg.hub_key(), 'endpoints': known}
+                word.update({k: str(own[k]) for k in ('ssh', 'meet', 'v') if own.get(k)})
+                self._client.act(session, gid, 'hub', word)
+            elif state == 'new':
+                if self._client.act(session, gid, 'station', dict(own, known=True)).get('pending'):
+                    return False  # an account one of whose PCs the owner took off: he decides
+            elif state == 'none' and again is not None:
+                self._client.act(session, gid, 'station', own)
+            else:
+                return False
+        except cloud_api.CloudError as error:
+            if error.code == 'offline':
+                raise
+            return False
+        return True
 
     def signed_in(self):
         """The account's password was typed on this PC: if its station had to leave the group («Вийти на всіх інших ПК»
@@ -824,28 +910,10 @@ class CloudGroup(QObject):
             )
         return rows
 
-    def direct_note(self) -> str:
-        """Why the group's cameras are still reached the way before: which PCs are to be updated ('' = nothing)."""
-        group = self.group
-        waits = set(camera_peers.direct_waits(group))
-        if not waits or not self._gid:
-            return ''
-        hub = group.get('hub') or {}
-        names = [
-            str(s.get('name') or '') or 'ПК ' + str(s.get('node'))
-            for m in group.get('members') or []
-            for s in m.get('stations') or []
-            if s.get('node') in waits and s.get('node') != hub.get('node')
-        ]
-        if hub.get('node') in waits or len(names) < len(waits):
-            names.insert(0, 'ПК групи')
-        return 'Прямий зв’язок із камерами ввімкнеться, коли оновите станцію на: ' + ', '.join(names) + '.'
-
     def stations(self):
         group = self.group
         me, role = group.get('me', ''), group.get('role', '')
         hub = group.get('hub') or {}
-        waits = set(camera_peers.direct_waits(group))
         rows = []
         for m in group.get('members') or []:
             for s in m.get('stations') or []:
@@ -857,8 +925,6 @@ class CloudGroup(QObject):
                         'role': 'owner' if s.get('node') == hub.get('node') else 'pilot',
                         'own': m.get('id') == me,
                         'removable': m.get('id') == me or role == 'owner',
-                        # the direct tunnels wait for this PC: it works on a version from before them
-                        'old': s.get('node', '') in waits,
                     }
                 )
         return rows
@@ -946,7 +1012,7 @@ class CloudGroup(QObject):
         self._background(lambda: self._client.create(session, name, callsign), finish)
 
     def joiner(self, hub):
-        return CloudJoin(hub, self._client, self._session)
+        return CloudJoin(hub, self._client, self._session, station=self.this_station)
 
     def shutdown(self):
         self._timer.stop()

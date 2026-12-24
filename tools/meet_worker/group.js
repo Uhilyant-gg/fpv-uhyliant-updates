@@ -54,10 +54,14 @@
 //                                      (applied: the one it has reached); 409 taken: a place or key of another member
 //
 // Which PC calls: «X-Uh-Station: <node>.<that station's mailbox secret>» (a station that knows the direct tunnels sends
-// it with every call). It is checked against the `meet` the station said (box.js idFor). `access`, `data` and reading
-// `group.data` need it. An account one of whose PCs the owner took off reads the group only with it: any other PC of
-// it gets 403 {error: "barred", state: "barred" | "waiting" | "held"}.
-// group.direct = {ready, waits: [node]}: are the direct tunnels in use (directOf below).
+// it with every call). It is checked against the `meet` the station said (box.js idFor). EVERY read of a group needs
+// it, and so do `access` and `data`: a call that does not prove its station gets 403
+//   {error: "update"}                       no such header at all: a station from before the direct tunnels
+//   {error: "station", state: "new"|"other"|"none"}   its PC has not said its mailbox yet (it says it with `station`
+//                                           and reads again) | said another one | is not in the group
+//   {error: "barred", state: "barred"|"waiting"|"held"}   an account one of whose PCs the owner took off
+// A station's mailbox and SSH key, once said, are changed only by a call that proves that very station.
+// When a station leaves a group in any way, the group's cameras are told to ask at once who goes (box.js askCameras).
 // Changes are counted per account (WRITES_PER_HOUR); reading is not; the owner's remove, unstation and allow are
 // never refused.
 //   camera   {camera, aliases, name}   any member: puts ITS OWN camera into the group → {version, id: its one id}
@@ -88,7 +92,7 @@ import { DurableObject } from "cloudflare:workers";
 import { limited, sessionEmail, tellOwner } from "./account.js";
 import { restore, snapshot } from "./backup.js";
 import { readText } from "./limits.js";
-import { cameraLeft, idFor } from "./box.js";
+import { askCameras, cameraLeft, idFor } from "./box.js";
 import { firstFree } from "./address.js";
 
 const DATA_KINDS = ["settings", "passwords", "flight"];
@@ -112,9 +116,6 @@ const CODE_LIFE_S = 14 * 24 * 3600;
 const CODE_REGISTRATIONS = 20;
 const WRITES_PER_HOUR = 300; // changes of one account in one group
 const WORD_LIFE_S = 600;
-const OLD_S = 14 * 24 * 3600; // an older station that was last heard this long ago is not waited for
-const STAMP_S = 3600; // «was here» is written at most this often
-const BEHIND_S = 2 * 3600;
 const WAITING_EACH = 3;
 const SAID_AGAIN_S = 24 * 3600;
 const SAID_GAP_S = 60; // a list that grew or differs otherwise is written at most this often (one that only lost somebody: at once)
@@ -202,9 +203,6 @@ async function entryOf(group, st, old) {
   const entry = { wgKey: st.wgKey, name: st.name, wgAddress: same ? same.wgAddress : "", at: same ? same.at : now() };
   for (const k of ["v", "ssh", "meet"]) if (st[k] || (same && same[k])) entry[k] = st[k] || same[k];
   entry.seen = today();
-  // the last time it was here as a station that knows the direct tunnels (also stamped by its reads, `stamp`)
-  if (same && same.fresh) entry.fresh = same.fresh;
-  if (st.ssh && st.meet && now() - (entry.fresh || 0) >= STAMP_S) entry.fresh = now();
   entry.address = (same && same.address) || (await firstFree(st.wgKey, "station", addressesBut(group, st.wgKey))).address;
   return entry;
 }
@@ -218,40 +216,15 @@ function taken(group, me, st) {
 }
 
 // The places («node») of the stations in the group, of one account or of all: its members' stations and its server.
+// The mailboxes of the group's cameras that ask the cloud themselves (at most 30: the rest learn it at their own pace).
+const meetsOf = (group) => Object.values(group.cameras).map((c) => c.meet).filter(Boolean).slice(0, 30);
+
 function nodesOf(group, account = "") {
   const nodes = [];
   for (const [id, m] of Object.entries(group.members))
     if (!account || id === account) nodes.push(...Object.keys(m.stations || {}));
   if (group.hub && (!account || group.hub.account === account)) nodes.push(group.hub.node);
   return [...new Set(nodes)].sort();
-}
-
-// Are the direct tunnels in use in this group? Only when no station of an older kind is at work in it: such a one
-// writes its own, shorter list onto a camera and would lose its login by the new one. → {ready, waits: [node]}.
-// A station knows the direct tunnels when it said its SSH key and mailbox (the group's server: its SSH key). An
-// account's older station is at work while that account's reads come without a station's word (`old`, 14 days); a
-// station that knew and is silent while such reads go on for BEHIND_S was put back to an older version.
-function directOf(group) {
-  const t = now();
-  const waits = [];
-  let knows = 0;
-  const oldOf = (id) => {
-    const at = (group.members[id] || {}).old || 0;
-    return t - at <= OLD_S ? at : 0;
-  };
-  const one = (node, s, old, said) => {
-    if (!said) {
-      if (old) waits.push(node);
-    } else if (old && old - (s.fresh || 0) > BEHIND_S) waits.push(node);
-    else knows += 1;
-  };
-  for (const [id, m] of Object.entries(group.members))
-    for (const [node, s] of Object.entries(m.stations || {})) {
-      if (group.hub && group.hub.key === s.wgKey) continue;
-      one(node, s, oldOf(id), Boolean(s.ssh && s.meet && s.address));
-    }
-  if (group.hub) one(group.hub.node, group.hub, oldOf(group.hub.account), Boolean(group.hub.ssh));
-  return { ready: !waits.length && knows > 0, waits: [...new Set(waits)].sort() };
 }
 
 // What a member of the group sees of it: requests, the code, the PCs that wait and the log only the owner; the others'
@@ -297,7 +270,6 @@ function view(group, me, station = false) {
       ? Object.entries(group.barred || {}).map(([node, b]) => ({ node, account: b.account, at: b.at, name: clean(b.name), callsign: clean(b.callsign) }))
       : [],
     data: station ? group.data || {} : {},
-    direct: directOf(group),
     cameras: Object.entries(group.cameras).map(([id, c]) => ({ id, ...c, name: clean(c.name) })),
     hub: group.hub,
     service: group.service || "",
@@ -363,24 +335,6 @@ export class Groups extends DurableObject {
     return node ? "held" : "barred";
   }
 
-  // «Was here»: a read with no station's word is an older station's (`old` of its account); a proven one is that
-  // station's (`fresh`). At most once STAMP_S each. → true when something was written.
-  stamp(group, me, who, kind) {
-    const t = now();
-    const due = (o, k) => {
-      if (!o || t - (o[k] || 0) < STAMP_S) return false;
-      o[k] = t;
-      return true;
-    };
-    if (!who) return due(group.members[me], "old");
-    if (!kind) return false;
-    const s = kind === "station" ? group.members[me].stations[who.node] : null;
-    const hub = group.hub && group.hub.account === me && (!s || s.wgKey === group.hub.key) ? group.hub : null;
-    const a = due(s, "fresh");
-    const b = due(hub, "fresh");
-    return a || b;
-  }
-
   async make(id, name, me, email, callsign, code) {
     if (await this.group()) return fail("exists", 409);
     const group = {
@@ -412,15 +366,14 @@ export class Groups extends DurableObject {
     if (!group || !group.members[me])
       return answer({ error: "not found", state: group ? (group.requests[me] ? "pending" : (group.out || {})[me] || "none") : "none" }, 404);
     if (who === undefined) return answer({ version: group.version, group: since === group.version ? null : view(group, me, true) });
-    const kind = await this.proven(group, me, who);
-    const shut = kind ? "" : this.shut(group, me, who);
-    if (shut) return answer({ error: "barred", state: shut }, 403);
-    const before = JSON.stringify(directOf(group));
-    if (this.stamp(group, me, who, kind)) {
-      if (JSON.stringify(directOf(group)) !== before) group.version += 1;
-      await this.ctx.storage.put("g", group);
+    if (who === null) return answer({ error: "update" }, 403);
+    if (!(await this.proven(group, me, who))) {
+      const shut = this.shut(group, me, who);
+      if (shut) return answer({ error: "barred", state: shut }, 403);
+      const s = group.members[me].stations[who.node] || (group.hub && group.hub.account === me && group.hub.node === who.node ? group.hub : null);
+      return answer({ error: "station", state: s ? (s.meet ? "other" : "new") : "none" }, 403);
     }
-    return answer({ version: group.version, group: since === group.version ? null : view(group, me, Boolean(kind)) });
+    return answer({ version: group.version, group: since === group.version ? null : view(group, me, true) });
   }
 
   async ask(me, email, callsign, st, code) {
@@ -516,7 +469,7 @@ export class Groups extends DurableObject {
     group.passwordGen += 1;
     await this.save(group, me, "others", me);
     const hub = group.hub || {};
-    return { name: clean(group.name), gen: group.passwordGen, mine: hub.account === me, here: Boolean(keep) && hub.node === keep };
+    return { name: clean(group.name), gen: group.passwordGen, mine: hub.account === me, here: Boolean(keep) && hub.node === keep, wake: meetsOf(group) };
   }
 
   // Who gets the group when its owner goes: the member who is in it the longest; undefined: nobody is left.
@@ -538,9 +491,13 @@ export class Groups extends DurableObject {
     const other = group.members[target];
     const freed = []; // cameras that left the group (their registry is updated by the caller)
     const kept = {}; // camera → the stations of its own account at that moment: they stay on it
+    const stationsBefore = JSON.stringify(nodesOf(group));
     const done = async (extra = {}) => {
       this.written(me, true);
-      return answer({ version: await this.save(group, me, action, target), freed, kept, ...extra });
+      // a station left (taken off, its person removed or gone): every camera of the group asks at once who goes
+      const now_ = nodesOf(group);
+      const wake = JSON.parse(stationsBefore).some((n) => !now_.includes(n)) ? meetsOf(group) : [];
+      return answer({ version: await this.save(group, me, action, target), freed, kept, ...(wake.length ? { wake } : {}), ...extra });
     };
     // what a PC that was taken off is remembered by: «Повернути доступ» puts it back as it was
     const bar = (node, account, st) => {
@@ -626,6 +583,17 @@ export class Groups extends DurableObject {
           if (held === "barred") return fail("barred", 403);
           if (held === "full" || Object.keys(mine).length >= MAX.stations) return fail("full", 409);
           if (held === "wait") return done({ pending: true });
+        } else if ((st.meet && st.meet !== old.meet) || (st.ssh && st.ssh !== old.ssh)) {
+          const own = proved && who.node === st.node;
+          if (old.meet && !own) {
+            // said once, the mailbox and the SSH key change only by that station's own proven word
+            st.meet = old.meet;
+            if (old.ssh) st.ssh = old.ssh;
+            else delete st.ssh;
+          } else if (!old.meet && group.members[me].hold && this.held(group, me, st) === "wait") {
+            // its first word after the update, in an account one of whose PCs the owner took off: he decides
+            return done({ pending: true });
+          }
         }
         const entry = await entryOf(group, st, old);
         if (!entry.address) return fail("full", 409);
@@ -673,6 +641,9 @@ export class Groups extends DurableObject {
           if (Object.keys(member.stations).length >= MAX.stations) return fail("full", 409);
           member.stations[node] = await entryOf(group, { node, ...st }, null);
           group.removed = group.removed.filter((r) => r.node !== node);
+        } else if (waits && st && member && !member.stations[node].meet) {
+          // a PC that was in the group already and said its mailbox for the first time while it waited
+          member.stations[node] = await entryOf(group, { node, ...st }, member.stations[node]);
         }
         if (waits) delete group.waiting[node];
         if (was) delete group.barred[node];
@@ -724,17 +695,18 @@ export class Groups extends DurableObject {
         if (applied !== before) changed = true;
         // the server PC's own SSH key: the cameras' list of logins needs it (access); kept while it is not said
         const said = String(body.ssh || "").trim().split(/\s+/).slice(0, 2).join(" ");
-        const ssh = SSH_KEY.test(said) ? said : (group.hub && group.hub.key === key && group.hub.ssh) || "";
+        const same = group.hub && group.hub.key === key ? group.hub : {};
+        // (said once for this key, its mailbox and SSH key change only by the server's own proven word)
+        const own = !same.meet || (proved && who.node === node);
+        const ssh = SSH_KEY.test(said) && (own || !same.ssh) ? said : same.ssh || "";
         if (ssh !== ((group.hub && group.hub.ssh) || "")) changed = true;
         // its mailbox id (a call of its own proves itself by it), its version, and the generation it has SEEN: on, and
         // waiting for a landing, is not «not switched on yet»
-        const same = group.hub && group.hub.key === key ? group.hub : {};
-        const meet = BOX_ID.test(String(body.meet || "")) ? String(body.meet) : same.meet || "";
+        const meet = BOX_ID.test(String(body.meet || "")) && own ? String(body.meet) : same.meet || "";
         const v = VERSION.test(String(body.v || "")) ? String(body.v) : same.v || "";
         const saw = Number.isInteger(body.saw) ? Math.min(Math.max(body.saw, 0), group.passwordGen) : same.saw || 0;
         if (meet !== (same.meet || "") || v !== (same.v || "") || saw !== (same.saw || 0)) changed = true;
-        const fresh = ssh && meet && body.meet && now() - (same.fresh || 0) >= STAMP_S ? now() : same.fresh || 0;
-        const more = { ...(ssh ? { ssh } : {}), ...(meet ? { meet } : {}), ...(v ? { v } : {}), ...(saw ? { saw } : {}), ...(fresh ? { fresh } : {}) };
+        const more = { ...(ssh ? { ssh } : {}), ...(meet ? { meet } : {}), ...(v ? { v } : {}), ...(saw ? { saw } : {}) };
         group.hub = { account: group.hub ? group.hub.account : me, node, key, endpoints, applied, ...more };
         for (const m of Object.values(group.members))
           for (const [n, s] of Object.entries(m.stations || {})) {
@@ -1070,6 +1042,12 @@ export async function groupRequest(request, env, url, net) {
   // station from before the direct tunnels.
   const named = (request.headers.get("x-uh-station") || "").match(/^([0-9a-f]{10})\.([\x21-\x7e]{20,200})$/);
   const pc = named ? { node: named[1], secret: named[2] } : null;
+  // A station from before the direct tunnels is not served in a group any more: it reads nothing and changes nothing
+  // (it may still leave). What it has on its own disk and on its cameras goes on working.
+  // (the list of one's groups, making a group and leaving one are the account's own things)
+  // (freeing the account's own camera is the account's act too: a camera reset to the stock firmware never waits)
+  const free = path === "mine" || path === "create" || path === "release" || /^[0-9a-f]{32}\/(leave|delete)$/.test(path);
+  if (!pc && !free) return json({ error: "update" }, 403);
 
   if (path === "mine" && request.method === "GET") {
     const groups = [];
@@ -1163,6 +1141,10 @@ export async function groupRequest(request, env, url, net) {
   if (action === "camera") result.body.id = body.camera; // the id the group's list knows it by
   if (word) result.body.word = word;
   await follow(env, id, result.body);
+  if (result.body.wake) {
+    await askCameras(env, result.body.wake);
+    delete result.body.wake;
+  }
   if (result.body.old) {
     await (await codeObject(env, result.body.code)).point(id);
     await (await codeObject(env, result.body.old)).point("");
@@ -1181,7 +1163,10 @@ export async function othersOff(env, me, keep) {
   const changed = [];
   for (const id of await object(env, "a:" + me).list()) {
     const left = await object(env, "g:" + id).dropOthers(me, keep);
-    if (left) changed.push({ id, ...left });
+    if (!left) continue;
+    const { wake, ...told } = left;
+    await askCameras(env, wake);
+    changed.push({ id, ...told });
   }
   return changed;
 }
