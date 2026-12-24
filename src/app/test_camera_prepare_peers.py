@@ -211,13 +211,18 @@ def test_the_group_s_stations_are_written_once_whole_and_confirmed():
     assert f'uh-{wg_node(key(2))}' not in camera.keys
 
 
-def test_a_firmware_before_it_and_a_group_not_ready_keep_the_way_before():
-    for camera, access in ((Uhwg(api=0), group_access(1, 2)), (Uhwg(), lambda *a: {'state': 'wait'})):
+def test_only_a_firmware_before_it_keeps_the_way_before():
+    """A camera whose firmware has no station lists is prepared as ever (it must stay reachable to be updated). One
+    that has them is never written the way before, also when the cloud is silent: it keeps what it holds."""
+    for camera, access, state in (
+        (Uhwg(api=0), group_access(1, 2), 'old'),
+        (Uhwg(), lambda *a: {'state': 'wait'}, 'wait'),
+    ):
         prep, devices = make(camera, passwords=KeyStore(1), wireguard=Hub(1), access=access, access_sig=lambda d: 's')
         prep.check()
         assert camera.applied == [] and camera.kept == []
-        assert devices.prepared['c1']['peers']['state'] in ('old', 'wait')
-        assert devices.prepared['c1']['cloudPass'].get('state') != 'direct', 'the camera\'s pass as before'
+        assert devices.prepared['c1']['peers']['state'] == state
+        assert (devices.prepared['c1']['cloudPass'].get('state') == 'direct') == (state == 'wait')
 
 
 def test_a_station_outside_the_list_writes_nothing():
