@@ -70,6 +70,7 @@ import arm_block
 import camera_journal
 import camera_pace
 import fc_advice
+import fc_failsafe
 from PySide6.QtCore import Property, QObject, QSocketNotifier, Qt, QTimer, Signal, Slot
 import fine_timer
 import fc_link as fc_link_mod
@@ -597,6 +598,10 @@ class CameraAgent(QObject):
         self._map_wait_s = ARM_MAP_WAIT_S
         self._arm_map_part = False  # … only some of them so far (ArduPilot tells them one by one)
         self._ground_at = ("", 0.0)  # (camera, since when its controller says «disarmed» without naming its switches)
+        self._unread_at = (
+            "",
+            0.0,
+        )  # (camera, since when the controls are on with its failsafe not read: _failsafe_line)
         self._arm_look = (
             0.0  # the flight screen opened with the controls already on: no frame before the ARM switch is looked at
         )
@@ -1489,9 +1494,11 @@ class CameraAgent(QObject):
         hold = self.arm_hold
         if self._enabled and hold is not None and hold.stuck:
             return dict(CONTROL_ARM_HELD)
-        if self._enabled and not self._arm_look:
-            return dict(CONTROL_NOT_TAKEN, todo=self.fixHint) if self.takes is False else {}
         armed = telemetry.get("armed")
+        if self._enabled and not self._arm_look:
+            if self.takes is False:
+                return dict(CONTROL_NOT_TAKEN, todo=self.fixHint)
+            return self._failsafe_line(telemetry) if armed is False else {}
         if armed is None and self._arm_look and self._arm_ground:
             armed = False  # held after a camera restart: said at once, not only when the controller's data are back
         if armed is False and self._was_reader == self._device and self._session:
@@ -1672,6 +1679,29 @@ class CameraAgent(QObject):
         if self._ground_at[0] != self._device:
             self._ground_at = (self._device, time.monotonic())
         return time.monotonic() - self._ground_at[1] < self._map_wait_s
+
+    def _failsafe_line(self, telemetry) -> dict:
+        """A warning only (owner 2026-12-24): it never keeps the controls off nor makes them wait."""
+        verdict = self._fc_notices(telemetry)
+        if verdict is not None:
+            self._unread_at = ("", 0.0)
+            return fc_failsafe.line(verdict)
+        if self._unread_at[0] != self._device:
+            self._unread_at = (self._device, time.monotonic())
+        # The first seconds, while the controller is being asked: «перевіряю», no amber that goes out by itself.
+        return fc_failsafe.line(None, asking=time.monotonic() - self._unread_at[1] < self._map_wait_s)
+
+    def _fc_notices(self, telemetry):
+        """Would this camera's controller notice that the frames stopped (fc_failsafe)? None = not read (yet)."""
+        source = getattr(self._fc_link, "stream_device", None)
+        if source is not None and source != self._device:
+            return None  # the last camera's controller
+        verdict = telemetry.get("fcFailsafe")
+        rc = rc_of(self._fc_link_now())
+        data = str((fc_conf(self._fc_link_now()) or {}).get("protocol") or "").upper()
+        if data != "MAVLINK" and rc and rc["protocol"].upper() != "MSP":
+            return fc_failsafe.OK  # its CRSF input: a receiver that fell silent, whatever the MSP modes are
+        return verdict
 
     def _auto(self):
         """The controls on by themselves when nothing stands in the way (twice a second, with the status request)."""

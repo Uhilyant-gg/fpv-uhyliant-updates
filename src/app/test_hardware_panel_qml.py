@@ -234,6 +234,16 @@ assert find('hardwareSummary').property('text') == CONTROL_ARM_UP['todo'], find(
 assert hw.property('radioValue') == 'опустіть тумблер ARM', hw.property('radioValue')
 if os.environ.get('UH_SHOT_ARM'):
     win.grabWindow().save(os.environ['UH_SHOT_ARM'])
+# The controller would not notice a lost link: red, but a warning only (owner 2026-12-24), so never «Летіти не можна».
+import fc_failsafe
+hole = fc_failsafe.line(fc_failsafe.FS_THR)
+emit('cameraAgent', controlOff=hole)
+assert find('hardwareTopText').property('text') == 'Летіти небезпечно · увімкніть FS_THR_ENABLE', find('hardwareTopText').property('text')
+assert find('hardwareSummary').property('text') == hole['todo'], find('hardwareSummary').property('text')
+if os.environ.get('UH_SHOT_FAILSAFE'):
+    win.grabWindow().save(os.environ['UH_SHOT_FAILSAFE'])
+emit('cameraAgent', controlOff=fc_failsafe.line(fc_failsafe.UNKNOWN))
+assert find('hardwareTopText').property('text') == 'Летіти можна · failsafe не перевірено', find('hardwareTopText').property('text')
 # Which switch is ARM is not known yet (bench 2.1.46, bug 1): no green over controls that are off, and no alarm.
 from camera_agent_wire import CONTROL_MAP_WAIT
 emit('cameraAgent', controlOff=dict(CONTROL_MAP_WAIT))

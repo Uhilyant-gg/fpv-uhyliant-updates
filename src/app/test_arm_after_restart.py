@@ -69,7 +69,9 @@ class Flight:
 
     def says(self, armed):
         """The controller's data at the station (None: gone, its switches with them)."""
-        self.telemetry.telemetry = {"armed": armed} | ({} if armed is None else {"fcSwitches": self.switches})
+        self.telemetry.telemetry = {"armed": armed} | (
+            {} if armed is None else {"fcSwitches": self.switches, "fcFailsafe": "ok"}
+        )
 
     def hears(self):
         self.agent._status = {"switchable": True, "state": "active"}
