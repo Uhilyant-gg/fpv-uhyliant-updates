@@ -22,6 +22,7 @@ from uboot_console import UbootSession, parse_crc, parse_flash
 APP = QCoreApplication.instance() or QCoreApplication([])
 MIB = nl.MIB
 ENV = {
+    "soc": "ssc30kq",
     "bootargs": "console=ttyS0,115200 root=/dev/mtdblock3 LX_MEM=0x7f00000 mma_heap=mma_heap_name0,miu=0,sz=0x1C00000",
     "bootcmd": "run vendor",
     "baudrate": "115200",
@@ -764,3 +765,55 @@ def test_the_console_stops_when_u_boot_names_another_chip_or_sensor(tmp_path, na
 def test_a_sensor_that_is_ours_or_not_named_is_no_reason_to_refuse():
     for sensor in ("imx335", "IMX335_fpv", "", "auto", "unknown"):
         cf.check_chip({"soc": "ssc30kq", "sensor": sensor})
+
+
+@pytest.mark.parametrize("soc", [None, "ssc33x"])
+def test_the_programmer_asks_the_person_when_the_camera_does_not_name_its_chip(tmp_path, soc):
+    """Owner, 2026-12-25: another board's vendor U-Boot may name no chip; its image must not be guessed."""
+    env = {k: v for k, v in ENV.items() if k != "soc"}
+    env.update({"soc": soc} if soc else {})
+    chip = bytearray(factory_chip(8 * MIB))
+    chip[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE] = nl.build_env(env)
+    fake = FakeCh341a(bytes(chip), jedec=0xC84017)
+    wiz = cf.CameraFlash(
+        Acq(tmp_path),
+        tmp_path / "backups",
+        ssh_key=Key(),
+        run_async=False,
+        spi_open=lambda: ch341a.Ch341aSpi(fake),
+        ports=lambda: [],
+    )
+    wiz.begin("clip")
+    wiz.confirmChip(True)  # said before the camera was read: does not count
+    wiz.next()
+    wiz.confirmVoltage(True)
+    for _ in range(4):
+        wiz.next()
+    assert wiz.steps[wiz.step]["key"] == "flash" and wiz.backupPath, "the copy is saved without the question"
+    assert wiz.chipToConfirm == "SSC30KQ" and not wiz.chipConfirmed
+    wiz.next()
+    assert "не називає свого чипа" in wiz.message and not wiz.messageOk
+    with pytest.raises(FlashError, match="не називає свого чипа"):
+        wiz._clip_flash()
+    assert bytes(fake.mem) == bytes(chip), "nothing written"
+    wiz.confirmChip(True)
+    wiz.next()
+    assert wiz.steps[wiz.step]["key"] == "done", wiz.message
+    wiz.begin("clip")  # the next camera is asked about anew
+    assert not wiz.chipConfirmed and wiz.chipToConfirm == ""
+
+
+def test_the_console_asks_the_person_too_and_a_named_chip_asks_nothing(tmp_path):
+    unnamed = {k: v for k, v in ENV.items() if k != "soc"}
+    session = ConsoleSession(b"", unnamed)
+    wiz = console_wizard(tmp_path, session)
+    wiz._backup_path, wiz._env = "x", unnamed
+    wiz._identified(unnamed)
+    assert wiz.chipToConfirm == "SSC30KQ"
+    with pytest.raises(FlashError, match="не називає свого чипа"):
+        wiz._uart_flash()
+    assert not session.ran
+    wiz.confirmChip(True)
+    assert wiz._writable(unnamed).chip == "ssc30kq"
+    wiz._identified(ENV)
+    assert wiz.chipToConfirm == "" and wiz._writable(ENV).chip == "ssc30kq"
