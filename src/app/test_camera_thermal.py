@@ -371,6 +371,8 @@ def test_the_station_counts_what_really_arrives_and_its_breaks(tmp_path):
     assert rt.state() == "paused-camera", "an MJPG camera 2 gives way to the main video"
     rt.pip._state = {"level": 0, "mjpg": {"fps": 0, "why": "cpu"}}
     assert rt.state() == "paused"
+    rt.pip._state = {"level": 0, "slow": "heat"}
+    assert rt.state() == "overheated", "the only stop of a firmware that slows it instead"
     rt.pip.streamOn = False
     assert rt.state() == ""
     dvr = Dvr()
@@ -388,6 +390,7 @@ def test_the_black_box_tells_the_second_streams_breaks_apart():
     assert tell("live", "lost") == "Друге відео (USB) зникло"
     assert tell("live", "paused").startswith("Друге відео (USB) на паузі")
     assert "процесор" in tell("live", "paused-camera")
+    assert "перегрілась" in tell("live", "overheated") and "пауз" not in tell("live", "overheated")
     assert tell("live", "") == "Друге відео (USB) вимкнено" and tell("", "") == ""
 
 

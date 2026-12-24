@@ -427,7 +427,10 @@ PIP_USB = {
     },
 }
 # What the camera's CPU leaves for decoding an MJPG camera 2 (uh_mjpeg_gov): (pictures a second, what holds them).
-MJPG_LOAD = {"": (25, ""), "busy": (13, "cpu"), "full": (0, "cpu"), "hot": (0, "heat")}
+# Slowed, never paused, for the processor and the link (owner 2026-12-24); only an overheated chip stops it.
+MJPG_LOAD = {"": (25, ""), "busy": (13, "cpu"), "full": (5, "cpu"), "hot": (0, "heat")}
+MJPG_LOAD_2150 = {**MJPG_LOAD, "full": (0, "cpu")}
+PIP_CRAWL = (5, 64)  # frames/s and kbit/s at the link's level 0 (UH_USB_CRAWL_*)
 PIP_PRESETS = ("auto", "min", "bal", "max")
 PIP_PRESET_KBPS = {"auto": 400, "min": 150, "bal": 400, "max": 1000}
 
@@ -439,10 +442,11 @@ class Pip:
     """The camera's picture-in-picture module (uh_pip.c), as the station sees it through the agent: the same
     answers, settings kept in /etc/uhpip.conf (default: on, not swapped, 30 %, top-right; corner: Uhiles 2.1.30+)."""
 
-    def __init__(self, path: Path, usb=lambda: "", load=lambda: ""):
+    def __init__(self, path: Path, usb=lambda: "", load=lambda: "", old=False):
         self.path = Path(path)
         self.usb = usb  # → "" or a key of PIP_USB: what is plugged into the camera's USB now
         self.load = load  # → a key of MJPG_LOAD: how busy the camera is now
+        self.old = old  # Uhiles up to 2.1.50: a weak link and a busy processor pause camera 2, no «slow»
         self._lock = threading.Lock()
         self.settings = {"enabled": True, "swap": False, "size": 30, "corner": "tr", "preset": "auto", "dev": ""}
         # Not kept (uh_pip_core.c): the station asks for its own stream every time; the agent's link level; the port;
@@ -515,15 +519,15 @@ class Pip:
         """What the camera says about decoding an MJPG camera 2 ({} = another one)."""
         if self.usb() != "mjpg":
             return {}
-        fps, why = MJPG_LOAD[self.load()]
+        fps, why = (MJPG_LOAD_2150 if self.old else MJPG_LOAD)[self.load()]
         return {"half": False, "fps": fps, "ms": 9.1, "bad": 0, "why": why}
 
     def stream_step(self) -> int:
-        """The port step the USB camera's own stream goes to now (0: not sent: off, not asked, paused by the link)."""
+        """The port step the USB camera's own stream goes to now (0: not sent: off, not asked, overheated)."""
         usb = PIP_USB.get(self.usb())
         with self._lock:
             s, live = dict(self.settings), dict(self.live)
-        sending = bool(usb and usb["ok"] and s["enabled"] and live["stream"] and live["level"] > 0)
+        sending = bool(usb and usb["ok"] and s["enabled"] and live["stream"] and (live["level"] > 0 or not self.old))
         sending = sending and not live["hold"] and self._mjpg().get("fps") != 0
         return live["pdelta"] if sending else 0
 
@@ -539,9 +543,14 @@ class Pip:
         error = "no-usb" if not usb else ("format" if not usb["ok"] else "")
         kbps = PIP_PRESET_KBPS[s["preset"]] // (2 if live["level"] == 2 else 1)
         mjpg = self._mjpg()
-        paused = live["level"] == 0 or mjpg.get("fps") == 0
+        crawl = live["level"] == 0 and not self.old
+        paused = (live["level"] == 0 and self.old) or mjpg.get("fps") == 0
         fps = min(10 if live["level"] == 1 else 25, mjpg.get("fps", 25))
+        if crawl:
+            fps, kbps = min(fps, PIP_CRAWL[0]), PIP_CRAWL[1]
         extra = {"mjpg": mjpg} if mjpg else {}
+        if not self.old:
+            extra["slow"] = "heat" if mjpg.get("why") == "heat" else "link" if crawl else mjpg.get("why", "")
         if usb and usb.get("offers"):
             extra["offers"] = {usb["id"]: usb["offers"]}
         return {

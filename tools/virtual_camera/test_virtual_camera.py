@@ -1018,7 +1018,12 @@ def test_pip_stand_in_sends_the_usb_camera_as_its_own_stream_to_the_next_port(tm
     assert pip.apply("stream=1&pdelta=1")[1]["stream"]["on"] is True
     assert pip.stream_step() == 1 and pip.status()["active"] is False
     assert pip.apply("pdelta=3")[0] == 200 and pip.stream_step() == 3
-    assert pip.apply("level=0")[1]["stream"]["paused"] is True and pip.stream_step() == 0, "paused for the link"
+    st = pip.apply("level=0")[1]
+    assert (st["stream"]["paused"], st["stream"]["fps"], st["stream"]["kbps"], st["slow"]) == (False, 5.0, 64, "link")
+    assert pip.stream_step() == 3, "a weak link: a crawl, never a pause"
+    old = waybeam.Pip(tmp_path / "old.conf", lambda: "yuyv", old=True)
+    old.apply("stream=1&pdelta=1")
+    assert old.apply("level=0")[1]["stream"]["paused"] is True and old.stream_step() == 0 and "slow" not in old.status()
     assert pip.apply("level=3&preset=min")[1]["preset"] == "min" and pip.stream_step() == 3
     st = pip.status()
     assert st["devices"][0]["kind"] == "grabber" and st["usb"]["id"] == "534d:2109"
@@ -1047,7 +1052,8 @@ def test_pip_stand_in_swaps_its_usb_device_and_is_held_as_the_camera(tmp_path):
 
 
 def test_pip_stand_in_decodes_an_mjpg_camera_as_its_cpu_allows(tmp_path):
-    """Owner 2026-12-22: a USB camera with MJPG only; the main video comes first, so fewer pictures, then a pause."""
+    """Owner 2026-12-22: a USB camera with MJPG only; the main video comes first, so fewer pictures; only an overheated chip
+    stops it (a firmware up to 2.1.50 pauses it for a busy processor too)."""
     from virtual_camera import waybeam
 
     load = {"now": ""}
@@ -1058,7 +1064,12 @@ def test_pip_stand_in_decodes_an_mjpg_camera_as_its_cpu_allows(tmp_path):
     assert (st["stream"]["w"], st["stream"]["h"], st["mjpg"]["why"]) == (640, 512, "")
     load["now"] = "busy"
     assert pip.status()["stream"]["fps"] == 13.0 and pip.stream_step() == 1
-    for load["now"], why in (("full", "cpu"), ("hot", "heat")):
+    load["now"] = "full"
+    st = pip.status()
+    assert st["stream"]["fps"] == 5.0 and not st["stream"]["paused"] and st["slow"] == "cpu" and pip.stream_step() == 1
+    older = waybeam.Pip(tmp_path / "old.conf", lambda: "mjpg", lambda: load["now"], old=True)
+    older.apply("stream=1&pdelta=1")
+    for pip, load["now"], why in ((older, "full", "cpu"), (older, "hot", "heat"), (pip, "hot", "heat")):
         st = pip.status()
         assert st["stream"]["paused"] and st["mjpg"] == {"half": False, "fps": 0, "ms": 9.1, "bad": 0, "why": why}
         assert pip.stream_step() == 0 and st["level"] == 3, "not the link"

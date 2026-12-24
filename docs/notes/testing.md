@@ -319,3 +319,22 @@ On the ground, no propellers, the camera's picture on the screen:
    10 s: «Запис відновлено: …» and one file that holds all but the last minute.
 4. Start a new record right after stopping a long one: REC starts at once; both become one file each after it.
 5. The thermal window on: its file lies beside the main one, with the same name start.
+
+## Camera 2 slowed, never paused: ground check with the numbers to beat (2026-12-24)
+
+Needs a test build with fw#90 AND the new agent. On the ground, no propellers, the thermal camera's window open, a fan on the camera.
+Read the times from the black box as `return-times.txt` of the 2.1.50 bench did. «Expected» is calculated, not measured.
+
+| Check | 2.1.50, measured | Expected |
+|---|---|---|
+| Power off/on, 5 times | camera 1 in 23–31 s, camera 2 in 26–38 s; paused 45–63 s in 3 of 5, ~5 fps in the other 2 | camera 2 not later than before, 0 s of pause, 20+ fps within 30 s of its first picture |
+| Camera restart, 3 times | camera 2 in 27–29 s; paused 36 s and 40+ s, ~5 fps once | the same |
+| Video program killed, 2 times | camera 1 in 16 s, camera 2 in 21 and 32 s | camera 2 within 3 s of camera 1 |
+| Cut 2 s | both in 1 s | the same |
+| Cut 5 s | both in 4 s, then a pause of 31+ s | no pause |
+| Cut 15 s | camera 1 in 14–15 s, camera 2 in 26–30 s | camera 2 within 3 s of camera 1 (5 fps), full within 15 s |
+| Main video through all of it | median 1057 kbit/s, 0 lost | not less |
+
+Also: no line «paused» in the camera's log except «the chip is overheated»; the texts say «кадрів менше: …», never «пауза», and the
+row is not amber for it; the summary has no fault for a slowed camera 2. A capture card instead of the thermal camera: the same cuts.
+Not on the bench: the stop at 100 °C (tests only).
