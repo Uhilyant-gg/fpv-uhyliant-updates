@@ -298,6 +298,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   child process ended with 0xC0000005), `test_archive_dialog_qml.py` (search under 1 s; it stopped the release run once). Order-
   dependent: `test_group_runtime.py` with `test_no_gui_blocking.py::test_deleting_the_own_group_never_waits_on_the_screen_thread`;
   `test_video_rejoin.py` fails on the owner's PC on clean 2.1.48.
+  For the audit of 2.1.53: 22 `QTimer.singleShot(…, self.method)` in `src/app` (camera_agent, camera_prepare, fc_link, wireguard_hub,
+  camera_pip and others) fire after their object was closed or deleted; #939 fixed the group's own ones.
   Other drones: `drone_e2e.run_control` is an empty hook (no control/ARM assertions for no-fc, ArduPilot, INAV, old Betaflight);
   ArduPilot telemetry streams are never requested; a controller plugged after the camera started needs a camera restart.
   Release pipeline: findings R5, R7, R9, R17 of the audit are open. Station: P4, P5, S10 (reasons in the text of #901).
