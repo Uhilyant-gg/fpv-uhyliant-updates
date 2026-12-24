@@ -615,6 +615,8 @@ fallback, unchanged. Switch: `dvr_runtime.OWN_RECORDER` (False = 2.1.50).
   cut) make that engine stop. So 8 s after the next start its whole packets are copied into an ordinary MP4 of the same name
   and time (`crash_mp4.mend`, in the join's queue, never while recording; nothing encoded again; the cut file stays until the new one is checked): «Запис, що
   обірвався, збережено: …». Found by the kept place of the `mdat` box, so also in the spare folders.
+  A power cut can also end the file inside a fragment's index: FFmpeg then refuses the WHOLE file until the station has mended
+  it (`readable_end` leaves the broken index out). A killed process does not do that: an index is written in one piece.
 - **The encoder** (`own_encoder.py`): `h264_nvenc`, `h264_amf`, `h264_qsv`, `h264_mf`, the first that passes a real trial at
   the record's size: 1.5 times faster than the pictures come, times and order kept, no B-frames, the result decodes back to the
   same pictures. Tried in the background when the video appears (0.2–0.5 s), before REC. One that took the station down in its

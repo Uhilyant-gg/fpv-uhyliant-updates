@@ -196,30 +196,63 @@ def test_a_hard_kill_loses_two_seconds_at_most_and_the_next_start_finishes_the_f
     assert "що обірвався, збережено" in runtime.status and list((tmp_path / "rec").iterdir()) == files
 
 
+@pytest.fixture(scope="module")
+def cut_record(tmp_path_factory):
+    """The bytes of a record that was never closed: 100 pictures, 25 ms apart, a fragment every half a second."""
+    folder = tmp_path_factory.mktemp("record")
+    disk = crash_mp4.DiskFile(folder / "a.mp4")
+    out = crash_mp4.open_output(av, disk)
+    name = next(iter(own_encoder.Picker(None).names(320, 180, 30, 1_000_000)))
+    video = out.add_stream(name, rate=40)
+    context = own_encoder.prepare(video.codec_context, name, 320, 180, 40, 1_000_000)
+    video.time_base = own_encoder.US
+    context.open()
+    packets = []
+    for number in range(100):
+        frame = dvr_own.to_av(av, np, picture(number))
+        frame.pts, frame.time_base = number * 25_000, own_encoder.US
+        packets += context.encode(frame)
+    for packet in packets + context.encode(None):
+        packet.stream = video
+        out.mux(packet)
+    assert disk.finish(10)
+    data = (folder / "a.mp4").read_bytes()
+    boxes, at = [], 0
+    while at < len(data):
+        size = int.from_bytes(data[at : at + 4], "big")
+        boxes.append((data[at + 4 : at + 8], at, size))
+        at += size
+    return data, [(at, size) for kind, at, size in boxes if kind == b"moof"]
+
+
 @pytest.mark.parametrize("zeroes", (0, 70_000))
-@pytest.mark.parametrize("share", (0.41, 0.73))
-def test_a_file_cut_anywhere_or_ending_in_zeroes_is_mended(make, tmp_path, share, zeroes, monkeypatch):
-    """A power cut: the file ends in the middle of a picture, or its last blocks were never written."""
-    path = tmp_path / "rec" / "FPV_a.mp4"
-    runtime = make()
-    # Never closed: the end is not written.
-    monkeypatch.setattr(dvr_own._Writer, "close", lambda self, flush=True: True)
-    runtime.start()
-    shown = fly(runtime, 0, 200)
-    runtime.stop()
-    until(lambda: not runtime._finishing)
-    source = next((tmp_path / "rec").glob("*.mp4"))
-    data = source.read_bytes()
-    source.unlink()
-    path.write_bytes(data[: int(len(data) * share)] + bytes(zeroes))
-    os.utime(path, (1_700_000_000, 1_700_000_000))
-    before = numbers(path)[0]
-    result = dvr_join.join(path)
-    assert result.ok, result
-    found, _ = numbers(path)
-    assert found == list(shown)[: len(found)] and len(before) - 3 <= len(found) and len(found) > 40
-    assert path.stat().st_mtime == 1_700_000_000, "the time of the flight, not of the mending"
-    assert dvr_join.join(path).status == "whole" and [p.name for p in path.parent.iterdir()] == [path.name]
+@pytest.mark.parametrize(
+    "place", ("in the index's head", "in the index", "after the index", "in the pictures", "between")
+)
+def test_a_file_cut_anywhere_or_ending_in_zeroes_is_mended(cut_record, tmp_path, place, zeroes):
+    """A power cut: the file ends in the middle of a picture or of an index, or its last blocks were never written."""
+    data, fragments = cut_record
+    assert len(fragments) >= 4
+    path = tmp_path / "FPV_a.mp4"
+    for whole in (1, 2, 3):  # fragments before the cut one
+        at, size = fragments[whole]
+        pictures = int.from_bytes(data[at + size : at + size + 4], "big")
+        end = {
+            "in the index's head": at + 5,
+            "in the index": at + size // 2,
+            "after the index": at + size,
+            "in the pictures": at + size + pictures // 2,
+            "between": at,
+        }[place]
+        path.write_bytes(data[:end] + bytes(zeroes))
+        os.utime(path, (1_700_000_000, 1_700_000_000))
+        result = dvr_join.join(path)
+        assert result.ok, (whole, result)
+        found, times = numbers(path)
+        assert found == list(range(len(found))) and len(found) >= whole * 19, (whole, len(found))
+        assert times == [n * 25_000 for n in found]
+        assert path.stat().st_mtime == 1_700_000_000, "the time of the flight, not of the mending"
+        assert dvr_join.join(path).status == "whole" and list(tmp_path.iterdir()) == [path]
 
 
 def test_without_room_the_cut_file_stays_as_it_was(tmp_path):
@@ -418,7 +451,7 @@ def test_a_trial_refuses_what_does_not_work():
     works = next(iter(own_encoder.Picker(None).names(320, 180, 30, 1_000_000)), "")
     assert works, "an encoder works on every machine the tests run on"
     assert own_encoder.trial("no-such-encoder", 320, 180, 30, 1_000_000)
-    assert own_encoder.trial(works, 320, 180, 100_000, 1_000_000) == "slow"
+    assert own_encoder.trial(works, 320, 180, 100_000, 1_000_000), "too slow for it, or it says no by itself"
 
 
 def test_an_encoder_that_took_the_station_down_is_not_tried_again(tmp_path):

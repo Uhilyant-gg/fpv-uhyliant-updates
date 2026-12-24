@@ -14,6 +14,7 @@ name (nothing is encoded again); until that is written and checked the cut file 
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import threading
@@ -194,6 +195,51 @@ def whole_packet(data: bytes) -> bool:
     return at == size and size > 0
 
 
+def readable_end(path) -> int:
+    """Up to where the cut file can be read. A cut inside a fragment's index (or zeroes after the last fragment) makes
+    FFmpeg refuse the whole file, so what follows the last whole index and its pictures is not shown to it. Pictures cut
+    in the middle stay: the whole ones among them are kept."""
+    size = os.path.getsize(path)
+    at = end = 0
+    indexed = False  # the box before is a whole index: its pictures may be cut
+    with open(path, "rb") as file:
+        while at + 8 <= size:
+            file.seek(at)
+            head = file.read(16)
+            length, kind = int.from_bytes(head[:4], "big"), head[4:8]
+            if length == 1:
+                length = int.from_bytes(head[8:16], "big")
+            if kind not in (b"ftyp", b"free", b"moov", b"moof", b"mdat", b"mfra") or length < 8:
+                break
+            if at + length > size:
+                return size if kind == b"mdat" and indexed else end
+            at += length
+            if kind != b"moof":  # an index without a byte of its pictures says nothing
+                end = at
+            indexed = kind == b"moof"
+    return end
+
+
+class _Upto:
+    """A file read as if it ended at ``end``."""
+
+    def __init__(self, path, end):
+        self._file, self._end = open(path, "rb"), end  # noqa: SIM115 - closed by close()
+
+    def read(self, count=-1):
+        left = max(0, self._end - self._file.tell())
+        return self._file.read(left if count is None or count < 0 else min(count, left))
+
+    def seek(self, offset, whence=0):
+        return self._file.seek(self._end + offset) if whence == 2 else self._file.seek(offset, whence)
+
+    def tell(self):
+        return self._file.tell()
+
+    def close(self):
+        self._file.close()
+
+
 def mend(path, cancel=lambda: False, deadline=None, clock=time.monotonic, free=None, av=None):
     """The cut file becomes an ordinary MP4 of the same name. Returns (status, frames): 'done', 'whole' (nothing to do),
     'empty' (no picture in it), 'cancelled', 'timeout', 'no-space', 'failed' (the file stays as it was)."""
@@ -230,7 +276,7 @@ def mend(path, cancel=lambda: False, deadline=None, clock=time.monotonic, free=N
 
 def _copy_whole(av, path, temp, cancel, deadline, clock):
     frames, last, count = 0, 0.0, 0
-    with av.open(str(path)) as source:
+    with contextlib.closing(_Upto(path, readable_end(path))) as upto, av.open(upto, buffer_size=WRITE_BUFFER) as source:
         if not source.streams.video:
             return "empty", 0, 0.0
         video = source.streams.video[0]
