@@ -57,8 +57,10 @@ Rectangle {
  // One stream: one line in a readable size (owner 2026-12-10); several: one smaller line each.
  readonly property int rowFont: streamRows.length > 1 ? 13 : 15
  // A narrow window (1366 at 150 %: 84 px for the message) gives the message a thin line of its own under the bar (owner
- // 2026-12-24). It depends on the width only, never on what is said: the video does not jump when a message comes.
- readonly property bool narrowMessage: messageSlot.width < 200
+ // 2026-12-24). Decided by the bar's own width alone, never by what the row holds at the moment (its items come, go and
+ // change their words in flight): the bar's height, and the video under it, stay put until the window itself changes.
+ // 1100: below it the row leaves the message less than about 200 px.
+ readonly property bool narrowMessage: width > 0 && width < 1100
  readonly property int messageRowHeight: narrowMessage ? 26 : 0
  implicitHeight: Math.max(46, streamRows.length * (rowFont + 6) + 8) + messageRowHeight + signalLine.height
  // The station's one judgement of the link (link_panel_runtime.py); {} = none yet.
@@ -696,7 +698,7 @@ Rectangle {
   // ONE message (owner 2026-12-23): calm when all works, else what happens and what to do; the other ones on a click.
   // The message's room in the row; the message itself is placed over it (or under the bar when the room is too small).
   Item {
-   id: messageSlot
+   id: messageSlot; objectName: "messageSlot"
    Layout.fillWidth: true
    Layout.minimumWidth: 0
    Layout.preferredWidth: 0
