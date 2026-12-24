@@ -9,7 +9,7 @@ from virtual_camera import busy_pc
 
 def test_gaps_count_the_silence_at_both_ends():
     got = busy_pc.gaps([0.5, 1.0, 1.02, 1.04, 9.0], 1.0, 2.0)
-    assert got["n"] == 3 and got["maxMs"] == 960 and got["over500ms"] == 1
+    assert got["n"] == 3 and got["maxMs"] == 960 and got["over200ms"] == 1
     assert busy_pc.gaps([], 0.0, 3.0)["maxMs"] == 3000, "nothing came at all"
 
 

@@ -59,8 +59,8 @@ def gaps(times, start, end) -> dict:
         "n": len(seen) - 2,
         "maxMs": round(out[-1] * 1000),
         "p99Ms": round(out[int(0.99 * (len(out) - 1))] * 1000),
-        "over100ms": sum(1 for g in out if g > 0.1),
-        "over500ms": sum(1 for g in out if g > 0.5),
+        "over50ms": sum(1 for g in out if g > 0.05),
+        "over200ms": sum(1 for g in out if g > 0.2),
     }
 
 
