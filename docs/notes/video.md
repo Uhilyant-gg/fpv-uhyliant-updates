@@ -2,6 +2,22 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- CAMERA 2 IS SLOWED, NEVER PAUSED (owner 2026-12-24; firmware https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/90,
+  a draft; NOTHING of it measured on the drone). Three causes on the bench of 2.1.50:
+  1. Processor: the start-up peak (~90 %) faded by 0.2 %/s, so camera 2 stood 36–63 s, or crawled at 5 fps for over 70 s, with half of
+     the core free. Now the busiest of the last 4 s counts (30 s once it runs calmly); the floor is 5 fps.
+  2. The link's level 0 was a pause. Now 5 fps, 64 kbit/s, the same encoder, a whole picture every 2 s.
+  3. The agent waited 10 clean seconds + 5 s a level after an outage. Now it goes back to the level it had, a step every 2 clean
+     seconds, once the main video is back at its rate of before; a step down for losses ends that. THE FIRMWARE'S PIN OF THE
+     AGENT (`AGENT_COMMIT`, `AGENT_MD5`) IS NOT CHANGED: sync it at the release, else only 1 and 2 work.
+  The only stop is an overheated chip, for any USB camera (raw ones had no protection before): MJPG 15 fps from 86 °C, both kinds
+  8 fps from 92, stop at 100, back at 96. «slow» (`link`, `cpu`, `heat`, empty) in `/api/v1/pip` marks this firmware; without it
+  the station keeps the «пауза» texts, which are true there. An old station with this firmware calls a raw camera's heat stop «слабкий канал».
+  Return: the camera remembers the wish for camera 2 over a restart of its video program (/tmp, once in 60 s); an encoder that is
+  ahead of the main video's output tries again in 0.5 s (was 30); the station asks every second for up to 60 s while camera 2 is missing.
+  Not done (gain / risk): the camera starts camera 2 by itself at power-on (~1–3 s / sends to a station that does not want it);
+  USB driver loaded earlier in the boot (~1–2 s / the boot order touches `uh.sh`, busy in fw#85 and fw#87); a smaller picture on a busy
+  core (~3 % of the core / the encoder opens anew, a gap); most of camera 1's 23–31 s is the boot itself (`camera-firmware.md`).
 - VIDEO FAULTS OF THE 2.1.48 BENCH + AUDIT V1, V2, V4, V7, V8 (2026-12-23, for 2.1.49; firmware
   https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/83; NOTHING of it verified on a real camera).
   BUG 1, main video at 15–50 kbit/s of ~1029 set at full frames, 0 % loss: the cause is NOT PROVEN (closed rate control in the
@@ -602,7 +618,65 @@ are fine. So `dvr_runtime.container_options`: Windows + MKV + sound on = the fil
 systems keep MKV. Cost: on Windows a recording with sound is again an MP4 (does not open after a power loss). NOT verified on
 the drone/hardware. Own fix later: a different encoder or muxing the audio separately.
 
-## Record in parts: parts while flying, ONE file after the flight (owner 2026-12-23, built, ON)
+## The station's own recorder: one file that opens after a crash (owner 2026-12-24, built, ON; NOT flown)
+
+**What it is.** The flight record is written by the station itself (`dvr_own.py`), not by Qt: ONE file under its final name from
+the first second, that opens after a hard crash or a power cut; nothing is joined. The record in parts (next section) is the
+fallback, unchanged. Switch: `dvr_runtime.OWN_RECORDER` (False = 2.1.50).
+- **The file** (`crash_mp4.py`): FFmpeg's `hybrid_fragmented` MP4 (PyAV, already shipped). While written: a row of 0.5 s
+  fragments, each with its own index; closed properly it gets an ordinary index and is an ordinary MP4. The bytes go to a
+  disk thread and are forced onto the disk every second. A plain fragmented MP4 was tried and not taken: a cleanly closed file
+  stays fragmented for ever and its length in Windows is a fragment short.
+- **After a crash** the file plays and seeks as it is, but Windows' engine shows no length, and zeroes at the end (a power
+  cut) make that engine stop. So 8 s after the next start its whole packets are copied into an ordinary MP4 of the same name
+  and time (`crash_mp4.mend`, in the join's queue, never while recording; nothing encoded again; the cut file stays until the new one is checked): «Запис, що
+  обірвався, збережено: …». Found by the kept place of the `mdat` box, so also in the spare folders.
+  A power cut can also end the file inside a fragment's index: FFmpeg then refuses the WHOLE file until the station has mended
+  it (`readable_end` leaves the broken index out). A killed process does not do that: an index is written in one piece.
+- **The encoder** (`own_encoder.py`): `h264_nvenc`, `h264_amf`, `h264_qsv`, `h264_mf`, the first that passes a real trial at
+  the record's size: 1.5 times faster than the pictures come, times and order kept, no B-frames, the result decodes back to the
+  same pictures. Tried in the background when the video appears (0.2–0.5 s), before REC. One that took the station down in its
+  trial is not tried again (`recorder-encoders.json`). libx264 (GPL) is used only off Windows (tests).
+- **Threads.** The screen's thread puts a reference in a line; one thread converts, encodes and packs, one writes the disk. The
+  line holds at most 90 pictures and 256 MB.
+- **When the encoder dies, hangs (3 s) or does not keep up** (the line is full): everything not in the file goes, in order, to
+  Qt's encoder in parts; the file gets its end. No question; the line after the flight: «Запис збережено у двох файлах: …»; the
+  black box: `record-fallback`. Nothing written yet = one record in parts. A full or dead disk = the spare folder, as before.
+- Another picture size in flight is scaled to the first one's. Sound: AAC on the record's clock.
+- **Frame times:** `time.monotonic()` steps 15.6 ms on Windows with Python 3.11, so 2.1.50 and older rounded the pictures' times
+  to that. Now a fine clock on the same base (`FineClock`): 16.4–17.0 ms between pictures at 60 fps.
+- The thermal file uses the same writer (its H.265 as it comes).
+
+**Measured** (owner's PC, 2026-12-24, release libraries: Python 3.11, PySide6 6.8.3, PyAV 18.1.1; the method of «Record in parts»;
+1080p with sound, 40 s each, the installed 2.1.50 station open beside it):
+
+| | own, NVENC 60 | own, AMD 60 | own, Windows' 60 | **Qt (2.1.50) 60** | own, NVENC 30 | **Qt 30** |
+|---|---|---|---|---|---|---|
+| CPU, % of one core | 28 | 34 | 109 | **119** | 16 | **59** |
+| Memory, MB | 249 | 153 | 447 | **406** | 249 | **409** |
+| Stall at REC, ms | 8 | 8 | 10 | **33** | 10 | **30** |
+| Longest stall after, ms | 10 | 13 | 9 | **12** | 14 | **13** |
+| Stalls over 20 ms / dropped frames | 0 / 0 | 0 / 0 | 0 / 0 | **0 / 0** | 0 / 0 | **0 / 0** |
+| Taken / in the file | 2400 / 2400 | 2400 / 2400 | 2400 / 2400 | **2394 / 2392** | 1199 / 1199 | **1198 / 1198** |
+| Picture, mean / worst dB | 48.7 / 38.7 | 51.9 / 39.7 | 45.3 / 38.1 | **42.7 / 41.9** | — | — |
+| Mbit/s | 5.6 | 11.6 | 6.2 | **10.1** | 5.2 | **5.1** |
+
+(The CPU includes the test's own source, about 9 %.)
+- **Hard kill** at 1080p60: 3 s: 0.48 s lost, 7 s: 0.40, 12 s: 0.27 (NVENC), 5 s: 0.42 (Windows' encoder); every picture up to
+  there once, at its time. A power cut adds up to a second (the forced writes): about 1.5–2 s, by design, not measured.
+- **Failures** at 1080p60 (30 for the first): encoder dies, hangs, is slow, never opens: no picture lost or doubled
+  (210/210, 419/419, 479/479, 418/418), sound in step within a few ms; ONE stall of 33–43 ms (53 at 60 fps) when Qt's encoder is
+  made in flight, 0–3 display frames; memory up to 810 MB for a moment.
+- Length: 85 s at 60 fps: 5099 / 5099, memory 250 → 256 MB. A 40 min file at 60 fps (144 000 pictures, 882 MB, made of repeated
+  packets): closed in 0.04 s, mended after a cut in 6 s.
+- Windows' media engine: right length, exact seeks, sound (a finished file and a mended one).
+
+**Tests:** `test_dvr_own.py` (real encoder: kill, cuts and zeroes, dying/slow/hanging encoder, full disk, formats, thermal file),
+`test_dvr_recording_qt.py` (both recorders).
+**NOT proven:** a real flight; a real power cut; the camera's picture with the whole station running; Intel's encoder (none here:
+its trial simply fails); a real record longer than 85 s; the players by eye and ear. Ground check: `testing.md`.
+
+## Record in parts: parts while flying, ONE file after the flight (owner 2026-12-23, built; since 2026-12-24 the FALLBACK)
 
 **Decision.** The owner chose option «1» of three: parts while flying, JOINED into one file after the flight. Right after
 that he asked for the simplest thing, his words: «можна так зробити, щоб просто зберігала на обриві станції ?» — one file

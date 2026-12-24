@@ -383,11 +383,26 @@ def _count_type(sock, payload_type, seconds):
     return hits, total
 
 
+def _pictures(sock, payload_type, seconds):
+    """Pictures (distinct RTP times) of this type read on ``sock`` for ``seconds``."""
+    end, times = time.monotonic() + seconds, set()
+    while time.monotonic() < end:
+        sock.settimeout(max(0.01, end - time.monotonic()))
+        try:
+            data, _ = sock.recvfrom(65536)
+        except OSError:
+            continue
+        if len(data) > 12 and data[1] & 0x7F == payload_type:
+            times.add(data[4:8])
+    return len(times)
+
+
 def run_ours_second_stream(t, host, agent, receiver, side):
     """10c++. The USB camera as its own stream (owner 2026-12-16): asked by the station (``stream=1``), sent from its
     own socket to the video's port + 1, NEVER on the video's own port (an older station took it for video: a broken
-    picture, 2026-12-16), paused for a weak link (the agent's ``level=0``, owner decision A) and back."""
-    t.log("10c++. USB-камера окремим потоком: лише на порт відео + 1, пауза для слабкого каналу")
+    picture, 2026-12-16), slowed to 5 pictures/s for a weak link (the agent's ``level=0``) or a busy processor, never
+    paused (owner 2026-12-24), and back; stopped only by an overheated chip."""
+    t.log("10c++. USB-камера окремим потоком: лише на порт відео + 1, сповільнення для слабкого каналу")
     bridge = AgentBridge(agent)
     t.admin.cmd("usb yuyv")
     st = bridge.encoder_json(host, "/api/v1/pip?stream=1&pdelta=1") or {}
@@ -403,11 +418,13 @@ def run_ours_second_stream(t, host, agent, receiver, side):
     t.check("на порт основного відео — жодного пакета другого потоку", wrong == 0 and video > 0, (wrong, video))
     bridge.encoder_json(host, "/api/v1/pip?level=0")
     _count_type(side, 99, 0.3)  # what was on its way
-    paused, _ = _count_type(side, 99, 1.0)
-    t.check("слабкий канал: другий потік на паузі, основне відео йде", paused == 0, paused)
+    slowed = _pictures(side, 99, 2.0)
+    _, video = _count_type(receiver, 99, 0.5)
+    t.check("слабкий канал: другий потік ≈5 к/с, не пауза; основне відео йде", 7 <= slowed <= 13 and video > 0, slowed)
     bridge.encoder_json(host, "/api/v1/pip?level=3")
-    back, _ = _count_type(side, 99, 1.5)
-    t.check("канал добрий: другий потік повертається сам", back >= 5, back)
+    _count_type(side, 99, 0.3)
+    back = _pictures(side, 99, 1.5)
+    t.check("канал добрий: усі кадри другого потоку повертаються самі", back >= 25, back)
     # A USB camera with MJPG only (owner 2026-12-22): decoded on the camera, its CPU and heat first.
     t.admin.cmd("usb mjpg важко")
     st = bridge.encoder_json(host, "/api/v1/pip") or {}
@@ -422,12 +439,22 @@ def run_ours_second_stream(t, host, agent, receiver, side):
     t.admin.cmd("usb mjpg зайнято")
     st = bridge.encoder_json(host, "/api/v1/pip") or {}
     _count_type(side, 99, 0.3)
-    paused, _ = _count_type(side, 99, 1.0)
+    slowed = _pictures(side, 99, 2.0)
     _, video = _count_type(receiver, 99, 1.0)
     t.check(
-        "процесор камери зайнятий: на паузі лише камера 2, основне відео йде",
-        paused == 0 and video > 0 and (st.get("mjpg") or {}).get("why") == "cpu",
-        (paused, video, st.get("mjpg")),
+        "процесор камери зайнятий: камера 2 сповільнена до ≈5 к/с, не пауза; основне відео йде",
+        7 <= slowed <= 13 and video > 0 and st.get("slow") == "cpu",
+        (slowed, video, st.get("slow"), st.get("mjpg")),
+    )
+    t.admin.cmd("usb mjpg жар")
+    st = bridge.encoder_json(host, "/api/v1/pip") or {}
+    _count_type(side, 99, 0.3)
+    stopped, _ = _count_type(side, 99, 1.0)
+    _, video = _count_type(receiver, 99, 1.0)
+    t.check(
+        "камера перегріта: зупинено лише камеру 2, основне відео йде",
+        stopped == 0 and video > 0 and st.get("slow") == "heat",
+        (stopped, video, st.get("slow")),
     )
     bridge.encoder_json(host, "/api/v1/pip?stream=0")
     t.admin.cmd("usb")

@@ -250,7 +250,8 @@ def test_an_mjpg_camera_an_older_firmware_refuses_needs_a_newer_firmware_not_ano
 
 
 def test_an_mjpg_camera_says_what_holds_its_frames_the_link_or_the_cameras_processor():
-    """Owner 2026-12-22: decoded on the camera's processor, the main video first: fewer frames, then a pause."""
+    """Owner 2026-12-22: decoded on the camera's processor, the main video first: fewer frames, then a pause (what a
+    firmware up to 2.1.50 does)."""
     pip, agent = make()
     pip.set_shown(True)
     stream = {"wanted": True, "on": True, "fps": 12.6, "kbpsReal": 402, "w": 640, "h": 512, "pdelta": 1}
@@ -284,6 +285,55 @@ def test_an_mjpg_camera_says_what_holds_its_frames_the_link_or_the_cameras_proce
     assert "кабель" in problem_text(agent.st)
     look()
     assert pip.pauseWhy == ""
+
+
+def test_a_slowed_camera_2_is_information_and_only_an_overheated_chip_stops_it():
+    """Owner 2026-12-24: the firmware that says «slow» never pauses camera 2 for the link or the processor."""
+    pip, agent = make()
+    pip.set_shown(True)
+    pip.thermal.live, pip.thermal.fps, pip.thermal.kbps = True, 5.0, 66
+
+    def look(slow, level=3, paused=False, **over):
+        stream = {"wanted": True, "on": True, "fps": 5.0, "kbpsReal": 64, "w": 352, "h": 288, "pdelta": 1}
+        agent.st = state(level=level, slow=slow, stream={**stream, "paused": paused}, **over)
+        pip.refresh()
+
+    for slow, level, word in (("link", 0, "канал"), ("cpu", 3, "процесор"), ("heat", 3, "гаряча")):
+        look(slow, level)
+        assert pip.sending and not pip.lagging and pip.pauseWhy == pip.notSendingWhy == pip.cannotWhy == ""
+        assert word in pip.streamInfo and word in pip.summary and "пауза" not in pip.summary + pip.streamInfo
+    look("", mjpg={"half": False, "fps": 25, "ms": 9.1, "bad": 0, "why": ""})
+    assert pip.streamInfo == "5 к/с · 64 кбіт/с · 352×288"
+    look("heat", 0, paused=True)
+    assert pip.lagging and not pip.sending and pip.pauseWhy == cp.HEAT_STOP == pip.notSendingWhy
+    assert "перегрілась" in pip.pauseWhy and "пауза" not in pip.pauseWhy and "канал" not in pip.pauseWhy
+
+
+def test_the_flown_drones_camera_2_is_looked_at_every_second_until_its_picture_comes():
+    now = [100.0]
+    pip, agent = make(clock=lambda: now[0])
+    pip._poll_ms = cp.POLL_MS
+    pip.remembers = lambda camera: camera == "cam"
+    pip.set_shown(True)
+    plugged(agent, None)  # the camera has just started: its USB device is not up yet
+    asked = len(agent.calls)
+    for _ in range(4):
+        now[0] += 1
+        pip.refresh()
+    assert len(agent.calls) == asked + 4 and pip._timer.interval() == cp.HURRY_MS
+    now[0] += cp.HURRY_S
+    pip.refresh()
+    assert pip._timer.interval() == cp.POLL_MS, "bounded: a camera 2 that never comes back is no load"
+    pip.cameraEvent("back", {"host": "10.0.0.2"})
+    pip.refresh()
+    assert pip._timer.interval() == cp.HURRY_MS, "the camera is back: anew"
+    pip.thermal.live = True
+    pip.refresh()
+    assert pip._timer.interval() == cp.POLL_MS
+    pip.thermal.live = False
+    pip.set_shown(False)
+    pip.refresh()
+    assert pip._timer.interval() == cp.POLL_MS, "its window is closed: nobody waits for it"
 
 
 def test_an_older_firmware_opening_its_stream_is_never_switched_off():
@@ -434,8 +484,8 @@ def test_a_firmware_without_it_is_asked_a_few_times_then_only_every_five_minutes
         pip.refresh()
         if len(agent.calls) > before:
             asked_at.append(second - 100)
-    # bounded tries with growing pauses, never a flood: 7 asks in the first 3 minutes, then one every 5 minutes
-    assert asked_at == [0, 3, 9, 21, 45, 93, 189, 489, 789, 1089], asked_at
+    # bounded tries with growing pauses, never a flood: 11 asks in the first 3 minutes, then one every 5 minutes
+    assert asked_at == [0, 1, 2, 4, 6, 9, 15, 27, 51, 99, 195, 495, 795, 1095], asked_at
     assert agent.calls == ["/api/v1/pip"] * len(asked_at) and not pip.available
 
 
@@ -471,7 +521,7 @@ def test_the_video_program_started_anew_is_asked_about_camera_two_again_in_secon
     sent = len(agent.calls)
     for second in range(709, 730):
         tick(second)
-    assert asked_at[3] == 711, asked_at  # 3 s after the 404, not 300
+    assert asked_at[3] == 709, asked_at  # a second after the 404, not 300
     assert pip.available and "/api/v1/pip?stream=1&pdelta=1" in agent.calls[sent:]  # and its stream is asked for again
 
 
@@ -512,7 +562,7 @@ def test_a_video_program_that_stays_away_is_asked_with_growing_pauses():
         pip.refresh()
         if len(agent.calls) > before:
             asked_at.append(second - 100)
-    assert asked_at == [0, 3, 9, 21, 45, 93, 189], asked_at
+    assert asked_at == [0, 1, 2, 4, 6, 9, 15, 27, 51, 99, 195], asked_at
     agent.missing = False
     now[0] = 400.0
     pip.cameraEvent("back", {"host": "10.0.0.2"})  # the camera is back: asked at once, the row starts anew
@@ -520,17 +570,17 @@ def test_a_video_program_that_stays_away_is_asked_with_growing_pauses():
     assert pip.available and pip._refused == {}
 
 
-def test_a_404_right_after_the_camera_is_reached_is_asked_again_in_three_seconds():
+def test_a_404_right_after_the_camera_is_reached_is_asked_again_at_once():
     # Bench 2.1.36 row 16: the pip answered 404 right after an in-flight reboot and camera 2 came back after 5 min.
     now = [0.0]
     agent = Agent()
     agent.missing = True
     pip, _ = make(agent=agent, clock=lambda: now[0])
     pip.refresh()
-    now[0] = 2.0
+    now[0] = 0.5
     pip.refresh()
     assert agent.calls == ["/api/v1/pip"]
-    now[0] = 3.5
+    now[0] = 1.5
     agent.missing = False
     pip.refresh()
     assert pip.available
@@ -558,9 +608,9 @@ def test_the_camera_back_event_asks_for_camera_two_again_at_once():
     pip.refresh()
     now[0] = 100.0
     agent.missing = True
-    pip.refresh()  # 404 from a camera reached long ago: asked again in 3 s
+    pip.refresh()  # 404 from a camera reached long ago: asked again in 1 s
     agent.missing = False
-    now[0] = 101.0
+    now[0] = 100.5
     pip.cameraEvent("lost", {"host": "10.0.0.2"})
     pip.refresh()
     assert not pip.available
