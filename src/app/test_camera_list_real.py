@@ -214,6 +214,9 @@ class Pc:
     def __init__(self, world, who, folder):
         self.who = who
         self.side = Side(world.url, who, world.sessions[who], world.gid, folder)
+        # which PC it is, as the world's fixture said it to the group (the helper's own default is another secret)
+        said = {'node': NODES[who], 'wgKey': WG[who], 'name': 'Ноут', 'v': '2.2.0', 'ssh': SSH[who]}
+        self.side.group.this_station = lambda: dict(said, meet=meet.hub_id_for(WG[who], SECRET[who]))
         self.side.group.proof = lambda: f'{NODES[who]}.{SECRET[who]}'
         mine = who == 'owner'
         self.side.items = [camera('c1', mac(1), 'Ніс', **({} if mine else {'identity': {'groupAddedBy': 'x'}}))]
