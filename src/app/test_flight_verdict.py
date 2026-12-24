@@ -420,7 +420,9 @@ def test_camera_2_that_stopped_after_it_had_worked_is_one_calm_line():
     """Bench 2.1.49: the thermal camera died (its stream was stopped), the camera offered no second stream any more (no
     «thermal» state in the samples), the window stood dimmed with the reason, and the summary said «Політ без проблем»."""
     watch = fv.Camera2Watch()
-    fault = "не надсилає: USB-пристрій ще не дає картинки: камера пробує знову сама; якщо довго — перепідключіть його"
+    fault = (
+        "не надсилає: USB-пристрій ще не дає картинки: камера чекає на неї; якщо довго — перезапустіть його живлення"
+    )
     samples = flight(120)
     for i in range(120):
         if i < 30:
