@@ -211,7 +211,10 @@ class ConnectionsRuntime(QObject):
         self._unheard_until: dict[str, float] = {}
         # (device, host) -> the agent's own fresh delay by that way (ms) or None (startup_cameras)
         self.agent_path_ms = lambda device_id, host: None
+        self.agent_path_age = lambda device_id, host: 0.0  # seconds since the answer that number is from
         self._probed_at: dict[tuple, float] = {}  # (device, kind) -> clock() of its last probe's result
+        self._knocked_at: dict[tuple, float] = {}  # (device, kind) -> clock() its knock in flight was sent
+        self._answered_at: dict[tuple, float] = {}  # (device, kind) -> clock() its last result really speaks of
         self._window_timer = QTimer(self)  # says «offline» the moment the window passes
         self._window_timer.setSingleShot(True)
         self._window_timer.setInterval(int(PRESENCE_WINDOW_S * 1000) + 100)
@@ -276,9 +279,10 @@ class ConnectionsRuntime(QObject):
         return out
 
     def answerAge(self, device_id, kind) -> float:
-        """Seconds since the last probe of this connection ended (it answered or not); inf when never probed. The
-        status itself says nothing about its age: the types not in use are probed only now and then."""
-        return self._clock() - self._probed_at.get((device_id, kind), float("-inf"))
+        """Seconds since the moment the last result of this connection speaks of (it answered or not); inf when never
+        probed. A knock: when it was sent. The agent's answer: when it came, not when it was looked at: for 12 s after the
+        power was cut the pilot read «виберіть «Локальна мережа»» (bench 2.1.52)."""
+        return self._clock() - self._answered_at.get((device_id, kind), float("-inf"))
 
     def _long_unseen(self) -> set:
         """The cameras last seen much earlier than the one seen last (or never, while others were): the retired camera
@@ -1865,11 +1869,12 @@ class ConnectionsRuntime(QObject):
             # Our camera's agent answers there (2×/s): alive, its SSH port is left alone (owner's camera, 2026-12-08:
             # a knock every 5 s per connection type was most of the ~90 «Exit before auth» a minute).
             rtt = camera_journal.last_state(host).get("rttMs")
-            self._apply_probe(device_id, kind, host, max(1, int(rtt)) if isinstance(rtt, (int, float)) else 1)
+            age = max(0.0, time.monotonic() - camera_journal.agent_heard(host))
+            self._apply_probe(device_id, kind, host, max(1, int(rtt)) if isinstance(rtt, (int, float)) else 1, age)
             return
         rtt = self.agent_path_ms(device_id, host)
         if rtt is not None:
-            self._apply_probe(device_id, kind, host, max(1, int(rtt)))
+            self._apply_probe(device_id, kind, host, max(1, int(rtt)), self.agent_path_age(device_id, host))
             return
         if not force and not self._knocks.needed(host, device_id, flying=self._listening_paused):
             entry = self._statuses[device_id][kind]
@@ -1886,6 +1891,7 @@ class ConnectionsRuntime(QObject):
             # WireGuard / IPv6 address is then knocked only every OTHER_KNOCK_S): its status stays.
             return
         self._in_flight.add((device_id, kind))
+        self._knocked_at[(device_id, kind)] = self._clock()
 
         def work():
             try:
@@ -1900,12 +1906,15 @@ class ConnectionsRuntime(QObject):
         else:
             work()
 
-    def _apply_probe(self, device_id, kind, host, latency):
+    def _apply_probe(self, device_id, kind, host, latency, age=None):
+        """`age`: seconds since the agent's answer this is from; None: a knock's own result."""
         self._in_flight.discard((device_id, kind))
+        knocked = self._knocked_at.pop((device_id, kind), self._clock())
         if device_id not in self._statuses or self._host(device_id, kind) != host:
             return  # the camera or its address changed while probing
         state = "available" if latency is not None else "unavailable"
         self._probed_at[(device_id, kind)] = self._clock()
+        self._answered_at[(device_id, kind)] = knocked if age is None else self._clock() - age
         self._statuses[device_id][kind] = cp.status_entry(state, latency, None)
         if state == "available":
             self._heard(device_id)

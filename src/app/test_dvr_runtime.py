@@ -576,6 +576,58 @@ def test_composed_recording_takes_the_flight_screen_pictures_not_the_raw_stream(
     assert len(pipeline.frames) == 1, 'the composed picture is recorded'
 
 
+def test_a_minimised_window_leaves_no_hole_in_the_recording(make, monkeypatch):
+    """Bench 2.1.52: 15 s minimised during REC = 15 s without one picture in the file, the sound went on."""
+    from PySide6.QtGui import QImage
+
+    # A text needs a GUI application: the mark is looked at in test_camera_only.
+    monkeypatch.setattr('camera_only.draw_mark', lambda *a: None)
+
+    class Camera(FakeFrame):
+        def toImage(self):
+            image = QImage(192, 108, QImage.Format.Format_RGB32)
+            image.fill(0xFF00FF00)
+            return image
+
+    runtime = make()
+    assert runtime.setOption('content', 'screen')
+    sink = FakeSink()
+    runtime.setVideoSink(sink)
+    runtime.setVideoAvailable(True)
+    assert runtime.start()
+    frames = FakePipeline.instances[-1].frames
+    pictures, record = [], runtime._record_image
+    monkeypatch.setattr(runtime, '_record_image', lambda image: (pictures.append(image), record(image)))
+    screen = QImage(640, 400, QImage.Format.Format_ARGB32)  # another shape than the camera's
+    screen.fill(0xFF336699)
+
+    def second(shown):
+        for _ in range(30):
+            runtime.clock.value += 1 / 30
+            if shown:
+                runtime.pushImage(screen)
+            sink.videoFrameChanged.emit(Camera())
+
+    second(shown=True)
+    assert len(frames) == 30, 'the screen is drawn: only its own pictures'
+    runtime.setScreenHidden(True)
+    for _ in range(15):
+        before = len(frames)
+        second(shown=False)
+        assert 10 <= len(frames) - before <= 16, 'every second has its pictures'
+    picture = pictures[-1]
+    assert (picture.width(), picture.height()) == (640, 400), 'the size of the file never changes'
+    assert picture.pixelColor(320, 200).green() > 200 and picture.pixelColor(320, 5).green() < 30, 'whole, black bars'
+    runtime.setScreenHidden(False)
+    count = len(frames)
+    second(shown=True)
+    assert len(frames) == count + 30, 'back: the screen again, nothing of the camera beside it'
+    count = len(frames)
+    for _ in range(4):  # not minimised, but the screen gives nothing
+        second(shown=False)
+    assert len(frames) - count >= 20
+
+
 def test_without_sound_the_recording_gets_no_sound_and_a_change_counts_from_the_next_file(make, tmp_path):
     """Owner 2026-12-16: «галочки записувати звук чи ні». Off: not a sample of sound goes to the encoder (the real Qt
     recorder then writes no sound track: test_dvr_recording_qt)."""

@@ -40,8 +40,9 @@ def model(name, fields, slots=()):
 
 
 push = ("pushImage", ("QVariant",), None, lambda self, image: self.images.append(image))
-Dvr = model("Dvr", {"recording": bool, "composed": bool, "recordOsd": bool, "recordWindows": bool, "recordAsSeen": bool, "composeFps": int}, [push])
-Air = model("Air", {"needsFrames": bool, "withOsd": bool, "withWindows": bool, "withSecond": bool, "withMap": bool, "composeFps": int}, [push])
+hidden = ("setScreenHidden", (bool,), None, lambda self, on: setattr(self, "hidden", on))
+Dvr = model("Dvr", {"recording": bool, "composed": bool, "recordOsd": bool, "recordWindows": bool, "recordAsSeen": bool, "composeFps": int}, [push, hidden])
+Air = model("Air", {"needsFrames": bool, "withOsd": bool, "withWindows": bool, "withSecond": bool, "withMap": bool, "composeFps": int}, [push, hidden])
 nothing = lambda *a: None
 Windows = model("Windows", {"windows": "QVariantList", "demo": bool, "mainDisplay": "QVariantMap"}, [
     ("fitPicture", (int, float), None, nothing), ("setWindowZoom", (int, float, float, float), None, nothing),
@@ -97,6 +98,7 @@ Window {
    layer.enabled: mainZoom.zoomed; layer.textureSize: mainZoom.layerSize
    layer.effect: PictureEffect { zoom: mainZoom.rect; sourceSize: mainZoom.layerSize }
    VideoZoom { id: mainZoom; objectName: "mainZoom" }
+   /*BACKDROP*/
   }
   Item { id: mark; anchors.fill: parent; z: 2.5; visible: root_.held; Rectangle { x: 600; y: 230; width: 30; height: 30; color: "#ff00ff" } }
   Item { id: close; x: 300; y: 0; width: 200; height: 100; z: 29.2; visible: root_.held; readonly property Item recordItem: closeIn
@@ -108,7 +110,7 @@ Window {
   OsdLogo { id: logo; visible: false }
  }
 }
-'''.replace(b"win_.big", b"root_.big").replace(b"id: win;", b"id: root_;").replace(b"win.big", b"root_.big"),
+'''.replace(b"/*BACKDROP*/", os.environ["UH_BACKDROP"].encode()).replace(b"win_.big", b"root_.big").replace(b"id: win;", b"id: root_;").replace(b"win.big", b"root_.big"),
     QUrl.fromLocalFile(str(Path.cwd() / "probe.qml")))
 assert engine.rootObjects(), "the scene loads"
 window = engine.rootObjects()[0]
@@ -204,8 +206,15 @@ def quit_ok():
 """
 
 
+def backdrop():
+    """The flight screen's own black rectangle behind the small main video, as it stands in Main.qml."""
+    main = (HERE / "Main.qml").read_text(encoding="utf-8")
+    end = main.index("}", main.index('objectName: "mainSmallBackdrop"'))
+    return main[main.rindex("Rectangle {", 0, end) : end + 1].replace("videoOut.", "mainOut.")
+
+
 def run(case, **more):
-    env = dict(os.environ, PYTHONIOENCODING="utf-8", **more)
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", UH_BACKDROP=backdrop(), **more)
     env.pop("QT_QUICK_BACKEND", None)
     if sys.platform == "win32":  # a real window, wholly transparent and never focused, drawn by Windows' software card
         env.update(QT_QPA_PLATFORM="windows", QSG_RHI_PREFER_SOFTWARE_RENDERER="1", QT_SCALE_FACTOR="1")
@@ -389,6 +398,38 @@ assert [seen(picture, x, 60) for x in (100, 300, 340, 940, 980, 1200)] == ["stre
 assert seen(picture, 640, 5) == "main" and seen(picture, 640, 715) == "main", "the whole height"
 quit_ok()
 """)
+
+
+def test_the_small_main_videos_bars_are_black_over_the_big_picture():
+    """Bench 2.1.52: swapped, the big thermal picture showed through the bars above and below the small 16:9 one."""
+    run("""
+shapes = [dict(w) for w in WINDOWS]; shapes[0].update(w=0.2, h=0.6, x=0.0, y=0.3)
+wins.set(windows=shapes); pump(0.2)
+dvr.set(recording=True); swap(0)
+out = find("mainOut"); x = int(out.x() + out.width() / 2)
+for picture in (last(dvr), window.grabWindow()):
+    top, middle, end = [picture.pixelColor(x, int(y)).name() for y in (out.y() + 12, out.y() + out.height() / 2, out.y() + out.height() - 12)]
+    assert top == end == "#000000" and middle != "#000000", (top, middle, end)
+quit_ok()
+""")
+
+
+def test_the_composite_says_when_the_window_is_minimised():
+    """Bench 2.1.52: nothing is drawn then; the recording and the broadcast take the camera's own picture (camera_only)."""
+    run(MINIMISED)
+
+
+MINIMISED = """
+dvr.set(recording=True); pump(0.3)
+assert dvr.hidden is False and air.hidden is False
+window.showMinimized(); pump(0.3)
+assert dvr.hidden is True and air.hidden is True
+count = len(dvr.images); pump(0.3)
+assert len(dvr.images) <= count + 1, "no screen picture is asked for"
+window.showNormal(); pump(0.5)
+assert dvr.hidden is False and len(dvr.images) > count + 3, "and they come again"
+quit_ok()
+"""
 
 
 def test_viewers_never_get_the_layers_only_the_recording_wants():

@@ -2,6 +2,12 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- BENCH 2.1.52, three finds (for 2.1.53; checked off screen only, NOT on the station):
+  · The small main video (swapped) has its own black backdrop: the big thermal picture showed through its bars (`mainSmallBackdrop`).
+  · «камера на зв’язку: виберіть «…»» only when the camera really answered after the loss (`answerAge` = when its answer came, not
+    when it was looked at), and never when «Авто» goes there or the station is moving the video.
+  · The window minimised during REC or a broadcast: Windows draws nothing, so the camera 1 picture goes into the file instead
+    (`camera_only.py`: 15 a second, the file's size, the mark «вікно згорнуто · лише камера 1»); the OSD and the windows are not in it.
 - THE RECORDING AND THE BROADCAST SHOW WHAT THE OPERATOR SEES (owner 2026-12-24: «запис і трансляція має показувати те, що бачить
   оператор, приховує тільки системну інформацію»; replaces «what they carry never follows the swap» of 2026-12-16; NOT released, NOT
   verified on the drone). `RecordComposite.qml` (was inside Main.qml): the big picture and the windows in their places, also after a
