@@ -502,7 +502,7 @@ class CloudGroup(QObject):
         self._busy = True
         since = int(self._entry().get('version', -1)) if self._entry().get('group') else -1
         hub = self.hub
-        gone_before = self._left_nodes()
+        stations_before = self._station_nodes()
         applied = int(self._entry().get('appliedGen') or 0)
         again = self.this_station if self._cache.get('again') and idle and hub is None else None
         say = self.this_station if idle and hub is None else None
@@ -546,13 +546,14 @@ class CloudGroup(QObject):
                 values['appliedGen'] = followed
             self._store(gid, **values)
             self.changed.emit()
-            if gid == self._gid and self._left_nodes() - gone_before:
+            if gid == self._gid and (group or {}).get('members') and stations_before - self._station_nodes():
                 self.left.emit()  # a station left the group: the cameras this PC reaches are told at once
 
         self._background(job, finish)
 
-    def _left_nodes(self) -> set:
-        return {(str(r.get('node')), int(r.get('at') or 0)) for r in self.group.get('removed') or []}
+    def _station_nodes(self) -> set:
+        """The stations of the group as this PC's copy has them (every member sees them)."""
+        return {str(s.get('node')) for m in self.group.get('members') or [] for s in m.get('stations') or []}
 
     def _first_word(self, session, gid, hub, state, again) -> bool:
         """This PC says which station it is (worker thread) → True when the group may be read again. «new»: it is in

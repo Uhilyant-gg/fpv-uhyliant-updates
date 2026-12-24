@@ -542,19 +542,25 @@ def test_an_updated_pc_gets_back_into_its_group_by_itself(world):
     assert refused.value.code in ('station', 'barred')
 
 
-def test_a_station_that_left_the_group_is_said_once(world):
-    one = world.side('owner')
-    world.side('pilot').look()
+def test_a_station_that_left_the_group_is_said_once_to_every_pc_that_stays(world):
+    one, two = world.side('owner'), world.side('pilot')
+    third = {'node': wg_node('D' * 43 + '='), 'wgKey': 'D' * 43 + '=', 'name': 'ПК 3'}
+    world.client.act(world.pilot, world.gid, 'station', third)
     one.look()
-    left = []
-    one.group.left.connect(lambda: left.append(1))
+    two.look()
+    left = {'one': [], 'two': []}
+    one.group.left.connect(lambda: left['one'].append(1))
+    two.group.left.connect(lambda: left['two'].append(1))
     one.look()
-    assert left == []
-    world.client.act(world.owner, world.gid, 'unstation', {'node': NODES['pilot']})
+    two.look()
+    assert left == {'one': [], 'two': []}
+    world.client.act(world.owner, world.gid, 'unstation', {'node': third['node'], 'bar': True})
     one.look()
-    assert left == [1], 'the cameras this PC reaches are told now'
+    two.look()
+    assert left == {'one': [1], 'two': [1]}, 'the cameras each PC reaches are told now, a member\'s PC too'
     one.look()
-    assert left == [1]
+    two.look()
+    assert left == {'one': [1], 'two': [1]}
 
 
 def test_a_station_in_no_group_is_alone_on_its_camera(world, tmp_path):
