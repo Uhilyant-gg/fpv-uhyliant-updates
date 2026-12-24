@@ -1108,6 +1108,15 @@ class CameraAgent(QObject):
         return min(self._hold_s, HOLD_OLD_MAX_S) if said is None else said / 1000
 
     @Property(str, notify=changed)
+    def failsafeDoes(self):
+        """Under «Без сигналу»: what this camera's controller does, or the general sentence when that is not known."""
+        telemetry = getattr(self._telemetry, "telemetry", None) or {}
+        known = self._session and self._fc_notices(telemetry) == fc_failsafe.OK
+        return fc_failsafe.sentence(
+            (telemetry.get("fcFailsafeDoes") or "") if known else "", telemetry.get("gpsPresent")
+        )
+
+    @Property(str, notify=changed)
     def holdNote(self):
         """Under «Тримати»: this camera holds less than chosen ("" = as chosen). Plain words, no warning (owner 2026-12-24)."""
         if not self._session or not self._status or self._status.get("holdMs") is not None:
