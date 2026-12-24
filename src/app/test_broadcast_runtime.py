@@ -5,6 +5,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication
 
 import broadcast_runtime
+import camera_only
 from broadcast_runtime import RETRY_SECONDS, TEXT, BroadcastRuntime
 
 # Every runtime a test makes is kept until the process ends. A runtime's connecting thread holds it; when that thread
@@ -382,6 +383,7 @@ def test_a_minimised_window_does_not_stop_the_broadcasts_picture(monkeypatch):
     from PySide6.QtGui import QImage
 
     monkeypatch.setattr('camera_only.draw_mark', lambda *a: None)
+    monkeypatch.setattr('camera_only.MAKER', camera_only.Maker(submit=lambda job: job()))  # at once, no thread
 
     class Camera:
         def toImage(self):

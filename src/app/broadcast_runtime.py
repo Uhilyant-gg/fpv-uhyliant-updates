@@ -193,7 +193,7 @@ class BroadcastRuntime(QObject):
         self._sink = None
         self._frame_tap = LatestFrame(self._sink_frame, self)
         self._last_sink_frame = 0.0
-        self._camera_only = CameraOnly(self._clock)
+        self._camera_only = CameraOnly(self._clock, self._camera_picture, self)
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
@@ -398,17 +398,16 @@ class BroadcastRuntime(QObject):
         self._sink = sink
         self._frame_tap.watch(sink)  # only the newest frame waits (frame_tap)
 
+    def _camera_picture(self, image):
+        if self._transport is not None and self._video_available and self._mode == 'composed':
+            self._push(image)
+
     def _sink_frame(self, frame):
         if self._transport is None or not self._video_available:
             return
         if self._mode == 'composed':
             # The window is minimised: the camera's picture, the broadcast does not stand still.
-            try:
-                image = self._camera_only.picture(frame)
-            except Exception:  # noqa: BLE001
-                return
-            if image is not None:
-                self._push(image)
+            self._camera_only.offer(frame)
             return
         if self._mode != 'clean':
             return

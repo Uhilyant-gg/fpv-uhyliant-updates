@@ -500,7 +500,7 @@ class DvrRuntime(QObject):
         self._audio_samples = 0  # sound written so far (samples from the first video frame)
         self._sound = True  # this file carries the camera's sound (options['sound'] when it started)
         self._composing = False
-        self._camera_only = CameraOnly(self._clock)
+        self._camera_only = CameraOnly(self._clock, self._camera_picture, self)
         # Code audit 2.1.26 (C7): the free space is read off the screen's thread (a sleeping USB disk or a network folder
         # may answer in seconds) and kept; the bindings read the kept value (before: two disk reads every second).
         self._disk = disk or gui_offload.Worker('dvr-disk').submit
@@ -744,12 +744,11 @@ class DvrRuntime(QObject):
         if not self._composing:
             self._frame(frame)
         elif self._recording:  # the window is minimised: the camera's picture instead of a hole
-            try:
-                image = self._camera_only.picture(frame)
-            except Exception:  # noqa: BLE001 - never stops the recording
-                return
-            if image is not None:
-                self._record_image(image)
+            self._camera_only.offer(frame)
+
+    def _camera_picture(self, image):
+        if self._recording and self._composing:
+            self._record_image(image)
 
     @Slot(bool)
     def setScreenHidden(self, hidden):

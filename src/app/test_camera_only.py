@@ -9,21 +9,53 @@ SCRIPT = """
 from PySide6.QtGui import QColor, QGuiApplication, QImage
 from PySide6.QtMultimedia import QVideoFrame
 app = QGuiApplication([])
+import threading, time
+import camera_only
 from camera_only import CameraOnly
 image = QImage(192, 108, QImage.Format.Format_RGB32); image.fill(QColor("#00ff00"))
 now = [10.0]
-only = CameraOnly(lambda: now[0])
-assert only.picture(QVideoFrame(image)) is None, "nothing says that the screen is not drawn"
+def make():
+    got = []
+    return CameraOnly(lambda: now[0], lambda p: got.append((p, threading.get_ident()))), got
+def wait(*lists):
+    end = time.monotonic() + 10
+    while not all(lists) and time.monotonic() < end:
+        app.processEvents(); time.sleep(0.005)
+    time.sleep(0.05); app.processEvents()
+    return [l.pop(0)[0] if l else None for l in lists]
+camera_only.MAKER.warm()
+only, got = make()
+only.offer(QVideoFrame(image)); time.sleep(0.1); app.processEvents()
+assert not got, "nothing says that the screen is not drawn"
 only.set_hidden(True)
-picture = only.picture(QVideoFrame(image))
+only.offer(QVideoFrame(image)); only.offer(QVideoFrame(image))
+while not got: app.processEvents()
+assert got[0][1] == threading.get_ident(), "handed over on the screen's thread"
+picture, = wait(got)
 assert (picture.width(), picture.height()) == (192, 108), "no screen picture came yet: the camera's own size"
-assert only.picture(QVideoFrame(image)) is None, "not more often than FPS"
-only.screen(QImage(1280, 720, QImage.Format.Format_RGB32)); now[0] += 1
-picture = only.picture(QVideoFrame(image))
+assert not got, "not more often than FPS"
+screen = QImage(1280, 720, QImage.Format.Format_RGB32)
+only.screen(screen); now[0] += 1; time.sleep(0.07)
+only.offer(QVideoFrame(image)); picture, = wait(got)
 assert (picture.width(), picture.height()) == (1280, 720)
-other = CameraOnly(lambda: now[0]); other.set_hidden(True); other.screen(QImage(1280, 720, QImage.Format.Format_RGB32))
-now[0] += 1; first = only.picture(QVideoFrame(image))
-assert other.picture(QVideoFrame(image)).cacheKey() == first.cacheKey(), "made once for the recording and the broadcast"
+other, too = make(); other.set_hidden(True); other.screen(screen)
+now[0] += 1; time.sleep(0.07)
+only.offer(QVideoFrame(image)); other.offer(QVideoFrame(image))
+one, two = wait(got, too)
+assert one.cacheKey() == two.cacheKey(), "made once for the recording and the broadcast"
+# Made off the screen's thread; never a queue; a picture that comes too late is not used.
+jobs = []; camera_only.MAKER = camera_only.Maker(submit=jobs.append)
+now[0] += 1; only.offer(QVideoFrame(image)); assert len(jobs) == 1 and not got
+time.sleep(0.07); now[0] += 1; only.offer(QVideoFrame(image)); assert len(jobs) == 1, "the last one is still being made"
+only.set_hidden(False); only.screen(screen); jobs.pop()(); app.processEvents(); assert not got, "the screen's own are back"
+only.set_hidden(True); time.sleep(0.07); now[0] += 1; only.offer(QVideoFrame(image)); only.begin(); jobs.pop()(); app.processEvents()
+assert not got, "a new recording began meanwhile"
+class Broken:
+    def toImage(self): raise RuntimeError("x")
+time.sleep(0.07); only.offer(Broken())
+try: jobs.pop()()
+except RuntimeError: pass
+time.sleep(0.07); now[0] += 1; only.offer(QVideoFrame(image)); jobs.pop()(); app.processEvents(); assert got, "a broken frame stops nothing"
 # (which letters are drawn depends on this PC's fonts; the mark's dark plate does not)
 green = lambda x, y: picture.pixelColor(x, y).green()
 assert green(640, 360) > 200 and green(18, 720 - 18) < 120, "the mark in the corner"
