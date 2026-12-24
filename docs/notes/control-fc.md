@@ -2,6 +2,19 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- CONTROL ONLY FROM THE FLIGHT SCREEN (owner 2026-12-24: «головне правило - керування тільки в польотному екрані, якщо станція
+  вилетіла то ніякого керування»; «після «Вийти» припиняти команди одразу», also with «Тримати»). NOT tried on the drone. It
+  replaces the rule of 2026-12-17 (frames from the home screen while the drone is known armed).
+  * `_frames_allowed`: only while that camera's flight screen is open, whatever the arm state.
+  * `_leave_control`: leaving (home or another camera) switches the control bit off at once; the request goes every 0.1 s until the
+    agent confirms (5 s at most), then 2x/s as ever with the same bit. The agent then writes NOTHING to the controller (no neutral,
+    no zeros) and drops its queue: the flight controller sees a lost signal. A confirmed quit of the station: `_off_at_close`.
+  * Back in the flight screen, the drone left maybe in the air: on again at once (`_back_in_flight`), the first frame = the sticks as
+    they are now, ARM guarded as ever. Left on the ground: the usual switch-on.
+  * Unchanged: a lost link and a crashed station (the hold goes on as chosen), the station reopened in flight, the handover.
+  * An agent that cannot switch (`switchable` false, control=1): no more frames, but «Тримати» runs to its end there; the question
+    before leaving says so. On the known ground it is started again without the controls.
+
 - A WARNING WHERE THE CONTROLLER WOULD NOT NOTICE THE LOSS (2026-12-24, for 2.1.52; station + a new agent; read in the
   firmwares' sources, NOT tried in a SITL or on a drone; `fc_failsafe.py` has every source, tests `test_fc_failsafe.py`,
   `drone_e2e.run_control`):

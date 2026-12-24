@@ -145,6 +145,9 @@ Item {
         objectName: "takeOverPopup"
         maxWidth: 480
         maxHeight: 250
+        // The pilot is back (or the drone is ours already): nothing to take, the question goes by itself.
+        readonly property bool possible: root.role === "reader" && root.agent !== null && root.agent.canTakeOver === true
+        onPossibleChanged: if (!possible) close()
         contentItem: ColumnLayout {
             spacing: 12
             PlainText {

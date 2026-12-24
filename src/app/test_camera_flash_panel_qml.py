@@ -40,6 +40,27 @@ wiz.begin("clip")
 app.processEvents()
 assert find(v.rootObject(), "flashStep").property("visible")
 assert "Що потрібно" in find(v.rootObject(), "flashStepTitle").property("text")
+# A small window (audit 2.1.52): the wiring picture scrolls, «Далі» and a red message always stay on the screen.
+from PySide6.QtCore import QPointF
+v.resize(960, 560)
+def inside(name):
+    i = find(v.rootObject(), name)
+    top, end = i.mapToScene(QPointF(0, 0)).y(), i.mapToScene(QPointF(0, i.height())).y()
+    assert i.isVisible() and i.height() > 0 and 0 <= top and end <= v.height(), (name, wiz.way, wiz.step, top, end)
+for way in ("uart", "clip"):
+    wiz.begin(way)
+    for n in range(len(wiz.steps)):
+        wiz._step, wiz._message, wiz._message_ok = n, "Помилка: поправте дроти й спробуйте ще раз", False
+        wiz.changed.emit()
+        for _ in range(12): app.processEvents()
+        inside("flashNext"); inside("flashMessage")
+        scroll = find(v.rootObject(), "flashStepScroll")
+        assert scroll.property("contentY") == 0, "a new step starts from its top"
+        if wiz.steps[n]["key"] == "wires":
+            assert scroll.property("contentHeight") > scroll.height(), "the picture is bigger than the window: it scrolls"
+            scroll.setProperty("contentY", 100)
+wiz._message = ""
+v.resize(760, 720)
 import flash_copies
 wiz._copies = [flash_copies.SavedCopy(Path("x"), "23.12.2026 18:50 · E3822A")]
 wiz._step = 5; wiz.changed.emit()

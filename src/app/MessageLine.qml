@@ -61,6 +61,7 @@ Button {
     visible: true
     enabled: first !== null
     flat: true
+    focusPolicy: Qt.NoFocus
     padding: 0
     leftPadding: 8
     rightPadding: 8
