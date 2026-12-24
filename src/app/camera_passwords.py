@@ -455,7 +455,11 @@ class CameraPasswords(QObject):
         """One login for the tools that log in once. Our firmware: the station's key, or None without it."""
         device_id = self.device_for(host)
         if self._runs_ours(device_id):
-            key = self._key()
+            # a camera that holds station lists knows this PC by its own key (it may have dropped the account's)
+            item = next((x for x in getattr(self._devices, "items", None) or [] if x.get("id") == device_id), {})
+            listed = (((item.get("openipcIdentity") or {}).get("prepared") or {}).get("peers") or {}).get("state")
+            own = self.pc_key.login() if self.pc_key is not None and listed in ("ok", "same") else None
+            key = own or self._key()
             return ("root", key) if key else None
         own = self.own(device_id)
         if own:

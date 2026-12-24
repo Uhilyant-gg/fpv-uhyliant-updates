@@ -1238,7 +1238,16 @@ class CameraPreparation(QObject):
                         self._marks.marked(new)
                         by = flash_mark.station_id(new["pub"])
         if ours:
-            ok = self._keys_step(session, device_id, rekey=True) in ("ok", "same") and ok
+            # A camera with station lists gets its list (every PC's own key by name, the account's new key as the
+            # cloud names it): the whole list of the older way would drop the other PCs' keys. The old account key
+            # then leaves by the camera's own rule, once it holds the new one.
+            lists = self._peers_step(session, device_id)
+            if lists.get("state") in ("old", "no-hub") or self._sig(device_id) in ("", "alone"):
+                ok = self._keys_step(session, device_id, rekey=True) in ("ok", "same") and ok
+                if lists.get("state") not in ("old", "no-hub"):
+                    self._peers_step(session, device_id)  # (its own named key back at once)
+            else:
+                ok = lists.get("state") in ("ok", "same") and ok
         return {"state": "done", "ok": ok, "by": by}
 
     def _rekey(self, device_id, host):

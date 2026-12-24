@@ -272,8 +272,9 @@ export default {
       // Reads (and the list for a camera) are counted in memory, as the rendezvous' own: a stored count would cost a
       // write for every read, and a group that reads every few seconds would use the hour up. Taking access away or
       // giving it back is never refused by a count of the network (the group itself lets only its owner do it).
-      if (readsTooOften(net)) return json({ error: "too many" }, 429);
       const read = request.method === "GET" || /\/(access|remove|unstation|allow)$/.test(url.pathname);
+      // (the count of reads refuses reads only: a PC that asks without end from the owner's network never stops him)
+      if (request.method === "GET" && readsTooOften(net)) return json({ error: "too many" }, 429);
       if (!read && (await limited(env, net, "group", 1200))) return json({ error: "too many" }, 429);
       return groupRequest(request, env, url, net);
     }

@@ -288,7 +288,8 @@ assert.deepEqual(Object.keys(both).filter((k) => k === "bound" || k === "gone"),
 
 // The group is deleted for everyone: its camera keeps its own account's stations.
 const g2 = await post("/v1/group/create", { name: "Друга", callsign: "Сокіл" }, owner);
-await post(`/v1/group/${g2.id}/station`, { node: node(11), wgKey: key(11), name: "ПК власника" }, owner);
+const owner2 = (await post("/v1/account/login", { email: "owner@example.com", authKey: "1".repeat(64) })).session;
+await post(`/v1/group/${g2.id}/station`, { node: node(11), wgKey: key(11), name: "ПК власника" }, owner2);
 await post("/v1/group/join", { code: g2.code, callsign: "Гість", station: { node: node(31), wgKey: key(31), name: "ПК" } }, guest);
 await post(`/v1/group/${g2.id}/decide`, { account: idOf(guest), approve: true }, owner);
 const cam2 = device(61);
@@ -300,7 +301,8 @@ assert.deepEqual((await look(cam2, { have: [node(11), node(31)].sort() })).gone,
 
 // The camera's account is deleted: the same, though the cloud forgets whose the camera was.
 const g3 = await post("/v1/group/create", { name: "Третя", callsign: "Гість" }, guest);
-await post(`/v1/group/${g3.id}/station`, { node: node(31), wgKey: key(31), name: "ПК" }, guest);
+const guest3 = (await post("/v1/account/login", { email: "guest@example.com", authKey: "4".repeat(64) })).session;
+await post(`/v1/group/${g3.id}/station`, { node: node(31), wgKey: key(31), name: "ПК" }, guest3);
 await post("/v1/group/join", { code: g3.code, callsign: "Сокіл", station: { node: node(11), wgKey: key(11), name: "ПК власника" } }, owner);
 await post(`/v1/group/${g3.id}/decide`, { account: idOf(owner), approve: true }, guest);
 const cam3 = device(62);
@@ -375,7 +377,8 @@ assert.equal((await look(cam4)).ask, true);
 await look(cam4, { have: [node(70)], keys: [node(70)] });
 // The question is answered only by a camera that may act on the answer: one that says it is flown keeps it for the
 // landing (nobody goes in a flight), and so does one whose group could not be read.
-assert.equal((await post(`/v1/group/${g4.id}/station`, { node: node(73), wgKey: key(73), name: "Ще ноут" }, solo)).status, 200);
+const solo4 = (await post("/v1/account/login", { email: "solo@example.com", authKey: "6".repeat(64) })).session;
+assert.equal((await post(`/v1/group/${g4.id}/station`, { node: node(73), wgKey: key(73), name: "Ще ноут" }, solo4)).status, 200);
 assert.equal((await post(`/v1/group/${g4.id}/unstation`, { node: node(73) }, solo)).status, 200);
 later(3);
 assert.equal((await look(cam4)).ask, true);
@@ -391,7 +394,8 @@ assert.equal((await look(cam4)).ask, undefined);
 const ssh = (n) => "ssh-ed25519 " + Buffer.alloc(51, n).toString("base64");
 const says = (n, name = "ПК") => ({ node: node(n), wgKey: key(n), name, v: "2.1.51", ssh: ssh(n), meet: device(n).id });
 const g6 = await post("/v1/group/create", { name: "Ціла", callsign: "Сам" }, solo);
-await post(`/v1/group/${g6.id}/station`, says(80), solo);
+const solo6 = (await post("/v1/account/login", { email: "solo@example.com", authKey: "6".repeat(64) })).session;
+await post(`/v1/group/${g6.id}/station`, says(80), solo6);
 await post(`/v1/group/${g6.id}/hub`, { node: node(80), key: key(80), endpoints: ["1.2.3.4:51847"], meet: device(80).id }, solo);
 await post("/v1/group/join", { code: g6.code, callsign: "Друг", station: { node: node(81), wgKey: key(81), name: "Старий ноут" } }, mate);
 await post(`/v1/group/${g6.id}/decide`, { account: idOf(mate), approve: true }, solo);
@@ -415,7 +419,8 @@ assert.equal((await look(cam6, { have: pcs, keys: pcs, old: 1 })).whole, true);
 // in a flight nothing is said of it
 assert.equal((await look(cam6, { have: pcs, keys: pcs, old: 1, fly: true })).whole, undefined);
 // a new PC that has said nothing yet: not whole again
-await post(`/v1/group/${g6.id}/station`, { node: node(82), wgKey: key(82), name: "Третій" }, mate);
+const mate6 = (await post("/v1/account/login", { email: "mate@example.com", authKey: "7".repeat(64) })).session;
+await post(`/v1/group/${g6.id}/station`, { node: node(82), wgKey: key(82), name: "Третій" }, mate6);
 assert.equal((await look(cam6, { have: pcs, keys: pcs, old: 1 })).whole, undefined);
 assert.equal(await access6(), false);
 
@@ -435,30 +440,43 @@ seen = await look(cam6, { have: pcs, keys: held6 });
 assert.deepEqual([seen.gone, seen.whole], [undefined, true], "it is no station, and it stays");
 // the member's account key on that camera is nobody's way back: it goes
 assert.deepEqual((await look(cam6, { have: pcs, keys: [...held6, accName(2)].sort() })).gone, [accName(2)]);
-// another PC of the account cannot change it (it would get into the account's cameras by that); the PC's own word does
+// ONE key per account: a call that does not prove a station of that account changes nothing
 await callAs("POST", `/v1/group/${g6.id}/station`, { ...says(80), acc: acc(3), known: true }, solo, pc81);
 list6 = await callAs("POST", `/v1/group/${g6.id}/access`, { camera: hash("camera-6") }, solo, pc80);
 assert.deepEqual(list6.own, [`${acc(1)} uh-${accName(1)}`]);
-// «Вийти на всіх інших ПК» made the account's key anew: the old one is told to go from his cameras
+// «Вийти на всіх інших ПК» made the account's key anew. The old one stays on the camera until the camera itself
+// holds the new one: at no moment is its owner without a key of his account there
 await callAs("POST", `/v1/group/${g6.id}/station`, { ...says(80), acc: acc(3), known: true }, solo, pc80);
 later(5);
-assert.deepEqual((await look(cam6, { have: pcs, keys: held6 })).gone, [accName(1)]);
+assert.equal((await look(cam6, { have: pcs, keys: held6 })).gone, undefined, "the new one is not on it yet");
+assert.deepEqual((await look(cam6, { have: pcs, keys: [...held6, accName(3)].sort() })).gone, [accName(1)]);
 assert.equal((await look(cam6, { have: pcs, keys: [...pcs, accName(3)].sort() })).gone, undefined);
-// a PC of his own account whose access he took away knows the account's key too: while it is «забрано», that key is
-// no way back (it goes from his cameras with the PC's own key); given back, it is one again
-await post(`/v1/group/${g6.id}/station`, { ...says(83), acc: acc(3) }, solo);
+// a key that was the account's before is never its key again (a PC that has not got the new one says the old)
+await callAs("POST", `/v1/group/${g6.id}/station`, { ...says(80), acc: acc(1), known: true }, solo, pc80);
+list6 = await callAs("POST", `/v1/group/${g6.id}/access`, { camera: hash("camera-6") }, solo, pc80);
+assert.deepEqual(list6.own, [`${acc(3)} uh-${accName(3)}`]);
+// A new PC of an account gets its place only right after the password was typed on it (review 4)
+later(700);
+assert.deepEqual(await post(`/v1/group/${g6.id}/station`, says(83), solo).then((r) => [r.status, r.error]), [403, "password"]);
+const typedSolo = (await post("/v1/account/login", { email: "solo@example.com", authKey: "6".repeat(64) })).session;
+assert.equal((await post(`/v1/group/${g6.id}/station`, says(83), typedSolo)).status, 200);
+// He takes that PC of his own out: its own key goes, the account's key stays his way back (a PC set up anew after
+// that still gets in), and the record says which account key that PC knows
 await callAs("POST", `/v1/group/${g6.id}/unstation`, { node: node(83) }, solo, pc80);
 list6 = await callAs("POST", `/v1/group/${g6.id}/access`, { camera: hash("camera-6") }, solo, pc80);
-assert.deepEqual(list6.own, []);
+assert.deepEqual(list6.own, [`${acc(3)} uh-${accName(3)}`]);
 later(5);
-assert.deepEqual((await look(cam6, { have: pcs, keys: [...pcs, accName(3)].sort() })).gone, [accName(3)]);
-// the account's key made anew («Вийти на всіх інших ПК»): the new one is the way back again
-await callAs("POST", `/v1/group/${g6.id}/station`, { ...says(80), acc: acc(4), known: true }, solo, pc80);
-list6 = await callAs("POST", `/v1/group/${g6.id}/access`, { camera: hash("camera-6") }, solo, pc80);
-assert.deepEqual(list6.own, [`${acc(4)} uh-${accName(4)}`]);
+assert.deepEqual((await look(cam6, { have: pcs, keys: [...pcs, node(83), accName(3)].sort() })).gone, [node(83)]);
+const rec83 = (await group(g6.id, solo)).removed.find((r) => r.node === node(83));
+assert.deepEqual([rec83.off, rec83.an], [true, accName(3)]);
+assert.equal((await group(g6.id, solo)).members.find((m) => m.id === idOf(solo)).an, accName(3));
+// … and it does not walk back with the session it still has, under its old key or a new one
+later(700);
+assert.equal((await post(`/v1/group/${g6.id}/station`, says(83), typedSolo)).error, "password");
+assert.equal((await post(`/v1/group/${g6.id}/station`, says(84), typedSolo)).error, "password");
 // the camera leaves the group: its own account's stations and its way back stay on it
 assert.equal((await post(`/v1/group/${g6.id}/uncamera`, { camera: hash("camera-6") }, solo)).status, 200);
-assert.deepEqual((await look(cam6, { have: pcs, keys: [...pcs, accName(4)].sort() })).gone, [node(81)]);
+assert.deepEqual((await look(cam6, { have: pcs, keys: [...pcs, accName(3)].sort() })).gone, [node(81)]);
 
 // A mailbox nobody ever looked into is not made by the mark.
 assert.equal((await look(device(69))).ask, undefined);

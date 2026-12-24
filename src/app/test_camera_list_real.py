@@ -590,12 +590,13 @@ def test_one_pc_of_an_account_taken_out_loses_its_own_key_and_the_other_pc_keeps
     camera.turn(14)
     opens = camera.opens()
     assert 'C' not in opens, 'its own key is gone'
-    assert 'D' not in opens, 'and the account key it knew opens nothing'
-    assert opens == {'A': f'uh-{HUB}', 'B': f'uh-{MATE}'}, 'the group PC and the member keep their own'
+    # the account's key stays: it is the owner's way back (a PC set up anew gets in by it). That PC knows it too:
+    # the owner's line says so until the key is made anew (test_the_table_of_keys_and_events)
+    assert opens == {'A': f'uh-{HUB}', 'B': f'uh-{MATE}', 'D': f'uh-{WAY}'}
     assert WG['second'] not in camera.peers()
     # the group PC still gets in and has nothing to repair; the PC taken out writes nothing
     wrote = len([c for c in camera.ran if c.endswith(' apply')])
-    assert world.owner.write(camera)['state'] in ('same', 'ok') and set(camera.opens()) == set('AB')
+    assert world.owner.write(camera)['state'] in ('same', 'ok') and set(camera.opens()) == set('ABD')
     assert second.write(camera)['state'] in ('wait', 'not-listed')
     assert len([c for c in camera.ran if c.endswith(' apply')]) <= wrote + 1
 
