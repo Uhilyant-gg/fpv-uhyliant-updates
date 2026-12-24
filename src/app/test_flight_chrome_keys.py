@@ -57,7 +57,7 @@ def test_every_tile_hint_names_its_key():
 def test_one_meaning_of_the_dots():
     side = text("StreamsSidebar.qml")
     assert "linkMonitor.lost ? root.red" in side, "no video = red"
-    assert 'stream.kind === "main" && linkMonitor.rebooting === true) return root.amber' in side, "own reboot: amber"
+    assert 'stream.kind === "main" && linkMonitor.rebooting === true) return theme.busy' in side, "own reboot: blue"
     assert 'win.state === "error" ? root.red : root.amber' in side
     assert "function dotWord(" in side and side.count("root.dotWord(dot,") >= 4
 
@@ -65,7 +65,9 @@ def test_one_meaning_of_the_dots():
 def test_clean_screen_hides_both_panels_and_the_edge_shows_them_over_the_video():
     main = text("Main.qml")
     assert 'sequence: "H"' in main and "w.flightBarHidden = !w.flightBarHidden" in main
-    assert "readonly property bool chromeShown: !flightBarHidden || chromePeek" in main
+    # A red message of any kind opens it: the bar's own ones (no commands, the picture stands, ARM) are not in
+    # flightMessages (audit 2.1.52, Н1).
+    assert "!flightBarHidden || chromePeek || flightMessages.hasBad || flightBar.hasBad" in main
     # The signal line stays when the bar is hidden (owner 2026-12-23): at the top edge, in the line's own colour.
     assert "onOpenCharts: w.toggleSheet(streamChartsPopup)" in main
     line = main[main.index('objectName: "cleanScreenLine"') :][:400]

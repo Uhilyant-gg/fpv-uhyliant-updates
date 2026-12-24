@@ -79,6 +79,8 @@ Item {
  readonly property var headParts: String(check.headline.text || "").split(" → ")
  readonly property string headLevel: check.headline.level
  readonly property string pathName: check.lan ? "Локальна" : (check.kind === "cloud" ? "WireGuard" : (check.dish ? "Starlink дрона" : (check.kind === "static" ? "Адреса станції" : (check.kind === "starlink" ? "IPv6" : check.channelName))))
+ // «через …»: the same name as it reads after the word.
+ readonly property string throughName: check.lan ? "локальну мережу" : (check.kind === "static" && !check.dish ? "адресу станції" : root.pathName)
  readonly property string verdictText: {
   var t = root.headParts[0]
   if (headLevel === "off" || headLevel === "unknown" || headLevel === "busy") return t
@@ -88,7 +90,7 @@ Item {
   return /^Відео немає/.test(t) ? t : "Проблема: " + root.lowerFirst(t)
  }
  readonly property string verdictLine: {
-  if (headLevel === "ok") return "Відео йде через " + root.pathName + (root.delayNow >= 0 ? " · затримка " + root.delayNow + " мс" : "")
+  if (headLevel === "ok") return "Відео йде через " + root.throughName + (root.delayNow >= 0 ? " · затримка " + root.delayNow + " мс" : "")
   return root.headParts.length > 1 ? check.cap(root.headParts.slice(1).join(" → ")) : ""
  }
  readonly property bool adviceAuto: root.advice.length > 0 && /«Авто»/.test(root.advice[0]) && presetsKnown && !(videoPresets.label, videoPresets.autoFor(0))

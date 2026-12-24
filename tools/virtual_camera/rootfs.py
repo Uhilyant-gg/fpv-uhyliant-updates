@@ -21,6 +21,7 @@ import hmac
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from . import majestic, waybeam
@@ -901,16 +902,35 @@ exit 0
 """
 
 
+FETCH_TRIES = 4  # an overloaded file server (HTTP 5xx) is asked again: 2, 4, 8 s apart
+
+
+def fetch(url: str) -> bytes:
+    """The file at ``url``. A server that is overloaded for a moment (5xx) is asked a few times; every other answer
+    (no such file, no network) is the answer. What came is checked by its caller: a wrong checksum is never retried."""
+    import urllib.error
+    import urllib.request
+
+    for attempt in range(1, FETCH_TRIES + 1):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if not 500 <= error.code < 600 or attempt == FETCH_TRIES:
+                raise
+            print(f"{url}: HTTP {error.code}, try {attempt} of {FETCH_TRIES}", flush=True)
+            time.sleep(2**attempt)
+    raise AssertionError("unreachable")
+
+
 def uhwg_text(cache: Path, name: str = "uhwg", sha256: str = "") -> str:
     """Our firmware's script /usr/bin/<name> at the pinned commit (downloaded once into ``cache``)."""
-    import urllib.request
 
     sha256 = sha256 or UHWG_SHA256
     url = UHWG_URL.rsplit("/", 1)[0] + "/" + name
     target = cache / f"{name}-{UHWG_COMMIT[:12]}"
     if not target.is_file():
-        with urllib.request.urlopen(url, timeout=60) as response:
-            data = response.read()
+        data = fetch(url)
         if hashlib.sha256(data).hexdigest() != sha256:
             raise SystemExit(f"{name}: SHA-256 не збігається")
         cache.mkdir(parents=True, exist_ok=True)

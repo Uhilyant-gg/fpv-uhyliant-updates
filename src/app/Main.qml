@@ -798,7 +798,8 @@ ApplicationWindow {
     // mouse at the screen's top or left edge shows both OVER the video (the video does not move) until it leaves them.
     property bool chromePeek: false
     // A red message (link lost, take-off banned…) shows the bar even in «Чистий екран»: it is said only there now.
-    readonly property bool chromeShown: !flightBarHidden || chromePeek || flightMessages.hasBad
+    // The bar's own red ones too: «Команди не доходять», «Картинка стоїть», «ARM заборонено» are made in the bar itself.
+    readonly property bool chromeShown: !flightBarHidden || chromePeek || flightMessages.hasBad || flightBar.hasBad
     // The main video on the flight screen (owner, 2026-12-07): fit or fill, and on the whole screen.
     readonly property bool videoFill: typeof uiPreferences !== "undefined" && uiPreferences !== null && uiPreferences.videoFill === true
     readonly property bool canFillVideo: !videoOut.box && !primaryDetached
@@ -1296,7 +1297,9 @@ ApplicationWindow {
                 objectName: "flightVideoArea"
                 // The additional windows are kept apart and on screen for this shape of the video area.
                 readonly property real windowsAspect: width > 0 && height > 0 ? width / height : 1.8
-                onWindowsAspectChanged: extraWindows.setAspect(windowsAspect)
+                // Later, never inside this very binding: the windows it moves are rows of the bar, whose height sets this area.
+                function tellAspect() { extraWindows.setAspect(windowsAspect) }
+                onWindowsAspectChanged: Qt.callLater(tellAspect)
                 // The panels shown by the edge in «Чистий екран» lie over the video: it keeps its place and size.
                 anchors.left: parent.left
                 anchors.leftMargin: w.flightBarHidden ? 0 : streamsSidebar.width
