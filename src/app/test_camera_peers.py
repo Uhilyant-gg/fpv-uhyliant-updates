@@ -103,3 +103,45 @@ def test_the_command_is_one_and_refuses_what_is_not_a_list():
     with pytest.raises(ValueError):
         camera_peers.apply_command('', want, 'not-a-node')
     assert camera_peers.kept_command(wg_node(key(1))) == f'/usr/bin/uhwg kept {wg_node(key(1))}'
+
+
+# --- which logins a list carries (review 3) ----------------------------------------------------------------------------
+def line(n, name):
+    return f'{ssh(n)} {name}'
+
+
+def test_a_list_only_adds_logins_until_the_group_is_whole_and_the_writer_s_own_key_is_there():
+    me, mate, old = wg_node(key(1)), wg_node(key(2)), 'uhyliant-station'
+    want = [line(1, f'uh-{me}'), line(2, f'uh-{mate}')]
+    held = line(7, old) + '\n'  # a key with no station's name: a PC that is not updated logs in with it
+    add = want + [line(7, old)]
+    # the group is not whole: nothing is dropped, whoever writes
+    assert camera_peers.keys_to_write(want, held + want[0] + '\n', held + want[0] + '\n', want[0], whole=False) == add
+    # whole, but the writer's own named key is not on the camera yet: its first list only adds
+    assert camera_peers.keys_to_write(want, held, held, want[0], whole=True) == add
+    # … not in what may log in (authorized_keys) either: the same
+    assert camera_peers.keys_to_write(want, held + want[0] + '\n', held, want[0], whole=True) == add
+    # … under another PC's name: it is not this station's own line
+    other = line(1, f'uh-{mate}') + '\n'
+    assert camera_peers.keys_to_write(want, held + other, held + other, want[0], whole=True) == add
+    # whole and its own key there: now the line with no name goes
+    there = held + want[0] + '\n'
+    assert camera_peers.keys_to_write(want, there, there, want[0], whole=True) == want
+    # nothing more on the camera: the list as it is
+    assert camera_peers.keys_to_write(want, want[0] + '\n', '', want[0], whole=False) == want
+    # a key the list names anew (the account's key, now under the cloud's name) is not written twice
+    renamed = want + [line(7, 'uh-0123456789')]
+    assert camera_peers.keys_to_write(renamed, held, held, want[0], whole=False) == renamed
+
+
+def test_the_group_server_s_line_is_written_under_its_own_name_also_when_its_key_is_somebody_s_already():
+    """Two PCs of one account once had one key: the server's own name must still be in what it writes."""
+    twin = station(1, ssh=ssh(9))  # a member PC with the same key as the server's PC
+    want = camera_peers.wanted({'stations': [twin], 'hub': None}, own(9), hub_pc=True)
+    assert f'{ssh(9)} uh-{wg_node(key(9))}' in want['keys'] and f'{ssh(9)} uh-{wg_node(key(1))}' in want['keys']
+
+
+def test_the_way_back_of_the_camera_s_own_account_is_in_the_list():
+    access = {'stations': [station(1)], 'hub': None, 'own': [line(5, 'uh-0123456789'), 'rubbish', line(5, 'uh-x y')]}
+    want = camera_peers.wanted(access, own(1), hub_pc=False)
+    assert want['keys'][-1] == line(5, 'uh-0123456789') and len(want['keys']) == 2

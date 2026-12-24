@@ -19,6 +19,8 @@
 // POST /v1/group/<id>/<action>  body below     → {version} (and what the action gives)
 //   decide   {account, approve}        owner: a join request
 //   remove   {account}                 owner: anyone but himself → {code}: a new invitation code
+//                                      | 409 server: the group's server runs on that person's PC (the same for his own
+//                                      `leave` and for deleting his account, «server mine»), while others are in it
 //   role                               403 role: there are no roles
 //   owner    {account}                 owner: hands the group over, becomes a member
 //   leave    {}                        any member; the group goes on: an owner's goes to the member who is in it the
@@ -43,10 +45,11 @@
 //                                      off like any other; a PC taken off has its place again as it was («Повернути
 //                                      доступ»), with nothing asked of it
 //   access   {camera}                  a station of the group, a camera of this group → {ver, stations: [{node, wgKey, ssh, meet,
-//                                      address}], hub: {node, ssh} | null}: the list a station writes onto that
+//                                      address}], hub: {node, ssh} | null, whole}: the list a station writes onto that
 //                                      camera. No names, no e-mails; only stations that said all of it. The group
 //                                      server's own key is never a station here (it is the hub's peer on the camera):
-//                                      `hub` gives its SSH key alone
+//                                      `hub` gives its SSH key alone. whole: every PC of the group and its server
+//                                      said its key; until then a list only adds to the logins a camera has
 //   data     {kind, value}             a station of the group: settings | passwords | flight, an object of up to 12 KB
 //                                      each, read back as group.data[kind] = {value, at, by} (by such a station only)
 //   hub      {node, key, endpoints, addresses: {node: wgAddress}, applied?, ssh?, meet?, v?, saw?}
@@ -60,10 +63,11 @@
 //   {error: "station", state: "new"|"other"|"none"}   its PC has not said its mailbox yet (it says it with `station`
 //                                           and reads again) | said another one | is not in the group
 //   {error: "barred", state: "barred"|"waiting"|"held"}   an account one of whose PCs the owner took off
-// A station's mailbox and SSH key, once said, are changed only by a call that proves that very station.
+// A station's mailbox and SSH key, once said, are changed only by a call that proves that very station, or by that
+// PC right after the account's password was typed on it (FRESH_S; never in an account one of whose PCs is off).
 // When a station leaves a group in any way, the group's cameras are told to ask at once who goes (box.js askCameras).
-// Changes are counted per account (WRITES_PER_HOUR); reading is not; the owner's remove, unstation and allow are
-// never refused.
+// Changes are counted per account (WRITES_PER_HOUR) and per network (worker.js); reading is counted in memory only;
+// the owner's remove, unstation and allow are never refused.
 //   camera   {camera, aliases, name}   any member: puts ITS OWN camera into the group → {version, id: its one id}
 //                                      | 409 owned (another account's) | in group (another group) | full
 //            {…, bind: true}           (direct tunnels, PR 1) → also {word}: a one-time word (10 min) the station writes
@@ -89,7 +93,7 @@
 // account and group), per invitation code ("i:<sha256 of the code>") and per one-time word ("w:<sha256 of the word>").
 
 import { DurableObject } from "cloudflare:workers";
-import { limited, sessionEmail, tellOwner } from "./account.js";
+import { limited, sessionSince, tellOwner } from "./account.js";
 import { restore, snapshot } from "./backup.js";
 import { readText } from "./limits.js";
 import { askCameras, cameraLeft, idFor } from "./box.js";
@@ -118,6 +122,7 @@ const WRITES_PER_HOUR = 300; // changes of one account in one group
 const WORD_LIFE_S = 600;
 const WAITING_EACH = 3;
 const SAID_AGAIN_S = 24 * 3600;
+const FRESH_S = 600; // «the password was just typed»: a session this young
 const SAID_GAP_S = 60; // a list that grew or differs otherwise is written at most this often (one that only lost somebody: at once)
 
 const json = (value, status = 200) =>
@@ -173,7 +178,35 @@ async function station(value) {
   const ssh = String(value.ssh || "").trim().split(/\s+/).slice(0, 2).join(" ");
   if (SSH_KEY.test(ssh)) out.ssh = ssh;
   if (BOX_ID.test(String(value.meet || ""))) out.meet = String(value.meet);
+  const acc = sshOf(value.acc);
+  if (acc) out.acc = acc;
   return out;
+}
+
+const sshOf = (value) => {
+  const key = String(value || "").trim().split(/\s+/).slice(0, 2).join(" ");
+  return SSH_KEY.test(key) ? key : "";
+};
+
+// The name an account's own key bears on that account's cameras (below, «the way back»): it looks like a station's
+// place, so a camera keeps and drops it by the same rules as any station's key.
+const accountName = async (acc) => (await sha256hex("uh-account-key\n" + acc)).slice(0, 10);
+
+// The way back (owner's rule «a new password or a new PC restores everything»): a station's own SSH key never leaves
+// its PC, so a PC set up anew could never log in to a camera again and, with one PC, nobody could write it back. A
+// camera therefore also keeps the ACCOUNT's key of the account it belongs to (the key every PC of that account gets
+// from the cloud, station_ssh_key): signing in on any PC opens that account's own cameras. Only theirs: on anybody
+// else's camera a PC has its own key alone. «Вийти на всіх інших ПК» makes that key anew (key_rotation).
+// A PC of that account whose access the owner took away knows this key too: while it is «забрано», the key it knew is
+// no way back (the cameras drop it with the PC's own), until the account's key is made anew or the PC is given back.
+function wayBack(group, owner) {
+  const found = new Map();
+  for (const s of Object.values((group.members[owner] || {}).stations || {})) if (s.acc && s.an) found.set(s.an, s.acc);
+  if (group.hub && group.hub.account === owner && group.hub.acc && group.hub.an) found.set(group.hub.an, group.hub.acc);
+  for (const b of Object.values(group.barred || {})) if (b.account === owner && b.an) found.delete(b.an);
+  // … and a PC of the account that another PC took out of the group (not one that left by itself)
+  for (const r of group.removed || []) if (r.account === owner && r.an && r.off) found.delete(r.an);
+  return [...found].slice(0, 4).map(([name, key]) => ({ name, ssh: `${key} uh-${name}` }));
 }
 
 const today = () => Math.floor(now() / 86400);
@@ -194,14 +227,16 @@ function addressesBut(group, key) {
 // gen: the password generation this removal makes (the group server's `applied` reaching it = the PC is off the hub).
 function gone(group, node, account, member, st) {
   const gen = group.passwordGen + 1;
-  return { node, account, at: now(), gen, name: clean((st || {}).name), callsign: clean((member || {}).callsign) };
+  const an = (st || {}).an ? { an: st.an } : {}; // its account's key: it opens that account's own cameras until made anew
+  return { node, account, at: now(), gen, name: clean((st || {}).name), callsign: clean((member || {}).callsign), ...an };
 }
 
 // A station's entry from what it said now and what was there: the key's own things stay with the key.
 async function entryOf(group, st, old) {
   const same = old && old.wgKey === st.wgKey ? old : null;
   const entry = { wgKey: st.wgKey, name: st.name, wgAddress: same ? same.wgAddress : "", at: same ? same.at : now() };
-  for (const k of ["v", "ssh", "meet"]) if (st[k] || (same && same[k])) entry[k] = st[k] || same[k];
+  for (const k of ["v", "ssh", "meet", "acc"]) if (st[k] || (same && same[k])) entry[k] = st[k] || same[k];
+  if (entry.acc) entry.an = await accountName(entry.acc);
   entry.seen = today();
   entry.address = (same && same.address) || (await firstFree(st.wgKey, "station", addressesBut(group, st.wgKey))).address;
   return entry;
@@ -215,6 +250,32 @@ function taken(group, me, st) {
   );
 }
 
+// An account one of whose PCs the owner took off: its next new PC waits for him, for as long as any PC of it is off
+// (giving one back opens nothing for another).
+const holds = (group, id) => Boolean((group.members[id] || {}).hold) || Object.values(group.barred || {}).some((b) => b.account === id);
+
+// The names a camera of the group holds SSH keys by when its list is complete: every station but the server's own
+// (it is the hub's peer: its key goes under the server's name), and the server.
+function keyNames(group) {
+  const names = [];
+  for (const m of Object.values(group.members))
+    for (const [node, s] of Object.entries(m.stations || {})) if (!group.hub || group.hub.key !== s.wgKey) names.push(node);
+  if (group.hub) names.push(group.hub.node);
+  return [...new Set(names)];
+}
+
+// Has every PC of the group, and the group's server, said its own SSH key and mailbox? Until then a camera keeps the
+// logins it has (a PC that is not updated yet logs in with a key that bears no name) and a list only adds to them.
+function whole(group) {
+  if (group.hub && !group.hub.ssh) return false;
+  for (const m of Object.values(group.members))
+    for (const s of Object.values(m.stations || {})) {
+      if (group.hub && group.hub.key === s.wgKey) continue;
+      if (!(s.ssh && s.meet && s.address)) return false;
+    }
+  return true;
+}
+
 // The places («node») of the stations in the group, of one account or of all: its members' stations and its server.
 // The mailboxes of the group's cameras that ask the cloud themselves (at most 30: the rest learn it at their own pace).
 const meetsOf = (group) => Object.values(group.cameras).map((c) => c.meet).filter(Boolean).slice(0, 30);
@@ -226,6 +287,9 @@ function nodesOf(group, account = "") {
   if (group.hub && (!account || group.hub.account === account)) nodes.push(group.hub.node);
   return [...new Set(nodes)].sort();
 }
+
+// What stays on a camera that leaves the group: the stations of its own account, and that account's way back.
+const keepOf = (group, owner) => [...nodesOf(group, owner), ...wayBack(group, owner).map((x) => x.name)];
 
 // What a member of the group sees of it: requests, the code, the PCs that wait and the log only the owner; the others'
 // e-mails and station keys only he and the account of the group's server, which puts the stations on it.
@@ -408,7 +472,7 @@ export class Groups extends DurableObject {
   // noted in group.waiting, the caller saves). "" = it may have its place.
   held(group, me, st) {
     if ((group.barred || {})[st.node]) return "barred";
-    if (!group.members[me].hold) return "";
+    if (!holds(group, me)) return "";
     const waiting = { ...(group.waiting || {}) };
     const { node, ...rest } = st;
     // an account's own oldest gives way; nobody's request pushes out another account's
@@ -432,7 +496,7 @@ export class Groups extends DurableObject {
   // stations stay on his cameras (kept).
   dropMember(group, id, cameras, kept = {}) {
     const member = group.members[id];
-    const own = nodesOf(group, id);
+    const own = keepOf(group, id);
     for (const [node, st] of Object.entries(member.stations || {}))
       group.removed = [...group.removed, gone(group, node, id, member, st)].slice(-MAX.removed);
     for (const [cam, c] of Object.entries(group.cameras))
@@ -484,6 +548,7 @@ export class Groups extends DurableObject {
     const role = told(group.members[me].role);
     const manager = role === "owner";
     const proved = Boolean(await this.proven(group, me, who));
+    const again = Boolean(who) && who.age >= 0 && who.age <= FRESH_S && !holds(group, me);
     // Reading is not counted; what the owner does to take access away or give it back is never refused.
     const free = action === "access" || (manager && ["remove", "unstation", "allow"].includes(action));
     if (!free && this.written(me) >= WRITES_PER_HOUR) return fail("too many", 429);
@@ -503,8 +568,8 @@ export class Groups extends DurableObject {
     const bar = (node, account, st) => {
       const barred = { ...(group.barred || {}) };
       delete barred[node];
-      const { wgKey, name, v, ssh, meet } = st || {};
-      barred[node] = { account, at: now(), name: clean(name), callsign: clean((group.members[account] || {}).callsign), st: { wgKey, name: clean(name), v, ssh, meet } };
+      const { wgKey, name, v, ssh, meet, acc, an } = st || {};
+      barred[node] = { account, at: now(), name: clean(name), callsign: clean((group.members[account] || {}).callsign), ...(an ? { an } : {}), st: { wgKey, name: clean(name), v, ssh, meet, acc } };
       group.barred = Object.fromEntries(Object.entries(barred).slice(-MAX.removed));
       if (group.members[account]) group.members[account].hold = true;
     };
@@ -534,6 +599,9 @@ export class Groups extends DurableObject {
       case "remove": {
         if (!other || target === me) return fail("unknown", 404);
         if (!manager) return fail("role", 403);
+        // the group's server runs on his PC: the cameras and the stations keep that PC as the way to each other, so
+        // nothing here would end its access. The group has to be made anew on another PC.
+        if (group.hub && group.hub.account === target) return fail("server", 409);
         this.dropMember(group, target, freed, kept);
         this.mark(group, target, "removed");
         return done({ left: target, ...this.freshCode(group) }); // the code he has lets nobody in any more
@@ -555,10 +623,11 @@ export class Groups extends DurableObject {
         if (everyone || !heir) {
           const members = Object.keys(group.members);
           const cameras = Object.keys(group.cameras);
-          for (const cam of cameras) kept[cam] = nodesOf(group, group.cameras[cam].owner);
+          for (const cam of cameras) kept[cam] = keepOf(group, group.cameras[cam].owner);
           await this.ctx.storage.deleteAll();
           return answer({ ok: true, gone: true, members, freed: cameras, kept, code: group.code });
         }
+        if (group.hub && group.hub.account === me) return fail("server mine", 409); // (see remove)
         this.dropMember(group, me, freed, kept);
         if (role === "owner") heir[1].role = "owner";
         return answer({ version: await this.save(group, me, "leave", role === "owner" ? heir[0] : ""), freed, kept, left: me });
@@ -583,14 +652,17 @@ export class Groups extends DurableObject {
           if (held === "barred") return fail("barred", 403);
           if (held === "full" || Object.keys(mine).length >= MAX.stations) return fail("full", 409);
           if (held === "wait") return done({ pending: true });
-        } else if ((st.meet && st.meet !== old.meet) || (st.ssh && st.ssh !== old.ssh)) {
-          const own = proved && who.node === st.node;
+        } else if ((st.meet && st.meet !== old.meet) || (st.ssh && st.ssh !== old.ssh) || (st.acc && st.acc !== old.acc)) {
+          // (or the PC lost its own secret: right after the account's password, in an account none of whose PCs is off)
+          const own = (proved && who.node === st.node) || (again && who.node === st.node);
           if (old.meet && !own) {
             // said once, the mailbox and the SSH key change only by that station's own proven word
             st.meet = old.meet;
-            if (old.ssh) st.ssh = old.ssh;
-            else delete st.ssh;
-          } else if (!old.meet && group.members[me].hold && this.held(group, me, st) === "wait") {
+            for (const k of ["ssh", "acc"]) {
+              if (old[k]) st[k] = old[k];
+              else delete st[k];
+            }
+          } else if (!old.meet && holds(group, me) && this.held(group, me, st) === "wait") {
             // its first word after the update, in an account one of whose PCs the owner took off: he decides
             return done({ pending: true });
           }
@@ -614,7 +686,9 @@ export class Groups extends DurableObject {
         // (a station before the direct tunnels) the PC only leaves, as it always did.
         if (id !== me && body.bar === true) bar(node, id, st);
         delete m.stations[node];
-        group.removed = [...group.removed, gone(group, node, id, m, st)].slice(-MAX.removed);
+        // off: taken out by another PC, not gone by itself (wayBack)
+        const record = { ...gone(group, node, id, m, st), ...((who || {}).node !== node ? { off: true } : {}) };
+        group.removed = [...group.removed, record].slice(-MAX.removed);
         group.passwordGen += 1;
         return done();
       }
@@ -662,7 +736,8 @@ export class Groups extends DurableObject {
           }
         stations.sort((a, b) => (a.node < b.node ? -1 : 1));
         const hub = group.hub && group.hub.ssh ? { node: group.hub.node, ssh: `${group.hub.ssh} uh-${group.hub.node}` } : null;
-        return answer({ ver: group.version, stations, hub });
+        // own: the way back of the camera's own account (wayBack)
+        return answer({ ver: group.version, stations, hub, whole: whole(group), own: wayBack(group, group.cameras[camera].owner).map((x) => x.ssh) });
       }
       case "data": {
         if (!proved) return fail("station", 403); // only a station that is in the group
@@ -697,16 +772,19 @@ export class Groups extends DurableObject {
         const said = String(body.ssh || "").trim().split(/\s+/).slice(0, 2).join(" ");
         const same = group.hub && group.hub.key === key ? group.hub : {};
         // (said once for this key, its mailbox and SSH key change only by the server's own proven word)
-        const own = !same.meet || (proved && who.node === node);
+        const own = !same.meet || (proved && who.node === node) || (again && mineHub === me && (who.node === node || who.node === (await nodeOf(key))));
         const ssh = SSH_KEY.test(said) && (own || !same.ssh) ? said : same.ssh || "";
         if (ssh !== ((group.hub && group.hub.ssh) || "")) changed = true;
         // its mailbox id (a call of its own proves itself by it), its version, and the generation it has SEEN: on, and
         // waiting for a landing, is not «not switched on yet»
         const meet = BOX_ID.test(String(body.meet || "")) && own ? String(body.meet) : same.meet || "";
+        const acc = sshOf(body.acc) && (own || !same.acc) ? sshOf(body.acc) : same.acc || "";
+        const an = acc ? await accountName(acc) : "";
+        if (acc !== (same.acc || "")) changed = true;
         const v = VERSION.test(String(body.v || "")) ? String(body.v) : same.v || "";
         const saw = Number.isInteger(body.saw) ? Math.min(Math.max(body.saw, 0), group.passwordGen) : same.saw || 0;
         if (meet !== (same.meet || "") || v !== (same.v || "") || saw !== (same.saw || 0)) changed = true;
-        const more = { ...(ssh ? { ssh } : {}), ...(meet ? { meet } : {}), ...(v ? { v } : {}), ...(saw ? { saw } : {}) };
+        const more = { ...(ssh ? { ssh } : {}), ...(meet ? { meet } : {}), ...(v ? { v } : {}), ...(saw ? { saw } : {}), ...(acc ? { acc, an } : {}) };
         group.hub = { account: group.hub ? group.hub.account : me, node, key, endpoints, applied, ...more };
         for (const m of Object.values(group.members))
           for (const [n, s] of Object.entries(m.stations || {})) {
@@ -739,7 +817,7 @@ export class Groups extends DurableObject {
         const there = group.cameras[camera];
         if (!there) return fail("unknown", 404);
         if (there.owner !== me && !manager) return fail("role", 403);
-        kept[camera] = nodesOf(group, there.owner);
+        kept[camera] = keepOf(group, there.owner);
         delete group.cameras[camera];
         freed.push(camera);
         return done();
@@ -796,13 +874,21 @@ export class Groups extends DurableObject {
       group.version += 1;
       await this.ctx.storage.put("g", group);
     }
-    const allowed = nodesOf(group);
+    const allowed = [...nodesOf(group), ...wayBack(group, entry.owner).map((x) => x.name)];
     if (group.hub) allowed.push(await nodeOf(group.hub.key)); // the group's server as a camera names it: by its key
-    return allowed;
+    // whole: every PC of the group said its key AND this camera holds each of them by name: only then may it drop the
+    // keys that bear no name
+    return { allowed, whole: whole(group) && keyNames(group).every((node) => (said.keys || []).includes(node)) };
   }
 
   // The account is deleted: the group goes on without him (an admin, else the oldest member, becomes the owner), or
   // is deleted when nobody else is in it. → {mine: his cameras, freed: the others' cameras now in no group, code}
+  // Would this account's leaving strand a group: its PC is the server and others are in it (see `remove`)?
+  async serverOf(me) {
+    const group = await this.group();
+    return Boolean(group && group.members[me] && group.hub && group.hub.account === me && this.heir(group, me));
+  }
+
   async drop(me) {
     const group = await this.group();
     if (!group) return { mine: [], freed: [], code: "", kept: {} };
@@ -940,8 +1026,8 @@ async function readBody(request) {
 async function caller(request, env) {
   const match = (request.headers.get("authorization") || "").match(/^Bearer ([0-9a-f]{32})\.[0-9a-f]{64}$/);
   if (!match) return null;
-  const email = await sessionEmail(request, env);
-  return email ? { account: match[1], email } : null;
+  const session = await sessionSince(request, env);
+  return session ? { account: match[1], email: session.email, age: session.age } : null;
 }
 
 // The cameras' records of these keys (and of every key they know): {records: [[key, record]], keys}.
@@ -1010,13 +1096,15 @@ export async function bindCamera(env, meet, wg, word) {
 export async function whoGoes(env, meet, cam, said) {
   const record = await object(env, "c:" + cam.id).camera();
   let allowed = null;
+  let whole = false;
   if (record && record.group) {
     if (record.meet !== meet) return null;
-    allowed = await object(env, "g:" + record.group).heard(record.id || cam.id, meet, said);
+    const heard = await object(env, "g:" + record.group).heard(record.id || cam.id, meet, said);
+    if (heard) ({ allowed, whole } = heard);
   } else if ((!record || record.meet === meet) && Array.isArray(cam.keep)) allowed = cam.keep;
   if (!allowed || said.fly) return null;
   const gone = [...new Set([...said.have, ...said.keys])].filter((node) => !allowed.includes(node));
-  return gone.length && said.have.some((node) => allowed.includes(node)) ? gone.sort() : null;
+  return { gone: gone.length && said.have.some((node) => allowed.includes(node)) ? gone.sort() : null, whole };
 }
 
 // After a change: the accounts' lists and the cameras' registry follow the group.
@@ -1041,7 +1129,7 @@ export async function groupRequest(request, env, url, net) {
   // «X-Uh-Station: <node>.<the station's mailbox secret>»: which PC of the account calls (Groups.proven). null: a
   // station from before the direct tunnels.
   const named = (request.headers.get("x-uh-station") || "").match(/^([0-9a-f]{10})\.([\x21-\x7e]{20,200})$/);
-  const pc = named ? { node: named[1], secret: named[2] } : null;
+  const pc = named ? { node: named[1], secret: named[2], age: who.age } : null;
   // A station from before the direct tunnels is not served in a group any more: it reads nothing and changes nothing
   // (it may still leave). What it has on its own disk and on its cameras goes on working.
   // (the list of one's groups, making a group and leaving one are the account's own things)
@@ -1212,6 +1300,7 @@ export async function deleteAccount(request, env) {
   const checked = await account.confirm(match[2], String(body.authKey || ""));
   if (checked.status !== 200) return json(checked.body, checked.status);
   const me = match[1];
+  for (const id of await object(env, "a:" + me).list()) if (await object(env, "g:" + id).serverOf(me)) return json({ error: "server mine" }, 409);
   for (const id of await object(env, "a:" + me).list()) {
     const result = await object(env, "g:" + id).drop(me);
     for (const camera of result.mine) {

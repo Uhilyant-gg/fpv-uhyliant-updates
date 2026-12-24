@@ -108,7 +108,7 @@ class Uhwg(Camera):
                 )
             if command == f'cat {wireguard_hub.CAMERA_CONFIG} 2>/dev/null':
                 return 0, camera.conf
-            if command == station_ssh_key.READ_CAMERA_KEYS:
+            if command in (station_ssh_key.READ_CAMERA_KEYS, camera_peers.OPEN_KEYS_COMMAND):
                 return 0, camera.keys
             if command.endswith('| /usr/bin/uhwg apply'):
                 if camera.refuse_code:
@@ -154,7 +154,8 @@ class Uhwg(Camera):
         return session
 
 
-def group_access(*stations, word='', hub=None, names=None):
+def group_access(*stations, word='', hub=None, names=None, whole=True, own=()):
+    """whole: every PC of the group said its own key (cloud); own: the way back of the camera's own account."""
     return lambda device_id, camera_key, box: {
         'state': 'ok',
         'stations': [station(n) for n in stations],
@@ -162,6 +163,8 @@ def group_access(*stations, word='', hub=None, names=None):
         'word': word,
         'address': '',
         'names': names or {},
+        'whole': whole,
+        'own': list(own),
     }
 
 

@@ -15,9 +15,9 @@ Rules kept here:
 * the group server's PC is the hub's peer on the camera (one key = one WireGuard peer): never a station line, its SSH
   key all the same;
 * nothing is written when nothing differs (no flash wear, no link restart);
-* direct mode only while no station of an older kind is at work in the group, the group server's PC too: an older one
-  would write its own, shorter list back. The cloud tells (``group.direct``): it sees who reads the group and how, a
-  station only what the others once said of themselves.
+* logins are only ADDED until the cloud says the group is whole (every PC of it said its own key), and nothing is
+  dropped by a station whose own named key is not on the camera yet (``keys_to_write``): a camera has no password,
+  a key dropped too early is a camera lost.
 * a list its writer could not confirm (``kept``) is not done: looked at again within seconds, and now and then for as
   long as the camera is this station's.
 """
@@ -43,6 +43,7 @@ BOX = re.compile(r"[0-9a-f]{32}")
 WORD = re.compile(r"[0-9a-f]{32}")
 ADDRESS = re.compile(r"10\.(6[4-9]|7[0-9])\.\d{1,3}\.\d{1,3}")
 SSH_LINE = re.compile(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/]{40,800}={0,2}( uh-[0-9a-f]{10})?")
+SSH_ANY = re.compile(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/]{40,800}={0,2}( [ -~]{0,100})?")
 DIRECT_ADDRESS_LINE = re.compile(r"address=10\.(6[4-9]|7[0-9])\.\d{1,3}\.\d{1,3}/32")
 REFUSED = {2: "failed", 3: "armed", 4: "full"}  # uhwg apply
 
@@ -91,6 +92,42 @@ def ssh_line(line, node) -> str:
     return out if SSH_LINE.fullmatch(out) else ""
 
 
+OPEN_KEYS_COMMAND = "/usr/bin/uhkeys list 2>/dev/null"  # what may log in now (authorized_keys)
+MAX_KEYS = 64  # uhwg apply
+
+
+def _key_lines(text) -> list[str]:
+    return [line.strip() for line in str(text or "").splitlines() if SSH_ANY.fullmatch(line.strip())]
+
+
+def keys_to_write(want_keys, current_text, open_text, own_line, whole: bool) -> list[str]:
+    """The SSH keys a list carries, so that nobody who is rightly in loses the login (review 3, S1 and S2).
+
+    A camera has no password: a key dropped too early is a camera lost until a programmer. So a list DROPS a login the
+    cloud does not name (a key with no name from before the tunnels, a station that left) only when both hold:
+
+    * the cloud says the group is whole: every PC of it and its server said its own key, so every one of them is in
+      ``want_keys`` by name. Until then a PC that is not updated yet logs in with a key that bears no name;
+    * this station's own named key is on the camera already and may log in (``open_text``): the writer never cuts the
+      login it came by. Its first list therefore only adds, the next one may drop.
+
+    Otherwise what the camera holds stays, after the wanted lines (at most MAX_KEYS in all)."""
+    want_keys = list(want_keys)
+    named = {line.split()[1] for line in want_keys}
+    extra = [line for line in _key_lines(current_text) if line.split()[1] not in named]
+    if not extra:
+        return want_keys
+    own = str(own_line or "").split()
+    own_there = len(own) == 3 and any(line.split()[:3] == own for line in _key_lines(open_text))
+    if whole and own_there:
+        return want_keys
+    kept = []
+    for line in extra:
+        if line.split()[1] not in {k.split()[1] for k in kept}:
+            kept.append(line)
+    return (want_keys + kept)[:MAX_KEYS] if len(want_keys) <= MAX_KEYS else want_keys
+
+
 def wanted(access, own, hub_pc: bool) -> dict | None:
     """What the camera should hold, from the cloud's list. own: {node, key, ssh, box, address} of this station; hub_pc:
     this PC is the group's server (its key is the hub's peer: no station line of its own).
@@ -117,8 +154,15 @@ def wanted(access, own, hub_pc: bool) -> dict | None:
             return None
     elif own.get("node") not in nodes:
         return None
-    if hub_line and hub_line.split()[1] not in {k.split()[1] for k in keys}:
+    # The server's line always under its own name, also when its key is somebody's already (two PCs of one account
+    # once had one key): the camera wants the writer's own name in what it writes, and takes a station away by name.
+    if hub_line and tuple(hub_line.split()[1:3]) not in {tuple(k.split()[1:3]) for k in keys}:
         keys.append(hub_line)
+    # the way back of the camera's own account (its account's key, group.js wayBack)
+    for line in (access or {}).get("own") or []:
+        line = " ".join(str(line).split()[:3])
+        if SSH_LINE.fullmatch(line) and len(line.split()) == 3 and line not in keys:
+            keys.append(line)
     if len(peers) > MAX_STATIONS:
         return None
     return {"peers": sorted(peers), "keys": keys}

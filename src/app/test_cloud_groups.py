@@ -1,3 +1,5 @@
+import time
+
 import cloud_api
 import cloud_groups
 import test_wireguard_hub as twh
@@ -555,6 +557,13 @@ def test_the_owner_sees_where_a_pc_he_took_off_is_still_let_in():
     group['cameras'] = [{'id': 'c1', 'name': 'Ніс', 'meet': 'm' * 32, 'said': {'have': [other], 'at': 1800}}]
     group['barred'] = [{'node': node, 'account': '0' * 32, 'at': 1700}]
     assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: доступ забрано ✓', 'done': True}
+    # a PC of the owner's own account: the account's key it knew is on the camera yet (under the cloud's name)
+    way = 'd' * 10
+    group['removed'][-1].update(an=way, off=True)
+    group['cameras'][0]['said'] = said([other], [other, way], at=1800)
+    assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: забирає', 'done': False}
+    group['removed'][-1].pop('off')  # it left by itself: that key is the account's way back, nothing to wait for
+    assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: доступ забрано ✓', 'done': True}
     # heard within the second of the removal: the cloud's mark tells the order
     group['cameras'][0]['said'] = said([other], [other], at=1700, after=1700)
     assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: доступ забрано ✓', 'done': True}
@@ -643,3 +652,69 @@ def test_only_the_owner_is_told_and_a_waiting_pc_is_said_on_both_sides(tmp_path)
     client.act = lambda *a: (_ for _ in ()).throw(cloud_api.CloudError('barred'))
     mine.signed_in()
     assert mine.message.startswith('Власник групи забрав доступ у цього ПК')
+
+
+def test_the_group_is_read_often_only_while_another_station_is_on_the_hub(tmp_path, monkeypatch):
+    """Every read is a request to the cloud, counted by the day: the group server reads every few seconds only while
+    there is somebody to take off its hub (review 3)."""
+    import cloud_groups
+
+    assert cloud_groups.MEMBER_EVERY_MS >= 60_000 and cloud_groups.HUB_EVERY_MS <= 5_000
+    state, hub, _ = wg_group(tmp_path, monkeypatch)
+    client = FakeClient(a_group(hub_node=state.node_id))
+    group = cloud(tmp_path, client)
+    group.link('g' * 32, (state, hub))
+    reads = lambda: len([c for c in client.calls if c[0] == 'read'])  # noqa: E731
+    first = reads()
+    for _ in range(5):
+        group._tick()
+    assert reads() == first, 'nobody else on its hub: the calm pace'
+    group._read_at -= cloud_groups.CALM_EVERY_S
+    group._tick()
+    assert reads() == first + 1
+    one = station(1)
+    state.admit_station(one['node'], {'callsign': 'P', 'email': 'p@x.com'}, 'ПК', one['wgKey'])
+    client.group = a_group(one, hub_node=state.node_id)
+    group._tick()
+    assert reads() == first + 1, 'a station of the group that is switched off: still calm'
+    state.heard[one['node']] = time.monotonic()  # it asked the group server something just now
+    group._tick()
+    group._tick()
+    assert reads() == first + 3, 'a station is at work on the hub: every turn'
+    state.heard[one['node']] -= 200
+    group._tick()
+    assert reads() == first + 3, 'it went silent: calm again'
+    group.refresh()
+    assert reads() == first + 4, 'its own click is followed by a read at once'
+
+
+def test_a_pc_whose_key_store_was_cleared_says_its_new_mailbox_only_after_the_password_was_typed(tmp_path):
+    one = station(1)
+    client = FakeClient(a_group(one))
+    group = cloud(tmp_path, client)
+    said = {
+        'node': one['node'],
+        'wgKey': one['wgKey'],
+        'name': 'ПК 1',
+        'meet': 'b' * 32,
+        'ssh': 'ssh-ed25519 ' + 'A' * 68,
+    }
+    group.this_station = lambda: dict(said)
+
+    class Other(FakeClient):
+        def read(self, session, gid, since=-1):
+            if self.reads:
+                self.calls.append(('read', gid))
+                error = cloud_api.CloudError('station')
+                error.answer = {'state': self.reads.pop(0)}
+                raise error
+            return super().read(session, gid, since)
+
+    client.__class__ = Other
+    client.reads = ['other']
+    group.link('g' * 32)
+    assert not [c for c in client.calls if c[0] == 'station'], 'not by itself: the cloud holds another mailbox'
+    client.reads = ['other']
+    group.signed_in()
+    told = [c[1] for c in client.calls if c[0] == 'station']
+    assert told and told[0]['meet'] == 'b' * 32 and told[0]['known'] is True

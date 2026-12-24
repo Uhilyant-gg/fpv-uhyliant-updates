@@ -3,7 +3,7 @@
 //
 // POST /v1/look/<id>   Authorization: Bearer <the device's secret>
 //   body {key, rec?, want?: [id ≤ 32], word?, have?: [node ≤ 64], keys?: [node ≤ 64], old?: n, fly?: true}
-//   → {ip, letters: [{from, rec, ip, at}], gone?: [node], bound?: true | false}
+//   → {ip, letters: [{from, rec, ip, at}], gone?: [node], bound?: true | false, ask?: true, whole?: true}
 //   <id> = sha256("uh-meet-hub-2\n" + secret + "\n" + key), first 32 hex (the hub's rule since 2.1.38, src/app/meet.py
 //   hub_id_for), now for every station and every camera: the id proves itself, so nothing is pinned and nobody takes a
 //   box by knowing its id; 403 «id» for a secret and a key that do not give it. key = the device's WireGuard public key.
@@ -20,7 +20,9 @@
 //          cannot tell. → gone: those of have and keys that are no longer in its group at this moment. Never while
 //          `fly` (what it said is only noted), never when nobody with a tunnel end would be left, and nothing when the
 //          group cannot be read: a fault here must not empty a camera. A camera that left its group keeps the stations
-//          of its own account (`keep`).
+//          of its own account (`keep`). whole: every PC of its group said its own key and the camera holds each by
+//          name: only then does it drop keys that bear no name. ask (to a look without `have`): a station left the
+//          group, say what you hold now; the question stays until such a look was answered on the ground.
 //
 // Storage: the rendezvous' own Durable Object class (worker.js Where) under the name «box:<id>» — no new class, no
 // migration. «b» {want, sent: {id: {h, at, no?}}}, «l:<from>» one letter, «cam» {id, keep?}: the camera this box is
@@ -120,12 +122,8 @@ export async function boxLook(self, { want, print, write, said }) {
     await self.ctx.storage.put("b", { want, sent, al });
     await self.keepName();
   }
-  // said: this look says what the owner holds, so the question «ask now» is answered by it
-  let ask = Boolean(await self.ctx.storage.get("ask"));
-  if (ask && said) {
-    await self.ctx.storage.delete("ask");
-    ask = false;
-  }
+  // (a look that says what the owner holds answers «ask now»: the mark is taken off once that answer is made, boxAsked)
+  const ask = Boolean(await self.ctx.storage.get("ask"));
   return { letters, push, ask, cam: (await self.ctx.storage.get("cam")) || null };
 }
 
@@ -164,6 +162,11 @@ export async function boxRefused(self, ids) {
 export async function boxAsk(self) {
   if (!(await self.ctx.storage.get("b"))) return; // nobody ever looked into it: no box is made by this
   await self.ctx.storage.put("ask", seconds());
+}
+
+// … answered: the camera said what it holds and was told who goes.
+export async function boxAsked(self) {
+  await self.ctx.storage.delete("ask");
 }
 
 // The camera this box is. keep: it left its group, these stations (its own account's) stay on it.
@@ -239,7 +242,8 @@ export async function lookRequest(request, env, id, ip) {
   if (refused.length) await mine.boxRefused(refused);
 
   const answer = { ip, letters: looked.letters };
-  if (looked.ask) answer.ask = true;
+  let asked = looked.ask && Boolean(have) && body.fly !== true; // answered below, unless the group cannot be read
+  if (looked.ask && !have) answer.ask = true;
   let cam = looked.cam;
   if (word && env.GROUPS) {
     const camera = await bindCamera(env, id, key, word);
@@ -250,13 +254,16 @@ export async function lookRequest(request, env, id, ip) {
     }
   }
   if (have && (have.length || keys.length) && cam && env.GROUPS) {
-    let gone = null;
+    let told = null;
     try {
-      gone = await whoGoes(env, id, cam, { have, keys, old, fly: body.fly === true });
+      told = await whoGoes(env, id, cam, { have, keys, old, fly: body.fly === true });
     } catch {
-      gone = null; // the group cannot be read: nobody goes
+      told = null; // the group cannot be read: nobody goes, and the question stays for the next look
+      asked = false;
     }
-    if (gone && gone.length) answer.gone = gone;
+    if (told && told.gone && told.gone.length) answer.gone = told.gone;
+    if (told && told.whole) answer.whole = true;
   }
+  if (asked) await mine.boxAsked();
   return json(answer);
 }

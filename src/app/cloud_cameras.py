@@ -368,6 +368,10 @@ class CloudCameras(QObject):
             'state': 'ok',
             'stations': list(answer.get('stations') or []),
             'hub': answer.get('hub') or None,
+            # whole: every PC of the group said its own key (until then a list only adds to a camera's logins);
+            # own: the way back of the camera's own account (its account's key)
+            'whole': answer.get('whole') is True,
+            'own': [str(x) for x in answer.get('own') or []][:4],
             'word': word,
             'address': address,
             'names': names,

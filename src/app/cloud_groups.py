@@ -27,8 +27,11 @@ from gui_offload import Worker
 from json_store import read_json_dict, write_json_atomic
 from plain_names import plain_texts
 
-HUB_EVERY_MS = 5_000  # the hub station: an approval or a removal reaches the hub within seconds (on the ground)
-MEMBER_EVERY_MS = 10_000  # another station of the group: who is in it, «вилучено» (on the ground)
+# How often a station reads its group. Every read is a request to the cloud, and the cloud's free plan counts them by
+# the day (review 3, S5): a station reads often only where that takes somebody's access away sooner.
+HUB_EVERY_MS = 5_000  # the hub station while another station is on its hub: a removed one is off it within seconds
+CALM_EVERY_S = 60  # … with no other station at work on its hub: nobody to take off within seconds
+MEMBER_EVERY_MS = 60_000  # another station of the group: what it shows; its own click is followed by a read at once
 FLIGHT_EVERY_S = 60  # … while this station flies: nothing of the group is acted on then, it is only read
 JOIN_POLL_S = 6
 CODE_SIGNS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
@@ -49,6 +52,11 @@ TEXT = {
     'asks': 'Власник групи забрав доступ в одного з ваших ПК: цей ПК попросить у нього дозволу сам.',
     'too many': 'Забагато запитів. Зачекайте.',
     'not found': 'Групи вже немає або вас у ній немає.',
+    'pc out': 'Цей ПК прибрано з групи. Щоб повернути його, введіть пароль акаунта («Акаунт»).',
+    'server': 'Сервер групи працює на ПК цієї людини, тому забрати в неї доступ не вийде. '
+    'Видаліть групу і створіть нову на своєму ПК.',
+    'server mine': 'Ваш ПК — сервер цієї групи: поки в ній є інші люди, вийти не можна. '
+    'Видалити групу для всіх може її власник.',
     'update': 'Цей ПК ще не може працювати з групою: увімкніть тунель станції (WireGuard) або оновіть станцію.',
 }
 
@@ -59,6 +67,8 @@ LEAVE_TEXT = {
     'session': 'Нічого не змінено: спершу увійдіть у хмарний акаунт («Акаунт»), група живе в ньому.',
     'role': 'Нічого не змінено: у групи вже інший власник. Прочитайте запитання ще раз.',
     'flight': 'Почався політ. Після посадки натисніть ще раз.',
+    'server mine': 'Нічого не змінено: ваш ПК — сервер цієї групи, без нього вона не працює. '
+    'Видалити групу для всіх може її власник.',
 }
 
 
@@ -194,6 +204,10 @@ def heir(group) -> dict:
     return rest[0] if rest else {}
 
 
+def said_keys(said) -> list:
+    return list((said or {}).get('keys') or [])
+
+
 def taken_lines(group, now=None) -> list:
     """The owner's «Доступ забрано»: every PC taken out of the group lately and where it is still let in.
 
@@ -221,6 +235,8 @@ def taken_lines(group, now=None) -> list:
             continue
         seen.add(node)
         lines = []
+        # a PC of the owner's own account that he took out knows the account's key too: no «✓» while a camera holds it
+        still = str(removal.get('an') or '-') if removal.get('off') else '-'
         for camera in sorted(cameras, key=lambda c: str(c.get('name') or '').casefold()):
             said = camera.get('said') or {}
             name = str(camera.get('name') or 'камера')
@@ -229,7 +245,7 @@ def taken_lines(group, now=None) -> list:
             heard = int(said['after']) >= at if 'after' in said else int(said.get('at') or 0) > at
             if not heard:
                 lines.append({'text': name + ': камера ще не вмикалась', 'done': False})
-            elif node in (said.get('have') or []) or node in (said.get('keys') or []):
+            elif node in (said.get('have') or []) or node in (said.get('keys') or []) or still in said_keys(said):
                 wait = 'забере після посадки' if said.get('fly') else 'забирає'
                 lines.append({'text': f'{name}: {wait}', 'done': False})
             elif int(said.get('old') or 0) > 0:
@@ -369,7 +385,7 @@ class CloudJoin:
             said = {}
         if said.get('node') == node and said.get('wgKey') == own_key:
             # its SSH key and mailbox: the cloud gives the group only to a PC that said them
-            station.update({k: said[k] for k in ('v', 'ssh', 'meet') if said.get(k)})
+            station.update({k: said[k] for k in ('v', 'ssh', 'meet', 'acc') if said.get(k)})
         gid = request_id
         if not gid:
             try:
@@ -474,7 +490,19 @@ class CloudGroup(QObject):
         self.on_removed = None  # GroupRuntime: this account is no longer in the group (shown, applied on the ground)
         self._timer = QTimer(self)
         self._timer.setInterval(MEMBER_EVERY_MS)
-        self._timer.timeout.connect(self.refresh)
+        self._timer.timeout.connect(self._tick)
+
+    def _tick(self):
+        """The timer's read: the hub station with no other station at work on its hub reads at the calm pace."""
+        hub = self.hub
+        if hub is not None and time.monotonic() - self._read_at < CALM_EVERY_S - 1:
+            try:
+                alone = not hub[0].stations_alive()
+            except Exception:  # noqa: BLE001 - not known: read
+                alone = False
+            if alone:
+                return
+        self.refresh()
 
     # --- what is linked / kept -----------------------------------------------------------------------------------
     @property
@@ -581,6 +609,7 @@ class CloudGroup(QObject):
         applied = int(self._entry().get('appliedGen') or 0)
         again = self.this_station if self._cache.get('again') and idle and hub is None else None
         say = self.this_station if idle and hub is None else None
+        typed = bool(self._cache.get('typed')) and idle  # the account's password was just typed on this PC
 
         held_before = self._held
         asks = self.this_station if idle and hub is None else None
@@ -600,7 +629,7 @@ class CloudGroup(QObject):
                 # the cloud does not know this PC's mailbox yet (its first read after the update), or the PC is not
                 # in the group: it says itself once and reads again, with nothing typed
                 state = str(told.get('state') or '')
-                if error.code != 'station' or not idle or not self._first_word(session, gid, hub, state, again):
+                if error.code != 'station' or not idle or not self._first_word(session, gid, hub, state, again, typed):
                     raise
                 version, group = self._client.read(session, gid, -1)
             group = group if group is not None else self.group
@@ -626,6 +655,9 @@ class CloudGroup(QObject):
                     self._message = 'Вас вилучено з групи.' if state == 'removed' else TEXT['not found']
                     if self.on_removed is not None:
                         self.on_removed(gid, state)
+                elif outcome.code == 'station' and state == 'none' and gid == self._gid:
+                    # this PC was taken out of the group, its account is still in it: said, not silent
+                    self._message = TEXT['pc out']
                 self.changed.emit()
                 return
             version, group, followed = outcome
@@ -633,6 +665,7 @@ class CloudGroup(QObject):
             if held_before in ('barred', 'asks') and self._held == held_before:
                 self._held = ''  # the group is read again: the owner gave the access back, nothing was typed here
             values = {'version': version, 'group': group, 'out': '', 'held': self._held}
+            self._cache.pop('typed', None)
             if again is not None:
                 self._cache['again'] = False  # kept on the disk by _store
             if followed is not None:
@@ -648,25 +681,30 @@ class CloudGroup(QObject):
         """The stations of the group as this PC's copy has them (every member sees them)."""
         return {str(s.get('node')) for m in self.group.get('members') or [] for s in m.get('stations') or []}
 
-    def _first_word(self, session, gid, hub, state, again) -> bool:
+    def _first_word(self, session, gid, hub, state, again, typed=False) -> bool:
         """This PC says which station it is (worker thread) → True when the group may be read again. «new»: it is in
         the group, the cloud has no mailbox of it yet; «none»: it is not in the group and its password was just typed
-        (``signed_in``). The group server's PC says it with its hub."""
+        (``signed_in``); «other»: the cloud holds another mailbox for this PC (its key store was cleared and the
+        WireGuard key stayed): it says the new one right after the password was typed on it, the cloud takes it from
+        nobody else. The group server's PC says it with its hub."""
         own = dict(self.this_station() if self.this_station else {})
         if not (own.get('node') and own.get('meet') and own.get('ssh')):
             return False
         try:
             if hub is not None:
                 state_of, wg = hub
-                if state not in ('new', 'none') or wg is None or own.get('wgKey') != wg.hub_key():
+                fine = state in ('new', 'none') or (state == 'other' and typed)
+                if not fine or wg is None or own.get('wgKey') != wg.hub_key():
                     return False  # («none»: a group just made, nobody said its server yet)
                 known = list(((self.group.get('hub') or {}).get('endpoints')) or wg.endpoints() or [])[:8]
                 word = {'node': state_of.node_id, 'key': wg.hub_key(), 'endpoints': known}
-                word.update({k: str(own[k]) for k in ('ssh', 'meet', 'v') if own.get(k)})
+                word.update({k: str(own[k]) for k in ('ssh', 'meet', 'v', 'acc') if own.get(k)})
                 self._client.act(session, gid, 'hub', word)
             elif state == 'new':
                 if self._client.act(session, gid, 'station', dict(own, known=True)).get('pending'):
                     return False  # an account one of whose PCs the owner took off: he decides
+            elif state == 'other' and typed:
+                self._client.act(session, gid, 'station', dict(own, known=True))
             elif state == 'none' and again is not None:
                 self._client.act(session, gid, 'station', own)
             else:
@@ -681,6 +719,7 @@ class CloudGroup(QObject):
         """The account's password was typed on this PC: if its station had to leave the group («Вийти на всіх інших ПК»
         on another one), it comes back by itself. Only then: a station taken off by the owner stays off."""
         self._cache['again'] = bool(self._gid) and self.hub is None
+        self._cache['typed'] = bool(self._gid)
         self.refresh()
 
     def _say_station(self, session, gid, version, group, station):
@@ -688,7 +727,7 @@ class CloudGroup(QObject):
         group does not have it yet (worker thread, on the ground). A PC that is not in the group is not put into it
         here (``_put_back`` does that, only after the password was typed)."""
         mine = my_station(group, station.get('node', ''))
-        said = {k: station.get(k) for k in ('v', 'ssh', 'meet') if station.get(k)}
+        said = {k: station.get(k) for k in ('v', 'ssh', 'meet', 'acc') if station.get(k)}
         if not mine or not said or all(mine.get(k) == v for k, v in said.items()):
             return version, group
         try:
@@ -821,7 +860,7 @@ class CloudGroup(QObject):
         # its mailbox and version: the cloud tells by them that this PC knows the direct tunnels and which PC calls
         own = self.this_station() if self.this_station else {}
         ssh = ' '.join(str(own.get('ssh') or '').split()[:2])
-        more = {k: str(own[k]) for k in ('meet', 'v') if own.get(k) and own.get('wgKey') == body['key']}
+        more = {k: str(own[k]) for k in ('meet', 'v', 'acc') if own.get(k) and own.get('wgKey') == body['key']}
         # the generation it has SEEN (it may wait for a landing to reach it): «забере після посадки», not «не вмикався»
         saw = gen if int(hub_info.get('saw') or 0) < gen else 0
         known = {

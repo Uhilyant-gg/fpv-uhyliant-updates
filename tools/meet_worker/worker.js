@@ -47,7 +47,7 @@ import { backupRequest, backupWatch, restore, snapshot } from "./backup.js";
 import { licenceRequest } from "./licence.js";
 import { deleteAccount, groupRequest, inGroup } from "./group.js";
 import { cameraRequest } from "./camera.js";
-import { boxAlarm, boxAsk, boxCamera, boxLetter, boxLook, boxRefused, lookRequest } from "./box.js";
+import { boxAlarm, boxAsk, boxAsked, boxCamera, boxLetter, boxLook, boxRefused, lookRequest } from "./box.js";
 import { network, readsTooOften, readText } from "./limits.js";
 
 export { Account } from "./account.js";
@@ -172,6 +172,10 @@ export class Where extends DurableObject {
     return boxAsk(this);
   }
 
+  async boxAsked() {
+    return boxAsked(this);
+  }
+
   async boxCamera(id, keep) {
     return boxCamera(this, id, keep);
   }
@@ -265,7 +269,12 @@ export default {
       return deleteAccount(request, env);
     }
     if (url.pathname.startsWith("/v1/group/")) {
-      if (await limited(env, net, "group", 1200)) return json({ error: "too many" }, 429);
+      // Reads (and the list for a camera) are counted in memory, as the rendezvous' own: a stored count would cost a
+      // write for every read, and a group that reads every few seconds would use the hour up. Taking access away or
+      // giving it back is never refused by a count of the network (the group itself lets only its owner do it).
+      if (readsTooOften(net)) return json({ error: "too many" }, 429);
+      const read = request.method === "GET" || /\/(access|remove|unstation|allow)$/.test(url.pathname);
+      if (!read && (await limited(env, net, "group", 1200))) return json({ error: "too many" }, 429);
       return groupRequest(request, env, url, net);
     }
     if (url.pathname === "/v1/data" || url.pathname.startsWith("/v1/account/"))
