@@ -86,6 +86,31 @@ def test_a_camera_that_restarted_by_itself_is_said_once_it_is_back():
     assert runtime.alerts, "the camera's own guard restarted it: the pilot did not ask for that"
 
 
+def test_the_end_of_the_motors_off_note_ends_nothing_else():
+    from PySide6.QtCore import QCoreApplication
+
+    from flight_alerts_runtime import DISARM_SHOWN_S, FlightAlertsRuntime
+    from test_flight_alerts_runtime import Settings, Station, Telemetry
+
+    QCoreApplication.instance() or QCoreApplication([])
+    now = [100.0]
+    runtime = FlightAlertsRuntime(Telemetry(), Station(Settings()), clock=lambda: now[0])
+    runtime.cameraEvent("back", {"restarted": True, "reason": "watchdog"})
+    runtime._disarmed_at = now[0] - DISARM_SHOWN_S - 1
+    runtime.refresh()
+    assert [a["code"] for a in runtime.alerts] == ["camera-restarted"]
+    runtime.resetSession()
+    assert not runtime.alerts, "a new flight does not show the last one's"
+
+
+def test_a_failsafe_says_the_mode_and_not_where_the_drone_flies():
+    from flight_alerts import DEFAULT_THRESHOLDS, evaluate_alerts
+
+    alerts = evaluate_alerts({"connected": True, "flightMode": "!FS!"}, DEFAULT_THRESHOLDS)
+    said = [a["text"] for a in alerts if a["code"] == "failsafe"]
+    assert said == ["Failsafe польотника (!FS!)"], alerts
+
+
 def test_a_battery_warning_stays_five_seconds_after_it_clears():
     from PySide6.QtCore import QCoreApplication
 

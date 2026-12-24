@@ -163,6 +163,13 @@ emit(props['armBlock'], reason='', zone='')
 settle()
 assert told() == 'Усе працює', told()
 assert red_texts() == ['● REC'], red_texts()  # buttons' own red, always
+# Another alert in the line does not hide that the controller's data are missing; a telemetry alert says it itself.
+bar.setProperty('telemetry', {'connected': False}); settle()
+for _code, _hidden in (('cell-voltage-low', False), ('telemetry-lost', True)):
+    emit(alerts, active=True, level='critical', text=_code, alerts=[{'code': _code, 'level': 'critical', 'text': _code}]); settle()
+    assert (('warn', 'Відео є, даних польотника немає') not in lines()) is _hidden, (_code, lines())
+emit(alerts, active=False, level='warning', text='', alerts=[])
+bar.setProperty('telemetry', tele); settle(); good()
 
 # The cause decides the place (owner 2026-12-23, bench 2.1.50: he switched his radio off and the red went to «Зв’язок»):
 # this PC's radio is hardware. One red place: the message names the radio, «Обладнання» is red, «Зв’язок» stays green.

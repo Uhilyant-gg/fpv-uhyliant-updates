@@ -54,7 +54,7 @@ Item {
                        detail: "", action: "Керування антеною ›" });
         var alerts = root.alerts();
         for (var i = 0; i < alerts.length; i++)
-            out.push({ key: i === 0 ? "flightAlert" : "flightAlert_" + alerts[i].code, level: alerts[i].level === "critical" ? "bad" : "warn",
+            out.push({ key: "flightAlert_" + (alerts[i].code || "note"), level: alerts[i].level === "critical" ? "bad" : "warn",
                        text: alerts[i].text, detail: "", order: root.alertOrder[alerts[i].code] });
         // Control from the USB radio started / stopped / lost (control_notice.py, owner 2026-12-16).
         if (typeof controlNotice !== "undefined" && controlNotice !== null && controlNotice.message.text)

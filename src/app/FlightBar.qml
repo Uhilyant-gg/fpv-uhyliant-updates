@@ -168,7 +168,7 @@ Rectangle {
    var m = told[j]
    if (m.key === "link" || (root.linkRed && (m.key === "held" || m.key === "linkBack")) || (p.controlsRed === true && m.key === "control" && m.level === "bad")) continue
    if (m.key === "linkWarn") { if (!trouble) out.push(Object.assign({}, m, {level: "info"})); continue }
-   if (String(m.key).indexOf("flightAlert") === 0) telemetryTold = true
+   if (String(m.key).indexOf("flightAlert_telemetry-") === 0) telemetryTold = true
    out.push(m)
   }
   // The data of the flight controller missing over a good link; with no picture it is the same cause, said above.

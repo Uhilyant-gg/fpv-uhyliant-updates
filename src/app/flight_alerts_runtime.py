@@ -184,8 +184,6 @@ class FlightAlertsRuntime(QObject):
         recent = self._disarmed_at is not None and self._clock() - self._disarmed_at < DISARM_SHOWN_S
         if self._disarmed_at is not None and not recent:
             self._disarmed_at = None
-            self._battery = None  # (alert, shown until): the battery warning just seen
-            self._restarted_at = None  # the camera restarted by itself
         if recent and not self._expiry.isActive():
             self._expiry.start()
         elif not recent:
@@ -221,6 +219,8 @@ class FlightAlertsRuntime(QObject):
         self._armed_seen = False
         self._disarmed_at = None
         self._disarm_watch.reset()
+        self._battery = None  # the last flight's battery warning and camera restart are not this one's
+        self._restarted_at = None
         self.changed.emit()
         self.refresh()
 

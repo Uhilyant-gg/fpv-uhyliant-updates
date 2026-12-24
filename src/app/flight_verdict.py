@@ -111,7 +111,7 @@ GUI_FROZEN_MANY = "станція на ПК підвисала (до {s}), ві�
 
 # Flight alerts (flight_alerts.evaluate_alerts codes): their own words, a few said shorter; red only for failsafe.
 ALERT_TEXT = {
-    "failsafe": "спрацював failsafe: дрон повертався додому",
+    "failsafe": "спрацював failsafe польотника",
     "return-home": "дрон повертався додому",
     "disarmed": "мотори вимкнено",
     "telemetry-lost": "зникали дані польотника",

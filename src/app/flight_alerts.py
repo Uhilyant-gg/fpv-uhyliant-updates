@@ -42,7 +42,7 @@ SWITCHES = (
     ("showCellVoltage", "Низька напруга на банку"),
     ("showTelemetry", "Дані польотника втрачені або застарілі"),
     ("showFarFromHome", "Далеко від дому"),
-    ("showFailsafe", "Failsafe: повернення додому"),
+    ("showFailsafe", "Failsafe і повернення додому"),
     ("showDisarmed", "Мотори вимкнено в польоті"),
     ("showCameraHot", "Камера перегрівається"),
     ("showLink", "Зв’язок і відео (жовті попередження)"),
@@ -206,7 +206,7 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
 
     mode = str(telemetry.get("flightMode") or "").strip().upper()
     if mode in FAILSAFE_MODES:
-        alerts.append({"code": "failsafe", "level": "critical", "text": f"Failsafe: дрон повертається додому ({mode})"})
+        alerts.append({"code": "failsafe", "level": "critical", "text": f"Failsafe польотника ({mode})"})
     elif mode in RETURN_MODES:
         alerts.append({"code": "return-home", "level": "critical", "text": "Дрон повертається додому"})
 

@@ -143,7 +143,7 @@ pump()
 
 # The Starlink ban (#713) stands beside the flight alert, never instead of it; its row opens the Starlink window's controls.
 emit(dish, safety={'blocked': True, 'text': 'Антена оновлюється', 'message': 'Starlink оновлюється: 42 % · арм заборонено'})
-assert sorted(m['key'] for m in plain(messages.property('items'))) == ['flightAlert', 'link', 'starlinkBan']
+assert sorted(m['key'] for m in plain(messages.property('items'))) == ['flightAlert_camera-hot', 'link', 'starlinkBan']
 # The banner's colour follows the cause: a process is info, a restart wanted is a warning, a failed update is an error.
 for _reason, _level in (('updating', 'info'), ('rebooting', 'info'), ('reboot-required', 'warn'), ('faulted', 'bad')):
     emit(dish, safety={'blocked': True, 'reason': _reason, 'text': 'Антена', 'message': 'Starlink: ' + _reason})
@@ -173,6 +173,18 @@ emit(dish, safety={'blocked': True, 'reason': 'faulted', 'message': 'Starlink: �
 assert [m['text'] for m in plain(line.property('sorted'))] == [
     'Дрон повертається додому', 'Низька напруга: 3,20 В на банку', 'Камера перегрівається: 91 °C', 'Зв’язок втрачено',
     'Starlink: оновлення не вдалося'], plain(line.property('sorted'))
+# A more important red alert taking the first place is a new message: its own key, its own time.
+import time as _t
+emit(monitor, lost=False, text='')
+emit(dish, safety={'blocked': False, 'text': ''})
+emit(alerts, alerts=[several[1]])
+before = plain(line.property('first'))
+top = line.property('topKey')
+_t.sleep(0.05)
+emit(alerts, alerts=[several[1], several[2]])
+first = plain(line.property('first'))
+assert first['text'] == 'Дрон повертається додому' and line.property('topKey') != top, (top, line.property('topKey'))
+assert first['since'] > before['since'], (first, before)
 emit(notice, message={'level': 'bad', 'text': 'Дрон не слухає пульт'})
 assert text.property('text') == 'Дрон не слухає пульт', text.property('text')
 emit(notice, message={})

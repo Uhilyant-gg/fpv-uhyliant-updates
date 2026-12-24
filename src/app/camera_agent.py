@@ -1340,7 +1340,7 @@ class CameraAgent(QObject):
         if active and active != device_id:
             return "цифри — лише з камери, на якій зараз політ"
         if not self._has_agent(device_id):
-            return "на камері бракує частини прошивки: оновіть прошивку камери"
+            return "оновіть прошивку камери"
         just_started = self._status_at < self._started_at and time.monotonic() - self._started_at < SILENT_S
         if self._busy or not mine or not self._session or just_started:
             return "запускаю прошивку камери…"
