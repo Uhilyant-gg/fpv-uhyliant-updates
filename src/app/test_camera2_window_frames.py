@@ -100,7 +100,10 @@ def camera():
 
 thermal._look()
 threading.Thread(target=camera, daemon=True).start()
-while not cannot and thermal._packets < 3:  # its pictures come already, as after a reconnect
+silent = sys.argv[2] == "detached"
+if silent:
+    stop.set()
+while not cannot and not silent and thermal._packets < 3:  # its pictures come already, as after a reconnect
     time.sleep(0.01)
 
 engine = QQmlApplicationEngine()
@@ -125,7 +128,7 @@ Window {
 ''', QUrl.fromLocalFile(str(Path.cwd() / "probe.qml")))
 assert engine.rootObjects(), "the window loads"
 wins.restoreSession()  # the flight screen opens: camera 2's window comes by itself
-shown, end = 0, time.monotonic() + (3 if cannot else 15)
+shown, end = 0, time.monotonic() + (3 if cannot or silent else 15)
 while time.monotonic() < end and shown < 10:
     app.processEvents()
     time.sleep(0.005)
@@ -148,6 +151,20 @@ if sys.argv[2].startswith("freeze"):
         app.processEvents()
         time.sleep(0.005)
     assert dim(), "the last picture is dimmed"
+if silent:  # moved to its own Windows window, and no picture has come
+    wins.setDetached(slot, True)
+    app.processEvents()
+    from low_latency_player import LowLatencyPlayer
+    for player in {p for i in items(root.contentItem()) for p in i.findChildren(LowLatencyPlayer)}:  # its stream could not be opened
+        player.stop()
+    for _ in range(10):
+        app.processEvents()
+        time.sleep(0.005)
+    own = next(w for w in app.topLevelWindows() if w is not root and w.isVisible())
+    print(json.dumps({"window": slot, "marks": [], "own": [i.property("text") for i in items(own.contentItem())
+        if i.objectName() == f"extraDetachedWhy{slot}" and i.isVisible()]}))
+    sys.stdout.flush()
+    os._exit(0)
 seen = [i for i in items(root.contentItem()) if i.objectName().startswith("extraNoPicture") and i.isVisible()]
 window = next(i for i in items(root.contentItem()) if i.objectName() == f"extraWindowFrame{slot}")
 said = [[i.property("text"), window.x() <= i.x() and i.x() + i.width() <= window.x() + window.width()] for i in seen]
@@ -180,6 +197,11 @@ def test_the_window_says_why_camera_2_cannot_send():
     assert got["packets"] == 0 and got["shown"] == 0
     [(said, inside)] = got["said"]
     assert said.startswith("не надсилає: ця USB-камера дає лише H264") and inside, "once, and it fits the window"
+
+
+def test_a_window_on_the_second_monitor_says_there_is_no_picture():
+    """Interface audit 2.1.52: on its own Windows window it was only black."""
+    assert run_window("detached")["own"] == ["немає сигналу · відновлюю"]
 
 
 @pytest.mark.parametrize("case", ["plain", "steal"])

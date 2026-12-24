@@ -143,6 +143,11 @@ pump(0.2)
 assert find("takeOverMatch").property("visible") and not find("confirmTakeOver").property("enabled")
 agent.set(handoverHint="")
 pump(0.2)
+# П7 (audit 2.1.52): the pilot came back while the question was open: it goes by itself, nothing is taken.
+agent.set(pilotSilentS=0, canTakeOver=False); pump(0.4)
+assert not find("takeOverPopup").property("opened") and ("takeOver",) not in agent.calls
+agent.set(pilotSilentS=12, canTakeOver=True); pump()
+find("takeOverButton").clicked.emit(); pump(0.4)
 find("confirmTakeOver").clicked.emit(); pump(0.4)
 assert agent.calls[-1] == ("takeOver",) and not find("takeOverPopup").property("opened")
 
