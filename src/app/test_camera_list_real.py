@@ -488,7 +488,7 @@ def test_a_key_the_camera_could_not_remove_is_not_said_done(world):
         camera.look()
         camera.turn(3)
         assert camera.peers() == set() and MATE in camera.logins() and keys.exists()
-        assert world.said()['keys'] == sorted([HUB, MATE])
+        assert world.said()['keys'] == sorted([HUB, MATE, WAY])
         assert world.line() == [{'text': 'Ніс: забирає', 'done': False}]
     finally:
         camera.fw.UHKEYS = real
