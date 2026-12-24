@@ -240,3 +240,18 @@ def test_the_new_pilot_of_a_flying_drone_gets_the_controls_whatever_the_controll
     a._reader = True
     a._become_pilot()
     assert a.enabled
+
+
+def test_a_held_arm_switch_is_said_before_the_failsafe(tmp_path):
+    """The station still sends ARM off after a ban: that is what the pilot meets first; then the failsafe line."""
+    from types import SimpleNamespace
+
+    agent, _, telemetry = ground(tmp_path, ff.UNKNOWN)
+    agent._ask_status()
+    assert agent.enabled
+    agent.arm_hold = SimpleNamespace(stuck=True)
+    for verdict in (ff.UNKNOWN, ff.MSP_OVERRIDE):
+        telemetry.telemetry["fcFailsafe"] = verdict
+        assert agent.controlOff["key"] == "held"
+    agent.arm_hold.stuck = False
+    assert agent.controlOff["key"] == "failsafe-msp-override-on"
