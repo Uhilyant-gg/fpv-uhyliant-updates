@@ -1489,7 +1489,7 @@ class DvrRuntime(QObject):
             self._joinDone.emit(directory, result)
 
         if self._join_submit is None:
-            self._join_submit = gui_offload.Worker('dvr-join').submit
+            self._join_submit = gui_offload.Worker('dvr-join', limit_s=None).submit  # an hour's record may take minutes
         self._join_submit(job)
         if self._joining is directory:
             self.refreshRecordings()  # the list says «запис збирається…»

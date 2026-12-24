@@ -1,6 +1,7 @@
 import socket
 import time
 
+import pytest
 from PySide6.QtCore import QCoreApplication
 
 import fc_link as fl
@@ -1182,3 +1183,65 @@ def test_right_after_the_flight_screen_opens_the_data_are_expected_not_missing(t
     rt.setActive(True)
     rt.setActive(False)
     assert not rt.expecting
+
+
+# --- audit 2.1.48, S7: the pilot leaves the flight while the controller's SSH login still runs ------------------------
+class SlowLogin(Shell):
+    """A login (or a step after it) during which something else happens in the station."""
+
+    def __init__(self, session, channel, meanwhile, at="login"):
+        super().__init__(session, channel)
+        self.closed = []
+        channel.close = lambda: self.closed.append("channel")
+        self.meanwhile, self.at = meanwhile, at
+        if at == "command":
+            real = channel.exec_command
+            channel.exec_command = lambda command: (real(command), meanwhile())
+
+    def __enter__(self):
+        if self.at == "login":
+            self.meanwhile()
+        return self.session
+
+    def __exit__(self, *exc):
+        self.closed.append("shell")
+        return False
+
+
+@pytest.mark.parametrize("at", ["login", "command"])
+def test_leaving_the_flight_during_the_login_never_blocks_the_next_flights_data(tmp_path, at):
+    msp = MspRuntime()
+    logins = []
+
+    def shell(host):
+        if not logins:
+            late = SlowLogin(Session(), Channel([msp_variant_reply(b"OLD1")]), lambda: rt.setActive(False), at)
+            logins.append(late)
+            return late
+        logins.append(Shell(Session(), Channel([msp_variant_reply(b"INAV")])))
+        return logins[-1]
+
+    rt = fl.FcLinkRuntime(Devices(), Connections(), shell, tmp_path / "fc.json", msp=msp, run_async=False)
+    set_found(rt, "/dev/ttyS2", 115200, "MSP")
+    rt.setActive(True)
+    assert rt._channel is None and rt.route == "", "a flight that was left keeps no reader"
+    assert logins[0].closed == ["channel", "shell"] or (at == "login" and logins[0].closed == ["shell"])
+    if at == "login":
+        assert logins[0].channel.command == "", "the port is not opened for a flight that is over"
+    rt.setActive(True)
+    assert len(logins) == 2, "the next flight logs in"
+    assert msp.telemetry["link"]["fcVariant"] == "INAV"
+
+
+def test_a_reader_that_fails_after_the_login_leaves_no_session_open(tmp_path):
+    channel = Channel([])
+    late = SlowLogin(Session(), channel, lambda: None)
+
+    def refused(command):
+        raise OSError("the camera went away")
+
+    channel.exec_command = refused
+    rt = fl.FcLinkRuntime(Devices(), Connections(), lambda h: late, tmp_path / "fc.json", run_async=False)
+    set_found(rt, "/dev/ttyS2", 115200, "MSP")
+    rt.setActive(True)
+    assert "shell" in late.closed and rt._channel is None

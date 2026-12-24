@@ -10,6 +10,9 @@ from group_server import LOBBY, GroupServerState, make_handler, wg_node
 NODE = 'aabbccddee'
 
 
+SETTINGS_COPIES = True  # conftest
+
+
 class FakeVault:
     """The Windows Credential Manager of the tests."""
 
@@ -484,3 +487,86 @@ def test_an_older_camera_record_finds_its_adder_by_call_sign(tmp_path, monkeypat
     state.data['cameras'] = {'c1': {'id': 'c1', 'name': 'К', 'host': '10.0.0.5', 'addedBy': 'Орел', 'updatedAt': 9}}
     stored = state.put_camera(node(5), {'id': 'c1', 'name': 'К', 'host': '10.0.0.6'})[1]['camera']
     assert stored['host'] == '10.0.0.6' and stored['addedNode'] == node(5)
+
+
+# --- audit 2.1.48, S18: one failed read of Credential Manager never costs the group its secrets -----------------------
+class FlakyVault(FakeVault):
+    def __init__(self):
+        super().__init__()
+        self.fails = False
+
+    def get(self, key):
+        if self.fails:
+            raise OSError('Credential Manager busy')
+        return super().get(key)
+
+
+def restarted_while_the_vault_fails(tmp_path, monkeypatch):
+    vault = FlakyVault()
+    state, hub, _ = wg_group(tmp_path, monkeypatch, vault=vault)
+    state.keys['cameraPassword'] = {'gens': [], 'cams': {'cam-1': [{'pw': 'x' * 20, 'at': 1}]}}
+    state.save()
+    before = json.loads(json.dumps(state.keys))
+    vault.fails = True
+    return vault, before, GroupServerState(tmp_path / 'g.json', vault=vault)
+
+
+def test_a_failed_read_of_the_vault_is_never_saved_over_the_good_keys(tmp_path, monkeypatch):
+    vault, before, again = restarted_while_the_vault_fails(tmp_path, monkeypatch)
+    sealed = again.sealed.path.read_bytes()
+    assert not again.ready
+    again.save()
+    vault.fails = False  # it answers again just before the next save
+    again.sealed._retry_at = 0
+    again.save()
+    vault_ok = GroupServerState(tmp_path / 'g.json', vault=vault)
+    assert vault_ok.keys['wgSecret'] == before['wgSecret'] and vault_ok.keys['pilots'] == before['pilots']
+    assert vault_ok.keys['cameraPassword'] == before['cameraPassword']
+    assert sealed and vault_ok.ready
+
+
+def test_the_group_comes_back_by_itself_once_the_vault_answers(tmp_path, monkeypatch):
+    vault, before, again = restarted_while_the_vault_fails(tmp_path, monkeypatch)
+    assert not again.ready
+    vault.fails = False
+    again.sealed._retry_at = 0
+    assert again.ready and again.keys['wgSecret'] == before['wgSecret']
+
+
+def test_while_the_keys_are_unread_no_new_group_and_no_new_camera_password_is_made(tmp_path, monkeypatch):
+    vault, before, again = restarted_while_the_vault_fails(tmp_path, monkeypatch)
+    assert again.create('Інша', {'callsign': 'Сокіл', 'email': 's@x.com'}, 'sokil-pass') != ''
+    code, body = again.camera_password(again.node_id, propose={'cam-1': [{'pw': 'y' * 20, 'at': 2}]})
+    assert (code, body) == (503, {'error': 'vault'})
+    vault.fails = False
+    again.sealed._retry_at = 0
+    assert again.ready and again.keys['cameraPassword'] == before['cameraPassword']
+
+
+def test_a_removed_pilot_or_a_deleted_group_is_not_brought_back_by_the_late_read(tmp_path, monkeypatch):
+    vault, before, again = restarted_while_the_vault_fails(tmp_path, monkeypatch)
+    again.data['pilots'].pop('s@x.com')
+    again.delete_group()
+    vault.fails = False
+    again.sealed._retry_at = 0
+    again.save()
+    kept = GroupServerState(tmp_path / 'g.json', vault=vault).keys
+    assert 'wgSecret' not in kept and 's@x.com' not in kept['pilots']
+
+
+def test_a_damaged_keys_file_is_read_from_its_copy_and_without_one_is_kept_aside(tmp_path, monkeypatch):
+    import json_store
+
+    vault = FakeVault()
+    state, _, _ = wg_group(tmp_path, monkeypatch, vault=vault)
+    secret, path = secret_of(state), state.sealed.path
+    assert json_store.settle()
+    path.write_bytes(b'\0' * 80)
+    assert GroupServerState(tmp_path / 'g.json', vault=vault).keys['wgSecret'] == secret
+    assert json_store.settle()
+    json_store.copy_path(path).unlink()
+    path.write_bytes(b'\0' * 80)
+    lost = GroupServerState(tmp_path / 'g.json', vault=vault)
+    assert not lost.ready
+    lost.save()
+    assert [p.read_bytes() for p in path.parent.glob(path.name + '.damaged-*')][-1] == b'\0' * 80
