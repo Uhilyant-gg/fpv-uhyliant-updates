@@ -38,6 +38,7 @@ Item {
         title: "Графіки потоків"
         subtitle: "15 хв"
         closeName: "closeStreamCharts"
+        pad: 12
         onCloseRequested: root.closeRequested()
     }
     ScrollView {

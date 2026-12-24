@@ -2,6 +2,10 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- FOUR SMALL CHANGES OF THE LOOK (owner 2026-12-25, «роби всі чотири»; NOT looked at on the station): the card says «Ввести
+  пароль ›», the reason is in its hint; a narrow chart puts «мін · сер · макс» on its own line (`UnifiedChart.statsBelow`, shared
+  by charts side by side); one `CloseButton.qml` in every window, 10 px from the right edge (`pad` = the space the window leaves
+  around its content, 16 in the windows in the middle); a long camera name takes two lines in the archive.
 - F2 (restart the video) REMOVED (owner 2026-12-25, «прибери її»): the station restarts the video itself (`recoverPrimary`,
   untouched). `startSelected()` stays: «Почати політ» and that recovery use it.
 - FLIGHT BAR, THE MOCKUPS THE OWNER APPROVED 2026-12-25 (offscreen only, NOT checked by hand, not with two stations):

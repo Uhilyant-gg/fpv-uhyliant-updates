@@ -7,7 +7,7 @@ CenterPopup {
     readonly property alias content: accountSettingsContent
     maxWidth: 760
     maxHeight: Math.min(720, (accountSettingsContent.item ? accountSettingsContent.item.wantedHeight : 360) + 2 * padding)
-    padding: 20
+    padding: 16
     onClosed: accountSettingsContent.active = false
     contentItem: Loader {
         id: accountSettingsContent

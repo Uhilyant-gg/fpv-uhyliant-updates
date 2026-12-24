@@ -223,6 +223,7 @@ Item {
   subtitle: root.radioName
   closable: !root.inHub
   closeName: "closeController"
+  pad: 12
   onCloseRequested: root.closeRequested()
  }
 

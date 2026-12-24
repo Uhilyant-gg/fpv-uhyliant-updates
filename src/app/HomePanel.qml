@@ -901,11 +901,11 @@ Item {
             readonly property string full: failed ? "Оновлення прошивки: " + cameraAdd.text : (block.text || "")
             // The station cannot log in to an added camera (another password on it): a place to type it (audit 2.1.48, A1).
             readonly property bool asksPassword: !failed && block.state === "no-access" && root.addKnown
-            text: asksPassword ? "Не впускає станцію · Ввести пароль ›" : (!failed && block.brief ? block.brief : full)
+            text: asksPassword ? "Ввести пароль ›" : (!failed && block.brief ? block.brief : full)
             color: block.problem ? theme.bad : theme.warn
             font.pixelSize: 12
             elide: Text.ElideRight
-            HoverHint { text: parent.full }
+            HoverHint { text: (parent.asksPassword ? "Камера не впускає станцію. Натисніть, щоб ввести її пароль.\n" : "") + parent.full }
             TapHandler { enabled: parent.asksPassword; cursorShape: Qt.PointingHandCursor; onTapped: cameraAdd.start(cameraCell.cameraId) }
            }
           }

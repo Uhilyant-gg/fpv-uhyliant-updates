@@ -75,7 +75,7 @@ Item {
   id: header
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
   PlainText { text: "Акаунт «" + account.displayName + "»"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
-  Button { text: "✕"; flat: true; onClicked: root.closeRequested() }
+  CloseButton { onClicked: root.closeRequested() }
  }
  Flickable {
   id: scroll

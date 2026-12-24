@@ -18,6 +18,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
             set(self.qml),
             {
                 "AccountPanel.qml",
+                "CloseButton.qml",
                 "CloudBlock.qml",
                 "LicenceLine.qml",
                 "DeveloperPanel.qml",
