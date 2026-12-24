@@ -249,9 +249,12 @@ def test_leaving_the_flight_screen_reads_the_journal_off_the_gui_thread(tmp_path
     readers = []
     real = fl.list_flights
     fl.list_flights = lambda root, today: readers.append(threading.current_thread().name) or real(root, today)
+    # What earlier test files left for the event loop goes first: on the Windows runner that tail took over 3 s in ONE
+    # processEvents() call (2026-12-24: the loop below ran once, the list was read in 0 s and never handed over).
+    QCoreApplication.processEvents()
     try:
         fly(rt, clock, fl.SHORT_FLIGHT_S + 5)
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + 15
         while not rt.flights and time.monotonic() < deadline:
             QCoreApplication.processEvents()
             time.sleep(0.01)
