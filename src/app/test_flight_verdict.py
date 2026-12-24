@@ -729,3 +729,27 @@ def test_the_tile_counts_the_breaks_as_the_line_under_it_does():
     assert fv.tiles(summary)[1]["hint"] == "зв’язок зникав 4 рази"
     assert fv.tiles(dict(summary, breaks=0))[1]["hint"] == "", "only planned stretches: nothing «зникало»"
     assert fv.tiles({"durationS": 60, "lostS": 0, "outages": 0, "breaks": 0})[1]["hint"] == ""
+
+
+def test_a_break_after_the_video_came_back_from_a_restart_is_no_planned_one():
+    """Bench 2.1.50 (remark 10): the video program killed 80 s after a restart was «так задумано»."""
+    samples = lost(flight(), 100, 25, verdictCode="camera-restart")
+    samples = lost(samples, 185, 15, verdictCode="video-only")
+    back = {"host": "h", "restarted": True, "expected": True, "uptimeS": 20}
+    events = [
+        {"t": 101, "kind": "camera-lost", "data": {"host": "h", "expected": True}},
+        {"t": 131, "kind": "camera-back", "data": back},
+    ]
+    texts = [c["text"] for c in fv.build(samples, events, STARTED, 480)["causes"]]
+    assert len(texts) == 2 and "без відео 25 с" in texts[0] and "15 с" in texts[1], texts
+    assert "так задумано" not in texts[1], texts
+    assert [o["start"] for o in fv.breaks(samples, events)] == [185], fv.breaks(samples, events)
+
+
+def test_a_second_blink_right_after_the_restart_is_still_part_of_it():
+    samples = lost(flight(), 100, 25, verdictCode="camera-restart")
+    samples = lost(samples, 130, 4, verdictCode="video-only")
+    back = {"host": "h", "restarted": True, "expected": True, "uptimeS": 20}
+    events = [{"t": 131, "kind": "camera-back", "data": back}]
+    verdict = fv.build(samples, events, STARTED, 480)
+    assert verdict["level"] == "ok", verdict["causes"]

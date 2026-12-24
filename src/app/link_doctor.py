@@ -69,6 +69,8 @@ RESTART_VERDICT = {
     "text": "Камера перезавантажується за командою станції · відео повернеться саме",
 }
 
+PICTURE_WAIT_VERDICT = {"code": "picture-wait", "level": "lost", "text": "Зв’язок повертається · чекаю повного кадру"}
+
 # Where an outage happened (owner, 2026-12-03: «де обірвався зв’язок»), from the verdict while it lasted.
 SIDE_BY_CODE = {
     "pc-offline": "станція",
@@ -173,6 +175,7 @@ class LinkDoctor(QObject):
         self._service_down_at = None
         self._outage_start = None  # (monotonic, wall-clock text) while the video is lost
         self._outage_verdict = None  # the most telling verdict while it lasted
+        self._packets_stopped = False  # no packet at all at some moment of this loss
         self._outages: list[dict] = []
         self._refine_until = None  # the dish's answer may still name the cause of the last one
         self._wall = wall_clock or (lambda: time.strftime("%H:%M:%S"))
@@ -270,7 +273,7 @@ class LinkDoctor(QObject):
         if lost:
             if self._outage_start is None:
                 self._outage_start, self._outage_verdict = (now, self._wall()), None
-            if self._verdict["code"] not in ("checking", "ok"):
+            if self._verdict["code"] not in ("checking", "ok", PICTURE_WAIT_VERDICT["code"]):
                 self._outage_verdict = dict(self._verdict)
             return
         if self._outage_start is not None:
@@ -384,6 +387,16 @@ class LinkDoctor(QObject):
                 self._connections.probeSelected(device_id)
         reachable = self._camera_reachable(device_id, kind) if kind else None
         self._verdict = diagnose(kind, lost, self._stream, self._internet, reachable)
+        # Packets stopped during this loss: the link broke. The second in which they are back and the first full frame
+        # not yet is its end, no fault of the camera (bench 2.1.51: network cuts recorded «бік: камера»).
+        if not lost:
+            self._packets_stopped = False
+        elif self._stream is not None and not self._stream.get("packets"):
+            if not self._packets_stopped and (self._outage_verdict or {}).get("code") == "no-picture":
+                self._outage_verdict = None
+            self._packets_stopped = True
+        if self._packets_stopped and self._verdict["code"] == "no-picture":
+            self._verdict = dict(PICTURE_WAIT_VERDICT)
         if self._watch_starved(lost, now) and self._verdict["level"] == "ok":
             self._verdict = {"code": "video-starved", "level": "warning", "text": video_starved.TEXT}
         if self._starlink is not None:
@@ -423,7 +436,7 @@ class LinkDoctor(QObject):
                 down_s = now - self._service_down_at
                 text = (
                     f"Відеосервіс камери не працює вже {int(down_s)} с і сам не повернувся · "
-                    "вимкніть і ввімкніть живлення камери"
+                    "станція перепідключає відео сама"
                     if down_s >= SERVICE_DOWN_LONG_S
                     else "Відеосервіс камери не працює · чекаю, чи камера запустить його знову"
                 )
@@ -446,7 +459,7 @@ class LinkDoctor(QObject):
         self._split = (
             None if lost else link_advice.delay_split(latency, stream.get("smoothingMs", 0), measured or 0, decode or 0)
         )
-        self._camera_advice = link_advice.camera_advice(self._verdict["code"], stream, self._outages)
+        self._camera_advice = link_advice.camera_advice(self._verdict["code"], stream)
         self._advice = link_advice.advice(
             self._verdict["code"],
             stream,

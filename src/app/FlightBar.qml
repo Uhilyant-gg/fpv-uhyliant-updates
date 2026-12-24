@@ -196,8 +196,13 @@ Rectangle {
   if (secondRow === null) secondSeen = false
   else if (secondRow.fps > 0) secondSeen = true
  }
- onSecondDryChanged: if (!secondDry) secondSilent = false
- Timer { interval: 3000; running: root.secondDry && root.secondSeen; onTriggered: root.secondSilent = true }
+ // While the video is lost or the camera restarts nothing is counted; after it camera 2 gets longer: it comes a moment
+ // after the main video (bench 2.1.51: «не шле відео» for a second after every restart).
+ readonly property bool secondHeld: restarting || linkLost
+ property bool secondAfter: false
+ onSecondHeldChanged: if (secondHeld) { secondSilent = false; secondAfter = true }
+ onSecondDryChanged: if (!secondDry) { secondSilent = false; secondAfter = false }
+ Timer { interval: root.secondAfter ? 8000 : 3000; running: root.secondDry && root.secondSeen && !root.secondHeld; onTriggered: root.secondSilent = true }
  // «ARM заборонено» (arm_block) is a message like any other (owner 2026-12-23: all messages in the one slot). Nothing
  // more while its cause is already told: the red message's, a restart's, or the dish's own («… · арм заборонено»).
  function armMessage() {

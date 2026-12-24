@@ -595,3 +595,26 @@ def test_every_powershell_quote_is_doubled():
         wh._ps_quote("O\u2019Brien's \u2018a\u201a\u201b")
         == "'O\u2019\u2019Brien''s \u2018\u2018a\u201a\u201a\u201b\u201b'"
     )
+
+
+def test_a_hub_set_up_before_the_installer_only_changed_stays_working(tmp_path):
+    """Bench 2.1.51: «WireGuard ще не налаштовано» over a live tunnel. 2.1.48 changed one check of the one-time
+    installer (work/school Windows accounts); nothing it installs differs, so that hub is not «absent»."""
+    request = tmp_path / "data" / "FPV-Uhyliant" / "wireguard" / "request"
+    request.mkdir(parents=True)
+    (request / "hub.pub").write_text(HUB + "\n")
+    (tmp_path / "pf" / "WireGuard").mkdir(parents=True)
+    (tmp_path / "pf" / "WireGuard" / "wireguard.exe").write_bytes(b"")
+    (request / "version.txt").write_text("af9abfb69be3e47e\n")  # what 2.1.37–2.1.47 wrote
+    backend = wh.WindowsHub(env={"ProgramFiles": str(tmp_path / "pf"), "ProgramData": str(tmp_path / "data")})
+    assert backend.installed()
+    runtime = hub(tmp_path, backend)
+    assert runtime.state == "ready" and "не налаштовано" not in runtime.message
+    (request / "version.txt").write_text("724d79f8d0076f89\n")  # an older apply script: set up again
+    assert not backend.installed()
+
+
+def test_a_change_of_the_installed_scripts_is_decided_on_purpose():
+    """Changed scripts? If the installed hub still works as before (only the installer's own checks changed), add the
+    previous version to COMPATIBLE_VERSIONS; then put the new one here."""
+    assert wh.SCRIPT_VERSION == "d016cbe16dbb658d"
