@@ -4,6 +4,7 @@ import base64, concurrent.futures, ipaddress, json, os, re, socket, subprocess, 
 from html import unescape
 
 import camera_identity
+import device_models
 import firmware_pin
 import own_firmware
 
@@ -680,7 +681,7 @@ def fingerprint(host, cancel, username="", password=""):
 def discover_targets(targets, cancel, progress=None, on_found=None):
     """Every camera among ``targets``; ``on_found(item)`` gets each one the moment it answers (the window shows it at
     once instead of after the whole sweep, owner's test 2026-12-07)."""
-    found = []
+    found, others = [], []
     total = len(targets)
     with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
         futures = {pool.submit(fingerprint, host, cancel): host for host in targets}
@@ -700,9 +701,16 @@ def discover_targets(targets, cancel, progress=None, on_found=None):
                 found.append(item)
                 if on_found:
                     on_found(dict(item))
+            elif item and "TCP 22" in item.get("services", ()):
+                others.append(item)  # no camera; a Raspberry Pi by its network card below
             if progress:
                 progress(done, total, len(found))
-    attach_macs(found)
+    attach_macs(found + others)
+    for item in found + others:
+        item["device"] = device_models.kind_of_found(item)
+    # A Raspberry Pi is named, never listed as a camera (its web page alone made it a «camera candidate»).
+    pis = [dict(item, camera=False) for item in found + others if item["device"] == device_models.RASPBERRY_PI]
+    found = [item for item in found if item["device"] != device_models.RASPBERRY_PI] + pis
     return sorted(found, key=lambda item: int(ipaddress.ip_address(item["host"])))
 
 

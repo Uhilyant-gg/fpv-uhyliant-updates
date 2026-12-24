@@ -25,6 +25,7 @@ import camera_pace
 import json_store
 import camera_outgoing
 import connection_profiles as cp
+import device_models
 
 DEFAULT_CREDENTIALS = (("root", "12345"),)  # OpenIPC factory password (a camera still to be flashed)
 CODEC_FROM_CAMERA = {"h264": "h264", "h265": "h265", "hevc": "h265", "avc": "h264"}
@@ -38,6 +39,7 @@ MESSAGES = {
     "unsafe": "Камера відповіла іншим ключем, ніж раніше. З міркувань безпеки налаштування не змінено.",
     "unreachable": "Камера недоступна в локальній мережі. Налаштування застосуються, коли вона з’явиться.",
     "failed": "Камера не прийняла налаштування. Перевірте, що на ній прошивка Uhiles.",
+    "not-camera": "На цій адресі не камера, а Raspberry Pi. " + device_models.NOT_SUPPORTED,
     "starting": "Камера ще запускає відео — повторюю за кілька секунд.",
 }
 # camera_outgoing.set_command's exit codes that mean «Waybeam is not up yet», not a refusal (bench 2026-12-11: a
@@ -358,6 +360,10 @@ class CameraShell:
                 raise SetupError("no-access") from None
             camera_journal.note(self.host, self._login_text(), "не відповідає: " + name)
             raise SetupError("unreachable") from None
+        if self._other_device(client):
+            client.close()
+            camera_journal.note(self.host, self._login_text(), "це Raspberry Pi, а не камера", answered=True)
+            raise SetupError("not-camera")
         if not self.client_factory:
             _note_taken(self.host)
             try:
@@ -376,6 +382,18 @@ class CameraShell:
         if not self.client_factory and camera_pace.needs_look(self.host):
             self._look_uptime()
         return self
+
+    def _other_device(self, client) -> bool:
+        """A Raspberry Pi answers here, whatever the record says: no command written for a camera may run on it. A
+        camera's SSH server is dropbear and gets no extra command; only another server is asked what board it is."""
+        try:
+            version = str(client.get_transport().remote_version).lower()
+            if "dropbear" in version:
+                return False
+            _stdin, stdout, _stderr = client.exec_command(device_models.MODEL_COMMAND, timeout=self.timeout)
+            return bool(device_models.kind_of_model(stdout.read().decode("utf-8", "replace")))
+        except Exception:  # noqa: BLE001 - nothing learnt: as before (the flash asks once more itself)
+            return False
 
     def _look_uptime(self):
         """How long the camera has been up (nothing told it lately): a young one gets its commands spaced."""

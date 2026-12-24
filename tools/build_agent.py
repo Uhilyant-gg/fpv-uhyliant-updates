@@ -6,6 +6,8 @@ this very build byte for byte (fpv-uhyliant-firmware runs this script at its AGE
 tools/agent-requirements.txt, another zig is refused (it would give other bytes).
 
     python tools/build_agent.py          the camera's build (ARMv7)
+    python tools/build_agent.py --arm64  an experiment for a Raspberry Pi (docs/ADD_CAMERA_UA.md, part 2): build/, in no
+                                         package, installed by nothing
     python tools/build_agent.py --x86    an x86-64 build for the virtual camera (tools/virtual_camera), build/
 """
 
@@ -22,9 +24,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src" / "agent" / "uhagent.c"
 OUT = ROOT / "src" / "app" / "agent" / "uhagent-armv7"
 OUT_X86 = ROOT / "build" / "uhagent-x86_64"
+OUT_ARM64 = ROOT / "build" / "uhagent-arm64"
 REQUIREMENTS = ROOT / "tools" / "agent-requirements.txt"
 TARGETS = {
     "arm": (OUT, ["-target", "arm-linux-musleabihf", "-mcpu=cortex_a7"]),
+    "arm64": (OUT_ARM64, ["-target", "aarch64-linux-musl", "-mcpu=cortex_a53"]),
     "x86": (OUT_X86, ["-target", "x86_64-linux-musl"]),
 }
 
@@ -54,7 +58,7 @@ def main(argv=None) -> int:
     if have != want:
         print(f"ziglang {have} installed, {want} pinned: pip install -r tools/agent-requirements.txt", file=sys.stderr)
         return 1
-    out, target = TARGETS["x86" if "--x86" in argv else "arm"]
+    out, target = TARGETS["x86" if "--x86" in argv else "arm64" if "--arm64" in argv else "arm"]
     out.parent.mkdir(parents=True, exist_ok=True)
     command = [
         sys.executable,

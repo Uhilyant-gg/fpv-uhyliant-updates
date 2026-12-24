@@ -34,6 +34,7 @@ back to «Пристрої». Nothing is asked that the station can find out its
 
 from __future__ import annotations
 
+import device_models
 import threading
 import time
 from pathlib import Path
@@ -555,7 +556,7 @@ class CameraAdd(QObject):
         """«Додати»: opens the window for this camera and starts at once (the check is read-only)."""
         device_id = str(device_id or "")
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
-        if item is None:
+        if item is None or not device_models.is_camera(item):
             return
         self._id, self._host, self._shown = device_id, str(item.get("host") or ""), True
         self._updating, self._update_label = False, ""

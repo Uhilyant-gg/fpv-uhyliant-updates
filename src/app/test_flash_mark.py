@@ -1170,3 +1170,31 @@ def test_an_older_sysupgrade_that_aborts_and_reboots_did_not_flash(tmp_path):
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and "Aborting" in state["text"]
     assert not marks.pending_for("c1")
+
+
+def test_a_raspberry_pi_is_never_flashed(tmp_path, monkeypatch):
+    # Even one that names a camera's chip and sensor: the board's own name wins, on both kinds of flash.
+    import device_models
+
+    camera = Camera(release=OFFICIAL_RELEASE)
+    shell = camera.shell
+
+    def pi_shell(*login):
+        session = shell(*login)
+        run = session.run
+        session.run = lambda c: (0, "Raspberry Pi 5 Model B Rev 1.0") if c == device_models.MODEL_COMMAND else run(c)
+        return session
+
+    monkeypatch.setattr(camera, "shell", pi_shell)
+    reflash, marks = make_reflash(tmp_path, camera)
+    for start in (lambda: reflash.start("c1"), lambda: reflash.start("c1", True)):
+        start()
+        state = reflash.stateFor("c1")
+        assert state["state"] == "failed" and "Raspberry Pi" in state["text"]
+        assert not _wrote(camera) and not marks.pending_for("c1", [MAC])
+    # A saved device that is no camera is refused before any login.
+    camera.ran.clear()
+    reflash._devices.items[0]["deviceGroup"] = "99"
+    for start in (reflash.start, reflash.restoreStock):
+        start("c1")
+        assert "Raspberry Pi" in reflash.stateFor("c1")["text"] and not camera.ran

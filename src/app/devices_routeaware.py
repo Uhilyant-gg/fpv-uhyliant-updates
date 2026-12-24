@@ -1,6 +1,7 @@
 import ipaddress
 import threading
 from PySide6.QtCore import Property, QThread, Signal, Slot
+import device_models
 from devices import Devices as LegacyDevices, interfaces
 from camera_onboarding import camera_onboarding
 from camera_identity import chip_of, match_saved, normalize_chip
@@ -54,11 +55,16 @@ class DiscoveryWorker(QThread):
         self.targets = targets
         self.plan = plan  # targets worked out here, off the screen's thread (`route print` takes 0.4-2.5 s)
         self.note = ""  # what a search of a large network covered (route_discovery.wide_note)
+        self.pis = []  # the addresses of the Raspberry Pis met: only said, never listed or saved
         self.cancel = threading.Event()
 
     def stop(self):
         self.cancel.set()
         self.requestInterruption()
+
+    def _cameras(self, items):
+        self.pis += [x["host"] for x in items if x.get("device") == device_models.RASPBERRY_PI]
+        return [x for x in items if x.get("device") != device_models.RASPBERRY_PI]
 
     def run(self):
         try:
@@ -74,7 +80,7 @@ class DiscoveryWorker(QThread):
             def update(done, total, found):
                 self.progress.emit("Пошук камер", done, total, found)
 
-            items = discover_targets(self.targets, self.cancel, update, self.found_one.emit)
+            items = self._cameras(discover_targets(self.targets, self.cancel, update, self.found_one.emit))
             if wide and not self.cancel.is_set():
                 # The rest of a large network: who is there at all (one knock each), then only those are asked.
                 near = len(items)
@@ -89,7 +95,8 @@ class DiscoveryWorker(QThread):
                     lambda d, t, f: self.progress.emit(self.WIDE_STAGE, len(wide), len(wide), near + f),
                     self.found_one.emit,
                 )
-                items = sorted(items + more, key=lambda item: int(ipaddress.ip_address(item["host"])))
+                items = sorted(items + self._cameras(more), key=lambda item: int(ipaddress.ip_address(item["host"])))
+            self.note = " ".join(x for x in (self.note, device_models.found_text(self.pis)) if x)
             self.live.emit(items)
             self.done.emit(items, self.cancel.is_set(), "")
         except Exception:
@@ -373,6 +380,10 @@ class RouteAwareDevices(LegacyDevices):
         if not requested or result_host != requested:
             self._manual_result = {}
             self._set_manual("error", "", "Результат перевірки не відповідає поточній адресі")
+            return
+        if device_models.kind_of_found(result) == device_models.RASPBERRY_PI:
+            self._manual_result = {}
+            self._set_manual("error", "", device_models.found_text([result_host]))
             return
         if not result.get("camera"):
             self._manual_result = {}
