@@ -37,6 +37,10 @@ Prepared in parallel, released one at a time: one drone, so two risky firmware c
 6. A full ground check through Starlink of exactly that version: the whole owner's test page, a long run, every kind of loss
    of the link with motors on (no propellers). Any later change of code = the touched checks again.
 7. The first short flight, only when 1-6 have passed and no serious finding is open.
+Audits of the interface (owner, 2026-12-24), two of them: right after 2.1.52 every screen, window and message of the station
+(readable in flight, nothing covered or cut off at any window size and Windows scale, every button does what it says, wrong or
+repeated texts, fewest steps, the approved mockups in `docs/design/windows-concept`), the fixes in 2.1.53 and 2.1.54; and once
+more within the full audit of step 5, on the version that will fly.
 Beside it: research (no code) of control in its own process that survives a crash of the station window (24.12 a crash took
 the controls away with the video); decided before the flight.
 After the first good flight: other camera chips, Raspberry Pi, new flight controller protocols (`docs/FC_PROTOCOLS_ANALYSIS_UA.md`).
