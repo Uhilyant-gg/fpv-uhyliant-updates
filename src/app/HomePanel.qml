@@ -214,7 +214,7 @@ Item {
     PlainText {
      id: updateProgressText
      Layout.fillWidth: true; elide: Text.ElideRight
-     text: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion + " · завантажу після польоту"
+     text: updater.updateState === "available" ? "Є " + updater.availableVersion + " · завантажу після польоту"
            : "Оновлення до " + updater.availableVersion + ": " + updater.progress + "%"
      color: theme.text; font.pixelSize: 14; font.bold: true
     }
@@ -248,7 +248,7 @@ Item {
     visible: updater.updateState === "error" && updater.availableVersion !== ""
     spacing: 8
     Layout.maximumWidth: 360; Layout.minimumWidth: 0
-    PlainText { Layout.fillWidth: true; elide: Text.ElideRight; text: "Оновлення не вдалося, спробую ще сам"; color: theme.warn; font.pixelSize: 14; font.bold: true }
+    PlainText { Layout.fillWidth: true; elide: Text.ElideRight; text: "Оновлення: спробую ще"; color: theme.warn; font.pixelSize: 14; font.bold: true }
     Button { text: "Деталі"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.openUpdate() }
    }
    Item { Layout.fillWidth: true }
@@ -1048,6 +1048,7 @@ Item {
         Layout.fillWidth: true
         text: devicesModel.pendingCount
          ? "На головний екран пристрій потрапить після підтвердження прошивки та відео."
+         : account.accounts.length > 0 && !account.hasServer ? "Спершу додайте сервер: камери належать йому. Кнопка «＋ Додати сервер» — вище."
          : "Увімкніть пристрій у тій самій мережі, що й цей комп’ютер. Натисніть «＋ Додати пристрій» — станція знайде його сама."
         color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
        }

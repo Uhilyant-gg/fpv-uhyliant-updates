@@ -86,7 +86,7 @@ ApplicationWindow {
    x: streamsSidebar.width + 6
    STREAM_Y
    padding: 0
-   background: Rectangle { color: theme.glass; border.color: theme.lineStrong; radius: 12 }
+   background: Rectangle { color: theme.glassDense; border.color: theme.lineStrong; radius: 12 }
    contentItem: Item { implicitWidth: 340; implicitHeight: 420 }
   }
   Popup {
@@ -96,7 +96,7 @@ ApplicationWindow {
    x: streamsSidebar.width + 6
    AUDIO_Y
    padding: 0
-   background: Rectangle { color: theme.glass; border.color: theme.lineStrong; radius: 12 }
+   background: Rectangle { color: theme.glassDense; border.color: theme.lineStrong; radius: 12 }
    contentItem: Item {
     implicitWidth: 320; implicitHeight: 170
     Text { x: 16; y: 14; text: "Звук з камери"; color: "white"; font.pixelSize: 15; font.bold: true }

@@ -507,6 +507,7 @@ Item {
   "HORIZON": "ГОРИЗОНТ", "HOR": "ГОРИЗОНТ", "AIR": "ЕЙРМОД", "AIRMODE": "ЕЙРМОД", "ACRO TRAINER": "АКРО-ТРЕНЕР",
   "FAILSAFE": "АВАРІЯ", "!FS!": "АВАРІЯ", "FS": "АВАРІЯ", "RTH": "ДОДОМУ", "RTL": "ДОДОМУ", "SMART_RTL": "ДОДОМУ",
   "SMARTRTL": "ДОДОМУ", "GPS RESCUE": "ДОДОМУ", "GPS_RESCUE": "ДОДОМУ", "RESC": "ДОДОМУ", "RETURN": "ДОДОМУ",
+  "AUTO_RTL": "ДОДОМУ", "QRTL": "ДОДОМУ", "WRTH": "ДОДОМУ", "RTGS": "ДОДОМУ",
   "LAND": "ПОСАДКА", "LANDING": "ПОСАДКА", "ALT_HOLD": "ВИСОТА", "ALTHOLD": "ВИСОТА", "ALT HOLD": "ВИСОТА",
   "ALTCTL": "ВИСОТА", "LOITER": "УТРИМ", "POSHOLD": "УТРИМ", "POS HOLD": "УТРИМ", "POSCTL": "УТРИМ", "HOLD": "УТРИМ",
   "AUTO": "АВТО", "MISSION": "АВТО", "NAV WP": "АВТО", "GUIDED": "КЕРОВАНИЙ", "MANUAL": "РУЧНИЙ", "BRAKE": "ГАЛЬМО",
@@ -1038,7 +1039,9 @@ Item {
    return bottom
   }
   width: Math.min(root.width * 0.6, 440 * k, underCorners ? root.width - 2 * root.safeMarginX : roomBetween)
-  height: 72 * k
+  height: 76 * k
+  // The words beside the box and under the marks: read over a bright sky, whatever the OSD's scale.
+  readonly property real smallFont: Math.max(13, 13 * k)
   x: moving ? movingX : root.centeredLeft("compass", width, 50)
   // Never pushed down by the station's banners: they go under it (owner 2026-12-16, «Автоперевірка 2.1.31»).
   y: moving ? movingY : root.centeredTop("compass", height, root.height > 0 ? (Math.max(root.safeMarginY, underCorners ? cornersBottom + 4 * k : 0) + height / 2) * 100 / root.height : 6)
@@ -1178,8 +1181,8 @@ Item {
     width: parent.width; elide: Text.ElideRight
     text: root.compassWind.speedMs !== undefined ? "вітер " + Math.round(Number(root.compassWind.speedMs)) + " м/с" : ""
     color: "#9fd8ff"
-    style: Text.Outline; styleColor: "#cc000000"
-    font.pixelSize: 10 * compass.k; font.bold: true
+    style: Text.Outline; styleColor: "black"
+    font.pixelSize: compass.smallFont; font.bold: true
    }
    PlainText {
     id: windKind
@@ -1187,8 +1190,8 @@ Item {
     width: parent.width; elide: Text.ElideRight
     text: root.compassWind.source === "forecast" ? "прогноз" : ""
     color: "#9fd8ff"
-    style: Text.Outline; styleColor: "#cc000000"
-    font.pixelSize: 8 * compass.k
+    style: Text.Outline; styleColor: "black"
+    font.pixelSize: compass.smallFont
    }
   }
   // A few words at the box's right, never under it: «позиція: Starlink» (where the position comes from without GPS,
@@ -1203,8 +1206,8 @@ Item {
    elide: Text.ElideRight
    y: (compass.boxHeight - height) / 2
    color: !compass.hasHeading ? root.warning : (root.compassNote.indexOf("Starlink") >= 0 ? root.textColor : "#a9b4bf")
-   style: Text.Outline; styleColor: "#cc000000"
-   font.pixelSize: 10 * compass.k; font.bold: true
+   style: Text.Outline; styleColor: "black"
+   font.pixelSize: compass.smallFont; font.bold: true
   }
   // Home and the map's points.
   Repeater {
@@ -1255,10 +1258,10 @@ Item {
      objectName: "osd-compass-label"
      text: (mark.home ? "Дім" : mark.modelData.name) + " · " + mark.modelData.distanceText
      x: mark.edge > 0 ? -width + 6 * compass.k : (mark.edge < 0 ? -6 * compass.k : -width / 2)
-     y: 12 * compass.k
+     y: 11 * compass.k
      color: mark.tint
-     style: Text.Outline; styleColor: "#cc000000"
-     font.pixelSize: 10 * compass.k; font.bold: true
+     style: Text.Outline; styleColor: "black"
+     font.pixelSize: compass.smallFont; font.bold: true
      font.features: { "tnum": 1 }
     }
    }

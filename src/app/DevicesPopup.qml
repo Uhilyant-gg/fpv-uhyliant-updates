@@ -10,7 +10,7 @@ Popup {
     width: Math.min(960, w.width - 40)
     height: Math.min(660, w.height - 60)
     background: Rectangle {
-        color: theme.glass
+        color: theme.glassDense
         border.color: theme.lineStrong
         radius: 14
     }

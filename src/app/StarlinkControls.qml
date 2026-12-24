@@ -223,7 +223,7 @@ Rectangle {
   // A compact card in the middle (owner 2026-12-15: the window ran across the whole screen, the buttons far apart).
   width: Math.min(460, Overlay.overlay ? Overlay.overlay.width - 40 : 460)
   padding: 20
-  background: Rectangle { color: theme.glass; border.color: confirm.q.risky ? theme.bad : theme.accent; radius: 12 }
+  background: Rectangle { color: theme.glassDense; border.color: confirm.q.risky ? theme.bad : theme.accent; radius: 12 }
   header: PlainText {
    text: confirm.title
    color: theme.text; font.pixelSize: 20; font.bold: true
