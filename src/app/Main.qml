@@ -163,6 +163,22 @@ ApplicationWindow {
         var win = extraWindows.windows[mainSource] || {};
         return win.channel === undefined ? -1 : win.channel;
     }
+    // Camera 2 on the full screen: swapped with the main one, or its window opened whole. The camera then gives it the
+    // bitrate first and the small one gives way (owner 2026-12-24).
+    readonly property bool cameraTwoBig: {
+        if (setupMode)
+            return false;
+        for (var i = 0; i < extraWindows.windows.length; i++) {
+            var win = extraWindows.windows[i] || {};
+            if (win.open === true && win.channel === 1 && (i === mainSource || win.fullscreen === true))
+                return true;
+        }
+        return false;
+    }
+    onCameraTwoBigChanged: {
+        if (typeof secondPresets !== "undefined" && secondPresets !== null)
+            secondPresets.setBig(cameraTwoBig);
+    }
     // Another station of the group flies this camera (owner 2026-12-11): this one only looks — the flight's state, no
     // control that would change the drone or the camera (each says who steers), no video (it goes to the pilot only).
     readonly property bool readOnly: !setupMode && typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.readOnly === true

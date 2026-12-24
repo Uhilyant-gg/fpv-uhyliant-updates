@@ -196,8 +196,13 @@ Rectangle {
   if (secondRow === null) secondSeen = false
   else if (secondRow.fps > 0) secondSeen = true
  }
- onSecondDryChanged: if (!secondDry) secondSilent = false
- Timer { interval: 3000; running: root.secondDry && root.secondSeen; onTriggered: root.secondSilent = true }
+ // While the video is lost or the camera restarts nothing is counted; after it camera 2 gets longer: it comes a moment
+ // after the main video (bench 2.1.51: «не шле відео» for a second after every restart).
+ readonly property bool secondHeld: restarting || linkLost
+ property bool secondAfter: false
+ onSecondHeldChanged: if (secondHeld) { secondSilent = false; secondAfter = true }
+ onSecondDryChanged: if (!secondDry) { secondSilent = false; secondAfter = false }
+ Timer { interval: root.secondAfter ? 8000 : 3000; running: root.secondDry && root.secondSeen && !root.secondHeld; onTriggered: root.secondSilent = true }
  // «ARM заборонено» (arm_block) is a message like any other (owner 2026-12-23: all messages in the one slot). Nothing
  // more while its cause is already told: the red message's, a restart's, or the dish's own («… · арм заборонено»).
  function armMessage() {
@@ -404,7 +409,9 @@ Rectangle {
      // Owner, 2.0.45: what the camera really sends (majestic /metrics); amber when much less reaches the station.
      // Кам 1 only until the /metrics names are checked on the camera (venc1 may be the sub-stream, not .usbcam).
      readonly property bool metricsKnown: typeof cameraMetrics !== "undefined" && cameraMetrics !== null
-     readonly property int sentKbps: modelData.channel === 0 && metricsKnown ? Number(cameraMetrics.sent["0"] || 0) : 0
+     // An older agent counts both cameras in one number: while camera 2 plays it says nothing of camera 1.
+     readonly property bool sentMixed: metricsKnown && root.secondRow !== null && cameraMetrics.sent["1"] === undefined
+     readonly property int sentKbps: modelData.channel === 0 && metricsKnown && !sentMixed ? Number(cameraMetrics.sent["0"] || 0) : 0
      readonly property bool kbpsShort: sentKbps > 0 && modelData.kbps > 0 && modelData.kbps < sentKbps * 0.9
      // Amber only when it is short in 3 readings of the camera in a row (≈6 s): one keyframe is not a loss.
      property int shortReadings: 0

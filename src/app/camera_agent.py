@@ -550,6 +550,7 @@ class CameraAgent(QObject):
         self._video_want: dict | None = None
         self._video_report: dict = {}
         self._video_report_at = 0.0
+        self._camera_two_big = False
         self._video_report_no = 0  # each second's own number (0…255): the camera judges each second once
         self._video_report_no_at = -1e9
         self._table: tuple[str, int] | None = None
@@ -1199,10 +1200,7 @@ class CameraAgent(QObject):
             parts.append("через " + route)
         if st.get("rcBad"):
             rc = rc_of(self._running_link()) or {}
-            parts.append(
-                f"⚠ порт {str(rc.get('port', '')).replace('/dev/', '')} не на швидкості {rc.get('baud', '')}: "
-                "перезапустіть камеру"
-            )
+            parts.append(f"⚠ порт {str(rc.get('port', '')).replace('/dev/', '')} не на швидкості {rc.get('baud', '')}")
         if self._rtt_ms is not None:
             parts.append(f"затримка {self._rtt_ms} мс")
         takes = self.takes
@@ -1364,7 +1362,7 @@ class CameraAgent(QObject):
         if self.foreign_for(self._wanted()):
             return f"працює для іншої станції («{self.foreign_for(self._wanted())}»): ця станція його не чіпає"
         if self.stuck_for(self._wanted()):
-            return "не відповідає станції (лишився від станції до перезапуску) — перезапустіть камеру"
+            return "не відповідає станції (лишився від станції до перезапуску)"
         if not self._session:
             return "ще не запущено"
         if not report:
@@ -2289,9 +2287,7 @@ class CameraAgent(QObject):
                     camera_journal.note(
                         self._host_of(self._device), "агент: ключа сесії немає, станція не може з ним говорити", "ні"
                     )
-                    self._message = (
-                        "Агент камери не відповідає станції: перезапустіть камеру (вимкніть і ввімкніть живлення)."
-                    )
+                    self._message = "Агент камери не відповідає станції."
             elif status in ("failed", "unreachable"):
                 # «unreachable» = no login at all (the camera restarts: ⚙, an update). Bench 2.1.33: it waited 60 s too,
                 # so a flight begun right after the restart had no agent (no full frame on request, first picture at
@@ -3454,6 +3450,11 @@ class CameraAgent(QObject):
         request to that camera's agent."""
         self._video_device, self._video_want = device or "", want
 
+    def set_camera_two_big(self, big: bool):
+        """Camera 2 is on the pilot's full screen: said with every status request, the camera forgets it 3 s after the
+        last one (never saved; a station that only looks sends no such word)."""
+        self._camera_two_big = bool(big)
+
     def set_video_report(self, report: dict):
         """Once a second in flight: the link as the station saw it (losses, uneven arrival, ping, video lost)."""
         now = time.monotonic()
@@ -3475,7 +3476,8 @@ class CameraAgent(QObject):
         if self._video_want is None or not self._video_device or self._video_device != self._device:
             return {"number": 0} if self._table else None
         fresh = time.monotonic() - self._video_report_at < 2.5  # figures older than this are not «this second»
-        return {**self._video_want, "report": self._video_report if fresh else {}}
+        report = self._video_report if fresh else {}
+        return {**self._video_want, "report": report, "cameraTwoBig": self._camera_two_big}
 
     def _send_table(self):
         """The table to the camera's agent when its status shows another one (≤ once a second: a lost one goes again)."""

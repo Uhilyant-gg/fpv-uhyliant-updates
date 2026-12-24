@@ -588,6 +588,26 @@ props['cameraMetrics']._v['sent'] = {'0': 3300}
 props['cameraMetrics'].changed.emit()
 app.processEvents()
 assert kbps.property('color').name() != lost_color, 'within 10 % is not a loss'
+# Bench 2.1.51 M5: an older agent counts both cameras in one number («втрачається 54 %» with 0 lost): nothing is said
+# of losses while camera 2 plays; an agent that counts them apart is believed.
+_win = props['extraWindows']
+_windows = _win._v['windows']
+_win._v['windows'] = [dict(number=2, channel=1, kind='video', open=True, name='USB', fps=25, kbps=7300)]
+_win.changed.emit()
+def _sent(value):
+    props['cameraMetrics']._v['sent'] = value
+    for _ in range(4):
+        props['cameraMetrics'].changed.emit()
+        app.processEvents()
+_sent({'0': 13700})
+hint = child(bar, 'flightBarStreamHint1')
+assert 'втрачається' not in hint.property('text') and kbps.property('color').name() != lost_color, hint.property('text')
+_sent({'0': 6400, '1': 7300})
+assert 'втрачається 50%' in hint.property('text'), hint.property('text')
+_sent({'0': 3300, '1': 7300})
+assert 'втрачається' not in hint.property('text')
+_win._v['windows'] = _windows
+_win.changed.emit()
 bar.setProperty('linkKind', 'starlink')
 bar.setProperty('linkLost', True)
 bar.setProperty('linkLostSeconds', 4)

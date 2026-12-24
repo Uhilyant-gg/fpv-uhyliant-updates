@@ -435,6 +435,9 @@ def test_shift_u_swaps_camera_2_and_the_capture_follows_the_big_view():
     notes = (here / "FlightMessages.qml").read_text(encoding="utf-8")
     assert 'sequence: "Shift+U"' in main and "onActivated: w.swapThermal()" in main
     assert 'win.streamKind === "thermal"' in main and "swapWithWindow(i);" in main
+    # the camera is told which one is big: swapped in, or its window opened whole (owner 2026-12-24)
+    assert "win.channel === 1 && (i === mainSource || win.fullscreen === true)" in main
+    assert "secondPresets.setBig(cameraTwoBig);" in main
     assert "readonly property Item bigWindow:" in main and "cameraZone.setOnSecond(bigWindow !== null)" in main
     assert "tracked: w.bigWindow === null" in main and "tracked: root.shownAsMain" in window
     assert "video: w.setupMode ? setupPicture : (w.bigWindow ? w.bigWindow.videoItem : videoOut)" in main

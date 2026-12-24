@@ -194,13 +194,20 @@ Item {
   }
   return out
  }
- readonly property var cameraRows: attentionRows(check.cameraLines, "hardwareCameraAttention").concat(cameraNotes(), [
+ // A sentence an «Увага» line already says is not repeated by a row under it.
+ readonly property var cameraAttention: attentionRows(check.cameraLines, "hardwareCameraAttention")
+ function told(text) {
+  var t = String(text || "").toLowerCase()
+  return t !== "" && cameraAttention.some(function(r) { return r.v.toLowerCase().indexOf(t) >= 0 })
+ }
+ function untold(rows) { return rows.filter(function(r) { return !told(r.v) }) }
+ readonly property var cameraRows: cameraAttention.concat(untold(cameraNotes()), [
   {k: "Прошивка / агент", v: softwareValue() + (agentState !== "" ? " · агент " + agentState.split(" · ")[0] : ""), obj: "hardwareCameraSoftware", level: check.software.level === "warn" || check.agent.level === "warn" ? "warn" : ""},
-  {k: "Відео", v: check.setup ? "—" : (fpsNote ? fpsNote + " · " : "") + videoValue(), obj: "hardwareCameraVideo", level: fpsNote !== "" || check.camera.level === "bad" ? check.camera.level === "bad" ? "bad" : "warn" : ""}],
+  {k: "Відео", v: check.setup ? "—" : (fpsNote && !told(fpsNote) ? fpsNote + " · " : "") + videoValue(), obj: "hardwareCameraVideo", level: fpsNote !== "" || check.camera.level === "bad" ? check.camera.level === "bad" ? "bad" : "warn" : ""}],
   [{k: "Працює", v: agentNums.uptimeText || "—", obj: "hardwareCameraUptime"},
   {k: "Звук", v: audioShown ? cameraAudio.text : "вимкнено", obj: "hardwareCameraAudio", level: check.audio.level === "warn" ? "warn" : ""}],
   // «Тепловізор» / the USB device (owner 2026-12-16): how it is shown, what really arrives, its breaks.
-  usbShown ? [{k: cameraPip.deviceName || "Камера 2", v: cameraPip.summary, obj: "hardwareCameraUsb", level: cameraPip.lagging ? "warn" : ""}] : secondGone !== "" ? [{k: "Камера 2", v: secondGone, obj: "hardwareSecondCameraGone"}] : [])
+  untold(usbShown ? [{k: cameraPip.deviceName || "Камера 2", v: cameraPip.summary, obj: "hardwareCameraUsb", level: cameraPip.lagging ? "warn" : ""}] : secondGone !== "" ? [{k: "Камера 2", v: secondGone, obj: "hardwareSecondCameraGone"}] : []))
  // What the station advises about the camera and what it is doing by itself.
  function cameraNotes() {
   var out = []
