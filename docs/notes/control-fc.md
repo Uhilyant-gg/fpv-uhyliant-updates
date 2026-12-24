@@ -2,22 +2,22 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- NO CONTROLS WHERE THE CONTROLLER WOULD NOT NOTICE THE LOSS (2026-12-24, for 2.1.52; station + a new agent; read in the
+- A WARNING WHERE THE CONTROLLER WOULD NOT NOTICE THE LOSS (2026-12-24, for 2.1.52; station + a new agent; read in the
   firmwares' sources, NOT tried in a SITL or on a drone; `fc_failsafe.py` has every source, tests `test_fc_failsafe.py`,
   `drone_e2e.run_control`):
-  * Refused on the ground, known disarmed (`auto_reason`, `setEnabled`; red in «Обладнання» and the message line):
-    Betaflight < 2026.6.1 with the MSP OVERRIDE mode assigned (also always on) and the channels by MSP; ArduCopter / Rover
-    with FS_THR_ENABLE = 0; ArduPlane with THR_FAILSAFE other than 1 (its sticks do go to the centre, but it does not come back).
-    ArduPilot also when the channels go to its CRSF input. Changed in the controller = the controls come by themselves.
+  * OWNER'S DECISION 2026-12-24 (page «Не давати керувати, якщо польотник не захистить дрон після втрати зв’язку?»: «НІ»,
+    «лише попередження»): the controls are never refused, delayed or switched off for it. Do not propose the refusal again.
+  * RED before ARM (controls on, drone known disarmed; «Обладнання» says «Летіти небезпечно · …», the message line what happens
+    and what to change): Betaflight < 2026.6.1 with the MSP OVERRIDE mode assigned (also always on) and the channels by MSP;
+    ArduCopter / Rover with FS_THR_ENABLE = 0; ArduPlane with THR_FAILSAFE other than 1 (its sticks go to the centre, but it
+    does not come back). ArduPilot also when the channels go to its CRSF input. Changed in the controller = the line goes.
   * Not that fault: INAV (its MSP RC OVERRIDE looks at the age), PX4 from 1.12.
-  * NOT KNOWN (an older agent refuses the two new parameters, the controller does not answer, an unknown firmware, a mode 50
-    without a range = perhaps linked): waited for ≤ `ARM_MAP_WAIT_S`, then the controls come on as before with an amber line
-    «Невідомо, чи помітить польотник втрату зв’язку» until the drone is armed.
-  * Controls that are on are never switched off for it: not in flight, not at a handover, not after a landing (there it is
-    red; controls left on from the last flight stay on at the next «▶» too, with the red line).
+  * AMBER «Невідомо, чи помітить польотник втрату зв’язку»: an older agent refuses the two new parameters, the controller does
+    not answer, an unknown firmware, a mode 50 without a range (perhaps linked). While it is still being asked
+    (≤ `ARM_MAP_WAIT_S`) «Обладнання» says «Перевіряю обладнання…»; the controls are on already.
+  * In flight or with the armed state unknown: no line of it. A real «Керування втрачено» is never hidden by it.
   * Agent: `FS_THR_ENABLE`, `THR_FAILSAFE` at the END of `MAV_PARAMS` (= `fc_switches.MAV_PARAM_NAMES`); reads only.
-  LEFT: PX4 ≤ 1.11 with NAV_RCL_ACT = 0; ArduSub (always amber); a station that takes over a drone on the ground from
-  another one gets the controls with the line, not a refusal.
+  LEFT: PX4 ≤ 1.11 with NAV_RCL_ACT = 0; ArduSub (always amber).
 - AUDIT 2.1.48, FLIGHT SAFETY (2026-12-23, for 2.1.49; station + agent; NOT verified on a drone or two PCs; tests named per item):
   * F1 + F2, A SECOND STATION NEVER STOPS AN AGENT THAT FLIES OR MAY FLY (`test_agent_guard.py`, `test_agent_guard_shell.py`,
     e2e «12п» `stranger_station`). «Could not read the session» is its own result (looked at again), never «nobody here».

@@ -323,8 +323,8 @@ def run_shows(t, profile, scan, telemetry):
 def run_control(t, agent, fc, ask_status, profile):
     """What the controls must do on this drone (``profile["control"]``, drones.py), after its data came through the
     agent. So far one thing: the station asks the controller through the real agent whether it would notice that the
-    control frames stopped (fc_failsafe) and says it where it would not. The loss itself is not played: the virtual
-    controllers have no failsafe code."""
+    control frames stopped (fc_failsafe) and warns where it would not; the controls are never kept off for it (owner
+    2026-12-24). The loss itself is not played: the virtual controllers have no failsafe code."""
     want = profile.get("control")
     if want is None:
         return None
@@ -353,7 +353,13 @@ def run_control(t, agent, fc, ask_status, profile):
     t.check(
         f"чи помітить польотник втрату зв’язку: {want['failsafe']}",
         found == want["failsafe"],
-        (found, fc_failsafe.line(found, on=False)),
+        (found, fc_failsafe.line(found)),
+    )
+    line = fc_failsafe.line(found)
+    t.check(
+        "попередження про failsafe: лише рядок, керування дозволено",
+        (line == {}) if want["failsafe"] == "ok" else (line.get("level") == "bad" and line.get("mayFly") is True),
+        line,
     )
     return None
 

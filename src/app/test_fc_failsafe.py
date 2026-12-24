@@ -1,6 +1,6 @@
-"""The controls over IP come on only when the flight controller would notice that the control frames stopped: its own
-failsafe is the only one there is (no IP failsafe on the camera). What each firmware does is in fc_failsafe.py, with the
-source it was read in. Never in flight, never with the armed state unknown, never at a handover."""
+"""Would the flight controller notice that the control frames stopped? Its own failsafe is the only one there is (no IP
+failsafe on the camera). What each firmware does is in fc_failsafe.py, with the source it was read in. A warning before ARM
+only (owner 2026-12-24): the controls come on as fast as without it and never go off for it."""
 
 import pytest
 
@@ -130,19 +130,29 @@ def ground(tmp_path, verdict, protocol="MSP", rc=None, armed=False):
         (ff.THR_FAILSAFE, "MAVLink", "THR_FAILSAFE"),
     ],
 )
-def test_no_controls_on_the_ground_until_it_is_changed_in_the_controller(tmp_path, verdict, protocol, name):
-    agent, sock, telemetry = ground(tmp_path, verdict, protocol)
+def test_the_controls_come_on_at_once_with_the_red_line(tmp_path, verdict, protocol, name):
+    agent, _, telemetry = ground(tmp_path, verdict, protocol)
+    agent._map_wait_s = ca.ARM_MAP_WAIT_S
+    assert agent.auto_reason() == "", "nothing of it in the reasons"
     agent._ask_status()
-    assert not agent.enabled and not frames(sock)
+    assert agent.enabled, "the first look"
     off = agent.controlOff
-    assert off["level"] == "bad" and name in off["todo"] and len(off["brief"]) <= 26
-    assert name in agent.blockReason and agent.state["level"] == "bad"
-    agent.setEnabled(True)
-    assert not agent.enabled and name in agent.message, "nor by hand"
+    assert off["level"] == "bad" and off["mayFly"] is True and name in off["todo"] and len(off["brief"]) <= 26
+    assert "Керування вимкнено" not in off["text"] and agent.state["level"] != "bad"
     telemetry.telemetry["fcFailsafe"] = ff.OK
-    agent._auto_next, agent._held_off = 0.0, False
-    agent._ask_status()
-    assert agent.enabled and agent.controlOff == {}, "changed in the controller: they come by themselves"
+    assert agent.enabled and agent.controlOff == {}, "changed in the controller: the line goes by itself"
+
+
+def test_each_line_has_its_own_key_and_a_plane_its_own_words():
+    lines = [ff.line(v) for v in (ff.MSP_OVERRIDE, ff.FS_THR, ff.THR_FAILSAFE, ff.UNKNOWN)]
+    assert len({x["key"] for x in lines}) == 4 and ff.line(ff.OK) == {}
+    assert "останні команди" in lines[1]["text"] and "останні команди" not in lines[2]["text"]
+
+
+def test_by_hand_they_come_on_too(tmp_path):
+    agent, *_ = ground(tmp_path, ff.FS_THR, protocol="MAVLink")
+    agent.setEnabled(True)
+    assert agent.enabled and agent.controlOff["level"] == "bad"
 
 
 def test_the_channels_to_a_crsf_input_are_a_receiver_betaflight_misses(tmp_path):
@@ -156,20 +166,18 @@ def test_ardupilot_without_a_failsafe_keeps_the_sticks_of_a_crsf_input_too(tmp_p
     rc = {"port": "/dev/ttyS4", "baud": 420000, "protocol": "CRSF"}
     agent, *_ = ground(tmp_path, ff.FS_THR, protocol="MAVLink", rc=rc)
     agent._ask_status()
-    assert not agent.enabled
+    assert agent.enabled and agent.controlOff["level"] == "bad"
 
 
-def test_not_read_yet_is_waited_for_and_then_said_in_amber(tmp_path):
-    """An older agent in the camera refuses the new parameters, a controller may never answer: the controls it has today
-    stay, and nobody is told that all is well."""
+def test_not_read_yet_neither_delays_nor_stops_them_and_is_said_in_amber(tmp_path):
+    """An older agent in the camera refuses the new parameters, a controller may never answer: the controls come on at the
+    first look, and nobody is told that all is well."""
     agent, _, telemetry = ground(tmp_path, None, protocol="MAVLink")
     agent._map_wait_s = ca.ARM_MAP_WAIT_S
     agent._ask_status()
-    assert not agent.enabled and agent.controlOff["level"] == "unknown"
-    camera, since = agent._ground_at
-    agent._ground_at = (camera, since - ca.ARM_MAP_WAIT_S - 1)
-    agent._ask_status()
-    assert agent.enabled
+    assert agent.enabled and agent.controlOff["level"] == "unknown", "being asked: no amber that goes out by itself"
+    camera, since = agent._unread_at
+    agent._unread_at = (camera, since - ca.ARM_MAP_WAIT_S - 1)
     assert agent.controlOff["level"] == "warn" and len(agent.controlOff["brief"]) <= 26
     telemetry.telemetry["armed"] = True
     assert agent.controlOff == {}, "nothing of it over a flight"
@@ -196,8 +204,7 @@ def test_controls_that_are_on_never_go_off_for_it(tmp_path, armed):
     assert agent.enabled and len(frames(sock)) > before and agent.controlOff == {}
     telemetry.telemetry["armed"] = False
     agent._ask_status()
-    assert agent.enabled and agent.controlOff["level"] == "bad", "landed: said, still not switched off"
-    assert "вимкнено:" not in agent.controlOff["text"]
+    assert agent.enabled and agent.controlOff["level"] == "bad", "landed: said, not switched off"
 
 
 def test_the_message_line_follows_what_is_learned(tmp_path):
@@ -215,6 +222,12 @@ def test_the_message_line_follows_what_is_learned(tmp_path):
         notice.tick()
     assert notice.message["level"] == "bad" and "FS_THR_ENABLE" in notice.message["detail"]
     assert [level for level in told if level != "info"] == ["warning", "error"]
+    agent.control_health = lambda: ("ok", "")
+    notice.tick()
+    assert notice.message["level"] == "bad", "«Керування з пульта ввімкнено» does not cover it"
+    agent.control_health = lambda: ("lost", "камера не відповідає")
+    notice.tick()
+    assert "втрачено" in notice.message["text"], "a real loss is never hidden by this warning"
 
 
 @pytest.mark.parametrize("armed", [True, None])
@@ -254,4 +267,4 @@ def test_a_held_arm_switch_is_said_before_the_failsafe(tmp_path):
         telemetry.telemetry["fcFailsafe"] = verdict
         assert agent.controlOff["key"] == "held"
     agent.arm_hold.stuck = False
-    assert agent.controlOff["key"] == "failsafe-msp-override-on"
+    assert agent.controlOff["key"] == "failsafe-msp-override"

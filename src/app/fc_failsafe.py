@@ -1,8 +1,9 @@
 """Would the flight controller notice that the control frames stopped? (owner: the controller's OWN failsafe must act, the
 camera has none.) When the link dies the camera's agent stops sending; on some set-ups the controller then goes on with
-the last sticks for ever. The station reads the set-up and does not turn the controls on there (camera_agent.auto_reason),
-only on the ground, known disarmed; it changes nothing in the controller. Read in the firmwares' sources (2026-12-24;
-not tried on a drone or in a simulator):
+the last sticks for ever. The station reads the set-up and WARNS before ARM (camera_agent._failsafe_line: controls on, drone
+known disarmed). Owner's decision 2026-12-24, «лише попередження»: the controls are never refused, delayed or switched
+off for it. It changes nothing in the controller. Read in the firmwares' sources (2026-12-24; not tried on a drone or in a
+simulator):
 
 * Betaflight 4.3.0 … 2025.12.5, channels by MSP, mode MSP OVERRIDE (permanent id 50): rx/msp_override.c takes the last
   MSP values with no look at their age while the mode is on, and rx.c rxFrameCheck counts only the drone's own receiver
@@ -35,30 +36,23 @@ OVERRIDE_BOX = 50
 BTFL_FIXED = (26, 6, 1)  # MSP_FC_VERSION counts the year from 2000
 PARAMS = ("FS_THR_ENABLE", "THR_FAILSAFE")
 
-WHY = {
+KEEPS_LAST = "Польотник не помітить втрату зв’язку: дрон виконуватиме останні команди"
+WHY = {  # what happens, what to change in ≤ 26 characters (HardwareCheck.shortMax), the same as a sentence
     MSP_OVERRIDE: (
-        "польотник не помітить втрату зв’язку",
+        KEEPS_LAST,
         "вимкніть MSP OVERRIDE",
         "Приберіть у Betaflight режим MSP OVERRIDE або оновіть Betaflight до 2026.6.1.",
     ),
     FS_THR: (
-        "польотник не помітить втрату зв’язку",
+        KEEPS_LAST,
         "увімкніть FS_THR_ENABLE",
         "Поставте в польотнику параметр FS_THR_ENABLE = 1.",
     ),
     THR_FAILSAFE: (
-        "після втрати зв’язку літак не повернеться сам",
+        "Після втрати зв’язку літак не повернеться сам: стіки стануть у центр, газ — у нуль",
         "потрібно THR_FAILSAFE = 1",
         "Поставте в польотнику параметр THR_FAILSAFE = 1.",
     ),
-}
-WAIT_REASON = "чекаю, чи захищений польотник від втрати зв’язку"
-WAIT_LINE = {
-    "key": "failsafe-wait",
-    "level": "unknown",
-    "text": "Керування ще не ввімкнено: станція читає захист польотника від втрати зв’язку",
-    "brief": "перевіряю failsafe",
-    "todo": "Нічого робити не треба: це кілька секунд.",
 }
 UNKNOWN_LINE = {
     "key": "failsafe-unknown",
@@ -66,25 +60,26 @@ UNKNOWN_LINE = {
     "text": "Невідомо, чи помітить польотник втрату зв’язку",
     "brief": "failsafe не перевірено",
     "todo": "Перевірте failsafe в налаштуваннях польотника.",
+    "mayFly": True,
 }
 
 
-def reason(verdict) -> str:
-    """For «Пульт» (camera_agent.auto_reason); "" = nothing stands in the way."""
-    if verdict not in WHY:
-        return ""
-    why, _, todo = WHY[verdict]
-    return f"{why}: {todo[0].lower()}{todo[1:].rstrip('.')}"
-
-
-def line(verdict, on: bool) -> dict:
-    """The line of «Обладнання» and the flight bar (camera_agent.control_off): red with what to change, amber = not known."""
+def line(verdict, asking: bool = False) -> dict:
+    """The line of «Обладнання» and the flight bar (camera_agent.control_off): red with what happens and what to change,
+    amber = not known, «unknown» while the controller is still being asked. ``mayFly``: the controls are on, a warning."""
     if verdict in WHY:
-        why, brief, todo = WHY[verdict]
-        text = why[0].upper() + why[1:] if on else f"Керування вимкнено: {why}"
-        key = f"failsafe-{verdict}" + ("-on" if on else "")  # control_notice says a new key anew
-        return {"key": key, "level": "bad", "text": text, "brief": brief, "todo": todo}
-    return dict(UNKNOWN_LINE) if on and verdict != OK else {}
+        text, brief, todo = WHY[verdict]
+        return {
+            "key": f"failsafe-{verdict}",
+            "level": "bad",
+            "text": text,
+            "brief": brief,
+            "todo": todo,
+            "mayFly": True,
+        }
+    if verdict == OK:
+        return {}
+    return dict(UNKNOWN_LINE, level="unknown") if asking else dict(UNKNOWN_LINE)
 
 
 def _version(text) -> tuple:

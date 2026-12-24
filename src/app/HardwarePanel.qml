@@ -95,8 +95,11 @@ Item {
            hint: (act ? cap(act) + ". " : "") + (root.armHeld ? "Станція тримає тумблер ARM вимкненим, поки проблема не зникне."
                  : "Керування йде не через станцію: вона не може заборонити ARM — не вмикайте ARM.")}
   }
+  // A warning in red that stops nothing (fc_failsafe, owner 2026-12-24): never «Летіти не можна».
+  if (check.level === "problem" && check.controlOff.mayFly === true && check.first("bad").brief === check.controlOff.brief)
+   return {level: "problem", text: "Летіти небезпечно · " + check.controlOff.brief, hint: check.controlOff.todo || ""}
   // The controls are off until the pilot lowers the ARM switch: that is what keeps him on the ground, and what to do.
-  if (check.level === "problem" && check.controlOff.level === "bad")
+  if (check.level === "problem" && check.controlOff.level === "bad" && check.controlOff.mayFly !== true)
    return {level: "problem", text: "Летіти не можна · " + check.controlOff.brief, hint: check.controlOff.todo || ""}
   if (check.level === "problem") return {level: "problem", text: "Є несправність · " + check.first("bad").brief, hint: "Станція вже пробує виправити сама. Що зробити — нижче."}
   if (check.level === "attention") return {level: "attention", text: "Летіти можна · " + warnBrief(), hint: warnTodo()}
