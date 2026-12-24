@@ -264,7 +264,6 @@ def build(rt):
         access_sig=lambda device_id: group.camera_access_sig(device_id),
     )
     group.access_notes = camera_prepare.access_notes
-    group.cloud.left.connect(camera_prepare.hurry)  # a station left the group: its cameras are told at once
     camera_prepare.stationAdded.connect(lambda _device_id, _who: group.changed.emit())
     connections.changed.connect(camera_prepare.look)
     rt.account.changed.connect(camera_prepare.look)  # «Вийти»: a camera that restarted in flight is checked now
@@ -425,6 +424,7 @@ def build(rt):
     group.cloud_cameras.changed.connect(group.changed)
     group.cloud.changed.connect(group.cloud_cameras.look)
     group.cloud.changed.connect(camera_prepare._soon)  # the group's list of stations changed: the cameras get it
+    group.cloud.left.connect(camera_prepare.hurry)  # a station left the group: its cameras ask the cloud at once
     d.changed.connect(group.cloud_cameras.soon)
     d.deviceForgotten.connect(group.cloud_cameras.forgotten)
     # «Видалити акаунт назавжди»: this PC's part of the account's groups comes down with it.
