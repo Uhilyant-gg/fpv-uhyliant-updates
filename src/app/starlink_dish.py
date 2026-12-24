@@ -119,7 +119,7 @@ SOFTWARE_UPDATE_TEXT = {
     3: "перевіряється",
     4: "записується",
     5: "перевірка після запису",
-    6: "потрібне перезавантаження",
+    6: "потрібен перезапуск",
     7: "вимкнено",
     8: "помилка оновлення",
 }
@@ -379,7 +379,7 @@ REFUSAL_TEXT = {
 
 
 def refusal_text(code: int) -> str:
-    return REFUSAL_TEXT.get(code, f"антена відмовила (код {code})")
+    return REFUSAL_TEXT.get(code, "антена відмовила")
 
 
 def _grpc_status_in(text: bytes):

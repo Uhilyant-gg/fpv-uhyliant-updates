@@ -59,8 +59,8 @@ def test_health_line_with_and_without_the_agent():
         == "На зв’язку · чип 47 °C · процесор 12 % · працює 2 год 5 хв · 3,9 Мбіт/с · 60 к/с"
     )
     assert (
-        camera_agent.health_line(True, {}, {}, "агент камери не відповідає")
-        == "На зв’язку · агент камери не відповідає"
+        camera_agent.health_line(True, {}, {}, "прошивка камери не відповідає")
+        == "На зв’язку · прошивка камери не відповідає"
     ), "nothing known: one short reason, never a row of dashes (2.1.13)"
     assert camera_agent.health_line(True, {"tempC": 50}, {}).split(" · ")[2] == "процесор —", "unknown values are «—»"
     # An agent without the CPU figure: «—», never the load average (12–13 on the SSC30KQ with the CPU 90 % idle).
@@ -89,10 +89,10 @@ def test_fc_line_found_streaming_and_not_found(tmp_path):
     fc._store = {"c1": {"found": {"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP", "detail": "Betaflight"}}}
     fc._state, fc._via_agent = "streaming", True
     line = fc_link.FcLinkRuntime.lineFor(fc, "c1")
-    assert line == {"text": "Betaflight (MSP) · ttyS3 · 115200 ✓ · через агента камери", "ok": True}
+    assert line == {"text": "Betaflight (MSP) · ttyS3 · 115200 ✓ · через камеру", "ok": True}
     assert fc_link.FcLinkRuntime.plainFor(fc, "c1") == {
         "plain": "Betaflight · працює",
-        "tech": "ttyS3 · 115200 · через агента камери",
+        "tech": "ttyS3 · 115200 · через камеру",
     }
     fc._state = "idle"
     assert fc_link.FcLinkRuntime.plainFor(fc, "c1")["plain"] == "Betaflight · знайдено автоматично"

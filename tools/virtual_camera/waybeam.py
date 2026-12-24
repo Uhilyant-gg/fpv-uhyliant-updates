@@ -451,7 +451,7 @@ class Pip:
         self.settings = {"enabled": True, "swap": False, "size": 30, "corner": "tr", "preset": "auto", "dev": ""}
         # Not kept (uh_pip_core.c): the station asks for its own stream every time; the agent's link level; the port;
         # held while the station's window of camera 2 is closed.
-        self.live = {"stream": False, "level": 3, "pdelta": 1, "hold": False}
+        self.live = {"stream": False, "level": 3, "pdelta": 1, "hold": False, "cap": 0}
         try:
             for line in self.path.read_text(encoding="utf-8").splitlines():
                 key, _, value = line.partition("=")
@@ -480,7 +480,12 @@ class Pip:
         with self._lock:
             new = dict(self.settings)
             live = dict(self.live)
+            if "level=" in query:
+                live["cap"] = 0  # a level without a cap: an agent that knows none
             for key, value in urllib.parse.parse_qsl(query, keep_blank_values=True):
+                if key == "cap" and not self.old and value.isdigit() and (value == "0" or 64 <= int(value) <= 20000):
+                    live["cap"] = int(value)
+                    continue
                 if key == "stream" and value in ("0", "1"):
                     live["stream"] = value == "1"
                     continue
@@ -542,14 +547,17 @@ class Pip:
         active = bool(usb and usb["ok"] and s["enabled"]) and not live["stream"]
         error = "no-usb" if not usb else ("format" if not usb["ok"] else "")
         kbps = PIP_PRESET_KBPS[s["preset"]] // (2 if live["level"] == 2 else 1)
+        if live["cap"] and s["preset"] == "auto":  # the agent's share of the channel (Uhiles after 2.1.51)
+            kbps = min(kbps, live["cap"])
         mjpg = self._mjpg()
-        crawl = live["level"] == 0 and not self.old
+        crawl = (live["level"] == 0 or kbps <= PIP_CRAWL[1]) and not self.old
         paused = (live["level"] == 0 and self.old) or mjpg.get("fps") == 0
         fps = min(10 if live["level"] == 1 else 25, mjpg.get("fps", 25))
         if crawl:
             fps, kbps = min(fps, PIP_CRAWL[0]), PIP_CRAWL[1]
         extra = {"mjpg": mjpg} if mjpg else {}
         if not self.old:
+            extra["cap"], extra["full"] = live["cap"], PIP_PRESET_KBPS[s["preset"]] if usb and usb["ok"] else 0
             extra["slow"] = "heat" if mjpg.get("why") == "heat" else "link" if crawl else mjpg.get("why", "")
         if usb and usb.get("offers"):
             extra["offers"] = {usb["id"]: usb["offers"]}

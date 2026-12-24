@@ -70,6 +70,7 @@ import arm_block
 import camera_journal
 import camera_pace
 import fc_advice
+import fc_failsafe
 from PySide6.QtCore import Property, QObject, QSocketNotifier, Qt, QTimer, Signal, Slot
 import fine_timer
 import fc_link as fc_link_mod
@@ -114,6 +115,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     SLOW_PORT_REASON,
     slow_port,
     CONTROL_MAP_WAIT,
+    CONTROL_ARM_HELD,
     CONTROL_NOT_TAKEN,
     ARM_MAP_WAIT_S,
     SWITCH_MAP_PROTOCOLS,
@@ -558,6 +560,7 @@ class CameraAgent(QObject):
         self._video_want: dict | None = None
         self._video_report: dict = {}
         self._video_report_at = 0.0
+        self._camera_two_big = False
         self._video_report_no = 0  # each second's own number (0…255): the camera judges each second once
         self._video_report_no_at = -1e9
         self._table: tuple[str, int] | None = None
@@ -603,6 +606,10 @@ class CameraAgent(QObject):
         self._map_wait_s = ARM_MAP_WAIT_S
         self._arm_map_part = False  # … only some of them so far (ArduPilot tells them one by one)
         self._ground_at = ("", 0.0)  # (camera, since when its controller says «disarmed» without naming its switches)
+        self._unread_at = (
+            "",
+            0.0,
+        )  # (camera, since when the controls are on with its failsafe not read: _failsafe_line)
         self._arm_look = (
             0.0  # the flight screen opened with the controls already on: no frame before the ARM switch is looked at
         )
@@ -899,7 +906,7 @@ class CameraAgent(QObject):
         if self._arm_ground:
             text = "дрон був роззброєний — команди чекають, поки тумблер опустять"
         else:
-            text = "дрон був заармлений" if self._arm_word[1] else "стан дрона до цього невідомий"
+            text = "мотори були увімкнені" if self._arm_word[1] else "стан дрона до цього невідомий"
             text += " — команди йдуть одразу"
         camera_journal.note(self._host, "агент: керування повертається, тумблер ARM угорі: " + text, "так")
 
@@ -989,7 +996,7 @@ class CameraAgent(QObject):
         armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
         if armed is True and not self._resume_told and self._status:
             self._resume_told = True
-            camera_journal.note(self._host, "агент: дрон заармлено — відкриваю польотний екран", "так")
+            camera_journal.note(self._host, "агент: мотори увімкнено — відкриваю польотний екран", "так")
             self.resumeFlight.emit(self._resume)
         elif armed is False:
             self._hold_frames = False
@@ -1095,7 +1102,7 @@ class CameraAgent(QObject):
         self._hold_s = seconds
         self._save()
         if self._session and not self._status.get("holdLive"):
-            self._message = "Новий час тримання діятиме після перезапуску агента камери на землі."
+            self._message = "Новий час тримання діятиме після перезапуску камери на землі."
         elif changed:
             self._message = ""
         if self._session and not self._busy:
@@ -1120,7 +1127,7 @@ class CameraAgent(QObject):
 
     @Property("QVariantMap", notify=changed)
     def state(self):
-        """«Керування пультом: …» for «Пульт» and «Обладнання» → «Дрон» (owner 2026-12-10, no switch): {text, level}."""
+        """«Керування з пульта: …» for «Пульт» and «Обладнання» → «Дрон» (owner 2026-12-10, no switch): {text, level}."""
         return self.state_line()
 
     def state_line(self) -> dict:
@@ -1161,7 +1168,7 @@ class CameraAgent(QObject):
                 "level": "warn" if isinstance(age, (int, float)) and age >= 100 else "ok",
             }
         if self._busy:
-            return {"text": "запускаю агента камери…", "level": "unknown"}
+            return {"text": "запускаю прошивку камери…", "level": "unknown"}
         reason = self.auto_reason()
         # Only what keeps the controls off for good is red; waiting, the radio as a joystick, the flight controller:
         # amber. Grey ("off") = simply not used, nothing wrong (owner 2026-12-11: no radio on this PC is no problem):
@@ -1207,10 +1214,7 @@ class CameraAgent(QObject):
             parts.append("через " + route)
         if st.get("rcBad"):
             rc = rc_of(self._running_link()) or {}
-            parts.append(
-                f"⚠ порт {str(rc.get('port', '')).replace('/dev/', '')} не на швидкості {rc.get('baud', '')}: "
-                "перезапустіть камеру"
-            )
+            parts.append(f"⚠ порт {str(rc.get('port', '')).replace('/dev/', '')} не на швидкості {rc.get('baud', '')}")
         if self._rtt_ms is not None:
             parts.append(f"затримка {self._rtt_ms} мс")
         takes = self.takes
@@ -1350,10 +1354,10 @@ class CameraAgent(QObject):
         if active and active != device_id:
             return "цифри — лише з камери, на якій зараз політ"
         if not self._has_agent(device_id):
-            return "агента камери немає: оновіть прошивку Uhiles"
+            return "оновіть прошивку камери"
         just_started = self._status_at < self._started_at and time.monotonic() - self._started_at < SILENT_S
         if self._busy or not mine or not self._session or just_started:
-            return "запускаю агента камери…"
+            return "запускаю прошивку камери…"
         return SILENT_REASON
 
     @Property(str, notify=changed)
@@ -1370,11 +1374,11 @@ class CameraAgent(QObject):
         if self._reader:
             return f"працює · керує {self._pilot_text()}, ця станція лише читає стан" if report else "не відповідає"
         if self.foreign_for(self._wanted()):
-            return f"працює для іншої станції («{self.foreign_for(self._wanted())}»): ця станція його не чіпає"
+            return f"працює для іншої станції («{self.foreign_for(self._wanted())}»): ця станція її не чіпає"
         if self.stuck_for(self._wanted()):
-            return "не відповідає станції (лишився від станції до перезапуску) — перезапустіть камеру"
+            return "не відповідає станції (лишилась від станції до перезапуску)"
         if not self._session:
-            return "ще не запущено"
+            return "ще не запущена"
         if not report:
             return "не відповідає"
         parts = ["працює"]
@@ -1435,7 +1439,7 @@ class CameraAgent(QObject):
                 f"Польотник має брати приймач CRSF з того UART, що з’єднаний з {port} камери "
                 "(Betaflight / INAV: «Receiver» → «Serial» · CRSF; «Ports» → «Serial Rx» на цьому UART)."
             )
-        return "Betaflight / INAV: «Receiver» → «MSP RX input» (вкладка «Конфігурація»), зберегти й перезавантажити."
+        return "Betaflight / INAV: «Receiver» → «MSP RX input» (вкладка «Конфігурація») і зберегти; подіє після наступного ввімкнення польотника."
 
     # --- what the pilot does ----------------------------------------------------------------
     def _armed(self) -> bool:
@@ -1495,9 +1499,14 @@ class CameraAgent(QObject):
         if self._reader or not self._flown() or getattr(self._actions, "via", "") != "script":
             return {}
         telemetry = getattr(self._telemetry, "telemetry", None) or {}
-        if self._enabled and not self._arm_look:
-            return dict(CONTROL_NOT_TAKEN, todo=self.fixHint) if self.takes is False else {}
+        hold = self.arm_hold
+        if self._enabled and hold is not None and hold.stuck:
+            return dict(CONTROL_ARM_HELD)
         armed = telemetry.get("armed")
+        if self._enabled and not self._arm_look:
+            if self.takes is False:
+                return dict(CONTROL_NOT_TAKEN, todo=self.fixHint)
+            return self._failsafe_line(telemetry) if armed is False else {}
         if armed is None and self._arm_look and self._arm_ground:
             armed = False  # held after a camera restart: said at once, not only when the controller's data are back
         if armed is False and self._was_reader == self._device and self._session:
@@ -1598,7 +1607,7 @@ class CameraAgent(QObject):
         if self._map_waits(telemetry):
             return "чекаю, які тумблери налаштовано в польотнику"
         if not self._session:
-            return "запускаю агента камери…"
+            return "запускаю прошивку камери…"
         if not self._flown():
             # Owner 2026-12-17 («дрон армиться, коли користувач в головному меню»): the agent stays on the home screen
             # since 2.1.33 (#732), and the controls came on there by themselves; the radio's ARM then armed the drone.
@@ -1679,6 +1688,29 @@ class CameraAgent(QObject):
             self._ground_at = (self._device, time.monotonic())
         return time.monotonic() - self._ground_at[1] < self._map_wait_s
 
+    def _failsafe_line(self, telemetry) -> dict:
+        """A warning only (owner 2026-12-24): it never keeps the controls off nor makes them wait."""
+        verdict = self._fc_notices(telemetry)
+        if verdict is not None:
+            self._unread_at = ("", 0.0)
+            return fc_failsafe.line(verdict)
+        if self._unread_at[0] != self._device:
+            self._unread_at = (self._device, time.monotonic())
+        # The first seconds, while the controller is being asked: «перевіряю», no amber that goes out by itself.
+        return fc_failsafe.line(None, asking=time.monotonic() - self._unread_at[1] < self._map_wait_s)
+
+    def _fc_notices(self, telemetry):
+        """Would this camera's controller notice that the frames stopped (fc_failsafe)? None = not read (yet)."""
+        source = getattr(self._fc_link, "stream_device", None)
+        if source is not None and source != self._device:
+            return None  # the last camera's controller
+        verdict = telemetry.get("fcFailsafe")
+        rc = rc_of(self._fc_link_now())
+        data = str((fc_conf(self._fc_link_now()) or {}).get("protocol") or "").upper()
+        if data != "MAVLINK" and rc and rc["protocol"].upper() != "MSP":
+            return fc_failsafe.OK  # its CRSF input: a receiver that fell silent, whatever the MSP modes are
+        return verdict
+
     def _auto(self):
         """The controls on by themselves when nothing stands in the way (twice a second, with the status request)."""
         if self._enabled or self._busy or not self._session or self._adopting_until or self._reader or self._claim:
@@ -1707,9 +1739,9 @@ class CameraAgent(QObject):
         if self._armed():
             known = (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is True
             self._refuse(
-                "Вмикати й вимикати керування можна лише на землі (дрон не заармлено)."
+                "Вмикати й вимикати керування можна лише на землі (мотори вимкнені)."
                 if known
-                else "Станція не знає, чи дрон заармлено (немає телеметрії польотника): перемикати не можна."
+                else "Станція не знає, чи увімкнені мотори (немає даних польотника): перемикати не можна."
             )
             return
         if on and self._arm_switch_on():
@@ -1989,7 +2021,7 @@ class CameraAgent(QObject):
             camera_journal.note(
                 host,
                 "агент: запуск ("
-                + ("керування по IP" if control else "лише стан")
+                + ("керування з пульта" if control else "лише стан")
                 + (", заміна" if kill else "")
                 + ")",
                 "працює" if result[1][0] == host else "не вдалося",
@@ -2329,9 +2361,7 @@ class CameraAgent(QObject):
                     camera_journal.note(
                         self._host_of(self._device), "агент: ключа сесії немає, станція не може з ним говорити", "ні"
                     )
-                    self._message = (
-                        "Агент камери не відповідає станції: перезапустіть камеру (вимкніть і ввімкніть живлення)."
-                    )
+                    self._message = "Прошивка камери не відповідає станції."
             elif status in ("failed", "unreachable"):
                 # «unreachable» = no login at all (the camera restarts: ⚙, an update). Bench 2.1.33: it waited 60 s too,
                 # so a flight begun right after the restart had no agent (no full frame on request, first picture at
@@ -3270,7 +3300,7 @@ class CameraAgent(QObject):
                 continue
         return False
 
-    NO_AGENT = {"state": "failed", "message": "Агент камери ще не відповідає. Спробуйте за хвилину"}
+    NO_AGENT = {"state": "failed", "message": "Прошивка камери ще не відповідає. Спробуйте за хвилину"}
 
     # A camera without Uhiles (only to be flashed): nothing on it takes the station's video settings.
     NOT_OURS = {"state": "unsupported", "message": "Камера ще не на прошивці Uhiles"}
@@ -3507,6 +3537,11 @@ class CameraAgent(QObject):
         request to that camera's agent."""
         self._video_device, self._video_want = device or "", want
 
+    def set_camera_two_big(self, big: bool):
+        """Camera 2 is on the pilot's full screen: said with every status request, the camera forgets it 3 s after the
+        last one (never saved; a station that only looks sends no such word)."""
+        self._camera_two_big = bool(big)
+
     def set_video_report(self, report: dict):
         """Once a second in flight: the link as the station saw it (losses, uneven arrival, ping, video lost)."""
         now = time.monotonic()
@@ -3528,7 +3563,8 @@ class CameraAgent(QObject):
         if self._video_want is None or not self._video_device or self._video_device != self._device:
             return {"number": 0} if self._table else None
         fresh = time.monotonic() - self._video_report_at < 2.5  # figures older than this are not «this second»
-        return {**self._video_want, "report": self._video_report if fresh else {}}
+        report = self._video_report if fresh else {}
+        return {**self._video_want, "report": report, "cameraTwoBig": self._camera_two_big}
 
     def _send_table(self):
         """The table to the camera's agent when its status shows another one (≤ once a second: a lost one goes again)."""

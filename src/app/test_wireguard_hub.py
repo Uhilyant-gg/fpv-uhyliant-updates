@@ -1257,3 +1257,29 @@ def test_the_hub_pc_talks_to_its_own_camera_through_the_hub_only(tmp_path):
     # a camera that is only this station's own peer (no hub place): direct, there is nothing else
     runtime.direct_camera("cam-2", key(2), BOX)
     assert runtime.way_of("cam-2") == "direct" and runtime.camera_host("cam-2") == runtime.direct_of("cam-2")
+
+
+def test_a_hub_set_up_by_a_compatible_version_stays_working_and_one_from_before_the_direct_tunnels_does_not(tmp_path):
+    """Bench 2.1.51: «WireGuard ще не налаштовано» over a live tunnel, because a change of the installer's own checks
+    counted a working hub «absent». The rule stays (COMPATIBLE_VERSIONS); a hub from before the direct tunnels has
+    other scripts (no end of this PC's own, answers in another folder): that one is set up again."""
+    state = tmp_path / "data" / "FPV-Uhyliant" / "wireguard" / "state"
+    state.mkdir(parents=True)
+    (state / "hub.pub").write_text(HUB + "\n")
+    (tmp_path / "pf" / "WireGuard").mkdir(parents=True)
+    (tmp_path / "pf" / "WireGuard" / "wireguard.exe").write_bytes(b"")
+    backend = wh.WindowsHub(env={"ProgramFiles": str(tmp_path / "pf"), "ProgramData": str(tmp_path / "data")})
+    for version in wh.COMPATIBLE_VERSIONS:
+        (state / "version.txt").write_text(version + "\n")
+        assert backend.installed()
+    runtime = hub(tmp_path, backend)
+    assert runtime.state == "ready" and "не налаштовано" not in runtime.message
+    for before in ("d016cbe16dbb658d", "af9abfb69be3e47e", "724d79f8d0076f89"):  # 2.1.48–2.1.52, 2.1.37–2.1.47, older
+        (state / "version.txt").write_text(before + "\n")
+        assert not backend.installed()
+
+
+def test_a_change_of_the_installed_scripts_is_decided_on_purpose():
+    """Changed scripts? If the installed hub still works as before (only the installer's own checks changed), add the
+    previous version to COMPATIBLE_VERSIONS; then put the new one here."""
+    assert wh.SCRIPT_VERSION == "fdb8fd92600c83cf"

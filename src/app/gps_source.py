@@ -62,7 +62,7 @@ def has_fix(tel: dict) -> bool:
 
 
 def _fix_words(tel: dict) -> str:
-    """«немає фіксу · супутників 0 · точність HDOP 1,2» — what the controller says of its GPS, for the line's value."""
+    """«немає фіксу · супутників 0 · точність 1,2» — what the controller says of its GPS, for the line's value."""
     fix = _num(tel.get("gpsFix"))
     if fix is None:
         return "польотник не надсилає дані GPS"
@@ -71,7 +71,7 @@ def _fix_words(tel: dict) -> str:
     if sats is not None and sats >= 0:
         parts.append(f"супутників {int(sats)}")
     if hdop is not None and hdop >= 0:
-        parts.append(f"точність HDOP {hdop:.1f}".replace(".", ","))
+        parts.append(f"точність {hdop:.1f}".replace(".", ","))
     return " · ".join(parts)
 
 

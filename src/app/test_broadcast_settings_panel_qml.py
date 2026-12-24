@@ -28,6 +28,8 @@ def test_three_choices_of_what_goes_on_air():
         assert '{value: "%s", text: "%s"' % (value, label) in PANEL
     assert 'broadcastRuntime.setOption("content", value)' in PANEL
     assert "всі вікна додаткових потоків" in PANEL
+    assert 'objectName: "broadcastOption-map"' in PANEL and "Глядачі побачать, де дрон і дім" in PANEL
+    assert 'objectName: "broadcastSecondNote"' in PANEL and "камера 2 вже є в трансляції" in PANEL
 
 
 def test_quality_size_and_frames_are_the_pilots_choice():

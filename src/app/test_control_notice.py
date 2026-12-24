@@ -117,7 +117,7 @@ def test_a_restart_the_station_ordered_is_told_calmly_and_one_that_never_ends_is
     restart[0] = True
     agent.health = ("lost", "камера не відповідає")
     until(40)
-    assert notice.message["level"] == "info" and "перезавантажується" in notice.message["text"]
+    assert notice.message["level"] == "info" and "перезапускається" in notice.message["text"]
     restart[0] = False  # the camera is back (and the station's restart is over), its agent is still being put
     agent.health = ("lost", "камера перезапустилась")
     until(48)
