@@ -361,6 +361,49 @@ def test_a_station_comes_back_to_its_group_only_after_the_password_was_typed(tmp
     assert len([c for c in client.calls if c[0] == 'station']) == 1, 'once'
 
 
+def test_a_server_address_found_in_flight_is_only_learned_and_is_the_next_to_be_tried(tmp_path):
+    """Review 6. One unanswered request turned the tunnel to the server at once, under a working flight. In flight, or
+    with a drone armed, a new address is learned and put NEXT in turn: the usual three missed checks turn to it."""
+    from account import AccountRuntime
+    from group_runtime import GroupRuntime
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', CODE) == ''
+    one, two, new = '203.0.113.5:51847', '[2001:db8::5]:51847', '198.51.100.77:51847'
+    wg = {'address': '10.47.0.4', 'hubKey': twh.HUB, 'endpoints': [one, two], 'endpoint': one}
+    account.update_server_for(account.activeId, mode='member', status='approved', wg=wg)
+    checks = []
+
+    class Hub:
+        checkReach = staticmethod(lambda: checks.append(1))
+
+    runtime = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    runtime.wireguard_hub = Hub()
+    for flown in ('flight', 'armed'):
+        account.update_server_for(account.activeId, wg=dict(wg))
+        if flown == 'flight':
+            account.setInFlight(True)
+        else:
+            account.droneArmed = lambda: True
+        assert runtime.wireguard_hub_found([new]) is False, 'nothing to dial now'
+        assert runtime.wireguard_hub_endpoint() == one, flown
+        assert account.server_info()['wg']['endpoints'] == [one, new, two], 'next in turn, not last'
+        assert runtime.wireguard_hub_found([new]) is False and account.server_info()['wg']['endpoints'] == [
+            one,
+            new,
+            two,
+        ]
+        for _ in range(3):
+            runtime._on_pinged(-2)
+        assert runtime.wireguard_hub_endpoint() == new, 'after three missed checks, as any other address'
+        account.setInFlight(False)
+        account.droneArmed = lambda: False
+    # on the ground: dialled at once, as before
+    account.update_server_for(account.activeId, wg=dict(wg))
+    assert runtime.wireguard_hub_found([new]) is True
+    assert runtime.wireguard_hub_endpoint() == new and account.server_info()['wg']['endpoints'] == [new, one, two]
+
+
 def test_the_tunnel_follows_a_new_address_on_the_ground_only(tmp_path):
     from account import AccountRuntime
     from group_runtime import GroupRuntime
