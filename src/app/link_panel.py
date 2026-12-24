@@ -6,10 +6,11 @@ Red only for (a) no fresh picture and (b) commands not reaching the drone. Yello
 normal (learnt in the first seconds) held for a few seconds, or a delay over a fixed ceiling. A colour holds at least
 HOLD_S and changes only on a steady change. No setting: the station decides.
 
-The cause decides the place of the red mark (owner 2026-12-23, bench 2.1.50: he switched his radio off and the red went
-to «Зв’язок»): the PC's own radio, the flight controller and the camera itself are «Обладнання»; the path between the PC
-and the camera (packets, tunnel, Starlink) is «Зв’язок». Still one cause = one red place: ``places`` gives each of the
-two buttons its own colour, the cause's place the red one.
+``places`` gives each of the two buttons, «Зв’язок» and «Обладнання», its own colour. A standing or missing picture is
+red on both at once, whatever its cause, until it is back (owner 2026-12-24: «Обладнання» used to follow once the cause
+was known), so nothing changes over during the event. Commands not reaching the drone are red in their cause's place only
+(owner 2026-12-23, bench 2.1.50: he switched his radio off and the red went to «Зв’язок»): the PC's radio, the flight
+controller and the camera itself are «Обладнання», the path between the PC and the camera is «Зв’язок».
 """
 
 from __future__ import annotations
@@ -36,7 +37,10 @@ LEAVE_S = 3.0  # and be gone this long
 RED_LEAVE_S = 1.0
 HOLD_S = 2.0  # a colour is shown at least this long
 EASE = 0.85  # while yellow the thresholds are a little lower: no flicker on the edge
-VIDEO_CEILING_MS = 150.0  # the picture's delay, whatever the link's normal
+# The video's delay here is the network's alone, one way (link_advice.delay_split «channel»; owner 2026-12-24). The
+# whole to the screen used to be judged, against 150 ms; this PC's share in it was a constant ≈50 ms.
+VIDEO_CEILING_MS = 100.0
+VIDEO_PC_MS = 50.0  # …which «half of the normal over the normal» still counts, so it turns yellow where it did
 CONTROL_CEILING_MS = 200.0  # the round trip of the commands (the red band of the ping on the charts)
 DELAY_OVER_MS = 40.0  # over the normal by this…
 DELAY_OVER_SHARE = 0.5  # …or by half of it, whichever is more
@@ -61,9 +65,10 @@ TEXT_BREAKS = "Відео з перебоями"
 TEXT_COMMANDS_LATE = "Команди запізнюються"
 TEXT_COMMANDS_LOST = "Команди губляться"
 
-# Why a channel is red → whose it is. Commands: camera_agent.command_watch()'s «lostWhy»; anything else (the camera's
-# agent in hold / failsafe, its answers late) is the path. Video: what link_doctor found («videoWhy»); until it names
-# the camera itself, a standing picture is the path's.
+# Why a channel is red → whose it is («controlsCause», «videoCause»; HardwareCheck.qml tells the camera's own fault from
+# the path's by it). Commands: camera_agent.command_watch()'s «lostWhy»; anything else (the camera's agent in hold /
+# failsafe, its answers late) is the path. Video: what link_doctor found («videoWhy»); until it names the camera itself,
+# a standing picture is the path's.
 WHY_RADIO = "пульт не відповідає"
 CONTROL_CAUSE = {WHY_RADIO: "radio", "польотник не бере команди": "fc", "камера перезапустилась": "camera"}
 VIDEO_CAUSE = {"camera-silent": "camera", "camera-service": "camera"}  # the camera answers and sends no video
@@ -163,12 +168,12 @@ class _Channel:
         return "up" if now_ms - was >= step else ("down" if was - now_ms >= step else "flat")
 
 
-def _over(value, base, ceiling, ease) -> bool:
+def _over(value, base, ceiling, ease, extra=0.0) -> bool:
     if value is None:
         return False
     if value > ceiling * ease:
         return True
-    return base is not None and value > base + max(DELAY_OVER_MS, base * DELAY_OVER_SHARE) * ease
+    return base is not None and value > base + max(DELAY_OVER_MS, (base + extra) * DELAY_OVER_SHARE) * ease
 
 
 class LinkPanel:
@@ -205,7 +210,7 @@ class LinkPanel:
             fps, loss = s.get("fps"), float(s.get("lossPct") or 0)
             base_fps, base_loss = ch.base.get("fps"), ch.base.get("loss", 0.0)
             why = ""
-            if _over(ms, ch.base.get("ms"), VIDEO_CEILING_MS, ease):
+            if _over(ms, ch.base.get("ms"), VIDEO_CEILING_MS, ease, VIDEO_PC_MS):
                 why = TEXT_DELAY
             elif (
                 (loss >= LOSS_PCT * ease and loss >= base_loss + LOSS_OVER_PCT * ease)
@@ -333,8 +338,11 @@ class LinkPanel:
         }
 
     def _places(self) -> dict:
-        """The colour of each of the two buttons: a red goes to its cause's place, the rest is the path's."""
+        """The colour of each of the two buttons: a standing picture is red on both, a red of the commands goes to its
+        cause's place, the rest is the path's."""
         out = {"link": "off", "hardware": "off"}
+        if self.video.level == "bad":
+            return {"link": "bad", "hardware": "bad"}
         for ch in (self.video, self.controls):
             place = PLACE[ch.cause] if ch.level == "bad" else "link"
             if RANK[ch.level] > RANK[out[place]]:

@@ -101,7 +101,7 @@ class LinkPanelRuntime(QObject):
         return {
             "frameAge": age,
             "seenFrame": seen,
-            "videoMs": split.get("total"),
+            "videoMs": split.get("channel"),  # the network's, one way (owner 2026-12-24)
             "fps": monitor.fps,
             "lossPct": details.get("lossPct", 0),
             "frozenMs": details.get("frozenMs", 0),
