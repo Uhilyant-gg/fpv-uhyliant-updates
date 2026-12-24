@@ -45,16 +45,31 @@ def send(first, then, after, seconds, connected, payload) -> None:
     """The virtual camera's video to ``first``, pointed at ``then`` after ``after`` s (outgoing.server set live)."""
     from virtual_camera import impair, rtsp, video
 
+    class Counted(impair.Link):
+        """The camera's link; what the kernel refused is counted (Waybeam and impair.Link go on without a word)."""
+
+        sent, refused = 0, {}
+
+        def send(self, send, *args):
+            try:
+                send(*args)
+                self.sent += 1
+            except OSError as error:
+                self.refused[str(error)] = self.refused.get(str(error), 0) + 1
+
+    link = Counted("відео")
     start = time.monotonic()
     streamer = rtsp.Streamer(
         video.Clip(),
-        impair.Link("відео"),
+        link,
         lambda: first if time.monotonic() - start < after else then,
         lambda: (connected, payload),
     )
     streamer.start()
     time.sleep(seconds)
+    alive = streamer.running
     streamer.stop()
+    print(f"пакетів {link.sent}, відмов ядра {link.refused}, потік {'живий' if alive else 'ЗУПИНИВСЯ'}", flush=True)
 
 
 def main(argv=None) -> int:
@@ -112,6 +127,34 @@ def _keys(name: str) -> tuple[str, str]:
     return path, public
 
 
+def mac(n: int) -> str:
+    """A cable end's own address, set when it is made. Without one the kernel picks a random address and udev puts its
+    own in its place a moment later (MACAddressPolicy=persistent; an address somebody set is left alone). When that
+    comes after the first packets, the other end keeps the old address as good and every packet is lost: a tunnel that
+    shook hands and then carried nothing, not even by the cable (CI 2026-12-24)."""
+    return f"02:75:68:00:00:{n:02x}"
+
+
+def cable(a: str, b: str, n: int, a_ns: str = "", b_ns: str = "") -> list[str]:
+    """`ip` arguments: a veth pair whose ends (in these namespaces) have their own addresses; n: any number, one per
+    pair in a network."""
+    first = ["address", mac(2 * n), *(["netns", a_ns] if a_ns else [])]
+    second = ["address", mac(2 * n + 1), *(["netns", b_ns] if b_ns else [])]
+    return ["link", "add", a, *first, "type", "veth", "peer", "name", b, *second]
+
+
+def reasons(commands, ask=None) -> str:
+    """The answers of the kernel to these commands in one line each; one that fails says so."""
+    out = []
+    for args in commands:
+        try:
+            text = (ask or _sudo)(*args)
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            text = f"не прочитано: {error}"
+        out.append(f"{' '.join(args)}:\n  " + "\n  ".join(line.strip() for line in text.splitlines() if line.strip()))
+    return "\n".join(out)
+
+
 class Bench:
     """The camera's namespace, the cable and the tunnel; ``with Bench() as b: b.run(...)``. Everything is removed
     at the end (also after a failure)."""
@@ -121,8 +164,7 @@ class Bench:
         hub_key, hub_pub = _keys("hub")
         cam_key, cam_pub = _keys("camera")
         _sudo("ip", "netns", "add", NS)
-        _sudo("ip", "link", "add", CABLE_PC, "type", "veth", "peer", "name", CABLE_CAMERA)
-        _sudo("ip", "link", "set", CABLE_CAMERA, "netns", NS)
+        _sudo("ip", *cable(CABLE_PC, CABLE_CAMERA, 1, b_ns=NS))
         _sudo("ip", "address", "add", f"{LAN_PC}/24", "dev", CABLE_PC)
         _sudo("ip", "link", "set", CABLE_PC, "up")
         _sudo("ip", "-n", NS, "address", "add", f"{LAN_CAMERA}/24", "dev", CABLE_CAMERA)
@@ -166,9 +208,28 @@ class Bench:
             time.sleep(0.2)
         return False
 
+    @staticmethod
+    def why() -> str:
+        """Where the packets went (asked when none came): the cable's two ends with their addresses and counters, whom
+        each end thinks the other is, the ways, the tunnel's counters."""
+        inside = ("ip", "-n", NS)
+        return reasons(
+            (
+                ("ip", "-s", "link", "show", CABLE_PC),
+                (*inside, "-s", "link", "show", CABLE_CAMERA),
+                ("ip", "neigh", "show", "dev", CABLE_PC),
+                (*inside, "neigh", "show"),
+                (*inside, "route", "show"),
+                ("wg", "show", HUB, "transfer"),
+                ("ip", "-s", "link", "show", HUB),
+                (*inside, "-s", "link", "show", "wg0"),
+            )
+        )
+
     def run(self, connected: bool, payload: int, mtu: int = TUNNEL_MTU, after=1.5, seconds=5.0) -> dict:
         """The camera's video, LAN first then the tunnel. {lan, tunnel: packets from there, first: seconds from the
-        last packet by the cable to the first one through the tunnel (None: never), biggest: the largest datagram}."""
+        last packet by the cable to the first one through the tunnel (None: never), biggest: the largest datagram, sender: what the camera's side
+        says it sent, why: only when nothing came by the cable (Bench.why)}."""
         _sudo("ip", "-n", NS, "link", "set", "wg0", "mtu", str(mtu))
         # One port on exactly the two addresses the camera sends to (the PC's LAN and its tunnel address), nowhere else.
         receivers = []
@@ -208,13 +269,16 @@ class Bench:
             "--seconds", str(seconds), "--connected", str(int(connected)), "--payload", str(payload),
         ]  # fmt: skip
         try:
-            _sudo(*command)
+            seen["sender"] = _sudo(*command).strip()
             time.sleep(0.3)
         finally:
             stop.set()
             reader.join(2)
             for receiver in receivers:
                 receiver.close()
+        if not seen["lan"]:
+            seen["why"] = self.why()
+            print(f"wg_video: жодного пакета кабелем; камера: {seen['sender']}\n{seen['why']}", flush=True)
         return seen
 
 

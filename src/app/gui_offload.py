@@ -4,39 +4,130 @@ Bench 2026-12-10 (2.1.15): ``wireguard_hub.netLook`` started a new thread every 
 ``Thread.start()`` waits until the new thread runs: once that wait took 482 ms and the screen stood with it. A
 ``Worker`` is ONE long-lived thread fed by a queue: ``submit()`` only puts the job in (never waits), the thread is
 started once, the first time.
+
+A job that never ends (audit 2.1.48, L18: a sleeping disk, a driver, a name lookup) used to stop its queue until the
+station was restarted, without a word. One watching thread for all workers looks every few seconds: a job that has run
+longer than its worker's ``limit_s`` is written down with the place where it stands (job_faults), its owner is told
+(``gave_up``), and a new thread goes on with the queue. The stuck thread, should it ever come back, takes no more jobs.
 """
 
 from __future__ import annotations
 
 import queue
+import sys
 import threading
+import time
+import traceback
+import weakref
+from typing import Callable
 
 import job_faults
-from typing import Callable
+
+LIMIT_S = 180.0  # far over the longest honest job (network answers have time limits of seconds)
+LOOK_S = 5.0
+REPLACED_MAX = 5  # threads given up per worker: a job that hangs every time must not gather threads for ever
+
+
+class JobStuck(RuntimeError):
+    """A background job ran longer than its worker allows."""
 
 
 class Worker:
-    """One daemon thread that runs the jobs given to ``submit`` one after another."""
+    """One daemon thread that runs the jobs given to ``submit`` one after another.
 
-    def __init__(self, name: str):
+    ``limit_s`` None: never watched (a job that may honestly take many minutes)."""
+
+    def __init__(self, name: str, limit_s: float | None = LIMIT_S):
         self._name = name
+        self._limit = limit_s
         self._jobs: queue.SimpleQueue = queue.SimpleQueue()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
+        self._running = None  # (the thread, since when, gave_up) of the job that runs now
+        self._replaced = 0
 
-    def submit(self, job: Callable[[], object]) -> None:
-        """Run ``job()`` in the worker's thread; returns at once. An exception in a job ends only that job."""
-        self._jobs.put(job)
+    def submit(self, job: Callable[[], object], gave_up: Callable[[], object] | None = None) -> None:
+        """Run ``job()`` in the worker's thread; returns at once. An exception in a job ends only that job.
+        ``gave_up()`` is called (from the watching thread) when the job hangs: the caller's «busy» flag goes."""
+        self._jobs.put((job, gave_up))
         if self._thread is None:
             with self._lock:
                 if self._thread is None:
-                    self._thread = threading.Thread(target=self._run, name=self._name, daemon=True)
-                    self._thread.start()
+                    self._start()
+                    if self._limit is not None:
+                        _WATCH.add(self, self._limit)
+
+    def _start(self):
+        self._thread = threading.Thread(target=self._run, name=self._name, daemon=True)
+        self._thread.start()
 
     def _run(self):
+        me = threading.current_thread()
         while True:
-            job = self._jobs.get()
+            job, gave_up = self._jobs.get()
+            with self._lock:
+                self._running = (me, time.monotonic(), gave_up)
             try:
                 job()
             except Exception as error:  # noqa: BLE001 - the next job still runs; the reason is kept (job_faults)
                 job_faults.note(self._name, error)
+            job = gave_up = None  # nothing of a finished job is held while waiting for the next
+            with self._lock:
+                if self._thread is not me:
+                    return  # given up meanwhile: another thread has the queue
+                self._running = None
+
+    def look(self) -> None:
+        """The watching thread: is the job that runs now stuck?"""
+        with self._lock:
+            if self._running is None or time.monotonic() - self._running[1] < self._limit:
+                return
+            stuck, since, gave_up = self._running
+            self._running = None
+            if self._replaced < REPLACED_MAX:
+                self._replaced += 1
+                self._start()
+        frame = sys._current_frames().get(stuck.ident)
+        where = traceback.extract_stack(frame)[-1] if frame is not None else None
+        place = (
+            f" ({where.filename.replace(chr(92), '/').rsplit('/', 1)[-1]}:{where.lineno} {where.name})" if where else ""
+        )
+        job_faults.note(self._name, JobStuck(f"stuck for {round(time.monotonic() - since)} s{place}"))
+        if gave_up is not None:
+            try:
+                gave_up()
+            except Exception as error:  # noqa: BLE001 - its owner may be gone
+                job_faults.note(self._name, error)
+
+
+class _Watch:
+    """One thread looks at every worker there is; it starts with the first one."""
+
+    def __init__(self):
+        self._workers: weakref.WeakSet = weakref.WeakSet()
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._every = LOOK_S
+        self._thread = None
+
+    def add(self, worker, limit_s):
+        with self._lock:
+            self._workers.add(worker)
+            self._every = min(self._every, max(0.05, limit_s / 4))
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name="worker-watch", daemon=True)
+                self._thread.start()
+        self._wake.set()
+
+    def _run(self):
+        while True:
+            self._wake.wait(self._every)
+            self._wake.clear()
+            with self._lock:
+                workers = list(self._workers)
+            for worker in workers:
+                worker.look()
+            del workers
+
+
+_WATCH = _Watch()
