@@ -2,6 +2,25 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.51 (2026-12-24): RELEASED 2.1.51 (run 51568124346, channel test; station commit 0964b81c, release PR #925; published test/release.json = 2.1.51,
+  package sha256 95651ea1…, 161644839 bytes; uh-meet deployed version 29f458eb-bf30-45d6-84c5-9f0c32299e9c; verify of `main` green).
+  Owner's word for this release:
+  «давай випуск версії, нова сесія і далі по плану», and on the untried firmware «Випустити разом» (2026-12-24); the rule
+  «release only on his word» stands for every next one. Content: station #922 (map without the blinking strip, a standing
+  picture red on «Зв’язок» and «Обладнання» at once, wider state bars, the video delay = the network's part only), #921 (the
+  station's own flight recorder: ONE file that opens after a crash; the record in parts is the fallback;
+  `dvr_runtime.OWN_RECORDER`), #923 (camera 2 slowed, never paused; the agent brings it back faster after an outage), #924
+  (tests only). Uhiles v2.1.51 = a NEW build, fw 23fde7fe (fw#90 and the agent of #923, md5 85c610d2;
+  package 7134747 bytes, sha256 791667b1…).
+  BENCH of 2.1.50 on E3822A before it (2026-12-24, `bench-2150-auto.md` in the coordinator's notes): the update, 5 of 5 power-ons,
+  3 of 3 restarts and 2 of 2 restarts of the video program with the thermal camera alive, 37 min of main video without a collapse,
+  cuts of 2/5/15 s; the fault: camera 2 paused 31–63 s after most starts (fixed by fw#90). ARM step 1 (arm, motors, disarm) passed.
+  LIMITS / NOT verified on the drone: ALL of fw#90 and the new agent (built and tested offline only; the numbers to beat:
+  `testing.md`, «Camera 2 slowed, never paused»), the stop at 100 °C (tests only), the own recorder on a real flight and on a PC
+  whose graphics card encodes otherwise than the owner's, #922 by the owner's eye in flight, ARM during an outage of the video,
+  during a camera restart and a restart with motors on, two PCs.
+  NOT IN 2.1.51: #913 (one real chip write first), the direct tunnels (#904–#912, fw#87: review 4: not ready, being
+  fixed in the drafts), two copies (#894, fw#85), the small texts of the bench (camera 2 «не шле відео» in a pause, a sentence twice, `qpDelta`).
 - 2.1.50 (2026-12-24): RELEASED 2.1.50 (run 51493324637, channel test; station commit 88f92867, release PR #918; published
   test/release.json = 2.1.50, package sha256 1ebbe2ca…, 161602443 bytes; stable still has no release; uh-meet deployed version
   ac93d133-899b-41ad-9ef5-69797c985a74; firmware run of the tag v2.1.50 green). Owner page «Тести 2.1.50»:

@@ -25,6 +25,7 @@ static void fresh(int kbps) {
     au_good_k = au_good_f = 0;
     au_fail_k = au_fail_last_k = au_fail_hold = au_ep_steps = 0;
     au_since_fail = AU_FAIL_MEMORY;
+    th_back = th_main = 0;
     au_start(kbps, 30, W, H);
     au_kbps = kbps;
     au_fps = fps_ceiling(kbps, lim_min_f, 60);
@@ -169,6 +170,54 @@ static void test_second_stream_yields_first(void) {
     start = au_kbps;
     for (int i = 0; i < 6; i++) figures(1000, 20, 0);
     CHECK("no second stream: the main video steps down as before", au_kbps < start && au_reason == AR_DOWN);
+}
+
+/* Owner 2026-12-24: after an outage camera 2 comes back with the main video, not 12–18 s later; a link that is really
+ * bad keeps the usual wait. */
+static void test_second_stream_back_after_an_outage(void) {
+    int secs;
+    fresh(4096);
+    clean(12);
+    au_good_note();
+    usb_th_on = 1;
+    th_level = TH_LEVEL_TOP;
+    for (int i = 0; i < 15; i++) au_quiet_second(AR_NO_FIGURES, W, H);
+    CHECK("15 s without figures: the second stream at its least", th_level == 0);
+    int main_first = 1;
+    for (secs = 0; th_level < TH_LEVEL_TOP && secs < 60; secs++) {
+        clean(1);
+        if (th_level > 0 && au_kbps < 4096) main_first = 0;
+    }
+    CHECK("back at its full level within 10 clean seconds", secs <= 10);
+    CHECK("and only after the main video", main_first);
+    fresh(4096);
+    clean(12);
+    au_good_note();
+    th_level = TH_LEVEL_TOP;
+    for (int i = 0; i < 9; i++) au_quiet_second(AR_NO_FIGURES, W, H);
+    clean(1);
+    figures(1000, 20, 0); /* the outage's own lost packets, counted a second late */
+    clean(40);
+    CHECK("one bad second right after it: no harm", th_level == TH_LEVEL_TOP);
+    fresh(4096);
+    clean(12);
+    au_good_note();
+    th_level = TH_LEVEL_TOP;
+    while (th_level > 1) figures(1000, 20, 0); /* the link itself is weak: level 1 */
+    for (int i = 0; i < 7; i++) au_quiet_second(AR_NO_FIGURES, W, H);
+    clean(9);
+    CHECK("a weak link, then an outage: quickly back only to the level it had", th_level == 1);
+    fresh(4096);
+    clean(12);
+    au_good_note();
+    th_level = TH_LEVEL_TOP;
+    for (int i = 0; i < 9; i++) au_quiet_second(AR_NO_FIGURES, W, H);
+    while (th_level < 2) clean(1);
+    while (th_level > 1) figures(1000, 20, 0);
+    clean(9);
+    CHECK("losses on the way back: the usual wait again", th_level == 1);
+    usb_th_on = 0;
+    th_level = TH_LEVEL_TOP;
 }
 
 /* Owner 2026-12-16: the second stream first, then the main video's bitrate and frames, then the main video pauses; the
@@ -341,6 +390,7 @@ int main(void) {
     test_heat();
     test_fps_table();
     test_second_stream_yields_first();
+    test_second_stream_back_after_an_outage();
     test_main_video_pauses_last();
     test_calm_climb_back_to_a_rate_that_failed();
     test_one_episode_names_one_failed_rate();
