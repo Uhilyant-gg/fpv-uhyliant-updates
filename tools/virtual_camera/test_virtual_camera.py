@@ -1100,3 +1100,30 @@ def test_pip_stand_in_decodes_an_mjpg_camera_as_its_cpu_allows(tmp_path):
         assert st["stream"]["paused"] and st["mjpg"] == {"half": False, "fps": 0, "ms": 9.1, "bad": 0, "why": why}
         assert pip.stream_step() == 0 and st["level"] == 3, "not the link"
     assert "mjpg" not in waybeam.Pip(tmp_path / "uhpip.conf", lambda: "yuyv").status()
+
+
+def test_a_failed_download_of_uhwg_is_tried_again_and_never_silent(tmp_path, monkeypatch):
+    """CI 2026-12-24 (job 159725441864): the camera started without uhwg, «Підготовка» took it for an older firmware and
+    gave no pass; the next start had uhwg, and the check failed two minutes later with «none»."""
+    import hashlib
+    import io
+    import urllib.request
+
+    body = b"#!/bin/sh\n"
+    answers = [OSError("429"), OSError("reset"), io.BytesIO(body)]
+
+    def urlopen(_url, timeout):
+        answer = answers.pop(0)
+        if isinstance(answer, OSError):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(rootfs.time, "sleep", lambda s: None)
+    good = hashlib.sha256(body).hexdigest()
+    assert rootfs.uhwg_text(tmp_path / "cache", sha256=good) == body.decode() and not answers
+
+    said = []
+    answers[:] = [OSError("no network")] * rootfs.DOWNLOAD_TRIES
+    assert rootfs.install_wireguard(tmp_path / "root", tmp_path / "empty", said.append) is False
+    assert not answers and "uhwg" in said[0] and "no network" in said[0]

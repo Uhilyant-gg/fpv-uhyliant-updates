@@ -158,6 +158,12 @@ def make_application():
     app = QGuiApplication(sys.argv)
     app.setFont(QFont('Segoe UI'))
     app.setApplicationName('FPV-Uhyliant')
+    if os.environ.get('UH_TEST_DATA'):
+        # Started by a test (real_data_guard.py): Qt finds window.ini and flight-map.ini by Windows' own folder, not by
+        # LOCALAPPDATA, and they would be the ones of the station installed on this computer.
+        from PySide6.QtCore import QStandardPaths
+
+        QStandardPaths.setTestModeEnabled(True)
     app.setApplicationVersion(VERSION)
     return app
 

@@ -21,6 +21,7 @@ import hmac
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from . import majestic, waybeam
@@ -830,6 +831,7 @@ UHWG_URL = (
     "https://raw.githubusercontent.com/Uhilyant-gg/fpv-uhyliant-firmware/"
     f"{UHWG_COMMIT}/uhyliant/package/uhyliant-base/overlay/usr/bin/uhwg"
 )
+DOWNLOAD_TRIES = 4  # GitHub refuses one now and then: a camera without uhwg would look like an older firmware
 HUB_AT = "/etc/vcam/hub_at"
 
 WG_STAND_IN = r"""#!/bin/sh
@@ -909,8 +911,15 @@ def uhwg_text(cache: Path, name: str = "uhwg", sha256: str = "") -> str:
     url = UHWG_URL.rsplit("/", 1)[0] + "/" + name
     target = cache / f"{name}-{UHWG_COMMIT[:12]}"
     if not target.is_file():
-        with urllib.request.urlopen(url, timeout=60) as response:
-            data = response.read()
+        for left in reversed(range(DOWNLOAD_TRIES)):
+            try:
+                with urllib.request.urlopen(url, timeout=60) as response:
+                    data = response.read()
+                break
+            except OSError:
+                if not left:
+                    raise
+                time.sleep(2)
         if hashlib.sha256(data).hexdigest() != sha256:
             raise SystemExit(f"{name}: SHA-256 не збігається")
         cache.mkdir(parents=True, exist_ok=True)
@@ -922,15 +931,18 @@ def uhwg_text(cache: Path, name: str = "uhwg", sha256: str = "") -> str:
     return data.decode("utf-8")
 
 
-def install_wireguard(root: Path, cache: Path) -> bool:
-    """Our image's WireGuard part (see above); False when uhwg or curl could not be had (the e2e says so)."""
+def install_wireguard(root: Path, cache: Path, log=print) -> bool:
+    """Our image's WireGuard part (see above); False when uhwg or curl could not be had (said in the log, and by the e2e
+    right after the first start)."""
     try:
         text = uhwg_text(cache)
         ircut = uhwg_text(cache, "uhircut", UHIRCUT_SHA256)
-    except (OSError, SystemExit):
+    except (OSError, SystemExit) as error:
+        log(f"⚠ uhwg не завантажено ({error}): камера без WireGuard, станція бачить її як стару прошивку.")
         return False
     curl = shutil.which("curl")
     if not curl:
+        log("⚠ Немає curl: камера без uhwg і WireGuard.")
         return False
     stand_ins = (
         ("/usr/bin/uhwg", text),
