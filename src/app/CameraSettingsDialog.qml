@@ -288,13 +288,13 @@ Popup {
    objectName: "cameraAgentSilent"
    visible: root.ours && root.online && !!root.numbers.silent
    level: "warn"
-   title: "Агент не відповідає"
+   title: "Прошивка камери не відповідає"
    textName: "cameraAgentSilentWhy"
-   text: "Камера на зв’язку, але її агент не дає цифр (чип, процесор, час роботи). Станція сама пробує запустити його знову."
+   text: "Камера на зв’язку, але не дає цифр (чип, процесор, час роботи). Станція сама пробує це виправити."
    RowLayout {
     visible: !!root.numbers.canRestart
     spacing: 6
-    WindowButton { objectName: "cameraAgentRestart"; text: "Перезапустити агент"; hint: "Статусний агент запускається на камері заново; відео не зупиняється."; onClicked: cameraAgent.restartFor(root.deviceId) }
+    WindowButton { objectName: "cameraAgentRestart"; text: "Перезапустити службу камери"; hint: "Служба стану запускається на камері заново; відео не зупиняється."; onClicked: cameraAgent.restartFor(root.deviceId) }
     Item { Layout.fillWidth: true }
    }
   }

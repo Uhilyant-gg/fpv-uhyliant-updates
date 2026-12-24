@@ -1360,11 +1360,11 @@ class CameraAgent(QObject):
         if self._reader:
             return f"працює · керує {self._pilot_text()}, ця станція лише читає стан" if report else "не відповідає"
         if self.foreign_for(self._wanted()):
-            return f"працює для іншої станції («{self.foreign_for(self._wanted())}»): ця станція його не чіпає"
+            return f"працює для іншої станції («{self.foreign_for(self._wanted())}»): ця станція її не чіпає"
         if self.stuck_for(self._wanted()):
-            return "не відповідає станції (лишився від станції до перезапуску)"
+            return "не відповідає станції (лишилась від станції до перезапуску)"
         if not self._session:
-            return "ще не запущено"
+            return "ще не запущена"
         if not report:
             return "не відповідає"
         parts = ["працює"]

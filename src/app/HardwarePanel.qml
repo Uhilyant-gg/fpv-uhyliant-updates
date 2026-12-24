@@ -202,7 +202,7 @@ Item {
  }
  function untold(rows) { return rows.filter(function(r) { return !told(r.v) }) }
  readonly property var cameraRows: cameraAttention.concat(untold(cameraNotes()), [
-  {k: "Прошивка / агент", v: softwareValue() + (agentState !== "" ? " · агент " + agentState.split(" · ")[0] : ""), obj: "hardwareCameraSoftware", level: check.software.level === "warn" || check.agent.level === "warn" ? "warn" : ""},
+  {k: "Прошивка", v: softwareValue() + (agentState !== "" ? " · " + agentState.split(" · ")[0] : ""), obj: "hardwareCameraSoftware", level: check.software.level === "warn" || check.agent.level === "warn" ? "warn" : ""},
   {k: "Відео", v: check.setup ? "—" : (fpsNote && !told(fpsNote) ? fpsNote + " · " : "") + videoValue(), obj: "hardwareCameraVideo", level: fpsNote !== "" || check.camera.level === "bad" ? check.camera.level === "bad" ? "bad" : "warn" : ""}],
   [{k: "Працює", v: agentNums.uptimeText || "—", obj: "hardwareCameraUptime"},
   {k: "Звук", v: audioShown ? cameraAudio.text : "вимкнено", obj: "hardwareCameraAudio", level: check.audio.level === "warn" ? "warn" : ""}],

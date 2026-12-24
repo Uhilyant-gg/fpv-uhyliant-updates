@@ -384,7 +384,7 @@ class CameraBlackBox(QObject):
             for a in actions
         ]
         last = rows[-1] if rows else None
-        summary = f"{host}: камера не відповідає (ні агент, ні SSH)" + (
+        summary = f"{host}: камера не відповідає" + (
             f" · остання дія станції за {max(0.0, last['secondsBeforeLoss']):g} с до того: {last['action'][:80]}"
             if last
             else ""
