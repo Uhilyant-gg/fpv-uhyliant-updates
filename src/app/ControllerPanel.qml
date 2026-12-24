@@ -468,7 +468,7 @@ Item {
       text: root.agentState.text || "—"
       color: root.agentState.level === "ok" ? theme.winOkText : (root.agentState.level === "bad" ? theme.winBadText : (root.agentState.level === "warn" ? theme.winWarnText : theme.winText2))
      }
-     RowLayout {
+     Flow {  // wraps: the three do not fit in one line of the 360 px window
       objectName: "agentDetails"
       Layout.fillWidth: true
       spacing: 6
@@ -486,24 +486,35 @@ Item {
        text: "Тримати"
        onClicked: cameraAgent.setFailsafe("hold")
       }
-      TextField {
-       id: holdField
-       objectName: "agentHoldField"
+      RowLayout {
+       spacing: 6
        visible: root.hasAgent && cameraAgent.failsafe === "hold"
-       text: root.holdText
-       implicitWidth: 46; implicitHeight: 32
-       font.family: theme.font; font.pixelSize: 13
-       color: theme.winText
-       horizontalAlignment: TextInput.AlignHCenter
-       inputMethodHints: Qt.ImhFormattedNumbersOnly
-       validator: RegularExpressionValidator { regularExpression: /^[0-9]{0,2}([.,][0-9])?$/ }
-       background: Rectangle { radius: 8; color: "transparent"; border.color: theme.winBorderStrong }
-       onEditingFinished: { cameraAgent.setHoldSeconds(text); text = Qt.binding(function() { return root.holdText }) }
-       HoverHint { text: "Скільки секунд (після 0,5 с очікування) камера шле польотнику останні положення стіків, далі — failsafe польотника. Від " + root.secondsText(cameraAgent.holdMin) + " до " + root.secondsText(cameraAgent.holdMax) + " с; радимо " + root.secondsText(cameraAgent.holdDefault) + " с." }
+       TextField {
+        id: holdField
+        objectName: "agentHoldField"
+        visible: root.hasAgent && cameraAgent.failsafe === "hold"
+        text: root.holdText
+        implicitWidth: 58; implicitHeight: 32
+        font.family: theme.font; font.pixelSize: 13
+        color: theme.winText
+        horizontalAlignment: TextInput.AlignHCenter
+        inputMethodHints: Qt.ImhFormattedNumbersOnly
+        validator: RegularExpressionValidator { regularExpression: /^[0-9]{0,3}([.,][0-9])?$/ }
+        background: Rectangle { radius: 8; color: "transparent"; border.color: theme.winBorderStrong }
+        onEditingFinished: { cameraAgent.setHoldSeconds(text); text = Qt.binding(function() { return root.holdText }) }
+        HoverHint { text: "Скільки секунд (після 0,5 с очікування) камера шле польотнику останні положення стіків, далі — failsafe польотника. Від " + root.secondsText(cameraAgent.holdMin) + " до " + root.secondsText(cameraAgent.holdMax) + " с; радимо " + root.secondsText(cameraAgent.holdDefault) + " с." }
+       }
+       PlainText { visible: holdField.visible; text: "с"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
       }
-      PlainText { visible: holdField.visible; text: "с"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
-      Item { Layout.fillWidth: true }
      }
+     // What the choice does, the same words for every number of seconds (owner 2026-12-24: plain, no warning of any kind).
+     Note {
+      objectName: "agentFailsafeText"
+      text: root.hasAgent && cameraAgent.failsafe === "hold"
+          ? "Дрон летить з останнім положенням стіків увесь цей час, потім спрацює захист польотника. У режимі без вирівнювання (наприклад, ACRO) нахилений стік крутитиме дрон далі."
+          : "Спрацює захист польотника: те, що в ньому налаштовано."
+     }
+     Note { objectName: "agentHoldNote"; visible: holdField.visible && text !== ""; text: root.hasAgent ? cameraAgent.holdNote : "" }
      // Messages: a refusal must be seen.
      Warn { objectName: "agentMessage"; visible: text !== ""; text: root.hasAgent ? cameraAgent.message : "" }
     }

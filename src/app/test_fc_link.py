@@ -1151,13 +1151,13 @@ def test_ardupilots_parameters_are_read_through_the_agent(tmp_path):
     rt.setActive(True)
     assert rt.route == "agent" and rt._params.isActive()
     rt._params.stop()
-    for _ in range(5):
+    for _ in range(6):
         rt._ask_params()
     asked = [i for batch in agent.params for i in batch]
     assert sorted(asked) == list(range(len(MAV_PARAM_NAMES))) and all(len(b) <= 8 for b in agent.params)
     assert all(MAV_PARAM_NAMES[i].endswith("_OPTION") for i in asked[:16]), "which switch is ARM comes first"
     rt._ask_params()
-    assert len(agent.params) == 5, "the whole list read: a pause"
+    assert len(agent.params) == 6, "the whole list read: a pause"
     rt.setExternal(True)
     assert not rt._params.isActive(), "a configurator talks to the controller: no questions of ours"
     rt.setActive(False)
