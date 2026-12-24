@@ -18,7 +18,7 @@ AUX8_LOW = [{"channel": 11, "name": "ARM", "kind": "arm", "block": True, "armUs"
 def flight(tmp_path, armed=False, switches=AUX1, channels=(1500, 1500, 1000, 1500, UP), **kw):
     agent, shell, sock, telemetry, actions = make(tmp_path, armed=armed, auto=True, **kw)
     actions.channels = list(channels)
-    telemetry.telemetry = {"armed": armed} | ({} if switches is None else {"fcSwitches": switches})
+    telemetry.telemetry = {"armed": armed, "fcFailsafe": "ok"} | ({} if switches is None else {"fcSwitches": switches})
     agent._ensure()
     agent._status = {"switchable": True, "state": "idle"}
     agent._status_at = time.monotonic()
@@ -201,7 +201,7 @@ def reentered(tmp_path, armed):
             agent._status_at = time.monotonic()
             agent._ask_status()
     actions.channels[4] = UP
-    telemetry.telemetry = {"armed": armed}
+    telemetry.telemetry = {"armed": armed, "fcFailsafe": "ok"}
     agent._devices.activeId = "cam"
     agent._active_changed()
     return agent, sock, telemetry, actions

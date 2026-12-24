@@ -20,7 +20,7 @@ if __package__ in (None, ""):
 
 from virtual_camera import drones, e2e
 
-MSP_FC_VARIANT, MSP_FC_VERSION = 2, 3
+MSP_FC_VARIANT, MSP_FC_VERSION, MSP_MODE_RANGES = 2, 3, 34
 
 
 def run(host, drone, log=print) -> bool:
@@ -321,10 +321,40 @@ def run_shows(t, profile, scan, telemetry):
 
 
 def run_control(t, agent, fc, ask_status, profile):
-    """HOOK for the control session («fix-flight», audit 2.1.48: no other-drone profile asserts control, ARM, the
-    switches, the arm hold, the channels or the failsafe). Called for every profile with a flight controller, after its
-    data came through the agent; ``profile["control"]`` (drones.py) is where its expectations go. Nothing is asserted
-    here on purpose: this file's owner of the «shows» checks does not write the control ones."""
+    """What the controls must do on this drone (``profile["control"]``, drones.py), after its data came through the
+    agent. So far one thing: the station asks the controller through the real agent whether it would notice that the
+    control frames stopped (fc_failsafe) and says it where it would not. The loss itself is not played: the virtual
+    controllers have no failsafe code."""
+    want = profile.get("control")
+    if want is None:
+        return None
+    import fc_failsafe
+    from fc_switches import MAV_PARAM_NAMES
+
+    mavlink = fc.link["protocol"] == "MAVLink"
+    got = bytearray()
+
+    def verdict():
+        if mavlink:
+            agent.fc_ask_params([MAV_PARAM_NAMES.index(name) for name in fc_failsafe.PARAMS])
+        else:
+            for question in (MSP_MODE_RANGES, MSP_FC_VARIANT, MSP_FC_VERSION):
+                agent.fc_ask(question)
+        ask_status()
+        return (mavlink_telemetry if mavlink else msp_telemetry)(bytes(got)).get("fcFailsafe")
+
+    agent.fc_start(got.extend)
+    try:
+        t.wait(lambda: verdict() == want["failsafe"], 10, 0.5)
+        found = verdict()
+    finally:
+        agent.fc_stop()
+        ask_status()
+    t.check(
+        f"чи помітить польотник втрату зв’язку: {want['failsafe']}",
+        found == want["failsafe"],
+        (found, fc_failsafe.line(found, on=False)),
+    )
     return None
 
 

@@ -1,0 +1,242 @@
+"""The controls over IP come on only when the flight controller would notice that the control frames stopped: its own
+failsafe is the only one there is (no IP failsafe on the camera). What each firmware does is in fc_failsafe.py, with the
+source it was read in. Never in flight, never with the armed state unknown, never at a handover."""
+
+import pytest
+
+import camera_agent as ca
+import fc_failsafe as ff
+from fc_switches import MAV_PARAM_NAMES
+from msp_runtime import MSP_FC_VARIANT, MSP_FC_VERSION, MSP_MODE_RANGES, MSP_STATUS, MspRuntime
+from test_control_off import flight, frames
+from test_msp_runtime import response_v1
+
+ARM = bytes((0, 0, 32, 48))
+OVERRIDE = bytes((50, 3, 32, 48))
+OVERRIDE_ALWAYS = bytes((50, 0, 0, 48))  # 900–2100 µs: on whatever the switch says
+OVERRIDE_LINKED = bytes((50, 0, 0, 0))  # no range of its own: a mode linked to another one looks like this
+EMPTY = bytes(4)
+
+
+# --- what each controller does ---------------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "variant, version, ranges, verdict",
+    [
+        ("BTFL", "4.5.5", ARM + OVERRIDE, ff.MSP_OVERRIDE),
+        ("BTFL", "25.12.5", ARM + OVERRIDE + EMPTY, ff.MSP_OVERRIDE),
+        ("BTFL", "25.12.5", ARM + OVERRIDE_ALWAYS, ff.MSP_OVERRIDE),
+        ("BTFL", "", ARM + OVERRIDE, ff.MSP_OVERRIDE),
+        ("BTFL", "26.6.1", ARM + OVERRIDE, ff.OK),
+        ("BTFL", "26.12.2", ARM + OVERRIDE, ff.OK),
+        ("BTFL", "26.6.0", ARM + OVERRIDE, ff.MSP_OVERRIDE),
+        ("BTFL", "4.5.5", ARM + EMPTY, ff.OK),
+        ("BTFL", "4.5.5", ARM + OVERRIDE_LINKED, ff.UNKNOWN),
+        ("BTFL", "26.6.1", ARM + OVERRIDE_LINKED, ff.OK),
+        ("INAV", "8.0.1", ARM + OVERRIDE, ff.OK),
+        ("EMUF", "0.4.3", ARM + OVERRIDE, ff.UNKNOWN),
+        ("EMUF", "0.4.3", ARM, ff.OK),
+        ("", "", ARM + OVERRIDE, None),
+        ("BTFL", "4.5.5", None, None),
+    ],
+)
+def test_msp_controllers(variant, version, ranges, verdict):
+    assert ff.msp_failsafe(variant, version, ranges) == verdict
+
+
+@pytest.mark.parametrize(
+    "autopilot, params, verdict",
+    [
+        ("ARDUPILOTMEGA", {"FS_THR_ENABLE": 0}, ff.FS_THR),
+        ("ARDUPILOTMEGA", {"FS_THR_ENABLE": 1}, ff.OK),
+        ("ARDUPILOTMEGA", {"FS_THR_ENABLE": 7}, ff.OK),
+        ("ARDUPILOTMEGA", {"THR_FAILSAFE": 0}, ff.THR_FAILSAFE),
+        ("ARDUPILOTMEGA", {"THR_FAILSAFE": 1}, ff.OK),
+        ("ARDUPILOTMEGA", {"THR_FAILSAFE": 2}, ff.THR_FAILSAFE),
+        ("ARDUPILOTMEGA", {"RC7_OPTION": 153}, None),
+        ("PX4", {}, ff.OK),
+        ("GENERIC", {}, ff.UNKNOWN),
+        (None, {}, None),
+    ],
+)
+def test_mavlink_controllers(autopilot, params, verdict):
+    assert ff.mavlink_failsafe(autopilot, params) == verdict
+
+
+def test_the_msp_reader_tells_it_and_asks_the_version_only_when_it_matters():
+    runtime = MspRuntime()
+    runtime.start_polling()
+    assert runtime.telemetry["fcFailsafe"] is None, "nothing read yet"
+    runtime.feed(response_v1(MSP_MODE_RANGES, ARM + OVERRIDE))
+    runtime.feed(response_v1(MSP_FC_VARIANT, b"BTFL"))
+    assert runtime.telemetry["fcFailsafe"] == ff.MSP_OVERRIDE
+    assert [runtime.next_question() for _ in range(2)] == [MSP_STATUS, MSP_FC_VERSION], "asked first, not after 14 s"
+    runtime.feed(response_v1(MSP_FC_VERSION, bytes((26, 6, 1))))
+    assert runtime.telemetry["fcFailsafe"] == ff.OK
+    runtime.start_polling(same_controller=False)
+    assert runtime.telemetry["fcFailsafe"] is None, "another drone: nothing of the last one"
+
+
+def test_an_msp_controller_without_the_question_is_not_known():
+    runtime = MspRuntime()
+    refused = bytearray(response_v1(MSP_MODE_RANGES, b""))
+    refused[2] = ord("!")
+    runtime.feed(bytes(refused))
+    assert runtime.telemetry["fcFailsafe"] == ff.UNKNOWN
+
+
+def test_the_mavlink_reader_tells_it_and_forgets_it_with_the_drone():
+    from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+    from mavlink_runtime import MavlinkWorker
+
+    worker, out = MavlinkWorker("udp:0", 0), []
+    worker.telemetry.connect(out.append)
+    mav = mavlink.MAVLink(None, srcSystem=1, srcComponent=1)
+
+    def say(message):
+        message.pack(mav)
+        worker._handle(message)
+        return out[-1]["fcFailsafe"]
+
+    assert say(mavlink.MAVLink_heartbeat_message(2, 3, 81, 0, 3, 3)) is None
+    assert say(mavlink.MAVLink_param_value_message(b"FS_THR_ENABLE", 0.0, 2, 900, 0)) == ff.FS_THR
+    assert say(mavlink.MAVLink_param_value_message(b"FS_THR_ENABLE", 1.0, 2, 900, 0)) == ff.OK, "set in the controller"
+    worker.forget_controller()
+    assert worker._snapshot()["fcFailsafe"] is None
+
+
+def test_the_new_parameters_are_the_last_of_the_list():
+    """An index is what the station and the agent agree on: the ones of an older agent never move."""
+    assert MAV_PARAM_NAMES[-2:] == ("FS_THR_ENABLE", "THR_FAILSAFE") and MAV_PARAM_NAMES.index("RC16_REVERSED") == 37
+
+
+# --- the controls ----------------------------------------------------------------------------------------------------
+def ground(tmp_path, verdict, protocol="MSP", rc=None, armed=False):
+    """The flight screen open, the ARM switch down; ``verdict`` as the readers tell it."""
+    agent, sock, telemetry, actions = flight(tmp_path, armed=armed, protocol=protocol)
+    actions.channels[4] = 1000
+    telemetry.telemetry.update({"fcFailsafe": verdict, "fcSwitchesKnown": True})
+    if rc:
+        link = dict(agent._fc_link._link(), rc=rc)
+        agent._fc_link._link = lambda *_: link
+    return agent, sock, telemetry
+
+
+@pytest.mark.parametrize(
+    "verdict, protocol, name",
+    [
+        (ff.MSP_OVERRIDE, "MSP", "MSP OVERRIDE"),
+        (ff.FS_THR, "MAVLink", "FS_THR_ENABLE"),
+        (ff.THR_FAILSAFE, "MAVLink", "THR_FAILSAFE"),
+    ],
+)
+def test_no_controls_on_the_ground_until_it_is_changed_in_the_controller(tmp_path, verdict, protocol, name):
+    agent, sock, telemetry = ground(tmp_path, verdict, protocol)
+    agent._ask_status()
+    assert not agent.enabled and not frames(sock)
+    off = agent.controlOff
+    assert off["level"] == "bad" and name in off["todo"] and len(off["brief"]) <= 26
+    assert name in agent.blockReason and agent.state["level"] == "bad"
+    agent.setEnabled(True)
+    assert not agent.enabled and name in agent.message, "nor by hand"
+    telemetry.telemetry["fcFailsafe"] = ff.OK
+    agent._auto_next, agent._held_off = 0.0, False
+    agent._ask_status()
+    assert agent.enabled and agent.controlOff == {}, "changed in the controller: they come by themselves"
+
+
+def test_the_channels_to_a_crsf_input_are_a_receiver_betaflight_misses(tmp_path):
+    rc = {"port": "/dev/ttyS4", "baud": 420000, "protocol": "CRSF"}
+    agent, *_ = ground(tmp_path, ff.MSP_OVERRIDE, rc=rc)
+    agent._ask_status()
+    assert agent.enabled and agent.controlOff == {}
+
+
+def test_ardupilot_without_a_failsafe_keeps_the_sticks_of_a_crsf_input_too(tmp_path):
+    rc = {"port": "/dev/ttyS4", "baud": 420000, "protocol": "CRSF"}
+    agent, *_ = ground(tmp_path, ff.FS_THR, protocol="MAVLink", rc=rc)
+    agent._ask_status()
+    assert not agent.enabled
+
+
+def test_not_read_yet_is_waited_for_and_then_said_in_amber(tmp_path):
+    """An older agent in the camera refuses the new parameters, a controller may never answer: the controls it has today
+    stay, and nobody is told that all is well."""
+    agent, _, telemetry = ground(tmp_path, None, protocol="MAVLink")
+    agent._map_wait_s = ca.ARM_MAP_WAIT_S
+    agent._ask_status()
+    assert not agent.enabled and agent.controlOff["level"] == "unknown"
+    camera, since = agent._ground_at
+    agent._ground_at = (camera, since - ca.ARM_MAP_WAIT_S - 1)
+    agent._ask_status()
+    assert agent.enabled
+    assert agent.controlOff["level"] == "warn" and len(agent.controlOff["brief"]) <= 26
+    telemetry.telemetry["armed"] = True
+    assert agent.controlOff == {}, "nothing of it over a flight"
+
+
+def test_a_controller_known_to_be_unknown_gets_the_controls_at_once_and_the_amber_line(tmp_path):
+    agent, *_ = ground(tmp_path, ff.UNKNOWN)
+    agent._map_wait_s = ca.ARM_MAP_WAIT_S
+    agent._ask_status()
+    assert agent.enabled and agent.controlOff["level"] == "warn"
+
+
+@pytest.mark.parametrize("armed", [True, None])
+def test_controls_that_are_on_never_go_off_for_it(tmp_path, armed):
+    agent, sock, telemetry = ground(tmp_path, ff.OK, protocol="MAVLink")
+    agent._ask_status()
+    assert agent.enabled
+    telemetry.telemetry.update({"fcFailsafe": ff.FS_THR, "armed": armed})
+    before = len(frames(sock))
+    for _ in range(3):
+        agent._auto_next = 0.0
+        agent._ask_status()
+        agent._send()
+    assert agent.enabled and len(frames(sock)) > before and agent.controlOff == {}
+    telemetry.telemetry["armed"] = False
+    agent._ask_status()
+    assert agent.enabled and agent.controlOff["level"] == "bad", "landed: said, still not switched off"
+    assert "вимкнено:" not in agent.controlOff["text"]
+
+
+def test_the_message_line_follows_what_is_learned(tmp_path):
+    """Not known (amber) and then read as off (red): the line over the video changes, once per change in the journal."""
+    from control_notice import ControlNotice
+
+    agent, _, telemetry = ground(tmp_path, ff.UNKNOWN, protocol="MAVLink")
+    told = []
+    notice = ControlNotice(agent, lambda: "", record=lambda level, text: told.append(level), timer=False)
+    agent._ask_status()
+    notice.tick()
+    assert notice.message["level"] == "warn"
+    telemetry.telemetry["fcFailsafe"] = ff.FS_THR
+    for _ in range(3):
+        notice.tick()
+    assert notice.message["level"] == "bad" and "FS_THR_ENABLE" in notice.message["detail"]
+    assert [level for level in told if level != "info"] == ["warning", "error"]
+
+
+@pytest.mark.parametrize("armed", [True, None])
+def test_in_flight_or_not_known_the_reason_is_never_this_one(tmp_path, armed):
+    agent, *_ = ground(tmp_path, ff.FS_THR, protocol="MAVLink", armed=armed)
+    assert "FS_THR_ENABLE" not in agent.auto_reason() and agent.controlOff == {}
+
+
+def test_another_cameras_controller_is_not_taken_for_this_one(tmp_path):
+    agent, *_ = ground(tmp_path, ff.FS_THR, protocol="MAVLink")
+    agent._fc_link.stream_device = "the last one"
+    agent._ask_status()
+    assert agent.enabled and agent.controlOff["level"] == "warn", "not read for this drone"
+
+
+@pytest.mark.parametrize("armed", [True, None])
+def test_the_new_pilot_of_a_flying_drone_gets_the_controls_whatever_the_controller_has(tmp_path, armed):
+    from test_control_handover import World, station
+
+    a, *_ = station(tmp_path, World(), "ПК А", b"a" * 32, 0x11)
+    a._telemetry.telemetry = {"armed": armed, "fcFailsafe": ff.FS_THR, "rcChannels": list(a._actions.channels)}
+    assert "FS_THR" not in a._ready_to_steer()
+    a._reader = True
+    a._become_pilot()
+    assert a.enabled

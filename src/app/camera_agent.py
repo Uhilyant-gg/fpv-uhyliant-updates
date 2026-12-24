@@ -70,6 +70,7 @@ import arm_block
 import camera_journal
 import camera_pace
 import fc_advice
+import fc_failsafe
 from PySide6.QtCore import Property, QObject, QSocketNotifier, Qt, QTimer, Signal, Slot
 import fine_timer
 import fc_link as fc_link_mod
@@ -1168,6 +1169,7 @@ class CameraAgent(QObject):
             # start and every «Вийти» (bench 2.1.46, row 6; 2.1.45, bug 6 was the same with the controls still «on»).
             return {"text": HOME_OFF, "level": "off"}
         stops = ("порт польотника заповільний", ARM_UP_REASON, CRSF_ONLY_REASON)
+        stops += tuple(why for why, _, _ in fc_failsafe.WHY.values())
         bad = bad or (reason.startswith(stops) and self._flown())
         return {"text": reason or "вмикаю…", "level": "bad" if bad else "warn"}
 
@@ -1485,9 +1487,11 @@ class CameraAgent(QObject):
         if self._reader or not self._flown() or getattr(self._actions, "via", "") != "script":
             return {}
         telemetry = getattr(self._telemetry, "telemetry", None) or {}
-        if self._enabled and not self._arm_look:
-            return dict(CONTROL_NOT_TAKEN, todo=self.fixHint) if self.takes is False else {}
         armed = telemetry.get("armed")
+        if self._enabled and not self._arm_look:
+            if self.takes is False:
+                return dict(CONTROL_NOT_TAKEN, todo=self.fixHint)
+            return fc_failsafe.line(self._fc_notices(telemetry), on=True) if armed is False else {}
         if armed is None and self._arm_look and self._arm_ground:
             armed = False  # held after a camera restart: said at once, not only when the controller's data are back
         if armed is False and self._was_reader == self._device and self._session:
@@ -1505,6 +1509,11 @@ class CameraAgent(QObject):
                 return dict(CONTROL_ARM_UP)
             if not self._enabled and self._session and rc_of(self._fc_link_now()) and self._map_waits(telemetry):
                 return dict(CONTROL_MAP_WAIT)
+        if armed is False and off and rc_of(self._fc_link_now()):
+            verdict = self._fc_notices(telemetry)
+            if verdict is None and self._ground_waits():
+                return dict(fc_failsafe.WAIT_LINE)
+            return fc_failsafe.line(verdict, on=False)
         return {}
 
     @Property("QVariantMap", notify=changed)
@@ -1587,6 +1596,11 @@ class CameraAgent(QObject):
             return ARM_UP_REASON
         if self._map_waits(telemetry):
             return "чекаю, які тумблери налаштовано в польотнику"
+        verdict = self._fc_notices(telemetry)  # last: only here the drone is known to stand disarmed
+        if fc_failsafe.reason(verdict):
+            return fc_failsafe.reason(verdict)
+        if verdict is None and self._ground_waits():
+            return fc_failsafe.WAIT_REASON
         if not self._session:
             return "запускаю агента камери…"
         if not self._flown():
@@ -1665,6 +1679,22 @@ class CameraAgent(QObject):
             return False
         if str((self._fc_link_now() or {}).get("protocol") or "").upper() not in SWITCH_MAP_PROTOCOLS:
             return False  # CRSF telemetry never names them: nothing to wait for
+        return self._ground_waits()
+
+    def _fc_notices(self, telemetry):
+        """Would this camera's controller notice that the frames stopped (fc_failsafe)? None = not read (yet)."""
+        source = getattr(self._fc_link, "stream_device", None)
+        if source is not None and source != self._device:
+            return None  # the last camera's controller
+        verdict = telemetry.get("fcFailsafe")
+        rc = rc_of(self._fc_link_now())
+        data = str((fc_conf(self._fc_link_now()) or {}).get("protocol") or "").upper()
+        if data != "MAVLINK" and rc and rc["protocol"].upper() != "MSP":
+            return fc_failsafe.OK  # its CRSF input: a receiver that fell silent, whatever the MSP modes are
+        return verdict
+
+    def _ground_waits(self) -> bool:
+        """The controller's settings are still waited for: ≤ ARM_MAP_WAIT_S since it said «disarmed»."""
         if self._ground_at[0] != self._device:
             self._ground_at = (self._device, time.monotonic())
         return time.monotonic() - self._ground_at[1] < self._map_wait_s
@@ -1704,6 +1734,10 @@ class CameraAgent(QObject):
             return
         if on and self._arm_switch_on():
             self._refuse("Опустіть тумблер ARM на пульті: з увімкненим ARM керування не вмикається.")
+            return
+        hole = fc_failsafe.reason(self._fc_notices(getattr(self._telemetry, "telemetry", None) or {})) if on else ""
+        if hole:
+            self._refuse(hole[0].upper() + hole[1:] + ".")
             return
         if not on:
             if self._live and self._session:
