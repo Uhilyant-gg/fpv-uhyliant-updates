@@ -145,6 +145,8 @@ class GroupRuntime(QObject):
         # nothing is left queued for an object that is gone (a crash at the next event loop on Linux, 2026-12-07).
         self._wg_soon = self._one_shot(0, self._update_wg_timer)
         self._wg_first = self._one_shot(2000, self._wg_check)
+        self._sync_soon = self._one_shot(0, self.syncNow)
+        self._keys_again = self._one_shot(KEYS_AGAIN_MS, self.start)
         self._report.connect(self._on_report)
         self._created.connect(self._on_created)
         self._joined.connect(self._on_joined)
@@ -570,7 +572,7 @@ class GroupRuntime(QObject):
             if not self._state.ready and self._state.sealed.unread:
                 # Credential Manager did not answer (audit 2.1.48, S18): the group is there, its keys are read again.
                 self._status, self._message = 'failed', 'Windows ще не віддала ключі групи. Станція пробує ще раз.'
-                QTimer.singleShot(KEYS_AGAIN_MS, self.start)
+                self._keys_again.start()
             elif self._state.ready:
                 # «Назва цієї станції» changed here: the group's list of stations shows it at once.
                 if self._state.set_station_name(self._state.node_id, self._account.stationName)[0] == 200:
@@ -589,7 +591,7 @@ class GroupRuntime(QObject):
                 if self._status != 'approved':
                     self._status, self._message = 'approved', 'Ви в групі «' + server.get('name', '') + '»'
                 if self._account.stationName != self._name_sent:  # a new station name goes to the group at once
-                    QTimer.singleShot(0, self.syncNow)
+                    self._sync_soon.start()
             elif self._join is None and server.get('requestId') and server.get('status') == 'pending':
                 self._start_join(self._account.activeId, server, '')
             elif (
@@ -839,7 +841,7 @@ class GroupRuntime(QObject):
         if self._sync is None or not self._in_group() or self._sync.removed.get(camera_id):
             return  # (a camera another station removed is known already: GroupSync.drop)
         self._sync.removed.set(camera_id, ASK)
-        QTimer.singleShot(0, self.syncNow)
+        self._sync_soon.start()
 
     def flown_by(self, camera_id) -> str:
         """Who of the group flies this camera now ('' nobody known): it is never deleted under them."""

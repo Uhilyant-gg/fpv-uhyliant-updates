@@ -303,6 +303,13 @@ class Devices(QObject):
             key=lambda item: -int((item.get('archiveInfo') or {}).get('at') or item.get('archivedAt') or 0),
         )
 
+    @Slot(result='QVariantList')
+    def archivedList(self):
+        """archivedItems for a window that goes through all of it. QML reads a list PROPERTY of Python again, whole, for
+        every element taken from it: one letter in the archive's search made 200 lists of 200 cameras (0.7-1.2 s of a
+        standing screen, 2026-12-24). A method's answer is read once."""
+        return self.archivedItems
+
     @Property(int, notify=changed)
     def pendingCount(self):
         return sum(item.get('onboardingState') != 'ready' and not item.get('archived') for item in self._items)

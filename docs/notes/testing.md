@@ -305,7 +305,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   files of `json_store.KEPT` have a second copy (`<name>.copy`, the SAME content flushed to the disk by a worker, so a deleted
   account or key is gone from both; damaged = kept as `.damaged-<time>` + the copy + one message); a failed read of Credential
   Manager is «unread», never «no keys»; `gui_offload` gives up a job after 180 s and goes on; `closing_notice.py` shows a window
-  when closing takes over 1 s. A real power cut and a real sleeping Credential Manager were not tried, only simulated. The short CI path measured 3 min 32 s.
+  when closing takes over 1 s. Found on the way: the archive's search stood the screen for 0.7-1.2 s with 200 cameras (QML reads
+  a list property of Python again for every element; `devices.archivedList`), and two `QTimer.singleShot(…, self.syncNow)` of the
+  group outlived it (now its own timers; other modules still have such calls). A real power cut and a real sleeping Credential Manager were not tried, only simulated. The short CI path measured 3 min 32 s.
   DRONE CHECKS OF 2.1.49 (page «Тести 2.1.49»): 40 min of a still detailed scene with the bitrate read from the black box and
   `/tmp/uhrate` on the camera (is the collapse gone with the 1 s rate window?); three camera restarts with the USB thermal
   camera (ON THE GROUND only: the USB controller is restarted by vendor code, read `dmesg`); 10 power cuts 3-15 s after power-on;
