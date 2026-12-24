@@ -170,8 +170,8 @@ assert not dialog.findChildren(QObject, 'cameraPicture'), '«Картинка» 
 assert visible('cameraHealth') and item('cameraHealth').property('text') == 'На зв’язку · відео по локальній мережі · 60 к/с'
 assert watched == ['c1'], 'the open ⚙ has the agent started for its camera (2.1.13: all «—» on the home screen)'
 if SILENT:
-    # The agent is silent: amber «Агент не відповідає» + «Перезапустити агент» instead of «—» tiles (2.1.40).
-    assert visible('cameraAgentSilent') and item('cameraAgentSilent').property('title') == 'Агент не відповідає'
+    # The agent is silent: amber «Прошивка камери не відповідає» + «Перезапустити службу камери» instead of «—» tiles (2.1.40).
+    assert visible('cameraAgentSilent') and item('cameraAgentSilent').property('title') == 'Прошивка камери не відповідає'
     assert not [o for o in walk(dialog.property('contentItem'), []) if o.objectName() in ('cameraNumber-temp', 'cameraNumber-cpu', 'cameraNumber-uptime')]
     assert visible('cameraNumber-flash')
     assert not dialog.findChildren(QObject, 'cameraNumbersReason') or not visible('cameraNumbersReason')

@@ -163,6 +163,13 @@ emit(props['armBlock'], reason='', zone='')
 settle()
 assert told() == 'Усе працює', told()
 assert red_texts() == ['● REC'], red_texts()  # buttons' own red, always
+# Another alert in the line does not hide that the controller's data are missing; a telemetry alert says it itself.
+bar.setProperty('telemetry', {'connected': False}); settle()
+for _code, _hidden in (('cell-voltage-low', False), ('telemetry-lost', True)):
+    emit(alerts, active=True, level='critical', text=_code, alerts=[{'code': _code, 'level': 'critical', 'text': _code}]); settle()
+    assert (('warn', 'Відео є, даних польотника немає') not in lines()) is _hidden, (_code, lines())
+emit(alerts, active=False, level='warning', text='', alerts=[])
+bar.setProperty('telemetry', tele); settle(); good()
 
 # The cause decides the place (owner 2026-12-23, bench 2.1.50: he switched his radio off and the red went to «Зв’язок»):
 # this PC's radio is hardware. One red place: the message names the radio, «Обладнання» is red, «Зв’язок» stays green.
@@ -229,6 +236,31 @@ for width in (1000, 1366, 1920):
     win.resize(width, 60); bar.setProperty('width', width); settle()
     last = part('flightBarHide')
     assert last.mapToScene(QPointF(last.property('width'), 0)).x() <= width + 0.5, width
+# A narrow window (1366 at 150 %) gives the message a line of its own under the bar; a wide one keeps it in the row.
+line = part('messageLine')
+for width, narrow in ((911, True), (1366, False), (911, True), (1920, False)):
+    win.resize(width, 100); bar.setProperty('width', width); settle()
+    assert bar.property('narrowMessage') is narrow, (width, line.property('width'))
+    assert (line.property('width') == width - 16) is narrow, (width, line.property('width'))
+    below = line.mapToItem(bar, QPointF(0, 0)).y() >= part('flightBarHide').mapToItem(bar, QPointF(0, part('flightBarHide').property('height'))).y()
+    assert below is narrow, (width, line.mapToItem(bar, QPointF(0, 0)).y())
+    assert bar.property('implicitHeight') == (76 if narrow else 50), bar.property('implicitHeight')
+# At a fixed width near the limit the height stays, whatever the row's items do.
+for width, height in ((1099, 76), (1101, 50)):
+    win.resize(width, 100); bar.setProperty('width', width)
+    seen = set()
+    for _text, _seen_fc, _lost in (('', True, False), ('Дуже довге попередження ' * 8, False, True), ('коротко', True, False)):
+        emit(alerts, active=bool(_text), level='critical', text=_text, telemetrySeen=_seen_fc,
+             alerts=[{'code': 'x', 'level': 'critical', 'text': _text}] if _text else [])
+        bar.setProperty('linkLost', _lost); bar.setProperty('linkFps', 0 if _lost else 30)
+        for _extra in (False, True):
+            emit(props['cameraAgent'], enabled=_extra)
+            settle()
+            seen.add((bar.property('implicitHeight'), round(part('messageSlot').property('width'))))
+    assert {h for h, _ in seen} == {height}, (width, seen)
+    print('SLOT', width, sorted({w for _, w in seen}))
+emit(alerts, active=False, level='warning', text='', alerts=[], telemetrySeen=True)
+bar.setProperty('linkLost', False); bar.setProperty('linkFps', 30); good()
 # Camera 2 (USB): sent video and stopped: told in the slot (owner 2026-12-23), never «Усе працює» over it.
 import time
 def second(fps):

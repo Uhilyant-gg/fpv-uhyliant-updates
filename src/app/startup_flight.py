@@ -490,6 +490,7 @@ def build(rt):
         )
     )
     camera_black_box.cameraEvent.connect(black_box.noteCamera)  # «камера зависла…» in «Підсумок польоту»
+    camera_black_box.cameraEvent.connect(flight_alerts.cameraEvent)  # «Камера перезапустилась сама»
     if getattr(rt, 'camera_pip', None) is not None:
         camera_black_box.cameraEvent.connect(rt.camera_pip.cameraEvent)  # back: camera 2 asked for again at once
         rt.second_camera.noted.connect(

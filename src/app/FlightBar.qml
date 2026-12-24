@@ -56,7 +56,13 @@ Rectangle {
  property color red: theme.bad
  // One stream: one line in a readable size (owner 2026-12-10); several: one smaller line each.
  readonly property int rowFont: streamRows.length > 1 ? 13 : 15
- implicitHeight: Math.max(46, streamRows.length * (rowFont + 6) + 8) + signalLine.height
+ // A narrow window (1366 at 150 %: 84 px for the message) gives the message a thin line of its own under the bar (owner
+ // 2026-12-24). Decided by the bar's own width alone, never by what the row holds at the moment (its items come, go and
+ // change their words in flight): the bar's height, and the video under it, stay put until the window itself changes.
+ // 1100: below it the row leaves the message less than about 200 px.
+ readonly property bool narrowMessage: width > 0 && width < 1100
+ readonly property int messageRowHeight: narrowMessage ? 26 : 0
+ implicitHeight: Math.max(46, streamRows.length * (rowFont + 6) + 8) + messageRowHeight + signalLine.height
  // The station's one judgement of the link (link_panel_runtime.py); {} = none yet.
  property var panel: typeof linkPanel !== "undefined" && linkPanel !== null ? linkPanel.state : ({})
  readonly property bool judged: panel.line !== undefined
@@ -157,7 +163,7 @@ Rectangle {
   var mine = [p.message].concat(p.other || []).filter(function (m) { return m && m.text })
   var why = told.filter(function (m) { return m.key === "link" })
   for (var i = 0; i < mine.length; i++)
-   out.push({key: "link" + i + mine[i].level, level: mine[i].level, detail: i === 0 && why.length ? [why[0].text, why[0].detail].filter(function (t) { return t }).join(". ") : (mine[i].detail || ""), text: mine[i].text})
+   out.push({key: "link" + i + mine[i].level, order: i === 0 && p.controlsRed === true ? 0 : 4, level: mine[i].level, detail: i === 0 && why.length ? [why[0].text, why[0].detail].filter(function (t) { return t }).join(". ") : (mine[i].detail || ""), text: mine[i].text})
   out = out.concat(ban)
   // Camera 2: one amber message, never red (the main video flies the drone); gone by itself with its picture.
   var second = root.secondLost !== "" ? root.secondLost : (root.secondSilent ? "Камера 2 не шле відео" : "")
@@ -168,7 +174,7 @@ Rectangle {
    var m = told[j]
    if (m.key === "link" || (root.linkRed && (m.key === "held" || m.key === "linkBack")) || (p.controlsRed === true && m.key === "control" && m.level === "bad")) continue
    if (m.key === "linkWarn") { if (!trouble) out.push(Object.assign({}, m, {level: "info"})); continue }
-   if (m.key === "flightAlert") telemetryTold = true
+   if (String(m.key).indexOf("flightAlert_telemetry-") === 0) telemetryTold = true
    out.push(m)
   }
   // The data of the flight controller missing over a good link; with no picture it is the same cause, said above.
@@ -209,7 +215,7 @@ Rectangle {
   if (root.sim || root.armBlocked === "" || root.armSameCause || root.armByDishOnly || root.armByRestart) return []
   return [{key: "arm", level: root.armHeldByStation ? "bad" : "warn",
     text: root.armText(),
-    detail: root.armHeldByStation ? "Станція тримає тумблер ARM вимкненим, поки причина не зникне; заармлений дрон вона не вимикає" : "Керування йде не через станцію: вона не може заборонити арм",
+    detail: root.armHeldByStation ? "Станція тримає тумблер ARM вимкненим, поки причина не зникне; увімкнені мотори вона не вимикає" : "Керування йде не через станцію: вона не може заборонити ARM",
     action: "Обладнання ›"}]
  }
  // The «Зв’язок» button (owner 2026-12-23): green all well, yellow a trouble that does not stop the flight, red
@@ -365,8 +371,9 @@ Rectangle {
  }
 
  RowLayout {
+  id: barRow
   anchors.fill: parent
-  anchors.bottomMargin: signalLine.height
+  anchors.bottomMargin: signalLine.height + root.messageRowHeight
   anchors.leftMargin: 8
   anchors.rightMargin: 8
   spacing: 2  // the room is the state bars’ and the message’s (owner 2026-12-24)
@@ -689,17 +696,15 @@ Rectangle {
    HoverHint { text: linkInfo.hint }
   }
   // ONE message (owner 2026-12-23): calm when all works, else what happens and what to do; the other ones on a click.
-  MessageLine {
-   id: messageLine
+  // The message's room in the row; the message itself is placed over it (or under the bar when the room is too small).
+  Item {
+   id: messageSlot; objectName: "messageSlot"
    Layout.fillWidth: true
    Layout.minimumWidth: 0
    Layout.preferredWidth: 0
    Layout.leftMargin: 3
    Layout.rightMargin: 3
-   Layout.alignment: Qt.AlignVCenter
-   calmText: root.judged && !root.sim ? "Усе працює" : ""
-   onActionRequested: function (key) { key === "arm" ? root.openHardware() : root.messageAction(key) }
-   items: root.lineItems()
+   Layout.fillHeight: true
   }
   // «Графіки потоків» (owner 2026-12-23): one click, as from the delay graph the bar had before.
   StateIcon {
@@ -746,7 +751,7 @@ Rectangle {
     onClicked: root.openStarlink()
     // The hint is a child of the block, not the block itself: its own properties are named through its id
     // (2.1.2: «ReferenceError: safety is not defined»).
-    HoverHint { text: (starlinkStatus.safety.blocked === true && starlinkStatus.safety.text ? starlinkStatus.safety.text + ": зліт заборонено. " : "") + "Starlink — " + starlinkStatus.value + ". Стан антени й якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
+    HoverHint { text: (starlinkStatus.safety.blocked === true && starlinkStatus.safety.text ? starlinkStatus.safety.text + ": ARM заборонено. " : "") + "Starlink — " + starlinkStatus.value + ". Стан антени й якість зв’язку за останню хвилину (100% — без втрат). Натисніть, щоб побачити графік і подробиці." }
    }
   }
   StateIcon {
@@ -758,7 +763,7 @@ Rectangle {
    level: root.hardwareLevel()
    value: root.hardwareValue()
    onClicked: root.openHardware()
-   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; заармлений дрон станція не вимикає." : " — керування йде не через станцію, вона не може заборонити арм.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
+   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; увімкнені мотори станція не вимикає." : " — керування йде не через станцію, вона не може заборонити ARM.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
   }
   Rectangle { visible: !root.sim; Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.
@@ -820,7 +825,7 @@ Rectangle {
    Accessible.name: "Вийти на головний"
    onClicked: root.leaveFlight()
    contentItem: Item { SidebarIcon { objectName: "flightBarLeaveIcon"; anchors.centerIn: parent; width: 20; height: 20; kind: "home"; color: theme.bad } }
-   HoverHint { text: root.sim ? "Вийти з налаштувань екрана на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо дрон заармлено або станція не знає, чи він заармлений, — спершу перепитає." }
+   HoverHint { text: root.sim ? "Вийти з налаштувань екрана на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо мотори увімкнено або станція не знає, чи увімкнені мотори, — спершу перепитає." }
   }
   BarButton {
    objectName: "flightBarScreen"
@@ -839,5 +844,16 @@ Rectangle {
    HoverHint {
     visible: !root.cleanScreen; text: "Чистий екран (H або F10): сховати верхню й бічну панелі — лишаються відео й OSD. Мишу до краю екрана — панелі з’являться." }
   }
+ }
+
+ MessageLine {
+  id: messageLine
+  x: root.narrowMessage ? 8 : barRow.x + messageSlot.x
+  width: root.narrowMessage ? root.width - 16 : messageSlot.width
+  height: root.narrowMessage ? root.messageRowHeight - 2 : implicitHeight
+  y: root.narrowMessage ? root.height - signalLine.height - root.messageRowHeight : (barRow.height - height) / 2
+  calmText: root.judged && !root.sim ? "Усе працює" : ""
+  onActionRequested: function (key) { key === "arm" ? root.openHardware() : root.messageAction(key) }
+  items: root.lineItems()
  }
 }

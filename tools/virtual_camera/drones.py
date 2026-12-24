@@ -16,8 +16,9 @@ BENCH_BETAFLIGHT = {"variant": "BTFL", "version": (4, 5, 1), "api": (1, 46), "bo
 # ("" = «не знайдено», with the reason), "cells" — where the battery's cell count comes from ("fc" / "" = no voltage),
 # "cannot" — the warning switches the station must mark «не спрацює» (the virtual MSP controllers answer only who
 # they are: no voltage, no flight mode, no position).
-# "control": what the controls and ARM must do on this drone. NOT written here: the control session («fix-flight»)
-# fills it and drone_e2e.run_control checks it; None = nothing asserted yet.
+# "control": what the controls and ARM must do on this drone (drone_e2e.run_control); None = nothing asserted. So far
+# "failsafe": fc_failsafe's answer to «would it notice that the control frames stopped».
+MODES = bytes((0, 0, 32, 48, 50, 3, 32, 48))  # MSP_MODE_RANGES: ARM on AUX1, MSP (RC) OVERRIDE on AUX4
 NO_DATA = ["showCellVoltage", "showFailsafe", "showFarFromHome"]
 PROFILES: dict[str, dict] = {
     "bench": {
@@ -42,26 +43,27 @@ PROFILES: dict[str, dict] = {
         "betaflight": None,
         "crsf": False,
         "usb": "",
+        "params": {"FS_THR_ENABLE": 0.0},
         "shows": {"fc": "ArduPilot", "cells": "fc", "cannot": []},
-        "control": None,
+        "control": {"failsafe": "fs-thr"},
     },
     "betaflight-old-uvc": {
         "text": "старіший Betaflight 4.3.2 (MSP API 1.44) з приймачем CRSF, USB-камера 2",
         "mavlink": False,
-        "betaflight": {"variant": "BTFL", "version": (4, 3, 2), "api": (1, 44), "board": "MTKS"},
+        "betaflight": {"variant": "BTFL", "version": (4, 3, 2), "api": (1, 44), "board": "MTKS", "ranges": MODES},
         "crsf": True,
         "usb": "yuyv",
         "shows": {"fc": "Betaflight 4.3.2", "cells": "", "cannot": NO_DATA},
-        "control": None,
+        "control": {"failsafe": "msp-override"},
     },
     "inav": {
         "text": "INAV 7.1 (MSP) без приймача на камері, камера 2 лише з MJPG (тепловізор)",
         "mavlink": False,
-        "betaflight": {"variant": "INAV", "version": (7, 1, 0), "api": (2, 5), "board": "SPRF"},
+        "betaflight": {"variant": "INAV", "version": (7, 1, 0), "api": (2, 5), "board": "SPRF", "ranges": MODES},
         "crsf": False,
         "usb": "mjpg",
         "shows": {"fc": "INAV 7.1.0", "cells": "", "cannot": NO_DATA},
-        "control": None,
+        "control": {"failsafe": "ok"},
     },
 }
 # What CI runs besides the bench drone's full e2e: every push to main all of them, a pull request one (drone_e2e.py).
@@ -74,6 +76,7 @@ def apply(camera, name: str) -> str:
     if profile is None:
         return "Профілі: " + ", ".join(PROFILES)
     camera.fc.plugged = profile["mavlink"]
+    camera.fc.params = dict(profile.get("params") or {"FS_THR_ENABLE": 1.0})
     camera.fc.line.set_baud(115200)
     bf = profile["betaflight"]
     camera.betaflight.plugged = bf is not None

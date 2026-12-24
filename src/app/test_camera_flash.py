@@ -4,6 +4,7 @@ against simulated hardware (nothing here is verified on a real camera yet)."""
 import io
 import socket
 import struct
+import sys
 import tarfile
 import zlib
 from pathlib import Path
@@ -53,21 +54,89 @@ def test_env_round_trip_and_crc():
     assert nl.parse_env(broken) == {}, "a wrong CRC is not trusted"
 
 
+# What a camera with Uhiles really has (E3822A, read from its chip 2026-12-24); U-Boot fills in the ${...} by «run setargs».
+UHILES_ENV = {
+    "baseaddr": "0x21000000",
+    "bootargs": "console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init "
+    "mtdparts=NOR_FLASH:256k(boot),64k(env),-(firmware) LX_MEM=${memlx} "
+    "mma_heap=mma_heap_name0,miu=0,sz=${memsz} cma=2M",
+    "bootcmd": "sf probe 0; setenv setargs setenv bootargs ${bootargs}; run setargs; "
+    "sf read ${baseaddr} ${kernaddr} ${kernsize}; bootm ${baseaddr}",
+    "bootdelay": "0",
+    "kernaddr": "0x50000",
+    "kernsize": "0x200000",
+    "memlx": "0xFFE0000",
+    "memsz": "0x9E9C000",
+    "rootaddr": "0x250000",
+    "rootmtd": "8192k",
+    "rootsize": "0x500000",
+    "soc": "ssc30kq",
+}
+UHILES_KERNEL = 0x1F6330  # v2.1.51
+
+
+def layout(kernel=UHILES_KERNEL, rootfs=0x4D9000, size=16 * MIB):
+    return nl.layout_for(size, b"k" * kernel, b"r" * rootfs)
+
+
+def test_a_camera_that_starts_uhiles_keeps_its_boot_settings_to_the_letter():
+    """Before 2026-12-24 «${memlx}» stayed and what fills it in was dropped: the kernel got no memory size."""
+    assert nl.boot_settings(UHILES_ENV, layout()) == UHILES_ENV
+
+
+def test_the_settings_an_older_station_broke_are_mended():
+    broken = dict(
+        UHILES_ENV,
+        bootargs="console=ttyS0,115200 panic=20 root=/dev/mtdblock3 init=/init mtdparts=NOR_FLASH:256k(boot),64k(env),"
+        "3072k(kernel),10240k(rootfs),-(rootfs_data) LX_MEM=${memlx} mma_heap=mma_heap_name0,miu=0,sz=${memsz}",
+        bootcmd="sf probe 0; sf read 0x21000000 0x50000 0x300000; bootm 0x21000000",
+        kernsize="0x300000",
+        rootaddr="0x350000",
+    )
+    new = nl.boot_settings(broken, layout())
+    assert {k: new[k] for k in ("bootargs", "bootcmd", "kernsize", "rootaddr")} == {
+        k: UHILES_ENV[k] for k in ("bootargs", "bootcmd", "kernsize", "rootaddr")
+    }
+
+
 def test_boot_settings_keep_the_cameras_memory_split():
-    new = nl.boot_settings(ENV, nl.layout_for(16 * MIB))
+    new = nl.boot_settings(ENV, layout())
     assert "LX_MEM=0x7f00000" in new["bootargs"] and "mma_heap=mma_heap_name0,miu=0,sz=0x1C00000" in new["bootargs"]
-    assert "3072k(kernel),10240k(rootfs)" in new["bootargs"] and new["baudrate"] == "115200"
-    assert new["bootcmd"].startswith("sf probe 0; sf read 0x21000000 0x50000 0x300000")
+    assert "mtdparts=NOR_FLASH:256k(boot),64k(env),-(firmware) " in new["bootargs"] and new["baudrate"] == "115200"
+    assert new["bootcmd"] == "sf probe 0; sf read ${baseaddr} ${kernaddr} ${kernsize}; bootm ${baseaddr}"
+    assert (new["baseaddr"], new["kernaddr"], new["kernsize"]) == ("0x21000000", "0x50000", "0x200000")
+    assert (
+        "cma=2M" in new["bootargs"]
+        and "cma=8M" in nl.boot_settings(dict(ENV, bootargs=ENV["bootargs"] + " cma=8M"), layout())["bootargs"]
+    ), "the camera's own, else what Uhiles runs with everywhere"
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"bootargs": "console=ttyS0"},
+        {"bootargs": "LX_MEM=${memlx} mma_heap=x,sz=1"},  # nobody says how much ${memlx} is
+        dict(UHILES_ENV, memsz=""),
+        dict(UHILES_ENV, memlx="${memlx}"),
+    ],
+)
+def test_an_unknown_memory_size_stops_before_anything_is_written(env):
     with pytest.raises(FlashError, match="LX_MEM"):
-        nl.boot_settings({"bootargs": "console=ttyS0"}, nl.layout_for(8 * MIB))
+        nl.boot_settings(env, layout())
 
 
-def test_layouts_and_sizes():
-    assert nl.layout_for(8 * MIB).rootfs_addr == 0x250000 and nl.layout_for(32 * MIB).rootfs_addr == 0x350000
-    with pytest.raises(FlashError):
-        nl.layout_for(4 * MIB)
-    with pytest.raises(FlashError, match="Ядро"):
-        nl.check_fits(nl.layout_for(8 * MIB), b"k" * (0x200000 + 1), b"r")
+def test_the_parts_lie_where_the_kernel_looks_for_them():
+    """The kernel finds the system at the first 64 KiB border behind itself (split_layout.c), its settings behind it."""
+    for size in (8 * MIB, 16 * MIB, 32 * MIB):
+        at = layout(size=size)
+        assert (at.kernel_size, at.rootfs_addr, at.rootfs_size) == (0x200000, 0x250000, 0x4E0000)
+    assert layout(kernel=0x1F0000).rootfs_addr == 0x240000 and layout(kernel=0x1F0001).rootfs_addr == 0x250000
+    with pytest.raises(FlashError, match="замала"):
+        layout(size=4 * MIB)
+    with pytest.raises(FlashError, match="не вміщується"):
+        layout(rootfs=0x580000, size=8 * MIB)
+    with pytest.raises(FlashError, match="немає ядра"):
+        nl.layout_for(8 * MIB, b"", b"r")
 
 
 def test_compose_keeps_the_boot_loader_and_writes_openipc():
@@ -75,7 +144,8 @@ def test_compose_keeps_the_boot_loader_and_writes_openipc():
     kernel, rootfs = nl.unpack_firmware(package())
     image = nl.compose_image(chip, kernel, rootfs)
     assert image[: nl.BOOT_SIZE] == chip[: nl.BOOT_SIZE], "the camera's own boot loader stays"
-    assert image[0x50000 : 0x50000 + len(kernel)] == kernel and image[0x350000 : 0x350000 + len(rootfs)] == rootfs
+    assert image[0x50000 : 0x50000 + len(kernel)] == kernel and image[0xA0000 : 0xA0000 + len(rootfs)] == rootfs
+    assert set(image[0xA0000 + len(rootfs) :]) == {0xFF}, "no old settings behind the new system"
     env = nl.parse_env(image[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE])
     assert "LX_MEM=0x7f00000" in env["bootargs"]
     with pytest.raises(FlashError, match="прищепка"):
@@ -84,9 +154,12 @@ def test_compose_keeps_the_boot_loader_and_writes_openipc():
 
 def test_install_commands_check_every_part_twice():
     kernel, rootfs = b"k" * 1000, b"r" * 3000
-    steps = nl.install_commands(nl.layout_for(8 * MIB), "uImage.ssc30kq", kernel, "rootfs.squashfs.ssc30kq", rootfs)
+    steps = nl.install_commands(
+        nl.layout_for(8 * MIB, kernel, rootfs), "uImage.ssc30kq", kernel, "rootfs.squashfs.ssc30kq", rootfs
+    )
     commands = [c for c, _ in steps]
-    assert commands[0] == "tftpboot 0x21000000 uImage.ssc30kq" and "sf erase 0x250000 0x500000" in commands
+    assert commands[0] == "tftpboot 0x21000000 uImage.ssc30kq" and "sf erase 0x60000 0x10000" in commands
+    assert commands[-1] == "sf erase 0x70000 0x790000", "the old settings go: from behind the system to the end"
     crcs = [crc for _, crc in steps if crc is not None]
     assert crcs == [zlib.crc32(kernel)] * 2 + [zlib.crc32(rootfs)] * 2
 
@@ -264,14 +337,20 @@ class FakeCh341a:
                 i += 1
             elif op == ch341a.CMD_SPI_STREAM:
                 chunk = data[i + 1 : i + 32]
-                for b in ch341a.reverse(chunk):
-                    self.reply.append(ch341a.reverse(bytes([self._spi(b)]))[0])
+                if self.mosi[:1] == b"\x03" and len(self.mosi) >= 4:  # a long read: many bytes at once
+                    at = int.from_bytes(self.mosi[1:4], "big") + len(self.mosi) - 4
+                    self.mosi += chunk
+                    self.reply += ch341a.reverse(bytes(self.mem[at : at + len(chunk)]))
+                else:
+                    for b in ch341a.reverse(chunk):
+                        self.reply.append(ch341a.reverse(bytes([self._spi(b)]))[0])
                 i += 1 + len(chunk)
             else:
                 raise AssertionError(f"unknown command {op:#x}")
 
     def read(self, size):
-        out, self.reply = bytes(self.reply[:size]), self.reply[size:]
+        out = bytes(self.reply[:size])
+        del self.reply[:size]
         return out
 
     def close(self):
@@ -294,6 +373,113 @@ def test_an_unclipped_chip_is_refused():
     nor = ch341a.SpiNor(ch341a.Ch341aSpi(FakeCh341a(b"\xff" * MIB, jedec=0xFFFFFF)))
     with pytest.raises(FlashError, match="червоний провід"):
         nor.identify()
+
+
+# --- the programmer's Windows driver -----------------------------------------------------------------------------
+def usb_library(monkeypatch, error):
+    """pyusb with a CH341A plugged in, which answers set_configuration with this error."""
+    import types
+
+    class Device:
+        def set_configuration(self):
+            raise error
+
+    core = types.SimpleNamespace(find=lambda **_: Device(), USBError=type("USBError", (OSError,), {}))
+    usb = types.ModuleType("usb")
+    usb.core, usb.util = core, types.SimpleNamespace(dispose_resources=lambda dev: None)
+    for name, module in (("usb", usb), ("usb.core", core), ("usb.util", usb.util)):
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(ch341a, "windows_problem", lambda: None)
+
+
+class WchDll:
+    """WCH's CH341DLL with a chip behind it: 4004 bytes in one call and more it refuses, as the real one did."""
+
+    def __init__(self, chip, opens=True):
+        self.chip, self.opens = FakeCh341a(chip), opens
+
+    def CH341OpenDevice(self, _index):
+        return 1 if self.opens else -1
+
+    def CH341SetStream(self, _index, _mode):
+        return 1
+
+    def CH341CloseDevice(self, _index):
+        pass
+
+    def CH341StreamSPI4(self, _index, _select, size, buffer):
+        if size >= 4004:
+            return 0
+        self.chip.mosi = bytearray()
+        buffer.raw = bytes(self.chip._spi(b) for b in buffer.raw[:size])
+        self.chip._end()
+        return 1
+
+
+def wch_driver(monkeypatch, dll):
+    import ctypes
+
+    def load(name, *_args, **_kwargs):
+        if dll is None or "341" not in name:
+            raise OSError(name)
+        return dll
+
+    monkeypatch.setattr(ctypes, "WinDLL", load, raising=False)
+
+
+def test_a_programmer_without_a_driver_is_said_in_plain_words(monkeypatch):
+    usb_library(monkeypatch, NotImplementedError("Operation not supported or unimplemented on this platform"))
+    wch_driver(monkeypatch, None)
+    with pytest.raises(FlashError, match="не має для нього драйвера.*Поставити драйвер"):
+        ch341a.open_programmer()
+
+
+def test_wchs_driver_is_used_when_winusb_is_not_there_and_reads_the_chip(monkeypatch):
+    chip = factory_chip(8 * MIB)
+    usb_library(monkeypatch, NotImplementedError("Operation not supported or unimplemented on this platform"))
+    wch_driver(monkeypatch, WchDll(chip))
+    assert ch341a.SpiNor(ch341a.open_programmer()).read(0x3F000, 0x3000) == chip[0x3F000:0x42000]
+
+
+def test_a_driver_that_does_not_open_is_not_called_missing(monkeypatch):
+    usb_library(monkeypatch, NotImplementedError("no"))
+    wch_driver(monkeypatch, WchDll(b"", opens=False))
+    with pytest.raises(FlashError, match="Драйвер є, але програматор не відкривається"):
+        ch341a.open_programmer()
+
+
+def test_the_window_says_the_driver_is_missing_by_itself_and_goes_on_when_it_came(tmp_path, monkeypatch):
+    problem = [None]  # Windows' word: not plugged in; 28 = no driver; 0 = works
+    tries = []
+    monkeypatch.setattr(ch341a, "windows_problem", lambda: problem[0])
+    monkeypatch.setitem(sys.modules, "usb", None)
+
+    def programmer():
+        tries.append(1)
+        return ch341a.Ch341aSpi(FakeCh341a(factory_chip(8 * MIB)))
+
+    wiz = cf.CameraFlash(None, tmp_path, run_async=False, spi_open=programmer, ports=lambda: [])
+    wiz.begin("clip")
+    wiz.next()
+    wiz.confirmVoltage(True)
+    wiz.next()
+    wiz.refresh()
+    assert wiz.steps[wiz.step]["key"] == "driver" and not wiz.message, "nothing is plugged in yet"
+    problem[0] = 28
+    wiz.refresh()
+    said = []
+    wiz.changed.connect(lambda: said.append(wiz.message))
+    wiz.refresh()
+    assert wiz.driverMissing and wiz.message == ch341a.NO_DRIVER and not wiz.messageOk
+    assert not said and not tries, "said once: the text does not blink, the programmer is not opened in vain"
+    problem[0] = 0
+    wiz.refresh()
+    assert wiz.steps[wiz.step]["key"] == "clip" and len(tries) == 1, wiz.message
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own device list")
+def test_windows_is_asked_without_an_error():
+    assert ch341a.windows_problem() is None or ch341a.windows_problem() >= 0
 
 
 # --- the wizard ---------------------------------------------------------------------------------------------------
@@ -512,6 +698,8 @@ def test_the_console_stops_when_u_boot_names_another_chip():
         ({"soc": "ssc338q"}, "SSC338Q"),
         ({"soc": "ssc30kq", "sensor": "imx415"}, "IMX415"),
         ({"sensor": "gc4653"}, "GC4653"),
+        ({"soc": "ssc30kq", "sensor": "os04a10"}, "OS04A10"),
+        ({"sensor": "jxf37"}, "JXF37"),
     ],
 )
 def test_the_programmer_refuses_another_chip_or_sensor(tmp_path, named, said):
@@ -541,8 +729,17 @@ def test_the_programmer_refuses_another_chip_or_sensor(tmp_path, named, said):
     assert bytes(fake.mem) == bytes(chip)
 
 
-def test_the_console_stops_when_u_boot_names_another_sensor(tmp_path):
-    cam = FakeUboot(env={**ENV, "soc": "ssc30kq", "sensor": "imx415"})
+@pytest.mark.parametrize(
+    "named, said",
+    [
+        ({"soc": "ssc338q", "sensor": "imx335"}, "SSC338Q"),
+        ({"soc": "gk7205v300"}, "GK7205V300"),
+        ({"soc": "ssc30kq", "sensor": "imx415"}, "IMX415"),
+        ({"sensor": "os04a10"}, "OS04A10"),
+    ],
+)
+def test_the_console_stops_when_u_boot_names_another_chip_or_sensor(tmp_path, named, said):
+    cam = FakeUboot(env={**ENV, **named})
     ports = [{"name": "COM7", "label": "USB-SERIAL CH340 (COM7)"}]
     wiz = cf.CameraFlash(
         Acq(tmp_path), tmp_path / "b", ssh_key=Key(), run_async=False, serial_open=lambda name: cam, ports=lambda: ports
@@ -553,7 +750,14 @@ def test_the_console_stops_when_u_boot_names_another_sensor(tmp_path):
     wiz.refresh()
     wiz.next()
     wiz.next()
-    assert "IMX415" in wiz.message and not wiz.messageOk
+    assert said in wiz.message and not wiz.messageOk
+    assert wiz.steps[wiz.step]["key"] == "boot"
+    session = ConsoleSession([], {**ENV, **named})  # and the writing itself asks again, before the first command
+    late = console_wizard(tmp_path, session)
+    late._backup_path, late._env = "x", {**ENV, **named}
+    with pytest.raises(FlashError, match=said):
+        late._uart_flash()
+    assert not session.ran
     wiz.close()
 
 

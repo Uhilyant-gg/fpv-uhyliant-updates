@@ -30,8 +30,8 @@ Popup {
         }
         PlainText {
             objectName: "quitConfirmText"
-            text: quitConfirm.warning !== "" ? (quitConfirm.armed ? "Дрон заармлено. " : "Дрон може бути заармлено. ") + quitConfirm.warning
-                : quitConfirm.armed ? "Дрон заармлено. На станції зникнуть відео й телеметрія; керує ним не ця станція, тож на сам дрон це не вплине." : (connected ? "Відео й телеметрія на станції зупиняться. Запис і чорна скринька збережуться." : "Програму буде закрито.")
+            text: quitConfirm.warning !== "" ? (quitConfirm.armed ? "Мотори увімкнено. " : "Мотори можуть бути увімкнені. ") + quitConfirm.warning
+                : quitConfirm.armed ? "Мотори увімкнено. На станції зникнуть відео й дані польотника; керує ним не ця станція, тож на сам дрон це не вплине." : (connected ? "Відео й дані польотника на станції зупиняться. Запис і чорна скринька збережуться." : "Програму буде закрито.")
             color: quitConfirm.armed || quitConfirm.warning !== "" ? theme.bad : sub
             wrapMode: Text.Wrap
             Layout.fillWidth: true

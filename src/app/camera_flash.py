@@ -2,8 +2,9 @@
 SOIC-8 clip, step by step for someone who never did it. One step on the screen at a time; the station checks each
 step by itself and says plainly what to fix; it saves the camera's own firmware before writing anything.
 
-For now the SigmaStar SSC30KQ (with the IMX335) only. NOT verified on hardware yet: the console prompt and the
-memory split are read from the camera itself and the station stops when anything does not match.
+Only the models camera_models calls supported (for now the SigmaStar SSC30KQ with the IMX335). The programmer way is verified on a real camera (2026-12-24, WCH's
+driver); the USB-UART way is NOT: the console prompt and the memory split are read from the camera itself and the station
+stops when anything does not match.
 """
 
 from __future__ import annotations
@@ -16,10 +17,11 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+import camera_models
+import flash_copies
 import nor_layout as nl
 from nor_layout import FlashError
 
-PLATFORM, SENSOR = "ssc30kq", "imx335"
 BACKUP_BOOT_SIZE = 0x50000  # the boot loader and its settings: what the console can save in ~2 minutes
 
 UART_STEPS = [
@@ -75,14 +77,15 @@ UART_STEPS = [
     {
         "key": "flash",
         "title": "Прошивка",
-        "body": "Станція завантажує офіційну прошивку OpenIPC, передає її камері й записує; кожну частину "
-        "перевіряє двічі. Близько 5 хвилин. Не вимикайте камеру й комп’ютер.",
+        "body": "Станція завантажує прошивку Uhiles, передає її камері й записує; кожну частину перевіряє двічі. "
+        "Близько 5 хвилин. Не вимикайте камеру й комп’ютер.\n"
+        "Налаштування, ключі й група камери зітруться: станція підготує її заново.",
         "check": "auto",
     },
     {
         "key": "done",
         "title": "Готово",
-        "body": "Камера перезапускається з OpenIPC. Від’єднайте адаптер; камеру лишіть у тій самій мережі, що й "
+        "body": "Камера перезапускається з Uhiles. Від’єднайте адаптер; камеру лишіть у тій самій мережі, що й "
         "комп’ютер. Станція сама знайде її й додасть на головний екран (до 4 хвилин).",
         "check": "",
     },
@@ -110,7 +113,7 @@ CLIP_STEPS = [
         "key": "driver",
         "title": "Вставте програматор у USB",
         "body": "Станція сама побачить програматор. Перший раз Windows потрібен драйвер: натисніть «Поставити "
-        "драйвер», завантажте CH341PAR від WCH, запустіть SETUP і натисніть INSTALL. Потім вийміть програматор "
+        "драйвер», завантажте CH341PAR від WCH, запустіть і натисніть INSTALL. Потім вийміть програматор "
         "з USB і вставте знову. Один раз на комп’ютер.",
         "check": "auto",
     },
@@ -126,14 +129,15 @@ CLIP_STEPS = [
         "key": "backup",
         "title": "Збереження рідної прошивки",
         "body": "Станція читає всю мікросхему двічі й звіряє — так видно, що прищепка сидить надійно; копія "
-        "зберігається на комп’ютері. 3–6 хвилин. Не торкайтеся прищепки.",
+        "зберігається на комп’ютері. Близько 5 хвилин. Не торкайтеся прищепки.",
         "check": "auto",
     },
     {
         "key": "flash",
         "title": "Прошивка",
-        "body": "Станція завантажує офіційну прошивку OpenIPC і записує лише те, що змінюється, кожен шматок "
-        "перечитує. 5–15 хвилин. Не торкайтеся прищепки.",
+        "body": "Станція ще раз звіряє мікросхему з копією, записує прошивку Uhiles, а наприкінці перечитує всю "
+        "мікросхему. 10–15 хвилин. Не торкайтеся прищепки.\n"
+        "Налаштування, ключі й група камери зітруться: станція підготує її заново.",
         "check": "auto",
     },
     {
@@ -144,6 +148,16 @@ CLIP_STEPS = [
         "check": "",
     },
 ]
+
+
+RESTORED = (
+    "Зніміть прищепку, під’єднайте камеру до мережі й увімкніть живлення. На камері тепер усе так, як було в копії, "
+    "разом з її налаштуваннями, ключами й групою."
+)
+
+
+class ReadAgain(FlashError):
+    """The chip is not the one the copy was made of: nothing is written, back to the step of the copy."""
 
 
 def serial_ports():
@@ -229,12 +243,16 @@ class CameraFlash(QObject):
         self._log = ""
         self._ports = []
         self._clip_seen = False
+        self._no_driver = False  # the programmer is plugged in, Windows has no driver for it
+        self._driver_tried = False
         self._confirmed = False
         self._session = None
         self._port = None
         self._env = {}
         self._flash = (None, 0)
         self._backup_path = ""
+        self.network_copies = lambda: None  # the folder of the copies read over the network (camera_flash_backup)
+        self._forget_chip()
         self._done.connect(self._finish)
         self._timer = QTimer(self)
         self._timer.setInterval(1500)
@@ -245,9 +263,15 @@ class CameraFlash(QObject):
     def way(self):
         return self._way
 
+    @Property(str, constant=True)
+    def models(self):
+        return camera_models.supported_text()
+
     @Property("QVariantList", notify=changed)
     def steps(self):
         steps = UART_STEPS if self._way == "uart" else CLIP_STEPS if self._way == "clip" else []
+        if self._restored:
+            steps = [dict(s, body=RESTORED) if s["key"] == "done" else s for s in steps]
         return [
             dict(s, index=i, state=("done" if i < self._step else "active" if i == self._step else "todo"))
             for i, s in enumerate(steps)
@@ -285,9 +309,30 @@ class CameraFlash(QObject):
     def programmerSeen(self):
         return self._clip_seen
 
+    @Property(bool, notify=changed)
+    def driverMissing(self):
+        """The programmer is there, its Windows driver is not."""
+        return self._no_driver
+
     @Property(str, notify=changed)
     def backupPath(self):
         return self._backup_path
+
+    @Property("QVariantList", notify=changed)
+    def copies(self):
+        """The saved copies of the camera under the clip: each can be written back instead of a new firmware."""
+        return [copy.label for copy in self._copies]
+
+    @Property(bool, notify=changed)
+    def restored(self):
+        """A saved copy was written back: the station knows this camera, there is nothing to look for."""
+        return self._restored
+
+    @Slot(int)
+    def restoreCopy(self, index):
+        if not self._busy and self._current_key() == "flash" and 0 <= index < len(self._copies):
+            copy = self._copies[index]
+            self._run("flash", lambda: self._clip_restore(copy))
 
     @Property(str, notify=changed)
     def suggestion(self):
@@ -315,17 +360,34 @@ class CameraFlash(QObject):
             import ch341a
 
             clip = ch341a.present()
+            no_driver = clip and ch341a.driver_missing()
         except Exception:
-            clip = False
-        if ports != self._ports or clip != self._clip_seen:
-            self._ports, self._clip_seen = ports, clip
+            clip = no_driver = False
+        if (ports, clip, no_driver) != (self._ports, self._clip_seen, self._no_driver):
+            self._ports, self._clip_seen, self._no_driver = ports, clip, no_driver
+            self._driver_tried = False  # plugged in anew, or its driver came: worth another try
             self.changed.emit()
         if self._busy:
             return
         key = self._current_key()
         if key == "adapter" and self._ports:
             self._advance("Адаптер видно: " + self._ports[0]["label"])
-        elif key == "driver" and self._clip_seen:
+        elif key == "driver":
+            self._watch_driver()
+
+    def _watch_driver(self):
+        """«Вставте програматор у USB»: says by itself that the driver is missing and goes on by itself when it came.
+        One try for each plugging in: the text does not blink."""
+        from ch341a import NO_DRIVER
+
+        if self._no_driver:
+            if self._message != NO_DRIVER:
+                self._say(NO_DRIVER, False)
+        elif not self._clip_seen:
+            if not self._ok:
+                self._say("", True)
+        elif not self._driver_tried:
+            self._driver_tried = True
             self._run("driver", self._check_programmer)
 
     @Slot(str)
@@ -334,6 +396,7 @@ class CameraFlash(QObject):
             return
         self._release()
         self._way, self._step, self._confirmed = way, 0, False
+        self._forget_chip()
         self._say("", True)
         self._progress = -1.0
         self._backup_path = ""
@@ -410,6 +473,14 @@ class CameraFlash(QObject):
         steps = self.steps
         return steps[self._step]["key"] if 0 <= self._step < len(steps) else ""
 
+    def _forget_chip(self):
+        self._now = self._original = (
+            b""  # what the chip held when read; what the camera's loader and settings come from
+        )
+        self._copies = []
+        self._began = False  # this chip has been written to since it was read
+        self._restored = False
+
     def _say(self, text, ok):
         self._message, self._ok = text, ok
         self.changed.emit()
@@ -417,6 +488,7 @@ class CameraFlash(QObject):
     def _advance(self, text):
         if self._step < len(self.steps) - 1:
             self._step += 1
+        self._driver_tried = False
         self._progress = -1.0
         self._say(text, True)
 
@@ -434,6 +506,8 @@ class CameraFlash(QObject):
         def body():
             try:
                 result = ("ok", work())
+            except ReadAgain as exc:
+                result = ("again", str(exc))
             except FlashError as exc:
                 result = ("fail", str(exc))
             except Exception as exc:  # anything unexpected stops the step, never half-silently
@@ -457,6 +531,10 @@ class CameraFlash(QObject):
             else:
                 self._say(value or "", True)
         else:
+            if kind == "again":
+                self._forget_chip()
+                self._step = next(i for i, s in enumerate(self.steps) if s["key"] == "backup")
+            self._progress = -1.0
             self._say(value, False)
         self.changed.emit()
 
@@ -475,15 +553,15 @@ class CameraFlash(QObject):
                 pass
             self._spi = None
 
-    def _backup_file(self, chip, suffix):
+    def _backup_file(self, chip, suffix, platform):
         self._backup_dir.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         safe = "".join(c if c.isalnum() else "-" for c in (chip or "chip"))
-        return self._backup_dir / f"{PLATFORM}-{safe}-{stamp}-{suffix}.bin"
+        return self._backup_dir / f"{platform}-{safe}-{stamp}-{suffix}.bin"
 
-    def _package(self):
+    def _package(self, model):
         """Uhiles, the only firmware the station puts on a camera (owner, 2026-12-08)."""
-        return nl.unpack_firmware(self._acq.fetch_own_bytes(PLATFORM), PLATFORM)
+        return nl.unpack_firmware(self._acq.fetch_own_bytes(model.pin), model.chip)
 
     def _first_start(self):
         """U-Boot settings Uhiles reads at its first start: the station's key (no password on our image) and a new id
@@ -512,7 +590,8 @@ class CameraFlash(QObject):
         self._flash = (chip, size)
         self._env = nl.parse_printenv(self._session.run("printenv", 10))
         check_chip(self._env)  # stops here when U-Boot names another chip or sensor: Uhiles is built for one
-        nl.boot_settings(self._env, nl.layout_for(size))  # stops here when the memory split is unknown
+        nl.check_size(size)
+        nl.memory_split(self._env)  # stops here when the memory split is unknown
         return f"Завантажувач зупинено. Пам’ять камери: {chip or 'SPI NOR'}, {size // nl.MIB} МБ."
 
     def _uart_network(self):
@@ -551,12 +630,12 @@ class CameraFlash(QObject):
             data += _parse_md(text, nl.LOAD_ADDR + off, chunk)
             self._set_progress(off + chunk, BACKUP_BOOT_SIZE)
             self.changed.emit()
-        if not _env_in(bytes(data)):
+        if not nl.env_in(bytes(data)):
             raise FlashError(
                 "У копії немає налаштувань завантаження камери на звичному місці (0x40000): це інша плата або "
                 "копія пошкоджена. Станція нічого не записала. Надішліть розробникам журнал з вікна прошивки."
             )
-        path = self._backup_file(self._flash[0], "boot")
+        path = self._backup_file(self._flash[0], "boot", check_chip(self._env).chip)
         path.write_bytes(bytes(data))
         self._backup_path = str(path)
         return f"Збережено: {path.name}"
@@ -568,11 +647,13 @@ class CameraFlash(QObject):
         s = self._session
         if not self._backup_path:
             raise FlashError("Спершу збережіть копію завантажувача камери (попередній крок)")
+        model = check_chip(self._env)
         self._licence_ok(self._env)
-        kernel, rootfs = self._package()
+        kernel, rootfs = self._package(model)
         first_start = self._first_start()
-        layout = nl.layout_for(self._flash[1])
-        names = {f"uImage.{PLATFORM}": kernel, f"rootfs.squashfs.{PLATFORM}": rootfs}
+        layout = nl.layout_for(self._flash[1], kernel, rootfs)
+        kernel_name, rootfs_name = f"uImage.{model.chip}", f"rootfs.squashfs.{model.chip}"
+        names = {kernel_name: kernel, rootfs_name: rootfs}
         # Windows Firewall blocks the camera's download by default: one rule for the station, asked once.
         from firewall_rule import ensure_tftp_allowed
 
@@ -586,9 +667,7 @@ class CameraFlash(QObject):
                 "дозвольте FPV Uhyliant у брандмауері Windows."
             ) from exc
         try:
-            commands = nl.install_commands(
-                layout, f"uImage.{PLATFORM}", kernel, f"rootfs.squashfs.{PLATFORM}", rootfs, self._flash[1]
-            )
+            commands = nl.install_commands(layout, kernel_name, kernel, rootfs_name, rootfs, self._flash[1])
             for i, (command, crc) in enumerate(commands):
                 timeout = 240 if command.startswith(("tftpboot", "sf erase", "sf write")) else 60
                 out = s.run(command, timeout)
@@ -689,42 +768,90 @@ class CameraFlash(QObject):
             )
         if first.count(0xFF) == len(first) or first.count(0) == len(first):
             raise FlashError("Мікросхема читається порожньою: прищепка не дістає до ніжок. Перевірте її.")
-        check_chip(_env_in(first))  # another chip or sensor: no step to the writing at all
-        path = self._backup_file(self._flash[0], "full")
+        began_before = flash_copies.unfinished(first, self._backup_dir)
+        saved = began_before.read_bytes() if began_before else b""
+        original = first if nl.env_in(first) or not saved else saved
+        model = check_chip(nl.env_in(original))  # another chip or sensor: no step to the writing at all
+        path = self._backup_file(self._flash[0], "part" if began_before else "full", model.chip)
         path.write_bytes(first)
-        self._original = first
-        self._backup_path = str(path)
+        if path.read_bytes() != first:
+            raise FlashError("Копія на диску не збіглася з прочитаним: перевірте диск комп’ютера й спробуйте ще раз.")
+        self._now, self._original = first, original
+        self._backup_path = str(began_before or path)
+        self._copies = flash_copies.saved_copies(first, original, self._backup_dir, self.network_copies())
+        if began_before:
+            return "Минулий запис не дійшов до кінця. Рідна прошивка збережена ще тоді: можна записувати знову."
         return f"Копію збережено: {path.name}"
 
     def _clip_flash(self):
-        check_chip(_env_in(self._original))
-        self._licence_ok(nl.parse_env(self._original[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE]))
-        nor = self._open_spi()
-        kernel, rootfs = self._package()
+        env = nl.env_in(self._original)
+        model = check_chip(env)
+        self._licence_ok(env)
+        kernel, rootfs = self._package(model)
         image = nl.compose_image(self._original, kernel, rootfs, self._first_start())
-        written = nor.write_image(image, self._original, lambda d, t: (self._set_progress(d, t), self.changed.emit()))
-        self._note_flashed(nl.parse_env(self._original[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE]))
-        return f"Прошивку записано й перевірено ({written} блоків)."
+        written = self._put(image)
+        self._note_flashed(env)
+        return f"Прошивку записано, всю мікросхему звірено ({written} блоків)."
+
+    def _clip_restore(self, copy):
+        """A saved copy of this camera back onto its chip, as it was: settings, keys, id."""
+        try:
+            image = copy.path.read_bytes()
+        except OSError as exc:
+            raise FlashError("Копію не вдалося прочитати з диска. Виберіть іншу.") from exc
+        env = nl.env_in(image)
+        if len(image) != len(self._now) or not env or not flash_copies.same_camera(self._original, image):
+            raise FlashError("Ця копія не від цієї камери або пошкоджена: нічого не записано. Виберіть іншу.")
+        check_chip(env)
+        if any(name.startswith("uh_") for name in env):  # Uhiles was on it; the factory's own firmware costs no licence
+            self._licence_ok(env)
+        self._put(image)
+        self._restored = True
+        return "Копію записано, всю мікросхему звірено."
+
+    def _put(self, image) -> int:
+        """The whole chip = this image. Before the first erase: the chip is still the one the copy was made of; after
+        the last block: the whole chip is compared, and what differs is written again (a clip that slips may erase a
+        block nobody asked for)."""
+        nor = self._open_spi()
+
+        def shown(text):
+            self._progress = -1.0
+            self._say(text, True)
+            return lambda done, total: (self._set_progress(done, total), self.changed.emit())
+
+        nor.check_writable()
+        now = nor.read(0, len(image), shown("Звіряю мікросхему з копією…"))
+        if now != self._now and not (self._began and flash_copies.same_camera(now, self._original)):
+            raise ReadAgain(
+                "На мікросхемі не те, що в щойно збереженій копії: прищепка зрушила або вона на іншій камері. Нічого не "
+                "записано. Перевірте прищепку й збережіть копію ще раз."
+            )
+        good = Path(self._backup_path)
+        flash_copies.begin(good)
+        self._began = True
+        written = 0
+        for _ in range(3):
+            written += nor.write_image(image, now, shown("Записую. Не торкайтеся прищепки й не вимикайте комп’ютер…"))
+            now = nor.read(0, len(image), shown("Перечитую всю мікросхему…"))
+            if now == image:
+                flash_copies.end(good)
+                self._began = False
+                return written
+        raise FlashError(
+            "Мікросхема не збіглася із записаним. Камеру не вмикайте: поправте прищепку й натисніть «Спробувати ще раз»."
+        )
 
 
-def check_chip(env) -> None:
-    """U-Boot's own «soc» and «sensor» settings (OpenIPC boards keep them) must not name another whole chip or another
-    sensor: these paths write the SSC30KQ + IMX335 image and its memory split, and a wrong one can brick a board or
-    leave it without video (audits 2.1.37 and 2.1.48, universality rule; the search refuses the same cameras).
-    Nothing or only a family («ssc33x», «auto») proves nothing: the memory split and the settings block are checked
-    after."""
-    soc = str((env or {}).get("soc", "")).strip().lower()
-    if soc and soc != PLATFORM and not soc.endswith("x"):
-        raise FlashError(
-            f"Чип цієї камери — {soc.upper()}: прошивки Uhiles для нього немає, нічого не записано. "
-            "Цей спосіб розрахований лише на SSC30KQ."
-        )
-    sensor = str((env or {}).get("sensor", "")).strip().lower()
-    if re.match(r"[a-z]+\d{3,}", sensor) and not sensor.startswith(SENSOR):
-        raise FlashError(
-            f"Сенсор цієї камери — {sensor.upper()}: прошивка Uhiles поки лише для IMX335, нічого не записано. "
-            "З іншим сенсором камера лишилася б без відео."
-        )
+def check_chip(env) -> camera_models.Model:
+    """The model of this camera by U-Boot's own «soc» and «sensor» settings (OpenIPC boards keep them): whose image and
+    memory split these ways write. Another chip or sensor stops here: a wrong image can brick a board or leave it
+    without video (audits 2.1.37 and 2.1.48, universality rule; the search and the network way refuse the same cameras).
+    A setting that is not there proves nothing: the memory split and the settings block are checked after."""
+    model, why = camera_models.cable_model(env)
+    if model is None:
+        raise FlashError(why)
+    return model
 
 
 def _said_ok(text: str) -> bool:
@@ -734,18 +861,6 @@ def _said_ok(text: str) -> bool:
 
 def _said_error(text: str) -> bool:
     return re.search(r"error|fail|unknown command|usage:|not found", text or "", re.I) is not None
-
-
-ENV_SIZES = (nl.ENV_SIZE, 0x8000, 0x4000, 0x2000, 0x1000)  # U-Boot's CONFIG_ENV_SIZE differs by vendor
-
-
-def _env_in(boot: bytes) -> dict:
-    """The boot settings block at 0x40000 of the saved boot area ({} when none has a matching CRC)."""
-    for size in ENV_SIZES:
-        env = nl.parse_env(boot[nl.ENV_ADDR : nl.ENV_ADDR + size])
-        if env:
-            return env
-    return {}
 
 
 def _parse_md(text: str, base: int, size: int) -> bytes:

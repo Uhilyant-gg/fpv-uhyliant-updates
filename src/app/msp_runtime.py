@@ -5,6 +5,7 @@ import struct, threading, time
 from dataclasses import dataclass
 from PySide6.QtCore import QCoreApplication, QObject, Property, Qt, QTimer, Signal, Slot
 
+import fc_failsafe
 from fc_switches import msp_switches, parse_mode_ranges
 from ground_height import GroundHeight
 from osd_displayport import MSP_DISPLAYPORT, MSP_OSD_CANVAS, DisplayPortScreen
@@ -208,6 +209,7 @@ class MspRuntime(QObject):
         self._ground = GroundHeight()
         self._sea = self._sea_start = None  # the GPS's height over the sea: now, and where the motors were armed
         self._mode_ranges = None  # the controller's AUX setup (MSP_MODE_RANGES), None until it answered
+        self._ranges_raw = None  # that answer as it came: fc_failsafe looks at the always-on and linked modes too
         self._answered = set()  # POLL_FIRST questions answered (or refused) since this stream started
         self._no_ranges = False  # the controller does not know MSP_MODE_RANGES: it will never name its switches
         self._poll_index = self._first_asked = 0
@@ -234,7 +236,7 @@ class MspRuntime(QObject):
             self._answered = set()
             self._poll_index = self._first_asked = 0
             if not same_controller:
-                self._mode_ranges, self._no_ranges = None, False
+                self._mode_ranges, self._ranges_raw, self._no_ranges = None, None, False
                 self._baro = self._own_height = False
                 self._ground = GroundHeight()
                 self._sea = self._sea_start = None
@@ -245,11 +247,18 @@ class MspRuntime(QObject):
         """The MSP question to ask now (every 250 ms): the first ones of a stream, then the usual round."""
         with self._lock:
             missing = [c for c in POLL_FIRST if c not in self._answered]
+            if self._failsafe() == fc_failsafe.MSP_OVERRIDE and MSP_FC_VERSION not in self._answered:
+                missing.append(MSP_FC_VERSION)  # a newer Betaflight does not have that fault
             if missing and self._first_asked < POLL_FIRST_TRIES:
                 turn, self._first_asked = self._first_asked, self._first_asked + 1
                 return missing[(turn // 2) % len(missing)] if turn % 2 else MSP_STATUS
             index, self._poll_index = self._poll_index, self._poll_index + 1
         return poll_command(index)
+
+    def _failsafe(self):
+        if self._no_ranges:
+            return fc_failsafe.UNKNOWN
+        return fc_failsafe.msp_failsafe(self._fc_variant, self._fc_version, self._ranges_raw)
 
     @Property('QVariantMap', notify=changed)
     def telemetry(self):
@@ -270,6 +279,7 @@ class MspRuntime(QObject):
         if self._mode_ranges is not None:
             data['fcSwitches'] = msp_switches(self._mode_ranges, self._fc_variant)
         data['fcSwitchesKnown'] = self._mode_ranges is not None or self._no_ranges
+        data['fcFailsafe'] = self._failsafe()
         data.update(
             {
                 'connected': True if fresh else (False if observed else None),
@@ -422,7 +432,8 @@ class MspRuntime(QObject):
             self._set({'batteryVoltage': volts, 'current': current / 100, 'rssi': rssi, 'consumedMah': mah})
             self._set({'rssiSource': 'MSP'})
         elif command == MSP_MODE_RANGES:
-            self._mode_ranges = parse_mode_ranges(payload)
+            self._mode_ranges, self._ranges_raw = parse_mode_ranges(payload), bytes(payload)
+            self._no_ranges = False
         elif command == MSP_BATTERY_CONFIG and len(payload) >= 3:
             # vbatmincellvoltage, vbatmaxcellvoltage, vbatwarningcellvoltage (0.1 V), capacity u16, voltage and
             # current meter source; Betaflight 4+ repeats the three voltages in 0.01 V from byte 7.

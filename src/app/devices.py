@@ -3,6 +3,7 @@ from contextlib import closing, contextmanager
 from PySide6.QtCore import QObject, Property, Signal, Slot
 from camera_identity import normalize_chip, normalize_mac
 from device_center import device_center_fields
+import json_store
 import station_db
 
 
@@ -173,7 +174,7 @@ class Devices(QObject):
     @Property(str, constant=True)
     def storageNotice(self):
         """What the pilot is told once when the list of cameras had to be put back ('' = nothing happened)."""
-        return station_db.notice(self.storage)
+        return ' '.join(x for x in (station_db.notice(self.storage), json_store.notice()) if x)
 
     def cloud_unsynced(self):
         """True until the cloud sync has seen that this file was new, restored or emptied: what it lacks is not the
@@ -301,6 +302,13 @@ class Devices(QObject):
             (item for item in self._items if item.get('archived')),
             key=lambda item: -int((item.get('archiveInfo') or {}).get('at') or item.get('archivedAt') or 0),
         )
+
+    @Slot(result='QVariantList')
+    def archivedList(self):
+        """archivedItems for a window that goes through all of it. QML reads a list PROPERTY of Python again, whole, for
+        every element taken from it: one letter in the archive's search made 200 lists of 200 cameras (0.7-1.2 s of a
+        standing screen, 2026-12-24). A method's answer is read once."""
+        return self.archivedItems
 
     @Property(int, notify=changed)
     def pendingCount(self):

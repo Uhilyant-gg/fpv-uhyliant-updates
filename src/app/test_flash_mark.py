@@ -495,6 +495,10 @@ def test_network_reflash_refuses_while_armed_and_other_chips(tmp_path):
     items = [{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {"platform": "gk7205v300"}}]
     reflash = CameraReflash(Devices(items), Passwords(), Camera().shell, None, marks, run_async=False)
     reflash.start("c1")
+    state = reflash.stateFor("c1")  # the adapter would refuse the same chip: it is not offered
+    assert state["state"] == "failed" and "GK7205V300" in state["text"] and "adapter" not in state
+    items[0]["openipcIdentity"] = {"platform": "ssc33x"}  # only a family: a person with the adapter may still help
+    reflash.start("c1")
     assert reflash.stateFor("c1")["adapter"] is True
     items[0]["openipcIdentity"] = {}
     reflash = CameraReflash(Devices(items), Passwords(), Camera().shell, None, marks, armed=lambda: True)
@@ -592,9 +596,9 @@ def test_a_second_supported_model_needs_only_its_line_and_its_image(tmp_path, mo
 
 # --- the adapter path and the camera's old SSH key --------------------------------------------------------
 def test_uart_install_erases_the_old_settings_partition():
-    layout = nl.layout_for(16 * nl.MIB)
+    layout = nl.layout_for(16 * nl.MIB, b"k" * 10, b"r" * 10)
     steps = nl.install_commands(layout, "k", b"k" * 10, "r", b"r" * 10, 16 * nl.MIB)
-    assert steps[-1] == (f"sf erase {0xD50000:#x} {16 * nl.MIB - 0xD50000:#x}", None)
+    assert steps[-1] == (f"sf erase {0x70000:#x} {16 * nl.MIB - 0x70000:#x}", None)
 
 
 def test_forget_host_drops_only_that_cameras_key(tmp_path):

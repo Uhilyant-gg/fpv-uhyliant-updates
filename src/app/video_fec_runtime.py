@@ -117,7 +117,7 @@ class VideoFec(QObject):
                 else f"{label} · запас не потрібен" + tail,
             }
         if not camera:
-            return {"state": "attention", "text": f"{label} · агент камери не відповідає: запасу немає" + tail}
+            return {"state": "attention", "text": f"{label} · прошивка камери не відповідає: запасу немає" + tail}
         if not camera.get("watching"):
             return {
                 "state": "attention",

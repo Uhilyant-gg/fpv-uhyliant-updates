@@ -104,7 +104,7 @@ Item {
   var presence = cameraPresence(deviceId)
   if (presence === "offline") return "Не в мережі"
   if (presence === "checking") return "Перевіряю…"
-  if (presence === "restarting" && !updatingNow(deviceId)) return "Перезавантажується…"
+  if (presence === "restarting" && !updatingNow(deviceId)) return "Перезапускається…"
   if (updatingNow(deviceId)) return "Оновлюю камеру"
   if (firmwareUpdate(deviceId)) return "Оновіть камеру ⚙"
   if (prepareBlock(deviceId).state) return prepareBlock(deviceId).state === "waiting" ? "Перевіряю прошивку…" : ""
@@ -115,8 +115,8 @@ Item {
  }
  function flyHint(deviceId) {
   if (updater.updateRequired) return "Ця версія станції надто стара: спершу оновіть її до " + updater.requiredVersion + "."
-  if (cameraPresence(deviceId) === "checking") return "Перевіряю, чи пристрій увімкнений…"
-  if (cameraPresence(deviceId) === "offline") return "Пристрій не в мережі."
+  if (cameraPresence(deviceId) === "checking") return "Перевіряю, чи увімкнена камера…"
+  if (cameraPresence(deviceId) === "offline") return "Камера не в мережі."
   if (cameraPresence(deviceId) === "restarting") return "Камера повернеться сама приблизно за хвилину."
   if (prepareBlock(deviceId).text) return prepareBlock(deviceId).text
   if (!canEnterFpv(deviceId)) return "Для камери ще не налаштовано відео."
@@ -799,7 +799,7 @@ Item {
            NumberAnimation { to: 0.25; duration: 600 }
            NumberAnimation { to: 1; duration: 600 }
           }
-          HoverHint { text: cameraCell.checking ? "Перевіряю, чи пристрій увімкнений…" : cameraCell.restarting ? "Камера повернеться сама приблизно за хвилину." : (cameraCell.modelData.healthLabel || "") + (cameraCell.modelData.lastObservedAt ? " · " + root.lastSeenText(cameraCell.modelData.lastObservedAt) : "") }
+          HoverHint { text: cameraCell.checking ? "Перевіряю, чи увімкнена камера…" : cameraCell.restarting ? "Камера повернеться сама приблизно за хвилину." : (cameraCell.modelData.healthLabel || "") + (cameraCell.modelData.lastObservedAt ? " · " + root.lastSeenText(cameraCell.modelData.lastObservedAt) : "") }
          }
          ColumnLayout {
           spacing: 0
@@ -873,7 +873,7 @@ Item {
             anchors.fill: parent
             verticalAlignment: Text.AlignVCenter
             visible: statusSlot.restarting
-            text: "Перезавантажується…"
+            text: "Перезапускається…"
             color: theme.textDim
             font.pixelSize: 13
             elide: Text.ElideRight
