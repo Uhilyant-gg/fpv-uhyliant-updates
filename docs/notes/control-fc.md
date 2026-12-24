@@ -13,7 +13,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     first full request sets the hold to ITS OWN time; until its controls are on the agent writes nothing (as before this change).
   * The hold and ARM: the last sticks include the ARM switch. A drone on the ground with ARM up keeps its motors on for the whole
     hold; the ARM guard of the station works only once the station is back.
-  * The same agent now also passes MSP 75 (FAILSAFE_CONFIG) and FS_LONG_ACTN / FS_ACTION: read only.
+  * The same agent now also passes MSP 75 (FAILSAFE_CONFIG) and FS_LONG_ACTN / FS_ACTION / Q_ENABLE: read only.
 - CONTROL ONLY FROM THE FLIGHT SCREEN (owner 2026-12-24: «головне правило - керування тільки в польотному екрані, якщо станція
   вилетіла то ніякого керування»; «після «Вийти» припиняти команди одразу», also with «Тримати»). NOT tried on the drone. It
   replaces the rule of 2026-12-17 (frames from the home screen while the drone is known armed).
