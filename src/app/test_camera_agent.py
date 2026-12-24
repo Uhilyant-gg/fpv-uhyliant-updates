@@ -318,7 +318,7 @@ def test_values_failsafe(tmp_path, agent_binary):
 
 def test_the_hold_time_changes_live_from_the_status_request(tmp_path, agent_binary):
     """Owner 2026-12-10: «тримання останніх команд пульта в секундах», 3 s recommended. The station sends it in every
-    status request: the running agent takes it at once (no restart, in the air too), up to 10 s."""
+    status request: the running agent takes it at once (no restart, in the air too)."""
     proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="hold", hold_ms=3000)
 
     def ask(seq, hold):
@@ -334,11 +334,113 @@ def test_the_hold_time_changes_live_from_the_status_request(tmp_path, agent_bina
         assert wait_until(lambda: ask(seq(), 300)["state"] == "failsafe", 3.0)
         assert time.monotonic() - sent < 2.5, "0.5 s + the new 0.3 s, not the config's 3 s"
         sock.sendto(ca.build_frame(seq(), [1600] * 4, KEY), addr)
-        ask(seq(), 20000)  # more than allowed: the agent keeps 10 s at most
+        assert ask(seq(), 20000)["holdMs"] == 20000
         time.sleep(1.5)
-        assert ask(seq(), 20000)["state"] == "hold", "10 s kept: still holding after 1.5 s"
+        assert ask(seq(), 20000)["state"] == "hold", "still holding after 1.5 s"
     finally:
         proc.kill()
+
+
+def _asks(sock, addr, seq, *tail, hold=None):
+    """A status request with values 11… given by hand (a newer, older or broken station)."""
+    values = [0] * 11 + list(tail)
+    body = b"UH" + bytes([ca.VERSION, 2]) + struct.pack(f"<IB{len(values)}H", seq, len(values), *values)
+    sock.sendto(body + ca.mac(KEY, body), addr)
+    return ca.parse_status(sock.recv(2048), KEY)["holdMs"]
+
+
+def test_the_agent_holds_up_to_600_s_and_never_longer_than_chosen(tmp_path, agent_binary):
+    """Owner 2026-12-24. An old station's request, a damaged and an overflown one: never longer than its own field says."""
+    proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="hold", hold_ms=3000)
+    try:
+        sock.sendto(ca.build_status_request(1, 0, KEY, hold_ms=600000), addr)
+        assert ca.parse_status(sock.recv(2048), KEY)["holdMs"] == 600000
+        assert _asks(sock, addr, 2, 3000) == 3000, "an older station: as today, the long one is not kept"
+        assert _asks(sock, addr, 3, 10000, 0) == 10000
+        assert _asks(sock, addr, 4, 65535) == 10000
+        assert _asks(sock, addr, 5, 3000, 0, 6000) == 3000, "the two do not fit together: the shorter one"
+        assert _asks(sock, addr, 6, 10000, 0, 6001) == 10000, "over 600 s: not taken"
+        assert _asks(sock, addr, 7, 10000, 0, 65535) == 10000
+        assert _asks(sock, addr, 8, 10000, 0, 50) == 10000
+        assert _asks(sock, addr, 9, 10000, 0, 6000) == 600000
+    finally:
+        proc.kill()
+
+
+@pytest.mark.parametrize(
+    "lines, held",
+    [
+        ("hold_ms=10000\nhold_long_ms=600000\n", 600000),
+        ("hold_long_ms=600000\nhold_ms=10000\n", 600000),
+        ("hold_ms=3000\nhold_long_ms=600000\n", 3000),
+        ("hold_ms=10000\nhold_long_ms=600001\n", 10000),
+        ("hold_ms=10000\nhold_long_ms=4294967296000\n", 10000),
+        ("hold_ms=10000\nhold_long_ms=-5\n", 10000),
+        ("hold_ms=10000\nhold_long_ms=99x\n", 10000),
+        ("hold_ms=600000\n", 10000),
+    ],
+)
+def test_the_hold_time_of_the_config(tmp_path, agent_binary, lines, held):
+    proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="hold", extra=lines)
+    try:
+        sock.sendto(ca.build_status_request(1, 0, KEY), addr)
+        assert ca.parse_status(sock.recv(2048), KEY)["holdMs"] == held
+    finally:
+        proc.kill()
+
+
+def test_a_long_hold_goes_past_ten_seconds_with_the_last_sticks_and_new_ones_end_it(tmp_path, agent_binary):
+    proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="hold", hold_ms=600000)
+    try:
+        for seq in range(1, 6):
+            sock.sendto(ca.build_frame(seq, [1600, 1700, 1300, 1450], KEY), addr)
+            time.sleep(0.02)
+        time.sleep(11.2)  # past the old limit (0.5 + 10 s)
+        size = out.stat().st_size
+        time.sleep(0.3)
+        frames = msp_frames(out.read_bytes()[size - size % 14 :])
+        assert frames and all(f[:4] == [1600, 1700, 1300, 1450] for f in frames)
+        assert status(sock, addr, 10)["state"] == "hold"
+        sock.sendto(ca.build_frame(11, [1200, 1200, 1200, 1200], KEY), addr)
+        time.sleep(0.1)
+        assert msp_frames(out.read_bytes())[-1][:4] == [1200, 1200, 1200, 1200], "the station is back: its fresh sticks"
+    finally:
+        proc.kill()
+
+
+def test_an_older_agent_is_never_told_more_than_ten_seconds():
+    """It would clamp the field, but refuse the controls (take_controls: hold > 10000), and its pilot reads what it does."""
+    link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}
+    for text in (
+        ca.config_text(link, KEY, "hold", [], hold_ms=600000),
+        ca.take_text("0" * 32, bytes(16), link, "hold", 600000, "ab" * 40),
+    ):
+        lines = text.splitlines()
+        assert "hold_ms=10000" in lines and "hold_long_ms=600000" in lines
+    assert len(ca.build_take(1, ca.take_text("0" * 32, bytes(16), link, "hold", 600000, "ab" * 40), KEY)) > 0
+    short = ca.config_text(link, KEY, "hold", [], hold_ms=10000)
+    assert "hold_ms=10000" in short and "hold_long_ms" not in short, "up to 10 s: exactly as before"
+    values = lambda ms, **kw: struct.unpack_from(  # noqa: E731
+        f"<{ca.build_status_request(1, 0, KEY, hold_ms=ms, **kw)[8]}H",
+        ca.build_status_request(1, 0, KEY, hold_ms=ms, **kw),
+        9,
+    )
+    assert values(600000)[11:] == (10000, 0, 6000) and values(600000, follow_port=5600)[11:] == (10000, 5600, 6000)
+    assert values(10000)[11:] == (10000,) and values(10100)[11:] == (10000, 0, 101)
+    assert values(10**9)[13] == 6000
+
+
+def test_the_pilot_reads_how_long_this_camera_really_holds(tmp_path):
+    agent, *_ = make(tmp_path)
+    agent.setHoldSeconds(600)
+    assert agent.holdNote == "" and agent.held_seconds() == 600, "no camera yet: nothing to say"
+    agent._session, agent._status = True, {"holdLive": True, "holdMs": None}
+    assert "триматиме 10 с" in agent.holdNote and agent.held_seconds() == 10
+    agent.setHoldSeconds(8)
+    assert agent.holdNote == "" and agent.held_seconds() == 8
+    agent._status = {"holdLive": True, "holdMs": 600000}
+    agent.setHoldSeconds(600)
+    assert agent.holdNote == "" and agent.held_seconds() == 600
 
 
 def test_the_status_request_carries_the_hold_time_after_the_presets_block():
@@ -348,7 +450,8 @@ def test_the_status_request_carries_the_hold_time_after_the_presets_block():
     assert count == 12 and values[2] == 0 and values[11] == 3000, "number 0 = no preset chosen; the hold last"
     video = ca.build_status_request(1, 0, KEY, video={"number": 3, "own": (1, 2)}, hold_ms=99999)
     values = struct.unpack_from(f"<{video[8]}H", video, 9)
-    assert len(values) == 12 and values[2] == 3 and values[11] == 10000, "kept to 10 s"
+    assert len(values) == 14 and values[2] == 3 and values[11] == 10000, "never more than an older agent knows"
+    assert values[12] == 0 and values[13] == 999
     assert ca.build_status_request(1, 0, KEY)[8] == 2, "nothing more without it (older callers)"
 
 
@@ -714,6 +817,7 @@ def test_status_parse_roundtrip():
         "switchable": False,
         "rcBad": False,
         "holdLive": False,
+        "holdMs": None,
         "sent": {"0": 4012},
         "fec": {"pct": 0, "watching": False, "samePort": False, "flows": 0, "data": 0, "spares": 0},
         "copies": 0,
@@ -2977,7 +3081,7 @@ def test_the_hold_time_is_typed_in_seconds_kept_and_sent(tmp_path):
     data, _ = sock.sent[-1]
     values = struct.unpack_from(f"<{data[8]}H", data, 9)
     assert values[11] == 4500, "the running agent gets it at once with a status request, no restart"
-    assert agent.setHoldSeconds(25) is False and agent.holdSeconds == ca.HOLD_MAX_S, "kept to 10 s"
+    assert agent.setHoldSeconds(601) is False and agent.holdSeconds == ca.HOLD_MAX_S == 600, "kept to 600 s"
     assert agent.setHoldSeconds("abc") is False and agent.holdSeconds == ca.HOLD_MAX_S and "секунд" in agent.message
     again, *_ = make(tmp_path)
     assert again.holdSeconds == ca.HOLD_MAX_S, "kept across a restart of the station"

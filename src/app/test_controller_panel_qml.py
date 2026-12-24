@@ -108,6 +108,7 @@ find("controllerFailsafeRow").setProperty("expanded", True); app.processEvents()
 assert find("agentDetails").property("visible")
 assert find("agentFailsafe_stop").property("checked") and text("agentFailsafe_stop") == "Без сигналу (рекомендовано)"
 assert not find("agentHoldField").property("visible"), "seconds only with «Тримати»"
+assert text("agentFailsafeText") == "Спрацює захист польотника: те, що в ньому налаштовано."
 find("agentFailsafe_hold").clicked.emit()
 app.processEvents()
 assert agent.failsafe == "hold" and find("agentHoldField").property("visible")
@@ -117,6 +118,24 @@ field.setProperty("text", "4,5")
 field.editingFinished.emit()
 app.processEvents()
 assert agent.holdSeconds == 4.5 and text("agentHoldField") == "4,5"
+said = text("agentFailsafeText")
+assert said.startswith("Дрон летить з останнім положенням стіків увесь цей час") and "ACRO" in said
+colour = find("agentFailsafeText").property("color")
+field.setProperty("text", "600"); field.editingFinished.emit(); app.processEvents()
+assert agent.holdSeconds == 600 and text("agentHoldField") == "600"
+assert text("agentFailsafeText") == said and find("agentFailsafeText").property("color") == colour, "the same for every value"
+panel.setProperty("width", 336); app.processEvents()  # the window is 360 px wide: nothing past its edge
+for name in ("agentFailsafe_stop", "agentFailsafe_hold", "agentHoldField", "agentFailsafeText"):
+    item = find(name)
+    right = item.mapToItem(find("agentDetails"), item.width(), 0).x()
+    assert right <= find("agentDetails").width() + 0.5 <= 336, (name, right, find("agentDetails").width())
+assert text("agentMessage") == "" and not find("agentHoldNote").property("visible"), "no question, no warning"
+agent._session, agent._status = True, {"holdLive": True}  # an older agent on this camera
+agent.changed.emit(); app.processEvents()
+assert find("agentHoldNote").property("visible") and "триматиме 10 с" in text("agentHoldNote")
+assert find("agentHoldNote").property("color") == colour
+agent._session, agent._status = False, {}
+agent.changed.emit(); app.processEvents()
 runtime.startWizard()
 app.processEvents()
 assert "центр" in text("wizardPrompt")

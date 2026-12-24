@@ -167,6 +167,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     HOLD_DEFAULT_S,
     HOLD_MIN_S,
     HOLD_MAX_S,
+    HOLD_OLD_MAX_S,
     STATES,
     AGENT_PIDS,
     KILL_AGENTS,
@@ -1099,6 +1100,22 @@ class CameraAgent(QObject):
     def hold_ms(self) -> int:
         return int(round(self._hold_s * 1000))
 
+    def held_seconds(self) -> float:
+        """How long THIS camera really holds: what its agent says, else (an older agent) HOLD_OLD_MAX_S at most."""
+        if not self._session or not self._status:
+            return self._hold_s
+        said = self._status.get("holdMs")
+        return min(self._hold_s, HOLD_OLD_MAX_S) if said is None else said / 1000
+
+    @Property(str, notify=changed)
+    def holdNote(self):
+        """Under «Тримати»: this camera holds less than chosen ("" = as chosen). Plain words, no warning (owner 2026-12-24)."""
+        if not self._session or not self._status or self._status.get("holdMs") is not None:
+            return ""
+        if self._hold_s <= HOLD_OLD_MAX_S:
+            return ""
+        return f"Ця камера триматиме {HOLD_OLD_MAX_S:g} с: довше вміє новіша прошивка камери."
+
     @Slot("QVariant", result=bool)
     def setHoldSeconds(self, value):
         """The pilot typed the hold time. Goes to the running agent with the next status request (≤0.5 s, in the air
@@ -1498,7 +1515,7 @@ class CameraAgent(QObject):
             "agentState": state,
             "rttMs": self._rtt_ms,
             "ctrlLossPct": control_loss(self._counts),
-            "holdS": self.holdSeconds if self._running_fs == "hold" else None,
+            "holdS": self.held_seconds() if self._running_fs == "hold" else None,
         }
 
     def control_off(self) -> dict:
@@ -1551,7 +1568,7 @@ class CameraAgent(QObject):
             return ""
         told = self._off_works() and time.monotonic() - self._status_at <= ANSWER_MAX_AGE
         if self._running_fs == "hold" and not told:
-            held = f"{self.holdSeconds:g}".replace(".", ",")
+            held = f"{self.held_seconds():g}".replace(".", ",")
             then = f"дрон ще {held} с триматиме останні команди, а потім спрацює failsafe польотника"
         else:
             then = "за кілька секунд спрацює failsafe польотника"

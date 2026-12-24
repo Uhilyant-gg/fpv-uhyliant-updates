@@ -35,6 +35,7 @@ THR_FAILSAFE = "thr-failsafe"
 OVERRIDE_BOX = 50
 BTFL_FIXED = (26, 6, 1)  # MSP_FC_VERSION counts the year from 2000
 PARAMS = ("FS_THR_ENABLE", "THR_FAILSAFE")
+ACTION_PARAMS = ("FS_LONG_ACTN", "FS_ACTION")  # what ArduPlane / Rover does without a signal (read only)
 
 KEEPS_LAST = "Польотник не помітить втрату зв’язку: дрон виконуватиме останні команди"
 WHY = {  # what happens, what to change in ≤ 26 characters (HardwareCheck.shortMax), the same as a sentence

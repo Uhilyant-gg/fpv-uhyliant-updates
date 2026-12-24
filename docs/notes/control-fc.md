@@ -2,6 +2,18 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- «ТРИМАТИ» UP TO 600 s (owner 2026-12-24: «600»; the default 3 s and the saved values stay). Needs a new camera firmware. NOT
+  tried on the drone.
+  * Agent: `hold_of` in uhagent.c. The old field (value 11, `hold_ms=`) never carries more than 10 s, the longer time goes in value
+    13 (0.1 s; value 12 = 0 without a port) and `hold_long_ms=`; an older agent does not look there. It counts only while the old
+    field is at 10 s and it is ≤ 600 s; a number out of range or unreadable = the shorter time. `uh_hold <ms>` in the status = the time in use.
+  * An older agent holds 10 s at most: the station says so under the choice (`holdNote`), in plain text.
+  * The pilot's text under the choice is the owner's, the same for every number; no warning, question or colour (his decision).
+  * The hold and the takeover: after 10 s of silence another station of the group may take the drone although the hold goes on; its
+    first full request sets the hold to ITS OWN time; until its controls are on the agent writes nothing (as before this change).
+  * The hold and ARM: the last sticks include the ARM switch. A drone on the ground with ARM up keeps its motors on for the whole
+    hold; the ARM guard of the station works only once the station is back.
+  * The same agent now also passes MSP 75 (FAILSAFE_CONFIG) and FS_LONG_ACTN / FS_ACTION: read only.
 - CONTROL ONLY FROM THE FLIGHT SCREEN (owner 2026-12-24: «головне правило - керування тільки в польотному екрані, якщо станція
   вилетіла то ніякого керування»; «після «Вийти» припиняти команди одразу», also with «Тримати»). NOT tried on the drone. It
   replaces the rule of 2026-12-17 (frames from the home screen while the drone is known armed).

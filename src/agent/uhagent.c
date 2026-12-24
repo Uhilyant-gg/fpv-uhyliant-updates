@@ -64,7 +64,7 @@
  *                             uhguard counts the station as there while it comes; empty = not written)
  *   take=1                    (the agent the image starts at boot, S97uhagent: status only, but the station whose key it
  *                              has may give it the controls, type 11: see «the controls after a restart in flight»)
- *   failsafe=stop|hold|values  timeout_ms=500  hold_ms=3000  fs=1500,1500,1000,1500,...
+ *   failsafe=stop|hold|values  timeout_ms=500  hold_ms=3000  hold_long_ms=  fs=1500,1500,1000,1500,...
  *   metrics=127.0.0.1:80  temp_cmd=ipcinfo --temp      (tests point them elsewhere)
  *   heat=870,1000             (the chip's temperatures, 0.1 °C, from which the video is eased: see «heat» below)
  *   fec=0                     (spares in %, until the station asks otherwise)
@@ -179,10 +179,32 @@ static char tape_path[96] = "/tmp/uhtape";
  * 2026-12-16: «видали з прошивки камери накладення відео юсб камери одним потоком»: the USB camera is only its own
  * second stream, encoded by the hardware). A camera whose encoder fps an older agent lowered for it (the note at
  * usbfps_path) gets it back once (usb_own_tick). */
-/* hold_ms: the pilot's «Тримати останні команди» (owner 2026-12-10: typed in seconds, 3 s recommended, ≤10 s); the
- * station also sends it in every status request (value 11), taken at once: no restart, in the air too. */
-#define HOLD_MAX_MS 10000
+/* hold_ms: the pilot's «Тримати останні команди» (owner 2026-12-10: typed in seconds, 3 s recommended; up to 600 s
+ * since 2026-12-24); the station also sends it in every status request (value 11), taken at once: no restart, in the air
+ * too. Older agents know HOLD_OLD_MAX_MS at most and refuse the controls (type 11) with more. So a longer time comes
+ * beside it, where they do not look: value 13 (in 0.1 s; value 12 = 0 without a port) and the line hold_long_ms=. It counts
+ * only while hold_ms itself is at that old limit and it is within HOLD_MAX_MS; anything else (over the
+ * limit, not a number) = hold_ms alone, the shorter one. */
+#define HOLD_OLD_MAX_MS 10000
+#define HOLD_MAX_MS 600000
 static int timeout_ms = 500, hold_ms = 3000;
+
+static int hold_of(int ms, int64_t longer) {
+    if (ms < 0) ms = 0;
+    if (ms > HOLD_OLD_MAX_MS) ms = HOLD_OLD_MAX_MS;
+    return ms == HOLD_OLD_MAX_MS && longer > ms && longer <= HOLD_MAX_MS ? (int)longer : ms;
+}
+
+/* A line's number of milliseconds, -1 = not a plain number (atoi of a too long one is not defined). */
+static int64_t ms_of(const char *v) {
+    int64_t n = 0;
+    int digits = 0;
+    while (*v == ' ') v++;
+    for (; *v >= '0' && *v <= '9'; v++, digits++)
+        if (digits < 9) n = n * 10 + (*v - '0');
+    while (*v == ' ' || *v == '\r' || *v == '\n') v++;
+    return digits && digits <= 9 && !*v ? n : -1;
+}
 static int have_key = 0;
 /* Stations of a group (owner 2026-12-11, «А»): ONE pilot steers the drone, the others only read its state. Every
  * station has a slot with a key of its own: slot 0 is the one from the config (the station that started the agent),
@@ -201,7 +223,7 @@ static int have_key = 0;
 static int takeover_ms = TAKEOVER_MS; /* config takeover_ms= (tests; never below 1 s) */
 #define OFFER_MS 15000
 #define READER_SEEN_MS 10000
-#define SLOT_TEXT_MAX 512
+#define SLOT_TEXT_MAX (512 + 16)  /* + «uh_hold 600000» */
 struct slot {
     int used;
     uint8_t key[KEY_LEN];
@@ -443,6 +465,7 @@ static void slot_name(char *out, const char *v) {
 }
 
 static void load_config(const char *path) {
+    int64_t hold_long = -1;
     FILE *f = fopen(path, "r");
     char line[512];
     if (!f) { perror("uhagent: config"); exit(2); }
@@ -517,6 +540,7 @@ static void load_config(const char *path) {
         else if (!strcmp(line, "session")) snprintf(session_path, sizeof session_path, "%s", v);
         else if (!strcmp(line, "timeout_ms")) timeout_ms = atoi(v);
         else if (!strcmp(line, "hold_ms")) hold_ms = atoi(v);
+        else if (!strcmp(line, "hold_long_ms")) hold_long = ms_of(v);
         else if (!strcmp(line, "failsafe")) failsafe = !strcmp(v, "hold") ? FS_HOLD : !strcmp(v, "values") ? FS_VALUES : FS_STOP;
         else if (!strcmp(line, "key")) have_key = parse_key(v, slots[0].key);
         else if (!strcmp(line, "id")) slot_id(slots[0].id, v);
@@ -530,8 +554,7 @@ static void load_config(const char *path) {
     }
     fclose(f);
     if (timeout_ms < 100) timeout_ms = 100;
-    if (hold_ms < 0) hold_ms = 0;
-    if (hold_ms > HOLD_MAX_MS) hold_ms = HOLD_MAX_MS;
+    hold_ms = hold_of(hold_ms, hold_long);
     if (fec_pct < 0) fec_pct = 0;
     if (fec_pct > 50) fec_pct = 50;
     if (!rc_path[0] && port[0]) {  /* the channels go to the flight controller's own port, in its protocol */
@@ -1711,8 +1734,8 @@ static int fc_ask_in_window = 0;
 /* MSP v1 commands that only READ the flight controller's state (Betaflight/INAV/MultiWii numbering): nothing else is
  * ever asked. 1 API_VERSION, 2 FC_VARIANT, 3 FC_VERSION, 4 BOARD_INFO, 5 BUILD_INFO, 10 NAME, 32 BATTERY_CONFIG, 101 STATUS, 102 RAW_IMU,
  * 103 SERVO, 104 MOTOR, 105 RC, 106 RAW_GPS, 107 COMP_GPS, 108 ATTITUDE, 109 ALTITUDE, 110 ANALOG, 111 RC_TUNING,
- * 130 BATTERY_STATE, 134 ESC_SENSOR_DATA, 150 STATUS_EX. */
-static const uint8_t MSP_READS[] = {1, 2, 3, 4, 5, 10, 32, 34, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 130, 134, 150};
+ * 75 FAILSAFE_CONFIG (what it does without a signal), 130 BATTERY_STATE, 134 ESC_SENSOR_DATA, 150 STATUS_EX. */
+static const uint8_t MSP_READS[] = {1, 2, 3, 4, 5, 10, 32, 34, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 130, 134, 150, 75};
 
 static int msp_read_ok(int cmd) {
     for (size_t i = 0; i < sizeof MSP_READS; i++)
@@ -1813,7 +1836,7 @@ static const char *const MAV_PARAMS[] = {
     "RC1_REVERSED", "RC2_REVERSED", "RC3_REVERSED", "RC4_REVERSED", "RC5_REVERSED", "RC6_REVERSED", "RC7_REVERSED",
     "RC8_REVERSED", "RC9_REVERSED", "RC10_REVERSED", "RC11_REVERSED", "RC12_REVERSED", "RC13_REVERSED",
     "RC14_REVERSED", "RC15_REVERSED", "RC16_REVERSED",
-    "FS_THR_ENABLE", "THR_FAILSAFE"};  /* new ones only at the end: an index means the same to every station */
+    "FS_THR_ENABLE", "THR_FAILSAFE", "FS_LONG_ACTN", "FS_ACTION"};  /* new ones only at the end: an index means the same to every station */
 #define MAV_PARAMS_N ((int)(sizeof MAV_PARAMS / sizeof MAV_PARAMS[0]))
 
 /* MAVLink 2 PARAM_REQUEST_READ (20) for one of MAV_PARAMS: param_index −1 (by name), target 0/0 (any system: the
@@ -3498,9 +3521,12 @@ static void keys_take(int64_t now) {
  * drone, «uh_changes <n>». */
 static size_t slot_text(char *out, size_t cap, int64_t now) {
     size_t used = 0;
-    int n = snprintf(out, cap, "uh_pilot %s %lld %s\n", slots[pilot].id, (long long)(now - slots[pilot].heard_ms),
-                     slots[pilot].name[0] ? slots[pilot].name : "-");
+    /* First, so that a full group never pushes it out: this agent takes a long hold, and the time in use. */
+    int n = snprintf(out, cap, "uh_hold %d\n", hold_ms);
     if (n > 0 && (size_t)n < cap) used = (size_t)n;
+    n = snprintf(out + used, cap - used, "uh_pilot %s %lld %s\n", slots[pilot].id, (long long)(now - slots[pilot].heard_ms),
+                     slots[pilot].name[0] ? slots[pilot].name : "-");
+    if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
     for (int i = 0; i < SLOT_MAX; i++) {
         if (!slots[i].used || i == pilot || now - slots[i].heard_ms > READER_SEEN_MS) continue;
         char line[128];
@@ -3642,6 +3668,7 @@ static int take_controls(char *text, int64_t now) {
     char fc[128] = "", rc[128] = "", wkey[200] = "", nonce[2 * TAKE_NONCE + 1];
     uint8_t salt[KEY_LEN], msg[7 + 2 * TAKE_NONCE + KEY_LEN], key[32];
     int fc_speed = 0, fc_proto = -1, rc_speed = 0, proto = -1, fs = -1, wait = 500, hold = hold_ms, salted = 0;
+    int64_t hold_long = -1;
     memcpy(nonce, take_nonce, sizeof nonce);
     take_nonce[0] = 0;
     if (pilot != 0 || control || control_cap) return 0;
@@ -3660,9 +3687,10 @@ static int take_controls(char *text, int64_t now) {
         else if (!strcmp(line, "failsafe")) fs = !strcmp(v, "stop") ? FS_STOP : !strcmp(v, "hold") ? FS_HOLD : -1;
         else if (!strcmp(line, "timeout_ms")) wait = atoi(v);
         else if (!strcmp(line, "hold_ms")) hold = atoi(v);
+        else if (!strcmp(line, "hold_long_ms")) hold_long = ms_of(v);
         else if (!strcmp(line, "wkey")) snprintf(wkey, sizeof wkey, "%s", v);
     }
-    if (!salted || fs < 0 || wait < 100 || wait > 2000 || hold < 0 || hold > HOLD_MAX_MS) return 0;
+    if (!salted || fs < 0 || wait < 100 || wait > 2000 || hold < 0 || hold > HOLD_OLD_MAX_MS) return 0;
     for (const char *c = wkey; *c; c++)
         if (hexval(*c) < 0) return 0;
     /* The flight controller's port: the one this agent has already, or (it has none) the one the scan holds. */
@@ -3678,7 +3706,7 @@ static int take_controls(char *text, int64_t now) {
     }
     snprintf(rc_path, sizeof rc_path, "%s", rc);
     rc_baud = rc_speed; rc_proto = proto; rc_proto_set = 1; rc_checked_ms = 0;
-    failsafe = fs; timeout_ms = wait; hold_ms = hold;
+    failsafe = fs; timeout_ms = wait; hold_ms = hold_of(hold, hold_long);
     last_frame_ms = -1; ch_count = 0;
     control_cap = 1;
     memcpy(msg, "uh-take", 7);
@@ -3848,7 +3876,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         if (enc_host[0]) vp_request(b + 9, count, now);
         if (count >= 12) {
             int h = b[9 + 22] | b[9 + 23] << 8;
-            hold_ms = h > HOLD_MAX_MS ? HOLD_MAX_MS : h;
+            hold_ms = hold_of(h, count >= 14 ? (int64_t)(b[9 + 26] | b[9 + 27] << 8) * 100 : -1);
         }
         roam_note(from, fromlen, now);  /* signed and new: a path to the station that works */
         if (count >= 13) follow_request(from, b[9 + 24] | b[9 + 25] << 8, now);
