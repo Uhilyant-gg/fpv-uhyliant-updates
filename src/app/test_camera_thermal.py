@@ -170,8 +170,11 @@ class FakeAv:
         self.closed = False
         self.opened = []
 
-    def open(self, target, mode="r", format=None):  # noqa: A002 - PyAV's own name
+    def open(self, target, mode="r", format=None, **options):  # noqa: A002 - PyAV's own name
         av = self
+        if mode == "w":  # the crash-safe writer (crash_mp4): a file of its own, FFmpeg's hybrid MP4
+            assert "hybrid_fragmented" in options["container_options"]["movflags"]
+            target = str(target.path)
 
         class Container:
             streams = type("S", (), {"video": ["tmpl"]})()
