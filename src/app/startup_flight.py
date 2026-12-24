@@ -1,6 +1,7 @@
 """The station's start, part 3: the flight (broadcast video, «Авто», the black box and the flight recorder, map,
 wind, landing zone, link test, reports, preflight check, «Заборона арму»)."""
 
+import camera_only
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA
 from startup_objects import publish
 from version import VERSION, WINDOW_TITLE
@@ -409,6 +410,7 @@ def build(rt):
     from video_library import VideoLibrary
 
     video_library = VideoLibrary(dvr_runtime, black_box)
+    camera_only.MAKER.warm()  # the picture for the record while the window is minimised: its slow first time is now
     from map_marks import MapMarksRuntime
 
     map_marks = MapMarksRuntime(PERSONAL_DATA / 'map-marks.json')
