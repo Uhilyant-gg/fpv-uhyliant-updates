@@ -877,24 +877,36 @@ static int http_get(const char *host, int port, const char *path, char *buf, siz
 /* What the agent counted itself of the video it watches (bytes, ever) and the bitrate made of it each second. */
 static int fec_sock;  /* defined with the spares below */
 static pthread_mutex_t video_lock = PTHREAD_MUTEX_INITIALIZER;
-static uint64_t video_bytes = 0;
-static int video_kbps = -1;
+static uint64_t video_bytes = 0, second_bytes = 0;
+static int video_kbps = -1, second_kbps = -1;  /* the main video's; the USB camera's own stream's */
 
-static void count_video(int n) {
+#define AUDIO_PT 98     /* Waybeam's Opus (the microphone, in the video's own stream): never protected */
+#define THERMAL_PT 99   /* the USB camera's own H.265 (its own port): never protected */
+
+/* One RTP packet (its first bytes, n of its payload): the two cameras apart (bench 2.1.51: both in one number, and
+ * the station said «втрачається 54 %» with nothing lost). The microphone is no video. */
+static void count_video(const uint8_t *rtp, int n) {
+    int pt = n >= 2 ? rtp[1] & 0x7F : 0;
+    if (pt == AUDIO_PT) return;
     pthread_mutex_lock(&video_lock);
-    video_bytes += (uint64_t)n;
+    if (pt == THERMAL_PT) second_bytes += (uint64_t)n;
+    else video_bytes += (uint64_t)n;
     pthread_mutex_unlock(&video_lock);
 }
 
 static void update_video_kbps(void) {
-    static uint64_t last = 0;
+    static uint64_t last = 0, last2 = 0;
     static int64_t last_ms = -1;
     int64_t now = now_ms();
     pthread_mutex_lock(&video_lock);
-    uint64_t bytes = video_bytes;
+    uint64_t bytes = video_bytes, bytes2 = second_bytes;
     pthread_mutex_unlock(&video_lock);
-    if (last_ms >= 0 && now > last_ms) video_kbps = (int)((bytes - last) * 8 / (uint64_t)(now - last_ms));
+    if (last_ms >= 0 && now > last_ms) {
+        video_kbps = (int)((bytes - last) * 8 / (uint64_t)(now - last_ms));
+        second_kbps = (int)((bytes2 - last2) * 8 / (uint64_t)(now - last_ms));
+    }
     last = bytes;
+    last2 = bytes2;
     last_ms = now;
 }
 
@@ -1023,7 +1035,8 @@ static void read_metrics(void) {
     }
     update_video_kbps();
     if (!ok && fec_sock >= 0 && video_kbps >= 0) {
-        used = (size_t)snprintf(kept, sizeof kept, "venc0_bitrate_kbps %d\n", video_kbps);
+        used = (size_t)snprintf(kept, sizeof kept, "venc0_bitrate_kbps %d\nvenc1_bitrate_kbps %d\n", video_kbps,
+                                second_kbps);
         ok = 1;
     }
     read_real_fps();
@@ -1264,8 +1277,6 @@ static void *health_loop(void *unused) {
 #define FEC_FLOWS 4
 #define FEC_GROUP_MS 40 /* a group with no new packet this long is closed (its spares go out) */
 #define ZT_PORT 9993    /* ZeroTier's own UDP: never taken for video */
-#define AUDIO_PT 98     /* Waybeam's Opus (the microphone, in the video's own stream): never protected */
-#define THERMAL_PT 99   /* the thermal camera's own H.265 (in the video's own stream): never protected */
 
 static uint8_t gf_exp[512], gf_log[256], gf_mul[256][256];
 static uint32_t fec_data = 0, fec_spares = 0;
@@ -1546,12 +1557,13 @@ static void watch_drain(void) {
         if (got <= 0) return;
         for (int i = 0; i < got; i++) {
             int n = (int)m[i].msg_len;
-            if (fec_test_port) { count_video(n); continue; }
+            if (fec_test_port) { count_video(head[i], n); continue; }
             if (from[i].sll_pkttype != PACKET_OUTGOING) continue;
             int v6 = ntohs(from[i].sll_protocol) == ETH_P_IPV6;
             if (!v6 && ntohs(from[i].sll_protocol) != ETH_P_IP) continue;
             int len = udp_payload(head[i], n < WATCH_HEAD ? n : WATCH_HEAD, v6);
-            if (len >= 0) count_video(len);
+            /* past the IP header (IPv6: 40 bytes, no extensions, as the filter reads it) and UDP's 8 bytes */
+            if (len >= 0) count_video(head[i] + (v6 ? 40 : (head[i][0] & 0x0F) * 4) + 8, len);
         }
         if (got < BATCH) return;
     }
@@ -1565,7 +1577,7 @@ static void fec_read(int64_t now) {
         if (fec_test_port) {
             int n = (int)recv(fec_sock, b, sizeof b, MSG_DONTWAIT);
             if (n <= 0) return;
-            count_video(n);
+            count_video(b, n);
             if (!fec_pct) continue;
             uint8_t src[16] = {127, 0, 0, 1}, dst[16] = {0};
             inet_pton(AF_INET, fec_to_host, dst);
@@ -1581,8 +1593,8 @@ static void fec_read(int64_t now) {
         if (!v6 && ntohs(from.sll_protocol) != ETH_P_IP) continue;
         int len = udp_payload(b, n, v6);
         if (len < 0) continue;
-        count_video(len);
         int ihl = v6 ? 40 : (b[0] & 0x0F) * 4;
+        count_video(b + ihl + 8, len);
         /* Kept before the spares were wanted (headers only): counted, never protected. */
         if (!fec_pct || n < ihl + 8 + len) continue;
         const uint8_t *u = b + ihl;

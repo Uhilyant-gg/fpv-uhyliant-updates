@@ -311,6 +311,16 @@ def test_quality_and_smoothness_bars_come_from_the_bench():
     assert all({"quality", "smooth", "hint", "fit", "real"} <= set(r) for r in rt_rows if not r["empty"])
 
 
+def test_each_auto_has_its_own_loss_protection(tmp_path):
+    """Bench 2.1.51 M2: «Захист від втрат» of «Авто 2» did nothing, «Авто 1»'s was used."""
+    rt, _, _ = make(tmp_path)
+    assert rt.setAutoSetting(1, "fec", "on") and rt.setAutoSetting(2, "fec", "off")
+    rt.choose("2")
+    assert rt.fecMode == "off"
+    rt.choose("1")
+    assert rt.fecMode == "on"
+
+
 def make_rows():
     import tempfile
 

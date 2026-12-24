@@ -1124,7 +1124,7 @@ class VideoPresetsRuntime(QObject):
     def fecMode(self):
         """«Захист від втрат» now: the active preset's, «Авто»'s own in the «Авто» mode."""
         if self.auto:
-            return self._limits()["fec"]  # «Авто»: its own choice, kept with its limits
+            return self._active_limits()["fec"]  # «Авто 1» / «Авто 2»: its own choice, kept with its limits
         key = self.activeKey
         preset = self._preset(key) if key else None
         return (preset or {}).get("fec", "auto")

@@ -2,6 +2,12 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- PRESET FAULTS OF THE 2.1.51 BENCH (2026-12-24; NOTHING of it verified on the drone). «Захист від втрат» of «Авто 2» is its own
+  (was «Авто 1»'s). Camera 2's choice made while another request is on its way goes with that one's answer (the last one wins); one
+  without an answer goes again after 2 s; a refused one does not. «Відеопотоки»: typed numbers stay while the station's data
+  comes every second (the limits and the steps' bitrate). The agent counts the two cameras apart (`venc0_bitrate_kbps` the main
+  video without the microphone, `venc1_bitrate_kbps` camera 2, RTP type 99): the bar said «втрачається 54 %» with nothing lost. With
+  an older agent the bar says nothing of losses while camera 2 plays. NEEDS the new agent in the firmware (`AGENT_COMMIT`, `AGENT_MD5`).
 - CAMERA 2 IS SLOWED, NEVER PAUSED (owner 2026-12-24; firmware https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/90,
   a draft; NOTHING of it measured on the drone). Three causes on the bench of 2.1.50:
   1. Processor: the start-up peak (~90 %) faded by 0.2 %/s, so camera 2 stood 36–63 s, or crawled at 5 fps for over 70 s, with half of

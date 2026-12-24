@@ -1224,6 +1224,11 @@ def test_the_agent_passes_encoder_requests_and_counts_the_video(tmp_path, agent_
         def video():
             while not stop.is_set():
                 camera.sendto(rtp_packet(1, 1000, size=1000), ("127.0.0.1", video_port))
+                # camera 2's own stream (RTP type 99), four times as much: counted apart (bench 2.1.51 M5)
+                second = bytearray(rtp_packet(1, 1000, size=1000))
+                second[1] = second[1] & 0x80 | 99
+                for _ in range(4):
+                    camera.sendto(bytes(second), ("127.0.0.1", video_port))
                 time.sleep(0.008)
 
         sender = threading.Thread(target=video, daemon=True)
@@ -1233,7 +1238,8 @@ def test_the_agent_passes_encoder_requests_and_counts_the_video(tmp_path, agent_
         stop.set()
         sender.join()
         assert st["encoderBridge"] and st["metricsOk"]
-        assert 300 <= st["sent"]["0"] <= 3000, st["sent"]
+        assert 300 <= st["sent"]["0"] <= 1500, st["sent"]
+        assert 3 <= st["sent"]["1"] / st["sent"]["0"] <= 5, st["sent"]
     finally:
         proc.kill()
         camera.close()
