@@ -2,6 +2,15 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- BENCH 2.1.52, three finds (for 2.1.53; checked off screen only, NOT on the station):
+  · The small main video (swapped) has its own black backdrop: the big thermal picture showed through its bars (`mainSmallBackdrop`).
+  · «камера на зв’язку: виберіть «…»» only when the camera really answered after the loss (`answerAge` = when its answer came, not
+    when it was looked at), and never when «Авто» goes there or the station is moving the video.
+  · The window minimised during REC or a broadcast: Windows draws nothing, so the camera 1 picture goes into the file instead
+    (`camera_only.py`: 15 a second, the file's size, the mark «вікно згорнуто · лише камера 1»); the OSD and the windows are not in it.
+    Made in a thread of its own, once for both: on the screen's thread a picture took 14 ms (up to 41, the first 252). Measured on
+    Windows 2026-12-25, a really minimised window, 1920x1080, REC and the broadcast's queue together: 0.2 ms a picture on
+    the screen's thread, no hole in the file (longest gap under 0.2 s); a covered window goes on at 30 a second.
 - THE RECORDING AND THE BROADCAST SHOW WHAT THE OPERATOR SEES (owner 2026-12-24: «запис і трансляція має показувати те, що бачить
   оператор, приховує тільки системну інформацію»; replaces «what they carry never follows the swap» of 2026-12-16; NOT released, NOT
   verified on the drone). `RecordComposite.qml` (was inside Main.qml): the big picture and the windows in their places, also after a

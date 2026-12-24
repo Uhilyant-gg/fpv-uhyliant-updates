@@ -40,6 +40,7 @@ import app_paths
 import broadcast_destination
 from broadcast_bitrate import BitrateGovernor, mbit_text
 from broadcast_encoder import QUALITY_BITRATES
+from camera_only import CameraOnly
 from keep_awake import KeepAwake
 from frame_tap import LatestFrame
 
@@ -192,6 +193,7 @@ class BroadcastRuntime(QObject):
         self._sink = None
         self._frame_tap = LatestFrame(self._sink_frame, self)
         self._last_sink_frame = 0.0
+        self._camera_only = CameraOnly(self._clock, self._camera_picture, self)
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
@@ -369,7 +371,14 @@ class BroadcastRuntime(QObject):
         """A composed flight-screen picture (OSD, and the windows if chosen)."""
         if self._mode != 'composed' or not self._video_available:
             return False
+        if hasattr(image, 'width'):
+            self._camera_only.screen(image)
         return self._push(image)
+
+    @Slot(bool)
+    def setScreenHidden(self, hidden):
+        """The station's window is minimised: no screen picture can be made (camera_only)."""
+        self._camera_only.set_hidden(hidden)
 
     @Slot(bytes, float)
     def pushAudio(self, pcm, _came_at=0.0):
@@ -389,8 +398,18 @@ class BroadcastRuntime(QObject):
         self._sink = sink
         self._frame_tap.watch(sink)  # only the newest frame waits (frame_tap)
 
+    def _camera_picture(self, image):
+        if self._transport is not None and self._video_available and self._mode == 'composed':
+            self._push(image)
+
     def _sink_frame(self, frame):
-        if self._mode != 'clean' or self._transport is None or not self._video_available:
+        if self._transport is None or not self._video_available:
+            return
+        if self._mode == 'composed':
+            # The window is minimised: the camera's picture, the broadcast does not stand still.
+            self._camera_only.offer(frame)
+            return
+        if self._mode != 'clean':
             return
         now = self._clock()
         # Convert at most as often as the broadcast frame rate: the rest would be thrown away.
@@ -478,6 +497,7 @@ class BroadcastRuntime(QObject):
             options['bitrate'] = self._governor.current
         factory = lambda: self._encoder_factory(url, options)  # noqa: E731
         self._mode = mode
+        self._camera_only.begin()
         self._starting = True
         with self._lock:
             self._result = None
