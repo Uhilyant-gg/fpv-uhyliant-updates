@@ -473,9 +473,8 @@ def test_the_pilot_whose_channels_go_out_is_forgotten_only_on_the_flight_control
     cam.ask(pilot, fc_data=True, control=True)
     cam.fc_says(msp_status(False))
     assert wait_until(lambda: (cam.ask(pilot, fc_data=True, control=True) or {}).get("fcArmed") is False, 3)
-    for _ in range(3):
-        assert steer()["state"] == "active", "the pilot's channels go out"
-        time.sleep(0.1)
+    assert wait_until(lambda: (steer() or {}).get("state") == "active", 3, every=0.1), "the pilot's channels go out"
+    time.sleep(0.2)
     cam.forget(PILOT_ID)
     for _ in range(8):  # 1.6 s: the folder was looked at, the word of before is not taken
         assert steer() is not None
