@@ -99,7 +99,7 @@ def transcript(tmp_path, earlier):
         only_a_word,
         '["compact_boundary"]',
         '{"a": "compact_boundary"}',
-        '"compact_boundary"' + "[" * 200_000,
+        '["compact_boundary",' + "[" * 200_000,
     ]
     path.write_text("\n".join([only_a_word, *[record] * earlier, *odd]) + "\n", encoding="utf-8")
     return path

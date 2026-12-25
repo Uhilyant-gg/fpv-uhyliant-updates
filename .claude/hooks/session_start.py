@@ -105,7 +105,7 @@ def told() -> dict:
 def main() -> str:
     start = told()
     if start.get("source") == "compact":
-        if "agent_id" in start:  # a sub-agent compacts its own context: the session's hand-over is not its business
+        if start.get("agent_id"):  # a sub-agent compacts its own context: the session's hand-over is not its business
             return ""
         try:
             return hand_over(start["transcript_path"])
