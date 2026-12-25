@@ -42,6 +42,7 @@ from PySide6.QtMultimedia import (
 import crash_mp4
 import dvr
 import dvr_join
+import dvr_first
 import dvr_own
 import dvr_spare
 import flight_recorder
@@ -82,11 +83,12 @@ NEXT_WAIT_S = 15.0  # an encoder that is not steady after this long is given up;
 NEXT_HELD_MAX = 90
 NEXT_HELD_BYTES = 96 * 1024 * 1024
 NEXT_SEND_MAX = 3
-# The station's own recorder (dvr_own.py, owner 2026-12-24): one file that opens after a crash, nothing to join. When its
-# encoder fails, or none works here, the record goes on in the spare one (dvr_spare.py), whose encoder runs in another
-# process: its crash is not the station's. False = every record in the spare one. New records are not written in parts any
+# A record is one file that opens after a crash, nothing to join (owner 2026-12-24). It is encoded in a process of its own
+# (dvr_first.py), and so is the search for the encoder before REC: a driver that crashes is not the end of the station and its
+# controls. When that process is gone, the record goes on in the next one (dvr_spare.py). True = the encoder inside the
+# station again (dvr_own.py, 2.1.52-2.1.54). New records are not written in parts any
 # more (Qt's recorder, their encoder, is gone); parts left by older versions are still joined.
-OWN_RECORDER = True
+OWN_RECORDER = False
 RESUME_WAIT_S = 15.0  # no place for the next file within this: the record stops and says so
 SPARES_MAX = 4  # spare recorders one after another in one record; then it stops and says so
 JOIN_EXIT_S = 20.0  # closing the station waits this long for the record to become one file; else the next start joins
@@ -291,7 +293,7 @@ class DvrRuntime(QObject):
         self._part_s = float(part_s or 0)
         # A caller that names the encoder gets that one, in parts.
         if own_factory is None and pipeline_factory is None:
-            own_factory = dvr_own.OwnRecorderPipeline if OWN_RECORDER else spare_factory
+            own_factory = dvr_own.OwnRecorderPipeline if OWN_RECORDER else dvr_first.FirstRecorderPipeline
         self._own_factory = own_factory
         self._spare_factory = spare_factory
         self._own = False  # this record is one file that opens after a crash (own or spare recorder), not parts
@@ -635,8 +637,11 @@ class DvrRuntime(QObject):
             return
         self._warm_at = now
         size = _picture_size(frame)
-        if not size or self._rate <= 0 or self._own_factory is not dvr_own.OwnRecorderPipeline:
+        apart = self._own_factory is dvr_first.FirstRecorderPipeline
+        if not size or self._rate <= 0 or not (apart or self._own_factory is dvr_own.OwnRecorderPipeline):
             return
+        if apart:
+            dvr_first.standby().prepare()  # the last record took the one that stood ready
         options = self.options
         size = dvr_own.output_size(options, *size)
         rate = self._record_rate(options)
@@ -645,6 +650,9 @@ class DvrRuntime(QObject):
             return
         self._warmed.add(key)
         encoders, bitrate, source = dvr_own.picker(), BITRATES[options['quality']], dvr_own.source_name(frame)
+        if apart:
+            dvr_first.standby().warm(*size, rate, bitrate, source)
+            return
         if self._warming is None:
             self._warming = gui_offload.Worker('dvr-encoder').submit
         self._warming(lambda: encoders.warm(*size, rate, bitrate, source))
@@ -890,6 +898,8 @@ class DvrRuntime(QObject):
             self._kick_join()
             wait(lambda: self._joining is not None or self._join_queue, join_s)
         self._closed = True
+        if self._own_factory is dvr_first.FirstRecorderPipeline:
+            dvr_first.standby().let_go()
         if self._join_cancel is not None:
             self._join_cancel.set()  # the half-made file is removed, the parts stay for the next start
             wait(lambda: self._joining is not None, 2.0)

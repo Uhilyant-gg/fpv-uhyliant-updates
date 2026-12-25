@@ -248,7 +248,6 @@ def test_the_station_has_no_qt_recorder_and_the_helper_no_qt():
         "import sys, recorder_helper, record_writer, own_encoder, av; sys.exit(any('PySide' in m for m in sys.modules))"
     )
     assert subprocess.run([sys.executable, "-c", code], cwd=HERE, timeout=60).returncode == 0
-    assert dvr_runtime.OWN_RECORDER
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows' priority classes")
