@@ -89,6 +89,7 @@ MOVES_NEAR = (
 )
 MOVES_FULL = 0.25  # … in full when the change there is this part of the object's own contrast
 MOVES_FLOOR = 3.0  # … above this many times what changes all around (the ground not laid exactly onto itself)
+MOVES_AROUND = 85  # … («all around»: this percentile of the picture; the median let a roll over a city pass for motion)
 MOVES_NOISE = 1.0  # … and above this (0..255): the picture's own noise
 MOVES_LAG_MIN, MOVES_LAG_MAX = 2, 45  # frames back the ground is compared with (and twice that)
 MOVES_SAME = 0.7  # … as far back as this part of the picture is still the same ground
@@ -488,7 +489,9 @@ class ObjectTracker:
                 e = np.fft.irfft2(np.fft.rfft2(changed, shape) * self.look._kernels(shape)[1], shape)[
                     : 2 * r + 1, : 2 * r + 1
                 ]
-                floor = max(MOVES_FLOOR * float(np.median(e)), MOVES_NOISE)
+                # what changes over MOST of the picture is the ground not laid onto itself (a roll, a turn, things
+                # standing high): a thing that moves stands out of that, in a small part of the picture
+                floor = max(MOVES_FLOOR * float(np.percentile(e, MOVES_AROUND)), MOVES_NOISE)
                 full = MOVES_FULL * max(self.first.contrast, FLAT)
                 m = np.clip((e - floor) / full, 0.0, 1.0)
                 self._changed = (changed, floor, full)
