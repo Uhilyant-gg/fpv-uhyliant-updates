@@ -2,6 +2,7 @@
 what the flight controller says about «armed», and a station that is forgotten."""
 
 import os
+import select
 import socket
 import struct
 import subprocess
@@ -409,6 +410,97 @@ def test_the_pilot_is_never_forgotten_while_the_drone_is_armed(camera):
     cam.fc_says(msp_status(False))
     assert wait_until(lambda: cam.ask(pilot, fc_data=True) is None, 4)
     assert not (cam.keys / ("gone-" + PILOT_ID)).exists()
+
+
+def test_a_full_group_does_not_push_the_offer_out_of_the_answer(camera):
+    """What a station must read to take the drone (the offer, the count of pilot changes) goes before the list of the
+    readers: five of them with long names leave it in the answer, and all five are still named."""
+    cam = camera()
+    pilot = cam.session()
+    readers = []
+    cam.keys.mkdir(exist_ok=True)
+    for i in range(5):
+        ident, key = f"{i + 1:x}" * 16, bytes(range(32 + 16 * i, 48 + 16 * i))
+        (cam.keys / (ident + ".tmp")).write_text(f"id={ident}\nkey={key.hex()}\nname={'N' * 52}\nstart=1\n")
+        os.replace(cam.keys / (ident + ".tmp"), cam.keys / ident)
+        assert wait_until(lambda: not (cam.keys / ident).exists(), 3)
+        readers.append((ident, cam.session(key)))
+    for _ident, key in readers:
+        assert cam.ask(key) is not None  # heard just now: every one of them is in the list
+    cam.seq += 1
+    cam.sock.sendto(ca.build_offer(cam.seq, readers[0][0], pilot), cam.addr)
+    status = cam.ask(readers[0][1])
+    assert status["start"] and status["slots"]["pilot"]["id"] == PILOT_ID
+    assert status["slots"]["offer"] and status["slots"]["offer"]["to"] == readers[0][0], "the offer is read"
+    assert status["slots"]["changes"] == 0
+    assert sorted(r["id"] for r in status["slots"]["readers"]) == sorted(ident for ident, _key in readers)
+
+
+def test_a_file_still_being_written_is_left_alone(camera):
+    """Whoever writes for the agent writes a «.tmp» file and renames it: the agent takes only the renamed one."""
+    cam = camera()
+    pilot = cam.session()
+    cam.join()
+    reader = cam.session(READER_KEY)
+    cam.keys.mkdir(exist_ok=True)
+    half = cam.keys / ("gone-" + READER_ID + ".tmp")
+    half.write_text("")
+    empty = cam.keys / "cccc0000cc.tmp"
+    empty.write_text("")
+    time.sleep(1.5)  # the folder is looked at every second
+    assert half.exists() and empty.exists(), "not read, not deleted: the writer renames them itself"
+    half.write_text(f"gone={READER_ID}\n")
+    time.sleep(1.5)
+    assert half.exists() and cam.ask(reader) is not None, "nothing is taken from it before the rename"
+    os.replace(half, cam.keys / ("gone-" + READER_ID))
+    assert wait_until(lambda: cam.ask(reader) is None, 3), "renamed: taken"
+    assert cam.ask(pilot) is not None
+
+
+def test_the_pilot_whose_channels_go_out_is_forgotten_only_on_the_flight_controllers_fresh_word(camera):
+    """«Disarmed» heard a moment ago is not enough while the pilot's channels go out: the agent waits for the flight
+    controller's next word."""
+    cam = camera()
+    pilot = cam.session()
+
+    def steer():
+        while select.select([cam.master], [], [], 0)[0]:  # what the agent wrote to the flight controller is read away
+            os.read(cam.master, 65536)
+        cam.seq += 1
+        cam.sock.sendto(ca.build_frame(cam.seq, [1500] * 8, pilot), cam.addr)
+        return cam.ask(pilot, fc_data=True, control=True)
+
+    cam.ask(pilot, fc_data=True, control=True)
+    cam.fc_says(msp_status(False))
+    assert wait_until(lambda: (cam.ask(pilot, fc_data=True, control=True) or {}).get("fcArmed") is False, 3)
+    for _ in range(3):
+        assert steer()["state"] == "active", "the pilot's channels go out"
+        time.sleep(0.1)
+    cam.forget(PILOT_ID)
+    for _ in range(8):  # 1.6 s: the folder was looked at, the word of before is not taken
+        assert steer() is not None
+        time.sleep(0.2)
+    assert (cam.keys / ("gone-" + PILOT_ID)).exists(), "kept until the flight controller speaks again"
+    cam.fc_says(msp_status(False))
+    assert wait_until(lambda: steer() is None, 3), "its fresh «disarmed»: forgotten"
+    assert not (cam.keys / ("gone-" + PILOT_ID)).exists()
+
+
+def test_a_note_that_cannot_be_written_is_tried_once_a_second(tmp_path, camera):
+    (tmp_path / "armed").mkdir()
+    (tmp_path / "armed" / "taken").write_text("")  # the note's own name is a folder that is not empty: no rename
+    cam = camera()
+    cam.session()
+    new = tmp_path / "armed.new"
+    assert wait_until(new.exists, 3)
+    seen, end = set(), time.monotonic() + 1.0
+    while time.monotonic() < end:
+        try:
+            seen.add(new.stat().st_mtime_ns)
+        except OSError:
+            pass
+        time.sleep(0.005)
+    assert len(seen) <= 3, f"written {len(seen)} times in a second"
 
 
 # --- the station's side --------------------------------------------------------------------------------------------------
