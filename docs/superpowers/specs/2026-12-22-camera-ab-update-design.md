@@ -33,6 +33,12 @@ section and the text below differ, this section is right.
   none. A camera updated and left without a station goes back to the previous firmware, as designed.
 - **A camera that cannot** (another layout, another start command, a loader that does not answer the question) says why; the station then does
   today's one-copy update and says «без запасної». The question costs one restart, once.
+- **A first change that did not work out** (a cut, or three failed trials; bench 2026-12-25): the old firmware's kernel divides the flash
+  itself whatever the loader says, so it is the ONLY copy again, with its packed settings; copy B and the records are gone, the loader's
+  settings are still those of two copies (`uh_ab=1`). The next «Оновити» is the change once more, without the question. The station goes by
+  the same two words as the camera (`camera_copies.ASKED`), and one press never writes twice by itself.
+- **The link lost** during the upload: said, nothing was changed. During the write: the camera goes on alone, the station waits for it and
+  says «записано» only once it is back.
 - **Before the change to two copies** the whole old flash is copied to the PC. A copy that fails does not stop the update.
 - **On top of 2.1.49:** «armed» is read by the one rule of the camera's scripts (`uh.sh`: `armed_now`, `armed_last`) from every station's own
   note (`/tmp/uh_station.<id>`), and «an update runs» (`updating`) is one rule too: the guard, the network and the video watchers wait for

@@ -38,7 +38,10 @@ LOOK = (
     f"{firmware_pin.RELEASE_COMMAND}; echo '{SPLIT}'; echo up=$(cut -d. -f1 /proc/uptime); [ -e {LOG} ] || echo fresh=1; "
     f"[ ! -x {OWN_TOOL} ] || {OWN_TOOL} status 2>/dev/null; true"
 )
-ASKED = "grep -q uhprobe=ok /proc/cmdline"
+# The boot loader answered already, by the two words uhupgrade itself goes by (ask_loader): the answer to its question, or
+# settings that pick copies already. The second one alone: the first change was cut or its trials failed, and the old
+# firmware, whose kernel divides the flash itself, runs as the only copy again (bench 2026-12-25, step 7.1).
+ASKED = 'grep -q uhprobe=ok /proc/cmdline || [ "$(fw_printenv -n uh_ab 2>/dev/null)" = 1 ]'
 # The camera confirms a trial only once a station noted whether the drone is armed (camera_guard's note). The camera's
 # own guard gets notes for the flown camera only, so a trial start without any note gets one here.
 HAS_NOTE = f"ls {camera_guard.NOTE}* >/dev/null 2>&1"
@@ -60,6 +63,7 @@ STEPS = {
 TEXT = {
     "ask": "Перевіряю, чи камера може тримати дві копії прошивки. Вона перезапуститься…",
     "one-copy": "Ця камера не може тримати дві копії прошивки: оновлюю єдину, без запасної. Не вимикайте її живлення…",
+    "lost": "Зв’язок із камерою зник. Вона дописує прошивку сама, станція чекає на неї. Не вимикайте її живлення…",
     "leave": "Повертаю камері одну копію прошивки. Вона перезапуститься…",
     "trial": "Камера перевіряє нову прошивку…",
     "failed": "Прошивку не оновлено: камера працює на попередній {version}.{why}",
@@ -169,22 +173,34 @@ def progress(log) -> dict:
     return {"text": STEPS.get(value, STEPS["check"]), "percent": percent, "detail": "", "stage": value}
 
 
+def look_after(session) -> dict:
+    """look() at a camera that was lost during a command of uhupgrade; "refused": it ended with an error meanwhile (its
+    log is gone after a restart), in words for the person."""
+    seen = look(session)
+    kind, value = "", ""
+    if not seen["fresh"]:
+        kind, value, _ = last_word(session.run(f"tail -n 5 {LOG} 2>/dev/null")[1])
+    return dict(seen, refused=ERRORS.get(value, ERRORS[""]) if kind == "error" else "")
+
+
 def run(session, command, live=lambda what: None, sleep=time.sleep, clock=time.monotonic) -> dict:
     """A long command of uhupgrade, followed by its log until its last word or until the camera restarts:
-    {"done": "reboot" / "probe" / "one-copy"}, {"error": code} or {"gone": True} (it went away without a word)."""
+    {"done": "reboot" / "probe" / "one-copy"}, {"error": code} or {"gone": True, "stage", "percent"} (it went away
+    without a word; the stage: its last step)."""
     session.run(f"rm -f {LOG}; ( {command} > {LOG} 2>&1 & ) >/dev/null 2>&1; true")
-    started, quiet, seen = clock(), None, None
+    started, quiet, seen, shown = clock(), None, None, {}
     while clock() - started < WAIT_S:
         sleep(POLL_S)
         try:
             _, log = session.run(f"tail -n 5 {LOG} 2>/dev/null")
         except Exception:  # noqa: BLE001 - the camera restarts; which copy came back is seen then
-            return {"gone": True}
+            return {"gone": True, "stage": shown.get("stage", ""), "percent": shown.get("percent", -1)}
         kind, value, words = last_word(log)
         if kind in ("done", "error"):
             return {kind: value, "words": words}
-        shown = progress(log)
-        if shown:
+        now = progress(log)
+        if now:
+            shown = now
             live(shown)
         if log != seen:
             seen, quiet = log, clock()
@@ -201,7 +217,6 @@ class Install:
         self._session, self.seen, self._new = session, seen, tool
         self._live, self._sleep, self._clock = live, sleep, clock
         self.two = seen.get("layout") == "ab"
-        self._tool = OWN_TOOL if self.two else f"sh {SENT_TOOL}"
         self._answered = None  # asked(), as it was before this visit's step
 
     def able(self) -> bool:
@@ -210,10 +225,7 @@ class Install:
             return True
         self._session.put(SENT_TOOL, self._new["tool"], 0o755)
         answer = parse(SPLIT + "\n" + self._session.run(f"sh {SENT_TOOL} status 2>/dev/null")[1])
-        # Two copies already, and the one that runs is still the firmware from before: the first trial start failed (or
-        # its power was cut). The camera's own update refuses such a flash, so without this it could never be updated.
-        self.two = answer.get("layout") == "ab"
-        return self.two or answer.get("able") == "0"
+        return answer.get("able") == "0"
 
     def asked(self) -> bool:
         """The boot loader answered already that it can pick a copy (it is asked with one restart)."""
@@ -222,13 +234,18 @@ class Install:
 
     def step(self, package) -> dict | None:
         answered = self.asked() if self._answered is None else self._answered
-        said = run(self._session, f"{self._tool} install {package}", self._live, self._sleep, self._clock)
+        tool = OWN_TOOL if self.two else f"sh {SENT_TOOL}"
+        said = run(self._session, f"{tool} install {package}", self._live, self._sleep, self._clock)
+        copies = {"to": self._new["version"], "from": self.seen.get("version", "")}
         # The camera restarts right after its last word, so the word is often missed: before the loader has answered, the
-        # only restart there is is the question's.
+        # only restart there is is the question's. "asks": should it have been the update all the same, camera_reflash
+        # sees it by these when the camera is back.
         if said.get("done") == "probe" or said.get("gone") and not answered:
-            return {"state": "again", "text": TEXT["ask"]}
+            return {"state": "again", "text": TEXT["ask"], "asks": copies}
+        if said.get("gone") and (said["stage"] in ("", "unpack", "settings") or 0 <= said["percent"] < 100):
+            return {"state": "lost", "text": TEXT["lost"], "copies": copies}  # too early for a restart: only the link
         if said.get("done") or said.get("gone"):
-            return {"state": "rebooting", "copies": {"to": self._new["version"], "from": self.seen.get("version", "")}}
+            return {"state": "rebooting", "copies": copies}
         if said["error"] == "cannot":
             return None
         return {"state": "failed", "text": ERRORS.get(said["error"], ERRORS[""])}

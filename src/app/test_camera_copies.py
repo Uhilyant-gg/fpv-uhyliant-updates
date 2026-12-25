@@ -4,6 +4,9 @@ camera_prepare and camera_add. The camera is a fake that answers as `uhupgrade` 
 from __future__ import annotations
 
 import io
+import os
+import shutil
+import subprocess
 import tarfile
 
 import pytest
@@ -55,7 +58,6 @@ class Camera(tfm.Camera):
         self.version, self.up, self.logs, self.note = version, 9000, [], False
         self.fresh = True  # no log of a command in /tmp: restarted since
         self.starts = []  # what the camera is after each restart: a change of this object
-        self.found = "one"  # the layout as the sent tool sees it (a firmware without uhupgrade says nothing itself)
 
     def words(self):
         out = [f"layout={self.layout}", f"version={self.version}"]
@@ -80,8 +82,6 @@ class Camera(tfm.Camera):
                 return 0, f"{camera.release}{camera_copies.SPLIT}\nup={int(camera.up)}\n{words}"
             if command.startswith(f"sh {camera_copies.SENT_TOOL} status"):
                 camera.ran.append(command)
-                if camera.found == "ab":
-                    return 0, "layout=ab\nslot=a\ngood=a\nstate=failed"
                 return 0, f"layout=one\nable={camera.able}\nwhy=its loader"
             if command == camera_copies.ASKED:
                 return (0 if camera.asked else 1), ""
@@ -255,27 +255,164 @@ def test_a_camera_that_cannot_is_updated_in_its_one_copy_and_that_is_said(tmp_pa
     assert marks.pending_for("c1").get("token"), "found again by its token, as today"
 
 
-def test_the_first_trial_failed_and_the_old_firmware_runs_beside_the_second_copy(tmp_path):
-    """Two copies on the flash, copy A still the firmware that knows nothing of them: the next «Оновити» goes into copy B
-    with the package's tool. That firmware's own sysupgrade refuses such a flash every time."""
-    camera = Camera("", asked=False)  # started by the new loader script: no answer to a question on its command line
-    camera.found = "ab"
-    camera.logs = ["uhu: step=write percent=40", "uhu: done=reboot copy b holds it"]
+@pytest.mark.parametrize(
+    "cmdline, loader, said",
+    (
+        ("console=ttyS0 uhprobe=ok", "", True),  # asked, and it can pick a copy
+        ("console=ttyS0 uhslot=a", "1", True),  # it picks copies already: uhupgrade never asks it again
+        ("console=ttyS0", "1", True),
+        ("console=ttyS0", "", False),
+        ("console=ttyS0", "0", False),
+        ("console=ttyS0", None, False),  # no fw_printenv there: uhupgrade itself decides
+    ),
+)
+@pytest.mark.skipif(shutil.which("sh") is None, reason="no POSIX shell here")
+def test_the_loader_counts_as_asked_by_the_same_two_words_as_on_the_camera(tmp_path, cmdline, loader, said):
+    (tmp_path / "cmdline").write_text(cmdline + "\n")
+    if loader is not None:
+        tool = tmp_path / "fw_printenv"
+        found = f"echo {loader}" if loader else "echo '## Error: \"uh_ab\" not defined' >&2; exit 1"
+        tool.write_text(f'#!/bin/sh\n[ "$*" = "-n uh_ab" ] || exit 2\n{found}\n', newline="\n")
+        tool.chmod(0o755)
+    path = f"{tmp_path}{os.pathsep}{os.environ['PATH']}"
+    command = camera_copies.ASKED.replace("/proc/cmdline", "cmdline")
+    done = subprocess.run(
+        [shutil.which("sh"), "-c", command], cwd=tmp_path, env=dict(os.environ, PATH=path), capture_output=True
+    )
+    assert (done.returncode == 0) == said and not done.stdout and not done.stderr
 
-    def trial(c):
-        c.layout, c.state, c.version = "ab", "trial", NEW
 
-    camera.starts = [trial]
+def installs(camera):
+    return [c for c in camera.ran if f"{camera_copies.SENT_TOOL} install" in c]
+
+
+def test_the_update_after_a_lost_first_change_is_one_whole_update(tmp_path):
+    """Bench 2026-12-25, step 7.1: the first change was cut (or its three trials failed), the old firmware runs alone and
+    took the whole flash for itself; the boot loader's settings are still those of two copies. uhupgrade does not ask it
+    again and writes at once: no word of a question, the old flash goes to the PC first, the update is said to be done."""
+    camera = Camera("", asked=True)
+
+    def second_copy(c):
+        c.layout, c.version, c.state = "ab", NEW, "trial"
+
+    camera.starts = [second_copy]
+    camera.logs = ["uhu: step=write percent=40", "uhu: step=check percent=50", ConnectionError]
     saved = []
     reflash, _ = reflash_of(tmp_path, camera, backup_root=lambda: tmp_path)
-    reflash._save_flash = lambda *a: saved.append(a)
+    reflash._save_flash = lambda session, device_id, root: saved.append(root) or ""
     reflash.start("c1", True)
     state = reflash.stateFor("c1")
-    assert state["state"] == "done" and state["copies"] == {"to": NEW, "from": OLD}
-    assert index(camera, f"sh {camera_copies.SENT_TOOL} install") > 0
+    assert state["state"] == "done" and state["copies"] == {"to": NEW, "from": OLD}, state
+    assert len(installs(camera)) == 1 and saved == [tmp_path] and index(camera, "fw_setenv uh_keys") > 0
+    assert TEXT["ask-loader"] not in reflash.said
+
+
+@pytest.mark.parametrize("state", ("trial", "ok"))
+def test_a_restart_taken_for_the_question_that_was_the_update_itself(tmp_path, state):
+    """A camera whose loader settings the station could not read: it comes back with the new firmware. Never «на камері
+    вже стоїть ця сама прошивка: нічого не записано», and nothing is sent a second time."""
+    camera = Camera("", asked=False)
+
+    def second_copy(c):
+        c.layout, c.version, c.state = "ab", NEW, state
+
+    camera.starts = [second_copy]
+    camera.logs = ["uhu: step=write percent=40", "uhu: step=check percent=50", ConnectionError]
+    reflash, marks = reflash_of(tmp_path, camera)
+    reflash.start("c1", True)
+    got = reflash.stateFor("c1")
+    assert got["state"] == "done" and got["copies"] == {"to": NEW, "from": OLD}, got
+    assert len(installs(camera)) == 1
+
+
+def test_one_press_never_writes_twice_by_itself(tmp_path):
+    """The same camera, and the new firmware did not start: the old one is back. Said, and the next try is a press."""
+    camera = Camera("", asked=False)
+    camera.logs = ["uhu: step=write percent=40", "uhu: step=check percent=50", ConnectionError] * 6
+    reflash, marks = reflash_of(tmp_path, camera)
+    reflash.start("c1", True)
+    got = reflash.stateFor("c1")
+    assert got["state"] == "failed" and got["text"] == camera_copies.TEXT["failed"].format(version="v" + OLD, why="")
+    assert len(installs(camera)) == 1 and not marks.pending_for("c1")
     assert index(camera, "sysupgrade --archive") == -1
-    assert camera_copies.TEXT["one-copy"] not in reflash.said and camera_copies.TEXT["ask"] not in reflash.said
-    assert not saved, "the whole flash was saved before the change to two copies"
+
+
+@pytest.mark.parametrize("two", (True, False))
+@pytest.mark.parametrize("last", ("", "settings percent=0", "write percent=40"))
+def test_the_link_lost_during_the_write_is_no_finished_write(tmp_path, two, last):
+    """Bench 2026-12-25, 5.8: «Камеру прошито» was said while the camera was still writing. It goes on by itself; the
+    station waits for it, then follows the new copy as after any update."""
+    camera = Camera("ab" if two else "", asked=True)
+    camera.logs = [f"uhu: step={last}"] * bool(last) + [ConnectionError]
+    silent, real, back = [5], camera.shell, []
+
+    def restart():  # not yet: only the link is gone
+        camera.up += 1
+
+    camera.restart = restart
+
+    def shell(*a):
+        if camera.ran and any(" install " in c for c in camera.ran):
+            assert not reflash.stateFor("c1").get("copies"), "not «done» before the camera is back"
+            if silent[0]:
+                silent[0] -= 1
+                raise OSError("no route")
+            camera.layout, camera.version, camera.state, camera.up, camera.fresh = "ab", NEW, "trial", 9, True
+            camera.release = release(NEW)
+            back.append(1)
+        return real(*a)
+
+    reflash, marks = reflash_of(tmp_path, camera)
+    reflash._shell = shell
+    reflash.start("c1", True)
+    got = reflash.stateFor("c1")
+    assert back and got["state"] == "done" and got["copies"] == {"to": NEW, "from": OLD}, got
+    assert camera_copies.TEXT["lost"] in reflash.said and marks.pending_for("c1")
+
+
+@pytest.mark.parametrize("word", ("error=write it did not stick", "step=write percent=70"))
+def test_a_write_that_failed_while_the_link_was_lost_is_said(tmp_path, word):
+    """No restart to wait for: its own last word, else the watch says how it ended (its own limit)."""
+    camera = Camera("ab")
+    camera.logs = ["uhu: step=write percent=40", ConnectionError] + [f"uhu: {word}"] * 400
+    camera.restart = lambda: None
+    reflash, marks = reflash_of(tmp_path, camera)
+    reflash.start("c1", True)
+    got = reflash.stateFor("c1")
+    if word.startswith("error"):
+        assert got == {"state": "failed", "text": camera_copies.ERRORS["write"]} and not marks.pending_for("c1")
+    else:
+        assert got["state"] == "done" and got["copies"] == {"to": NEW, "from": OLD}, got
+
+
+@pytest.mark.parametrize("dead", (True, False))
+def test_the_link_lost_during_the_upload_is_said_and_that_nothing_changed(tmp_path, dead):
+    camera = Camera("ab")
+    reflash, marks = reflash_of(tmp_path, camera)
+    real = camera.shell
+
+    def shell(*a):
+        session = real(*a)
+        run, gone = session.run, []
+
+        def put(*_, **__):
+            gone.append(1)
+            raise OSError("could not write")
+
+        def after(command):
+            if gone and dead:
+                raise OSError("Socket is closed")
+            return run(command)
+
+        session.put, session.run = put, after
+        return session
+
+    reflash._shell = shell
+    reflash.start("c1", True)
+    got = reflash.stateFor("c1")
+    assert got["state"] == "failed" and got["text"] == TEXT["send-lost" if dead else "failed"]
+    assert index(camera, " install ") == -1 and not marks.pending_for("c1")
+    assert "адаптер" not in TEXT["send-lost"] and "нічого не змінено" in TEXT["send-lost"]
 
 
 def test_a_package_without_the_tool_is_todays_update(tmp_path):
