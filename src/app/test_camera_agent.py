@@ -4523,7 +4523,7 @@ def test_a_weak_link_the_small_one_gives_first_and_a_swap_turns_it(tmp_path, age
     room = 1100
     cams = TwoCameras(tmp_path, agent_binary, CameraTwo(full=600), 1000)
     lossy = {"lossPct": 5, "jitterMs": 2, "latencyMs": 20}
-    sums = []
+    pairs = []
 
     def weak(seconds, watch=None):
         for _ in range(int(seconds * 2)):
@@ -4535,9 +4535,12 @@ def test_a_weak_link_the_small_one_gives_first_and_a_swap_turns_it(tmp_path, age
         before = [entry for entry in cams.waybeam.log if entry[0] == "video0.size"]
         had = cams.main + cams.two.kbps
         cams.big = True
-        cams.run(3, watch=lambda one, two: sums.append(one + two))
-        assert cams.two.kbps == 600 and cams.main <= had * 1.1 - 600, "what both had goes to the big one first"
-        assert max(sums) <= had * 1.1, "the camera that gives lowers first"
+        weak(10, watch=lambda one, two: pairs.append((one, two)))
+        swapped = next(i for i, (_one, two) in enumerate(pairs) if two == 600)
+        assert pairs[swapped][0] <= had * 1.1 - 600, "what both had goes to the big one first"
+        assert max(one + two for one, two in pairs[: swapped + 1]) <= had * 1.1, "the camera that gives lowers first"
+        assert {two for _one, two in pairs[swapped:]} == {600}, "the big one keeps it while the other looks for its own"
+        assert cams.main < 1000, "a weak link: the main video does not go back to its highest"
         assert [entry for entry in cams.waybeam.log if entry[0] == "video0.size"] == before
     finally:
         cams.close()

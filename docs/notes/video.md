@@ -31,7 +31,8 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
     gusty gives the big one up to a third less (0,3 / 0,2 on 0,42 Mbit/s, figures 2 s late: 175 against 256); without gusts, the same.
   - A silent station changes nothing in which camera is big: an outage is no swap. While both come back after one a swap moves nothing.
   - Swap on a link where a rate failed lately: the new big one gets what both had, up to its highest, the other the rest; the one that
-    gives lowers first, the other rises 0,5 s later. Then the big one climbs quickly, and after it the other back to its rate.
+    gives lowers first, the other rises 0,5 s later. 3 clean seconds later the big one climbs
+    quickly, and after it the other goes back to its rate.
   - Which one is big: bit 3 of the video flags of the pilot's status request (`Main.qml` cameraTwoBig → `second_presets.setBig`), counts
     after 1 s, never saved. No encoder is opened anew.
   - No new field: camera 1's limits come in the presets table, camera 2's (`amin` / `amax`) are in `/api/v1/pip`, the agent reads

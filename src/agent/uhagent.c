@@ -287,6 +287,7 @@ static int64_t th_sent_ms = 0;
  * hand is never cut for the other camera's sake while there is anything else to give. */
 #define TH_LEAST 64           /* camera 2's least, 5 frames a second: slowed, never paused */
 #define TH_HOLD_MS 500        /* the camera that gives lowers first, the other rises this much later */
+#define TH_SWAP_CALM_S 3      /* clean seconds after a swap before the main video climbs: camera 2 takes its new rate first */
 #define TH_BIG_CALM_MS 1000   /* swapped to and fro: only what stays this long counts */
 static volatile int pip_there = 0, pip_cap_ok = 0, pip_auto = 0, pip_full = 0, pip_low = 0;  /* read_usb_pic */
 static int th_big = 0, th_big_raw = 0;
@@ -2756,7 +2757,7 @@ static void au_second(int w, int h) {
         au_reason = AR_SECOND_UP; au_why = 0; au_trend = 2;
     } else if (mc_on && th_big && pip_full > 0 && !mc_there() &&
                !(au_fast && !th_order && au_kbps < au_target && mc_kbps >= mc_ok)) {
-        au_good = 0;  /* the small one climbs after the big one, but goes back to its own rate after an outage */
+        if (au_good > 0) au_good = 0;  /* the small one climbs after the big one, but goes back to its own rate after an outage */
     } else if (au_fast && good) {
         /* The quick climb: up to the proven rate ×2 each clean second, above it ×1.25 every 2 clean seconds. */
         int below = au_target > 0 && au_kbps < au_target;  /* back to a rate proven good */
@@ -2921,7 +2922,8 @@ static void th_swapped(int w, int h) {
         mc_kbps = sum - au_kbps;
     }
     au_fps = fps_ceiling(au_kbps, lim_min_f, fhigh);
-    au_bad = au_good = au_raise_from = 0;
+    au_bad = au_raise_from = 0;
+    au_good = -TH_SWAP_CALM_S;
     au_fast = au_raise = 1;
     au_target = th_big ? one_was : au_good_k;
     mc_ok = th_big ? mc_kbps : two_was;

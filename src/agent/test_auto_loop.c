@@ -463,6 +463,12 @@ static void test_the_swap_moves_what_the_link_carries(void) {
     mc_hold = MC_HOLD_FIRST;
     mc_ok = 100;
     th_swapped(W, H);
+    clean(TH_SWAP_CALM_S);
+    CHECK("camera 2 has all it can use: the main video still waits a moment", mc_kbps == 3037 && au_kbps == 100);
+    both(100, 6144, 100, 3037);
+    au_kbps = 3000; mc_kbps = mc_ok = 100; mc_hold = MC_HOLD_FIRST;
+    th_big = 1;
+    th_swapped(W, H);
     CHECK("camera 2 on the full screen: it gets the rate, the main video keeps its lowest", mc_kbps == 3000 && au_kbps == 100);
     clean(2);
     CHECK("…and what is over goes to it first", mc_kbps == 3037 && au_kbps == 100);
