@@ -23,12 +23,14 @@ import time
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
+import firmware_pin
 import mgrs
 from camera_copies import OWN_TOOL, UPDATING
 
 # The camera's own secrets of the group's network: its WireGuard key, the rendezvous token, the hub's config. A new key is
 # made at the camera's next start (S02uhfirstboot): unknown to every hub.
 # The station reports when a wipe did not succeed: the camera writes its answers to WIPE_LOG.
+OWN_WG = "/usr/bin/uhwg"
 WIPE_LOG = "/tmp/uh-wipe"
 WIPE_KEYS = "/etc/uhyliant/wg.key /etc/uhyliant/meet.token /etc/uhyliant/wg.conf"
 WIPE_S = 90.0
@@ -42,8 +44,9 @@ def wipe_command(log: str) -> str:
         f"[ $uh_r = 5 ] || [ ! -x {OWN_TOOL} ] || {{ {OWN_TOOL} forget now >/dev/null 2>&1; uh_r=$?; }}; "
         f"[ $uh_r != 5 ] || {{ echo done=5 >>{log}; exit; }}; "
         f"rm -f {WIPE_KEYS}; sync; if [ $uh_r != 0 ] || {left}; then uh_r=4; echo key=stays; else echo key=gone; fi >>{log}; "
-        f"sleep 5; /usr/bin/uhwg clear >/dev/null 2>&1; uh_c=$?; "
-        f"case $uh_c in 4|5|6) uh_r=$uh_c;; *) ! {left} || uh_r=4;; esac; "
+        f"sleep 5; uh_c=0; if [ -x {OWN_WG} ]; then {OWN_WG} clear >/dev/null 2>&1; uh_c=$?; "
+        f"elif {firmware_pin.RELEASE_COMMAND} | grep -q ^UHYLIANT_VERSION; then uh_c=4; fi; "
+        f"! {left} || uh_r=4; [ $uh_r != 0 ] || case $uh_c in 0|5) uh_r=$uh_c;; *) uh_r=4;; esac; "
         f"echo done=$uh_r >>{log} ) </dev/null >/dev/null 2>&1 & true"
     )
 
@@ -52,7 +55,7 @@ def wipe_verdict(said) -> str:
     """WIPE_TEXT's word for what the camera wrote to its WIPE_LOG."""
     words = dict(line.split("=", 1) for line in str(said or "").split() if "=" in line)
     if "done" in words:
-        return {"0": "wiped", "5": "busy", "6": "later"}.get(words["done"], "stays")
+        return {"0": "wiped", "5": "busy"}.get(words["done"], "stays")
     return {"gone": "unsure", "stays": "stays"}.get(words.get("key", ""), "unknown")
 
 
@@ -60,9 +63,8 @@ def wipe_verdict(said) -> str:
 WIPE_TEXT = {
     "wiped": "ключ WireGuard на камері стерто",
     "unsure": "ключ WireGuard на камері стерто, решту камера не підтвердила",
-    "later": "ключ на камері стерто, але закінчити не вдалося: спробуйте ще раз за кілька хвилин",
     "stays": "не вдалося стерти з камери все, спробуйте ще раз",
-    "busy": "не вдалося стерти ключ: камера саме оновлює прошивку, спробуйте ще раз за кілька хвилин",
+    "busy": "не вдалося стерти ключ: камера саме оновлює або перевіряє прошивку, спробуйте ще раз за кілька хвилин",
     "unknown": "камера замовкла, не вдалося дізнатися, чи стерто ключ на ній",
     "unreachable": "камера не відповіла — ключ на ній не стерто",
 }
@@ -253,6 +255,8 @@ class CameraLost(QObject):
                     while "done=" not in said and self._clock() < until:
                         self._sleep(WIPE_POLL_S)
                         said = session.run(f"cat {log} 2>/dev/null")[1] or said
+                    if said and "done=" not in said:
+                        return "stays"  # it answers, and the wipe never came to its end
             except Exception:  # noqa: BLE001 - lost, off, out of reach: the hub forgets it anyway
                 pass
             if said or not started:

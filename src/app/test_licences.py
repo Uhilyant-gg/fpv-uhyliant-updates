@@ -210,11 +210,11 @@ def test_the_network_flash_asks_before_writing_and_a_refusal_writes_nothing(tmp_
     reflash.licence = lambda device_id, macs, ours, chip="": asked.append((device_id, ours)) or lic.TEXT["none"]
     reflash._acq.fetch_own_bytes = lambda platform: (tmp_path / "pkg").read_bytes()
     (tmp_path / "pkg").write_bytes(Path(reflash._acq.path).read_bytes())
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     assert [a[0] for a in asked] == ["c1"], "asked once, right before writing"
     assert reflash.stateFor("c1") == {"state": "failed", "text": lic.TEXT["none"]}
     assert not any("sysupgrade" in c or "fw_setenv" in c for c in camera.ran), "nothing written"
     # Allowed: the flash goes on as before.
     reflash.licence = lambda device_id, macs, ours, chip="": ""
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     assert reflash.stateFor("c1")["state"] == "done"

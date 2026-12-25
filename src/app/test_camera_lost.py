@@ -376,8 +376,9 @@ def test_a_camera_not_ours_is_never_logged_into_at_lost(devices):
         (["key=gone\ndone=4"], "stays", True),
         (["key=stays", "gone"], "stays", True),
         (["done=5"], "busy", True),
-        (["key=gone\ndone=6"], "later", True),
+        (["key=gone\ndone=6"], "stays", True),
         (["key=gone", "gone"], "unsure", False),
+        (["key=gone"], "stays", True),
         (["gone"], "unknown", True),
         ([""], "unknown", True),  # it answers, the wipe never ends
         (["start lost", "key=gone\ndone=0"], "wiped", False),  # only the answer to its start was lost
@@ -422,13 +423,17 @@ def test_the_station_says_what_the_camera_answered_to_the_wipe(devices, said, wi
     "owner, clear, tool, says, kept",
     (
         (False, 0, None, "key=gone done=0", False),
-        (False, 1, None, "key=gone done=0", False),
+        (False, 1, None, "key=gone done=4", False),
+        (False, 77, 0, "key=gone done=4", False),
+        (False, "kill -9 $$", 0, "key=gone done=4", False),
+        (False, None, 0, "key=gone done=4", False),
+        (False, "not Uhiles", None, "key=gone done=0", False),
         (True, 0, 0, "done=5", True),
         (False, 0, 5, "done=5", True),
         (False, 0, 0, "key=gone done=0", False),
         (False, 4, 0, "key=gone done=4", False),
         (False, 5, 0, "key=gone done=5", False),
-        (False, 6, 0, "key=gone done=6", False),
+        (False, 6, 0, "key=gone done=4", False),
         (False, 0, 1, "key=stays done=4", False),
     ),
 )
@@ -445,15 +450,17 @@ def test_the_wipe_on_the_camera_writes_down_every_answer(tmp_path, owner, clear,
     for path in (key, lock):
         path.parent.mkdir(parents=True)
     key.write_text("secret")
+    (tmp_path / "etc/os-release").write_text("ID=x\n" if clear == "not Uhiles" else "ID=x\nUHYLIANT_VERSION=2.1.54\n")
     if owner:
         lock.write_text(f"{os.getpid()}\n")
     (tmp_path / "usr/bin").mkdir(parents=True)
     for name, code in (("uhwg", clear), ("uhupgrade", tool)):
-        if code is not None:
-            (tmp_path / "usr/bin" / name).write_text(f"#!/bin/sh\nexit {code}\n")
+        if code not in (None, "not Uhiles"):
+            code = code if isinstance(code, str) else f"exit {code}"
+            (tmp_path / "usr/bin" / name).write_text(f"#!/bin/sh\n{code}\n")
             (tmp_path / "usr/bin" / name).chmod(0o755)
     command = camera_lost.wipe_command("/tmp/uh-wipe.1").replace("sleep 5", "sleep 0")
-    for folder in ("/etc/uhyliant", "/tmp/uh", "/usr/bin/uh"):
+    for folder in ("/etc/uhyliant", "/etc/os-release", "/tmp/uh", "/usr/bin/uh"):
         command = command.replace(folder, f"{tmp_path}{folder}")
     subprocess.run(["sh", "-c", command], check=True, timeout=10)
     until = time.monotonic() + 10

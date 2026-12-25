@@ -56,6 +56,12 @@ section and the text below differ, this section is right.
   where the copy lies. An update between two copies needs none.
 - **No last word is no answer** (review 2026-12-25): the start's own answer lost, the link gone at any step, or a write longer than `WAIT_S`:
   the station follows the camera (`CopiesWatch`), never «спробуйте через адаптер». `busy=1` in the look (uhupgrade's lock) = it still works.
+- **«Готово» only after `ok`:** the window waits for the camera's confirmation whatever else it hears; silence on trial is said and followed on.
+  While the watch follows the camera, the window's own clock says nothing.
+- **A loader that did not answer the question:** `install` once more in the same press; the camera puts its old start back, answers `cannot`,
+  and its one copy is updated. `ground` goes along only from a window whose question said «Дрон має стояти на землі».
+- **The list of station keys** is written at any time and stays; during an update or a trial the camera answers 5 («not now») and finishes
+  later. The station asks again until 0, any other answer is «not done».
 - **Two stations:** each has its own package and tool on the camera and every press its own log (`camera_copies.mine`, `new_log`); an update of
   another station that runs already stops this one before anything is sent.
 - **On top of 2.1.49:** «armed» is read by the one rule of the camera's scripts (`uh.sh`: `armed_now`, `armed_last`) from every station's own

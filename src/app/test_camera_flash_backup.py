@@ -339,7 +339,7 @@ def reflash_with_copy(tmp_path, monkeypatch, root, camera_kw=None, broken=None, 
 def test_the_flash_from_scratch_saves_the_old_flash_before_anything_is_written(tmp_path, monkeypatch):
     root = tmp_path / "Копії камер"
     reflash, camera, order = reflash_with_copy(tmp_path, monkeypatch, root)
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     state = reflash.stateFor("c1")
     assert state["state"] == "done", state
     assert order[: len(SIZES)] == [f"read {d}" for d in SIZES], "the copy first"
@@ -351,7 +351,7 @@ def test_the_flash_from_scratch_saves_the_old_flash_before_anything_is_written(t
 
 def test_a_failed_copy_stops_the_flash_and_says_why(tmp_path, monkeypatch):
     reflash, camera, order = reflash_with_copy(tmp_path, monkeypatch, tmp_path / "Копії камер", broken="mtd3")
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and state.get("backup") is True
     assert "Копію флешки камери не збережено" in state["text"] and "нічого не записано" in state["text"]
@@ -359,7 +359,7 @@ def test_a_failed_copy_stops_the_flash_and_says_why(tmp_path, monkeypatch):
     assert not any(c.startswith("fw_setenv") for c in camera.ran), "U-Boot untouched too"
     # The person chose «Прошити без копії»: flashed without reading the flash.
     order.clear()
-    reflash.start("c1", False, True)
+    reflash.start("c1", False, True, ground=True)
     assert reflash.stateFor("c1")["state"] == "done" and not any(x.startswith("read ") for x in order)
 
 
@@ -368,6 +368,6 @@ def test_an_update_of_ours_makes_no_copy(tmp_path, monkeypatch):
 
     release = tof.OURS_RELEASE.replace("0.1.0-x", "0.2.0-y")
     reflash, camera, order = reflash_with_copy(tmp_path, monkeypatch, tmp_path / "Копії камер", release=release)
-    reflash.start("c1", True)
+    reflash.start("c1", True, ground=True)
     assert reflash.stateFor("c1")["state"] == "done"
     assert not any(x.startswith("read ") for x in order)

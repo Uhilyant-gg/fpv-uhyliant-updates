@@ -132,18 +132,20 @@ def test_the_cameras_list_of_station_keys():
     assert sk.same_keys(f"{other}\n{own}\n", [own, other])
     assert not sk.same_keys(f"{own}\n", [own, other])
     command = sk.camera_keys_command([own, other])
-    assert "&& { /usr/bin/uhkeys apply;" in command and f"'{own}' '{other}'" in command
+    assert command.endswith("&& /usr/bin/uhkeys apply") and f"'{own}' '{other}'" in command
     import pytest
 
     with pytest.raises(ValueError):
         sk.camera_keys_command([own, "x'; reboot"])
+    with pytest.raises(ValueError):
+        sk.camera_keys_command([])  # the camera answers 0 to an empty list and takes nobody away
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a shell")
 @pytest.mark.parametrize("before", ("old key", None))
-@pytest.mark.parametrize("code", (0, 1, 5))
-def test_a_key_list_the_camera_did_not_take_is_written_again_later(tmp_path, code, before):
-    """`uhkeys apply` answers 5 while a firmware update runs: the list must not look written then."""
+@pytest.mark.parametrize("code", (0, 1, 5, 77))
+def test_the_new_key_list_stays_whatever_the_camera_answers(tmp_path, code, before):
+    """The camera lets the new keys in and finishes by this list later; its answer says whether it is done."""
     sk, own = station_ssh_key, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOwn uhyliant-station"
     keys, tool = tmp_path / "etc/uhyliant/station_keys", tmp_path / "uhkeys"
     keys.parent.mkdir(parents=True)
@@ -154,5 +156,4 @@ def test_a_key_list_the_camera_did_not_take_is_written_again_later(tmp_path, cod
     command = sk.camera_keys_command([own]).replace("/etc/uhyliant", str(keys.parent))
     done = subprocess.run(["sh", "-c", command.replace("/usr/bin/uhkeys", str(tool))], timeout=10)
     assert done.returncode == code
-    assert (keys.read_text().strip() if keys.exists() else None) == (own if code == 0 else before)
-    assert [x.name for x in keys.parent.iterdir()] == (["station_keys"] if keys.exists() else [])
+    assert keys.read_text().strip() == own and [x.name for x in keys.parent.iterdir()] == ["station_keys"]

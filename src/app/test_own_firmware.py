@@ -88,7 +88,7 @@ def test_reflash_with_ours_writes_the_station_key_and_id_before_the_flash(tmp_pa
         run_async=False,
         sleep=lambda s: None,
     )
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     assert fetched == ["ssc30kq"] and reflash.stateFor("c1")["state"] == "done"
     env = next(c for c in camera.ran if c.startswith("fw_setenv uh_keys"))
     assert key.public_line() in env and "uh_id 'c1'" in env
@@ -119,7 +119,7 @@ def test_an_update_of_ours_to_ours_keeps_the_overlay(tmp_path, monkeypatch):
             sleep=lambda s: None,
         )
         reflash._acq.fetch_own_bytes = lambda platform: Path(reflash._acq.path).read_bytes()
-        reflash.start("c1")
+        reflash.start("c1", ground=True)
         assert reflash.stateFor("c1")["state"] == "done"
         return camera
 
@@ -152,7 +152,7 @@ def test_reflash_with_ours_stops_without_a_station_key(tmp_path, monkeypatch):
         ssh_key=station_ssh_key.StationSshKey(Off()),
         run_async=False,
     )
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     assert reflash.stateFor("c1")["state"] == "failed" and "ключа" in reflash.stateFor("c1")["text"]
     assert not any("sysupgrade" in c for c in camera.ran)
 
@@ -409,7 +409,7 @@ def test_reflash_with_ours_takes_the_virtual_camera_s_image_of_ours(tmp_path, mo
         run_async=False,
         sleep=lambda s: None,
     )
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     assert asked == [("192.168.1.10", True)] and reflash.stateFor("c1")["state"] == "done"
     assert any(c.startswith("fw_setenv uh_keys") for c in camera.ran), "our image still gets the station's key"
 
@@ -433,7 +433,7 @@ def test_a_camera_already_on_the_pinned_image_is_not_flashed_again(tmp_path, mon
         run_async=False,
         sleep=lambda s: None,
     )
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and state["text"] == TEXT["same"].format(version="0.1.0-x")
     assert not camera.files and not any("sysupgrade" in c or "fw_setenv" in c for c in camera.ran)

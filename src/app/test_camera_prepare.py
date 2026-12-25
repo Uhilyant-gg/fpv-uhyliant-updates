@@ -428,6 +428,34 @@ def test_a_group_camera_gets_exactly_the_groups_station_keys():
         assert not any("station_keys" in c for c in camera.ran), (active, keys)
 
 
+def test_a_group_list_the_camera_has_not_finished_with_is_asked_again():
+    """Kept with the camera's record, also over a restart of the station, until the camera says that it is done."""
+    from types import SimpleNamespace
+
+    prepared = {"ours": True, "wireguard": {"state": "ok"}, "keysLater": True}
+    kept = []
+    devices = SimpleNamespace(
+        items=[{"id": "c1", "openipcIdentity": {"prepared": prepared}}],
+        mark_prepared=lambda device_id, value: kept.append(dict(value)),
+    )
+    step = camera_prepare.CameraPreparation
+    prep = SimpleNamespace(
+        _devices=devices,
+        _refusals={},
+        _wg_next={"c1": 1},
+        _clock=lambda: 0,
+        _pass_due=lambda *_: False,
+        changed=SimpleNamespace(emit=lambda: None),
+        _soon=lambda: None,
+        _busy="c1",
+    )
+    answer = {"state": "done", "wireguard": {"state": "ok"}, "keys": "later"}
+    step._wg_done(prep, "c1", answer)
+    assert prep._wg_next == {"c1": 1} and kept[-1]["keysLater"], "asked again in 5 minutes"
+    step._wg_done(prep, "c1", dict(answer, keys="same"))
+    assert "keysLater" not in kept[-1] and prep._wg_next == {}
+
+
 def test_the_camera_gets_its_cloud_pass_on_the_ground_once_and_never_someone_elses(monkeypatch):
     """Plan «акаунти і групи», step 4: the camera's own pass to the cloud (camera_pass): put on it when it has none
     (or this account's earlier one), pinned in the cloud; another person's pass and an older firmware are left alone;

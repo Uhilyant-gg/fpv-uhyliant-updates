@@ -98,6 +98,9 @@ TEXT = {
     # The same after a step that changed the camera already (the boot loader's settings, one copy again).
     "send-lost-later": "Зв’язок із камерою зник. Нову прошивку не записано, камера працює на попередній. Спробуйте ще раз, "
     "коли камера буде на зв’язку.",
+    # The answer to the write's start was lost: it may be writing.
+    "write-lost": "Зв’язок із камерою зник на початку запису: вона, можливо, вже пише прошивку. Не вимикайте її живлення 5 хв, "
+    "потім спробуйте ще раз.",
     "write": "Камера записує прошивку. Не вимикайте її (1–3 хв)…",
     "reboot": "Камеру прошито, вона перезапускається. Далі станція підготує її сама.",
     "armed": "Дрон може бути в польоті: прошивати не можна.",
@@ -133,6 +136,18 @@ TEXT = {
     "ask-loader": camera_copies.TEXT["ask"],
     "leave-copies": camera_copies.TEXT["leave"],
     "not-back": "Камера не повернулась після перезапуску. Перевірте її живлення й мережу і спробуйте ще раз.",
+}
+PRESS = {
+    "asks": {},
+    "later": False,
+    "root": None,
+    "copied": False,
+    "saved": "",
+    "test": False,
+    "ground": False,
+    "unanswered": False,
+    "wrote": False,
+    "writing": False,
 }
 STARTS = 6  # one update restarts the camera in between at most so often (camera_copies: the question, one copy again)
 
@@ -301,13 +316,11 @@ class CameraReflash(QObject):
             self.changed.emit()
         return bool(why)
 
-    @Slot(str)
-    @Slot(str, bool)
-    @Slot(str, bool, bool)
-    def start(self, device_id, keep=False, no_backup=False):
+    def start(self, device_id, keep=False, no_backup=False, *, ground):
         """Flash this camera from scratch with Uhiles (our pinned image). keep: «Оновити» — Uhiles again with the
         camera's settings kept (UPGRADE_KEEP), the wipe only when they do not fit. no_backup: the person chose to
-        flash without the copy of the old flash after it could not be made (camera_add «Прошити без копії»)."""
+        flash without the copy of the old flash after it could not be made (camera_add «Прошити без копії»). ground: the
+        window's question said that the drone must stand on the ground (camera_copies.GROUND)."""
         device_id = str(device_id or "")
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         if item is None or self.busy(device_id):
@@ -347,12 +360,12 @@ class CameraReflash(QObject):
         if self._run_async:
             threading.Thread(
                 target=self._work,
-                args=(device_id, host, sensor, True, bool(keep), bool(no_backup)),
+                args=(device_id, host, sensor, True, bool(keep), bool(no_backup), False, bool(ground)),
                 name="camera-reflash",
                 daemon=True,
             ).start()
         else:
-            self._work(device_id, host, sensor, True, bool(keep), bool(no_backup))
+            self._work(device_id, host, sensor, True, bool(keep), bool(no_backup), False, bool(ground))
 
     @Slot(str, result=str)
     def cloudNote(self, device_id):
@@ -393,7 +406,7 @@ class CameraReflash(QObject):
             device_id, (host, item.get("host"), item.get("lastSeenAddress")), clock=self._clock
         )
         self.changed.emit()
-        args = (device_id, host, SENSOR, False, False, True, True)
+        args = (device_id, host, SENSOR, False, False, True, True, True)  # the last: its question says «на землі»
         if self._run_async:
             threading.Thread(target=self._work, args=args, name="camera-stock", daemon=True).start()
         else:
@@ -443,12 +456,14 @@ class CameraReflash(QObject):
         else:
             session.put(path, package, 0o644)
 
-    def _work(self, device_id, host, sensor, ours=False, keep=False, no_backup=False, stock=False):
+    def _work(self, device_id, host, sensor, ours=False, keep=False, no_backup=False, stock=False, ground=False):
         result = {"state": "failed", "text": TEXT["failed"]}
         # This press: asks = the boot loader was asked in it, or an update begun (camera_copies.Install: the question once,
         # one write at most); later = a step of it changed the camera already; root, saved = where the full copy of the
-        # flash goes and went to; test = the virtual camera's own package.
-        press = {"asks": {}, "later": False, "root": None, "copied": False, "saved": "", "test": False}
+        # flash goes and went to; test = the virtual camera's own package; ground = the window said «на землі»;
+        # unanswered = the loader restarted with the question and said nothing; wrote = an update was seen writing;
+        # writing = the one copy's write was started.
+        press = dict(PRESS, ground=bool(ground))
         try:
             ours = bool(ours)
             test = self._test_package(host, ours)
@@ -474,12 +489,15 @@ class CameraReflash(QObject):
                     host,
                     self._passwords.with_factory(host),
                     self._shell,
-                    lambda s: self._flash(s, device_id, package, host, key_line, keep, parts, backup, stock, press),
+                    lambda s: self._try_flash(
+                        s, press, device_id, package, host, key_line, keep, parts, backup, stock, press
+                    ),
                 )
                 if answer.get("state") not in ("again", "lost"):
                     break
                 asks = press["asks"] = answer.get("asks") or answer.get("copies") or {}
                 press["later"] = True
+                press["wrote"] = press["wrote"] or bool(answer.get("wrote"))
                 back = self._back(device_id, host, answer["text"], bool(asks), answer.get("log", ""))
                 if back.get("refused"):
                     self._marks.drop_pending(self._marks.pending_for(device_id))
@@ -564,6 +582,8 @@ class CameraReflash(QObject):
             return {}
         if last["busy"]:
             return dict(last, host=host)
+        if last["state"] == "trial":  # it goes on proving itself: nothing was refused
+            return {"refused": camera_copies.ERRORS["trial"]}
         return {"refused": camera_copies.ERRORS[""]}  # it answers, nothing works there and it never restarted
 
     def _files(self, two) -> str:
@@ -602,7 +622,9 @@ class CameraReflash(QObject):
         def live(what):
             self._live.emit(device_id, dict(what))
 
-        way = camera_copies.Install(session, seen, tool, live, self._sleep, self._clock, self._station())
+        way = camera_copies.Install(
+            session, seen, tool, live, self._sleep, self._clock, self._station(), ground=press["ground"]
+        )
         self._say.emit(device_id, "write")
         try:
             if not way.able():
@@ -612,11 +634,14 @@ class CameraReflash(QObject):
             asked = way.asked()
             if not way.two:
                 if not asked and press["asks"]:
-                    # It would answer by now: that restart was an update whose new copy did not stay. Not written once
-                    # more without the person's word.
-                    drop()
-                    version = camera_copies.short(seen.get("version", ""))
-                    return {"state": "failed", "text": camera_copies.TEXT["failed"].format(version=version, why="")}
+                    # It restarted with the question and the loader said nothing. Asked once more: the camera then puts its
+                    # old start back and answers «cannot», and its one copy is updated. Not a third time, and never a second
+                    # write in one press.
+                    if press["unanswered"] or press["wrote"]:
+                        drop()
+                        version = camera_copies.short(seen.get("version", ""))
+                        return {"state": "failed", "text": camera_copies.TEXT["failed"].format(version=version, why="")}
+                    press["unanswered"] = True
                 why = self._copy_first(session, device_id, press)
                 if why:
                     drop()
@@ -625,7 +650,7 @@ class CameraReflash(QObject):
                 if why:
                     drop()
                     return {"state": "failed", "text": TEXT[why]}
-                self._say.emit(device_id, "write" if asked else "ask-loader")
+                self._say.emit(device_id, "write" if asked or press["unanswered"] else "ask-loader")
                 if asked:
                     # Its settings go along; should they be lost, the camera still knows its station by these (as after
                     # a wipe).
@@ -635,6 +660,7 @@ class CameraReflash(QObject):
                 raise
             return {"state": "failed", "text": TEXT["send-lost-later"]}
         self._marks.add_pending(device_id, macs, "network", token="", host=host)
+        press["later"] = True
         answer = way.step(package)
         if answer is None:
             self._say.emit(device_id, "write-one")
@@ -645,6 +671,18 @@ class CameraReflash(QObject):
         if answer is not None and answer["state"] == "failed":
             drop()
         return answer
+
+    def _try_flash(self, session, press, *args):
+        """_flash; a link lost on the way is said as that: never the adapter's advice, never «нічого не змінено» once
+        something was written."""
+        press["writing"] = False
+        try:
+            return self._flash(session, *args)
+        except Exception:  # noqa: BLE001 - the link; anything else is said as before
+            if _answers(session):
+                raise
+            text = "write-lost" if press["writing"] else "send-lost" + ("-later" if press["later"] else "")
+            return {"state": "failed", "text": TEXT[text]}
 
     def _flash(
         self,
@@ -659,7 +697,7 @@ class CameraReflash(QObject):
         stock=False,
         press=None,
     ):
-        press = press or {"asks": {}, "later": False, "root": None, "copied": False, "saved": "", "test": False}
+        press = press if press is not None else dict(PRESS)
         later = "-later" if press["later"] else ""  # «нічого не змінено» is true only before the first restart
         why = self._touch.now(device_id, session)  # the camera's own notes too: a station outside the group
         if why:
@@ -699,7 +737,12 @@ class CameraReflash(QObject):
             # The stock firmware is larger than a copy: one copy first (from there it is written as on any camera).
             live = self._live
             return camera_copies.leave(
-                session, lambda what: live.emit(device_id, dict(what)), self._sleep, self._clock, self._station()
+                session,
+                lambda what: live.emit(device_id, dict(what)),
+                self._sleep,
+                self._clock,
+                self._station(),
+                ground=press["ground"],
             )
         two = camera_copies.tool_of(package) if copies and keep and key_line else {}
         _, old = session.run(OLD_SYSUPGRADE)
@@ -743,6 +786,8 @@ class CameraReflash(QObject):
             answer = self._with_copies(session, device_id, host, macs, copies, two, key_line, press)
             if answer is not None:
                 return answer
+            later = "-later" if press["later"] else ""
+        press["later"] = True  # the loader's settings from here on
         try:
             self._old_bootargs = spell_out_layout(session)
         except LayoutError:
@@ -762,6 +807,7 @@ class CameraReflash(QObject):
         # official firmware: a camera on it is never prepared, it waits in «Пристрої» for «Додати»).
         if not stock:
             self._marks.add_pending(device_id, macs, "network", token=token if kept else "", host=host)
+        press["writing"] = True
         if keep:
             answer = self._upgrade(session, device_id, UPGRADE_KEEP, host)
             if answer.get("state") != "refused" or not _no_room(answer.get("log", "")):
@@ -769,8 +815,10 @@ class CameraReflash(QObject):
                     self._refused(session, device_id, answer["log"], later) if answer["state"] == "refused" else answer
                 )
             # Image + settings do not fit (sysupgrade wrote nothing): once more, wiping the settings.
+        press["writing"] = False
         # On the overlay: the wipe removes it, so a flash that did not wipe is never taken for one.
         session.run(flash_mark.FLASHING_COMMAND)
+        press["writing"] = True
         answer = self._upgrade(session, device_id, UPGRADE_PARTS if old else UPGRADE, host)
         if answer["state"] == "refused":
             return self._refused(session, device_id, answer["log"], later)
@@ -809,7 +857,8 @@ class CameraReflash(QObject):
 
         item = next((x for x in self._devices.items if x.get("id") == device_id), {}) or {}
         name = " ".join(x for x in (str(item.get("name") or "").strip(), device_id) if x)
-        return camera_flash_backup.read_flash(session, root, name, progress)["folder"]
+        own = camera_copies.mine(camera_flash_backup.SNAPSHOT, self._station())
+        return camera_flash_backup.read_flash(session, root, name, progress, snapshot=own)["folder"]
 
     def _upgrade(self, session, device_id, command, host=""):
         """Runs sysupgrade and watches it: {"state": "rebooting"} or {"state": "refused", "log"} (nothing written).

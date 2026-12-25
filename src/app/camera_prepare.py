@@ -506,7 +506,7 @@ class CameraPreparation(QObject):
             if now < self._wg_next.get(device_id, 0) or self._touch.why(device_id):
                 continue
             hub_due = bool(signature) and (prepared.get("wireguard") or {}).get("sig") != signature
-            if not hub_due and not self._pass_due(device_id, prepared):
+            if not hub_due and not self._pass_due(device_id, prepared) and not prepared.get("keysLater"):
                 continue
             self._busy = device_id
             self._wg_next[device_id] = now + RECHECK_S
@@ -896,6 +896,8 @@ class CameraPreparation(QObject):
             result.update(ours=True, password="key", agent=parts, guard=parts)
             result["wireguard"] = dict(answer.get("wireguard") or {"state": "no-hub"})
             result["cloudPass"] = dict(answer.get("cloudPass") or {"state": "old"})
+            if answer.get("keys") == "later":
+                result["keysLater"] = True
             result["fpv"] = {"ok": True, "missing": []}  # the image's own Waybeam defaults
             result.update(id=bool(answer.get("id")), mac=answer.get("mac", ""), macs=answer.get("macs") or [])
             result["chip"] = answer.get("chip", "")
@@ -1013,7 +1015,8 @@ class CameraPreparation(QObject):
 
     def _keys_step(self, session, device_id, rekey=False) -> str:
         """Who may log in to this camera: exactly the group's stations (this one always). Never on a camera outside the
-        group, never without the list from the group's server: «no-group» / «same» / «ok» / «failed».
+        group, never without the list from the group's server: «no-group» / «same» / «ok» / «failed»; «later»: the
+        camera has the list and has not finished with it (APPLY_KEYS: anything but 0), asked again.
         rekey («Вийти на всіх інших ПК»): a camera outside any group gets this station's new key alone (the account's
         other PCs get the same key from the cloud); a group camera still waits for the group's list."""
         try:
@@ -1041,10 +1044,11 @@ class CameraPreparation(QObject):
         if not wanted:
             return "failed"
         _, current = session.run(station_ssh_key.READ_CAMERA_KEYS)
-        if station_ssh_key.same_keys(current, wanted):
-            return "same"
-        code, _ = session.run(station_ssh_key.camera_keys_command(wanted))
-        return "ok" if code == 0 else "failed"
+        same = station_ssh_key.same_keys(current, wanted)
+        code, _ = session.run(station_ssh_key.APPLY_KEYS if same else station_ssh_key.camera_keys_command(wanted))
+        if code != 0:
+            return "later"
+        return "same" if same else "ok"
 
     # --- «Вийти на всіх інших ПК» (key_rotation) -------------------------------------------------------------
     def _rekey_session(self, session, device_id, ours) -> dict:
@@ -1130,6 +1134,11 @@ class CameraPreparation(QObject):
         cloud = answer.get("cloudPass") if answer.get("state") == "done" else None
         if answer.get("state") == "done":
             self._refusals[device_id] = refusal_text(wireguard, cloud)
+            later = answer.get("keys") == "later"
+            if prepared and later != bool(prepared.get("keysLater")):
+                prepared = {k: v for k, v in prepared.items() if k != "keysLater"}
+                prepared.update({"keysLater": True} if later else {})
+                self._devices.mark_prepared(device_id, prepared)
         if isinstance(cloud, dict) and prepared and cloud.get("state") not in ("armed", "full", "busy", "failed"):
             prepared = dict(prepared, cloudPass=cloud)
             self._devices.mark_prepared(device_id, prepared)
@@ -1139,7 +1148,8 @@ class CameraPreparation(QObject):
         if isinstance(wireguard, dict) and prepared and wireguard.get("state") == "ok":
             prepared = dict(prepared, wireguard=wireguard)
             self._devices.mark_prepared(device_id, prepared)
-            if not self._pass_due(device_id, prepared) and (prepared.get("cloudPass") or {}).get("state") != "other":
+            settled = not self._pass_due(device_id, prepared) and not prepared.get("keysLater")
+            if settled and (prepared.get("cloudPass") or {}).get("state") != "other":
                 self._wg_next.pop(device_id, None)  # else tried again in 5 minutes (offline: the cloud later)
         self.changed.emit()
         self._soon()

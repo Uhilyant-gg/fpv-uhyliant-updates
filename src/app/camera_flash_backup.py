@@ -35,7 +35,7 @@ LAYOUT_COMMAND = (
     "cat /proc/mtd; for d in /sys/class/mtd/mtd[0-9]*; do [ -r $d/offset ] && "
     'echo "offset ${d##*/} $(cat $d/offset)"; done; grep mtd /proc/mounts; true'
 )
-SNAPSHOT = "/tmp/uh-flash-copy"
+SNAPSHOT = "/tmp/uh-flash-copy"  # each station's own (camera_copies.mine)
 ROOM_COMMAND = "df -k /tmp | tail -n 1; grep MemAvailable /proc/meminfo"
 KEEP_FREE = 12 * 1024 * 1024  # of the camera's memory, left to the running camera
 BLOCK = 64 * 1024
@@ -157,7 +157,7 @@ def _read_checked(session, path, size, name, told) -> bytes:
     return data
 
 
-def _read_live(session, dev, size, name, told) -> bytes:
+def _read_live(session, dev, size, name, told, snapshot=SNAPSHOT) -> bytes:
     """A partition the camera keeps writing to (its settings and log): read twice it never matches. The camera first
     takes a snapshot of it into its memory (about a second), and that is read and checked: whole when the memory has
     room, else in 1 MB pieces."""
@@ -176,16 +176,16 @@ def _read_live(session, dev, size, name, told) -> bytes:
             part = min(chunk, size - len(data))
             session.run("sync")
             code, _ = session.run(
-                f"dd if=/dev/{dev} of={SNAPSHOT} bs={BLOCK} skip={len(data) // BLOCK} "
+                f"dd if=/dev/{dev} of={snapshot} bs={BLOCK} skip={len(data) // BLOCK} "
                 f"count={(part + BLOCK - 1) // BLOCK} 2>/dev/null"
             )
             if code != 0:
                 raise BackupError(TEXT["short"].format(name=name), again=True)
             base = len(data)
-            data += _read_checked(session, SNAPSHOT, part, name, lambda got, _b=base: told(_b + got))
+            data += _read_checked(session, snapshot, part, name, lambda got, _b=base: told(_b + got))
     finally:
         try:
-            session.run(f"rm -f {SNAPSHOT}")
+            session.run(f"rm -f {snapshot}")
         except Exception:  # noqa: BLE001 - the camera went away: its memory is gone too
             pass
     return bytes(data)
@@ -220,7 +220,9 @@ def _free(folder: Path) -> int:
     return MAX_FLASH * 4
 
 
-def read_flash(session, root: Path, camera: str, progress=lambda done, total: None, clock=time.time) -> dict:
+def read_flash(
+    session, root: Path, camera: str, progress=lambda done, total: None, clock=time.time, snapshot=SNAPSHOT
+) -> dict:
     """Reads the whole flash into a new folder under root; {"folder", "size", "md5", "parts"} or BackupError.
 
     session: the station's CameraShell (run, get). Each partition is read once over SSH and its MD5 compared with the
@@ -263,7 +265,7 @@ def read_flash(session, root: Path, camera: str, progress=lambda done, total: No
 
                 try:
                     if dev in live:
-                        data = _read_live(session, dev, size, name, told)
+                        data = _read_live(session, dev, size, name, told, snapshot)
                     else:
                         data = _read_checked(session, f"/dev/{dev}", size, name, told)
                 except OSError as error:

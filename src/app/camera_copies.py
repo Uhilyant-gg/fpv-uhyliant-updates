@@ -78,6 +78,8 @@ STEPS = {
     "settings": "Зберігаю налаштування камери",
     "write": "Записую прошивку в запасну копію",
     "check": "Перевіряю записане",
+    # Also in the middle of a write that cannot stop: the drone took off, or the controller says nothing.
+    "landing": "Камера чекає, поки польотник скаже, що дрон роззброєно, і тоді продовжить сама",
 }
 TEXT = {
     "ask": "Перевіряю, чи камера може тримати дві копії прошивки. Вона перезапуститься…",
@@ -112,10 +114,11 @@ ERRORS = {
 
 
 LEAVE_WRITE = "Камера не змогла прибрати запасну копію й працює на тій самій прошивці. Спробуйте ще раз."
-# The question before «Оновити» and before the stock firmware says that the drone must stand on the ground, and the person
-# pressed on: uhupgrade gets that answer along. It uses it only where no flight controller can be asked; one that can is
-# asked by the camera itself, and its silence is no «not armed» (review 2026-12-25).
-GROUND = "ground"
+# The question before «Оновити», «Додати» and the stock firmware says that the drone must stand on the ground, and the
+# person pressed on: uhupgrade gets that answer along (ground=True, only from a window that said so). It uses it only where
+# no flight controller can be asked; one that can is asked by the camera itself, and its silence is no «not armed» (review
+# 2026-12-25).
+GROUND = " ground"
 
 
 def tool_of(package: bytes) -> dict:
@@ -255,12 +258,15 @@ def run(session, command, log, live=lambda what: None, sleep=time.sleep, clock=t
 
 class Install:
     """«Оновити» with two copies, one login of camera_reflash long. ``step`` answers what camera_reflash does next:
-    None = this camera is updated in its one copy, as before. me: this station's id on the cameras (mine())."""
+    None = this camera is updated in its one copy, as before. me: this station's id on the cameras (mine()). ground: the
+    window that was pressed said that the drone must stand on the ground."""
 
-    def __init__(self, session, seen, tool, live=lambda what: None, sleep=time.sleep, clock=time.monotonic, me=""):
+    def __init__(
+        self, session, seen, tool, live=lambda what: None, sleep=time.sleep, clock=time.monotonic, me="", *, ground
+    ):
         self._session, self.seen, self._new = session, seen, tool
         self._live, self._sleep, self._clock = live, sleep, clock
-        self._me, self._sent = me, mine(SENT_TOOL, me)
+        self._me, self._sent, self._ground = me, mine(SENT_TOOL, me), GROUND if ground else ""
         self.two = seen.get("layout") == "ab"
         self._answered = None  # asked(), as it was before this visit's step
 
@@ -281,17 +287,19 @@ class Install:
         answered = self.asked() if self._answered is None else self._answered
         tool = OWN_TOOL if self.two else f"sh {self._sent}"
         log = new_log(self._me)
-        said = run(self._session, f"{tool} install {package} {GROUND}", log, self._live, self._sleep, self._clock)
+        said = run(self._session, f"{tool} install {package}{self._ground}", log, self._live, self._sleep, self._clock)
         copies = {"to": self._new["version"], "from": self.seen.get("version", "")}
         # The camera restarts right after its last word, so the word is often missed: before the loader has answered, the
         # only restart there is is the question's. "asks": should it have been the update all the same, camera_reflash
         # sees it by these when the camera is back.
         if said.get("done") == "probe" or said.get("gone") and not said.get("late") and not answered:
-            return {"state": "again", "text": TEXT["ask"], "asks": copies, "log": log}
+            wrote = said.get("stage") in ("write", "check")  # no question: only an update says these
+            return {"state": "again", "text": TEXT["ask"], "asks": copies, "log": log, "wrote": wrote}
         if said.get("gone"):
             # Restarting is not known, only that it is away: camera_reflash waits until it answers.
             written = said["stage"] == "check" or said["percent"] == 100
-            text = TEXT["late" if said.get("late") else "away" if written else "lost"]
+            late = said.get("late") or said["stage"] == "landing"
+            text = TEXT["late" if late else "away" if written else "lost"]
             return {"state": "lost", "text": text, "copies": copies, "log": log}
         if said.get("done"):
             return {"state": "rebooting", "copies": copies, "log": log}
@@ -300,10 +308,10 @@ class Install:
         return {"state": "failed", "text": ERRORS.get(said["error"], ERRORS[""])}
 
 
-def leave(session, live=lambda what: None, sleep=time.sleep, clock=time.monotonic, me="") -> dict:
+def leave(session, live=lambda what: None, sleep=time.sleep, clock=time.monotonic, me="", *, ground) -> dict:
     """One copy again, before the stock firmware (larger than a copy). The camera restarts once or twice."""
     log = new_log(me)
-    said = run(session, f"{OWN_TOOL} leave {GROUND}", log, live, sleep, clock)
+    said = run(session, f"{OWN_TOOL} leave{GROUND if ground else ''}", log, live, sleep, clock)
     if "error" in said:
         words = LEAVE_WRITE if said["error"] == "write" else ERRORS.get(said["error"], ERRORS[""])
         return {"state": "failed", "text": words}

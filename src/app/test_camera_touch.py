@@ -208,7 +208,7 @@ def reflash_of(tmp_path, monkeypatch, since=99, **touch):
 @pytest.mark.parametrize("what", ["start", "restoreStock"])
 def test_a_camera_somebody_flies_is_never_flashed(tmp_path, monkeypatch, what):
     reflash, order = reflash_of(tmp_path, monkeypatch, flown_by=lambda d: "Іван")
-    getattr(reflash, what)("c1")
+    getattr(reflash, what)("c1", **({"ground": True} if what == "start" else {}))
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and state["text"] == camera_reflash.TEXT["flying"] and order == []
 
@@ -217,7 +217,7 @@ def test_a_camera_somebody_flies_is_never_flashed(tmp_path, monkeypatch, what):
 def test_the_camera_itself_says_it_flies(tmp_path, monkeypatch, since):
     """since=2: the other station armed while the firmware was on its way."""
     reflash, order = reflash_of(tmp_path, monkeypatch, since=since)
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and state["text"] == camera_reflash.TEXT["flying"]
     assert "sysupgrade" not in order
@@ -338,7 +338,7 @@ def test_it_is_wired():
     assert camera_prepare.TEXT["flown"]
 
 
-# --- what the camera itself answers (firmware 2.1.49: exit 3 = somebody flies, 4 = no room, 5 = an update) --------------------------
+# --- what the camera itself answers (firmware 2.1.49: exit 3 = somebody flies, 4 = no room, 5 = an update) ---
 @pytest.mark.parametrize(
     "code, state, words",
     [(3, "armed", "зараз летять"), (4, "full", "немає вільного місця"), (5, "busy", "оновлює прошивку")],
