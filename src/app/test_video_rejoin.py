@@ -244,9 +244,7 @@ def test_a_camera_that_never_answers_still_gets_a_picture_not_a_stuck_screen(cam
     clip, _ = camera_silent
     decoded, asked = rejoin(clip, tmp_path, with_fix=True)
     assert len(asked) >= 4, "asked again every half second while waiting"
-    # The relay's own wait only, as this test always looked at. The player's pause for «corrupt» pictures begins after it
-    # (CORRUPT_HIDE_MAX_S more): measured 2026-12-25, not judged here.
-    shown = [n for n, hidden, *_ in decoded if hidden != "held"]
+    shown = [n for n, hidden, *_ in decoded if not hidden]  # by both of the player's questions: test_join_limit
     assert shown, "never stuck: after JOIN_MAX_S the decoder's pictures are shown"
     assert shown[0] - JOIN_AT <= (rtp_relay.JOIN_MAX_S + 0.5) * 30
 
