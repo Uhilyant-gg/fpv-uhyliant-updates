@@ -605,6 +605,96 @@ static void test_both_back_after_an_outage(void) {
     }
 }
 
+/* Seconds till both are back at their highest, with one or two bad ones on the way (loss, or jitter alone). */
+static int back_with(int first, int second, int jitter) {
+    int s = 0;
+    while ((one() < 6144 || two() < 3037) && s < 999) {
+        int bad = s == first || s == second;
+        rep_valid = 1; rep_lost = 0; rep_ping = 20;
+        rep_loss100 = bad && !jitter ? 500 : 0;
+        rep_jitter = bad && jitter ? 35 : 1;
+        au_second(W, H);
+        s++;
+    }
+    return s;
+}
+
+/* Third review of PR 965: seconds 0 and 5 of a return = 446 s, 1 and 6 = 437, jitter alone too. */
+static void test_two_lone_bad_seconds_on_the_way_back(void) {
+    int most = 0;
+    for (int jitter = 0; jitter < 2; jitter++)
+        for (int a = 0; a < 5; a++)
+            for (int b = a + 1; b < a + 9; b++) {
+                both(100, 6144, 100, 3037);
+                clean(60);
+                silent_and_back();
+                int s = back_with(a, b, jitter);
+                if (!jitter && a > 1 && b == a + 5) continue;  /* bad again at the very same rate: that one waits */
+                if (s > most) most = s;
+            }
+    CHECK("two lone bad seconds at different rates of the quick climb: both back within 16 s", most <= 16);
+    /* A weaker link than before, figures 0…2 s late, whatever the rates: the climb still ends there. */
+    int worst = 0;
+    long sum = 0, n = 0;
+    for (int room = 300; room < 9000; room += 97)
+        for (int lag = 0; lag < 3; lag++) {
+            int had[3] = {0}, bad = 0;
+            both(100, 6144, 100, 3037);
+            clean(60);
+            silent_and_back();
+            for (int t = 0; t < 240; t++) {
+                had[t % 3] = au_kbps;
+                bad += au_kbps > room;
+                figures(t >= lag && had[(t - lag) % 3] > room ? 500 : 0, 20, 0);
+            }
+            if (bad > worst) worst = bad;
+            sum += bad;
+            n++;
+        }
+    CHECK("back on a weaker link: the climb ends, few overloaded seconds of 240", sum / n < 24 && worst < 80);
+}
+
+/* …and a second outage in the middle of a return made the low rate of that moment the proven one: 26-36 s. */
+static void test_a_second_outage_on_the_way_back(void) {
+    for (int gap = 1; gap < 6; gap++) {
+        both(100, 6144, 100, 3037);
+        clean(60);
+        silent_and_back();
+        clean(gap);
+        silent_and_back();
+        CHECK("a second outage during the return: both back as quickly as after one", back_with(-1, -1, 0) <= 8);
+    }
+}
+
+/* …and with a steady 0,5-2 % loss bad seconds minutes apart counted as one episode, each a long step: 476 / 100 after
+ * two minutes, one shared limit 2592 / 64. */
+static void test_bad_seconds_apart_are_no_collapse(void) {
+    for (int loss = 60; loss < 200; loss += 60)
+        for (int every = 10; every <= 40; every += 10) {
+            both(100, 6144, 100, 3037);
+            clean(60);
+            for (int t = 1; t <= 120; t++) figures(t % every ? loss : 500, 20, 0);
+            CHECK("steady loss under 2 %, a bad second now and then: steps no longer than one camera's", au_kbps >= 2592);
+            both(100, 6144, 100, 3037);
+            clean(60);
+            silent_and_back();
+            clean(3);
+            for (int t = 1; t <= 60; t++) figures(t % every ? loss : 500, 20, 0);
+            CHECK("…on the way back too", au_kbps >= 512);
+        }
+}
+
+static void test_a_first_start_is_no_higher_than_before(void) {
+    both(100, 6144, 100, 3037);
+    au_good_k = 0;
+    au_start(0, 0, W, H);
+    CHECK("nothing proven yet: the start is the middle of one camera's limits", au_kbps == round64((100 + 6144) / 2));
+    both(100, 300, 1000, 3037);
+    au_good_k = 0;
+    au_start(0, 0, W, H);
+    CHECK("…and never under the lowest of both", au_kbps >= tot_low());
+}
+
 /* Two cameras' rule only: one camera's quick climb ends at the first bad second, as it always did. */
 static void test_one_camera_is_as_before(void) {
     fresh(4096);
@@ -632,6 +722,16 @@ static void test_heat_lowers_the_total(void) {
 static void test_an_older_firmware_by_levels(void) {
     CHECK("the highest level that fits, never its pause", th_fit(500, 1229) == 1 && th_fit(700, 1229) == 2 &&
           th_fit(1229, 1229) == 3 && th_fit(64, 6144) == 1);
+    static const int fulls[] = {100, 200, 255, 256, 350, 1229};
+    int never = 1;
+    for (int i = 0; i < (int)(sizeof fulls / sizeof fulls[0]); i++)
+        for (int big = 0; big < 2; big++) {
+            both(100, 2048, 0, fulls[i]);
+            pip_cap_ok = 0;
+            th_big = big;
+            for (int total = tot_mid(); total <= tot_high(); total++) never &= two_level(th_two(total)) > 0;
+        }
+    CHECK("both lowest limits fit: never its last level, however small camera 2's highest is", never);
     for (int big = 0; big < 2; big++) {
         both(100, 2048, 0, 1229);
         pip_cap_ok = 0;
@@ -783,6 +883,14 @@ int main(void) {
     test_lone_bad_seconds_do_not_push_down();
     usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
     test_both_back_after_an_outage();
+    usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
+    test_two_lone_bad_seconds_on_the_way_back();
+    usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
+    test_a_second_outage_on_the_way_back();
+    usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
+    test_bad_seconds_apart_are_no_collapse();
+    usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
+    test_a_first_start_is_no_higher_than_before();
     usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
     test_one_camera_is_as_before();
     usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);

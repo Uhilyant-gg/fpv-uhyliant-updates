@@ -238,6 +238,7 @@ class LinkDoctor(QObject):
             "internet": self._internet,
             "hasStream": self._stream is not None,
             "lossPct": stream.get("lossPct", 0.0),
+            "packets": stream.get("packets", 0),
             "jitterMs": stream.get("jitterMs", 0.0),
             "kbps": stream.get("kbps", 0),
             "codec": stream.get("codec", ""),

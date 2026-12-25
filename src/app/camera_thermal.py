@@ -290,6 +290,7 @@ class ThermalRuntime(QObject):
         self._seq_last = None  # the newest sequence number seen (16 bits)
         self._seq_expected = 0  # packets the numbers say were sent since the last look
         self._seq_got = 0  # packets that came since the last look
+        self._sent = 0  # the packets its loss is of (packets_sent)
         self._jitter = 0.0  # RFC 3550 interarrival jitter, in 90 kHz ticks
         self._transit = None
         self._loss_pct = 0.0
@@ -332,6 +333,11 @@ class ThermalRuntime(QObject):
     def lossPct(self):
         """Its packets lost on the way over the last second (%): the gaps in the RTP numbers."""
         return self._loss_pct if self._live else 0.0
+
+    @property
+    def packets_sent(self) -> int:
+        """How many packets its loss of the last second is of (the camera's «Авто»: video_presets.link_loss)."""
+        return self._sent if self._live else 0
 
     @Property(float, notify=changed)
     def jitterMs(self):
@@ -415,6 +421,7 @@ class ThermalRuntime(QObject):
         self._bytes, self._frames, self._counted_at = 0, 0, now
         expected, got = self._seq_expected, self._seq_got
         self._seq_expected = self._seq_got = 0
+        self._sent = expected
         loss = round(max(0.0, 100.0 * (expected - got) / expected), 1) if expected > 0 else 0.0
         jitter = round(self._jitter / 90.0, 1)
         if self._live and not live and self.available:

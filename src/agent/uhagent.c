@@ -2130,11 +2130,12 @@ static int au_on = 0, au_fps = 0, au_bad = 0, au_good = 0, au_reason = 0, au_why
  * that proven rate (after a start or a drop), ×1.25 every 2 clean seconds above it; the first bad second ends the quick
  * climb (the usual rules from then on). The drop to the lowest without the station stays. */
 static int au_good_f = 0, au_fast = 0, au_target = 0;
-/* Two cameras: a bad moment on the way back to the proven rate (review of PR 965: one ended the quick climb, 95–377 s instead of 5–11).
- * One second of it says nothing of the rate (a satellite handover, a gust): half at every bad second, AU_TRIP_WAIT clean
- * ones, then on. Longer than a handover, or again at the same rate (au_trip) = the link is not what it was: the quick climb
- * ends there and that rate waits (au_fail_note). */
-static int au_trip = 0;
+/* Two cameras: a bad moment on the way back to the proven rate (review of PR 965: one ended the quick climb, 95–377 s
+ * instead of 5–11). One second of it says nothing of the rate (a satellite handover, a gust): half at every bad second that
+ * follows another, AU_TRIP_WAIT clean ones, then on. Over AU_SHORT_BAD of them before it climbs again (au_trip_n), or
+ * again at the same rate (au_trip) = the link is not what it was: the quick climb ends there and that rate waits. */
+static int au_trip = 0, au_trip_n = 0;
+static int au_row = 0, au_row_steps = 0;  /* bad seconds right after each other now, and the steps down among them */
 #define AU_TRIP_WAIT 3
 #define FAR_UP 1.3  /* a step of two cameras' total while far under the rate that failed */
 #define AU_FAST_TO_TARGET 2.0  /* up to the proven rate: ×2 each clean second */
@@ -2577,6 +2578,9 @@ static int au_gate(int want) {
 static void au_good_note(void) {
     if (au_fail_k > 0 && au_kbps >= au_fail_k * AU_FAIL_NEAR) au_fail_k = 0;  /* proven good there: the gate opens */
     if (au_kbps == au_good_k && au_fps == au_good_f) return;
+    /* Two cameras on the quick way back: a rate on the way is not what the link was proven good at (a second outage then
+     * would come back only to it). */
+    if (th_shared() && au_fast && au_kbps < au_target && au_kbps < au_good_k) return;
     /* Held by the pilot's limit, not by the link: the rate proven before stays known. */
     if (au_kbps < au_good_k && au_kbps >= tot_high()) return;
     au_good_k = au_kbps;
@@ -2596,9 +2600,10 @@ static void au_start(int kbps, int fps, int w, int h) {
     (void)fps;
     if (au_good_k > 0) {
         kbps = au_good_k;  /* the last rate the link was proven good at, in this boot */
-    } else if (kbps < (low + high) / 2) {
-        /* None proven yet: never from a lowered leftover (the encoder keeps the lowest of a no-station drop). */
-        kbps = (low + high) / 2;
+    } else if (kbps < (lim_min_k + one_high()) / 2) {
+        /* None proven yet: never from a lowered leftover (the encoder keeps the lowest of a no-station drop). Two cameras
+         * start no higher than one: the link is not known. */
+        kbps = (lim_min_k + one_high()) / 2;
     }
     if (kbps < low) kbps = low;
     if (kbps > high) kbps = high;
@@ -2610,7 +2615,7 @@ static void au_start(int kbps, int fps, int w, int h) {
     au_bad = au_good = 0;
     au_high_was = high;
     au_raise = au_raise_from = 0;
-    au_clean_run = au_episode_short = au_trip = 0;
+    au_clean_run = au_episode_short = au_trip = au_trip_n = au_row = au_row_steps = 0;
     au_reason = AR_START; au_why = 0; au_trend = 0;
     au_fast = 1;
     au_target = au_good_k;
@@ -2632,14 +2637,13 @@ static int tot_stop(int from, int to) {
 
 /* One step down at the pilot's reaction: the bitrate (with the frames it carries), at the lowest bitrate the frames
  * one step; 1 = something changed (0: already at the lowest limits). A total of two cameras starts higher over the same
- * link, so its steps are longer (one reaction more, from the second in an episode still more: a link that broke down), up to
- * tot_stop. */
+ * link, so where bad seconds follow each other its steps are longer (one reaction more, from the second on still more: a
+ * link that broke down); bad seconds apart (a steady 1 % of loss) step as one camera does. Up to tot_stop. */
 static int au_step_down(int w, int h) {
     static const double down_k[5] = {0.85, 0.75, 0.65, 0.55, 0.55};
     int low = tot_low(), flow = lim_min_f, fhigh = lim_max_f < fps_cap_for(w, h) ? lim_max_f : fps_cap_for(w, h);
     int before_k = au_kbps, before_f = au_fps;
-    int shared = th_shared();
-    int stepped = round64(au_kbps * down_k[au_react() + (shared ? 1 + (au_ep_steps > 0) : 0)]);
+    int stepped = round64(au_kbps * down_k[au_react() + (th_shared() && au_row > 1 ? 1 + (au_row_steps > 0) : 0)]);
     if (stepped >= au_kbps) stepped = (au_kbps - 1) / 64 * 64;
     stepped = tot_stop(au_kbps, stepped);
     stepped = au_kbps > low ? (stepped > low ? stepped : low) : au_kbps;
@@ -2659,7 +2663,7 @@ static int au_step_down(int w, int h) {
 /* One second the station is heard without usable figures (see AU_QUIET_WAIT): kind AR_NO_VIDEO or AR_NO_FIGURES. How
  * clean the link was before (au_clean_run) is kept until a step is really taken: a short outage is no reason. */
 static void au_quiet_second(int kind, int w, int h) {
-    au_bad = au_good = 0;
+    au_bad = au_good = au_row = au_row_steps = 0;
     if (!au_video_seen && au_unseen < AU_START_GRACE) {
         au_unseen++;  /* starting: the station waits for its first picture (see AU_START_GRACE) */
         return;
@@ -2702,6 +2706,8 @@ static void au_second(int w, int h) {
     int why = (rep_ping >= 0 && rep_ping > lim_delay ? 1 : 0) | (rep_loss100 >= 200 ? 2 : 0) | (rep_jitter >= 30 ? 4 : 0);
     int good = !why && rep_loss100 < 50 && rep_jitter < 15 && (rep_ping < 0 || rep_ping * 10 < lim_delay * 8);
     if (au_since_fail < AU_FAIL_MEMORY) au_since_fail++;
+    au_row = why ? au_row + 1 : 0;
+    if (!why) au_row_steps = 0;
     if (why) {
         if (au_bad == 0) au_episode_short = au_clean_run >= AU_CLEAN_BEFORE;  /* a new episode on a clean link */
         au_bad++;
@@ -2727,15 +2733,17 @@ static void au_second(int w, int h) {
     }
     int back = th_shared() && why && au_fast && !au_raise && au_target > 0 && au_kbps <= au_target;  /* see au_trip */
     if (back) {
-        int again = au_bad == 1 && au_trip > 0 && au_kbps >= au_trip * 0.9;
-        if (au_bad == 1) au_trip = au_kbps;
+        int waits = au_trip > 0 && au_trip_n > 0;  /* no step up since the last bad second */
+        int again = !waits && au_trip > 0 && au_kbps >= au_trip * 0.9 && au_kbps <= au_trip * 1.1;
+        if (!waits) { au_trip = au_kbps; au_trip_n = 0; }
+        au_trip_n++;
         int half = tot_stop(au_kbps, round64(au_kbps / 2.0));
-        if (why != 4) au_kbps = half > low ? half : low;  /* uneven arrival alone: only the wait */
+        if (why != 4 && (!waits || au_row > 1)) au_kbps = half > low ? half : low;  /* uneven arrival alone: only the wait */
         au_fps = fps_ceiling(au_kbps, flow, fhigh);
         au_reason = AR_DOWN; au_why = why; au_trend = 1;
-        back = !again && au_bad <= AU_SHORT_BAD;
+        back = !again && au_trip_n <= AU_SHORT_BAD;
         if (back) au_good = -AU_TRIP_WAIT;
-        else { au_fail_note(au_trip); au_ep_steps = 1; au_bad = 0; }
+        else { au_fail_note(au_trip); au_ep_steps = 1; au_row_steps = au_row > 1; au_bad = 0; }
     }
     if (why && !back) au_fast = au_raise = 0;  /* the quick climb ends at the first bad second */
     if (high > au_high_was && au_high_was > 0 && au_kbps >= au_high_was && !why) {
@@ -2765,6 +2773,7 @@ static void au_second(int w, int h) {
             au_reason = AR_SECOND_DOWN;
         } else if (au_step_down(w, h)) {
             if (au_kbps < k_step && au_ep_steps++ == 0) au_fail_note(k_step);  /* the link could not carry k_step */
+            au_row_steps++;
             au_reason = au_kbps < k_step && au_kbps - th_two(au_kbps) == k_step - th_two(k_step) ? AR_SECOND_DOWN : AR_DOWN;
             au_lowest_run = 0;
         } else {
@@ -2804,6 +2813,7 @@ static void au_second(int w, int h) {
             au_raise_from = au_kbps;
             if (stepped <= au_kbps) stepped = au_kbps / 64 * 64 + 64;
             au_kbps = stepped < top ? stepped : top;
+            au_trip_n = 0;
             au_fps = fps_ceiling(au_kbps, flow, fhigh);
             au_why = 0; au_reason = AR_UP; au_trend = 2;
         }
@@ -2832,6 +2842,12 @@ static void au_second(int w, int h) {
         else if (held) { au_reason = AR_HOLD; au_trend = 0; }
         else { au_reason = AR_TOP; au_trend = 0; }
     }
+}
+
+/* The level of a firmware without «cap» for camera 2's part: its last one (up to 2.1.50 a pause) only when both lowest
+ * limits do not fit. */
+static int two_level(int two) {
+    return two < two_low() && two <= TH_LEAST ? 0 : th_fit(two, pip_full);
 }
 
 /* The main video on a step by hand, camera 2 on «Авто»: the step is given whole, and camera 2 looks for what is left. It
@@ -3134,7 +3150,7 @@ static void *vp_loop(void *unused) {
         if (sel == 1) kbps = tot_heat(kbps);
         heat_cap(heat_level, sel == 1 ? tot_low() : lim_min_k, &kbps, &fps);
         int total = kbps, two = sel == 1 ? th_two(kbps) : mc_main ? mc_kbps : 0;  /* camera 2's «Авто» now (0: not on) */
-        if (sel == 1 && two && !pip_cap_ok) two = two > TH_LEAST ? pip_full >> (TH_LEVEL_TOP - th_fit(two, pip_full)) : two;
+        if (sel == 1 && two && !pip_cap_ok) two = two_level(two) ? pip_full >> (TH_LEVEL_TOP - two_level(two)) : two;
         if (sel == 1 && two) {
             kbps = total - two;
             if (kbps > one_high()) kbps = one_high();
@@ -3151,7 +3167,7 @@ static void *vp_loop(void *unused) {
             if (is_auto) {
                 cap = two ? two : MC_START > two_low() ? MC_START : two_low();
                 if (full > 0 && cap > full) cap = full;
-                level = has_cap ? TH_LEVEL_TOP : !two ? th_level : cap <= TH_LEAST ? 0 : th_fit(cap, full);
+                level = has_cap ? TH_LEVEL_TOP : !two ? th_level : two_level(cap);
             }
             if (cap < TH_LEAST) cap = TH_LEAST;
             if (out) { cap = TH_LEAST; level = has_cap && is_auto ? TH_LEVEL_TOP : 0; }

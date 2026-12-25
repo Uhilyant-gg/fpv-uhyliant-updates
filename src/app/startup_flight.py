@@ -84,14 +84,24 @@ def build(rt):
     v.changed.connect(sync_broadcast_video)
     link_monitor.changed.connect(sync_broadcast_video)
 
+    from video_presets import link_loss
+
     def feed_auto():
         # Once a second in flight: how the link behaves, for the "Auto" video preset.
         device_id = d.activeId
         kind = connections.selected.get(device_id, '')
         status = connections.statuses.get(device_id, {}).get(kind, {})
         details = link_doctor.details
+        second = getattr(rt, 'camera_thermal', None)
         video_preset_runtime.observe(
             {
+                # Both cameras go over one link: the camera's «Авто» decides by the loss of all their packets.
+                'linkLossPct': link_loss(
+                    details.get('lossPct', 0),
+                    details.get('packets', 0),
+                    getattr(second, 'lossPct', 0),
+                    getattr(second, 'packets_sent', 0),
+                ),
                 'lost': link_monitor.lost,
                 'held': link_monitor.held,  # the picture paused (a short outage): see VideoPresetsRuntime.agent_report
                 'lossPct': details.get('lossPct', 0),

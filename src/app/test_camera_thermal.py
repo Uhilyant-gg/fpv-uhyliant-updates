@@ -306,6 +306,22 @@ def test_the_runtime_forwards_to_the_window_and_records_beside_the_main_file(tmp
     listen.close()
 
 
+def test_it_tells_how_many_packets_its_loss_is_of():
+    """For the camera's «Авто»: its loss weighs by its packets (video_presets.link_loss)."""
+    clock = [100.0]
+    rt = ThermalRuntime(Devices(), Connections(), None, clock=lambda: clock[0], look_ms=0)
+    assert rt.packets_sent == 0
+    rt._look()
+    for seq in (1, 2, 3, 6, 7, 8, 9, 10):
+        rt._see(rtp(seq, 9, TRAIL, marker=True), 0.0)
+    clock[0] += 1
+    rt._look()
+    assert (rt.packets_sent, rt.lossPct) == (10, 20.0)
+    clock[0] += ct.LIVE_S + 1
+    rt._look()
+    assert rt.packets_sent == 0, "it does not come: nothing to weigh"
+
+
 def test_a_new_relay_gives_the_window_a_new_address(tmp_path):
     """Bench 2.1.33: the relay changed (a camera restart) and the pictures went to a new loopback port while the window
     kept the same SDP name, so its player never looked again. Now the port is in the name: a new address, a changed()
