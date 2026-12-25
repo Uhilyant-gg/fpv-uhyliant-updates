@@ -3773,6 +3773,42 @@ static int slot_forget(int s, int64_t now) {
     return 1;
 }
 
+/* «Let in» (a key file, or the config this agent was started with) and «gone» may both wait in keys_dir, written while no
+ * agent ran: of the two words about one station the later one counts. The other kind's files that name it (id, or its
+ * place in the group) and are older than `at` go. A «gone» of the same moment stays. */
+static void older_word(const char *id, const char *node, const struct timespec *at, int gone) {
+    DIR *d = opendir(keys_dir);
+    if (!d) return;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        size_t nl = strlen(e->d_name);
+        if (e->d_name[0] == '.' || (nl >= 4 && !strcmp(e->d_name + nl - 4, ".tmp"))) continue;
+        char path[400], line[256], who[SLOT_ID + 1];
+        int is_gone = 0, named = 0;
+        struct stat st;
+        snprintf(path, sizeof path, "%s/%s", keys_dir, e->d_name);
+        FILE *f = fopen(path, "r");
+        if (!f) continue;
+        int known = fstat(fileno(f), &st) == 0;
+        while (fgets(line, sizeof line, f)) {
+            char *v = strchr(line, '=');
+            if (!v) continue;
+            *v++ = 0;
+            v[strcspn(v, "\r\n")] = 0;
+            if (!strcmp(line, "gone")) is_gone = 1;
+            else if (strcmp(line, "id") && strcmp(line, "node")) continue;
+            who[0] = 0;
+            slot_id(who, v);
+            if (who[0] && (!strcmp(who, id) || !strcmp(who, node))) named = 1;
+        }
+        fclose(f);
+        if (known && named && is_gone == gone &&
+            (st.st_mtim.tv_sec < at->tv_sec ||
+             (st.st_mtim.tv_sec == at->tv_sec && st.st_mtim.tv_nsec < at->tv_nsec))) unlink(path);
+    }
+    closedir(d);
+}
+
 /* A station's key file in keys_dir: id=<hex>, key=<32 hex>, name=<text>, start=1 (see struct slot); read once and
  * deleted. Or «gone=<id>»: that station is forgotten (slot_forget). A new id takes a free
  * slot (none free: the reader heard longest ago gives its slot up); a known id gets its new key and its numbers start
@@ -3787,9 +3823,11 @@ static void keys_take(int64_t now) {
         char node[SLOT_ID + 1] = "";
         uint8_t k[KEY_LEN];
         int have = 0, fresh = 0;
+        struct stat st = {0};
         snprintf(path, sizeof path, "%s/%s", keys_dir, e->d_name);
         FILE *f = fopen(path, "r");
         if (f) {
+            if (fstat(fileno(f), &st) != 0) memset(&st, 0, sizeof st);
             while (fgets(line, sizeof line, f)) {
                 char *v = strchr(line, '=');
                 if (!v) continue;
@@ -3805,6 +3843,7 @@ static void keys_take(int64_t now) {
             fclose(f);
         }
         if (gone[0]) {
+            older_word(gone, gone, &st.st_mtim, 0);
             /* by the id it gave itself or by its place in the group: the camera knows a station by the second */
             int all = slot_forget(slot_of(gone), now);
             for (int i = 0; i < SLOT_MAX; i++)
@@ -3814,6 +3853,7 @@ static void keys_take(int64_t now) {
         }
         unlink(path);
         if (!have || !id[0]) continue;
+        older_word(id, node, &st.st_mtim, 1);
         int s = slot_of(id);
         if (s >= 0 && s == pilot) {
             if (node[0]) snprintf(slots[s].node, sizeof slots[s].node, "%s", node);
@@ -4893,6 +4933,9 @@ int main(int argc, char **argv) {
     int64_t next = now_ms(), keys_next = 0;
     slots[0].heard_ms = next;  /* the pilot's silence counts from the agent's start */
     mkdir(keys_dir, 0700);
+    struct stat conf_st;
+    if (conf_arg && slots[0].id[0] && stat(conf_arg, &conf_st) == 0)
+        older_word(slots[0].id, slots[0].node, &conf_st.st_mtim, 1);
     /* Only this thread (Linux: a thread's own nice); the helper threads above were started at 0 and stay there. Not
      * root (tests): refused, nothing else changes. */
     if (prio_on) setpriority(PRIO_PROCESS, 0, AGENT_NICE);

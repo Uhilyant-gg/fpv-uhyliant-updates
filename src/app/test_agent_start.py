@@ -385,6 +385,47 @@ def test_the_camera_names_a_station_by_its_place_in_the_group_not_by_its_own_id(
     assert not (cam.keys / ("gone-" + pilot_node)).exists()
 
 
+def test_a_station_let_back_in_is_not_silenced_by_the_old_word_that_it_was_gone(tmp_path, camera):
+    """«gone=<node>» written while no agent ran. The PC is let back in and starts its agent: the config is newer than
+    that word. The same agent started again by itself after the station was taken away: the word is the newer one."""
+    node = "1111aaaa11"
+    cam = camera(node=node)
+    cam.stop()
+    cam.forget(node)
+    left = cam.keys / ("gone-" + node)
+    now = time.time()
+    os.utime(cam.conf, (now - 60, now - 60))
+    os.utime(left, (now - 30, now - 30))
+    cam.run()
+    assert wait_until(lambda: not left.exists(), 3)
+    assert cam.ask(KEY) is None, "taken away after this config was written: refused, as before"
+    cam.stop()
+    cam.forget(node)
+    os.utime(left, (now - 30, now - 30))
+    os.utime(cam.conf, (now - 20, now - 20))
+    cam.run()
+    assert wait_until(lambda: not left.exists(), 3)
+    time.sleep(1.2)  # …and at the agent's next look at the folder too
+    assert cam.ask(KEY) is not None, "let back in"
+
+
+@pytest.mark.parametrize("back", [True, False])
+def test_of_let_in_and_gone_read_in_one_look_the_later_one_counts(camera, back):
+    node = "2222bbbb22"
+    cam = camera()
+    cam.stop()
+    cam.forget(node)
+    text = f"id={READER_ID}\nkey={READER_KEY.hex()}\nname=reader\nstart=1\n" + ca.node_line(node)
+    (cam.keys / READER_ID).write_text(text)
+    now = time.time()
+    os.utime(cam.keys / ("gone-" + node), (now - 30, now - 30))
+    os.utime(cam.keys / READER_ID, (now - 30 + (5 if back else -5),) * 2)
+    cam.run()
+    assert wait_until(lambda: not list(cam.keys.iterdir()), 3)
+    time.sleep(1.2)
+    assert (cam.ask(READER_KEY) is not None) is back
+
+
 def test_the_station_says_its_place_in_the_group_to_the_agent():
     link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}
     said = ca.config_text(link, KEY, "stop", [], owner_id="ab" * 8, name="pc", node="1111aaaa11")
