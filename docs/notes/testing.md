@@ -32,6 +32,25 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   test of `test_cloud_runtime.py`; the same commit passed the job in the PR and in the next full run, five repeats on Windows
   too. Cause NOT found: pytest keeps fd 2 in a file while a test runs, so the stack was lost with the process.
   `conftest.py` writes it to the real stderr now: when it comes again, read the stack in the job's log.
+- WORKFLOW RULES IN CI (owner 2026-12-25, «Аудит робочого процесу»: https://claude.ai/artifact/FagJveFWQwn9opsUJSqLSq; #969).
+  Measured before: 174 pull requests in 7 days, 122 of 240 runs on drafts, about 55 runner minutes a run, jobs up to 18 min in the queue; the
+  Copilot review had been empty since #500 («insufficient remaining quota»); main red for almost 4 h in the night of 24.12 while three
+  others were merged. Now:
+  · DRAFT: only `linux-tests`, and its last job is called `draft-check`: no green `verify` on a draft's commit, so nothing can be merged on
+    it. «Ready for review» starts the full run. A run by hand on a branch ends as `branch-check` for the same reason.
+  · THE WAY TO MAIN: `pr_gate.py go N` (both rules, then ready + GitHub's automatic merge). It refuses a draft whose commit has an old green
+    `verify`: the new one appears only at the run's end, and until then GitHub would merge on the old one.
+  · `packaged-first-run` is not a required check (a path filter: a change of notes has none), so `verify` waits for it and is red with it.
+  · REVIEW: controls, camera agent, network, cloud, updates (RISKY in `tools/ci/pr_gate.py`) need the line «Незалежна перевірка: …» in
+    the pull request, written by `pr_gate.py reviewed N` after the agent `reviewer`. It is a fingerprint of the risky part (git patch-id): a new
+    commit there asks again, even a changed indentation; a merge of main does not. A reminder, not a proof: whoever edits the pull request can write it.
+  · RED MAIN: the last step of `verify` is red while main's last finished verify or package check is red, except with the label `fix-main`.
+    `main-recovered.yml` checks the waiting ones again when main is green. No answer from GitHub = a warning, not a stop.
+  · `python tools/check_touched.py`: ruff, the tests that name a changed file, and for the agent all seven files with the real agent in WSL
+    (Ubuntu-26.04), 2.5 min on the owner's PC. Every process there has its own network and /tmp (`unshare`): side by side without that, the
+    fixed ports and /tmp/uh_* files of the tests met and 5 of 271 failed.
+  · A hanging test: its stack goes to the real stderr now (it was lost in pytest's capture, four silent runs on 23.12); the summary names
+    failed tests on Windows too (`-rsfE`).
 - CI SPEED AND FLAKES (owner 2026-12-16: a release in 30-40 min, not 1.5 h). verify.yml: job `changes` decides the path;
   the full path runs `linux-tests` (3 shards), `windows-full-suite` (3 shards, not on PRs), `virtual-camera-net`
   (WireGuard/TURN/net_move/net_priority benches), `virtual-camera-e2e` (station vs the virtual camera) in two parts, three
@@ -69,8 +88,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   the last reference to its BlackBoxRuntime, so ~QObject ran in that thread (has Qt's lock, wants the GIL) while the main
   thread connected a signal (has the GIL, wants Qt's lock); on Linux 13 crashes + 1 hang in 143 stress runs, 0 in 138 with the
   fix (the tests join the thread first) and 0 in 276 with one runtime for the whole run, as the station has. A test that lets
-  a QObject go must first join the threads that hold it. The watchdog's stack is lost: conftest writes it to the stderr pytest
-  captures. Seen in logs, not fixed (each once or twice): rtp_relay «held for the smoothing delay»,
+  a QObject go must first join the threads that hold it. Seen in logs, not fixed (each once or twice): rtp_relay «held for the smoothing delay»,
   flight_bar_panels_qml «labelFor is not a function» (12-19/12-21), zone_tracker hang (12-19).
   E2E PARTS (2026-12-22): e2e.py is a PLAN of steps, each in exactly one part, «flight» (video, flight controller,
   controls) or «service» (a minute without SSH logins, power off/on, network change, «Оновити», «Втрачено», passwords); only what both stand on (find,
