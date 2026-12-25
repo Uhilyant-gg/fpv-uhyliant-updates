@@ -440,8 +440,8 @@ def test_a_list_its_writer_could_not_confirm_is_not_done_and_is_confirmed_within
     assert noted['state'] == 'unkept' and noted['kept'] is False and noted['tries'] == 1 and said == []
     assert camera.pending, 'the camera still waits for its writer'
     assert devices.prepared['c1']['cloudPass'] == {'state': 'direct'}, 'the way before is not written over it'
-    soon = prep._wg_next.get('c1', 0) - prep._clock()
-    assert soon <= camera_peers.UNKEPT_S, 'looked at again before the camera takes it back (120 s)'
+    soon = prep._wg_next.get('c1', 0)
+    assert soon <= prep._clock() + camera_peers.UNKEPT_S, 'looked at again before the camera takes it back (120 s)'
     prepared(devices)
     assert prep._peers_due('c1', devices.prepared['c1'])
     look_again(prep, devices)
