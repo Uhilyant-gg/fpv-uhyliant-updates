@@ -32,6 +32,7 @@ Before any flight: the owner's «Авто» limits back to 6 and 1,2 Мбіт/с
   read its group from then on. Each PC asks for one Windows «Так».
 - A trial firmware is built by hand («Run workflow» in the firmware repository, version `X.Y.Z-rcN`): the camera reads `0.0.0-dev` as older and
   refuses it. A trial build is never published.
+- After every merge into the firmware main move `tools/ci/firmware_ref.txt` to its new commit: CI checks the station against that one only.
 - «Супровід об’єкта» (moving targets): its own session works on it.
 - #962 (every record in a helper process): measured, equal on a free PC, loses up to 10 % of the frames on a fully busy one. Not for 2.1.54.
 - 60 fps: the camera gives 60,1 (processor about 80 %, +1 °C with a fan), the station showed them unevenly (1–53). Cause open, not for 2.1.54.
