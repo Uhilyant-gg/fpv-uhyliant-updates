@@ -2,7 +2,9 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- 2.1.53 (2026-12-25): the release run, the package and the uh-meet version are added here after it is out. Owner's word: «так, випускай 2.1.53
+- 2.1.53 (2026-12-25): RELEASED 2.1.53 (run 51695691770, channel test; station commit dea56106, release PR #955; published test/release.json =
+  2.1.53, package sha256 a9dcf985…, 161735572 bytes, downloaded and compared; uh-meet deployed version
+  d8946bc4-25c4-479e-81cb-2cc60f41f684; full verify of `main` green at 6aaf2cfd). Owner's word: «так, випускай 2.1.53
   без двох копій» (test channel, without the owner present, once every check is green). Content: #942 (the drone is steered only from the flight
   screen; «Вийти» stops the commands at once), #944 (NEW AGENT: «Тримати» up to 600 s, default 3 s; an older agent holds 10 s at most and the
   station says so), #946 («Без сигналу» says what this controller does, read only while disarmed), #951 (busy PC: the station goes before other
