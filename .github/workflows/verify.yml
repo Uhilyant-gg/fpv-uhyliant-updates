@@ -569,7 +569,9 @@ jobs:
     # when the light job (release files and notes) or every job of the full matrix is green. windows-full-suite is skipped on PRs.
     name: ${{ github.event.pull_request.draft && 'draft-check' || (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && 'verify' || 'branch-check' }}
     needs: [changes, release-light, linux-tests, virtual-camera-net, virtual-camera-e2e, virtual-camera-drones, virtual-camera-chaos, windows-pairing-secret-store, windows-full-suite]
-    if: ${{ always() }}
+    # Always, even when a job before it was cancelled: a required check that is skipped counts as passed. Only a draft's run
+    # that «Ready for review» or a new commit has replaced ends without a word (it was a false alarm for every such one).
+    if: ${{ always() && !(cancelled() && github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions: {contents: read, actions: read, pull-requests: read}
