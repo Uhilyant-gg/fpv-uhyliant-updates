@@ -9,13 +9,17 @@ Here the camera's stream (intra refresh, parameter sets only at the very start) 
 relay over UDP, and the player's own opening (SDP, FFmpeg) joins it in the middle, as after a re-open.
 """
 
+import os
+import random
 import socket
 import sys
 import threading
 import time
 from fractions import Fraction
 from pathlib import Path
+from types import SimpleNamespace
 
+import psutil
 import pytest
 
 av = pytest.importorskip("av")
@@ -30,7 +34,7 @@ import push_video as pv  # noqa: E402
 import rtp_relay  # noqa: E402
 
 WAVE = 12
-FRAMES = 150
+FRAMES = 180
 JOIN_AT = 45
 
 
@@ -113,32 +117,55 @@ def rtp_frames(clip):
     return out
 
 
-def free_udp_port():
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def quiet_ports():
+    """An even UDP port and the next one, free, where no system hands out ports by itself (Windows 49152…, Linux 32768…).
+    A port of that kind, let go for FFmpeg to take, went to another copy of this test or another program meanwhile: one
+    got the other's video, one got none, one could not open (four copies at once, 2026-12-25)."""
+    while True:
+        port = random.randrange(20000, 32000, 2)
+        if pv.pair_is_free(port):
+            return port
+
+
+def held_port():
+    """The relay's listening socket, bound here and never let go: nobody else can get the camera's packets."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+    sock.bind(("127.0.0.1", 0))
+    return sock
+
+
+def wait_for_player(port, gave_up, seconds=10):
+    """Until FFmpeg (in this process) has both its ports: the stream goes on only then, however slow the PC is."""
+    me, end = psutil.Process(os.getpid()), time.monotonic() + seconds
+    while not gave_up.is_set() and time.monotonic() < end:
+        if {port, port + 1} <= {c.laddr.port for c in me.net_connections("udp") if c.laddr}:
+            return
+        time.sleep(0.01)
 
 
 def rejoin(clip, tmp_path, with_fix):
-    """A player opened at frame JOIN_AT: ([(frame number, hidden by the relay, luma)], key frame requests)."""
-    forward = pv.free_loopback_port()
-    listen = free_udp_port()
-    while listen in (forward, forward + 1):
-        listen = free_udp_port()
-    relay = rtp_relay.RtpRelay(listen, forward, smoothing=False)
+    """A player opened at frame JOIN_AT: ([(frame number, "held" by the relay / "corrupt" / "" = shown, luma,
+    whether the relay noted this very frame as hidden)], key frame requests)."""
+    forward = quiet_ports()
+    sock = held_port()
+    listen = sock.getsockname()[1]
+    relay = rtp_relay.RtpRelay(listen, forward, smoothing=False, sock=sock)
     asked = []
     rtp_relay.DAMAGE["listener"] = lambda r: asked.append(time.monotonic())
     assert relay.start()
     relay.set_refresh(WAVE)
     frames = rtp_frames(clip)
     camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    opened = threading.Event()
+    joined, gave_up = threading.Event(), threading.Event()
 
     def send():
         for n, packets in enumerate(frames):
             if n == JOIN_AT:
-                opened.wait(10)
-                time.sleep(0.2)  # FFmpeg's socket is listening by now
+                joined.wait(10)
+                wait_for_player(forward, gave_up)
             for p in packets:
                 camera.sendto(p, ("127.0.0.1", listen))
             time.sleep(1 / 30 if n >= JOIN_AT else 0.002)
@@ -150,34 +177,44 @@ def rejoin(clip, tmp_path, with_fix):
     time.sleep(0.2)
     source = str(pv.write_sdp(tmp_path, "cam", forward))
     decoded, container = [], None
-    threading.Timer(0.5, opened.set).start()  # FFmpeg without parameter sets may never finish opening
+    hold = rtp_relay.DisplayHold()
+    player = SimpleNamespace(_relay=lambda: relay, _hold=hold)
     try:
         if with_fix:
             source = llp.LowLatencyPlayer._join(relay, source)
+        joined.set()
         container, stream = llp.LowLatencyPlayer._open(source)
-        opened.set()
         if with_fix:
             stream.codec_context.flags |= llp.OUTPUT_CORRUPT
-        hold = rtp_relay.DisplayHold()
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 10
         for packet in container.demux(stream):
             for frame in packet.decode():
-                hidden = hold.hidden(relay, frame.time)
-                number = ((hold.base + round(frame.time * rtp_relay.CLOCK_HZ)) & rtp_relay.TS_MASK) // 3000
-                decoded.append((number, hidden, frame.to_ndarray(format="gray").astype(float)))
+                # What the player itself asks before it shows a frame (LowLatencyPlayer._put), both questions: when the
+                # decoder starts late, the relay has already sent the full frame and the first answer is «not hidden»
+                # for the wave's pictures before it; FFmpeg's «corrupt» mark on them is what keeps them off the screen.
+                hidden = "held" if llp.LowLatencyPlayer._held(player, frame) else ""
+                if not hidden and llp.LowLatencyPlayer._corrupt(player, frame):
+                    hidden = "corrupt"
+                decoded.append((round(frame.time * rtp_relay.CLOCK_HZ), hidden, frame.to_ndarray(format="gray")))
             if not sender.is_alive() or time.monotonic() > deadline:
                 break
     except Exception:  # noqa: BLE001 - the old way: FFmpeg never gets a picture without parameter sets
         pass
     finally:
-        opened.set()
+        joined.set()
+        gave_up.set()
         sender.join(10)
         if container is not None:
             container.close()
         relay.stop()
         camera.close()
         rtp_relay.DAMAGE["listener"] = None
-    return decoded, asked
+    # Numbered at the end: FFmpeg's first time is known exactly only once the decoder has caught up (DisplayHold).
+    out = []
+    for pts, hidden, luma in decoded:
+        ts = (hold.base + pts) & rtp_relay.TS_MASK
+        out.append((ts // 3000, hidden, luma.astype(float), relay.hides(relay.real_ts(ts))))
+    return out, asked
 
 
 def test_before_the_fix_a_player_opened_mid_stream_showed_nothing(camera_silent, tmp_path):
@@ -190,20 +227,26 @@ def test_the_camera_is_asked_and_its_full_frame_brings_a_clean_picture_back(came
     clip, clean = camera_answers
     decoded, asked = rejoin(clip, tmp_path, with_fix=True)
     assert asked, "the camera was asked for a full frame as soon as the player opened again"
-    shown = [(n, luma) for n, hidden, luma in decoded if not hidden]
+    shown = [(n, luma) for n, hidden, luma, _ in decoded if not hidden]
     assert shown, "the picture comes back"
     # Which picture each one is: the clean frame it matches best (FFmpeg's numbering may be a frame off).
     best = [max(range(len(clean)), key=lambda i: psnr(luma, clean[i])) for _, luma in shown]
     assert best[0] == ANSWER_AT, "on the screen from the camera's full frame on (0.4 s after the player opened)"
     assert min(psnr(luma, clean[i]) for (_, luma), i in zip(shown, best)) > 35, "and only the clean picture"
-    assert [n for n, hidden, _ in decoded if hidden and n < ANSWER_AT], "the wave's pictures before it stayed hidden"
+    assert [n for n, hidden, *_ in decoded if hidden and n < ANSWER_AT], "the wave's pictures before it stayed hidden"
+    noted = [bool(hidden) for _, hidden, *_ in decoded]
+    assert [
+        n[3] for n in decoded
+    ] == noted, "the relay by itself had noted exactly those, however late they were decoded"
 
 
 def test_a_camera_that_never_answers_still_gets_a_picture_not_a_stuck_screen(camera_silent, tmp_path):
     clip, _ = camera_silent
     decoded, asked = rejoin(clip, tmp_path, with_fix=True)
     assert len(asked) >= 4, "asked again every half second while waiting"
-    shown = [n for n, hidden, _ in decoded if not hidden]
+    # The relay's own wait only, as this test always looked at. The player's pause for «corrupt» pictures begins after it
+    # (CORRUPT_HIDE_MAX_S more): measured 2026-12-25, not judged here.
+    shown = [n for n, hidden, *_ in decoded if hidden != "held"]
     assert shown, "never stuck: after JOIN_MAX_S the decoder's pictures are shown"
     assert shown[0] - JOIN_AT <= (rtp_relay.JOIN_MAX_S + 0.5) * 30
 
@@ -251,7 +294,7 @@ def start_flight(clip, tmp_path, stored_payload):
         streams = []
         homeItems = items
 
-    listen = free_udp_port()
+    listen = quiet_ports()
     store = cp.ConnectionStore(tmp_path / "c.json")
     store.save({"cam": {"pushPort": listen, "pushPayload": stored_payload, "pushCodec": "h265"}})
     relays = []
@@ -264,15 +307,16 @@ def start_flight(clip, tmp_path, stored_payload):
     rt = ConnectionsRuntime(
         Devices(), store, prober=lambda h, p: None, run_async=False, listen=False, sdp_folder=tmp_path, relay=make_relay
     )
-    source = rt.push_url_for({"id": "cam"})
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pv, "free_loopback_port", quiet_ports)
+        source = rt.push_url_for({"id": "cam"})
     assert relays and source
     relay = relays[0]
     camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    opened, decoded, container = threading.Event(), [], None
+    gave_up, decoded, container = threading.Event(), [], None
 
     def send():
-        opened.wait(10)
-        time.sleep(0.2)  # FFmpeg's socket is listening by now
+        wait_for_player(relay.forward_port, gave_up)
         for packets in camera_with_sound(clip):
             for p in packets:
                 camera.sendto(p, ("127.0.0.1", listen))
@@ -280,11 +324,9 @@ def start_flight(clip, tmp_path, stored_payload):
 
     sender = threading.Thread(target=send, daemon=True)
     sender.start()
-    threading.Timer(0.5, opened.set).start()
     try:
         source = llp.LowLatencyPlayer._join(relay, source)
         container, stream = llp.LowLatencyPlayer._open(source)
-        opened.set()
         deadline = time.monotonic() + 6
         for packet in container.demux(stream):
             for frame in packet.decode():
@@ -294,7 +336,7 @@ def start_flight(clip, tmp_path, stored_payload):
     except Exception:  # noqa: BLE001 - FFmpeg gives up (nothing it can read): no picture
         pass
     finally:
-        opened.set()
+        gave_up.set()
         sender.join(10)
         if container is not None:
             container.close()

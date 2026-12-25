@@ -153,10 +153,16 @@ def test_the_player_can_always_take_its_ports_while_the_relay_forwards(tmp_path)
     import push_video as pv
 
     for _ in range(10):
-        listen, forward = free_udp_port(), pv.free_loopback_port()
-        relay = RtpRelay(listen, forward)
-        assert relay.start()
+        # Only the relay's sender may be the one to take the player's ports. The test's own sockets took them now and then
+        # (Linux hands out ports at random; CI 2026-12-25): both have theirs before the player's is chosen and keep them.
+        # The station's own push ports are never near it (5600…).
         camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        camera.bind(("127.0.0.1", 0))
+        listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        listener.bind(("127.0.0.1", 0))
+        listen, forward = listener.getsockname()[1], pv.free_loopback_port()
+        relay = RtpRelay(listen, forward, sock=listener)
+        assert relay.start()
         try:
             for seq in range(3):
                 camera.sendto(packet(seq), ("127.0.0.1", listen))  # forwarded before the player listens

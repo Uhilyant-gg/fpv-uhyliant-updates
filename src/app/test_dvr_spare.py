@@ -26,11 +26,12 @@ FIRST = "FPV_2026-12-24_12-00-00.mp4"
 
 # A helper whose encoder breaks after so many pictures, for the encoders named in argv[2].
 SICK = r"""
-import faulthandler, sys, time
+import ctypes, sys, time
 import record_writer, recorder_helper
 real, count = record_writer.Writer.picture, [0]
-# On Windows _sigsegv only raises the signal; a real forbidden address there is _read_null.
-crash = faulthandler._read_null if sys.platform == "win32" else faulthandler._sigsegv
+# A real read of a forbidden address, on Windows too (faulthandler's own _read_null is gone in Python 3.15; string_at
+# would not do: ctypes turns a crash inside a CALL into an OSError on Windows).
+crash = lambda: ctypes.c_int.from_address(0).value
 def picture(self, out, at):
     count[0] += 1
     if count[0] > int(sys.argv[1]) and self._owner.encoder in sys.argv[3:]:
