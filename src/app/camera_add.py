@@ -758,13 +758,18 @@ class CameraAdd(QObject):
         self._shown = False
         self.changed.emit()
 
+    @Slot(str, result=bool)
+    def onTrialNow(self, device_id):
+        """For the panel's search: on trial after an update over the network, so not the camera flashed by wire."""
+        return self.copies is not None and self.copies.on_trial_now(str(device_id or ""))
+
     @Slot(str)
     def adapterFlashed(self, device_id):
         """The adapter / programmer panel found the camera it flashed: preparation goes on by itself (also when
         that panel was opened on its own from «Пристрої»)."""
         device_id = str(device_id or "")
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
-        if item is None:
+        if item is None or self.onTrialNow(device_id):
             return
         same = self._id == device_id
         updating = same and self._updating  # «Оновити» of this camera ended with the adapter

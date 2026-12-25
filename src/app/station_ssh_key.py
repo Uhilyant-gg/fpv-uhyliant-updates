@@ -151,8 +151,8 @@ def env_keys(lines) -> str:
 CAMERA_KEYS = "/etc/uhyliant/station_keys"
 READ_CAMERA_KEYS = f"cat {CAMERA_KEYS} 2>/dev/null"
 # 0 = done; 5 = not now (a firmware update or the trial of a new one): the keys new in the list are let in, none is taken
-# away yet; 1 = could not. Only 0 counts, anything else is asked again. An empty list changes nothing there (also 0): it
-# is never sent.
+# away yet; 1 = could not. Only 0 counts, anything else is asked again. An empty list changes nothing there (1): it is
+# never sent.
 APPLY_KEYS = "/usr/bin/uhkeys apply"
 
 

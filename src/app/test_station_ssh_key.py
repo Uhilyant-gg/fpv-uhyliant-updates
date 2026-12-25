@@ -138,7 +138,7 @@ def test_the_cameras_list_of_station_keys():
     with pytest.raises(ValueError):
         sk.camera_keys_command([own, "x'; reboot"])
     with pytest.raises(ValueError):
-        sk.camera_keys_command([])  # the camera answers 0 to an empty list and takes nobody away
+        sk.camera_keys_command([])  # the camera answers 1 to an empty list and changes nothing
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a shell")

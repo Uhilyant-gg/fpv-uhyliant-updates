@@ -71,6 +71,7 @@ WAIT_S = 420.0  # both copies' work at its slowest: the settings, 7 MB erased, w
 GONE_S = 20.0  # the program ended without a last word and the camera still answers
 LOOK_EVERY_MS = 5000
 TRIAL_S = 2400.0  # three tries of ten minutes and their starts: by then the camera has decided
+HEARD_S = 90.0  # a camera heard on its trial within this time was not flashed by wire meanwhile
 BACK_S = 420.0  # after a restart: silent for this long = «не повернулась»
 
 STEPS = {
@@ -359,7 +360,7 @@ class CopiesWatch(QObject):
         self._run_async, self._clock = run_async, clock
         self._states: dict = {}
         self._last: dict = {}  # device id -> the newest answer of look()
-        self._jobs: dict = {}  # device id -> {"to", "from", "log", "since", "heard"}: watched until it has decided
+        self._jobs: dict = {}  # device id -> {"to", "from", "log", "since", "heard", "trial"}: until it has decided
         self._begun: set = set()  # an update runs (camera_reflash): what an earlier one ended with does not count
         self._failed: dict = {}  # device id -> {"to", "version", "text"}: an update that this station saw fail
         self._looking = False
@@ -428,6 +429,11 @@ class CopiesWatch(QObject):
         self._begun.discard(device_id)
         self.changed.emit()
 
+    def on_trial_now(self, device_id) -> bool:
+        """It said itself a moment ago that it runs a new firmware on trial."""
+        heard = self._jobs.get(device_id, {}).get("trial")
+        return heard is not None and self._clock() - heard <= HEARD_S
+
     def flashed_by_wire(self, device_id):
         """The adapter or the programmer wrote this camera anew: nothing known of its copies is true any more."""
         self._begun.discard(device_id)
@@ -484,6 +490,7 @@ class CopiesWatch(QObject):
         now, found = self._clock(), {}
         if seen:
             job["heard"] = now
+            job["trial"] = now if seen["state"] == "trial" else None
             self._last[device_id] = dict(seen)
             # Not restarted yet: the answer of the time before the update. Not for ever: when the link was lost during a
             # write that failed, there is no restart to wait for.

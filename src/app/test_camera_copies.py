@@ -1087,6 +1087,9 @@ class Said:
     def flashed_by_wire(self, device_id):
         self.state = {}
 
+    def on_trial_now(self, device_id):
+        return False
+
     def saw(self, device_id, seen):
         self.looks.append(seen)
 
@@ -1196,6 +1199,29 @@ def test_an_adapter_flash_of_a_camera_prepared_on_its_trial_does_not_leave_the_w
     add.adapterFlashed("c1")
     add._update()
     assert add.phase == "done"
+
+
+def test_a_camera_heard_on_its_trial_was_not_flashed_by_the_adapter():
+    """The panel names the first camera whose record changed: B was flashed, A on its trial was reported."""
+    add, devices, prepare, reflash = updating()
+    camera = Camera("ab", version=NEW, state="trial", more={"waits": "station"})
+    w = Watch(camera)
+    add.copies = w.watch
+    w.watch.changed.connect(add._update)
+    w.watch.watch("c1", NEW, OLD)
+    w.tick()
+    prepare.progress.emit("c1", "checked")
+    prepare.update = {}
+    devices.prepared()
+    assert add.phase == "trial" and add.onTrialNow("c1") and not add.onTrialNow("c2")
+    add.adapterFlashed("c1")
+    add._update()
+    assert add.phase == "trial" and w.watch.blockFor("c1")["state"] == "trial", "still followed, no flight"
+    w.watch._shell = lambda *a: (_ for _ in ()).throw(OSError())
+    w.tick(camera_copies.HEARD_S + 1)
+    assert not add.onTrialNow("c1")
+    add.adapterFlashed("c1")  # silent for so long: it may well have been flashed
+    assert add.phase == "prepare" and w.watch.blockFor("c1") == {}
 
 
 @pytest.mark.parametrize("way", ("start", "update", "adapterFlashed"))
