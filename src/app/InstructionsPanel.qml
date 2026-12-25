@@ -55,12 +55,18 @@ Item {
  property string openKey: ""
  property int openStep: 0
  function openGuide(key, step) { openStep = step || 0; openKey = key }
- function scrollToItem(item) {
-  Qt.callLater(function() {
+ function scrollToItem(item) { scrollTimer.item = item; scrollTimer.restart() }
+ // After the layout has folded one guide and unfolded the other.
+ Timer {
+  id: scrollTimer
+  property Item item: null
+  interval: 60
+  onTriggered: {
+   if (!item) return
    var flick = scroll.contentItem
    var y = item.mapToItem(flick.contentItem, 0, 0).y
    flick.contentY = Math.max(0, Math.min(y - 24, flick.contentHeight - flick.height))
-  })
+  }
  }
 
  component Step: RowLayout {
@@ -136,6 +142,9 @@ Item {
   property string summary: ""
   property color summaryColor: theme.textDim
   readonly property bool open: root.openKey === key
+  // Opened with no step to jump to: its title comes into view (it may stand below the window's edge).
+  onOpenChanged: if (open && root.openStep === 0) root.scrollToItem(guide)
+  Component.onCompleted: if (open && root.openStep === 0) root.scrollToItem(guide)
   default property alias content: guideBody.data
   Layout.fillWidth: true
   spacing: 10
@@ -186,7 +195,7 @@ Item {
   RowLayout {
    Layout.fillWidth: true
    PlainText { text: "ІНСТРУКЦІЇ"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true }
-   Button { text: "✕"; onClicked: root.closeRequested() }
+   CloseButton { onClicked: root.closeRequested() }
   }
 
   ScrollView {
@@ -264,7 +273,7 @@ Item {
     Step { number: 1; manual: true; title: "Власник сервера: копіює код запрошення"; hint: "Головний екран → «Сервери» → «Копіювати код запрошення» і надсилає його другому пілоту." }
     Step { number: 2; manual: true; title: "Другий пілот: «Доєднатися до сервера» і вставляє код"; hint: "Код починається з «W…». Станція сама з’єднається з групою." }
     Step { number: 3; live: true; done: root.pilotRole; title: "Обидва відкривають політ на тій самій камері"; pic: "handover"; hint: "Тут керує одна станція («Ви керуєте»), інша — «Лише перегляд». Відео поки йде лише станції, що керує." }
-    Step { number: 4; manual: true; title: "Передати: «Передати керування» → станція → вона натискає «Прийняти»"; hint: "Без відповіді 15 с усе лишається як було. Після «Прийняти» дрон слухає пульт тієї станції одразу, тож пульт має бути ввімкнений і в руках." }
+    Step { number: 4; manual: true; title: "Передати: око вгорі → «Передати» → та станція натискає «Прийняти»"; hint: "Без відповіді 15 с усе лишається як було. Після «Прийняти» дрон слухає пульт тієї станції одразу, тож пульт має бути ввімкнений і в руках." }
     Step { number: 5; manual: true; title: "Пілот мовчить 10 с — друга станція натискає «Забрати керування»"; hint: "Десять секунд рахує сама камера. Станція, що повернулася, лише дивиться." }
     }
 

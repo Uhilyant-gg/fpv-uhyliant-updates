@@ -1,4 +1,5 @@
 import account as account_module
+import pytest
 import invite_code
 import test_wireguard_hub as twh
 from account import AccountRuntime
@@ -6,6 +7,32 @@ from group_runtime import GroupRuntime
 from group_sync import RemovedCameras
 
 CODE = invite_code.make_wireguard('ab' * 10, twh.HUB, ['203.0.113.5:51847'])
+
+
+@pytest.fixture(autouse=True)
+def _runtimes_end_with_their_test(monkeypatch):
+    """A runtime left alive kept its timers: they did their HTTP in the middle of a later test (test_no_gui_blocking,
+    which looks for exactly that, failed when it ran after this file)."""
+    import shiboken6
+    import wireguard_hub
+
+    made = []
+
+    def remember(kind):
+        init = kind.__init__
+
+        def remembered(self, *args, **kw):
+            made.append(self)
+            init(self, *args, **kw)
+
+        monkeypatch.setattr(kind, '__init__', remembered)
+
+    remember(GroupRuntime)
+    remember(wireguard_hub.WireGuardHub)
+    yield
+    for runtime in made:
+        if shiboken6.isValid(runtime):
+            shiboken6.delete(runtime)  # its timers and the answers still queued for it go with it
 
 
 def wg_runtime(tmp_path, monkeypatch, account, state_path='group-server.json', **kw):
@@ -303,6 +330,16 @@ def test_nothing_is_left_queued_for_a_runtime_that_is_gone(tmp_path):
     shiboken6.delete(group)
     account.changed.emit()  # the account outlives the runtime: nothing is called on it any more
     app.processEvents()
+
+
+def test_no_delayed_call_of_the_runtime_outlives_it():
+    """Two of them did (2026-12-24): the runtime of a finished test asked its server in the middle of a later one."""
+    from pathlib import Path
+
+    import group_runtime
+
+    code = Path(group_runtime.__file__).read_text(encoding='utf-8')
+    assert 'QTimer.singleShot(' not in code
 
 
 def test_the_owner_station_name_shows_in_the_group_and_follows_a_rename(tmp_path, monkeypatch):

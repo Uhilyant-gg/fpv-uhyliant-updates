@@ -125,8 +125,10 @@ def test_short_history_and_far_limit_say_nothing():
 def test_falling_battery_warns_and_hysteresis_keeps_it():
     c = Trend()
     feed(c, [3.60 - k * 0.002 for k in range(120)])  # 0,12 V a minute, ~3,36 now
-    text = hardware_trends.cell_warning(c)
+    text = hardware_trends.cell_warning(c, 3.3)  # the threshold of the battery message, the pilot's or the controller's
     assert text.startswith("батарея сідає: ") and "3,3 В на банку" in text, text
+    assert hardware_trends.cell_warning(c, 2.9).endswith("2,9 В на банку"), "a Li-Ion pilot's own threshold"
+    assert hardware_trends.cell_warning(c, 0) == "", "the pilot switched the battery warning off"
     # Slightly further than WARN_AFTER_S but within CLEAR_AFTER_S: still on.
     c2 = Trend()
     c2.warning = True

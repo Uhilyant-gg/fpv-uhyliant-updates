@@ -169,6 +169,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     HOLD_DEFAULT_S,
     HOLD_MIN_S,
     HOLD_MAX_S,
+    HOLD_OLD_MAX_S,
     STATES,
     AGENT_PIDS,
     KILL_AGENTS,
@@ -398,6 +399,10 @@ class Repair:
             return self._state == "dropped"
 
 
+OFF_AGAIN_MS = 100  # «controls off» is asked again until the agent confirms it…
+OFF_WAIT_S = 5.0  # …this long so often, then with every usual request (2×/s)
+LEFT_FOR_S = 3600.0  # a drone left in the air may still be there this long
+OFF_CLOSE_S = 0.6  # the station quits: at most this long for the same
 REPORT_SECOND_S = 0.9  # a numbered second of the link's figures (QTimer's 1 s may come a little early)
 
 
@@ -663,6 +668,15 @@ class CameraAgent(QObject):
         self._idr_ssh_left = SSH_IDR_TRIES
         self.idr_over_ssh = 0  # how many full frames were asked over SSH (tests, the flight log)
         self.idr_direct = 0  # how many were sent to the agent straight from the asking thread
+        # The flight screen left with the controls on (_leave_control): the camera whose drone was not known on the ground
+        # then («» = none), and the request that said «off», repeated until the agent confirms it.
+        self._left = ""
+        self._left_at = 0.0
+        self._off_seq = 0
+        self._off_until = 0.0
+        self._off_timer = QTimer(self)
+        self._off_timer.setInterval(OFF_AGAIN_MS)
+        self._off_timer.timeout.connect(self._off_again)
         notify = getattr(devices, "changed", None)
         if notify is not None and hasattr(notify, "connect"):
             notify.connect(self._active_changed)
@@ -691,6 +705,10 @@ class CameraAgent(QObject):
         if device == self._seen_active:
             return
         self._seen_active = device
+        if device != self._device:
+            self._leave_control()  # at once, not at the next status request
+        elif device:
+            self._back_in_flight()
         if device:
             self._home = device
             self._was_reader = ""  # the pilot opened this flight here and now
@@ -784,6 +802,8 @@ class CameraAgent(QObject):
             return False
         if self._reader or self._enabled or not self._session or self._device != self._home_known():
             return False
+        if self._left == self._device:
+            return False  # left with the drone maybe in the air: the picture is there the moment the pilot is back
         return (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is not True
 
     def video_paused(self, device_id) -> bool:
@@ -1085,6 +1105,31 @@ class CameraAgent(QObject):
 
     def hold_ms(self) -> int:
         return int(round(self._hold_s * 1000))
+
+    def held_seconds(self) -> float:
+        """How long THIS camera really holds: what its agent says, else (an older agent) HOLD_OLD_MAX_S at most."""
+        if not self._session or not self._status:
+            return self._hold_s
+        said = self._status.get("holdMs")
+        return min(self._hold_s, HOLD_OLD_MAX_S) if said is None else said / 1000
+
+    @Property(str, notify=changed)
+    def failsafeDoes(self):
+        """Under «Без сигналу»: what this camera's controller does, or the general sentence when that is not known."""
+        telemetry = getattr(self._telemetry, "telemetry", None) or {}
+        known = self._session and self._fc_notices(telemetry) == fc_failsafe.OK
+        return fc_failsafe.sentence(
+            (telemetry.get("fcFailsafeDoes") or "") if known else "", telemetry.get("gpsPresent")
+        )
+
+    @Property(str, notify=changed)
+    def holdNote(self):
+        """Under «Тримати»: this camera holds less than chosen ("" = as chosen). Plain words, no warning (owner 2026-12-24)."""
+        if not self._session or not self._status or self._status.get("holdMs") is not None:
+            return ""
+        if self._hold_s <= HOLD_OLD_MAX_S:
+            return ""
+        return f"Ця камера триматиме {HOLD_OLD_MAX_S:g} с: довше вміє новіша прошивка камери."
 
     @Slot("QVariant", result=bool)
     def setHoldSeconds(self, value):
@@ -1485,7 +1530,7 @@ class CameraAgent(QObject):
             "agentState": state,
             "rttMs": self._rtt_ms,
             "ctrlLossPct": control_loss(self._counts),
-            "holdS": self.holdSeconds if self._running_fs == "hold" else None,
+            "holdS": self.held_seconds() if self._running_fs == "hold" else None,
         }
 
     def control_off(self) -> dict:
@@ -1531,16 +1576,18 @@ class CameraAgent(QObject):
     @Property(str, notify=changed)
     def leaveWarning(self):
         """What «Вийти» or closing the station does to a drone that this station's radio steers ("" = it does not steer it).
-        Both end the commands (the flight screen's also: at home the arm state is soon not known, so no frame goes);
-        the questions said «на сам дрон це не впливає» (bench 2.1.46)."""
+        Both end the commands at once, also with «Тримати» (owner 2026-12-24: _leave_control); only an agent that cannot
+        be told so (not switchable, or it does not answer now) still holds the last ones for its time. The questions
+        said «на сам дрон це не впливає» (bench 2.1.46)."""
         if not self._enabled or self._reader or self._idle_at_home():
             return ""
-        if self._running_fs == "hold":
-            held = f"{self.holdSeconds:g}".replace(".", ",")
+        told = self._off_works() and time.monotonic() - self._status_at <= ANSWER_MAX_AGE
+        if self._running_fs == "hold" and not told:
+            held = f"{self.held_seconds():g}".replace(".", ",")
             then = f"дрон ще {held} с триматиме останні команди, а потім спрацює failsafe польотника"
         else:
             then = "за кілька секунд спрацює failsafe польотника"
-        return f"Дроном керує пульт через цю станцію. Після виходу команди припиняться: {then}. Спершу посадіть дрон."
+        return f"Дроном керує пульт через цю станцію. Після виходу команди припиняться одразу: {then}. Спершу посадіть дрон."
 
     def _refuse(self, text):
         self._message = text
@@ -1646,10 +1693,9 @@ class CameraAgent(QObject):
         return bool(active) and active == self._device
 
     def _idle_at_home(self) -> bool:
-        """The controls are «on» but nothing goes to the drone: the home screen (or a camera's ⚙), and it is not known
-        armed (_frames_allowed). «Чекаю канали пульта» there can never come true (bench 2.1.45, bug 6)."""
-        armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
-        return self._enabled and not self._flown() and armed is not True
+        """The controls are «on» but nothing goes to the drone: the home screen or a camera's ⚙ (_frames_allowed).
+        «Чекаю канали пульта» there can never come true (bench 2.1.45, bug 6)."""
+        return self._enabled and not self._flown()
 
     def _arm_switch_on(self) -> bool:
         """The radio's ARM switch (the controller's own, fc_switches) is on now: switching the controls on would send it
@@ -1715,7 +1761,8 @@ class CameraAgent(QObject):
             return
         if not self._flown():
             return  # the home screen: never (auto_reason says why)
-        if self._held_off or time.monotonic() < self._auto_next or self.auto_reason() != "":
+        self._back_in_flight()
+        if self._enabled or self._held_off or time.monotonic() < self._auto_next or self.auto_reason() != "":
             return
         if not self._unparked and time.monotonic() < self._unpark_wait:
             return  # the camera hears first that this agent is in use again (a second station looks there)
@@ -1823,6 +1870,110 @@ class CameraAgent(QObject):
         self._message = "Керування через станцію вимкнено."
         self._ask_status()  # the bit goes off at once
         self.changed.emit()
+
+    def _off_works(self) -> bool:
+        """The agent on the camera switches the controls off by the status request's bit (control=2)."""
+        return self._live or bool(self._status.get("switchable"))
+
+    def _leave_control(self):
+        """That camera's flight screen is no longer open: the controls end, armed or not (owner 2026-12-24: «керування
+        тільки в польотному екрані», «після «Вийти» припиняти команди одразу», also with «Тримати»). No frames is not
+        enough: the agent would hold the last sticks. So the control bit goes off (uhagent.c then writes nothing at all
+        to the flight controller and drops what waits in its queue) and the request is repeated until the agent
+        confirms. A lost link or a crashed station never comes here: the hold goes on as chosen.
+        An agent without the switch only gets no more frames (_frames_allowed) and ends its own hold."""
+        if not self._enabled or self._reader or self._hold_frames or self._flown() or not self._session:
+            return
+        armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
+        maybe_flies = armed is True or (armed is None and not self._sure_ground())
+        if not self._off_works():
+            return  # _ask_status: on the known ground it is started again without the controls
+        device, sent = self._device, self._seq
+        self._left, self._left_at = (device if maybe_flies else ""), time.monotonic()
+        self._off_seq = sent + 1  # before the request: it must go out, not the end of this session
+        self._off_until = time.monotonic() + OFF_WAIT_S
+        self._off_timer.start()
+        self._control_off_live()
+        camera_journal.note(
+            self._host,
+            "агент: польотний екран закрито — керування вимкнено"
+            + (" (дрон міг бути в повітрі)" if maybe_flies else " (дрон на землі)"),
+            "так",
+        )
+
+    def _off_waits(self) -> bool:
+        """The agent has not confirmed yet that the controls are off (OFF_WAIT_S at most; the usual requests go on after
+        it and carry the same bit)."""
+        return bool(self._off_seq) and time.monotonic() < self._off_until
+
+    def _off_again(self):
+        if self._off_seq and self._off_waits() and self._session and not self._enabled:
+            self._ask_status()
+            return
+        if self._off_seq and not self._enabled:
+            camera_journal.note(self._host, "агент: камера не підтвердила, що керування вимкнено", "ні")
+        self._off_done()
+
+    def _off_done(self):
+        self._off_seq, self._off_until = 0, 0.0
+        self._off_timer.stop()
+
+    def _back_in_flight(self):
+        """The flight screen of the camera left with its drone maybe in the air is open again: the controls go on at once
+        (the first switch-on of a session waits for the known ground; this one goes on, as before 2026-12-24 when they
+        stayed on at home). The first frame carries the sticks as they are now; the ARM switch is guarded as ever."""
+        if not self._left or self._left != self._device or self._enabled or self._reader or not self._session:
+            return
+        if not self._armed() or time.monotonic() - self._left_at > LEFT_FOR_S:
+            self._left = ""  # on the ground: the usual switch-on (_auto) with all its checks
+            return
+        if self._busy or self._adopting_until or self._claim or not self._flown():
+            return
+        if not self._status.get("switchable") or getattr(self._actions, "via", "") != "script":
+            return  # asked again with every status request (_auto): the camera or the radio may come back
+        self._left = ""
+        self._off_done()
+        self._control_on(live=True)
+        self._ask_status()
+
+    def _off_at_close(self):
+        """The station quits with the drone maybe in the air, the pilot having confirmed it: the agent is told «off»
+        here, for OFF_CLOSE_S at most (it answers in one round trip)."""
+        if not self._off_works() or self._sock is None:
+            return
+        self._send_timer.stop()
+        self._copy_timer.stop()
+        self._copy = None
+        end = time.monotonic() + OFF_CLOSE_S
+        first = 0
+        while True:
+            seq = self._next_seq()
+            first = first or seq
+            try:
+                request = build_status_request(seq, self._fec_pct, self._key, control=False, hold_ms=self.hold_ms())
+                self._sock.sendto(request, (self._host, UDP_PORT))
+            except (OSError, ValueError):
+                pass
+            if self._run_async:
+                time.sleep(0.05)
+            for status in self._answers_now():
+                if status["seq"] >= first and not status.get("control"):
+                    return
+            if time.monotonic() >= end or not self._run_async:
+                return
+
+    def _answers_now(self) -> list:
+        """The status answers waiting in the socket (the station quits: nothing else reads them)."""
+        out = []
+        for _ in range(200):
+            try:
+                data, _ = self._recv()
+            except (OSError, ValueError):
+                break
+            status = parse_status(data, self._key)
+            if status is not None:
+                out.append(status)
+        return out
 
     @Slot(str)
     def setFailsafe(self, mode):
@@ -2056,6 +2207,8 @@ class CameraAgent(QObject):
                 self._end_reader()
                 self._install(None, control=False, kill=True, left=owner)
             return
+        if self._session and device != self._device and self._off_waits():
+            return  # the camera left behind hears first that the controls are off (_ask_status goes on from there)
         if not self._unparked and self._session and time.monotonic() >= self._unpark_next:
             self._unpark()
         if not self._owner_noted and self._session and time.monotonic() >= self._owner_next:
@@ -2557,6 +2710,7 @@ class CameraAgent(QObject):
     def _stop_sending(self):
         """The controls stop; the session (key, socket, status) ends too: a new one is started after this."""
         self._take_end()
+        self._off_done()
         feed = getattr(self._actions, "setFeeding", None)
         if callable(feed) and self._enabled:
             feed(False)
@@ -2675,14 +2829,13 @@ class CameraAgent(QObject):
         self._copy = (sock, host, frame)
 
     def _frames_allowed(self) -> bool:
-        """Control frames go only from that camera's flight screen, or from the home screen while the drone is KNOWN
-        armed (left in flight: never handed to its failsafe by a click). Owner 2026-12-17: the radio's ARM armed the
-        drone from the home screen. Any flight controller, any ARM channel: nothing at all is sent, not one channel
-        lowered. Control thread: reads what the screen set (the last arm state it could read)."""
-        if self._flown():
-            return not self._arm_look or not self._arm_waits(*self._armed_for_hold())
-        armed, _ = self._armed_for_hold()
-        return armed is True
+        """Control frames go only from that camera's flight screen, whatever the drone does (owner 2026-12-24: «головне
+        правило - керування тільки в польотному екрані»; it replaces his rule of 2026-12-17, frames from home while the
+        drone is known armed). Any flight controller, any ARM channel: nothing at all is sent, not one channel lowered.
+        Control thread: reads what the screen set."""
+        if not self._flown() or not (self._enabled or self._claim):
+            return False  # (a frame begun just as the controls went off)
+        return not self._arm_look or not self._arm_waits(*self._armed_for_hold())
 
     def _send_copy(self):
         """The same frame again (same number and tag): the agent takes whichever comes first."""
@@ -2712,34 +2865,35 @@ class CameraAgent(QObject):
         if self._reader and active != self._device:
             self._end_reader()  # another station's agent: never stopped by this one
             return
-        if self._session and not self._busy and active != self._device:
+        self._leave_control()
+        if self._session and not self._busy and active != self._device and not self._off_waits():
             if not active and not self._enabled:
                 # «Вийти» (home screen, no camera picked): the status-only agent STAYS on the camera and keeps
                 # answering (2.1.5 on the owner's drone: it was killed at every «Вийти», so every «Почати політ»
                 # started it again and fc_link meanwhile logged in to open the FC's UART, the open that hangs the
                 # SSC30KQ under Betaflight's stream ~1 in 10; every agent start opens that port again too).
                 pass
-            elif not active and self._live and not self._armed():
-                self._control_off_live()  # the controls off by the status request's bit; the agent stays
+            elif self._left == self._device and self._armed():
+                # Another camera is flown now and this drone may still be in the air: nothing is stopped on its camera (the
+                # agent goes on without the controls), and the pilot coming back finds it by the camera's session file.
+                self._stop_sending()
+                self._adopt_read = self._boot_tried = ""
+                self._next_try = 0.0
+                QTimer.singleShot(0, self._ensure)
                 return
-            # The pilot picked another camera (or left this one with control on): its agent stops, with control on
-            # only on the ground. Maybe in the air control stays, so the drone is not handed to its failsafe by a click.
+            # The pilot picked another camera: this one's agent stops. The controls are off already (_leave_control); an
+            # agent whose controls cannot be switched is stopped on the known ground only.
             elif not self._enabled or not self._armed():
                 kind = "stop" if self._enabled else "drop"
                 self._stop_sending()
                 self._run_on_camera([STOP], kind)
                 return
         elif self._session and not self._busy and self._enabled and not self._hold_frames and not self._flown():
-            # The home screen with the controls on: «Вийти» from the flight screen (the agent is kept for the home
-            # screen since 2.1.33, so the camera is still the wanted one) or a camera ⚙ left them on. Known on the
-            # ground: off, as «Вийти» did before 2.1.33. Maybe in the air: they stay, but _send_frame sends nothing
-            # unless the drone is KNOWN armed (owner 2026-12-17: no ARM-capable frames from the home screen).
+            # The home screen with the controls on and an agent that cannot switch them off (_leave_control): known on
+            # the ground it is started again without them. Maybe in the air it gets no frames and ends its hold itself.
             if not self._armed():
-                if self._live:
-                    self._control_off_live()
-                else:
-                    self._stop_sending()
-                    self._install(None, control=False, kill=True)
+                self._stop_sending()
+                self._install(None, control=False, kill=True)
                 camera_journal.note(self._host, "агент: головний екран — керування вимкнено (дрон на землі)", "так")
                 return
         self._retarget()
@@ -2873,6 +3027,8 @@ class CameraAgent(QObject):
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             self._status = status
             self._status_at = time.monotonic()
+            if self._off_seq and status["seq"] >= self._off_seq and not status.get("control"):
+                self._off_done()
             self._start_lost = False  # the key in use works: no agent of ours is lost
             if taken and self._enabled:
                 self._ask_status()  # the controls' bit at once
@@ -3682,6 +3838,7 @@ class CameraAgent(QObject):
         self._unparked = self._owner_noted = True
         self._session = True
         self._reader = True
+        self._left = ""  # another pilot has the drone: nothing of ours goes on
         self._reader_left = None  # the pilot's agent runs again: joined (A5)
         self._pilot_seen = self._claim = self._offer = None
         self._joined_epoch = self._wall()
@@ -3797,6 +3954,7 @@ class CameraAgent(QObject):
         self._joined_mono = self._epoch_mono if self._epoch else self._mono()
         self._stop_claim()
         self._reader = True
+        self._left = ""  # another pilot has the drone: nothing of ours goes on
         self._adopting_until = 0.0
         self._forget_session()  # this station's key only reads now; the camera's session names the new pilot
         self._foreign[self._device] = pilot.get("station") or "інша станція"
@@ -4387,7 +4545,7 @@ class CameraAgent(QObject):
         stored key is used at once and the controls go on (no arm check: this goes on, it is not a new switch-on). The
         agent has ADOPT_S to answer; if not, the usual rules (an agent maybe in the air is left alone). record: the key
         read from the camera (READ_SESSION) when Credential Manager had none. running: this station flies already, so
-        a hold of the frames stays as it is (none: a drone known armed keeps its controls on the home screen too)."""
+        a hold of the frames stays as it is."""
         if record is None:
             self._adopt_tried = device
             record = self._stored_session()
@@ -4470,7 +4628,8 @@ class CameraAgent(QObject):
     def close(self):
         """The station quits. On the known ground its agent is parked (status only, its key kept: _park) for a quick
         start next time, or stopped when it cannot be parked; maybe in the air it keeps its failsafe (the station's
-        frames stop anyway) and nothing starts it again."""
+        frames stop anyway) and nothing starts it again. The pilot confirmed that quit: the controls go off at once, no
+        hold (_off_at_close); the station opened again in flight takes the agent back as ever."""
         if self._reader:  # another station's agent: nothing is done on the camera
             self._ensure_timer.stop()
             self._stop_sending()
@@ -4482,6 +4641,8 @@ class CameraAgent(QObject):
         flying = was_on and armed
         if not flying and self._park():
             return
+        if flying and running and not self._hold_frames:
+            self._off_at_close()
         self._stop_sending()
         # Maybe in the air (armed or not known, owner 2026-12-10): nothing is done on the camera — the agent goes to its
         # failsafe as on any link loss and waits; its key stays in Credential Manager for the station's next start.

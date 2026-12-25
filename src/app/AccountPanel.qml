@@ -75,7 +75,7 @@ Item {
   id: header
   anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
   PlainText { text: "Акаунт «" + account.displayName + "»"; color: theme.text; font.pixelSize: 20; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
-  Button { text: "✕"; flat: true; onClicked: root.closeRequested() }
+  CloseButton { onClicked: root.closeRequested() }
  }
  Flickable {
   id: scroll
@@ -265,7 +265,7 @@ Item {
     font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
-  Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
+  Rectangle { visible: copyRow.visible; Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.line; Layout.topMargin: 8 }
   // Nothing about the cameras' passwords while all is well (owner 2026-12-23); one line when they are only on this PC
   // (no cloud, the copy not made by itself) or the copy failed.
   RowLayout {

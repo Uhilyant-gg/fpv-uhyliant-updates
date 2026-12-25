@@ -7,7 +7,7 @@ import pytest
 import camera_agent as ca
 import fc_failsafe as ff
 from fc_switches import MAV_PARAM_NAMES
-from msp_runtime import MSP_FC_VARIANT, MSP_FC_VERSION, MSP_MODE_RANGES, MSP_STATUS, MspRuntime
+from msp_runtime import MSP_FAILSAFE_CONFIG, MSP_FC_VARIANT, MSP_FC_VERSION, MSP_MODE_RANGES, MSP_STATUS, MspRuntime
 from test_control_off import flight, frames
 from test_msp_runtime import response_v1
 
@@ -101,13 +101,132 @@ def test_the_mavlink_reader_tells_it_and_forgets_it_with_the_drone():
     assert say(mavlink.MAVLink_heartbeat_message(2, 3, 81, 0, 3, 3)) is None
     assert say(mavlink.MAVLink_param_value_message(b"FS_THR_ENABLE", 0.0, 2, 900, 0)) == ff.FS_THR
     assert say(mavlink.MAVLink_param_value_message(b"FS_THR_ENABLE", 1.0, 2, 900, 0)) == ff.OK, "set in the controller"
+    assert "fcFailsafeDoes" in out[-1] and out[-1]["fcFailsafeDoes"] == ff.RETURN
     worker.forget_controller()
     assert worker._snapshot()["fcFailsafe"] is None
 
 
 def test_the_new_parameters_are_the_last_of_the_list():
     """An index is what the station and the agent agree on: the ones of an older agent never move."""
-    assert MAV_PARAM_NAMES[-2:] == ("FS_THR_ENABLE", "THR_FAILSAFE") and MAV_PARAM_NAMES.index("RC16_REVERSED") == 37
+    assert MAV_PARAM_NAMES[38:] == ("FS_THR_ENABLE", "THR_FAILSAFE", "FS_LONG_ACTN", "FS_ACTION", "Q_ENABLE")
+    assert MAV_PARAM_NAMES.index("RC16_REVERSED") == 37
+
+
+# --- what it does without a signal, in words (owner 2026-12-24) ---------------------------------------------------------
+def config(procedure, near_cm=0, near_procedure=0, inav=False):
+    """MSP_FAILSAFE_CONFIG as msp.c / fc_msp.c write it."""
+    body = bytes((15, 10)) + (1000).to_bytes(2, "little") + bytes((0, 100, 0, procedure))
+    if inav:
+        body += bytes(9) + near_cm.to_bytes(2, "little") + bytes((near_procedure,))
+    return body
+
+
+@pytest.mark.parametrize(
+    "variant, body, said",
+    [
+        ("BTFL", config(0), "посадка"),
+        ("BTFL", config(1), "вимкнення моторів"),
+        ("BTFL", config(2), "повернення додому"),
+        ("BTFL", config(3), ""),
+        ("INAV", config(0, inav=True), "посадка"),
+        ("INAV", config(1, inav=True), "вимкнення моторів"),
+        ("INAV", config(2, inav=True), "повернення додому"),
+        ("INAV", config(3, inav=True), "у ньому вибрано нічого не робити"),
+        ("INAV", config(2, 2050, 0, inav=True), "повернення додому, а ближче 20,5 м від дому — посадка"),
+        ("INAV", config(2, 2000, 2, inav=True), "повернення додому"),
+        ("INAV", config(2, 2000, 9, inav=True), ""),
+        ("EMUF", config(2), ""),
+        ("", config(2), ""),
+        ("BTFL", config(2)[:7], ""),
+        ("BTFL", b"", ""),
+        ("BTFL", None, ""),
+    ],
+)
+def test_what_an_msp_controller_does(variant, body, said):
+    assert ff.msp_action(variant, body) == said
+
+
+@pytest.mark.parametrize(
+    "autopilot, vehicle, params, said",
+    [
+        ("ARDUPILOTMEGA", "QUADROTOR", {"FS_THR_ENABLE": 1}, "повернення додому"),
+        ("ARDUPILOTMEGA", "HEXAROTOR", {"FS_THR_ENABLE": 3}, "посадка"),
+        ("ARDUPILOTMEGA", "QUADROTOR", {"FS_THR_ENABLE": 5}, "повернення додому або посадка"),
+        ("ARDUPILOTMEGA", "QUADROTOR", {"FS_THR_ENABLE": 6}, ""),
+        ("ARDUPILOTMEGA", "QUADROTOR", {"FS_THR_ENABLE": 0}, ""),
+        ("ARDUPILOTMEGA", "QUADROTOR", {}, ""),
+        ("ARDUPILOTMEGA", None, {"FS_THR_ENABLE": 1}, ""),
+        ("ARDUPILOTMEGA", "GROUND_ROVER", {"FS_THR_ENABLE": 1}, ""),
+        ("ARDUPILOTMEGA", "GROUND_ROVER", {"FS_THR_ENABLE": 1, "FS_ACTION": 2}, "зупинка"),
+        ("ARDUPILOTMEGA", "GROUND_ROVER", {"FS_THR_ENABLE": 0, "FS_ACTION": 1}, ""),
+        ("ARDUPILOTMEGA", "FIXED_WING", {"THR_FAILSAFE": 1, "FS_LONG_ACTN": 0, "Q_ENABLE": 0}, "повернення додому"),
+        ("ARDUPILOTMEGA", "FIXED_WING", {"THR_FAILSAFE": 1, "FS_LONG_ACTN": 2, "Q_ENABLE": 0}, "планування без газу"),
+        ("ARDUPILOTMEGA", "FIXED_WING", {"THR_FAILSAFE": 1, "FS_LONG_ACTN": 0, "Q_ENABLE": 1}, ""),
+        ("ARDUPILOTMEGA", "FIXED_WING", {"THR_FAILSAFE": 1, "FS_LONG_ACTN": 0}, ""),
+        ("ARDUPILOTMEGA", "FIXED_WING", {"THR_FAILSAFE": 2, "FS_LONG_ACTN": 1, "Q_ENABLE": 0}, ""),
+        ("PX4", "QUADROTOR", {"FS_THR_ENABLE": 1}, ""),
+        (None, None, {}, ""),
+    ],
+)
+def test_what_a_mavlink_controller_does(autopilot, vehicle, params, said):
+    assert ff.mavlink_action(autopilot, vehicle, params) == said
+
+
+def test_the_sentence_and_the_gps():
+    assert ff.sentence("") == ff.sentence("", False) == "Спрацює захист польотника: те, що в ньому налаштовано."
+    home = "Спрацює захист польотника: повернення додому."
+    assert (
+        ff.sentence(ff.RETURN, True) == ff.sentence(ff.RETURN, None) == home
+    ), "only when the controller says «no GPS»"
+    assert ff.sentence(ff.RETURN, False) == home + " Для повернення додому потрібен GPS, його не видно."
+    assert "GPS" not in ff.sentence(ff.LAND, False)
+
+
+def _status(armed, gps=True):
+    return response_v1(MSP_STATUS, bytes(4) + bytes((8 if gps else 0, 0, int(armed), 0, 0, 0)))
+
+
+def test_msp_asks_it_only_while_disarmed_and_keeps_the_answer():
+    now = [0.0]
+    runtime = MspRuntime(clock=lambda: now[0])
+    runtime.start_polling()
+    runtime.feed(response_v1(MSP_MODE_RANGES, ARM) + response_v1(MSP_FC_VARIANT, b"BTFL"))
+
+    def run(seconds, armed):
+        asked = []
+        for _ in range(int(seconds * 4)):
+            now[0] += 0.25
+            command = runtime.next_question()
+            asked.append(command)
+            if command == MSP_STATUS and armed is not None:
+                runtime.feed(_status(armed))
+        return asked.count(MSP_FAILSAFE_CONFIG)
+
+    assert run(60, None) == 0 and run(120, True) == 0, "not known, or armed: never"
+    assert runtime.telemetry["fcFailsafeDoes"] == ""
+    assert run(16, False) == 3, "three tries"
+    assert 1 <= run(130, False) <= 3, "then rarely"
+    runtime.feed(response_v1(MSP_FAILSAFE_CONFIG, config(2)))
+    assert runtime.telemetry["fcFailsafeDoes"] == "повернення додому"
+    assert run(120, True) == 0 and runtime.telemetry["fcFailsafeDoes"] == "повернення додому"
+    runtime.start_polling(same_controller=False)
+    assert runtime.telemetry["fcFailsafeDoes"] == "", "another drone: nothing of the last one"
+
+
+def test_the_panel_says_it_only_for_this_cameras_controller_that_notices_the_loss(tmp_path):
+    from test_camera_agent import make
+
+    agent, *_ = make(tmp_path)
+    telemetry = {"armed": False, "fcFailsafe": ff.OK, "fcFailsafeDoes": ff.RETURN, "gpsPresent": False}
+    agent._telemetry.telemetry = telemetry
+    agent._session = None
+    assert agent.failsafeDoes == ff.GENERAL, "no camera: the general sentence"
+    agent._session = True
+    assert agent.failsafeDoes == ff.sentence(ff.RETURN, False)
+    agent._telemetry.telemetry = dict(telemetry, fcFailsafe=ff.MSP_OVERRIDE)
+    assert agent.failsafeDoes == ff.GENERAL, "it would not notice: nothing is promised"
+    agent._telemetry.telemetry = {}
+    assert agent.failsafeDoes == ff.GENERAL
 
 
 # --- the controls ----------------------------------------------------------------------------------------------------

@@ -5,12 +5,13 @@ STALL_MS: a beat timer on the screen's thread every BEAT_MS, a background thread
 looks every SAMPLE_MS at where the screen's thread is (its Python stack). When the beat comes back, one event goes
 into the flight recorder («gui-stall»: how long, the stack seen most often, how many looks saw it, whether the
 watching thread itself was held — the GIL or the whole process —, Python's garbage collection during it, and the
-threads that used the processor meanwhile); a stall from REPORT_MS also becomes a crash report (at most
+threads that used the processor meanwhile, how busy the whole PC was and its free memory); a stall from REPORT_MS also becomes a crash report (at most
 REPORTS_MAX per run, so the reports of real crashes are never pushed out).
 
 Reading it: a stack ending in ``threading.py … wait`` under ``Thread.start`` = starting a thread took that long;
 a stack that is only ``main()`` = the screen was busy inside Qt (drawing, QML) and not in our Python code;
-``heldMs`` close to the stall = no Python thread could run (garbage collection or a C call holding the GIL).
+``heldMs`` close to the stall = no Python thread could run (garbage collection, a C call holding the GIL, or the PC gave
+the station no processor: then ``pcCpuPct`` is near 100 and the threads' own time small; ``pcMemPct`` near 100 = paging).
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ STACK_DEPTH = 14
 # dump_traceback_later: its C thread reads every thread's stack without the GIL, and on Python 3.11 that crashes the
 # whole station when a thread starts or ends meanwhile (2.1.34, owner's drone 2026-12-17 12:23: access violation in
 # python311.dll traceback.c from faulthandler's watchdog thread; reproduced on 3.11 in seconds).
+PC_EVERY_S = 0.5  # between stalls the PC's figures are read this often: what a stall is measured from
 OUR_CODE_DEPTH = 6  # frames of the summary line
 
 
@@ -91,6 +93,20 @@ def _thread_cpu():
         return {}
 
 
+def _pc_load():
+    """The whole PC: processor seconds since its start (busy, total), free memory (MB) and memory used (%)."""
+    import psutil
+
+    times, memory = psutil.cpu_times(), psutil.virtual_memory()
+    busy = times.user + times.system
+    return {
+        "busy": busy,
+        "total": busy + times.idle,
+        "freeMb": round(memory.available / 1048576),
+        "memPct": memory.percent,
+    }
+
+
 def _names():
     return {t.native_id: t.name for t in threading.enumerate() if getattr(t, "native_id", None)}
 
@@ -105,6 +121,7 @@ class StallWatch:
         clock=time.perf_counter,
         frames=sys._current_frames,
         thread_cpu=_thread_cpu,
+        pc=_pc_load,
         stall_ms=STALL_MS,
         small_ms=SMALL_MS,
         on_small=None,
@@ -115,6 +132,8 @@ class StallWatch:
         self._clock = clock
         self._frames = frames
         self._thread_cpu = thread_cpu
+        self._pc_load = pc
+        self._pc_before = None  # (when, the PC's figures) of the last quiet look
         self._stall_s = stall_ms / 1000.0
         self._small_s = min(small_ms, stall_ms) / 1000.0
         self._on_small = on_small or (lambda info: None)
@@ -179,8 +198,14 @@ class StallWatch:
         self._last_check = now
         with self._lock:
             began = self._beat
-            if began is None or now - began < self._small_s:
-                return
+            quiet = began is None or now - began < self._small_s
+        if quiet:
+            if self._pc_before is None or now - self._pc_before[0] >= PC_EVERY_S:
+                self._pc_before = (now, self._pc())
+            return
+        with self._lock:
+            if self._beat != began:
+                return  # the beat came back meanwhile
             stall = self._stall
             if stall is None:
                 stall = self._stall = {
@@ -189,6 +214,7 @@ class StallWatch:
                     "heldS": 0.0,
                     "gcS": self.gc.total_s,
                     "cpu": None,
+                    "pc": self._pc_before[1] if self._pc_before else {},
                 }
                 self.gc.longest = (0.0, -1)  # the longest collection from here on
             stall["heldS"] += held
@@ -198,6 +224,23 @@ class StallWatch:
         stall["looks"] += 1
         if stall["cpu"] is None and now - began >= self._stall_s:
             stall["cpu"] = self._thread_cpu()  # only for a real stall (a small one is only tallied)
+
+    def _pc(self) -> dict:
+        try:
+            return self._pc_load() or {}
+        except Exception:  # noqa: BLE001 - the watch never fails for this
+            return {}
+
+    def _pc_during(self, before) -> dict:
+        """The whole PC from the last quiet look to now: processor busy (%), free memory (MB), memory used (%)."""
+        now = self._pc()
+        if not now:
+            return {}
+        out = {"pcFreeMb": now["freeMb"], "pcMemPct": now["memPct"]}
+        passed = now["total"] - before["total"] if before else 0
+        if passed > 0:
+            out["pcCpuPct"] = round(min(max(100 * (now["busy"] - before["busy"]) / passed, 0), 100))
+        return out
 
     def _finish(self, stall, ms):
         self.stalls += 1
@@ -226,6 +269,7 @@ class StallWatch:
             "gcLongestMs": round(gc_longest * 1000),
             "gcGeneration": generation,
             "busy": busy,
+            **self._pc_during(stall["pc"]),
         }
         try:
             self._on_stall(info)
@@ -242,6 +286,13 @@ def summary(info: dict) -> str:
         parts.append(f"прибирання пам’яті {info['gcMs']} мс")
     if info.get("busy"):
         parts.append("процесор: " + ", ".join(f"{b['thread']} {b['cpuMs']} мс" for b in info["busy"]))
+    pc = []
+    if info.get("pcCpuPct") is not None:
+        pc.append(f"процесор {info['pcCpuPct']} %")
+    if info.get("pcFreeMb") is not None:
+        pc.append(f"вільної пам’яті {info['pcFreeMb']} МБ")
+    if pc:
+        parts.append("увесь ПК: " + ", ".join(pc))
     return " · ".join(parts)
 
 

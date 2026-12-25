@@ -5,6 +5,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication
 
 import broadcast_runtime
+import camera_only
 from broadcast_runtime import RETRY_SECONDS, TEXT, BroadcastRuntime
 
 # Every runtime a test makes is kept until the process ends. A runtime's connecting thread holds it; when that thread
@@ -376,6 +377,37 @@ def test_composed_pictures_wait_while_the_signal_is_lost():
     assert not runtime.needsFrames, 'the flight screen stops composing for the broadcast'
     assert not runtime.pushImage('frozen-picture')
     assert 'frozen-picture' not in made[0][1].pushed
+
+
+def test_a_minimised_window_does_not_stop_the_broadcasts_picture(monkeypatch):
+    from PySide6.QtGui import QImage
+
+    monkeypatch.setattr('camera_only.draw_mark', lambda *a: None)
+    monkeypatch.setattr('camera_only.MAKER', camera_only.Maker(submit=lambda job: job()))  # at once, no thread
+
+    class Camera:
+        def toImage(self):
+            image = QImage(192, 108, QImage.Format.Format_RGB32)
+            image.fill(0xFF00FF00)
+            return image
+
+    runtime, made, _, _ = make()
+    runtime.setOption('content', 'screen')
+    runtime.setVideoAvailable(True)
+    runtime.start()
+    settle(runtime)
+    pushed = made[0][1].pushed
+    screen = QImage(640, 400, QImage.Format.Format_RGB32)
+    assert runtime.pushImage(screen)
+    runtime._sink_frame(Camera())
+    assert pushed[-1] is screen, 'the screen is drawn: only its own pictures'
+    runtime.setScreenHidden(True)
+    runtime._sink_frame(Camera())
+    assert pushed[-1] is not screen and (pushed[-1].width(), pushed[-1].height()) == (640, 400)
+    count = len(pushed)
+    runtime.setVideoAvailable(False)
+    runtime._sink_frame(Camera())
+    assert not any(getattr(p, 'width', None) for p in pushed[count:]), 'no signal: the card, never an old picture'
 
 
 def test_the_no_signal_card_draws():

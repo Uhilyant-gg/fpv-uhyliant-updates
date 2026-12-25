@@ -1602,6 +1602,58 @@ def test_in_flight_the_delay_is_fresh_or_not_shown(tmp_path):
     camera_journal.clear()
 
 
+def test_an_answers_age_is_from_when_the_camera_answered(tmp_path):
+    """Bench 2.1.52: the agent's last answer, seconds old, was looked at after the power was cut and counted as new."""
+    import camera_journal
+
+    clock, prober = Clock(), Prober()
+    prober.reachable = {"192.168.1.10": 4, "10.47.1.0": 34}
+    rt = ConnectionsRuntime(
+        FakeDevices(),
+        cp.ConnectionStore(tmp_path / "c.json"),
+        prober=prober,
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        clock=clock,
+        wireguard=FakeHub({"c1": "10.47.1.0"}),
+    )
+    camera_journal.clear()
+    try:
+        rt._probe("c1", "local", force=True)
+        assert rt.answerAge("c1", "local") == 0, "a knock that was just answered"
+        rt.agent_path_ms = lambda device, host: 2
+        rt.agent_path_age = lambda device, host: 11.0
+        rt._probe("c1", "local", force=True)
+        assert rt.statuses["c1"]["local"]["state"] == "available" and rt.answerAge("c1", "local") == 11.0
+        camera_journal.heard("192.168.1.10", agent=True, state={"rttMs": 7}, device="c1")
+        camera_journal._agent["192.168.1.10"] -= 2.0
+        rt._probe("c1", "local", force=True)
+        assert 1.9 < rt.answerAge("c1", "local") < 2.9
+        camera_journal.clear()
+        rt.agent_path_ms = lambda device, host: None
+
+        def slow(host, port):  # sent before the loss, its result comes after it
+            clock.now += 3
+            return 5
+
+        rt._prober = slow
+        rt._probe("c1", "local", force=True)
+        assert rt.answerAge("c1", "local") == 3
+
+        def answered_meanwhile(host, port):  # the agent's answer comes while the knock is on its way
+            clock.now += 1
+            rt._apply_probe("c1", "local", host, 2, clock.now)
+            clock.now += 2
+            return 5
+
+        rt._prober = answered_meanwhile
+        rt._probe("c1", "local", force=True)
+        assert rt.answerAge("c1", "local") == 3, "the late knock keeps its own time"
+    finally:
+        camera_journal.clear()
+
+
 def test_last_seen_of_all_cameras_is_read_in_one_pass():
     # Audit 2.1.48, P3: `presence` asked the time of each camera one by one, at every question of the screen.
     import devices as devices_module
