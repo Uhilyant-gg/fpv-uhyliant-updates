@@ -997,7 +997,8 @@ def own_sid():
 
 def owner_of(path):
     """The owner's SID as Windows itself says it (not by the script under test)."""
-    command = f"(Get-Acl -LiteralPath '{path}').GetOwner([System.Security.Principal.SecurityIdentifier]).Value"
+    # (.NET and not Get-Acl: started from PowerShell 7, as on the CI's runner, Windows PowerShell finds no such module)
+    command = f"[IO.Directory]::GetAccessControl('{path}').GetOwner([Security.Principal.SecurityIdentifier]).Value"
     done = subprocess.run(
         ["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True, timeout=120
     )
