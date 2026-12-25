@@ -1950,7 +1950,7 @@ class CameraAgent(QObject):
             seq = self._next_seq()
             first = first or seq
             try:
-                request = build_status_request(seq, self._fec_pct, self._key, control=False, hold_ms=self.hold_ms())
+                request = build_status_request(seq, self._fec_pct, self._wire(), control=False, hold_ms=self.hold_ms())
                 self._sock.sendto(request, (self._host, UDP_PORT))
             except (OSError, ValueError):
                 pass
@@ -1970,7 +1970,7 @@ class CameraAgent(QObject):
                 data, _ = self._recv()
             except (OSError, ValueError):
                 break
-            status = parse_status(data, self._key)
+            status = parse_status(data, self._wire())
             if status is not None:
                 out.append(status)
         return out
