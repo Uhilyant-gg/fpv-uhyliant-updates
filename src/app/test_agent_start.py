@@ -2,6 +2,7 @@
 what the flight controller says about «armed», and a station that is forgotten."""
 
 import os
+import select
 import socket
 import struct
 import subprocess
@@ -485,3 +486,72 @@ def test_a_silent_agent_is_asked_with_the_key_itself_and_its_new_start_is_taken(
     box.inbox.append(answer(struct.unpack_from("<I", hello, 4)[0], key, "cd" * 16))
     agent._read_answers()
     assert agent._wire() == ca.start_key(key, "cd" * 16) != first
+
+
+class ToCamera(Answers):
+    """The station's own socket, carried to the real agent beside it."""
+
+    def __init__(self, cam):
+        super().__init__()
+        self.cam = cam
+
+    def sendto(self, data, addr):
+        super().sendto(data, addr)
+        self.cam.sock.sendto(data, self.cam.addr)
+
+    def recvfrom(self, n):
+        return self.cam.sock.recv(n, socket.MSG_DONTWAIT), ("10.1.1.2", ca.UDP_PORT)
+
+
+def written(cam, seconds):
+    """How many bytes the flight controller got in this time."""
+    count, end = 0, time.monotonic() + seconds
+    while time.monotonic() < end:
+        if select.select([cam.master], [], [], 0.05)[0]:
+            count += len(os.read(cam.master, 4096))
+    return count
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_the_station_that_quits_in_the_air_switches_the_real_agent_off(tmp_path, camera, monkeypatch, named):
+    """«Вийти» with the drone armed and «Тримати»: no command goes to the flight controller any more, whether the agent
+    gives a key of its own per start or the config is an older station's (the key as it is)."""
+    text = ca.config_text
+    with monkeypatch.context() as patch:
+        patch.setattr(ca, "config_text", lambda link, key, _failsafe, *a, **k: text(link, key, "hold", *a, **k))
+        cam = camera(start=named)
+    (tmp_path / "pc").mkdir()
+    agent, _box = station(tmp_path / "pc")
+    agent._sock, agent._me = ToCamera(cam), lambda: PILOT_ID
+    agent._failsafe = agent._running_fs = "hold"  # the agent above runs with it: switched on without a restart
+    agent._new_key(KEY, 0)
+
+    def turn():
+        agent._ask_status()
+        time.sleep(0.03)
+        agent._read_answers()
+
+    turn()
+    turn()
+    assert (agent._wire() != KEY) is named
+    agent.setEnabled(True)
+    assert agent.enabled and agent._live
+
+    def steers():
+        agent._actions.age = 0.02
+        agent._send()
+        turn()
+        return agent._status.get("control") and agent._status.get("frames", 0) >= 3
+
+    assert wait_until(steers, 5)
+    assert written(cam, 0.3), "the commands go out"
+    agent._telemetry.telemetry = {"armed": True, "rcChannels": [1500, 1600, 1000, 1400]}
+    agent._run_async = True  # as in the station: it waits for the agent's word, OFF_CLOSE_S at most
+    wire, began = agent._wire(), time.monotonic()
+    agent.close()
+    took = time.monotonic() - began
+    written(cam, 0.3)  # what was already on its way
+    assert written(cam, 1.5) == 0, "nothing holds the last sticks"
+    assert took < ca.OFF_CLOSE_S, "the agent confirmed, nobody waited in vain"
+    cam.seq = 100000
+    assert not cam.ask(wire)["control"]

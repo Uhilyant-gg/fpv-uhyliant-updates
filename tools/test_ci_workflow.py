@@ -3,11 +3,15 @@ and notes), the parts of chaos and of the station's e2e together run everything 
 (tools/ci/ci_pytest.py)."""
 
 import re
+import sys
 from pathlib import Path
 
 import pytest
 import release_gate
 import release_policy as rp
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "ci"))
+import pr_gate  # noqa: E402
 from virtual_camera import chaos, e2e
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +31,8 @@ def test_the_one_status_is_verify_and_it_waits_for_every_job():
     assert "verify" in found, "branch protection and the release gate read the status «verify»"
     needs = re.search(r"needs: \[([^\]]+)\]", found["verify"]).group(1)
     assert {n.strip() for n in needs.split(",")} == set(found) - {"verify"}
-    assert "if: ${{ always() }}" in found["verify"], "a failed job must make «verify» red, not skipped"
+    # A skipped required check counts as passed: only a draft's run (its name is never «verify») may be skipped.
+    assert "    if: ${{ always() && !(cancelled() && github.event.pull_request.draft) }}\n" in found["verify"]
 
 
 def test_the_light_job_runs_only_on_the_short_path_and_the_rest_only_off_it():
@@ -257,7 +262,7 @@ def test_windows_tests_say_what_they_skipped_and_use_the_release_packages():
     for block in windows:
         assert block.index(lock) < block.index("-r src/requirements-dev.txt")
         for line in (x for x in block.splitlines() if "-m pytest" in x):
-            assert " -rs " in line, line
+            assert " -rsfE " in line, "what was skipped, and by name what failed: " + line
 
 
 def test_no_stale_manifest_is_published_from_this_repository():
@@ -275,3 +280,59 @@ def test_the_channel_workflow_can_be_tried_without_publishing():
     assert real == ["git push origin HEAD:main"]
     assert run.index('if [ "$DRY_RUN" = true ]') < run.index("git push origin HEAD:main")
     assert "exit 0" in run[run.index('if [ "$DRY_RUN" = true ]') : run.index("git push origin HEAD:main")]
+
+
+# --- owner 2026-12-25, «Аудит робочого процесу» ------------------------------------------------------------------------
+
+FIRST_RUN = (ROOT / ".github/workflows/windows-first-run-acceptance.yml").read_text(encoding="utf-8")
+RECOVERED = (ROOT / ".github/workflows/main-recovered.yml").read_text(encoding="utf-8")
+READY = "types: [opened, synchronize, reopened, ready_for_review]"
+
+
+def test_a_draft_runs_only_the_linux_tests_and_never_says_verify():
+    """A draft's short run must not be the green «verify» that lets the same commit be merged once it is ready."""
+    found = jobs(VERIFY)
+    name = re.search(r"^    name: (.+)$", found["verify"], flags=re.M).group(1)
+    assert name.startswith("${{ github.event.pull_request.draft && 'draft-check' || ")
+    assert (
+        "(github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && 'verify' || 'branch-check'" in name
+    )
+    assert READY in VERIFY and READY in FIRST_RUN, "«Ready for review» starts the full run"
+    assert "draft: ${{ github.event.pull_request.draft == true }}" in found["changes"]
+    for name, block in found.items():
+        if name in ("changes", "release-light", "linux-tests", "verify"):
+            continue
+        never_on_a_pr = "github.event_name != 'pull_request'" in block
+        assert "needs.changes.outputs.draft != 'true'" in block or never_on_a_pr, name
+    assert "outputs.draft" not in found["linux-tests"]
+    assert "required['linux-tests'] = 'success'" in found["verify"]
+    assert "if: ${{ !github.event.pull_request.draft }}" in jobs(FIRST_RUN)["packaged-first-run"]
+
+
+def test_the_review_is_asked_first_and_main_last():
+    found = jobs(VERIFY)
+    first, last = steps(found["changes"]), steps(found["verify"])
+    review = next(i for i, s in enumerate(first) if "pr_gate.py review" in s)
+    assert review < next(i for i, s in enumerate(first) if "release_gate.py classify" in s)
+    assert "pr_gate.py main" in last[-1] and f"name: {pr_gate.MAIN_STEP}\n" in last[-1]
+    assert "pr_gate.py package" in last[-2]
+    for step in (first[review], last[-2], last[-1]):
+        assert "github.event_name == 'pull_request' && !github.event.pull_request.draft" in step
+    for name in ("changes", "verify"):
+        assert "permissions: {contents: read, actions: read, pull-requests: read}" in found[name], name
+
+
+def test_the_package_check_knows_every_file_it_builds_from():
+    """Red on main for a file outside its list would stay red after the repair and hold every merge."""
+    body = FIRST_RUN.split("\njobs:\n", 1)[1]
+    used = {m.replace("\\", "/") for m in re.findall(r"tools[\\/][\w.-]+\.(?:py|ps1|txt)", body)}
+    assert len(used) >= 6
+    for path in used | {"src/agent/**"}:
+        assert FIRST_RUN.count(f"- '{path}'") == 2, path
+
+
+def test_green_main_lets_the_waiting_ones_go():
+    name = re.search(r"^name: (.+)$", VERIFY, flags=re.M).group(1)
+    package = re.search(r"^name: (.+)$", FIRST_RUN, flags=re.M).group(1)
+    assert f"workflows: [{name}, {package}]" in RECOVERED and "branches: [main]" in RECOVERED
+    assert "pr_gate.py rerun-waiting" in RECOVERED and "actions: write" in RECOVERED

@@ -67,22 +67,36 @@ def restore(window, path):
         QGuiApplication.primaryScreen()
     )
     if screen is not None:
-        window.setScreen(screen)
-        g = screen.availableGeometry()
-        x, y, w, h = fit(saved['rect'], (g.x(), g.y(), g.width(), g.height()))
-        window.setGeometry(QRect(x, y, w, h))
-    if saved['mode'] == FULL:
+        _place(window, screen, saved['rect'])
+    _show(window, saved['mode'])
+    return saved['mode']
+
+
+def _place(window, screen, rect):
+    """The window's plain place on this display."""
+    window.setScreen(screen)
+    g = screen.availableGeometry()
+    window.setGeometry(QRect(*fit(rect, (g.x(), g.y(), g.width(), g.height()))))
+
+
+def _show(window, mode):
+    if mode == FULL:
         window.showFullScreen()
-    elif saved['mode'] == WINDOWED:
+    elif mode == WINDOWED:
         window.showNormal()
     else:
         window.showMaximized()
-    return saved['mode']
 
 
 class WindowMemory(QObject):
     """Writes the window's state a moment after it changes (a drag gives many changes: one write). A child of the
-    window: lives as long as it does."""
+    window: lives as long as it does.
+
+    It also brings the window back from a minimise as it was: Qt's showMinimized() (the station's own button) forgets
+    «the whole screen», and Windows brings a maximised window back where its plain place is, which may be another
+    display (bench 2.1.53, F5)."""
+
+    BACK_MS = 50  # the display and the size come a moment after the state
 
     def __init__(self, window, path, delay_ms=600):
         super().__init__(window)
@@ -101,6 +115,38 @@ class WindowMemory(QObject):
             window.heightChanged,
         ):
             signal.connect(self._later)
+        self._shown = self.state()  # as it was seen last, not minimised
+        self._minimized = False
+        self._back = QTimer(self)
+        self._back.setSingleShot(True)
+        self._back.setInterval(self.BACK_MS)
+        self._back.timeout.connect(self._bring_back)
+        window.visibilityChanged.connect(self._watch)
+
+    def _watch(self, *_):
+        v = self._window.visibility()
+        if v == QWindow.Visibility.Minimized:
+            self._minimized = True
+            self._back.stop()
+        elif v != QWindow.Visibility.Hidden and self._minimized:
+            self._minimized = False
+            self._back.start()
+
+    def _bring_back(self):
+        """After a minimise: the same display, and never less than it was (whole screen > maximised > a window)."""
+        now, was = self.state(), self._shown
+        if now is None or was is None:
+            return
+        less = [WINDOWED, MAXIMIZED, FULL]
+        lower = less.index(now['mode']) < less.index(was['mode'])
+        screens = {s.name(): s for s in QGuiApplication.screens()}
+        moved = was['screen'] in screens and now['screen'] != was['screen']
+        if not (lower or moved):
+            return
+        screen = screens.get(was['screen']) or self._window.screen()
+        if screen is not None:
+            _place(self._window, screen, was.get('rect') or read(self._path)['rect'])
+        _show(self._window, was['mode'] if lower else now['mode'])
 
     def _later(self, *_):
         self._timer.start()
@@ -124,5 +170,6 @@ class WindowMemory(QObject):
 
     def save(self):
         state = self.state()
-        if state is not None:
+        if state is not None and not self._back.isActive():
+            self._shown = state
             write(self._path, state)

@@ -563,7 +563,7 @@ Item {
     objectName: "hardwareRebootText"
     text: root.mayBeInAir
      ? (root.telemetry.armed === true && root.fcLive ? "Дрон у повітрі" : "Дрон може бути в повітрі") + ": відео зникне на ~60 с, поки камера перезапускається."
-       + (root.steering ? " Керування з пульта через станцію теж зникне — польотник увімкне failsafe." : "")
+       + (root.steering ? " Керування з пульта через станцію теж зникне — спрацює фейлсейв дрона." : "")
      : "Відео зникне приблизно на 60 с, поки камера перезапускається."
     color: root.mayBeInAir ? theme.winBadText : theme.winText2
     font.family: theme.font; font.pixelSize: 15; font.weight: root.mayBeInAir ? Font.DemiBold : Font.Normal
