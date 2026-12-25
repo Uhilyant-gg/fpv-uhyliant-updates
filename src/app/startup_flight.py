@@ -84,14 +84,27 @@ def build(rt):
     v.changed.connect(sync_broadcast_video)
     link_monitor.changed.connect(sync_broadcast_video)
 
+    from video_presets import link_loss
+
+    auto_fed = {}  # what «Авто» was last given and the black box keeps: the loss it decides by, not camera 1's own
+
     def feed_auto():
         # Once a second in flight: how the link behaves, for the "Auto" video preset.
         device_id = d.activeId
         kind = connections.selected.get(device_id, '')
         status = connections.statuses.get(device_id, {}).get(kind, {})
         details = link_doctor.details
+        second = getattr(rt, 'camera_thermal', None)
+        # Both cameras go over one link: the camera's «Авто» decides by the loss of all their packets.
+        auto_fed['linkLossPct'] = link_loss(
+            details.get('lossPct', 0),
+            details.get('packets', 0),
+            getattr(second, 'lossPct', 0),
+            getattr(second, 'packets_sent', 0),
+        )
         video_preset_runtime.observe(
             {
+                'linkLossPct': auto_fed['linkLossPct'],
                 'lost': link_monitor.lost,
                 'held': link_monitor.held,  # the picture paused (a short outage): see VideoPresetsRuntime.agent_report
                 'lossPct': details.get('lossPct', 0),
@@ -197,6 +210,7 @@ def build(rt):
         for key in ('lossPct', 'jitterMs', 'kbps', 'smoothingMs', 'internet', 'hiddenFrames', 'frozenMs'):
             if key in details:
                 sample[key] = details[key]
+        sample.update(auto_fed)
         for key in (
             'armed',
             'flightMode',
@@ -318,6 +332,7 @@ def build(rt):
         sample.update(
             {
                 'lossPct': details.get('lossPct'),
+                'linkLossPct': auto_fed.get('linkLossPct'),
                 'jitterMs': details.get('jitterMs'),
                 'kbps': details.get('kbps'),
                 'smoothingMs': details.get('smoothingMs'),
