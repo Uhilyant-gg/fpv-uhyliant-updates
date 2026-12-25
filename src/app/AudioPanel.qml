@@ -39,7 +39,7 @@ Item {
   RowLayout {
    Layout.fillWidth: true
    PlainText { text: "Звук з камери"; color: root.fg; font.pixelSize: 15; font.bold: true; Layout.fillWidth: true }
-   IconButton { glyph: "✕"; onClicked: root.closeRequested() }
+   CloseButton { pad: 12; onClicked: root.closeRequested() }
   }
   PlainText { objectName: "audioState"; text: cameraAudio.text; color: cameraAudio.playing ? root.green : root.sub; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true }
 

@@ -18,6 +18,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
             set(self.qml),
             {
                 "AccountPanel.qml",
+                "CloseButton.qml",
                 "CloudBlock.qml",
                 "LicenceLine.qml",
                 "DeveloperPanel.qml",
@@ -37,6 +38,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "CameraLinkDetails.qml",
                 "ControllerPanel.qml",
                 "ControlHandover.qml",
+                "ViewersButton.qml",
                 "ReadOnlyNotice.qml",
                 "ResizeHandles.qml",
                 "WindowEdge.qml",

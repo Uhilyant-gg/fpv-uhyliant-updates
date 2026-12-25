@@ -40,7 +40,7 @@ Item {
    visible: !root.inHub
    Layout.fillWidth: true
    PlainText { text: "Записи відео"; color: theme.text; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "recordingClose"; flat: true; Layout.preferredHeight: theme.target; text: "✕"; onClicked: root.closeRequested() }
+   CloseButton { objectName: "recordingClose"; onClicked: root.closeRequested() }
   }
 
   Rectangle {

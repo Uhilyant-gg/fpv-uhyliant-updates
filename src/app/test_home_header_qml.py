@@ -46,6 +46,11 @@ CHECK = r"""    def check():
                     block = one(window, name)
                     if block.property('visible'):
                         assert edge(block) <= left(accounts) + 1, (size, state, name, edge(block), left(accounts))
+                if state == 'ready':  # its own buttons too, whole (audit 2.1.52: they stood under «Акаунти»)
+                    restart, notes = one(window, 'homeUpdateRestart'), one(window, 'homeUpdateNotes')
+                    assert restart.width() >= restart.property('implicitWidth') - 1, (size, restart.property('text'), restart.width())
+                    for button in (restart, notes):
+                        assert not button.isVisible() or edge(button) <= left(accounts) + 1, (size, button.objectName(), edge(button), left(accounts))
                 assert edge(one(window, 'mainMenuToggle')) <= left(quit_button) + 1, (size, state)
         window.setGeometry(0, 0, 1024, 640)
         updater.state = 'current'; updater.changed.emit(); spin()

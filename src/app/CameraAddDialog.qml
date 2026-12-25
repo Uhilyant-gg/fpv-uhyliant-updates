@@ -38,9 +38,16 @@ Item {
    }
    Item { Layout.fillWidth: true }
    Button {
-    objectName: "cameraAddClose"
+    objectName: "cameraAddDone"
+    visible: root.phase === "done"
     flat: true
-    text: root.phase === "done" ? "Готово" : "✕"
+    text: "Готово"
+    onClicked: cameraAdd.close()
+    HoverHint { text: "Закрити вікно." }
+   }
+   CloseButton {
+    objectName: "cameraAddClose"
+    visible: root.phase !== "done"
     onClicked: cameraAdd.close()
     HoverHint { text: root.phase === "flash" || root.phase === "reboot" || root.phase === "prepare" || root.phase === "video" ? "Сховати вікно. Станція продовжить сама; камера з’явиться на головному екрані, коли буде готова." : "Закрити вікно." }
    }

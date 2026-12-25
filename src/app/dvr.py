@@ -56,11 +56,17 @@ def first_usable(folders, min_free: int = MIN_FREE_BYTES):
 
 
 def default_recordings_folder() -> str:
-    return str(Path.home() / "Videos" / "FPV Uhyliant")
+    home = os.environ.get("UH_TEST_DATA") or Path.home()  # a test never writes into the pilot's folder
+    return str(Path(home) / "Videos" / "FPV Uhyliant")
 
 
 def problem_text(code: str) -> str:
     return _PROBLEMS.get(code, _PROBLEMS["recorder-failed"])
+
+
+def is_failure(text: str) -> bool:
+    """``text`` says that a record did not start or broke (not merely that there is no video to record)."""
+    return text != _PROBLEMS["no-video"] and text in _PROBLEMS.values()
 
 
 def _safe_camera_name(name: str) -> str:

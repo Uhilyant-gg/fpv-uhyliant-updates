@@ -98,7 +98,7 @@ def test_what_the_camera_agent_says_about_the_commands():
         _counts: list = []
         _running_fs = "hold"
         takes = True
-        holdSeconds = 3.0
+        held_seconds = staticmethod(lambda: 3.0)
         health = ("ok", "")
 
         def control_health(self):

@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
 from qml_safe import plain
-from json_store import write_json_atomic
+from json_store import mend, write_json_atomic
 
 SECRET_STORE_UNAVAILABLE = "Захищене сховище секретів недоступне. Перевірте налаштування безпеки системи."
 SECRET_STORE_OPERATION_ERROR = "Не вдалося скористатися захищеним сховищем. Перевірте доступ і повторіть спробу."
@@ -56,6 +56,7 @@ class JsonMetadataStore(MetadataStore):
         self.path = Path(path)
 
     def load(self):
+        mend(self.path)
         if not self.path.exists():
             return []
         raw = json.loads(self.path.read_text(encoding='utf-8'))

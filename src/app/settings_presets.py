@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from station_settings import validate_station_settings
-from json_store import write_json_atomic
+from json_store import mend, write_json_atomic
 
 STORE_SCHEMA = "fpv-uhyliant-presets"
 FILE_SCHEMA = "fpv-uhyliant-preset"
@@ -53,6 +53,7 @@ class PresetStore:
 
     # -- persistence ------------------------------------------------------------
     def load(self) -> dict[str, Any]:
+        mend(self.path)
         if not self.path.exists():
             return {"active": None, "presets": []}
         try:

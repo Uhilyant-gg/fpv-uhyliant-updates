@@ -258,7 +258,8 @@ MAV_PARAM_NAMES = (
     ("FLTMODE_CH", "ARMING_RUDDER", "RCMAP_YAW", "BATT_LOW_VOLT", "BATT_LOW_MAH", "BATT_CAPACITY")
     + tuple(f"RC{n}_OPTION" for n in range(1, 17))
     + tuple(f"RC{n}_REVERSED" for n in range(1, 17))
-    + fc_failsafe.PARAMS  # new ones only at the end: an older agent refuses an index it does not have
+    + fc_failsafe.PARAMS
+    + fc_failsafe.ACTION_PARAMS  # new ones only at the end: an older agent refuses an index it does not have
 )
 
 

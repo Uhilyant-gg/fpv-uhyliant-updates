@@ -1,8 +1,11 @@
 import argparse, json, os, sys, time, traceback, types
 from pathlib import Path
+import closing_notice
+import json_store
 from json_store import write_json_atomic
 
 PROCESS_STARTED_AT = time.monotonic()
+PORTS_WAIT_S = 4.0  # the router gives the station's ports back: waited for at the very end of the closing
 RESTART_LOOK_MS = 2000  # a restart that had to wait: may it go now?
 # FFmpeg in Qt Multimedia opens only whitelisted protocols. Video pushed by the camera
 # ("Static IP") arrives as RTP over UDP described by a local SDP file.
@@ -155,6 +158,12 @@ def make_application():
     app = QGuiApplication(sys.argv)
     app.setFont(QFont('Segoe UI'))
     app.setApplicationName('FPV-Uhyliant')
+    if os.environ.get('UH_TEST_DATA'):
+        # Started by a test (real_data_guard.py): Qt finds window.ini and flight-map.ini by Windows' own folder, not by
+        # LOCALAPPDATA, and they would be the ones of the station installed on this computer.
+        from PySide6.QtCore import QStandardPaths
+
+        QStandardPaths.setTestModeEnabled(True)
     app.setApplicationVersion(VERSION)
     return app
 
@@ -187,18 +196,30 @@ def make_shutdown(rt, log=None):
     """The station quits: every step runs even when one before it failed (code audit 2.1.26, C3); the recording is
     finished and the router's ports are given back first, before anything that may wait on a camera."""
 
+    closing = []  # the threads that give the router's ports back: they work beside the other steps
+
     def keep_awake_off():
         import keep_awake
 
         keep_awake.release_shared()
+
+    def ports_given_back():
+        deadline = time.monotonic() + PORTS_WAIT_S
+        for worker in closing:
+            if worker is not None:
+                worker.join(max(0.0, deadline - time.monotonic()))
 
     steps = (
         ('pc power', lambda: rt.pc_power.shutdown()),  # the PC may sleep and restart again (also quit mid-flight)
         ('recording', lambda: rt.dvr_runtime.shutdown()),
         ('thermal recording', lambda: rt.camera_thermal.shutdown()),
         ('event history', lambda: rt.timeline.flush()),
-        ('router ports', lambda: rt.station_reach.shutdown()),  # the router's ports the station opened are given back
-        ('hub ports', lambda: rt.wireguard_hub.shutdown()),  # and the group hub's port too (UPnP / PCP / NAT-PMP)
+        (
+            'router ports',
+            lambda: closing.append(rt.station_reach.shutdown(0)),
+        ),  # the router's ports the station opened are given back
+        ('hub ports', lambda: closing.append(rt.wireguard_hub.shutdown(0))),  # the group hub's too (UPnP/PCP/NAT-PMP)
+        ('updater asked', lambda: rt.u.shutdown(0)),  # told to stop now, waited for at the end
         ('keep awake', keep_awake_off),
         ('zone', lambda: rt.zone_runtime.shutdown()),
         # While the camera's login still works: stop (on the ground) or forget the camera agent (waits ≤ 3 s).
@@ -222,11 +243,18 @@ def make_shutdown(rt, log=None):
         ('crsf serial', lambda: rt.crsf_serial.stop()),
         ('controller watch', lambda: rt.controller.stopIdleObservation()),
         ('controller', lambda: rt.controller.deactivate()),
-        ('updater', lambda: rt.u.shutdown()),
+        ('updater', lambda: rt.u.shutdown(3000)),
+        ('ports given back', ports_given_back),
+        ('settings copies', lambda: json_store.settle()),
     )
 
     def shutdown():
+        # The waits of the steps are bounded, but together they take seconds with nothing on the screen (audit 2.1.48,
+        # L17): the ones that can run beside each other do, and a small window says what is still being done.
+        notice = closing_notice.ClosingNotice()
+        notice.start()
         for name, step in steps:
+            notice.say(name)
             try:
                 step()
             except Exception as error:  # noqa: BLE001 - the next step still runs
@@ -234,6 +262,7 @@ def make_shutdown(rt, log=None):
                     (log or _shutdown_log)(name, error)
                 except Exception:  # noqa: BLE001 - a failed note never stops the quit
                     pass
+        notice.stop()
 
     return shutdown
 

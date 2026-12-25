@@ -28,7 +28,6 @@ from PySide6.QtCore import (
     QCoreApplication,
     QEventLoop,
     QObject,
-    QStandardPaths,
     QTimer,
     QUrl,
     Signal,
@@ -52,6 +51,7 @@ import dvr
 import dvr_join
 import dvr_own
 import flight_recorder
+from camera_only import CameraOnly
 from local_path import local_path
 from frame_tap import LatestFrame
 
@@ -108,8 +108,8 @@ def _local_path(value) -> str:
 
 
 def system_default_folder() -> str:
-    movies = QStandardPaths.writableLocation(QStandardPaths.MoviesLocation)
-    return str(Path(movies) / "FPV Uhyliant") if movies else dvr.default_recordings_folder()
+    movies = app_paths.user_folder("Videos")
+    return str(movies / "FPV Uhyliant") if movies else dvr.default_recordings_folder()
 
 
 # About 30 minutes of high-bitrate FPV video.
@@ -499,6 +499,7 @@ class DvrRuntime(QObject):
         self._audio_samples = 0  # sound written so far (samples from the first video frame)
         self._sound = True  # this file carries the camera's sound (options['sound'] when it started)
         self._composing = False
+        self._camera_only = CameraOnly(self._clock, self._camera_picture, self)
         # Code audit 2.1.26 (C7): the free space is read off the screen's thread (a sleeping USB disk or a network folder
         # may answer in seconds) and kept; the bindings read the kept value (before: two disk reads every second).
         self._disk = disk or gui_offload.Worker('dvr-disk').submit
@@ -704,6 +705,16 @@ class DvrRuntime(QObject):
         return self._status_level
 
     @Property(str, notify=changed)
+    def trouble(self):
+        """Why REC is yellow (owner 2026-12-25): nothing to record, the record goes on somewhere else, or the last one
+        broke and none has been started since; "" = all is well."""
+        if not self._recording and not self._video_available:
+            return dvr.problem_text("no-video")
+        if self._status_level == "error" and (self._recording or dvr.is_failure(self._status)):
+            return self._status
+        return ""
+
+    @Property(str, notify=changed)
     def lastFileName(self):
         return self._last_file
 
@@ -741,6 +752,17 @@ class DvrRuntime(QObject):
             self._measure(frame)
         if not self._composing:
             self._frame(frame)
+        elif self._recording:  # the window is minimised: the camera's picture instead of a hole
+            self._camera_only.offer(frame)
+
+    def _camera_picture(self, image):
+        if self._recording and self._composing:
+            self._record_image(image)
+
+    @Slot(bool)
+    def setScreenHidden(self, hidden):
+        """The station's window is minimised: Windows draws nothing of it, no screen picture comes (camera_only)."""
+        self._camera_only.set_hidden(hidden)
 
     def _measure(self, frame):
         """How many pictures a second come (the encoder is told), and once their size is known the encoder that works on
@@ -780,6 +802,10 @@ class DvrRuntime(QObject):
         """A picture of the composed flight screen (the flight screen grabs it at the chosen rate)."""
         if not self._recording or not self._composing or image is None or image.isNull():
             return
+        self._camera_only.screen(image)
+        self._record_image(image)
+
+    def _record_image(self, image):
         self._frame(QVideoFrame(image.convertToFormat(QImage.Format.Format_RGBA8888)))
 
     @Slot(bool)
@@ -958,6 +984,7 @@ class DvrRuntime(QObject):
         self._watch_growth()
         self._min_frame_us = 1_000_000 // int(options['fps']) - 2000 if options['fps'] != 'source' else 0
         self._composing = any(layers(options))
+        self._camera_only.begin()
         self._last_sent_us = None
         self._audio_samples = 0
         self._sound_from_us = 0
@@ -1489,7 +1516,7 @@ class DvrRuntime(QObject):
             self._joinDone.emit(directory, result)
 
         if self._join_submit is None:
-            self._join_submit = gui_offload.Worker('dvr-join').submit
+            self._join_submit = gui_offload.Worker('dvr-join', limit_s=None).submit  # an hour's record may take minutes
         self._join_submit(job)
         if self._joining is directory:
             self.refreshRecordings()  # the list says «запис збирається…»

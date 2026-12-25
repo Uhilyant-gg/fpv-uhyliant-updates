@@ -100,7 +100,9 @@ root = window.contentItem()
 line = find(root, 'messageLine')
 messages = window.findChild(QObject, 'messages')
 text = find(line, 'messageLineText')
-assert find(line, 'messageLineMore') is None, 'no «+3» counter (owner 2026-12-23)'
+def alarms():
+    chip = find(line, 'messageLineCount')
+    return (find(line, 'messageLineCountText').property('text'), chip.property('color').name()) if chip.property('visible') else None
 assert line is not None and not line.property('enabled') and text.property('text') == '', 'calm: an empty line'
 assert not messages.property('visible'), 'the list is drawn nowhere itself'
 
@@ -118,12 +120,18 @@ assert text.property('text').startswith('Камера гаряча: 85 °C')
 def plain(v):
     return v.toVariant() if hasattr(v, 'toVariant') else v
 assert plain(line.property('first'))['level'] == 'warn'
+assert alarms() is None, 'one alarm: no number'
 
 # The link lost on top of it: the red one is shown, the other on a click.
 emit(monitor, lost=True, text='Зв’язок втрачено')
 emit(doctor, text='Starlink: перешкода')
 assert text.property('text') == 'Зв’язок втрачено', text.property('text')
 assert messages.property('hasBad'), 'red: the bar is shown even in «Чистий екран»'
+# The number of all the alarms, in the most serious one's colour (owner 2026-12-25); a note is not counted.
+assert alarms() == ('2', '#ff5d5d'), alarms()
+emit(notice, message={'level': 'info', 'text': 'Керування з пульта ввімкнено'})
+assert alarms() == ('2', '#ff5d5d'), alarms()
+emit(notice, message={})
 
 # A click lists them all, the most serious first, with times; under the line.
 QMetaObject.invokeMethod(line, 'clicked')
@@ -160,6 +168,9 @@ assert window.property('acted') == 'starlinkBan' and not popup.property('opened'
 emit(dish, safety={'blocked': False, 'text': ''})
 emit(monitor, lost=False, text='')
 assert text.property('text').startswith('Камера гаряча')
+emit(notice, message={'level': 'warn', 'text': 'Пульт вимкнено'})
+assert alarms() == ('2', '#f2c037'), alarms()
+emit(notice, message={})
 emit(alerts, active=False, text='', alerts=[])
 assert text.property('text') == '' and not line.property('enabled') and not messages.property('hasBad')
 
