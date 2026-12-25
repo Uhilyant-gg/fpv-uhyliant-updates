@@ -68,7 +68,7 @@ class Reflash(QObject):
         super().__init__()
         self.job, self.started, self.keep, self.no_backup = {}, [], False, False
 
-    def start(self, did, keep=False, no_backup=False):
+    def start(self, did, keep=False, no_backup=False, *, ground):
         self.started.append(did)
         self.keep, self.no_backup = keep, no_backup
         self.job = {"state": "working", "text": "Передаю прошивку на камеру…"}

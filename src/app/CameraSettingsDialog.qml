@@ -385,7 +385,7 @@ Popup {
    Layout.fillWidth: true
    spacing: 8
    readonly property var block: root.prepareKnown ? (cameraPrepare.states, devicesModel.items, cameraPrepare.blockFor(root.deviceId)) : ({})
-   readonly property bool pinned: block.state === "update"
+   readonly property bool pinned: block.state === "update" || !!block.update
    readonly property bool updating: root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId
    readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((block.update || {}).label || "")); return m ? m[0] : "" }
    PlainText { text: "Прошивка"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
@@ -712,7 +712,7 @@ Popup {
    level: "warn"
    title: "Повернути стандартну прошивку OpenIPC?"
    textName: "cameraRestoreStockWhat"
-   text: "Захист Uhiles буде знято: станція більше не керуватиме камерою, налаштування на камері зітруться. Ліцензія лишається за цією камерою — поставити Uhiles знову можна безкоштовно («Пристрої» → «Додати»). Вхід після прошивки: root, пароль задаєте самі на сторінці камери."
+   text: "Дрон має стояти на землі. Захист Uhiles буде знято: станція більше не керуватиме камерою, налаштування на камері зітруться. Ліцензія лишається за цією камерою — поставити Uhiles знову можна безкоштовно («Пристрої» → «Додати»). Вхід після прошивки: root, пароль задаєте самі на сторінці камери."
     + (root.stockCloudNote !== "" ? " " + root.stockCloudNote : "")
    RowLayout {
     spacing: 6

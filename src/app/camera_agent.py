@@ -667,6 +667,7 @@ class CameraAgent(QObject):
         # The camera ⚙ open on the home screen (no camera flown): its agent is started for that camera, so the window
         # shows the chip, CPU, uptime and bitrate (2.1.13: all «—», the agent ran only on the flown camera).
         self._watch = ""
+        self.trial = ""  # follow_trial
         # The camera last flown (or this station's stored agent's camera at start): its agent stays on the home screen
         # too, so «▶ Політ» finds it answering (the picture and the flight controller at once) and the station can pause
         # its video meanwhile (owner, bench 2.1.32: 4.7 Mbit/s, CPU 53 %, 84–85 °C on the ground for nothing).
@@ -744,8 +745,8 @@ class CameraAgent(QObject):
 
     def _wanted(self) -> str:
         """The camera the agent should run on: the flown one, else the one whose ⚙ is open on the home screen, else the
-        one this station left steering (reopened in flight)."""
-        return getattr(self._devices, "activeId", "") or self._watch or self._resume or self._home_known()
+        one this station left steering (reopened in flight), else one that waits to hear a station (``trial``)."""
+        return getattr(self._devices, "activeId", "") or self._watch or self._resume or self.trial or self._home_known()
 
     def _note_pause(self, pause):
         """The journal (and the black box) note when the camera's video paused or came back."""
@@ -1047,6 +1048,13 @@ class CameraAgent(QObject):
             self._ask_status()  # the other camera's agent is dropped first; _finish then starts this one
             return
         QTimer.singleShot(0, self._ensure)
+
+    def follow_trial(self, device_id):
+        """A camera on a trial start of a new firmware keeps it only when it hears a station (camera_copies): with no
+        flight and no camera ⚙ open its agent is asked, as the home screen's camera; "" = no such camera."""
+        if device_id != self.trial:
+            self.trial = str(device_id or "")
+            self._next_try = 0.0
 
     def attach(self, *feeds):
         """Objects with take_agent_report(report) get every fresh status (bitrate, temperature, load)."""

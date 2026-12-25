@@ -161,6 +161,10 @@ def env_keys(lines) -> str:
 # its authorized_keys rebuilt by `uhkeys apply` (the image's developer keys stay as the image has them).
 CAMERA_KEYS = "/etc/uhyliant/station_keys"
 READ_CAMERA_KEYS = f"cat {CAMERA_KEYS} 2>/dev/null"
+# 0 = done; 5 = not now (a firmware update or the trial of a new one): the keys new in the list are let in, none is taken
+# away yet; 1 = could not. Only 0 counts, anything else is asked again. An empty list changes nothing there (1): it is
+# never sent.
+APPLY_KEYS = "/usr/bin/uhkeys apply"
 
 
 def key_blob(line) -> str:
@@ -189,12 +193,13 @@ def same_keys(current_text, wanted) -> bool:
 
 
 def camera_keys_command(wanted) -> str:
-    """Write the list whole (a new file moved over the old one) and rebuild the camera's authorized_keys."""
+    """Write the list whole (a new file moved over the old one) and rebuild the camera's authorized_keys; the exit code is
+    APPLY_KEYS'. The new list stays whatever it answers: the camera goes on by it."""
     lines = [line for line in wanted if PUBLIC_LINE.fullmatch(line)]
     if not lines or len(lines) != len(wanted):
         raise ValueError("bad keys")
     quoted = " ".join(f"'{line}'" for line in lines)
     return (
         f"mkdir -p /etc/uhyliant && printf '%s\\n' {quoted} >{CAMERA_KEYS}.new && chmod 600 {CAMERA_KEYS}.new"
-        f" && mv {CAMERA_KEYS}.new {CAMERA_KEYS} && /usr/bin/uhkeys apply"
+        f" && mv {CAMERA_KEYS}.new {CAMERA_KEYS} && {APPLY_KEYS}"
     )

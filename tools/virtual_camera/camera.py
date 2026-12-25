@@ -11,6 +11,7 @@ network flash takes the kind of the package flashed (firmware.kind_of); a factor
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -100,6 +101,105 @@ class ControlPath:
                 pass
 
 
+class Copies:
+    """Two copies of our firmware on this camera, as the real uhupgrade keeps them (rootfs.UHUPGRADE says its words). A
+    trial start is confirmed once the agent runs and a station noted the arm state; an image told to be bad
+    (console «копії погана») never shows video, and the camera goes back to the copy before."""
+
+    CONFIRM_S, GIVE_UP_S = 6, 20  # the real one: 45 s and three tries of ten minutes
+
+    def __init__(self, camera):
+        self.camera, self.path = camera, camera.state / "copies.json"
+        # version: of the running copy ("" = this tool's own); offered: the station is given a package with uhupgrade;
+        # tool: the running image has it; able: this camera's boot loader can pick a copy.
+        self.now = {"offered": False, "tool": False, "able": True, "asked": False, "layout": "one", "version": ""}
+        self.now.update(state="", to="", back="", why="", bad=False)
+        try:
+            self.now.update(json.loads(self.path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+
+    @property
+    def offered(self) -> bool:
+        return self.now["offered"]
+
+    @property
+    def version(self) -> str:
+        return self.now["version"]
+
+    def set(self, **values):
+        self.now.update(values)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(self.now), encoding="utf-8")
+        self.tell()
+
+    def command(self, what: str, value: str = "") -> str:
+        if what in ("версія", "version"):
+            self.set(version=value)
+            target = rootfs.inside(self.camera.root, "/etc/os-release")
+            target.write_text(rootfs.os_release(self.camera.firmware, value), encoding="utf-8", newline=chr(10))
+        elif what in ("погана", "bad"):
+            self.set(bad=True)
+        else:
+            on = what not in ("вимк", "off")
+            self.set(offered=on, able=what in ("так", "yes"), layout="one", asked=False, state="", tool=False)
+        return "Дві копії прошивки: " + json.dumps(self.now, ensure_ascii=False)
+
+    def tell(self, waits: str = ""):
+        """What uhupgrade's stand-in on the camera answers."""
+        now = self.now
+        lines = [f"layout={now['layout']}", f"version={now['version'] or rootfs.OWN_VERSION}"]
+        lines.append(f"started={int(getattr(self.camera, 'booted_at', time.time()))}")
+        if now["layout"] == "ab":
+            lines += [f"state={now['state']}", f"to={now['to']}", f"from={now['back']}"]
+            lines += [f"waits={waits}"] * bool(waits) + [f"why={now['why']}"] * bool(now["why"])
+        else:
+            lines += ["able=0"] if now["able"] else ["able=1", "why=the boot loader cannot pick a copy"]
+        target = rootfs.inside(self.camera.root, rootfs.COPIES)
+        if target.parent.is_dir():
+            fresh = target.with_name("copies.new")
+            fresh.write_text(chr(10).join(lines) + chr(10), encoding="utf-8")
+            fresh.replace(target)
+
+    def flashed(self, package: bytes):
+        """The one copy was written over (sysupgrade)."""
+        self.set(layout="one", state="", version="", asked=False, tool=firmware.has_copies(package))
+
+    def take(self, what: str) -> bool:
+        """uhupgrade's restarts: «probe», «one-copy», «copies <package>»; False = not one of them."""
+        if what == "probe":
+            self.set(asked=True)
+        elif what == "one-copy":
+            self.set(layout="one", state="", asked=False)
+        elif what.startswith("copies "):
+            old = self.version or rootfs.OWN_VERSION
+            self.set(layout="ab", state="trial", to=rootfs.OWN_VERSION, back=old, version="", why="", tool=True)
+            self.camera.flashes += 1
+        else:
+            return False
+        self.camera._event("flash", f"uhupgrade: {what}")
+        return True
+
+    def judge(self) -> bool:
+        """A look at a trial start; True = the camera restarts with the copy before."""
+        if self.now["state"] != "trial":
+            return False
+        tmp, up = rootfs.inside(self.camera.root, "/tmp"), time.time() - self.camera.booted_at
+        waits = [] if self.camera._agent_pid() is not None else ["agent"]
+        waits += ["video"] * self.now["bad"]
+        heard = any("armed=" in note.read_text(errors="replace") for note in tmp.glob("uh_station*"))
+        waits += [] if heard else ["station"]
+        self.tell(" ".join(waits))
+        if not waits and up >= self.CONFIRM_S:
+            self.set(state="ok")
+            self.camera._event("flash", "uhupgrade: confirmed")
+        elif self.now["bad"] and up >= self.GIVE_UP_S:
+            self.set(state="failed", why=" ".join(waits), version=self.now["back"], bad=False)
+            self.camera._event("flash", "uhupgrade: back to the copy before")
+            return True
+        return False
+
+
 class VirtualCamera:
     def __init__(
         self,
@@ -153,6 +253,7 @@ class VirtualCamera:
         self.usb_load = ""  # how much of the CPU is left for an MJPG camera 2: a key of waybeam.MJPG_LOAD
         self.sensor_fps = 0  # the sensor mode's most frames for Waybeam (0: no limit; console `сенсор 30`)
         self.firmware = self._load_firmware()
+        self.copies = Copies(self)
         self.streamer = None
         self.keys_on_request = False  # console `кадр на запит`: a full frame only when asked (Uhiles' intra refresh)
         self.audio = None  # rtsp.AudioStreamer (our image: the microphone's test tone)
@@ -213,6 +314,19 @@ class VirtualCamera:
         except OSError:
             kind = ""
         return kind if kind in (firmware.OFFICIAL, firmware.OURS) else firmware.OFFICIAL
+
+    def _place_copies(self):
+        """The running copy's version, and uhupgrade where the running image has it."""
+        if not self.ours:
+            return
+        target = rootfs.inside(self.root, "/etc/os-release")
+        target.write_text(rootfs.os_release(self.firmware, self.copies.version), encoding="utf-8", newline=chr(10))
+        tool = rootfs.inside(self.root, "/usr/bin/uhupgrade")
+        tool.unlink(missing_ok=True)
+        if self.copies.now["tool"]:
+            tool.write_text(rootfs.UHUPGRADE, encoding="utf-8", newline=chr(10))
+            os.chmod(tool, 0o755)
+        self.copies.tell()
 
     def _save_firmware(self, kind: str):
         self.firmware = kind if kind in (firmware.OFFICIAL, firmware.OURS) else firmware.OFFICIAL
@@ -343,7 +457,8 @@ class VirtualCamera:
             "virtual": True,  # the station shows its «Сценарії» panel for this camera
             "drone": self.drone,  # drones.py
             "testFirmware": firmware.info(),  # flashed by the station onto this camera only (firmware.py)
-            "testFirmwareOwn": firmware.info(firmware.OURS),  # its image of our own firmware
+            "testFirmwareOwn": firmware.info(firmware.OURS, self.copies.offered),  # its image of our own firmware
+            "copies": dict(self.copies.now),
             "firmware": self.firmware,
             "authorizedKeys": self._authorized_count(),
             "powered": self.powered,
@@ -412,7 +527,17 @@ class VirtualCamera:
         subprocess.run(["mount", *options, str(source), str(target)], check=True)
         self._mounts.append(target)
 
+    def _write_cmdline(self):
+        """The kernel command line the real camera's U-Boot gives (the layout sized): the station compares it with
+        U-Boot's saved bootargs before a flash (camera_reflash.spell_out_layout). Written at every start, in place:
+        the file stays bound over /proc/cmdline from one start to the next."""
+        line = rootfs.inside(self.root, rootfs.CMDLINE_FILE)
+        line.parent.mkdir(parents=True, exist_ok=True)
+        line.write_text(rootfs.CMDLINE + (" uhprobe=ok" if self.copies.now["asked"] else "") + "\n", encoding="utf-8")
+        return line
+
     def _mount_all(self):
+        line = self._write_cmdline()
         if self._mounts:
             return
         dev = rootfs.inside(self.root, "/dev")
@@ -429,11 +554,6 @@ class VirtualCamera:
         port.touch()
         self._mount(self.crsf.slave_path, port, "--bind")
         self._mount("proc", rootfs.inside(self.root, "/proc"), "-t", "proc")
-        # The kernel command line the real camera's U-Boot gives (the layout sized): the station compares it with
-        # U-Boot's saved bootargs before a flash (camera_reflash.spell_out_layout).
-        line = rootfs.inside(self.root, rootfs.CMDLINE_FILE)
-        line.parent.mkdir(parents=True, exist_ok=True)
-        line.write_text(rootfs.CMDLINE + "\n", encoding="utf-8")
         self._mount(line, rootfs.inside(self.root, "/proc/cmdline"), "--bind")
 
     def _unmount_camera_own(self):
@@ -473,6 +593,7 @@ class VirtualCamera:
         else:
             rootfs.install_scripts(self.root, self.mac, self.firmware)  # the «firmware» part: this tool's version
         rootfs.check_not_standalone(self.root)
+        self._place_copies()
         self._list_usb()
         if self.ours:  # uhwg (our firmware's own script) and its stand-ins: the rendezvous e2e (step 10g)
             self.wireguard = rootfs.install_wireguard(self.root, self.state / "busybox", self.log)
@@ -719,9 +840,11 @@ class VirtualCamera:
         if not path.startswith("/"):
             return firmware.OFFICIAL
         try:
-            return firmware.kind_of(rootfs.inside(self.root, path).read_bytes())
+            package = rootfs.inside(self.root, path).read_bytes()
         except OSError:
             return firmware.OFFICIAL
+        self.copies.flashed(package)
+        return firmware.kind_of(package)
 
     def close(self):
         self.power_off()
@@ -772,13 +895,18 @@ class VirtualCamera:
                     self.store.reload()
                     self.request_idr()
                     self._event("majestic", "reload")
+            if self.copies.judge():
+                threading.Thread(target=self.reboot, daemon=True).start()
+                return
             try:
                 what = flag.read_text().strip()
             except OSError:
                 continue
             flag.unlink(missing_ok=True)
             self.log(f"Камера сама: {what}")
-            if what.split(" ", 1)[0] in ("flash", "update"):  # sysupgrade with a package (rootfs.SYSUPGRADE)
+            if self.copies.take(what):
+                target = self.reboot
+            elif what.split(" ", 1)[0] in ("flash", "update"):  # sysupgrade with a package (rootfs.SYSUPGRADE)
                 kind = self._flashed_kind(what)
                 self.log(f"Прошивка: {kind}")
                 wipe = what.split(" ", 1)[0] == "flash"

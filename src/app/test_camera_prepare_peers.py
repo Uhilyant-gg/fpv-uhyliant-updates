@@ -351,6 +351,71 @@ def test_only_zero_is_done():
         assert devices.prepared['c1']['peers']['state'] == 'failed' and camera.kept == []
 
 
+def _at_home(**noted):
+    """A camera on the home screen with nothing due (its list just looked at, its pass not needed) but what `noted` says."""
+    prep, devices = make(
+        Uhwg(), passwords=KeyStore(1), wireguard=Hub(1), access=group_access(1, 2), access_sig=lambda d: 's'
+    )
+    prep.check()
+    item = prepared(devices)
+    item['openipcIdentity']['prepared'] = dict(item['openipcIdentity']['prepared'], id=True, **noted)
+    prep._checked['c1'] = prep._clock()
+    prep._wg_next.clear()
+    looked = []
+    prep._start = lambda step, *args: looked.append(step.__name__)
+    return prep, devices, looked
+
+
+def test_each_thing_owed_to_a_camera_is_enough_to_look_at_it():
+    """The older way's keys the camera had not finished with, and the stations' list: either one alone."""
+    for noted, due in (({}, False), ({'keysLater': True}, True), ({'peers': {}}, True)):
+        prep, _devices, looked = _at_home(**noted)
+        prep.check()
+        assert ('_wg_sync' in looked) == due, noted
+
+
+def test_a_look_that_left_something_owed_waits_five_minutes():
+    """Else the camera would be asked again and again with no pause: its next look is dropped only when nothing is owed."""
+    ok = {'state': 'done', 'wireguard': {'state': 'ok', 'sig': 'sig'}, 'cloudPass': {'state': 'direct'}}
+    for more, waits in (
+        ({'keys': 'direct'}, False),
+        ({'keys': 'later'}, True),
+        ({'keys': 'direct', 'peers': {'state': 'failed', 'sig': 's'}}, True),
+    ):
+        prep, devices, _looked = _at_home()
+        devices.mark_prepared = lambda device_id, value, d=devices: d.items[0].update(
+            openipcIdentity={'prepared': dict(value)}
+        )
+        prep._wg_next['c1'] = 77
+        prep._wg_done('c1', dict(ok, **more))
+        assert ('c1' in prep._wg_next) == waits, more
+        assert bool(devices.items[0]['openipcIdentity']['prepared'].get('keysLater')) == (more['keys'] == 'later')
+
+
+def test_a_busy_camera_s_pass_is_not_written_down_as_an_answer():
+    """An update runs on it: what is known about its pass stays, and it is asked again after the update."""
+    prep, devices, _looked = _at_home(cloudPass={'state': 'ok', 'hash': 'h', 'cloud': True})
+    marked = []
+    devices.mark_prepared = lambda device_id, value: marked.append(dict(value))
+    prep._wg_done('c1', {'state': 'done', 'keys': 'same', 'cloudPass': {'state': 'busy'}})
+    assert all(m['cloudPass']['state'] == 'ok' for m in marked)
+    assert 'оновлює прошивку' in prep._refusals['c1'], 'the pilot is told why'
+
+
+def test_a_first_preparation_keeps_what_both_steps_said():
+    """A camera with no station lists that has not finished with its keys: both notes are in its record."""
+    prep, devices = make(Uhwg(), passwords=KeyStore(1), wireguard=Hub(1), access_sig=lambda d: 's')
+    prep._link_steps = lambda session, device_id: {
+        'wireguard': {'state': 'ok'},
+        'keys': 'later',
+        'cloudPass': {'state': 'ok'},
+        'peers': {'state': 'old', 'sig': 's'},
+    }
+    prep.check()
+    noted = devices.prepared['c1']
+    assert noted['keysLater'] is True and noted['peers'] == {'state': 'old', 'sig': 's'}
+
+
 def look_again(prep, devices):
     """The next look at a camera that is on the home screen (the first check after a preparation only writes its id)."""
     prepared(devices)

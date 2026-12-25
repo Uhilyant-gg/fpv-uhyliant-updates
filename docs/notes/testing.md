@@ -2,6 +2,14 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- TWO COPIES OF THE FIRMWARE: HOW IT IS TESTED ON A PC (2026-12-23). Firmware repo, workflow `two-copies`: the real `uhupgrade` under
+  busybox, the real boot script under U-Boot v2015.01 (sandbox), a chip that is one file. `tools/test_two_copies.py` = the loader's sectors,
+  refusals, an older station; `python3 -m two_copies` = the power goes at every erase and every write, the table is in the job's summary.
+  Station: `src/app/test_camera_copies.py`; virtual camera, console «копії так | ні | вимк», «копії версія 0.0-virtual», «копії погана», e2e step
+  «two-copies» (part service): asked, updated, confirmed; a new image without video; a camera that cannot.
+  NOT verified on a camera: the repaired way back to one copy, a cut during the change and during the way back, a start from the
+  loader's built-in settings, the station closed during a trial, an older station, the USB camera after the change. The list of the next
+  day on the bench is with the coordinator (`two-copies-with-tunnels.md`).
 - TESTS NEVER TOUCH THE PILOT'S FOLDERS EITHER (2026-12-25): with `UH_TEST_DATA` set (`real_data_guard.start`) the station takes
   Documents, Videos (`app_paths.user_folder`) and the pilot's settings (`app_paths.settings`, Windows' registry otherwise) from the
   test's temporary folder; the guard refuses «FPV Uhyliant» in the real Documents and Videos. New code asks `app_paths`, never
@@ -106,6 +114,11 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   in its shard, the freshly built agent started cold, 0.3 s after its start the one request went to a port nobody had yet.
   Reproduced with an agent started 0.4 s late (the same line, the same error); that the runner was that slow is the likely
   cause, not measured. The agent's tests now wait for its port (udp_ports.wait_listening) before their pause.
+  Access violation in test_wireguard_hub «a member asking…» at processEvents (windows 3/3, run 51820498076, 2026-12-25): test_dvr_spare
+  (new in #957) ended with a plain gc.enable(), so conftest's «no automatic collection» was off for the rest of the shard; a
+  StarlinkRuntime with its 3-s timer freed in a worker = the same crash at the same line, 4 of 4 with a thread that allocates, 0 of 4
+  without that test and 0 of 4 with the fix. Which object and thread it was in that CI run is not known. conftest now fails a test
+  that leaves the collection on. The station is not touched: main_thread_gc keeps it off there.
   RELEASE GUARD kept: `source-checks` runs test for test what windows-full-suite ran for the commit (2.1.47: 3412 passed,
   83 skipped, both), plus compileall and the MAVLink self-test on Windows. Taking it out saves nothing: 5 min BESIDE the
   6-min `windows` build. And on the short path it is the only Windows run of the release commit itself.

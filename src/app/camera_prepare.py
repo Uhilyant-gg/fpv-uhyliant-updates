@@ -44,6 +44,7 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+import camera_copies
 import camera_identity
 import camera_journal
 import camera_pass
@@ -128,6 +129,7 @@ class CameraPreparation(QObject):
     _stamped = Signal(str, "QVariantMap")
     _wg_synced = Signal(str, "QVariantMap")
     _rekeyed = Signal(str, "QVariantMap")
+    _copies_seen = Signal(str, "QVariantMap")
     # For «Додавання камери»: (device id, "checked" = the camera is trusted and preparation starts, "video").
     stationAdded = Signal(str, str)  # a camera lets a new station of the group in (camera id, who)
     progress = Signal(str, str)
@@ -197,6 +199,10 @@ class CameraPreparation(QObject):
         self._updates = {}  # device id -> firmware_pin.update_for(...)
         self._newer = {}  # device id -> firmware_pin.newer_for(...): «оновіть станцію», never a flash
         self._seen_update = {}  # device id -> what the 5-minute check found (from its thread)
+        # camera_copies.CopiesWatch (or None): a camera on a trial start of a new firmware waits, one that went back to
+        # its previous firmware by itself flies on it.
+        self.copies = None
+        self._copies_seen.connect(lambda device_id, seen: self.copies is not None and self.copies.saw(device_id, seen))
         # «▶» needs a camera checked since it came back: presence(device id) = "online" / … (None = not known, nothing
         # waits for it), flying(device id) = its flight screen is open (then nothing here touches it).
         self._presence, self._flying = presence, flying
@@ -274,6 +280,9 @@ class CameraPreparation(QObject):
             return {}
         if self._states.get(device_id) == "flown" or self._touch.why(device_id) == "flying":
             return {}  # another station flies it: it cannot be checked now, and this one may only watch
+        trial = self.copies.blockFor(device_id) if self.copies is not None else {}
+        if trial:
+            return trial
         if not self.needs(item):
             unchecked = self._unchecked(device_id, PREPARED_WAIT_S) if self._rechecks(item) else {}
             return unchecked if unchecked.get("state") else {}
@@ -285,6 +294,10 @@ class CameraPreparation(QObject):
             return {}
         update = self._updates.get(device_id)
         if update and device_id not in self._driven:
+            failed = self.copies.failedFor(device_id, update.get("to", "")) if self.copies is not None else ""
+            if failed:
+                # Tried, and the camera went back by itself: never «оновіть» again and again, the flight is free.
+                return {"unchecked": True, "text": failed, "problem": False, "update": dict(update)}
             # Flight waits for the update (owner, 2026-12-07 «Б»); the card offers «Оновити».
             text = f"Є нова прошивка {update.get('label', '')} · Оновити"
             return {"state": "update", "text": text, "problem": False, "update": dict(update)}
@@ -505,8 +518,8 @@ class CameraPreparation(QObject):
             if now < self._wg_next.get(device_id, 0) or self._touch.why(device_id):
                 continue
             hub_due = bool(signature) and (prepared.get("wireguard") or {}).get("sig") != signature
-            peers_due = bool(signature) and self._peers_due(device_id, prepared)
-            if not hub_due and not peers_due and not self._pass_due(device_id, prepared):
+            later, peers_due = prepared.get("keysLater"), bool(signature) and self._peers_due(device_id, prepared)
+            if not hub_due and not later and not peers_due and not self._pass_due(device_id, prepared):
                 continue
             self._busy = device_id
             self._wg_next[device_id] = now + RECHECK_S
@@ -658,7 +671,11 @@ class CameraPreparation(QObject):
                     host,
                     self._logins(device_id, host),
                     self._shell,
-                    lambda session: {"state": "done", "release": session.run(firmware_pin.RELEASE_COMMAND)[1]},
+                    lambda session: {
+                        "state": "done",
+                        "release": session.run(firmware_pin.RELEASE_COMMAND)[1],
+                        "copies": self._look_at_copies(session, device_id),
+                    },
                 )
                 release, virtual = answer.get("release", ""), bool(self._is_virtual(host))
                 if answer.get("state") != "done":
@@ -706,7 +723,17 @@ class CameraPreparation(QObject):
         # Which firmware: only Uhiles is prepared (owner, 2026-12-08).
         _, out = session.run(firmware_pin.RELEASE_COMMAND)
         info["release"] = str(out or "")
+        self._look_at_copies(session, device_id)
         return dict(info, state="done")
+
+    def _look_at_copies(self, session, device_id):
+        """Which copies of the firmware the camera has and how its last update ended (camera_copies; any thread)."""
+        if self.copies is None:
+            return
+        try:
+            self._copies_seen.emit(device_id, camera_copies.look(session))
+        except Exception:  # noqa: BLE001 - only said in «ПЗ камери»; the next look says it
+            pass
 
     def _flash_decision(self, device_id, host, first):
         """Step 0 of a camera that must carry a trusted mark: (trust info for the record, new mark to write) or
@@ -874,6 +901,8 @@ class CameraPreparation(QObject):
             result["wireguard"] = dict(answer.get("wireguard") or {"state": "no-hub"})
             result["cloudPass"] = dict(answer.get("cloudPass") or {"state": "old"})
             result["peers"] = dict(answer.get("peers") or {"state": "no-hub"})
+            if answer.get("keys") == "later":
+                result["keysLater"] = True
             result["fpv"] = {"ok": True, "missing": []}  # the image's own Waybeam defaults
             result.update(id=bool(answer.get("id")), mac=answer.get("mac", ""), macs=answer.get("macs") or [])
             result["chip"] = answer.get("chip", "")
@@ -1201,7 +1230,8 @@ class CameraPreparation(QObject):
 
     def _keys_step(self, session, device_id, rekey=False) -> str:
         """Who may log in to this camera: exactly the group's stations (this one always). Never on a camera outside the
-        group, never without the list from the group's server: «no-group» / «same» / «ok» / «failed».
+        group, never without the list from the group's server: «no-group» / «same» / «ok» / «failed»; «later»: the
+        camera has the list and has not finished with it (APPLY_KEYS: anything but 0), asked again.
         rekey («Вийти на всіх інших ПК»): a camera outside any group gets this station's new key alone (the account's
         other PCs get the same key from the cloud); a group camera still waits for the group's list."""
         try:
@@ -1229,10 +1259,11 @@ class CameraPreparation(QObject):
         if not wanted:
             return "failed"
         _, current = session.run(station_ssh_key.READ_CAMERA_KEYS)
-        if station_ssh_key.same_keys(current, wanted):
-            return "same"
-        code, _ = session.run(station_ssh_key.camera_keys_command(wanted))
-        return "ok" if code == 0 else "failed"
+        same = station_ssh_key.same_keys(current, wanted)
+        code, _ = session.run(station_ssh_key.APPLY_KEYS if same else station_ssh_key.camera_keys_command(wanted))
+        if code != 0:
+            return "later"
+        return "same" if same else "ok"
 
     # --- «Вийти на всіх інших ПК» (key_rotation) -------------------------------------------------------------
     def _rekey_session(self, session, device_id, ours) -> dict:
@@ -1351,6 +1382,11 @@ class CameraPreparation(QObject):
         peers = answer.get("peers") if answer.get("state") == "done" else None
         if answer.get("state") == "done":
             self._refusals[device_id] = refusal_text(wireguard, cloud, peers)
+            later = answer.get("keys") == "later"
+            if prepared and later != bool(prepared.get("keysLater")):
+                prepared = {k: v for k, v in prepared.items() if k != "keysLater"}
+                prepared.update({"keysLater": True} if later else {})
+                self._devices.mark_prepared(device_id, prepared)
         if isinstance(peers, dict) and prepared:
             self._note_access(device_id, peers)
             prepared = dict(prepared, peers={k: v for k, v in peers.items() if k != "added"})
@@ -1363,7 +1399,7 @@ class CameraPreparation(QObject):
             elif peers.get("word"):
                 # the camera says the cloud's word at its next look: looked at again later, not every 5 minutes
                 self._wg_next[device_id] = self._clock() + RECHECK_S * 6
-        if isinstance(cloud, dict) and prepared and cloud.get("state") not in ("armed", "full", "failed"):
+        if isinstance(cloud, dict) and prepared and cloud.get("state") not in ("armed", "full", "busy", "failed"):
             prepared = dict(prepared, cloudPass=cloud)
             self._devices.mark_prepared(device_id, prepared)
             if cloud.get("state") == "other":
@@ -1373,7 +1409,7 @@ class CameraPreparation(QObject):
             prepared = dict(prepared, wireguard=wireguard)
             self._devices.mark_prepared(device_id, prepared)
             calm = not self._pass_due(device_id, prepared) and not self._peers_due(device_id, prepared)
-            if calm and (prepared.get("cloudPass") or {}).get("state") != "other":
+            if calm and not prepared.get("keysLater") and (prepared.get("cloudPass") or {}).get("state") != "other":
                 self._wg_next.pop(device_id, None)  # else tried again in 5 minutes (offline: the cloud later)
         self.changed.emit()
         self._soon()

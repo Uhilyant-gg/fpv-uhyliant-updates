@@ -1,6 +1,9 @@
 """«Втрачено» (owner, 2026-12-05): archive with who/when/where, controls stopped, the camera's access closed."""
 
 import gc
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -254,8 +257,10 @@ def test_lost_after_the_flight_keeps_the_last_position_of_that_flight(devices):
 
 
 class Session:
-    def __init__(self, answer=(0, "wiped\n")):
-        self.answer, self.commands = answer, []
+    """The camera during a wipe: what its answers' file holds at each look, an exception = the link is gone from there."""
+
+    def __init__(self, *said):
+        self.said, self.commands, self.time = list(said) or ["key=gone\ndone=0"], [], 0.0
 
     def __enter__(self):
         return self
@@ -265,7 +270,19 @@ class Session:
 
     def run(self, command):
         self.commands.append(command)
-        return self.answer
+        if not command.startswith("cat "):
+            if self.said[0] == "start lost":
+                self.said.pop(0)
+                raise TimeoutError()
+            return 0, ""
+        said = self.said.pop(0) if len(self.said) > 1 else self.said[0]
+        if said == "gone":
+            self.said.insert(0, said)
+            raise OSError("no route")
+        return 0, said
+
+    def sleep(self, seconds):
+        self.time += seconds
 
 
 def test_lost_camera_with_our_firmware_has_its_wireguard_key_wiped_while_it_answers(devices):
@@ -298,10 +315,13 @@ def test_lost_camera_with_our_firmware_has_its_wireguard_key_wiped_while_it_answ
         wireguard=OrderedHub(),
         shell=shell,
         host_for=lambda d: "10.47.1.5",
+        sleep=session.sleep,
+        clock=lambda: session.time,
     )
     assert runtime.markLost(did)
     assert order == [("wipe", "10.47.1.5"), "hub"]
-    assert session.commands == [camera_lost.WIPE_COMMAND] and "wg.key" in session.commands[0]
+    assert "/usr/bin/uhwg clear" in session.commands[0] and "wg.key" in session.commands[0]
+    assert all(c.startswith(f"cat {camera_lost.WIPE_LOG}.") for c in session.commands[1:])
     info = item(devices, did)["archiveInfo"]
     assert info["access"] == "closed" and info["wipe"] == "wiped"
     assert "ключ WireGuard на камері стерто" in access_text(info)
@@ -358,3 +378,103 @@ def test_a_lost_camera_that_is_only_this_stations_own_peer_leaves_the_tunnel_too
     assert runtime.markLost(did)
     assert hub.removed == [did]
     assert item(devices, did)["archiveInfo"]["access"].startswith("closed")
+
+
+@pytest.mark.parametrize(
+    "said, wipe, again",
+    (
+        (["", "key=gone", "key=gone\ndone=0"], "wiped", False),
+        (["key=gone\ndone=4"], "stays", True),
+        (["key=stays", "gone"], "stays", True),
+        (["done=5"], "busy", True),
+        (["key=gone\ndone=6"], "stays", True),
+        (["key=gone", "gone"], "unsure", False),
+        (["key=gone"], "stays", True),
+        (["gone"], "unknown", True),
+        ([""], "unknown", True),  # it answers, the wipe never ends
+        (["start lost", "key=gone\ndone=0"], "wiped", False),  # only the answer to its start was lost
+    ),
+)
+def test_the_station_says_what_the_camera_answered_to_the_wipe(devices, said, wipe, again):
+    import camera_lost
+
+    did = devices.addDevice("Квадрик", "OpenIPC", "192.168.1.10", 80, "Network", "")
+    devices.mark_prepared(did, {"ours": True})
+    session = Session(*said)
+    hub = Hub()
+    runtime = CameraLost(
+        devices,
+        Connections(),
+        Group(),
+        Agent(),
+        None,
+        None,
+        run_async=False,
+        wireguard=hub,
+        shell=lambda host: session,
+        host_for=lambda d: "10.47.1.5",
+        sleep=session.sleep,
+        clock=lambda: session.time,
+    )
+    assert runtime.markLost(did)
+    info = item(devices, did)["archiveInfo"]
+    assert info["access"] == "closed" and info["wipe"] == wipe and session.time <= camera_lost.WIPE_S + 1
+    assert camera_lost.WIPE_TEXT[wipe] in access_text(info)
+    assert ("не вдалося" in access_text(info)) == again, "the archive card offers «Закрити доступ» by these words"
+    assert sum("uhwg clear" in c for c in session.commands) == 1, "started once"
+    if again:
+        hub.address, session.said = "", ["key=gone\ndone=0"]
+        runtime.closeAccess(did)
+        info = item(devices, did)["archiveInfo"]
+        assert info["access"] == "closed" and info["wipe"] == "wiped", "the hub forgot it already"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a shell")
+@pytest.mark.parametrize(
+    "owner, clear, tool, says, kept",
+    (
+        (False, 0, None, "key=gone done=0", False),
+        (False, 1, None, "key=gone done=4", False),
+        (False, 77, 0, "key=gone done=4", False),
+        (False, "kill -9 $$", 0, "key=gone done=4", False),
+        (False, None, 0, "key=gone done=4", False),
+        (False, "not Uhiles", None, "key=gone done=0", False),
+        (True, 0, 0, "done=5", True),
+        (False, 0, 5, "done=5", True),
+        (False, 0, 0, "key=gone done=0", False),
+        (False, 4, 0, "key=gone done=4", False),
+        (False, 5, 0, "key=gone done=5", False),
+        (False, 6, 0, "key=gone done=4", False),
+        (False, 0, 1, "key=stays done=4", False),
+    ),
+)
+def test_the_wipe_on_the_camera_writes_down_every_answer(tmp_path, owner, clear, tool, says, kept):
+    import time
+
+    import camera_lost
+
+    key, lock, answers = (
+        tmp_path / "etc/uhyliant/wg.key",
+        tmp_path / "tmp/uhupgrade.lock/pid",
+        tmp_path / "tmp/uh-wipe.1",
+    )
+    for path in (key, lock):
+        path.parent.mkdir(parents=True)
+    key.write_text("secret")
+    (tmp_path / "etc/os-release").write_text("ID=x\n" if clear == "not Uhiles" else "ID=x\nUHYLIANT_VERSION=2.1.54\n")
+    if owner:
+        lock.write_text(f"{os.getpid()}\n")
+    (tmp_path / "usr/bin").mkdir(parents=True)
+    for name, code in (("uhwg", clear), ("uhupgrade", tool)):
+        if code not in (None, "not Uhiles"):
+            code = code if isinstance(code, str) else f"exit {code}"
+            (tmp_path / "usr/bin" / name).write_text(f"#!/bin/sh\n{code}\n")
+            (tmp_path / "usr/bin" / name).chmod(0o755)
+    command = camera_lost.wipe_command("/tmp/uh-wipe.1").replace("sleep 5", "sleep 0")
+    for folder in ("/etc/uhyliant", "/etc/os-release", "/tmp/uh", "/usr/bin/uh"):
+        command = command.replace(folder, f"{tmp_path}{folder}")
+    subprocess.run(["sh", "-c", command], check=True, timeout=10)
+    until = time.monotonic() + 10
+    while time.monotonic() < until and not (answers.exists() and "done=" in answers.read_text()):
+        time.sleep(0.05)
+    assert " ".join(answers.read_text().split()) == says and key.exists() == kept

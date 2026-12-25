@@ -218,6 +218,7 @@ def build(rt):
         host_for=connections.control_host,
         prepare_again=lambda device_id: camera_prepare.again(device_id),
         touch=camera_touch,
+        station=lambda: camera_guard._me(),
         # The virtual camera's own test firmware, for it only (tools/virtual_camera/firmware.py).
         test_package=lambda host, ours=False: (
             virtual_camera_link.test_package(host, DATA / 'firmware-cache', ours=ours)
@@ -299,6 +300,20 @@ def build(rt):
             setup_check=route_discovery.setup_pending,
         )
 
+    # A camera with two copies of the firmware decides about a new one itself: followed until it has (camera_copies).
+    from camera_copies import CopiesWatch
+
+    camera_copies = CopiesWatch(
+        lambda device_id, host: camera_passwords.with_factory(host),
+        camera_shell,
+        connections.control_host,
+        # What is known is the flown camera's drone; about any other one this station knows nothing.
+        armed=lambda device_id: armed_or_unknown_in_flight() if device_id == d.activeId else None,
+        station=lambda: camera_guard._me(),  # its note on the camera, one file a station
+    )
+    camera_reflash.copies = camera_prepare.copies = camera_copies
+    camera_copies.changed.connect(camera_prepare.changed)
+
     camera_add = CameraAdd(
         d,
         camera_prepare,
@@ -317,6 +332,8 @@ def build(rt):
         log_path=DATA / 'camera-updates.log',
         times_path=DATA / 'camera-update-times.json',
     )
+    camera_add.copies = camera_copies
+    camera_copies.changed.connect(camera_add._update)
     transfer.camera_passwords = camera_passwords
     camera_passwords.changed.connect(transfer.changed)
     # The pilot's cloud account (owner 2026-12-21): the account, cameras and settings on every PC he signs in on.
@@ -608,6 +625,9 @@ def build(rt):
 
     connections.agent_path_age = agent_path_age
     camera_agent.pilot_name = lambda: account.displayName
+    camera_reflash.copies.follow = camera_agent.follow_trial
+    camera_features.copies_text = camera_reflash.copies.textFor
+    camera_reflash.copies.changed.connect(camera_features.changed)
     # The flight controller's data through the agent when it can (no SSH `cat` on the camera); SSH otherwise.
     fc_link.use_agent(camera_agent)
     from camera_lost import CameraLost
