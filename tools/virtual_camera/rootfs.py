@@ -52,6 +52,7 @@ CRSF_PORT = "/dev/ttyS4"  # Betaflight's CRSF receiver input (420000; console «
 POWER_FLAG = "/tmp/.vcam-power"
 RELOAD_FLAG = "/tmp/.majestic-reload"
 TEMP_FILE = "/etc/vcam/temp"
+COPIES = "/etc/vcam/copies"  # what uhupgrade's stand-in says of the two copies (camera.Copies writes it)
 DEVICES = ("null", "zero", "random", "urandom", "tty")
 # The fields and their order as on the owner's SSC30KQ (official 2.6.12.05-lite, 2026-12-07: a Buildroot build); only
 # the version and build are the virtual camera's own (the official build: only a state to flash Uhiles from).
@@ -81,8 +82,8 @@ PRETTY_NAME="Uhiles {version} (virtual SSC30KQ)"
 """.format(version=OWN_VERSION)
 
 
-def os_release(kind: str = OFFICIAL) -> str:
-    return OS_RELEASE_OURS if kind == OURS else OS_RELEASE
+def os_release(kind: str = OFFICIAL, version: str = OWN_VERSION) -> str:
+    return OS_RELEASE_OURS.replace(OWN_VERSION, version or OWN_VERSION) if kind == OURS else OS_RELEASE
 
 
 CLI = r"""#!/bin/sh
@@ -241,6 +242,32 @@ case "${{0##*/}}" in
 esac
 """
 
+UHUPGRADE = f"""#!/bin/sh
+# uhupgrade on the virtual camera (our firmware with two copies of itself, camera.Copies): the same words as the real one
+# (fpv-uhyliant-firmware, usr/bin/uhupgrade). The virtual camera program restarts it and decides about a trial start.
+C={COPIES}
+get() {{ sed -n "s/^$1=//p" $C 2>/dev/null; }}
+stop() {{ echo "uhu: error=$*"; exit 1; }}
+restart() {{ echo "uhu: done=$1"; echo "$2" > {POWER_FLAG}; exit 0; }}
+case "$1" in
+  status) cat $C; echo "up=$(($(/bin/busybox date +%s) - $(get started)))" ;;
+  sysupgrade)  # an older station: sysupgrade --archive=FILE …
+    for a in "$@"; do case "$a" in --archive=*) exec sh "$0" install "${{a#--archive=}}" ;; esac; done
+    stop package no archive ;;
+  install)
+    [ "$(get state)" != trial ] || stop trial the running copy is still on trial
+    if [ "$(get layout)" != ab ]; then
+      [ "$(get able)" = 0 ] || stop cannot "$(get why); nothing was written"
+      grep -q uhprobe=ok /proc/cmdline || restart probe probe
+      echo "uhu: step=settings percent=0"
+    fi
+    tar tzf "$2" >/dev/null 2>&1 || stop package not a package
+    for p in 0 50 100; do echo "uhu: step=write percent=$p"; sleep 1; done
+    restart reboot "copies $2" ;;
+  leave) [ "$(get state)" != trial ] || stop trial the running copy is still on trial; restart one-copy one-copy ;;
+esac
+"""
+
 SYSUPGRADE = f"""#!/bin/sh
 # sysupgrade on the virtual camera, like OpenIPC's own on the official builds since 2026-12 (the «split» NOR layout,
 # found on the owner's SSC30KQ on 2026-12-07): the whole package (--archive=<.tgz>) and -n (the overlay wiped); a
@@ -249,6 +276,7 @@ SYSUPGRADE = f"""#!/bin/sh
 # MAC stays).
 printf '\\033[1;33mOpenIPC System Updater v1.0.91\\033[0m\\n\\033[1;36m\\nVendor\\tsigmastar\\nSoC\\tssc30kq\\n'
 printf 'Model\\tssc30kq\\nKernel\\tvirtual\\nRootFS\\tvirtual camera\\033[0m\\n\\n'
+grep -q '^layout=ab' {COPIES} 2>/dev/null && exec /usr/bin/uhupgrade sysupgrade "$@"
 archive=; kernel=; rootfs=; wipe=0
 for a in "$@"; do
   case "$a" in

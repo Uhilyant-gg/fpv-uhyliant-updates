@@ -135,6 +135,37 @@ def test_a_copy_that_does_not_match_is_never_kept(tmp_path, session, why):
     assert list(tmp_path.iterdir()) == [], "no half copy stays"
 
 
+@pytest.mark.parametrize("full", ("before", "meanwhile"))
+def test_a_full_disk_is_said_with_the_room_the_copy_takes(tmp_path, monkeypatch, full):
+    import errno
+    from types import SimpleNamespace
+
+    read = []
+    session = Session()
+    get = session.get
+    session.get = lambda *a, **k: read.append(1) or get(*a, **k)
+    if full == "before":
+        monkeypatch.setattr(cfb.shutil, "disk_usage", lambda place: SimpleNamespace(free=5 * 1024 * 1024))
+    else:
+
+        def no_room(self, data):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(Path, "write_bytes", no_room)
+    with pytest.raises(cfb.BackupError) as error:
+        cfb.read_flash(session, tmp_path / "not there yet", "c1")
+    mb = 2 * sum(size for _, size, _ in cfb.partitions(MTD)) // (1024 * 1024) + 1
+    assert str(error.value) == f"на диску ПК бракує місця, потрібно {mb} МБ" and not error.value.again
+    assert bool(read) == (full == "meanwhile"), "nothing is read for nothing"
+
+
+def test_only_a_failed_read_is_worth_another_try(tmp_path):
+    for session, again in ((Session(broken="mtd3"), True), (Session(lie="mtd3"), True), (Session(table=""), False)):
+        with pytest.raises(cfb.BackupError) as error:
+            cfb.read_flash(session, tmp_path, "c1")
+        assert error.value.again == again
+
+
 # The owner's E3822A on Uhiles 2.1.43 (2026-12-22): «firmware» lies over kernel + rootfs + rootfs_data.
 UHILES = (
     "dev:    size   erasesize  name\n"
@@ -308,7 +339,7 @@ def reflash_with_copy(tmp_path, monkeypatch, root, camera_kw=None, broken=None, 
 def test_the_flash_from_scratch_saves_the_old_flash_before_anything_is_written(tmp_path, monkeypatch):
     root = tmp_path / "Копії камер"
     reflash, camera, order = reflash_with_copy(tmp_path, monkeypatch, root)
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     state = reflash.stateFor("c1")
     assert state["state"] == "done", state
     assert order[: len(SIZES)] == [f"read {d}" for d in SIZES], "the copy first"
@@ -320,7 +351,7 @@ def test_the_flash_from_scratch_saves_the_old_flash_before_anything_is_written(t
 
 def test_a_failed_copy_stops_the_flash_and_says_why(tmp_path, monkeypatch):
     reflash, camera, order = reflash_with_copy(tmp_path, monkeypatch, tmp_path / "Копії камер", broken="mtd3")
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and state.get("backup") is True
     assert "Копію флешки камери не збережено" in state["text"] and "нічого не записано" in state["text"]
@@ -328,7 +359,7 @@ def test_a_failed_copy_stops_the_flash_and_says_why(tmp_path, monkeypatch):
     assert not any(c.startswith("fw_setenv") for c in camera.ran), "U-Boot untouched too"
     # The person chose «Прошити без копії»: flashed without reading the flash.
     order.clear()
-    reflash.start("c1", False, True)
+    reflash.start("c1", False, True, ground=True)
     assert reflash.stateFor("c1")["state"] == "done" and not any(x.startswith("read ") for x in order)
 
 
@@ -337,6 +368,6 @@ def test_an_update_of_ours_makes_no_copy(tmp_path, monkeypatch):
 
     release = tof.OURS_RELEASE.replace("0.1.0-x", "0.2.0-y")
     reflash, camera, order = reflash_with_copy(tmp_path, monkeypatch, tmp_path / "Копії камер", release=release)
-    reflash.start("c1", True)
+    reflash.start("c1", True, ground=True)
     assert reflash.stateFor("c1")["state"] == "done"
     assert not any(x.startswith("read ") for x in order)

@@ -99,6 +99,63 @@ def test_the_settings_an_older_station_broke_are_mended():
     }
 
 
+# What a camera with two copies of the firmware adds (its own uhupgrade writes them; here only the names matter).
+TWO_COPIES_ENV = dict(
+    UHILES_ENV,
+    bootcmd="sf probe 0; run uh_pick; run uh_${uh_s}; run uh_${uh_o}; reset",
+    uh_was=UHILES_ENV["bootcmd"],
+    ethaddr="02:00:00:00:00:01",
+    uh_flash="token",
+    **{name: "x" for name in ("uh_ab", "uh_a", "uh_b", "uh_pat", "uh_pick", "uh_try", "uh_probe", "uh_noab", "uh_s")},
+)
+
+
+def two_copies_chip(env=None, lost=False, copy=None):
+    import gzip
+    import hashlib
+
+    env = nl.build_env({**TWO_COPIES_ENV, "uh_ab": "1", **(env or {})})
+    packed = gzip.compress(env)
+    head = f"UHCOPY1 {len(packed)} {hashlib.sha256(packed).hexdigest()}".encode().ljust(127) + b"\n"
+    chip = bytearray(b"\x22" * (16 * MIB))
+    chip[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE] = env if lost is False else lost
+    chip[0xFD0000:0xFE0000] = (head + packed if copy is None else copy).ljust(0x10000, b"\xff")
+    return bytes(chip)
+
+
+def test_a_chip_written_from_scratch_forgets_the_two_copies():
+    """A word left of them would answer for the next change: «uh_probe» without an answer = refused for good."""
+    kernel, rootfs = b"K" * UHILES_KERNEL, b"R" * 900_000
+    image = nl.compose_image(two_copies_chip(), kernel, rootfs, {"uh_id": "new"})
+    env = nl.env_in(image)
+    assert env == {**UHILES_ENV, "ethaddr": "02:00:00:00:00:01", "uh_flash": "token", "uh_id": "new"}
+    assert set(image[0x250000 + len(rootfs) :]) == {0xFF}, "the second copy and its records are gone"
+
+
+def test_lost_boot_settings_come_from_the_cameras_own_copy():
+    kernel, rootfs = b"K" * UHILES_KERNEL, b"R" * 900_000
+    blank = b"\xff" * nl.ENV_SIZE
+    built_in = nl.build_env(
+        {"bootargs": "LX_MEM=${memlx}", "bootcmd": "x", "kernsize": "0x200000"}
+    )  # U-Boot saved them
+    for lost in (blank, built_in):
+        chip = two_copies_chip(lost=lost)
+        assert nl.compose_image(chip, kernel, rootfs) == nl.compose_image(two_copies_chip(), kernel, rootfs)
+        assert nl.env_in(chip)["ethaddr"] == "02:00:00:00:00:01", "told from another camera by its MAC"
+    lost = two_copies_chip(lost=blank)
+    good = lost[0xFD0000:0xFE0000].rstrip(b"\xff")
+    for copy in (b"", good[:300], good[:200] + b"\0" + good[201:], good.replace(b"UHCOPY1", b"UHCOPY9")):
+        with pytest.raises(FlashError, match="прищепка"):
+            nl.compose_image(two_copies_chip(lost=blank, copy=copy), kernel, rootfs)
+
+
+def test_u_boot_reads_room_for_a_larger_kernel_of_a_later_update():
+    """An update over the network leaves «kernsize» as it is: one cut to today's kernel would cut the next one short."""
+    new = nl.boot_settings(UHILES_ENV, layout(kernel=0x1E0000))
+    assert (new["kernsize"], new["rootaddr"]) == ("0x200000", "0x230000")
+    assert nl.boot_settings(UHILES_ENV, layout(kernel=0x210000))["kernsize"] == "0x210000"
+
+
 def test_boot_settings_keep_the_cameras_memory_split():
     new = nl.boot_settings(ENV, layout())
     assert "LX_MEM=0x7f00000" in new["bootargs"] and "mma_heap=mma_heap_name0,miu=0,sz=0x1C00000" in new["bootargs"]
@@ -591,8 +648,10 @@ class ConsoleSession:
                 lines.append(f"{nl.LOAD_ADDR + off + i:08x}: " + " ".join(f"{b:02x}" for b in row))
             return "\n".join(lines)
         if cmd.startswith("setenv "):
-            name, value = cmd[7:].split(" ", 1)
+            name, _, value = cmd[7:].partition(" ")
             self.env[name] = value.strip("'")
+            if not value:
+                del self.env[name]
             return ""
         if cmd == "saveenv":
             self.saved = dict(self.env)
@@ -666,6 +725,13 @@ def test_console_flash_resets_only_after_the_settings_are_saved_and_read_back(tm
     wiz._backup_path, wiz._net, wiz._port = "x", ("192.168.1.10", "192.168.1.11"), port
     wiz._uart_flash()
     assert b"reset" in port.sent and "printenv bootcmd" in session.ran
+    two = {**TWO_COPIES_ENV, "uh_ab": "1"}  # a camera with two copies of the firmware: one again, not a word left
+    session = ConsoleSession(boot, two)
+    wiz = console_wizard(tmp_path, session)
+    wiz._env, wiz._backup_path, wiz._net, wiz._port = two, "x", ("192.168.1.10", "192.168.1.11"), Port()
+    wiz._uart_flash()
+    assert not [name for name in session.saved if nl.TWO_COPIES.fullmatch(name)]
+    assert session.saved["uh_flash"] == "token" and session.saved["bootcmd"] == UHILES_ENV["bootcmd"]
 
 
 def test_every_flashing_picture_is_there_and_packaged():

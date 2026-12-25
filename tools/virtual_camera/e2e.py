@@ -1663,6 +1663,10 @@ def step_update(t, c):
     run_ours_update(t, c.host, c.devices, c.prep, c.add, c.marks, c.shell, c.login, c.pump)
 
 
+def step_two_copies(t, c):
+    run_ours_two_copies(t, c)
+
+
 def step_lost(t, c):
     import camera_lost
 
@@ -3269,6 +3273,78 @@ def run_ours_update(t, host, devices, prep, add, marks, shell, login, pump):
         session.run(f"rm -f {camera_agent.CLAIM}")
 
 
+def run_ours_two_copies(t, c):
+    """10j. «Оновити» with two copies of the firmware (camera_copies): the camera is asked (one restart), the new one is
+    written beside the old one and starts on trial, «готово» only once the camera confirmed it; a new one without video
+    is given up by the camera itself and the flight stays free; a camera that cannot has today's update, said so."""
+    import camera_copies
+
+    def host_for(_device_id):
+        return c.devices.items[0].get("host") or c.host
+
+    watch = camera_copies.CopiesWatch(
+        lambda device_id, host: c.passwords.with_factory(host),
+        c.shell,
+        host_for,
+        armed=lambda device_id: False,
+        station=lambda: "0123456789abcdef",
+    )
+    said = []
+    c.reflash.copies = c.prep.copies = c.add.copies = watch
+    watch.changed.connect(c.add._update)
+    c.add.changed.connect(lambda: said.append((c.add.phase, c.reflash.stateFor(DEVICE_ID).get("text", ""))))
+
+    def update(*commands):
+        for command in commands:
+            t.admin.cmd(command)
+        said.clear()
+        c.prep.recheck_soon()
+        c.prep.check()
+        offered = c.prep.blockFor(DEVICE_ID)
+        c.add.update(DEVICE_ID)
+        c.add.confirm()
+        c.pump(lambda: c.add.phase in ("done", "failed"), 240)
+        return offered
+
+    t.log("10й. Дві копії прошивки: «Оновити», пробний старт, підтвердження")
+    boots = t.admin.state()["boots"]
+    offered = update("копії так", "копії версія 0.0-virtual")
+    t.check("стару версію запропоновано оновити", offered.get("state") == "update", offered)
+    now = t.admin.state()
+    t.check("«✓ Прошивку оновлено»", c.add.phase == "done", (c.add.phase, c.add.text, now["copies"], said[-12:]))
+    t.check(
+        "камера має дві копії, нову підтвердила сама; перезапусків два (питання завантажувачу й нова прошивка)",
+        now["copies"]["layout"] == "ab" and now["copies"]["state"] == "ok" and now["boots"] == boots + 2,
+        (now["copies"], boots, now["boots"]),
+    )
+    t.check("вікно показало перевірку нової прошивки", "trial" in [x[0] for x in said], said)
+    t.check("«ПЗ камери»: є запасна копія", watch.textFor(DEVICE_ID) == "є запасна копія", watch.textFor(DEVICE_ID))
+    t.check("політ дозволено", c.prep.blockFor(DEVICE_ID) == {}, c.prep.blockFor(DEVICE_ID))
+    t.check("ID і ключ станції лишились", now["cameraId"] == DEVICE_ID and now["authorizedKeys"] == 1, now)
+
+    t.log("10й. Нова прошивка без відео: камера сама повернулась на попередню")
+    update("копії версія 0.0-virtual", "копії погана")
+    now = t.admin.state()["copies"]
+    t.check(
+        "вікно каже, що камера працює на попередній прошивці",
+        c.add.phase == "failed" and "камера працює на попередній v0.0" in c.add.text and "немає відео" in c.add.text,
+        (c.add.phase, c.add.text, now),
+    )
+    c.prep.recheck_soon()
+    c.prep.check()
+    block = c.prep.blockFor(DEVICE_ID)
+    t.check("політ не заблоковано, оновити можна ще раз", not block.get("state") and block.get("update"), block)
+    c.add.close()
+
+    t.log("10й. Камера, що не може мати двох копій: оновлення, як досі")
+    update("копії ні", "копії версія 0.0-virtual")
+    now = t.admin.state()["copies"]
+    t.check("оновлено в єдину копію", c.add.phase == "done" and now["layout"] == "one", (c.add.phase, c.add.text, now))
+    t.check("станція сказала, що запасної копії не буде", camera_copies.TEXT["one-copy"] in [x[1] for x in said], said)
+    t.admin.cmd("копії вимк")
+    c.reflash.copies = c.prep.copies = c.add.copies = None
+
+
 # The two parts CI runs side by side, each on its own virtual camera (job «virtual-camera-e2e»), so that the longest job of
 # a pull request is half as long: «flight» = the video, the flight controller and the controls of one flight; «service» =
 # a minute without SSH logins, power off/on, the change of network, «Оновити», «Втрачено», the passwords. A step belongs to exactly one part; only what
@@ -3298,6 +3374,7 @@ PLAN = (
     ("meet", "service", step_meet),
     ("wireguard", "service", step_wireguard),
     ("update", "service", step_update),
+    ("two-copies", "service", step_two_copies),
     ("lost", "service", step_lost),
     ("stock", "service", step_stock),
     ("reset", "service", step_reset),

@@ -88,7 +88,7 @@ Item {
  function firmwareUpdate(deviceId) { return prepareBlock(deviceId).state === "update" }
  function updatingNow(deviceId) {
   return addKnown && deviceId !== "" && cameraAdd.updating && cameraAdd.deviceId === deviceId &&
-   ["confirm", "flash", "reboot", "prepare", "video", "claim", "reset", "adapter", "failed"].indexOf(cameraAdd.phase) >= 0
+   ["confirm", "flash", "reboot", "prepare", "video", "trial", "claim", "reset", "adapter", "failed"].indexOf(cameraAdd.phase) >= 0
  }
  function canFly(deviceId) { return !updater.updateRequired && cameraPresence(deviceId) === "online" && !prepareBlock(deviceId).state && canEnterFpv(deviceId) && connectionReady(deviceId) }
  // The kinds of connection in this camera's order («Авто» tries the first first; the ⚙ ↑↓ change it).

@@ -17,21 +17,55 @@ Nothing here waits on the GUI thread: the network steps run in a thread and are 
 
 from __future__ import annotations
 
+import secrets
 import threading
+import time
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
+import firmware_pin
 import mgrs
+from camera_copies import OWN_TOOL, UPDATING
 
-# The camera's own secrets of the group's network: its WireGuard key, the rendezvous token, the hub's config. Deleted,
-# flushed to the flash, «wiped» said; the link itself goes down 2 s later in the background (the answer gets back
-# first even over that link). A new key is made at the camera's next start (S02uhfirstboot): unknown to every hub.
-WIPE_COMMAND = (
-    "rm -f /etc/uhyliant/wg.key /etc/uhyliant/meet.token /etc/uhyliant/wg.conf && sync && echo wiped; "
-    "(sleep 2; /usr/bin/uhwg clear) </dev/null >/dev/null 2>&1 &"
-)
+# The camera's own secrets of the group's network: its WireGuard key, the rendezvous token, the hub's config. A new key is
+# made at the camera's next start (S02uhfirstboot): unknown to every hub.
+# The station reports when a wipe did not succeed: the camera writes its answers to WIPE_LOG.
+OWN_WG = "/usr/bin/uhwg"
+WIPE_LOG = "/tmp/uh-wipe"
+WIPE_KEYS = "/etc/uhyliant/wg.key /etc/uhyliant/meet.token /etc/uhyliant/wg.conf"
+WIPE_S = 90.0
+WIPE_POLL_S = 1.0
+
+
+def wipe_command(log: str) -> str:
+    left = f"ls {WIPE_KEYS} 2>/dev/null | grep -q ."
+    return (
+        f"rm -f {WIPE_LOG}.*; ( uh_r=0; ! {UPDATING} || uh_r=5; "
+        f"[ $uh_r = 5 ] || [ ! -x {OWN_TOOL} ] || {{ {OWN_TOOL} forget now >/dev/null 2>&1; uh_r=$?; }}; "
+        f"[ $uh_r != 5 ] || {{ echo done=5 >>{log}; exit; }}; "
+        f"rm -f {WIPE_KEYS}; sync; if [ $uh_r != 0 ] || {left}; then uh_r=4; echo key=stays; else echo key=gone; fi >>{log}; "
+        f"sleep 5; uh_c=0; if [ -x {OWN_WG} ]; then {OWN_WG} clear >/dev/null 2>&1; uh_c=$?; "
+        f"elif {firmware_pin.RELEASE_COMMAND} | grep -q ^UHYLIANT_VERSION; then uh_c=4; fi; "
+        f"! {left} || uh_r=4; [ $uh_r != 0 ] || case $uh_c in 0|5) uh_r=$uh_c;; *) uh_r=4;; esac; "
+        f"echo done=$uh_r >>{log} ) </dev/null >/dev/null 2>&1 & true"
+    )
+
+
+def wipe_verdict(said) -> str:
+    """WIPE_TEXT's word for what the camera wrote to its WIPE_LOG."""
+    words = dict(line.split("=", 1) for line in str(said or "").split() if "=" in line)
+    if "done" in words:
+        return {"0": "wiped", "5": "busy"}.get(words["done"], "stays")
+    return {"gone": "unsure", "stays": "stays"}.get(words.get("key", ""), "unknown")
+
+
+# «не вдалося» in the text = the archive card offers to try again.
 WIPE_TEXT = {
     "wiped": "ключ WireGuard на камері стерто",
+    "unsure": "ключ WireGuard на камері стерто, решту камера не підтвердила",
+    "stays": "не вдалося стерти з камери все, спробуйте ще раз",
+    "busy": "не вдалося стерти ключ: камера саме оновлює або перевіряє прошивку, спробуйте ще раз за кілька хвилин",
+    "unknown": "камера замовкла, не вдалося дізнатися, чи стерто ключ на ній",
     "unreachable": "камера не відповіла — ключ на ній не стерто",
 }
 
@@ -90,10 +124,13 @@ class CameraLost(QObject):
         wireguard=None,
         shell=None,
         host_for=None,
+        sleep=time.sleep,
+        clock=time.monotonic,
     ):
         super().__init__()
         # A login to the camera (our firmware: the station's key) and where it answers: the wipe on the camera.
         self._shell, self._host_for = shell, host_for
+        self._sleep, self._clock = sleep, clock
         self._devices, self._connections, self._group = devices, connections, group
         # The cameras' hidden passwords (camera_passwords, one per camera): the lost camera's own changes at once.
         self._passwords, self._recheck = passwords, recheck
@@ -168,10 +205,12 @@ class CameraLost(QObject):
     @Slot(str)
     def closeAccess(self, device_id):
         """From the archive card: try closing the access once more."""
+        closed = self._archive(device_id).get("access") == "closed"
         self._devices.update_archive_info(device_id, access="pending")
-        self._close_access(device_id)
+        self._close_access(device_id, closed)
 
-    def _close_access(self, device_id):
+    def _close_access(self, device_id, closed=False):
+        """closed: the hub forgot the camera at an earlier try, only the wipe is asked for again."""
         # The station stops listening for this camera's video at once.
         if self._connections is not None:
             self._connections.forget_push_port(device_id)
@@ -186,6 +225,8 @@ class CameraLost(QObject):
                     wg = self._group.remove_camera_wireguard(device_id)  # a member: the hub is the server's PC
             except Exception:  # noqa: BLE001 - said on the archive card, tried again from there
                 wg = "failed"
+            if closed and wg == "no-group":
+                wg = "closed"
             self._closed.emit(device_id, wg + ("|" + wipe if wipe else ""))
 
         if self._run_async:
@@ -203,12 +244,24 @@ class CameraLost(QObject):
             host = ""
         if not host:
             return "unreachable"
-        try:
-            with self._shell(host) as session:
-                code, out = session.run(WIPE_COMMAND)
-            return "wiped" if code == 0 and "wiped" in (out or "") else "unreachable"
-        except Exception:  # noqa: BLE001 - lost, off, out of reach: the hub forgets it anyway
-            return "unreachable"
+        log, started, said = f"{WIPE_LOG}.{secrets.token_hex(4)}", False, ""
+        until = self._clock() + WIPE_S
+        for _ in range(2):  # the link lost before a word: one more login
+            try:
+                with self._shell(host) as session:
+                    if not started:
+                        started = True  # the answer to it may be lost
+                        session.run(wipe_command(log))
+                    while "done=" not in said and self._clock() < until:
+                        self._sleep(WIPE_POLL_S)
+                        said = session.run(f"cat {log} 2>/dev/null")[1] or said
+                    if said and "done=" not in said:
+                        return "stays"  # it answers, and the wipe never came to its end
+            except Exception:  # noqa: BLE001 - lost, off, out of reach: the hub forgets it anyway
+                pass
+            if said or not started:
+                break
+        return wipe_verdict(said) if started else "unreachable"
 
     def _ours(self, device_id) -> bool:
         item = next((x for x in self._devices.items if x.get("id") == device_id), {})

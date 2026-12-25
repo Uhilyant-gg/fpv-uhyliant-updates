@@ -2,6 +2,14 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- TWO COPIES OF THE FIRMWARE: HOW IT IS TESTED ON A PC (2026-12-23). Firmware repo, workflow `two-copies`: the real `uhupgrade` under
+  busybox, the real boot script under U-Boot v2015.01 (sandbox), a chip that is one file. `tools/test_two_copies.py` = the loader's sectors,
+  refusals, an older station; `python3 -m two_copies` = the power goes at every erase and every write, the table is in the job's summary.
+  Station: `src/app/test_camera_copies.py`; virtual camera, console «копії так | ні | вимк», «копії версія 0.0-virtual», «копії погана», e2e step
+  «two-copies» (part service): asked, updated, confirmed; a new image without video; a camera that cannot.
+  NOT verified on a camera: the repaired way back to one copy, a cut during the change and during the way back, a start from the
+  loader's built-in settings, the station closed during a trial, an older station, the USB camera after the change. The list of the next
+  day on the bench is with the coordinator (`two-copies-with-tunnels.md`).
 - TESTS NEVER TOUCH THE PILOT'S FOLDERS EITHER (2026-12-25): with `UH_TEST_DATA` set (`real_data_guard.start`) the station takes
   Documents, Videos (`app_paths.user_folder`) and the pilot's settings (`app_paths.settings`, Windows' registry otherwise) from the
   test's temporary folder; the guard refuses «FPV Uhyliant» in the real Documents and Videos. New code asks `app_paths`, never
