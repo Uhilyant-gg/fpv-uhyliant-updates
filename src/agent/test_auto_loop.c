@@ -26,10 +26,11 @@ static void fresh(int kbps) {
     au_fail_k = au_fail_last_k = au_fail_hold = au_ep_steps = 0;
     au_since_fail = AU_FAIL_MEMORY;
     th_back = th_main = 0;
-    th_big = th_big_raw = th_share = th_cap = 0;
+    th_big = th_big_raw = th_cap = 0;
     th_big_heard_ms = -1;
     th_big_since_ms = 0;
-    pip_cap_ok = pip_auto = pip_full = 0;
+    pip_cap_ok = pip_auto = pip_full = pip_low = 0;
+    mc_on = mc_kbps = 0;
     au_high_was = au_raise = au_raise_from = 0;
     au_start(kbps, 30, W, H);
     au_kbps = kbps;
@@ -385,39 +386,136 @@ static void test_restart_waits_for_the_first_picture(void) {
     th_level = TH_LEVEL_TOP;
 }
 
-/* The two cameras in one channel (bench 2.1.51 on E3822A: limit 2, camera 2 took it whole; owner 2026-12-24: the camera on
- * the full screen first). 360 = a 256x192 thermal, 3037 = a 720x576 grabber. */
-static void test_the_channel_is_shared(void) {
-    static const struct { int ch, big, full, two; } T[] = {
-        {1000, 0, 3037, 64}, {2000, 0, 3037, 500}, {12000, 0, 3037, 3000}, {12000, 0, 360, 360}, {2000, 0, 360, 360},
-        {1000, 1, 3037, 500}, {2000, 1, 3037, 1400}, {12000, 1, 3037, 3037}, {12000, 1, 360, 360}, {2000, 1, 360, 360},
-        {1000, 1, 360, 360}, {100, 0, 3037, 64}, {100, 1, 3037, 64}, {1300, 0, 3037, 100}, {1299, 0, 3037, 64}};
-    int ok = 1;
-    for (int i = 0; i < (int)(sizeof T / sizeof T[0]); i++) ok &= th_split(T[i].ch, T[i].big, T[i].full) == T[i].two;
-    CHECK("camera 2's part at the limits 1, 2, 12, small and big, thermal and grabber", ok);
-    ok = 1;
-    for (int full = 100; full <= 6144; full += 37)
-        for (int ch = 200; ch <= 12288; ch += 64)
-            for (int big = 0; big < 2; big++) {
-                int two = th_split(ch, big, full), one = ch - two;
-                ok &= two >= TH_LEAST && (two <= full || two == TH_LEAST) && one > 0;
-                if (big) ok &= one >= (ch / 2 < 600 ? ch / 2 : 600);
-                else if (two > TH_LEAST) ok &= one >= 1200 && two * 4 <= ch;
-                ok &= th_split(ch + 64, big, full) >= two;
-            }
-    CHECK("any channel: both go on, the small one keeps its least, a wider channel never means less", ok);
-    CHECK("an older firmware: the highest level that fits, never its pause", th_fit(500, 1229) == 1 &&
-          th_fit(700, 1229) == 2 && th_fit(1229, 1229) == 3 && th_fit(64, 6144) == 1);
+/* A link of `room` kbit/s for both cameras: over it the station sees losses. One second of it, n times. */
+static void link_of(int room, int n) {
+    for (int i = 0; i < n; i++) figures(au_kbps + mc_kbps > room ? 500 : 0, 20, 0);
+}
+
+/* Camera 1 on an «Авто» of low1…high1, camera 2 on one of low2…high2 (what its picture can use already in high2). */
+static void both(int low1, int high1, int low2, int high2) {
+    fresh(high1);
+    lim_min_k = low1; lim_max_k = au_high_was = high1; th_level = TH_LEVEL_TOP;
+    usb_th_on = pip_auto = pip_cap_ok = 1;
+    pip_low = low2; pip_full = high2;
+    mc_start(pip_full, 1);
+    mc_on = 1;
+}
+
+/* Owner 2026-12-25: each camera keeps the limits of the «Авто» it is on, no channel shared by one limit. */
+static void test_each_camera_its_own_limits(void) {
+    static const int T[][4] = {{100, 300, 100, 200}, {100, 300, 100, 300}, {100, 200, 100, 300}, {100, 1024, 100, 1024},
+                               {100, 2048, 100, 1229}, {100, 12288, 100, 3037}, {100, 6144, 100, 350}};
+    for (int i = 0; i < (int)(sizeof T / sizeof T[0]); i++)
+        for (int big = 0; big < 2; big++) {
+            both(T[i][0], T[i][1], T[i][2], T[i][3]);
+            th_big = big;
+            int over = 0;
+            for (int n = 0; n < 60; n++) { link_of(99999, 1); over |= au_kbps > T[i][1] || mc_kbps > T[i][3]; }
+            CHECK("a good link: both at their own highest, never over it", !over && au_kbps == T[i][1] && mc_kbps == T[i][3]);
+        }
+    both(100, 300, 100, 200);
+    CHECK("camera 2 on 0,1–0,2 starts inside its limits, not at the 64 floor", mc_kbps == 200);
+    both(100, 6144, 100, 3037);
+    au_kbps = 2048;
+    clean(5);
+    CHECK("the main video still climbing: camera 2 waits", mc_kbps == MC_START);
+}
+
+static void test_a_weak_link_the_small_one_first(void) {
+    for (int big = 0; big < 2; big++) {
+        both(100, 2048, 100, 1229);
+        link_of(99999, 40);
+        th_big = big;
+        int order = 1, i;
+        for (i = 0; i < 120; i++) {  /* a link that carries nothing: all the way down */
+            link_of(0, 1);
+            if (!big && au_kbps < 2048 && mc_kbps > 100) order = 0;
+            if (big && mc_kbps < 1229 && au_kbps > 100) order = 0;
+            if (mc_kbps < 100 && au_kbps > 100) order = 0;
+            if (mc_kbps < TH_LEAST || au_kbps < 100) order = 0;
+        }
+        CHECK(big ? "camera 2 big: the main video down to its lowest first, then camera 2"
+                  : "camera 2 small: down to its lowest first, then the main video", order);
+        CHECK("both lowest do not fit: camera 2 at its least, never none", mc_kbps == TH_LEAST && au_kbps == 100);
+    }
+    both(100, 300, 100, 200);
+    link_of(99999, 30);
+    link_of(420, 60);
+    CHECK("0,3 / 0,2 on a link of 0,42: the main video whole, camera 2 gives", au_kbps == 300 && mc_kbps >= 100 && mc_kbps < 200);
+    link_of(220, 60);
+    CHECK("…on 0,22: camera 2 at its lowest, not at the floor", mc_kbps == 100 && au_kbps < 300 && au_kbps >= 100);
+    link_of(99999, 300);
+    CHECK("…a good link again: both back at their highest", au_kbps == 300 && mc_kbps == 200);
+    both(100, 6144, 100, 3037);
+    link_of(99999, 60);
+    int bad = 0;
+    for (int i = 0; i < 600; i++) { bad += au_kbps + mc_kbps > 7000; link_of(7000, 1); }
+    CHECK("a link short by a little: the main video stays whole, few lossy seconds in 10 minutes",
+          au_kbps == 6144 && bad < 30);
+}
+
+static void test_the_swap_moves_what_the_link_carries(void) {
+    both(100, 6144, 100, 3037);
+    au_kbps = 3000; mc_kbps = 100;
+    th_big = 1;
+    th_swapped(W, H);
+    CHECK("camera 2 on the full screen: it gets the rate, the main video keeps its lowest", mc_kbps == 3000 && au_kbps == 100);
+    clean(20);
+    CHECK("…and what is over goes to it first", mc_kbps == 3037);
+    th_big = 0;
+    int sum = au_kbps + mc_kbps;
+    th_swapped(W, H);
+    CHECK("back: the main video gets it, camera 2 its lowest, the sum the same", mc_kbps == 100 && au_kbps + mc_kbps == sum);
+    both(100, 300, 100, 200);
+    link_of(99999, 30);
+    th_big = 1;
+    th_swapped(W, H);
+    CHECK("a good link: a swap changes nothing", au_kbps == 300 && mc_kbps == 200);
+    both(100, 6144, 100, 3037);
+    au_on = 0;
+    th_big = 1;
+    th_swapped(W, H);
+    CHECK("the main video on a step by hand: whole after a swap", au_kbps == 6144 && mc_kbps == MC_START);
+}
+
+static void test_both_after_an_outage(void) {
+    for (int big = 0; big < 2; big++) {
+        both(100, 4096, 100, 3037);
+        th_big = big;
+        clean(40);
+        for (int i = 0; i < 20; i++) figures(0, 20, 1);
+        CHECK("no video for 20 s: camera 2 has given way", big ? au_kbps < 4096 : mc_kbps <= 100);
+        clean(20);
+        CHECK("20 clean seconds later both are back", au_kbps == 4096 && mc_kbps == 3037);
+    }
+}
+
+/* A firmware without «cap» (Uhiles up to 2.1.51): the same order by its levels; 0 may be its pause. */
+static void test_an_older_firmware_by_levels(void) {
+    CHECK("the highest level that fits, never its pause", th_fit(500, 1229) == 1 && th_fit(700, 1229) == 2 &&
+          th_fit(1229, 1229) == 3 && th_fit(64, 6144) == 1);
+    for (int big = 0; big < 2; big++) {
+        fresh(2048);
+        usb_th_on = pip_auto = 1; pip_full = 1229; th_big = big; th_level = TH_LEVEL_TOP;
+        int order = 1;
+        for (int i = 0; i < 90; i++) {
+            figures(500, 20, 0);
+            if (th_level < (big ? TH_LEVEL_TOP : 1) && au_kbps > lim_min_k) order = 0;
+            if (!big && au_kbps < 2048 && th_level > 1) order = 0;
+        }
+        CHECK("an older firmware: the small one first, its last level only with the main video at its lowest",
+              order && th_level == 0 && au_kbps == lim_min_k);
+    }
 }
 
 static void test_the_cap_moves_calmly(void) {
-    CHECK("lower: at once", th_cap_next(500, 1400, 0, 3037, 0) == 500);
+    CHECK("lower: at once", th_cap_next(500, 1400, 1, 3037, 0) == 500);
     CHECK("the first word: as it is", th_cap_next(500, 0, 0, 3037, 0) == 500);
-    CHECK("higher: only into the room left", th_cap_next(1400, 500, 500, 3037, 0) == 500 &&
-          th_cap_next(1400, 500, 900, 3037, 0) == 900 && th_cap_next(1400, 500, 1400, 3037, 0) == 1400);
+    CHECK("higher: only after the main video has lowered", th_cap_next(1400, 500, 1, 3037, 1) == 500 &&
+          th_cap_next(1400, 500, 0, 3037, 0) == 1400);
     CHECK("a trifle higher: only when it is said again anyway, or it is all it can use",
-          th_cap_next(550, 500, 2000, 3037, 0) == 500 && th_cap_next(550, 500, 2000, 3037, 1) == 550 &&
-          th_cap_next(360, 350, 2000, 360, 0) == 360);
+          th_cap_next(550, 500, 0, 3037, 0) == 500 && th_cap_next(550, 500, 0, 3037, 1) == 550 &&
+          th_cap_next(360, 350, 0, 360, 0) == 360);
 }
 
 static void test_which_camera_is_big(void) {
@@ -436,33 +534,13 @@ static void test_which_camera_is_big(void) {
     CHECK("silent longer: the main camera is first again", !th_big);
 }
 
-static void test_the_small_one_gives_way_first(void) {
+static void test_a_step_by_hand_of_a_big_camera_two(void) {
     fresh(4096);
-    usb_th_on = 1; th_level = TH_LEVEL_TOP; pip_auto = pip_cap_ok = 1; pip_full = 3037; th_share = 500;
-    clean(12);
-    int before = au_kbps;
-    for (int i = 0; i < 4; i++) figures(500, 20, 0);
-    CHECK("camera 2 small: it gives way, the main video stays", th_level == 2 && au_kbps == before);
-    fresh(1024);
-    th_level = TH_LEVEL_TOP; pip_auto = pip_cap_ok = 1; pip_full = 3037; th_share = TH_LEAST;
-    clean(12);
-    int start = au_kbps;
-    for (int i = 0; i < 4; i++) figures(500, 20, 0);
-    CHECK("camera 2 at its least already: no empty steps, the main video steps down at once",
-          th_level == TH_LEVEL_TOP && au_kbps < start);
-    fresh(4096);
-    th_level = TH_LEVEL_TOP; pip_auto = pip_cap_ok = 1; pip_full = 3037; th_share = 3037; th_big = 1;
-    clean(12);
-    for (int i = 0; i < 4; i++) figures(500, 20, 0);
-    CHECK("camera 2 big: the channel steps down, camera 2 keeps all it can use",
-          th_level == TH_LEVEL_TOP && au_kbps < 4096 && th_split(au_kbps, 1, 2000) == 2000);
-    fresh(4096);
-    pip_auto = 0; th_big = 1; pip_full = 2560; th_level = TH_LEVEL_TOP;
+    usb_th_on = 1; th_big = 1; pip_full = 2560; th_level = TH_LEVEL_TOP;
     for (int i = 0; i < 10; i++) figures(500, 20, 0);
     CHECK("camera 2 big on a step by hand: it stays while the main video has something to give", th_level == TH_LEVEL_TOP);
     for (int i = 0; i < 60; i++) figures(500, 20, 0);
     CHECK("…and only then goes to its least", au_kbps == lim_min_k && th_level == 0);
-    usb_th_on = 0; th_level = TH_LEVEL_TOP;
     fresh(4096);
 }
 
@@ -473,6 +551,7 @@ static void mc(int loss100, int ping, int n) {
 
 static void test_camera_two_beside_a_step_by_hand(void) {
     fresh(2048);
+    au_on = 0;
     mc_start(3037, 1);
     CHECK("it starts low", mc_kbps == MC_START);
     mc(0, 20, 30);
@@ -556,10 +635,20 @@ int main(void) {
     test_middle_band_keeps_the_count();
     test_numbered_seconds_once_each();
     test_restart_waits_for_the_first_picture();
-    test_the_channel_is_shared();
+    test_each_camera_its_own_limits();
+    usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
+    test_a_weak_link_the_small_one_first();
+    usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
+    test_the_swap_moves_what_the_link_carries();
+    usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
+    test_both_after_an_outage();
+    usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
+    test_an_older_firmware_by_levels();
+    usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
     test_the_cap_moves_calmly();
     test_which_camera_is_big();
-    test_the_small_one_gives_way_first();
+    test_a_step_by_hand_of_a_big_camera_two();
+    usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
     test_camera_two_beside_a_step_by_hand();
     test_a_raised_limit_climbs_quickly();
     remove(au_good_path);

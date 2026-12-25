@@ -98,12 +98,12 @@ def test_the_row_menu_says_the_cameras_own_figures():
     while camera 2 had the whole channel)."""
     pip, main = Pip(), Main()
     rt = sp.SecondPresets(pip, main)
-    assert rt.autoShare["text"].startswith("до 0,4 Мбіт/с") and "поступається першою" in rt.autoShare["text"]
+    assert rt.autoShare["text"] == "до 0,4 Мбіт/с · поступається першою", "its own limit: nothing said of a shared one"
     pip._state.update(slow="", cap=500, full=3037, stream={"on": True, "kbps": 500})
     assert rt.autoShare == {"kbps": 500, "paused": False, "text": "зараз 0,5 Мбіт/с · поступається першою"}
     assert rt.autoRows[0]["details"].endswith(rt.autoShare["text"])
     pip._state["stream"]["kbps"] = 64
-    assert "5 к/с" in rt.autoShare["text"] and "пауза" not in rt.autoShare["text"]
+    assert rt.autoShare["text"] == "мінімум, 5 к/с — каналу замало"
     del pip._state["slow"]
     pip._state["stream"]["paused"] = True
     assert rt.autoShare["paused"] and "пауза" in rt.autoShare["text"], "a firmware up to 2.1.50"

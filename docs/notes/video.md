@@ -74,24 +74,32 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   Another monitor: camera 1 moved out stays full size with the OSD (FrameMirror into an output of the composite; the whole picture,
   without that window's zoom and target frame); other windows moved out are not in it.
   The flight controller's own OSD may show coordinates if set so there: the station cannot take them out of the picture.
-- ONE CHANNEL FOR TWO CAMERAS (owner 2026-12-24: «пріоритет має та камера, яка відкрита на ввесь екран, для маленького вікончка
-  потрібно менше бітрейту»; NOTHING of it measured on the drone). Firmware draft: https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/91. «Авто»'s rate is the channel: both pictures and the spares fit in it.
-  - Shares (uhagent.c `th_split`): camera 1 big: camera 2 gets min(what it can use, ¼, all over 1200 kbit/s). Camera 2 big: camera 1
-    gets 600 kbit/s or half of a smaller channel, camera 2 the rest up to what it can use (`full`: a 256x192 thermal ≈ 0,36 Mbit/s,
-    a 720x576 grabber ≈ 3). At its least camera 2 goes on at 64 kbit/s, 5 fps.
-  - Which one is big: bit 3 of the video flags of the pilot's status request (`Main.qml` cameraTwoBig → `second_presets.setBig`),
-    counts after 1 s, forgotten 3 s after the last one, never saved. A swap moves bitrates only: the one that gives lowers first, the
-    other rises 0,5 s later; no encoder is opened anew.
-  - The firmware takes `cap=N` beside `level=` (`/api/v1/pip`; unsaved, «Авто» only, gone after 15 s or by a `level=` without it) and
-    says `cap` and `full`. No `cap` in its answer (Uhiles up to 2.1.51): the nearest of the levels, coarser.
-  - A step by hand is whole. Main by hand + camera 2 «Авто»: camera 2 starts at 300, ×1,25 every 2 clean seconds (≈20 s to 3 Mbit/s),
-    halves at EVERY bad second, the first one too; a rate that failed for over 3 s waits 30 s, then twice as long.
-  - The bar, the menu and the black box get the main video's real rate (without camera 2's part); the menu of camera 2 shows its figure.
-  - A lower limit («Авто 2» 1,2) no longer forgets the rate proven before; a raised one climbs ×1,25 a second up to it, and steps back
-    at the first bad second (losses, ping or uneven arrival).
-  - NOT claimed: camera 2 at 5–17 fps after a power-on at limit 12 is another matter (the processor), not fixed by this.
-  Bench: limits 1, 2, 12; by hand 1,9 and 6; «Авто 2» → «Авто 1»; one power-on; the swap both ways on «Авто» at 2 and 12; what a
-  720x576 picture really takes at 64 kbit/s, 5 fps.
+- EACH CAMERA KEEPS ITS OWN «АВТО»'S LIMITS (owner 2026-12-25: «не має бути Авто 1 спільне для двох камер, тоді для чого взагалі
+  обирати авто 2 для другої камери?»; for 2.1.54, NOTHING of it verified on the drone). Replaces «ONE CHANNEL FOR TWO CAMERAS» of
+  2026-12-24 (`th_split`: «Авто»'s rate was both pictures and the spares, the small camera at most ¼), which 2.1.52 and 2.1.53 have.
+  - Good link: both at their own highest, so 0,3 + 0,2 = 0,5 may go out. Either camera on either «Авто». Camera 2 takes no more than
+    its picture can use (`full` of `/api/v1/pip`: a 256x192 thermal ≈ 0,36 Mbit/s, a 720x576 grabber ≈ 3).
+  - Spares («Захист від втрат»): only camera 1 has them (RTP type 99 is never protected), and they stay inside camera 1's limit.
+  - Weak link (losses, ping, uneven arrival): the small camera gives first, half at every bad second down to its own lowest, then
+    the big one steps down to its own. Only with both at their lowest for over 3 bad seconds camera 2 goes to 64 kbit/s, 5 fps. Never
+    paused. Back: 64 → its lowest, then the big one up to its highest, then the small one. So on a link that never lets the
+    big one reach its highest the small one stays at its lowest: lower the big one's limit to give it more.
+  - A rate of camera 2 that fails twice within 10 clean seconds waits 30 s, then twice as long, up to 240 (before, a link short by a
+    little made it jump up and down every 2 s, also beside a step by hand).
+  - Swap: the new big one gets what both had, up to its highest, the other the rest; the one that gives lowers first, the other
+    rises 0,5 s later. Which one is big: bit 3 of the video flags of the pilot's status request (`Main.qml` cameraTwoBig → `second_presets.setBig`), counts
+    after 1 s, forgotten 3 s after the last one, never saved. No encoder is opened anew.
+  - No new field: camera 1's limits come in the presets table, camera 2's (`amin` / `amax`) are in `/api/v1/pip`, the agent reads
+    them there. An older station works as before. Firmware without `cap` (Uhiles up to 2.1.51): the same order by its levels (all,
+    half, a quarter, the least). A new station with an older agent: the old sharing until the camera is updated.
+  - A step by hand is whole. Main by hand + camera 2 «Авто»: camera 2 starts at 300 (inside its limits), ×1,25 every 2 clean seconds.
+  - Camera 2's frames are the firmware's (`uh_usb_stream_cap`): 5 at 64 kbit/s, at most 15 under 200, all of the device from 200 on.
+    So 0,1–0,2 is 15–25 fps; it was at 5 because the old sharing gave it 64.
+  - F12, 158 kbit/s came of 64 asked: cause NOT PROVEN, by reading only. It is counted right (RTP type 99 apart). At 5 fps the
+    firmware opens the encoder for 25 fps and tells it 64×25/5 = 320 kbit/s, right for ordinary frames, but asks a whole picture every
+    2 s (every 10 frames) where the encoder counts on one in 25: up to 2,5 times the whole pictures, not taken off the rate. To
+    prove: `kbpsReal` of `/api/v1/pip` at the floor beside a build with `UH_USB_KEY_US` 5 s. At 0,1–0,2 the asked rate is no longer the floor.
+  - Kept: a lower limit («Авто 2» 1,2) does not forget the main video's rate proven before; a raised one climbs ×1,25 a second.
 - PRESET FAULTS OF THE 2.1.51 BENCH (2026-12-24; NOTHING of it verified on the drone). «Захист від втрат» of «Авто 2» is its own
   (was «Авто 1»'s). Camera 2's choice made while another request is on its way goes with that one's answer (the last one wins); one
   without an answer goes again after 2 s; a refused one does not. «Відеопотоки»: typed numbers stay while the station's data
@@ -668,7 +676,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   1,2 · 2,5 · 4 · 6 Мбіт/с» (main: keys 2…8, keys 9/0 free for own presets, LADDER_VERSION 3; camera 2: second_presets.py,
   each step with that device's own frames/picture, mirrors uh_usbdev.c). Camera 2 «Авто» keeps its frames (smooth over
   sharp): bitrate down, then a smaller picture, then pause; both «Авто» share the link, camera 2 yields first
-  (on the camera th_split, th_level). No overload warning (owner correction 2026-12-16). Firmware fw#65
+  (on the camera mc_second, th_level). No overload warning (owner correction 2026-12-16). Firmware fw#65
   (k100…k6144, "ladder":true) — older firmware gets its nearest min/bal/max. Camera 2 is BLUE (badge, row, chart
   lines); each row shows its own ping (camera 2 = ping + its jitter beyond the main video's), loss shown when ≥3 %;
   the pulse's big number is gone (graph only); «Зв’язок» has a «Швидкість» chart, all three with camera 2's line.
