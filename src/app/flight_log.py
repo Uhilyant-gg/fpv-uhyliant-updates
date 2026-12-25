@@ -423,8 +423,10 @@ class BlackBoxRuntime(QObject):
         after_flight=None,
         run_async=True,
         show_file=None,
+        link_tape=None,
     ):
         super().__init__()
+        self._link_tape = link_tape  # link_recorder.FlightTape on a test day, None as a rule
         # The full flight recorder (flight_recorder): recorder_sample(slow) -> dict, 10×/s; after_flight(folder,
         # header) runs in a thread once the flight is written (the camera's own logs).
         self._recorder_sample = recorder_sample
@@ -733,6 +735,8 @@ class BlackBoxRuntime(QObject):
                     self.record()
                 except OSError:
                     pass
+            if self._link_tape is not None:
+                self._link_tape.start(self._log.folder)
 
     @Slot()
     def record(self):
@@ -753,6 +757,8 @@ class BlackBoxRuntime(QObject):
             flight_recorder.event("recorder-error", f"{type(error).__name__}: {error}")
         if slow:
             self._slow = {k: v for k, v in values.items() if k in _SLOW_KEYS}
+            if self._link_tape is not None:
+                self._link_tape.slow(values)
         if lag is not None:
             values["guiLagMs"] = round(lag) if lag >= 20 else 0
             self._lag_max = max(self._lag_max, lag)
@@ -764,6 +770,8 @@ class BlackBoxRuntime(QObject):
         self._timer.stop()
         self._fast.stop()
         recorded = flight_recorder.stop() if flight_recorder.recording() else {}
+        if self._link_tape is not None:
+            self._link_tape.stop()
         log, self._log = self._log, None
         try:
             summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"))

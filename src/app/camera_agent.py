@@ -547,6 +547,7 @@ class CameraAgent(QObject):
         # seq -> (asked at by time.perf_counter, frames sent by then, the path asked). Not time.monotonic: on Windows
         # (Python 3.11) it steps by 15.6 ms, the delay read 0 or 16 ms and the agent moved paths on that noise.
         self._pings: dict[int, tuple] = {}
+        self.tape = None  # link_recorder's recording of a test day (off as a rule)
         self._rtt_ms = None
         # The paths to the camera the agent answered on (or called the station from): host -> {"rtt": [ms...],
         # "at": last answer, "hello": last call}; owner 2026-12-11, «завжди відновлюватись»: whichever works, quickest.
@@ -2818,6 +2819,9 @@ class CameraAgent(QObject):
             sock.sendto(frame, (host, UDP_PORT))
             with self._ctl_lock:
                 self._sent_count += 1
+            tape = self.tape
+            if tape is not None:
+                tape.control(seq)
         except (OSError, ValueError) as error:
             control_log.warn("control-send", "control frame not sent", error)
         self._copy = (sock, host, frame)
@@ -3010,6 +3014,8 @@ class CameraAgent(QObject):
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             self._status = status
             self._status_at = time.monotonic()
+            if self.tape is not None and asked is not None:
+                self.tape.status(at, sent, status)
             if self._off_seq and status["seq"] >= self._off_seq and not status.get("control"):
                 self._off_done()
             self._start_lost = False  # the key in use works: no agent of ours is lost

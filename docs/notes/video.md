@@ -2,6 +2,14 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- A REAL LINK IS RECORDED FOR THE «АВТО» BENCH (2026-12-25; NOT on the camera, NOT through the tunnel, NOT on Starlink; OFF as a
+  rule, no UI). `UH_LINK_RECORD=1` before the station starts: `link_recorder.py` writes `link.jsonl.gz` into the flight's folder,
+  `tools/link_trace.py` says what the link did and makes the «uhlink 1» traces of `tools/auto_bench`. Send times come from
+  Waybeam's «sidecar» (UDP 5602), the agent is unchanged; the age of a command is measured by clock exchanges every 20 ms, because
+  the agent's `ageMs` counts from the last command's ARRIVAL and hides a queue. Whatever hangs on the relay's `tape` only puts a
+  tuple into a deque. Found with it: today's «Авто» is unstable on a shared drop-oldest queue (LTE): of 12 seeds 6 gave a command
+  age p95 of 229–269 ms, 6 of 649–789; compare at least 12 seeds and the whole spread, never one run. What is
+  recorded, sizes, the smallest agent change: `docs/LINK_RECORD_UA.md`; the day: `docs/STARLINK_DAY_PLAN_UA.md`.
 - THE SPARE RECORDER RUNS IN A PROCESS OF ITS OWN, QT'S RECORDER IS GONE (2026-12-25, for 2.1.54; NOT flown, NOT on the drone).
   Up to 2.1.53 a record whose encoder failed went on in Qt's recorder inside the station, and that one can crash its process
   (CI job 159766229047, exit −11; «The crash» below): the end of the controls. Now (`dvr_spare.py` in the station, `recorder_helper.py` in the helper):
