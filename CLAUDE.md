@@ -29,7 +29,8 @@ notes file of the task (index below), never all of them.
   (formatting, the tests of what was touched, the real camera agent in this PC's Linux). The full suite runs in CI only.
 - Controls, camera agent, network, cloud, updates: before the merge somebody who did not write it reviews it (agent `reviewer`). CI does
   not let such a change through without the mark. Texts and looks go without it.
-- Finished = `gh pr ready`, then `gh pr merge --auto --squash`: GitHub merges by itself when all is green. No waiting in a loop.
+- Finished = `python tools/ci/pr_gate.py go N`: GitHub merges by itself when all is green. Never `gh pr ready` or `gh pr merge` by hand, no
+  waiting in a loop. A branch is updated from main only when they conflict.
 - **Main is red = only its repair is merged** (label `fix-main`); everything else waits by itself. The Windows full suite runs on main only,
   after the merge: look at it once; red after your change = repairing it is your next step.
 

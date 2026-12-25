@@ -37,10 +37,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   Copilot review had been empty since #500 («insufficient remaining quota»); main red for almost 4 h in the night of 24.12 while three
   others were merged. Now:
   · DRAFT: only `linux-tests`, and its last job is called `draft-check`: no green `verify` on a draft's commit, so nothing can be merged on
-    it. «Ready for review» starts the full run.
+    it. «Ready for review» starts the full run. A run by hand on a branch ends as `branch-check` for the same reason.
+  · THE WAY TO MAIN: `pr_gate.py go N` (both rules, then ready + GitHub's automatic merge). It refuses a draft whose commit has an old green
+    `verify`: the new one appears only at the run's end, and until then GitHub would merge on the old one.
+  · `packaged-first-run` is not a required check (a path filter: a change of notes has none), so `verify` waits for it and is red with it.
   · REVIEW: controls, camera agent, network, cloud, updates (RISKY in `tools/ci/pr_gate.py`) need the line «Незалежна перевірка: …» in
     the pull request, written by `pr_gate.py reviewed N` after the agent `reviewer`. It is a fingerprint of the risky part (git patch-id): a new
-    commit there asks again, a merge of main does not. A reminder, not a proof: whoever edits the pull request can write it.
+    commit there asks again, even a changed indentation; a merge of main does not. A reminder, not a proof: whoever edits the pull request can write it.
   · RED MAIN: the last step of `verify` is red while main's last finished verify is red, except with the label `fix-main`.
     `main-recovered.yml` checks the waiting ones again when main is green. No answer from GitHub = a warning, not a stop.
   · `python tools/check_touched.py`: ruff, the tests that name a changed file, and for the agent all seven files with the real agent in WSL
