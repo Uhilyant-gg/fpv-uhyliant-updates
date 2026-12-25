@@ -4,6 +4,7 @@ import json
 import sys
 import threading
 from functools import partial
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,6 +13,7 @@ import dvr_own
 import dvr_runtime
 import dvr_spare
 import own_encoder
+import recorder_helper
 from test_dvr_own import app, caught_up, fly, make, numbers, until  # noqa: F401 - make: the fixture
 
 FIRST = "FPV_2026-12-24_12-00-00.mp4"
@@ -146,3 +148,29 @@ def test_a_helper_that_died_while_it_stood_ready_is_replaced(standby):
 
 def test_this_is_the_way_the_station_records():
     assert not dvr_runtime.OWN_RECORDER
+
+
+def test_a_waiting_helper_is_not_behind_every_program(monkeypatch):
+    """Lowered in the ordinary class it never ran on a full PC: no encoder was tried and REC wrote no file."""
+    lowered = []
+    monkeypatch.setattr(recorder_helper, "lower_this_thread", lambda: lowered.append(True))
+
+    class Closed:
+        def readinto(self, view):
+            return 0
+
+    recorder_helper.Helper(Closed(), None, lambda seconds: None).run()
+    assert not lowered
+
+
+@pytest.mark.parametrize(("its_class", "wanted"), [(0x20, []), (0x4000, []), (0x8000, [-1]), (0x80, [-1])])
+def test_the_encoding_thread_is_lowered_only_in_the_stations_class(its_class, wanted):
+    given = []
+    kernel = SimpleNamespace(
+        GetCurrentProcess=lambda: 1,
+        GetCurrentThread=lambda: 2,
+        GetPriorityClass=lambda process: its_class,
+        SetThreadPriority=lambda thread, level: given.append(level),
+    )
+    recorder_helper.lower_this_thread("win32", kernel)
+    assert given == wanted

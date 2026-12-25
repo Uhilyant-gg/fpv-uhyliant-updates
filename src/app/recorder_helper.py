@@ -51,20 +51,21 @@ def crash_quietly():
         ctypes.WinDLL("kernel32").SetErrorMode(0x0001 | 0x0002 | 0x8000)
 
 
-def lower_this_thread():
+def lower_this_thread(platform=None, kernel=None):
     """The encoding thread stays behind the station's threads also when the process has the station's class
     (dvr_first): a class «above normal» with a thread «below normal» = after the flight, before other programs. In the
     ordinary class it stays as it is: lowered there, it came after every program, and on a full PC it never ran."""
-    if sys.platform == "win32":
+    if (platform or sys.platform) != "win32":
+        return
+    if kernel is None:
         import ctypes
 
         kernel = ctypes.WinDLL("kernel32")
-        kernel.GetCurrentThread.restype = ctypes.c_void_p
+        kernel.GetCurrentThread.restype = kernel.GetCurrentProcess.restype = ctypes.c_void_p
         kernel.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        kernel.GetCurrentProcess.restype = ctypes.c_void_p
         kernel.GetPriorityClass.argtypes = [ctypes.c_void_p]
-        if kernel.GetPriorityClass(kernel.GetCurrentProcess()) in (0x8000, 0x80):  # above normal, high
-            kernel.SetThreadPriority(kernel.GetCurrentThread(), -1)
+    if kernel.GetPriorityClass(kernel.GetCurrentProcess()) in (0x8000, 0x80):  # above normal, high
+        kernel.SetThreadPriority(kernel.GetCurrentThread(), -1)
 
 
 class Helper:
