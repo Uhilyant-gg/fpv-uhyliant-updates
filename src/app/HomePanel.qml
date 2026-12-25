@@ -213,8 +213,9 @@ Item {
     Layout.fillWidth: true; Layout.maximumWidth: 360; Layout.minimumWidth: 0
     PlainText {
      id: updateProgressText
-     Layout.fillWidth: true; elide: Text.ElideRight
-     text: updater.updateState === "available" ? "Вийшла версія " + updater.availableVersion + " · завантажу після польоту"
+     // Cut in the middle while it downloads: the percent stays.
+     Layout.fillWidth: true; elide: updater.updateState === "download" ? Text.ElideMiddle : Text.ElideRight
+     text: updater.updateState === "available" ? "Є " + updater.availableVersion + " · завантажу після польоту"
            : "Оновлення до " + updater.availableVersion + ": " + updater.progress + "%"
      color: theme.text; font.pixelSize: 14; font.bold: true
     }
@@ -224,10 +225,16 @@ Item {
     objectName: "homeUpdateReady"
     visible: updater.updateState === "ready"
     spacing: 6
-    Layout.maximumWidth: 420; Layout.minimumWidth: 0
+    Layout.fillWidth: true; Layout.preferredWidth: 420; Layout.maximumWidth: 420; Layout.minimumWidth: 0
+    // A narrow window: the short word alone, whole and not under «Акаунти»; «Що нового» is in the menu too.
+    TextMetrics { id: restartWords; font: updateRestart.font; text: "⟳  Перезапустити й оновити" }
+    readonly property bool roomy: width >= restartWords.width + updateRestart.leftPadding + updateRestart.rightPadding + spacing + updateNotes.implicitWidth + 2
     Button {
+     id: updateRestart
      objectName: "homeUpdateRestart"
-     text: "⟳  Перезапустити й оновити"
+     text: parent.roomy ? restartWords.text : "Оновити"
+     Accessible.name: "Перезапустити й оновити"
+     Layout.minimumWidth: 0; Layout.maximumWidth: implicitWidth; Layout.fillWidth: true
      font.pixelSize: 15; font.bold: true
      Layout.preferredHeight: theme.target
      onClicked: updater.install()
@@ -236,7 +243,9 @@ Item {
      HoverHint { text: "Оновлення " + updater.availableVersion + " завантажене. Станція закриється, встановить нову версію і відкриється знову." }
     }
     Button {
+     id: updateNotes
      objectName: "homeUpdateNotes"
+     visible: parent.roomy
      text: "Що нового"; flat: true
      Layout.preferredHeight: theme.target
      onClicked: root.openWhatsNew()
@@ -248,7 +257,7 @@ Item {
     visible: updater.updateState === "error" && updater.availableVersion !== ""
     spacing: 8
     Layout.maximumWidth: 360; Layout.minimumWidth: 0
-    PlainText { Layout.fillWidth: true; elide: Text.ElideRight; text: "Оновлення не вдалося, спробую ще сам"; color: theme.warn; font.pixelSize: 14; font.bold: true }
+    PlainText { Layout.fillWidth: true; elide: Text.ElideRight; text: "Оновлення: спробую ще"; color: theme.warn; font.pixelSize: 14; font.bold: true }
     Button { text: "Деталі"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.openUpdate() }
    }
    Item { Layout.fillWidth: true }
@@ -892,11 +901,11 @@ Item {
             readonly property string full: failed ? "Оновлення прошивки: " + cameraAdd.text : (block.text || "")
             // The station cannot log in to an added camera (another password on it): a place to type it (audit 2.1.48, A1).
             readonly property bool asksPassword: !failed && block.state === "no-access" && root.addKnown
-            text: asksPassword ? "Не впускає станцію · Ввести пароль ›" : (!failed && block.brief ? block.brief : full)
+            text: asksPassword ? "Ввести пароль ›" : (!failed && block.brief ? block.brief : full)
             color: block.problem ? theme.bad : theme.warn
             font.pixelSize: 12
             elide: Text.ElideRight
-            HoverHint { text: parent.full }
+            HoverHint { text: (parent.asksPassword ? "Камера не впускає станцію. Натисніть, щоб ввести її пароль.\n" : "") + parent.full }
             TapHandler { enabled: parent.asksPassword; cursorShape: Qt.PointingHandCursor; onTapped: cameraAdd.start(cameraCell.cameraId) }
            }
           }
@@ -1048,6 +1057,7 @@ Item {
         Layout.fillWidth: true
         text: devicesModel.pendingCount
          ? "На головний екран пристрій потрапить після підтвердження прошивки та відео."
+         : account.accounts.length > 0 && !account.hasServer ? "Спершу додайте сервер: камери належать йому. Кнопка «＋ Додати сервер» — вище."
          : "Увімкніть пристрій у тій самій мережі, що й цей комп’ютер. Натисніть «＋ Додати пристрій» — станція знайде його сама."
         color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
        }

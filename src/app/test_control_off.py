@@ -182,29 +182,31 @@ def test_the_first_flight_after_a_station_start_asks_for_the_arm_switch_first(tm
 
 
 def reentered(tmp_path, armed):
-    """The controls stayed «on» at home (the controller's data were gone at «Вийти»), the flight screen opens again."""
+    """«Вийти» with the controller's data gone (the controls went off, the drone may fly), the flight screen opens again."""
     agent, sock, telemetry, actions = flight(tmp_path)
     actions.channels[4] = 1000
     agent._ask_status()
     assert agent.enabled
     telemetry.telemetry = {"armed": None}
+    if armed is None:
+        for _ in range(ca.ARM_WORD_ASKS + 1):  # the camera answers, its controller has long said nothing: not known
+            agent._arm_low_at = 0.0
+            agent._status_at = time.monotonic()
+            agent._ask_status()
+    elif armed:
+        agent._note_word(True)
     agent._devices.activeId = ""
     agent._active_changed()
     agent._ask_status()
-    assert agent.enabled
+    assert not agent.enabled
     sock.sent.clear()
     agent._send_frame()
     assert frames(sock) == [], "the home screen sends nothing"
-    if armed is None:
-        for _ in range(
-            ca.ARM_WORD_ASKS + 1
-        ):  # the camera answers, its controller has long said nothing: really not known
-            agent._status_at = time.monotonic()
-            agent._ask_status()
     actions.channels[4] = UP
     telemetry.telemetry = {"armed": armed, "fcFailsafe": "ok"}
     agent._devices.activeId = "cam"
     agent._active_changed()
+    agent._ask_status()
     return agent, sock, telemetry, actions
 
 
@@ -214,6 +216,8 @@ def test_the_flight_screen_opened_again_with_the_arm_switch_up_sends_nothing(tmp
     agent._send_frame()
     assert frames(sock) == [] and agent.controlOff["key"] == "arm" and agent.control_health()[0] == "off"
     actions.channels[4] = 1000
+    agent._auto_next = 0.0
+    agent._ask_status()
     agent._send_frame()
     assert len(frames(sock)) == 1 and agent.controlOff == {}
     actions.channels[4] = UP
@@ -244,7 +248,11 @@ def test_leaving_says_what_happens_to_a_drone_this_radio_steers(tmp_path):
     assert agent.enabled and "спрацює failsafe польотника" in agent.leaveWarning
     agent._running_fs = "hold"
     agent.setHoldSeconds(2.5)
-    assert "дрон ще 2,5 с триматиме останні команди" in agent.leaveWarning
+    agent._status_at = time.monotonic() - ca.ANSWER_MAX_AGE - 1
+    assert "дрон ще 2,5 с триматиме останні команди" in agent.leaveWarning, "the camera does not answer: nobody to tell"
+    agent._status_at = time.monotonic()
+    agent._status = {"switchable": True}
+    assert "одразу" in agent.leaveWarning and "триматиме" not in agent.leaveWarning, "told at once, also with «Тримати»"
     telemetry.telemetry = {"armed": None}
     assert agent.leaveWarning, "not known: it may fly"
     agent._devices.activeId = ""

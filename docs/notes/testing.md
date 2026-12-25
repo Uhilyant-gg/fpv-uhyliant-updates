@@ -9,7 +9,11 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   «two-copies» (part service): asked, updated, confirmed; a new image without video; a camera that cannot.
   NOT verified on a camera: the repaired way back to one copy, a cut during the change and during the way back, a start from the
   loader's built-in settings, the station closed during a trial, an older station, the USB camera after the change. The list of the next
-  day on the bench is with the coordinator (`bench-two-copies-2153.md`).
+  day on the bench is with the coordinator (`two-copies-with-tunnels.md`).
+- TESTS NEVER TOUCH THE PILOT'S FOLDERS EITHER (2026-12-25): with `UH_TEST_DATA` set (`real_data_guard.start`) the station takes
+  Documents, Videos (`app_paths.user_folder`) and the pilot's settings (`app_paths.settings`, Windows' registry otherwise) from the
+  test's temporary folder; the guard refuses «FPV Uhyliant» in the real Documents and Videos. New code asks `app_paths`, never
+  `QStandardPaths` or `QSettings(organization, …)` itself. The registry itself is not guarded (Qt is not seen by the audit hook).
 - CAMERA HANG (`mi_sys`): BENCH CHECK (2026-12-22, NOT done; firmware fpv-uhyliant-firmware#82; props off, disarmed, a fan on the
   camera). The port must close many times while the main video plays. On the camera, in a loop: `/api/v1/zone?enabled=1`, then
   `/api/v1/zone?x=5120&y=4300`, 1 s, `/api/v1/zone?enabled=0`, 1 s (put `enabled` back as it was at the end). First 2.1.47, at
@@ -301,15 +305,29 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     tested — owner: «зараз не міні старлінк», moved to a later test.
 
 - AUDIT 2.1.48 LEFTOVERS (2026-12-23, after the release of 2.1.49; nothing here is started).
-  Flakes seen on Windows runners in one night, each green on a re-run of the failed job: `test_flight_log.py`
-  (`test_leaving_the_flight_screen_reads_the_journal_off_the_gui_thread`, a 3 s deadline), `test_osd_tiles_font_qml.py` (the QML
-  child process ended with 0xC0000005), `test_archive_dialog_qml.py` (search under 1 s; it stopped the release run once). Order-
-  dependent: `test_group_runtime.py` with `test_no_gui_blocking.py::test_deleting_the_own_group_never_waits_on_the_screen_thread`;
-  `test_video_rejoin.py` fails on the owner's PC on clean 2.1.48.
+  For the audit of 2.1.53: 22 `QTimer.singleShot(…, self.method)` in `src/app` (camera_agent, camera_prepare, fc_link, wireguard_hub,
+  camera_pip and others) fire after their object was closed or deleted; #939 fixed the group's own ones.
+  Flakes of these nights, causes and fixes (2026-12-24). FOUND in a log or by an experiment: `test_control_handover.py` («the agent
+  reads a station's key and deletes it»: the killed agent still held the port, now waited for); `test_rtp_relay.py` (30 ms read
+  as 15: `time.monotonic` steps by 15.6 ms on Windows, now the relay's own clock and the full 30 ms); `test_group_runtime.py`
+  before `test_no_gui_blocking.py` (a runtime's `QTimer.singleShot(0, self.syncNow)` outlived the runtime and did HTTP in the later test; #939). INFERRED, not reproduced: e2e
+  10г-WG «handshake, then 0 packets even by the cable» (udev gives a new veth another MAC after the first packets; the same
+  symptom was made by hand in a namespace; the benches now set the MACs, and at 0 packets the bench prints the sender's count,
+  neighbours, routes and counters); `test_osd_tiles_font_qml.py` 0xC0000005 (the teardown known from
+  `test_control_handover_qml.py`). `test_archive_dialog_qml.py`: no flake, the search
+  itself took 0.8-1.2 s of the screen's thread (every letter built all visible rows anew), fixed in #939.
+  `test_flight_log.py` has 15 s since #901..#938. `test_video_rejoin.py` passed on the owner's PC (7 of 7). OPEN: exit code 139
+  around `test_cloud_leave`/`test_cloud_runtime` (seen on a branch of the tunnels), no cause found.
   Other drones: `drone_e2e.run_control` is an empty hook (no control/ARM assertions for no-fc, ArduPilot, INAV, old Betaflight);
   ArduPilot telemetry streams are never requested; a controller plugged after the camera started needs a camera restart.
-  Release pipeline: findings R5, R7, R9, R17 of the audit are open. Station: P4, P5, S7, S10, S12, S18, L17, L18 (reasons in the
-  text of #901). The short CI path measured 3 min 32 s.
+  Release pipeline: findings R5, R7, R9, R17 of the audit are open. Station: P4, P5, S10 (reasons in the text of #901).
+  S7, S12, S18, L17, L18 fixed 2026-12-24: an SSH login that ends after the flight is closed by its own thread; the settings
+  files of `json_store.KEPT` have a second copy (`<name>.copy`, the SAME content flushed to the disk by a worker, so a deleted
+  account or key is gone from both; damaged = kept as `.damaged-<time>` + the copy + one message); a failed read of Credential
+  Manager is «unread», never «no keys»; `gui_offload` gives up a job after 180 s and goes on; `closing_notice.py` shows a window
+  when closing takes over 1 s. Found on the way: the archive's search stood the screen for 0.7-1.2 s with 200 cameras (QML reads
+  a list property of Python again for every element; `devices.archivedList`), and two `QTimer.singleShot(…, self.syncNow)` of the
+  group outlived it (now its own timers; other modules still have such calls). A real power cut and a real sleeping Credential Manager were not tried, only simulated. The short CI path measured 3 min 32 s.
   DRONE CHECKS OF 2.1.49 (page «Тести 2.1.49»): 40 min of a still detailed scene with the bitrate read from the black box and
   `/tmp/uhrate` on the camera (is the collapse gone with the 1 s rate window?); three camera restarts with the USB thermal
   camera (ON THE GROUND only: the USB controller is restarted by vendor code, read `dmesg`); 10 power cuts 3-15 s after power-on;

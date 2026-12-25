@@ -130,6 +130,9 @@ FIELDS = {
     "cpuPct": "the station process CPU, % of one core",
     "ramMb": "the station process memory, MB",
     "threads": "the station process threads",
+    "pcCpuPct": "the whole PC's processor busy, % of all cores (100 = other programs may hold the station)",
+    "pcFreeMb": "the PC's free memory, MB (near 0 = Windows pages to the disk)",
+    "pageFaults": "memory pages the station had to get back, a second (a jump with little free memory = paging)",
     "guiLagMs": "how late the GUI thread ran this sample's timer, ms (big = the screen was frozen)",
 }
 

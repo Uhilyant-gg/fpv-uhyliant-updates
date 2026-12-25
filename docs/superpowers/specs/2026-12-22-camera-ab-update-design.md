@@ -1,6 +1,6 @@
 # Design: safe A/B update of the Uhiles camera (stage 4 before the first stable)
 
-Status: design of 2026-12-22; the code is in two draft PRs since 2026-12-23 («Built 2026-12»), meant for 2.1.53 after a second day on the bench. Owner approved A/B, then signed firmware, before the first stable release
+Status: design of 2026-12-22; the code is in two draft PRs since 2026-12-23 («Built 2026-12»), meant for 2.1.54 after a second day on the bench. Owner approved A/B, then signed firmware, before the first stable release
 (2026-12-22); this replaces «A/B — ідея на потім» in `docs/OWN_FIRMWARE_PLAN_UA.md` §3.
 
 **Коротко (для власника):** дві повні копії прошивки на камері. Нова пишеться в запасну копію, стара не чіпається;

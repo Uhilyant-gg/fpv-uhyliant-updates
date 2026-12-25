@@ -2,6 +2,48 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- BUSY PC (bench 2.1.52, 2026-12-25 00:00–00:05: all of Python stood up to 6.2 s, video gone up to 7 s, controls 1–3 s, four times).
+  Found: `fine_timer.raise_this_thread` never worked on a real Windows (2.1.32–2.1.52: the thread's handle cut to 32 bits, error 6;
+  its test used a fake kernel32). Now: that is fixed; the whole process is «above normal» without power throttling from «Почати
+  політ» to «Вийти» (`pc_priority`, through `pc_power.setFlying`); the recorder has `pcCpuPct`, `pcFreeMb`, `pageFaults`, the stall
+  report «увесь ПК: процесор …, вільної пам’яті …». Measure: `tools/virtual_camera/busy_pc.py` (about a minute of full load; never
+  while a drone is flown or tested). Run once (owner's
+  yes), 2x15 s each, 48 busy processes: control frames, longest gap 129 / 139 ms before, 20 / 30 ms after; over 50 ms 24 / 25 times
+  before, never after; video, longest gap 527 / 958 ms before, 68 / 62 ms after. The stalls of 1–8 s themselves were NOT
+  reproduced (memory was not loaded): the new figures of the PC will tell the next time.
+- «БЕЗ СИГНАЛУ» SAYS WHAT THIS CONTROLLER DOES (owner 2026-12-24): `fc_failsafe.msp_action / mavlink_action / sentence`, shown by
+  `cameraAgent.failsafeDoes`. NOT tried on the drone or a simulator; through the camera it needs the agent of the 600 s change (an
+  older one refuses the questions: the general sentence stays).
+  * Betaflight and INAV: MSP 75, the 8th byte; INAV also its distance rule. ArduCopter: FS_THR_ENABLE; Rover: FS_ACTION; ArduPlane:
+    FS_LONG_ACTN and only with Q_ENABLE = 0 (a plane that hovers says FIXED_WING too and lands in its hover modes). A small board
+    that has no Q_ENABLE, PX4, any other firmware, an unknown number, a controller that does not notice the loss: the general one.
+  * Asked only while the controller says «disarmed»; nothing is written. The GPS line only when the controller itself says it has none.
+  * Left out on purpose, it depends on the moment: motors off when the throttle was at zero, a mission that goes on (FS_OPTIONS).
+- «ТРИМАТИ» UP TO 600 s (owner 2026-12-24: «600»; the default 3 s and the saved values stay). Needs a new camera firmware. NOT
+  tried on the drone.
+  * Agent: `hold_of` in uhagent.c. The old field (value 11, `hold_ms=`) never carries more than 10 s, the longer time goes in value
+    13 (0.1 s; value 12 = 0 without a port) and `hold_long_ms=`; an older agent does not look there. It counts only while the old
+    field is at 10 s and it is ≤ 600 s; a number out of range or unreadable = the shorter time. `uh_hold <ms>` in the status = the time in use.
+  * An older agent holds 10 s at most: the station says so under the choice (`holdNote`), in plain text.
+  * The pilot's text under the choice is the owner's, the same for every number; no warning, question or colour (his decision).
+  * The hold and the takeover: after 10 s of silence another station of the group may take the drone although the hold goes on; its
+    first full request sets the hold to ITS OWN time; until its controls are on the agent writes nothing (as before this change).
+  * The hold and ARM: the last sticks include the ARM switch. A drone on the ground with ARM up keeps its motors on for the whole
+    hold; the ARM guard of the station works only once the station is back.
+  * The same agent now also passes MSP 75 (FAILSAFE_CONFIG) and FS_LONG_ACTN / FS_ACTION / Q_ENABLE: read only.
+- CONTROL ONLY FROM THE FLIGHT SCREEN (owner 2026-12-24: «головне правило - керування тільки в польотному екрані, якщо станція
+  вилетіла то ніякого керування»; «після «Вийти» припиняти команди одразу», also with «Тримати»). NOT tried on the drone. It
+  replaces the rule of 2026-12-17 (frames from the home screen while the drone is known armed).
+  * `_frames_allowed`: only while that camera's flight screen is open, whatever the arm state.
+  * `_leave_control`: leaving (home or another camera) switches the control bit off at once; the request goes every 0.1 s until the
+    agent confirms (5 s at most), then 2x/s as ever with the same bit. The agent then writes NOTHING to the controller (no neutral,
+    no zeros) and drops its queue: the flight controller sees a lost signal. A confirmed quit of the station: `_off_at_close`.
+  * Back in the flight screen, the drone left maybe in the air: on again at once (`_back_in_flight`), the first frame = the sticks as
+    they are now, ARM guarded as ever. Left on the ground: the usual switch-on.
+  * Unchanged: a lost link and a crashed station (the hold goes on as chosen), the station reopened in flight, the handover.
+  * An agent that cannot switch (`switchable` false, control=1): no more frames, but «Тримати» runs to its end there; the question
+    before leaving says so. On the known ground it is started again without the controls.
+
 - A WARNING WHERE THE CONTROLLER WOULD NOT NOTICE THE LOSS (2026-12-24, for 2.1.52; station + a new agent; read in the
   firmwares' sources, NOT tried in a SITL or on a drone; `fc_failsafe.py` has every source, tests `test_fc_failsafe.py`,
   `drone_e2e.run_control`):

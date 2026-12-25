@@ -2,14 +2,14 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- TWO COPIES OF THE FIRMWARE (A/B) (two DRAFT PRs, meant for 2.1.53, NOT merged; one day on E3822A, 2026-12-23:
+- TWO COPIES OF THE FIRMWARE (A/B) (two DRAFT PRs, meant for 2.1.54, NOT merged; one day on E3822A, 2026-12-23:
   change, updates both ways, bad images and cuts passed, the way back to one copy locked the camera once and is repaired, NOT run
   on a camera since). Design and what was built:
   `docs/superpowers/specs/2026-12-22-camera-ab-update-design.md` («Built 2026-12»). On the camera `uhupgrade` (status, install, leave) writes
   the copy that does not run; the loader's script tries it three times; the camera keeps it only with video, agent and a station heard.
   In the station `camera_copies.py`: `Install` (called by `camera_reflash._with_copies`), `CopiesWatch` (the trial: ▶ and ARM wait, «Камера
   перевіряє нову прошивку…»), `copies_text` for «ПЗ камери». It starts to work only with a firmware whose package holds `uhupgrade`: with
-  the pin of 2.1.52 nothing changes. Merged with 2.1.52: `uh.sh` rules, a note per station, `camera_touch` before `uhupgrade`.
+  the pin of 2.1.53 nothing changes. Merged with 2.1.53: `uh.sh` rules, a note per station, `camera_touch` before `uhupgrade`.
   Texts are all in `camera_copies.TEXT` / `ERRORS` / `MISSING`. The words of `uhupgrade` (`uhu: step=`, `done=`, `error=`,
   `status`) are the contract of the two repositories: change both, and the virtual camera's stand-in (`rootfs.UHUPGRADE`).
   THE PROGRAMMER AND TWO COPIES (2026-12-24, PC only): a chip written from scratch has one copy again and no name of two copies left

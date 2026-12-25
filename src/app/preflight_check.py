@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-CELL_LOW_V = 3.5  # the same limits as «Обладнання» → «Живлення» (amber below)
+CELL_LOW_V = 3.5  # the default of the warning threshold (flight_alerts); the station gives the one in force
 LEFT_LOW_PCT = 20
 RECHECK_MS = 3000  # battery, GPS and Starlink judged again this often while a problem is shown
 RETEST_GAP_MS = 1000  # a «bad» link: the next 20-s test starts this long after the last one ended
@@ -45,6 +45,7 @@ def problems(
     retesting: bool = False,
     gps_quiet: bool = False,
     gps: dict | None = None,
+    cell_low: float = CELL_LOW_V,
 ) -> list[dict]:
     """[{label, text, short, group, level, detail?}] of what should stop the pilot; [] = fly. group: the flight bar's
     block that shows it ("link" = «Зв’язок», "hardware" = «Обладнання»); level: "problem" (red) / "attention" (amber).
@@ -63,7 +64,7 @@ def problems(
     t = dict(telemetry or {})
     if t.get("connected") is True and t.get("health") != "stale":
         cell, left = _number(t.get("cellVoltage")), _number(t.get("batteryRemaining"))
-        if cell is not None and 0 < cell < CELL_LOW_V:
+        if cell is not None and 0 < cell < cell_low:
             volts = f"{cell:.2f} В/банку".replace(".", ",")
             text = volts + " — низька"
             short = "Батарея: " + volts
@@ -108,9 +109,11 @@ class PreflightCheck(QObject):
         reports=None,
         gps_quiet=lambda: False,
         gps=lambda: None,
+        cell_low=lambda: CELL_LOW_V,
     ):
         super().__init__()
         self._gps_quiet = gps_quiet
+        self._cell_low = cell_low  # () -> the battery message's own threshold (V a cell, 0 = off)
         self._gps = gps  # () -> gps_source's state (its verdict), None without one
         self._link_test = link_test
         self._telemetry, self._starlink = telemetry, starlink
@@ -193,6 +196,7 @@ class PreflightCheck(QObject):
             retesting=retest,
             gps_quiet=bool(self._gps_quiet()),
             gps=self._gps(),
+            cell_low=self._cell_low(),
         )
 
     def _start_retest(self):

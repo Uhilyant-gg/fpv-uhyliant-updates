@@ -604,6 +604,11 @@ def build(rt):
         return path['rtt'][-1] if fresh else None
 
     connections.agent_path_ms = agent_path_ms
+
+    def agent_path_age(_device_id, host):
+        return max(0.0, time.monotonic() - (camera_agent._paths.get(host) or {}).get('at', 0.0))
+
+    connections.agent_path_age = agent_path_age
     camera_agent.pilot_name = lambda: account.displayName
     camera_reflash.copies.follow = camera_agent.follow_trial
     camera_features.copies_text = camera_reflash.copies.textFor
