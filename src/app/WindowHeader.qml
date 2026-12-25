@@ -12,6 +12,7 @@ RowLayout {
     // The × (objectName for tests and the window's own close); hidden when the window has no close of its own.
     property string closeName: ""
     property bool closable: true
+    property int pad: 16   // the space the window leaves around its content
     // The title's own objectName (tests read the text).
     property string titleName: ""
     signal closeRequested()
@@ -35,16 +36,10 @@ RowLayout {
         elide: Text.ElideLeft
         Layout.maximumWidth: header.width * 0.55
     }
-    Item {
+    CloseButton {
         objectName: header.closeName
         visible: header.closable
-        implicitWidth: 32; implicitHeight: 32
-        Layout.rightMargin: -3
-        signal clicked()
+        pad: header.pad
         onClicked: header.closeRequested()
-        Rectangle { anchors.fill: parent; radius: 6; color: closeHover.hovered ? theme.winTile : "transparent" }
-        Icon { anchors.centerIn: parent; name: "x"; size: 22; color: closeHover.hovered ? theme.winText : theme.winText2 }
-        HoverHandler { id: closeHover; cursorShape: Qt.PointingHandCursor }
-        TapHandler { onTapped: parent.clicked() }
     }
 }

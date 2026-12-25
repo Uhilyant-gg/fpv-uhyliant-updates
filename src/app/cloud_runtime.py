@@ -343,8 +343,13 @@ class CloudAccount(QObject):
 
             self._done.emit(done)
 
+        def stuck():
+            self._busy = False
+            self._message = "" if quiet else TEXT.get("offline", "")
+            self.changed.emit()
+
         if self._run_async:
-            self._worker.submit(work)
+            self._worker.submit(work, gave_up=lambda: self._done.emit(stuck))
         else:
             work()
 

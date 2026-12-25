@@ -346,12 +346,24 @@ class LinkDoctor(QObject):
         for other in ("cloud", "starlink", "local"):
             if (
                 other != kind
+                and not self._goes_there_itself(device_id, other)
                 and (statuses.get(other) or {}).get("state") == "available"
                 and self._asked_since_lost(device_id, other)
             ):
                 label = getattr(self._connections, "labelFor", None)
                 return label(device_id, other) if callable(label) else other
         return ""
+
+    def _goes_there_itself(self, device_id, other) -> bool:
+        """The station is moving the video now, or «Авто» does it with this connection: nothing for the pilot to choose
+        (bench 2.1.52)."""
+        c = self._connections
+        if callable(getattr(c, "switchingFor", None)) and c.switchingFor(device_id):
+            return True
+        if not (callable(getattr(c, "autoFor", None)) and c.autoFor(device_id)):
+            return False
+        prefs = c.linkPrefsFor(device_id) if callable(getattr(c, "linkPrefsFor", None)) else {}
+        return (prefs.get("allowed") or {}).get(other, True) is not False
 
     def _camera_reachable(self, device_id, kind):
         if kind not in CAMERA_UNREACHABLE:

@@ -163,7 +163,9 @@ FC_HOLD_S = 0.05  # a piece of the FC's data that overtook a lost one waits this
 FC_HOLD_MAX = 64  # pieces held at most
 FC_FRESH_S = 3.0  # fc_ready: the agent answered this recently, saying it reads the port
 # MSP commands that only read the flight controller (the agent keeps the same list: it writes no other).
-MSP_READS = frozenset({1, 2, 3, 4, 5, 10, 32, 34, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 130, 134, 150})
+MSP_READS = frozenset(
+    {1, 2, 3, 4, 5, 10, 32, 34, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 130, 134, 150, 75}
+)
 CHANNELS = 16
 AGENT = "/usr/bin/uhagent"
 # Uhiles carries the station's own agent in its read-only image (/rom); an older station put its build on the flash
@@ -226,10 +228,13 @@ FAILSAFE_MODES = ("stop", "hold", "values")  # the agent's numbering (its status
 # What the station offers: «Задані положення» is gone (owner 2026-12-10); an old saved «values» reads as «stop».
 STATION_FAILSAFES = ("stop", "hold")
 # «Тримати останні команди» (owner, 2026-12-10): how long the agent keeps the last channels after the link is gone
-# (after the 0.5 s timeout), typed by the pilot in seconds; 3 s recommended. The agent takes 0…HOLD_MAX_S.
+# (after the 0.5 s timeout), typed by the pilot in seconds; 3 s recommended. Up to 600 s since 2026-12-24 (owner). An older
+# agent knows HOLD_OLD_MAX_S at most and refuses the controls with more: it is never told more in its own field, the longer
+# time goes beside it (value 13, hold_long_ms=), where only an agent that knows it looks (uhagent.c hold_of).
 HOLD_DEFAULT_S = 3.0
 HOLD_MIN_S = 0.5
-HOLD_MAX_S = 10.0
+HOLD_MAX_S = 600.0
+HOLD_OLD_MAX_S = 10.0
 STATES = {0: "idle", 1: "active", 2: "hold", 3: "failsafe"}
 
 # The image's own flight controller scan (Uhiles 0.2.14+, S00uhfc) is the same program: `uhagent --scan-fc --hold`,
@@ -450,12 +455,22 @@ def build_status_request(
         ]
         values += [0] * (4 - len(own[:4]))
     if hold_ms is not None:
-        values.append(_u16(hold_ms, 0, int(HOLD_MAX_S * 1000)))
-    if follow_port:
-        # (value 12, agents with «uh_roam») the camera's video goes to the address this request comes from, this port.
+        values.append(_u16(hold_ms, 0, int(HOLD_OLD_MAX_S * 1000)))
+    longer = hold_long_ms(hold_ms)
+    if follow_port or longer:
+        # (value 12, agents with «uh_roam») the camera's video goes to the address this request comes from, this port (0 =
+        # none given).
         values.append(_u16(follow_port, 0, 0xFFFF))
+    if longer:
+        values.append(longer // 100)  # value 13, in 0.1 s
     body = b"UH" + bytes([VERSION, 2]) + struct.pack(f"<IB{len(values)}H", seq & 0xFFFFFFFF, len(values), *values)
     return body + mac(key, body)
+
+
+def hold_long_ms(hold_ms: int | None) -> int:
+    """The hold time an older agent does not know (over HOLD_OLD_MAX_S), kept to HOLD_MAX_S and to 0.1 s; 0 = not longer."""
+    longer = min(int(hold_ms or 0), int(HOLD_MAX_S * 1000)) // 100 * 100
+    return longer if longer > HOLD_OLD_MAX_S * 1000 else 0
 
 
 def _second_flags(report: dict) -> int:
@@ -521,7 +536,7 @@ def take_key(key: bytes, nonce: str, salt: bytes) -> bytes:
 def take_text(nonce: str, salt: bytes, link: dict, failsafe: str, hold_ms: int, wkey: str) -> str:
     """What the camera's own agent needs for the controls: the lines config_text gives an agent the station starts."""
     conf = config_text(link, bytes(16), failsafe, [], switchable=True, control=False, hold_ms=hold_ms).splitlines()
-    names = ("port=", "baud=", "protocol=", "rc_", "failsafe=", "timeout_ms=", "hold_ms=")
+    names = ("port=", "baud=", "protocol=", "rc_", "failsafe=", "timeout_ms=", "hold_ms=", "hold_long_ms=")
     lines = [f"nonce={nonce}", f"salt={salt.hex()}", *(x for x in conf if x.startswith(names)), f"wkey={wkey}"]
     return "\n".join(lines) + "\n"
 
@@ -799,6 +814,7 @@ _BOOT_LINE = re.compile(r"^uh_boot (-?\d+) (\d+)$", re.M)
 # video for the chip's heat (level 1: bitrate −25 %, ≤30 frames; level 2: −50 %), never stops it. Old agents: none.
 _HEAT_LINE = re.compile(r"^uh_heat (\d) (\d+) (\d+) (\d+)$", re.M)
 _PAUSE_LINE = re.compile(r"^uh_pause ([01]) ([01]) (\d+)$", re.M)
+_HOLD_LINE = re.compile(r"^uh_hold (\d{1,9})$", re.M)
 _TAKE_LINE = re.compile(r"^uh_take ([0-9a-f]{32})$", re.M)
 _START_LINE = re.compile(r"^uh_start ([0-9a-f]{32})$", re.M)
 # «uh_armed 1|0|u»: what the flight controller itself says, read by the agent from the data it carries (u: unknown).
@@ -978,6 +994,8 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         # The channels' port cannot be written: at another speed than the camera's scan set, or it does not open.
         "rcBad": bool(flags & 128),
         "holdLive": bool(flags & 64),  # takes the hold time from the status request (no restart)
+        # The hold time in use, said by an agent that takes up to HOLD_MAX_S; None = an older one, HOLD_OLD_MAX_S at most.
+        "holdMs": int(m.group(1)) if (m := _HOLD_LINE.search(metrics)) else None,
         "sent": camera_metrics.parse_sent(metrics) if flags & 1 else {},
         "fec": {
             "pct": fec_pct,
@@ -1114,8 +1132,10 @@ def config_text(
         # gives every agent the owner's 87 °C without a new firmware.
         f"heat={camera_temp.EASE_C * 10},{camera_temp.EASE_HOT_C * 10}",
         "timeout_ms=500",
-        f"hold_ms={_u16(hold_ms, 0, int(HOLD_MAX_S * 1000))}",
+        f"hold_ms={_u16(hold_ms, 0, int(HOLD_OLD_MAX_S * 1000))}",
     ]
+    if hold_long_ms(hold_ms):
+        lines.append(f"hold_long_ms={hold_long_ms(hold_ms)}")
     if ours:
         lines += [f"encoder={OWN_ENCODER}", "watch=1"]
         pins = [x for x in (ircut_pins or []) if isinstance(x, int) and not isinstance(x, bool) and 0 <= x < 512]

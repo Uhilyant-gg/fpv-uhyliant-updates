@@ -1118,6 +1118,7 @@ def bring_up_ours(t, host):
         back.get("authorizedKeys") == 1 and back.get("cameraId") == DEVICE_ID,
         (back.get("authorizedKeys"), back.get("cameraId")),
     )
+    t.check("uhwg є на камері вже з першого старту (завантажено з GitHub)", back.get("wireguard") is True, back)
     login = ("root", key.login())
     forget(host)  # a new SSH key after the flash (the station forgets the old one, as «Підготовка» does)
     with shell(host, *login) as session:

@@ -318,7 +318,7 @@ def test_values_failsafe(tmp_path, agent_binary):
 
 def test_the_hold_time_changes_live_from_the_status_request(tmp_path, agent_binary):
     """Owner 2026-12-10: «тримання останніх команд пульта в секундах», 3 s recommended. The station sends it in every
-    status request: the running agent takes it at once (no restart, in the air too), up to 10 s."""
+    status request: the running agent takes it at once (no restart, in the air too)."""
     proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="hold", hold_ms=3000)
 
     def ask(seq, hold):
@@ -334,11 +334,113 @@ def test_the_hold_time_changes_live_from_the_status_request(tmp_path, agent_bina
         assert wait_until(lambda: ask(seq(), 300)["state"] == "failsafe", 3.0)
         assert time.monotonic() - sent < 2.5, "0.5 s + the new 0.3 s, not the config's 3 s"
         sock.sendto(ca.build_frame(seq(), [1600] * 4, KEY), addr)
-        ask(seq(), 20000)  # more than allowed: the agent keeps 10 s at most
+        assert ask(seq(), 20000)["holdMs"] == 20000
         time.sleep(1.5)
-        assert ask(seq(), 20000)["state"] == "hold", "10 s kept: still holding after 1.5 s"
+        assert ask(seq(), 20000)["state"] == "hold", "still holding after 1.5 s"
     finally:
         proc.kill()
+
+
+def _asks(sock, addr, seq, *tail, hold=None):
+    """A status request with values 11… given by hand (a newer, older or broken station)."""
+    values = [0] * 11 + list(tail)
+    body = b"UH" + bytes([ca.VERSION, 2]) + struct.pack(f"<IB{len(values)}H", seq, len(values), *values)
+    sock.sendto(body + ca.mac(KEY, body), addr)
+    return ca.parse_status(sock.recv(2048), KEY)["holdMs"]
+
+
+def test_the_agent_holds_up_to_600_s_and_never_longer_than_chosen(tmp_path, agent_binary):
+    """Owner 2026-12-24. An old station's request, a damaged and an overflown one: never longer than its own field says."""
+    proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="hold", hold_ms=3000)
+    try:
+        sock.sendto(ca.build_status_request(1, 0, KEY, hold_ms=600000), addr)
+        assert ca.parse_status(sock.recv(2048), KEY)["holdMs"] == 600000
+        assert _asks(sock, addr, 2, 3000) == 3000, "an older station: as today, the long one is not kept"
+        assert _asks(sock, addr, 3, 10000, 0) == 10000
+        assert _asks(sock, addr, 4, 65535) == 10000
+        assert _asks(sock, addr, 5, 3000, 0, 6000) == 3000, "the two do not fit together: the shorter one"
+        assert _asks(sock, addr, 6, 10000, 0, 6001) == 10000, "over 600 s: not taken"
+        assert _asks(sock, addr, 7, 10000, 0, 65535) == 10000
+        assert _asks(sock, addr, 8, 10000, 0, 50) == 10000
+        assert _asks(sock, addr, 9, 10000, 0, 6000) == 600000
+    finally:
+        proc.kill()
+
+
+@pytest.mark.parametrize(
+    "lines, held",
+    [
+        ("hold_ms=10000\nhold_long_ms=600000\n", 600000),
+        ("hold_long_ms=600000\nhold_ms=10000\n", 600000),
+        ("hold_ms=3000\nhold_long_ms=600000\n", 3000),
+        ("hold_ms=10000\nhold_long_ms=600001\n", 10000),
+        ("hold_ms=10000\nhold_long_ms=4294967296000\n", 10000),
+        ("hold_ms=10000\nhold_long_ms=-5\n", 10000),
+        ("hold_ms=10000\nhold_long_ms=99x\n", 10000),
+        ("hold_ms=600000\n", 10000),
+    ],
+)
+def test_the_hold_time_of_the_config(tmp_path, agent_binary, lines, held):
+    proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="hold", extra=lines)
+    try:
+        sock.sendto(ca.build_status_request(1, 0, KEY), addr)
+        assert ca.parse_status(sock.recv(2048), KEY)["holdMs"] == held
+    finally:
+        proc.kill()
+
+
+def test_a_long_hold_goes_past_ten_seconds_with_the_last_sticks_and_new_ones_end_it(tmp_path, agent_binary):
+    proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="hold", hold_ms=600000)
+    try:
+        for seq in range(1, 6):
+            sock.sendto(ca.build_frame(seq, [1600, 1700, 1300, 1450], KEY), addr)
+            time.sleep(0.02)
+        time.sleep(11.2)  # past the old limit (0.5 + 10 s)
+        size = out.stat().st_size
+        time.sleep(0.3)
+        frames = msp_frames(out.read_bytes()[size - size % 14 :])
+        assert frames and all(f[:4] == [1600, 1700, 1300, 1450] for f in frames)
+        assert status(sock, addr, 10)["state"] == "hold"
+        sock.sendto(ca.build_frame(11, [1200, 1200, 1200, 1200], KEY), addr)
+        time.sleep(0.1)
+        assert msp_frames(out.read_bytes())[-1][:4] == [1200, 1200, 1200, 1200], "the station is back: its fresh sticks"
+    finally:
+        proc.kill()
+
+
+def test_an_older_agent_is_never_told_more_than_ten_seconds():
+    """It would clamp the field, but refuse the controls (take_controls: hold > 10000), and its pilot reads what it does."""
+    link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}
+    for text in (
+        ca.config_text(link, KEY, "hold", [], hold_ms=600000),
+        ca.take_text("0" * 32, bytes(16), link, "hold", 600000, "ab" * 40),
+    ):
+        lines = text.splitlines()
+        assert "hold_ms=10000" in lines and "hold_long_ms=600000" in lines
+    assert len(ca.build_take(1, ca.take_text("0" * 32, bytes(16), link, "hold", 600000, "ab" * 40), KEY)) > 0
+    short = ca.config_text(link, KEY, "hold", [], hold_ms=10000)
+    assert "hold_ms=10000" in short and "hold_long_ms" not in short, "up to 10 s: exactly as before"
+    values = lambda ms, **kw: struct.unpack_from(  # noqa: E731
+        f"<{ca.build_status_request(1, 0, KEY, hold_ms=ms, **kw)[8]}H",
+        ca.build_status_request(1, 0, KEY, hold_ms=ms, **kw),
+        9,
+    )
+    assert values(600000)[11:] == (10000, 0, 6000) and values(600000, follow_port=5600)[11:] == (10000, 5600, 6000)
+    assert values(10000)[11:] == (10000,) and values(10100)[11:] == (10000, 0, 101)
+    assert values(10**9)[13] == 6000
+
+
+def test_the_pilot_reads_how_long_this_camera_really_holds(tmp_path):
+    agent, *_ = make(tmp_path)
+    agent.setHoldSeconds(600)
+    assert agent.holdNote == "" and agent.held_seconds() == 600, "no camera yet: nothing to say"
+    agent._session, agent._status = True, {"holdLive": True, "holdMs": None}
+    assert "триматиме 10 с" in agent.holdNote and agent.held_seconds() == 10
+    agent.setHoldSeconds(8)
+    assert agent.holdNote == "" and agent.held_seconds() == 8
+    agent._status = {"holdLive": True, "holdMs": 600000}
+    agent.setHoldSeconds(600)
+    assert agent.holdNote == "" and agent.held_seconds() == 600
 
 
 def test_the_status_request_carries_the_hold_time_after_the_presets_block():
@@ -348,7 +450,8 @@ def test_the_status_request_carries_the_hold_time_after_the_presets_block():
     assert count == 12 and values[2] == 0 and values[11] == 3000, "number 0 = no preset chosen; the hold last"
     video = ca.build_status_request(1, 0, KEY, video={"number": 3, "own": (1, 2)}, hold_ms=99999)
     values = struct.unpack_from(f"<{video[8]}H", video, 9)
-    assert len(values) == 12 and values[2] == 3 and values[11] == 10000, "kept to 10 s"
+    assert len(values) == 14 and values[2] == 3 and values[11] == 10000, "never more than an older agent knows"
+    assert values[12] == 0 and values[13] == 999
     assert ca.build_status_request(1, 0, KEY)[8] == 2, "nothing more without it (older callers)"
 
 
@@ -714,6 +817,7 @@ def test_status_parse_roundtrip():
         "switchable": False,
         "rcBad": False,
         "holdLive": False,
+        "holdMs": None,
         "sent": {"0": 4012},
         "fec": {"pct": 0, "watching": False, "samePort": False, "flows": 0, "data": 0, "spares": 0},
         "copies": 0,
@@ -825,7 +929,11 @@ def test_the_status_agent_stays_on_the_camera_at_vyity_and_is_not_started_again_
     assert not agent.enabled and agent._session and shell.ran == [] and actions.feeding is False
     data, _ = sock.sent[-1]
     assert data[3] == 2 and not struct.unpack_from("<H", data, 11)[0] & 2, "the control bit went off"
-    # Another camera picked: the old one's agent stops as before.
+    # Another camera picked: the old one's agent stops as before, once it has said that the controls are off.
+    agent._devices.activeId = "other"
+    agent._ask_status()
+    assert shell.ran == []
+    agent._off_done()
     agent._devices.activeId = "other"
     agent._ask_status()
     assert shell.ran == [ca.STOP] and not agent._session
@@ -1607,7 +1715,8 @@ def test_on_a_mavlink_port_the_agent_writes_only_parameter_reads(tmp_path, agent
     try:
         st = fc_status(sock, addr, 1, True)
         assert st["fc"]["reading"]
-        sock.sendto(fc_ask_raw(2, [0x101, 110, 0x100 + 999, 0x125, 0x126, 0x127, 0x128]), addr)
+        sock.sendto(fc_ask_raw(2, [0x101, 110, 0x100 + 999, 0x125, 0x126, 0x127]), addr)  # at most 8 in one request
+        sock.sendto(fc_ask_raw(3, [0x128, 0x129, 0x12A, 0x12B]), addr)
         raw = read_all(master)
         parser = mavlink.MAVLink(None)
         got = [m for m in parser.parse_buffer(raw) or []]
@@ -1616,9 +1725,12 @@ def test_on_a_mavlink_port_the_agent_writes_only_parameter_reads(tmp_path, agent
             ("PARAM_REQUEST_READ", "RC16_REVERSED", -1),
             ("PARAM_REQUEST_READ", "FS_THR_ENABLE", -1),
             ("PARAM_REQUEST_READ", "THR_FAILSAFE", -1),
-        ], raw
-        st = fc_status(sock, addr, 3, True)
-        assert st["fc"]["asks"] == 4 and st["fc"]["refused"] == 3
+            ("PARAM_REQUEST_READ", "FS_LONG_ACTN", -1),
+            ("PARAM_REQUEST_READ", "FS_ACTION", -1),
+            ("PARAM_REQUEST_READ", "Q_ENABLE", -1),
+        ], raw  # 0x12B is past the last name: refused
+        st = fc_status(sock, addr, 4, True)
+        assert st["fc"]["asks"] == 7 and st["fc"]["refused"] == 3
     finally:
         proc.kill()
         os.close(master)
@@ -2975,7 +3087,7 @@ def test_the_hold_time_is_typed_in_seconds_kept_and_sent(tmp_path):
     data, _ = sock.sent[-1]
     values = struct.unpack_from(f"<{data[8]}H", data, 9)
     assert values[11] == 4500, "the running agent gets it at once with a status request, no restart"
-    assert agent.setHoldSeconds(25) is False and agent.holdSeconds == ca.HOLD_MAX_S, "kept to 10 s"
+    assert agent.setHoldSeconds(601) is False and agent.holdSeconds == ca.HOLD_MAX_S == 600, "kept to 600 s"
     assert agent.setHoldSeconds("abc") is False and agent.holdSeconds == ca.HOLD_MAX_S and "секунд" in agent.message
     again, *_ = make(tmp_path)
     assert again.holdSeconds == ca.HOLD_MAX_S, "kept across a restart of the station"
@@ -4782,33 +4894,217 @@ def test_vyity_on_the_ground_switches_the_controls_off_with_the_agent_kept(tmp_p
     assert not agent.enabled, "and it does not come back on by itself"
 
 
-def test_the_home_screen_sends_frames_only_while_the_drone_is_known_armed(tmp_path):
-    """Left in flight (armed): the frames go on, never handed to the failsafe by a click. Arm state unknown on the home
-    screen: no frame at all (whatever the ARM channel, any flight controller); known disarmed: the controls go off."""
+def _flying(tmp_path, armed=True):
+    """The controls on in the flight screen of «cam», then the arm state as given."""
     agent, shell, sock, telemetry, actions = make(tmp_path, auto=True)
-    agent._devices.items = [{"id": "cam"}]
+    agent._devices.items = [{"id": "cam"}, {"id": "other"}]
     agent._ensure()
-    agent._status = {"switchable": True}
+    agent._status = {"switchable": True, "control": True}
+    agent._status_at = time.monotonic()
     agent._active_changed()
     agent._ask_status()
     assert agent.enabled
-    telemetry.telemetry = {"armed": True}
+    if armed is None:
+        agent._note_word(True)  # it was flying when its data went
+    telemetry.telemetry = {"armed": armed}
+    agent._arm_look = 0.0  # the switch was seen down
+    shell.ran.clear()
+    return agent, shell, sock, telemetry, actions
+
+
+def _kinds(sock, kind):
+    return [d for d, _ in sock.sent if d[3] == kind]
+
+
+def _answer(agent, seq, control):
+    return status_bytes(seq, control=int(control), key=agent._key, fec=(0, 16, 0, 0, 0, 0))
+
+
+def _nothing():
+    raise BlockingIOError
+
+
+def _bit(data):
+    return bool(struct.unpack_from("<H", data, 11)[0] & 2)
+
+
+@pytest.mark.parametrize("armed", [True, False, None])
+@pytest.mark.parametrize("failsafe", ["stop", "hold"])
+@pytest.mark.parametrize("to", ["", "other"])
+def test_leaving_the_flight_screen_ends_the_controls_at_once(tmp_path, armed, failsafe, to):
+    """Owner 2026-12-24: «керування тільки в польотному екрані»; after «Вийти» the commands stop at once, also with
+    «Тримати»: no frame, and the control bit off in the very next request, whatever the drone does."""
+    agent, shell, sock, telemetry, actions = _flying(tmp_path, armed)
+    agent._running_fs = failsafe
+    agent._send()
+    frames = len(_kinds(sock, 1))
+    assert frames
+    sock.sent.clear()
+    agent._devices.activeId = to
+    agent._active_changed()
+    assert not agent.enabled and actions.feeding is False
+    assert _kinds(sock, 2) and not _bit(_kinds(sock, 2)[0]), "told at once, not at the next half second"
+    for _ in range(3):
+        agent._send()
+        agent._ask_status()
+    assert _kinds(sock, 1) == [] and not any(_bit(d) for d in _kinds(sock, 2))
+    assert ca.STOP not in shell.ran, "the agent is told first; nothing is killed before it answered"
+
+
+def test_the_control_thread_sends_nothing_off_the_flight_screen(tmp_path):
+    """Before the screen's thread has even noticed the change: the frame itself is refused."""
+    for armed in (True, False, None):
+        agent, _, sock, telemetry, _ = _flying(tmp_path, armed)
+        agent._devices.activeId = ""
+        before = len(_kinds(sock, 1))
+        agent._send_frame()
+        assert len(_kinds(sock, 1)) == before, armed
+
+
+def test_the_controls_off_are_asked_until_the_agent_confirms(tmp_path):
+    agent, shell, sock, telemetry, _ = _flying(tmp_path)
     agent._devices.activeId = ""
+    agent._active_changed()
+    asked = len(_kinds(sock, 2))
+    for _ in range(4):  # every answer lost
+        agent._off_again()
+    assert len(_kinds(sock, 2)) == asked + 4 and agent._off_timer.isActive()
+    old = _answer(agent, seq=agent._off_seq - 1, control=False)
+    late = _answer(agent, seq=agent._off_seq, control=True)
+    answers = [old, late]
+    sock.recv = lambda n: answers.pop(0) if answers else _nothing()
+    agent._read_answers()
+    assert agent._off_seq, "an older answer, or one that still says «on», confirms nothing"
+    answers.append(_answer(agent, seq=agent._off_seq + 1, control=False))
+    agent._read_answers()
+    assert not agent._off_seq and not agent._off_timer.isActive()
     agent._ask_status()
-    assert agent.enabled, "maybe in the air: control stays"
-    frames = lambda: len([d for d, _ in sock.sent if d[3] == 1])  # noqa: E731
-    before = frames()
-    agent._send()
-    assert frames() == before + 1, "known armed: the drone keeps its pilot"
-    telemetry.telemetry = {}
+    assert not _bit(_kinds(sock, 2)[-1]), "and every usual request after it says the same"
+
+
+def test_coming_back_to_a_drone_left_in_the_air_switches_the_controls_on_with_the_sticks_as_they_are(tmp_path):
+    for armed in (True, None):
+        agent, _, sock, telemetry, actions = _flying(tmp_path, armed)
+        agent._devices.activeId = ""
+        agent._active_changed()
+        assert not agent.pause_video(), "the picture stays ready for the way back"
+        actions.channels = [1200, 1700, 1300, 1450, 1000]
+        sock.sent.clear()
+        agent._devices.activeId = "cam"
+        agent._active_changed()
+        assert agent.enabled and _bit(_kinds(sock, 2)[-1]) and actions.feeding is True, armed
+        agent._arm_look = 0.0
+        agent._send()
+        first = _kinds(sock, 1)[0]
+        assert struct.unpack_from("<5H", first, 9) == (1200, 1700, 1300, 1450, 1000), "never the old ones"
+
+
+def test_coming_back_to_a_drone_on_the_ground_follows_the_usual_rules(tmp_path):
+    agent, _, sock, telemetry, actions = _flying(tmp_path)
+    agent._devices.activeId = ""
+    agent._active_changed()
+    telemetry.telemetry = {"armed": False}  # landed meanwhile
+    agent._arm_switch_on = lambda: True
+    agent._devices.activeId = "cam"
+    agent._active_changed()
+    agent._ask_status()
+    assert not agent.enabled, "the ARM switch is up over a drone on the ground: not switched on"
+
+
+def test_an_agent_that_cannot_switch_gets_no_frames_and_is_replaced_on_the_ground_only(tmp_path):
+    agent, shell, sock, telemetry, _ = _flying(tmp_path)
+    agent._status = {"switchable": False}
+    agent._live = False
+    before = len(_kinds(sock, 1))
+    agent._devices.activeId = ""
+    agent._active_changed()
     agent._ask_status()
     agent._send()
-    actions.channels = [1500, 1500, 1000, 1500, 2000]  # the radio's ARM up
-    agent._send()
-    assert agent.enabled and frames() == before + 1, "arm state unknown at home: nothing sent"
+    assert len(_kinds(sock, 1)) == before and shell.ran == [], "in the air: nothing is done on the camera"
     telemetry.telemetry = {"armed": False}
     agent._ask_status()
-    assert not agent.enabled and frames() == before + 1
+    assert not agent.enabled and shell.ran
+
+
+def test_another_camera_flown_while_the_first_drone_may_be_in_the_air(tmp_path):
+    """The second drone gets its agent; nothing is stopped on the first one's camera; coming back switches it on again."""
+    agent, shell, sock, telemetry, _ = _flying(tmp_path)
+    agent._devices.activeId = "other"
+    agent._active_changed()
+    agent._ensure()
+    assert agent._device == "cam" and agent._session, "the first camera hears «off» before anything else"
+    agent._off_done()
+    agent._ask_status()
+    agent._ensure()
+    assert agent._device == "other" and ca.STOP not in shell.ran and not agent.enabled
+    assert agent._left == "cam"
+    agent._devices.activeId = "cam"
+    agent._device, agent._session = "cam", True  # its agent taken back by the camera's session file
+    agent._status, agent._status_at = {"switchable": True}, time.monotonic()
+    agent._ask_status()
+    assert agent.enabled
+
+
+def test_a_drone_taken_by_another_pilot_is_never_switched_on_again(tmp_path):
+    agent, _, sock, _, _ = _flying(tmp_path)
+    agent._devices.activeId = ""
+    agent._active_changed()
+    agent._reader, agent._left = True, ""  # as _become_reader leaves it
+    agent._devices.activeId = "cam"
+    agent._active_changed()
+    assert not agent.enabled
+
+
+def test_reopened_in_flight_and_a_reader_are_left_as_they_are(tmp_path):
+    for name in ("_hold_frames", "_reader"):
+        agent, _, sock, _, _ = _flying(tmp_path)
+        agent._devices.activeId = ""
+        setattr(agent, name, True)
+        agent._leave_control()
+        assert agent.enabled, name
+
+
+@pytest.mark.parametrize("failsafe", ["stop", "hold", "values"])
+def test_the_real_agent_writes_nothing_after_the_control_bit_goes_off(tmp_path, agent_binary, failsafe):
+    """«Вийти»: not the last sticks, not neutral or zero ones, not the failsafe's own; a late frame changes nothing; the
+    controls on again wait for the first new sticks."""
+    values = [1500, 1500, 1000, 1500] if failsafe == "values" else None
+    proc, sock, addr, out = start(
+        tmp_path, agent_binary, failsafe=failsafe, values=values, control=False, switchable=True, hold_ms=10000
+    )
+    try:
+        sock.sendto(ca.build_status_request(1, 0, KEY, control=True, hold_ms=10000), addr)
+        assert ca.parse_status(sock.recv(4096), KEY)["control"]
+        for seq in range(2, 12):
+            sock.sendto(ca.build_frame(seq, [1600, 1700, 1300, 1450, 2000], KEY), addr)
+            time.sleep(0.02)
+        assert out.stat().st_size > 0
+        sock.sendto(ca.build_status_request(20, 0, KEY, control=False, hold_ms=10000), addr)
+        answer = ca.parse_status(sock.recv(4096), KEY)
+        assert answer["seq"] == 20 and not answer["control"] and answer["state"] == "idle"
+        time.sleep(0.05)
+        size = out.stat().st_size
+        sock.sendto(ca.build_frame(21, [1600, 1700, 1300, 1450, 2000], KEY), addr)
+        time.sleep(1.5)
+        assert out.stat().st_size == size, "not one byte to the flight controller"
+        sock.sendto(ca.build_status_request(30, 0, KEY, control=True, hold_ms=10000), addr)
+        assert ca.parse_status(sock.recv(4096), KEY)["control"]
+        time.sleep(0.3)
+        assert out.stat().st_size == size, "on again: nothing until new sticks come"
+        sock.sendto(ca.build_frame(31, [1200, 1200, 1200, 1200, 1000], KEY), addr)
+        time.sleep(0.2)
+        frames = msp_frames(out.read_bytes()[size:])
+        assert frames and all(list(f)[:1] == [1200] for f in frames), frames[:1]
+    finally:
+        proc.kill()
+
+
+def test_a_confirmed_quit_in_flight_switches_the_controls_off_and_stays_resumable(tmp_path):
+    agent, shell, sock, _, _ = _flying(tmp_path)
+    sock.sent.clear()
+    agent.close()
+    assert _kinds(sock, 2) and not any(_bit(d) for d in _kinds(sock, 2)) and shell.ran == []
+    assert agent._steering, "opened again in flight: the agent is taken back as before"
 
 
 # --- a camera never flown with this station streams on the home screen (bench 2.1.34, E3822A, 2026-12-17) -------------

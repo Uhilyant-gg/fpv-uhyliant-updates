@@ -1126,17 +1126,25 @@ class CameraPreparation(QObject):
         return out if code == 0 else {"state": camera_pass.REFUSED.get(code, "failed")}
 
     def _pass_step(self, session, device_id) -> dict:
-        """The camera's own pass to the cloud (camera_pass; plan «акаунти і групи», step 4): {state: ok / old (a
-        firmware without it) / other (a pass this account never had: someone else's camera) / armed / failed /
+        """The camera's own pass to the cloud (camera_pass; plan «акаунти і групи», step 4): {state: ok / old (sure:
+        a firmware without it said so itself) / other (a pass this account never had: someone else's camera) / armed / failed /
         no-store, hash: its first 16 hex, cloud: pinned in the cloud}. Never blocks preparation; never while armed
         (the camera refuses then too)."""
         get = getattr(self._passwords, "cloud_pass", None)
         if not callable(get):
             return {"state": "no-store"}
-        _, out = session.run(camera_pass.HASH_COMMAND)
-        camera_hash = camera_pass.parse_hash(out)
-        if camera_hash is None:
-            return {"state": "old"}
+        host = getattr(session, "host", "")
+        for _again in range(2):
+            code, out = session.run(camera_pass.HASH_COMMAND)
+            camera_hash = camera_pass.parse_hash(out)
+            if camera_hash is not None:
+                break
+            if code == 1:  # an older uhwg: «usage: …»
+                return {"state": "old", "sure": True}
+        else:
+            # No answer is no older firmware (CI 2026-12-24): noted as «old» it was never asked again.
+            camera_journal.note(host, "пропуск до хмари: камера не відповіла, спробую ще раз", f"код {code}")
+            return {"state": "failed"}
         try:
             passes = get(device_id) or {}
         except Exception:  # noqa: BLE001 - no store: nothing changed on the camera
@@ -1151,8 +1159,13 @@ class CameraPreparation(QObject):
             return {"state": "armed"}
         if what == "set":
             code, _ = session.run(camera_pass.set_command(current))
-            if code != 0:
-                return {"state": camera_pass.REFUSED.get(code, "failed")}
+            refused = camera_pass.REFUSED.get(code)
+            if refused:
+                return {"state": refused}
+            _, out = session.run(camera_pass.HASH_COMMAND)
+            if code != 0 or camera_pass.parse_hash(out) != camera_pass.pass_hash(current):
+                camera_journal.note(host, "пропуск до хмари: камера його не записала, спробую ще раз", f"код {code}")
+                return {"state": "failed"}
         code, out = session.run(wireguard_hub.PUBKEY_COMMAND)
         key = ((out or "").strip().splitlines() or [""])[-1]
         cloud = False
@@ -1167,7 +1180,7 @@ class CameraPreparation(QObject):
     def _pass_due(self, device_id, prepared) -> bool:
         """Our camera whose pass is not on it and in the cloud yet (a new camera, a rotation, offline before)."""
         noted = prepared.get("cloudPass") or {}
-        if noted.get("state") in ("old", "direct"):
+        if noted.get("state") == "direct" or (noted.get("state") == "old" and noted.get("sure")):
             return False  # an older firmware: prepared again when its build changes; direct: the camera asks itself
         get = getattr(self._passwords, "cloud_pass", None)
         try:
@@ -1176,7 +1189,7 @@ class CameraPreparation(QObject):
             passes = {}
         current = (passes or {}).get("current", "")
         if not camera_pass.valid(current):
-            return noted.get("state") != "no-store" and callable(get)
+            return callable(get) and bool(getattr(self._passwords, "available", True))  # no Credential Manager: never
         return not (
             noted.get("state") == "ok"
             and noted.get("cloud")

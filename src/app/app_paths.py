@@ -79,9 +79,25 @@ def settings_application(account=None):
     return 'FPV-Uhyliant' if account == MAIN else 'FPV-Uhyliant-' + account
 
 
+def user_folder(kind):
+    """«Documents» or «Videos» of the pilot as Windows says (it may be in OneDrive); None: not known. In a test
+    (real_data_guard.py): inside its temporary folder."""
+    test = os.environ.get('UH_TEST_DATA')
+    if test:
+        return Path(test) / kind
+    from PySide6.QtCore import QStandardPaths
+
+    where = {'Documents': QStandardPaths.DocumentsLocation, 'Videos': QStandardPaths.MoviesLocation}[kind]
+    path = QStandardPaths.writableLocation(where)
+    return Path(path) if path else None
+
+
 def settings(account=None):
     from PySide6.QtCore import QSettings
 
+    test = os.environ.get('UH_TEST_DATA')
+    if test:  # never Windows' registry: the settings of the station installed on this computer
+        return QSettings(str(Path(test) / 'settings' / (settings_application(account) + '.ini')), QSettings.IniFormat)
     return QSettings(ORGANIZATION, settings_application(account))
 
 

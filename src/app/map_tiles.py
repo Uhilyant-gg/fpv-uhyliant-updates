@@ -23,6 +23,7 @@ import math
 import re
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -86,6 +87,7 @@ MAX_TILE_BYTES = 2 * 1024 * 1024
 MAX_STORE_BYTES = 1500 * 1024 * 1024
 # (zoom, radius in km) fetched ahead around the drone: a wide overview, then ever finer detail nearer.
 AHEAD = ((10, 15.0), (12, 6.0), (13, 4.0), (14, 3.0), (15, 2.0), (16, 1.5), (17, 1.0))
+OFFLINE_AFTER = 3  # this many tiles in a row not reached = no internet (one slow answer is not)
 MOVED_KM = 1.0  # a new area is added once the drone is this far from the last one
 PACE_S = 0.12  # between fetched tiles, about eight a second at most
 VIEW_MAX_TILES = 400  # what one map window can show at once, with room to spare
@@ -207,7 +209,8 @@ class TileStore:
     one limit covers them all.
     """
 
-    def __init__(self, root: Path, limit=MAX_STORE_BYTES, source=IMAGERY, on_empty=None):
+    def __init__(self, root: Path, limit=MAX_STORE_BYTES, source=IMAGERY, on_empty=None, on_answer=None):
+        self._on_answer = on_answer  # (True: the server answered / False: not reached, (z, x, y))
         self.source = source
         self.on_empty = on_empty  # (z, x, y): Esri has no picture there
         self.ext = SOURCES[source][1]
@@ -305,6 +308,10 @@ class TileStore:
                 except OSError:
                     pass
 
+    def _answered(self, ok, tile):
+        if self._on_answer:
+            self._on_answer(ok, tile)
+
     def get_or_fetch(self, z, x, y, fetcher=fetch_tile) -> bytes | None:
         data = self.read(z, x, y)
         if data is not None:
@@ -313,8 +320,11 @@ class TileStore:
             return None
         try:
             data = fetcher(z, x, y) if self.source == IMAGERY else fetcher(z, x, y, source=self.source)
-        except Exception:
+        except Exception as error:
+            # An answer that is no picture (404, not an image) is still an answer: the internet is there.
+            self._answered(isinstance(error, (urllib.error.HTTPError, ValueError)), (z, x, y))
             return None
+        self._answered(True, (z, x, y))
         if is_placeholder(data):
             self._mark_empty(z, x, y)
             return None
@@ -399,6 +409,8 @@ class MapTilesRuntime(QObject):
     _progress = Signal(int, int)
     _found = Signal(object)  # tiles not kept yet, found in the check thread
     _emptySeen = Signal()
+    offlineChanged = Signal()
+    _offlineSeen = Signal(bool)  # from the threads that fetch
 
     def __init__(
         self,
@@ -422,9 +434,20 @@ class MapTilesRuntime(QObject):
         self._detail = DEEPEST
         self._emptySeen.connect(self._update_detail)
         self._stores = {
-            key: TileStore(root, source=key, on_empty=(lambda z, x, y, k=key: self._note_empty(k, z, x, y)))
+            key: TileStore(
+                root,
+                source=key,
+                on_empty=(lambda z, x, y, k=key: self._note_empty(k, z, x, y)),
+                on_answer=(lambda ok, tile, k=key: self._note_answer(ok, (k, *tile))),
+            )
             for key in SOURCES
         }
+        # No internet: the map says why it is dark (audit 2.1.52: an empty square without a word).
+        self._offline = False
+        self._fails = 0  # tiles in a row the map server was not reached for
+        self._failed_tile = None
+        self._probing = False
+        self._offlineSeen.connect(self._set_offline)
         self._store = self._stores[IMAGERY]
         # The look: kept in the map's own ini file (group flightMapLook); none = only for this run (checks).
         self._settings = QSettings(look_path, QSettings.IniFormat) if look_path else None
@@ -468,6 +491,35 @@ class MapTilesRuntime(QObject):
             store.clean()
         if qt_cache:
             clean_qt_cache(qt_cache)
+
+    # --- is there an internet to take the pictures from ----------------------------------
+    def _note_answer(self, ok, tile):
+        """From the fetching threads: OFFLINE_AFTER failures in a row = no internet, one answer = it is back."""
+        with self._empty_lock:
+            before = self._fails >= OFFLINE_AFTER
+            self._fails = 0 if ok else self._fails + 1
+            now = self._fails >= OFFLINE_AFTER
+            if not ok:
+                self._failed_tile = tile
+        if now != before:
+            self._offlineSeen.emit(now)
+
+    def _set_offline(self, offline):
+        if offline != self._offline:
+            self._offline = offline
+            self.offlineChanged.emit()
+
+    @Property(bool, notify=offlineChanged)
+    def offline(self):
+        return self._offline
+
+    def _probe(self):
+        """One tile asked again while there is no internet, so that the note goes when it is back."""
+        key, *tile = self._failed_tile
+        try:
+            self._stores[key].get_or_fetch(*tile, fetcher=self._fetcher)
+        finally:
+            self._probing = False
 
     # --- how deep the pictures go where the map looks ------------------------------------
     def _note_empty(self, key, z, x, y):
@@ -694,6 +746,12 @@ class MapTilesRuntime(QObject):
 
     @Slot()
     def check(self):
+        if self._offline and not self._busy and not self._probing:
+            self._probing = True
+            if self._run_async:
+                self._check_worker.submit(self._probe)
+            else:
+                self._probe()
         where = self._position()
         if where is None or (self._area is not None and distance_km(where, self._area) < MOVED_KM):
             return

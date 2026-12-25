@@ -1,6 +1,7 @@
 """The station's start, part 3: the flight (broadcast video, «Авто», the black box and the flight recorder, map,
 wind, landing zone, link test, reports, preflight check, «Заборона арму»)."""
 
+import camera_only
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA
 from startup_objects import publish
 from version import VERSION, WINDOW_TITLE
@@ -236,19 +237,30 @@ def build(rt):
     station_process.cpu_percent(None)
     # The station's own CPU / RAM / threads, read once a second in a thread of its own: num_threads walks every
     # process of the PC on Windows (audit after the bench run 2026-12-10); the 1-s sample only takes the last values.
-    process_stats = {'cpu': None, 'ram': None, 'threads': None}
+    process_stats = {'cpu': None, 'ram': None, 'threads': None, 'pcCpu': None, 'pcFree': None, 'faults': None}
 
     def read_process_stats():
+        faults = at = None
+        psutil.cpu_percent(None)  # the first answer has no interval behind it
         while True:
             try:
                 with station_process.oneshot():
+                    memory, now = station_process.memory_info(), time.perf_counter()
+                    total = getattr(memory, 'num_page_faults', None)  # Windows only
                     process_stats.update(
                         cpu=station_process.cpu_percent(None),
-                        ram=station_process.memory_info().rss / 1048576,
+                        ram=memory.rss / 1048576,
                         threads=station_process.num_threads(),
+                        faults=(total - faults) / (now - at) if total is not None and faults is not None else None,
                     )
+                faults, at = total, now
             except psutil.Error:
-                process_stats.update(cpu=None, ram=None, threads=None)
+                process_stats.update(cpu=None, ram=None, threads=None, faults=None)
+            try:
+                # The whole PC (bench 2.1.52: other programs held the station for seconds, and nothing recorded it).
+                process_stats.update(pcCpu=psutil.cpu_percent(None), pcFree=psutil.virtual_memory().available / 1048576)
+            except (psutil.Error, OSError):
+                process_stats.update(pcCpu=None, pcFree=None)
             time.sleep(1.0)
 
     threading.Thread(target=read_process_stats, name='station-stats', daemon=True).start()
@@ -340,6 +352,9 @@ def build(rt):
                 'cpuPct': cpu,
                 'ramMb': ram,
                 'threads': threads,
+                'pcCpuPct': process_stats['pcCpu'],
+                'pcFreeMb': process_stats['pcFree'],
+                'pageFaults': process_stats['faults'],
                 'mode': tel.get('flightMode'),
                 'mah': tel.get('consumedMah'),
                 'cells': tel.get('cellCount'),
@@ -410,6 +425,7 @@ def build(rt):
     from video_library import VideoLibrary
 
     video_library = VideoLibrary(dvr_runtime, black_box)
+    camera_only.MAKER.warm()  # the picture for the record while the window is minimised: its slow first time is now
     from map_marks import MapMarksRuntime
 
     map_marks = MapMarksRuntime(PERSONAL_DATA / 'map-marks.json')
@@ -528,6 +544,7 @@ def build(rt):
         reports=station_reports,
         gps_quiet=lambda: gps_source.quiet,
         gps=lambda: gps_source.state,
+        cell_low=lambda: rt.s.alertThresholds['cellVoltageMin'],
     )
     preflight_check.problemFound.connect(lambda: black_box.notePreflight(preflight_check.problems))
     # «Заборона арму» (owner, 2026-12-08): a critical problem = red «Обладнання» + the arm switch held low (control on).
@@ -560,6 +577,7 @@ def build(rt):
     from hardware_trends import HardwareTrends
 
     hardware_trends = HardwareTrends(
+        cell_low=lambda: rt.s.alertThresholds['cellVoltageMin'],
         camera_temp=lambda: ((camera_features.features or {}).get('health') or {}).get('tempC'),
         telemetry=lambda: telemetry.telemetry or {},
         timer=not x.first_run_acceptance_smoke,

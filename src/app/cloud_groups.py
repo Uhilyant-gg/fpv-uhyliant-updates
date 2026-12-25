@@ -528,7 +528,7 @@ class CloudGroup(QObject):
             self._done.emit(lambda: finish(outcome))
 
         if self._run_async:
-            self._worker.submit(work)
+            self._worker.submit(work, gave_up=lambda: self._done.emit(lambda: finish(cloud_api.Offline())))
         else:
             work()
 

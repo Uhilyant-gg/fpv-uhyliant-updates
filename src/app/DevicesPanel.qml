@@ -76,16 +76,17 @@ Item {
  }
  function foundName(item) { return item.name && item.name !== item.host && item.name.indexOf(item.host) < 0 ? item.name : ((item.openipc || (item.identity && item.identity.platform)) ? "Нова камера OpenIPC" : "Пристрій у мережі") }
 
- Rectangle { anchors.fill: parent; color: theme.surface }
+ // The popup leaves 1 px for its frame: 16 from the window's edge, as in every window.
+ Rectangle { anchors.fill: parent; color: theme.surface; radius: 13 }
  ColumnLayout {
   anchors.fill: parent
-  anchors.margins: 20
+  anchors.margins: 15
   spacing: 14
   RowLayout {
    Layout.fillWidth: true
    PlainText { text: "Пристрої"; color: fg; font.pixelSize: 26; font.bold: true }
    Item { Layout.fillWidth: true }
-   Button { text: "✕"; flat: true; onClicked: root.closeRequested(); HoverHint { text: "Повернутися до попереднього екрана." } }
+   CloseButton { onClicked: root.closeRequested(); HoverHint { text: "Повернутися до попереднього екрана." } }
   }
 
   // One line (owner, 2026-12-05, «А»): what the search is doing. No «Шукати ще раз» (owner 2026-12-10): while this
@@ -205,7 +206,7 @@ Item {
 
  Popup {
   id: manualPopup
-  anchors.centerIn: parent; width: Math.min(500, root.width - 40); modal: true; padding: 20
+  anchors.centerIn: parent; width: Math.min(500, root.width - 40); modal: true; padding: 16
   // A click outside or Esc closes it (owner 2.1.14), not while a typed address waits for its button or is checked.
   focus: true
   closePolicy: step === "busy" || (manualIp.text.trim() !== "" && step !== "done") ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
@@ -238,7 +239,7 @@ Item {
    RowLayout {
     Layout.fillWidth: true
     PlainText { text: "Вказати IP"; color: fg; font.pixelSize: 22; font.bold: true; Layout.fillWidth: true }
-    Button { visible: manualPopup.step !== "done"; text: "✕"; flat: true; onClicked: manualPopup.close() }
+    CloseButton { visible: manualPopup.step !== "done"; onClicked: manualPopup.close() }
    }
    PlainText { text: "Введіть адресу пристрою. Решту програма перевірить автоматично."; color: muted; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    TextField { id: manualIp; Layout.fillWidth: true; placeholderText: "192.168.1.50"; inputMethodHints: Qt.ImhFormattedNumbersOnly; readOnly: manualPopup.step === "busy" || manualPopup.step === "done"; onTextEdited: manualPopup.invalidateEvidence(text); onAccepted: manualPopup.primary(); HoverHint { text: "Приватна IPv4-адреса пристрою. Enter — те саме, що кнопка нижче." } }

@@ -367,7 +367,7 @@ jobs:
       - name: Virtual camera's own tests (MAVLink flight controller, scenarios)
         if: ${{ matrix.part == 'flight' }}
         working-directory: tools
-        run: python -m pytest -v -p no:cacheprovider virtual_camera/test_virtual_camera.py
+        run: python -m pytest -v -p no:cacheprovider virtual_camera/test_virtual_camera.py virtual_camera/test_wg_video.py
       - name: Station against the virtual camera
         working-directory: tools
         env: {PYTHONPATH: "${{ github.workspace }}/tools/ci", VCAM_PART: "${{ matrix.part }}"}
