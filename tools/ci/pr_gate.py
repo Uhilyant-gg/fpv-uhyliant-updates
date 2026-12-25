@@ -64,7 +64,7 @@ RISKY = (
             "ch341a.py "
             "firmware_download.py flash_*.py own_firmware.py tftp_server.py uboot_console.py "
             # network
-            "camera_outgoing.py connection_profiles.py connections_runtime.py firewall_rule.py group_*.py hub_probe.py link_auto*.py "
+            "camera_outgoing.py camera_peers.py connection_profiles.py connections_runtime.py direct_*.py firewall_rule.py group_*.py hub_probe.py link_auto*.py "
             "local_path.py meet.py nat_pmp.py push_video.py route_discovery.py rtp_relay.py "
             "starlink_control.py station_reach.py turn_relay.py udp_*.py "
             "video_fec*.py video_firewall.py wireguard_hub.py "
