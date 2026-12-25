@@ -54,12 +54,12 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-25): 2.1.53 (channel test; Uhiles v2.1.53, only a new agent, md5 6bc55d33). Content, limits, bench of 2.1.52,
+- CURRENT STATE (2026-12-25): RELEASED 2.1.53 (run 51695691770, channel test; station commit dea56106; Uhiles v2.1.53, only a new agent, md5 6bc55d33). Content, limits, bench of 2.1.52,
   PRs: `docs/notes/releases.md`. Owner page «Тести 2.1.53» (new items and the unchecked ones). The rule «release only on his word»
   stands for every next one.
   2.1.52 passed five ARM steps on E3822A without propellers, also the link lost with motors on. NOT verified on the drone: all of
   2.1.53, the new agent too. No flight, one station on, no handover in the air until the ground checks pass.
-  ORDER (owner, 2026-12-25; replaces the version numbers in `DELIVERY_ROADMAP.md`): 2.1.53 on the ground, ARM again (new agent) ->
+  ORDER (owner, 2026-12-25, full text at the top of `DELIVERY_ROADMAP.md`): 2.1.53 on the ground, ARM again (new agent) ->
   Starlink on the ground -> 2.1.54 two copies (#894, fw#85) and the fallback recorder that may crash the station -> 2.1.55 direct
   tunnels (#904–#912, fw#87) and cloud security -> FULL audit, the interface too -> full ground check through Starlink -> first
   short flight. Prepared in parallel, released one at a time. Everything is checked thoroughly before the flight (owner).
