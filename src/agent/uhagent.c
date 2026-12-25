@@ -2858,7 +2858,8 @@ static void mc_second(int full) {
 }
 
 /* The pilot swapped the cameras: what both have now goes to the new big one first, up to its highest, the small one keeps
- * the rest, never under its lowest. The one that gives lowers first (see TH_HOLD_MS). */
+ * the rest, never under its lowest. The one that gives lowers first (see TH_HOLD_MS). A link that never failed yet: nobody
+ * gives, the big one just climbs on. */
 static void th_swapped(int w, int h) {
     int high = lim_max_k < VP_KBPS_CAP ? lim_max_k : VP_KBPS_CAP, sum = au_kbps + mc_kbps;
     int fhigh = lim_max_f < fps_cap_for(w, h) ? lim_max_f : fps_cap_for(w, h);
@@ -2867,6 +2868,7 @@ static void th_swapped(int w, int h) {
         th_back = th_main = 0;
     }
     if (!mc_on || !au_on || pip_full <= 0) return;  /* a step by hand of the main video stays whole */
+    if (!mc_last && au_fail_k <= 0) return;
     if (th_big) {
         int two = sum - lim_min_k < pip_full ? sum - lim_min_k : pip_full;
         if (two > mc_kbps) mc_kbps = two;
@@ -2879,7 +2881,7 @@ static void th_swapped(int w, int h) {
     au_fps = fps_ceiling(au_kbps, lim_min_f, fhigh);
     au_fast = au_raise = au_bad = au_good = 0;
     mc_ok = mc_kbps;
-    mc_good = mc_bad = mc_fail = mc_last = mc_floor = 0;
+    mc_good = mc_bad = mc_fail = mc_floor = 0;
 }
 
 /* The spares' real share of what the camera sends (a frame of few packets gets relatively more), in %. */

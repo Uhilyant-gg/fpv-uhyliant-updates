@@ -4498,79 +4498,80 @@ class TwoCameras:
         self.waybeam.close()
 
 
-@pytest.mark.parametrize(
-    "top, small, big",
-    [(1000, (936, 64), (500, 500)), (2000, (1500, 500), (600, 1400)), (12000, (9000, 3000), (8963, 3037))],
-)
-def test_the_two_cameras_share_the_limit_and_the_big_one_comes_first(tmp_path, agent_binary, top, small, big):
-    """Bench 2.1.51 (E3822A) at the limits 1, 2 and 12: camera 2 on «Авто» took the main video's budget. Owner
-    2026-12-24: the camera on the full screen comes first, the small one gets less. The swap both ways: only bitrates
-    move, and the two never carry more than the limit together."""
-    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(), top)
+@pytest.mark.parametrize("top, top2", [(300, 200), (300, 300), (2000, 450)])
+def test_each_camera_keeps_its_own_limits(tmp_path, agent_binary, top, top2):
+    """Owner 2026-12-25: «не має бути Авто 1 спільне для двох камер». A good link: each at the highest of the «Авто» it is
+    on, whichever is big; the swap moves nothing then."""
+    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(full=top2), top)
     try:
-        video = cams.run(4)
-        assert (cams.main, cams.two.kbps) == small
-        assert video["bitrateKbps"] == small[0], "the station is told what the main video really gets"
-        before = [entry for entry in cams.waybeam.log if entry[0] in ("video0.size",)]
-        sums = []
+        video = cams.run(8)
+        assert (cams.main, cams.two.kbps) == (top, top2)
+        assert video["bitrateKbps"] == top, "the station is told what the main video really gets"
+        seen = set()
         cams.big = True
-        cams.run(4, watch=lambda one, two: sums.append(one + two))
-        assert (cams.main, cams.two.kbps) == big
+        cams.run(3, watch=lambda one, two: seen.add((one, two)))
         cams.big = False
-        cams.run(4, watch=lambda one, two: sums.append(one + two))
-        assert (cams.main, cams.two.kbps) == small
-        assert max(sums) <= top, "the camera that gives lowers first"
-        assert [entry for entry in cams.waybeam.log if entry[0] in ("video0.size",)] == before
+        cams.run(3, watch=lambda one, two: seen.add((one, two)))
+        assert seen == {(top, top2)}
     finally:
         cams.close()
 
 
-def test_a_small_thermal_leaves_the_rest_to_the_main_video(tmp_path, agent_binary):
-    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(full=360), 2000)
+def test_a_weak_link_the_small_one_gives_first_and_a_swap_turns_it(tmp_path, agent_binary):
+    """Owner 2026-12-24, still so: the camera on the full screen first. A link short of both: camera 2 small gives, the main
+    video stays; after the swap camera 2 gets the rate, the one that gives lowering first; no picture size moves."""
+    room = 1100
+    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(full=600), 1000)
+    lossy = {"lossPct": 5, "jitterMs": 2, "latencyMs": 20}
+    sums = []
+
+    def weak(seconds, watch=None):
+        for _ in range(int(seconds * 2)):
+            cams.run(0.4, lossy if cams.main + cams.two.kbps > room else None, watch)
+
     try:
+        weak(12)
+        assert cams.main == 1000 and cams.two.kbps <= 300, "the main video whole"
+        before = [entry for entry in cams.waybeam.log if entry[0] == "video0.size"]
+        had = cams.main + cams.two.kbps
         cams.big = True
-        cams.run(5)
-        assert (cams.main, cams.two.kbps) == (1640, 360), "big, but it has no use for more"
-        cams.big = False
-        cams.run(1.5)
-        for _ in range(4):  # swapped to and fro quicker than a second: nothing moves meanwhile
-            cams.big = not cams.big
-            cams.run(0.5)
-        assert (cams.main, cams.two.kbps) == (1640, 360)
+        cams.run(3, watch=lambda one, two: sums.append(one + two))
+        assert cams.two.kbps == 600 and cams.main <= had * 1.1 - 600, "what both had goes to the big one first"
+        assert max(sums) <= had * 1.1, "the camera that gives lowers first"
+        assert [entry for entry in cams.waybeam.log if entry[0] == "video0.size"] == before
     finally:
         cams.close()
 
 
-def test_the_station_silent_or_gone_lowers_both_and_the_main_camera_is_first_again(tmp_path, agent_binary):
-    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(), 2000)
+def test_the_station_silent_or_gone_lowers_both_and_both_come_back(tmp_path, agent_binary):
+    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(full=450), 2000)
     try:
         cams.big = True
-        cams.run(4)
-        assert cams.two.kbps == 1400
-        assert wait_until(lambda: (cams.main, cams.two.kbps) == (64, 64), 8.0), "no station: both at their least"
+        cams.run(8)
+        assert (cams.main, cams.two.kbps) == (2000, 450)
+        assert wait_until(lambda: (cams.main, cams.two.kbps) == (100, 64), 8.0), "no station: both at their least"
         cams.big = False  # the next pilot's station with camera 1 big
-        cams.run(6)
-        assert cams.main == 1500 and cams.two.kbps == 500
+        cams.run(12)
+        assert (cams.main, cams.two.kbps) == (2000, 450)
     finally:
         cams.close()
 
 
-def test_an_older_firmware_is_shared_by_levels(tmp_path, agent_binary):
-    """No «cap» in its answer: it is never sent one (it would refuse the level too), the nearest level that fits."""
+def test_an_older_firmware_gives_way_by_levels(tmp_path, agent_binary):
+    """No «cap» in its answer: it is never sent one (it would refuse the level too); its own levels give way."""
     cams = TwoCameras(tmp_path, agent_binary, CameraTwo(cap=False, amax=1229), 4000)
     try:
         cams.run(5)
-        assert cams.two.level == 2 and cams.two.kbps == 614 and cams.main == 4000 - 614
-        cams.big = True
-        cams.run(4)
-        assert cams.two.level == 3 and cams.main == 4000 - 1229
+        assert cams.two.level == 3 and cams.two.kbps == 1229 and cams.main == 4000, "each its own limits"
+        cams.run(5, {"lossPct": 5, "jitterMs": 2, "latencyMs": 20})
+        assert cams.two.level in (1, 2) and cams.main == 4000, "camera 2 small gives first"
     finally:
         cams.close()
 
 
 def test_a_step_by_hand_stays_as_chosen(tmp_path, agent_binary):
     """Main by hand: whole, camera 2 on «Авто» climbs beside it and halves at the first bad second. Camera 2 by hand:
-    whole, the main video gets the rest; both by hand: both as chosen."""
+    whole, the main video keeps its own limits; both by hand: both as chosen."""
     cams = TwoCameras(tmp_path, agent_binary, CameraTwo(), 12000, number=7)  # the table's step 7: 2560
     step = int([line for line in TABLE.splitlines() if line.startswith("7=")][0].split()[-1])
     try:
@@ -4587,7 +4588,7 @@ def test_a_step_by_hand_stays_as_chosen(tmp_path, agent_binary):
         assert (cams.main, cams.two.kbps) == (step, 2560)
         cams.number = 1
         cams.run(4)
-        assert cams.two.kbps == 2560 and cams.main == 12000 - 2560
+        assert cams.two.kbps == 2560 and cams.main == 12000
     finally:
         cams.close()
 
@@ -4599,7 +4600,7 @@ def test_a_camera_without_the_second_one_gives_the_main_video_everything(tmp_pat
     try:
         cams.run(4)
         assert cams.main == 2000, "camera 2 not sent now"
-        assert two.cap == 500, "…its share is told beforehand: no burst when its window opens"
+        assert two.cap == 300, "…its rate is told beforehand: no burst when its window opens"
         cams.waybeam.pip = None
         cams.run(3)
         assert cams.main == 2000, "no second device's module at all"

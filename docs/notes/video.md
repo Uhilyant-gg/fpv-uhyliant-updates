@@ -86,7 +86,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     big one reach its highest the small one stays at its lowest: lower the big one's limit to give it more.
   - A rate of camera 2 that fails twice within 10 clean seconds waits 30 s, then twice as long, up to 240 (before, a link short by a
     little made it jump up and down every 2 s, also beside a step by hand).
-  - Swap: the new big one gets what both had, up to its highest, the other the rest; the one that gives lowers first, the other
+  - Swap on a link that has failed at least once: the new big one gets what both had, up to its highest, the other the rest; the one that gives lowers first, the other
     rises 0,5 s later. Which one is big: bit 3 of the video flags of the pilot's status request (`Main.qml` cameraTwoBig → `second_presets.setBig`), counts
     after 1 s, forgotten 3 s after the last one, never saved. No encoder is opened anew.
   - No new field: camera 1's limits come in the presets table, camera 2's (`amin` / `amax`) are in `/api/v1/pip`, the agent reads

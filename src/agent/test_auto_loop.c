@@ -459,6 +459,9 @@ static void test_the_swap_moves_what_the_link_carries(void) {
     au_kbps = 3000; mc_kbps = 100;
     th_big = 1;
     th_swapped(W, H);
+    CHECK("a link that never failed: a swap takes nothing from anyone", au_kbps == 3000 && mc_kbps == 100);
+    mc_last = 200;
+    th_swapped(W, H);
     CHECK("camera 2 on the full screen: it gets the rate, the main video keeps its lowest", mc_kbps == 3000 && au_kbps == 100);
     clean(20);
     CHECK("…and what is over goes to it first", mc_kbps == 3037);
