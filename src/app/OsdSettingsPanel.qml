@@ -146,17 +146,10 @@ Item {
      MenuItem { objectName: "osdResetStyle"; text: "Стандартний вигляд"; onTriggered: station.resetOSDStyle() }
     }
    }
-   Item {
+   CloseButton {
     objectName: "osdClose"
     visible: !root.inHub
-    implicitWidth: 32; implicitHeight: 32
-    Layout.rightMargin: -3
-    signal clicked()
     onClicked: root.closeRequested()
-    Rectangle { anchors.fill: parent; radius: 6; color: closeHover.hovered ? theme.winTile : "transparent" }
-    Icon { anchors.centerIn: parent; name: "x"; size: 22; color: closeHover.hovered ? theme.winText : theme.winText2 }
-    HoverHandler { id: closeHover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { onTapped: parent.clicked() }
    }
   }
   PlainText {

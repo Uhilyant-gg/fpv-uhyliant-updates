@@ -9,7 +9,7 @@ import QtQuick.Layouts
 //   click — show in a window / close it (a closed stream is paused: no bitrate);
 //   ⚙ in the tile's corner (under the mouse) or the right button — this source's settings.
 // Dot in the corner, ONE meaning on every tile (owner 2026-12-10): green — works, amber — a problem (waiting, losses),
-// red — none (no video, the camera cannot); no dot — switched off. The hint says what the dot means now.
+// red — none (no video, the camera cannot); blue — the station restarts the camera; no dot — switched off. The hint says what the dot means now.
 // Every hint starts with the tile's name and its key.
 // The camera's streams come and go here by themselves.
 Rectangle {
@@ -36,8 +36,8 @@ Rectangle {
 
  // Green: works; amber: a problem; red: none; transparent: switched off.
  function dotFor(stream, slot) {
-  // The station's own camera reboot: amber (it comes back by itself), never the red of a lost link.
-  if (stream.kind === "main" && linkMonitor.rebooting === true) return root.amber
+  // The station's own camera reboot: blue as everywhere (it comes back by itself), never the red of a lost link.
+  if (stream.kind === "main" && linkMonitor.rebooting === true) return theme.busy
   if (stream.kind === "main") return linkMonitor.lost ? root.red : (linkMonitor.held === true ? root.amber : root.green)
   if (slot < 0) return "transparent"
   if (stream.kind === "map") return root.green
@@ -48,6 +48,7 @@ Rectangle {
  function dotWord(dot, works, problem, none) {
   if (Qt.colorEqual(dot, root.green)) return " Крапка зелена — " + works + "."
   if (Qt.colorEqual(dot, root.amber)) return " Крапка жовта — " + problem + "."
+  if (Qt.colorEqual(dot, theme.busy)) return " Крапка синя — камера перезапускається, відео повернеться саме."
   if (Qt.colorEqual(dot, root.red)) return " Крапка червона — " + none + "."
   return ""
  }
@@ -65,6 +66,7 @@ Rectangle {
 
  component Tile: Button {
   id: tile
+  focusPolicy: Qt.NoFocus  // the space bar never presses the last clicked tile again
   property string iconKind: "main"
   property string label: ""  // a short word instead of the icon (owner: «OSD» as text, not an eye)
   property int number: 0
@@ -136,6 +138,7 @@ Rectangle {
    }
    Button { // settings, only under the mouse
     objectName: "sideSettings"
+    focusPolicy: Qt.NoFocus
     visible: tile.settings && (tile.hovered || hovered)
     anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 2
     width: 18; height: 18; padding: 0

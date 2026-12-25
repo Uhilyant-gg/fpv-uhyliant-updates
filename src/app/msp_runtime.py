@@ -13,6 +13,7 @@ from osd_displayport import MSP_DISPLAYPORT, MSP_OSD_CANVAS, DisplayPortScreen
 MSP_API_VERSION = 1
 MSP_FC_VARIANT = 2
 MSP_FC_VERSION = 3
+MSP_FAILSAFE_CONFIG = 75  # read only, never while armed: what the controller does without a signal (fc_failsafe)
 MSP_BATTERY_CONFIG = 32  # read only: the battery limits set in the controller (no MSP_SET_*)
 MSP_STATUS = 101
 MSP_RC = 105
@@ -36,6 +37,7 @@ READ_ONLY_COMMANDS = (
     MSP_BATTERY_STATE,
     MSP_STATUS_EX,
     MSP_MODE_RANGES,
+    MSP_FAILSAFE_CONFIG,
     MSP_RC,  # reads the channels the controller takes (the write is MSP_SET_RAW_RC 200, never sent)
 )
 
@@ -54,6 +56,9 @@ POLL_SLOW = (MSP_API_VERSION, MSP_FC_VARIANT, MSP_FC_VERSION, MSP_BATTERY_CONFIG
 # with the ARM switch up (bench 2.1.46, bug 1).
 POLL_FIRST = (MSP_MODE_RANGES, MSP_FC_VARIANT)
 POLL_FIRST_TRIES = 12
+# MSP_FAILSAFE_CONFIG takes one live question's place, only while the controller says «disarmed»: soon after the start, then
+# rarely (the pilot may change it in the configurator).
+FAILSAFE_FIRST_S, FAILSAFE_FIRST_TRIES, FAILSAFE_EVERY_S = 5.0, 3, 60.0
 
 
 def poll_command(index: int) -> int:
@@ -210,6 +215,8 @@ class MspRuntime(QObject):
         self._sea = self._sea_start = None  # the GPS's height over the sea: now, and where the motors were armed
         self._mode_ranges = None  # the controller's AUX setup (MSP_MODE_RANGES), None until it answered
         self._ranges_raw = None  # that answer as it came: fc_failsafe looks at the always-on and linked modes too
+        self._failsafe_config = None  # MSP_FAILSAFE_CONFIG's answer as it came
+        self._failsafe_asked, self._failsafe_at = 0, -1e9
         self._answered = set()  # POLL_FIRST questions answered (or refused) since this stream started
         self._no_ranges = False  # the controller does not know MSP_MODE_RANGES: it will never name its switches
         self._poll_index = self._first_asked = 0
@@ -235,12 +242,14 @@ class MspRuntime(QObject):
         with self._lock:
             self._answered = set()
             self._poll_index = self._first_asked = 0
+            self._failsafe_asked, self._failsafe_at = 0, -1e9
             if not same_controller:
                 self._mode_ranges, self._ranges_raw, self._no_ranges = None, None, False
                 self._baro = self._own_height = False
                 self._ground = GroundHeight()
                 self._sea = self._sea_start = None
                 self._config = {}
+                self._failsafe_config = None
                 self._fc_variant = self._fc_version = self._api_version = ''
 
     def next_question(self) -> int:
@@ -253,7 +262,18 @@ class MspRuntime(QObject):
                 turn, self._first_asked = self._first_asked, self._first_asked + 1
                 return missing[(turn // 2) % len(missing)] if turn % 2 else MSP_STATUS
             index, self._poll_index = self._poll_index, self._poll_index + 1
-        return poll_command(index)
+            command = poll_command(index)
+            return MSP_FAILSAFE_CONFIG if command in POLL_LIVE and self._failsafe_due() else command
+
+    def _failsafe_due(self) -> bool:
+        now = self._clock()
+        if self._values.get('armed') is not False or now - self._updated.get('armed', -1e9) > self.STALE_SECONDS:
+            return False
+        first = self._failsafe_config is None and self._failsafe_asked < FAILSAFE_FIRST_TRIES
+        if now - self._failsafe_at < (FAILSAFE_FIRST_S if first else FAILSAFE_EVERY_S):
+            return False
+        self._failsafe_asked, self._failsafe_at = self._failsafe_asked + 1, now
+        return True
 
     def _failsafe(self):
         if self._no_ranges:
@@ -280,6 +300,7 @@ class MspRuntime(QObject):
             data['fcSwitches'] = msp_switches(self._mode_ranges, self._fc_variant)
         data['fcSwitchesKnown'] = self._mode_ranges is not None or self._no_ranges
         data['fcFailsafe'] = self._failsafe()
+        data['fcFailsafeDoes'] = fc_failsafe.msp_action(self._fc_variant, self._failsafe_config)
         data.update(
             {
                 'connected': True if fresh else (False if observed else None),
@@ -434,6 +455,8 @@ class MspRuntime(QObject):
         elif command == MSP_MODE_RANGES:
             self._mode_ranges, self._ranges_raw = parse_mode_ranges(payload), bytes(payload)
             self._no_ranges = False
+        elif command == MSP_FAILSAFE_CONFIG:
+            self._failsafe_config = bytes(payload)
         elif command == MSP_BATTERY_CONFIG and len(payload) >= 3:
             # vbatmincellvoltage, vbatmaxcellvoltage, vbatwarningcellvoltage (0.1 V), capacity u16, voltage and
             # current meter source; Betaflight 4+ repeats the three voltages in 0.01 V from byte 7.

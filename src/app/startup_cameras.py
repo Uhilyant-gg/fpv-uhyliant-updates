@@ -602,6 +602,11 @@ def build(rt):
         return path['rtt'][-1] if fresh else None
 
     connections.agent_path_ms = agent_path_ms
+
+    def agent_path_age(_device_id, host):
+        return max(0.0, time.monotonic() - (camera_agent._paths.get(host) or {}).get('at', 0.0))
+
+    connections.agent_path_age = agent_path_age
     camera_agent.pilot_name = lambda: account.displayName
     # The flight controller's data through the agent when it can (no SSH `cat` on the camera); SSH otherwise.
     fc_link.use_agent(camera_agent)

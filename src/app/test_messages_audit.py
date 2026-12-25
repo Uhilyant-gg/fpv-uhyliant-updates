@@ -1,6 +1,7 @@
 """«Аудит повідомлень», the safety rows (2026-12-24): the flight screen's messages."""
 
 import re
+from pathlib import Path
 import camera_agent_wire
 import flight_alerts as fa
 
@@ -19,12 +20,20 @@ def test_motors_off_in_the_air_is_red():
 
 
 def test_the_pilots_own_return_home_is_no_failsafe():
-    for mode in ("RTL", "SMART_RTL", "RTH", "GPS RESCUE", "GPS_RESCUE"):
+    for mode in ("RTL", "SMART_RTL", "AUTO_RTL", "QRTL", "RTH", "WRTH", "GPS RESCUE", "GPS_RESCUE", "RESC", "RTGS"):
         got = alerts({"connected": True, "armed": True, "flightMode": mode})["return-home"]
         assert (got["level"], got["text"]) == ("critical", "Дрон повертається додому"), mode
     got = alerts({"connected": True, "armed": True, "flightMode": "FAILSAFE"})["failsafe"]
     assert got["level"] == "critical" and got["text"].startswith("Failsafe")
     assert fa.SWITCH_FOR["return-home"] == "showFailsafe"
+
+
+def test_the_osd_and_the_message_know_the_same_return_and_failsafe_modes():
+    osd = (Path(__file__).with_name("OsdOverlay.qml")).read_text(encoding="utf-8")
+    table = osd[osd.index("modeWords: ({") : osd.index("})", osd.index("modeWords: ({"))]
+    words = dict(re.findall(r'"([^"]+)": "([^"]+)"', table))
+    assert {k for k, v in words.items() if v == "ДОДОМУ"} == fa.RETURN_MODES
+    assert {k for k, v in words.items() if v == "АВАРІЯ"} == fa.FAILSAFE_MODES
 
 
 def test_heat_from_90_is_red_however_it_is_known_and_says_no_advice():

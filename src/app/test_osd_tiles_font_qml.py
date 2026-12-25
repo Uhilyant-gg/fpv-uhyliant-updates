@@ -77,7 +77,17 @@ for _ in range(200):
         break
     time.sleep(0.02)
 assert picture.property("implicitWidth") == 9 * 24, picture.property("implicitWidth")  # «16.4В 87%», HD glyphs
-print("ok")
+print("ok", flush=True)
+# QML goes first, as in test_control_handover_qml: childItems() above made PySide wrap QML's own items, and the teardown at
+# the process's end then touched them (0xC0000005 once on a Windows runner).
+from PySide6.QtCore import QEvent
+
+overlay.deleteLater()
+window.deleteLater()
+app.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+engine.deleteLater()
+app.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+del tile, picture, label, overlay, window, component, engine
 """
 
 
@@ -92,7 +102,7 @@ def test_tiles_are_drawn_in_the_osd_font():
         text=True,
         timeout=60,
     )
-    assert result.returncode == 0 and "ok" in result.stdout, result.stdout + result.stderr
+    assert result.returncode == 0 and "ok" in result.stdout, (result.returncode, result.stdout + result.stderr)
 
 
 def test_a_line_is_drawn_with_the_controllers_hd_font():

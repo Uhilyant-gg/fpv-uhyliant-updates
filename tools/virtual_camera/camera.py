@@ -475,7 +475,7 @@ class VirtualCamera:
         rootfs.check_not_standalone(self.root)
         self._list_usb()
         if self.ours:  # uhwg (our firmware's own script) and its stand-ins: the rendezvous e2e (step 10g)
-            self.wireguard = rootfs.install_wireguard(self.root, self.state / "busybox")
+            self.wireguard = rootfs.install_wireguard(self.root, self.state / "busybox", self.log)
         self.store = majestic.Store(rootfs.inside(self.root, "/etc/majestic.yaml"))
         self.encoder = (
             waybeam.Encoder(

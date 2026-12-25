@@ -143,11 +143,24 @@ Item {
    objectName: "flashStep"
    visible: root.known && cameraFlash.way !== ""
    Layout.fillWidth: true
-   implicitHeight: stepCol.implicitHeight + 28
+   // A small window: the words and the picture scroll inside the card; the message and the buttons always stay in sight.
+   Layout.fillHeight: true; Layout.minimumHeight: 0; Layout.maximumHeight: implicitHeight
+   implicitHeight: stepBody.implicitHeight + stepFoot.implicitHeight + 38
    radius: 10; color: theme.winTile; border.color: theme.winBorder
+   Flickable {
+    id: stepFlick
+    objectName: "flashStepScroll"
+    anchors { left: parent.left; right: parent.right; top: parent.top; bottom: stepFoot.top; leftMargin: 14; rightMargin: 14; topMargin: 14; bottomMargin: 10 }
+    clip: true
+    contentWidth: width; contentHeight: stepBody.implicitHeight
+    boundsBehavior: Flickable.StopAtBounds
+    readonly property string shownStep: root.known ? cameraFlash.way + cameraFlash.step : ""
+    onShownStepChanged: contentY = 0
+    // The bar stands in the card's margin and covers nothing.
+    ScrollBar.vertical: ScrollBar { parent: stepFlick.parent; anchors { right: parent.right; rightMargin: 2; top: stepFlick.top; bottom: stepFlick.bottom } policy: stepFlick.contentHeight > stepFlick.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
    ColumnLayout {
-    id: stepCol
-    anchors.fill: parent; anchors.margins: 14; spacing: 10
+    id: stepBody
+    width: stepFlick.width; spacing: 10
     PlainText { objectName: "flashStepTitle"; text: (cameraFlash.step + 1) + ". " + (root.cur.title || ""); color: theme.winText; font.family: theme.font; font.pixelSize: 17; font.weight: Font.DemiBold; wrapMode: Text.Wrap; Layout.fillWidth: true }
     PlainText { text: root.cur.body || ""; color: theme.winText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true; lineHeight: 1.15 }
     // One picture for each step that needs hands (owner, 2.0.45 tests: like the real devices;
@@ -194,6 +207,12 @@ Item {
       }
      }
     }
+   }
+   }
+   ColumnLayout {
+    id: stepFoot
+    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 14 }
+    spacing: 10
     ProgressBar {
      visible: cameraFlash.busy
      Layout.fillWidth: true
