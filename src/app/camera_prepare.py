@@ -88,7 +88,9 @@ TEXT = {
 # The camera itself refused new settings (camera_pass.REFUSED): what the pilot reads in «Обладнання».
 REFUSAL = {
     "armed": "На цій камері зараз летять: нові налаштування запишу після посадки.",
+    "busy": "Камера саме оновлює прошивку: нові налаштування запишу після цього.",
     "full": "На камері немає вільного місця: нові налаштування не записано, діють старі.",
+    "key-stays": "Камера не змогла забрати старий ключ: список станцій не змінено, спробую ще раз.",
 }
 
 
@@ -962,7 +964,8 @@ class CameraPreparation(QObject):
     def _peers_step(self, session, device_id) -> dict:
         """The stations this camera lets in, written whole when they differ (camera_peers; plan «прямі тунелі», PR 7).
         Never blocks preparation: {state: ok / same / old (a firmware before it) / no-hub / wait (the group or the
-        cloud is not ready: nothing written) / not-listed / armed / full / failed, added: [who got access], kept}."""
+        cloud is not ready: nothing written) / not-listed / armed / full / busy / key-stays / failed, added: [who got
+        access], kept}."""
         hub, own = self._wireguard, self._own_station()
         if hub is None or not own:
             return {"state": "no-hub"}

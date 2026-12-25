@@ -45,7 +45,9 @@ ADDRESS = re.compile(r"10\.(6[4-9]|7[0-9])\.\d{1,3}\.\d{1,3}")
 SSH_LINE = re.compile(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/]{40,800}={0,2}( uh-[0-9a-f]{10})?")
 SSH_ANY = re.compile(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/]{40,800}={0,2}( [ -~]{0,100})?")
 DIRECT_ADDRESS_LINE = re.compile(r"address=10\.(6[4-9]|7[0-9])\.\d{1,3}\.\d{1,3}/32")
-REFUSED = {2: "failed", 3: "armed", 4: "full"}  # uhwg apply
+# uhwg apply: only 0 is done, an unknown code = "failed". Named here: the camera holds what it held.
+# 5: a firmware update or the trial of a new one runs. 1: a key that has to go could not be taken away.
+REFUSED = {1: "key-stays", 2: "failed", 3: "armed", 4: "full", 5: "busy"}
 
 
 def parse_status(text) -> dict:
