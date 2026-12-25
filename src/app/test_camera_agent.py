@@ -341,6 +341,34 @@ def test_the_hold_time_changes_live_from_the_status_request(tmp_path, agent_bina
         proc.kill()
 
 
+def test_a_hold_that_ended_does_not_come_back_when_the_hold_time_grows(tmp_path, agent_binary):
+    """The failsafe stays until new channels come: a longer hold asked later never sends the old sticks again."""
+    proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="hold", hold_ms=3000)
+
+    def ask(seq, hold):
+        sock.sendto(ca.build_status_request(seq, 0, KEY, hold_ms=hold), addr)
+        return ca.parse_status(sock.recv(2048), KEY)
+
+    try:
+        seq = Numbers(1)
+        ask(seq(), 300)
+        sock.sendto(ca.build_frame(seq(), [1600] * 4, KEY), addr)
+        assert wait_until(lambda: ask(seq(), 300)["state"] == "failsafe", 3.0)
+        time.sleep(0.1)
+        size = out.stat().st_size
+        assert ask(seq(), 20000)["holdMs"] == 20000
+        time.sleep(0.3)
+        assert ask(seq(), 20000)["state"] == "failsafe", "the hold that ended stays ended"
+        assert out.stat().st_size == size, "the old sticks do not go to the flight controller again"
+        sock.sendto(ca.build_frame(seq(), [1200] * 4, KEY), addr)
+        assert ask(seq(), 20000)["state"] == "active", "new channels: the controls are back"
+        time.sleep(1.0)
+        assert ask(seq(), 20000)["state"] == "hold", "and these are held for the new time"
+        assert msp_frames(out.read_bytes())[-1][:4] == [1200] * 4
+    finally:
+        proc.kill()
+
+
 def _asks(sock, addr, seq, *tail, hold=None):
     """A status request with values 11… given by hand (a newer, older or broken station)."""
     values = [0] * 11 + list(tail)
