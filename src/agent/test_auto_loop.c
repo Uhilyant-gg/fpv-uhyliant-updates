@@ -693,6 +693,24 @@ static void test_a_first_start_is_no_higher_than_before(void) {
     au_good_k = 0;
     au_start(0, 0, W, H);
     CHECK("…and never under the lowest of both", au_kbps >= tot_low());
+    /* Fourth review of PR 965: the encoder still holds a high rate of a step by hand. */
+    static const int holds[] = {0, 1000, 3000, 6144, 8192, 12288};
+    int same = 1;
+    for (int i = 0; i < (int)(sizeof holds / sizeof holds[0]); i++) {
+        fresh(4096);
+        au_good_k = 0;
+        au_start(holds[i], 30, W, H);
+        int alone = au_kbps;
+        both(100, 6144, 100, 3037);
+        au_good_k = 0;
+        au_start(holds[i], 30, W, H);
+        same &= au_kbps == alone && alone <= 6144;
+    }
+    CHECK("…whatever the encoder holds: two cameras start where one does, at one's highest at most", same);
+    both(1000, 1000, 600, 600);
+    au_good_k = 0;
+    au_start(8192, 30, W, H);
+    CHECK("…its limits in one point: not under the lowest of both", au_kbps >= tot_low() && au_kbps <= tot_high());
 }
 
 /* Two cameras' rule only: one camera's quick climb ends at the first bad second, as it always did. */
@@ -716,6 +734,78 @@ static void test_heat_lowers_the_total(void) {
     CHECK("hot: the sum of both is what one camera was allowed", kbps <= 3072 && kbps >= tot_low());
     th_big = 1;
     CHECK("…and the camera on the full screen keeps what is left", th_two(kbps) == kbps - 100);
+}
+
+/* Waybeam as vp_loop sees it, on this PC only: every setting answered, camera 2's level kept as it was last told. */
+static volatile int told_level = -1, told_cap = -1;
+static void *waybeam(void *arg) {
+    int listener = (int)(intptr_t)arg;
+    for (;;) {
+        int s = accept(listener, NULL, NULL);
+        if (s < 0) return NULL;
+        char req[512], out[256];
+        ssize_t n = read(s, req, sizeof req - 1);
+        req[n > 0 ? n : 0] = 0;
+        const char *level = strstr(req, "/api/v1/pip?level="), *value = "0", *cap = strstr(req, "&cap=");
+        if (level) { told_cap = cap ? atoi(cap + 5) : 0; told_level = atoi(level + 18); }
+        if (strstr(req, "video0.size")) value = "\"1280x720\"";
+        else if (strstr(req, "video0.fps")) value = "30";
+        else if (strstr(req, "video0.bitrate")) value = "2048";
+        int len = snprintf(out, sizeof out, "HTTP/1.0 200 OK\r\n\r\n{\"value\":%s}", value);
+        if (write(s, out, (size_t)len) != len) told_level = -2;
+        close(s);
+    }
+}
+
+/* What vp_loop has told camera 2 for this total (some ticks later). */
+static int level_told(int full, int total) {
+    for (int i = 0; i < 6; i++) {
+        pthread_mutex_lock(&vp_lock);
+        pip_full = full;
+        rep_valid = 0;
+        vp_heard_ms = now_ms();
+        au_kbps = total;
+        au_reason = AR_TOP;
+        pthread_mutex_unlock(&vp_lock);
+        usleep(100 * 1000);
+    }
+    return told_level;
+}
+
+/* Fourth review of PR 965: the level was made of the part, and then once more of that level's own bitrate: 205 (the
+ * slider's 0,2) at its lowest = 51 = level 0, a pause up to 2.1.50. So the test reads what is really sent. The last test:
+ * vp_loop never ends. */
+static void test_what_an_older_firmware_is_told(void) {
+    struct sockaddr_in a = {0};
+    socklen_t len = sizeof a;
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    int open = !bind(listener, (struct sockaddr *)&a, sizeof a) && !listen(listener, 16) &&
+               !getsockname(listener, (struct sockaddr *)&a, &len);
+    CHECK("a Waybeam of this test's own", open);
+    if (!open) return;
+    both(100, 2048, 100, 205);
+    pip_cap_ok = 0;
+    au_good_k = 0;
+    snprintf(enc_host, sizeof enc_host, "127.0.0.1");
+    enc_port = ntohs(a.sin_port);
+    vp_sel = 1;
+    vp_heard_ms = now_ms();
+    pthread_t t;
+    pthread_create(&t, NULL, waybeam, (void *)(intptr_t)listener);
+    pthread_create(&t, NULL, vp_loop, NULL);
+    static const int fulls[] = {100, 101, 127, 128, 200, 201, 205, 259, 260, 307, 1229};
+    for (int i = 0; i < (int)(sizeof fulls / sizeof fulls[0]); i++) {
+        pip_full = fulls[i];
+        int low = tot_mid(), high = tot_high(), want = two_level(two_low());
+        int at_low = level_told(fulls[i], low), at_high = level_told(fulls[i], high);
+        printf("     camera 2's highest %d: told level %d at both lowest limits (its part fits %d), %d at the highest\n",
+               fulls[i], at_low, want, at_high);
+        CHECK("both lowest limits fit: camera 2 is really told the level that fits, never its last one",
+              at_low == want && at_low > 0 && at_high == TH_LEVEL_TOP && told_cap == 0);
+    }
+    CHECK("they do not fit: its last level", level_told(205, tot_low()) == 0);
 }
 
 /* A firmware without «cap» (Uhiles up to 2.1.51): the same order by its levels; its last one may be a pause. */
@@ -904,6 +994,7 @@ int main(void) {
     usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
     test_camera_two_beside_a_step_by_hand();
     test_a_raised_limit_climbs_quickly();
+    test_what_an_older_firmware_is_told();
     remove(au_good_path);
     printf("%d failure(s)\n", failures);
     return failures;

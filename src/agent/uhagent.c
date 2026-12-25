@@ -2604,6 +2604,8 @@ static void au_start(int kbps, int fps, int w, int h) {
         /* None proven yet: never from a lowered leftover (the encoder keeps the lowest of a no-station drop). Two cameras
          * start no higher than one: the link is not known. */
         kbps = (lim_min_k + one_high()) / 2;
+    } else if (kbps > one_high()) {
+        kbps = one_high();  /* a high leftover (a step by hand) proves nothing either */
     }
     if (kbps < low) kbps = low;
     if (kbps > high) kbps = high;
@@ -3150,7 +3152,10 @@ static void *vp_loop(void *unused) {
         if (sel == 1) kbps = tot_heat(kbps);
         heat_cap(heat_level, sel == 1 ? tot_low() : lim_min_k, &kbps, &fps);
         int total = kbps, two = sel == 1 ? th_two(kbps) : mc_main ? mc_kbps : 0;  /* camera 2's «Авто» now (0: not on) */
-        if (sel == 1 && two && !pip_cap_ok) two = two_level(two) ? pip_full >> (TH_LEVEL_TOP - two_level(two)) : two;
+        /* A firmware without «cap»: its level once, from the part itself. From the level's own (rounded) bitrate it came out
+         * lower again, down to the pause (205 at 100: 51, then 0). */
+        int by_level = two ? two_level(two) : th_level;
+        if (sel == 1 && two && !pip_cap_ok) two = by_level ? pip_full >> (TH_LEVEL_TOP - by_level) : two;
         if (sel == 1 && two) {
             kbps = total - two;
             if (kbps > one_high()) kbps = one_high();
@@ -3167,7 +3172,7 @@ static void *vp_loop(void *unused) {
             if (is_auto) {
                 cap = two ? two : MC_START > two_low() ? MC_START : two_low();
                 if (full > 0 && cap > full) cap = full;
-                level = has_cap ? TH_LEVEL_TOP : !two ? th_level : two_level(cap);
+                level = has_cap ? TH_LEVEL_TOP : by_level;
             }
             if (cap < TH_LEAST) cap = TH_LEAST;
             if (out) { cap = TH_LEAST; level = has_cap && is_auto ? TH_LEVEL_TOP : 0; }

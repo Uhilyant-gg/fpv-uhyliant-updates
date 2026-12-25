@@ -38,6 +38,8 @@ import flight_recorder
 import frame_flush
 import push_video as pv
 from camera_pip import PAUSE_LINK, never_paused, pause_text
+from rtp_relay import SEQ_JUMP, parse_rtp
+from video_fec import JUMP_BACK
 
 THERMAL_PT = 99  # rtp_relay.THERMAL_PT: the camera's thermal stream in the video's own stream
 PLAYER_PT = 97  # what the window's SDP names (push_video: H.265)
@@ -287,7 +289,8 @@ class ThermalRuntime(QObject):
         self._kbps = 0
         self._fps = 0.0
         # Its own losses and unevenness (owner 2026-12-16: each stream's row and chart lines): RTP numbers and times.
-        self._seq_last = None  # the newest sequence number seen (16 bits)
+        self._seq_last = None  # the newest sequence number seen (16 bits); None = counted afresh from the next one
+        self._ssrc = None  # the stream those numbers are of
         self._seq_expected = 0  # packets the numbers say were sent since the last look
         self._seq_got = 0  # packets that came since the last look
         self._sent = 0  # the packets its loss is of (packets_sent)
@@ -400,6 +403,7 @@ class ThermalRuntime(QObject):
             self._relay, self._device = relay, device
             self._hooked_at = self._clock() if relay is not None else None
             self._last_at = None
+            self._seq_last = None  # another way or another drone: the step between their numbers is no loss
             if relay is not None:
                 self._open_output(device)
                 relay.on_thermal = self._see
@@ -497,8 +501,7 @@ class ThermalRuntime(QObject):
         self._bytes += len(packet) + 28  # with its IP/UDP header, as the link carries it
         if len(packet) > 1 and packet[1] & 0x80:
             self._frames += 1  # a picture's last packet
-        if len(packet) >= 8:
-            self._count(packet, self._clock())
+        self._count(packet, self._clock())
         dest, sock = self._dest, self._sock
         if dest is not None and sock is not None:
             for piece in self._flush.out(for_player(packet)):
@@ -511,23 +514,29 @@ class ThermalRuntime(QObject):
             rec.feed(packet)
 
     def _count(self, packet: bytes, at: float):
-        """Its loss (the RTP numbers' gaps) and jitter (RFC 3550) from one packet; a jump of over 1000 or a step back
-        is a restart of the camera's stream, not a loss."""
-        seq = int.from_bytes(packet[2:4], "big")
-        stamp = int.from_bytes(packet[4:8], "big")
+        """Its loss (the RTP numbers' gaps) and jitter (RFC 3550) from one packet, by the main video's rules
+        (rtp_relay.RtpStats.feed): a late packet fills its own gap and moves nothing back. Another SSRC, a jump no real
+        loss makes or a step far back (the camera's program starts with the same SSRC and numbers each time) is the
+        camera's stream started again, not a loss."""
+        header = parse_rtp(packet)
+        if header is None:
+            return
+        seq, stamp, ssrc, _ = header
         last = self._seq_last
-        step = 1 if last is None else (seq - last) & 0xFFFF
-        if last is not None and step == 0:
+        step = 0 if last is None else (seq - last) & 0xFFFF
+        if last is None or ssrc != self._ssrc or SEQ_JUMP <= step <= 0x10000 - JUMP_BACK:
+            self._seq_last, self._ssrc, self._transit = seq, ssrc, None
+            self._seq_expected += 1
+        elif step == 0:
             return  # a duplicate
-        if step > 1000:
-            step = 1  # a restart (or a packet from far back): counted as one
-        self._seq_last = seq
-        self._seq_expected += step
+        elif step < SEQ_JUMP:
+            self._seq_last = seq
+            self._seq_expected += step
         self._seq_got += 1
         transit = at * 90000.0 - stamp
         if self._transit is not None:
             d = abs(transit - self._transit)
-            if d < 90000.0 * 10:  # a restart's new clock is not jitter
+            if d < 90000.0 * 10:  # a jump of the clock is not jitter
                 self._jitter += (d - self._jitter) / 16.0
         self._transit = transit
 

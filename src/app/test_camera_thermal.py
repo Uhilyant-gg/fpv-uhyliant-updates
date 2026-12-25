@@ -322,6 +322,68 @@ def test_it_tells_how_many_packets_its_loss_is_of():
     assert rt.packets_sent == 0, "it does not come: nothing to weigh"
 
 
+def _second_of(rt, clock, numbers, ssrc=0x7E57):
+    """One second of these packet numbers: (packets its loss is of, loss %)."""
+    for seq in numbers:
+        rt._see(rtp(seq, seq // 10 * 3600, TRAIL, ssrc=ssrc), 0.0)
+    clock[0] += 1
+    rt._look()
+    return rt.packets_sent, rt.lossPct
+
+
+def _counting(connections=None, devices=None):
+    clock = [100.0]
+    rt = ThermalRuntime(devices or Devices(), connections or Connections(), None, clock=lambda: clock[0], look_ms=0)
+    rt._look()
+    return rt, clock
+
+
+def test_a_late_packet_is_no_loss():
+    """Fourth review of PR 965: each packet that came late counted about two lost ones, and this figure steers «Авто»."""
+    numbers = list(range(1, 301))
+    swapped = numbers[:]
+    for at in range(10, 290, 20):
+        swapped[at], swapped[at + 1] = swapped[at + 1], swapped[at]
+    late = numbers[:]
+    late.insert(105, late.pop(100))
+    twice = numbers[:]
+    twice.insert(105, twice[100])
+    for order in (numbers, swapped, late, twice):
+        rt, clock = _counting()
+        assert _second_of(rt, clock, order) == (300, 0.0)
+    rt, clock = _counting()  # the numbers go round (65535, then 0): late there too
+    round_ = [n & 0xFFFF for n in (*range(65500, 65535), 65536, 65535, *range(65537, 65600))]
+    assert _second_of(rt, clock, round_) == (100, 0.0)
+
+
+def test_a_real_loss_still_counts_also_where_the_numbers_go_round():
+    rt, clock = _counting()
+    assert _second_of(rt, clock, [n for n in range(1, 101) if n not in (40, 41, 70)]) == (100, 3.0)
+    rt, clock = _counting()
+    gone = (65534, 65535, 65536, 65537, 65560)
+    numbers = [n & 0xFFFF for n in range(65500, 65600) if n not in gone]
+    assert _second_of(rt, clock, numbers) == (100, 5.0)
+    assert _second_of(rt, clock, [n & 0xFFFF for n in range(65600, 65700) if n % 10]) == (100, 10.0)
+
+
+def test_a_new_stream_starts_the_count_afresh():
+    """The camera's stream started again (another SSRC, or its numbers from far back), another way or another drone: the
+    step between the numbers is no loss, and what is lost after it counts."""
+    rt, clock = _counting()
+    assert _second_of(rt, clock, range(1, 151)) == (150, 0.0)
+    assert _second_of(rt, clock, range(700, 850), ssrc=5) == (150, 0.0)
+    assert _second_of(rt, clock, [n for n in range(100, 200) if n != 150], ssrc=5) == (100, 1.0), "from far back"
+    conn, devices = Connections(), Devices()
+    rt, clock = _counting(conn, devices)
+    assert _second_of(rt, clock, range(1, 151)) == (150, 0.0)
+    conn.relay = Relay()
+    rt._look()
+    assert _second_of(rt, clock, range(700, 850)) == (150, 0.0), "another relay"
+    devices.activeId = "another"
+    rt._look()
+    assert _second_of(rt, clock, range(1400, 1550)) == (150, 0.0), "another drone"
+
+
 def test_a_new_relay_gives_the_window_a_new_address(tmp_path):
     """Bench 2.1.33: the relay changed (a camera restart) and the pictures went to a new loopback port while the window
     kept the same SDP name, so its player never looked again. Now the port is in the name: a new address, a changed()
