@@ -222,3 +222,41 @@ def test_the_size_changing_with_no_object_look_leaves_the_ground_tracker_alone()
         luma = full if i < 15 else full.reshape(H, 2, W, 2).mean((1, 3)) if i < 30 else None
         assert tracker.update(small, luma) == alone.update(small), i
     assert not tracker.moving and not tracker.lost
+
+
+def _turned(ground, angle, things):
+    """The 640-px frame over the ground around (600, 600), the camera yawed by `angle` (rad), things painted in."""
+    ys, xs = np.mgrid[0 : H * K, 0 : W * K].astype(np.float32)
+    u, v = (xs + 0.5) / K - W / 2, (ys + 0.5) / K - H / 2
+    c, s = np.cos(angle), np.sin(angle)
+    gx = np.clip(600 + c * u - s * v, 0, ground.shape[1] - 2)
+    gy = np.clip(600 + s * u + c * v, 0, ground.shape[0] - 2)
+    x0, y0 = gx.astype(int), gy.astype(int)
+    fx, fy = gx - x0, gy - y0
+    out = (
+        ground[y0, x0] * (1 - fx) * (1 - fy)
+        + ground[y0, x0 + 1] * fx * (1 - fy)
+        + ground[y0 + 1, x0] * (1 - fx) * fy
+        + ground[y0 + 1, x0 + 1] * fx * fy
+    )
+    for tx, ty in things:
+        out = np.where((np.abs(gx - tx) <= 1.5) & (np.abs(gy - ty) <= 1.5), 235.0, out)
+        out = np.where((np.abs(gx - tx) <= 0.6) & (np.abs(gy - ty) <= 0.6), 165.0, out)
+    return out.astype(np.float32)
+
+
+def test_a_look_alike_never_takes_the_mark_while_the_drone_yaws():
+    # the third review of 2026-12-25: the offset between two standing things turns by itself when the drone yaws —
+    # that is not the object driving. Its way is summed against the ground right around it.
+    ground = _ground(seed=3)
+    tracker = ot.TargetTracker()
+    tracker.aim((W / 2 + 6) / W, (H / 2 - 4) / H)
+    target, twin = (606.0, 596.0), (631.0, 596.0)
+    for i in range(240):
+        angle = np.radians(0.3 * i)
+        full = _turned(ground, angle, [twin] if 60 <= i < 210 else [twin, target])
+        pos = tracker.update(_small(full), full)
+    c, s = np.cos(angle), np.sin(angle)
+    x, y = c * 6 + s * -4 + W / 2, -s * 6 + c * -4 + H / 2
+    assert not tracker.moving
+    assert abs(pos[0] * W - x) < 3.5 and abs(pos[1] * H - y) < 3.5, (pos[0] * W, pos[1] * H, x, y)
