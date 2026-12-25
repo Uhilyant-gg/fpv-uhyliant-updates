@@ -79,3 +79,11 @@ def test_a_release_without_its_files_or_with_a_broken_manifest_is_refused():
         files = release_files()
         files[FOLDER + "manifest.json"] = bad
         assert published_problems({"ssc30kq": full_pin()}, files.__getitem__), bad
+
+
+def test_a_second_camera_has_its_own_manifest():
+    files = release_files()
+    files[FOLDER + "manifest.ssc338q.json"] = files.pop(FOLDER + "manifest.json")
+    pin = full_pin()
+    assert published_problems({"ssc338q": pin}, files.get), "not found under the first camera's name"
+    assert published_problems({"ssc338q": dict(pin, manifest="manifest.ssc338q.json")}, files.__getitem__) == []

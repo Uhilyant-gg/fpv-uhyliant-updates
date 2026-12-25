@@ -66,6 +66,14 @@ wiz._copies = [flash_copies.SavedCopy(Path("x"), "23.12.2026 18:50 · E3822A")]
 wiz._step = 5; wiz.changed.emit()
 for _ in range(5): app.processEvents()
 assert find(v.rootObject(), "flashCopy_0").property("text") == "Повернути копію: 23.12.2026 18:50 · E3822A"
+assert not find(v.rootObject(), "flashChip").property("visible"), "the camera named its chip: no question"
+wiz._unnamed = "SSC30KQ"; wiz.changed.emit()
+for _ in range(5): app.processEvents()
+ask = find(v.rootObject(), "flashChip")
+assert ask.property("visible") and "SSC30KQ" in ask.property("text") and not ask.property("checked")
+wiz.confirmChip(True)
+for _ in range(5): app.processEvents()
+assert ask.property("checked")
 wiz._step, wiz._restored = 6, True; wiz.changed.emit()
 for _ in range(5): app.processEvents()
 assert find(v.rootObject(), "flashNext").property("text") == "Готово" and find(v.rootObject(), "flashNext").property("enabled")

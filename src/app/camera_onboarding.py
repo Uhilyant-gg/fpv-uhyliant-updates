@@ -2,8 +2,10 @@
 
 from typing import Any, Mapping
 
+import camera_models
+
 # The cameras the station can flash with Uhiles (firmware_pin.OWN) and fly.
-SUPPORTED_PROFILES = {"ssc30kq-imx335": {"platform": "ssc30kq", "sensor": "imx335"}}
+SUPPORTED_PROFILES = {m.id: {"platform": m.chip, "sensor": m.sensor} for m in camera_models.supported()}
 
 
 def camera_onboarding(candidate: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -48,8 +50,8 @@ def camera_onboarding(candidate: Mapping[str, Any] | None) -> dict[str, Any]:
                 + (platform or "чип невідомий")
                 + " · "
                 + (sensor or "сенсор невідомий")
-                + ". Поки станція підтримує лише SSC30KQ з сенсором IMX335."
-                if platform != "ssc30kq" or sensor not in ("", "imx335")
+                + f". Поки станція підтримує лише {camera_models.supported_text()}."
+                if sensor or platform not in {p["platform"] for p in SUPPORTED_PROFILES.values()}
                 else "Не вдалося дізнатися сенсор камери ("
                 + platform
                 + "). Спробуйте ще раз або зверніться до розробника."

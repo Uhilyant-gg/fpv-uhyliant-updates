@@ -24,8 +24,8 @@ camera comes back wiped with the official firmware's first-setup page (a person 
 camera's licence stays bound to it, so Uhiles can be put back later for free («Пристрої» → «Додати»). Never while the
 drone is known armed or someone in the group flies this camera; no flash mark is noted for it.
 
-Never while the drone is known armed. Only the SigmaStar SSC30KQ is supported (as the adapter path); any other
-camera, or one the station cannot log into, is flashed with the adapter or programmer (CameraFlashPanel).
+Never while the drone is known armed. Only the supported models of the catalogue (camera_models: the chip AND the sensor, as the
+camera itself names them); any other camera is not written to, and one the station cannot log into is flashed with the adapter or programmer (CameraFlashPanel).
 """
 
 from __future__ import annotations
@@ -44,6 +44,7 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 import camera_flash_backup
 import camera_identity
 import camera_journal
+import camera_models
 import camera_refind
 import camera_setup
 import firmware_pin
@@ -53,8 +54,6 @@ import own_firmware
 import upgrade_progress
 from camera_touch import CameraTouch
 
-PLATFORM = "ssc30kq"  # the one chip a Uhiles image is pinned for today; never assumed for a camera (see chip_of)
-SENSOR = "imx335"
 # The camera's own word about its chip, asked on the camera right before anything is sent (audit 2.1.37: the chip was
 # taken as SSC30KQ when the search had not learned it, and a wrong chip's image can brick a board). U-Boot's «soc»
 # first, as camera_inspect reads it; ipcinfo may name only the family («ssc33x»), which proves nothing.
@@ -75,9 +74,18 @@ UPDATE = UPGRADE_KEEP  # the name main used (#388)
 OLD_SYSUPGRADE = (
     "f=$(ls /usr/sbin/sysupgrad[e] 2>/dev/null); [ -n \"$f\" ] && ! grep -q firmware.bin \"$f\" && echo parts; true"
 )
-KERNEL_FILE = f"/tmp/uImage.{PLATFORM}"
-ROOTFS_FILE = f"/tmp/rootfs.squashfs.{PLATFORM}"
-UPGRADE_PARTS = f"sysupgrade --kernel={KERNEL_FILE} --rootfs={ROOTFS_FILE} -n --force_ver -z"
+
+
+def part_files(chip) -> tuple[str, str]:
+    """Where the kernel and the root file system go on the camera (sysupgrade reads the chip from their names)."""
+    return f"/tmp/uImage.{chip}", f"/tmp/rootfs.squashfs.{chip}"
+
+
+def upgrade_parts(chip) -> str:
+    kernel, rootfs = part_files(chip)
+    return f"sysupgrade --kernel={kernel} --rootfs={rootfs} -n --force_ver -z"
+
+
 WAIT_S = 300  # writing the flash takes a minute or two on the camera
 POLL_S = 3.0
 GONE_S = 20.0  # sysupgrade has ended: a camera still answering this long after it did not reboot = not flashed
@@ -97,7 +105,7 @@ TEXT = {
     "armed": "Дрон може бути в польоті: прошивати не можна.",
     "no-access": "Станція не може увійти на камеру. Прошийте її через адаптер або програматор.",
     "unreachable": "Камера не відповідає по мережі.",
-    "chip": "Ця камера не SSC30KQ: прошивка по мережі для неї не підтримується. Скористайтеся адаптером.",
+    "no-image": "У станції немає прошивки Uhiles для цієї камери. Нічого не записано.",
     "same": "На камері вже стоїть ця сама прошивка Uhiles {version}: нічого не записано, станція камеру не чіпала.",
     "chip-other": "Чип цієї камери — {chip}: прошивки Uhiles для нього немає, нічого не записано.",
     "chip-unknown": "Станція не змогла визначити чип камери, тому нічого не записала: чужа прошивка може зіпсувати "
@@ -286,8 +294,11 @@ class CameraReflash(QObject):
         # No default (universality rule): a chip the search already learned and that is not ours stops here; an
         # unknown one is asked on the camera itself (_flash, chip_of) before anything is sent.
         platform = str(identity.get("platform") or "").strip().lower()
-        if platform and platform != PLATFORM:
-            self._states[device_id] = {"state": "failed", "text": TEXT["chip"], "adapter": True}
+        if platform and platform not in {m.chip for m in camera_models.supported()}:
+            # The adapter writes the same images and refuses the same chips: it is offered only while the chip has no name.
+            self._states[device_id] = {"state": "failed", "text": camera_models.refusal(platform, set())}
+            if not camera_models.chip_name(platform):
+                self._states[device_id]["adapter"] = True
             self.changed.emit()
             return
         host = self._host(device_id, item)
@@ -299,9 +310,10 @@ class CameraReflash(QObject):
             self._states[device_id] = {"state": "failed", "text": TEXT["unreachable"]}
             self.changed.emit()
             return
-        sensor = str(identity.get("sensor") or SENSOR).lower()
-        if own_firmware.pinned(PLATFORM) is None:
-            self._states[device_id] = {"state": "failed", "text": TEXT["chip"], "adapter": True}
+        # The models it can still be; the camera itself says which before anything is sent (_flash).
+        models = camera_models.candidates(platform)
+        if all(own_firmware.pinned(m.pin) is None for m in models):
+            self._states[device_id] = {"state": "failed", "text": TEXT["no-image"]}
             self.changed.emit()
             return
         self._states[device_id] = {"state": "working", "text": TEXT["download-own"], "step": "send"}
@@ -313,12 +325,12 @@ class CameraReflash(QObject):
         if self._run_async:
             threading.Thread(
                 target=self._work,
-                args=(device_id, host, sensor, True, bool(keep), bool(no_backup)),
+                args=(device_id, host, models, True, bool(keep), bool(no_backup)),
                 name="camera-reflash",
                 daemon=True,
             ).start()
         else:
-            self._work(device_id, host, sensor, True, bool(keep), bool(no_backup))
+            self._work(device_id, host, models, True, bool(keep), bool(no_backup))
 
     @Slot(str, result=str)
     def cloudNote(self, device_id):
@@ -340,8 +352,12 @@ class CameraReflash(QObject):
         if self._refuses(device_id):
             return
         identity = item.get("openipcIdentity") or {}
-        platform = str(identity.get("platform") or PLATFORM).strip().lower()
-        if platform != PLATFORM or firmware_pin.stock(PLATFORM) is None:
+        # Any sensor: the official image carries every driver. The camera itself says its chip (_flash).
+        models = tuple(
+            m for m in camera_models.candidates(identity.get("platform")) if firmware_pin.stock(m.chip) is not None
+        )
+        platform = str(identity.get("platform") or "").strip().lower()
+        if not models or (platform and platform not in {m.chip for m in models}):
             self._states[device_id] = {"state": "failed", "text": TEXT["stock-chip"], "adapter": True}
             self.changed.emit()
             return
@@ -359,7 +375,7 @@ class CameraReflash(QObject):
             device_id, (host, item.get("host"), item.get("lastSeenAddress")), clock=self._clock
         )
         self.changed.emit()
-        args = (device_id, host, SENSOR, False, False, True, True)
+        args = (device_id, host, models, False, False, True, True)
         if self._run_async:
             threading.Thread(target=self._work, args=args, name="camera-stock", daemon=True).start()
         else:
@@ -409,7 +425,22 @@ class CameraReflash(QObject):
         else:
             session.put(path, package, 0o644)
 
-    def _work(self, device_id, host, sensor, ours=False, keep=False, no_backup=False, stock=False):
+    def _chosen(self, device_id, host, models, stock):
+        """The one model of ``models`` this camera is. Only one supported = it, and _flash asks the camera before
+        anything is sent; several = the camera is asked now, to know which image to fetch. None = cannot be told."""
+        if len({m.chip if stock else m.id for m in models}) == 1:
+            return models[0]
+        answer = camera_setup.with_camera(
+            host,
+            self._passwords.with_factory(host),
+            self._shell,
+            lambda s: {"chip": chip_of(s.run(CHIP_COMMAND)[1]), "sensors": s.run(camera_models.SENSOR_COMMAND)[1]},
+        )
+        said = camera_models.sensors_said(answer.get("sensors"))
+        fits = [m for m in models if m.chip == answer.get("chip") and (stock or said == {m.sensor})]
+        return fits[0] if fits else None
+
+    def _work(self, device_id, host, models, ours=False, keep=False, no_backup=False, stock=False):
         result = {"state": "failed", "text": TEXT["failed"]}
         try:
             ours = bool(ours)
@@ -418,14 +449,18 @@ class CameraReflash(QObject):
             if ours and not key_line:
                 self._done.emit(device_id, {"state": "failed", "text": TEXT["no-key"]})
                 return
+            model = self._chosen(device_id, host, models, stock)
+            if model is None:
+                self._done.emit(device_id, {"state": "failed", "text": TEXT["chip-unknown"], "adapter": True})
+                return
             if test:
                 with open(test, "rb") as f:
                     package = f.read()
             elif stock:
-                package = self._acq.fetch_stock_bytes(PLATFORM)  # checked in memory: what is checked is what is sent
+                package = self._acq.fetch_stock_bytes(model.chip)  # checked in memory: what is checked is what is sent
             else:
-                package = self._acq.fetch_own_bytes(PLATFORM)  # checked in memory: what is checked is what is sent
-            parts = nl.unpack_firmware(package, PLATFORM)  # the kernel and the file system are there and whole
+                package = self._acq.fetch_own_bytes(model.pin)  # checked in memory: what is checked is what is sent
+            parts = nl.unpack_firmware(package, model.chip)  # the kernel and the file system are there and whole
             self._say.emit(device_id, "send")
             # The person asked for it: a camera that answers with a new SSH key is flashed too (it is wiped anyway).
             self._forget_host(host)
@@ -434,7 +469,7 @@ class CameraReflash(QObject):
                 host,
                 self._passwords.with_factory(host),
                 self._shell,
-                lambda s: self._flash(s, device_id, package, host, key_line, keep, parts, backup, stock),
+                lambda s: self._flash(s, device_id, package, host, key_line, keep, parts, backup, stock, model=model),
             )
             state = answer.get("state")
             if state == "rebooting" and stock:
@@ -442,7 +477,7 @@ class CameraReflash(QObject):
                 flashed = getattr(self._passwords, "flashed_stock", None)
                 if callable(flashed):
                     flashed(device_id)
-                version = (firmware_pin.stock(PLATFORM) or {}).get("version", "")
+                version = (firmware_pin.stock(model.chip) or {}).get("version", "")
                 result = {"state": "done", "text": TEXT["stock-done"].format(version=version), "stock": True}
                 said = self._cloud("stock_written", device_id)
                 if said:
@@ -468,7 +503,18 @@ class CameraReflash(QObject):
         self._done.emit(device_id, result)
 
     def _flash(
-        self, session, device_id, package, host="", key_line="", keep=False, parts=None, backup=None, stock=False
+        self,
+        session,
+        device_id,
+        package,
+        host="",
+        key_line="",
+        keep=False,
+        parts=None,
+        backup=None,
+        stock=False,
+        *,
+        model,
     ):
         why = self._touch.now(device_id, session)  # the camera's own notes too: a station outside the group
         if why:
@@ -476,13 +522,24 @@ class CameraReflash(QObject):
         # The chip, from the camera itself: only the chip the image is built for is flashed, an unknown one never.
         _, out = session.run(CHIP_COMMAND)
         chip = chip_of(out)
-        if chip != PLATFORM:
-            item = next((x for x in self._devices.items if x.get("id") == device_id), {}) or {}
-            known = str((item.get("openipcIdentity") or {}).get("platform") or "").strip().lower()
+        item = next((x for x in self._devices.items if x.get("id") == device_id), {}) or {}
+        identity = item.get("openipcIdentity") or {}
+        if chip != model.chip:
+            known = str(identity.get("platform") or "").strip().lower()
             if chip and not chip.endswith("x"):  # a whole chip name, another one («ssc33x» is only a family)
                 return {"state": "failed", "text": TEXT["chip-other"].format(chip=chip.upper())}
-            if known != PLATFORM:  # nothing or only the family here, and the search did not learn the chip either
+            if known != model.chip:  # nothing or only the family here, and the search did not learn the chip either
                 return {"state": "failed", "text": TEXT["chip-unknown"], "adapter": True}
+        if not stock:
+            # The sensor too: another one's image leaves the camera without video. What the search learned counts only
+            # when the camera itself says nothing. The official image (stock) carries the drivers of all of them.
+            _, out = session.run(camera_models.SENSOR_COMMAND)
+            sensors = camera_models.sensors_said(out) or {camera_models.sensor_name(identity.get("sensor"))} - {""}
+            why = camera_models.refusal(model.chip, sensors)
+            if not why and sensors != {model.sensor}:
+                why = TEXT["failed"]  # a supported sensor, but not the one this image was fetched for
+            if why:
+                return {"state": "failed", "text": why}
         _, out = session.run(camera_identity.READ_COMMAND)
         seen = camera_identity.parse_read(out)
         macs = seen["macs"]
@@ -518,7 +575,8 @@ class CameraReflash(QObject):
             except camera_flash_backup.BackupError as error:
                 return {"state": "no-backup", "text": TEXT["backup"].format(why=str(error))}
         session.run("echo 3 > /proc/sys/vm/drop_caches 2>/dev/null; true")
-        sent = ((KERNEL_FILE, parts[0]), (ROOTFS_FILE, parts[1])) if old else ((PACKAGE, package),)
+        kernel_file, rootfs_file = part_files(model.chip)
+        sent = ((kernel_file, parts[0]), (rootfs_file, parts[1])) if old else ((PACKAGE, package),)
         for path, data in sent:
             self._put(session, device_id, data, path)
             _, out = session.run(f"md5sum {path} 2>/dev/null | cut -d' ' -f1")
@@ -555,7 +613,7 @@ class CameraReflash(QObject):
             # Image + settings do not fit (sysupgrade wrote nothing): once more, wiping the settings.
         # On the overlay: the wipe removes it, so a flash that did not wipe is never taken for one.
         session.run(flash_mark.FLASHING_COMMAND)
-        answer = self._upgrade(session, device_id, UPGRADE_PARTS if old else UPGRADE, host)
+        answer = self._upgrade(session, device_id, upgrade_parts(model.chip) if old else UPGRADE, host)
         if answer["state"] == "refused":
             return self._refused(session, device_id, answer["log"])
         return dict(answer, backupFolder=saved) if saved else answer
@@ -673,7 +731,8 @@ class CameraReflash(QObject):
         try:
             if self._old_bootargs:  # nothing was written: U-Boot's settings as they were
                 session.run(f"fw_setenv bootargs {shlex.quote(self._old_bootargs)}")
-            session.run(f"rm -f {flash_mark.FLASHING_FILE} {PACKAGE} {KERNEL_FILE} {ROOTFS_FILE}")
+            parts = " ".join(path for m in camera_models.supported() for path in part_files(m.chip))
+            session.run(f"rm -f {flash_mark.FLASHING_FILE} {PACKAGE} {parts}")
         except Exception:  # noqa: BLE001 - the reason is what matters
             pass
         return {"state": "failed", "text": TEXT["refused"] + _reason(log)}
