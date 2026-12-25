@@ -56,6 +56,7 @@ FIELDS = {
     "lost": "1 = no video now (outage)",
     "held": "1 = the picture is held on the last clean frame after a lost packet («⏸ втрати»)",
     "lossPct": "video packets lost, % (last second)",
+    "linkLossPct": "packets of both cameras lost, % (last second): what «Авто» decided by",
     "jitterMs": "video packet arrival unevenness, ms",
     "kbps": "video bitrate received, kbit/s",
     "smoothingMs": "the relay's smoothing hold, ms",

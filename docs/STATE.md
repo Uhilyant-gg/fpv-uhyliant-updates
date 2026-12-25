@@ -9,7 +9,9 @@ session and by whoever finishes something named here.
   2.1.52: `docs/notes/releases.md`. Nothing was ever promoted to «stable».
 - It passed the ground check and the ARM steps on camera E3822A without propellers, also the link lost with motors on (2026-12-25).
   Not one flight yet. Until the ground checks pass: one station on, no handover in the air.
-- Owner page «Тести 2.1.53»: his result decides when 2.1.54 may go out.
+- «Тести 2.1.53»: done, the owner accepted the bench of 2026-12-25 as the result. Two «no» (the words about the controller's failsafe, the circle
+  «2»), both fixed in main. Left for the check of 2.1.54: a two-way cut with «Тримати» 3 s and motors on, the thermal camera without power for
+  15 min, a record with the map open, the two fixes on the drone.
 
 ## The order (owner, 2026-12-25; full text at the top of `DELIVERY_ROADMAP.md`)
 
@@ -26,13 +28,16 @@ Before any flight: the owner's «Авто» limits back to 6 and 1,2 Мбіт/с
 - Tunnels: the answers to review 6 are in the drafts; a ground day with two PCs first. Never #911 without #912. Groups have no roles: an owner and
   members; the camera drops a removed person by the cloud's list.
 - «Супровід об’єкта» (moving targets): its own session works on it.
-- #962 (every record in a helper process): not measured, not for 2.1.54.
+- The first independent reviews (2026-12-25) sent back #894, fw#85, fw#95, fw#96 and #965; all are being fixed and are reviewed again. Then a short repeat
+  of the two copies on the camera, on the owner's word. #965 gets one controller for the whole link instead of one per camera.
+- #962 (every record in a helper process): measured, equal on a free PC, loses up to 10 % of the frames on a fully busy one. Not for 2.1.54.
+- 60 fps: the camera gives 60,1 (processor about 80 %, +1 °C with a fan), the station showed them unevenly (1–53). Cause open, not for 2.1.54.
 - Other boards and cameras (#933, #936, fw#92) and new controller protocols: after the first good flight.
 - Keep the old uh-meet worker until every camera has the new address.
 
 ## Waits for the owner
 
-- The result of «Тести 2.1.53»; the day with the drone, the day with two PCs, the Starlink day.
+- The day with the drone, the day with two PCs, the Starlink day.
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private
   e-mail. (Done 2026-12-25: nobody can bypass the ruleset of `main`, only `verify` is required, the Copilot review is off.)
 - Optional: the TURN key (a spare way only), the daily encrypted copy of the cloud (#892), both in `tools/meet_worker/README_UA.md`.
