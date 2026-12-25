@@ -1105,6 +1105,7 @@ def test_pip_stand_in_decodes_an_mjpg_camera_as_its_cpu_allows(tmp_path):
 def _download(monkeypatch, answers):
     """rootfs.fetch against a server that gives ``answers`` in turn (bytes, an HTTP status to fail with, or a network error)."""
     import io
+    import types
     import urllib.error
     import urllib.request
 
@@ -1120,7 +1121,9 @@ def _download(monkeypatch, answers):
         return io.BytesIO(answer)
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(rootfs.time, "sleep", waits.append)
+    # Only rootfs gets this clock: time.sleep itself belongs to every thread, and a fake FC of another test still reading
+    # its port put its own 0.02 s sleeps in the list (CI 2026-12-25, job 159977562231).
+    monkeypatch.setattr(rootfs, "time", types.SimpleNamespace(sleep=waits.append))
     return asked, waits
 
 
