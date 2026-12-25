@@ -63,6 +63,7 @@ MOVED_MIN = 2.5  # … and stands at least this far (working px) from the ground
 MOVED_SIZE = 0.4  # … or this many of its own sizes, whichever is more …
 MOVED_FRAMES = 4  # … for this many frames in a row …
 GONE = 0.15  # … while its look matches the place on the ground this much worse than where it is now
+JUMP = 2.0  # working px a frame beyond its own speed: a step so unlike how it has been going is a jump
 TRAVEL = 3.0  # working px over the ground since it was first seen away from its place: it drives
 STOOD = 24  # frames a look that stands away from the ground's place is left there before it is put back
 EDGE = 0.2  # part of the frame from its edge: an object last seen there and gone on outwards is «за кадром»
@@ -223,6 +224,7 @@ class ObjectTracker:
         self.k = 1.0  # pixels of the frame a working pixel
         self.size = 0.0  # its size at the click, working px
         self.score = 0.0
+        self.step_own = (0.0, 0.0)  # this frame's own step over the ground, pixels of the frame; None: a jump
         self._at_edge = False  # last seen near the frame's edge (only from there can it have left the frame)
         self.level = 1.0  # how well it has matched lately (a running mean of the found frames' scores)
         self.sure = 0  # sure frames in a row
@@ -331,6 +333,7 @@ class ObjectTracker:
         if self._in_mask(gx, gy, w, h):
             return self._coast(gx, gy)
         radius = (RADIUS if moved is not None and self.weak == 0 else RADIUS_WIDE) * k
+        self.step_own = (0.0, 0.0)
         (x, y, best, distinct), first, score, r = self._search(img, gx, gy, radius)
         if ground is not None:
             self.at_ground = self._value(score, r, self.step, gx, gy, *ground)
@@ -355,6 +358,9 @@ class ObjectTracker:
             self.vel = (0.5 * (x - old[0]) + 0.5 * self.vel[0], 0.5 * (y - old[1]) + 0.5 * self.vel[1])
             if moved is not None:
                 own = (x - old[0] - moved[0] * k, y - old[1] - moved[1] * k)
+                # a step unlike how it has been going is a jump (to another thing that looks the same), not travel
+                jump = math.hypot(own[0] - self.rel[0], own[1] - self.rel[1])
+                self.step_own = None if jump > JUMP * k + math.hypot(*self.rel) else own
                 self.rel = (0.3 * own[0] + 0.7 * self.rel[0], 0.3 * own[1] + 0.7 * self.rel[1])
             self.sure += 1
             self.look.learn(sample(img, x, y, self.step, self.look.n), LEARN)
@@ -393,7 +399,7 @@ class ObjectTracker:
         cx, cy = gx - self.rel[0] * back, gy - self.rel[1] * back
         cx, cy = min(max(cx, 0.0), w - 1.0), min(max(cy, 0.0), h - 1.0)
         radius = (RADIUS_WIDE + FIND_GROW * self._lost_for) * self.k
-        step = max(1.0, self.step * scale)
+        step = max(min(1.0, self.step0), self.step * scale)  # (step0 < 1: the frame shrank since the click)
         found = None
         now, first, _, _ = self._search(img, cx, cy, radius, step, near=False)
         for got, by_first in ((now, False), (first, True)):
@@ -548,10 +554,14 @@ class TargetTracker:
         ground = self.ground
         tied = ground.following and not ground.lost
         op = self.obj.pos
-        moved = ground.moved if tied and ground.moved is not None else self._around(texture, op[0] / k, op[1] / k)
         place = None
         if tied and shown is not None:
             place = (shown[0] * iw, shown[1] * ih)
+        moved = ground.moved if tied else None
+        if moved is None or self._from is not None:
+            # away from the ground's place the picture moves otherwise (a yaw turns it, a climb stretches it): the
+            # object's own motion is counted against the ground right around it
+            moved = self._around(texture, op[0] / k, op[1] / k) or moved
         try:
             self.obj.update(img, moved, place)
             leads = self._object_leads(tied, place, k)
@@ -591,10 +601,16 @@ class TargetTracker:
             self._from = None
             return False
         if self._from is None:
-            self._from = off  # where it was first surely seen away from the ground's place
+            self._from = (0.0, 0.0)  # its own way over the ground since it was first surely seen away from the place
+        elif obj.step_own is None:  # it jumped: the way starts anew
+            self._from = (0.0, 0.0)
+        else:
+            self._from = (self._from[0] + obj.step_own[0] / k, self._from[1] + obj.step_own[1] / k)
         # a thing that keeps going over the ground is the object; one that stands is — unless the ground's place itself
-        # is seen empty of it — maybe a look-alike (the next parked car, a patch of the same grass)
-        drives = math.hypot(off[0] - self._from[0], off[1] - self._from[1]) >= TRAVEL
+        # is seen empty of it — maybe a look-alike (the next parked car, a patch of the same grass). Its way is summed
+        # against the ground right around it: the offset from the ground's place changes by itself when the drone
+        # yaws or climbs (the third review, 2026-12-25).
+        drives = math.hypot(*self._from) >= TRAVEL
         if not self._unbroken:  # sure again, but somewhere else than it was last surely seen going
             self._away = 0
             if obj.sure < SURE_RUN:
