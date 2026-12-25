@@ -1227,12 +1227,15 @@ def test_a_silent_agent_is_started_again(tmp_path):
     agent._started_at -= ca.RETRY_FAILED_S
     agent._ensure()
     assert any("start-stop-daemon" in c for c in shell.ran), "no answer for long: the camera may have restarted"
-    # It answered once and then went silent: started again after SILENT_S.
-    agent._status_at = agent._started_at + 1
-    agent._started_at = agent._status_at - 1
-    agent._status_at -= ca.SILENT_S + 1
+    # It answered once and then went silent: started again after SILENT_S. A second to either side of the limit: exactly
+    # on it (as here up to 2026-12-25) the rounding of (t + 1) - (SILENT_S + 1) decided, when the clock had not moved.
+    agent._status_at = time.monotonic() - (ca.SILENT_S - 1)
     agent._started_at = agent._status_at - 1
     shell.ran.clear()
+    agent._ensure()
+    assert not shell.ran, "not silent for long enough yet"
+    agent._status_at = time.monotonic() - (ca.SILENT_S + 1)
+    agent._started_at = agent._status_at - 1
     agent._ensure()
     assert any("start-stop-daemon" in c for c in shell.ran)
 

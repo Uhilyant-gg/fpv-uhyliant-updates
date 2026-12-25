@@ -119,6 +119,17 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   StarlinkRuntime with its 3-s timer freed in a worker = the same crash at the same line, 4 of 4 with a thread that allocates, 0 of 4
   without that test and 0 of 4 with the fix. Which object and thread it was in that CI run is not known. conftest now fails a test
   that leaves the collection on. The station is not touched: main_thread_gc keeps it off there.
+  Flakes fixed 2026-12-25 (four tests, the station untouched): camera_agent «a silent agent is started again» (windows 3/3 of run
+  51820498076: only an «F» among the dots, the process crashed before the summary; its place in the shard is this test's): it stood
+  exactly on SILENT_S, and with the clock not moved the rounding of (t + 1) - (SILENT_S + 1) decided (untouched test, clock
+  frozen at 511.334 s: fails). video_rejoin «the camera is asked»: copies side by side took each other's ports (one got two
+  videos, one none, one could not open), and a decoder 0.2 s late got «not hidden» from the relay for the wave's pictures; the
+  player's second question (FFmpeg's «corrupt» mark, _put) hides them, the test did not ask it. rtp_relay «the player can always take
+  its ports» (linux 3/3, run 51818152910): the test's own camera or relay socket on the player's port, 65 of 300 000 tries on
+  Linux = 0.2 % of runs; the holder in that CI run is not known. dvr_spare «crashes» / «killed from outside»: faulthandler._read_null
+  is gone in Python 3.15; now a real read of address 0. FOUND, not changed: when the camera never answers, a player opened again
+  shows its first picture after 6 s, not JOIN_MAX_S = 3: _put asks about «corrupt» only once the relay stops holding, so
+  CORRUPT_HIDE_MAX_S begins after it (measured 6.06 s).
   RELEASE GUARD kept: `source-checks` runs test for test what windows-full-suite ran for the commit (2.1.47: 3412 passed,
   83 skipped, both), plus compileall and the MAVLink self-test on Windows. Taking it out saves nothing: 5 min BESIDE the
   6-min `windows` build. And on the short path it is the only Windows run of the release commit itself.
