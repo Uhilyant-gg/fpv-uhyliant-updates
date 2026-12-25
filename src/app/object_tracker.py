@@ -63,6 +63,7 @@ MOVED_MIN = 2.5  # … and stands at least this far (working px) from the ground
 MOVED_SIZE = 0.4  # … or this many of its own sizes, whichever is more …
 MOVED_FRAMES = 4  # … for this many frames in a row …
 GONE = 0.15  # … while its look matches the place on the ground this much worse than where it is now
+DRIVES = 0.12  # working px a frame against its surroundings: a thing found again elsewhere that moves so is the object
 
 
 def _weights(n: int):
@@ -266,6 +267,23 @@ class ObjectTracker:
         self.pos = (cx, cy)
         return True
 
+    def put(self, place):
+        """Back onto `place` (pixels of the frame), standing: the ground tracker holds there and the look went astray."""
+        self.pos = (float(place[0]), float(place[1]))
+        self.rel = self.vel = (0.0, 0.0)
+        self.lost = self.outside = False
+        self.weak = self.sure = 0
+        self._lost_for = 0
+
+    def rescale(self, ratio: float, k: float):
+        """The frame's own size changed `ratio` times: the place, the motion and the samples' size go with it."""
+        self.pos = (self.pos[0] * ratio, self.pos[1] * ratio)
+        self.rel = (self.rel[0] * ratio, self.rel[1] * ratio)
+        self.vel = (self.vel[0] * ratio, self.vel[1] * ratio)
+        self.step *= ratio
+        self.step0 *= ratio
+        self.k = float(k)
+
     def _search(self, img, cx, cy, radius, step=None, near=True):
         """The best place of the look now, and of the look at the click, within `radius` (pixels of the frame) of
         (cx, cy): two of (x, y, score, how distinct), then the look-now's score map and its half-width in samples."""
@@ -422,9 +440,10 @@ class TargetTracker:
         self._aim = None
         self._prev = None  # the last frame's texture (for the surroundings' motion around the object)
         self._away = 0
+        self._unbroken = False  # the object's look has been sure in every frame since it was last at the ground's place
+        self._img_shape = None
         self._shown = None
         self._moved = (0.0, 0.0)
-        self._ground_was_sure = False
 
     def aim(self, fx: float, fy: float):
         self.reset()
@@ -489,6 +508,11 @@ class TargetTracker:
         img = gray if luma is None else luma
         ih, iw = img.shape
         k = iw / w
+        if self._img_shape is not None and self._img_shape != img.shape:
+            # the frame's own size changed (another preset, or this frame came without its luma): the object's place,
+            # motion and the size of its samples are in the frame's pixels
+            self.obj.rescale(iw / self._img_shape[1], k)
+        self._img_shape = img.shape
         starting = self._aim is not None
         if not self.moving:
             shown = self.ground.update(gray, texture)
@@ -520,26 +544,56 @@ class TargetTracker:
         place = None
         if tied and shown is not None:
             place = (shown[0] * iw, shown[1] * ih)
-        self.obj.update(img, moved, place)
-        if self._object_leads(tied, place, k):
+        try:
+            self.obj.update(img, moved, place)
+            leads = self._object_leads(tied, place, k)
+        except Exception:  # noqa: BLE001 - the object's look only adds to the ground tracker
+            self.obj.reset()
+            return shown
+        if leads:
             self.moving = True
             self._shown = (self.obj.pos[0] / iw, self.obj.pos[1] / ih)
         return self._shown
 
     def _object_leads(self, tied, place, k) -> bool:
-        """The object's look is surely somewhere else than the ground it was clicked on."""
+        """The object's look is surely somewhere else than the ground it was clicked on — and it WENT there, sure in
+        every frame of the way. A look found again after a weak or hidden moment may be another thing that looks the
+        same (the next parked car): while the ground's place holds, the object is then put back onto it."""
         obj = self.obj
-        if obj.lost or obj.sure < SURE_RUN:
-            self._away = 0
-            return False
         if not tied:
             # the ground tracker lost its patch (the object took most of it away, or left the frame with it) while the
             # object's own look held all along
             # (ground that left the frame is «за кадром» as before, whatever the look still matches at the edge)
-            return self._ground_was_sure and not obj.outside and not self.ground.outside
-        self._ground_was_sure = True
+            if obj.lost or obj.sure == 0:
+                self._unbroken = False
+            self._away = 0
+            return self._unbroken and obj.sure >= SURE_RUN and not obj.outside and not self.ground.outside
         far = math.hypot(obj.pos[0] - place[0], obj.pos[1] - place[1]) / k
-        if far >= max(MOVED_MIN, MOVED_SIZE * obj.size) and obj.at_ground <= obj.score - GONE:
+        near = far < max(MOVED_MIN, MOVED_SIZE * obj.size)
+        if obj.lost or obj.sure == 0:
+            self._unbroken = False
+            self._away = 0
+            if not near:
+                obj.put(place)
+            return False
+        if near:
+            self._unbroken = True
+            self._away = 0
+            return False
+        if not self._unbroken:
+            # sure again, but somewhere else than it was last surely seen going. A thing that drives is the object (or
+            # as good); one that stands there is a look-alike: back to the ground's place
+            self._away = 0
+            if obj.sure < SURE_RUN:
+                return False
+            if math.hypot(*obj.rel) / k < DRIVES:
+                obj.put(place)
+                return False
+            self._unbroken = True
+        # (at_ground -1: the ground's place is outside what was searched, so not known — then only a thing that
+        # drives is taken, a standing one may be a look-alike)
+        gone = obj.at_ground <= obj.score - GONE if obj.at_ground > -1.0 else math.hypot(*obj.rel) / k >= DRIVES
+        if obj.sure >= SURE_RUN and gone:
             self._away += 1
         else:
             self._away = 0
