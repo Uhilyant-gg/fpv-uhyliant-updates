@@ -31,7 +31,8 @@ def test_the_one_status_is_verify_and_it_waits_for_every_job():
     assert "verify" in found, "branch protection and the release gate read the status «verify»"
     needs = re.search(r"needs: \[([^\]]+)\]", found["verify"]).group(1)
     assert {n.strip() for n in needs.split(",")} == set(found) - {"verify"}
-    assert "if: ${{ always() }}" in found["verify"], "a failed job must make «verify» red, not skipped"
+    # A skipped required check counts as passed: only a draft's run (its name is never «verify») may be skipped.
+    assert "    if: ${{ always() && !(cancelled() && github.event.pull_request.draft) }}\n" in found["verify"]
 
 
 def test_the_light_job_runs_only_on_the_short_path_and_the_rest_only_off_it():
