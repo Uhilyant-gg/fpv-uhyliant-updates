@@ -5,6 +5,24 @@ What it prints goes to the session. Never fails and never blocks the start."""
 import os
 import subprocess
 import sys
+import time
+
+START = time.monotonic()
+LATE_S = 25  # the hook itself is stopped at 60 s: an update of the folder is not begun late and cut half-way
+
+
+def fetch() -> None:
+    """No pipes: with them Windows waits for git's own children after the limit too, for as long as the network hangs."""
+    nothing = subprocess.DEVNULL
+    subprocess.run(
+        ["git", "fetch", "--quiet", "origin", "main"],
+        stdin=nothing,
+        stdout=nothing,
+        stderr=nothing,
+        timeout=12,
+        check=True,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"},
+    )
 
 
 def git(*args, timeout=10):
@@ -14,19 +32,22 @@ def git(*args, timeout=10):
 
 
 def sync() -> str:
-    git("fetch", "--quiet", "origin", "main", timeout=25)
+    fetch()
     branch = git("rev-parse", "--abbrev-ref", "HEAD")
     behind = int(git("rev-list", "--count", "HEAD..origin/main"))
     if not behind:
         return ""
     if branch != "main":
-        return f"This branch ({branch}) is {behind} commits behind origin/main: merge main in before the pull request."
+        return f"This branch ({branch}) is {behind} commits behind origin/main (merge main in only when they conflict)."
     if git("status", "--porcelain", "--untracked-files=no"):
         return f"The folder is {behind} commits behind origin/main and has unsaved changes: NOT updated. Rules may be old: read origin/main:CLAUDE.md and docs/STATE.md."
     if git("rev-list", "--count", "origin/main..HEAD") != "0":
         return f"Local main has commits of its own and is {behind} behind origin/main: NOT updated."
+    if time.monotonic() - START > LATE_S:
+        return f"The folder is {behind} commits behind origin/main; the PC is slow now, NOT updated."
     old = git("rev-parse", "HEAD")
-    git("merge", "--ff-only", "--quiet", "origin/main", timeout=30)
+    # --no-overwrite-ignore: a file the owner keeps under .gitignore stops the update instead of being replaced.
+    git("merge", "--ff-only", "--no-overwrite-ignore", "--quiet", "origin/main", timeout=30)
     names = git("diff", "--name-only", old, "HEAD").splitlines()
     text = f"The project folder was {behind} commits behind and is updated now."
     if "CLAUDE.md" in names:

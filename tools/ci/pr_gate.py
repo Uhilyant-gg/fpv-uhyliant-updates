@@ -3,13 +3,17 @@
     python tools/ci/pr_gate.py review N         verify.yml, job «changes»: a change of risky code (RISKY: controls, camera
                                                 agent, network, cloud, updates) carries the mark of an independent review.
     python tools/ci/pr_gate.py reviewed N       puts that mark into the pull request, after the review and its fixes.
-    python tools/ci/pr_gate.py main N           verify.yml, job «verify»: main's last finished verify is green, or the pull
+    python tools/ci/pr_gate.py go N             the one way to a merge: checks both rules now, then «Ready for review» and
+                                                GitHub's auto-merge. Refuses a draft whose commit has an old green «verify».
+    python tools/ci/pr_gate.py package N        verify.yml, job «verify»: the Windows package of this commit starts
+                                                (its workflow is not a required check: a change of notes has none).
+    python tools/ci/pr_gate.py main N           verify.yml, job «verify»: main's last finished runs are green, or the pull
                                                 request has the label «fix-main» (it repairs main).
     python tools/ci/pr_gate.py rerun-waiting    main-recovered.yml: main is green again, so the pull requests that waited
                                                 only for that are checked again by themselves.
 
-The mark is the fingerprint of the risky part of the change (git patch-id of GitHub's own diff): a new commit in risky code
-asks for a new review, a merge of main or a change of a text does not. It reminds, it does not prove: whoever can edit the
+The mark is the fingerprint of the risky part of the change (git patch-id of GitHub's own diff, spaces included: in Python
+they are the logic): a new commit in risky code asks for a new review, a merge of main or a change of a text does not. It reminds, it does not prove: whoever can edit the
 pull request can write it.
 """
 
@@ -28,6 +32,9 @@ MAIN_STEP = "Main is green"  # the step's name in verify.yml: rerun-waiting look
 MARK = "Незалежна перевірка:"
 MARK_LINE = re.compile(rf"^{re.escape(MARK)}\s*`?([0-9a-f]{{12}})`?\s*$", re.M)
 VERIFY = "verify.yml"
+PACKAGE = "windows-first-run-acceptance.yml"  # packaged-first-run, about 4 min beside verify's 10
+PACKAGE_WAIT_S = 900
+UNREADABLE = "(a name git wrote in quotes)"
 MAIN_EVENTS = ("push", "schedule", "workflow_dispatch")
 RED = ("failure", "timed_out", "startup_failure")  # cancelled is not a verdict
 
@@ -35,7 +42,10 @@ APP = "src/app/"
 RISKY = (
     "src/agent/*",
     "src/*.py",  # the launcher and the updater's hand-over (src/app has its own lines below)
+    "src/release-tools/*",
     ".github/*",
+    ".claude/settings.json",  # runs on the owner's PC at every session's start
+    ".claude/hooks/*",
     "tools/ci/*",
     "tools/meet_worker/*",
     "tools/build_agent.py",
@@ -46,20 +56,23 @@ RISKY = (
         APP + name
         for name in (
             # controls and the flight controller
-            "arm_block.py backend.py controller_*.py crsf_runtime.py fc_*.py key_hold.py mavlink_runtime.py msp_runtime.py "
+            "arm_block.py backend.py controller_*.py crsf_runtime.py fc_*.py fine_timer.py key_hold.py main.py "
+            "mavlink_runtime.py msp_runtime.py "
             "pc_priority.py radio_setup.py rc_readback.py stick_order.py "
             # the camera: agent, firmware, flash
-            "camera_agent*.py camera_flash*.py camera_guard.py camera_prepare.py camera_reflash.py ch341a.py "
+            "camera_agent*.py camera_flash*.py camera_guard.py camera_prepare.py camera_reflash.py camera_setup.py "
+            "ch341a.py "
             "firmware_download.py flash_*.py own_firmware.py tftp_server.py uboot_console.py "
             # network
-            "connection_profiles.py connections_runtime.py firewall_rule.py group_*.py hub_probe.py link_auto*.py "
-            "local_path.py meet.py nat_pmp.py push_video.py route_discovery.py rtp_relay.py turn_relay.py udp_*.py "
+            "camera_outgoing.py connection_profiles.py connections_runtime.py firewall_rule.py group_*.py hub_probe.py link_auto*.py "
+            "local_path.py meet.py nat_pmp.py push_video.py route_discovery.py rtp_relay.py "
+            "starlink_control.py station_reach.py turn_relay.py udp_*.py "
             "video_fec*.py video_firewall.py wireguard_hub.py "
             # cloud, accounts, secrets
-            "account.py camera_credentials.py camera_pass*.py cloud_*.py invite_code.py key_rotation.py licences.py "
-            "pairing.py station_ssh_key.py windows_secret_store.py "
+            "account.py camera_credentials.py camera_pass*.py camera_release.py cloud_*.py invite_code.py key_rotation.py licences.py "
+            "pairing.py settings_sync.py station_ssh_key.py windows_secret_store.py "
             # updates
-            "update_*.py updater_*.py"
+            "tool_refresh.py update_*.py updater_*.py"
         ).split()
     ),
 )
@@ -68,7 +81,9 @@ RISKY = (
 def risky(path: str) -> bool:
     """Code of the listed kinds. Tests, notes and screens are not: CI and the owner's eyes are for those."""
     name = path.rsplit("/", 1)[-1]
-    if name.startswith("test_") or name.endswith((".md", ".json")) and not path.startswith(".github/"):
+    if path == UNREADABLE:
+        return True
+    if name.startswith("test_") or name.endswith((".md", ".json")) and path.startswith(("src/", "tools/", "docs/")):
         return False
     return any(fnmatch(path, pattern) and not _deeper(path, pattern) for pattern in RISKY)
 
@@ -88,6 +103,8 @@ def files_of(diff: str) -> list[tuple[str, str]]:
             found.append((head.group(2), part))
             if head.group(1) != head.group(2):
                 found.append((head.group(1), part))
+        elif part.startswith("diff --git "):
+            found.append((UNREADABLE, part))
     return found
 
 
@@ -98,7 +115,10 @@ def fingerprint(diff: str) -> str:
         return ""
     text = "".join(parts[path] for path in sorted(parts))
     out = subprocess.run(
-        ["git", "patch-id", "--stable"], input=text.encode("utf-8", "surrogateescape"), check=True, capture_output=True
+        ["git", "patch-id", "--verbatim"],
+        input=text.encode("utf-8", "surrogateescape"),
+        check=True,
+        capture_output=True,
     ).stdout.decode()
     ids = "".join(sorted(line.split()[0] for line in out.splitlines() if line.strip()))
     # patch-id sees only lines: a part without any (a binary, a mode, a pure move) counts by its own text.
@@ -192,13 +212,18 @@ def reviewed(number: str) -> int:
     return 0
 
 
+def main_state() -> str:
+    """'red' when the last finished verify or the last package check of main is red."""
+    fields, states = "status,conclusion,event,createdAt", []
+    for workflow in (VERIFY, PACKAGE):
+        runs = _run("run", "list", "--workflow", workflow, "--branch", "main", "--limit", "30", "--json", fields)
+        states.append(main_verdict(json.loads(runs)))
+    return "red" if "red" in states else states[0]
+
+
 def main_green(number: str) -> int:
-    fields = "status,conclusion,event,createdAt"
     try:
-        runs = json.loads(
-            _run("run", "list", "--workflow", VERIFY, "--branch", "main", "--limit", "30", "--json", fields)
-        )
-        state = main_verdict(runs)
+        state = main_state()
         labels = {x["name"] for x in _pr(number, "labels")["labels"]} if state == "red" else set()
     except (RuntimeError, ValueError) as error:
         # GitHub does not answer: the change itself is green, and a release asks main again (release_gate, E13).
@@ -213,28 +238,74 @@ def main_green(number: str) -> int:
     )
 
 
+def package(number: str, wait_s: float = PACKAGE_WAIT_S) -> int:
+    """No run = its files did not change. A skipped one is the draft's: the one of «Ready for review» is still to come."""
+    head, end = _pr(number, "headRefOid")["headRefOid"], time.monotonic() + wait_s
+    while True:
+        fields = "status,conclusion,event,createdAt,url"
+        runs = json.loads(_run("run", "list", "--workflow", PACKAGE, "--commit", head, "--json", fields))
+        runs = sorted((r for r in runs if r["event"] == "pull_request"), key=lambda r: r["createdAt"])
+        last = runs[-1] if runs else None
+        if last is None or last["conclusion"] == "success":
+            print("the Windows package: " + ("starts" if last else "nothing in it changed"))
+            return 0
+        if last["conclusion"] in RED:
+            return _error(f"the Windows package does not start: {last['url']} (re-run it, then this job)")
+        if time.monotonic() >= end:
+            return _error(f"no result of the Windows package check: {last['url']}")
+        time.sleep(20)
+
+
+def go(number: str) -> int:
+    pr = _pr(number, "state,isDraft,headRefOid")
+    if pr["state"] != "OPEN":
+        return _error(f"the pull request is {pr['state']}")
+    if review(number) or main_green(number):
+        return 1
+    if pr["isDraft"]:
+        # The new run brings its own «verify» only at its end. Until then GitHub would take an old green one and merge.
+        checks = f"repos/{{owner}}/{{repo}}/commits/{pr['headRefOid']}/check-runs?check_name=verify"
+        if _run("api", checks, "--jq", '.check_runs[] | select(.conclusion == "success") | .id').strip():
+            return _error(
+                "this commit has a green «verify» from an earlier run: GitHub would merge it at once, unchecked. "
+                "Make a new commit (git commit --allow-empty -m …), push it, then run this again."
+            )
+        _run("pr", "ready", number)
+    _run("pr", "merge", number, "--auto", "--squash")
+    print("GitHub merges it by itself when everything is green")
+    return 0
+
+
 def rerun_waiting() -> int:
+    if main_state() == "red":
+        print("main is still red")
+        return 0
+    bad = 0
     for pr in json.loads(
         _run("pr", "list", "--state", "open", "--limit", "100", "--json", "number,isDraft,headRefOid")
     ):
         if pr["isDraft"]:
             continue
-        fields = "databaseId,status,conclusion,event,createdAt"
-        runs = json.loads(_run("run", "list", "--workflow", VERIFY, "--commit", pr["headRefOid"], "--json", fields))
-        runs = sorted((r for r in runs if r["event"] == "pull_request"), key=lambda r: r["createdAt"])
-        if not runs or runs[-1]["conclusion"] != "failure":
-            continue
-        run = str(runs[-1]["databaseId"])
-        if waits_only_for_main(json.loads(_run("run", "view", run, "--json", "jobs"))["jobs"]):
-            _run("run", "rerun", run, "--failed")
-            print(f"#{pr['number']}: checked again")
-    return 0
+        try:
+            fields = "databaseId,status,conclusion,event,createdAt"
+            runs = json.loads(_run("run", "list", "--workflow", VERIFY, "--commit", pr["headRefOid"], "--json", fields))
+            runs = sorted((r for r in runs if r["event"] == "pull_request"), key=lambda r: r["createdAt"])
+            if not runs or runs[-1]["conclusion"] != "failure":
+                continue
+            run = str(runs[-1]["databaseId"])
+            if waits_only_for_main(json.loads(_run("run", "view", run, "--json", "jobs"))["jobs"]):
+                _run("run", "rerun", run, "--failed")
+                print(f"#{pr['number']}: checked again")
+        except (RuntimeError, ValueError) as error:  # one that cannot be re-run must not hold back the others
+            print(f"::warning::#{pr['number']} was not checked again: {error}")
+            bad = 1
+    return bad
 
 
 def main(argv: list[str]) -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")
-    commands = {"review": review, "reviewed": reviewed, "main": main_green}
+    commands = {"review": review, "reviewed": reviewed, "go": go, "package": package, "main": main_green}
     if argv == ["rerun-waiting"]:
         return rerun_waiting()
     if len(argv) == 2 and argv[0] in commands and argv[1].isdigit():

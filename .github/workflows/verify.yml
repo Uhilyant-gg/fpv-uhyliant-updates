@@ -25,6 +25,7 @@ concurrency:
 # accepts exactly that). The jobs of the matrix delete the notes first, so nothing tested can come to need them unseen.
 # A draft runs only linux-tests, and its last job is called «draft-check»: a draft never gets a green «verify», so nothing
 # can be merged on its short run (owner 2026-12-25: half of all runs were drafts'). «Ready for review» starts the full one.
+# A run by hand on a branch ends as «branch-check» for the same reason: it asks for no review and does not look at main.
 # The job «verify» at the end is the one status branch protection and E13 read: green only when everything this commit
 # needed is green.
 jobs:
@@ -566,11 +567,11 @@ jobs:
   verify:
     # The one status of this workflow (branch protection requires «verify»; the release gate reads the run): green only
     # when the light job (release files and notes) or every job of the full matrix is green. windows-full-suite is skipped on PRs.
-    name: ${{ github.event.pull_request.draft && 'draft-check' || 'verify' }}
+    name: ${{ github.event.pull_request.draft && 'draft-check' || (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && 'verify' || 'branch-check' }}
     needs: [changes, release-light, linux-tests, virtual-camera-net, virtual-camera-e2e, virtual-camera-drones, virtual-camera-chaos, windows-pairing-secret-store, windows-full-suite]
     if: ${{ always() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     permissions: {contents: read, actions: read, pull-requests: read}
     steps:
       - name: Everything this commit needed is green
@@ -602,6 +603,11 @@ jobs:
               raise SystemExit(f'not green: {bad}')
       - uses: actions/checkout@v4
         if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+      - name: The Windows package of this commit starts
+        # packaged-first-run is a workflow of its own with a path filter, so GitHub cannot require it: asked here.
+        if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+        env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+        run: python3 tools/ci/pr_gate.py package ${{ github.event.pull_request.number }}
       - name: Main is green
         # Last, so that it is as fresh as it can be; the name is read by tools/ci/pr_gate.py (MAIN_STEP).
         if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}

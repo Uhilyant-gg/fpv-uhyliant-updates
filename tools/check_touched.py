@@ -5,8 +5,8 @@
 
 * ``ruff format`` and ``ruff check`` of src and tools, as CI does.
 * The tests that changed, and those that name a changed module, screen or script. Several processes side by side.
-* The camera agent's code changed (src/agent, its tests or the modules that talk to it): the tests of the real agent run in
-  this PC's Linux (WSL), because Windows skips them. The files are copied into Linux first: over /mnt/c they take minutes.
+* The camera agent changed (src/agent): all the tests of the real agent run in this PC's Linux (WSL), because Windows skips
+  them; any other change: those of them that were chosen. A skipped one counts as failed there. The files are copied into Linux first: over /mnt/c they take minutes.
   Every process has a network and a /tmp of its own there: the agent's tests share fixed ports and /tmp/uh_* files.
 The full suite stays with CI.
 """
@@ -35,8 +35,9 @@ PARTS = max(2, min(6, (os.cpu_count() or 4) // 2))  # half of the PC: the owner 
 PIECE_S = 20.0  # a file longer than two of these is split into such parts (Linux: tools/ci/part.py)
 LIMIT_S = 600
 LIBRARIES = "uh-libraries"  # what this Linux lacks, beside the copied code
+OLD = "find /tmp -maxdepth 1 -name 'uh-check-*' -mmin +60 -exec rm -rf {} +"  # of a run that was stopped by force
 ALONE = "unshare --user --map-root-user --net --mount --pid --fork --mount-proc"  # no administrator rights needed
-AGENT = re.compile(r"^src/agent/|^src/app/(camera_agent\w*|fc_link|fc_switches|video_presets)\.py$")
+OWN_TESTS = {"tools/meet_worker/": "tools/test_meet_worker.py"}  # a folder whose test names no file of it
 NEEDS_AGENT = re.compile(r"\bagent_cc\b")
 COMMON = 40  # a module named by more test files than this is everybody's: only its own tests here, the rest in CI
 
@@ -80,10 +81,11 @@ def select(paths: list[str], tests: dict[str, str]) -> tuple[list[str], list[str
     """(the test files to run, notes for the person)."""
     chosen, notes = {p for p in paths if p in tests}, []
     for path in paths:
-        if is_test(path) or not path.startswith(("src/", "tools/", ".github/")):
+        if is_test(path) or not path.startswith(("src/", "tools/", ".github/", ".claude/")):
             continue
         name = named(path)
         found = {t for t, text in tests.items() if name.search(text)}
+        found |= {t for place, t in OWN_TESTS.items() if path.startswith(place) and t in tests}
         if len(found) > COMMON:
             stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower()
             own = {t for t in found if t.rsplit("/", 1)[-1].startswith(f"test_{stem}")}
@@ -153,7 +155,7 @@ def copy_to_linux(target: str) -> None:
                 tar.add(ROOT / path, arcname=path)
         for path, name in mavlink_files():
             tar.add(path, arcname=name)
-    code, text = wsl(f"rm -rf {target} && mkdir -p {target} && tar -xf - -C {target}", box.getvalue())
+    code, text = wsl(f"{OLD}; rm -rf {target} && mkdir -p {target} && tar -xf - -C {target}", box.getvalue())
     if code:
         raise RuntimeError(f"the files did not get into Linux: {text[-300:]}")
 
@@ -164,7 +166,7 @@ def linux(job, target: str) -> tuple[int, str]:
     inside = (
         f"ip link set lo up && mount --bind {target} /mnt && mount -t tmpfs tmpfs /tmp && cd /mnt/{where} && "
         f"QT_QPA_PLATFORM=offscreen PYTHONPATH=/mnt/tools/ci:/mnt/{LIBRARIES} UH_PART={part} "
-        f"python3 -m pytest -q -p no:cacheprovider -p part {names}"
+        f"python3 -m pytest -q -p no:cacheprovider -p part -p no_skip {names}"
     )
     return wsl(f"{ALONE} bash -c '{inside}'")
 
@@ -200,8 +202,6 @@ def main() -> int:
     chosen, notes = select(paths, tests)
     real = sorted(t for t, text in tests.items() if NEEDS_AGENT.search(text) and t.startswith("src/app/"))
     agent = real if any(p.startswith("src/agent/") for p in paths) else [t for t in real if t in chosen]
-    if not any(AGENT.search(p) or p in real for p in paths):
-        agent = []
     print(
         f"{len(paths)} changed files, {len(chosen)} test files"
         + (f", {len(agent)} with the real agent" if agent else "")

@@ -291,7 +291,11 @@ READY = "types: [opened, synchronize, reopened, ready_for_review]"
 def test_a_draft_runs_only_the_linux_tests_and_never_says_verify():
     """A draft's short run must not be the green «verify» that lets the same commit be merged once it is ready."""
     found = jobs(VERIFY)
-    assert "name: ${{ github.event.pull_request.draft && 'draft-check' || 'verify' }}" in found["verify"]
+    name = re.search(r"^    name: (.+)$", found["verify"], flags=re.M).group(1)
+    assert name.startswith("${{ github.event.pull_request.draft && 'draft-check' || ")
+    assert (
+        "(github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && 'verify' || 'branch-check'" in name
+    )
     assert READY in VERIFY and READY in FIRST_RUN, "«Ready for review» starts the full run"
     assert "draft: ${{ github.event.pull_request.draft == true }}" in found["changes"]
     for name, block in found.items():
@@ -310,7 +314,8 @@ def test_the_review_is_asked_first_and_main_last():
     review = next(i for i, s in enumerate(first) if "pr_gate.py review" in s)
     assert review < next(i for i, s in enumerate(first) if "release_gate.py classify" in s)
     assert "pr_gate.py main" in last[-1] and f"name: {pr_gate.MAIN_STEP}\n" in last[-1]
-    for step in (first[review], last[-1]):
+    assert "pr_gate.py package" in last[-2]
+    for step in (first[review], last[-2], last[-1]):
         assert "github.event_name == 'pull_request' && !github.event.pull_request.draft" in step
     for name in ("changes", "verify"):
         assert "permissions: {contents: read, actions: read, pull-requests: read}" in found[name], name
@@ -318,5 +323,6 @@ def test_the_review_is_asked_first_and_main_last():
 
 def test_green_main_lets_the_waiting_ones_go():
     name = re.search(r"^name: (.+)$", VERIFY, flags=re.M).group(1)
-    assert f"workflows: [{name}]" in RECOVERED and "branches: [main]" in RECOVERED
+    package = re.search(r"^name: (.+)$", FIRST_RUN, flags=re.M).group(1)
+    assert f"workflows: [{name}, {package}]" in RECOVERED and "branches: [main]" in RECOVERED
     assert "pr_gate.py rerun-waiting" in RECOVERED and "actions: write" in RECOVERED

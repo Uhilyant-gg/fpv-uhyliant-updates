@@ -55,8 +55,13 @@ def test_the_parts_of_a_file_are_the_whole_file(total):
         p.part(items, "4/3")
 
 
-def test_the_agents_code_calls_the_real_agents_tests():
-    assert c.AGENT.search("src/agent/uhagent.c") and c.AGENT.search("src/app/camera_agent_wire.py")
-    assert not c.AGENT.search("src/app/HomePanel.qml")
+def test_the_cloud_and_the_hook_have_tests_too():
+    every = c.all_tests()
+    assert "tools/test_meet_worker.py" in c.select(["tools/meet_worker/group.js"], every)[0]
+    assert "tools/test_session_start_hook.py" in c.select([".claude/hooks/session_start.py"], every)[0]
+
+
+def test_the_real_agents_tests_are_known_and_a_skip_there_is_a_failure():
+    assert "-p no_skip" in (ROOT / "tools/check_touched.py").read_text(encoding="utf-8")
     text = (ROOT / "src/app/test_camera_agent.py").read_text(encoding="utf-8")
     assert c.NEEDS_AGENT.search(text), "the fixture that builds the agent was renamed"

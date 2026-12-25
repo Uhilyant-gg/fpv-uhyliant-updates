@@ -3,7 +3,7 @@ name: Main is green again
 # waited only for that are checked again by themselves (tools/ci/pr_gate.py rerun-waiting).
 on:
   workflow_run:
-    workflows: [verify-update-repository]
+    workflows: [verify-update-repository, Windows first-run acceptance]
     types: [completed]
     branches: [main]
 permissions: {contents: read, actions: write, pull-requests: read}
