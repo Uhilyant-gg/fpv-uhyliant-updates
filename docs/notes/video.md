@@ -26,10 +26,17 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
     `/api/v1/pip`: a 256x192 thermal ≈ 0,36 Mbit/s, a 720x576 grabber ≈ 3).
   - Spares («Захист від втрат»): only camera 1 has them (RTP type 99 is never protected), and they stay inside camera 1's part.
   - With two cameras only (one camera, or camera 2 by hand: second for second as before, 600 000 random seconds compared):
-    steps down one reaction longer (×0,65, from the second in an episode ×0,55; the total starts higher over the same link), but first
+    steps down longer where bad seconds follow each other (×0,65, then ×0,55; the total starts higher over the same link; bad seconds
+    apart, as with a steady 1 % of loss, step ×0,75 as one camera's), but first
     only to where the small one is at its lowest; steps up ×1,3 while far under the rate that failed; a bad second on the
-    quick way back to a proven rate halves (the small one first) and waits 3 clean seconds instead of ending it, again at the same rate = ended;
+    quick way back to a proven rate halves (the small one first) and waits 3 clean seconds instead of ending it; again within 10 % of the
+    same rate, or a 4th before it climbs again = ended; a second outage on that way does not lower the proven rate;
     a failure older than 10 minutes is forgotten even if lone bad seconds never let the clean ones add up.
+  - Nothing proven yet (first start): the middle of camera 1's limits, as with one camera, not of the total's.
+  - THE LOSS is both cameras', weighed by packets (`video_presets.link_loss`, station only, to the agent only): with camera 2 big camera 1
+    sends about 15 packets a second and an overload was seen late. What the screens show stays camera 1's own.
+  - LEFT FOR THE NEW «АВТО» after the Starlink recording: the slow climb after a long weak link, the probes of a rate that failed,
+    and the regulator settling about 1 % over the link (under 2 % lost is no reason to step down; the slow reaction worst of all).
   - By simulation: a collapse of 6144/3037 to 250…4000 kbit/s fits in 6–18 s (one shared limit: 6–34); after an outage both are back
     in 5–10 s, also with one bad second anywhere. THE PRICE: a link that carried the old shared limit but not both cameras' highest is
     tried from time to time, 12–36 lossy seconds in 25 minutes where it was none; on a link that never lets the big one reach its
