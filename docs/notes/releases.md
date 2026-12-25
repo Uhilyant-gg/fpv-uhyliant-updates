@@ -2,6 +2,26 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- 2.1.53 (2026-12-25): the release run, the package and the uh-meet version are added here after it is out. Owner's word: «так, випускай 2.1.53
+  без двох копій» (test channel, without the owner present, once every check is green). Content: #942 (the drone is steered only from the flight
+  screen; «Вийти» stops the commands at once), #944 (NEW AGENT: «Тримати» up to 600 s, default 3 s; an older agent holds 10 s at most and the
+  station says so), #946 («Без сигналу» says what this controller does, read only while disarmed), #951 (busy PC: the station goes before other
+  programs in flight; the control thread's own priority had been refused by Windows from 2.1.32 to 2.1.52), #945 (record and broadcast with
+  the window minimised, black bars of the small video, a wrong advice), #949 and #952 (flight bar and small looks by the owner's approved
+  mockups, F2 gone), #950 (the camera's pass to the cloud is asked again), #948, #953 (tests never touch the pilot's own folders), #939, #941, #943.
+  Uhiles v2.1.53 = a new build, fw 7b085afe (fw#94), only the agent changed (md5 6bc55d33, station 45a94c4a; package 7138707 bytes,
+  sha256 a7de1834…).
+  BENCH of 2.1.52 on E3822A (2026-12-24/25, no propellers): five ARM steps PASSED: plain ARM; video gone 21 s while armed, controls went on; the
+  ARM switch up during the camera's restart, motors stood; the restart with motors on, controls back by themselves, picture after 28 s; the
+  camera's network cable out with motors on: after 3 s the controller's own failsafe (set throttle and Horizon, the owner's setting), controls back
+  by themselves, the switch stopped the motors at once. Worse than 2.1.51: the video program back in 21 s (was 15–16), a cut of only the
+  local network 12 s (was 5). On a PC loaded by other programs the controls were gone 1–3 s, four times.
+  #951 MEASURED without a drone (60 s, processor 100 %): longest gap of the control frames 139 -> 30 ms, of the video 958 -> 68 ms; the stalls of
+  1–8 s of the bench were NOT reproduced, so whether they are gone is unknown.
+  LIMITS / NOT verified on the drone: everything of this release, the new agent too. NOT fixed: camera 2 slow for long after power-on.
+  OPEN before the first flight: the fallback recorder of Qt runs inside the station; it crashed once in CI on Linux (exit -11, cause not
+  found, `docs/notes/video.md`), and such a crash would take the controls away.
+  NOT IN 2.1.53: the camera's two copies (#894, fw#85) -> 2.1.54; the direct tunnels (#904–#912, fw#87) -> 2.1.55; other boards (#933, #936, fw#92).
 - 2.1.52 (2026-12-24): RELEASED 2.1.52 (run 51663174523, channel test; station commit c058d0fe, release PR #937; published test/release.json =
   2.1.52, package sha256 ff6796cb…, 161678474 bytes, downloaded and compared; uh-meet deployed version 85d6f84b-bbf8-471c-b990-389f407c442d; verify of `main` green).
   Owner's word: «так, випускай 2.1.52 разом із

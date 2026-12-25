@@ -54,19 +54,19 @@
 
 ## Open items (keep current)
 
-- CURRENT STATE (2026-12-24): RELEASED 2.1.52 (run 51663174523, channel test; station commit c058d0fe; Uhiles v2.1.52 = fw 221aa097,
-  a new build, agent md5 466e41cb). Content, limits, PRs: `docs/notes/releases.md`. Owner page «Тести 2.1.52» (new items and the
-  unchecked ones). The rule «release only on his word» stands for every next one.
-  NOT verified on the drone: almost all of it, the new firmware and agent too (2.1.51 passed the ground bench except the crash
-  fixed by #927; ARM step 1 passed on 2.1.50). No flight, one station on, no handover in the air until the ground checks pass.
-  ORDER (owner, 2026-12-24, full text at the top of `DELIVERY_ROADMAP.md`): 2.1.52 on the ground, ARM, link lost with motors on ->
-  Starlink on the ground -> 2.1.53 two copies (#894, fw#85), audit leftovers, interface fixes -> 2.1.54 direct tunnels
-  (#904–#912, fw#87) and cloud security -> FULL audit, the interface too -> full ground check through Starlink -> first short
-  flight. Prepared in parallel, released one at a time. Everything is checked thoroughly before the flight (owner).
-  In work: camera-ab, tunnels-code; proposed to the owner: control that survives a crash of the window (research), audit
-  leftovers, interface audit. Other boards (#933, #936, fw#92) and new controller protocols: after the first good flight.
-  Tunnels: review 5 = only for the owner's own camera, not ready to merge (private `tunnels-review-5.md` in the coordinator's
-  notes folder); never #911 without #912. ROLES ARE GOING (owner + members; the camera drops a removed person by the cloud's list).
+- CURRENT STATE (2026-12-25): 2.1.53 (channel test; Uhiles v2.1.53, only a new agent, md5 6bc55d33). Content, limits, bench of 2.1.52,
+  PRs: `docs/notes/releases.md`. Owner page «Тести 2.1.53» (new items and the unchecked ones). The rule «release only on his word»
+  stands for every next one.
+  2.1.52 passed five ARM steps on E3822A without propellers, also the link lost with motors on. NOT verified on the drone: all of
+  2.1.53, the new agent too. No flight, one station on, no handover in the air until the ground checks pass.
+  ORDER (owner, 2026-12-25; replaces the version numbers in `DELIVERY_ROADMAP.md`): 2.1.53 on the ground, ARM again (new agent) ->
+  Starlink on the ground -> 2.1.54 two copies (#894, fw#85) and the fallback recorder that may crash the station -> 2.1.55 direct
+  tunnels (#904–#912, fw#87) and cloud security -> FULL audit, the interface too -> full ground check through Starlink -> first
+  short flight. Prepared in parallel, released one at a time. Everything is checked thoroughly before the flight (owner).
+  DECIDED (owner, 2026-12-24/25): the drone is steered only from the flight screen; the station crashed = no control, a separate
+  control process is refused; «Вийти» stops the commands at once; «Тримати» up to 600 s without warnings, the explanation stays.
+  In work: camera-ab, tunnels-code. Other boards (#933, #936, fw#92) and new controller protocols: after the first good flight.
+  Tunnels: review 6 answered in the drafts, not merged, a ground day with two PCs first (private notes `tunnels-code-11.md`); never #911 without #912. ROLES ARE GOING (owner + members; the camera drops a removed person by the cloud's list).
   Failsafe not noticed by the controller = a WARNING only, never a block (owner). Licences foundation OFF until Worker secret
   LICENCES=on. Daily encrypted copy of the cloud (#892) OFF until the owner's steps (`tools/meet_worker/README_UA.md`). The
   release deploys uh-meet itself. Keep the old worker until all cameras have the new address.
