@@ -470,6 +470,8 @@ quit_ok()
 def test_a_record_with_swaps_cut_off_by_a_crash_is_one_file_that_opens(tmp_path):
     """The station's own recorder: swaps in the middle, then the process is killed. One file, one picture size, every
     big picture in it, none black."""
+    import time
+
     import av
 
     import crash_mp4
@@ -492,7 +494,10 @@ os.kill(os.getpid(), 9 if sys.platform == "win32" else signal.SIGKILL)
     )
     files = list((tmp_path / "rec").iterdir())
     assert len(files) == 1 and files[0].suffix == ".mp4", files
-    assert crash_mp4.is_unfinished(files[0]), "nothing closed it"
+    end = time.monotonic() + 15  # the recorder's own process hears that the station is gone and closes the file
+    while crash_mp4.is_unfinished(files[0]) and time.monotonic() < end:
+        time.sleep(0.05)
+    assert not crash_mp4.is_unfinished(files[0]), "a whole file although the station was killed"
     sizes, big = set(), []
     with av.open(str(files[0])) as file:
         for packet in file.demux(video=0):
