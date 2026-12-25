@@ -55,6 +55,7 @@ class Camera(tfm.Camera):
         self.version, self.up, self.logs, self.note = version, 9000, [], False
         self.fresh = True  # no log of a command in /tmp: restarted since
         self.starts = []  # what the camera is after each restart: a change of this object
+        self.found = "one"  # the layout as the sent tool sees it (a firmware without uhupgrade says nothing itself)
 
     def words(self):
         out = [f"layout={self.layout}", f"version={self.version}"]
@@ -79,6 +80,8 @@ class Camera(tfm.Camera):
                 return 0, f"{camera.release}{camera_copies.SPLIT}\nup={int(camera.up)}\n{words}"
             if command.startswith(f"sh {camera_copies.SENT_TOOL} status"):
                 camera.ran.append(command)
+                if camera.found == "ab":
+                    return 0, "layout=ab\nslot=a\ngood=a\nstate=failed"
                 return 0, f"layout=one\nable={camera.able}\nwhy=its loader"
             if command == camera_copies.ASKED:
                 return (0 if camera.asked else 1), ""
@@ -250,6 +253,29 @@ def test_a_camera_that_cannot_is_updated_in_its_one_copy_and_that_is_said(tmp_pa
     assert (index(camera, f"{camera_copies.SENT_TOOL} install") == -1) == (how == "status")
     assert camera_copies.TEXT["one-copy"] in reflash.said and "без запасної" in camera_copies.TEXT["one-copy"]
     assert marks.pending_for("c1").get("token"), "found again by its token, as today"
+
+
+def test_the_first_trial_failed_and_the_old_firmware_runs_beside_the_second_copy(tmp_path):
+    """Two copies on the flash, copy A still the firmware that knows nothing of them: the next «Оновити» goes into copy B
+    with the package's tool. That firmware's own sysupgrade refuses such a flash every time."""
+    camera = Camera("", asked=False)  # started by the new loader script: no answer to a question on its command line
+    camera.found = "ab"
+    camera.logs = ["uhu: step=write percent=40", "uhu: done=reboot copy b holds it"]
+
+    def trial(c):
+        c.layout, c.state, c.version = "ab", "trial", NEW
+
+    camera.starts = [trial]
+    saved = []
+    reflash, _ = reflash_of(tmp_path, camera, backup_root=lambda: tmp_path)
+    reflash._save_flash = lambda *a: saved.append(a)
+    reflash.start("c1", True)
+    state = reflash.stateFor("c1")
+    assert state["state"] == "done" and state["copies"] == {"to": NEW, "from": OLD}
+    assert index(camera, f"sh {camera_copies.SENT_TOOL} install") > 0
+    assert index(camera, "sysupgrade --archive") == -1
+    assert camera_copies.TEXT["one-copy"] not in reflash.said and camera_copies.TEXT["ask"] not in reflash.said
+    assert not saved, "the whole flash was saved before the change to two copies"
 
 
 def test_a_package_without_the_tool_is_todays_update(tmp_path):

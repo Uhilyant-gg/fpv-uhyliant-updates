@@ -201,6 +201,7 @@ class Install:
         self._session, self.seen, self._new = session, seen, tool
         self._live, self._sleep, self._clock = live, sleep, clock
         self.two = seen.get("layout") == "ab"
+        self._tool = OWN_TOOL if self.two else f"sh {SENT_TOOL}"
         self._answered = None  # asked(), as it was before this visit's step
 
     def able(self) -> bool:
@@ -209,7 +210,10 @@ class Install:
             return True
         self._session.put(SENT_TOOL, self._new["tool"], 0o755)
         answer = parse(SPLIT + "\n" + self._session.run(f"sh {SENT_TOOL} status 2>/dev/null")[1])
-        return answer.get("able") == "0"
+        # Two copies already, and the one that runs is still the firmware from before: the first trial start failed (or
+        # its power was cut). The camera's own update refuses such a flash, so without this it could never be updated.
+        self.two = answer.get("layout") == "ab"
+        return self.two or answer.get("able") == "0"
 
     def asked(self) -> bool:
         """The boot loader answered already that it can pick a copy (it is asked with one restart)."""
@@ -218,8 +222,7 @@ class Install:
 
     def step(self, package) -> dict | None:
         answered = self.asked() if self._answered is None else self._answered
-        tool = OWN_TOOL if self.two else f"sh {SENT_TOOL}"
-        said = run(self._session, f"{tool} install {package}", self._live, self._sleep, self._clock)
+        said = run(self._session, f"{self._tool} install {package}", self._live, self._sleep, self._clock)
         # The camera restarts right after its last word, so the word is often missed: before the loader has answered, the
         # only restart there is is the question's.
         if said.get("done") == "probe" or said.get("gone") and not answered:
