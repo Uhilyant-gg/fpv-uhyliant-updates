@@ -28,6 +28,12 @@ def agent_binary(tmp_path_factory, agent_cc):
     return out
 
 
+# The agent writes its notes before it answers: into memory on a camera, onto the busy disk of a CI runner here, where an
+# answer took longer than 0.5 s (2026-12-25, twice in one run). Silence is waited for only where it is expected.
+ANSWER_S = 5.0
+SILENCE_S = 0.5
+
+
 class Camera:
     """One agent on a pty that plays the flight controller."""
 
@@ -59,7 +65,7 @@ class Camera:
         self.conf.write_text(conf)
         self.addr = ("127.0.0.1", self.port)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.settimeout(0.5)
+        self.sock.settimeout(SILENCE_S)
         self.seq = 0
         self.proc = None
         self.run()
@@ -79,8 +85,9 @@ class Camera:
         os.close(self.master)
         os.close(self.slave)
 
-    def ask(self, key, packet=None, fc_data=False, fec=0, control=False):
-        """One status request tagged with `key`: the answer read with the same key, or None (not answered)."""
+    def ask(self, key, packet=None, fc_data=False, fec=0, control=False, wait=ANSWER_S):
+        """One status request tagged with `key`: the answer read with the same key, or None (not answered). Never sent
+        twice: the tests count what the agent refused. `wait`: SILENCE_S where no answer is the right one."""
         self.seq += 1
         request = packet or ca.build_status_request(self.seq, fec, key, fc_data=fc_data, control=control)
         while True:  # what an earlier request left in the socket is not this one's answer
@@ -89,12 +96,15 @@ class Camera:
             except OSError:
                 break
         self.sock.sendto(request, self.addr)
-        end = time.monotonic() + 0.5
-        while time.monotonic() < end:
+        end = time.monotonic() + wait
+        while (left := end - time.monotonic()) > 0:
+            self.sock.settimeout(left)
             try:
                 status = ca.parse_status(self.sock.recv(4096), key)
             except OSError:
-                return None
+                break
+            finally:
+                self.sock.settimeout(SILENCE_S)  # MSG_DONTWAIT waits this long too: Python polls first
             if status is not None:
                 return status
         return None
@@ -179,7 +189,7 @@ def test_what_was_recorded_before_a_restart_is_worth_nothing_after_it(camera):
     cam.stop()
     cam.run()  # the camera restarted: the same key in the config, the numbers begin from zero
     # Before any station has spoken to this start: the old packets change nothing and are not answered.
-    assert cam.ask(mine, packet=recorded) is None
+    assert cam.ask(mine, packet=recorded, wait=SILENCE_S) is None
     cam.sock.sendto(frame, cam.addr)
     hello = cam.ask(KEY)
     assert hello["fec"]["pct"] == 0 and hello["frames"] == 0 and hello["rejected"] >= 2
@@ -331,7 +341,9 @@ def test_a_forgotten_reader_is_refused_from_its_next_packet(camera):
     assert cam.ask(reader) is not None
     cam.forget(READER_ID)
     assert wait_until(lambda: not (cam.keys / ("gone-" + READER_ID)).exists(), 3)
-    assert cam.ask(reader) is None and cam.ask(READER_KEY) is None, "neither its start's key nor a hello"
+    assert (
+        cam.ask(reader, wait=SILENCE_S) is None and cam.ask(READER_KEY, wait=SILENCE_S) is None
+    ), "neither its start's key nor a hello"
     status = cam.ask(pilot)
     assert status["slots"]["pilot"]["id"] == PILOT_ID and status["slots"]["readers"] == []
     # Forgetting somebody the agent never knew is nothing.
@@ -349,8 +361,8 @@ def test_the_pilot_is_forgotten_on_the_ground_and_a_reader_may_take_the_drone_at
     cam.fc_says(msp_status(False))
     assert wait_until(lambda: (cam.ask(pilot, fc_data=True, control=True) or {}).get("fcArmed") is False, 3)
     cam.forget(PILOT_ID)
-    assert wait_until(lambda: cam.ask(pilot) is None, 3)
-    assert cam.ask(KEY) is None, "slot 0 too: the key of the config is worth nothing now"
+    assert wait_until(lambda: cam.ask(pilot, wait=SILENCE_S) is None, 3)
+    assert cam.ask(KEY, wait=SILENCE_S) is None, "slot 0 too: the key of the config is worth nothing now"
     status = cam.ask(reader)
     assert status["slots"]["pilot"]["id"] == "0" and not status["control"], "no pilot, the controls off"
     cam.seq += 1
@@ -369,7 +381,7 @@ def test_the_camera_names_a_station_by_its_place_in_the_group_not_by_its_own_id(
     assert cam.ask(reader) is not None
     cam.forget(reader_node)
     assert wait_until(lambda: not (cam.keys / ("gone-" + reader_node)).exists(), 3)
-    assert cam.ask(reader) is None and cam.ask(READER_KEY) is None
+    assert cam.ask(reader, wait=SILENCE_S) is None and cam.ask(READER_KEY, wait=SILENCE_S) is None
     assert cam.ask(pilot)["slots"]["pilot"]["id"] == PILOT_ID
     cam.ask(pilot, fc_data=True)
     cam.fc_says(msp_status(True))
@@ -381,7 +393,7 @@ def test_the_camera_names_a_station_by_its_place_in_the_group_not_by_its_own_id(
         time.sleep(0.25)
     assert (cam.keys / ("gone-" + pilot_node)).exists(), "kept for after the landing"
     cam.fc_says(msp_status(False))
-    assert wait_until(lambda: cam.ask(pilot, fc_data=True) is None, 4)
+    assert wait_until(lambda: cam.ask(pilot, fc_data=True, wait=SILENCE_S) is None, 4)
     assert not (cam.keys / ("gone-" + pilot_node)).exists()
 
 
@@ -398,7 +410,7 @@ def test_a_station_let_back_in_is_not_silenced_by_the_old_word_that_it_was_gone(
     os.utime(left, (now - 30, now - 30))
     cam.run()
     assert wait_until(lambda: not left.exists(), 3)
-    assert cam.ask(KEY) is None, "taken away after this config was written: refused, as before"
+    assert cam.ask(KEY, wait=SILENCE_S) is None, "taken away after this config was written: refused, as before"
     cam.stop()
     cam.forget(node)
     os.utime(left, (now - 30, now - 30))
@@ -449,7 +461,7 @@ def test_the_pilot_is_never_forgotten_while_the_drone_is_armed(camera):
         time.sleep(0.25)
     assert (cam.keys / ("gone-" + PILOT_ID)).exists(), "kept for after the landing"
     cam.fc_says(msp_status(False))
-    assert wait_until(lambda: cam.ask(pilot, fc_data=True) is None, 4)
+    assert wait_until(lambda: cam.ask(pilot, fc_data=True, wait=SILENCE_S) is None, 4)
     assert not (cam.keys / ("gone-" + PILOT_ID)).exists()
 
 
@@ -494,7 +506,7 @@ def test_a_file_still_being_written_is_left_alone(camera):
     time.sleep(1.5)
     assert half.exists() and cam.ask(reader) is not None, "nothing is taken from it before the rename"
     os.replace(half, cam.keys / ("gone-" + READER_ID))
-    assert wait_until(lambda: cam.ask(reader) is None, 3), "renamed: taken"
+    assert wait_until(lambda: cam.ask(reader, wait=SILENCE_S) is None, 3), "renamed: taken"
     assert cam.ask(pilot) is not None
 
 
