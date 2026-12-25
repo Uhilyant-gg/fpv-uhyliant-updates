@@ -338,8 +338,11 @@ def test_it_is_wired():
     assert camera_prepare.TEXT["flown"]
 
 
-# --- what the camera itself answers (firmware 2.1.49: exit 3 = somebody flies, 4 = no room) --------------------------
-@pytest.mark.parametrize("code, state, words", [(3, "armed", "зараз летять"), (4, "full", "немає вільного місця")])
+# --- what the camera itself answers (firmware 2.1.49: exit 3 = somebody flies, 4 = no room, 5 = an update) --------------------------
+@pytest.mark.parametrize(
+    "code, state, words",
+    [(3, "armed", "зараз летять"), (4, "full", "немає вільного місця"), (5, "busy", "оновлює прошивку")],
+)
 def test_a_refusal_of_the_camera_is_said_plainly_and_nothing_else_is_written(tmp_path, code, state, words):
     from types import SimpleNamespace
 

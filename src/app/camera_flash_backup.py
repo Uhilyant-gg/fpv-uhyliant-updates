@@ -18,6 +18,7 @@ flash then stops and the window asks the person (camera_add: «Прошити б
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import re
 import shutil
@@ -48,13 +49,19 @@ TEXT = {
     "short": "розділ {name} прочитався не повністю",
     "mismatch": "розділ {name} на ПК не збігається з камерою (MD5)",
     "no-md5": "камера не порахувала MD5 розділу {name}",
+    "room": "на диску ПК бракує місця, потрібно {mb} МБ",
     "disk": "не вдалося записати копію на диск ПК: {why}",
     "read-error": "камера перестала віддавати флешку: {why}",
 }
 
 
 class BackupError(Exception):
-    """The copy could not be made or checked: the reason in plain Ukrainian (no path, no secret)."""
+    """The copy could not be made or checked: the reason in plain Ukrainian (no path, no secret). again: reading once more
+    may help."""
+
+    def __init__(self, text, again=False):
+        super().__init__(text)
+        self.again = again
 
 
 def partitions(text: str) -> list[tuple[str, int, str]]:
@@ -141,12 +148,12 @@ def _read_checked(session, path, size, name, told) -> bytes:
     data = session.get(path, size, progress=told)
     _, out = session.run(f"md5sum {path}")
     if len(data) != size:
-        raise BackupError(TEXT["short"].format(name=name))
+        raise BackupError(TEXT["short"].format(name=name), again=True)
     camera_md5 = _md5_line(out)
     if not camera_md5:
-        raise BackupError(TEXT["no-md5"].format(name=name))
+        raise BackupError(TEXT["no-md5"].format(name=name), again=True)
     if hashlib.md5(data).hexdigest() != camera_md5:
-        raise BackupError(TEXT["mismatch"].format(name=name))
+        raise BackupError(TEXT["mismatch"].format(name=name), again=True)
     return data
 
 
@@ -173,7 +180,7 @@ def _read_live(session, dev, size, name, told) -> bytes:
                 f"count={(part + BLOCK - 1) // BLOCK} 2>/dev/null"
             )
             if code != 0:
-                raise BackupError(TEXT["short"].format(name=name))
+                raise BackupError(TEXT["short"].format(name=name), again=True)
             base = len(data)
             data += _read_checked(session, SNAPSHOT, part, name, lambda got, _b=base: told(_b + got))
     finally:
@@ -203,6 +210,16 @@ def _md5_line(out: str) -> str:
     return found.group(1) if found else ""
 
 
+def _free(folder: Path) -> int:
+    """Free bytes on the disk of a folder that may not exist yet; unknown = enough (the writing itself tells)."""
+    for place in (folder, *folder.parents):
+        try:
+            return shutil.disk_usage(place).free
+        except OSError:
+            continue
+    return MAX_FLASH * 4
+
+
 def read_flash(session, root: Path, camera: str, progress=lambda done, total: None, clock=time.time) -> dict:
     """Reads the whole flash into a new folder under root; {"folder", "size", "md5", "parts"} or BackupError.
 
@@ -225,6 +242,9 @@ def read_flash(session, root: Path, camera: str, progress=lambda done, total: No
     total = sum(size for _, size, _ in parts)
     if total > MAX_FLASH:
         raise BackupError(TEXT["too-big"].format(mb=total // (1024 * 1024)))
+    needs = 2 * total + 1024 * 1024  # each partition, and all of them once more in one file
+    if _free(Path(root)) < needs:
+        raise BackupError(TEXT["room"].format(mb=needs // (1024 * 1024)))
     live = live_parts(out, listed, offsets(out))
     stamp = time.strftime("%Y-%m-%d_%H-%M-%S", time.localtime(clock()))
     final = Path(root) / f"{_safe(camera)} {stamp}"
@@ -247,7 +267,7 @@ def read_flash(session, root: Path, camera: str, progress=lambda done, total: No
                     else:
                         data = _read_checked(session, f"/dev/{dev}", size, name, told)
                 except OSError as error:
-                    raise BackupError(TEXT["read-error"].format(why=type(error).__name__)) from None
+                    raise BackupError(TEXT["read-error"].format(why=type(error).__name__), again=True) from None
                 file = f"{dev}-{_safe(name)}.bin"
                 (work / file).write_bytes(data)
                 everything.write(data)
@@ -264,6 +284,8 @@ def read_flash(session, root: Path, camera: str, progress=lambda done, total: No
         raise
     except OSError as error:
         shutil.rmtree(work, ignore_errors=True)
+        if error.errno == errno.ENOSPC:
+            raise BackupError(TEXT["room"].format(mb=needs // (1024 * 1024))) from None
         raise BackupError(TEXT["disk"].format(why=error.strerror or type(error).__name__)) from None
     return {"folder": str(final), "size": total, "md5": whole.hexdigest(), "parts": len(parts)}
 

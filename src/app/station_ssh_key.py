@@ -178,12 +178,17 @@ def same_keys(current_text, wanted) -> bool:
 
 
 def camera_keys_command(wanted) -> str:
-    """Write the list whole (a new file moved over the old one) and rebuild the camera's authorized_keys."""
+    """Write the list whole (a new file moved over the old one) and rebuild the camera's authorized_keys. Not rebuilt
+    (`uhkeys apply`: 1 = not saved, 5 = a firmware update runs): the old list comes back, so that the next look sees the
+    difference and writes again; the exit code is uhkeys'."""
     lines = [line for line in wanted if PUBLIC_LINE.fullmatch(line)]
     if not lines or len(lines) != len(wanted):
         raise ValueError("bad keys")
     quoted = " ".join(f"'{line}'" for line in lines)
+    old = f"{CAMERA_KEYS}.old"
     return (
-        f"mkdir -p /etc/uhyliant && printf '%s\\n' {quoted} >{CAMERA_KEYS}.new && chmod 600 {CAMERA_KEYS}.new"
-        f" && mv {CAMERA_KEYS}.new {CAMERA_KEYS} && /usr/bin/uhkeys apply"
+        f"mkdir -p /etc/uhyliant && rm -f {old} && {{ [ ! -e {CAMERA_KEYS} ] || cp -p {CAMERA_KEYS} {old}; }}"
+        f" && printf '%s\\n' {quoted} >{CAMERA_KEYS}.new && chmod 600 {CAMERA_KEYS}.new"
+        f" && mv {CAMERA_KEYS}.new {CAMERA_KEYS} && {{ /usr/bin/uhkeys apply; uh_r=$?; [ $uh_r = 0 ] || "
+        f"if [ -e {old} ]; then mv {old} {CAMERA_KEYS}; else rm -f {CAMERA_KEYS}; fi; rm -f {old}; (exit $uh_r); }}"
     )

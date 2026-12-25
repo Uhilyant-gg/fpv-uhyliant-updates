@@ -3286,7 +3286,7 @@ def run_ours_two_copies(t, c):
         lambda device_id, host: c.passwords.with_factory(host),
         c.shell,
         host_for,
-        armed=lambda: False,
+        armed=lambda device_id: False,
         station=lambda: "0123456789abcdef",
     )
     said = []

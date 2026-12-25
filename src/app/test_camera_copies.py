@@ -57,6 +57,7 @@ class Camera(tfm.Camera):
         self.layout, self.able, self.asked, self.state, self.more = layout, able, asked, state, dict(more)
         self.version, self.up, self.logs, self.note = version, 9000, [], False
         self.fresh = True  # no log of a command in /tmp: restarted since
+        self.busy = False  # uhupgrade works right now (its lock)
         self.starts = []  # what the camera is after each restart: a change of this object
 
     def words(self):
@@ -75,12 +76,13 @@ class Camera(tfm.Camera):
         base = session.run
 
         def run(command):
-            if command == camera_copies.LOOK:
+            if camera_copies.SPLIT in command:
                 camera.ran.append(command)
                 words = camera.words() if camera.layout else ""
-                words = f"fresh=1\n{words}" if camera.fresh else words
+                words = f"fresh=1\n{words}" if camera.fresh or camera_copies.LOG not in command else words
+                words = f"busy=1\n{words}" if camera.busy else words
                 return 0, f"{camera.release}{camera_copies.SPLIT}\nup={int(camera.up)}\n{words}"
-            if command.startswith(f"sh {camera_copies.SENT_TOOL} status"):
+            if command.startswith(f"sh {camera_copies.SENT_TOOL}") and " status " in command:
                 camera.ran.append(command)
                 return 0, f"layout=one\nable={camera.able}\nwhy=its loader"
             if command == camera_copies.ASKED:
@@ -120,6 +122,7 @@ def reflash_of(tmp_path, camera, tool=True, copies=None, **more):
     from test_own_firmware import Vault
     import station_ssh_key
 
+    more.setdefault("backup_root", lambda: tmp_path)
     reflash = CameraReflash(
         devices,
         tfm.Passwords(),
@@ -133,6 +136,7 @@ def reflash_of(tmp_path, camera, tool=True, copies=None, **more):
         **more,
     )
     reflash.copies = copies
+    reflash._save_flash = lambda session, device_id, root: camera.ran.append("BACKUP") or "C:/copy"
     reflash.said = []
     reflash.changed.connect(lambda: reflash.said.append(reflash.stateFor("c1").get("text", "")))
     return reflash, marks
@@ -223,22 +227,75 @@ def test_the_question_s_restart_without_its_last_word_is_not_taken_for_a_finishe
     assert camera.layout == "ab"
 
 
-def test_a_failed_copy_of_the_flash_does_not_stop_the_change_to_two_copies(tmp_path):
-    camera = Camera("")
-    camera.logs = [ConnectionError]
-    reflash, _ = reflash_of(tmp_path, camera, backup_root=lambda: tmp_path)
-
-    def fails(*_):
-        raise reflash_backup_error()
-
+@pytest.mark.parametrize("asked", (True, False))
+def test_the_first_change_never_begins_without_a_copy_of_the_flash(tmp_path, asked):
+    """Before the first write of any kind (the question to the boot loader is one too): read once more, then stopped."""
     from camera_flash_backup import BackupError
 
-    def reflash_backup_error():
-        return BackupError("no room")
+    camera = Camera("", asked=asked)
+    camera.logs = [ConnectionError]
+    reflash, marks = reflash_of(tmp_path, camera)
+    tries = []
+
+    def fails(*_):
+        tries.append(1)
+        raise BackupError(f"причина {len(tries)}", again=True)
 
     reflash._save_flash = fails
     reflash.start("c1", True)
-    assert reflash.stateFor("c1")["state"] == "done"
+    got = reflash.stateFor("c1")
+    assert got["state"] == "failed" and "причина 1" in got["text"] and "нічого не змінено" in got["text"]
+    assert not got.get("backup"), "no «Прошити без копії» here"
+    assert len(tries) == 2 and not installs(camera) and index(camera, "fw_setenv") == -1
+    assert index(camera, "sysupgrade --archive") == -1 and not marks.pending_for("c1")
+    assert index(camera, f"rm -f {PACKAGE}") > 0, "the camera's memory is free again"
+
+
+def test_a_full_disk_is_said_at_once_with_the_room_it_takes(tmp_path):
+    from camera_flash_backup import TEXT as WORDS, BackupError
+
+    camera, tries = Camera("", asked=False), []
+    reflash, _ = reflash_of(tmp_path, camera)
+
+    def fails(*_):
+        tries.append(1)
+        raise BackupError(WORDS["room"].format(mb=33))
+
+    reflash._save_flash = fails
+    reflash.start("c1", True)
+    assert "на диску ПК бракує місця, потрібно 33 МБ" in reflash.stateFor("c1")["text"]
+    assert len(tries) == 1 and not installs(camera)
+
+
+def test_a_copy_read_at_the_second_try_is_enough_and_is_made_once(tmp_path):
+    from camera_flash_backup import BackupError
+
+    camera, tries = Camera("", asked=False), []
+    camera.starts = [lambda c: setattr(c, "asked", True)]
+    camera.logs = ["uhu: done=probe x", "uhu: step=write percent=50", "uhu: done=reboot x"]
+    reflash, _ = reflash_of(tmp_path, camera)
+
+    def second(*_):
+        assert not installs(camera), "before the question"
+        tries.append(1)
+        if len(tries) == 1:
+            raise BackupError("не збігається", again=True)
+        return "C:/copy"
+
+    reflash._save_flash = second
+    reflash.start("c1", True)
+    got = reflash.stateFor("c1")
+    assert (
+        got["state"] == "done" and got["backupFolder"] == "C:/copy" and len(tries) == 2 and len(installs(camera)) == 2
+    )
+
+
+def test_an_update_between_two_copies_needs_no_copy_of_the_flash(tmp_path):
+    camera = Camera("ab")
+    camera.logs = ["uhu: done=reboot x"]
+    reflash, _ = reflash_of(tmp_path, camera)
+    reflash.start("c1", True)
+    assert reflash.stateFor("c1")["state"] == "done" and "BACKUP" not in camera.ran
 
 
 @pytest.mark.parametrize("how", ("status", "install"))
@@ -396,7 +453,7 @@ def test_a_write_that_failed_while_the_link_was_lost_is_said(tmp_path, word):
     """No restart to wait for: its own last word, else the watch says how it ended (its own limit)."""
     camera = Camera("ab")
     camera.logs = ["uhu: step=write percent=40", ConnectionError] + [f"uhu: {word}"] * 400
-    camera.restart = lambda: None
+    camera.restart = lambda: setattr(camera, "busy", not word.startswith("error"))
     reflash, marks = reflash_of(tmp_path, camera)
     reflash.start("c1", True)
     got = reflash.stateFor("c1")
@@ -478,7 +535,7 @@ def test_a_tool_that_dies_without_a_word_is_no_success(tmp_path):
     def shell(*a):
         session = original(*a)
         run = session.run
-        session.run = lambda c: (1, "") if c.startswith("kill -0") else run(c)
+        session.run = lambda c: (1, "") if c == camera_copies.UPDATING else run(c)
         return session
 
     reflash._shell = shell
@@ -504,6 +561,8 @@ def test_the_stock_firmware_waits_for_one_copy(tmp_path, monkeypatch):
 
         def forget(self, device_id): ...
 
+        def ended(self, device_id): ...
+
     reflash, _ = reflash_of(tmp_path, camera, tool=False, copies=Copies())
     reflash.restoreStock("c1")
     assert reflash.stateFor("c1")["state"] == "done" and seen == ["trial"]
@@ -522,6 +581,213 @@ def test_a_camera_that_does_not_come_back_between_two_steps_is_said(tmp_path):
 
 def tfm_unreachable(*_):
     raise ConnectionError("off")
+
+
+# --- the link lost, two stations -------------------------------------------------------------------------------
+
+
+class Followed:
+    """CopiesWatch as camera_reflash uses it."""
+
+    def __init__(self):
+        self.jobs, self.over = [], 0
+
+    def watch(self, *job):
+        self.jobs.append(job)
+
+    def forget(self, device_id): ...
+
+    def saw(self, device_id, seen): ...
+
+    def ended(self, device_id):
+        self.over += 1
+
+
+@pytest.mark.parametrize("where", ("start", "kill"))
+def test_an_answer_lost_while_the_command_runs_is_followed(tmp_path, where):
+    """The camera may be writing: never «спробуйте через адаптер», and somebody looks how it ends."""
+    camera, dead = Camera("ab"), []
+    camera.restart = lambda: None
+    camera.logs = ["uhu: step=unpack percent=0"] * 400
+    real = camera.shell
+
+    def shell(*a):
+        session = real(*a)
+        run = session.run
+
+        def lost(command):
+            if dead:
+                raise TimeoutError()
+            if (
+                where == "start"
+                and f"> {camera_copies.LOG}" in command
+                or where == "kill"
+                and command == camera_copies.UPDATING
+            ):
+                run(command)
+                dead.append(1)
+                raise TimeoutError()
+            return run(command)
+
+        session.run = lost
+        return session
+
+    watch = Followed()
+    reflash, marks = reflash_of(tmp_path, camera, copies=watch)
+    reflash._shell = shell
+    reflash.start("c1", True)
+    got = reflash.stateFor("c1")
+    assert got["state"] == "done" and got["text"] == camera_copies.TEXT["lost"], got
+    assert [job[:3] for job in watch.jobs] == [("c1", NEW, OLD)] and marks.pending_for("c1")
+    assert camera_copies.LOG in watch.jobs[0][3], "the watch knows by this press's log whether it has restarted"
+    assert sum(" install " in c for c in camera.ran) == 1
+
+
+def test_a_write_longer_than_the_wait_is_followed_not_called_refused(tmp_path):
+    camera = Camera("ab")
+    camera.logs, camera.restart, camera.busy = ["uhu: step=write percent=40"] * 4000, lambda: None, False
+    real = camera.shell
+
+    def shell(*a):
+        session = real(*a)
+        run = session.run
+
+        def begun(command):
+            camera.busy = camera.busy or " install " in command
+            return run(command)
+
+        session.run = begun
+        return session
+
+    watch = Followed()
+    reflash, marks = reflash_of(tmp_path, camera, copies=watch)
+    reflash._shell = shell
+    reflash.start("c1", True)
+    got = reflash.stateFor("c1")
+    assert got["state"] == "done" and got["text"] == camera_copies.TEXT["late"], got
+    assert camera_copies.ERRORS[""] not in reflash.said and watch.jobs and marks.pending_for("c1")
+
+
+def test_the_watch_waits_while_the_camera_still_writes():
+    camera = Camera("ab", version=OLD)
+    camera.fresh, camera.busy = False, True
+    w = Watch(camera)
+    w.watch.watch("c1", NEW, OLD, camera_copies.LOG + ".x-1")
+    assert w.tick() == "away" and w.tick(camera_copies.WAIT_S * 2) == "away"
+    block = w.watch.blockFor("c1")
+    assert block["state"] == "trial" and block["text"] == camera_copies.TEXT["late"]
+    camera.restart()
+    camera.busy, camera.version, camera.state, camera.release = False, NEW, "ok", release(NEW)
+    assert w.tick() == "ok" and w.watch.blockFor("c1") == {}
+
+
+def test_a_link_lost_while_the_copy_is_checked_is_no_restart(tmp_path):
+    camera = Camera("ab")
+    camera.logs = ["uhu: step=check percent=50", ConnectionError]
+    real, silent = camera.shell, [4]
+    camera.restart = lambda: None
+
+    def shell(*a):
+        if any(" install " in c for c in camera.ran):
+            if silent[0]:
+                silent[0] -= 1
+                assert reflash.stateFor("c1")["state"] == "working"
+                raise OSError("no route")
+            camera.version, camera.state, camera.fresh, camera.release = NEW, "trial", True, release(NEW)
+        return real(*a)
+
+    reflash, _ = reflash_of(tmp_path, camera)
+    reflash._shell = shell
+    reflash.start("c1", True)
+    got = reflash.stateFor("c1")
+    assert camera_copies.TEXT["away"] in reflash.said and TEXT["reboot"] not in reflash.said
+    assert got["state"] == "done" and got["text"] == camera_copies.TEXT["back"], got
+
+
+def test_every_station_and_every_press_has_its_own_files_on_the_camera(tmp_path):
+    """One log, one tool and one package for all: a second station's «busy» was read as this one's own answer."""
+    logs = []
+    for me in ("aaaaaaaa", "bbbbbbbb", "bbbbbbbb"):
+        camera = Camera("", asked=True)
+        camera.logs = ["uhu: done=reboot x"]
+        reflash, _ = reflash_of(tmp_path, camera, station=lambda me=me: me)
+        reflash.start("c1", True)
+        assert reflash.stateFor("c1")["state"] == "done"
+        command = next(c for c in camera.ran if " install " in c)
+        assert f"sh {camera_copies.SENT_TOOL}.{me} install {PACKAGE}.{me} ground" in command
+        assert set(camera.files) == {f"{camera_copies.SENT_TOOL}.{me}", f"{PACKAGE}.{me}"}
+        logs.append(command.split("> ")[1].split()[0])
+        assert f"rm -f {camera_copies.LOG}.{me}-*" in command, "only its own older ones"
+    assert len(set(logs)) == 3
+
+
+def test_nothing_is_sent_beside_another_station_s_update(tmp_path):
+    camera = Camera("ab")
+    camera.busy = True
+    reflash, marks = reflash_of(tmp_path, camera)
+    reflash.start("c1", True)
+    assert reflash.stateFor("c1") == {"state": "failed", "text": camera_copies.ERRORS["busy"]}
+    assert not camera.files and index(camera, " install ") == -1 and not marks.pending_for("c1")
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="no POSIX shell here")
+def test_the_look_tells_a_restart_by_its_own_log_and_a_running_update_by_the_lock(tmp_path):
+    (tmp_path / "mine.log").write_text("x")
+    (tmp_path / "tmp").mkdir()
+
+    def said(log):
+        command = camera_copies.look_command(log).replace("/tmp/uhupgrade.lock/pid", "pid")
+        done = subprocess.run([shutil.which("sh"), "-c", command], cwd=tmp_path, capture_output=True, text=True)
+        return camera_copies.parse(done.stdout)
+
+    assert not said("mine.log")["fresh"] and said("other.log")["fresh"] and said("")["fresh"]
+    assert not said("")["busy"]
+    if os.name != "nt":  # Git's shell has its own process numbers
+        (tmp_path / "pid").write_text(f"{os.getpid()}\n")
+        assert said("")["busy"]
+
+
+def test_a_link_lost_at_a_later_step_does_not_say_that_nothing_changed(tmp_path):
+    camera = Camera("", asked=False)
+    camera.logs = ["uhu: done=probe the loader is asked"]
+    camera.starts = [lambda c: setattr(c, "asked", True)]
+    reflash, _ = reflash_of(tmp_path, camera)
+    real, dead = camera.shell, []
+
+    def shell(*a):
+        session = real(*a)
+        run, put = session.run, session.put
+
+        def sends(path, *rest):
+            if path.startswith(PACKAGE) and installs(camera):
+                dead.append(1)
+                raise OSError("could not write")
+            return put(path, *rest)
+
+        def after(command):
+            if dead:
+                raise OSError("Socket is closed")
+            return run(command)
+
+        session.put, session.run = sends, after
+        return session
+
+    reflash._shell = shell
+    reflash.start("c1", True)
+    got = reflash.stateFor("c1")
+    assert dead and got["text"] == TEXT["send-lost-later"] and "нічого не змінено" not in got["text"]
+    assert "працює на попередній" in got["text"] and got["backupFolder"] == "C:/copy"
+
+
+def test_a_way_back_that_the_camera_refused_unheard_is_said(tmp_path, monkeypatch):
+    monkeypatch.setattr(firmware_pin, "stock", lambda platform: {"version": "2.6"})
+    camera = Camera("ab", version=NEW)
+    camera.restart = lambda: None
+    camera.logs = [ConnectionError] + ["uhu: error=unknown the controller is silent"] * 4
+    reflash, _ = reflash_of(tmp_path, camera, tool=False)
+    reflash.restoreStock("c1")
+    assert reflash.stateFor("c1")["text"] == camera_copies.ERRORS["unknown"]
+    assert index(camera, "sysupgrade --archive") == -1
 
 
 # --- after the restart -----------------------------------------------------------------------------------------
@@ -562,7 +828,7 @@ class Watch:
             lambda device_id, host: [("root", "x")],
             camera.shell,
             lambda device_id: "192.168.1.10",
-            armed=lambda: armed,
+            armed=lambda device_id: armed,
             station=lambda: "0123456789abcdef",
             run_async=False,
             clock=lambda: self.now,
@@ -599,7 +865,7 @@ def test_the_answer_of_the_time_before_the_restart_is_no_answer():
     camera = Camera("ab", version=OLD)
     camera.fresh = False
     w = Watch(camera)
-    w.watch.watch("c1", NEW, OLD)
+    w.watch.watch("c1", NEW, OLD, camera_copies.LOG + ".x-1")
     assert w.tick() == "away"
     camera.restart()
     camera.state, camera.more = "failed", {"to": NEW, "why": "video"}
@@ -614,7 +880,7 @@ def test_a_camera_that_never_restarted_is_said_to_run_the_previous_firmware():
     camera = Camera("ab", version=OLD)
     camera.fresh = False
     w = Watch(camera)
-    w.watch.watch("c1", NEW, OLD)
+    w.watch.watch("c1", NEW, OLD, camera_copies.LOG + ".x-1")
     assert w.tick() == "away" and w.tick(camera_copies.WAIT_S - 10) == "away", "it may still be writing"
     assert w.tick(10) == "failed"
     assert "камера працює на попередній" in w.watch.stateFor("c1")["text"]
@@ -758,6 +1024,65 @@ def test_flight_waits_for_a_trial_and_is_free_after_a_return_to_the_previous_fir
     prep.copies.block = {"state": "trial", "text": camera_copies.TEXT["trial"], "problem": False}
     assert prep.blockFor("c1") == prep.copies.block
     assert prep.copies.looks, "every check looks at the copies too"
+
+
+def real_watch(tmp_path):
+    """The preparation with the real CopiesWatch: a camera of one copy that waits for an update."""
+    marks = tfm.registry(tmp_path)
+    flown = tfm.Camera(mark=marks.make([tfm.MAC]), camera_id="c1", release=release(OLD))
+    item = {"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "onboardingState": "ready", "openipcIdentity": {}}
+    prep, devices, _ = tfm.prepare(b"", flown, marks, items=[item], clock=tfm.Clock())
+    prep.check()
+    camera = Camera("one", version=OLD)
+    w = Watch(camera)
+    prep.copies = w.watch
+    return prep, camera, w
+
+
+def test_after_a_failed_first_change_the_flight_is_free_and_the_next_try_blocks_it_again(tmp_path):
+    prep, camera, w = real_watch(tmp_path)
+    assert prep.blockFor("c1")["state"] == "update"
+    w.watch.forget("c1")
+    w.watch.watch("c1", NEW, OLD, camera_copies.LOG + ".x-1")
+    camera.fresh = True  # it restarted: the old firmware, alone again
+    assert w.tick() == "failed"
+    block = prep.blockFor("c1")
+    assert not block.get("state") and "працює на попередній v2.1.49" in block["text"] and block["update"]["to"] == NEW
+    w.watch.forget("c1")
+    assert prep.blockFor("c1")["state"] == "update", "the second attempt writes: no flight meanwhile"
+    w.watch.ended("c1")
+    assert not prep.blockFor("c1").get("state"), "refused, nothing written: it flies as before that attempt"
+    w.watch.forget("c1")
+    w.watch.watch("c1", NEW, OLD)
+    assert prep.blockFor("c1")["state"] == "update"
+    assert not w.watch.failedFor("c1", "2.1.51")
+
+
+def test_a_second_attempt_on_two_copies_blocks_the_flight_too(tmp_path):
+    prep, camera, w = real_watch(tmp_path)
+    camera.layout, camera.state, camera.more = "ab", "failed", {"to": NEW, "why": "video"}
+    w.watch.saw("c1", camera_copies.look(camera.shell("192.168.1.10", "root", "x")))
+    assert not prep.blockFor("c1").get("state")
+    w.watch.forget("c1")
+    assert prep.blockFor("c1")["state"] == "update"
+    w.watch.watch("c1", NEW, OLD, "log")
+    w.watch.saw("c1", camera_copies.look(camera.shell("192.168.1.10", "root", "x")))
+    assert prep.blockFor("c1")["state"] == "update", "an old answer during the second attempt counts for nothing"
+
+
+def test_the_note_of_a_camera_that_is_not_flown_says_unknown():
+    """The arm state this station knows is the flown camera's drone's."""
+    asked = []
+    camera = Camera("ab", version=NEW, state="trial", more={"waits": "station"})
+    w = Watch(camera)
+    w.watch._armed = lambda device_id: asked.append(device_id) or (True if device_id == "flown" else None)
+    w.watch.watch("c1", NEW, OLD)
+    w.tick()
+    assert asked == ["c1"] and "armed=u" in next(c for c in camera.ran if c.startswith(camera_copies.HAS_NOTE))
+    from pathlib import Path
+
+    source = (Path(camera_copies.__file__).parent / "startup_cameras.py").read_text(encoding="utf-8")
+    assert "armed=lambda device_id: armed_or_unknown_in_flight() if device_id == d.activeId else None" in source
 
 
 def test_the_agent_of_a_trial_camera_is_asked_though_nobody_flies_it():

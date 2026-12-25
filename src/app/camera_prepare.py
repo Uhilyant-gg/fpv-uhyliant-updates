@@ -88,6 +88,7 @@ TEXT = {
 # The camera itself refused new settings (camera_pass.REFUSED): what the pilot reads in «Обладнання».
 REFUSAL = {
     "armed": "На цій камері зараз летять: нові налаштування запишу після посадки.",
+    "busy": "Камера саме оновлює прошивку: нові налаштування запишу після цього.",
     "full": "На камері немає вільного місця: нові налаштування не записано, діють старі.",
 }
 
@@ -1129,7 +1130,7 @@ class CameraPreparation(QObject):
         cloud = answer.get("cloudPass") if answer.get("state") == "done" else None
         if answer.get("state") == "done":
             self._refusals[device_id] = refusal_text(wireguard, cloud)
-        if isinstance(cloud, dict) and prepared and cloud.get("state") not in ("armed", "full", "failed"):
+        if isinstance(cloud, dict) and prepared and cloud.get("state") not in ("armed", "full", "busy", "failed"):
             prepared = dict(prepared, cloudPass=cloud)
             self._devices.mark_prepared(device_id, prepared)
             if cloud.get("state") == "other":

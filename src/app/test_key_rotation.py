@@ -83,7 +83,7 @@ class Camera:
                     return 0, ""
                 if command == station_ssh_key.READ_CAMERA_KEYS:
                     return 0, camera.keys
-                if command.startswith("mkdir -p /etc/uhyliant && printf"):
+                if "/usr/bin/uhkeys apply" in command:
                     camera.keys = "\n".join(command.split("'")[3::2])
                     return 0, ""
                 return 0, ""

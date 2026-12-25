@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import re
+import secrets
 import tarfile
 import threading
 import time
@@ -29,15 +30,33 @@ import camera_setup
 import firmware_pin
 
 OWN_TOOL = "/usr/bin/uhupgrade"  # the running image's: later it also checks the new image's signature
+# On the camera every station has its own files (mine()) and every command its own log (new_log()): what another station
+# starts at the same time never overwrites them, and its words are never read as the answer to this one.
 SENT_TOOL = "/tmp/uh-upgrade"  # the package's, for a camera whose firmware has none yet
 LOG = "/tmp/uh-copies.log"
 SPLIT = "--uh-copies--"
-# Read-only. An image without uhupgrade answers its version and uptime only. fresh=1: the camera has restarted since the
-# station's last command of uhupgrade (run() leaves its log in /tmp, and /tmp is RAM).
-LOOK = (
-    f"{firmware_pin.RELEASE_COMMAND}; echo '{SPLIT}'; echo up=$(cut -d. -f1 /proc/uptime); [ -e {LOG} ] || echo fresh=1; "
-    f"[ ! -x {OWN_TOOL} ] || {OWN_TOOL} status 2>/dev/null; true"
-)
+# uhupgrade works right now (the rule of the camera's own scripts)
+UPDATING = "{ [ -s /tmp/uhupgrade.lock/pid ] && kill -0 $(cat /tmp/uhupgrade.lock/pid) 2>/dev/null; }"
+
+
+def mine(path: str, me: str) -> str:
+    return f"{path}.{me}" if me else path
+
+
+def new_log(me: str) -> str:
+    return f"{LOG}.{me}-{secrets.token_hex(4)}"
+
+
+def look_command(log="") -> str:
+    """Read-only. An image without uhupgrade answers its version and uptime only. fresh=1: the camera has restarted since
+    the command that wrote ``log`` (/tmp is RAM); no log named: whatever it says is of now. busy=1: an update runs."""
+    fresh = f"[ -e {log} ] || echo fresh=1" if log else "echo fresh=1"
+    return (
+        f"{firmware_pin.RELEASE_COMMAND}; echo '{SPLIT}'; echo up=$(cut -d. -f1 /proc/uptime); {fresh}; "
+        f"! {UPDATING} || echo busy=1; [ ! -x {OWN_TOOL} ] || {OWN_TOOL} status 2>/dev/null; true"
+    )
+
+
 # The boot loader answered already, by the two words uhupgrade itself goes by (ask_loader): the answer to its question, or
 # settings that pick copies already. The second one alone: the first change was cut or its trials failed, and the old
 # firmware, whose kernel divides the flash itself, runs as the only copy again (bench 2026-12-25, step 7.1).
@@ -64,12 +83,15 @@ TEXT = {
     "ask": "Перевіряю, чи камера може тримати дві копії прошивки. Вона перезапуститься…",
     "one-copy": "Ця камера не може тримати дві копії прошивки: оновлюю єдину, без запасної. Не вимикайте її живлення…",
     "lost": "Зв’язок із камерою зник. Вона дописує прошивку сама, станція чекає на неї. Не вимикайте її живлення…",
+    # Gone after its last block: it reads the copy back, or has said its last word unheard and restarts.
+    "away": "Камера перевіряє записане або вже перезапускається. Станція чекає на неї. Не вимикайте її живлення…",
+    "late": "Камера ще закінчує оновлення, станція чекає на неї. Не вимикайте її живлення…",
     "back": "Камера знову на зв’язку. Станція перевіряє, яка прошивка на ній запустилась…",
     "leave": "Повертаю камері одну копію прошивки. Вона перезапуститься…",
     "trial": "Камера перевіряє нову прошивку…",
     "failed": "Прошивку не оновлено: камера працює на попередній {version}.{why}",
-    "not-back": "Камера не повернулась після оновлення. На землі вимкніть і знову ввімкніть її живлення: якщо нова "
-    "прошивка не стартує, камера сама повернеться на попередню.",
+    "not-back": "Камера не повернулась після оновлення, станція шукає її далі. Якщо нова прошивка не стартує, камера "
+    "сама повернеться на попередню.",
     "undecided": "Камера ще не підтвердила нову прошивку{why}. Не літайте на ній: вона сама залишить нову або повернеться "
     "на попередню.",
 }
@@ -80,15 +102,16 @@ ERRORS = {
     "unknown": "Польотник не відповідає камері, тож вона не знає, чи дрон на землі. Прошивка лишилась та сама. Спробуйте "
     "ще раз, коли польотник буде на зв’язку.",
     "older": "На камері вже новіша прошивка, ніж ставить станція. Оновіть станцію.",
-    "board": "Ця прошивка для іншої плати, нічого не записано.",
+    "board": "Ця прошивка для іншої плати, її не записано.",
     "busy": "Камера вже оновлюється. Зачекайте кілька хвилин і спробуйте ще раз.",
     "trial": "Камера ще перевіряє попереднє оновлення. Зачекайте кілька хвилин і спробуйте ще раз.",
-    "room": "Камері не вистачає пам’яті для оновлення, нічого не записано. Спробуйте ще раз після її перезапуску.",
+    "room": "Камері не вистачає пам’яті для оновлення, прошивку не записано. Спробуйте ще раз після її перезапуску.",
     "write": "Запасна копія прошивки не записалась, камера працює на попередній. Спробуйте ще раз.",
     "": "Камера не прийняла оновлення й працює на попередній прошивці. Спробуйте ще раз.",
 }
 
 
+LEAVE_WRITE = "Камера не змогла прибрати запасну копію й працює на тій самій прошивці. Спробуйте ще раз."
 # The question before «Оновити» and before the stock firmware says that the drone must stand on the ground, and the person
 # pressed on: uhupgrade gets that answer along. It uses it only where no flight controller can be asked; one that can is
 # asked by the camera itself, and its silence is no «not armed» (review 2026-12-25).
@@ -111,7 +134,7 @@ def tool_of(package: bytes) -> dict:
 
 def parse(text) -> dict:
     """LOOK's answer: uhupgrade's own words (layout, state, slot, waits, why, able, …), «version», «up» (seconds),
-    «fresh» (restarted since this station's last command)."""
+    «fresh» (restarted since the command whose log was asked about), «busy» (an update runs)."""
     release, _, rest = str(text or "").partition(SPLIT)
     out = {k: v.strip() for k, sep, v in (line.strip().partition("=") for line in rest.splitlines()) if sep}
     out["version"] = firmware_pin.parse_release(release).get("UHYLIANT_VERSION", "")
@@ -120,13 +143,14 @@ def parse(text) -> dict:
     except ValueError:
         out["up"] = None
     out["fresh"] = out.get("fresh") == "1"
+    out["busy"] = out.get("busy") == "1"
     out.setdefault("layout", "")  # "ab", "one", "other"; "" = a firmware without uhupgrade
     out.setdefault("state", "")  # with two copies: "ok", "trial", "failed", "ready"
     return out
 
 
-def look(session) -> dict:
-    return parse(session.run(LOOK)[1])
+def look(session, log="") -> dict:
+    return parse(session.run(look_command(log))[1])
 
 
 def missing(words) -> str:
@@ -184,49 +208,59 @@ def progress(log) -> dict:
     return {"text": STEPS.get(value, STEPS["check"]), "percent": percent, "detail": "", "stage": value}
 
 
-def look_after(session) -> dict:
-    """look() at a camera that was lost during a command of uhupgrade; "refused": it ended with an error meanwhile (its
-    log is gone after a restart), in words for the person."""
-    seen = look(session)
+def look_after(session, log) -> dict:
+    """look() at a camera that was left alone with the command that writes ``log``; "refused": it ended with an error
+    meanwhile (the log is gone after a restart), in words for the person."""
+    seen = look(session, log)
     kind, value = "", ""
-    if not seen["fresh"]:
-        kind, value, _ = last_word(session.run(f"tail -n 5 {LOG} 2>/dev/null")[1])
+    if log and not seen["fresh"]:
+        kind, value, _ = last_word(session.run(f"tail -n 5 {log} 2>/dev/null")[1])
     return dict(seen, refused=ERRORS.get(value, ERRORS[""]) if kind == "error" else "")
 
 
-def run(session, command, live=lambda what: None, sleep=time.sleep, clock=time.monotonic) -> dict:
-    """A long command of uhupgrade, followed by its log until its last word or until the camera restarts:
-    {"done": "reboot" / "probe" / "one-copy"}, {"error": code} or {"gone": True, "stage", "percent"} (it went away
-    without a word; the stage: its last step)."""
-    session.run(f"rm -f {LOG}; ( {command} > {LOG} 2>&1 & ) >/dev/null 2>&1; true")
-    started, quiet, seen, shown = clock(), None, None, {}
+def run(session, command, log, live=lambda what: None, sleep=time.sleep, clock=time.monotonic) -> dict:
+    """A long command of uhupgrade, followed by its log until its last word or until the camera goes away:
+    {"done": "reboot" / "probe" / "one-copy"}, {"error": code} or {"gone": True, "stage", "percent"}: no last word (the
+    stage: its last step). Nobody knows then how it ends, and it may still write: also when only the answer to its
+    start was lost. "late": the camera answers and the command still works after WAIT_S."""
+    shown = {}
+
+    def gone(**more):
+        return dict({"gone": True, "stage": shown.get("stage", ""), "percent": shown.get("percent", -1)}, **more)
+
+    try:
+        session.run(f"rm -f {log.rpartition('-')[0]}-*; ( {command} > {log} 2>&1 & ) >/dev/null 2>&1; true")
+    except Exception:  # noqa: BLE001 - it may have started all the same
+        return gone()
+    started, quiet, seen = clock(), None, None
     while clock() - started < WAIT_S:
         sleep(POLL_S)
         try:
-            _, log = session.run(f"tail -n 5 {LOG} 2>/dev/null")
-        except Exception:  # noqa: BLE001 - the camera restarts; which copy came back is seen then
-            return {"gone": True, "stage": shown.get("stage", ""), "percent": shown.get("percent", -1)}
-        kind, value, words = last_word(log)
-        if kind in ("done", "error"):
-            return {kind: value, "words": words}
-        now = progress(log)
-        if now:
-            shown = now
-            live(shown)
-        if log != seen:
-            seen, quiet = log, clock()
-        elif clock() - quiet >= GONE_S and session.run("kill -0 $(cat /tmp/uhupgrade.lock/pid) 2>/dev/null")[0] != 0:
-            return {"error": "", "words": str(log or "").strip()[-200:]}
-    return {"error": "", "words": "too long"}
+            _, said = session.run(f"tail -n 5 {log} 2>/dev/null")
+            kind, value, words = last_word(said)
+            if kind in ("done", "error"):
+                return {kind: value, "words": words}
+            now = progress(said)
+            if now:
+                shown = now
+                live(shown)
+            if said != seen:
+                seen, quiet = said, clock()
+            elif clock() - quiet >= GONE_S and session.run(UPDATING)[0] != 0:
+                return {"error": "", "words": str(said or "").strip()[-200:]}
+        except Exception:  # noqa: BLE001 - the camera restarts, or only the link is gone: seen when it is back
+            return gone()
+    return gone(late=True)
 
 
 class Install:
     """«Оновити» with two copies, one login of camera_reflash long. ``step`` answers what camera_reflash does next:
-    None = this camera is updated in its one copy, as before."""
+    None = this camera is updated in its one copy, as before. me: this station's id on the cameras (mine())."""
 
-    def __init__(self, session, seen, tool, live=lambda what: None, sleep=time.sleep, clock=time.monotonic):
+    def __init__(self, session, seen, tool, live=lambda what: None, sleep=time.sleep, clock=time.monotonic, me=""):
         self._session, self.seen, self._new = session, seen, tool
         self._live, self._sleep, self._clock = live, sleep, clock
+        self._me, self._sent = me, mine(SENT_TOOL, me)
         self.two = seen.get("layout") == "ab"
         self._answered = None  # asked(), as it was before this visit's step
 
@@ -234,8 +268,8 @@ class Install:
         """May this camera have two copies? Read-only; a camera that cannot is told so («one-copy»)."""
         if self.two:
             return True
-        self._session.put(SENT_TOOL, self._new["tool"], 0o755)
-        answer = parse(SPLIT + "\n" + self._session.run(f"sh {SENT_TOOL} status 2>/dev/null")[1])
+        self._session.put(self._sent, self._new["tool"], 0o755)
+        answer = parse(SPLIT + "\n" + self._session.run(f"sh {self._sent} status 2>/dev/null")[1])
         return answer.get("able") == "0"
 
     def asked(self) -> bool:
@@ -245,29 +279,35 @@ class Install:
 
     def step(self, package) -> dict | None:
         answered = self.asked() if self._answered is None else self._answered
-        tool = OWN_TOOL if self.two else f"sh {SENT_TOOL}"
-        said = run(self._session, f"{tool} install {package} {GROUND}", self._live, self._sleep, self._clock)
+        tool = OWN_TOOL if self.two else f"sh {self._sent}"
+        log = new_log(self._me)
+        said = run(self._session, f"{tool} install {package} {GROUND}", log, self._live, self._sleep, self._clock)
         copies = {"to": self._new["version"], "from": self.seen.get("version", "")}
         # The camera restarts right after its last word, so the word is often missed: before the loader has answered, the
         # only restart there is is the question's. "asks": should it have been the update all the same, camera_reflash
         # sees it by these when the camera is back.
-        if said.get("done") == "probe" or said.get("gone") and not answered:
-            return {"state": "again", "text": TEXT["ask"], "asks": copies}
-        if said.get("gone") and (said["stage"] in ("", "unpack", "settings") or 0 <= said["percent"] < 100):
-            return {"state": "lost", "text": TEXT["lost"], "copies": copies}  # too early for a restart: only the link
-        if said.get("done") or said.get("gone"):
-            return {"state": "rebooting", "copies": copies}
+        if said.get("done") == "probe" or said.get("gone") and not said.get("late") and not answered:
+            return {"state": "again", "text": TEXT["ask"], "asks": copies, "log": log}
+        if said.get("gone"):
+            # Restarting is not known, only that it is away: camera_reflash waits until it answers.
+            written = said["stage"] == "check" or said["percent"] == 100
+            text = TEXT["late" if said.get("late") else "away" if written else "lost"]
+            return {"state": "lost", "text": text, "copies": copies, "log": log}
+        if said.get("done"):
+            return {"state": "rebooting", "copies": copies, "log": log}
         if said["error"] == "cannot":
             return None
         return {"state": "failed", "text": ERRORS.get(said["error"], ERRORS[""])}
 
 
-def leave(session, live=lambda what: None, sleep=time.sleep, clock=time.monotonic) -> dict:
+def leave(session, live=lambda what: None, sleep=time.sleep, clock=time.monotonic, me="") -> dict:
     """One copy again, before the stock firmware (larger than a copy). The camera restarts once or twice."""
-    said = run(session, f"{OWN_TOOL} leave {GROUND}", live, sleep, clock)
+    log = new_log(me)
+    said = run(session, f"{OWN_TOOL} leave {GROUND}", log, live, sleep, clock)
     if "error" in said:
-        return {"state": "failed", "text": ERRORS.get(said["error"], ERRORS[""])}
-    return {"state": "again", "text": TEXT["leave"]}
+        words = LEAVE_WRITE if said["error"] == "write" else ERRORS.get(said["error"], ERRORS[""])
+        return {"state": "failed", "text": words}
+    return {"state": "again", "text": TEXT["leave"], "log": log}
 
 
 def failed_text(seen: dict, target: str) -> str:
@@ -296,19 +336,22 @@ class CopiesWatch(QObject):
         logins,
         shell,
         host_for,
-        armed=lambda: None,
+        armed=lambda device_id: None,
         station=lambda: "0" * 16,
         run_async=True,
         clock=time.monotonic,
     ):
         super().__init__()
         self._logins, self._shell, self._host_for = logins, shell, host_for
+        # armed(device id): the arm state of that camera's drone; None for any but the flown one (its note is «u»).
         self._armed, self._station = armed, station
         self.follow = lambda device_id: None  # camera_agent.follow_trial: the camera's agent must hear a station
         self._run_async, self._clock = run_async, clock
         self._states: dict = {}
         self._last: dict = {}  # device id -> the newest answer of look()
-        self._jobs: dict = {}  # device id -> {"to", "from", "since", "heard"}: watched until the camera has decided
+        self._jobs: dict = {}  # device id -> {"to", "from", "log", "since", "heard"}: watched until it has decided
+        self._begun: set = set()  # an update runs (camera_reflash): what an earlier one ended with does not count
+        self._failed: dict = {}  # device id -> {"to", "version", "text"}: an update that this station saw fail
         self._looking = False
         self._seen.connect(self._apply)
         self._timer = QTimer(self)
@@ -324,20 +367,29 @@ class CopiesWatch(QObject):
         return copies_text(self._last.get(str(device_id or ""), {}))
 
     def failedFor(self, device_id, target) -> str:
-        """The camera went back by itself from the update to ``target``: said, and its flight is free."""
-        return failed_text(self._last.get(str(device_id or ""), {}), target)
+        """The camera went back by itself from the update to ``target``: said, and its flight is free. Not while the
+        next try is under way. A camera left with one copy (the change to two did not work out) tells nothing of it
+        itself: this station remembers."""
+        device_id = str(device_id or "")
+        if device_id in self._begun or device_id in self._jobs:
+            return ""
+        last, own = self._last.get(device_id, {}), self._failed.get(device_id, {})
+        own = own if own.get("to") == target and own.get("version") == last.get("version") else {}
+        return failed_text(last, target) or own.get("text", "")
 
     def blockFor(self, device_id) -> dict:
-        """Why «▶» and ARM wait: only while the camera runs a firmware that has not proved itself."""
+        """Why «▶» and ARM wait: only while the camera runs a firmware that has not proved itself, or still writes."""
         state = self._states.get(str(device_id or ""), {})
-        if state.get("state") in ("trial", "undecided"):
+        if state.get("state") in ("trial", "undecided") or state.get("state") == "away" and state["text"]:
             return {"state": "trial", "text": state["text"], "problem": state["state"] == "undecided"}
         return {}
 
-    def watch(self, device_id, target="", before=""):
-        """After an update's restart: until the camera has decided."""
+    def watch(self, device_id, target="", before="", log=""):
+        """After an update's restart: until the camera has decided. log: of the command that wrote it (run)."""
         now = self._clock()
-        self._jobs[device_id] = {"to": target, "from": before, "since": now, "heard": now}
+        self._begun.discard(device_id)
+        self._failed.pop(device_id, None)
+        self._jobs[device_id] = {"to": target, "from": before, "log": log, "since": now, "heard": now}
         self._put(device_id, {"state": "away", "text": ""})
         self._timer.start()
 
@@ -356,9 +408,15 @@ class CopiesWatch(QObject):
 
     def forget(self, device_id):
         """A new update of this camera begins."""
+        self._begun.add(device_id)
         self._jobs.pop(device_id, None)
-        if self._states.pop(device_id, None):
-            self.changed.emit()
+        self._states.pop(device_id, None)
+        self.changed.emit()
+
+    def ended(self, device_id):
+        """… and ended without a restart into a new firmware: what the camera said before counts again."""
+        self._begun.discard(device_id)
+        self.changed.emit()
 
     def _put(self, device_id, state):
         if self._states.get(device_id) != state:
@@ -374,17 +432,17 @@ class CopiesWatch(QObject):
         if self._looking:
             return
         self._looking = True
-        jobs = [(device_id, self._host_for(device_id)) for device_id in self._jobs]
-        armed, me = self._armed(), self._station()
+        jobs = [(d, self._host_for(d), job["log"], self._armed(d)) for d, job in self._jobs.items()]
+        me = self._station()
 
         def work():
-            for device_id, host in jobs:
+            for device_id, host, log, armed in jobs:
                 seen = {}
                 try:
                     if host:
 
-                        def ask(session):
-                            seen = look(session)
+                        def ask(session, log=log, armed=armed):
+                            seen = look(session, log)
                             help_trial(session, seen, armed, me)
                             return dict(seen, answer=True)
 
@@ -412,6 +470,9 @@ class CopiesWatch(QObject):
             self._last[device_id] = dict(seen)
             # Not restarted yet: the answer of the time before the update. Not for ever: when the link was lost during a
             # write that failed, there is no restart to wait for.
+            if seen.get("busy") and not seen["fresh"] and seen["state"] != "trial":
+                self._put(device_id, {"state": "away", "text": TEXT["late"]})
+                return
             if seen["state"] == "trial" or seen["fresh"] or now - job["since"] >= WAIT_S:
                 found = outcome(seen, job["to"], job["from"])
         state = found.get("state", "")
@@ -425,6 +486,8 @@ class CopiesWatch(QObject):
             self._put(device_id, {"state": "trial", "text": TEXT["trial"] + (f" Поки що {waits}." if waits else "")})
         elif state in ("ok", "failed"):
             self._jobs.pop(device_id, None)
+            if state == "failed" and job["to"]:
+                self._failed[device_id] = {"to": job["to"], "version": seen["version"], "text": found["text"]}
             self._states.pop(device_id, None)  # said again even when the same: the text for «ПЗ камери» changed
             self._put(device_id, {k: v for k, v in found.items() if k in ("state", "text", "to")})
         elif now - job["heard"] >= BACK_S:

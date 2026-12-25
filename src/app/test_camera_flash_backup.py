@@ -135,6 +135,37 @@ def test_a_copy_that_does_not_match_is_never_kept(tmp_path, session, why):
     assert list(tmp_path.iterdir()) == [], "no half copy stays"
 
 
+@pytest.mark.parametrize("full", ("before", "meanwhile"))
+def test_a_full_disk_is_said_with_the_room_the_copy_takes(tmp_path, monkeypatch, full):
+    import errno
+    from types import SimpleNamespace
+
+    read = []
+    session = Session()
+    get = session.get
+    session.get = lambda *a, **k: read.append(1) or get(*a, **k)
+    if full == "before":
+        monkeypatch.setattr(cfb.shutil, "disk_usage", lambda place: SimpleNamespace(free=5 * 1024 * 1024))
+    else:
+
+        def no_room(self, data):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(Path, "write_bytes", no_room)
+    with pytest.raises(cfb.BackupError) as error:
+        cfb.read_flash(session, tmp_path / "not there yet", "c1")
+    mb = 2 * sum(size for _, size, _ in cfb.partitions(MTD)) // (1024 * 1024) + 1
+    assert str(error.value) == f"на диску ПК бракує місця, потрібно {mb} МБ" and not error.value.again
+    assert bool(read) == (full == "meanwhile"), "nothing is read for nothing"
+
+
+def test_only_a_failed_read_is_worth_another_try(tmp_path):
+    for session, again in ((Session(broken="mtd3"), True), (Session(lie="mtd3"), True), (Session(table=""), False)):
+        with pytest.raises(cfb.BackupError) as error:
+            cfb.read_flash(session, tmp_path, "c1")
+        assert error.value.again == again
+
+
 # The owner's E3822A on Uhiles 2.1.43 (2026-12-22): «firmware» lies over kernel + rootfs + rootfs_data.
 UHILES = (
     "dev:    size   erasesize  name\n"

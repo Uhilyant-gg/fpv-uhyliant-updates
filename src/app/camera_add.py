@@ -967,6 +967,7 @@ class CameraAdd(QObject):
                 self._note("flashed")
                 self._prepare_now()
             elif job.get("state") == "failed":
+                self._backup_folder = str(job.get("backupFolder") or self._backup_folder)
                 if job.get("adapter"):
                     self._adapter_way = True
                     self._set("adapter")

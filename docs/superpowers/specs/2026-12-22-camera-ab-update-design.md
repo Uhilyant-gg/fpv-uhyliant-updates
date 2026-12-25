@@ -51,13 +51,20 @@ section and the text below differ, this section is right.
   the same two words as the camera (`camera_copies.ASKED`), and one press never writes twice by itself.
 - **The link lost** during the upload: said, nothing was changed. During the write: the camera goes on alone, the station waits for it and
   says «записано» only once it is back.
-- **Before the change to two copies** the whole old flash is copied to the PC. A copy that fails does not stop the update.
+- **Before the change to two copies** the whole old flash is copied to the PC and checked, before the first write of any kind (the
+  question to the loader is one). A failed read is tried once more; no copy = no update, with the true reason, nothing written. The window says
+  where the copy lies. An update between two copies needs none.
+- **No last word is no answer** (review 2026-12-25): the start's own answer lost, the link gone at any step, or a write longer than `WAIT_S`:
+  the station follows the camera (`CopiesWatch`), never «спробуйте через адаптер». `busy=1` in the look (uhupgrade's lock) = it still works.
+- **Two stations:** each has its own package and tool on the camera and every press its own log (`camera_copies.mine`, `new_log`); an update of
+  another station that runs already stops this one before anything is sent.
 - **On top of 2.1.49:** «armed» is read by the one rule of the camera's scripts (`uh.sh`: `armed_now`, `armed_last`) from every station's own
   note (`/tmp/uh_station.<id>`), and «an update runs» (`updating`) is one rule too: the guard, the network and the video watchers wait for
   `uhupgrade` as for `sysupgrade`. The tool inside the package carries `uh.sh` in itself (`tools/one_file.sh`): a camera up to 2.1.48 has
   none. In the station `camera_touch` is asked at the start and again after the upload, before `uhupgrade` is called.
-- **«Has it restarted?»** is told by `/tmp`, not by the clock: the log of the station's last command (`/tmp/uh-copies.log`) is gone.
-- **A failed update leaves the flight free:** «камера працює на попередній vX», with «Оновити» still there. ▶ and ARM wait only during the trial.
+- **«Has it restarted?»** is told by `/tmp`, not by the clock: the log of the command in question (`/tmp/uh-copies.log.<station>-<press>`) is gone.
+- **A failed update leaves the flight free:** «камера працює на попередній vX», with «Оновити» still there. ▶ and ARM wait only during
+  the trial; ▶ waits also while the next attempt runs. A camera left with one copy tells nothing of the failure: the station remembers it until it is closed.
 - **Old station, new camera:** its `sysupgrade --archive=…` is taken over by `uhupgrade`: the other copy, a trial, the settings kept.
   **New station, old camera or an image without `uhupgrade`:** exactly today's update.
 - **Signature (§4.7):** a camera with two copies updates with its OWN `uhupgrade`, a one-copy camera with the package's. So the check

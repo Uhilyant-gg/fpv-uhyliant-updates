@@ -9,6 +9,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   on the camera the same day: the full copy to the PC is made, «нічого не записано» is gone, one press wrote once). NOT run: the
   «Оновити» window of a station built from this branch (the repeat ran its code from a script). After the review of 2026-12-25 the
   camera asks the flight controller itself before it writes or restarts («On the ground» in the design); NOT yet run on the camera.
+  The nine findings of the station's review are fixed (evening of 2026-12-25, PC only, NOT run on the camera): design, «No last word is no
+  answer», «Two stations», «Before the change to two copies». The camera answers 5 to new settings while it updates: written again later.
   Design and what was built:
   `docs/superpowers/specs/2026-12-22-camera-ab-update-design.md` («Built 2026-12»). On the camera `uhupgrade` (status, install, leave) writes
   the copy that does not run; the loader's script tries it three times; the camera keeps it only with video, agent and a station heard.
