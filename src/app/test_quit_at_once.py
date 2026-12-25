@@ -1,8 +1,11 @@
 """«Вийти»: the sticks stop at once, and the process does not stay behind its closed window (trial 2.1.54-rc1)."""
 
+import subprocess
+import sys
 import threading
 import time
 import types
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QCoreApplication
@@ -117,3 +120,15 @@ def test_the_process_ends_itself_while_something_still_asks_the_network():
     assert main.still_working(rt) == before
     rt.d.searchesStopped = lambda: False
     assert main.still_working(rt)
+
+
+def test_the_packaged_station_without_a_console_ends_too():
+    """No console = sys.stdout is None: the flush before the end failed there and the process stayed (trial 2026-12-26)."""
+    code = (
+        "import sys, threading, time, main\n"
+        "threading.Thread(target=time.sleep, args=(60,)).start()\n"
+        "sys.stdout = sys.stderr = None\n"
+        "main.end_process(7)\n"
+    )
+    here = str(Path(main.__file__).parent)
+    assert subprocess.run([sys.executable, "-c", code], cwd=here, timeout=40).returncode == 7

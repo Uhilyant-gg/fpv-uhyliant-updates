@@ -297,6 +297,16 @@ def still_working(rt):
     )
 
 
+def end_process(code):
+    """The process ends now, whatever still works. The packaged station has no console: its streams are None there."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except (AttributeError, OSError, ValueError):
+            pass
+    os._exit(code)
+
+
 def _shutdown_log(name, error):
     print(f'shutdown: {name} failed: {type(error).__name__}: {error}', file=sys.stderr)
 
@@ -585,9 +595,7 @@ def main():
     if still_working(rt):
         # An update check or a camera search still in the network: everything is saved and shut down, so the process
         # ends here (a search kept it for a minute and more behind the closed window until 2.1.54).
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os._exit(code)
+        end_process(code)
     return code
 
 
