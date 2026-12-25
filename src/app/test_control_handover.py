@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import camera_agent as ca
-from test_camera_agent import Fc, Obj, Shell, Vault, status_bytes
+from test_camera_agent import Fc, Obj, Shell, Vault, status_bytes, wait_until
 from udp_ports import free_udp_port, wait_listening
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,14 +81,21 @@ _free_port = free_udp_port
 class Real:
     """The agent started by the pilot station, its socket, and the stations' numbers."""
 
-    def __init__(self, tmp_path, binary, takeover_ms=1000):
+    def __init__(self, tmp_path, binary, takeover_ms=1000, failsafe="stop", hold_ms=3000):
         self.keys = tmp_path / "keys"
-        uart = tmp_path / "uart"
+        self.uart = uart = tmp_path / "uart"
         uart.write_bytes(b"")
         port = _free_port()
         link = {"port": str(uart), "baud": 115200, "protocol": "MSP"}
         conf = ca.config_text(
-            link, PILOT_KEY, "stop", [], control=True, owner_id=PILOT_ID, name="ПК А" + ca.NAME_SEP + "Іван"
+            link,
+            PILOT_KEY,
+            failsafe,
+            [],
+            control=True,
+            hold_ms=hold_ms,
+            owner_id=PILOT_ID,
+            name="ПК А" + ca.NAME_SEP + "Іван",
         )
         conf = conf.replace(f"udp={ca.UDP_PORT}", f"udp={port}") + f"keys={self.keys}\ntakeover_ms={takeover_ms}\n"
         (tmp_path / "conf").write_text(conf, encoding="utf-8")
@@ -112,8 +119,8 @@ class Real:
         assert self.proc.poll() is None, f"the agent ended by itself with {self.proc.returncode}"
         assert not (self.keys / ident).exists(), "the agent reads a station's key and deletes it"
 
-    def status(self, key, control=False):
-        self.sock.sendto(ca.build_status_request(self.next(key), 0, key, control=control), self.addr)
+    def status(self, key, control=False, hold_ms=None):
+        self.sock.sendto(ca.build_status_request(self.next(key), 0, key, control=control, hold_ms=hold_ms), self.addr)
         return ca.parse_status(self.sock.recv(4096), key)
 
     def frame(self, key):
@@ -196,6 +203,53 @@ def test_the_real_agent_gives_the_drone_away_only_after_the_pilots_silence(tmp_p
         assert (
             agent.status(PILOT_KEY)["slots"]["pilot"]["id"] == READER_ID
         ), "and cannot take it back: the new pilot talks"
+    finally:
+        agent.close()
+
+
+def test_a_new_pilot_does_not_bring_back_the_former_pilots_hold_that_ended(tmp_path, agent_binary):
+    """The failsafe stays until new channels come, whoever steers and whatever hold time it brings."""
+    agent = Real(tmp_path, agent_binary, takeover_ms=1000, failsafe="hold", hold_ms=300)
+    try:
+        agent.add_reader()
+        agent.status(PILOT_KEY, hold_ms=300)
+        agent.frame(PILOT_KEY)
+        time.sleep(1.3)  # the pilot is silent: its hold ended after 0.8 s
+        assert agent.status(READER_KEY)["state"] == "failsafe"
+        agent.send(ca.build_claim(agent.next(READER_KEY), ca.TAKE_KIND, READER_KEY))
+        st = agent.status(READER_KEY, hold_ms=20000)
+        assert st["slots"]["pilot"]["id"] == READER_ID and st["holdMs"] == 20000
+        time.sleep(0.1)
+        size = agent.uart.stat().st_size
+        time.sleep(0.3)
+        assert agent.status(READER_KEY, hold_ms=20000)["state"] == "failsafe", "the former pilot's sticks stay away"
+        assert agent.uart.stat().st_size == size, "nothing of them goes to the flight controller"
+        agent.frame(READER_KEY)
+        assert agent.status(READER_KEY, hold_ms=20000)["state"] == "active", "the new pilot's own channels"
+    finally:
+        agent.close()
+
+
+def test_the_former_pilots_sticks_live_no_longer_than_its_own_hold_after_a_pilot_change(tmp_path, agent_binary):
+    """A pilot change during a hold that goes on: the kept sticks stay until the new pilot's first channels, but never
+    longer than the hold of the pilot who gave them."""
+    agent = Real(tmp_path, agent_binary, takeover_ms=1000, failsafe="hold", hold_ms=2000)
+    try:
+        agent.add_reader()
+        agent.status(PILOT_KEY, hold_ms=2000)
+        agent.frame(PILOT_KEY)
+        sent = time.monotonic()
+        time.sleep(1.2)
+        agent.send(ca.build_claim(agent.next(READER_KEY), ca.TAKE_KIND, READER_KEY))
+        st = agent.status(READER_KEY, hold_ms=20000)
+        assert st["slots"]["pilot"]["id"] == READER_ID and st["holdMs"] == 20000
+        assert st["state"] == "hold", "the former pilot's hold still goes on"
+        assert wait_until(lambda: agent.status(READER_KEY, hold_ms=20000)["state"] == "failsafe", 3.0, every=0.05)
+        assert time.monotonic() - sent < 4.0, "0.5 s + the former pilot's 2 s, not the new pilot's 20 s"
+        agent.frame(READER_KEY)
+        assert agent.status(READER_KEY, hold_ms=20000)["state"] == "active"
+        time.sleep(0.8)
+        assert agent.status(READER_KEY, hold_ms=20000)["state"] == "hold", "its own channels are held for its own time"
     finally:
         agent.close()
 
