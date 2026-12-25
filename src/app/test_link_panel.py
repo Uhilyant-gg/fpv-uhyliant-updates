@@ -71,7 +71,7 @@ def test_frozen_picture_with_the_controls_alive_is_red_in_half_a_second():
     assert run.feed(0.4, frameAge=0.4)["line"] == "ok"
     state = run.feed(1.6, frameAge=2.0, fps=0, videoMs=None)
     assert state["line"] == "bad" and state["videoRed"] and not state["controlsRed"]
-    assert state["video"]["word"] == "стоїть" and state["video"]["ms"] is None
+    assert state["video"]["word"] == "немає" and state["video"]["ms"] is None
     assert state["controls"]["level"] == "ok"
     assert state["message"] == {
         "level": "bad",
@@ -96,23 +96,31 @@ def test_commands_lost_with_the_video_alive():
     state = run.feed(1, agentState="failsafe")
     assert state["line"] == "bad" and state["controlsRed"] and not state["videoRed"]
     assert state["controls"]["word"] == "немає" and state["video"]["level"] == "ok"
-    assert state["message"]["text"] == "Команди не доходять 1 с · працює failsafe польотника · відео є"
+    assert state["message"]["text"] == "Команди не доходять 1 с · працює фейлсейв дрона · відео є"
     assert run.sounds == ["red"]
 
 
-def test_silence_of_the_cameras_answers_is_commands_lost():
+def test_silence_of_the_cameras_answers_is_red_and_claims_nothing():
+    """Bench 2.1.53, F10: only the way back cut, the commands arrived: not known, so neither is said."""
     run = Run()
     run.feed(15)
     assert run.feed(0.4, silentS=0.4, agentState="active")["line"] == "ok"  # one answer late: nothing
     state = run.feed(0.4, silentS=0.8, agentState="active")
-    assert state["controlsRed"] and state["message"]["text"].startswith("Команди не доходять")
+    assert state["controlsRed"] and state["controls"]["word"] == "?"
+    assert state["message"]["text"] == "Немає відповіді від камери 1 с · невідомо, чи доходять команди · відео є"
+    state = run.feed(2, silentS=3, frameAge=2.0, videoMs=None, fps=0)
+    assert state["message"]["text"].startswith("Картинка стоїть")
+    assert state["message"]["text"].endswith("камера не відповідає: невідомо, чи доходять команди")
+    state = run.feed(0.4)
+    texts = [m["text"] for m in [state["message"], *state["other"]]]
+    assert any(t.startswith("Камера не відповідала") and t.endswith("знову відповідає") for t in texts), texts
 
 
 def test_the_failsafe_is_named_only_as_far_as_the_station_knows_it():
     run = Run()
     run.feed(15)
     state = run.feed(1, agentState="hold", holdS=3.0)
-    assert "камера тримає до 3 с, далі failsafe" in state["message"]["text"]
+    assert "камера тримає до 3 с, далі фейлсейв дрона" in state["message"]["text"]
     run = Run()
     run.feed(15)
     state = run.feed(1, lostWhy="пульт не відповідає")
@@ -124,7 +132,7 @@ def test_both_lost_is_one_message():
     run.feed(15)
     state = run.feed(2, frameAge=2.0, agentState="failsafe", videoMs=None, fps=0)
     assert state["line"] == "bad" and state["videoRed"] and state["controlsRed"]
-    assert state["message"]["text"] == "Картинка стоїть 2 с і команди не доходять · працює failsafe польотника"
+    assert state["message"]["text"] == "Картинка стоїть 2 с і команди не доходять · працює фейлсейв дрона"
     assert state["other"] == []
     assert run.sounds == ["red"]
 
@@ -268,7 +276,7 @@ def test_an_unknown_hold_time_is_not_said_as_zero():
     run = Run()
     run.feed(15)
     text = run.feed(1, agentState="hold")["message"]["text"]
-    assert "камера тримає, далі failsafe" in text and " 0 с" not in text
+    assert "камера тримає, далі фейлсейв дрона" in text and " 0 с" not in text
 
 
 # --- the cause decides the place of the red (owner 2026-12-23, bench 2.1.50: his radio off was red on «Зв’язок») --------

@@ -28,6 +28,10 @@ import own_firmware
 
 POLL_MS = 15000
 AGENT_POLL_S = 60.0  # while the camera's agent answers (temperature and CPU come from it 2×/s)
+SERVICE_AGAIN_S = (
+    5.0  # «the video service does not run»: it is started again within seconds (uhwbwatch), so asked again
+)
+LOST_POLL_S = 10.0  # while the video is lost (link_doctor): the service may be the cause
 
 READ_COMMANDS = {
     "release": "cat /etc/os-release",
@@ -253,12 +257,16 @@ class CameraFeaturesRuntime(QObject):
         self._lock = threading.Lock()
         self._features: dict = {}
         self._device = getattr(devices, "activeId", "") or ""
-        self._read_at = -1e9
+        self._read_at = self._asked_at = self._answer_from = -1e9
         self._cpu_high_since = None
         self._read.connect(self._apply)
         self._timer = QTimer(self)
         self._timer.setInterval(poll_ms)
         self._timer.timeout.connect(self.poll)
+        self._again = QTimer(self)
+        self._again.setSingleShot(True)
+        self._again.setInterval(int(SERVICE_AGAIN_S * 1000))
+        self._again.timeout.connect(self.poll)
         for name in ("changed",):
             signal = getattr(devices, name, None)
             if signal is not None:
@@ -291,7 +299,19 @@ class CameraFeaturesRuntime(QObject):
 
     def video_service_down(self) -> bool:
         """For the link doctor: the camera is up but its video service is not."""
-        return self._fresh() and ((self._features.get("health") or {}).get("videoService") is False)
+        return self._fresh() and self._service_no()
+
+    def _service_no(self) -> bool:
+        return (self._features.get("health") or {}).get("videoService") is False
+
+    def answer_age(self) -> float:
+        """Seconds since the last answered questions were asked: older than a loss, they say nothing about it."""
+        return self._clock() - self._answer_from
+
+    def ask_lost(self):
+        """The video is lost: ask now, not in a minute (at most every LOST_POLL_S)."""
+        if self._timer.isActive() and self._clock() - self._asked_at >= LOST_POLL_S:
+            self._ask()
 
     def _fresh(self) -> bool:
         every = self._timer.interval() / 1000
@@ -308,6 +328,7 @@ class CameraFeaturesRuntime(QObject):
     @Slot()
     def stop(self):
         self._timer.stop()
+        self._again.stop()
         self._close_soon()
 
     def _camera_changed(self):
@@ -375,13 +396,17 @@ class CameraFeaturesRuntime(QObject):
 
     @Slot()
     def poll(self):
+        recent = self._clock() - self._read_at < AGENT_POLL_S - 0.5
+        if self._features and recent and not self._service_no() and camera_journal.agent_alive(self._host()):
+            return  # the agent tells health 2×/s; the rest (USB, audio, firmware) once a minute (owner's camera, 2026-12-08)
+        self._ask()
+
+    def _ask(self):
         host = self._host()
         device = getattr(self._devices, "activeId", "") or ""
         if self._busy or not host or not device:
             return
-        if self._features and camera_journal.agent_alive(host) and self._clock() - self._read_at < AGENT_POLL_S - 0.5:
-            return  # the agent tells health 2×/s; the rest (USB, audio, firmware) once a minute (owner's camera, 2026-12-08)
-        self._busy = True
+        self._busy, self._asked_at = True, self._clock()
 
         def work():
             try:
@@ -423,5 +448,7 @@ class CameraFeaturesRuntime(QObject):
         if result is None or device != (getattr(self._devices, "activeId", "") or ""):
             return
         self._features = result
-        self._read_at = self._clock()
+        self._read_at, self._answer_from = self._clock(), self._asked_at
+        if self._service_no() and self._timer.isActive():
+            self._again.start()
         self.changed.emit()

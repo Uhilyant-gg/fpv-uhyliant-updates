@@ -11,14 +11,16 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   yes), 2x15 s each, 48 busy processes: control frames, longest gap 129 / 139 ms before, 20 / 30 ms after; over 50 ms 24 / 25 times
   before, never after; video, longest gap 527 / 958 ms before, 68 / 62 ms after. The stalls of 1–8 s themselves were NOT
   reproduced (memory was not loaded): the new figures of the PC will tell the next time.
-- «БЕЗ СИГНАЛУ» SAYS WHAT THIS CONTROLLER DOES (owner 2026-12-24): `fc_failsafe.msp_action / mavlink_action / sentence`, shown by
-  `cameraAgent.failsafeDoes`. NOT tried on the drone or a simulator; through the camera it needs the agent of the 600 s change (an
-  older one refuses the questions: the general sentence stays).
-  * Betaflight and INAV: MSP 75, the 8th byte; INAV also its distance rule. ArduCopter: FS_THR_ENABLE; Rover: FS_ACTION; ArduPlane:
-    FS_LONG_ACTN and only with Q_ENABLE = 0 (a plane that hovers says FIXED_WING too and lands in its hover modes). A small board
-    that has no Q_ENABLE, PX4, any other firmware, an unknown number, a controller that does not notice the loss: the general one.
-  * Asked only while the controller says «disarmed»; nothing is written. The GPS line only when the controller itself says it has none.
-  * Left out on purpose, it depends on the moment: motors off when the throttle was at zero, a mission that goes on (FS_OPTIONS).
+- ONE NAME, «ФЕЙЛСЕЙВ ДРОНА» (owner 2026-12-25, bench 2.1.53). Under «Без сигналу», for every controller: «Спрацює фейлсейв
+  дрона.» No action, throttle or seconds: Betaflight's «Land» is no landing, his drone climbs on it. The reading of what the
+  controller does (#946: MSP 75, FS_LONG_ACTN, FS_ACTION, Q_ENABLE) is removed; the three stay in the list of parameters, its order
+  is agreed with the agent. The warning about a controller that would not notice the loss stays, it never blocks.
+- NO ANSWER FROM THE CAMERA IS NOT «THE CONTROLS ARE LOST» (bench 2.1.53, F10: only camera → PC was cut, the drone flew by the sticks).
+  The bar, the message line, «Пульт» and «Обладнання» say «немає відповіді від камери: невідомо, чи …»; red stays, ARM as before.
+- THE CONTROLS LATE AFTER A CAMERA'S START (bench 2.1.53, F2: 12–15 s). Every SSH step to a camera younger than 120 s takes a turn of
+  0.5 s; the agent's start waited among a dozen side questions, and the camera's own agent, already answering, was not asked. Now
+  `camera_pace.first(host)`: the start's steps go first, the others wait (15 s at most); an agent that answers makes the start
+  needless (`_repair_not_needed`). NOT measured on the drone.
 - «ТРИМАТИ» UP TO 600 s (owner 2026-12-24: «600»; the default 3 s and the saved values stay). Needs a new camera firmware. NOT
   tried on the drone.
   * Agent: `hold_of` in uhagent.c. The old field (value 11, `hold_ms=`) never carries more than 10 s, the longer time goes in value

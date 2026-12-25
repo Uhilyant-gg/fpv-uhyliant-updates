@@ -267,6 +267,8 @@ def test_the_station_never_asks_faulthandler_for_all_threads():
     for name in sorted(os.listdir(folder)):
         if not name.endswith('.py') or name.startswith('test_') or name == 'conftest.py':
             continue
+        if name == 'recorder_helper.py':
+            continue  # not the station but its spare recorder's process: test_gui_stall says what it may do
         with open(os.path.join(folder, name), encoding='utf-8') as f:
             tree = ast.parse(f.read())
         for node in ast.walk(tree):

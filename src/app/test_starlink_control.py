@@ -218,7 +218,12 @@ def test_two_dishes_the_pilot_chooses_and_each_command_goes_to_that_one():
     assert "speed" not in keys(c), "no router answered next to the drone's dish"
     # «Тиша в ефірі» on the drone's dish: the question says what happens and that the station cannot undo it.
     q = c.question("rf", True)
-    assert q["risky"] and "failsafe" in q["text"] and "живлення дрона" in q["text"] and "ПК" not in q["text"]
+    assert (
+        q["risky"]
+        and "спрацює фейлсейв дрона" in q["text"].lower()
+        and "живлення дрона" in q["text"]
+        and "ПК" not in q["text"]
+    )
     c.run("rf", True)
     app.processEvents()
     assert EXPECTED["rf on"] in drone.got and EXPECTED["rf on"] not in ground.got, "only the drone's dish got it"
@@ -242,7 +247,7 @@ def test_reboot_question_says_one_to_two_minutes_and_failsafe_and_a_closed_conne
     c = rt.control
     q = c.question("reboot")
     assert q["title"] == "Перезапустити антену на дроні?"
-    assert "1–2 хв без зв’язку" in q["text"] and "failsafe" in q["text"] and q["risky"]
+    assert "1–2 хв без зв’язку" in q["text"] and "спрацює фейлсейв дрона" in q["text"].lower() and q["risky"]
     c.run("reboot")
     app.processEvents()
     assert EXPECTED["reboot"] in dish.got
@@ -291,7 +296,7 @@ def test_one_router_for_both_router_commands_ping_and_speed_test():
     assert EXPECTED["speedtest"] in router.got and EXPECTED["speedtest status"] in router.got
     assert action(c, "speed")["result"] == "↓ 250,5 Мбіт/с · ↑ 41,5 Мбіт/с"
     q = c.question("routerReboot")
-    assert "failsafe" in q["text"] and "ПК теж" in q["text"]
+    assert "спрацює фейлсейв дрона" in q["text"].lower() and "ПК теж" in q["text"]
     # One dish for both: its settings' check went straight from the PC, never through the camera.
     assert any(m[:2] == b"\xd2\x7d" for m in ground.got) and not any(m[:2] == b"\xd2\x7d" for m in drone.got)
 

@@ -1,6 +1,9 @@
 """Route-aware bounded discovery with fail-closed OpenIPC identity."""
 
 import base64, concurrent.futures, ipaddress, json, os, re, socket, subprocess, time, urllib.error, urllib.request
+
+# From its own module: with Qt loaded, Python 3.15 leaves the lazy name in concurrent.futures unresolved.
+from concurrent.futures.thread import ThreadPoolExecutor
 from html import unescape
 
 import camera_identity
@@ -215,7 +218,7 @@ def alive_hosts(hosts, cancel, knock=knock, neighbours=None, progress=None) -> l
     def one(host):
         return host, (not cancel.is_set() and bool(knock(host)))
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=KNOCK_WORKERS, thread_name_prefix="knock") as pool:
+    with ThreadPoolExecutor(max_workers=KNOCK_WORKERS, thread_name_prefix="knock") as pool:
         for host, ok in pool.map(one, hosts):
             done += 1
             if ok:
@@ -682,7 +685,7 @@ def discover_targets(targets, cancel, progress=None, on_found=None):
     once instead of after the whole sweep, owner's test 2026-12-07)."""
     found = []
     total = len(targets)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
         futures = {pool.submit(fingerprint, host, cancel): host for host in targets}
         done = 0
         for future in concurrent.futures.as_completed(futures):
