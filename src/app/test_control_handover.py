@@ -33,6 +33,10 @@ def test_offer_and_claim_packets_are_tagged_and_carry_only_an_id():
     assert take[3] == ca.TAKE_KIND and take[8] == 0 and take[-16:] == ca.mac(READER_KEY, take[:-16])
     with pytest.raises(ValueError):
         ca.build_claim(1, 1, READER_KEY)
+    for hold, values in ((3000, (3000, 0)), (600000, (10000, 6000)), (0, (0, 0))):
+        accept = ca.build_claim(9, ca.ACCEPT_KIND, READER_KEY, hold)
+        assert accept[8] == 2 and struct.unpack("<2H", accept[9:13]) == values, "the new pilot's own hold goes with it"
+        assert accept[13:] == ca.mac(READER_KEY, accept[:13])
 
 
 def test_the_agents_station_lines_are_read():
@@ -81,7 +85,7 @@ _free_port = free_udp_port
 class Real:
     """The agent started by the pilot station, its socket, and the stations' numbers."""
 
-    def __init__(self, tmp_path, binary, takeover_ms=1000, failsafe="stop", hold_ms=3000):
+    def __init__(self, tmp_path, binary, takeover_ms=1000, failsafe="stop", hold_ms=3000, switchable=False):
         self.keys = tmp_path / "keys"
         self.uart = uart = tmp_path / "uart"
         uart.write_bytes(b"")
@@ -92,7 +96,8 @@ class Real:
             PILOT_KEY,
             failsafe,
             [],
-            control=True,
+            control=not switchable,
+            switchable=switchable,
             hold_ms=hold_ms,
             owner_id=PILOT_ID,
             name="ПК А" + ca.NAME_SEP + "Іван",
@@ -250,6 +255,146 @@ def test_the_former_pilots_sticks_live_no_longer_than_its_own_hold_after_a_pilot
         assert agent.status(READER_KEY, hold_ms=20000)["state"] == "active"
         time.sleep(0.8)
         assert agent.status(READER_KEY, hold_ms=20000)["state"] == "hold", "its own channels are held for its own time"
+    finally:
+        agent.close()
+
+
+def _change(agent, how, giver, taker, taker_id, hold):
+    """The drone changes hands. ``hold``: the new pilot's «Тримати» in its claim (None = an older station)."""
+    if how == "handover":
+        agent.send(ca.build_offer(agent.next(giver), taker_id, giver))
+    else:
+        time.sleep(1.2)
+    kind = ca.ACCEPT_KIND if how == "handover" else ca.TAKE_KIND
+    agent.send(ca.build_claim(agent.next(taker), kind, taker, hold))
+
+
+def _held(agent, key, sent, timeout=8.0, **kw):
+    """Seconds from ``sent`` (the last channels) to the failsafe. The requests are a reader's: they say no hold time,
+    as a new pilot's do until it has read that the drone is its own."""
+    ended = wait_until(lambda: agent.status(key, **kw)["state"] == "failsafe", timeout, every=0.05)
+    return time.monotonic() - sent if ended else float("inf")
+
+
+@pytest.mark.parametrize("how", ["handover", "takeover"])
+@pytest.mark.parametrize(
+    "former, own, least, most",
+    [
+        (20000, 600, 1.0, 4.0),  # the former pilot's is longer: never his 20 s
+        (300, 2500, 2.9, 6.0),  # and shorter: the new pilot's whole time
+        (20000, None, 3.4, 6.5),  # an older station says nothing: 3 s until its first full request
+        (300, None, 0.7, 2.5),  # nor longer than the former pilot's
+    ],
+)
+def test_a_new_pilots_first_sticks_are_held_for_its_own_time(tmp_path, agent_binary, how, former, own, least, most):
+    """The link is lost right after the new pilot's first channels, before its first full status request."""
+    agent = Real(tmp_path, agent_binary, failsafe="hold", hold_ms=former)
+    try:
+        agent.add_reader()
+        agent.status(PILOT_KEY, hold_ms=former)
+        agent.frame(PILOT_KEY)
+        _change(agent, how, PILOT_KEY, READER_KEY, READER_ID, own)
+        sent = time.monotonic()
+        agent.frame(READER_KEY)
+        st = agent.status(READER_KEY)
+        assert st["slots"]["pilot"]["id"] == READER_ID and st["state"] == "active"
+        assert least <= _held(agent, READER_KEY, sent) < most
+        # From its first full request on: the time said there, as ever.
+        assert agent.status(READER_KEY, hold_ms=5000)["holdMs"] == 5000
+    finally:
+        agent.close()
+
+
+@pytest.mark.parametrize("own", [0, 20000, None])
+def test_a_new_pilot_lost_before_its_first_channels_leaves_the_former_pilots_hold(tmp_path, agent_binary, own):
+    """The kept sticks are the former pilot's: neither longer than his hold, nor cut off by the claim itself."""
+    agent = Real(tmp_path, agent_binary, failsafe="hold", hold_ms=2500)
+    try:
+        agent.add_reader()
+        agent.status(PILOT_KEY, hold_ms=2500)
+        sent = time.monotonic()
+        agent.frame(PILOT_KEY)
+        _change(agent, "takeover", PILOT_KEY, READER_KEY, READER_ID, own)
+        st = agent.status(READER_KEY, hold_ms=own)
+        assert st["slots"]["pilot"]["id"] == READER_ID and st["state"] == "hold"
+        assert 2.9 <= _held(agent, READER_KEY, sent, hold_ms=own) < 6.0
+    finally:
+        agent.close()
+
+
+@pytest.mark.parametrize("steered", [True, False])
+def test_the_drone_handed_back_is_held_for_the_time_of_whose_sticks_they_are(tmp_path, agent_binary, steered):
+    agent = Real(tmp_path, agent_binary, failsafe="hold", hold_ms=2500)
+    try:
+        agent.add_reader()
+        agent.status(PILOT_KEY, hold_ms=2500)
+        sent = time.monotonic()
+        agent.frame(PILOT_KEY)
+        _change(agent, "handover", PILOT_KEY, READER_KEY, READER_ID, 20000)
+        if steered:
+            agent.frame(READER_KEY)
+        _change(agent, "handover", READER_KEY, PILOT_KEY, PILOT_ID, 600 if steered else 20000)
+        if steered:
+            sent = time.monotonic()
+            agent.frame(PILOT_KEY)
+        assert agent.status(PILOT_KEY)["slots"]["changes"] == 2
+        least, most = (1.0, 4.0) if steered else (2.9, 6.0)  # no new sticks between: still his first ones, 2.5 s
+        assert least <= _held(agent, PILOT_KEY, sent) < most
+    finally:
+        agent.close()
+
+
+def test_the_controls_off_and_on_after_a_handover(tmp_path, agent_binary):
+    """«Вийти» ends everything at once, whoever's sticks are kept; on again: nothing until new channels, own time."""
+    agent = Real(tmp_path, agent_binary, failsafe="hold", hold_ms=20000, switchable=True)
+    try:
+        agent.add_reader()
+        agent.status(PILOT_KEY, control=True, hold_ms=20000)
+        agent.frame(PILOT_KEY)
+        _change(agent, "handover", PILOT_KEY, READER_KEY, READER_ID, 600)
+        assert agent.status(READER_KEY, control=True)["state"] == "active", "the former pilot's last sticks"
+        assert agent.status(READER_KEY, control=False)["state"] == "idle"
+        time.sleep(0.1)
+        size = agent.uart.stat().st_size
+        assert agent.status(READER_KEY, control=True)["state"] == "idle"
+        time.sleep(0.2)
+        assert agent.uart.stat().st_size == size, "nothing goes out before new channels"
+        sent = time.monotonic()
+        agent.frame(READER_KEY)
+        assert 1.0 <= _held(agent, READER_KEY, sent, control=True) < 4.0
+    finally:
+        agent.close()
+
+
+@pytest.mark.parametrize("own, least, most", [(600, 1.0, 3.2), (None, 3.4, 6.5)])
+def test_the_drone_of_a_forgotten_pilot_is_held_for_the_new_ones_time(tmp_path, agent_binary, own, least, most):
+    agent = Real(tmp_path, agent_binary, failsafe="hold", hold_ms=20000)
+    try:
+        agent.add_reader()
+        (agent.keys / "gone.tmp").write_text(f"gone={PILOT_ID}\n", encoding="utf-8")
+        (agent.keys / "gone.tmp").rename(agent.keys / "gone")
+        assert wait_until(lambda: agent.status(READER_KEY)["slots"]["pilot"]["id"] == "0", 4.0, every=0.05)
+        agent.send(ca.build_claim(agent.next(READER_KEY), ca.TAKE_KIND, READER_KEY, own))
+        st = agent.status(READER_KEY)
+        assert st["slots"]["pilot"]["id"] == READER_ID and st["state"] == "idle"
+        sent = time.monotonic()
+        agent.frame(READER_KEY)
+        assert least <= _held(agent, READER_KEY, sent) < most
+    finally:
+        agent.close()
+
+
+def test_the_claim_says_up_to_600_s_and_nothing_beyond(tmp_path, agent_binary):
+    agent = Real(tmp_path, agent_binary, failsafe="hold", hold_ms=1000)
+    try:
+        agent.add_reader()
+        _change(agent, "handover", PILOT_KEY, READER_KEY, READER_ID, 600000)
+        assert agent.status(READER_KEY)["holdMs"] == 600000
+        agent.send(ca.build_offer(agent.next(READER_KEY), PILOT_ID, READER_KEY))
+        body = b"UH" + bytes([ca.VERSION, ca.ACCEPT_KIND]) + struct.pack("<IB2H", agent.next(PILOT_KEY), 2, 65535, 6001)
+        agent.send(body + ca.mac(PILOT_KEY, body))
+        st = agent.status(PILOT_KEY)
+        assert st["slots"]["pilot"]["id"] == PILOT_ID and st["holdMs"] == 10000, "over the limit = the shorter time"
     finally:
         agent.close()
 
@@ -623,6 +768,8 @@ def test_the_pilot_hands_the_drone_over_and_the_other_station_accepts(tmp_path):
     b.acceptOffer()  # the channels go out first, then the accept: the agent takes them from the next frame
     b._read_answers()
     assert b.controlRole == "pilot" and b.enabled and b.message.startswith("Керування прийнято")
+    accept = next(d for d in link_b.sent if d[3] == ca.ACCEPT_KIND)
+    assert struct.unpack("<2H", accept[9:-16]) == (b.hold_ms(), 0), "its own «Тримати» goes with the accept"
     assert any("owner=" in c and ca.SESSION in c for c in shell_b.ran), "the camera's session names the new pilot"
     assert (
         ca.unwrap_key(b"b" * 32, re.search(r"wkey=([0-9a-f]+)", " ".join(shell_b.ran)).group(1)) == bytes([0x22]) * 16

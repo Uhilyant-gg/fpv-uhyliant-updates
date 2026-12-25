@@ -28,8 +28,10 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     field is at 10 s and it is ≤ 600 s; a number out of range or unreadable = the shorter time. `uh_hold <ms>` in the status = the time in use.
   * An older agent holds 10 s at most: the station says so under the choice (`holdNote`), in plain text.
   * The pilot's text under the choice is the owner's, the same for every number; no warning, question or colour (his decision).
-  * The hold and the takeover: after 10 s of silence another station of the group may take the drone although the hold goes on; its
-    first full request sets the hold to ITS OWN time; until its controls are on the agent writes nothing (as before this change).
+  * The hold and the takeover: after 10 s of silence another station of the group may take the drone although the hold goes on.
+    THE HOLD IS THE TIME OF THE PILOT WHOSE STICKS THEY ARE: the new pilot's own time comes in its claim (types 8 and 10, two
+    values) and counts from its first channels; an older station says none = 3 s at most (and not over the former pilot's) until its
+    first full request. The former pilot's kept sticks live for his own hold, neither longer nor cut by the new one's.
   * The hold and ARM: the last sticks include the ARM switch. A drone on the ground with ARM up keeps its motors on for the whole
     hold; the ARM guard of the station works only once the station is back.
   * The same agent now also passes MSP 75 (FAILSAFE_CONFIG) and FS_LONG_ACTN / FS_ACTION / Q_ENABLE: read only.
