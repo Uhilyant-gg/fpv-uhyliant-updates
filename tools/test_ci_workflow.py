@@ -321,6 +321,15 @@ def test_the_review_is_asked_first_and_main_last():
         assert "permissions: {contents: read, actions: read, pull-requests: read}" in found[name], name
 
 
+def test_the_package_check_knows_every_file_it_builds_from():
+    """Red on main for a file outside its list would stay red after the repair and hold every merge."""
+    body = FIRST_RUN.split("\njobs:\n", 1)[1]
+    used = {m.replace("\\", "/") for m in re.findall(r"tools[\\/][\w.-]+\.(?:py|ps1|txt)", body)}
+    assert len(used) >= 6
+    for path in used | {"src/agent/**"}:
+        assert FIRST_RUN.count(f"- '{path}'") == 2, path
+
+
 def test_green_main_lets_the_waiting_ones_go():
     name = re.search(r"^name: (.+)$", VERIFY, flags=re.M).group(1)
     package = re.search(r"^name: (.+)$", FIRST_RUN, flags=re.M).group(1)

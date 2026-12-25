@@ -212,29 +212,39 @@ def reviewed(number: str) -> int:
     return 0
 
 
-def main_state() -> str:
-    """'red' when the last finished verify or the last package check of main is red."""
-    fields, states = "status,conclusion,event,createdAt", []
+def red_on_main() -> list[str]:
+    """The workflows whose last finished run on main is red: verify, and the check that the Windows package starts."""
+    fields, red = "status,conclusion,event,createdAt", []
     for workflow in (VERIFY, PACKAGE):
         runs = _run("run", "list", "--workflow", workflow, "--branch", "main", "--limit", "30", "--json", fields)
-        states.append(main_verdict(json.loads(runs)))
-    return "red" if "red" in states else states[0]
+        if main_verdict(json.loads(runs)) == "red":
+            red.append(workflow)
+    return red
+
+
+def held_by_main(number: str) -> list[str]:
+    """The red workflows that hold this pull request; [] for main's repair, and when GitHub does not answer."""
+    try:
+        red = red_on_main()
+        if red and FIX_LABEL in {x["name"] for x in _pr(number, "labels")["labels"]}:
+            print("main is red, this one repairs it")
+            return []
+        return red
+    except (RuntimeError, ValueError) as error:
+        # The change itself is green, and a release asks main again (release_gate, E13).
+        print(f"::warning::main's state is unknown ({error}), not held back")
+        return []
 
 
 def main_green(number: str) -> int:
-    try:
-        state = main_state()
-        labels = {x["name"] for x in _pr(number, "labels")["labels"]} if state == "red" else set()
-    except (RuntimeError, ValueError) as error:
-        # GitHub does not answer: the change itself is green, and a release asks main again (release_gate, E13).
-        print(f"::warning::main's state is unknown ({error}), not held back")
-        return 0
-    if state != "red" or FIX_LABEL in labels:
-        print(f"main: {state or 'no finished run'}" + (", this one repairs it" if state == "red" else ""))
+    red = held_by_main(number)
+    if not red:
+        print("not held back by main")
         return 0
     return _error(
-        f"main is red: only its repair is merged now (label «{FIX_LABEL}», then re-run this job). "
-        "This check runs again by itself when main is green."
+        f"main is red ({', '.join(red)}): only its repair is merged now (label «{FIX_LABEL}», then re-run this job). "
+        "This check runs again by itself when main is green. Repaired, but its old run stays red: "
+        f"gh workflow run {red[0]} --ref main"
     )
 
 
@@ -262,25 +272,29 @@ def go(number: str) -> int:
         return _error(f"the pull request is {pr['state']}")
     if pr["baseRefName"] != "main":  # another branch asks for no checks: GitHub would merge into it at once
         return _error(f"it stands on «{pr['baseRefName']}»: that one goes first, then this one is moved to main")
-    if review(number) or main_green(number):
+    if review(number):
         return 1
+    red = held_by_main(number)
+    # A green «verify» that is already on the commit: GitHub merges at once, whatever is found out later.
+    checks = f"repos/{{owner}}/{{repo}}/commits/{pr['headRefOid']}/check-runs?check_name=verify"
+    ready = _run("api", checks, "--jq", '.check_runs[] | select(.conclusion == "success") | .id').strip()
+    if ready and pr["isDraft"]:
+        return _error(
+            "this commit has a green «verify» from an earlier run: GitHub would merge it at once, unchecked. "
+            "Make a new commit (git commit --allow-empty -m …), push it, then run this again."
+        )
+    if ready and red:
+        return _error(f"main is red ({', '.join(red)}) and this one would be merged at once: again when main is green")
     if pr["isDraft"]:
-        # The new run brings its own «verify» only at its end. Until then GitHub would take an old green one and merge.
-        checks = f"repos/{{owner}}/{{repo}}/commits/{pr['headRefOid']}/check-runs?check_name=verify"
-        if _run("api", checks, "--jq", '.check_runs[] | select(.conclusion == "success") | .id').strip():
-            return _error(
-                "this commit has a green «verify» from an earlier run: GitHub would merge it at once, unchecked. "
-                "Make a new commit (git commit --allow-empty -m …), push it, then run this again."
-            )
         _run("pr", "ready", number)
     _run("pr", "merge", number, "--auto", "--squash")
-    print("GitHub merges it by itself when everything is green")
+    print("GitHub merges it by itself when everything is green" + (", main first: it is red now" if red else ""))
     return 0
 
 
 def rerun_waiting() -> int:
-    if main_state() == "red":
-        print("main is still red")
+    if red := red_on_main():
+        print("main is still red:", *red)
         return 0
     bad = 0
     for pr in json.loads(

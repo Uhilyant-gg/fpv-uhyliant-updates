@@ -53,8 +53,7 @@ def test_an_ignored_file_of_the_owner_is_not_replaced(folder):
     (here / ".git" / "info" / "exclude").write_text("notes.txt", encoding="utf-8")
     (here / "notes.txt").write_text("mine", encoding="utf-8")
     commit(far, "notes.txt", "theirs")
-    with pytest.raises(subprocess.CalledProcessError):
-        hook.sync()
+    assert "a local file is in the way" in hook.sync()
     assert (here / "notes.txt").read_text(encoding="utf-8") == "mine"
 
 

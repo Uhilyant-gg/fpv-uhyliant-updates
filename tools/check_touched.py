@@ -36,7 +36,11 @@ PIECE_S = 20.0  # a file longer than two of these is split into such parts (Linu
 LIMIT_S = 600
 LIBRARIES = "uh-libraries"  # what this Linux lacks, beside the copied code
 OLD = "find /tmp -maxdepth 1 -name 'uh-check-*' -mmin +60 -exec rm -rf {} +"  # of a run that was stopped by force
-ALONE = "unshare --user --map-root-user --net --mount --pid --fork --mount-proc"  # no administrator rights needed
+# A network, processes, /tmp and a clock of its own, no administrator rights needed. The clock: this Linux starts when it is
+# asked for, and tests that move a time a minute back fail on one that is a minute old.
+ALONE = (
+    "unshare --user --map-root-user --net --mount --pid --fork --mount-proc --time --monotonic 86400 --boottime 86400"
+)
 OWN_TESTS = {"tools/meet_worker/": "tools/test_meet_worker.py"}  # a folder whose test names no file of it
 NEEDS_AGENT = re.compile(r"\bagent_cc\b")
 COMMON = 40  # a module named by more test files than this is everybody's: only its own tests here, the rest in CI

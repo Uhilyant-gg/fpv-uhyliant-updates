@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 
+OLD_RULES = "Rules may be old: read origin/main:CLAUDE.md and origin/main:docs/STATE.md."
 LATE_S = 25  # the hook itself is stopped at 60 s: an update of the folder is not begun late and cut half-way
 
 
@@ -40,14 +41,17 @@ def sync() -> str:
     if branch != "main":
         return f"This branch ({branch}) is {behind} commits behind origin/main (merge main in only when they conflict)."
     if git("status", "--porcelain", "--untracked-files=no"):
-        return f"The folder is {behind} commits behind origin/main and has unsaved changes: NOT updated. Rules may be old: read origin/main:CLAUDE.md and docs/STATE.md."
+        return f"The folder is {behind} commits behind origin/main and has unsaved changes: NOT updated. {OLD_RULES}"
     if git("rev-list", "--count", "origin/main..HEAD") != "0":
         return f"Local main has commits of its own and is {behind} behind origin/main: NOT updated."
     if time.monotonic() - start > LATE_S:
         return f"The folder is {behind} commits behind origin/main; the PC is slow now, NOT updated."
     old = git("rev-parse", "HEAD")
     # --no-overwrite-ignore: a file the owner keeps under .gitignore stops the update instead of being replaced.
-    git("merge", "--ff-only", "--no-overwrite-ignore", "--quiet", "origin/main", timeout=30)
+    try:
+        git("merge", "--ff-only", "--no-overwrite-ignore", "--quiet", "origin/main", timeout=30)
+    except subprocess.CalledProcessError:
+        return f"The folder is {behind} commits behind origin/main and NOT updated: a local file is in the way. {OLD_RULES}"
     names = git("diff", "--name-only", old, "HEAD").splitlines()
     text = f"The project folder was {behind} commits behind and is updated now."
     if "CLAUDE.md" in names:

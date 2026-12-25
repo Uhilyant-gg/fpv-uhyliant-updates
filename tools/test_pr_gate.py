@@ -198,7 +198,7 @@ def package(monkeypatch, *answers):
 
     monkeypatch.setattr(g, "_run", fake)
     monkeypatch.setattr(g.time, "sleep", lambda s: None)
-    return g.package("7", wait_s=0.05)
+    return g.package("7", wait_s=30 if len(answers) > 1 else 0.05)
 
 
 def test_the_package_check_is_waited_for(monkeypatch):
@@ -212,7 +212,7 @@ def test_the_package_check_is_waited_for(monkeypatch):
     assert package(monkeypatch, [seen("skipped", "1")]) == 1, "only the draft's run: nobody checked the package"
 
 
-def merged(monkeypatch, draft=True, old_verify="", main="success", body=None, base="main"):
+def merged(monkeypatch, draft=True, old_verify="", main="success", body=None, base="main", labels=()):
     """What «go» did, against made-up answers of GitHub."""
     diff, calls = change("src/app/fc_link.py"), []
     body = f"{g.MARK} `{g.fingerprint(diff)}`" if body is None else body
@@ -223,7 +223,7 @@ def merged(monkeypatch, draft=True, old_verify="", main="success", body=None, ba
             return diff
         if args[:2] == ("pr", "view"):
             pr = {"state": "OPEN", "isDraft": draft, "headRefOid": "abc", "baseRefName": base}
-            return json.dumps({**pr, "body": body, "labels": []})
+            return json.dumps({**pr, "body": body, "labels": [{"name": x} for x in labels]})
         if args[0] == "run":
             return json.dumps([run(main, "1")])
         return old_verify if args[0] == "api" else ""
@@ -236,7 +236,9 @@ def test_one_command_leads_to_the_merge_and_only_when_both_rules_are_met(monkeyp
     assert merged(monkeypatch) == (0, [("pr", "ready"), ("pr", "merge")])
     assert merged(monkeypatch, draft=False, old_verify="1") == (0, [("pr", "merge")])
     assert merged(monkeypatch, old_verify="1") == (1, []), "an old green «verify» would merge it at once"
-    assert merged(monkeypatch, main="failure") == (1, [])
+    assert merged(monkeypatch, main="failure")[0] == 0, "it waits in the open: re-run by itself when main is green"
+    assert merged(monkeypatch, draft=False, old_verify="1", main="failure") == (1, []), "this one would not wait"
+    assert merged(monkeypatch, draft=False, old_verify="1", main="failure", labels=[g.FIX_LABEL])[0] == 0
     assert merged(monkeypatch, body="") == (1, [])
     assert merged(monkeypatch, base="tunnels/agent") == (1, []), "no checks are asked for on another branch"
 

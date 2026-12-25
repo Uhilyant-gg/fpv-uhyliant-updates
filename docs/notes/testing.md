@@ -44,7 +44,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   · REVIEW: controls, camera agent, network, cloud, updates (RISKY in `tools/ci/pr_gate.py`) need the line «Незалежна перевірка: …» in
     the pull request, written by `pr_gate.py reviewed N` after the agent `reviewer`. It is a fingerprint of the risky part (git patch-id): a new
     commit there asks again, even a changed indentation; a merge of main does not. A reminder, not a proof: whoever edits the pull request can write it.
-  · RED MAIN: the last step of `verify` is red while main's last finished verify is red, except with the label `fix-main`.
+  · RED MAIN: the last step of `verify` is red while main's last finished verify or package check is red, except with the label `fix-main`.
     `main-recovered.yml` checks the waiting ones again when main is green. No answer from GitHub = a warning, not a stop.
   · `python tools/check_touched.py`: ruff, the tests that name a changed file, and for the agent all seven files with the real agent in WSL
     (Ubuntu-26.04), 2.5 min on the owner's PC. Every process there has its own network and /tmp (`unshare`): side by side without that, the
