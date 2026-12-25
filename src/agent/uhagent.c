@@ -959,8 +959,10 @@ static int arm_len = 0, arm_sys = -1, arm_comp = -1;
 static void crc_acc(uint8_t b, uint16_t *crc);
 static int mav_extra_of(uint32_t id);
 
-/* «Disarmed» said this very moment (ARMED_SURE_MS): what the pilot's slot is freed on while his channels go out. */
-#define ARMED_SURE_MS 100
+/* The pilot's slot is freed on a «disarmed» the flight controller said since his last channels, or on its word of
+ * this very pass of the loop (armed_sure) while they keep coming. */
+static int armed_word = 0;   /* a word was read since the loop last looked */
+static int armed_sure = 0;   /* this pass: «disarmed» was read just now */
 static int forget_waits = 0; /* a pilot to forget waits for the flight controller's next word (slot_forget) */
 
 static int armed_now(int64_t now) { return armed_last >= 0 && now - armed_ms <= ARMED_FRESH_MS ? armed_last : -1; }
@@ -981,6 +983,7 @@ static int armed_msp(const uint8_t *p, int n, int64_t now) {
     if (p[2] == '>' && (p[4] == 101 || p[4] == 150) && len >= 10) {
         armed_last = p[5 + 6] & 1;
         armed_ms = now;
+        armed_word = 1;
     }
     return total;
 }
@@ -1005,6 +1008,7 @@ static int armed_mav(const uint8_t *p, int n, int64_t now) {
         if (sys == arm_sys && comp == arm_comp) {
             armed_last = beat[6] & 0x80 ? 1 : 0;
             armed_ms = now;
+            armed_word = 1;
         }
     }
     return total;
@@ -3656,10 +3660,9 @@ static int slot_forget(int s, int64_t now) {
     if (s == pilot) {
         int armed = armed_now(now);
         if (armed == 1 || (armed < 0 && control && last_frame_ms >= 0)) return 0;
-        /* His channels go out now: he may have armed since the flight controller last spoke. Only its word of this
-         * very moment frees the slot; until then the file stays and the next word is waited for. */
-        int st = state_at(now);
-        if (control && (st == ST_ACTIVE || st == ST_HOLD) && now - armed_ms > ARMED_SURE_MS) {
+        /* His channels came after the flight controller last spoke: he may have armed since. Only its word of this
+         * very pass frees the slot; until then the file stays and the next word is waited for. */
+        if (control && last_frame_ms > armed_ms && !armed_sure) {
             forget_waits = 1;
             return 0;
         }
@@ -4842,10 +4845,13 @@ int main(int argc, char **argv) {
         }
         now = now_ms();
         /* (also at once when the flight controller has just said «disarmed» and a pilot waits to be forgotten) */
-        if (now >= keys_next || (forget_waits && armed_last == 0 && now - armed_ms <= ARMED_SURE_MS)) {
+        armed_sure = armed_word && armed_last == 0;
+        armed_word = 0;
+        if (now >= keys_next || (forget_waits && armed_sure)) {
             keys_take(now);
             keys_next = now + 1000;
         }
+        armed_sure = 0;
         armed_note(now);
         roam_tick(sock, now);
         fec_tick(now);
