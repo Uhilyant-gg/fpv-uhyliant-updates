@@ -63,9 +63,14 @@ WINDOW_PX = 500  # the zoom window's width for the shake in px (26 % of a 1920-p
 CUT = WINDOW / ZOOM  # the cut's width and height, fractions of the frame's (a 16:9 window on a 16:9 picture)
 
 
+def luma(frame):
+    """A frame's own brightness (float32): the station's Y plane. A frame kept gray already (--width) is taken as is."""
+    return frame.astype(np.float32) if frame.ndim == 2 else frame.mean(2, dtype=np.float32)
+
+
 def gray_small(rgb):
     """As zone_tracker.gray_of: gray, WORK_WIDTH wide (area average)."""
-    g = rgb.astype(np.float32).mean(2)
+    g = luma(rgb)
     k = g.shape[1] // zt.WORK_WIDTH
     h = g.shape[0] // k * k
     return g[:h].reshape(h // k, k, zt.WORK_WIDTH, k).mean((1, 3))
@@ -130,9 +135,9 @@ def run_tracker(way, frames, aim, probe, slow=1.0, fps=scenes.FPS):
         nonlocal busy_until
         f = frames[i]
         inp = f if way == "net" else (gray_small(f), f) if way == "hyb" else gray_small(f)
-        luma = f.mean(2, dtype=np.float32) if steady is not None else None  # the station: the frame's Y plane
+        own_luma = luma(f) if steady is not None else None  # the station: the frame's Y plane
         if way == "obj":  # the station gives it the frame's own luma too (zone_tracker.luma_of)
-            own = f.mean(2, dtype=np.float32)
+            own = luma(f)
             t0 = time.perf_counter()
             pos = tracker.update(inp, own)
         else:
@@ -141,7 +146,7 @@ def run_tracker(way, frames, aim, probe, slow=1.0, fps=scenes.FPS):
         if steady is not None:
             step = (i - last[0]) / fps if last[0] is not None else 1 / fps
             last[0] = i
-            pose = steady.update(luma, pos, bool(tracker.lost), bool(tracker.outside), (CUT, CUT), step)
+            pose = steady.update(own_luma, pos, bool(tracker.lost), bool(tracker.outside), (CUT, CUT), step)
             pos = (pos, pose) if pos is not None else None
         dt = (time.perf_counter() - t0) * slow
         times.append(dt)
@@ -312,7 +317,8 @@ def load_stills(paths, per_video=2):
             for i in range(per_video):
                 c.seek(int(dur * (0.25 + 0.5 * i / max(1, per_video - 1)) * 1e6))
                 for f in c.decode(video=0):
-                    img = f.to_ndarray(format="rgb24", width=1280, height=int(round(1280 * f.height / f.width / 2) * 2))
+                    wide = max(1280, min(scenes.W, f.width))  # never fewer pixels than the view shows
+                    img = f.to_ndarray(format="rgb24", width=wide, height=int(round(wide * f.height / f.width / 2) * 2))
                     stills.append((f"{p.stem[:24]}#{i}", np.ascontiguousarray(img, dtype=np.float32)))
                     break
             del s
@@ -322,7 +328,10 @@ def load_stills(paths, per_video=2):
 def _render_scene(job):
     """One made-up flight (a worker process): its frames and the target's true place in each. A scenes.MOVING kind: an
     object drives over the ground, the truth is its middle."""
-    name, still, kind, seconds, seed = job
+    name, still, kind, seconds, seed, *more = job
+    width = more[0] if more else 0  # the view's width when not the bench's 640 (its frames are then kept gray:
+    if width:  # 360 colour frames of 1280×720 are 1 GB, and the trackers only read their brightness)
+        scenes.set_view(width)
     rng = np.random.default_rng(seed)
     target = scenes.pick_target(still, rng)
     mover = None
@@ -337,19 +346,19 @@ def _render_scene(job):
         prev_t = t - 0.5 / scenes.FPS
         at = target if mover is None else centre(t)
         frame, view = scenes.render(still, at, motion, t, rng, prev_t=prev_t, mover=mover)
-        frames.append(frame)
+        frames.append(np.rint(frame.mean(2)).astype(np.uint8) if width else frame)
         truth.append(scenes.project(target if mover is None else mover.at(t)[:2], view))
         views.append(scenes.seen_view(still, at, motion, t, prev_t=prev_t))
     return name, kind, frames, truth, views
 
 
-def synthetic(stills, ways, seconds, probe, slow, kinds=ALL_KINDS, seed=1, workers=0):
+def synthetic(stills, ways, seconds, probe, slow, kinds=ALL_KINDS, seed=1, workers=0, width=0):
     """The flights are made in worker processes; the trackers run here one after another (their timing counts)."""
     import multiprocessing as mp
 
-    jobs = [(name, still, kind, seconds, seed) for name, still in stills for kind in kinds]
+    jobs = [(name, still, kind, seconds, seed, width) for name, still in stills for kind in kinds]
     rows = []
-    workers = workers or max(1, min(6, (mp.cpu_count() or 2) - 2))
+    workers = workers or max(1, min(6 if not width else 3, (mp.cpu_count() or 2) - 2))
 
     def scenes_made(pool):
         # made a batch at a time, then tracked with the processor free: the trackers' own time decides which frames
@@ -630,6 +639,12 @@ def main(argv=None):
     ap.add_argument("--seconds", type=float, default=8.0)
     ap.add_argument("--slow", type=float, default=1.0, help="the tracker's time × this (a busier PC)")
     ap.add_argument("--kinds", default=",".join(ALL_KINDS))
+    ap.add_argument(
+        "--width",
+        type=int,
+        default=0,
+        help="made-up scenes: the view's width (1280, 1920: what a camera gives; default 640, the old bench)",
+    )
     ap.add_argument("--out", default="")
     ap.add_argument("--set", default="", help="module.NAME=value,… : try other constants (tuning)")
     ap.add_argument("--clip-box", default="", help="x,y,w,h: only this part of the clips' picture")
@@ -656,7 +671,11 @@ def main(argv=None):
     if a.stills:
         stills = load_stills(a.stills, a.per_video)
         kinds = tuple(k for name in a.kinds.split(",") for k in (MOVING_KINDS if name == "moving" else (name,)))
-        rows = synthetic(stills, ways, a.seconds, probe, a.slow, kinds)
+        if a.width:
+            if a.width % zt.WORK_WIDTH or "net" in ways or "hyb" in ways or "steady" in ways:
+                ap.error("--width: a multiple of 320, and not with net, hyb or steady (they need the colours)")
+            scenes.set_view(a.width)
+        rows = synthetic(stills, ways, a.seconds, probe, a.slow, kinds, width=a.width)
         print(summary(rows, ways))
     if a.clips:
         clip_rows = real(a.clips, ways, probe, a.slow, a.seconds)
