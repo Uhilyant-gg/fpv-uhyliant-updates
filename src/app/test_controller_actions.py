@@ -435,7 +435,7 @@ def test_target_switch_in_flight_captures_on_entering_only(tmp_path):
     steps = []
     actions.targetStep.connect(steps.append)
     actions.learn("target")
-    assert actions.textFor("target") == "Натисніть/перемкніть тумблер захвату…"
+    assert actions.textFor("target") == "Натисніть/перемкніть тумблер супроводу…"
     flip(actions, source, 2, (-1.0, -1.0, 1.0, 1.0, 1.0))  # the channel is found by itself from the movement
     assert actions.textFor("target") == "канал 3" and actions.targetPosition == ""
     source.channels[2] = 1.0
@@ -445,7 +445,7 @@ def test_target_switch_in_flight_captures_on_entering_only(tmp_path):
     for value in (0.0, 0.0):  # middle (stable for 2 samples)
         source.channels[2] = value
         actions.poll()
-    assert steps == ["capture"] and actions.targetPosition == "посередині · захват"
+    assert steps == ["capture"] and actions.targetPosition == "посередині · супровід"
     for _ in range(2):  # down (+100 %): neutral, the target stays
         source.channels[2] = 1.0
         actions.poll()
@@ -453,7 +453,7 @@ def test_target_switch_in_flight_captures_on_entering_only(tmp_path):
     for _ in range(2):  # up (−100 % on EdgeTX): released
         source.channels[2] = -1.0
         actions.poll()
-    assert steps == ["capture", "release"] and actions.targetPosition == "вгору · захват вимкнено"
+    assert steps == ["capture", "release"] and actions.targetPosition == "вгору · супровід вимкнено"
     for _ in range(2):  # a new target: up -> middle
         source.channels[2] = 0.0
         actions.poll()

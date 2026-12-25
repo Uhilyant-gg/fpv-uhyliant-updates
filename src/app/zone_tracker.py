@@ -14,6 +14,10 @@ runs in this module's own thread, never on the GUI thread. Each place found is k
 window says which frame it shows (FrameMirror.mirrored → showFrame) and gets that frame's place, so its picture and
 its cut always belong to one frame (owner, 2026-12-08: the zone shook while the drone swayed on the spot).
 
+What moves (owner 2026-12-25, «Супровід об'єкта»): this module's ZoneTracker holds a PLACE ON THE GROUND. The runtime
+drives object_tracker.TargetTracker: ZoneTracker for still ground and, once the clicked thing moves against that ground,
+an object-sized look followed on the frame's own pixels (`luma_of`, given with every frame).
+
 The zoom window held still (owner 2026-12-17, «тремтіння картинки в вікні зуму, потрібна стабілізація»): while it is
 open (`setZoomCut`) the same thread works out its cut for every frame (zoom_steady: on the ground around the target,
 from the video's own luma), and the window gets the very frame on the screen TOGETHER with that frame's cut, in one
@@ -49,6 +53,10 @@ LOST_AFTER = 4  # weak frames in a row before the target counts as lost
 COAST_MAX = 150
 FIND_AGAIN = 0.85  # a whole-frame match this sure brings a lost target back
 FIND_EVERY = 3  # while lost, the whole frame is searched every N-th frame
+# A lost target is looked for as it may look NOW (owner's audit 2026-12-25: found again only at the very size and turn
+# it was lost at; after a roll or a climb never): each search that does not find it as it was tries one of these in turn — (how many times bigger it is
+# than its look, how far it is turned, rad).
+FIND_TRIES = ((0.8, 0.0), (1.25, 0.0), (1.0, 0.22), (1.0, -0.22), (0.64, 0.0), (1.56, 0.0))
 LEARN = 0.12  # how much of the new look the patch takes in a sure frame
 # Steadying the zone (owner, 2026-12-08: «при зависанні потрібно прибрати тряску зображення в вікні призумлювання»).
 # His recording: hanging on the spot the drone sways (the picture moves by up to 13 working px a frame); the zone's
@@ -139,6 +147,32 @@ def _fast_len(n: int) -> int:
             p35 *= 3
         p5 *= 5
     return best
+
+
+def _warped(frame, scale: float, angle: float):
+    """The frame as it would look with everything `scale` times smaller and turned back by `angle` (about its middle,
+    bilinear, the edge repeated): a target that grew or turned looks in it as its look was taken."""
+    h, w = frame.shape
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    xs -= (w - 1) / 2
+    ys -= (h - 1) / 2
+    c, s = float(np.cos(angle)) * scale, float(np.sin(angle)) * scale
+    gx = np.clip(c * xs - s * ys + (w - 1) / 2, 0, w - 1.001)
+    gy = np.clip(s * xs + c * ys + (h - 1) / 2, 0, h - 1.001)
+    x0, y0 = gx.astype(np.int32), gy.astype(np.int32)
+    fx, fy = gx - x0, gy - y0
+    flat = frame.ravel()
+    i = y0 * w + x0
+    top = flat[i] * (1 - fx) + flat[i + 1] * fx
+    bottom = flat[i + w] * (1 - fx) + flat[i + w + 1] * fx
+    return top * (1 - fy) + bottom * fy
+
+
+def _unwarped(x: float, y: float, w: int, h: int, scale: float, angle: float):
+    """Where a place (x, y: middles, as the tracker counts them) of the _warped picture lies in the frame itself."""
+    c, s = float(np.cos(angle)) * scale, float(np.sin(angle)) * scale
+    dx, dy = x - w / 2, y - h / 2
+    return c * dx - s * dy + w / 2, s * dx + c * dy + h / 2
 
 
 def _half(frame):
@@ -345,12 +379,14 @@ class ZoneTracker:
         # the zone's place is tied to the picture: the patch matched, or the surroundings carried it from a frame where it
         # was tied. A frame where neither held breaks the tie: surroundings found after it are of some other place.
         self._tied = False
+        self.moved = None  # this frame: how the target's surroundings moved since the last one (working px), if known
         self._ctx_slides = True  # the last surroundings matched as well along a line (an edge)
         self._shown = None  # the smoothed middle, fractions of the frame
         self._shape = None
         self._weak = 0
         self._coast = 0
         self._since_search = 0
+        self._tries = 0  # searches for a lost target so far (which of FIND_TRIES is next)
         self._aim = None  # (fx, fy): taken at the next frame
         self._offset = (0.0, 0.0)
         self.lost = False
@@ -441,7 +477,21 @@ class ZoneTracker:
     def _find_again(self, frame):
         """The whole frame (never inside the camera's window): the place that matches the target's look (now or at the
         click) best, and only when it matches clearly better than anywhere else (a lit wall that matches a little
-        everywhere is no target)."""
+        everywhere is no target). Each search tries the target as it was lost and, not found so, the next of FIND_TRIES
+        (bigger, smaller, turned): (x, y, score, whether it was found at another size or turn — its look is then taken anew)."""
+        h, w = frame.shape
+        x, y, score = self._find_in(frame)  # as it was lost: every search, as before
+        if score >= FIND_AGAIN or self.mask is not None:  # (the camera's window is laid in the frame unwarped)
+            return x, y, score, False
+        self._tries += 1
+        scale, angle = FIND_TRIES[self._tries % len(FIND_TRIES)]
+        wx, wy, other = self._find_in(_warped(frame, scale, angle))
+        wx, wy = _unwarped(wx, wy, w, h, scale, angle)
+        if other < FIND_AGAIN or not (PATCH / 2 <= wx <= w - PATCH / 2 and PATCH / 2 <= wy <= h - PATCH / 2):
+            return x, y, score, False
+        return wx, wy, other, True
+
+    def _find_in(self, frame):
         best = (0.0, 0.0, -1.0)
         h, w = frame.shape
         for templ in (self._templ, self._first):
@@ -542,9 +592,12 @@ class ZoneTracker:
         self._shown = ((x + self._offset[0]) / w, (y + self._offset[1]) / h)
         return self._shown
 
-    def update(self, frame) -> tuple[float, float] | None:
-        """A new gray frame (float, 0..255): the zone's middle now, fractions (or None before any aim)."""
-        texture = _bandpass(np.asarray(frame, dtype=np.float32))
+    def update(self, frame, texture=None) -> tuple[float, float] | None:
+        """A new gray frame (float, 0..255): the zone's middle now, fractions (or None before any aim). `texture`: the
+        frame band-passed already (object_tracker.TargetTracker works it out once for both of its trackers)."""
+        if texture is None:
+            texture = _bandpass(np.asarray(frame, dtype=np.float32))
+        self.moved = None
         try:
             return self._update(frame, texture)
         finally:
@@ -603,10 +656,12 @@ class ZoneTracker:
             if self._since_search < FIND_EVERY:
                 return self._shown
             self._since_search = 0
-            x, y, score = self._find_again(frame)
+            x, y, score, changed = self._find_again(frame)
             self.score = score
             if score < FIND_AGAIN:
                 return self._shown
+            if changed:  # found bigger, smaller or turned: followed from here on as it looks now
+                self._retake(frame, x, y)
             self.lost, self.outside, self._weak, self._carried, self._tied = False, False, 0, 0, True
             self._pos = self._found = (x, y)
             self._vel = self._rel = (0.0, 0.0)
@@ -617,6 +672,7 @@ class ZoneTracker:
         self._ctx_slides = True
         self._near_look = None
         moved = self._surroundings(frame, px, py, *self._vel) if self._tied else None
+        self.moved = moved
         if moved is not None:
             # the target is where its surroundings went (plus its own motion against them): a jolt, a smeared frame or
             # a change of light moves them as it moves the target, and they are far bigger than the patch
@@ -835,7 +891,11 @@ class ZoneTrackerRuntime(QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._tracker = ZoneTracker()
+        # What follows the click: the ground there, or the object itself once it moves against the ground
+        # (object_tracker.TargetTracker, «Супровід об'єкта»: the station decides by itself).
+        from object_tracker import TargetTracker
+
+        self._tracker = TargetTracker()
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._frame = None  # the newest gray frame waiting for the tracker
@@ -888,12 +948,12 @@ class ZoneTrackerRuntime(QObject):
         if gray is None:
             return
         when = int(frame.time * 1_000_000) if frame.time is not None else None  # as the shown QVideoFrame's startTime
-        luma = None
-        if self._cut[0] > 0 and when is not None:
-            try:
-                luma = luma_of(frame)
-            except Exception:  # noqa: BLE001 - the zoom window then cuts the main video itself
-                luma = None
+        # the frame's own pixels: a small object is followed there (a 9-px person is 2 px of the working picture), and
+        # the zoom window is held still on them
+        try:
+            luma = luma_of(frame)
+        except Exception:  # noqa: BLE001 - the working picture alone; the zoom window then cuts the main video itself
+            luma = None
         with self._lock:
             self._frame = (gray, when, luma)
         self._wake.set()
@@ -933,12 +993,12 @@ class ZoneTrackerRuntime(QObject):
             if frame is None or self._stop:
                 continue
             frame, when, luma = frame
-            pos = self._take(frame)
+            pos = self._take(frame, luma)
             if pos is None:
                 continue
             pose = None
             cut = self._cut
-            if luma is not None and cut[0] > 0:
+            if luma is not None and cut[0] > 0 and when is not None:
                 dt = (when - last_when) / 1e6 if last_when is not None and when is not None else None
                 last_when = when
                 pose = self._steady_pose(luma, pos, cut, dt)
@@ -981,11 +1041,11 @@ class ZoneTrackerRuntime(QObject):
             self._steady.reset()
             return None
 
-    def _take(self, frame):
-        """One frame into the tracker: a frame it cannot take is skipped (written to the crash reports once per kind
+    def _take(self, frame, luma=None):
+        """One frame into the tracker (with its own full-size luma, when there is one): a frame it cannot take is skipped (written to the crash reports once per kind
         of error), the thread and the zone go on; after several in a row it starts anew where the zone stands."""
         try:
-            pos = self._tracker.update(frame)
+            pos = self._tracker.update(frame, luma)
         except Exception as exc:  # noqa: BLE001 - one bad frame must never stop the zone for the whole session
             key = (type(exc).__name__, str(exc))
             if key not in self._errors:

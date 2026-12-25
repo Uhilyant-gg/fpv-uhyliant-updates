@@ -1,4 +1,4 @@
-"""«Захват цілі» replay bench (owner 2026-12-17: «захват погано тримає ціль, картинка в області зуму ривчата»).
+"""«Супровід об'єкта» (till 2026-12-25 «Захват цілі») replay bench (owner 2026-12-17: «захват погано тримає ціль, картинка в області зуму ривчата»).
 
 Measures, old against new, on made-up flights over real pictures (scenes.py: the target's true place is known) and on
 real clips (no truth: forward-backward error and how much the zoom window's picture jumps):
@@ -16,6 +16,9 @@ The ways compared (`--ways`):
   frame is on the screen.
 - `tmpl`: zone_tracker, the zoom window synchronised with the frame on screen (zone_tracker.Places).
 - `net`: the learned tracker (neural_tracker, ONNX Runtime) with the same synchronisation.
+- `was`: the tracker of git `origin/main` (TARGET_BENCH_OLD), shown as `tmpl` (the «before» of a comparison);
+- `obj`: what the station ships since «Супровід об'єкта» (object_tracker.TargetTracker): `tmpl` for still ground, the
+  object's own look once it moves against the ground; the same synchronisation.
 - `steady`: `tmpl` with the zoom window held still on the ground (zoom_steady: the picture's own motion around the cut,
   shift + turn + scale, the cut drawn slowly to the target), the window showing the frame its cut was found for.
 
@@ -55,6 +58,7 @@ ZOOM = 3.0
 WINDOW = 0.26  # the zoom window's width, part of the screen (≈ the video's width)
 ON_TARGET = 0.01  # within 1 % of the frame's width
 ALL_KINDS = ("hover", "shake", "vibe", "yaw", "roll", "approach", "dark")
+MOVING_KINDS = tuple(scenes.MOVING)  # an object driving over the ground (--kinds moving)
 WINDOW_PX = 500  # the zoom window's width for the shake in px (26 % of a 1920-px screen)
 CUT = WINDOW / ZOOM  # the cut's width and height, fractions of the frame's (a 16:9 window on a 16:9 picture)
 
@@ -92,12 +96,16 @@ def old_zone_tracker():
 
 
 def make_tracker(way, probe):
-    if way == "old":
+    if way in ("old", "was"):
         return old_zone_tracker().ZoneTracker()
     if way in ("net", "hyb"):
         import neural_tracker as nt
 
         return nt.NeuralZoneTracker(probe.session) if way == "net" else nt.HybridTracker(probe.session)
+    if way == "obj":
+        import object_tracker
+
+        return object_tracker.TargetTracker()
     return zt.ZoneTracker()
 
 
@@ -123,8 +131,13 @@ def run_tracker(way, frames, aim, probe, slow=1.0, fps=scenes.FPS):
         f = frames[i]
         inp = f if way == "net" else (gray_small(f), f) if way == "hyb" else gray_small(f)
         luma = f.mean(2, dtype=np.float32) if steady is not None else None  # the station: the frame's Y plane
-        t0 = time.perf_counter()
-        pos = tracker.update(inp)
+        if way == "obj":  # the station gives it the frame's own luma too (zone_tracker.luma_of)
+            own = f.mean(2, dtype=np.float32)
+            t0 = time.perf_counter()
+            pos = tracker.update(inp, own)
+        else:
+            t0 = time.perf_counter()
+            pos = tracker.update(inp)
         if steady is not None:
             step = (i - last[0]) / fps if last[0] is not None else 1 / fps
             last[0] = i
@@ -203,10 +216,12 @@ def camera_display(truth, n):
     return out
 
 
-def metrics(shown, truth):
-    """On target %, lost %, centre error median (% width), jitter RMS / p95 (% of the zoom window's width)."""
+def metrics(shown, truth, size=0.0):
+    """On target %, lost %, centre error median (% width), jitter RMS / p95 (% of the zoom window's width). `size`: the
+    moving object's length (part of the frame's width): «hit» = the share of refreshes the mark lies on the object
+    (within half its length, at least ON_TARGET), lost or not."""
     if not shown:
-        return {"on": 0.0, "lost": 100.0, "err": 100.0, "jit": 0.0, "jit95": 0.0}
+        return {"on": 0.0, "hit": 0.0, "lost": 100.0, "err": 100.0, "jit": 0.0, "jit95": 0.0}
     errs, offs, losts = [], [], []
     for item in shown:
         k, was_lost = item[0], item[2]
@@ -222,6 +237,7 @@ def metrics(shown, truth):
     errs = np.asarray(errs)
     return {
         "on": float((errs <= ON_TARGET).mean() * 100),
+        "hit": float((errs <= max(ON_TARGET, size / 2)).mean() * 100),
         "lost": float(np.mean(losts) * 100),
         "err": float(np.median(errs) * 100),
         "jit": float(np.sqrt((jumps**2).mean())) if len(jumps) else 0.0,
@@ -304,19 +320,26 @@ def load_stills(paths, per_video=2):
 
 
 def _render_scene(job):
-    """One made-up flight (a worker process): its frames and the target's true place in each."""
+    """One made-up flight (a worker process): its frames and the target's true place in each. A scenes.MOVING kind: an
+    object drives over the ground, the truth is its middle."""
     name, still, kind, seconds, seed = job
     rng = np.random.default_rng(seed)
     target = scenes.pick_target(still, rng)
-    motion = scenes.Motion(kind, still.shape[1], still.shape[0], seed=seed)
+    mover = None
+    if kind in scenes.MOVING:
+        motion, mover, centre = scenes.moving_scene(still, kind, target, seed)
+    else:
+        motion = scenes.Motion(kind, still.shape[1], still.shape[0], seed=seed)
     n = int(seconds * scenes.FPS)
     frames, truth, views = [], [], []
     for k in range(n):
         t = k / scenes.FPS
-        frame, view = scenes.render(still, target, motion, t, rng, prev_t=t - 0.5 / scenes.FPS)
+        prev_t = t - 0.5 / scenes.FPS
+        at = target if mover is None else centre(t)
+        frame, view = scenes.render(still, at, motion, t, rng, prev_t=prev_t, mover=mover)
         frames.append(frame)
-        truth.append(scenes.project(target, view))
-        views.append(scenes.seen_view(still, target, motion, t, prev_t=t - 0.5 / scenes.FPS))
+        truth.append(scenes.project(target if mover is None else mover.at(t)[:2], view))
+        views.append(scenes.seen_view(still, at, motion, t, prev_t=prev_t))
     return name, kind, frames, truth, views
 
 
@@ -339,19 +362,21 @@ def synthetic(stills, ways, seconds, probe, slow, kinds=ALL_KINDS, seed=1, worke
             n = len(frames)
             aim = (truth[0][0] / scenes.W, truth[0][1] / scenes.H)
             row = {"still": name, "kind": kind}
+            size = scenes.MOVING[kind]["size"] if kind in scenes.MOVING else 0.0
             runs = {}
             for way in ways:
                 if way == "cam":
                     shown = camera_display(truth, n)
-                    row[way] = {**metrics(shown, truth), **shake(shown, views)}
+                    row[way] = {**metrics(shown, truth, size), **shake(shown, views)}
                     continue
                 kind_of = way
                 if kind_of not in runs:
                     runs[kind_of] = run_tracker(kind_of, frames, aim, probe, slow)
                 places, ready, lost, times = runs[kind_of]
                 shown = display(way, places, ready, lost, n)
-                row[way] = {**metrics(shown, truth), **shake(shown, views)}
+                row[way] = {**metrics(shown, truth, size), **shake(shown, views)}
                 row[way]["ms"] = float(np.median(times) * 1000)
+                row[way]["ms95"] = float(np.percentile(times, 95) * 1000)
             rows.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
     return rows
@@ -474,6 +499,83 @@ def real(clips, ways, probe, slow, seconds=8.0, starts=(0.2, 0.5, 0.8)):
     return rows
 
 
+REAL_NEAR = 0.025  # a mark this close to the middle read by eye (part of the width) is on the object, however small
+
+
+def annotated(folder, ways, probe, only=""):
+    """Real footage with a moving object (real_clips.json: its middle read by eye every 0.5 s): the tracker follows it
+    from the first point (the click), every frame; «hit» = the share of the later points where the mark lies on the
+    object (within half its size, at least REAL_NEAR), «lost» = where the station says so."""
+    spec = json.loads((HERE / "real_clips.json").read_text(encoding="utf-8"))
+    rows = []
+    for clip in spec["clips"]:
+        path = Path(folder) / clip["file"]
+        if not path.is_file():
+            print(f"{clip['name']}: no {path} (its address is in real_clips.json)")
+            continue
+        for seg in clip["segments"]:
+            name = f"{clip['name']}/{seg['name']}"
+            if only and only not in name:
+                continue
+            points = seg["points"]
+            frames, times = segment_frames(path, seg["start"], points[-1][0])
+            row = {"clip": name}
+            for way in ways:
+                tracker = make_tracker(way, probe)
+                tracker.aim(points[0][1] / 100, points[0][2] / 100)
+                places, spent = [], []
+                for f in frames:
+                    inp = gray_small(f)
+                    t0 = time.perf_counter()
+                    pos = tracker.update(inp, f.mean(2, dtype=np.float32)) if way == "obj" else tracker.update(inp)
+                    spent.append(time.perf_counter() - t0)
+                    places.append((pos, bool(tracker.lost)))
+                hits, lost, far = [], [], []
+                for t, x, y in points[1:]:
+                    k = int(np.argmin(np.abs(np.asarray(times) - t)))
+                    pos, was_lost = places[k]
+                    d = math.hypot(pos[0] - x / 100, (pos[1] - y / 100) * scenes.H / scenes.W) if pos else 1.0
+                    hits.append(d <= max(REAL_NEAR, seg["size"] / 2))
+                    lost.append(was_lost)
+                    far.append(d)
+                row[way] = {
+                    "hit": float(np.mean(hits) * 100),
+                    "lost": float(np.mean(lost) * 100),
+                    "err": float(np.median(far) * 100),
+                    "ms": float(np.median(spent) * 1000),
+                    "moving": bool(getattr(tracker, "moving", False)),
+                }
+            rows.append(row)
+            print(json.dumps(row, ensure_ascii=False), flush=True)
+    return rows
+
+
+def segment_frames(path, start, seconds):
+    """A clip's frames from `start` for `seconds` (RGB, scenes.W×scenes.H) and their times from the start (s)."""
+    import av
+
+    frames, times = [], []
+    with av.open(str(path)) as c:
+        c.seek(int(max(0.0, start - 1.0) * 1e6))
+        for f in c.decode(video=0):
+            if f.time is None or f.time < start - 1e-3:
+                continue
+            if f.time > start + seconds + 0.05:
+                break
+            frames.append(f.to_ndarray(format="rgb24", width=scenes.W, height=scenes.H))
+            times.append(f.time - start)
+    return frames, times
+
+
+def real_summary(rows, ways):
+    lines = ["| справжнє відео | " + " | ".join(ways) + " |", "|---|" + "---|" * len(ways)]
+    mean = {"clip": "УСЕ", **{w: {k: np.mean([r[w][k] for r in rows]) for k in ("hit", "lost", "ms")} for w in ways}}
+    for r in rows + [mean]:
+        cells = [f"{r[w]['hit']:.0f} % на об'єкті · {r[w]['lost']:.0f} % втр · {r[w]['ms']:.1f} мс" for w in ways]
+        lines.append(f"| {r['clip']} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
 def summary(rows, ways):
     lines = ["| сцена | " + " | ".join(ways) + " |", "|---|" + "---|" * len(ways)]
     groups = {}
@@ -484,14 +586,16 @@ def summary(rows, ways):
         cells = []
         for w in ways:
             on = np.mean([r[w]["on"] for r in rs])
+            hit = np.mean([r[w].get("hit", r[w]["on"]) for r in rs])
+            ms = np.mean([r[w].get("ms", 0.0) for r in rs])
             lost = np.mean([r[w]["lost"] for r in rs])
             jit = np.mean([r[w]["jit"] for r in rs])
             err = np.mean([r[w]["err"] for r in rs])
             sh = np.mean([r[w]["shake"] for r in rs])
             roll = np.mean([r[w]["roll"] for r in rs])
             cells.append(
-                f"{on:.0f} % на цілі · {lost:.0f} % втр · похибка {err:.2f} % · трясіння {jit:.1f} % · "
-                f"вікно {sh:.1f} px/кадр, крен {roll:.2f}°/кадр"
+                f"{on:.0f} % на цілі · {hit:.0f} % на об'єкті · {lost:.0f} % втр · похибка {err:.2f} % · "
+                f"трясіння {jit:.1f} % · вікно {sh:.1f} px/кадр, крен {roll:.2f}°/кадр · {ms:.1f} мс"
             )
         lines.append(f"| {kind} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
@@ -518,6 +622,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--stills", nargs="*", default=[])
     ap.add_argument("--clips", nargs="*", default=[])
+    ap.add_argument("--real", default="", help="a folder with the clips of real_clips.json (a moving object, marked)")
+    ap.add_argument("--only", default="", help="--real: only the segments whose name has this")
     ap.add_argument("--per-video", type=int, default=2)
     ap.add_argument("--ways", default="cam,old,tmpl,net")
     ap.add_argument("--seconds", type=float, default=8.0)
@@ -548,13 +654,20 @@ def main(argv=None):
     rows, clip_rows = [], []
     if a.stills:
         stills = load_stills(a.stills, a.per_video)
-        rows = synthetic(stills, ways, a.seconds, probe, a.slow, tuple(a.kinds.split(",")))
+        kinds = tuple(k for name in a.kinds.split(",") for k in (MOVING_KINDS if name == "moving" else (name,)))
+        rows = synthetic(stills, ways, a.seconds, probe, a.slow, kinds)
         print(summary(rows, ways))
     if a.clips:
         clip_rows = real(a.clips, ways, probe, a.slow, a.seconds)
         print(clip_summary(clip_rows, [w for w in ways if w != "cam"]))
+    real_rows = []
+    if a.real:
+        real_ways = [w for w in ways if w != "cam"]
+        real_rows = annotated(a.real, real_ways, probe, a.only)
+        if real_rows:
+            print(real_summary(real_rows, real_ways))
     if a.out:
-        out = {"synthetic": rows, "clips": clip_rows}
+        out = {"synthetic": rows, "clips": clip_rows, "real": real_rows}
         Path(a.out).write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
 
 

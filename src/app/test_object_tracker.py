@@ -1,0 +1,169 @@
+"""«Супровід об'єкта» (object_tracker.py): the mark follows a thing that MOVES over the ground, and still ground is
+followed exactly as before (zone_tracker.ZoneTracker)."""
+
+import os
+
+import numpy as np
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import object_tracker as ot  # noqa: E402
+import zone_tracker as zt  # noqa: E402
+from test_zone_tracker import _ground  # noqa: E402
+
+W, H = zt.WORK_WIDTH, 180
+K = 2  # the frame's own pixels a working pixel (a 640-px frame: quick to make)
+
+
+def _full(ground, cx, cy, thing=None, noise=0.0, rng=None):
+    """The camera's frame at its own size (K·W × K·H) over the ground around (cx, cy) (ground px = working px), a
+    thing painted in: (x, y on the ground, its size in ground px, its brightness)."""
+    ys, xs = np.mgrid[0 : H * K, 0 : W * K].astype(np.float32)
+    gx = np.clip(cx + (xs + 0.5) / K - W / 2, 0, ground.shape[1] - 2)
+    gy = np.clip(cy + (ys + 0.5) / K - H / 2, 0, ground.shape[0] - 2)
+    x0, y0 = gx.astype(int), gy.astype(int)
+    fx, fy = gx - x0, gy - y0
+    out = (
+        ground[y0, x0] * (1 - fx) * (1 - fy)
+        + ground[y0, x0 + 1] * fx * (1 - fy)
+        + ground[y0 + 1, x0] * (1 - fx) * fy
+        + ground[y0 + 1, x0 + 1] * fx * fy
+    )
+    if thing is not None:
+        tx, ty, size, tone = thing
+        inside = (np.abs(gx - tx) <= size / 2) & (np.abs(gy - ty) <= size / 2)
+        roof = (np.abs(gx - tx) <= size / 5) & (np.abs(gy - ty) <= size / 5)
+        out = np.where(inside, tone, out)
+        out = np.where(roof, tone - 70, out)
+    if noise and rng is not None:
+        out = out + rng.normal(0, noise, out.shape)
+    return np.clip(out, 0, 255).astype(np.float32)
+
+
+def _small(full):
+    h, w = full.shape
+    return full.reshape(h // K, K, w // K, K).mean((1, 3))
+
+
+def _drive(steps, size=3.0, speed=(0.6, 0.25), pan=(0.0, 0.0), hidden=(), tracker=None, noise=1.5):
+    """A thing drives over the ground while the camera pans: the tracker's error against the thing, working px."""
+    ground = _ground(seed=3)
+    rng = np.random.default_rng(4)
+    tracker = tracker or ot.TargetTracker()
+    cx, cy = 600.0, 600.0
+    tx, ty = cx + 6.0, cy - 4.0
+    tracker.aim((tx - cx + W / 2) / W, (ty - cy + H / 2) / H)
+    errors, lost = [], []
+    for i in range(steps + 1):
+        cx, cy = 600.0 + pan[0] * i, 600.0 + pan[1] * i
+        x, y = tx + speed[0] * i, ty + speed[1] * i
+        seen = not any(a <= i < b for a, b in hidden)
+        full = _full(ground, cx, cy, (x, y, size, 235.0) if seen else None, noise, rng)
+        pos = tracker.update(_small(full), full)
+        errors.append(float(np.hypot(pos[0] * W - (x - cx + W / 2), pos[1] * H - (y - cy + H / 2))))
+        lost.append(bool(tracker.lost))
+    return tracker, errors, lost
+
+
+def test_follows_a_small_thing_driving_over_the_ground():
+    # 3 working px (12 px of a 1280-px frame): the ground tracker's 40-px patch stays on the ground under it
+    tracker, errors, lost = _drive(240)
+    assert tracker.moving, "the station saw by itself that the thing moves against its ground"
+    assert max(errors[60:]) < 2.0, max(errors[60:])
+    assert not any(lost)
+    old, old_errors, _ = _drive(240, tracker=_GroundOnly())
+    assert old_errors[-1] > 100, "the ground tracker alone stays behind on the ground"
+
+
+def test_follows_it_while_the_camera_pans_with_it():
+    tracker, errors, _ = _drive(240, speed=(1.2, 0.4), pan=(1.1, 0.5))
+    assert tracker.moving and max(errors[60:]) < 2.0, max(errors[60:])
+
+
+def test_follows_a_big_thing():
+    # the ground tracker's own patch is mostly the thing: it goes with it until the object's look takes over
+    tracker, errors, lost = _drive(240, size=24.0, speed=(0.5, 0.2))
+    assert max(errors) < 4.0, max(errors)
+    assert not any(lost)
+
+
+def test_still_ground_is_followed_exactly_as_before():
+    # nothing moves against the ground: the object's look never takes over, every place is the ground tracker's own
+    ground = _ground()
+    both, alone = ot.TargetTracker(), zt.ZoneTracker()
+    both.aim(0.45, 0.55)
+    alone.aim(0.45, 0.55)
+    for i in range(150):
+        cx, cy = 600 + 2.0 * i + 5 * np.sin(i / 7), 600 - 0.7 * i
+        full = _full(ground, cx, cy)
+        small = _small(full)
+        assert both.update(small, full) == alone.update(small)
+    assert not both.moving
+    assert both.lost == alone.lost and both.size == alone.size
+
+
+def test_a_standing_thing_stays_with_the_ground_tracker():
+    tracker, errors, _ = _drive(150, speed=(0.0, 0.0), pan=(0.5, -0.2))
+    assert not tracker.moving
+    assert max(errors) < 1.5
+
+
+def test_hidden_for_a_moment_it_goes_on_and_is_taken_up_again():
+    tracker, errors, lost = _drive(230, hidden=((120, 145),))  # (it stays in the frame: 320 px wide)
+    assert tracker.moving
+    assert not any(lost), "behind a tree for a moment is not lost"
+    assert max(errors[125:145]) < 6.0, "it goes on as it moved"
+    assert max(errors[160:]) < 2.0, max(errors[160:])
+
+
+def test_gone_for_long_it_is_lost_and_found_again_along_its_way():
+    tracker, errors, lost = _drive(330, speed=(0.3, 0.12), hidden=((110, 190),))
+    assert any(lost[150:190]), "not seen for more than a second: «шукаю…»"
+    assert not lost[-1] and errors[-1] < 2.0, (lost[-1], errors[-1])
+
+
+def test_left_the_frame_is_outside():
+    tracker, _, lost = _drive(260, speed=(1.6, 0.0))
+    assert lost[-1] and tracker.outside
+
+
+def test_without_the_frames_own_luma_the_working_picture_is_used():
+    ground = _ground(seed=3)
+    tracker = ot.TargetTracker()
+    tracker.aim(0.5, 0.5)
+    for i in range(160):
+        full = _full(ground, 600.0, 600.0, (600.0 + 0.5 * i, 600.0 + 0.2 * i, 9.0, 235.0))
+        pos = tracker.update(_small(full))
+    assert tracker.moving
+    assert abs(pos[0] * W - (W / 2 + 0.5 * 159)) < 2.5 and abs(pos[1] * H - (H / 2 + 0.2 * 159)) < 2.5
+
+
+def test_sample_keeps_a_fraction_of_a_pixel_and_averages_big_steps():
+    ys, xs = np.mgrid[0:200, 0:300].astype(np.float32)
+    ramp = 2.0 * xs + 0.5 * ys
+    for step in (1.0, 1.7, 4.0, 6.3):
+        got = ot.sample(ramp, 150.3, 90.6, step, 9)
+        assert got.shape == (9, 9)
+        assert abs(float(got[4, 4]) - (2.0 * 150.3 + 0.5 * 90.6 - 1.25)) < 0.1 * step + 0.05, step
+    edge = ot.sample(ramp, 2.0, 2.0, 2.0, 8)  # partly outside: the edge repeated, never an error
+    assert edge.shape == (8, 8) and np.isfinite(edge).all()
+
+
+def test_the_look_matches_itself_and_tells_another_place():
+    rng = np.random.default_rng(1)
+    picture = rng.random((60, 60)) * 200
+    look = ot.Look(picture[20:40, 25:45])
+    score = look.scores(picture)
+    iy, ix = np.unravel_index(int(np.argmax(score)), score.shape)
+    assert (iy, ix) == (20, 25) and score[iy, ix] > 0.999
+    assert look.score(picture[20:40, 25:45]) > 0.999
+    assert look.score(picture[0:20, 0:20]) < 0.5
+    flat = ot.Look(np.full((20, 20), 90.0))
+    assert flat.contrast < ot.FLAT
+
+
+class _GroundOnly(zt.ZoneTracker):
+    """The ground tracker with TargetTracker's face (update takes the luma too)."""
+
+    def update(self, frame, luma=None):
+        return super().update(frame)
