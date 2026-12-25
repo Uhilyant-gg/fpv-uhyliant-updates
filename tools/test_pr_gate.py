@@ -212,7 +212,7 @@ def test_the_package_check_is_waited_for(monkeypatch):
     assert package(monkeypatch, [seen("skipped", "1")]) == 1, "only the draft's run: nobody checked the package"
 
 
-def merged(monkeypatch, draft=True, old_verify="", main="success", body=None):
+def merged(monkeypatch, draft=True, old_verify="", main="success", body=None, base="main"):
     """What «go» did, against made-up answers of GitHub."""
     diff, calls = change("src/app/fc_link.py"), []
     body = f"{g.MARK} `{g.fingerprint(diff)}`" if body is None else body
@@ -222,7 +222,8 @@ def merged(monkeypatch, draft=True, old_verify="", main="success", body=None):
         if args[:2] == ("pr", "diff"):
             return diff
         if args[:2] == ("pr", "view"):
-            return json.dumps({"state": "OPEN", "isDraft": draft, "headRefOid": "abc", "body": body, "labels": []})
+            pr = {"state": "OPEN", "isDraft": draft, "headRefOid": "abc", "baseRefName": base}
+            return json.dumps({**pr, "body": body, "labels": []})
         if args[0] == "run":
             return json.dumps([run(main, "1")])
         return old_verify if args[0] == "api" else ""
@@ -237,6 +238,7 @@ def test_one_command_leads_to_the_merge_and_only_when_both_rules_are_met(monkeyp
     assert merged(monkeypatch, old_verify="1") == (1, []), "an old green «verify» would merge it at once"
     assert merged(monkeypatch, main="failure") == (1, [])
     assert merged(monkeypatch, body="") == (1, [])
+    assert merged(monkeypatch, base="tunnels/agent") == (1, []), "no checks are asked for on another branch"
 
 
 def test_a_change_too_big_for_githubs_diff_is_still_judged(monkeypatch):

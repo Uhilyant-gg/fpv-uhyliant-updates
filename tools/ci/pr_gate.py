@@ -257,9 +257,11 @@ def package(number: str, wait_s: float = PACKAGE_WAIT_S) -> int:
 
 
 def go(number: str) -> int:
-    pr = _pr(number, "state,isDraft,headRefOid")
+    pr = _pr(number, "state,isDraft,headRefOid,baseRefName")
     if pr["state"] != "OPEN":
         return _error(f"the pull request is {pr['state']}")
+    if pr["baseRefName"] != "main":  # another branch asks for no checks: GitHub would merge into it at once
+        return _error(f"it stands on «{pr['baseRefName']}»: that one goes first, then this one is moved to main")
     if review(number) or main_green(number):
         return 1
     if pr["isDraft"]:

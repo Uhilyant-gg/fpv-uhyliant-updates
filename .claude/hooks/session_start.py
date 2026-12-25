@@ -7,7 +7,6 @@ import subprocess
 import sys
 import time
 
-START = time.monotonic()
 LATE_S = 25  # the hook itself is stopped at 60 s: an update of the folder is not begun late and cut half-way
 
 
@@ -32,6 +31,7 @@ def git(*args, timeout=10):
 
 
 def sync() -> str:
+    start = time.monotonic()
     fetch()
     branch = git("rev-parse", "--abbrev-ref", "HEAD")
     behind = int(git("rev-list", "--count", "HEAD..origin/main"))
@@ -43,7 +43,7 @@ def sync() -> str:
         return f"The folder is {behind} commits behind origin/main and has unsaved changes: NOT updated. Rules may be old: read origin/main:CLAUDE.md and docs/STATE.md."
     if git("rev-list", "--count", "origin/main..HEAD") != "0":
         return f"Local main has commits of its own and is {behind} behind origin/main: NOT updated."
-    if time.monotonic() - START > LATE_S:
+    if time.monotonic() - start > LATE_S:
         return f"The folder is {behind} commits behind origin/main; the PC is slow now, NOT updated."
     old = git("rev-parse", "HEAD")
     # --no-overwrite-ignore: a file the owner keeps under .gitignore stops the update instead of being replaced.

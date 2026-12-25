@@ -58,6 +58,12 @@ def test_an_ignored_file_of_the_owner_is_not_replaced(folder):
     assert (here / "notes.txt").read_text(encoding="utf-8") == "mine"
 
 
+def test_a_slow_pc_is_left_alone(folder, monkeypatch):
+    monkeypatch.setattr(hook, "LATE_S", -1)
+    assert "NOT updated" in hook.sync()
+    assert (folder[1] / "CLAUDE.md").read_text(encoding="utf-8") == "old"
+
+
 def test_own_commits_and_other_branches_stay_where_they_are(folder):
     commit(folder[1], "mine.txt", "x")
     head = git(folder[1], "rev-parse", "HEAD")
