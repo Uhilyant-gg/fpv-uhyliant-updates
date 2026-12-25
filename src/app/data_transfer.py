@@ -21,6 +21,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
 import account as account_module
+import app_paths
 import gui_offload
 from station_backup import PERSONAL_FILES, SERVER_FILES, read_meta
 from json_store import read_json_dict, write_json_atomic
@@ -64,9 +65,7 @@ def removable_drives():
 
 
 def documents_folder():
-    from PySide6.QtCore import QStandardPaths
-
-    return Path(QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation) or Path.home())
+    return app_paths.user_folder('Documents') or Path.home()
 
 
 def when_text(ts, now=None):

@@ -8,6 +8,7 @@ From «Почати політ» until «Вийти» (`setFlying`):
   answers WM_QUERYENDSESSION with FALSE and gives Windows the reason «Іде політ» (`ShutdownBlockReasonCreate`), so the
   restart screen names the station. A FORCED restart (an administrator's or a policy's, `shutdown /f`) cannot be
   refused by any program: that is why a restart Windows is waiting for is shown before the flight;
+- the station goes before the PC's other programs (`pc_priority`): a busy PC must not hold the controls and the video;
 - nothing in the system settings is changed: Windows Update's active hours and pausing updates need an administrator
   (HKLM), so the station does not touch them; nor the power plan (a laptop on battery, closing its lid).
 
@@ -24,6 +25,7 @@ from PySide6.QtCore import Property, QAbstractNativeEventFilter, QCoreApplicatio
 
 import flight_recorder
 import keep_awake
+import pc_priority
 
 NAME = 'flight'
 REASON = 'Іде політ'
@@ -155,6 +157,7 @@ class PcPowerRuntime(QObject):
         check_every_ms: int = PENDING_EVERY_MS,
         defer=None,
         filters=None,
+        priority=None,
     ):
         super().__init__()
         self._hold = hold if hold is not None else keep_awake.shared()
@@ -167,6 +170,7 @@ class PcPowerRuntime(QObject):
         self.filter = EndSessionFilter(on_refused=self._refused, on_ending=self._ending)
         self._filters = filters  # the application (install/removeNativeEventFilter); None = QCoreApplication's
         self._filter_on = False
+        self._priority = priority if priority is not None else pc_priority.FlightPriority()
         self._flying = False
         self._held = False
         self._blocked_hwnd = 0
@@ -271,6 +275,7 @@ class PcPowerRuntime(QObject):
             return 0
 
     def _take(self):
+        priority = self._priority.take()
         self._held = bool(self._hold.hold(NAME, display=True))
         hwnd = self._hwnd()
         blocked = self._block.block(hwnd, REASON)
@@ -289,6 +294,7 @@ class PcPowerRuntime(QObject):
                 display=True,
                 restartBlocked=blocked,
                 restartPending=pending,
+                priority=priority,
             )
 
         self._defer(note)
@@ -310,6 +316,7 @@ class PcPowerRuntime(QObject):
             pass
 
     def _give_back(self):
+        self._priority.give_back()
         self.filter.blocking = False
         self._set_filter(False)
         if self._blocked_hwnd:

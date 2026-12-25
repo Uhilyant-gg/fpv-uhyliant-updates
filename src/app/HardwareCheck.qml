@@ -154,7 +154,8 @@ QtObject {
   if (stuck) return line("bad", "польотник: немає даних — " + stuck, "прошивка камери не відповідає", grounded ? "Перезапустіть камеру (вимкніть і ввімкніть дрон)." : "Станція пробує зв’язатися сама.")
   // The flight screen has just opened: the data are due in a few seconds (bench 2.1.46: amber for 2–5 s at every «▶»).
   if (!fcSeen && typeof fcLink !== "undefined" && fcLink !== null && fcLink.expecting === true) return line("unknown", "чекаю дані польотника", "", "Зачекайте кілька секунд.")
-  return fcSeen ? line("bad", "польотник: немає даних") : line("warn", "польотник не видно", "", "Перевірте живлення польотника й дріт до камери; без нього політ буде без телеметрії.")
+  // Amber as its message (owner 2026-12-23: red is only «no picture» and «commands do not reach the drone»).
+  return fcSeen ? line("warn", "польотник: немає даних", "", "Станція пробує відновити дані сама. Поки їх немає, не видно батареї, GPS і режиму.") : line("warn", "польотник не видно", "", "Перевірте живлення польотника й дріт до камери; без нього політ буде без телеметрії.")
  }
  // The flight message about the same thing (flight_alerts): the line here is never calmer than it.
  function alertLevel(code) {
@@ -162,14 +163,21 @@ QtObject {
   for (var i = 0; i < all.length; i++) if (all[i].code === code) return all[i].level === "critical" ? "bad" : "warn"
   return ""
  }
+ // The cell voltage the battery message warns at (flight_alerts: the pilot's own, else the controller's, else 3.5 V);
+ // 0 = the pilot switched that warning off.
+ readonly property real cellMin: {
+  var limits = typeof station !== "undefined" && station !== null ? (station.alertThresholds || {}) : {}
+  return limits.cellVoltageMin === undefined ? 3.5 : Number(limits.cellVoltageMin)
+ }
  readonly property var power: {
   var t = telemetry
   if (!fcLive || !known(t.batteryVoltage) || Number(t.batteryVoltage) <= 0) return line("off")
   var cell = known(t.cellVoltage) ? Number(t.cellVoltage) : -1, left = known(t.batteryRemaining) ? Number(t.batteryRemaining) : -1
   var words = cell > 0 ? String(cell.toFixed(2)).replace(".", ",") + " В/банку" : Math.round(left) + "%"
   // On the ground a low battery is only amber, however low (owner 2026-12-21); red stays for a drone that flies.
-  if ((t.armed === true && ((cell > 0 && cell < 3.3) || (left >= 0 && left < 10))) || alertLevel("cell-voltage-low") === "bad") return line("bad", "батарея розряджена: " + words, "батарея: " + words)
-  if ((cell > 0 && cell < 3.5) || (left >= 0 && left < 20)) return line("warn", "батарея низька: " + words, "батарея: " + words, "Замініть акумулятор на заряджений перед польотом.", "батарея: " + words + " — низька")
+  var low = cell > 0 && cell < cellMin
+  if ((t.armed === true && (low || (left >= 0 && left < 10))) || alertLevel("cell-voltage-low") === "bad") return line("bad", "батарея розряджена: " + words, "батарея: " + words)
+  if (low || alertLevel("cell-voltage-low") === "warn" || (left >= 0 && left < 20)) return line("warn", "батарея низька: " + words, "батарея: " + words, "Замініть акумулятор на заряджений перед польотом.", "батарея: " + words + " — низька")
   return line("ok")
  }
  // The dish is not hardware here (audit 2026-12-19): its alerts, update and sky live in the «Starlink» window.

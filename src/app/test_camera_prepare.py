@@ -496,6 +496,44 @@ def test_the_camera_gets_its_cloud_pass_on_the_ground_once_and_never_someone_els
     assert "token set" not in camera.ran
 
 
+@pytest.mark.parametrize(
+    "answers, state, word",
+    [
+        ([(127, "")] * 2, "failed", "не відповіла"),  # no uhwg (CI 2026-12-24: taken for an older firmware, for ever)
+        ([(0, "")] * 2, "failed", "не відповіла"),
+        ([(0, ""), (0, "none")], "ok", ""),  # one empty answer: asked again at once
+        ([(1, "")], "old", ""),
+        ([(0, "none"), (0, "none")], "failed", "не записала"),  # it said yes and kept nothing
+    ],
+)
+def test_a_pass_that_did_not_get_onto_the_camera_is_said_and_tried_again(monkeypatch, answers, state, word):
+    from types import SimpleNamespace
+
+    import camera_journal
+    import camera_pass
+    import camera_prepare
+    import wireguard_hub
+
+    current = camera_pass.new_pass()
+    said = []
+    monkeypatch.setattr(camera_pass, "register", lambda *a, **k: True)
+    monkeypatch.setattr(camera_journal, "note", lambda host, action, result="", **_: said.append(f"{host} {action}"))
+    left = list(answers)
+
+    def run(command):
+        if command == camera_pass.HASH_COMMAND:
+            return left.pop(0) if left else (0, camera_pass.pass_hash(current))
+        return 0, "K" * 43 + "=" if command == wireguard_hub.PUBKEY_COMMAND else ""
+
+    station = SimpleNamespace(
+        _armed=lambda: False, _passwords=SimpleNamespace(cloud_pass=lambda device: {"current": current})
+    )
+    session = SimpleNamespace(run=run, host="10.0.0.5")
+    out = camera_prepare.CameraPreparation._pass_step(station, session, "c1")
+    assert out["state"] == state and not left
+    assert (len(said) == 1 and word in said[0] and "10.0.0.5" in said[0]) if word else said == []
+
+
 def test_a_prepared_camera_without_its_pass_in_the_cloud_is_looked_at_again():
     import camera_pass
 
@@ -511,6 +549,9 @@ def test_a_prepared_camera_without_its_pass_in_the_cloud_is_looked_at_again():
     assert prep._pass_due("c1", {"cloudPass": dict(ok, cloud=False)}), "offline then: the cloud later"
     assert prep._pass_due("c1", {"cloudPass": dict(ok, hash="0" * 16)}), "a new pass (rotation)"
     assert prep._pass_due("c1", {})
-    assert not prep._pass_due("c1", {"cloudPass": {"state": "old"}})
+    assert not prep._pass_due("c1", {"cloudPass": {"state": "old", "sure": True}})
+    assert prep._pass_due("c1", {"cloudPass": {"state": "old"}}), "noted by an older station: perhaps only no answer"
+    assert prep._pass_due("c1", {"cloudPass": {"state": "failed"}})
+    assert prep._pass_due("c1", {"cloudPass": {"state": "no-store"}}), "the store did not answer once"
     plain, _ = make(Camera())
     assert not plain._pass_due("c1", {}), "a store without passes: nothing"

@@ -17,6 +17,8 @@ import re
 
 # Our own firmware (fpv-uhyliant-firmware, docs/OWN_FIRMWARE_PLAN_UA.md) per chip, from that repository's Releases.
 OWN = {
+    # v2.1.53 (2026-12-25): a new build, fw 7b085afe: only the agent (fw#94, station 45a94c4a, md5 6bc55d33: «Тримати» up to 600 s,
+    # #944; the controllers' failsafe settings are read, for #946).
     # v2.1.52 (2026-12-24): a new build, fw 221aa097: fw#91 (camera 2's bitrate ceiling from the agent, and how much it needs)
     # and fw#93 (the agent of station 0a4ecea1, md5 466e41cb: the camera on the full screen comes first in a shared channel,
     # #930; ArduPilot's two failsafe parameters are read, #934).
@@ -134,13 +136,13 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v2.1.52",
-        "version": "2.1.52",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.52/"
+        "build": "v2.1.53",
+        "version": "2.1.53",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.53/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "9dbf7dd42e88c597a7119142e82ece67d37053f5e201150371a0b039e905a0b4",
-        "size": 7137822,
-        "agent_md5": "466e41cb294e7e9dcd5889c0fd8e1707",
+        "sha256": "a7de1834fa81ee96c4267eae57590d3049883e29e5a3349a720ca07608e02e7d",
+        "size": 7138707,
+        "agent_md5": "6bc55d33cc849e2c943a6fb1a899da25",
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"

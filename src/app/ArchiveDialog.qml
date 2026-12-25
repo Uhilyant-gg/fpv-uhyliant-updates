@@ -23,7 +23,8 @@ Popup {
  property var selected: ({})
  // "" / "restore" / "delete": the one confirmation for the selected cameras.
  property string bulk: ""
- readonly property var allItems: devicesModel.archivedItems
+ // archivedItems says when to read, archivedList() is the list itself, read once (devices.py says why).
+ readonly property var allItems: devicesModel.archivedItems.length ? devicesModel.archivedList() : []
  readonly property int lostTotal: allItems.filter(function (x) { return x.lost }).length
  readonly property var shown: {
   var q = root.query.trim().toLowerCase()
@@ -47,7 +48,7 @@ Popup {
  // A click outside or Esc closes it (owner 2.1.14), not while «Повернути / Видалити?» waits: only its buttons then.
  focus: true
  closePolicy: confirmId !== "" || restoreId !== "" || bulk !== "" ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
- padding: 20
+ padding: 16
  width: Math.min(780, parent ? parent.width - 40 : 780)
  height: Math.min(620, parent ? parent.height - 48 : 620)
  anchors.centerIn: parent
@@ -129,7 +130,7 @@ Popup {
    spacing: 12
    PlainText { text: "Архів пристроїв"; color: root.fg; font.pixelSize: 18; font.bold: true }
    PlainText { objectName: "archiveCount"; text: "У архіві: " + root.allItems.length; color: root.sub; font.pixelSize: 14; Layout.fillWidth: true }
-   Button { objectName: "archiveClose"; text: "✕"; flat: true; onClicked: root.close() }
+   CloseButton { objectName: "archiveClose"; onClicked: root.close() }
   }
   PlainText {
    Layout.fillWidth: true
@@ -261,7 +262,7 @@ Popup {
      // One compact line: name · ID · when · why · who.
      Item {
       Layout.fillWidth: true
-      implicitHeight: 34
+      implicitHeight: Math.max(34, rowName.implicitHeight + 6)
       MouseArea {
        objectName: "archiveRowToggle"
        anchors.fill: parent
@@ -278,7 +279,7 @@ Popup {
         checked: !!root.selected[row.modelData.id]
         onClicked: root.toggle(row.modelData.id)
        }
-       PlainText { text: row.modelData.displayName; color: root.fg; font.bold: true; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 120 }
+       PlainText { id: rowName; objectName: "archiveName"; text: row.modelData.displayName; color: root.fg; font.bold: true; font.pixelSize: 14; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 120 }
        PlainText { text: row.modelData.code; color: root.sub; font.family: theme.mono; font.pixelSize: 13; Layout.preferredWidth: 62 }
        PlainText { text: root.shortWhen(row.modelData); color: root.sub; font.pixelSize: 12; Layout.preferredWidth: 96 }
        PlainText {

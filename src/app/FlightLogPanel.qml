@@ -66,7 +66,7 @@ Item {
    visible: !root.inHub
    Layout.fillWidth: true
    PlainText { text: "Польоти"; color: root.fg; font.pixelSize: theme.title; font.bold: true; Layout.fillWidth: true }
-   Button { objectName: "flightLogClose"; flat: true; Layout.preferredHeight: theme.target; text: "✕"; onClicked: root.closeRequested() }
+   CloseButton { objectName: "flightLogClose"; onClicked: root.closeRequested() }
   }
   PlainText { visible: blackBox.error !== ""; text: blackBox.error; color: root.red; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   PlainText {
@@ -199,12 +199,12 @@ Item {
        Layout.fillWidth: true
        spacing: 8
        UnifiedChart {
-        objectName: "flightLogLatencyChart"; Layout.preferredWidth: 10
+        id: latencyChart; statsBelow: latencyChart.crowded || lossChart.crowded; objectName: "flightLogLatencyChart"; Layout.preferredWidth: 10
         title: "Затримка, мс"; low: 0; showNow: false; spanText: "початок"; endText: "кінець"; emptyText: "немає даних для цього польоту"
         values: (root.details.latency || {}).values || []; lost: (root.details.latency || {}).lost || []
        }
        UnifiedChart {
-        objectName: "flightLogLossChart"; Layout.preferredWidth: 10
+        id: lossChart; statsBelow: latencyChart.crowded || lossChart.crowded; objectName: "flightLogLossChart"; Layout.preferredWidth: 10
         title: "Втрати пакетів, %"; low: 0; decimals: 1; showNow: false; spanText: "початок"; endText: "кінець"; emptyText: "немає даних для цього польоту"
         values: (root.details.loss || {}).values || []; lost: (root.details.loss || {}).lost || []
        }

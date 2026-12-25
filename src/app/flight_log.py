@@ -24,7 +24,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Property, QObject, QStandardPaths, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
 import flight_journal
@@ -62,8 +62,7 @@ WATCHED = {
 
 
 def system_default_folder() -> str:
-    documents = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
-    base = Path(documents) if documents else Path.home()
+    base = app_paths.user_folder("Documents") or Path.home()
     return str(base / "FPV Uhyliant" / "Чорна скринька")
 
 
@@ -352,7 +351,7 @@ _SLOW_KEYS = frozenset(
     (
         "lossPct jitterMs kbps smoothingMs hiddenFrames frozenMs frameSize decoder fecLost fecRebuilt fecUnrebuilt "
         "fecBurst fec pingMs verdict verdictText internet link preset armBlock camTempC camLoad camCpu camUptimeS "
-        "camKbps pcNet pcNetText dishMs dishDropPct dishBlocked dishState cpuPct ramMb threads gpsFix sats lat "
+        "camKbps pcNet pcNetText dishMs dishDropPct dishBlocked dishState cpuPct ramMb threads pcCpuPct pcFreeMb pageFaults gpsFix sats lat "
         "lon alt speed heading homeM mah cells fcProto mode"
     ).split()
 )

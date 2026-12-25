@@ -87,11 +87,18 @@ shot = os.environ.get("ARCHIVE_SHOT")
 if shot:
     v.grabWindow().save(shot)
 
+# A long name takes two lines (owner 2026-12-25), the row grows with it; a short one keeps the compact row.
+label = one("archiveName"); short, kept = label.property("height"), label.property("text")
+label.setProperty("text", "Дуже довга назва камери на другому розвідувальному крилі біля складу"); settle()
+assert label.property("lineCount") == 2 and label.property("height") > short, label.property("lineCount")
+label.setProperty("text", kept); settle()
+
 # Search by name and by ID; a search with no match = one short line.
 search = one("archiveSearch")
 start = time.perf_counter()
 search.setProperty("text", "крило"); settle()
-assert time.perf_counter() - start < 1.0
+took = time.perf_counter() - start
+assert took < 0.5, f"searching 200 cameras took {took:.2f} s"  # 0.7-1.2 s while QML re-read the list per element
 assert all("Крило" in x["displayName"] for x in shown()) and len(shown()) == 34
 search.setProperty("text", ids[7][:6].upper()); settle()
 assert [x["id"] for x in shown()] == [ids[7]]
@@ -133,6 +140,8 @@ print("ok")
 
 def test_archive_dialog_with_many_cameras():
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    if sys.platform == "win32":  # off the screen Windows gives no fonts: every text would be 0 wide
+        env.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")
     result = subprocess.run(
         [sys.executable, "-c", SCRIPT],
         cwd=Path(__file__).resolve().parent,

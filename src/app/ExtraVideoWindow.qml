@@ -468,7 +468,9 @@ Item {
   WhyText {
    objectName: "extraDetachedWhy" + root.slot
    anchors.centerIn: parent; width: Math.min(implicitWidth, parent.width - 24); z: 2
-   visible: root.whyShown !== ""; text: root.whyShown
+   // The same words as in the small window: a black window on the second monitor must say why.
+   visible: !root.isMap && (root.whyShown !== "" || !root.playing)
+   text: root.whyShown !== "" ? root.whyShown : "немає сигналу · відновлюю"
   }
   Rectangle { anchors.fill: parent; z: 1; visible: root.frozen; color: "#a0000000" }
   LandingAreaMarker {

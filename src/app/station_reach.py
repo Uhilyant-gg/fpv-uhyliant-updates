@@ -792,11 +792,13 @@ class StationReach(QObject):
         return closed
 
     @Slot()
-    def shutdown(self):
+    def shutdown(self, wait_s=CLOSE_WAIT_S):
+        """Returns the thread that gives the router's ports back (None: there are none), waited for wait_s at most."""
         self._timer.stop()
         if not self._maps:
             self._closed = True
-            return
+            return None
         worker = threading.Thread(target=self.close_all, name="station-reach-close", daemon=True)
         worker.start()
-        worker.join(CLOSE_WAIT_S)
+        worker.join(wait_s)
+        return worker

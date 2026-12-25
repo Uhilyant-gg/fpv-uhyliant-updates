@@ -39,6 +39,7 @@ Item {
   iconColor: root.usb ? theme.cam2Line : theme.cam1Line
   title: root.stream.name || "Кам " + (root.stream.number || 1)
   closeName: "streamSettingsClose"
+  pad: 12
   onCloseRequested: root.closeRequested()
  }
  Flickable {

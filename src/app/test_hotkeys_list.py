@@ -42,6 +42,14 @@ def listed_sequences():
     return out
 
 
+def test_no_key_restarts_the_video():
+    """Removed (owner 2026-12-25): one stray press broke the picture in flight; the station brings the video back itself."""
+    assert "F2" not in handled_sequences() and "F2" not in listed_sequences()
+    main = (HERE / "Main.qml").read_text(encoding="utf-8")
+    recover = main[main.index("function recoverPrimary()") :][:900]
+    assert "startSelected();" in recover and "videoRuntime.reconnect()" in recover, "its own recovery is as it was"
+
+
 def test_every_key_the_station_handles_is_in_the_list_and_back():
     handled, listed = handled_sequences(), listed_sequences()
     missing = {seq: where for seq, where in handled.items() if seq not in listed}

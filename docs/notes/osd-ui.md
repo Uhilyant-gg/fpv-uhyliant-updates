@@ -2,6 +2,36 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- FOUR SMALL CHANGES OF THE LOOK (owner 2026-12-25, «роби всі чотири»; NOT looked at on the station): the card says «Ввести
+  пароль ›», the reason is in its hint; a narrow chart puts «мін · сер · макс» on its own line (`UnifiedChart.statsBelow`, shared
+  by charts side by side); one `CloseButton.qml` in every window, 10 px from the right edge (`pad` = the space the window leaves
+  around its content, 16 in the windows in the middle); a long camera name takes two lines in the archive.
+- F2 (restart the video) REMOVED (owner 2026-12-25, «прибери її»): the station restarts the video itself (`recoverPrimary`,
+  untouched). `startSelected()` stays: «Почати політ» and that recovery use it.
+- FLIGHT BAR, THE MOCKUPS THE OWNER APPROVED 2026-12-25 (offscreen only, NOT checked by hand, not with two stations):
+  · A chip with the number of red and yellow messages at the message line's right end, from two on (`messageLineCount`).
+  · The pilot has no strip over the video any more: `ViewersButton.qml`, an eye with the number of viewers on the bar; its list
+    offers the drone. With «Чистий екран» the eye is hidden with the bar. `ControlHandover.qml` is the viewer's side only.
+  · REC and LIVE: white off, green running, yellow with a trouble (`dvrRuntime.trouble`) or no address; never red. White house.
+  · «Графіки потоків» = `SidebarIcon` kind «activity» (Tabler's shape, drawn), so the icon font is unchanged.
+- R / F9 STOP THE RECORDING IN FLIGHT ONLY WHEN HELD 1 s (owner 2026-12-25; offscreen only, NOT checked by hand): `key_hold.py`
+  (a QML Shortcut has no release), `recordKey()` in Main.qml. «In flight» = `mayBeArmed()`, as for «Вийти». Starting, the click on
+  «● REC» and the radio's switch act at once. REFUSED by the owner the same day, do not propose again: the line under the bar
+  going red for alarms other than the link; OSD figures moving away from the map or the camera 2 window.
+- UI AUDIT 2.1.52, the fixes that needed no answer of the owner (for 2.1.53; checked off screen only, NOT on the drone):
+  · «Чистий екран» opens the bar for every red message, those the bar itself makes too (`FlightBar.hasBad`).
+  · The buttons of the bar and the side panel never take the keyboard (the space bar pressed REC again).
+  · One battery threshold everywhere: the message's own (`station.alertThresholds.cellVoltageMin`) in «Обладнання», its chart,
+    the check at «▶» and the trend; 0 = off everywhere. On the ground amber, in flight red.
+  · Return modes: `flight_alerts.RETURN_MODES` = the OSD's «ДОДОМУ» words, kept equal by a test. MSP/CRSF still give no mode.
+  · «Усе працює» only while every icon is calm (else the slot is empty); no controller data = amber on both, never «Летіти
+    можна»; the station's restart of the camera is blue everywhere, the camera tile's dot too.
+  · The map says «Немає інтернету…» after 3 tiles in a row not reached and asks one tile again every 10 s.
+  · REFUSED by the owner (2026-12-24, «не роби цих змін»), do not propose again: denser windows over the video (`Theme.glass`
+    0.72 stays) and the video's size buttons at the bottom right (they stay at the top left).
+  · The rest of the windows (2026-12-24, off screen): in «Прошивка без мережі» the words and the picture scroll, «Далі» and the
+    red message stay in sight; a narrow home header shows «Оновити» alone; the camera's ⚙ brings each question into view and
+    forgets the stock-firmware question when another camera is opened; an own video window says «немає сигналу» too.
 - AFTER 2.1.50, two owner remarks (2026-12-24; NOT checked on the station):
   · A standing or missing picture is red on «Зв’язок» AND «Обладнання» at once and stays so until the picture is back, also
     when the cause becomes known (`link_panel._places`). Every other red keeps one place (his radio = «Обладнання» only).
