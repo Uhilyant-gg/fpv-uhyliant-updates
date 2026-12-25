@@ -1,0 +1,134 @@
+/* The new «Авто» for the live video: the controller alone, no I/O, no clock of its own, no global state (task of
+ * 2026-12-25; NOT wired into uhagent.c, NOT in any build, never seen a camera or a Starlink: only tools/auto_bench).
+ *
+ * Two halves. The METER is what the station would do with every packet of the camera (here in C as the reference and
+ * for the simulator; the station would have it in Python). The CONTROLLER is what the camera would do with the
+ * station's reports, several a second. What today's «Авто» (au_second) cannot do and this one can:
+ *  - the link's speed is MEASURED: a frame leaves the camera at once and arrives spread out by the slowest link on the
+ *    way; bytes / spread = that link's speed (the idea of SQP, arXiv 2207.11857), so it need not fill the link to find it;
+ *  - a queue is seen when it starts (delay over the lowest), not when packets are lost;
+ *  - delay up in BOTH directions = the route changed (a Starlink reconfiguration), nothing is changed; up only on the
+ *    camera's way out = the camera sends too much, lowered at once;
+ *  - losses without a queue get spare packets, not a lower bitrate; whether a lower bitrate helps is tried once.
+ * An old station sends no such reports: ac_usable() stays 0 and the agent goes on with au_second as today. */
+#ifndef AUTO_CORE_H
+#define AUTO_CORE_H
+
+#include <stdint.h>
+
+/* ---- the station's half ---- */
+
+typedef struct {
+    int span_ms;    /* the time it covers */
+    int expected;   /* the main video's packets by their numbers… */
+    int lost;       /* …and how many of them did not come (before the spares mended any) */
+    int recv_k;     /* everything of the camera's that arrived, kbit/s on the wire */
+    int link_k;     /* the link's speed by the frames' spread, kbit/s; 0 = no frame long enough */
+    int gap_ms;     /* the longest silence between two packets */
+    int up_ms;      /* the camera's way to the station: delay over the lowest; -1 = not known */
+    int down_ms;    /* the station's way to the camera, the same; -1 = not known */
+    int qp;         /* the picture's coarseness, 0 = not known (see tools/auto_bench/REPORT_UA.md) */
+} ac_report;
+
+#define AC_BASE_N 10 /* the lowest delay is looked for in the last 10 s, a second a slot */
+typedef struct {
+    int64_t low[AC_BASE_N];
+    int64_t slot;
+    int n;
+} ac_base;
+/* A one-way delay (the two clocks need not agree: only its change counts) → over the lowest of the last 10 s, µs. */
+int64_t ac_over_base(ac_base *b, int64_t now_us, int64_t delay_us);
+
+/* The frame of one camera whose packets are coming. */
+typedef struct {
+    uint32_t frame;
+    int64_t first_us, last_us;
+    int bytes, since, packets;
+} ac_train;
+
+typedef struct {
+    ac_base base;
+    int64_t from_us, last_us;
+    int64_t gap_us, up_us;
+    int64_t bytes;
+    int seen, lost, started, numbered;
+    uint32_t next_seq;
+    ac_train train[2]; /* the main video's, camera 2's */
+    int64_t sum_bytes, sum_us;
+} ac_meter;
+
+void ac_meter_start(ac_meter *m);
+enum { AC_OTHER, AC_VIDEO, AC_SPARE, AC_CAMERA2 };
+/* Every packet of the camera's: the main video's (seq = its number), a spare of that frame, camera 2's, anything else
+ * (telemetry, sound: it only fills the link). sent_us: when the camera sent it, by the camera's clock; < 0 = the agent
+ * does not say. */
+void ac_meter_packet(ac_meter *m, int64_t now_us, int64_t sent_us, int kind, uint32_t frame, uint32_t seq, int bytes);
+/* The figures since the last call. down_ms / qp are the caller's. */
+ac_report ac_meter_take(ac_meter *m, int64_t now_us);
+
+/* ---- the camera's half ---- */
+
+typedef struct {
+    int low_k, high_k;    /* the main video's «Авто», kbit/s, its spares inside */
+    int low_f, high_f;    /* its frames */
+    int low2_k, high2_k;  /* camera 2's «Авто» (what its picture can use already in high2_k); high2_k 0 = none */
+    int big2;             /* camera 2 is on the full screen */
+    int spares_max;       /* % the spares may take, 0 = «Захист від втрат» off */
+    int reserve_k;        /* the telemetry's, the controls' and the sound's share, taken off first */
+} ac_limits;
+
+enum { AC_START, AC_HOLD, AC_UP, AC_TOP, AC_DOWN_LINK, AC_DOWN_QUEUE, AC_DOWN_LOSS, AC_ROUTE, AC_BACK, AC_NO_VIDEO,
+       AC_NO_STATION };
+
+typedef struct {
+    int main_k;   /* the main video with its spares */
+    int enc_k;    /* …without them: what the encoder is told */
+    int two_k;    /* camera 2, 0 = there is none; never under AC_LEAST2 while there is one */
+    int spares;   /* % */
+    int fps;
+    int why;      /* AC_* */
+    int writes;   /* how many times enc_k or fps changed, ever: each may cost a full frame (REPORT_UA.md) */
+} ac_out;
+
+#define AC_LEAST2 64
+
+typedef struct {
+    ac_limits lim;
+    ac_out out;
+    int64_t now, heard, wrote, calm_since, settle_until, cut_at, freeze_since, spare_ms, dead_since;
+    int have;           /* reports usable for this controller came */
+    double est;         /* what the link carries, all of the camera's together, kbit/s */
+    double link;        /* the measured speed, smoothed; 0 = not yet */
+    double link_was[3]; /* the last measured ones: one odd frame changes nothing */
+    int link_n;
+    double link_last, recv;
+    double ceil, ceil_link; /* sent more than this lately and it did not fit; the measured speed at that time */
+    double fail_k;
+    int loss_steps, by_loss, hold;      /* …seen by losses, not by a queue; how long it is not tried again, ms */
+    double loss;
+    int up_off, up_last, cut_up;
+    double cut_from;
+    int cut_open;
+    /* does a lower bitrate help against the losses? */
+    int trial;
+    int64_t trial_at, random_until, queue_since, link_at, lossy_since;
+    double pre_lost, pre_seen, trial_from, trial_loss, trial_lost, trial_seen, trial_recv, trial_ms;
+    double before;      /* the estimate before the station went silent */
+    double qp;
+    int64_t qp_since, fps_since;
+    int fps_qp;
+} ac_ctl;
+
+/* proven_k: the last rate the link held in this boot, 0 = none. */
+void ac_start(ac_ctl *c, const ac_limits *lim, int64_t now_ms, int proven_k);
+void ac_set_limits(ac_ctl *c, const ac_limits *lim);
+void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r);
+/* Every 100 ms or so; what to send now. */
+const ac_out *ac_tick(ac_ctl *c, int64_t now_ms);
+int ac_usable(const ac_ctl *c, int64_t now_ms);
+
+/* The room for both cameras → each one's: the small one gives first down to its own lowest, then the big one to its own,
+ * and only then camera 2 goes under its own, to AC_LEAST2; back in the opposite order. */
+void ac_split(int room, const ac_limits *lim, int *main_k, int *two_k);
+
+#endif

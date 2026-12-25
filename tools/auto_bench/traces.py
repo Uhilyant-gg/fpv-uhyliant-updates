@@ -1,0 +1,206 @@
+"""The links «Авто» is tried on: one CSV a trace, made from a seed; a recording of a real Starlink has the same format.
+
+Format «uhlink 1» (README_UA.md): lines with # first (``# buffer_kb=``, ``# half=1`` one medium for both directions,
+``# police=1`` over the rate = dropped, no queue), then a row every STEP_MS:
+
+    t_ms, up_kbps, up_ms, up_loss_pct, down_ms, down_loss_pct, cross_kbps, greedy, scene_kbps, big2, mark
+
+up = camera to station, down = station to camera; ms = one way without our own queue; cross = somebody else's even
+traffic; greedy = 1 a neighbour that takes all it can (TCP); scene = the most the picture can use (0 = no limit); big2 =
+camera 2 is on the full screen; mark = 1 the link got slower here, 2 faster (only for the figures «gives way», «comes back»).
+Every number of the Starlink traces is an ASSUMPTION (only the 0.2–1.1 s breaks were seen on the owner's dish)."""
+
+from __future__ import annotations
+
+import math
+import random
+from pathlib import Path
+
+STEP_MS = 20
+SECONDS = 120
+COLUMNS = ("t", "up_kbps", "up_ms", "up_loss", "down_ms", "down_loss", "cross", "greedy", "scene", "big2", "mark")
+
+
+class Link:
+    def __init__(self, seed: int, seconds: int = SECONDS, **head):
+        self.rng = random.Random(seed)
+        self.head = head
+        self.n = seconds * 1000 // STEP_MS + 1
+        self.rows = [
+            dict(zip(COLUMNS, (i * STEP_MS, 20000.0, 10.0, 0.0, 10.0, 0.0, 0.0, 0, 0.0, 0, 0))) for i in range(self.n)
+        ]
+
+    def span(self, start_s: float, long_s: float, **values):
+        a, b = int(start_s * 1000 / STEP_MS), int((start_s + long_s) * 1000 / STEP_MS)
+        for row in self.rows[max(0, a) : max(a + 1, min(self.n, b))]:
+            for key, value in values.items():
+                row[key] = value(row) if callable(value) else value
+        return self
+
+    def steps(self, rates, every_s: float):
+        """up_kbps by steps, each marked slower / faster."""
+        was = None
+        for i, rate in enumerate(rates):
+            rate *= self.rng.uniform(0.9, 1.1)
+            self.span(i * every_s, every_s, up_kbps=rate)
+            at = int(i * every_s * 1000 / STEP_MS)
+            if was and at < self.n:
+                self.rows[at]["mark"] = 1 if rate < was else 2
+            was = rate
+        return self
+
+    def save(self, path: Path) -> Path:
+        head = "".join(f"# {k}={v}\n" for k, v in self.head.items())
+        body = "\n".join(",".join(f"{row[c]:.6g}" for c in COLUMNS) for row in self.rows)
+        path.write_text(f"# uhlink 1\n{head}# {','.join(COLUMNS)}\n{body}\n", encoding="utf-8")
+        return path
+
+
+def _outage(link: Link, at: float, long: float, held: bool):
+    """held: the packets wait in the dish (the rate is 0); else they are gone, both ways."""
+    if held:
+        link.span(at, long, up_kbps=0.0, down_loss=100.0)
+    else:
+        link.span(at, long, up_loss=100.0, down_loss=100.0)
+
+
+def lan(seed):
+    return Link(seed).span(0, SECONDS, up_kbps=95000.0, up_ms=1.0, down_ms=1.0)
+
+
+def steps(seed):
+    link = Link(seed).span(0, SECONDS, up_ms=25.0, down_ms=20.0)
+    return link.steps((8000, 2500, 900, 4000, 1500, 8000), SECONDS / 6)
+
+
+def random_loss(seed):
+    link = Link(seed).span(0, SECONDS, up_kbps=9000.0, up_ms=30.0, down_ms=25.0, down_loss=1.0)
+    return link.span(0, SECONDS, up_loss=lambda r: 2.0 if (r["t"] // 30000) % 2 else 5.0)
+
+
+def outages(seed):
+    link = Link(seed).span(0, SECONDS, up_kbps=9000.0, up_ms=30.0, down_ms=25.0)
+    at = 8.0
+    while at < SECONDS - 5:
+        _outage(link, at, link.rng.uniform(0.1, 1.5), link.rng.random() < 0.5)
+        at += link.rng.uniform(8, 14)
+    return link
+
+
+def starlink(seed):
+    """Every 15 s another route: both ways later for 0.5–3 s (most of it stays till the next one), sometimes a break of
+    0.1–0.6 s, another rate; between them uneven rate and rare losses."""
+    link = Link(seed).span(0, SECONDS)
+    rng, was = link.rng, 0.0
+    for start in range(0, SECONDS, 15):
+        rate, base = rng.uniform(4000, 14000), rng.uniform(18, 45)
+        link.span(start, 15, up_kbps=lambda r, k=rate: k * rng.uniform(0.75, 1.15), up_ms=base, down_ms=base * 0.9)
+        link.span(start, 15, up_loss=0.2, down_loss=0.2)
+        if start:
+            jump = rng.uniform(25, 90)
+            long = rng.uniform(0.5, 3)
+            link.span(start, long, up_ms=base + jump, down_ms=base * 0.9 + jump * rng.uniform(0.7, 1.1))
+            if rng.random() < 0.5:
+                _outage(link, start, rng.uniform(0.1, 0.6), rng.random() < 0.5)
+            link.rows[start * 1000 // STEP_MS]["mark"] = 1 if rate < was else 2
+        was = rate
+    return link
+
+
+def starlink_weak(seed):
+    """The same with a poor view of the sky: a rate about what the video needs, longer breaks."""
+    link = starlink(seed)
+    for row in link.rows:
+        row["up_kbps"] *= 0.22
+        row["up_loss"] = max(row["up_loss"], 0.8)
+    return link
+
+
+def fading(seed):
+    link = Link(seed).span(0, SECONDS, up_ms=30.0, down_ms=25.0)
+    phase = link.rng.uniform(0, 6.28)
+    for row in link.rows:
+        wave = 0.5 + 0.5 * math.sin(phase + row["t"] / 1000 * 2 * math.pi / 40)
+        row["up_kbps"] = 700 * (7000 / 700) ** wave * link.rng.uniform(0.9, 1.1)
+    return link
+
+
+def shared(seed):
+    """Somebody else on the link: an even 3 Mbit/s, then a TCP download that takes all it can."""
+    link = Link(seed).span(0, SECONDS, up_kbps=8000.0, up_ms=25.0, down_ms=20.0)
+    return link.span(25, 30, cross=3000.0).span(70, 30, greedy=1)
+
+
+def very_low(seed):
+    link = Link(seed, buffer_kb=24).span(0, SECONDS, up_ms=60.0, down_ms=50.0)
+    return link.steps((500, 250, 160, 400, 200, 500), SECONDS / 6)
+
+
+def lte(seed):
+    """One medium for both directions: our own queue makes the way back late too, exactly what looks like a new route."""
+    link = Link(seed, half=1, buffer_kb=200).span(0, SECONDS, up_ms=30.0, down_ms=30.0)
+    return link.steps((6000, 1500, 3500, 1000, 6000, 2000), SECONDS / 6)
+
+
+def policer(seed):
+    """Over the rate = lost, without any queue: losses that ARE the rate's fault."""
+    link = Link(seed, police=1).span(0, SECONDS, up_ms=30.0, down_ms=25.0)
+    return link.steps((3000, 1200, 3000, 1200), SECONDS / 4)
+
+
+def one_way_route(seed):
+    """Only the camera's way gets 45 ms longer and stays so: a queue's look, but no queue."""
+    link = Link(seed).span(0, SECONDS, up_kbps=9000.0, up_ms=25.0, down_ms=25.0)
+    return link.span(30, 35, up_ms=70.0).span(65, 25, up_ms=30.0).span(90, 30, up_ms=80.0)
+
+
+def still(seed):
+    """A still picture: the encoder gives 0.8 Mbit/s whatever it is told, then motion while the link is slow."""
+    link = steps(seed)
+    return link.span(0, 45, scene=800.0).span(75, 20, scene=800.0)
+
+
+def two_cameras(seed):
+    link = steps(seed)
+    return link.span(SECONDS / 2, SECONDS / 2, big2=1)
+
+
+def unseen(seed):
+    """Anything at random, made AFTER the new «Авто» was finished and never used to set its numbers: rate, delays, losses,
+    the buffer, breaks, somebody else's traffic change at any moment."""
+    pick = random.Random(seed * 7919)
+    link = Link(seed, buffer_kb=round(math.exp(pick.uniform(math.log(24), math.log(500)))))
+    rng, at, was = link.rng, 0.0, None
+    while at < SECONDS:
+        long, rate = rng.uniform(3, 25), math.exp(rng.uniform(math.log(400), math.log(12000)))
+        way, loss = rng.uniform(5, 80), rng.choice((0.0, 0.0, 0.3, 1.0, 3.0))
+        link.span(at, long, up_kbps=lambda r, k=rate: k * rng.uniform(0.8, 1.15), up_ms=way, up_loss=loss)
+        link.span(at, long, down_ms=way * rng.uniform(0.6, 1.3), down_loss=loss / 2)
+        link.span(at, long, cross=rate * 0.3 if rng.random() < 0.2 else 0.0)
+        if rng.random() < 0.3:
+            _outage(link, at + long / 2, rng.uniform(0.1, 1.2), rng.random() < 0.5)
+        if was:
+            link.rows[int(at * 1000 / STEP_MS)]["mark"] = 1 if rate < was else 2
+        at, was = at + long, rate
+    return link
+
+
+# name: (maker, what it is, options for the simulator)
+TRACES = {
+    "lan": (lan, "добра мережа, 95 Мбіт/с", {}),
+    "steps": (steps, "швидкість стрибає 8 / 2,5 / 0,9 / 4 / 1,5 / 8", {}),
+    "slow_encoder": (steps, "те саме, кодер слухається за 2 с", {"tau": 2000}),
+    "random_loss": (random_loss, "втрати 2–5 % без перевантаження", {}),
+    "outages": (outages, "обриви 0,1–1,5 с", {}),
+    "starlink": (starlink, "Starlink, припущення: збурення що 15 с", {}),
+    "starlink_weak": (starlink_weak, "те саме, слабкий: 1–3 Мбіт/с", {}),
+    "fading": (fading, "повільне завмирання 0,7–7 Мбіт/с", {}),
+    "shared": (shared, "канал ділять інші", {}),
+    "very_low": (very_low, "дуже мало: 0,16–0,5 Мбіт/с", {}),
+    "lte": (lte, "одне середовище на два напрямки (LTE, Wi-Fi)", {}),
+    "policer": (policer, "зайве відкидають без черги", {}),
+    "one_way_route": (one_way_route, "довшим стає лише шлях від камери", {}),
+    "still": (still, "нерухома картинка, потім рух", {}),
+    "two_cameras": (two_cameras, "дві камери, обмін на середині", {"two": 1}),
+    "unseen": (unseen, "випадкова суміш усього, на ній нічого не підбирали", {}),
+}

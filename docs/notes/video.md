@@ -2,6 +2,14 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- THE NEW «АВТО», ONLY ON A SIMULATOR (2026-12-25; NOT in the agent, NOT in any build, never on a camera or a Starlink).
+  `src/agent/auto_core.c` is the controller alone, `tools/auto_bench/` compares it with fixed bitrates and with today's
+  `au_second` (the real `uhagent.c` inside); the table, the cases where it is WORSE, what the encoder can and cannot tell and the
+  open list for the camera and the dish: `tools/auto_bench/REPORT_UA.md`; the format of a Starlink recording: `README_UA.md` there.
+  · Idea: the link's speed by the spread of a frame's packets, a queue seen at its start, delay up both ways = a new route.
+  · To wire it in, first: send times from the agent, reports several times a second from the station, a station time in the
+    control or status packets. Without them `ac_usable()` is 0 and today's «Авто» goes on.
+  · Before anything: does a bitrate write cost a full frame on the SSC30KQ (it does on the SSC338Q, by Waybeam's notes)?
 - THE SPARE RECORDER RUNS IN A PROCESS OF ITS OWN, QT'S RECORDER IS GONE (2026-12-25, for 2.1.54; NOT flown, NOT on the drone).
   Up to 2.1.53 a record whose encoder failed went on in Qt's recorder inside the station, and that one can crash its process
   (CI job 159766229047, exit −11; «The crash» below): the end of the controls. Now (`dvr_spare.py` in the station, `recorder_helper.py` in the helper):

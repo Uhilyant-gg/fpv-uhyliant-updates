@@ -1,0 +1,478 @@
+/* See auto_core.h. */
+#include "auto_core.h"
+
+#include <string.h>
+
+#define AC_TARGET 0.85       /* of the measured speed: room for the packets' headers and an uneven frame */
+#define AC_REPORT_OLD 1500   /* ms: no usable report this long = today's «Авто» goes on */
+#define AC_SILENT 2200       /* ms: the station is gone (the owner's «1 А», VP_LINK_OUT_MS): the lowest at once */
+#define AC_QUEUE 25          /* ms over the lowest: a queue… */
+#define AC_QUEUE_BAD 60      /* …that is not waited for */
+#define AC_ROUTE_MS 12       /* the way down later by this much too: not our queue */
+#define AC_ROUTE_BIG 300     /* ms: no new route is this much longer, that is a queue */
+#define AC_FREEZE_MAX 3000   /* ms: a route settles in this time, else it is a queue whatever the way down says */
+#define AC_SETTLE 700        /* ms from a cut to what it did: the encoder follows its bitrate in up to a second */
+#define AC_GAP 120           /* ms without a packet: an outage, its losses say nothing of the rate */
+#define AC_RAISE_EVERY 1000  /* ms between two raises: each write may cost a full frame */
+#define AC_RAISE_BIG 1.3     /* a big one at once… */
+#define AC_RAISE_LEAST 1.12  /* …a smaller one every AC_RAISE_SMALL ms, a trifle never */
+#define AC_RAISE_SMALL 3000
+#define AC_CALM 2000         /* ms without a queue before a rate that made one is tried again… */
+#define AC_CALM_MAX 16000    /* …twice as long each time it fails there again */
+#define AC_CALM_LOSS 20000   /* the same after losses that were the rate's fault: nothing warns there but the losses */
+#define AC_CALM_LOSS_MAX 160000
+#define AC_LOSS_TRY 3.0      /* % lost that is worth trying a lower bitrate */
+#define AC_TRY_MS 2500
+#define AC_RANDOM_MS 60000   /* the link loses by itself: no new try this long */
+#define AC_QP_COARSE 40      /* coarser than this: fewer frames, each of them sharper */
+#define AC_QP_FINE 32        /* finer than this: more frames */
+
+static double lower(double a, double b) { return a < b ? a : b; }
+static double higher(double a, double b) { return a > b ? a : b; }
+
+/* ---- the station's half ---- */
+
+int64_t ac_over_base(ac_base *b, int64_t now_us, int64_t delay_us) {
+    int64_t slot = now_us / 1000000;
+    if (!b->n || slot - b->slot >= AC_BASE_N || slot < b->slot) {
+        for (int i = 0; i < AC_BASE_N; i++) b->low[i] = INT64_MAX;
+        b->n = 1;
+    } else {
+        for (int64_t s = b->slot + 1; s <= slot; s++) b->low[s % AC_BASE_N] = INT64_MAX;
+    }
+    b->slot = slot;
+    int64_t *own = &b->low[slot % AC_BASE_N], low = INT64_MAX;
+    if (delay_us < *own) *own = delay_us;
+    for (int i = 0; i < AC_BASE_N; i++)
+        if (b->low[i] < low) low = b->low[i];
+    return delay_us - low;
+}
+
+void ac_meter_start(ac_meter *m) { memset(m, 0, sizeof *m); }
+
+static void train_done(ac_meter *m, ac_train *t) {
+    int64_t took = t->last_us - t->first_us;
+    if ((t->packets >= 3 && took >= 200) || (t->packets == 2 && took >= 5000)) {  /* two packets: a slow link only */
+        m->sum_bytes += t->bytes;
+        m->sum_us += took;
+    }
+    t->packets = 0;
+}
+
+void ac_meter_packet(ac_meter *m, int64_t now_us, int64_t sent_us, int kind, uint32_t frame, uint32_t seq, int bytes) {
+    if (!m->from_us) m->from_us = now_us;
+    if (m->last_us && now_us - m->last_us > m->gap_us) m->gap_us = now_us - m->last_us;
+    m->last_us = now_us;
+    m->bytes += bytes;
+    if (sent_us >= 0) {
+        int64_t over = ac_over_base(&m->base, now_us, now_us - sent_us);
+        if (!m->started || over < m->up_us) m->up_us = over;  /* the least of the report: no jitter in it */
+        m->started = 1;
+    }
+    for (int i = 0; i < 2; i++)
+        if (m->train[i].packets) m->train[i].since += bytes;
+    if (kind == AC_OTHER) return;
+    ac_train *t = &m->train[kind == AC_CAMERA2];
+    if (!t->packets || frame != t->frame) {
+        if (t->packets) train_done(m, t);
+        t->frame = frame;
+        t->first_us = t->last_us = now_us;
+        t->bytes = t->since = 0;
+        t->packets = 1;
+    } else {
+        t->bytes = t->since;  /* everything of ours between its first and its last packet */
+        t->last_us = now_us;
+        t->packets++;
+    }
+    if (kind != AC_VIDEO) return;
+    if (!m->numbered) m->next_seq = seq;
+    m->numbered = 1;
+    m->seen++;
+    int32_t over = (int32_t)(seq - m->next_seq);
+    if (over >= 0) {
+        m->lost += over;
+        m->next_seq = seq + 1;
+    } else if (m->lost > 0) {
+        m->lost--;  /* only late */
+    }
+}
+
+ac_report ac_meter_take(ac_meter *m, int64_t now_us) {
+    ac_report r = {0};
+    int64_t span = m->from_us ? now_us - m->from_us : 0;
+    r.span_ms = (int)(span / 1000);
+    r.expected = m->seen + m->lost;
+    r.lost = m->lost;
+    r.recv_k = span > 0 ? (int)(m->bytes * 8000 / span) : 0;
+    r.link_k = m->sum_us > 0 ? (int)lower((double)m->sum_bytes * 8000 / (double)m->sum_us, 1e6) : 0;
+    int64_t gap = m->last_us && now_us - m->last_us > m->gap_us ? now_us - m->last_us : m->gap_us;
+    r.gap_ms = (int)(gap / 1000);
+    r.up_ms = m->started ? (int)(m->up_us / 1000) : -1;
+    r.down_ms = -1;
+    m->from_us = now_us;
+    m->gap_us = m->bytes = 0;
+    m->seen = m->lost = m->started = 0;
+    m->sum_bytes = m->sum_us = 0;
+    return r;
+}
+
+/* ---- the camera's half ---- */
+
+void ac_split(int room, const ac_limits *lim, int *main_k, int *two_k) {
+    if (lim->high2_k <= 0) {
+        *two_k = 0;
+        *main_k = room < lim->low_k ? lim->low_k : room > lim->high_k ? lim->high_k : room;
+        return;
+    }
+    int low2 = lim->low2_k > lim->high2_k ? lim->high2_k : lim->low2_k;
+    if (low2 < AC_LEAST2) low2 = AC_LEAST2;
+    int one, two;
+    if (lim->big2) {
+        two = room - lim->low_k;
+        if (two > lim->high2_k) two = lim->high2_k;
+    } else {
+        two = room - lim->high_k;
+        if (two > lim->high2_k) two = lim->high2_k;
+        if (two < low2) two = low2;
+        if (room - two < lim->low_k) two = room - lim->low_k;
+    }
+    if (two < AC_LEAST2) two = AC_LEAST2;
+    one = room - two;
+    *main_k = one < lim->low_k ? lim->low_k : one > lim->high_k ? lim->high_k : one;
+    *two_k = two;
+}
+
+static double most(const ac_ctl *c) { return c->lim.high_k + c->lim.high2_k; }
+static double least(const ac_ctl *c) { return c->lim.low_k + (c->lim.high2_k > 0 ? AC_LEAST2 : 0); }
+
+static void set_est(ac_ctl *c, double k) {
+    c->est = higher(least(c), lower(most(c), k));
+}
+
+void ac_start(ac_ctl *c, const ac_limits *lim, int64_t now_ms, int proven_k) {
+    memset(c, 0, sizeof *c);
+    c->lim = *lim;
+    c->now = now_ms;
+    c->heard = -1;
+    c->wrote = now_ms - AC_RAISE_EVERY;
+    c->calm_since = now_ms;
+    c->freeze_since = c->dead_since = c->queue_since = -1;
+    /* Not the middle of the limits as au_start: the first frames measure the link, a jump follows in half a second. */
+    set_est(c, proven_k > 0 ? proven_k : 1000);
+    c->before = c->est;
+    c->out.why = AC_START;
+}
+
+void ac_set_limits(ac_ctl *c, const ac_limits *lim) {
+    c->lim = *lim;
+    set_est(c, c->est);
+}
+
+int ac_usable(const ac_ctl *c, int64_t now_ms) { return c->have && now_ms - c->heard <= AC_REPORT_OLD; }
+
+/* The measured speed: the middle one of the last three, up slowly, down quickly. */
+static void link_note(ac_ctl *c, int k) {
+    if (k <= 0) {
+        if (c->link > 0 && c->now - c->link_at > 2000) c->link = c->link_n = 0;  /* too old to go by */
+        return;
+    }
+    c->link_at = c->now;
+    c->link_was[c->link_n % 3] = k;
+    c->link_n++;
+    double a = c->link_was[0], b = c->link_was[1], d = c->link_was[2], mid;
+    if (c->link_n < 2) return;
+    if (c->link_n == 2) mid = lower(a, b);
+    else mid = higher(lower(a, b), lower(higher(a, b), d));
+    c->link = c->link <= 0 ? mid : c->link + (mid - c->link) * (mid < c->link ? 0.6 : 0.3);
+}
+
+/* A rate the link did not carry: not over it for a while, longer when it is the same one again. */
+static void failed_at(ac_ctl *c, double k, int by_loss) {
+    int first = by_loss ? AC_CALM_LOSS : AC_CALM, top = by_loss ? AC_CALM_LOSS_MAX : AC_CALM_MAX;
+    int again = c->fail_k > 0 && k > c->fail_k * 0.85 && k < c->fail_k * 1.18 && c->by_loss == by_loss;
+    c->hold = again ? (c->hold * 2 < top ? c->hold * 2 : top) : first;
+    c->fail_k = c->ceil = k;
+    c->by_loss = by_loss;
+    c->ceil_link = c->link;
+    c->calm_since = c->now;
+}
+
+static void cut(ac_ctl *c, double to, int why) {
+    if (to >= c->est) return;
+    c->cut_from = c->est;
+    set_est(c, to);
+    c->cut_at = c->now;
+    c->settle_until = c->now + AC_SETTLE;
+    c->calm_since = c->now;
+    c->out.why = why;
+}
+
+static void spares_note(ac_ctl *c, const ac_report *r) {
+    /* The same steps as the station's (video_fec.LEVELS), one more for a really lossy link; down after 10 s. */
+    int want = c->loss >= 8 ? 35 : c->loss >= 3 ? 25 : c->loss >= 1 ? 18 : c->loss > 0.05 || r->lost ? 12 : 0;
+    if (want > c->lim.spares_max) want = c->lim.spares_max;
+    if (want >= c->out.spares) {
+        c->out.spares = want;
+        c->spare_ms = c->now;
+    } else if (c->now - c->spare_ms >= 10000) {
+        c->out.spares = want;
+        c->spare_ms = c->now;
+    }
+}
+
+/* Losses without a queue: is it the rate (a policer, a buffer too short to show a delay) or the link itself? Tried once:
+ * a third less for AC_TRY_MS. The losses gone, or as much arrives as before = it is the rate; else back to it. */
+static void loss_trial(ac_ctl *c, const ac_report *r) {
+    if (!c->trial && c->by_loss && c->ceil > 0 && c->est >= c->ceil * 0.93 && c->loss >= 1) {
+        /* The rate that lost before: no trial. A second and a third time in a row: maybe it is not the rate after all. */
+        c->loss_steps = c->now - c->cut_at < 10000 ? c->loss_steps + 1 : 0;
+        if (c->loss_steps < 2) {
+            double fits = c->loss > 10 ? lower(r->recv_k, c->est) : c->est;  /* the link got slower: what arrives */
+            failed_at(c, fits * 0.95, 1);
+            c->loss = 0;
+            cut(c, fits * 0.85, AC_DOWN_LOSS);
+            return;
+        }
+        c->by_loss = c->loss_steps = 0;
+        c->ceil = 0;
+    }
+    if (c->trial) {
+        if (c->now - c->trial_at < 700) return;  /* the encoder is still on its way down */
+        c->trial_lost += r->lost;
+        c->trial_seen += r->expected;
+        c->trial_recv += (double)r->recv_k * r->span_ms;
+        c->trial_ms += r->span_ms;
+        if (c->now - c->trial_at < AC_TRY_MS || c->trial_seen < 20) return;
+        double now = 100.0 * c->trial_lost / c->trial_seen;
+        c->trial = 0;
+        double arrives = c->trial_recv / c->trial_ms;
+        /* A link that takes only so much gives as much as before (the losses hit the frames' ends, the spares, first, so
+         * their share alone says little); one that loses by itself gives a third less. */
+        int gone = now < c->trial_loss * 0.4 && now < 1.5;
+        if (gone || (c->trial_loss > 10 && arrives > c->recv * 0.85)) {  /* it was the rate */
+            failed_at(c, gone ? lower(c->recv, c->trial_from) : arrives, 1);
+            set_est(c, c->ceil * 0.9);
+            c->loss = 0;
+            c->settle_until = c->now + AC_SETTLE;
+        } else {
+            c->random_until = c->now + (c->trial_loss > 10 ? AC_RANDOM_MS / 4 : AC_RANDOM_MS);
+            set_est(c, c->trial_from);
+            c->out.why = AC_BACK;
+        }
+        return;
+    }
+    if (c->loss < AC_LOSS_TRY) {
+        c->lossy_since = c->now;
+        return;
+    }
+    int64_t lossy = c->now - c->lossy_since;
+    if (lossy < 700) {
+        c->pre_lost = c->pre_seen = c->trial_recv = c->trial_ms = 0;
+        return;
+    }
+    c->pre_lost += r->lost;
+    c->pre_seen += r->expected;
+    c->trial_recv += (double)r->recv_k * r->span_ms;
+    c->trial_ms += r->span_ms;
+    if (lossy < 2200 || c->pre_seen < 20) return;
+    double lost = 100.0 * c->pre_lost / c->pre_seen;
+    c->lossy_since = c->now;
+    if (lost < AC_LOSS_TRY) return;
+    if (c->now < c->random_until && lost < 2 * c->trial_loss) return;
+    if (c->est <= least(c) * 1.1) return;
+    c->trial = 1;
+    c->trial_at = c->now;
+    c->trial_from = c->est;
+    c->recv = c->trial_recv / c->trial_ms;
+    c->trial_loss = lost;
+    c->trial_lost = c->trial_seen = c->trial_recv = c->trial_ms = 0;
+    cut(c, c->est * 0.67, AC_DOWN_LOSS);
+}
+
+void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r) {
+    int64_t silent = c->heard >= 0 ? now_ms - c->heard : 0;
+    c->now = now_ms;
+    if (r->span_ms <= 0) return;
+    if (r->up_ms < 0 && r->expected > 0) return;  /* an agent or a station that does not say when it was sent */
+    c->have = 1;
+    c->heard = now_ms;
+    if (r->expected <= 0) {  /* the station is there, the video is not: half every second to the lowest */
+        if (c->dead_since < 0) c->dead_since = now_ms;
+        if (now_ms - c->dead_since >= 1000) {
+            c->dead_since = now_ms;
+            set_est(c, c->est * 0.5);
+            c->out.why = AC_NO_VIDEO;
+        }
+        return;
+    }
+    int back = silent >= AC_SILENT || c->out.why == AC_NO_VIDEO;
+    c->dead_since = -1;
+    int up = r->up_ms - c->up_off;
+    if (up < 0) c->up_off = r->up_ms > 0 ? r->up_ms : 0, up = 0;
+    int gap = r->gap_ms >= AC_GAP && r->gap_ms > 2500 / (c->out.fps ? c->out.fps : 10);
+    int rising = up > c->up_last + 3, falling = up < c->up_last * 0.9;
+
+    /* A full queue drops its tail: no reason for spares, the cut below answers it, unless it is not ours and stays. */
+    if (up < AC_QUEUE) c->queue_since = -1;
+    else if (c->queue_since < 0) c->queue_since = now_ms;
+    int full = up >= AC_QUEUE && now_ms - c->queue_since < 2000;
+    if (!gap && !full) {
+        double pct = r->expected > 0 ? 100.0 * r->lost / r->expected : 0, w = r->span_ms / 2000.0;
+        c->loss += (pct - c->loss) * (w > 1 ? 1 : w);
+    }
+    if (!gap && !full && !c->trial) spares_note(c, r);
+
+    int route = r->down_ms >= AC_ROUTE_MS && r->down_ms * 2.5 >= up && up >= AC_ROUTE_MS && up < AC_ROUTE_BIG;
+    if (route && c->freeze_since < 0) c->freeze_since = now_ms;
+    if (!route && up < AC_QUEUE) c->freeze_since = -1;
+    /* A medium shared by both directions (LTE, Wi-Fi) also grows both ways under our own load: what arrives is then the
+     * link's whole speed and less than what is sent. That is no route. */
+    double sent = c->out.main_k + c->out.two_k;
+    int slower = r->link_k > 0 && r->link_k < c->est * 0.9 && c->link_last > 0 && c->link_last < c->est * 0.9;
+    int choked = !gap && (slower || (r->recv_k < sent * 0.75 && up >= AC_QUEUE_BAD && rising));
+    if (r->link_k > 0) c->link_last = r->link_k;
+    if (route && !choked && now_ms - c->freeze_since < AC_FREEZE_MAX) {
+        c->up_last = up;
+        c->out.why = AC_ROUTE;
+        c->calm_since = now_ms - c->hold;  /* not our doing: nothing to wait for afterwards */
+        return;
+    }
+    if (gap) {  /* an outage up to 1.5 s: the quality stays (owner 2026-12-11); its queue is let drain */
+        c->up_last = up;
+        c->settle_until = now_ms + 1000;
+        c->cut_up = 10000;
+        return;
+    }
+    link_note(c, r->link_k);
+    if (back) {  /* after a silence: what the link carried before, if the first frames say it still does */
+        set_est(c, c->link > 0 ? lower(c->before, c->link * AC_TARGET) : c->before * 0.5);
+        c->out.why = AC_BACK;
+    }
+
+    double goal = c->link > 0 ? c->link * AC_TARGET - c->lim.reserve_k : 0;
+    if (up >= AC_QUEUE) {
+        c->calm_since = now_ms;
+        int waits = now_ms < c->settle_until && up < c->cut_up + 50;
+        if (!waits && c->cut_open && up > c->cut_up * 0.7 && !rising && r->recv_k > sent * 0.8 && up < 150) {
+            /* The cut changed nothing and everything sent arrives: a longer route or somebody else's queue. */
+            c->up_off += up;
+            c->cut_open = 0;
+            set_est(c, c->cut_from);
+            c->out.why = AC_BACK;
+            up = 0;
+        } else if (!waits && !(falling && up < 400) && (rising || up >= AC_QUEUE_BAD)) {
+            /* What arrives while a queue stands IS the link's speed (for us, whoever else is on it). */
+            double drain = higher(0.5, 1.0 - up / 500.0);
+            double to = r->recv_k * 0.9 * drain - c->lim.reserve_k;
+            /* A neighbour that fills the queue itself (a TCP download) would push us to nothing: the frames still come as
+             * quickly as the link is, so about its half stays ours. A link that got slower says so by the same figure. */
+            if (r->link_k > 0) to = higher(to, r->link_k * 0.45);
+            if (to < c->est) failed_at(c, r->recv_k * 0.92, 0);
+            c->cut_up = up;
+            c->cut_open = 1;
+            cut(c, to, AC_DOWN_QUEUE);
+        }
+        c->up_last = up;
+        return;
+    }
+    c->up_last = up;
+    c->cut_open = 0;
+    if (c->up_off && up < 5 && r->up_ms < c->up_off) c->up_off = r->up_ms;
+    loss_trial(c, r);
+    if (c->trial || now_ms < c->settle_until) return;
+    if (goal > 0 && c->est > goal * 1.05) {  /* the link got slower, seen before a queue */
+        cut(c, goal, AC_DOWN_LINK);
+        return;
+    }
+
+    /* Up: to what was measured; under a rate that made a queue lately only by small steps. */
+    double dt = r->span_ms / 1000.0;
+    if (c->ceil > 0) {
+        int other = !c->by_loss && c->link > c->ceil_link * 1.4;  /* the link itself got faster */
+        if (now_ms - c->calm_since >= c->hold || other) c->ceil *= 1 + (other ? 1.0 : 0.08) * dt;
+        if (c->ceil > most(c) || (goal > 0 && c->ceil > goal * 1.3)) c->ceil = 0;
+    }
+    double top = most(c), was = c->est;
+    if (goal > 0) top = lower(top, goal);
+    if (c->ceil > 0) top = lower(top, c->ceil);
+    double speed = goal > 0 ? 1.0 : 0.15;  /* measured: twice in a second; no frame long enough: feeling the way */
+    int unsure = c->loss >= AC_LOSS_TRY && now_ms >= c->random_until;  /* losses, and it is not known yet of what */
+    if (c->est < top && !unsure) set_est(c, lower(top, c->est * (1 + speed * dt)));
+    c->before = c->est;
+    if (c->est >= most(c)) c->out.why = AC_TOP;
+    else if (c->est > was) c->out.why = AC_UP;
+    else c->out.why = AC_HOLD;
+
+    if (r->qp > 0) c->qp = c->qp > 0 ? c->qp + (r->qp - c->qp) * lower(1, dt) : r->qp;
+}
+
+/* The station's table (video_presets.FPS_FOR_KBPS): as many frames as this bitrate carries. */
+static int table_fps(double k) { return k < 200 ? 10 : k < 400 ? 15 : k < 4096 ? 30 : 60; }
+
+static int next_fps(int f, int way) {
+    static const int steps[] = {5, 10, 15, 20, 25, 30, 45, 60, 90, 120};
+    int n = (int)(sizeof steps / sizeof steps[0]);
+    if (way > 0) {
+        for (int i = 0; i < n; i++)
+            if (steps[i] > f) return steps[i];
+        return f;
+    }
+    for (int i = n - 1; i >= 0; i--)
+        if (steps[i] < f) return steps[i];
+    return f;
+}
+
+/* With the picture's coarseness known the table is only where it starts; without it, the table alone. */
+static int frames_for(ac_ctl *c, double k) {
+    int f = table_fps(k), now = c->out.fps;
+    if (now && f > now && table_fps(k / 1.15) <= now) f = now;  /* just over a step of the table: not yet */
+    if (c->qp > 0 && now) {
+        int want = c->qp > AC_QP_COARSE ? -1 : c->qp < AC_QP_FINE ? 1 : 0;
+        if (want != c->fps_qp) {
+            c->fps_qp = want;
+            c->qp_since = c->now;
+        }
+        f = now;
+        if (want && c->now - c->qp_since >= (want < 0 ? 2000 : 4000)) {
+            f = next_fps(now, want);
+            c->qp_since = c->now;
+        }
+    }
+    if (f < c->lim.low_f) f = c->lim.low_f;
+    return f > c->lim.high_f ? c->lim.high_f : f;
+}
+
+const ac_out *ac_tick(ac_ctl *c, int64_t now_ms) {
+    c->now = now_ms;
+    if (c->have && now_ms - c->heard >= AC_SILENT) {
+        c->est = least(c);
+        c->out.why = AC_NO_STATION;
+    }
+    int one, two, was = c->out.enc_k;
+    ac_split((int)c->est, &c->lim, &one, &two);
+    /* The spares' real share: a frame of few packets gets relatively more (uhagent.c vp_share). */
+    int f = c->out.fps ? c->out.fps : table_fps(one);
+    int k = one * 1000 / 8 / f / 1400 + 1, m = c->out.spares ? (k * c->out.spares + 99) / 100 : 0;
+    double share = lower(0.35, (double)m / (k + m));
+    int enc = (int)(one * (1 - share));
+    /* One raise a second, none for a trifle; down at once. */
+    int down = enc < was * 0.9 || c->out.main_k > c->lim.high_k || (enc < was && (c->out.why == AC_DOWN_QUEUE || c->out.why == AC_DOWN_LOSS));
+    int64_t since = now_ms - c->wrote;
+    int raise = (since >= AC_RAISE_EVERY && enc >= was * AC_RAISE_BIG) ||
+                (since >= AC_RAISE_SMALL && (enc >= was * AC_RAISE_LEAST || (one >= c->lim.high_k && enc > was)));
+    if (!was || down || raise) {
+        c->out.enc_k = enc;
+        c->out.main_k = one;
+        c->wrote = now_ms;
+        c->out.writes++;
+    }
+    if (!c->out.two_k || two < c->out.two_k * 0.95 || two >= c->out.two_k * AC_RAISE_LEAST ||
+        two == c->lim.high2_k || !two || c->out.two_k > c->lim.high2_k)
+        c->out.two_k = two;
+    int fps = frames_for(c, c->out.enc_k);
+    if (fps != c->out.fps) {
+        if (c->out.fps && now_ms - c->wrote) c->out.writes++;
+        c->out.fps = fps;
+    }
+    return &c->out;
+}
