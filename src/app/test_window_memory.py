@@ -115,7 +115,15 @@ for mode, seen in ((wm.FULL, V.FullScreen), (wm.MAXIMIZED, V.Maximized)):
     assert win.visibility() == V.Windowed
     win.close()
 print("ok", flush=True)
-import os; os._exit(0)
+import os
+if sys.platform == "win32":
+    # os._exit still runs every library's own farewell, and with two offscreen displays Qt's crashed in it now and then
+    # (0xC0000005 after «ok», CI 2026-12-25, job 160034018757; 4 of 20 here). Nothing is left to look at: end at once.
+    import ctypes
+    k = ctypes.windll.kernel32
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    k.TerminateProcess(ctypes.c_void_p(k.GetCurrentProcess()), 0)
+os._exit(0)
 """
 
 
