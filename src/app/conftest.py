@@ -62,6 +62,16 @@ def _no_automatic_gc_in_worker_threads():
     gc.enable()
 
 
+@pytest.fixture(autouse=True)
+def _automatic_gc_stays_off():
+    # A test that ends with a plain gc.enable() takes the protection above from every test after it: a runtime with a
+    # running timer can then be freed in a worker, and a later processEvents crashes (test_wireguard_hub, 2026-12-25).
+    yield
+    if gc.isenabled():
+        gc.disable()
+        pytest.fail("this test left Python's automatic garbage collection on: put it back as it was")
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _free_qt_objects_on_the_main_thread():
     # Qt objects a test file left in reference cycles are freed here, on the main thread. Otherwise Python collects them

@@ -284,6 +284,7 @@ def test_a_recorder_is_destroyed_on_the_screens_thread_only(tmp_path, monkeypatc
     monkeypatch.setattr(dvr_own, "_picker", own_encoder.Picker(None, names=["mpeg4"]))
     app()
     where = []
+    was = gc.isenabled()  # conftest keeps it off for the suite: put back as it was, never simply on
     gc.disable()  # a ring of references would be freed by any thread: none may be left
     try:
         for turn in range(12 if kind is dvr_own.OwnRecorderPipeline else 3):
@@ -306,5 +307,6 @@ def test_a_recorder_is_destroyed_on_the_screens_thread_only(tmp_path, monkeypatc
             del recorder
             assert until(lambda: len(where) == turn + 1), "never destroyed"  # noqa: B023
     finally:
-        gc.enable()
+        if was:
+            gc.enable()
     assert set(where) == {threading.get_ident()}
