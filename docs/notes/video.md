@@ -2,6 +2,13 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- QT'S RECORDER CAN CRASH THE PROCESS (CI 2026-12-24, Linux, job 159766229047: `test_dvr_recording_qt.py::
+  test_without_sound_the_file_has_no_sound_track[qt]` ended with −11 right after «Recording new media with muxer MP4»; the log has
+  no stack, the cause is NOT found). It is still a way the station records, on Windows too, but only the spare one:
+  `DvrRuntime._fall_back` starts `QtRecorderPipeline` in the middle of a record when the station's own encoder (`dvr_own`,
+  the default since #921) fails, hangs or is too slow; a full or vanished disk does not lead there. It runs inside the station's
+  process, so such a crash would end the station and with it the controls in flight. NOT seen on Windows (another encoder there:
+  Media Foundation). For the audit of 2.1.53: the spare way in a process of its own, or the own encoder once more with software.
 - BENCH 2.1.52, three finds (for 2.1.53; checked off screen only, NOT on the station):
   · The small main video (swapped) has its own black backdrop: the big thermal picture showed through its bars (`mainSmallBackdrop`).
   · «камера на зв’язку: виберіть «…»» only when the camera really answered after the loss (`answerAge` = when its answer came, not

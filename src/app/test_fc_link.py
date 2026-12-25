@@ -1142,9 +1142,12 @@ class ParamAgent(FakeAgent):
 def test_ardupilots_parameters_are_read_through_the_agent(tmp_path):
     """Audit 2.1.37 Є: ArduPilot's ARM switch, rudder arming and battery limits only «went by» before; now the station
     reads them (8 a second through the agent, the whole list, then again a minute later). MSP drones: never."""
+    from fc_failsafe import ACTION_PARAMS
     from fc_switches import MAV_PARAM_NAMES
 
     rt = fl.FcLinkRuntime(Devices(), Connections(), lambda host: None, tmp_path / "fc.json", run_async=False)
+    said = type("Mavlink", (), {"telemetry": {"armed": False}, "configure": lambda *a, **k: None})()
+    rt._mavlink = said
     agent = ParamAgent()
     rt.use_agent(agent)
     set_found(rt, "/dev/ttyS2", 115200, "MAVLink")
@@ -1158,6 +1161,12 @@ def test_ardupilots_parameters_are_read_through_the_agent(tmp_path):
     assert all(MAV_PARAM_NAMES[i].endswith("_OPTION") for i in asked[:16]), "which switch is ARM comes first"
     rt._ask_params()
     assert len(agent.params) == 6, "the whole list read: a pause"
+    for armed in (True, None):
+        said.telemetry, agent.params, rt._param_rest = {"armed": armed}, [], 0
+        for _ in range(6):
+            rt._ask_params()
+        names = [MAV_PARAM_NAMES[i] for batch in agent.params for i in batch]
+        assert set(MAV_PARAM_NAMES) - set(names) == set(ACTION_PARAMS), "what is only text waits for «disarmed»"
     rt.setExternal(True)
     assert not rt._params.isActive(), "a configurator talks to the controller: no questions of ours"
     rt.setActive(False)

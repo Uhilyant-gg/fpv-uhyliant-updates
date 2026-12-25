@@ -512,7 +512,7 @@ Item {
       objectName: "agentFailsafeText"
       text: root.hasAgent && cameraAgent.failsafe === "hold"
           ? "Дрон летить з останнім положенням стіків увесь цей час, потім спрацює захист польотника. У режимі без вирівнювання (наприклад, ACRO) нахилений стік крутитиме дрон далі."
-          : "Спрацює захист польотника: те, що в ньому налаштовано."
+          : (root.hasAgent ? cameraAgent.failsafeDoes : "")
      }
      Note { objectName: "agentHoldNote"; visible: holdField.visible && text !== ""; text: root.hasAgent ? cameraAgent.holdNote : "" }
      // Messages: a refusal must be seen.

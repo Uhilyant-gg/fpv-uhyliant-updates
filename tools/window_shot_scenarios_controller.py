@@ -155,6 +155,7 @@ def controller():
                     "holdMin": 1.0,
                     "holdMax": 600.0,
                     "holdNote": "",
+                    "failsafeDoes": "Спрацює захист польотника: те, що в ньому налаштовано.",
                     "holdDefault": 3.0,
                     "message": "",
                     "enabled": True,

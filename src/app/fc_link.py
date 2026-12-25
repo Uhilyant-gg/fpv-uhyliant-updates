@@ -41,6 +41,7 @@ from rate_log import RateLog
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from crsf_runtime import crc8_dvb_s2
+from fc_failsafe import ACTION_PARAMS
 from fc_switches import MAV_PARAM_NAMES
 import fc_advice
 from msp_runtime import MSP_FC_VARIANT, MspParser, build_request, poll_command
@@ -1571,12 +1572,16 @@ class FcLinkRuntime(QObject):
             return
         if not self._via_agent or self._external:
             return
-        batch = list(PARAM_ORDER[self._param_index : self._param_index + PARAM_BATCH])
+        slot = PARAM_ORDER[self._param_index : self._param_index + PARAM_BATCH]
+        # What it does without a signal is only text in the «Пульт»: asked while the controller says «disarmed».
+        ground = (getattr(self._mavlink, "telemetry", None) or {}).get("armed") is False
+        batch = [i for i in slot if ground or MAV_PARAM_NAMES[i] not in ACTION_PARAMS]
         try:
-            self._agent.fc_ask_params(batch)
+            if batch:
+                self._agent.fc_ask_params(batch)
         except Exception:  # noqa: BLE001
             pass
-        self._param_index += len(batch)
+        self._param_index += len(slot)
         if self._param_index >= len(PARAM_ORDER):
             self._param_index = 0
             self._param_sweeps += 1
