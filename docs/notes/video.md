@@ -2,6 +2,19 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- EVERY RECORD IN THE HELPER PROCESS, THE ENCODER'S TRIAL TOO (draft 2026-12-25; NOT MEASURED at 1080p, NOT on the drone, NOT planned
+  for 2.1.54). Until this is merged the first recorder's encoder (NVENC, AMF, Media Foundation) runs inside the station, and a driver's
+  crash there ends the controls. In the draft (`dvr_first.py`, `OWN_RECORDER = False`; True = the encoder in the station again):
+  · One helper stands ready while the camera's picture comes: libraries loaded, encoders tried at the picture's size, the graphics
+    card first (`own_encoder.Picker`, now run in the helper). REC takes it; the next one is made after the record.
+  · What the trials gave is kept in the station. A crash in a trial: that encoder is written into `recorder-encoders.json` and not
+    tried again; a hang: not before the next start; a helper somebody killed says nothing about the encoder.
+  · The first helper fails: the spare recorder, as in the entry below.
+  · Priority: the station's class in flight («above normal»), its encoding thread «below normal», so behind the station's threads and
+    before other programs. Meant for the busy PC, where the ordinary class left out up to half of the pictures; NOT PROVEN.
+  · The station alone killed: the helper closes the file, it is whole at once. A power cut: as before, mended at the next start.
+  To measure on a quiet PC with the station closed: `tools/bench_recorders.py` (both ways by turns; `--fps 30|60`,
+  `--busy 12`, `--ways own,first,first-normal`). Not as good as `dvr_own` = `OWN_RECORDER` goes back to True.
 - THE SPARE RECORDER RUNS IN A PROCESS OF ITS OWN, QT'S RECORDER IS GONE (2026-12-25, for 2.1.54; NOT flown, NOT on the drone).
   Up to 2.1.53 a record whose encoder failed went on in Qt's recorder inside the station, and that one can crash its process
   (CI job 159766229047, exit −11; «The crash» below): the end of the controls. Now (`dvr_spare.py` in the station, `recorder_helper.py` in the helper):
