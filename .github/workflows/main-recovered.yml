@@ -1,0 +1,19 @@
+name: Main is green again
+# Pull requests are not merged while main is red (verify.yml, «Main is green»). When main's verify turns green, those that
+# waited only for that are checked again by themselves (tools/ci/pr_gate.py rerun-waiting).
+on:
+  workflow_run:
+    workflows: [verify-update-repository]
+    types: [completed]
+    branches: [main]
+permissions: {contents: read, actions: write, pull-requests: read}
+concurrency: {group: main-recovered, cancel-in-progress: false}
+jobs:
+  rerun-waiting:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+        run: python3 tools/ci/pr_gate.py rerun-waiting

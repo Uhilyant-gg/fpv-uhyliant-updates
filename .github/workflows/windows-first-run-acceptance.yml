@@ -2,6 +2,7 @@ name: Windows first-run acceptance
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'src/app/**'
       - 'src/requirements.txt'
@@ -26,6 +27,7 @@ permissions:
   contents: read
 jobs:
   packaged-first-run:
+    if: ${{ !github.event.pull_request.draft }}  # a draft waits for «Ready for review», as in verify.yml
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
