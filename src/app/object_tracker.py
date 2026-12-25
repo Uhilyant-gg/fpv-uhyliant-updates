@@ -20,6 +20,13 @@ TargetTracker runs both from the click and shows the ground tracker's place unti
 somewhere else than the ground it was clicked on (or the ground tracker has lost it while the object's look held all
 along): from then on the object leads. Still ground stays with the ground tracker, exactly as before.
 
+A small object's look is mostly the ground around it, and ground looks like other ground (stones, the stripes of a
+crossing): the look alone stays behind or jumps to a neighbour. Moves says what MOVES over the ground near the object
+(the picture now against the same ground some frames ago). It is a judge only, never added to the scores: among
+places that look alike the one that moves is the object; a look in doubt is put onto the moving place where the object
+should be; a look standing on ground that no more looks like the click goes to the moving place that does. A sure,
+distinct look that itself travels is never overruled (the edge of a big object moves too).
+
 No Qt, no threads: zone_tracker.ZoneTrackerRuntime's own thread drives it, as it drove ZoneTracker.
 """
 
@@ -70,12 +77,16 @@ PAUSE = 3  # frames in a row its look may be unsure without the way starting ane
 # What moves against the ground (Moves) is a judge only: it is never added to the scores the object is followed by.
 MOVES = 0.5  # the look at the click is looked for among the places that move: this is what moving adds there (0: off) …
 MOVES_LOOK = 0.25  # … when it looks at least this much like the object at the click
-WENT_WAY = 1.0
-WENT_FRAMES = 4
 MOVES_SURE = 0.5  # a place that moves at least this much (0..1) moves
+# The moving place overrules the look now only when that look is in doubt (unsure, or just jumped) and the moving
+# place is where the object should be, or when the look STANDS on the ground:
+STANDS_FRAMES = 4  # … its last places, this many frames in a row, show no motion …
+STANDS_WAY = 1.0  # … and lie within this (working px) on the ground, on a place that no more looks like the click
 MOVES_CLICK = 90  # frames after the click its picture is compared with too (where the object WAS is known)
 MOVES_GROW = 0.5  # working px a frame the nearness grows by while it is not seen
-MOVES_NEAR = 2.0  # … counted this many of its sizes around where it should be (σ): what moves farther off is another thing
+MOVES_NEAR = (
+    2.0  # … counted this many of its sizes around where it should be (σ): what moves farther off is another thing
+)
 MOVES_FULL = 0.25  # … in full when the change there is this part of the object's own contrast
 MOVES_FLOOR = 3.0  # … above this many times what changes all around (the ground not laid exactly onto itself)
 MOVES_NOISE = 1.0  # … and above this (0..255): the picture's own noise
@@ -376,7 +387,7 @@ class ObjectTracker:
         self.look = None  # its look now
         self.moves.reset()
         self.moves.fresh = True
-        self._way = []  # where the look now was found the last frames, laid onto the ground
+        self._way = []  # where the look now was found the last frames, laid onto the ground, and how much it moved there
         self._over = (0.0, 0.0)  # how the ground went since (pixels of the frame)
         self.in_motion = 0.0  # how much the place it was found at moves against the ground (0..1)
         self.first = None  # its look at the click
@@ -474,7 +485,9 @@ class ObjectTracker:
             changed = self.moves.see(picture, cx - n * step / 2, cy - n * step / 2, step, moved, (r, self.look.n))
             if changed is not None:
                 shape = (zt._fast_len(n), zt._fast_len(n))
-                e = np.fft.irfft2(np.fft.rfft2(changed, shape) * self.look._kernels(shape)[1], shape)[: 2 * r + 1, : 2 * r + 1]
+                e = np.fft.irfft2(np.fft.rfft2(changed, shape) * self.look._kernels(shape)[1], shape)[
+                    : 2 * r + 1, : 2 * r + 1
+                ]
                 floor = max(MOVES_FLOOR * float(np.median(e)), MOVES_NOISE)
                 full = MOVES_FULL * max(self.first.contrast, FLAT)
                 m = np.clip((e - floor) / full, 0.0, 1.0)
@@ -572,16 +585,16 @@ class ObjectTracker:
             tied = best < GOOD or distinct < DISTINCT
             # … or it stands on the ground, on a place that no more looks like the object at the click
             stands = (
-                len(self._way) >= WENT_FRAMES
-                and math.hypot(x - self._over[0] - self._way[0][0], y - self._over[1] - self._way[0][1]) <= WENT_WAY * k
+                len(self._way) >= STANDS_FRAMES
+                and math.hypot(x - self._over[0] - self._way[0][0], y - self._over[1] - self._way[0][1])
+                <= STANDS_WAY * k
                 and plain_now < MOVES_LOOK
                 and all(m is not None and m < MOVES_SURE for _, _, m in self._way)
             )
             # … or it has just jumped, unlike how it has been going (onto another thing that looks the same)
-            jumped = (
-                math.hypot(x - self.pos[0] - moved[0] * k - self.rel[0], y - self.pos[1] - moved[1] * k - self.rel[1])
-                > JUMP * k + math.hypot(*self.rel)
-            )
+            jumped = math.hypot(
+                x - self.pos[0] - moved[0] * k - self.rel[0], y - self.pos[1] - moved[1] * k - self.rel[1]
+            ) > JUMP * k + math.hypot(*self.rel)
             went = (
                 wbest >= GOOD
                 and wdistinct >= DISTINCT
@@ -590,7 +603,9 @@ class ObjectTracker:
                 and self.left
                 and m_now <= 0.5 * wm
                 and (stands or ((tied or jumped) and math.hypot(wx - gx, wy - gy) <= JUMP * k + math.hypot(*self.rel)))
-                and (wplain >= plain_now or plain_now < GOOD)  # (the object at the click is not surely where the look is)
+                and (
+                    wplain >= plain_now or plain_now < GOOD
+                )  # (the object at the click is not surely where the look is)
                 and math.hypot(wx - x, wy - y) > ANCHOR * self.look.n * self.step
             )
         # the look now is renewed on what is under it: when the object walks off slowly it stays on the ground, which
@@ -615,7 +630,8 @@ class ObjectTracker:
             return self._coast(gx, gy)
         old = self.pos
         self.pos = (x, y)
-        self._way = ([] if went else self._way[-WENT_FRAMES + 1 :]) + [(x - self._over[0], y - self._over[1], self._went[6] if self._went is not None else None)]
+        here = (x - self._over[0], y - self._over[1], self._went[6] if self._went is not None else None)
+        self._way = ([] if went else self._way[-STANDS_FRAMES + 1 :]) + [here]
         self._at_edge = not (EDGE * w <= x <= (1 - EDGE) * w and EDGE * h <= y <= (1 - EDGE) * h)
         self.weak = 0
         self._lost_for = 0

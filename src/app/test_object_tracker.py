@@ -45,9 +45,9 @@ def _small(full):
     return full.reshape(h // K, K, w // K, K).mean((1, 3))
 
 
-def _drive(steps, size=3.0, speed=(0.6, 0.25), pan=(0.0, 0.0), hidden=(), tracker=None, noise=1.5):
+def _drive(steps, size=3.0, speed=(0.6, 0.25), pan=(0.0, 0.0), hidden=(), tracker=None, noise=1.5, ground=None):
     """A thing drives over the ground while the camera pans: the tracker's error against the thing, working px."""
-    ground = _ground(seed=3)
+    ground = _ground(seed=3) if ground is None else ground
     rng = np.random.default_rng(4)
     tracker = tracker or ot.TargetTracker()
     cx, cy = 600.0, 600.0
@@ -160,6 +160,59 @@ def test_the_look_matches_itself_and_tells_another_place():
     assert look.score(picture[0:20, 0:20]) < 0.5
     flat = ot.Look(np.full((20, 20), 90.0))
     assert flat.contrast < ot.FLAT
+
+
+def _look_alikes(size, gap, side, count=14):
+    """The ground with still things that look like the one driving, in a row beside its way (the stripes of a
+    crossing, parked cars, stones): every `gap` px, `side` px off its way."""
+    ground = _ground(seed=3).copy()
+    ys, xs = np.mgrid[0 : ground.shape[0], 0 : ground.shape[1]]
+    for j in range(count):
+        x, y = 609.0 + gap * j, 596.0 + side + 0.4 * gap * j
+        ground[(np.abs(xs + 0.5 - x) <= size / 2) & (np.abs(ys + 0.5 - y) <= size / 2)] = 235.0
+        ground[(np.abs(xs + 0.5 - x) <= size / 5) & (np.abs(ys + 0.5 - y) <= size / 5)] = 165.0
+    return ground
+
+
+def test_among_still_things_that_look_alike_the_one_that_moves_is_followed(monkeypatch):
+    # its look alone cannot tell it from its neighbours; that it MOVES over the ground can (a walker passing stones,
+    # a small car along the stripes of a crossing)
+    for size, speed, gap, side, steps in ((3.0, (0.3, 0.12), 6.0, 3.5, 200), (2.0, (0.85, 0.34), 5.0, 3.0, 90)):
+        tracker, errors, lost = _drive(steps, size=size, speed=speed, ground=_look_alikes(size, gap, side))
+        assert tracker.moving, (size, speed)
+        assert max(errors[60:]) < 1.5, (size, speed, max(errors[60:]))
+        assert not any(lost)
+    monkeypatch.setattr(ot, "MOVES", 0.0)
+    tracker, errors, _ = _drive(200, size=3.0, speed=(0.3, 0.12), ground=_look_alikes(3.0, 6.0, 3.5))
+    assert errors[-1] > 30, "without what moves the mark stays behind among the look-alikes"
+    assert not tracker.obj.moves.past, "switched off, nothing of it is even counted"
+
+
+def _pictures(steps, thing=False, pan=(1, 0), side=40):
+    """What ObjectTracker hands to Moves: the picture around the object every frame while the camera pans over the
+    ground, a 5-px thing driving through it or not. (picture, its corner in the frame, the thing's middle in it)."""
+    ground = _ground(seed=5)
+    for i in range(steps):
+        x0, y0 = 500 + pan[0] * i, 500 + pan[1] * i
+        picture = ground[y0 : y0 + side, x0 : x0 + side].copy()
+        at = None
+        if thing:
+            at = (10 + i // 2, 20)  # half as fast as the ground: it moves in the picture and over the ground
+            picture[at[1] - 2 : at[1] + 3, at[0] - 2 : at[0] + 3] = 240.0
+        yield picture, at
+
+
+def test_still_ground_shows_no_motion_and_a_thing_driving_over_it_does():
+    still, moving = ot.Moves(), ot.Moves()
+    for picture, _ in _pictures(30):
+        # the picture's corner stays where it is in the frame; the ground under it went (-1, 0) a frame
+        changed = still.see(picture, 100.0, 100.0, 1.0, (-1.0, 0.0), (16, 8))
+    assert changed is not None and float(changed.max()) < 3.0, "the ground laid onto itself changes nothing"
+    for picture, at in _pictures(30, thing=True):
+        changed = moving.see(picture, 100.0, 100.0, 1.0, (-1.0, 0.0), (16, 8))
+    there = changed[at[1] - 2 : at[1] + 3, at[0] - 2 : at[0] + 3]
+    assert float(there.mean()) > 30.0, "where the thing is now is not what the ground there was"
+    assert float(np.median(changed)) < 1.0, "… and the ground all around is"
 
 
 class _GroundOnly(zt.ZoneTracker):

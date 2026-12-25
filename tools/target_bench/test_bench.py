@@ -79,6 +79,39 @@ def test_every_moving_kind_makes_a_scene_and_hidden_ones_hide():
     assert any(seen) and not all(seen)
 
 
+def test_the_view_at_the_cameras_own_width_shows_the_same_scene_with_more_pixels():
+    # --width 1280: a pedestrian and a small object are measured as the camera shows them (owner 2026-12-25)
+    still = np.ascontiguousarray(np.kron(_still(), np.ones((2, 2, 1))), dtype=np.float32)
+    target = (640.0, 360.0)
+    try:
+        pictures = {}
+        for width in (640, 1280):
+            scenes.set_view(width)
+            assert (scenes.W, scenes.H) == (width, width * 9 // 16)
+            motion, mover, centre = scenes.moving_scene(still, "m-mid", target, seed=3)
+            frame, view = scenes.render(still, centre(2.0), motion, 2.0, np.random.default_rng(1), mover=mover)
+            assert frame.shape[:2] == (scenes.H, scenes.W)
+            x, y = scenes.project(mover.at(2.0)[:2], view)
+            pictures[width] = (frame.astype(float).mean(2), x / width, y / scenes.H)
+        (small, sx, sy), (big, bx, by) = pictures[640], pictures[1280]
+        assert abs(sx - bx) < 0.01 and abs(sy - by) < 0.01, "the object is at the same place of the picture"
+        halved = big.reshape(360, 2, 640, 2).mean((1, 3))
+        assert np.abs(halved - small).mean() < 6, "the same picture, twice the pixels"
+    finally:
+        scenes.set_view(640)
+
+
+def test_a_person_is_an_upright_figure_whose_picture_changes_with_every_step():
+    still = _still()
+    motion, mover, centre = scenes.moving_scene(still, "m-person-near", (320.0, 180.0), seed=1)
+    assert mover.person
+    x0, y0, _ = mover.at(0.0)
+    x1, y1, _ = mover.at(4.0)
+    assert 0.5 < np.hypot(x1 - x0, y1 - y0) / mover.length / 4 < 1.5, "it walks about its own height a second"
+    one, two = mover._person(0.5, 1.0), mover._person(0.5 + np.pi / 2, 1.0)
+    assert any(np.abs(np.asarray(a, float) - np.asarray(b, float)).max() > 0 for a, b in zip(one, two)), "its legs swing"
+
+
 def test_hit_counts_the_mark_on_the_object_itself():
     # a big object: the mark 4 % of the width off its middle is still on it (size 10 %), on a small one it is not
     truth = [(scenes.W / 2, scenes.H / 2)] * 20
