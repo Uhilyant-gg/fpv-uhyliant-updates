@@ -2,6 +2,10 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- TESTS NEVER TOUCH THE PILOT'S FOLDERS EITHER (2026-12-25): with `UH_TEST_DATA` set (`real_data_guard.start`) the station takes
+  Documents, Videos (`app_paths.user_folder`) and the pilot's settings (`app_paths.settings`, Windows' registry otherwise) from the
+  test's temporary folder; the guard refuses «FPV Uhyliant» in the real Documents and Videos. New code asks `app_paths`, never
+  `QStandardPaths` or `QSettings(organization, …)` itself. The registry itself is not guarded (Qt is not seen by the audit hook).
 - CAMERA HANG (`mi_sys`): BENCH CHECK (2026-12-22, NOT done; firmware fpv-uhyliant-firmware#82; props off, disarmed, a fan on the
   camera). The port must close many times while the main video plays. On the camera, in a loop: `/api/v1/zone?enabled=1`, then
   `/api/v1/zone?x=5120&y=4300`, 1 s, `/api/v1/zone?enabled=0`, 1 s (put `enabled` back as it was at the end). First 2.1.47, at

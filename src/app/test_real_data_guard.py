@@ -106,6 +106,42 @@ def test_the_whole_station_started_by_a_test_keeps_the_settings_of_its_windows_e
     assert path.endswith("flight-map.ini") and "qttest" in path, child.stdout + child.stderr
 
 
+def test_the_folders_and_settings_of_the_pilot_are_elsewhere_in_a_test(tmp_path):
+    """2026-12-25: three empty flights in the owner's «Документи → Чорна скринька», written by tests that start the whole
+    station: Qt says where Documents and Videos are, and the pilot's settings are in Windows' registry."""
+    code = """if True:
+        import app_paths, data_transfer, dvr, dvr_runtime, flight_log
+        print(flight_log.system_default_folder())
+        print(dvr_runtime.system_default_folder())
+        print(dvr.default_recordings_folder())
+        print(data_transfer.documents_folder())
+        settings = app_paths.settings()
+        settings.setValue("x", 1)
+        settings.sync()
+        print(settings.fileName())
+    """
+    env = dict(os.environ, UH_TEST_DATA=str(tmp_path), PYTHONUTF8="1")
+    child = subprocess.run([sys.executable, "-c", code], cwd=HERE, env=env, capture_output=True, encoding="utf-8")
+    paths = child.stdout.split("\n")[:5]
+    assert len(paths) == 5 and child.returncode == 0, child.stderr
+    for path in paths:
+        assert os.path.normcase(os.path.abspath(path)).startswith(os.path.normcase(str(tmp_path))), path
+
+
+def test_the_pilots_own_folders_are_guarded_too(tmp_path, monkeypatch):
+    names = [os.path.basename(path) for path in guard._pilots]
+    assert len(names) == 2 and all(name == os.path.normcase(guard.PILOT_NAME) for name in names)
+    assert all(os.path.isabs(path) and "%" not in path for path in guard._pilots)
+    pilots = tmp_path / "Documents" / guard.PILOT_NAME
+    monkeypatch.setattr(guard, "_pilots", (os.path.normcase(str(pilots)),))
+    for touch in (lambda: (pilots / "a").mkdir(parents=True), lambda: open(pilots / "a"), lambda: os.listdir(pilots)):
+        with pytest.raises(PermissionError):
+            touch()
+        with pytest.raises(AssertionError, match="real data"):
+            guard.check()
+    assert not (tmp_path / "Documents").exists()
+
+
 def test_another_account_of_a_registry_elsewhere_keeps_its_files_there(tmp_path):
     """The cause of the stray folders: only the active account's file followed the registry's folder."""
     from account import AccountRuntime
