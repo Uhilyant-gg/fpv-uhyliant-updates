@@ -245,7 +245,7 @@ def test_leaving_says_what_happens_to_a_drone_this_radio_steers(tmp_path):
     actions.channels[4] = 1000
     agent._ask_status()
     telemetry.telemetry = {"armed": True, "fcSwitches": AUX1}
-    assert agent.enabled and "спрацює failsafe польотника" in agent.leaveWarning
+    assert agent.enabled and "спрацює фейлсейв дрона" in agent.leaveWarning
     agent._running_fs = "hold"
     agent.setHoldSeconds(2.5)
     agent._status_at = time.monotonic() - ca.ANSWER_MAX_AGE - 1
@@ -298,7 +298,7 @@ def test_the_message_line_says_it_with_an_event_and_a_black_box_note(tmp_path):
     notice.tick()
     agent.off = off
     notice.tick()
-    assert "втрачено" in notice.message["text"], "a real loss is never covered"
+    assert "Немає відповіді від камери" in notice.message["text"], "a real loss is never covered"
     agent.health = ("off", "")
     for _ in range(3):
         notice.tick()
@@ -318,5 +318,7 @@ def test_an_arm_switch_still_held_after_the_ban_is_over_is_told(tmp_path):
     hold.holding, reason[0] = True, "відео втрачено"
     assert agent.controlOff == {}, "while the ban stands, its own message tells it"
     reason[0] = ""
+    assert agent.controlOff == {}, "no frame since the ban is gone: whether the switch is up is not known (2.1.53, F3)"
+    hold.apply([1500, 1500, 1000, 1500, 2000], False, AUX1)
     off = agent.controlOff
     assert (off["key"], off["level"]) == ("held", "warn") and "ARM" in off["text"], off

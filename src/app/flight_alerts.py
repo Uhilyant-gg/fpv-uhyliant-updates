@@ -42,7 +42,7 @@ SWITCHES = (
     ("showCellVoltage", "Низька напруга на банку"),
     ("showTelemetry", "Дані польотника втрачені або застарілі"),
     ("showFarFromHome", "Далеко від дому"),
-    ("showFailsafe", "Failsafe і повернення додому"),
+    ("showFailsafe", "Фейлсейв дрона і повернення додому"),
     ("showDisarmed", "Мотори вимкнено в польоті"),
     ("showCameraHot", "Камера перегрівається"),
     ("showLink", "Зв’язок і відео (жовті попередження)"),
@@ -212,7 +212,7 @@ def _telemetry_alerts(telemetry, limits, session) -> list[dict[str, str]]:
 
     mode = str(telemetry.get("flightMode") or "").strip().upper()
     if mode in FAILSAFE_MODES:
-        alerts.append({"code": "failsafe", "level": "critical", "text": f"Failsafe польотника ({mode})"})
+        alerts.append({"code": "failsafe", "level": "critical", "text": f"Фейлсейв дрона ({mode})"})
     elif mode in RETURN_MODES:
         alerts.append({"code": "return-home", "level": "critical", "text": "Дрон повертається додому"})
 
@@ -349,7 +349,7 @@ def unavailable(telemetry: Mapping[str, Any] | None, seen: Mapping[str, Any] | N
     seen = seen or {}
     notes = {}
     if not (seen.get("modeSeen") or str(telemetry.get("flightMode") or "").strip()):
-        notes["showFailsafe"] = "цей польотник не передає станції режим польоту: про failsafe вона не дізнається"
+        notes["showFailsafe"] = "цей польотник не передає станції режим польоту: про фейлсейв дрона вона не дізнається"
     position = _number(telemetry.get("homeDistance")) is not None or _number(telemetry.get("latitude")) is not None
     if not (seen.get("positionSeen") or position):
         notes["showFarFromHome"] = "позиції дрона ще немає (GPS без фіксу або його немає): відстань не рахується"

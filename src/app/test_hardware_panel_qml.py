@@ -225,6 +225,14 @@ for cell in (3.47, 3.2):
 hw.setProperty('telemetry', dict(tele, armed=True, cellVoltage=3.2)); app.processEvents()
 assert find('hardwareTopText').property('text').startswith('Є несправність · батарея')
 hw.setProperty('telemetry', tele); app.processEvents()
+# An old «the video service does not run» never outvotes the picture on the screen (bench 2.1.53, F1).
+good_features = {'health': {'videoService': True, 'tempC': 61, 'cpuBusy': 30}, 'usb': {}}
+emit('cameraFeatures', features=dict(good_features, health={'videoService': False, 'tempC': 61, 'cpuBusy': 30}))
+assert 'відеосервіс' not in find('hardwareTopText').property('text'), find('hardwareTopText').property('text')
+playing = hw.property('video')
+hw.setProperty('video', {'streamId': 's1', 'state': 'connecting'}); app.processEvents()
+assert find('hardwareTopText').property('text') == 'Є несправність · відеосервіс камери впав', find('hardwareTopText').property('text')
+hw.setProperty('video', playing); emit('cameraFeatures', features=good_features)
 # The ARM switch was up before «▶» (bench 2.1.45, bug 2): the drone does not listen to a radio that is itself fine.
 from camera_agent_wire import CONTROL_ARM_UP
 emit('controllerRuntime', health='ready', summary='Пульт готовий', absent=False)
@@ -243,7 +251,7 @@ assert find('hardwareSummary').property('text') == hole['todo'], find('hardwareS
 if os.environ.get('UH_SHOT_FAILSAFE'):
     win.grabWindow().save(os.environ['UH_SHOT_FAILSAFE'])
 emit('cameraAgent', controlOff=fc_failsafe.line(fc_failsafe.UNKNOWN))
-assert find('hardwareTopText').property('text') == 'Летіти можна · failsafe не перевірено', find('hardwareTopText').property('text')
+assert find('hardwareTopText').property('text') == 'Летіти можна · перевірте фейлсейв дрона', find('hardwareTopText').property('text')
 # Which switch is ARM is not known yet (bench 2.1.46, bug 1): no green over controls that are off, and no alarm.
 from camera_agent_wire import CONTROL_MAP_WAIT
 emit('cameraAgent', controlOff=dict(CONTROL_MAP_WAIT))

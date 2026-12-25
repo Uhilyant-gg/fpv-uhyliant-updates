@@ -1157,16 +1157,12 @@ def test_ardupilots_parameters_are_read_through_the_agent(tmp_path):
     for _ in range(6):
         rt._ask_params()
     asked = [i for batch in agent.params for i in batch]
-    assert sorted(asked) == list(range(len(MAV_PARAM_NAMES))) and all(len(b) <= 8 for b in agent.params)
+    # what a vehicle does without a signal is not named any more: not asked (owner 2026-12-25)
+    assert {MAV_PARAM_NAMES[i] for i in asked} == set(MAV_PARAM_NAMES) - set(ACTION_PARAMS)
+    assert len(asked) == len(set(asked)) and all(len(b) <= 8 for b in agent.params)
     assert all(MAV_PARAM_NAMES[i].endswith("_OPTION") for i in asked[:16]), "which switch is ARM comes first"
     rt._ask_params()
     assert len(agent.params) == 6, "the whole list read: a pause"
-    for armed in (True, None):
-        said.telemetry, agent.params, rt._param_rest = {"armed": armed}, [], 0
-        for _ in range(6):
-            rt._ask_params()
-        names = [MAV_PARAM_NAMES[i] for batch in agent.params for i in batch]
-        assert set(MAV_PARAM_NAMES) - set(names) == set(ACTION_PARAMS), "what is only text waits for «disarmed»"
     rt.setExternal(True)
     assert not rt._params.isActive(), "a configurator talks to the controller: no questions of ours"
     rt.setActive(False)
