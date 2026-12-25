@@ -1,0 +1,218 @@
+# «Зона», target lock («Супровід об’єкта», before «Захват цілі»), zoom window
+
+Out of `video.md` verbatim (2026-12-25). Newest first; where two entries disagree, the newer one counts.
+
+- «СУПРОВІД ОБ’ЄКТА» = THE TARGET FUNCTION FOLLOWS MOVING OBJECTS (owner 2026-12-25: new name for «Захват цілі», «має
+  вести рухомі об’єкти»; for 2.1.54; NOT released, NOT verified on the drone or on the station's live video). RENAME: every
+  user-visible «Захват цілі» / «захват» / «ціль» of the function → «Супровід об’єкта» / «супровід» / «об’єкт» (tile and
+  ⚙ in StreamsSidebar.qml, HotkeyList.qml «Відео і супровід», Main.qml, TargetZoom.qml, controller_actions.py, target_look.py
+  mode «Вести об’єкт», camera_zone.py info, HardwarePanel.qml); identifiers and the changelog history are as they were;
+  «карта захоплення» (capture card) untouched. Line for the release's changelog.json: «„Захват цілі“ тепер „Супровід
+  об’єкта“: станція веде об’єкт, на який ви клікнули, також коли він сам рухається (машина, людина), а не лише місце на
+  землі. Загублений об’єкт шукає вздовж його руху, у кількох розмірах і поворотах.»
+  HOW (option «В», no new setting or button): object_tracker.TargetTracker inside ZoneTrackerRuntime (same thread rules:
+  only the tracker's thread touches it; offer() now hands the frame's own luma — a no-copy view of the Y plane — with
+  every frame). It runs the ground tracker (zone_tracker.ZoneTracker, unchanged for still ground) and beside it an
+  object-sized look taken on the frame's own pixels (thing_size: the smallest blob under the click; Gaussian-weighted
+  NCC; prediction = the ground's motion + the object's own; the look renewed in sure frames and anchored to the look at
+  the click; hidden = goes on as it moved up to COAST frames, then «шукаю…» and a search along its way at several
+  sizes). The station takes the object's place once its look is surely away from the ground point (or the ground
+  tracker lost it while the object's look held). ZoneTracker._find_again: each search that does not find the target as
+  it was lost also tries one of FIND_TRIES (bigger, smaller, turned ±0.22 rad) and then retakes the look.
+  BENCH (tools/target_bench, README_UA.md; before = `was`, origin/main's tracker; after = `obj`): real footage with a
+  moving car and a moving drone (two CC BY 3.0 Commons clips, 9 hand-marked segments, `real_clips.json`, found on the
+  owner's word «відео знайди в інтернеті, там має рухатися дрон і рухатися об’єкт»): on the object 73 → 95 %, lost
+  31 → 0 %. Made-up moving scenes (14 kinds × 4 stills, known truth): on the object 9 → 56 %, lost 9 → 9 %.
+  Still ground (56 scenes = 7 kinds × 8 stills): on target 85 → 90 %, lost 9 → 6 %, no scene worse (roll 56 → 75 %,
+  vibration 88 → 95 %, approach 74 → 82 %); hover: the mark a little livelier (window shake 0.8 → 1.7 %). Cost a
+  frame (median, the bench PC while other cores drew scenes): moving 3.6 → 4.1 ms, still 3.0 → 3.9 ms, p95 6.6 ms; in
+  the tracker's own thread, the newest frame only. NOT measured on a weak laptop.
+  WEAK: an object under ~6 px of the frame, one that looks like its ground (12 %), the camera following it with
+  vibration (29 %), a walker (33 %). Its size is measured once at the click (re-measuring crept by itself).
+  NOT MEASURED: VitTrack (option «Б») — no onnxruntime wheel for the dev PC's Python 3.15 and no model file; its
+  2026-12-17 numbers on still scenes were worse than the template, so it is not shipped.
+  TEST DAY (owner, drone on the ground or in the air): click a walking person and a driving car — the frame and the
+  zoom window go with them; a car passing behind a tree is taken up again; a click on plain ground or a roof holds as
+  before; the tile and ⚙ read «Супровід об’єкта».
+- ZOOM WINDOW HELD STILL (owner 2026-12-17, 2.1.35 «проблема змазування це тремтіння картинки в вікні зуму, потрібна
+  стабілізація»; NOT released, NOT verified on the drone). zoom_steady.py on the tracker thread (≈2–4 ms a frame): the
+  ground's motion around the cut from the frame's full-res luma (phase correlation, then Lucas–Kanade similarity: shift +
+  roll + scale to ≈0.05 px), the cut carried with the ground, pulled to the tracker's point slowly for small offsets and
+  fast for big ones (+ target drift feed-forward), roll/scale relax back to level; frozen + dimmed when the target leaves
+  the picture. The window gets the very QVideoFrame on screen and its pose in one GUI step (zone_tracker._zoom_show,
+  zoomChanged) — hidden VideoOutput + ShaderEffectSource of a region + PictureEffect `spin` (counter-roll in the shader);
+  falls back to the 2.1.35 cut when no pose (stale 0.5 s, point mode, camera tracker). Image only (FC attitude: MSP every
+  3.5 s, useless). tools/target_bench (README_UA.md): window shake 7.5 → 2.6 px/refresh, roll 0.29 → 0.08°; vibration
+  scene 13.6 → 2.4 px, 1.15 → 0.07°; real GPU window (zoom_window_live.py) vibration 4.75 → 1.48 px. Weak: very dark
+  noisy frame (6.1 → 8.5 px). Test day: hover, vibration, banking — the zoom window still, no stale jumps.
+- TARGET LOCK V2 (owner 2026-12-17, 2.1.34 «захват погано тримає ціль, картинка в області зуму ривчата і не чітка»,
+  his options Б+В+Г; NOT released, NOT verified on the drone). Measured on tools/target_bench (README_UA.md: made-up
+  flights over real frames with the true place known, 48 scenes; real clips without truth). RESULT, 2.1.34 → new: on
+  target (≤1 % of the width) 57 → 78 %, lost 41 → 24 %, error 1.03 → 0.59 %, zoom-window shake 4.4 → 1.7 % of its width a
+  refresh (camera-led 2.1.34, its tracking taken as perfect: 12.1 %, yaw 21 % on target); still weak: roll ±20° (51 %
+  lost), a very dark noisy picture (91 %). Real clips: lost 54 → 46 % (fast FPV: the target really leaves the frame),
+  shake 2.1 → 1.4 %; the owner's dark-room recording 2.4 → 0.3 %. Б: the STATION follows the
+  target on every decoded frame of the big view; the camera is neither armed nor locked while frames reach the station
+  (zone_tracker.can_track: a frame within FRAMES_STALE_S 1 s) — frees ~50 % of the camera's CPU (tracker-cpu-2.1.26);
+  the camera's tracker only as the fallback (no frames: lock at the held place; frames back: station takes over, camera
+  `off`). Gyro prior NOT built: the station gets FC attitude by MSP once per 3.5 s (msp_runtime POLL_LIVE), MAVLink
+  ATTITUDE ≤10 Hz with an unknown delay vs the video; the per-frame motion of the target's surroundings already does it
+  (yaw 120°/s scene: 97 % on target). Г: the player tells zone_tracker which frame goes on the screen
+  (low_latency_player._tell_tracker → zone_tracker.displayed, just before setVideoFrame); the frame on the video and the
+  zoom window take THAT frame's place (Places: exact / between skipped frames / ahead ≤ AHEAD_S 50 ms while the tracker
+  is still at it); before, the window took the newest place found, one frame ahead of the picture (shake 12.8 % of the
+  window per refresh → 2.2 %). Sharp: the cut is copied at the video's own pixels (copySize) and enlarged by
+  PictureEffect (Catmull-Rom + CAS as «Чіткість відео»), not a bilinear ×3 copy. zone_tracker: carried by sure
+  surroundings RETAKE_AFTER 4 frames while the patch still half matches (≥ RETAKE_SCORE 0.4) within RETAKE_NEAR 2 working
+  px of them = the target turned/grew: the patch takes its look there (before: «lost» after 45 frames on a roll or coming
+  closer). В: VitTrack (OpenCV zoo, ONNX Runtime DirectML, 3 ms GPU / 3.6 ms CPU) measured and NOT shipped: alone 35 %
+  on target / 57 % lost / jitter 10.5 % vs template 68 / 38 / 3.8 (dark-room recording jitter 10 % vs 0.2 %); as the
+  template's helper where it is lost: identical to the template on all 48 scenes; ~25 MB of onnxruntime for nothing.
+  Kept in tools/target_bench/neural_tracker.py for the owner's flight recordings (option А). Not done: aiming on the
+  displayed frame (the tracker starts on the next decoded one, 10–30 ms newer: holding decoded frames could starve the
+  hardware decoder). Test day: capture in hover, sharp yaw, roll, approach; the zoom window steady and sharp, ⚙ line
+  «ціль веде станція»; camera CPU with the capture on ≈ off.
+- ZOOM WINDOW WITH THE CAPTURE (owner 2026-12-16 «при виборі цілі вікно зуму не з'явилося», his choice «Разом із
+  захватом»; NOT released, NOT verified on hardware): TargetZoom.qml in the flight screen (and the detached main window)
+  opens with every capture (right click or the channel-9 switch) and closes with the release; no toggle, no «Зона»
+  trigger/settings/ZoneNotice. A ShaderEffectSource of the main VideoOutput (the decoded frame's own pixels on the GPU,
+  the item's own wheel zoom/effect left out, «Антитуман»/«Чіткість» put on again) cropped around zoneTracker.shown:
+  follows the target in «Стежити», stays on the point in «Точка». ×3 default, wheel over it ×2…×8 (targetLook.zoom,
+  remembered). Corner `auto`: the top corner opposite cameraPip.corner first, then the least covered one (thermal ×100,
+  the target, OSD «osd-» tiles, flight bar/side panel/tool buttons/extra windows), re-checked every 1 s with hysteresis;
+  a left drag → nearest corner kept (targetLook.zoomCorner) unless the thermal picture is moved under it. Right click
+  on it = release (camera_zone.click). In the recording and the broadcast only «як на екрані» since 2026-12-24
+  (RecordComposite.qml). Test: test_target_zoom_qml.py.
+- CAPTURE REDESIGN (owner 2026-12-16; NOT released, NOT verified on hardware; station PR + firmware PR #58, the
+  coordinator pins the new Uhiles): «Зона» removed from the station (window, notice, Z key, settings, autozoom; the
+  firmware's PiP window code stays, the station turns it off if found on). Mouse: left = nothing (wheel zoom and drag
+  stay), right = capture / release. Channel-9 switch wins: middle = capture at the centre, up = release, down = mouse
+  (ControllerActions.mouseMayCapture; no radio = mouse). Setting «Що робить захват» (target-look.json `mode`):
+  «Стежити за ціллю» (camera tracker + ROI on it) / «Точка на екрані» (fixed frame, no tracker, ROI there); OSD word
+  «Ціль»/«Точка». ROI cause: the encoder refused rects reaching the partial last CTU row (720 not 32-aligned) — fixed
+  in firmware; new `pt=1&x&y` place query (older firmware 400 → the station stops sending it). Test day: ROI on the
+  drone (status roiOn true), both modes, switch vs mouse.
+- CAPTURE WITHOUT ROI (owner E3822A 2026-12-16, 2.1.29 «захват робить перешкоди в районі цілі і не виводить
+  зображення»): the stream recorded on the camera (Waybeam record/start into a 64 MB tmpfs), same scene, «Точка» in the
+  middle. Any ROI QP change (-2…-6) at 100 kbit/s 10 fps, 1.3 and 3.7 Mbit/s 30 fps: the 256×256 box got 2–5× more
+  grain flickering frame to frame (the IMX335's noise indoors, gain 3.6×, 3DNR off) and the rest of the frame stopped
+  updating (frame-to-frame change 1.1 → 0.03 at 1.3 Mbit/s): SigmaStar's rate control pays for the box by raising the
+  whole frame's QP ~1:1 (Waybeam HISTORY roiQp). Fix: no ROI for the capture. Station: never sends `pt`, a camera with
+  roi≠0 saved gets `roi=0` once (with enabled=0&swap=0); ⚙ info lines about «якість у рамці» gone. Firmware: capture QP
+  change UH_ZONE_CAP_ROI_QP 0, default roi 0. Verified after (roi=0 on E3822A): frame on = frame off (box grain 0.37 vs
+  0.36, rest updates). Shared notes capture-roi-before-after.png.
+- «ЗОНА» НА КАМЕРІ (owner 2026-12-10; NOT released, NOT verified on hardware): the camera crops the zone from the
+  sensor (IMX335 field 2592 px) with VPE port1 and lays it as a window INTO the main video before encoding (MI_RGN
+  handle 8, RGB565; encoder ROI index 7, QP −6): one stream, the zone is in the recording and the broadcast. Firmware
+  PR fpv-uhyliant-firmware#33 (uh_zone, GET /api/v1/zone + UDP 127.0.0.1:5771 for the agent's fast path later; image
+  v0.2.14, to pin). Station camera_zone.CameraZone (cameraZone): polls /api/v1/zone, the «Зона» tile switches the
+  camera's window, its ⚙ = zonePopup (on/off, ×2–8, size 15–50 %, corners; dragged in «Розставити OSD»:
+  CameraZoneFrame → place=free; «Поміняти місцями» = the zone full screen, capped at the sensor's own detail ≈2×);
+  zone_tracker follows the right-clicked ground and the target goes with its speed (≤5×/s through the agent's
+  bridge, sent 0.12 s ahead; the camera extrapolates ≤0.3 s); the camera moves the window aside from the target and the
+  USB picture by itself; USB first: «usb-swap»/«usb-priority»/no overlay → the station's own zone window opens by itself
+  (extra_windows.zone_elsewhere; an image without the zone = as before). Tracker never matches inside the camera's
+  window (mask). e2e 10d++++. BLACK WINDOW on the owner's drone (2026-12-10, 2.1.9 + 0.2.14; fixed in firmware PR
+  fpv-uhyliant-firmware#41 → image v0.2.16, to pin; NOT verified on hardware): port1 frames were read by MI_SYS_Mmap per
+  plane, the kernel refused every chroma map (logread «MI_SYS_IMPL_Mmap») → nothing drawn; the RGN canvas was taken and
+  not given back on that path, then quick resizes → CPU MMU faults (ClientId 0x70) and Waybeam died (not restarted).
+  Now uh_zone_planes reads through GetBuf's own mapping (pVirAddr), canvas always given back, 2 s without a picture =
+  window off «no-picture» → the station's own zone window (camera_zone PROBLEMS); status pics/picErr. uh_pip's tap had
+  the same mapping. Same PR: a new window size is made only after it stood 0.6 s; uhwbwatch (S96) starts a dead Waybeam again (1, 2, 5, then every 10 s, logged); the station's «Зв’язок» says «чекаю, чи камера запустить його знову», after 20 s «…вимкніть і ввімкніть живлення камери» (link_doctor SERVICE_DOWN_LONG_S). Agent type 6 DONE (2.1.14, NOT verified on hardware):
+  the target every tracked frame (x, y, vx, vy, flags off; its own sequence, never the controls') → the agent passes it
+  at once to uh_zone's UDP 127.0.0.1:5771 (zone= in its config, default the encoder's host); status metrics line
+  «uh_zone_fast <fwd> <old>» = camera_zone uses it (first target after a pick still via the bridge for the state), else
+  the bridge ≤5×/s. e2e 10d+++++ measures before/after. Firmware: no change; the image's uhagent to bump later. Test day: the detail at 4–8×, CPU/MMA with the USB picture too.
+  Changelog line: «Зона тепер у самому відео: камера вирізає вибране місце з повної роздільності сенсора й кладе його
+  вікном у той самий потік (видно в записі й трансляції); збільшення, розмір, кут і «Поміняти місцями» — у ⚙ плитки
+  «Зона».»
+- ONE ZONE WINDOW, ONLY A TARGET, 4 CORNERS (owner 2026-12-10, 2.1.12 + 0.2.16: «вікна призумлювання 2, потрібно
+  залишити 1, яке з камери … щоб воно не гуляло по екрану … прибрати щілинки», then 7 decisions; version 2.1.13; NOT
+  verified on hardware): the station's own zone window is GONE (zone_elsewhere / setZone / tracker-in-window / overview /
+  «no-picture» stand-in removed; the zone is no extraWindows source); a camera that cannot show it (older image, USB
+  first, no-picture) → camera_zone mode «problem», the zone ⚙ says why, video untouched. The zone shows ONLY a target:
+  right click (cameraZone.aim, nothing while the tile has it off) → hasTarget, the tracker starts (trackingChanged), the
+  window opens; tracker lost ≥ LOST_GRACE_S 0.8 s / right click on the window / Esc → clearTarget (off=1); enabling sends
+  off=1 too (no stale target). Target under the window: zone_tracker coasts with its speed (COAST_MAX 150 frames), brackets
+  keep marking it. Size 20–50 %, zoom ×2–×6, corners only (older camera values corrected once, free → nearest corner).
+  Wheel over the window = zoomBy, remote: «zone» switch + «zoneZoom» axis (controller_actions AXES). «Зона» tile in the
+  side panel's bottom group (sideZone). Firmware PR fpv-uhyliant-firmware#42 → image v0.2.17 (to pin): never moves aside,
+  corners flush, no frame, size/zoom clamped, free → nearest corner. CameraZoneFrame: drag → nearest corner. Virtual camera
+  Zone follows 0.2.17. Render: shared notes zone-flush-before-after.png.
+  SHARP WINDOW (owner «чітке не замазане»): bench (shared notes zone_sharp_bench.py, real FPV clips, x265 like the
+  camera): the window's ROI is what matters — 2 Mbit/s: no ROI VMAF 64, −6 93, −10 98 but the rest of the frame
+  68 → 56 → 37; so −6 stays. RGB565 costs ≈1 VMAF. Firmware #42: window drawn every stream frame (≤60), Bayer
+  dither in RGB565, status roiOn; ⚙ info says «кодер не дав вікну більше бітів» / «без нових деталей» above native.
+  Test day: roiOn on the SSC30KQ (if false the smear is that), the window at 1 Mbit/s.
+- TARGET LOCK FIXED (owner's recording 2026-12-10 «ремонтуй захват правою кнопкою»: dark room, one lamp, drone held
+  by hand; the zone slid off the clicked box onto the plain lit wall, 14 % of frames on target; NOT released, NOT verified
+  on hardware): zone_tracker matches band-passed texture (_bandpass, the lamp's slope out), finds the target's 96 px
+  surroundings first (half size) and matches the patch only near where they put it; unsure = carried by them, nothing
+  learnt; the patch learns only where its look at the click still matches («template drift»); under the window only the
+  surroundings; out of the frame = lost. Replay of the recording: 14 % → 97 % of frames within 8 px.
+  Same PR, owner 2026-12-11 rules: capture with the LEFT button (right click on the video does nothing); left click on
+  another object = new capture, on the held one (≤3 % of the width, RELEASE_RADIUS) or on the zone window or Esc =
+  release; lost inside the frame = amber «шукаю…» with NO time-out; out of the frame (tracker.outside) = «ціль за кадром»
+  OUT_S 2 s, back = taken up again, else released; a click on plain ground still captures nothing (LOST_GRACE_S). Box
+  (ZoneBrackets): thin corners only, 1.5 px, 60 %, faint dark edge, arms max(4, 15 %), FIXED size = 1 × 1 m at 40 m
+  through lensHfovDeg 120 (0.72 % of the width ≈ 14 px at 1920), min 12 px, × the main video's wheel zoom; state label
+  beside it. The zone's «Поміняти місцями» removed (camera_zone sends swap=0 once to a camera that kept it). Changelog
+  lines (given to the coordinator for 2.1.16): «Захват цілі тепер лівою кнопкою: клік на об’єкт — станція тримає його,
+  поки ви не клікнете на нього ще раз (або Esc); клік на інший об’єкт — захоплює його. Ціль загубилась у кадрі — станція
+  шукає її скільки треба («шукаю…»); вийшла з кадру — 2 с «ціль за кадром», потім відпускається.»; «Рамка цілі маленька й
+  ледь помітна: лише тонкі кутики розміром як ящик 1×1 м з 40 м, не заважає дивитись.»; «Захват тримає ціль і в темному
+  приміщенні з лампою, і коли дрон смикається: рамка більше не з’їжджає на освітлену стіну.»; «У вікні зони прибрано
+  кнопку «Поміняти місцями».»
+- TARGET LOCK FROM THE RADIO (owner 2026-12-15, ONE channel, 3-position switch; NOT verified on hardware): controller_actions
+  action «target» («Пульт», channel found by itself from the movement). Owner's words «середина захопити, вверх вимкнути»:
+  MIDDLE = capture what is under the screen centre (VideoZoom.pickCentre = a click there, zoom/pan counted, pickEnabled
+  rules) on ENTERING it (edge, target_steps); UP = release; DOWN = neutral, changes nothing. The zoom window follows
+  «Показувати зону при захваті», not the switch. A flight starting with the switch in the middle captures nothing.
+  Tile «Захват цілі»: tiny position word + hint (targetPosition).
+  Changelog: «Захват цілі з пульта: один трипозиційний тумблер — посередині захоплює те, що під прицілом, вгору
+  відпускає ціль, вниз нічого не міняє; канал станція знаходить сама.»
+- «ЗАХВАТ ЦІЛІ» TILE + ⚙ (owner 2026-12-11 «додай кнопку для вмикання функції, налаштування форми захвату та розміру»;
+  NOT released, goes with 2.1.16; NOT verified on hardware): target_look.TargetLook («targetLook», ACCOUNT_DATA/
+  target-look.json, station-wide): enabled (tile «Захват цілі» under «Зона», key T; off = Main/PrimaryVideoWindow
+  pickEnabled false, a held target released via released → camera_zone.clearTarget), shape corners (default) / frame /
+  circle / cross / dot (TargetMark.qml, used by ZoneBrackets and the ⚙ preview), size in «ящик N м з 40 м» (0.25–8,
+  presets 0,5/1/2/4, default 1; side = N/2/40/tan(60°) of the width, ≥12 px), opacity 20–100 % (60). ⚙ = targetPopup in
+  StreamsSidebar, NO preview (owner «живий перегляд не потрібно»: changes show on the video), «Як із заводу». Changelog
+  line in 2.1.16.
+  ONE TILE (owner 2026-12-11; NOT released, goes with 2.1.17; NOT verified on hardware): the «Зона» tile and zonePopup
+  are GONE; targetPopup holds «Показувати зону (збільшення) при захваті» (target_look.zone, default on, Z, the remote's
+  «zone» switch; off = camera_zone.setZoneWanted(False): the target is tracked here, only the mark (markOnly), the
+  camera's zone switched off and sent no target), the zone's Авто/zoom/size/corner, then the mark: shape, colour
+  (target_look.colour green default / white / yellow / cyan / red), size as a slider only, opacity; no «Як із заводу».
+  «Біля прицілу не захоплює»: a click within the old RELEASE_RADIUS 3 % of the width (4× the 14-px mark) of the held
+  target released it and captured nothing; now only a click on the mark (max(1 %, sideFraction)) releases, and a click
+  on a searched («шукаю…») target captures anew. QML passes a centre click (checked with the reticle/horizon shown).
+- «ЗОНА» СТЕЖИТЬ ЗА ЗЕМЛЕЮ (owner 2026-12-07; NOT released, NOT verified on hardware): zone_tracker.py follows the
+  right-clicked ground in the main video (gray 320 px wide, a 40 px patch, FFT normalised correlation near the
+  predicted spot, the patch learns slowly while sure; ≈1.3 ms a frame, own thread, fed by the primary
+  LowLatencyPlayer only while the zone window is open; numpy added to requirements). Point leaves the frame / poor
+  match → the zone stands on the last good spot, «ціль втрачено», looked for over the whole frame every 3rd frame
+  (found again only when ≥0.85 sure). Corner marks └ ┘ ┌ ┐ on the main video (ZoneBrackets.qml, also the second-display
+  main and the setup photo; fit/fill via contentRect, the main wheel zoom applied) lie on zoneTracker.shown, which
+  the zone window publishes from its own zoom (no lag); amber when lost. Full-screen zone: a small overview of the
+  whole frame bottom-right with the zone's rectangle. Test day: real flight footage, CPU on a weak laptop, plain fields/water.
+  NO SHAKING WHILE HOVERING (owner 2026-12-08, his recording: the hanging drone sways up to 13 working px a frame
+  at «Авто» 10 fps, the zone shook and slid along a door edge by tens of px; NOT released, NOT verified on hardware):
+  the zone's cut is the place found in the very frame it shows (places kept by frame time; FrameMirror.mirrored →
+  zoneTracker.showFrame; the old 30 Hz notify throttle could drop the last place); SteadyPoint follows the found point
+  exactly and holds only within ~3× the match's own error (from the NCC peak: ERROR_K·√((1−score)/curvature) across,
+  along = how far the match slides with the same score; ≥16 px = a plain edge, nothing taken along it; among equal
+  matches the nearest one wins); the patch learns at the zone's place along an edge. Replay of the recording (points
+  without the station OSD): horizontal jerk in the zone 42–46 → 1–3 screen px. Picture: shared notes
+  zone-steady-before-after.jpg. Test day: the zone on the owner's drone hovering and in flight.
+- TARGET TRACKER ON THE CAMERA (owner 2026-12-15; station #633 + firmware #52; NOT verified on the drone): at a capture
+  (click, or the radio's middle position) the station sends only the point and the age of the frame the pilot saw
+  (type 6 with a 6th value: `lock=1&x&y&age`, age = LEAD_S + rtt/2); while «Захват цілі» is on it sends `arm=1` every
+  1 s (the camera keeps 16 grey frames, so the capture lands on the frame the pilot clicked and is fast-forwarded).
+  The camera's uh_zone thread runs uh_track_core (a port of zone_tracker.ZoneTracker, same constants and rules) on
+  324-px grey frames of VPE port1 (window on: port1 alternates the whole field / the window's crop, frames told apart by
+  8×8 signatures); 10 % CPU token budget; out of the frame 2 s = released on the camera too; `/etc/uhtrack-off`. Each
+  tracked frame → `trk s x y q n` → agent → type 0x86 to the pilot's station → camera_zone: the box, «шукаю…»,
+  «ціль за кадром» follow the camera; the PC tracker keeps running beside it and leads when the camera refuses (plain
+  ground, USB picture took port1) or is silent > 1 s (CAM_STALE_S). Agent metric `uh_zone_fast fwd old trk` (3rd number =
+  capability). Zone ⚙ info: «ціль веде камера (процесор N %)». Status JSON `trk {s,x,y,q,cpu,fps,m,e}`.
