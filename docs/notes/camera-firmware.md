@@ -7,7 +7,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   22 resets at chosen places, three real power cuts, five ways back, the link lost during upload and write. The station's faults
   found that day (the update after a failed first change, words when the link is lost) are fixed in the draft and passed a short repeat
   on the camera the same day: the full copy to the PC is made, «нічого не записано» is gone, one press wrote once). NOT run: the
-  «Оновити» window of a station built from this branch (the repeat ran its code from a script).
+  «Оновити» window of a station built from this branch (the repeat ran its code from a script). After the review of 2026-12-25 the
+  camera asks the flight controller itself before it writes or restarts («On the ground» in the design); NOT yet run on the camera.
   Design and what was built:
   `docs/superpowers/specs/2026-12-22-camera-ab-update-design.md` («Built 2026-12»). On the camera `uhupgrade` (status, install, leave) writes
   the copy that does not run; the loader's script tries it three times; the camera keeps it only with video, agent and a station heard.

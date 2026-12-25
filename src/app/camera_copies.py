@@ -77,12 +77,22 @@ TEXT = {
 MISSING = {"agent": "не працюють служби камери", "video": "немає відео", "station": "камера не чує станцію"}
 ERRORS = {
     "armed": "Дрон може бути в польоті: оновлювати прошивку можна лише на землі.",
+    "unknown": "Польотник не відповідає камері, тож вона не знає, чи дрон на землі. Прошивка лишилась та сама. Спробуйте "
+    "ще раз, коли польотник буде на зв’язку.",
+    "older": "На камері вже новіша прошивка, ніж ставить станція. Оновіть станцію.",
+    "board": "Ця прошивка для іншої плати, нічого не записано.",
     "busy": "Камера вже оновлюється. Зачекайте кілька хвилин і спробуйте ще раз.",
     "trial": "Камера ще перевіряє попереднє оновлення. Зачекайте кілька хвилин і спробуйте ще раз.",
     "room": "Камері не вистачає пам’яті для оновлення, нічого не записано. Спробуйте ще раз після її перезапуску.",
     "write": "Запасна копія прошивки не записалась, камера працює на попередній. Спробуйте ще раз.",
     "": "Камера не прийняла оновлення й працює на попередній прошивці. Спробуйте ще раз.",
 }
+
+
+# The question before «Оновити» and before the stock firmware says that the drone must stand on the ground, and the person
+# pressed on: uhupgrade gets that answer along. It uses it only where no flight controller can be asked; one that can is
+# asked by the camera itself, and its silence is no «not armed» (review 2026-12-25).
+GROUND = "ground"
 
 
 def tool_of(package: bytes) -> dict:
@@ -236,7 +246,7 @@ class Install:
     def step(self, package) -> dict | None:
         answered = self.asked() if self._answered is None else self._answered
         tool = OWN_TOOL if self.two else f"sh {SENT_TOOL}"
-        said = run(self._session, f"{tool} install {package}", self._live, self._sleep, self._clock)
+        said = run(self._session, f"{tool} install {package} {GROUND}", self._live, self._sleep, self._clock)
         copies = {"to": self._new["version"], "from": self.seen.get("version", "")}
         # The camera restarts right after its last word, so the word is often missed: before the loader has answered, the
         # only restart there is is the question's. "asks": should it have been the update all the same, camera_reflash
@@ -254,7 +264,7 @@ class Install:
 
 def leave(session, live=lambda what: None, sleep=time.sleep, clock=time.monotonic) -> dict:
     """One copy again, before the stock firmware (larger than a copy). The camera restarts once or twice."""
-    said = run(session, f"{OWN_TOOL} leave", live, sleep, clock)
+    said = run(session, f"{OWN_TOOL} leave {GROUND}", live, sleep, clock)
     if "error" in said:
         return {"state": "failed", "text": ERRORS.get(said["error"], ERRORS[""])}
     return {"state": "again", "text": TEXT["leave"]}

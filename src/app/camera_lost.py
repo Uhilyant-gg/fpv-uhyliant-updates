@@ -26,12 +26,15 @@ import mgrs
 # The camera's own secrets of the group's network: its WireGuard key, the rendezvous token, the hub's config. Deleted,
 # flushed to the flash, «wiped» said; the link itself goes down 2 s later in the background (the answer gets back
 # first even over that link). A new key is made at the camera's next start (S02uhfirstboot): unknown to every hub.
+# «busy»: a firmware update runs on the camera (uhupgrade's lock), nothing is deleted then.
 WIPE_COMMAND = (
+    "if kill -0 $(cat /tmp/uhupgrade.lock/pid 2>/dev/null || echo none) 2>/dev/null; then echo busy; else "
     "rm -f /etc/uhyliant/wg.key /etc/uhyliant/meet.token /etc/uhyliant/wg.conf && sync && echo wiped; "
-    "(sleep 2; /usr/bin/uhwg clear) </dev/null >/dev/null 2>&1 &"
+    "(sleep 2; /usr/bin/uhwg clear) </dev/null >/dev/null 2>&1 & fi"
 )
 WIPE_TEXT = {
     "wiped": "ключ WireGuard на камері стерто",
+    "busy": "камера саме оновлювала прошивку — ключ на ній не стерто",
     "unreachable": "камера не відповіла — ключ на ній не стерто",
 }
 
@@ -206,6 +209,8 @@ class CameraLost(QObject):
         try:
             with self._shell(host) as session:
                 code, out = session.run(WIPE_COMMAND)
+            if (out or "").strip() == "busy":
+                return "busy"
             return "wiped" if code == 0 and "wiped" in (out or "") else "unreachable"
         except Exception:  # noqa: BLE001 - lost, off, out of reach: the hub forgets it anyway
             return "unreachable"

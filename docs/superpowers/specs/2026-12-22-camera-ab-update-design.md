@@ -29,8 +29,20 @@ section and the text below differ, this section is right.
 - **Confirmation:** 45 s or more after the start, with the agent running, the first frame sent, a signed request of a station heard and a
   station's note about the arm state. Else a restart after 10 minutes, three tries. Never a restart while «armed» or while the arm state is
   unknown. No flight controller is needed for it.
+- **«On the ground» is never guessed (review 2026-12-25).** When no station and not the agent says it now, `uhupgrade` asks the flight
+  controller itself, over the port the start has found (MSP: one question; MAVLink: its heartbeat). «Armed» refuses (`error=armed`). A
+  controller that was found and is silent refuses too (`error=unknown`), whoever says otherwise. Where none can be asked (no
+  controller, CRSF) the station's operator answers: both windows say «Дрон має стояти на землі», and the station passes `ground` on.
+  An older station cannot pass it: its `sysupgrade` goes through on «unknown» as today, but not when the controller says «armed».
+  A trial that nobody can place on the ground is not ended by a restart: it goes on until the next power-on, which takes one try.
+- **A take-off ends an update** into the spare copy (`error=armed`, the running copy stays, no restart after the landing). The first change to
+  two copies and the last restart of the way back cannot stop: they wait for the landing and say so (`uhupgrade.lock/held`), so that the
+  camera's watchers go on working in that flight.
+- **An older image, or another board's, is refused** (`error=older`, `error=board`; the package names its version and board). The station never
+  offers one; for the bench there is the word `older`.
 - **The trial needs a station.** The station helps by itself: it asks the agent of a camera on trial and writes the arm note once when there is
-  none. A camera updated and left without a station goes back to the previous firmware, as designed.
+  none. A camera updated and left without a station goes back to the previous firmware, as designed (by itself when its flight controller
+  says «not armed», else after three power-ons).
 - **A camera that cannot** (another layout, another start command, a loader that does not answer the question) says why; the station then does
   today's one-copy update and says «без запасної». The question costs one restart, once.
 - **A first change that did not work out** (a cut, or three failed trials; bench 2026-12-25): the old firmware's kernel divides the flash

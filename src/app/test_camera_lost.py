@@ -1,6 +1,9 @@
 """«Втрачено» (owner, 2026-12-05): archive with who/when/where, controls stopped, the camera's access closed."""
 
 import gc
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -347,3 +350,46 @@ def test_a_camera_not_ours_is_never_logged_into_at_lost(devices):
     )
     assert runtime.markLost(did)
     assert called == [] and "wipe" not in item(devices, did)["archiveInfo"]
+
+
+def test_a_camera_that_updates_its_firmware_is_not_said_to_be_wiped(devices):
+    import camera_lost
+
+    did = devices.addDevice("Квадрик", "OpenIPC", "192.168.1.10", 80, "Network", "")
+    devices.mark_prepared(did, {"ours": True})
+    session = Session((0, "busy\n"))
+    runtime = CameraLost(
+        devices,
+        Connections(),
+        Group(),
+        Agent(),
+        None,
+        None,
+        run_async=False,
+        wireguard=Hub(),
+        shell=lambda host: session,
+        host_for=lambda d: "10.47.1.5",
+    )
+    assert runtime.markLost(did)
+    info = item(devices, did)["archiveInfo"]
+    assert info["wipe"] == "busy" and camera_lost.WIPE_TEXT["busy"] in access_text(info)
+    assert "стерто" in access_text(info) and "не стерто" in access_text(info)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a shell")
+def test_the_wipe_deletes_nothing_while_the_firmware_is_written(tmp_path):
+    import camera_lost
+
+    for owner, says in ((os.getpid(), "busy"), (None, "wiped")):
+        key, lock = tmp_path / "etc/uhyliant/wg.key", tmp_path / "tmp/uhupgrade.lock/pid"
+        for path in (key, lock):
+            path.parent.mkdir(parents=True, exist_ok=True)
+        key.write_text("secret")
+        lock.unlink(missing_ok=True)
+        if owner:
+            lock.write_text(f"{owner}\n")
+        command = camera_lost.WIPE_COMMAND.replace("/etc/", f"{tmp_path}/etc/").replace(
+            "/tmp/uhu", f"{tmp_path}/tmp/uhu"
+        )
+        done = subprocess.run(["sh", "-c", command.replace("/usr/bin/uhwg", "true")], capture_output=True, text=True)
+        assert (done.returncode, done.stdout.strip(), key.exists()) == (0, says, says == "busy")

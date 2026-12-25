@@ -17,7 +17,7 @@ import firmware_pin
 import own_firmware
 import test_flash_mark as tfm
 from camera_copies import CopiesWatch
-from camera_reflash import TEXT, UPGRADE_KEEP, CameraReflash
+from camera_reflash import PACKAGE, TEXT, UPGRADE_KEEP, CameraReflash
 
 OLD, NEW = "2.1.49", "2.1.50"
 
@@ -444,7 +444,19 @@ def test_a_package_without_the_tool_is_todays_update(tmp_path):
     assert index(camera, "uh-upgrade") == -1 and camera_copies.TEXT["one-copy"] not in reflash.said
 
 
-@pytest.mark.parametrize("code", ("armed", "busy", "trial", "room", "write", "package"))
+def test_the_operator_s_answer_about_the_ground_goes_along(tmp_path):
+    """Both windows ask it already: the camera gets the word, the person gets no second question."""
+    import camera_add
+
+    assert "на землі" in camera_add.UPDATE_TEXT
+    camera = Camera("ab")
+    camera.logs = ["uhu: done=reboot copy b holds it"]
+    reflash, _ = reflash_of(tmp_path, camera)
+    reflash.start("c1", True)
+    assert any(f"{camera_copies.OWN_TOOL} install {PACKAGE} ground >" in c for c in camera.ran)
+
+
+@pytest.mark.parametrize("code", ("armed", "unknown", "older", "board", "busy", "trial", "room", "write", "package"))
 def test_a_refusal_changes_nothing_and_gives_its_reason(tmp_path, code):
     camera = Camera("ab")
     camera.logs = [f"uhu: error={code} some English words"]
@@ -452,6 +464,7 @@ def test_a_refusal_changes_nothing_and_gives_its_reason(tmp_path, code):
     reflash.start("c1", True)
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and state["text"] == camera_copies.ERRORS.get(code, camera_copies.ERRORS[""])
+    assert code == "package" or state["text"] != camera_copies.ERRORS[""], "its own reason"
     assert index(camera, "sysupgrade --archive") == -1, "never over the copy that works"
     assert not marks.pending_for("c1")
 
@@ -494,7 +507,7 @@ def test_the_stock_firmware_waits_for_one_copy(tmp_path, monkeypatch):
     reflash, _ = reflash_of(tmp_path, camera, tool=False, copies=Copies())
     reflash.restoreStock("c1")
     assert reflash.stateFor("c1")["state"] == "done" and seen == ["trial"]
-    leaves = [i for i, c in enumerate(camera.ran) if f"{camera_copies.OWN_TOOL} leave" in c]
+    leaves = [i for i, c in enumerate(camera.ran) if f"{camera_copies.OWN_TOOL} leave ground >" in c]
     assert len(leaves) == 2 and leaves[-1] < index(camera, "sysupgrade --archive")
 
 
