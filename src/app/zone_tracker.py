@@ -628,13 +628,14 @@ class ZoneTracker:
         self._shown = ((x + self._offset[0]) / w, (y + self._offset[1]) / h)
         return self._shown
 
-    def _retake(self, frame, x, y):
-        """The patch's look (now and «at the click») taken anew at (x, y) of this frame."""
+    def _retake(self, frame, x, y, first=True):
+        """The patch's look (now and, with `first`, «at the click») taken anew at (x, y) of this frame."""
         patch = _patch_sub(frame, x, y)
         if float(patch.std()) < FLAT_TEXTURE:
             return
         self._templ = patch - patch.mean()
-        self._first = self._templ.copy()
+        if first:
+            self._first = self._templ.copy()
         self._carried = self._carried_sure = 0
         self.retakes += 1
 
@@ -660,8 +661,9 @@ class ZoneTracker:
             self.score = score
             if score < FIND_AGAIN:
                 return self._shown
-            if changed:  # found bigger, smaller or turned: followed from here on as it looks now
-                self._retake(frame, x, y)
+            if changed:  # found bigger, smaller or turned: followed from here on as it looks now (its look at the
+                # click is kept: were this match a wrong one, the clicked target can still be known again)
+                self._retake(frame, x, y, first=False)
             self.lost, self.outside, self._weak, self._carried, self._tied = False, False, 0, 0, True
             self._pos = self._found = (x, y)
             self._vel = self._rel = (0.0, 0.0)

@@ -167,3 +167,41 @@ class _GroundOnly(zt.ZoneTracker):
 
     def update(self, frame, luma=None):
         return super().update(frame)
+
+
+def _twin_frames(steps, hidden, twin=14.0):
+    """A standing thing with the very same thing `twin` working px beside it; the clicked one is hidden for a while."""
+    ground = _ground(seed=3)
+    for i in range(steps):
+        full = _full(ground, 600.0, 600.0, (606.0 + twin, 596.0, 3.0, 235.0))
+        if not hidden[0] <= i < hidden[1]:
+            again = _full(ground, 600.0, 600.0, (606.0, 596.0, 3.0, 235.0))
+            full = np.where(again != _full(ground, 600.0, 600.0), again, full)
+        yield full
+
+
+def test_a_look_alike_beside_a_standing_thing_never_takes_the_mark():
+    # the review of 2026-12-25: parked cars — the clicked one hidden for a moment, the mark went to its neighbour and
+    # stayed there. The ground's place holds: the object leads only when it WENT away, sure in every frame.
+    for hidden, twin in (((60, 120), 14.0), ((60, 210), 14.0), ((60, 210), 25.0)):
+        tracker = ot.TargetTracker()
+        tracker.aim((W / 2 + 6) / W, (H / 2 - 4) / H)
+        for full in _twin_frames(260, hidden, twin):
+            pos = tracker.update(_small(full), full)
+        assert not tracker.moving, (hidden, twin)
+        assert abs(pos[0] * W - (W / 2 + 6)) < 1.5 and abs(pos[1] * H - (H / 2 - 4)) < 1.5, (hidden, twin, pos)
+
+
+def test_the_frames_own_size_changing_keeps_the_object():
+    # another preset in flight (or a frame without its luma): the object's place and motion are in the frame's pixels
+    ground = _ground(seed=3)
+    tracker = ot.TargetTracker()
+    tracker.aim((W / 2 + 6) / W, (H / 2 - 4) / H)
+    for i in range(200):
+        x, y = 606.0 + 0.5 * i, 596.0 + 0.2 * i
+        full = _full(ground, 600.0, 600.0, (x, y, 5.0, 235.0))
+        luma = full if i < 80 else full.reshape(H, 2, W, 2).mean((1, 3)) if i < 140 else None
+        pos = tracker.update(_small(full), luma)
+        if i in (79, 85, 139, 145, 199):
+            assert tracker.moving and not tracker.lost, i
+            assert abs(pos[0] * W - (x - 600 + W / 2)) < 2.5 and abs(pos[1] * H - (y - 600 + H / 2)) < 2.5, (i, pos)
