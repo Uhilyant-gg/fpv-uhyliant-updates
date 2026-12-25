@@ -951,11 +951,14 @@ class ZoneTrackerRuntime(QObject):
             return
         when = int(frame.time * 1_000_000) if frame.time is not None else None  # as the shown QVideoFrame's startTime
         # the frame's own pixels: a small object is followed there (a 9-px person is 2 px of the working picture), and
-        # the zoom window is held still on them
-        try:
-            luma = luma_of(frame)
-        except Exception:  # noqa: BLE001 - the working picture alone; the zoom window then cuts the main video itself
-            luma = None
+        # the zoom window is held still on them. Free for the usual formats (the Y plane as it is); another format
+        # would be converted here, on the decoder's thread: only for the open zoom window, as before
+        luma = None
+        if frame.format.name in LUMA_FORMATS or (self._cut[0] > 0 and when is not None):
+            try:
+                luma = luma_of(frame)
+            except Exception:  # noqa: BLE001 - the working picture alone; the zoom window then cuts the video itself
+                luma = None
         with self._lock:
             self._frame = (gray, when, luma)
         self._wake.set()
