@@ -21,14 +21,22 @@ Out of `video.md` verbatim (2026-12-25). Newest first; where two entries disagre
   it was lost also tries one of FIND_TRIES (bigger, smaller, turned ±0.22 rad) and then retakes the look.
   BENCH (tools/target_bench, README_UA.md; before = `was`, origin/main's tracker; after = `obj`): real footage with a
   moving car and a moving drone (two CC BY 3.0 Commons clips, 9 hand-marked segments, `real_clips.json`, found on the
-  owner's word «відео знайди в інтернеті, там має рухатися дрон і рухатися об’єкт»): on the object 73 → 95 %, lost
-  31 → 0 %. Made-up moving scenes (14 kinds × 4 stills, known truth): on the object 9 → 56 %, lost 9 → 9 %.
-  Still ground (56 scenes = 7 kinds × 8 stills): on target 85 → 90 %, lost 9 → 6 %, no scene worse (roll 56 → 75 %,
-  vibration 88 → 95 %, approach 74 → 82 %); hover: the mark a little livelier (window shake 0.8 → 1.7 %). Cost a
-  frame (median, the bench PC while other cores drew scenes): moving 3.6 → 4.1 ms, still 3.0 → 3.9 ms, p95 6.6 ms; in
-  the tracker's own thread, the newest frame only. NOT measured on a weak laptop.
-  WEAK: an object under ~6 px of the frame, one that looks like its ground (12 %), the camera following it with
-  vibration (29 %), a walker (33 %). Its size is measured once at the click (re-measuring crept by itself).
+  owner's word «відео знайди в інтернеті, там має рухатися дрон і рухатися об’єкт»): on the object 73 → 91 %, lost
+  31 → 1 % (one segment worse: rally/forest 91 → 73 %; 9 short segments are a rough measure, the total moved between
+  84 and 95 % while tuning). Made-up moving scenes (14 kinds × 4 stills, known truth): on the object 9 → 58 %, lost
+  9 → 7 %. Still ground (56 scenes = 7 kinds × 8 stills): on target 85 → 89 %, lost 9 → 6 %, no scene worse (roll
+  56 → 67 %, vibration 88 → 95 %, approach 74 → 82 %). Cost a frame, median on the dev PC: real 2.7 → 3.4 ms, moving
+  2.6 → 3.0, still 2.8 → 3.8, p95 up to 6.1 ms; in the tracker's own thread, the newest frame only. NOT measured on a
+  weak laptop.
+  REVIEW (three looks, PR 975): a standing clicked thing with the same thing beside it — the mark must not go over to
+  the neighbour. So the object's look takes the mark only when it WENT away from the ground's place (sure in every
+  frame), or, found again elsewhere, when it keeps travelling over the ground right around it (TRAVEL; a jump is not
+  travel; also under yaw); a look standing away from a ground place that holds is put back (STOOD). Price: an object
+  that set off exactly while it was hidden may stay with the ground tracker. A change of the frame's own size rescales
+  the object's state; an error in the object's part never stops the ground tracker.
+  WEAK: an object under ~6 px of the frame (7 %), one that looks like its ground (10 %), a walker (27 %), the camera
+  following it with vibration (37 %). Its size is measured once at the click (re-measuring crept by itself). A fast
+  object hidden in mid-frame can still be reported «за кадром» while it coasts (first 40 frames).
   NOT MEASURED: VitTrack (option «Б») — no onnxruntime wheel for the dev PC's Python 3.15 and no model file; its
   2026-12-17 numbers on still scenes were worse than the template, so it is not shipped.
   TEST DAY (owner, drone on the ground or in the air): click a walking person and a driving car — the frame and the
