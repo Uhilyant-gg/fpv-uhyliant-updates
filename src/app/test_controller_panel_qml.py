@@ -108,7 +108,7 @@ find("controllerFailsafeRow").setProperty("expanded", True); app.processEvents()
 assert find("agentDetails").property("visible")
 assert find("agentFailsafe_stop").property("checked") and text("agentFailsafe_stop") == "Без сигналу (рекомендовано)"
 assert not find("agentHoldField").property("visible"), "seconds only with «Тримати»"
-assert text("agentFailsafeText") == "Спрацює захист польотника: те, що в ньому налаштовано."
+assert text("agentFailsafeText") == "Спрацює фейлсейв дрона."
 find("agentFailsafe_hold").clicked.emit()
 app.processEvents()
 assert agent.failsafe == "hold" and find("agentHoldField").property("visible")

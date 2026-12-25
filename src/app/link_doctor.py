@@ -190,6 +190,7 @@ class LinkDoctor(QObject):
         self._clock = clock
         self._active = False
         self._gone_at = None  # clock() when the video was found lost
+        self._came_by = ""  # the connection the video came by before the loss
         self._internet = None
         self._internet_at = None
         self._internet_busy = False
@@ -237,6 +238,7 @@ class LinkDoctor(QObject):
             "internet": self._internet,
             "hasStream": self._stream is not None,
             "lossPct": stream.get("lossPct", 0.0),
+            "packets": stream.get("packets", 0),
             "jitterMs": stream.get("jitterMs", 0.0),
             "kbps": stream.get("kbps", 0),
             "codec": stream.get("codec", ""),
@@ -277,10 +279,11 @@ class LinkDoctor(QObject):
             if self._outage_start is None:
                 self._outage_start, self._outage_verdict = (now, self._wall()), None
             if self._verdict["code"] not in ("checking", "ok", PICTURE_WAIT_VERDICT["code"]):
-                self._outage_verdict = dict(self._verdict)
+                self._outage_verdict = dict(self._verdict, kind=kind)
             return
         if self._outage_start is not None:
             verdict = self._outage_verdict or {"code": "checking", "text": ""}
+            kind = verdict.get("kind", kind)  # the one that broke, not the one it came back by
             entry = {
                 "time": self._outage_start[1],
                 "seconds": max(1, round(now - self._outage_start[0])),
@@ -321,7 +324,7 @@ class LinkDoctor(QObject):
         if active == self._active:
             return
         self._active = active
-        self._gone_at = None
+        self._gone_at, self._came_by = None, ""
         self._outages, self._outage_start, self._refine_until = [], None, None
         self._internet = None
         self._internet_at = None
@@ -374,6 +377,31 @@ class LinkDoctor(QObject):
             return None  # it answered before the video went: says nothing about now
         return True if state == "available" else (False if state == "unavailable" else None)
 
+    def _broken_way(self, device_id, kind) -> str:
+        """Whose fault this loss is told by: the connection the video came by, until the new one of «Авто» answers. With
+        everything cut «Авто» tries the next one, and a loss in the LAN was told as the server's (bench 2.1.53, F4)."""
+        auto = getattr(self._connections, "autoFor", None)
+        if not self._came_by or kind == self._came_by or not callable(auto) or not auto(device_id):
+            return kind  # the pilot's own choice is judged as it is
+        return kind if self._camera_reachable(device_id, kind) else self._came_by
+
+    def _fc_data_since_lost(self) -> bool:
+        """The flight controller's data came after the video was lost: ``alive`` still counts the ones of 2 s before
+        (bench 2.1.53, F4: «дані польотника надходять» in the first second of a full cut)."""
+        if not self._fc_link.alive():
+            return False
+        age = getattr(self._fc_link, "data_age", None)
+        return not callable(age) or age() <= self._clock() - self._gone_at - ANSWER_AFTER_S
+
+    def _video_service_down(self) -> bool:
+        """What the camera answered after the loss: a «no» of a minute before was taken for the cause (2.1.53, F1)."""
+        ask, age = getattr(self._camera, "ask_lost", None), getattr(self._camera, "answer_age", None)
+        if callable(ask):
+            ask()
+        if callable(age) and age() > self._clock() - self._gone_at:
+            return False
+        return self._camera.video_service_down()
+
     def _asked_since_lost(self, device_id, kind) -> bool:
         """This connection answered after the video was lost. An older answer says nothing: for 4 s after the drone's power
         was cut the pilot read «камера на зв’язку: виберіть «Через WireGuard»» (bench 2.1.46)."""
@@ -400,6 +428,10 @@ class LinkDoctor(QObject):
             if self._probe_at is None or now - self._probe_at >= PROBE_WHEN_LOST_EVERY_S:
                 self._probe_at = now
                 self._connections.probeSelected(device_id)
+        if lost:
+            kind = self._broken_way(device_id, kind)
+        else:
+            self._came_by = kind
         reachable = self._camera_reachable(device_id, kind) if kind else None
         self._verdict = diagnose(kind, lost, self._stream, self._internet, reachable)
         # A loss warning stays LOSS_HOLD_S after the loss is over (no blinking around the threshold).
@@ -434,7 +466,7 @@ class LinkDoctor(QObject):
         if (
             lost
             and self._fc_link is not None
-            and self._fc_link.alive()
+            and self._fc_data_since_lost()
             and self._verdict["code"] in ("checking", "no-packets", "camera-unreachable")
         ):
             # The flight controller's data still comes through the camera: the link is up, the video is not.
@@ -451,7 +483,7 @@ class LinkDoctor(QObject):
             if (
                 lost
                 and self._verdict["code"] in ("camera-silent", "checking", "no-packets", "video-only")
-                and self._camera.video_service_down()
+                and self._video_service_down()
             ):
                 if self._service_down_at is None:
                     self._service_down_at = now

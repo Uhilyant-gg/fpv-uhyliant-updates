@@ -46,6 +46,9 @@ READ_FALLBACK_MS = 100  # the answers' safety-net read while the socket's notifi
 COPY_MS = 5  # the copy of each control frame goes this much later (a short break takes only one of them)
 CHANNELS_MAX_AGE = 0.2  # s: older radio channels are not sent to the drone
 STATUS_MS = 500  # the camera's status 2×/s (P0.12 step 1)
+# «Пульт» → «Якщо зв’язок зник»: the running agent still has the one before (camera_agent.message).
+FAILSAFE_LATER = "Новий вибір діятиме, коли керування ввімкнеться знову."
+NOT_CONNECTED = "Камера не підключена."
 ANSWER_MAX_AGE = 1.5  # s: an older status = «камера не відповідає» on the OSD
 NUMBERS_MAX_AGE = (
     8.0  # s: the camera ⚙ keeps the last numbers this long when a status is late (2.1.40: «—» flickered over WireGuard)

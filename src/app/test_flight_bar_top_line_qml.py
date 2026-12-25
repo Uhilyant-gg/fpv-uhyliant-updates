@@ -207,8 +207,10 @@ assert part('flightBarLinkOpen').property('level') == 'ready' and red_texts() ==
 assert places() == calm, (calm, places())
 if os.environ.get('UH_TOPBAR_SHOT'):
     win.grabWindow().save(os.environ['UH_TOPBAR_SHOT'] + '-camera2.png')
-run_model(4, lostWhy='пульт не відповідає'); settle()  # a red cause: it is the one message
-assert told().startswith('Пульт не відповідає') and not any(t == DEAF for _level, t in lines()), lines()
+run_model(4, lostWhy='пульт не відповідає'); settle()  # a red cause: it comes first
+assert told().startswith('Пульт не відповідає') and ('warn', DEAF) in lines(), lines()  # both are true (bench 2.1.53, F7)
+good(); run_model(3, frameAge=3, fps=0, videoMs=None); settle()
+assert not any(t == DEAF for _level, t in lines()), ('the flown video is lost: the same cause', lines())
 good()
 assert told() == DEAF
 emit(pip, lostText=''); settle()
@@ -221,7 +223,7 @@ CONTROL_LOST = [{'key': 'control', 'order': 0, 'level': 'bad', 'text': 'Керу
 def with_control(on):
     bar.setProperty('messages', CONTROL_LOST if on else []); app.processEvents()
 for together in (False, True):
-    for cause, first in ((dict(silentS=3), 'Команди не доходять'), (dict(frameAge=3, fps=0, videoMs=None), 'Картинка стоїть')):
+    for cause, first in ((dict(silentS=3), 'Немає відповіді від камери'), (dict(frameAge=3, fps=0, videoMs=None), 'Картинка стоїть')):
         good(); run_model(3, **cause); settle(); with_control(together)
         assert bar.property('hasBad') is True and any(first in t for _l, t in lines()), (cause, together, lines())
     good()
@@ -248,14 +250,14 @@ run_model.gone = 0.0
 
 camera_stopped()
 assert told().startswith('Картинка стоїть 2 с') and told().endswith('керування працює'), told()
-assert value('flightBarLinkVideo') == 'стоїть' and value('flightBarLinkControls') == '40 мс'
+assert value('flightBarLinkVideo') == 'немає' and value('flightBarLinkControls') == '40 мс'
 assert part('flightBarLine').property('color').name() == RED
 assert places() == calm, (calm, places())
 assert part('flightBarLinkOpen').property('level') == 'problem' and part('flightBarLinkOpen').property('stateless') is False
 assert not any('ARM' in text for _level, text in lines()), ('held for the same cause: nothing more to say', lines())
 assert part('flightBarHardware').property('level') == 'problem', part('flightBarHardware').property('value')
 assert part('flightBarStreamKbps1').property('text') == '— Мбіт/с'
-assert sorted(t for t in red_texts() if t != '✕') == sorted(['стоїть', told(), '\ueccb', '\uef8e']), red_texts()  # and the icons of the two buttons
+assert sorted(t for t in red_texts() if t != '✕') == sorted(['немає', told(), '\ueccb', '\uef8e']), red_texts()  # and the icons of the two buttons
 
 # What happened AND the state of the other channel are both seen on a laptop: the message takes a second line.
 import time as _time

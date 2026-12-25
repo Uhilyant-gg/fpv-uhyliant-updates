@@ -261,8 +261,7 @@ assert.equal(status, 429);
 caller = "2001:db8:1:3::1";
 assert.equal((await post("salt", { email: "v6@example.com" })).status, 200, "the next network is another one");
 
-// A new password needs the current one; only a station of the API before may still leave it out, and then the account's
-// owner is told by a letter and the account cannot be deleted for a day.
+// A new password needs the current one from every station, whatever its API.
 const own = { ...env, ACCOUNT: namespace(mod.Account), GROUPS: namespace(mod.Groups) };
 caller = "23.0.0.1";
 let mine = (await register("owner5@example.com", creds(1), own)).session;
@@ -272,11 +271,33 @@ count = letters.length;
 let next = await post("password", { ...creds(2), current: creds(1).authKey }, mine, own);
 assert.equal(next.status, 200);
 assert.equal(letters.length, count, "the owner's own change needs no letter");
-api = "2";
-next = await post("password", creds(3), next.session, own);
-assert.equal(next.status, 200);
-assert.match(letters.at(-1).subject, /пароль.*змінено/i);
+for (const [version, refusal] of [
+  ["2", { status: 426, error: "update", api: 3 }], // the words a station of the API before has for it
+  ["3", { status: 403, error: "current" }],
+  ["4", { status: 403, error: "current" }],
+]) {
+  api = version;
+  for (const body of [creds(3), { ...creds(3), keep: "" }])
+    assert.deepEqual(await post("password", body, next.session, own), refusal, "API " + version);
+  for (const current of [null, "", creds(3).authKey])
+    assert.equal((await post("password", { ...creds(3), current }, next.session, own)).error, "auth", "API " + version);
+  assert.equal((await call("GET", "/v1/data", undefined, next.session, own)).status, 200, "the session goes on");
+  clock += 3601 * 1000; // wrong ones are counted by the hour
+}
+assert.deepEqual(await post("password", creds(3), spoil(next.session), own), { status: 401, error: "session" });
+// Nothing changed by a refusal: the same password signs in, and with it a new one is set, from either API.
 api = "3";
+assert.equal((await post("login", { email: "owner5@example.com", authKey: creds(3).authKey }, undefined, own)).status, 403);
+assert.equal((await post("login", { email: "owner5@example.com", authKey: creds(2).authKey }, undefined, own)).status, 200);
+api = "2";
+next = await post("password", { ...creds(4), current: creds(2).authKey }, next.session, own);
+assert.equal(next.status, 200);
+api = "3";
+next = await post("password", { ...creds(3), current: creds(4).authKey }, next.session, own);
+assert.equal(next.status, 200);
+// A record that still carries the mark of a change made before this rule: not deleted for a day.
+const marked = own.ACCOUNT.get(next.session.split(".")[0]).ctx.storage;
+await marked.put("a", { ...(await marked.get("a")), unproven: Math.floor(clock / 1000) });
 assert.deepEqual(await post("delete", { authKey: creds(3).authKey }, next.session, own), { status: 403, error: "recent" });
 clock += 25 * 3600 * 1000;
 // Deleting the account is told by a letter.

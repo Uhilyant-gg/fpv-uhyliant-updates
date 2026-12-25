@@ -2,12 +2,18 @@ name: Windows first-run acceptance
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'src/app/**'
       - 'src/requirements.txt'
       - 'src/requirements-windows.lock'
       - 'tools/build_icon.py'
       - 'tools/slim_package.py'
+      - 'src/agent/**'
+      - 'tools/build_agent.py'
+      - 'tools/agent-requirements.txt'
+      - 'tools/qml_data_args.ps1'
+      - 'tools/check_spare_recorder.py'
       - 'assets/**'
       - 'test/release-public-key.pem'
       - '.github/workflows/windows-first-run-acceptance.yml'
@@ -19,6 +25,11 @@ on:
       - 'src/requirements-windows.lock'
       - 'tools/build_icon.py'
       - 'tools/slim_package.py'
+      - 'src/agent/**'
+      - 'tools/build_agent.py'
+      - 'tools/agent-requirements.txt'
+      - 'tools/qml_data_args.ps1'
+      - 'tools/check_spare_recorder.py'
       - 'assets/**'
       - 'test/release-public-key.pem'
       - '.github/workflows/windows-first-run-acceptance.yml'
@@ -26,6 +37,7 @@ permissions:
   contents: read
 jobs:
   packaged-first-run:
+    if: ${{ !github.event.pull_request.draft }}  # a draft waits for «Ready for review», as in verify.yml
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -66,6 +78,11 @@ jobs:
             if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; throw "$check did not finish" }
             if ($p.ExitCode -ne 0) { throw "$check failed: $($p.ExitCode)" }
           }
+      - name: The packaged program records as the spare recorder's own process (dvr_spare)
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python tools\check_spare_recorder.py dist\FPV-Uhyliant-First-Run\FPV-Uhyliant-First-Run.exe
+          if ($LASTEXITCODE -ne 0) { throw 'The spare recorder does not work in the package' }
       - name: The flight map plugin is in the package
         # Without Qt's OpenStreetMap plugin the flight map stays empty (2.0.29 shipped without it).
         shell: pwsh

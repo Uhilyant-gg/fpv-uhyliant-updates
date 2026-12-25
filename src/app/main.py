@@ -1,5 +1,11 @@
 import argparse, json, os, sys, time, traceback, types
 from pathlib import Path
+
+if __name__ == '__main__' and sys.argv[1:] == ['--recorder-helper']:
+    # Not a station: the spare recorder's own process (dvr_spare starts it). Before anything of the station is loaded.
+    import recorder_helper
+
+    recorder_helper.main()
 import closing_notice
 import json_store
 from json_store import write_json_atomic

@@ -82,18 +82,18 @@ jobs:
           }
           Push-Location src\app
           try {
-            python -m pytest -v -rs -p no:cacheprovider -p ci_pytest .
+            python -m pytest -v -rsfE -p no:cacheprovider -p ci_pytest .
             if ($LASTEXITCODE -ne 0) { throw 'Application unit tests failed' }
           } finally { Pop-Location }
           Push-Location tools
           try {
-            python -m pytest -v -rs -p no:cacheprovider -p ci_pytest .
+            python -m pytest -v -rsfE -p no:cacheprovider -p ci_pytest .
             if ($LASTEXITCODE -ne 0) { throw 'Tool unit tests failed' }
           } finally { Pop-Location }
           if ($env:UH_SHARD -eq '1/3') {
             Push-Location src
             try {
-              python -m pytest -v -rs -p no:cacheprovider --ignore=app --ignore=agent --ignore=release-tools .
+              python -m pytest -v -rsfE -p no:cacheprovider --ignore=app --ignore=agent --ignore=release-tools .
               if ($LASTEXITCODE -ne 0) { throw 'Launcher and updater boundary tests failed' }
             } finally { Pop-Location }
           }

@@ -13,6 +13,7 @@ from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat
 import gui_offload
 
 FPS = 15
+HUNG_S = 3.0  # a picture takes milliseconds: one not ready by then never comes, its thread is given up (gui_offload)
 SILENT_S = 2.0  # not minimised, but no screen picture for this long: the same
 MARK = "вікно згорнуто · лише камера 1"
 MARK_SILENT = "лише камера 1"
@@ -69,8 +70,8 @@ class Maker:
     (1920x1080, measured on Windows 2026-12-25). One picture serves everybody who asks for the same; while one is being
     made the next is left out: never a queue."""
 
-    def __init__(self, submit=None):
-        self.submit = submit or gui_offload.Worker("camera-only").submit
+    def __init__(self, submit=None, limit_s=HUNG_S):
+        self.submit = submit or gui_offload.Worker("camera-only", limit_s=limit_s).submit
         self._lock = threading.Lock()
         self._job = None  # the newest: {key, at, picture, takers}; picture None = being made
 
@@ -91,8 +92,14 @@ class Maker:
         if picture is not None:
             taker(picture)
         else:
-            self.submit(lambda: self._make(job, frame, size, mark))
+            self.submit(lambda: self._make(job, frame, size, mark), lambda: self._give_up(job))
         return True
+
+    def _give_up(self, job):
+        """Hung in the graphics driver: the next frame's picture is made by a new thread, this one is not waited for."""
+        with self._lock:
+            if self._job is job:
+                self._job = None
 
     def warm(self):
         """At the station's start: the first picture of a thread prepares the graphics card for it, and everything in Python
@@ -112,10 +119,11 @@ class Maker:
                 picture = fitted(image, size, mark)
         finally:
             with self._lock:
+                mine = self._job is job  # False: given up meanwhile, newer pictures went already
                 job["picture"], takers = picture, job["takers"]
-                if picture is None:
+                if mine and picture is None:
                     self._job = None
-        if picture is not None:
+        if mine and picture is not None:
             for taker in takers:
                 taker(picture)
 
