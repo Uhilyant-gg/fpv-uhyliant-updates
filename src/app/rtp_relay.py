@@ -318,7 +318,8 @@ KEY_ASK_MAX_S = 30.0
 START_ASK_S = 0.2
 JOIN_ASK_S = START_ASK_S
 # A player opened again mid-stream (FrameGate.join): the screen waits for the full frame at most this long, then
-# the picture goes on (the camera is still asked).
+# the picture goes on (the camera is still asked). One limit for both of the player's questions (_put): the relay's own
+# hold and FFmpeg's «corrupt» mark. Up to 2.1.53 the second pause began where the first ended: 6 s, measured 2026-12-25.
 JOIN_MAX_S = 3.0
 TS_MASK = 0xFFFFFFFF
 FREEZE_MAX_S = 1.5  # the longest the picture waits for a clean key frame (the player gives up at 2 s)
@@ -380,7 +381,11 @@ class FrameGate:
         # still opening (audit 2.1.48 V2), so the camera is asked until player_decodes().
         self._player_waits = False
         self.restarts = 0  # the camera's stream started again this many times (a new source id or a jump)
+        # The player's new decoder waits for its first full frame since then (join); None: it had one, or the wait is over.
+        self._joined_at = None
+        self._packet_at = None  # the stream's last packet
         self._corrupt_since = None  # the decoder hands out only «corrupt» frames since then (decoder_frame)
+        self._corrupt_until = 0.0  # and the screen waits for a clean one until then
         self._corrupt_counted = 0.0  # up to when that pause is in counts["frozenMs"]
         self.corrupt_runs = 0  # how many times that began (tests, the flight log)
         self._reset_window()
@@ -398,21 +403,23 @@ class FrameGate:
         return (now - (self.frozen_since if self._frozen_counted is None else self._frozen_counted)) * 1000
 
     def _corrupt_pause(self, now) -> float:
-        """Seconds of the corrupt run's pause not counted yet (the screen waits at most CORRUPT_HIDE_MAX_S)."""
-        end = min(now, self._corrupt_since + CORRUPT_HIDE_MAX_S)
+        """Seconds of the corrupt run's pause not counted yet (the screen waits until _corrupt_until)."""
+        end = min(now, self._corrupt_until)
         took = max(0.0, end - self._corrupt_counted)
         self._corrupt_counted = max(self._corrupt_counted, end)
         return took
 
     def corrupt_hidden(self, now) -> bool:
         """The screen keeps the last clean frame because the decoder hands out only corrupt ones (see decoder_frame)."""
-        return self._corrupt_since is not None and now - self._corrupt_since <= CORRUPT_HIDE_MAX_S
+        return self._corrupt_since is not None and now <= self._corrupt_until
 
     def decoder_frame(self, corrupt, now) -> tuple[bool, bool]:
         """The player decoded a frame (FFmpeg's own «corrupt» mark): (hide it, ask the camera for a full frame now).
 
         A corrupt frame without any gap the gate saw is a reference the decoder lost some other way (owner's drone
-        2026-12-10: grey haze at 0 % loss until a preset change): treated as damage, like a lost packet."""
+        2026-12-10: grey haze at 0 % loss until a preset change): treated as damage, like a lost packet. The first ones
+        of a player that joined are no new damage: they wait only for what is left of the join's own limit."""
+        joined, self._joined_at = self._joined_at, None
         if not corrupt:
             if self._corrupt_since is not None:
                 if self.frozen_since is None:
@@ -423,15 +430,16 @@ class FrameGate:
         ask = False
         if self._corrupt_since is None:
             self._corrupt_since = self._corrupt_counted = now
+            self._corrupt_until = now + CORRUPT_HIDE_MAX_S if joined is None else joined + JOIN_MAX_S
             self.corrupt_runs += 1
-            if self.frozen_since is None:
+            if self.frozen_since is None and now <= self._corrupt_until:
                 self.counts["freezes"] += 1
         if self._key_wanted is None:
             # At once (also when a full frame came and the decoder still hands out corrupt ones); the gate asks
             # again every KEY_ASK_S while it waits.
             self._key_wanted, self._key_asked = now, now
             ask = True
-        hide = now - self._corrupt_since <= CORRUPT_HIDE_MAX_S
+        hide = now <= self._corrupt_until
         if hide:
             self.counts["hiddenFrames"] += 1
         return hide, ask
@@ -453,6 +461,11 @@ class FrameGate:
         header = parse_rtp(packet)
         seq, ts, ssrc, _ = header
         out, hidden = [], False
+        joined, before, self._packet_at = self._joined_at, self._packet_at, now
+        if joined is not None and (before is None or before <= joined) and now - joined > FLOW_GAP_S:
+            # The first video since the join: the camera can answer only from here on. A pause later on, or a full frame
+            # that takes long to come, moves nothing: the camera had its chance to answer.
+            self._joined_at = now
         step = 0 if self._last_seq is None else _seq_after(seq, self._last_seq)
         if ssrc != self._ssrc or step >= SEQ_JUMP or step <= -video_fec.JUMP_BACK:
             # A new stream: whatever was gathered is dropped, the picture waits for nothing old.
@@ -494,6 +507,7 @@ class FrameGate:
         before the player listens). With intra refresh the screen waits for it (the wave never cleans a decoder)
         and shows the decoder's pictures only when none came in JOIN_MAX_S: never stuck."""
         self._join_until = now + JOIN_MAX_S
+        self._joined_at = now
         self._key_wanted, self._key_asked = now, None
         self._player_waits = self._player_waits or player
         self._clean = False
@@ -512,17 +526,25 @@ class FrameGate:
         """The camera's intra refresh became known (camera_refresh asks the agent, often seconds after the player
         opened). The player then lets the decoder hand out «corrupt» frames: while no whole key frame reached it since
         it opened, those are the grey haze of P-frames over nothing («Тести 2.1.13» item 10, ≈1 s at the first
-        connection). So the screen waits for the full frame from now, as at a join (≤ JOIN_MAX_S, asked at once)."""
+        connection). So the screen waits for the full frame from now, as at a join (≤ JOIN_MAX_S, asked at once); a join
+        that still waits keeps its own limit."""
         frames = frames if frames and frames > 0 else None
         was, self.refresh_frames = self.refresh_frames, frames
         if frames and not was and not self._clean:
-            self._join_until = now + JOIN_MAX_S
+            if self._join_until is None or now > self._join_until:
+                self._join_until = now + JOIN_MAX_S
+                self._joined_at = now
             if self._key_wanted is None:
                 self._key_wanted = now
             self._key_asked = None
             if self.frozen_since is None:
                 self.frozen_since = now
                 self.counts["freezes"] += 1
+            # The pause ends with the join's limit (_finish_healing measures it from its start), but only what is a pause
+            # from now on is counted as one.
+            if self._frozen_counted is None:
+                self._frozen_counted = self.frozen_since
+            self.frozen_since = min(self.frozen_since, self._join_until - JOIN_MAX_S)
 
     @property
     def joining(self) -> bool:
@@ -542,7 +564,7 @@ class FrameGate:
         if key and not bad:
             if not self._clean:
                 _note_first_key(self._key_wanted, now)
-            self._join_until = None
+            self._join_until = self._joined_at = None
             self._clean = True
             if self._player_waits and self._key_wanted is not None:
                 self._key_asked = now  # it passed; whether the player got it is known in a moment
@@ -551,6 +573,9 @@ class FrameGate:
             return False
         if self._join_until is not None and now > self._join_until:
             self._join_until = None
+            # The limit is over for a decoder that is behind too: its pictures from before it are held no longer.
+            self._held.clear()
+            self._held_set.clear()
         if bad and self._key_wanted is None:
             self._key_wanted, self._key_asked = now, None
         if self._key_wanted is None:
