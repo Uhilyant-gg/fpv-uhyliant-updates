@@ -22,18 +22,27 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
     the big one steps down to its own. Only with both at their lowest for over 3 bad seconds camera 2 goes to 64 kbit/s, 5 fps. Never
     paused. Back: 64 → its lowest, then the big one up to its highest, then the small one. So on a link that never lets the
     big one reach its highest the small one stays at its lowest: lower the big one's limit to give it more.
-  - A rate of camera 2 that fails twice within 10 clean seconds waits 30 s, then twice as long, up to 240 (before, a link short by a
-    little made it jump up and down every 2 s, also beside a step by hand).
-  - Swap on a link that has failed at least once: the new big one gets what both had, up to its highest, the other the rest; the one that gives lowers first, the other
-    rises 0,5 s later. Which one is big: bit 3 of the video flags of the pilot's status request (`Main.qml` cameraTwoBig → `second_presets.setBig`), counts
-    after 1 s, forgotten 3 s after the last one, never saved. No encoder is opened anew.
+  - A rate of camera 2 that fails for over 3 s, or twice in 10 s right after it came to it, waits 30 clean seconds, then twice as long,
+    up to 240 (before, a link short by a little made it jump up and down every 2 s, also beside a step by hand).
+  - A LONE BAD SECOND (a satellite handover, a gust) says nothing of the rate (review of PR 965): camera 2 halves for that second and
+    goes back, the wait goes on where it was. Before, one every 15 s kept it at 100 for ever.
+  - The big one held under a rate that failed: it first takes what the small one has over its lowest (the sum stays). When its wait is
+    over and only lone bad seconds hold it, the small one climbs beside it. The price, by simulation: a link that is both short and
+    gusty gives the big one up to a third less (0,3 / 0,2 on 0,42 Mbit/s, figures 2 s late: 175 against 256); without gusts, the same.
+  - A silent station changes nothing in which camera is big: an outage is no swap. While both come back after one a swap moves nothing.
+  - Swap on a link where a rate failed lately: the new big one gets what both had, up to its highest, the other the rest; the one that
+    gives lowers first, the other rises 0,5 s later. Then the big one climbs quickly, and after it the other back to its rate.
+  - Which one is big: bit 3 of the video flags of the pilot's status request (`Main.qml` cameraTwoBig → `second_presets.setBig`), counts
+    after 1 s, never saved. No encoder is opened anew.
   - No new field: camera 1's limits come in the presets table, camera 2's (`amin` / `amax`) are in `/api/v1/pip`, the agent reads
     them there. An older station works as before. Firmware without `cap` (Uhiles up to 2.1.51): the same order by its levels (all,
     half, a quarter, the least). A new station with an older agent: the old sharing until the camera is updated.
   - A step by hand is whole. Main by hand + camera 2 «Авто»: camera 2 starts at 300 (inside its limits), ×1,25 every 2 clean seconds.
   - Camera 2's frames are the firmware's (`uh_usb_stream_cap`): 5 at 64 kbit/s, at most 15 under 200, all of the device from 200 on.
     So 0,1–0,2 is 15–25 fps; it was at 5 because the old sharing gave it 64.
-  - F12, 158 kbit/s came of 64 asked: cause NOT PROVEN, by reading only. It is counted right (RTP type 99 apart). At 5 fps the
+  - The bar's rate of camera 2 is an average of 4 s (`camera_thermal.RATE_S`). Measured 2026-12-25 (2.1.53, LAN): at 64 asked the encoder
+    sends about 91 on average, and a whole picture every 2 s made the bar jump 46–160. The camera's part is open (firmware).
+  - F12, 158 kbit/s came of 64 asked: such a peak, not the mean. Why 91 and not 64: by reading only. At 5 fps the
     firmware opens the encoder for 25 fps and tells it 64×25/5 = 320 kbit/s, right for ordinary frames, but asks a whole picture every
     2 s (every 10 frames) where the encoder counts on one in 25: up to 2,5 times the whole pictures, not taken off the rate. To
     prove: `kbpsReal` of `/api/v1/pip` at the floor beside a build with `UH_USB_KEY_US` 5 s. At 0,1–0,2 the asked rate is no longer the floor.

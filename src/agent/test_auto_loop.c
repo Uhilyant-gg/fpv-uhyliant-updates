@@ -460,11 +460,12 @@ static void test_the_swap_moves_what_the_link_carries(void) {
     th_big = 1;
     th_swapped(W, H);
     CHECK("a link that never failed: a swap takes nothing from anyone", au_kbps == 3000 && mc_kbps == 100);
-    mc_last = 200;
+    mc_hold = MC_HOLD_FIRST;
+    mc_ok = 100;
     th_swapped(W, H);
     CHECK("camera 2 on the full screen: it gets the rate, the main video keeps its lowest", mc_kbps == 3000 && au_kbps == 100);
-    clean(20);
-    CHECK("…and what is over goes to it first", mc_kbps == 3037);
+    clean(2);
+    CHECK("…and what is over goes to it first", mc_kbps == 3037 && au_kbps == 100);
     th_big = 0;
     int sum = au_kbps + mc_kbps;
     th_swapped(W, H);
@@ -479,6 +480,175 @@ static void test_the_swap_moves_what_the_link_carries(void) {
     th_big = 1;
     th_swapped(W, H);
     CHECK("the main video on a step by hand: whole after a swap", au_kbps == 6144 && mc_kbps == MC_START);
+}
+
+static void mc(int loss100, int ping, int n) {
+    rep_lost = 0; rep_loss100 = loss100; rep_jitter = 1; rep_ping = ping;
+    for (int i = 0; i < n; i++) mc_second(3037);
+}
+
+/* Review of PR 965: bad seconds the bitrate has nothing to do with (a satellite handover, a gust of losses), after a real
+ * failure. One in `every` seconds, for 20 minutes; what both have on average in the last 10. */
+static void gusts(int every, int *one, int *two) {
+    long a = 0, b = 0;
+    for (int t = 1; t <= 1200; t++) {
+        figures(t % every ? 0 : 500, 20, 0);
+        if (t > 600) { a += au_kbps; b += mc_kbps; }
+    }
+    *one = (int)(a / 600);
+    *two = (int)(b / 600);
+}
+
+static void test_lone_bad_seconds_do_not_push_down(void) {
+    static const int every[] = {8, 12, 15, 20, 30, 45, 60};
+    int one, two;
+    for (int i = 0; i < (int)(sizeof every / sizeof every[0]); i++) {
+        both(100, 6144, 100, 3037);
+        clean(60);
+        for (int n = 0; n < 5; n++) figures(500, 20, 0);
+        gusts(every[i], &one, &two);
+        CHECK("5 s of loss, then lone bad seconds: camera 2 small keeps its rate", one >= 5800 && two > 2500);
+        if (every[i] < 12) continue;  /* the main video itself climbs only on 10 clean seconds */
+        both(100, 6144, 100, 3037);
+        th_big = 1;
+        clean(60);
+        for (int n = 0; n < 45; n++) figures(500, 20, 0);
+        gusts(every[i], &one, &two);
+        CHECK("45 s of loss, camera 2 big: both climb back between lone bad seconds", one >= 2787 && two > 2500);
+        both(100, 6144, 100, 3037);
+        au_on = 0;
+        mc(0, 20, 60);
+        mc(500, 20, 5);
+        long sum = 0;
+        for (int t = 1; t <= 1200; t++) { mc(t % every[i] ? 0 : 500, 20, 1); if (t > 600) sum += mc_kbps; }
+        CHECK("beside a step by hand: the same", sum / 600 > 2500);
+    }
+    both(100, 6144, 100, 3037);
+    clean(60);
+    figures(500, 20, 0); clean(5); figures(500, 20, 0);
+    gusts(15, &one, &two);
+    CHECK("two bad seconds 6 s apart, then lone ones: camera 2 keeps its rate", two > 2500);
+}
+
+static void test_the_small_one_climbs_beside_a_big_one_that_is_held(void) {
+    both(100, 6144, 100, 3037);
+    clean(60);
+    for (int n = 0; n < 45; n++) figures(500, 20, 0);
+    for (int t = 1; t <= 940; t++) figures(t % 50 ? 0 : 500, 20, 0);
+    CHECK("a bad second every 50: camera 2 does not wait for ever for the main video", au_kbps >= 5800 && mc_kbps > 2500);
+    both(100, 6144, 100, 3037);
+    au_kbps = 2816; au_fail_k = 3000; au_fail_hold = 480; au_since_fail = 100; mc_kbps = mc_ok = 1000;
+    clean(10);
+    CHECK("held under a rate that failed: it takes what camera 2 has, the sum stays", au_kbps == 3072 && mc_kbps == 744);
+    au_kbps = 2816; mc_kbps = mc_ok = 100;
+    au_good = 0;
+    clean(60);
+    CHECK("camera 2 at its lowest: nothing to take, and it does not climb while the wait goes on",
+          au_kbps == 2816 && mc_kbps == 100);
+    /* The station's figures come 2 s late: a weak link stays the big one's. */
+    both(100, 300, 100, 200);
+    clean(60);
+    int sums[2] = {0, 0};
+    long one = 0;
+    for (int t = 0; t < 1500; t++) {
+        int late = sums[t % 2];
+        sums[t % 2] = au_kbps + mc_kbps;
+        figures(late > 420 ? 500 : 0, 20, 0);
+        if (t >= 300) one += au_kbps;
+    }
+    CHECK("0,3 / 0,2 on 0,42 with late figures: the main video keeps 250 or more", one / 1200 >= 250);
+}
+
+/* What vp_loop does with a silent station, second by second (th_big_look and th_swapped as there). */
+static void loop_ms(int64_t from, int64_t to, int heard, int big) {
+    for (int64_t t = from; t < to; t += 100) {
+        if (heard) th_big_heard_ms = big ? t : -1;
+        int was = th_big;
+        th_big_look(t);
+        if (th_big != was) th_swapped(W, H);
+    }
+}
+
+static void test_an_outage_is_no_swap(void) {
+    for (int had = 0; had < 3; had++) {
+        both(100, 6144, 100, 3037);
+        clean(60);
+        for (int n = 0; n < (had == 2 ? 5 : had); n++) figures(500, 20, 0);
+        clean(60);
+        loop_ms(0, 3000, 1, 1);
+        clean(60);
+        CHECK("camera 2 big, both at their highest", th_big && au_kbps == 6144 && mc_kbps == 3037);
+        loop_ms(3000, 5000, 0, 0);
+        au_kbps = lim_min_k; au_reason = AR_NO_STATION; au_bad = au_good = 0;  /* vp_loop: no station */
+        th_outage();
+        mc_kbps = TH_LEAST;
+        au_clean_run = au_episode_short = 0;
+        loop_ms(5000, 15000, 0, 0);
+        au_reason = AR_NONE; au_trend = 0; au_fast = 1; au_target = au_good_k;  /* heard again */
+        for (int s = 0; s < 12; s++) { loop_ms(15000 + s * 1000, 16000 + s * 1000, 1, 1); clean(1); }
+        CHECK("silent 12 s, also after bad seconds before: both back within 12 clean ones", au_kbps == 6144 && mc_kbps == 3037);
+    }
+    /* A station that comes back with the other camera big (another pilot): a real swap, but in the middle of a return. */
+    both(100, 6144, 100, 3037);
+    clean(60);
+    for (int n = 0; n < 5; n++) figures(500, 20, 0);
+    clean(60);
+    au_kbps = lim_min_k; au_reason = AR_NO_STATION; th_outage(); mc_kbps = TH_LEAST;
+    th_big = 1;
+    th_swapped(W, H);
+    CHECK("swapped with no station: nothing is given over", au_kbps == 100 && mc_kbps == TH_LEAST);
+    au_reason = AR_NONE; au_fast = 1; au_target = au_good_k;
+    clean(1);
+    th_big = 0;
+    th_swapped(W, H);
+    clean(12);
+    CHECK("…and in the middle of the return: both back as without it", au_kbps == 6144 && mc_kbps == 3037);
+}
+
+static void test_a_swap_while_climbing(void) {
+    for (int big = 0; big < 2; big++) {
+        both(100, 6144, 100, 3037);
+        clean(60);
+        for (int n = 0; n < 12; n++) figures(500, 20, 0);
+        if (big) {
+            clean(30);
+        } else {
+            th_big = 1;
+            for (int n = 0; n < 60; n++) figures(500, 20, 0);
+            clean(40);
+        }
+        int one = au_kbps, two = mc_kbps, i;
+        th_big = big;
+        th_swapped(W, H);
+        for (i = 0; i < 60 && (au_kbps < one || mc_kbps < two); i++) clean(1);
+        CHECK("a swap while one still climbs, a clean link: neither is under its rate of before for a minute", i < 60);
+    }
+    both(100, 6144, 100, 3037);
+    link_of(99999, 60);
+    link_of(5000, 300);
+    th_big = 1;
+    th_swapped(W, H);
+    int bad = 0;
+    for (int i = 0; i < 600; i++) { bad += au_kbps + mc_kbps > 5000; link_of(5000, 1); }
+    CHECK("a swap on a link of 5000: camera 2 at its highest, few lossy seconds in 10 minutes", mc_kbps >= 2700 && bad < 30);
+    th_big = 0;
+    th_swapped(W, H);
+    bad = 0;
+    for (int i = 0; i < 600; i++) { bad += au_kbps + mc_kbps > 5000; link_of(5000, 1); }
+    CHECK("…and back: the main video first again, few lossy seconds", au_kbps >= 3500 && bad < 30);
+}
+
+static void test_the_order_after_a_swap_ends(void) {
+    for (int big = 0; big < 2; big++) {
+        both(100, 6144, 100, 3037);
+        clean(60);
+        for (int n = 0; n < 5; n++) figures(500, 20, 0);
+        clean(5);
+        th_big = big;
+        th_swapped(W, H);
+        clean(90);
+        CHECK("a swap long over, both at their highest: its order is over too", !th_order && au_kbps == 6144 && mc_kbps == 3037);
+    }
 }
 
 static void test_both_after_an_outage(void) {
@@ -531,10 +701,11 @@ static void test_which_camera_is_big(void) {
     CHECK("swapped to and fro: the second starts again", !th_big);
     th_big_look(2100);
     CHECK("a second on: it counts", th_big);
-    th_big_look(2000 + TH_BIG_LEASE_MS);
-    CHECK("the station silent 3 s: still", th_big);
-    for (int64_t t = 5100; t <= 6200; t += 100) th_big_look(t);
-    CHECK("silent longer: the main camera is first again", !th_big);
+    for (int64_t t = 2200; t <= 60000; t += 100) th_big_look(t);
+    CHECK("the station silent for a minute: it stays as it was, no swap", th_big);
+    th_big_heard_ms = -1;
+    for (int64_t t = 60100; t <= 61200; t += 100) th_big_look(t);
+    CHECK("heard again with the main camera big: swapped a second later", !th_big);
 }
 
 static void test_a_step_by_hand_of_a_big_camera_two(void) {
@@ -545,11 +716,6 @@ static void test_a_step_by_hand_of_a_big_camera_two(void) {
     for (int i = 0; i < 60; i++) figures(500, 20, 0);
     CHECK("…and only then goes to its least", au_kbps == lim_min_k && th_level == 0);
     fresh(4096);
-}
-
-static void mc(int loss100, int ping, int n) {
-    rep_lost = 0; rep_loss100 = loss100; rep_jitter = 1; rep_ping = ping;
-    for (int i = 0; i < n; i++) mc_second(3037);
 }
 
 static void test_camera_two_beside_a_step_by_hand(void) {
@@ -644,6 +810,11 @@ int main(void) {
     usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
     test_the_swap_moves_what_the_link_carries();
     usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
+    test_lone_bad_seconds_do_not_push_down();
+    test_the_small_one_climbs_beside_a_big_one_that_is_held();
+    test_an_outage_is_no_swap();
+    test_a_swap_while_climbing();
+    test_the_order_after_a_swap_ends();
     test_both_after_an_outage();
     usb_th_on = 0; th_level = TH_LEVEL_TOP; fresh(4096);
     test_an_older_firmware_by_levels();

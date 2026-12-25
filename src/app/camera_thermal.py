@@ -27,6 +27,7 @@ import queue
 import socket
 import threading
 import time
+from collections import deque
 from fractions import Fraction
 from pathlib import Path
 
@@ -41,6 +42,7 @@ from camera_pip import PAUSE_LINK, never_paused, pause_text
 THERMAL_PT = 99  # rtp_relay.THERMAL_PT: the camera's thermal stream in the video's own stream
 PLAYER_PT = 97  # what the window's SDP names (push_video: H.265)
 THERMAL_ID = "uh-thermal"  # the window's stream id (extra_windows)
+RATE_S = 4.0  # its rate shown is an average this long: a whole picture every 2 s made it jump (bench 2026-12-25)
 LIVE_S = 2.0  # a packet within this long: the stream comes
 TELL_S = 10.0  # the black box hears of a window that cannot open its stream this often at most
 LOOK_MS = 1000
@@ -279,6 +281,7 @@ class ThermalRuntime(QObject):
         self._packets = 0
         self._live = False
         self._bytes = 0  # since the last look: the station's own figures of what really arrives
+        self._spans = deque()  # (bytes, seconds) of the last looks, RATE_S of them
         self._frames = 0
         self._counted_at = None
         self._kbps = 0
@@ -400,9 +403,15 @@ class ThermalRuntime(QObject):
         live = self._last_at is not None and now - self._last_at < LIVE_S
         if self._counted_at is not None and now > self._counted_at:
             span = now - self._counted_at
-            kbps, fps = round(self._bytes * 8 / 1000 / span), round(self._frames / span, 1)
+            self._spans.append((self._bytes, span))
+            while sum(s for _b, s in self._spans) - self._spans[0][1] >= RATE_S - 0.05:
+                self._spans.popleft()
+            total = sum(s for _b, s in self._spans)
+            kbps, fps = round(sum(b for b, _s in self._spans) * 8 / 1000 / total), round(self._frames / span, 1)
         else:
             kbps, fps = 0, 0.0
+        if not live:
+            self._spans.clear()  # back after a break: counted anew
         self._bytes, self._frames, self._counted_at = 0, 0, now
         expected, got = self._seq_expected, self._seq_got
         self._seq_expected = self._seq_got = 0

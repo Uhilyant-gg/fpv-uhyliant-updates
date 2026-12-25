@@ -287,7 +287,6 @@ static int64_t th_sent_ms = 0;
  * hand is never cut for the other camera's sake while there is anything else to give. */
 #define TH_LEAST 64           /* camera 2's least, 5 frames a second: slowed, never paused */
 #define TH_HOLD_MS 500        /* the camera that gives lowers first, the other rises this much later */
-#define TH_BIG_LEASE_MS 3000  /* the station says «camera 2 is big» with every request; silent this long = the main one */
 #define TH_BIG_CALM_MS 1000   /* swapped to and fro: only what stays this long counts */
 static volatile int pip_there = 0, pip_cap_ok = 0, pip_auto = 0, pip_full = 0, pip_low = 0;  /* read_usb_pic */
 static int th_big = 0, th_big_raw = 0;
@@ -317,9 +316,10 @@ static int th_cap_next(int want, int was, int wait, int full, int due) {
     return want;
 }
 
-/* Which camera is on the full screen, as the pilot's station says it (under vp_lock). */
+/* Which camera is on the full screen, as the pilot's station says it with every request (under vp_lock). A silent station
+ * says nothing: it stays as it was. An outage that counted as two swaps took both cameras' rates away (review of PR 965). */
 static void th_big_look(int64_t now) {
-    int raw = th_big_heard_ms >= 0 && now - th_big_heard_ms <= TH_BIG_LEASE_MS;
+    int raw = th_big_heard_ms >= 0;
     if (raw != th_big_raw) { th_big_raw = raw; th_big_since_ms = now; }
     if (th_big != raw && now - th_big_since_ms >= TH_BIG_CALM_MS) th_big = raw;
 }
@@ -330,6 +330,7 @@ static void th_big_look(int64_t now) {
  * ping ends it: from then on the usual wait. 0 = none. */
 #define TH_BACK_EVERY 2
 static int th_back = 0, th_main = 0;
+static int th_order = 0;  /* after a swap: the small one goes back to its rate only after the big one (th_swapped) */
 static int au_good_k = 0, au_kbps = 0, lim_min_k = 100;  /* «Авто» (below): its proven rate, its rate now, the lowest */
 /* Camera 2 has something to give before the main video does: the small one gives down to its own lowest, the big one only
  * when the main video is at its lowest. With both there camera 2 goes on to its least. A step by hand in the small window
@@ -343,6 +344,7 @@ static int th_gives(void) {
 }
 /* An outage takes the second stream down: what it goes back to, and the main video's proven rate before it. */
 static void th_outage(void) {
+    th_order = 0;
     if (th_level > th_back) th_back = th_level;
     if (au_good_k > th_main) th_main = au_good_k;
 }
@@ -2184,6 +2186,10 @@ static int au_quiet = 0, au_figs_seen = 0, au_quiet_stepped = 0, au_video_seen =
 #define AU_PAUSE_SKIP_MS 2000
 static int au_lowest_run = 0, au_pause_req = 0;
 static int mc_ok = 0;  /* the rate camera 2 held before (mc_second) */
+static int mc_fail = 0;  /* the rate of camera 2 that failed, while it waits (mc_failed) */
+
+/* Camera 2 has all its picture can use. A dip for one bad second is no reason for the main video to wait. */
+static int mc_there(void) { return mc_kbps >= pip_full || (!au_fast && mc_ok >= pip_full); }
 enum { AR_NONE, AR_START, AR_DOWN, AR_LOWEST, AR_UP, AR_TOP, AR_LIMITS, AR_NO_STATION, AR_NO_VIDEO, AR_NO_FIGURES,
        AR_SECOND_DOWN, AR_SECOND_UP, AR_PAUSE, AR_HOLD };
 
@@ -2596,6 +2602,19 @@ static void th_step_down(int quiet) {
     au_trend = 1;
 }
 
+/* The main video big and held under a rate that failed: what the small camera 2 has over its lowest goes to it. Both
+ * together stay what the link has just carried, so nothing new is tried. Returns how much. */
+static int mc_hand_over(int most) {
+    if (!mc_on || th_big) return 0;
+    int give = mc_kbps - mc_low() < most ? mc_kbps - mc_low() : most;
+    give = give > 0 ? give / 64 * 64 : 0;
+    if (!give) return 0;
+    mc_kbps -= give;
+    mc_ok = mc_kbps;
+    if (mc_fail) mc_fail = mc_fail - give > mc_low() ? mc_fail - give : mc_low();
+    return give;
+}
+
 static int au_react(void) { return lim_react < 0 || lim_react > 2 ? 1 : lim_react; }
 
 /* One step down at the pilot's reaction: the bitrate (with the frames it carries), at the lowest bitrate the frames
@@ -2735,8 +2754,8 @@ static void au_second(int w, int h) {
         /* clean long enough and the main video back where it was proven good: the second stream back a step */
         th_level++;
         au_reason = AR_SECOND_UP; au_why = 0; au_trend = 2;
-    } else if (mc_on && th_big && pip_full > 0 && mc_kbps < pip_full &&
-               !(au_fast && au_kbps < au_target && mc_kbps >= mc_ok)) {
+    } else if (mc_on && th_big && pip_full > 0 && !mc_there() &&
+               !(au_fast && !th_order && au_kbps < au_target && mc_kbps >= mc_ok)) {
         au_good = 0;  /* the small one climbs after the big one, but goes back to its own rate after an outage */
     } else if (au_fast && good) {
         /* The quick climb: up to the proven rate ×2 each clean second, above it ×1.25 every 2 clean seconds. */
@@ -2774,6 +2793,7 @@ static void au_second(int w, int h) {
             if (stepped <= au_kbps) stepped = au_kbps / 64 * 64 + 64;
             int want = stepped < high ? stepped : high;
             au_kbps = au_gate(want);
+            if (au_kbps < want) au_kbps += mc_hand_over(want - au_kbps);
             held = au_kbps < want;
         }
         au_why = 0;
@@ -2786,23 +2806,28 @@ static void au_second(int w, int h) {
 
 /* Camera 2 on «Авто»: its own rate within its own limits. It starts low, rises ×1.25 every 2 clean seconds (×2 each up to
  * a rate it held before), and halves at EVERY bad second, the first one too, so the main video does not lose for it. A
- * rate that failed for longer than a satellite handover, or again right after it came back to it (MC_AGAIN), waits
- * MC_HOLD_FIRST clean seconds, twice as long each next time.
- * Beside the main video's own «Авто» (au_on) the small one climbs only once the big one is at its highest, and the big
- * one gives only once the main video is at its lowest. Beside a step by hand camera 2 looks for what the step leaves. */
+ * rate that failed for longer than a satellite handover, or twice right after it came to it (MC_AGAIN, MC_HELD: the rate is
+ * the cause), waits MC_HOLD_FIRST clean seconds, twice as long each next time. A lone bad second says nothing of the rate
+ * (a handover, a gust of losses): camera 2 gives for that second, goes back, and the wait goes on where it was.
+ * Beside the main video's own «Авто» (au_on) the small one climbs only once the big one is at its highest or held by
+ * lone bad seconds only (mc_after_main), and the big one gives only once the main video is at its lowest. Beside a step
+ * by hand camera 2 looks for what the step leaves. */
 #define MC_START 300
 #define MC_HOLD_FIRST 30
 #define MC_HOLD_MAX 240
-#define MC_AGAIN 10  /* clean seconds a rate must hold after a failure, twice that after its wait */
-static int mc_good = 0, mc_clean = 0, mc_bad = 0, mc_from = 0, mc_fail = 0, mc_hold = 0;
-static int mc_last = 0, mc_floor = 0;  /* the last rate that failed; bad seconds with both cameras at their lowest */
+#define MC_AGAIN 10  /* a second bad moment this soon after the first… */
+#define MC_HELD 4    /* …with the rate back for fewer seconds than this = the rate is the cause */
+static int mc_good = 0, mc_clean = 0, mc_bad = 0, mc_from = 0, mc_hold = 0;
+static int mc_last = 0, mc_held = 0;  /* the rate of the last bad moment; clean seconds at it since */
+static int mc_wait = 0;               /* clean seconds since a rate failed; a lone bad second does not start them again */
+static int mc_floor = 0;              /* bad seconds with both cameras at their lowest */
 
 static void mc_start(int full, int has_cap) {
     mc_kbps = has_cap || full <= 0 ? MC_START : full / 4;
     if (full > 0 && mc_kbps > full) mc_kbps = full;
     if (mc_kbps < mc_low()) mc_kbps = mc_low();
     mc_ok = mc_good = mc_clean = mc_bad = mc_from = mc_fail = mc_hold = 0;
-    mc_last = mc_floor = 0;
+    mc_last = mc_held = mc_wait = mc_floor = th_order = 0;
 }
 
 /* lowest: at its own lowest the failure is the main video's, unless that one is at its lowest too. */
@@ -2810,7 +2835,15 @@ static void mc_failed(int lowest) {
     if (mc_from <= mc_low() && !lowest) return;
     mc_hold = mc_hold ? (mc_hold * 2 < MC_HOLD_MAX ? mc_hold * 2 : MC_HOLD_MAX) : MC_HOLD_FIRST;
     mc_fail = mc_from;
+    mc_wait = 0;
     if (mc_ok >= mc_fail) mc_ok = mc_fail / 2;
+}
+
+/* The main video, big, has all it may have: its highest, or it is held under a rate that failed (au_gate) though the wait
+ * for it is over: then only lone bad seconds hold it (they start its count of clean ones again), not the link's room. */
+static int mc_after_main(void) {
+    int high = lim_max_k < VP_KBPS_CAP ? lim_max_k : VP_KBPS_CAP;
+    return au_kbps >= high || (au_since_fail >= au_fail_hold && au_kbps >= au_gate(high));
 }
 
 static void mc_second(int full) {
@@ -2822,14 +2855,13 @@ static void mc_second(int full) {
         if (th_big && !lowest) { mc_good = mc_clean = 0; return; }
         if (mc_bad++ == 0) {
             mc_from = mc_kbps;
-            int again = mc_last && mc_from >= mc_last * 9 / 10 &&
-                        (mc_clean < MC_AGAIN || (mc_hold && mc_clean < mc_hold + 2 * MC_AGAIN));
+            int again = mc_last && mc_from >= mc_last * 9 / 10 && mc_clean < MC_AGAIN && mc_held < MC_HELD;
             mc_last = mc_from;
             if (again) { mc_failed(lowest); mc_bad = AU_SHORT_BAD + 2; }  /* judged already */
         }
         if (mc_bad == AU_SHORT_BAD + 1) mc_failed(lowest);
         mc_floor = lowest && mc_kbps <= low ? mc_floor + 1 : 0;
-        mc_good = mc_clean = 0;
+        mc_good = mc_clean = mc_held = 0;
         int least = mc_floor > AU_SHORT_BAD ? TH_LEAST : low;
         int next = mc_kbps / 2 > least ? mc_kbps / 2 : least;
         if (next < mc_kbps) mc_kbps = next;
@@ -2838,11 +2870,17 @@ static void mc_second(int full) {
     if (!good) { mc_good = 0; return; }
     mc_bad = mc_floor = 0;
     mc_clean++;
-    if (mc_hold && mc_clean >= mc_hold + 2 * MC_AGAIN && mc_kbps >= mc_last * 9 / 10) mc_hold = 0;  /* it holds now */
-    if (mc_fail && mc_clean >= mc_hold) mc_fail = 0;
+    if (mc_kbps >= mc_last * 9 / 10) mc_held++;
+    if (mc_hold) {
+        mc_wait++;
+        if (mc_wait >= mc_hold) mc_fail = 0;
+        /* It holds now, or it was too long ago to say anything of this link. */
+        if (mc_wait >= AU_FAIL_MEMORY || (mc_wait >= mc_hold + 2 * MC_AGAIN && mc_kbps >= mc_last * 9 / 10)) mc_hold = 0;
+    }
     if (mc_kbps >= mc_ok) th_back = th_main = 0;  /* nothing (more) to go back to after an outage */
-    if (au_on && !th_big && mc_kbps >= low && au_kbps < (lim_max_k < VP_KBPS_CAP ? lim_max_k : VP_KBPS_CAP) &&
-        !(mc_kbps < mc_ok && au_kbps >= th_main)) {
+    if (mc_kbps >= (th_big ? full : mc_ok)) th_order = 0;  /* both are back after a swap */
+    if (au_on && !th_big && mc_kbps >= low && !mc_after_main() &&
+        !(!th_order && mc_kbps < mc_ok && au_kbps >= th_main)) {
         mc_good = 0;  /* the big one first */
         if (mc_kbps > mc_ok) mc_ok = mc_kbps;
         return;
@@ -2858,8 +2896,10 @@ static void mc_second(int full) {
 }
 
 /* The pilot swapped the cameras: what both have now goes to the new big one first, up to its highest, the small one keeps
- * the rest, never under its lowest. The one that gives lowers first (see TH_HOLD_MS). A link that never failed yet: nobody
- * gives, the big one just climbs on. */
+ * the rest, never under its lowest, and goes back to the rate it had once the big one has all it may have. Both climb
+ * quickly (the main video ×1.25 a second, its first bad second takes that step back: au_raise). The one that gives lowers
+ * first (see TH_HOLD_MS). Nobody gives, the big one just climbs on: on a link where no rate failed lately, and while both
+ * come back after an outage (their rates of now are not the link's). */
 static void th_swapped(int w, int h) {
     int high = lim_max_k < VP_KBPS_CAP ? lim_max_k : VP_KBPS_CAP, sum = au_kbps + mc_kbps;
     int fhigh = lim_max_f < fps_cap_for(w, h) ? lim_max_f : fps_cap_for(w, h);
@@ -2868,7 +2908,9 @@ static void th_swapped(int w, int h) {
         th_back = th_main = 0;
     }
     if (!mc_on || !au_on || pip_full <= 0) return;  /* a step by hand of the main video stays whole */
-    if (!mc_last && au_fail_k <= 0) return;
+    if (au_reason == AR_NO_STATION || au_quiet || (au_fast && !au_raise && au_kbps < au_target)) return;
+    if (!mc_hold && (au_fail_k <= 0 || au_since_fail >= AU_FAIL_MEMORY)) return;
+    int one_was = au_kbps, two_was = mc_kbps > mc_ok ? mc_kbps : mc_ok;
     if (th_big) {
         int two = sum - lim_min_k < pip_full ? sum - lim_min_k : pip_full;
         if (two > mc_kbps) mc_kbps = two;
@@ -2879,9 +2921,12 @@ static void th_swapped(int w, int h) {
         mc_kbps = sum - au_kbps;
     }
     au_fps = fps_ceiling(au_kbps, lim_min_f, fhigh);
-    au_fast = au_raise = au_bad = au_good = 0;
-    mc_ok = mc_kbps;
+    au_bad = au_good = au_raise_from = 0;
+    au_fast = au_raise = 1;
+    au_target = th_big ? one_was : au_good_k;
+    mc_ok = th_big ? mc_kbps : two_was;
     mc_good = mc_bad = mc_fail = mc_floor = 0;
+    th_order = 1;
 }
 
 /* The spares' real share of what the camera sends (a frame of few packets gets relatively more), in %. */

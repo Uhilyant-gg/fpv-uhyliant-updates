@@ -353,6 +353,37 @@ class StreamPip:
         return self.stream
 
 
+def test_the_rate_is_an_average_over_four_seconds(tmp_path):
+    """Bench 2026-12-25: 64 kbit/s asked, a whole picture every 2 s fell into one second: the bar jumped 46-160."""
+    clock = [100.0]
+    rt = ThermalRuntime(Devices(), Connections(), tmp_path, clock=lambda: clock[0], look_ms=0, recorder=Recorder)
+    rt.pip = StreamPip({"on": True, "paused": False})
+    rt._look()
+    shown, seq = [], 0
+
+    def second(packets):
+        nonlocal seq
+        for _ in range(packets):
+            rt._see(rtp(seq, seq, b"\0" * 988, marker=True), 0.0)
+            seq += 1
+        clock[0] += 1.0
+        rt._look()
+        shown.append(rt.kbps)
+
+    one = (1000 + 28) * 8 / 1000
+    for i in range(12):
+        second(16 if i % 2 else 4)
+    assert all(abs(k - 10 * one) <= 1 for k in shown[3:]), shown
+    for _ in range(4):
+        second(30)
+    assert shown[-1] == round(30 * one)  # a real change is there after 4 s
+    clock[0] += ct.LIVE_S + 1
+    rt._look()
+    assert rt.kbps == 0
+    second(5)
+    assert shown[-1] <= round(5 * one)  # nothing of before the break
+
+
 def test_the_station_counts_what_really_arrives_and_its_breaks(tmp_path):
     clock = [100.0]
     rt = ThermalRuntime(Devices(), Connections(), tmp_path, clock=lambda: clock[0], look_ms=0, recorder=Recorder)
