@@ -526,8 +526,9 @@ def annotated(folder, ways, probe, only=""):
                 places, spent = [], []
                 for f in frames:
                     inp = gray_small(f)
+                    own = f.mean(2, dtype=np.float32) if way == "obj" else None  # the station: the Y plane, for free
                     t0 = time.perf_counter()
-                    pos = tracker.update(inp, f.mean(2, dtype=np.float32)) if way == "obj" else tracker.update(inp)
+                    pos = tracker.update(inp, own) if way == "obj" else tracker.update(inp)
                     spent.append(time.perf_counter() - t0)
                     places.append((pos, bool(tracker.lost)))
                 hits, lost, far = [], [], []
