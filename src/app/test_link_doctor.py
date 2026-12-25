@@ -297,6 +297,80 @@ def test_flight_controller_data_through_the_camera_proves_the_link_is_up():
     assert doctor.code == "video-only" and "дані польотника надходять" in doctor.text
 
 
+def test_a_full_cut_in_the_lan_is_not_the_servers_nor_the_drones():
+    """Bench 2.1.53, F4: the LAN cut, everything silent. The first second said «дані польотника надходять» (data of 2 s
+    before), then «Авто» tried WireGuard and the outage was the server's."""
+    doctor, monitor, connections, clock, _ = make("local")
+    data_at, lines = [clock.now], []
+    doctor._fc_link = type(
+        "Fc", (), {"alive": lambda self: clock.now - data_at[0] <= 2, "data_age": lambda self: clock.now - data_at[0]}
+    )()
+    connections.autoFor = lambda device_id: True
+    doctor.outageRecorded.connect(lines.append)
+    doctor.setActive(True)
+    doctor.evaluate()
+    monitor.lost = True
+    clock.now += 1
+    doctor.evaluate()
+    assert "дані польотника" not in doctor.text, "they came before the loss"
+    connections.statuses["c1"].update(local={"state": "unavailable"}, cloud={"state": "unavailable"})
+    clock.now += 5
+    doctor.evaluate()
+    assert doctor.text == "Камера не відповідає в локальній мережі"
+    connections.selected["c1"] = "cloud"  # «Авто» tries the next one, it is dead too
+    clock.now += 1
+    doctor.evaluate()
+    assert doctor.text == "Камера не відповідає в локальній мережі"
+    monitor.lost = False  # back by whatever way
+    clock.now += 1
+    doctor.evaluate()
+    assert doctor.outages[-1]["side"] == "мережа" and "бік: мережа" in lines[-1], lines
+    # The way «Авто» went to answers: the loss goes on there and is told by it.
+    connections.statuses["c1"]["cloud"]["state"] = "unavailable"
+    connections.selected["c1"] = "local"
+    doctor.evaluate()
+    monitor.lost = True
+    clock.now += 1
+    doctor.evaluate()
+    connections.selected["c1"] = "cloud"
+    connections.statuses["c1"]["cloud"]["state"] = "available"
+    clock.now += 1
+    doctor.evaluate()
+    assert doctor.code == "camera-silent"
+    # The controller's data that do come after the loss prove the way as before.
+    connections.statuses["c1"]["cloud"]["state"] = "unavailable"
+    clock.now += 3
+    data_at[0] = clock.now
+    doctor.evaluate()
+    assert doctor.code == "video-only"
+
+
+def test_an_old_no_of_the_video_service_is_not_the_cause_of_a_new_loss():
+    """Bench 2.1.53, F1: the LAN was cut a minute after the service had been killed and had come back; the reason said
+    «Відеосервіс камери не працює»."""
+    doctor, monitor, connections, clock, _ = make("local")
+    asked, answered = [], [clock.now - 40]
+
+    class Asked(Camera):
+        def ask_lost(self):
+            asked.append(clock.now)
+
+        def answer_age(self):
+            return clock.now - answered[0]
+
+    doctor._camera = Asked()
+    doctor._camera.down = True
+    doctor.setActive(True)
+    monitor.lost = True
+    clock.now += 1
+    doctor.evaluate()
+    assert doctor.code != "camera-service" and asked, "asked again instead"
+    clock.now += 3
+    answered[0] = clock.now - 1
+    doctor.evaluate()
+    assert doctor.code == "camera-service", "this «no» is about this loss"
+
+
 def test_each_outage_is_recorded_with_the_side_it_happened_on():
     monitor, connections, clock = Monitor(), Connections("starlink"), Clock()
     starlink = Starlink()

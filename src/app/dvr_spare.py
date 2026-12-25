@@ -71,7 +71,6 @@ def open_helper(argv=None):
 class SpareRecorderPipeline(ThreadedRecorder):
     """The same shape as dvr_own.OwnRecorderPipeline. ``on_finished(failed)`` comes on the screen's thread, once."""
 
-    absolute_sound = True
     _over = Signal()
 
     def __init__(self, path, on_finished, bad=(), argv=None):

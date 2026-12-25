@@ -64,6 +64,7 @@ TEXT_DELAY = "Відео запізнюється"
 TEXT_BREAKS = "Відео з перебоями"
 TEXT_COMMANDS_LATE = "Команди запізнюються"
 TEXT_COMMANDS_LOST = "Команди губляться"
+TEXT_UNKNOWN = "камера не відповідає: невідомо, чи доходять команди"
 
 # Why a channel is red → whose it is («controlsCause», «videoCause»; HardwareCheck.qml tells the camera's own fault from
 # the path's by it). Commands: camera_agent.command_watch()'s «lostWhy»; anything else (the camera's agent in hold /
@@ -88,6 +89,7 @@ class _Channel:
         self.red_start = None
         self.red_end = -1e9
         self.red_seconds = 0
+        self.unknown = False  # the camera does not answer: whether the commands arrive cannot be known
         self.cause = "link"  # of the red: «radio», «fc», «camera» or «link» (PLACE); kept until the red is gone
         self._clear_from = None
         self.new_normal()
@@ -266,13 +268,15 @@ class LinkPanel:
             ch.learn(now, {"ms": ms})
         if ch.red(now, lost):
             if lost:
+                # Only the way back may be cut, the commands still arriving (bench 2.1.53, F10).
+                ch.unknown = silent >= SILENT_RED_S and not s.get("lostWhy")
                 ch.cause = CONTROL_CAUSE.get(s.get("lostWhy") or "", "link")
                 ch.red_seconds = max(1, int(max(silent, now - ch.red_start)))
                 ch.window.clear()
             ch.set(now, "bad")
         else:
             ch.set(now, yellow)
-        return {"lost": lost, "word": "немає" if lost else ""}
+        return {"lost": lost, "word": ("?" if ch.unknown else "немає") if lost else ""}
 
     # --- the message -------------------------------------------------------------------------------------------
     def _why_lost(self, s) -> str:
@@ -282,10 +286,8 @@ class LinkPanel:
         if state == "hold":
             held = s.get("holdS")
             up_to = f" до {held:g} с".replace(".", ",") if held else ""
-            return f"камера тримає{up_to}, далі failsafe"
-        if state == "failsafe":
-            return "працює failsafe польотника"
-        return "камера не відповідає"
+            return f"камера тримає{up_to}, далі фейлсейв дрона"
+        return "працює фейлсейв дрона" if state == "failsafe" else ""
 
     def _messages(self, s, video, controls):
         v, c = self.video, self.controls
@@ -293,17 +295,23 @@ class LinkPanel:
         picture = (
             f"Картинка стоїть {v.red_seconds} с" if video["word"] == "стоїть" else f"Відео немає {v.red_seconds} с"
         )
+        if frozen and lost and c.unknown:
+            return [_message("bad", f"{picture} · {TEXT_UNKNOWN}")]
         if frozen and lost:
             return [_message("bad", f"{picture} і команди не доходять · {self._why_lost(s)}")]
         out = []
         if c.level == "bad":
             if lost:
                 there = " · відео є" if v.level in ("ok", "warn") else ""
-                if c.cause == "radio":  # the cause first: it is this PC's own radio, not the link
+                if c.unknown:
+                    text = f"Немає відповіді від камери {c.red_seconds} с · невідомо, чи доходять команди{there}"
+                elif c.cause == "radio":  # the cause first: it is this PC's own radio, not the link
                     text = f"Пульт не відповідає {c.red_seconds} с · команди не доходять{there}"
                 else:
                     text = f"Команди не доходять {c.red_seconds} с · {self._why_lost(s)}{there}"
                 out.append(_message("bad", text))
+            elif c.unknown:
+                out.append(_message("bad", f"Камера не відповідала {c.red_seconds} с · знову відповідає"))
             else:
                 out.append(_message("bad", f"Команди не доходили {c.red_seconds} с · знову доходять"))
         if v.level == "bad":

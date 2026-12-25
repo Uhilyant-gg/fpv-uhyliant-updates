@@ -34,8 +34,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     violation cannot be caught in Python). THE STATION'S FIRST RECORDER STILL RUNS SUCH CODE INSIDE THE STATION (`dvr_own`: NVENC, AMF,
     Media Foundation; also its trial before REC). `dvr_runtime.OWN_RECORDER = False` puts every record into the helper; not
     decided, not measured in flight.
-  · Records are not written in parts any more; the parts' code in `dvr_runtime` is reached by tests only (to be removed after
-    #954), the join stays for parts older versions left.
+  · Records are not written in parts any more and the code that wrote them is removed; the join (`dvr_join.py`) stays for parts
+    older versions left.
   · The crash: seen again on Linux with Qt's recorder, 1 of 80 and 1 of 240 runs (0 of 1800 on GitHub's runner). Native stack: the main
     thread delivers a posted Qt event (`sendPostedEvents` -> `QGuiApplication::notify`) while the station closes after a record.
     That looks like an object already destroyed; WHICH one is not proven, and it was never seen on Windows.
@@ -806,7 +806,7 @@ file, and after a crash one file at the next start; cost: a second copy on the d
 Own recorder with a fragmented MP4 (not built): a crash would cost 1–2 s and nothing would be joined; risk: a new encoder
 path in flight on every PC, not proven anywhere.
 
-**What is built** (`dvr_runtime.PART_S = 60`, ON; `PART_S = 0` is the one-file record of 2.1.48, kept as the switch):
+**What was built** (HISTORY: the writing of parts, `PART_S` and `_offer_next` are removed; only the join and `joinLeftovers` remain):
 - While recording: parts of 60 s in `<record name>.parts` beside where the record will be (`0001.mp4`, `0002.mp4`, …,
   `parts.jsonl` = each part's first frame on the record's clock, written to the disk at once). The folder holds no file of
   the record until it is whole. Why 60 s: a cut loses a minute at most; every seam runs a second encoder for under a second.
