@@ -71,7 +71,7 @@ def test_frozen_picture_with_the_controls_alive_is_red_in_half_a_second():
     assert run.feed(0.4, frameAge=0.4)["line"] == "ok"
     state = run.feed(1.6, frameAge=2.0, fps=0, videoMs=None)
     assert state["line"] == "bad" and state["videoRed"] and not state["controlsRed"]
-    assert state["video"]["word"] == "стоїть" and state["video"]["ms"] is None
+    assert state["video"]["word"] == "немає" and state["video"]["ms"] is None
     assert state["controls"]["level"] == "ok"
     assert state["message"] == {
         "level": "bad",

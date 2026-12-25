@@ -12,7 +12,8 @@
 | Як влаштована програма і правила безпеки | [`DEVELOPMENT_GUIDE.md`](DEVELOPMENT_GUIDE.md) |
 | Що зроблено і що далі | [`DELIVERY_ROADMAP.md`](DELIVERY_ROADMAP.md) |
 | Як має поводитися інтерфейс | [`PRODUCT_UX.md`](PRODUCT_UX.md) |
-| Правила для роботи з ШІ-помічником, поточний стан | [`CLAUDE.md`](CLAUDE.md) |
+| Правила для роботи з ШІ-помічником | [`CLAUDE.md`](CLAUDE.md) |
+| Поточний стан: що випущено, що в роботі, що чекає | [`docs/STATE.md`](docs/STATE.md) |
 | Мережа, групи, віддалена робота (рішення) | [`docs/REMOTE_OPERATIONS_CONCEPT.md`](docs/REMOTE_OPERATIONS_CONCEPT.md) |
 | Діагностика мережі, публікація оновлень | [`docs/`](docs/) |
 | Історія випусків, нотатки, архів | [`docs/notes/`](docs/notes/), [`docs/archive/`](docs/archive/) |

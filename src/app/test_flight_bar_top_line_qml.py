@@ -250,14 +250,14 @@ run_model.gone = 0.0
 
 camera_stopped()
 assert told().startswith('Картинка стоїть 2 с') and told().endswith('керування працює'), told()
-assert value('flightBarLinkVideo') == 'стоїть' and value('flightBarLinkControls') == '40 мс'
+assert value('flightBarLinkVideo') == 'немає' and value('flightBarLinkControls') == '40 мс'
 assert part('flightBarLine').property('color').name() == RED
 assert places() == calm, (calm, places())
 assert part('flightBarLinkOpen').property('level') == 'problem' and part('flightBarLinkOpen').property('stateless') is False
 assert not any('ARM' in text for _level, text in lines()), ('held for the same cause: nothing more to say', lines())
 assert part('flightBarHardware').property('level') == 'problem', part('flightBarHardware').property('value')
 assert part('flightBarStreamKbps1').property('text') == '— Мбіт/с'
-assert sorted(t for t in red_texts() if t != '✕') == sorted(['стоїть', told(), '\ueccb', '\uef8e']), red_texts()  # and the icons of the two buttons
+assert sorted(t for t in red_texts() if t != '✕') == sorted(['немає', told(), '\ueccb', '\uef8e']), red_texts()  # and the icons of the two buttons
 
 # What happened AND the state of the other channel are both seen on a laptop: the message takes a second line.
 import time as _time
