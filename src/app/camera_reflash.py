@@ -473,12 +473,14 @@ class CameraReflash(QObject):
                     break
                 if answer["state"] == "lost":  # written on without the station: how it ended is the watch's to say
                     answer = {"state": "rebooting", "copies": asks}
+                    answer["text"] = camera_copies.TEXT["back" if back else "lost"]
                     break
                 if not back:
                     answer = {"state": "failed", "text": TEXT["not-back"]}
                     break
                 if asks and (back["state"] == "trial" or back["version"] == asks["to"]):
-                    answer = {"state": "rebooting", "copies": asks}  # no question's restart: the update itself
+                    # no question's restart: the update itself, and the camera is back from it already
+                    answer = {"state": "rebooting", "copies": asks, "text": camera_copies.TEXT["back"]}
                     break
                 host = back["host"]
             state = answer.get("state")
@@ -494,7 +496,7 @@ class CameraReflash(QObject):
                     result["text"] += " " + said
             elif state == "rebooting":
                 self._cloud("uhiles_written", device_id)
-                result = {"state": "done", "text": TEXT["reboot"]}
+                result = {"state": "done", "text": answer.get("text") or TEXT["reboot"]}
                 if answer.get("copies"):
                     result["copies"] = answer["copies"]  # its new copy starts on trial: camera_copies.CopiesWatch
                 if answer.get("backupFolder"):

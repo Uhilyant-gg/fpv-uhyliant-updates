@@ -322,7 +322,27 @@ def test_a_restart_taken_for_the_question_that_was_the_update_itself(tmp_path, s
     reflash.start("c1", True)
     got = reflash.stateFor("c1")
     assert got["state"] == "done" and got["copies"] == {"to": NEW, "from": OLD}, got
+    assert got["text"] == camera_copies.TEXT["back"]
     assert len(installs(camera)) == 1
+
+
+def test_the_camera_that_stays_away_after_a_lost_link(tmp_path):
+    """Nobody knows how that write ended: no «Камеру прошито»; the watch says «не повернулась» in its time."""
+    camera = Camera("ab", asked=True)
+    camera.logs = ["uhu: step=write percent=40", ConnectionError]
+    reflash, marks = reflash_of(tmp_path, camera)
+    real = camera.shell
+
+    def shell(*a):
+        if any(" install " in c for c in camera.ran):
+            raise OSError("no route")
+        return real(*a)
+
+    reflash._shell = shell
+    reflash.start("c1", True)
+    got = reflash.stateFor("c1")
+    assert got["state"] == "done" and got["copies"] == {"to": NEW, "from": OLD}, got
+    assert got["text"] == camera_copies.TEXT["lost"] and marks.pending_for("c1")
 
 
 def test_one_press_never_writes_twice_by_itself(tmp_path):
@@ -367,6 +387,7 @@ def test_the_link_lost_during_the_write_is_no_finished_write(tmp_path, two, last
     reflash.start("c1", True)
     got = reflash.stateFor("c1")
     assert back and got["state"] == "done" and got["copies"] == {"to": NEW, "from": OLD}, got
+    assert got["text"] == camera_copies.TEXT["back"], "never «вона перезапускається» of a camera that is back"
     assert camera_copies.TEXT["lost"] in reflash.said and marks.pending_for("c1")
 
 
