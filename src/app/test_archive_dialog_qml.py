@@ -9,7 +9,7 @@ from pathlib import Path
 SCRIPT = r"""
 import os, sys, time, tempfile
 from pathlib import Path
-from PySide6.QtCore import QObject, QUrl, Slot
+from PySide6.QtCore import QEvent, QObject, QUrl, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlComponent
 from PySide6.QtQuick import QQuickView
@@ -52,7 +52,14 @@ def find(item, name, out=None):
     for c in item.childItems(): find(c, name, out)
     return out
 def settle():
+    # Texts are wrapped and rows are built when a frame is drawn, and the next frame is a few ms away: events alone may
+    # all be over before it (CI 2026-12-25, job 159981485438: the long name still in one line). grabWindow draws one now.
     for _ in range(8): app.processEvents()
+    v.grabWindow()
+    for _ in range(8): app.processEvents()
+    # A row dropped while still being built waits for deletion, unseen; app.exec() deletes it at once, processEvents()
+    # never does, and rows() then gave it in place of the first camera on screen.
+    app.sendPostedEvents(None, QEvent.DeferredDelete)
 def one(name):
     found = find(dlg.property("contentItem"), name)
     assert found, name

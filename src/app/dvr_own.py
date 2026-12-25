@@ -106,7 +106,6 @@ def to_av(av, np, frame):
 class OwnRecorderPipeline(ThreadedRecorder):
     """See the module's text. ``on_finished(failed)`` comes on the screen's thread, once."""
 
-    absolute_sound = True  # send_audio takes the record's own time
     _over = Signal()
 
     def __init__(self, path, on_finished, encoders=None, disk_factory=crash_mp4.DiskFile):
