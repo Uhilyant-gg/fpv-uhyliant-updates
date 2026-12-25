@@ -995,10 +995,28 @@ def own_sid():
     return subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True).stdout.split('"')[3]
 
 
-def tree(tmp_path, key=True):
+def owner_of(path):
+    """The owner's SID as Windows itself says it (not by the script under test)."""
+    command = f"(Get-Acl -LiteralPath '{path}').GetOwner([System.Security.Principal.SecurityIdentifier]).Value"
+    done = subprocess.run(
+        ["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True, timeout=120
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+def tree(tmp_path, key=True, ordinary=True):
+    """The tunnel's folders with a key, as an ordinary account makes them: they belong to it. What an elevated
+    administrator makes (UAC off, the CI's runner) belongs to «Administrators», so there they are given to the account.
+    ordinary=False: whoever Windows gave them to. (Only a wrong owner is changed: a change, even to the same one, drops
+    the «owner rights» of pytest's folder and with them the account's own way in.)"""
     base = tmp_path / "data" / "FPV-Uhyliant" / "wireguard"
     for name in ("hub", "state", "request"):
         (base / name).mkdir(parents=True)
+        if ordinary and owner_of(base / name) != own_sid():
+            command = ["icacls", str(base / name), "/setowner", f"*{own_sid()}", "/q"]
+            subprocess.run(command, capture_output=True, check=True)
+            assert owner_of(base / name) == own_sid()
     if key:
         (base / "hub" / "hub.key").write_text("PRIVATE")
     return base
@@ -1031,6 +1049,18 @@ def test_a_strangers_empty_key_folder_costs_nobody_anything(tmp_path):
     tree(tmp_path, key=False)
     seen = look(tmp_path)
     assert seen["code"] == 0 and seen["fresh"] is True and seen["renewed"] is False
+
+
+@windows
+def test_folders_made_with_administrators_rights_are_kept_and_nothing_is_asked(tmp_path):
+    """UAC off, or a station started as administrator: Windows gives such folders to «Administrators», and the pilot's
+    key stays with no question. The same folders of an ordinary account are asked about (this test runs as either)."""
+    base = tree(tmp_path, ordinary=False)
+    owner = owner_of(base / "hub")
+    assert owner in ("S-1-5-32-544", own_sid())
+    seen = look(tmp_path)
+    assert (seen["code"], seen["fresh"]) == ((0, False) if owner == "S-1-5-32-544" else (18, True)), owner
+    assert (base / "hub" / "hub.key").read_text() == "PRIVATE"
 
 
 @windows
