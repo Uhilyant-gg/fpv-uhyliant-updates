@@ -1,6 +1,5 @@
-"""DvrRuntime logic with a fake encoder; the real Qt encoder is in test_dvr_recording_qt."""
+"""DvrRuntime logic with a fake encoder; the real encoders are in test_dvr_recording_qt."""
 
-import inspect
 from datetime import datetime
 from pathlib import Path
 
@@ -83,15 +82,12 @@ def make(tmp_path):
         opened = []
         runtime = DvrRuntime(
             settings=settings,
-            pipeline_factory=FakePipeline,
+            own_factory=FakePipeline,
             clock=clock,
             now=lambda: datetime(2026, 11, 27, 12, 0, 0),
             default_folder=str(tmp_path / "Videos" / "FPV Uhyliant"),
             open_url=lambda url: opened.append(str(Path(url.toLocalFile()))) or True,
             disk=kwargs.pop("disk", lambda job: job()),  # the disk worker's jobs run at once here
-            # One file, as written by the encoder (2.1.48): what these tests look at. The record in parts joined to
-            # one file has its own tests at the end (the helper ``parts``).
-            part_s=kwargs.pop("part_s", 0),
             **kwargs,
         )
         runtime.opened = opened
@@ -278,14 +274,14 @@ def test_rec_says_its_trouble_until_a_record_goes_well(make):
     runtime.start()  # pressed all the same: the reason goes with the video's coming
     runtime.setVideoAvailable(True)
     assert runtime.trouble == ""
-    good = runtime._pipeline_factory
+    good = runtime._own_factory
 
     def broken(path, on_finished):
         raise RuntimeError("codec")
 
-    runtime._pipeline_factory = broken
+    runtime._own_factory = broken
     assert not runtime.start() and runtime.trouble == dvr.problem_text("recorder-failed")
-    runtime._pipeline_factory = good
+    runtime._own_factory = good
     assert runtime.start() and runtime.trouble == ""
     runtime._set_status(dvr.moved_text("disk-full", "D:/запас"), "error")
     assert "запасній папці" in runtime.trouble, "it goes on, but not where the pilot chose"
@@ -296,7 +292,7 @@ def test_encoder_that_cannot_start_reports_failure(make):
         raise RuntimeError("codec")
 
     runtime = make()
-    runtime._pipeline_factory = broken
+    runtime._own_factory = broken
     runtime.setVideoAvailable(True)
     assert not runtime.start()
     assert not runtime.recording
@@ -537,6 +533,7 @@ def test_recording_options_are_kept_and_reach_the_encoder(make, tmp_path):
     try:
         runtime.setVideoAvailable(True)
         assert runtime.start()
+        assert configured[0].pop('rate') == 30.0, 'pictures a second, told to the encoder'
         assert configured == [
             {
                 'format': 'mp4',
@@ -799,11 +796,11 @@ def test_without_a_spare_folder_the_recording_stops_and_says_why(make, tmp_path)
     assert runtime.status == dvr.problem_text("not-growing")
 
 
-# --- the record in parts, one file after the flight (owner, 2026-12-23) ---------------------------------------------
+# --- parts an older version left become one file by themselves ----------------------------------------------------------
 
 
 class FakeJoin:
-    """dvr_join.join for the fake encoder's files: the parts the journal names, one after another, as one file."""
+    """dvr_join.join for files that are not videos: the parts the journal names, one after another, as one file."""
 
     def __init__(self):
         self.calls = []
@@ -818,308 +815,40 @@ class FakeJoin:
             return dvr_join.Result("cancelled", parts=len(parts))
         if self.answer:
             return dvr_join.Result(self.answer, parts=len(parts))
-        if not parts:
-            dvr_join.clear(directory)
-            return dvr_join.Result("empty", left_out=self.left_out)
         final = dvr_join.final_path(directory)
         final.write_bytes(b"".join(p.read_bytes() for p in parts))
         dvr_join.clear(directory)
         return dvr_join.Result("done", path=final, parts=len(parts), left_out=self.left_out)
 
 
-def parts(make, tmp_path, **kwargs):
-    """A runtime that records in parts of a minute; the join runs at once unless a worker is given."""
-    join = kwargs.pop("joiner", None) or FakeJoin()
+def joining(make, tmp_path, **kwargs):
+    """A runtime with the fake join; it runs at once unless a worker is given."""
+    join = FakeJoin()
     kwargs.setdefault("join_worker", lambda job: job())
-    runtime, sink = recording(make, tmp_path, part_s=kwargs.pop("part_s", 60.0), joiner=join, **kwargs)
+    runtime, sink = recording(make, tmp_path, joiner=join, **kwargs)
     runtime.join = join
-    runtime.said = []
-    runtime.changed.connect(
-        lambda: runtime.said.append(runtime.status) if runtime.status not in runtime.said[-1:] else None
-    )
     return runtime, sink
 
 
-def fly(runtime, sink, seconds, finish=True):
-    """A frame and a tick every second; a part that was closed becomes a finished file as it would."""
-    for _ in range(seconds):
-        runtime.clock.value += 1.0
-        sink.videoFrameChanged.emit(FakeFrame())
-        runtime._tick()
-        if finish:
-            for pipeline in FakePipeline.instances:
-                if pipeline.stopped and not getattr(pipeline, "finished", False) and pipeline is not runtime._pipeline:
-                    pipeline.finished = True
-                    pipeline.finish()
+def left_in_parts(folder, name="FPV_cam_2026-11-26_09-00-00"):
+    """A record of two parts, as an older version left it."""
+    directory = folder / (name + ".parts")
+    directory.mkdir(parents=True)
+    for number in (1, 2):
+        dvr_join.part_file(directory, number).write_bytes(b"frame")
+        dvr_join.note_part(directory, number, (number - 1) * 60_000_000)
+    return directory
 
 
-def land(runtime):
-    runtime.stop()
-    for pipeline in FakePipeline.instances:
-        if pipeline.stopped and not getattr(pipeline, "finished", False):
-            pipeline.finished = True
-            pipeline.finish()
-
-
-def test_parts_are_on_and_a_flight_of_twenty_minutes_is_one_file(make, tmp_path):
-    """Owner 2026-12-23: parts while flying (a power cut loses a minute at most), ONE file after the flight."""
-    import dvr_runtime
-
-    assert dvr_runtime.PART_S == dvr_runtime.PART_S_BUILT == 60.0
-    assert (
-        inspect.signature(DvrRuntime).parameters["part_s"].default == dvr_runtime.PART_S
-    ), "the station records in parts"
-    runtime, sink = parts(make, tmp_path)
-    assert runtime.start()
-    final = tmp_path / "Videos" / "FPV Uhyliant" / "FPV_2026-11-27_12-00-00.mp4"
-    assert runtime.current_path() == final, "the thermal file goes beside the file the record will be"
-    fly(runtime, sink, 1300)
-    made = len(FakePipeline.instances)
-    assert made >= 20 and runtime.recording
-    folder = final.parent
-    assert [p.name for p in folder.iterdir()] == ["FPV_2026-11-27_12-00-00.parts"], "no file of the record yet"
-    assert runtime.parts_states() == {str(folder / "FPV_2026-11-27_12-00-00.parts").lower(): "recording"} or list(
-        runtime.parts_states().values()
-    ) == ["recording"]
-    assert runtime.join.calls == [], "never joined while the flight is recorded"
-    land(runtime)
-    assert [p.name for p in folder.iterdir()] == [final.name], "one file, the parts are gone"
-    assert final.stat().st_size > 0
-    assert runtime.status == "Запис збережено: " + final.name and runtime.statusLevel == "info"
-    assert runtime.lastFileName == final.name and runtime.canStart
-    assert dvr_runtime.JOINING_TEXT in runtime.said
-    assert runtime.parts_states() == {}
-
-
-def test_each_part_is_a_file_of_its_own_and_the_journal_says_where_it_begins(make, tmp_path):
-    import dvr_runtime
-
-    runtime, sink = parts(make, tmp_path)
-    assert runtime.start()
-    first = FakePipeline.instances[0]
-    directory = first.path.parent
-    assert first.path.name == "0001.mp4" and directory.name.endswith(".parts")
-    fly(runtime, sink, 60, finish=False)
-    # The next part's encoder is started ahead and gets the same frames until it runs steadily.
-    assert len(FakePipeline.instances) == 2 and runtime.recording and not first.stopped
-    second = FakePipeline.instances[1]
-    assert second.path == directory / "0002.mp4" and second.started and second.frames == []
-    for _ in range(dvr_runtime.NEXT_STEADY - 1):
-        runtime.clock.value += 1.0
-        sink.videoFrameChanged.emit(FakeFrame())
-    assert not first.stopped and second.frames == first.frames[-(dvr_runtime.NEXT_STEADY - 1) :]
-    runtime.clock.value += 1.0
-    sink.videoFrameChanged.emit(FakeFrame())
-    assert first.stopped and len(second.frames) == dvr_runtime.NEXT_STEADY
-    first.finish()  # the first part is a finished file now, whatever happens later
-    assert runtime.recording and first.path.stat().st_size > 0
-    assert [(n, p.name, at) for n, p, at in dvr_join.read_journal(directory)] == [
-        (1, "0001.mp4", first.frames[0]),
-        (2, "0002.mp4", second.frames[0]),
-    ], "the join cuts the tail of part 1 at the first frame of part 2"
-    seen = len(first.frames)
-    runtime.clock.value += 1.0
-    sink.videoFrameChanged.emit(FakeFrame())
-    assert len(first.frames) == seen and second.frames[-1] == first.frames[-1] + 1_000_000, "one time for all parts"
-    runtime._tick()
-    assert runtime.elapsedText == dvr.format_duration(66), "the pilot sees one recording"
-
-
-def test_a_part_holds_every_frame_from_its_first_one_even_while_its_encoder_starts(make, tmp_path):
-    """Qt's input takes an encoder's first frame and then refuses frames until the encoder runs (8 frames on the CI's
-    Linux). The refused frames wait and go in, in order, with their own times: the part has no hole after its first
-    frame, so the join can go from the part before to this one at that frame."""
-    import dvr_runtime
-
-    runtime, sink = parts(make, tmp_path)
-    assert runtime.start()
-    first = FakePipeline.instances[0]
-    times = []
-
-    def frame():
-        runtime.clock.value += 0.2
-        sink.videoFrameChanged.emit(FakeFrame())
-        times.append(first.frames[-1] if not first.stopped else FakePipeline.instances[1].frames[-1])
-
-    for second in range(60):
-        runtime.clock.value += 0.8
-        frame()
-        runtime._tick()
-    second = FakePipeline.instances[1]
-    frame()  # the next encoder takes its first frame...
-    assert len(second.frames) == 1
-    second.accept = False
-    for _ in range(8):  # ...and refuses the next ones while it starts
-        frame()
-    assert not first.stopped and len(second.frames) == 1 and len(runtime._next[5]) == 8
-    second.accept = True
-    frame()
-    assert (
-        len(second.frames) == 1 + dvr_runtime.NEXT_SEND_MAX and not first.stopped
-    ), "a few at a time, never all at once"
-    for _ in range(6):
-        frame()
-    assert not runtime._next and first.stopped, "the frames that waited went in, then it took over"
-    for _ in range(3):
-        frame()
-    begins = times.index(second.frames[0])
-    assert second.frames == times[begins:], "every frame from the part's first one, once, in order"
-    assert (
-        first.frames == times[: len(first.frames)] and first.frames[-1] >= second.frames[0]
-    ), "the part before reaches it"
-    assert dvr_runtime.NEXT_STEADY <= 9
-
-
-def test_an_encoder_that_never_starts_is_given_up_and_the_part_before_goes_on(make, tmp_path):
-    import dvr_runtime
-
-    runtime, sink = parts(make, tmp_path)
-    assert runtime.start()
-    first = FakePipeline.instances[0]
-    real = runtime._pipeline_factory
-
-    def dead(path, on_finished):
-        pipeline = real(path, on_finished)
-        pipeline.accept = False
-        return pipeline
-
-    runtime._pipeline_factory = dead
-    fly(runtime, sink, 60 + int(dvr_runtime.NEXT_WAIT_S) + 2, finish=False)
-    second = FakePipeline.instances[1]
-    assert second.stopped and not first.stopped and runtime.recording
-    assert len(first.frames) == 60 + int(dvr_runtime.NEXT_WAIT_S) + 2, "nothing was lost meanwhile"
-    second.finished = True
-    second.finish()
-    assert runtime.recording and not second.path.exists(), "its empty file is not left as a «part»"
-    assert len(dvr_join.read_journal(first.path.parent)) == 1
-    # A part later it is tried again under the same number, and the journal's last word counts.
-    runtime._pipeline_factory = real
-    fly(runtime, sink, 70)
-    third = FakePipeline.instances[2]
-    assert third.path == second.path and first.stopped and runtime._pipeline is third
-    assert dvr_join.read_journal(first.path.parent)[1][2] == third.frames[0]
-    land(runtime)
-    assert runtime.status == "Запис збережено: FPV_2026-11-27_12-00-00.mp4"
-
-
-def test_an_encoder_that_stays_stuck_after_its_first_frame_is_given_up_before_memory_fills(make, tmp_path):
-    import dvr_runtime
-
-    runtime, sink = parts(make, tmp_path)
-    assert runtime.start()
-    first = FakePipeline.instances[0]
-    fly(runtime, sink, 61, finish=False)
-    second = FakePipeline.instances[1]
-    assert len(second.frames) == 1
-    second.accept = False
-    for _ in range(dvr_runtime.NEXT_HELD_MAX + 2):
-        runtime.clock.value += 0.01
-        sink.videoFrameChanged.emit(FakeFrame())
-    assert second.stopped and runtime._next is None and not first.stopped and runtime.recording
-    assert len(first.frames) == 61 + dvr_runtime.NEXT_HELD_MAX + 2
-
-
-def test_the_kept_frames_are_bounded_by_their_memory_too(make, tmp_path):
-    """1080p frames are 3 MB each: a starting encoder is given up at about 96 MB, long before 90 frames."""
-    import dvr_runtime
-
-    class Big(FakeFrame):
-        def size(self):
-            from PySide6.QtCore import QSize
-
-            return QSize(1920, 1080)
-
-        def pixelFormat(self):
-            from PySide6.QtMultimedia import QVideoFrameFormat
-
-            return QVideoFrameFormat.PixelFormat.Format_YUV420P
-
-    assert dvr_runtime._picture_bytes(Big()) == 1920 * 1080 * 3 // 2
-    runtime, sink = parts(make, tmp_path)
-    assert runtime.start()
-    first = FakePipeline.instances[0]
-    fly(runtime, sink, 61, finish=False)
-    second = FakePipeline.instances[1]
-    second.accept = False
-    most = dvr_runtime.NEXT_HELD_BYTES // (1920 * 1080 * 3 // 2)
-    assert most < 40
-    for index in range(most + 2):
-        runtime.clock.value += 0.01
-        sink.videoFrameChanged.emit(Big())
-        assert (runtime._next is None) == (index >= most), index
-    assert second.stopped and not first.stopped and runtime.recording
-    assert len(first.frames) == 61 + most + 2, "the part before took every frame meanwhile"
-
-
-def test_stopping_while_the_next_part_starts_leaves_no_half_part(make, tmp_path):
-    runtime, sink = parts(make, tmp_path)
-    assert runtime.start()
-    first = FakePipeline.instances[0]
-    fly(runtime, sink, 62, finish=False)  # the next part already holds two frames the part before holds too
-    second = FakePipeline.instances[1]
-    assert len(second.frames) == 2 and not first.stopped
-    runtime.stop()
-    assert second.stopped and first.stopped
-    assert runtime.join.calls == [], "not joined before every file of the record is closed"
-    second.finish()
-    first.finish()
-    final = tmp_path / "Videos" / "FPV Uhyliant" / "FPV_2026-11-27_12-00-00.mp4"
-    assert final.read_bytes() == b"frame" * 62 and not first.path.parent.exists()
-    assert runtime.status == "Запис збережено: " + final.name and not runtime.recording
-    import dvr_runtime
-
-    assert dvr_runtime.JOINING_TEXT not in runtime.said, "a record of one part only moves to its name"
-
-
-def test_a_part_that_cannot_be_opened_keeps_the_recording_in_the_file_it_has(make, tmp_path):
-    runtime, sink = parts(make, tmp_path, part_s=300.0)
-    assert runtime.start()
-    first = FakePipeline.instances[0]
-
-    def broken(path, on_finished):
-        raise RuntimeError("no encoder")
-
-    runtime._pipeline_factory = broken
-    fly(runtime, sink, 301)
-    assert runtime.recording and not first.stopped
-
-
-def test_later_parts_keep_the_picture_size_of_the_first_frame(make, tmp_path):
-    """The camera's picture or the window may change size in flight; parts of different sizes could not be joined."""
-    seen = []
-
-    class Sized(FakePipeline):
-        def configure(self, options):
-            seen.append(options.get("frame_size"))
-
-    class Frame(FakeFrame):
-        def __init__(self, width):
-            super().__init__()
-            self.width = width
-
-        def size(self):
-            from PySide6.QtCore import QSize
-
-            return QSize(self.width, 720)
-
-    runtime, sink = parts(make, tmp_path)
-    runtime._pipeline_factory = Sized
-    assert runtime.start()
-    sink.videoFrameChanged.emit(Frame(1280))
-    for _ in range(61):
-        runtime.clock.value += 1.0
-        sink.videoFrameChanged.emit(Frame(1920))
-        runtime._tick()
-    assert seen == [None, (1280, 720)]
+def videos(tmp_path):
+    return tmp_path / "Videos" / "FPV Uhyliant"
 
 
 def test_a_join_that_fails_leaves_the_record_in_parts_and_the_next_start_joins_it(make, tmp_path):
-    runtime, sink = parts(make, tmp_path)
+    directory = left_in_parts(videos(tmp_path))
+    runtime, _ = joining(make, tmp_path)
     runtime.join.answer = "failed"
-    assert runtime.start()
-    fly(runtime, sink, 70)
-    directory = FakePipeline.instances[0].path.parent
-    land(runtime)
+    assert runtime.joinLeftovers() == 1
     assert directory.is_dir() and len(list(directory.glob("0*.mp4"))) == 2, "nothing is lost"
     assert (
         runtime.status
@@ -1127,77 +856,51 @@ def test_a_join_that_fails_leaves_the_record_in_parts_and_the_next_start_joins_i
     )
     assert runtime.statusLevel == "error" and runtime.parts_states() == {} and runtime.canStart
     assert runtime.playRecording(str(directory)) and runtime.opened == [str(directory)], "a click opens the folder"
-    assert runtime.settings_store.value("dvr/unjoined") in (str(directory), [str(directory)])
     # The next start of the station: joined by itself.
-    again, _ = parts(make, tmp_path)
+    again, _ = joining(make, tmp_path)
     assert again.joinLeftovers() == 1
     final = dvr_join.final_path(directory)
     assert final.exists() and not directory.exists()
     assert again.status == "Запис зібрано в один файл: " + final.name and again.statusLevel == "info"
-    assert not again.settings_store.value("dvr/unjoined")
 
 
-def test_without_room_for_a_second_copy_it_says_so_plainly_and_joins_when_there_is_room(make, tmp_path):
-    runtime, sink = parts(make, tmp_path)
+def test_without_room_for_a_second_copy_it_says_so_plainly(make, tmp_path):
+    directory = left_in_parts(videos(tmp_path))
+    runtime, _ = joining(make, tmp_path)
     runtime.join.answer = "no-space"
-    assert runtime.start()
-    fly(runtime, sink, 70)
-    directory = FakePipeline.instances[0].path.parent
-    land(runtime)
+    runtime.joinLeftovers()
     assert runtime.status == (
         "Запис у 2 частинах: на диску замало місця, щоб зібрати його в один файл. "
         "Звільніть місце — станція збере його сама."
     )
     assert directory.is_dir()
-    runtime.join.answer = ""
-    runtime.clock.value += 5.0
-    assert runtime.start()  # the next record, a short one
-    fly(runtime, sink, 5)
-    land(runtime)
-    names = sorted(p.name for p in directory.parent.iterdir())
-    assert names == ["FPV_2026-11-27_12-00-00.mp4", "FPV_2026-11-27_12-00-00_2.mp4"], "both are one file each now"
 
 
 def test_a_new_recording_during_a_join_goes_first_and_the_join_goes_on_after_it(make, tmp_path):
     jobs = []
-    runtime, sink = parts(make, tmp_path, join_worker=jobs.append)
-    assert runtime.start()
-    fly(runtime, sink, 70)
-    first_dir = FakePipeline.instances[0].path.parent
-    land(runtime)
-    import dvr_runtime
-
-    assert len(jobs) == 1 and runtime.status == dvr_runtime.JOINING_TEXT, "the join waits in its own thread"
+    directory = left_in_parts(videos(tmp_path))
+    runtime, sink = joining(make, tmp_path, join_worker=jobs.append)
+    runtime.joinLeftovers()
+    assert len(jobs) == 1, "the join waits in its own thread"
     assert list(runtime.parts_states().values()) == ["joining"]
     assert runtime.canStart, "a join never keeps the pilot from recording"
-    runtime.clock.value += 5.0
     assert runtime.start() and runtime.recording
+    sink.videoFrameChanged.emit(FakeFrame())
     jobs.pop(0)()  # the join notices the new recording and gives way
-    assert runtime.join.calls == [first_dir] and first_dir.is_dir() and len(list(first_dir.glob("0*.mp4"))) == 2
+    assert runtime.join.calls == [directory] and len(list(directory.glob("0*.mp4"))) == 2
     assert jobs == [], "never joined while a flight is recorded"
-    fly(runtime, sink, 5)
-    second_dir = runtime._dir
-    land(runtime)
-    while jobs:
-        jobs.pop(0)()
-    assert runtime.join.calls == [first_dir, first_dir, second_dir], "the older record first"
-    assert sorted(p.name for p in first_dir.parent.iterdir()) == [
-        "FPV_2026-11-27_12-00-00.mp4",
-        "FPV_2026-11-27_12-00-00_2.mp4",
-    ]
+    runtime.stop()
+    FakePipeline.instances[0].finish()
+    jobs.pop(0)()
+    assert runtime.join.calls == [directory, directory] and not directory.exists()
     assert runtime.parts_states() == {}
 
 
 def test_after_a_crash_in_flight_the_next_start_joins_what_is_whole(make, tmp_path):
-    folder = tmp_path / "Videos" / "FPV Uhyliant"
-    crashed = folder / "FPV_cam_2026-11-26_09-00-00.parts"
-    elsewhere = tmp_path / "old folder" / "FPV_cam_2026-11-25_09-00-00.parts"
-    for directory in (crashed, elsewhere):
-        directory.mkdir(parents=True)
-        for number in (1, 2):
-            dvr_join.part_file(directory, number).write_bytes(b"frame")
-            dvr_join.note_part(directory, number, (number - 1) * 60_000_000)
-    runtime, sink = parts(make, tmp_path)
+    folder = videos(tmp_path)
+    left_in_parts(folder)
+    elsewhere = left_in_parts(tmp_path / "old folder", "FPV_cam_2026-11-25_09-00-00")
+    runtime, _ = joining(make, tmp_path)
     runtime.settings_store.setValue("dvr/unjoined", [str(elsewhere), str(tmp_path / "gone.parts")])
     runtime.join.left_out = 1
     assert runtime.joinLeftovers() == 2
@@ -1208,64 +911,35 @@ def test_after_a_crash_in_flight_the_next_start_joins_what_is_whole(make, tmp_pa
 
 
 def test_leftovers_found_while_a_flight_is_recorded_wait_for_its_end(make, tmp_path):
-    folder = tmp_path / "Videos" / "FPV Uhyliant"
-    old = folder / "FPV_cam_2026-11-26_09-00-00.parts"
-    old.mkdir(parents=True)
-    dvr_join.part_file(old, 1).write_bytes(b"frame")
-    dvr_join.note_part(old, 1, 0)
-    runtime, sink = parts(make, tmp_path)
+    old = left_in_parts(videos(tmp_path))
+    runtime, sink = joining(make, tmp_path)
     assert runtime.start()
-    fly(runtime, sink, 3)
-    assert runtime.joinLeftovers() == 2  # the old record and the one being written (that one is not touched)
+    sink.videoFrameChanged.emit(FakeFrame())
+    assert runtime.joinLeftovers() == 1
     assert runtime.join.calls == [] and old.is_dir()
-    land(runtime)
-    assert runtime.join.calls == [old, runtime._dir] and not old.exists()
-    assert runtime.status == "Запис збережено: FPV_2026-11-27_12-00-00.mp4", "the flight's own line is the last word"
-
-
-def test_a_record_that_moved_to_the_spare_folder_is_one_file_in_each(make, tmp_path):
-    spare = tmp_path / "spare"
-    runtime, sink = parts(make, tmp_path, fallbacks=[str(spare)])
-    assert runtime.start()
-    fly(runtime, sink, 3)
-    first_dir = runtime._dir
-    runtime._move("disk-full")
-    assert runtime.recording and runtime._dir == spare / "FPV_2026-11-27_12-00-00.parts"
-    assert runtime.current_path() == spare / "FPV_2026-11-27_12-00-00.mp4"
-    fly(runtime, sink, 3)
-    land(runtime)
-    assert (first_dir.parent / "FPV_2026-11-27_12-00-00.mp4").read_bytes() == b"frame" * 3
-    assert (spare / "FPV_2026-11-27_12-00-00.mp4").read_bytes() == b"frame" * 3
-    assert runtime.status.startswith("Запис збережено у 2 папках")
-    assert [(n, at) for n, _, at in dvr_join.read_journal(first_dir)] == []  # joined and gone
-
-
-def test_a_record_with_no_picture_leaves_no_parts_folder(make, tmp_path):
-    runtime, sink = parts(make, tmp_path)
-    assert runtime.start()
-    directory = runtime._dir
     runtime.stop()
     FakePipeline.instances[0].finish()
-    assert not directory.exists() and runtime.status == dvr.problem_text("no-video")
+    assert runtime.join.calls == [old] and not old.exists()
 
 
-def test_closing_the_station_joins_the_record_when_that_takes_a_moment(make, tmp_path):
+def test_closing_the_station_joins_what_waits_when_that_takes_a_moment(make, tmp_path):
     from PySide6.QtCore import QCoreApplication
 
     assert QCoreApplication.instance() or QCoreApplication([])
-    runtime, sink = parts(make, tmp_path)
 
     class Closing(FakePipeline):
         def stop(self):
             super().stop()
             self.finish()
 
-    runtime._pipeline_factory = Closing
+    old = left_in_parts(videos(tmp_path))
+    runtime, sink = joining(make, tmp_path)
+    runtime._own_factory = Closing
     assert runtime.start()
-    fly(runtime, sink, 70)
+    sink.videoFrameChanged.emit(FakeFrame())
+    runtime.joinLeftovers()
     runtime.shutdown()
-    folder = tmp_path / "Videos" / "FPV Uhyliant"
-    assert [p.name for p in folder.iterdir()] == ["FPV_2026-11-27_12-00-00.mp4"]
+    assert not old.exists() and len(list(old.parent.glob("*.mp4"))) == 2
 
 
 def test_closing_the_station_does_not_wait_for_a_long_join_the_next_start_does_it(make, tmp_path):
@@ -1275,11 +949,9 @@ def test_closing_the_station_does_not_wait_for_a_long_join_the_next_start_does_i
     import time
 
     jobs = []
-    runtime, sink = parts(make, tmp_path, join_worker=jobs.append)
-    assert runtime.start()
-    fly(runtime, sink, 70)
-    directory = runtime._dir
-    land(runtime)
+    directory = left_in_parts(videos(tmp_path))
+    runtime, _ = joining(make, tmp_path, join_worker=jobs.append)
+    runtime.joinLeftovers()
     began = time.monotonic()
     runtime.shutdown(join_s=0.2)
     assert time.monotonic() - began < 3.5
