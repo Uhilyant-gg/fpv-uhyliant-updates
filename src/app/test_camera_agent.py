@@ -4566,8 +4566,12 @@ def test_an_older_firmware_gives_way_by_levels(tmp_path, agent_binary):
     try:
         cams.run(5)
         assert cams.two.level == 3 and cams.two.kbps == 1229 and cams.main == 4000, "each its own limits"
-        cams.run(5, {"lossPct": 5, "jitterMs": 2, "latencyMs": 20})
-        assert cams.two.level in (1, 2) and cams.main == 4000, "camera 2 small gives first"
+        seen = []
+        cams.run(
+            8, {"lossPct": 5, "jitterMs": 2, "latencyMs": 20}, lambda one, _two: seen.append((one, cams.two.level))
+        )
+        first = next(i for i, pair in enumerate(seen) if pair[0] < 4000)
+        assert {level for _one, level in seen[first - 5 : first]} <= {1, 2}, "camera 2 small gives first"
     finally:
         cams.close()
 

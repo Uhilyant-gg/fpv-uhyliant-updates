@@ -15,30 +15,35 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
 - EACH CAMERA KEEPS ITS OWN «АВТО»'S LIMITS (owner 2026-12-25: «не має бути Авто 1 спільне для двох камер, тоді для чого взагалі
   обирати авто 2 для другої камери?»; for 2.1.54, NOTHING of it verified on the drone). Replaces «ONE CHANNEL FOR TWO CAMERAS» of
   2026-12-24 (`th_split`: «Авто»'s rate was both pictures and the spares, the small camera at most ¼), which 2.1.52 and 2.1.53 have.
-  - Good link: both at their own highest, so 0,3 + 0,2 = 0,5 may go out. Either camera on either «Авто». Camera 2 takes no more than
-    its picture can use (`full` of `/api/v1/pip`: a 256x192 thermal ≈ 0,36 Mbit/s, a 720x576 grabber ≈ 3).
-  - Spares («Захист від втрат»): only camera 1 has them (RTP type 99 is never protected), and they stay inside camera 1's limit.
-  - Weak link (losses, ping, uneven arrival): the small camera gives first, half at every bad second down to its own lowest, then
-    the big one steps down to its own. Only with both at their lowest for over 3 bad seconds camera 2 goes to 64 kbit/s, 5 fps. Never
-    paused. Back: 64 → its lowest, then the big one up to its highest, then the small one. So on a link that never lets the
-    big one reach its highest the small one stays at its lowest: lower the big one's limit to give it more.
-  - A rate of camera 2 that fails for over 3 s, or twice in 10 s right after it came to it, waits 30 clean seconds, then twice as long,
-    up to 240 (before, a link short by a little made it jump up and down every 2 s, also beside a step by hand).
-  - A LONE BAD SECOND (a satellite handover, a gust) says nothing of the rate (review of PR 965): camera 2 halves for that second and
-    goes back, the wait goes on where it was. Before, one every 15 s kept it at 100 for ever.
-  - The big one held under a rate that failed: it first takes what the small one has over its lowest (the sum stays). When its wait is
-    over and only lone bad seconds hold it, the small one climbs beside it. The price, by simulation: a link that is both short and
-    gusty gives the big one up to a third less (0,3 / 0,2 on 0,42 Mbit/s, figures 2 s late: 175 against 256); without gusts, the same.
-  - A silent station changes nothing in which camera is big: an outage is no swap. While both come back after one a swap moves nothing.
-  - Swap on a link where a rate failed lately: the new big one gets what both had, up to its highest, the other the rest; the one that
-    gives lowers first, the other rises 0,5 s later. 3 clean seconds later the big one climbs
-    quickly, and after it the other goes back to its rate.
+  - ONE controller (`au_*`), for the TOTAL of what is on «Авто»: between the sum of the lowest limits (under it only camera 2's floor
+    of 64) and the sum of the highest. `th_split` divides it from the limits alone, with no memory: each its lowest, then the camera
+    on the full screen up to its highest, then the small one. Not enough for both lowest: camera 2 goes down to 64 (5 fps), the
+    main video keeps its own. Never paused before both are there. Two controllers (a823c4ca) were tried and dropped: two reviews of
+    PR 965 found ten faults, nearly all in how the two told each other of swaps, outages and failures.
+  - A swap is only another division: nothing reset or relearned. Heat lowers the total: warm and hot shares are of one camera's highest,
+    so the two never send more on a hot chip than one was allowed.
+  - Good link: both at their own highest, so 0,3 + 0,2 = 0,5 may go out. Camera 2 takes no more than its picture can use (`full` of
+    `/api/v1/pip`: a 256x192 thermal ≈ 0,36 Mbit/s, a 720x576 grabber ≈ 3).
+  - Spares («Захист від втрат»): only camera 1 has them (RTP type 99 is never protected), and they stay inside camera 1's part.
+  - With two cameras only (one camera, or camera 2 by hand: second for second as before, 600 000 random seconds compared):
+    steps down one reaction longer (×0,65, from the second in an episode ×0,55; the total starts higher over the same link), but first
+    only to where the small one is at its lowest; steps up ×1,3 while far under the rate that failed; a bad second on the
+    quick way back to a proven rate halves (the small one first) and waits 3 clean seconds instead of ending it, again at the same rate = ended;
+    a failure older than 10 minutes is forgotten even if lone bad seconds never let the clean ones add up.
+  - By simulation: a collapse of 6144/3037 to 250…4000 kbit/s fits in 6–18 s (one shared limit: 6–34); after an outage both are back
+    in 5–10 s, also with one bad second anywhere. THE PRICE: a link that carried the old shared limit but not both cameras' highest is
+    tried from time to time, 12–36 lossy seconds in 25 minutes where it was none; on a link that never lets the big one reach its
+    highest the small one stays at its lowest (lower the big one's limit to give it more); after minutes of a really weak link
+    the way back to both highest takes 1–10 minutes (up to 7 with one shared limit, to less), the small one last.
   - Which one is big: bit 3 of the video flags of the pilot's status request (`Main.qml` cameraTwoBig → `second_presets.setBig`), counts
-    after 1 s, never saved. No encoder is opened anew.
+    after 1 s, never saved; a silent station changes nothing. The one that gives lowers first, the other rises 0,5 s later. No encoder
+    is opened anew.
   - No new field: camera 1's limits come in the presets table, camera 2's (`amin` / `amax`) are in `/api/v1/pip`, the agent reads
     them there. An older station works as before. Firmware without `cap` (Uhiles up to 2.1.51): the same order by its levels (all,
     half, a quarter, the least). A new station with an older agent: the old sharing until the camera is updated.
-  - A step by hand is whole. Main by hand + camera 2 «Авто»: camera 2 starts at 300 (inside its limits), ×1,25 every 2 clean seconds.
+  - A step by hand is whole and no part of the total (camera 2 by hand: the main video keeps its own limits). Main by hand + camera 2
+    «Авто» (`mc_second`): starts at 300 (inside its limits), ×1,25 every 2 clean seconds, halves at every bad one; a rate that fails for
+    over 3 s, or twice right after it came to it, waits 30 clean seconds, then twice as long, up to 240.
   - Camera 2's frames are the firmware's (`uh_usb_stream_cap`): 5 at 64 kbit/s, at most 15 under 200, all of the device from 200 on.
     So 0,1–0,2 is 15–25 fps; it was at 5 because the old sharing gave it 64.
   - The bar's rate of camera 2 is an average of 4 s (`camera_thermal.RATE_S`). Measured 2026-12-25 (2.1.53, LAN): at 64 asked the encoder
@@ -410,7 +415,7 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
   1,2 · 2,5 · 4 · 6 Мбіт/с» (main: keys 2…8, keys 9/0 free for own presets, LADDER_VERSION 3; camera 2: second_presets.py,
   each step with that device's own frames/picture, mirrors uh_usbdev.c). Camera 2 «Авто» keeps its frames (smooth over
   sharp): bitrate down, then a smaller picture, then pause; both «Авто» share the link, camera 2 yields first
-  (on the camera mc_second, th_level). No overload warning (owner correction 2026-12-16). Firmware fw#65
+  (on the camera th_split, th_level). No overload warning (owner correction 2026-12-16). Firmware fw#65
   (k100…k6144, "ladder":true) — older firmware gets its nearest min/bal/max. Camera 2 is BLUE (badge, row, chart
   lines); each row shows its own ping (camera 2 = ping + its jitter beyond the main video's), loss shown when ≥3 %;
   the pulse's big number is gone (graph only); «Зв’язок» has a «Швидкість» chart, all three with camera 2's line.
