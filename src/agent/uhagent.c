@@ -227,7 +227,7 @@ static int have_key = 0;
 static int takeover_ms = TAKEOVER_MS; /* config takeover_ms= (tests; never below 1 s) */
 #define OFFER_MS 15000
 #define READER_SEEN_MS 10000
-#define SLOT_TEXT_MAX (512 + 16)  /* + «uh_hold 600000» */
+#define SLOT_TEXT_MAX (512 + 16 + 56)  /* + «uh_hold 600000», + «uh_armed», «uh_start» */
 /* A key of its own per start (direct tunnels, PR 3). A station whose config or key file says start=1 is «fresh»: every
  * start of the agent makes a number for itself (start_nonce, told to everybody as «uh_start» in the status answer) and
  * that station's packets are taken only with the key HMAC(its key, "uh-start" + the number): what was recorded in an
@@ -959,6 +959,10 @@ static int arm_len = 0, arm_sys = -1, arm_comp = -1;
 static void crc_acc(uint8_t b, uint16_t *crc);
 static int mav_extra_of(uint32_t id);
 
+/* «Disarmed» said this very moment (ARMED_SURE_MS): what the pilot's slot is freed on while his channels go out. */
+#define ARMED_SURE_MS 100
+static int forget_waits = 0; /* a pilot to forget waits for the flight controller's next word (slot_forget) */
+
 static int armed_now(int64_t now) { return armed_last >= 0 && now - armed_ms <= ARMED_FRESH_MS ? armed_last : -1; }
 
 /* One frame at the start of p (p[0] is its first byte): its length when whole and good, 0 = not all here yet,
@@ -1029,13 +1033,16 @@ static void armed_feed(const uint8_t *p, int n, int64_t now) {
 }
 
 static void armed_note(int64_t now) {
-    static int64_t last = 0;
+    static int64_t last = 0, again_at = 0;
     static int said = -2, said_fly = -1;
     int a = armed_now(now);
     /* «fly»: armed cannot be asked here and a pilot holds the controls with his channels going out, so the drone may
      * be flying (the very rule that keeps the pilot's slot, slot_forget). It stays while his link is silent. */
     int fly = a < 0 && control && last_frame_ms >= 0;
     if (!armed_path[0] || (a == said && fly == said_fly && now - last < ARMED_EVERY_MS)) return;
+    /* It could not be written (no room, no folder): tried again in a second, not in every pass of the loop. */
+    if (now < again_at) return;
+    again_at = now + ARMED_EVERY_MS;
     long up = uptime_whole();
     if (up < 0) return;
     char tmp[160];
@@ -1043,7 +1050,7 @@ static void armed_note(int64_t now) {
     FILE *f = fopen(tmp, "w");
     if (!f) return;
     fprintf(f, "armed=%s\nat=%ld\nfly=%d\n", a < 0 ? "u" : a ? "1" : "0", up, fly);
-    if (fclose(f) == 0 && rename(tmp, armed_path) == 0) { last = now; said = a; said_fly = fly; }
+    if (fclose(f) == 0 && rename(tmp, armed_path) == 0) { last = now; said = a; said_fly = fly; again_at = 0; }
 }
 
 /* A signed status request came (from any station): its time for uhguard, «at=<uptime s>», written whole (a new file
@@ -3649,6 +3656,13 @@ static int slot_forget(int s, int64_t now) {
     if (s == pilot) {
         int armed = armed_now(now);
         if (armed == 1 || (armed < 0 && control && last_frame_ms >= 0)) return 0;
+        /* His channels go out now: he may have armed since the flight controller last spoke. Only its word of this
+         * very moment frees the slot; until then the file stays and the next word is waited for. */
+        int st = state_at(now);
+        if (control && (st == ST_ACTIVE || st == ST_HOLD) && now - armed_ms > ARMED_SURE_MS) {
+            forget_waits = 1;
+            return 0;
+        }
         /* No pilot from here: nothing goes to the flight controller, and a reader may take the drone at once. */
         if (control_cap) control = 0;
         last_frame_ms = -1;
@@ -3669,11 +3683,14 @@ static int slot_forget(int s, int64_t now) {
  * slot (none free: the reader heard longest ago gives its slot up); a known id gets its new key and its numbers start
  * again (that station started again) — never the pilot's: the pilot's key changes only with the agent. */
 static void keys_take(int64_t now) {
+    forget_waits = 0;
     DIR *d = opendir(keys_dir);
     if (!d) return;
     struct dirent *e;
     while ((e = readdir(d))) {
-        if (e->d_name[0] == '.') continue;
+        /* A file still being written («<name>.tmp», renamed when whole) is its writer's: never read, never deleted. */
+        size_t nl = strlen(e->d_name);
+        if (e->d_name[0] == '.' || (nl >= 4 && !strcmp(e->d_name + nl - 4, ".tmp"))) continue;
         char path[400], line[256], id[SLOT_ID + 1] = "", name[SLOT_NAME + 1] = "", gone[SLOT_ID + 1] = "";
         char node[SLOT_ID + 1] = "";
         uint8_t k[KEY_LEN];
@@ -3757,15 +3774,8 @@ static size_t slot_text(char *out, size_t cap, int64_t now, int fresh) {
         n = snprintf(out + used, cap - used, "uh_start %s\n", start_nonce);
         if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
     }
-    for (int i = 0; i < SLOT_MAX; i++) {
-        if (!slots[i].used || i == pilot || now - slots[i].heard_ms > READER_SEEN_MS) continue;
-        char line[128];
-        n = snprintf(line, sizeof line, "uh_reader %s %lld %s\n", slots[i].id, (long long)(now - slots[i].heard_ms),
-                     slots[i].name[0] ? slots[i].name : "-");
-        if (n <= 0 || used + (size_t)n >= cap) break;
-        memcpy(out + used, line, (size_t)n);
-        used += (size_t)n;
-    }
+    /* What a station acts on goes before the readers' list: a full group with long names may cut that list short,
+     * never these lines. */
     if (offer_to >= 0 && now < offer_until) {
         n = snprintf(out + used, cap - used, "uh_offer %s %lld\n", slots[offer_to].id, (long long)(offer_until - now));
         if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
@@ -3775,6 +3785,15 @@ static size_t slot_text(char *out, size_t cap, int64_t now, int fresh) {
     if (take_nonce[0]) {
         n = snprintf(out + used, cap - used, "uh_take %s\n", take_nonce);
         if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
+    }
+    for (int i = 0; i < SLOT_MAX; i++) {
+        if (!slots[i].used || i == pilot || now - slots[i].heard_ms > READER_SEEN_MS) continue;
+        char line[128];
+        n = snprintf(line, sizeof line, "uh_reader %s %lld %s\n", slots[i].id, (long long)(now - slots[i].heard_ms),
+                     slots[i].name[0] ? slots[i].name : "-");
+        if (n <= 0 || used + (size_t)n >= cap) break;
+        memcpy(out + used, line, (size_t)n);
+        used += (size_t)n;
     }
     return used;
 }
@@ -3794,6 +3813,8 @@ static void status_answer_k(int sock, const uint8_t *key, int fresh, const uint8
      * fc_bytes(u32) fc_packets(u32) fc_asks(u32) fc_refused(u32), mlen(u16) then mlen bytes of /metrics lines,
      * then the tag. */
     uint8_t r[63 + METRICS_MAX + SLOT_TEXT_MAX + VP_BLOCK + MAC_LEN], tag[32];
+    /* The whole answer goes in one packet through the tunnel: its MTU 1420 less IPv4 and UDP (28). */
+    _Static_assert(sizeof r <= 1420 - 28, "the status answer must fit the tunnel in one piece");
     int64_t age = last_frame_ms < 0 ? 0xFFFF : now - last_frame_ms;
     r[0] = 'U'; r[1] = 'H'; r[2] = VERSION; r[3] = 0x82;
     memcpy(r + 4, seq, 4);
@@ -4820,7 +4841,11 @@ int main(int argc, char **argv) {
             if (zone_sock >= 0 && FD_ISSET(zone_sock, &rd)) trk_pass(sock);
         }
         now = now_ms();
-        if (now >= keys_next) { keys_take(now); keys_next = now + 1000; }
+        /* (also at once when the flight controller has just said «disarmed» and a pilot waits to be forgotten) */
+        if (now >= keys_next || (forget_waits && armed_last == 0 && now - armed_ms <= ARMED_SURE_MS)) {
+            keys_take(now);
+            keys_next = now + 1000;
+        }
         armed_note(now);
         roam_tick(sock, now);
         fec_tick(now);
