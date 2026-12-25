@@ -22,7 +22,7 @@ class Pipe:
 
 app = QGuiApplication(sys.argv)
 tmp = Path(tempfile.mkdtemp())
-runtime = DvrRuntime(settings=QSettings(str(tmp / 's.ini'), QSettings.IniFormat), pipeline_factory=Pipe, default_folder=str(tmp), disk=lambda job: job())
+runtime = DvrRuntime(settings=QSettings(str(tmp / 's.ini'), QSettings.IniFormat), own_factory=Pipe, default_folder=str(tmp), disk=lambda job: job())
 runtime.setOption('content', 'screen')
 runtime.setVideoAvailable(True)
 assert runtime.start()
