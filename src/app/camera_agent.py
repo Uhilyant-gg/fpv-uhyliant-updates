@@ -4127,7 +4127,8 @@ class CameraAgent(QObject):
         self._control_on(live=True)
         self._send_frame()
         try:
-            self._sock.sendto(build_claim(self._next_seq(), kind, self._wire()), (self._host, UDP_PORT))
+            claim = build_claim(self._next_seq(), kind, self._wire(), self.hold_ms())
+            self._sock.sendto(claim, (self._host, UDP_PORT))
         except OSError:
             pass
         self._ask_status()
