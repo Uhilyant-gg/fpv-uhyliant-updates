@@ -53,14 +53,18 @@ def crash_quietly():
 
 def lower_this_thread():
     """The encoding thread stays behind the station's threads also when the process has the station's class
-    (dvr_first): a class «above normal» with a thread «below normal» = after the flight, before other programs."""
+    (dvr_first): a class «above normal» with a thread «below normal» = after the flight, before other programs. In the
+    ordinary class it stays as it is: lowered there, it came after every program, and on a full PC it never ran."""
     if sys.platform == "win32":
         import ctypes
 
         kernel = ctypes.WinDLL("kernel32")
         kernel.GetCurrentThread.restype = ctypes.c_void_p
         kernel.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
-        kernel.SetThreadPriority(kernel.GetCurrentThread(), -1)
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.GetPriorityClass.argtypes = [ctypes.c_void_p]
+        if kernel.GetPriorityClass(kernel.GetCurrentProcess()) in (0x8000, 0x80):  # above normal, high
+            kernel.SetThreadPriority(kernel.GetCurrentThread(), -1)
 
 
 class Helper:
@@ -145,7 +149,6 @@ class Helper:
         import own_encoder
         import record_writer
 
-        lower_this_thread()
         while True:
             faulthandler.cancel_dump_traceback_later()  # it may stand ready for hours
             first = self._message()
@@ -158,6 +161,7 @@ class Helper:
             if first[0] == b"C":
                 break
             self.say(warm=self._tried.warm(*order["picture"]))
+        lower_this_thread()  # the station gave the class before this order
         self._options = order["options"]
         self._names = own_encoder.spares(order["bad"])
         self._disk = crash_mp4.DiskFile(order["path"])

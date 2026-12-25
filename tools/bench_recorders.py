@@ -6,7 +6,10 @@
 It behaves as the flying station does: «above normal» class, a control beat of 4 ms, a picture handed over by the screen's
 thread at each step. Nothing of the station, its settings or its records is touched (a temporary folder). ``--busy N`` starts N
 processes that take the whole processor: never beside a station that is in use.
-A line of json for each record; the PC's load before it is in the line: numbers from a loaded PC are no numbers.
+A line of json for each record; the PC's load before it is in the line: numbers from a loaded PC are no numbers. For memory
+start the tool anew for each way: an encoder that ran once in this process stays loaded.
+Ways: own, first, first-normal (the helper at the ordinary class), none (no record: what the PC itself does to the picture),
+first-kill (the helper is killed in the middle).
 """
 
 import argparse
@@ -25,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "app"))
 import av  # noqa: E402
 import dvr_first  # noqa: E402
 import dvr_own  # noqa: E402
+import dvr_spare  # noqa: E402
 import fine_timer  # noqa: E402
 import numpy as np  # noqa: E402
 import own_encoder  # noqa: E402
@@ -72,8 +76,39 @@ def used(processes):
     return total, memory / 1e6
 
 
+class NoRecorder:
+    encoder, packets, whole, trouble = "", 0, True, ""
+
+    def __init__(self, path, over):
+        self._over = over
+
+    def configure(self, options):
+        pass
+
+    def start(self):
+        pass
+
+    def send(self, frame):
+        return True
+
+    def send_audio(self, pcm, at):
+        return True
+
+    def stop(self):
+        self._over(True)
+
+
+def played(path):
+    """Every picture and piece of sound really decoded, as a player does."""
+    with av.open(str(path)) as file:
+        shown = sum(1 for _ in file.decode(video=0))
+    with av.open(str(path)) as file:
+        heard = sum(f.samples for f in file.decode(audio=0)) / file.streams.audio[0].rate if file.streams.audio else 0
+    return shown, round(heard, 2)
+
+
 def one(app, way, pool, args, folder, turn):
-    own = way == "own"
+    own = way in ("own", "none")
     like = dvr_first.like_station
     if way == "first-normal":
         dvr_first.like_station = lambda process: None
@@ -89,10 +124,15 @@ def one(app, way, pool, args, folder, turn):
     load = psutil.cpu_percent(1.0)
     path, over = Path(folder) / f"{way}-{turn}.mp4", []
     kind = dvr_own.OwnRecorderPipeline if own else dvr_first.FirstRecorderPipeline
+    kind = NoRecorder if way == "none" else kind
     recorder = kind(path, over.append)
     recorder.configure({"rate": args.fps, "quality": "high", "sound": "1"})
     beats, late, hand, flying = [], [], [], threading.Event()
     memory = [0.0, 0.0]
+    # Looked up once, before the record: a walk over the PC's processes holds Python's lock and spoils the beats (+6 ms).
+    ready_helper = None if own else dvr_first.standby()._process
+    helpers = tree(ready_helper.pid) if ready_helper else []
+    its_start = used(helpers)[0]
     me = psutil.Process()
 
     def controls():
@@ -103,14 +143,13 @@ def one(app, way, pool, args, folder, turn):
 
     def watch():
         while not flying.wait(0.5):
-            helper = getattr(recorder, "_process", None)
             memory[0] = max(memory[0], used([me])[1])
-            if helper is not None:
-                memory[1] = max(memory[1], used(tree(helper.pid))[1])
+            memory[1] = max(memory[1], used(helpers)[1])
 
     threading.Thread(target=controls, daemon=True).start()
     threading.Thread(target=watch, daemon=True).start()
     mine = used([me])[0]
+    psutil.cpu_percent()
     began = time.perf_counter()
     recorder.start()
     first_out = None
@@ -127,13 +166,17 @@ def one(app, way, pool, args, folder, turn):
         frame.setStartTime(int((at - began) * 1_000_000))
         took += recorder.send(frame)
         hand.append((time.perf_counter() - at) * 1000)
+        if way == "first-kill" and number == count // 2:
+            recorder._process.kill()
         recorder.send_audio(bytes(2 * (48000 // args.fps)), number * 1_000_000 // args.fps)
         if first_out is None and recorder.packets:
             first_out = round((time.perf_counter() - began) * 1000)
     wall = time.perf_counter() - began
     mine = used([me])[0] - mine
-    helper = getattr(recorder, "_process", None)
-    its = used(tree(helper.pid))[0] if helper is not None else 0.0
+    its = max(0.0, used(helpers)[0] - its_start)
+    whole_pc = psutil.cpu_percent()
+    helper_class = str(helpers[0].nice()) if helpers and helpers[0].is_running() else ""
+    helper_names = [process.name() for process in helpers if process.is_running()]
     at = time.perf_counter()
     recorder.stop()
     while not over and time.perf_counter() - at < 10:
@@ -142,28 +185,42 @@ def one(app, way, pool, args, folder, turn):
     stopped = time.perf_counter() - at
     flying.set()
     dvr_first.like_station = like
+    gaps = [(b - a) * 1000 for a, b in zip(beats, beats[1:])]
+    step = 1000 / args.fps
+    screen = {
+        "way": way,
+        "load_before": load,
+        "load_of_others": round(whole_pc - (mine + its) / wall / psutil.cpu_count() * 100, 1),
+        "shown": count,
+        "steps_late_over_4ms": sum(ms > 4 for ms in late),
+        "steps_lost": sum(ms > step for ms in late),
+        "step_late_ms": [part(late, 0.5), part(late, 0.99), part(late, 1)],
+        "beat_ms": [part(gaps, 0.5), part(gaps, 0.999), part(gaps, 1)],
+        "cores_station": round(mine / wall, 2),
+        "mb_station": round(memory[0]),
+    }
+    if way == "none":
+        return screen
+    played_pictures, played_sound = played(path)
     with av.open(str(path)) as file:
         times = sorted(float(p.pts * p.time_base) for p in file.demux(video=0) if p.pts is not None)
     steps = [(b - a) * 1000 for a, b in zip(times, times[1:])]
-    gaps = [(b - a) * 1000 for a, b in zip(beats, beats[1:])]
     return {
-        "way": way,
-        "load_before": load,
+        **screen,
         "encoder": recorder.encoder,
-        "shown": count,
         "taken": took,
         "in_file": len(times),
+        "played": played_pictures,
+        "played_sound_s": played_sound,
         "whole": recorder.whole,
         "trouble": recorder.trouble,
         "hole_ms": round(max(steps), 1),
         "hand_ms": [part(hand, 0.5), part(hand, 0.99), part(hand, 1)],
-        "beat_ms": [part(gaps, 0.5), part(gaps, 0.999), part(gaps, 1)],
-        "step_late_ms": [part(late, 0.5), part(late, 0.99), part(late, 1)],
         "first_written_ms": first_out,
         "stop_ms": round(stopped * 1000),
-        "cores_station": round(mine / wall, 2),
-        "cores_helper_with_start": round(its / wall, 2),
-        "mb_station": round(memory[0]),
+        "helper_processes": helper_names,
+        "helper_class": helper_class,
+        "cores_helper": round(its / wall, 2),
         "mb_helper": round(memory[1]),
     }
 
@@ -189,6 +246,12 @@ def main():
     ask.add_argument("--max-load", type=float, default=25, help="stop when the PC is busier than this before a record")
     args = ask.parse_args()
     app = QCoreApplication([])
+    if sys.prefix != sys.base_prefix:
+        # An environment's python.exe only starts the real one: the helper's priority would go to the wrong process. The
+        # packaged program is one process, and so must the helper be here.
+        os.environ["PYTHONPATH"] = os.pathsep.join(path for path in sys.path if path)
+        python = sys._base_executable
+        dvr_spare.command = lambda: [python, str(Path(dvr_spare.__file__).parent / "main.py"), "--recorder-helper"]
     fine_timer.enable()
     pc_priority.FlightPriority().take()
     names = [args.encoder] if args.encoder else None
