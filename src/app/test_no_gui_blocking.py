@@ -284,8 +284,8 @@ def test_the_station_quit_runs_every_step_even_after_a_failure():
     rt = type("Rt", (), {n: Step(n, fail=n in ("pc_power", "camera_agent")) for n in names})()
     failed = []
     main.make_shutdown(rt, log=lambda name, error: failed.append(name))()
-    assert done[:2] == ["camera_agent", "d"], "the sticks stop before anything that may wait"
-    assert done[3:8] == [
+    assert done[:4] == ["camera_agent", "black_box", "fc_link", "d"], "the sticks stop before anything that may wait"
+    assert done[5:10] == [
         "dvr_runtime",
         "camera_thermal",  # the USB camera's own file closes with the recording
         "timeline",

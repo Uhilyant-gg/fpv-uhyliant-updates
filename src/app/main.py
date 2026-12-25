@@ -227,6 +227,10 @@ def make_shutdown(rt, log=None):
 
     steps = (
         ('controls', lambda: parting.append(rt.camera_agent.close(0))),  # nothing is sent to the drone from here on
+        # Both live on the agent's answers and on timers that go on while the recording is finished: the summary would tell
+        # of a link lost at the quit, and the flight controller's data would be looked for over SSH, maybe in the air.
+        ('black box', lambda: rt.black_box.setActive(False)),
+        ('fc link', lambda: rt.fc_link.setActive(False)),
         ('camera search', lambda: rt.d.stopSearches()),  # told to stop now; main() looks at the end whether it did
         ('pc power', lambda: rt.pc_power.shutdown()),  # the PC may sleep and restart again (also quit mid-flight)
         ('recording', lambda: rt.dvr_runtime.shutdown()),
@@ -248,9 +252,7 @@ def make_shutdown(rt, log=None):
         ('broadcast', lambda: rt.broadcast.shutdown()),
         ('connections', lambda: rt.connections.stop()),
         ('camera features', lambda: rt.camera_features.stop()),
-        ('black box', lambda: rt.black_box.setActive(False)),
         ('map tiles', lambda: rt.map_tiles.shutdown()),
-        ('fc link', lambda: rt.fc_link.setActive(False)),
         ('inspector', lambda: rt.inspector.close_all()),
         ('video', lambda: rt.video.stopAll()),
         ('links', lambda: rt.links.clear()),

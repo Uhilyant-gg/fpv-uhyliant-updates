@@ -54,8 +54,12 @@ def test_a_long_recording_does_not_keep_the_sticks_going():
         dvr_runtime=types.SimpleNamespace(shutdown=lambda: note("recorded", 0.4)),
         group=types.SimpleNamespace(shutdown=lambda: note("group")),
     )
+    rt.black_box = types.SimpleNamespace(setActive=lambda on: note("black box"))
+    rt.fc_link = types.SimpleNamespace(setActive=lambda on: note("fc link"))
     failed = []
     main.make_shutdown(rt, log=lambda name, error: failed.append((name, error)))()
+    assert seen["controls"] <= seen["black box"] < seen["recorded"], "no link loss told that only the quit made"
+    assert seen["fc link"] < seen["recorded"], "nobody looks for the controller's data over SSH meanwhile"
     assert failed == [] and seen["controls"] < 0.2 < seen["recorded"]
     assert seen["parked"] <= seen["group"], "the camera's login is kept until its agent is parked"
 
@@ -70,7 +74,7 @@ def test_nothing_that_comes_in_while_closing_brings_the_controls_back(tmp_path, 
     assert not agent._frames_allowed()
     agent._enabled = True  # as a start that ends only now would leave it
     assert not agent._frames_allowed()
-    agent._finish("started", None)
+    agent._finish("start", None)
     agent._ensure()
     agent._send()
     assert (len(sock.sent), len(shell.ran)) == (sent, ran)
