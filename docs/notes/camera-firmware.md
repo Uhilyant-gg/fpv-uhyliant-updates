@@ -5,7 +5,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 - TWO COPIES OF THE FIRMWARE (A/B) (two DRAFT PRs, meant for 2.1.54, NOT merged; days on E3822A: 2026-12-23, the way back to one
   copy locked the camera once and was repaired; 2026-12-25 from 2.1.53, everything passed on the camera: change, updates, three bad images,
   22 resets at chosen places, three real power cuts, five ways back, the link lost during upload and write. The station's faults
-  found that day (the update after a failed first change, words when the link is lost) are fixed in the draft, NOT run on a camera yet).
+  found that day (the update after a failed first change, words when the link is lost) are fixed in the draft and passed a short repeat
+  on the camera the same day: the full copy to the PC is made, «нічого не записано» is gone, one press wrote once). NOT run: the
+  «Оновити» window of a station built from this branch (the repeat ran its code from a script).
   Design and what was built:
   `docs/superpowers/specs/2026-12-22-camera-ab-update-design.md` («Built 2026-12»). On the camera `uhupgrade` (status, install, leave) writes
   the copy that does not run; the loader's script tries it three times; the camera keeps it only with video, agent and a station heard.
