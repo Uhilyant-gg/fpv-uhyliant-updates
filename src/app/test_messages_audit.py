@@ -24,7 +24,7 @@ def test_the_pilots_own_return_home_is_no_failsafe():
         got = alerts({"connected": True, "armed": True, "flightMode": mode})["return-home"]
         assert (got["level"], got["text"]) == ("critical", "Дрон повертається додому"), mode
     got = alerts({"connected": True, "armed": True, "flightMode": "FAILSAFE"})["failsafe"]
-    assert got["level"] == "critical" and got["text"].startswith("Failsafe")
+    assert got["level"] == "critical" and got["text"].startswith("Фейлсейв дрона")
     assert fa.SWITCH_FOR["return-home"] == "showFailsafe"
 
 
@@ -33,7 +33,7 @@ def test_the_osd_and_the_message_know_the_same_return_and_failsafe_modes():
     table = osd[osd.index("modeWords: ({") : osd.index("})", osd.index("modeWords: ({"))]
     words = dict(re.findall(r'"([^"]+)": "([^"]+)"', table))
     assert {k for k, v in words.items() if v == "ДОДОМУ"} == fa.RETURN_MODES
-    assert {k for k, v in words.items() if v == "АВАРІЯ"} == fa.FAILSAFE_MODES
+    assert {k for k, v in words.items() if v == "ФЕЙЛСЕЙВ"} == fa.FAILSAFE_MODES
 
 
 def test_heat_from_90_is_red_however_it_is_known_and_says_no_advice():
@@ -117,7 +117,7 @@ def test_a_failsafe_says_the_mode_and_not_where_the_drone_flies():
 
     alerts = evaluate_alerts({"connected": True, "flightMode": "!FS!"}, DEFAULT_THRESHOLDS)
     said = [a["text"] for a in alerts if a["code"] == "failsafe"]
-    assert said == ["Failsafe польотника (!FS!)"], alerts
+    assert said == ["Фейлсейв дрона (!FS!)"], alerts
 
 
 def test_a_battery_warning_stays_five_seconds_after_it_clears():

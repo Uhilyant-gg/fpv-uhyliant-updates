@@ -1,6 +1,13 @@
 import ast
+import threading
 from pathlib import Path
+from unittest.mock import MagicMock
 
+import pytest
+
+import camera_only
+import flight_log
+import flight_recorder
 import main
 import startup_flight
 from source_text import startup_text
@@ -24,6 +31,48 @@ def test_the_broadcast_shows_no_signal_when_pushed_video_stops():
     assert not startup_flight.broadcast_video_available('playing', True), 'a frozen frame is not live video'
     assert not startup_flight.broadcast_video_available('stopped', False)
     assert 'link_monitor.changed.connect(sync_broadcast_video)' in SOURCE
+
+
+def test_the_black_box_keeps_the_loss_auto_decided_by(monkeypatch, tmp_path):
+    """Fourth review of PR 965: «Авто» goes by both cameras' loss; with camera 1's alone in the record its steps down
+    could not be explained."""
+
+    class EnoughBuilt(Exception):
+        pass
+
+    black_box = MagicMock()
+    rt = MagicMock()
+    rt.d.activeId = 'cam'
+    rt.connections.selected, rt.connections.statuses = {'cam': 'lan'}, {}
+    rt.telemetry.telemetry, rt.extra_windows.windows, rt.flight_alerts.alerts = {}, [], []
+    rt.starlink_dish.available, rt.starlink_dish.ground = False, {}
+    rt.group.serverPingMs, rt.controller_actions.channelsAge.return_value = 0, None
+    rt.link_doctor.details = {'lossPct': 0.0, 'packets': 15}
+    rt.camera_thermal.lossPct, rt.camera_thermal.packets_sent = 10.0, 285
+    with monkeypatch.context() as build, pytest.raises(EnoughBuilt):
+        build.setattr(threading, 'Thread', MagicMock())  # its reader of the PC's load never ends
+        build.setattr(camera_only, 'MAKER', MagicMock())
+        build.setattr(flight_log, 'BlackBoxRuntime', black_box)
+        for name in ('video_library.VideoLibrary', 'map_marks.MapMarksRuntime', 'flight_track.FlightTrackRuntime'):
+            build.setattr(name, MagicMock())
+        build.setattr('wind.WindRuntime', MagicMock(return_value=MagicMock(available=False)))
+        build.setattr('landing_zone.LandingZoneRuntime', MagicMock(side_effect=EnoughBuilt))
+        startup_flight.build(rt)
+    sample, recorder_sample = black_box.call_args.args[0], black_box.call_args.kwargs['recorder_sample']
+    made_later = recorder_sample.__code__.co_freevars.index('arm_block')
+    recorder_sample.__closure__[made_later].cell_contents = MagicMock()
+    assert 'linkLossPct' not in sample(), 'nothing given yet'
+    feed_auto = rt.link_doctor.changed.connect.call_args.args[0]
+    feed_auto()
+    given = rt.video_preset_runtime.observe.call_args.args[0]
+    rt.camera_thermal.lossPct = 0.0  # the next second already: the record keeps what was given
+    for row in (sample(), recorder_sample(True)):
+        assert (row['lossPct'], row['linkLossPct']) == (0.0, 9.5) == (given['lossPct'], given['linkLossPct'])
+    assert 'linkLossPct' in flight_recorder.FIELDS and 'linkLossPct' in flight_log._SLOW_KEYS
+    recorder = flight_recorder.Recorder(tmp_path)  # a record of an older station, without it
+    recorder.sample({'fps': 30, 'lossPct': 1.5})
+    recorder.close()
+    assert flight_recorder.load(tmp_path / flight_recorder.FILE)[1] == [{'t': 0.0, 'fps': 30, 'lossPct': 1.5}]
 
 
 def test_the_restart_starts_the_new_process_only_after_this_one_shut_down():

@@ -334,27 +334,44 @@ Item {
  }
  // What the recording and the broadcast copy (RecordComposite.qml): the picture, not the edge, the buttons and handles.
  readonly property Item recordItem: recorded
- Item { id: recorded; anchors.fill: parent }
- Rectangle {
-  parent: recorded
+ // Its real children, in the order drawn: moved here by a «parent:» binding they lie the other way round, and the black
+ // one covered the picture and the label (bench 2.1.53, F11).
+ Item {
+  id: recorded
   anchors.fill: parent
-  color: "black"
- }
- PictureEffect {
-  objectName: "targetZoomSharp"
-  parent: recorded
-  anchors.fill: parent
-  property var source: root.steady ? steadyPicture : picture
-  settings: root.pictureSettings
-  sourceSize: root.steady ? root.regionPixels : root.copySize
-  zoom: root.steady ? root.steadyZoom : Qt.vector4d(0, 0, 1, 1)
-  spin: root.steady ? Qt.vector2d(Math.cos(root.steadyAngle), Math.sin(root.steadyAngle)) : Qt.vector2d(1, 0)
-  // the target left the picture: its last picture stays, dimmed (no stale crop sliding along the frame's edge)
-  opacity: root.frozen ? 0.4 : 1
-  Behavior on opacity { NumberAnimation { duration: 250 } }
-  // always the bicubic enlarging (cas above 0); sharpened as the main video («Чіткість відео», weaker in the dark)
-  cas: Math.max(0.001, (typeof station !== "undefined" && station && station.videoSharpen === true)
-                       ? ((typeof cameraGain !== "undefined" && cameraGain) ? cameraGain.sharpen : 1) : 0)
+  Rectangle {
+   anchors.fill: parent
+   color: "black"
+  }
+  PictureEffect {
+   objectName: "targetZoomSharp"
+   anchors.fill: parent
+   property var source: root.steady ? steadyPicture : picture
+   settings: root.pictureSettings
+   sourceSize: root.steady ? root.regionPixels : root.copySize
+   zoom: root.steady ? root.steadyZoom : Qt.vector4d(0, 0, 1, 1)
+   spin: root.steady ? Qt.vector2d(Math.cos(root.steadyAngle), Math.sin(root.steadyAngle)) : Qt.vector2d(1, 0)
+   // the target left the picture: its last picture stays, dimmed (no stale crop sliding along the frame's edge)
+   opacity: root.frozen ? 0.4 : 1
+   Behavior on opacity { NumberAnimation { duration: 250 } }
+   // always the bicubic enlarging (cas above 0); sharpened as the main video («Чіткість відео», weaker in the dark)
+   cas: Math.max(0.001, (typeof station !== "undefined" && station && station.videoSharpen === true)
+                        ? ((typeof cameraGain !== "undefined" && cameraGain) ? cameraGain.sharpen : 1) : 0)
+  }
+  Rectangle {
+   objectName: "targetZoomFactor"
+   anchors.left: parent.left
+   anchors.bottom: parent.bottom
+   anchors.margins: 6
+   width: factorText.implicitWidth + 12; height: 20; radius: 10
+   color: theme.overlay
+   PlainText {
+    id: factorText
+    anchors.centerIn: parent
+    text: "×" + (Math.round(root.factorWanted * 10) / 10).toString().replace(".", ",")
+    color: theme.overlayText; font.pixelSize: 11; font.bold: true
+   }
+  }
  }
  // The target in the window (off the middle only at the picture's edge).
  // Where the target is in the window (off the middle only at the picture's edge). No frame drawn here (owner
@@ -376,21 +393,6 @@ Item {
   prefix: "targetZoomEdge"
   locked: root.look === null || root.look.zoomLocked
   active: tools.running || resizer.pressed || drag.active
- }
- Rectangle {
-  objectName: "targetZoomFactor"
-  parent: recorded
-  anchors.left: parent.left
-  anchors.bottom: parent.bottom
-  anchors.margins: 6
-  width: factorText.implicitWidth + 12; height: 20; radius: 10
-  color: theme.overlay
-  PlainText {
-   id: factorText
-   anchors.centerIn: parent
-   text: "×" + (Math.round(root.factorWanted * 10) / 10).toString().replace(".", ",")
-   color: theme.overlayText; font.pixelSize: 11; font.bold: true
-  }
  }
 
  // --- the mouse -----------------------------------------------------------------------------------------------------

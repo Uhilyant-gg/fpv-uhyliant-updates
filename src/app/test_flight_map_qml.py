@@ -118,6 +118,10 @@ def pump(seconds):
         time.sleep(0.02)
 
 pump(0.3)
+# What lies over what: the reverse order of a «parent:» binding drew the trail over the arrow, the weather over all (F11).
+drawn = [i.objectName() for i in sorted(child("flightMapItems").childItems(), key=lambda i: i.z())]
+assert drawn.index("flightMapTrail") < drawn.index("flightMapHome") < drawn.index("flightMapDrone") < drawn.index("flightMapLostSeconds"), drawn
+assert drawn[0] == "" and drawn.count("") >= 5 and drawn[1] == "flightMapTrail", ("the weather is under the trail", drawn)
 assert not item.property("hasDrone")
 assert child("flightMapNoDrone").isVisible(), "the pilot is told the map waits for coordinates"
 # No GPS fix (indoors): the flight controller's 0, 0 is no place; the map stays and says why in one line.

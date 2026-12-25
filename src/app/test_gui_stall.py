@@ -106,7 +106,10 @@ def test_a_whole_python_stall_never_arms_faulthandlers_watchdog(monkeypatch):
 
 
 def test_no_station_module_arms_faulthandlers_watchdog():
-    """Only the tests' hang limit (conftest, exits anyway) may use dump_traceback_later; never the running station."""
+    """Only the tests' hang limit (conftest, exits anyway) may use dump_traceback_later; never the running station.
+    The spare recorder's own process (recorder_helper, 2026-12-25) may too: there it ends a process that hangs already,
+    and a crash while it does so ends the same process, not the station."""
+    import re
     from pathlib import Path
 
     here = Path(__file__).resolve().parent
@@ -114,10 +117,14 @@ def test_no_station_module_arms_faulthandlers_watchdog():
         p.name
         for p in here.glob("*.py")
         if not p.name.startswith("test_")
-        and p.name != "conftest.py"
+        and p.name not in ("conftest.py", "recorder_helper.py")
         and "dump_traceback_later(" in p.read_text(encoding="utf-8")
     ]
     assert users == []
+    helper = (here / "recorder_helper.py").read_text(encoding="utf-8")
+    uses = re.findall(r"faulthandler\.(\w+\([^)]*\))", helper)
+    assert set(uses) == {"dump_traceback_later(seconds, exit=True, file=quiet)", "cancel_dump_traceback_later()"}
+    assert "PySide6" not in helper and "crash_report" not in helper, "nothing of the station runs in it"
 
 
 def test_small_stalls_are_tallied_with_their_place_and_period():

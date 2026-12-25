@@ -52,9 +52,9 @@ from osd_displayport import text_cells
 for name in expected:
     assert len(text_cells(line(name))) == len(line(name)), name
 overlay.setProperty("ipControl", {"on": True, "answering": True, "state": "failsafe"})
-assert line("ipControl") == "КЕР АВАРІЯ"
+assert line("ipControl") == "КЕР ФЕЙЛСЕЙВ"
 # The controller's flight modes in Ukrainian; an unknown one as the controller wrote it, Betaflight's «*» kept.
-for mode, word in (("ACRO", "АКРО"), ("HORIZON", "ГОРИЗОНТ"), ("!FS!", "АВАРІЯ"), ("RTL", "ДОДОМУ"),
+for mode, word in (("ACRO", "АКРО"), ("HORIZON", "ГОРИЗОНТ"), ("!FS!", "ФЕЙЛСЕЙВ"), ("RTL", "ДОДОМУ"),
                    ("ACRO*", "АКРО*"), ("WEIRD", "WEIRD")):
     overlay.setProperty("telemetry", {"connected": True, "flightMode": mode})
     assert line("mode") == word, (mode, line("mode"))

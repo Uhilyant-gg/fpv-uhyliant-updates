@@ -19,7 +19,7 @@ import dvr_join
 import dvr_own
 import own_encoder
 from dvr_runtime import DvrRuntime, FineClock
-from test_dvr_runtime import FakePipeline, FakeSink
+from test_dvr_runtime import FakeSink
 
 PF = QVideoFrameFormat.PixelFormat
 
@@ -68,17 +68,15 @@ def numbers(path):
 
 @pytest.fixture
 def make(tmp_path, monkeypatch):
-    """A runtime with the real own recorder and, for the parts, the fake encoder of test_dvr_runtime."""
+    """A runtime with the real own recorder and the real spare one (its helper is a process of its own)."""
     app()
     monkeypatch.setattr(dvr_own, "_picker", own_encoder.Picker(tmp_path / "encoders.json"))
     monkeypatch.setattr(dvr_own, "STOP_S", 1.0)
-    FakePipeline.instances = []
     built = []
 
     def build(**kwargs):
         runtime = DvrRuntime(
             settings=QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat),
-            pipeline_factory=FakePipeline,
             own_factory=dvr_own.OwnRecorderPipeline,
             now=lambda: datetime(2026, 12, 24, 12, 0, 0),
             default_folder=str(tmp_path / "rec"),
@@ -109,6 +107,11 @@ def fly(runtime, first, count, step=0.01, **kwargs):
         app().processEvents()
         time.sleep(step)
     return shown
+
+
+def caught_up(spare):
+    """The spare recorder's helper has every picture it was given (its encoder may still hold the newest)."""
+    return spare._ready and not spare._line and spare._sent == spare._seen
 
 
 def test_every_picture_is_in_the_one_file_once_at_its_time_also_when_the_size_changes(make, tmp_path):
@@ -282,7 +285,7 @@ def dies():
 
 
 @pytest.mark.parametrize("why", ("dies", "slow", "hangs"))
-def test_an_encoder_that_fails_in_flight_hands_the_record_to_the_parts_without_a_lost_picture(
+def test_an_encoder_that_fails_in_flight_hands_the_record_to_the_spare_one_without_a_lost_picture(
     make, tmp_path, monkeypatch, why
 ):
     assert dvr_own.picker().warm(320, 180, 120, 12_000_000), "found before REC, as the station does"
@@ -290,26 +293,25 @@ def test_an_encoder_that_fails_in_flight_hands_the_record_to_the_parts_without_a
     monkeypatch.setattr(dvr_own, "STUCK_S", 0.4)
     how = {"dies": dies, "slow": lambda: time.sleep(0.12), "hangs": lambda: time.sleep(6)}[why]
     broken(monkeypatch, 40, how)
-    runtime = make(joiner=lambda directory, **_: dvr_join.Result("done", path=dvr_join.final_path(directory), parts=1))
+    runtime = make()
     assert runtime.start()
-    shown = fly(runtime, 0, 110)
-    assert runtime.recording and runtime._in_parts, "the record goes on, REC never went off"
-    assert len(FakePipeline.instances) == 1
+    shown = fly(runtime, 0, 130)
+    assert runtime.recording and runtime.status == "Запис продовжується в новому файлі.", "REC never went off"
+    assert len(shown) == 130, "every picture was taken"
     until(lambda: not runtime._closing)
     first = tmp_path / "rec" / "FPV_2026-12-24_12-00-00.mp4"
     found, times = numbers(first)
-    rest = FakePipeline.instances[0].frames
-    runtime._next = None
-    fly(runtime, 110, 20)  # what waited goes in a few at a time
-    at = dict((v, k) for k, v in shown.items())
     assert found == list(range(len(found))) and len(found) >= 20
-    went = [at[t] for t in rest if t in at]
-    assert went == list(range(len(found), 110)), "from the first picture not in the file: none lost, none twice"
     assert not crash_mp4.is_unfinished(first), "also with an encoder that hangs the file gets its end"
+    second = runtime.current_path()
+    assert until(lambda: caught_up(runtime._pipeline))
     runtime.stop()
-    FakePipeline.instances[0].finish()
     until(lambda: runtime.canStart)
-    assert "у двох файлах" in runtime.status and first.name in runtime.status
+    rest, later = numbers(second)
+    assert rest == list(range(len(found), 130)), "from the first picture not in the file: none lost, none twice"
+    want = [shown[n] - shown[rest[0]] for n in rest]
+    assert max(abs(a - b) for a, b in zip(later, want)) <= 100, "each at its time"
+    assert runtime.status == f"Запис збережено у двох файлах: {first.name} і {second.name}"
 
 
 def test_an_encoder_that_hangs_at_the_stop_does_not_hold_the_station(make, tmp_path, monkeypatch):
@@ -325,16 +327,16 @@ def test_an_encoder_that_hangs_at_the_stop_does_not_hold_the_station(make, tmp_p
     assert not crash_mp4.is_unfinished(path)
 
 
-def test_when_no_encoder_opens_the_whole_record_is_in_parts(make, tmp_path, monkeypatch):
+def test_when_no_encoder_opens_the_whole_record_is_the_spare_ones(make, tmp_path, monkeypatch):
     monkeypatch.setattr(dvr_own, "_picker", own_encoder.Picker(None, names=["no-such-encoder"]))
-    runtime = make(joiner=lambda directory, **_: dvr_join.Result("done", path=dvr_join.final_path(directory), parts=1))
+    runtime = make()
     assert runtime.start()
-    shown = fly(runtime, 0, 60)
-    assert runtime._in_parts and runtime.current_path().name == "FPV_2026-12-24_12-00-00.mp4"
-    assert FakePipeline.instances[0].frames == list(shown.values()), "from the very first picture"
+    fly(runtime, 0, 60)
+    assert runtime.current_path().name == "FPV_2026-12-24_12-00-00.mp4" and runtime.status == ""
+    assert until(lambda: caught_up(runtime._pipeline))
     runtime.stop()
-    FakePipeline.instances[0].finish()
     until(lambda: runtime.canStart)
+    assert numbers(tmp_path / "rec" / "FPV_2026-12-24_12-00-00.mp4")[0] == list(range(60)), "from the first picture"
     assert runtime.status == "Запис збережено: FPV_2026-12-24_12-00-00.mp4"
 
 

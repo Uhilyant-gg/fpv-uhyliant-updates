@@ -282,6 +282,7 @@ class ArmHold:
         self._targets: list = []
         self._rudder: dict | None = None  # ArduPilot ARMING_RUDDER: {channel, reversed} of the yaw that arms
         self.holding = False
+        self._still_up = False  # the last frame: no reason any more, and the pilot's own switch is up
 
     @property
     def unknown(self) -> bool:
@@ -289,8 +290,9 @@ class ArmHold:
 
     @property
     def stuck(self) -> bool:
-        """Held with no reason left: only the pilot's own switch going off ends it."""
-        return self.holding and not self._reason()
+        """Held with no reason left: only the pilot's own switch going off ends it. Known from the first frame after the
+        reason is gone; before it «holding» is only not cleared yet (bench 2.1.53, F3: said with the switch down)."""
+        return self.holding and self._still_up and not self._reason()
 
     def apply(self, channels, armed, switches=None, rudder=None, may_start=True):
         """``rudder``: telemetry's rudderArm (None = not given now: the last one stands; {} = rudder arming off)."""
@@ -302,12 +304,14 @@ class ArmHold:
         targets = [(ch, r) for ch, r in self._targets if 0 <= ch < len(channels)]
         yaw = _rudder_channel(self._rudder, len(channels))
         if (not targets and yaw is None) or armed is True or (armed is not False and not self.holding):
-            self.holding = False
+            self.holding = self._still_up = False
             return channels
         up = any(_in(channels[ch], r) for ch, r in targets)
         if yaw is not None:
             up = up or _rudder_out(channels[yaw[0]], yaw[1])
-        if (bool(self._reason()) and (self.holding or may_start)) or (self.holding and up):
+        reason = bool(self._reason())
+        self._still_up = up and not reason
+        if (reason and (self.holding or may_start)) or (self.holding and up):
             self.holding = True
             for ch, ranges in targets:
                 value = hold_value(ranges)

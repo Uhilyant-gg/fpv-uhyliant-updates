@@ -184,8 +184,11 @@ def unfinished(folders) -> list[Path]:
     return sorted(found, key=lambda p: -len(p.name))
 
 
-def whole_packet(data: bytes) -> bool:
-    """An H.264/H.265 packet as MP4 keeps it: its pieces fill it exactly and none ends in a zero (a cut or zeroed one)."""
+def whole_packet(data: bytes, pieces=True) -> bool:
+    """An H.264/H.265 packet as MP4 keeps it: its pieces fill it exactly and none ends in a zero (a cut or zeroed one).
+    ``pieces`` False: another codec (MPEG-4 of the spare recorder), whose picture is one piece that never ends in a zero."""
+    if not pieces:
+        return bool(data) and data[-1] != 0
     at, size = 0, len(data)
     while at + 4 <= size:
         length = int.from_bytes(data[at : at + 4], "big")
@@ -280,6 +283,7 @@ def _copy_whole(av, path, temp, cancel, deadline, clock):
         if not source.streams.video:
             return "empty", 0, 0.0
         video = source.streams.video[0]
+        pieces = video.codec_context.name in ("h264", "hevc")
         streams = [video] + list(source.streams.audio[:1])
         with av.open(str(temp), "w", format="mp4") as out:
             copies = {s.index: out.add_stream_from_template(s) for s in streams}
@@ -295,7 +299,7 @@ def _copy_whole(av, path, temp, cancel, deadline, clock):
                 if packet.pts is None or packet.dts is None:
                     continue
                 if packet.stream is video:
-                    if video_over or packet.is_corrupt or not whole_packet(bytes(packet)):
+                    if video_over or packet.is_corrupt or not whole_packet(bytes(packet), pieces):
                         video_over = True  # what comes after a broken picture leans on it
                         continue
                     frames += 1

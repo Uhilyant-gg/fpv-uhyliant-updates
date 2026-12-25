@@ -29,11 +29,22 @@ OPTIONS = {
     "h264_mf": {"scenario": "camera_record"},
     "libx264": {"preset": "superfast", "tune": "zerolatency"},
 }
+LAST = "mpeg4"  # FFmpeg's own encoder (LGPL): needs no driver and nothing of Windows, so it is there on every PC
+# Its clock has at most 65535 steps a second: two pictures' times must be a step apart.
+BASES = {LAST: Fraction(1, 60_000)}
+STEP_US = {LAST: 17}
 
 
 def candidates(platform=sys.platform) -> list[str]:
     # libx264 (GPL) only where the station is developed and tested, never on the pilot's Windows.
     return ["h264_nvenc", "h264_amf", "h264_qsv", "h264_mf"] if platform == "win32" else ["h264_nvenc", "libx264"]
+
+
+def spares(bad=(), platform=sys.platform) -> list[str]:
+    """The encoders of the spare recorder (recorder_helper), first to last, without those that failed already. Windows'
+    own software one first: what broke was most likely the graphics card's driver."""
+    cards = candidates(platform)
+    return [name for name in cards[-1:] + cards[:-1] + [LAST] if name not in bad]
 
 
 def pixel_format(name: str, source: str) -> str:
@@ -44,7 +55,7 @@ def prepare(context, name, width, height, fps, bitrate, source="yuv420p"):
     """Set an encoder's context up for a record (not opened yet)."""
     context.width, context.height = width, height
     context.pix_fmt = pixel_format(name, source)
-    context.time_base = US
+    context.time_base = BASES.get(name, US)
     context.framerate = Fraction(max(1, round(fps)))
     context.bit_rate = int(bitrate)
     context.gop_size = max(1, round(fps)) * KEY_EVERY_S
@@ -201,3 +212,9 @@ class Picker:
     def bad(self, name):
         """It failed in a real record."""
         self._bad.add(name)
+
+    def unfit(self) -> set:
+        """What the spare recorder must not try: failed in a record, killed the station, or did not pass its trial (being
+        slow is no reason: the spare one leaves pictures out). Never waits for a trial that runs now."""
+        killers = self._marker.killers if self._marker is not None else ()
+        return {*self._bad, *killers, *(key[0] for key, why in list(self._failed.items()) if why != "slow")}
