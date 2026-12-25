@@ -70,6 +70,8 @@ PAUSE = 3  # frames in a row its look may be unsure without the way starting ane
 # What moves against the ground (Moves) is a judge only: it is never added to the scores the object is followed by.
 MOVES = 0.5  # the look at the click is looked for among the places that move: this is what moving adds there (0: off) …
 MOVES_LOOK = 0.25  # … when it looks at least this much like the object at the click
+WENT_WAY = 1.0
+WENT_FRAMES = 4
 MOVES_SURE = 0.5  # a place that moves at least this much (0..1) moves
 MOVES_CLICK = 90  # frames after the click its picture is compared with too (where the object WAS is known)
 MOVES_GROW = 0.5  # working px a frame the nearness grows by while it is not seen
@@ -374,6 +376,8 @@ class ObjectTracker:
         self.look = None  # its look now
         self.moves.reset()
         self.moves.fresh = True
+        self._way = []  # where the look now was found the last frames, laid onto the ground
+        self._over = (0.0, 0.0)  # how the ground went since (pixels of the frame)
         self.in_motion = 0.0  # how much the place it was found at moves against the ground (0..1)
         self.first = None  # its look at the click
         self.pos = None  # its middle, pixels of the frame given (x, y)
@@ -508,6 +512,7 @@ class ObjectTracker:
                 float(plain[1][iy, ix]),
                 float(self._moves[iy, ix]),
                 float(self._moves[ny, nx]),
+                float(plain[1][ny, nx]),
             )
             ghost = self.moves.ghost
             if ghost is not None and (ghost[0] - self._changed[1]) / self._changed[2] >= MOVES_SURE:
@@ -545,6 +550,10 @@ class ObjectTracker:
         if self._in_mask(gx, gy, w, h):
             return self._coast(gx, gy)
         radius = (RADIUS if moved is not None and self.weak == 0 else RADIUS_WIDE) * k
+        if moved is None:
+            self._way = []
+        else:
+            self._over = (self._over[0] + moved[0] * k, self._over[1] + moved[1] * k)
         self.step_own = (0.0, 0.0)
         (x, y, best, distinct), first, score, r = self._search(
             img, gx, gy, radius, moved=None if moved is None else (moved[0] * k, moved[1] * k)
@@ -558,7 +567,21 @@ class ObjectTracker:
         apart = math.hypot(first[0] - x, first[1] - y) > ANCHOR * self.look.n * self.step
         went = False
         if self._went is not None:
-            wx, wy, wbest, wdistinct, wplain, wm, m_now = self._went
+            wx, wy, wbest, wdistinct, wplain, wm, m_now, plain_now = self._went
+            # the look now is not sure which of the places that look alike is it …
+            tied = best < GOOD or distinct < DISTINCT
+            # … or it stands on the ground, on a place that no more looks like the object at the click
+            stands = (
+                len(self._way) >= WENT_FRAMES
+                and math.hypot(x - self._over[0] - self._way[0][0], y - self._over[1] - self._way[0][1]) <= WENT_WAY * k
+                and plain_now < MOVES_LOOK
+                and all(m is not None and m < MOVES_SURE for _, _, m in self._way)
+            )
+            # … or it has just jumped, unlike how it has been going (onto another thing that looks the same)
+            jumped = (
+                math.hypot(x - self.pos[0] - moved[0] * k - self.rel[0], y - self.pos[1] - moved[1] * k - self.rel[1])
+                > JUMP * k + math.hypot(*self.rel)
+            )
             went = (
                 wbest >= GOOD
                 and wdistinct >= DISTINCT
@@ -566,6 +589,8 @@ class ObjectTracker:
                 and wm >= MOVES_SURE
                 and self.left
                 and m_now <= 0.5 * wm
+                and (stands or ((tied or jumped) and math.hypot(wx - gx, wy - gy) <= JUMP * k + math.hypot(*self.rel)))
+                and (wplain >= plain_now or plain_now < GOOD)  # (the object at the click is not surely where the look is)
                 and math.hypot(wx - x, wy - y) > ANCHOR * self.look.n * self.step
             )
         # the look now is renewed on what is under it: when the object walks off slowly it stays on the ground, which
@@ -590,6 +615,7 @@ class ObjectTracker:
             return self._coast(gx, gy)
         old = self.pos
         self.pos = (x, y)
+        self._way = ([] if went else self._way[-WENT_FRAMES + 1 :]) + [(x - self._over[0], y - self._over[1], self._went[6] if self._went is not None else None)]
         self._at_edge = not (EDGE * w <= x <= (1 - EDGE) * w and EDGE * h <= y <= (1 - EDGE) * h)
         self.weak = 0
         self._lost_for = 0
