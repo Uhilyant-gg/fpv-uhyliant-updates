@@ -338,8 +338,8 @@ Item {
       out.push({obj: "controllerLoss", label: "Втрачено", value: theme.winNum(root.agentLink.lossPct, 1), unit: "%",
        hint: "Кадри керування, що не дійшли до камери, за останні відповіді."})
      if (root.via !== "" && root.hasAgent)
-      out.push({obj: "controllerFailsafe", label: "Failsafe", value: String(controllerActions.failsafeCount), unit: "разів",
-       level: controllerActions.failsafeCount > 0 ? "bad" : "", hint: "Скільки разів дрон ішов у failsafe, поки станція працює."})
+      out.push({obj: "controllerFailsafe", label: "Фейлсейв дрона", value: String(controllerActions.failsafeCount), unit: "разів",
+       level: controllerActions.failsafeCount > 0 ? "bad" : "", hint: "Скільки разів спрацьовував фейлсейв дрона, поки станція працює."})
      if (controllerActions.armState !== "")
       out.push({obj: "controllerArm", label: "ARM", value: root.armText, unit: ""})
      return out
@@ -460,7 +460,7 @@ Item {
      objectName: "controllerFailsafeRow"
      name: "Якщо зв’язок зник"
      value: !root.hasAgent ? "—" : (cameraAgent.failsafe === "hold" ? "Тримати " + root.holdText + " с" : "Без сигналу")
-     hint: "Канали пульта йдуть через станцію й камеру в польотник — як з приймача. Зв’язок зник на 0,5 с — спрацьовує вибране тут: «Без сигналу» — failsafe самого польотника, як при втраті приймача; «Тримати» — коротка втрата не смикає дрон, довша — failsafe польотника."
+     hint: "Канали пульта йдуть через станцію й камеру в польотник — як з приймача. Зв’язок зник на 0,5 с — спрацьовує вибране тут: «Без сигналу» — фейлсейв дрона, як при втраті приймача; «Тримати» — коротка втрата не смикає дрон, довша — фейлсейв дрона."
      visible: root.hasAgent
      showChevron: expanded
      Note {
@@ -502,7 +502,7 @@ Item {
         validator: RegularExpressionValidator { regularExpression: /^[0-9]{0,3}([.,][0-9])?$/ }
         background: Rectangle { radius: 8; color: "transparent"; border.color: theme.winBorderStrong }
         onEditingFinished: { cameraAgent.setHoldSeconds(text); text = Qt.binding(function() { return root.holdText }) }
-        HoverHint { text: "Скільки секунд (після 0,5 с очікування) камера шле польотнику останні положення стіків, далі — failsafe польотника. Від " + root.secondsText(cameraAgent.holdMin) + " до " + root.secondsText(cameraAgent.holdMax) + " с; радимо " + root.secondsText(cameraAgent.holdDefault) + " с." }
+        HoverHint { text: "Скільки секунд (після 0,5 с очікування) камера шле польотнику останні положення стіків, далі — фейлсейв дрона. Від " + root.secondsText(cameraAgent.holdMin) + " до " + root.secondsText(cameraAgent.holdMax) + " с; радимо " + root.secondsText(cameraAgent.holdDefault) + " с." }
        }
        PlainText { visible: holdField.visible; text: "с"; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
       }
@@ -511,7 +511,7 @@ Item {
      Note {
       objectName: "agentFailsafeText"
       text: root.hasAgent && cameraAgent.failsafe === "hold"
-          ? "Дрон летить з останнім положенням стіків увесь цей час, потім спрацює захист польотника. У режимі без вирівнювання (наприклад, ACRO) нахилений стік крутитиме дрон далі."
+          ? "Дрон летить з останнім положенням стіків увесь цей час, потім спрацює фейлсейв дрона. У режимі без вирівнювання (наприклад, ACRO) нахилений стік крутитиме дрон далі."
           : (root.hasAgent ? cameraAgent.failsafeDoes : "")
      }
      Note { objectName: "agentHoldNote"; visible: holdField.visible && text !== ""; text: root.hasAgent ? cameraAgent.holdNote : "" }

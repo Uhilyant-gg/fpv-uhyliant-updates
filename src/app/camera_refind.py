@@ -14,10 +14,10 @@ the one just flashed.
 
 from __future__ import annotations
 
-import concurrent.futures
 import re
 import secrets
 import socket
+from concurrent.futures.thread import ThreadPoolExecutor
 
 import camera_identity
 import camera_setup
@@ -95,7 +95,7 @@ def candidates(targets, port_open, cancel, ports=(HTTP_PORT, SSH_PORT)) -> list:
     def open_any(host):
         return any(port_open(host, port, cancel) for port in ports)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="refind") as pool:
+    with ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="refind") as pool:
         return [h for h, ok in zip(hosts, pool.map(open_any, hosts)) if ok]
 
 

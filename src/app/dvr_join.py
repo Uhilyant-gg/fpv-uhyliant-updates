@@ -1,11 +1,11 @@
 """A flight's record parts joined into ONE MP4 (owner, 2026-12-23: parts while flying, one file after the flight).
 
-While a record runs, ``dvr_runtime`` writes it as parts of a minute into ``<name>.parts`` beside where the record will
-be: ``0001.mp4``, ``0002.mp4``, … and ``parts.jsonl``, one line per part with the moment of its first frame on the
+Today's station writes no parts (dvr_own: one file that opens after a crash); this joins what an older version left.
+It wrote a record as parts of a minute into ``<name>.parts`` beside where the record would be: ``0001.mp4``, ``0002.mp4``, … and ``parts.jsonl``, one line per part with the moment of its first frame on the
 record's own clock. A power cut or a station crash costs the last part only: every earlier one is a finished file.
 
 The seam. A part begins with a key frame (an encoder's first frame is one) and holds EVERY frame from there on
-(``dvr_runtime._offer_next`` keeps the frames a starting encoder refuses and sends them in order). The part before was
+(the frames a starting encoder refused were kept and sent in order). The part before was
 fed the same frames until the new one ran, so its tail repeats them. The join keeps of the part before only the frames
 OLDER than the next part's first frame and then goes on with the next part from its key frame: nothing twice, nothing
 lost, and nothing is decoded or encoded (the packets are copied as they are, with their times moved to the record's

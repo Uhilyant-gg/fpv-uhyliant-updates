@@ -284,7 +284,7 @@ class StarlinkControl(QObject):
             return {
                 "title": f"Перезапустити {SIDE_WHAT.get(side, '')}?",
                 "text": "Антена перезапуститься: 1–2 хв без зв’язку."
-                + (" Дрон піде у failsafe." if drone_dish else " Відео й керування дроном через інтернет зникнуть.")
+                + (" Спрацює фейлсейв дрона." if drone_dish else " Відео й керування дроном через інтернет зникнуть.")
                 + pc,
                 "risky": True,
                 "button": "Перезапустити",
@@ -293,7 +293,7 @@ class StarlinkControl(QObject):
             return {
                 "title": f"Перезапустити {ROUTER_NAME.get(side, 'роутер')}?",
                 "text": "Роутер перезапуститься: 1–2 хв без зв’язку через нього."
-                + (" Дрон піде у failsafe." if drone_dish else " Відео й керування дроном через інтернет зникнуть.")
+                + (" Спрацює фейлсейв дрона." if drone_dish else " Відео й керування дроном через інтернет зникнуть.")
                 + pc,
                 "risky": True,
                 "button": "Перезапустити",
@@ -308,7 +308,7 @@ class StarlinkControl(QObject):
             return {
                 "title": f"Тиша в ефірі: {name} перестане передавати?",
                 "text": "Зв’язку через супутник не буде, доки «тишу» не вимкнуть."
-                + (" Дрон піде у failsafe." if drone_dish else " Відео й керування дроном через інтернет зникнуть.")
+                + (" Спрацює фейлсейв дрона." if drone_dish else " Відео й керування дроном через інтернет зникнуть.")
                 + pc
                 + back,
                 "risky": True,
@@ -324,7 +324,7 @@ class StarlinkControl(QObject):
                     else "знову братиме місце зі свого GPS."
                 )
                 + " Зв’язок може ненадовго зникнути, поки антена перебудовується"
-                + (", тоді дрон піде у failsafe." if drone_dish else ".")
+                + (", тоді спрацює фейлсейв дрона." if drone_dish else ".")
                 + pc,
                 "risky": True,
                 "button": "Так",
