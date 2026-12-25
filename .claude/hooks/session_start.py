@@ -1,7 +1,10 @@
 """SessionStart: the project folder is brought up to date before the session reads its rules (owner, 2026-12-25: the folder
 was 106 commits behind, and sessions opened in it read old rules). Only ``main`` with nothing unsaved is moved, only forward.
+After a compaction the folder is left alone (the work goes on in it) and only the compactions are counted: from the third one the
+session is told to hand over (rule in CLAUDE.md; sessions with 15-27 compactions were found on 2026-12-25).
 What it prints goes to the session. Never fails and never blocks the start."""
 
+import json
 import os
 import subprocess
 import sys
@@ -9,6 +12,7 @@ import time
 
 OLD_RULES = "Rules may be old: read origin/main:CLAUDE.md and origin/main:docs/STATE.md."
 LATE_S = 25  # the hook itself is stopped at 60 s: an update of the folder is not begun late and cut half-way
+HAND_OVER_FROM = 3  # compactions, as in CLAUDE.md
 
 
 def fetch() -> None:
@@ -59,12 +63,50 @@ def sync() -> str:
     return text
 
 
+def compactions(transcript: str) -> int:
+    """With the one that has just happened: Claude Code writes its record only after this hook has ended (279 of 279 looked at).
+    The word alone is not a record: it also stands in the output of commands and in texts about compactions."""
+    count = 1
+    with open(transcript, "rb") as lines:
+        for line in lines:
+            if b'"compact_boundary"' in line:
+                try:
+                    record = json.loads(line)
+                except ValueError:  # a line cut half-way
+                    continue
+                count += record.get("type") == "system" and record.get("subtype") == "compact_boundary"
+    return count
+
+
+def hand_over(transcript: str) -> str:
+    count = compactions(transcript)
+    if count < HAND_OVER_FROM:
+        return ""
+    return (
+        f"Compaction number {count} of this session. CLAUDE.md, «Working economically»: after the third one a session hands over. "
+        "Finish the step at hand, begin no new one, then write the short hand-over text and tell the owner in one line "
+        "that the work goes on in a new session."
+    )
+
+
+def told() -> dict:
+    """What Claude Code says about this start (JSON on stdin). By hand, from a terminal, there is nothing to wait for."""
+    said = None if sys.stdin is None or sys.stdin.isatty() else sys.stdin.buffer.read()
+    return json.loads(said) if said and said.strip() else {}
+
+
 if __name__ == "__main__":
     try:
-        os.chdir(os.environ.get("CLAUDE_PROJECT_DIR") or ".")
-        message = sync()
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        message = f"Could not check whether the project folder is up to date ({type(error).__name__})."
+        start = told()
+        if start.get("source") == "compact":
+            message = hand_over(start["transcript_path"])
+        else:
+            os.chdir(os.environ.get("CLAUDE_PROJECT_DIR") or ".")
+            message = sync()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        message = (
+            f"The start hook could not check the project folder or count the compactions ({type(error).__name__})."
+        )
     if message:
         sys.stdout.reconfigure(encoding="utf-8")
         print(message)
