@@ -473,12 +473,11 @@ def test_the_pilot_whose_channels_go_out_is_forgotten_only_on_the_flight_control
     cam.ask(pilot, fc_data=True, control=True)
     cam.fc_says(msp_status(False))
     assert wait_until(lambda: (cam.ask(pilot, fc_data=True, control=True) or {}).get("fcArmed") is False, 3)
-    assert wait_until(lambda: (steer() or {}).get("state") == "active", 3, every=0.1), "the pilot's channels go out"
-    time.sleep(0.2)
+    taken = steer()["frames"]
+    assert steer()["frames"] > taken, "the pilot's channels are taken"
     cam.forget(PILOT_ID)
-    for _ in range(8):  # 1.6 s: the folder was looked at, the word of before is not taken
+    for _ in range(4):  # over 2 s (every ask takes half a second): the folder was looked at, the old word is not taken
         assert steer() is not None
-        time.sleep(0.2)
     assert (cam.keys / ("gone-" + PILOT_ID)).exists(), "kept until the flight controller speaks again"
     cam.fc_says(msp_status(False))
     assert wait_until(lambda: steer() is None, 3), "its fresh «disarmed»: forgotten"

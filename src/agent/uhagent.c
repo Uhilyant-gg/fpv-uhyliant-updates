@@ -3673,10 +3673,11 @@ static int slot_forget(int s, int64_t now) {
     if (s < 0 || !slots[s].used) return 1;
     if (s == pilot) {
         int armed = armed_now(now);
-        if (armed == 1 || (armed < 0 && control && last_frame_ms >= 0)) return 0;
-        /* His channels came after the flight controller last spoke: he may have armed since. Only its word of this
-         * very pass frees the slot; until then the file stays and the next word is waited for. */
-        if (control && last_frame_ms > armed_ms && !armed_sure) {
+        /* Not now: the file stays, and the flight controller's next «disarmed» is acted on at once (forget_waits).
+         * Also when his channels came after it last spoke: he may have armed since, so only its word of this very
+         * pass frees the slot. */
+        if (armed == 1 || (armed < 0 && control && last_frame_ms >= 0) ||
+            (control && last_frame_ms > armed_ms && !armed_sure)) {
             forget_waits = 1;
             return 0;
         }
