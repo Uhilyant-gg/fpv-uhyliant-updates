@@ -415,6 +415,18 @@ def test_one_press_never_writes_twice_by_itself(tmp_path):
     assert index(camera, "sysupgrade --archive") == -1
 
 
+@pytest.mark.parametrize("step", ("write percent=90", "check percent=50"))
+@pytest.mark.parametrize("together", (True, False))
+def test_a_write_that_then_waited_for_the_landing_is_not_repeated(tmp_path, step, together):
+    camera = Camera("", asked=False)
+    landing = "uhu: step=landing percent=0"
+    said = [f"uhu: step={step}\n{landing}"] if together else [f"uhu: step={step}", landing]
+    camera.logs = [*said, ConnectionError] * 3
+    reflash, _ = reflash_of(tmp_path, camera)
+    reflash.start("c1", True, ground=True)
+    assert len(installs(camera)) == 1 and reflash.stateFor("c1")["state"] == "failed"
+
+
 @pytest.mark.parametrize("two", (True, False))
 @pytest.mark.parametrize("last", ("", "settings percent=0", "write percent=40"))
 def test_the_link_lost_during_the_write_is_no_finished_write(tmp_path, two, last):
@@ -1072,6 +1084,9 @@ class Said:
     def failedFor(self, device_id, target):
         return self.failed
 
+    def flashed_by_wire(self, device_id):
+        self.state = {}
+
     def saw(self, device_id, seen):
         self.looks.append(seen)
 
@@ -1133,6 +1148,73 @@ def test_a_camera_that_goes_silent_on_trial_is_never_said_to_be_ready(silent, pr
     add.copies.state = {"state": "ok"}
     add._update()
     assert add.phase == "done"
+
+
+@pytest.mark.parametrize("ends", ("failed", "not-back"))
+def test_an_adapter_flash_after_a_failed_update_starts_afresh(ends):
+    """The window stayed in «Камера перевіряє нову прошивку…» or showed the old failure, and «▶» stayed blocked."""
+    add, devices, prepare, reflash = updating()
+    camera = Camera("one", version=OLD)
+    w = Watch(camera)
+    add.copies = w.watch
+    w.watch.changed.connect(add._update)
+    w.watch.watch("c1", NEW, OLD, camera_copies.LOG + ".x-1")
+    if ends == "failed":
+        camera.fresh = True
+        assert w.tick() == "failed" and add.phase == "failed"
+    else:
+        w.watch._shell = lambda *a: (_ for _ in ()).throw(OSError())
+        assert w.tick(camera_copies.BACK_S + 1) == "not-back"
+    prepare.update = {"to": NEW}
+    add.adapterFlashed("c1")
+    assert w.watch.stateFor("c1") == {} and not w.watch.failedFor("c1", NEW) and add.updating
+    assert add.phase == "prepare" and add.text == "" and [x["key"] for x in add.steps].count("trial") == 0
+    prepare.update = {}
+    devices.prepared()
+    assert add.phase == "done"
+    add.close()
+    assert not add.updating and w.watch.blockFor("c1") == {}
+
+
+def test_an_adapter_flash_of_a_ready_camera_clears_what_the_watch_held():
+    add, devices, prepare, reflash = updating()
+    w = Watch(Camera("one", version=OLD))
+    add.copies = w.watch
+    w.watch.watch("c1", NEW, OLD)
+    prepare.update = {}
+    devices.prepared()
+    add.adapterFlashed("c1")
+    assert w.watch.stateFor("c1") == {} and not w.watch._jobs
+
+
+def test_an_adapter_flash_of_a_camera_prepared_on_its_trial_does_not_leave_the_window_waiting():
+    add, devices, prepare, reflash = updating()
+    prepare.progress.emit("c1", "checked")
+    prepare.update = {}
+    devices.prepared()
+    assert add.phase == "trial"
+    add.adapterFlashed("c1")
+    add._update()
+    assert add.phase == "done"
+
+
+@pytest.mark.parametrize("way", ("start", "update", "adapterFlashed"))
+def test_nothing_of_one_camera_is_left_for_the_next(way):
+    add, devices, prepare, reflash = updating()
+    add.copies.state = dict(NOT_BACK)
+    add._update()
+    assert add.text == NOT_BACK["text"]
+    add._backup_folder, add._claimed, add._claim_host = "C:/copy of A", True, "192.168.1.10"
+    add._fail("reboot", "A", "retry") if way == "adapterFlashed" else add.close()
+    b = {"id": "c2", "host": "192.168.1.11", "onboardingState": "found", "openipcIdentity": {}}
+    devices.items.append(b)
+    prepare.update = {"label": "v2"} if way == "update" else {}
+    add.copies.state = {}
+    getattr(add, way)("c2")
+    assert add.deviceId == "c2" and add.updating == (way == "update")
+    assert "не повернулась" not in add.text and add.backupFolder == "" and add.pageHost == "192.168.1.11"
+    assert not (add._on_trial or add._proved or add._copies_text or add._claimed or add._took or add._timeline)
+    assert not add._net_flash and not {"trial", "send", "claim"} & {x["key"] for x in add.steps}
 
 
 def test_a_confirmed_camera_is_ready_also_when_the_watch_has_forgotten_it():

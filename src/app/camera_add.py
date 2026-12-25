@@ -572,6 +572,29 @@ class CameraAdd(QObject):
         return ""
 
     # --- the person's buttons ---------------------------------------------------------------------------
+    def _begin(self, item, updating=False, label=""):
+        """A new job of the window: nothing of the one before is left, of this camera or of another. Every way in goes
+        through here (start, update, adapterFlashed)."""
+        self._phase = ""  # nothing is said until the first step
+        self._id, self._host = str(item.get("id") or ""), str(item.get("host") or "")
+        self._updating, self._update_label = updating, label
+        self._skipped_flash = self._adapter_way = self._net_flash = False
+        self._claimed = self._copied = self._refound = self._relogin = False
+        self._claim_host, self._claim_why = "", "claim"
+        self._knows_not, self._login_error = False, ""
+        self._backup_folder = ""
+        self._failed_at = self._reason = self._action = ""
+        self._step_key = ""
+        self._timeline = []
+        self._new_flash()
+
+    def _new_flash(self):
+        """Nothing of an earlier flash, also of an earlier try in the same job."""
+        self._flashed = self._backup_failed = False
+        self._on_trial = self._proved = False
+        self._copies_text = self._found_host = self._logged_state = ""
+        self._took = {}
+
     @Slot(str)
     def start(self, device_id):
         """«Додати»: opens the window for this camera and starts at once (the check is read-only)."""
@@ -579,14 +602,8 @@ class CameraAdd(QObject):
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         if item is None:
             return
-        self._id, self._host, self._shown = device_id, str(item.get("host") or ""), True
-        self._updating, self._update_label = False, ""
-        self._skipped_flash = self._flashed = self._adapter_way = self._net_flash = False
-        self._claimed = self._copied = self._refound = False
-        self._found_host = ""
-        self._claim_host, self._claim_why = "", "claim"
-        self._knows_not, self._login_error = False, ""
-        self._backup_failed, self._backup_folder = False, ""
+        self._begin(item)
+        self._shown = True
         # An added camera the station can no longer log in to (another password on it: audit 2.1.48, A1) is not
         # «вже додано»: the window asks for its password, as for a new camera («Введіть пароль камери»).
         self._relogin = self._added(item) and self._prep_state() == "no-access"
@@ -613,14 +630,8 @@ class CameraAdd(QObject):
         if not update:
             self.start(device_id)
             return
-        self._id, self._host, self._shown = device_id, str(item.get("host") or ""), True
-        self._updating, self._update_label = True, str(update.get("label") or "")
-        self._skipped_flash = self._flashed = self._adapter_way = self._net_flash = False
-        self._claimed = self._copied = self._refound = False
-        self._found_host = ""
-        self._claim_host, self._claim_why = "", "claim"
-        self._knows_not, self._login_error = False, ""
-        self._backup_failed, self._backup_folder = False, ""
+        self._begin(item, True, str(update.get("label") or ""))
+        self._shown = True
         if self._armed():
             self._fail("flash", ARMED, "close")
             return
@@ -753,13 +764,21 @@ class CameraAdd(QObject):
         that panel was opened on its own from «Пристрої»)."""
         device_id = str(device_id or "")
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
-        if item is None or self._added(item):
+        if item is None:
             return
-        if self._phase not in ("adapter", "failed", "") and self._id != device_id:
+        same = self._id == device_id
+        updating = same and self._updating  # «Оновити» of this camera ended with the adapter
+        waits = same and self._on_trial and self._phase not in ("", "done")  # for a trial that is over now
+        goes = waits or not self._added(item, updating) and (same or self._phase in ("adapter", "failed", ""))
+        if goes:
+            folder = self._backup_folder if same else ""
+            self._begin(item, updating, self._update_label if same else "")
+            self._backup_folder = folder
+        if self.copies is not None:
+            self.copies.flashed_by_wire(device_id)
+        if not goes:
             return
-        self._id, self._host = device_id, str(item.get("host") or "")
         self._flashed = True
-        self._skipped_flash = False
         self._prepare_now()
         self._set("prepare")  # flashed and booted already: no waiting for a reboot
 
@@ -767,10 +786,11 @@ class CameraAdd(QObject):
     def _item(self):
         return next((x for x in self._devices.items if x.get("id") == self._id), {})
 
-    def _added(self, item) -> bool:
+    def _added(self, item, updating=None) -> bool:
+        updating = self._updating if updating is None else updating
         prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
         ready = item.get("onboardingState") == "ready" and bool(prepared) and not item.get("archived")
-        if ready and self._updating:
+        if ready and updating:
             return not self._prepare.updateFor(str(item.get("id") or ""))  # updated and prepared again
         return ready
 
@@ -828,13 +848,9 @@ class CameraAdd(QObject):
             self._devices.set_onboarding(self._id, "found")
 
     def _flash(self, no_backup=False):
-        self._flashed = False
-        self._backup_failed = False
-        self._net_flash, self._took = True, {}
-        self._on_trial = self._proved = False
-        self._copies_text = ""
-        self._found_host = ""
-        self._timeline, self._timeline_at, self._logged_state = [(0, "flash")], self._clock(), ""
+        self._new_flash()
+        self._net_flash = True
+        self._timeline, self._timeline_at = [(0, "flash")], self._clock()
         self._set("flash")
         if self._updating:  # the camera's settings kept: its keys, id, mark come back with it (camera_reflash)
             self._reflash.start(self._id, True, ground=True)  # UPDATE_TEXT said «на землі»

@@ -224,12 +224,13 @@ def look_after(session, log) -> dict:
 def run(session, command, log, live=lambda what: None, sleep=time.sleep, clock=time.monotonic) -> dict:
     """A long command of uhupgrade, followed by its log until its last word or until the camera goes away:
     {"done": "reboot" / "probe" / "one-copy"}, {"error": code} or {"gone": True, "stage", "percent"}: no last word (the
-    stage: its last step). Nobody knows then how it ends, and it may still write: also when only the answer to its
+    stage: its last step; "wrote": it was seen writing). Nobody knows then how it ends, and it may still write: also when only the answer to its
     start was lost. "late": the camera answers and the command still works after WAIT_S."""
-    shown = {}
+    shown, wrote = {}, False
 
     def gone(**more):
-        return dict({"gone": True, "stage": shown.get("stage", ""), "percent": shown.get("percent", -1)}, **more)
+        last = {"stage": shown.get("stage", ""), "percent": shown.get("percent", -1), "wrote": wrote}
+        return dict(last, gone=True, **more)
 
     try:
         session.run(f"rm -f {log.rpartition('-')[0]}-*; ( {command} > {log} 2>&1 & ) >/dev/null 2>&1; true")
@@ -241,6 +242,7 @@ def run(session, command, log, live=lambda what: None, sleep=time.sleep, clock=t
         try:
             _, said = session.run(f"tail -n 5 {log} 2>/dev/null")
             kind, value, words = last_word(said)
+            wrote = wrote or any(k == "step" and v in ("write", "check") for k, v, _ in LINE.findall(str(said or "")))
             if kind in ("done", "error"):
                 return {kind: value, "words": words}
             now = progress(said)
@@ -293,7 +295,7 @@ class Install:
         # only restart there is is the question's. "asks": should it have been the update all the same, camera_reflash
         # sees it by these when the camera is back.
         if said.get("done") == "probe" or said.get("gone") and not said.get("late") and not answered:
-            wrote = said.get("stage") in ("write", "check")  # no question: only an update says these
+            wrote = bool(said.get("wrote"))  # no question: only an update does
             return {"state": "again", "text": TEXT["ask"], "asks": copies, "log": log, "wrote": wrote}
         if said.get("gone"):
             # Restarting is not known, only that it is away: camera_reflash waits until it answers.
@@ -424,6 +426,13 @@ class CopiesWatch(QObject):
     def ended(self, device_id):
         """… and ended without a restart into a new firmware: what the camera said before counts again."""
         self._begun.discard(device_id)
+        self.changed.emit()
+
+    def flashed_by_wire(self, device_id):
+        """The adapter or the programmer wrote this camera anew: nothing known of its copies is true any more."""
+        self._begun.discard(device_id)
+        for known in (self._jobs, self._states, self._failed, self._last):
+            known.pop(device_id, None)
         self.changed.emit()
 
     def _put(self, device_id, state):
