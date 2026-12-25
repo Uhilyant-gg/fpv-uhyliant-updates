@@ -478,6 +478,7 @@ def test_the_station_uses_the_start_s_key_from_the_agent_s_first_answer(tmp_path
     agent._ask_status()
     data, seq = last_request(box)
     assert data[-ca.MAC_LEN :] == ca.mac(mine, data[: -ca.MAC_LEN])
+    agent.setEnabled(True)  # (frames go only from the flight screen with the controls on)
     agent._send()
     frame = next(d for d, _a in reversed(box.sent) if d[3] == 1)
     assert frame[-ca.MAC_LEN :] == ca.mac(mine, frame[: -ca.MAC_LEN]), "the channels too"
