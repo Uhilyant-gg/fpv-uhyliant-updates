@@ -63,7 +63,8 @@ MOVED_MIN = 2.5  # … and stands at least this far (working px) from the ground
 MOVED_SIZE = 0.4  # … or this many of its own sizes, whichever is more …
 MOVED_FRAMES = 4  # … for this many frames in a row …
 GONE = 0.15  # … while its look matches the place on the ground this much worse than where it is now
-DRIVES = 0.12  # working px a frame against its surroundings: a thing found again elsewhere that moves so is the object
+TRAVEL = 3.0  # working px over the ground since it was first seen away from its place: it drives
+STOOD = 24  # frames a look that stands away from the ground's place is left there before it is put back
 EDGE = 0.2  # part of the frame from its edge: an object last seen there and gone on outwards is «за кадром»
 
 
@@ -443,6 +444,10 @@ class TargetTracker:
         self._aim = None
         self._prev = None  # the last frame's texture (for the surroundings' motion around the object)
         self._away = 0
+        self._from = (
+            None  # (dx, dy), working px: where the object's look was first surely seen away from the ground's place
+        )
+        self._stood = 0  # frames it has stood away from it without going on
         self._unbroken = False  # the object's look has been sure in every frame since it was last at the ground's place
         self._img_shape = None
         self._shown = None
@@ -571,35 +576,50 @@ class TargetTracker:
                 self._unbroken = False
             self._away = 0
             return self._unbroken and obj.sure >= SURE_RUN and not obj.outside and not self.ground.outside
-        far = math.hypot(obj.pos[0] - place[0], obj.pos[1] - place[1]) / k
-        near = far < max(MOVED_MIN, MOVED_SIZE * obj.size)
+        off = ((obj.pos[0] - place[0]) / k, (obj.pos[1] - place[1]) / k)
+        near = math.hypot(*off) < max(MOVED_MIN, MOVED_SIZE * obj.size)
         if obj.lost or obj.sure == 0:
             self._unbroken = False
-            self._away = 0
+            self._away = self._stood = 0
+            self._from = None
             if not near:
                 obj.put(place)
             return False
         if near:
             self._unbroken = True
-            self._away = 0
+            self._away = self._stood = 0
+            self._from = None
             return False
-        if not self._unbroken:
-            # sure again, but somewhere else than it was last surely seen going. A thing that drives is the object (or
-            # as good); one that stands there is a look-alike: back to the ground's place
+        if self._from is None:
+            self._from = off  # where it was first surely seen away from the ground's place
+        # a thing that keeps going over the ground is the object; one that stands is — unless the ground's place itself
+        # is seen empty of it — maybe a look-alike (the next parked car, a patch of the same grass)
+        drives = math.hypot(off[0] - self._from[0], off[1] - self._from[1]) >= TRAVEL
+        if not self._unbroken:  # sure again, but somewhere else than it was last surely seen going
             self._away = 0
             if obj.sure < SURE_RUN:
                 return False
-            if math.hypot(*obj.rel) / k < DRIVES:
-                obj.put(place)
+            if not drives:
+                self._stood += 1
+                if self._stood >= STOOD:
+                    obj.put(place)
+                    self._stood = 0
+                    self._from = None
                 return False
             self._unbroken = True
-        # (at_ground -1: the ground's place is outside what was searched, so not known — then only a thing that
-        # drives is taken, a standing one may be a look-alike)
-        gone = obj.at_ground <= obj.score - GONE if obj.at_ground > -1.0 else math.hypot(*obj.rel) / k >= DRIVES
+        # (at_ground -1: the ground's place is outside what was searched, so not known)
+        gone = obj.at_ground <= obj.score - GONE if obj.at_ground > -1.0 else drives
         if obj.sure >= SURE_RUN and gone:
             self._away += 1
         else:
             self._away = 0
+            if obj.at_ground <= -1.0:
+                self._stood += 1
+                if self._stood >= STOOD:  # stands far from the ground's place, which still holds: back onto it
+                    obj.put(place)
+                    self._unbroken = False
+                    self._stood = 0
+                    self._from = None
         return self._away >= MOVED_FRAMES
 
     def _follow_object(self, texture, img, w, h, iw, ih, k):
