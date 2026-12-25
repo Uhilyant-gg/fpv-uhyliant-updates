@@ -26,7 +26,7 @@ Popup {
     anchors.centerIn: Overlay.overlay
     // As wide as its row of buttons (they went past the frame at 600), never wider than the window.
     width: Math.min(Math.max(600, implicitContentWidth + leftPadding + rightPadding), w.width - 40)
-    padding: 18
+    padding: 16
     readonly property string level: blackBox.lastVerdict.level || "warn"
     readonly property color levelColor: level === "bad" ? theme.bad : level === "ok" ? theme.ok : theme.warn
     background: Rectangle {
@@ -52,10 +52,8 @@ Popup {
                 color: theme.textDim
                 font.pixelSize: 13
             }
-            Button {
+            CloseButton {
                 objectName: "flightSummaryClose"
-                text: "✕"
-                flat: true
                 onClicked: flightSummaryPopup.close()
             }
         }

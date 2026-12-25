@@ -132,8 +132,11 @@ Rectangle {
  // What is missing, said in words (nothing when everything works).
  // The flight screen's messages from Main.qml (FlightMessages.qml): shown in the message line, never over the video.
  property var messages: []
+ // A red message of any kind is told now: «Чистий екран» shows the bar for it.
+ readonly property bool hasBad: messageLine.first !== null && messageLine.first.level === "bad"
  // The bar's own windows, for the flight screen's one «click outside / Esc closes» (FlightCatcher.qml).
- readonly property var menus: [messageLine.listPopup]
+ readonly property var menus: [messageLine.listPopup, viewers.listPopup]
+ readonly property bool menuOpen: menus.some(function (p) { return p.opened })
  function sentence() {
   // Setting up the flight screen there is no drone on purpose: nothing to reconnect (the corner note says so).
   if (root.sim) return ""
@@ -209,6 +212,9 @@ Rectangle {
  onSecondHeldChanged: if (secondHeld) { secondSilent = false; secondAfter = true }
  onSecondDryChanged: if (!secondDry) { secondSilent = false; secondAfter = false }
  Timer { interval: root.secondAfter ? 8000 : 3000; running: root.secondDry && root.secondSeen && !root.secondHeld; onTriggered: root.secondSilent = true }
+ // «Усе працює» is said only while no icon beside it says otherwise (grey Starlink = no dish, nothing wrong).
+ readonly property bool iconsCalm: root.hardwareLevel() === "ready" && ["attention", "problem", "busy"].indexOf(root.linkButtonLevel()) < 0
+   && ["attention", "problem", "busy"].indexOf(starlinkStatus.level) < 0
  // «ARM заборонено» (arm_block) is a message like any other (owner 2026-12-23: all messages in the one slot). Nothing
  // more while its cause is already told: the red message's, a restart's, or the dish's own («… · арм заборонено»).
  function armMessage() {
@@ -223,6 +229,8 @@ Rectangle {
  function linkButtonLevel() {
   var level = root.judged ? ({ok: "ready", warn: "attention", bad: "problem", busy: "busy"})[root.places.link] || "" : ""
   if (level === "") return ""
+  // The station's own restart of the camera is the cause of all the rest: blue here too, as the line under the bar.
+  if (level === "busy" || (root.restarting && level !== "problem")) return "busy"
   if (connectionCheck.reasons.length) level = worse(level, "attention")
   return root.preflightLink.length ? worse(level, problemsLevel(root.preflightLink)) : level
  }
@@ -289,14 +297,33 @@ Rectangle {
  readonly property var watchGraph: typeof linkWatch !== "undefined" && linkWatch !== null ? (linkWatch.graph || ({})) : ({})
  readonly property bool dishShown: linkKind === "starlink" && typeof starlinkDish !== "undefined" && starlinkDish !== null
 
+ // No button of the bar takes the keyboard: after a click on REC the space bar pressed it again.
  component BarButton: Button {
+  focusPolicy: Qt.NoFocus
   font.pixelSize: 14
   Layout.preferredHeight: 34
   Layout.minimumWidth: 34
   background: Rectangle { radius: 7; color: parent.down ? theme.pressed : (parent.hovered ? theme.hover : theme.surface2); border.color: parent.hovered ? theme.lineStrong : theme.line }
  }
+ // REC and LIVE (owner 2026-12-25): white when off, green while running, yellow when there is a problem or nothing is set up;
+ // never red, that is a trouble of the flight itself.
+ component OnAirButton: BarButton {
+  id: onAir
+  property string state_: "off"  // "off" | "on" | "warn"
+  property bool small: false  // two lines: the word and the time under it
+  property string hint: ""
+  readonly property color tone: state_ === "on" ? theme.ok : state_ === "warn" ? theme.warn : theme.text
+  visible: !root.sim
+  Layout.preferredWidth: 64; Layout.minimumWidth: 64; Layout.maximumWidth: 64
+  font.bold: true
+  font.pixelSize: small ? 11 : 14
+  padding: 0; topInset: 0; bottomInset: 0
+  contentItem: PlainText { text: onAir.text; font: onAir.font; color: onAir.tone; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+  background: Rectangle { radius: 7; color: onAir.state_ === "on" ? theme.okTint : onAir.hovered ? theme.hover : onAir.state_ === "warn" ? theme.warnTint : theme.surface2; border.color: onAir.state_ === "off" ? theme.line : onAir.tone }
+  HoverHint { text: onAir.hint }
+ }
  // Fixed widths (owner 2026-12-23): a text never moves anything on the bar.
- readonly property int presetWidth: compact ? 210 : 240
+ readonly property int presetWidth: 240  // «Авто 1» and «Авто 2» both read «Авт…» at 210
  readonly property bool tight: width < 1000  // 1366 px at Windows scaling 150 %
  // The state bars are long (owner 2026-12-24, «розширити полоски стану»): 110 px at 1366, longer on a wider window up to
  // 180; by the window's width only, so a message or one more digit moves nothing.
@@ -339,6 +366,7 @@ Rectangle {
  component StateIcon: Button {
   id: stateButton
   property string glyph: ""
+  property string drawn: ""  // a SidebarIcon kind instead of a glyph of the icon font
   property string caption: ""
   property string value: ""
   property string level: "unknown"
@@ -348,9 +376,11 @@ Rectangle {
   Layout.preferredWidth: root.iconWidth; Layout.minimumWidth: root.iconWidth; Layout.maximumWidth: root.iconWidth
   flat: true
   padding: 0
+  focusPolicy: Qt.NoFocus
   Accessible.name: caption + ": " + value
   background: Rectangle { radius: 7; color: stateButton.hovered ? theme.surface2 : "transparent"; border.color: stateButton.hovered ? theme.line : "transparent" }
   contentItem: Item {
+   SidebarIcon { visible: stateButton.drawn !== ""; anchors.centerIn: parent; width: 22; height: 22; kind: stateButton.drawn; color: theme.text }
    Icon { anchors.centerIn: parent; name: stateButton.glyph; size: 22; color: stateButton.stateless ? theme.text : theme.stateColor(stateButton.level) }
    PlainText { anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.rightMargin: 1; text: stateButton.stateless ? "" : theme.stateIcon(stateButton.level); color: theme.stateColor(stateButton.level); font.pixelSize: 11; font.bold: true }
   }
@@ -394,6 +424,7 @@ Rectangle {
      required property int index
      readonly property var modelData: root.streamRows[index] || ({number: 0, channel: -1, name: "", fps: 0, kbps: 0, main: false})
      objectName: "flightBarStream" + modelData.number
+     focusPolicy: Qt.NoFocus
      flat: true
      padding: 0
      height: root.rowFont + 5
@@ -669,6 +700,7 @@ Rectangle {
   Button {
    id: linkInfo
    objectName: "flightBarLink"
+   focusPolicy: Qt.NoFocus
    visible: !root.sim
    flat: true
    padding: 0; leftPadding: 6
@@ -706,11 +738,17 @@ Rectangle {
    Layout.rightMargin: 3
    Layout.fillHeight: true
   }
+  // Who watches, and whom to hand the drone to; the message beside it gives way, the icons do not move (owner 2026-12-25).
+  ViewersButton {
+   id: viewers
+   visible: shown && !root.sim
+   Layout.preferredWidth: implicitWidth; Layout.minimumWidth: implicitWidth; Layout.maximumWidth: implicitWidth
+  }
   // «Графіки потоків» (owner 2026-12-23): one click, as from the delay graph the bar had before.
   StateIcon {
    objectName: "flightBarChartsOpen"
    visible: !root.sim
-   glyph: "heartbeat"
+   drawn: "activity"
    caption: "Графіки потоків"
    value: "затримка, втрати, швидкість, кадри"
    level: "ready"
@@ -767,36 +805,28 @@ Rectangle {
   }
   Rectangle { visible: !root.sim; Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.
-  BarButton {
+  OnAirButton {
    objectName: "dvrToggle"
-   visible: !root.sim
-   Layout.preferredWidth: 64; Layout.minimumWidth: 64; Layout.maximumWidth: 64
-   enabled: dvrRuntime.recording || dvrRuntime.canStart
+   readonly property string trouble: dvrRuntime.trouble || ""
+   state_: trouble !== "" ? "warn" : dvrRuntime.recording ? "on" : "off"
+   // With a trouble it stays a button: its hint and a click say why there is no record.
+   enabled: dvrRuntime.recording || dvrRuntime.canStart || trouble !== ""
    text: dvrRuntime.recording ? "● REC\n" + dvrRuntime.elapsedText : "● REC"
-   font.bold: true
-   font.pixelSize: dvrRuntime.recording ? 11 : 14
-   padding: 0; topInset: 0; bottomInset: 0
+   small: dvrRuntime.recording
    onClicked: dvrRuntime.toggle()
-   contentItem: PlainText { text: parent.text; font: parent.font; color: dvrRuntime.recording ? "white" : (parent.enabled ? root.red : root.sub); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-   background: Rectangle { radius: 7; color: dvrRuntime.recording ? theme.bad : (parent.hovered ? theme.hover : theme.surface2); border.color: dvrRuntime.recording ? root.red : theme.line }
-   HoverHint { text: dvrRuntime.recording ? "Іде запис відео: " + dvrRuntime.elapsedText + ". Клік, R або F9 — зупинити." : "Почати запис відео (R або F9)." }
+   hint: (dvrRuntime.recording ? "Іде запис відео: " + dvrRuntime.elapsedText + ". Клік — зупинити; R або F9 теж (у польоті тримайте 1 с)." : enabled ? "Почати запис відео (R або F9)." : "") + (trouble !== "" ? " " + trouble : "")
   }
-  BarButton {
+  OnAirButton {
    objectName: "broadcastToggle"
-   visible: !root.sim
-   Layout.preferredWidth: 64; Layout.minimumWidth: 64; Layout.maximumWidth: 64
    // Always beside REC (owner, 2026-12-02). LIVE is on air, "◉ …" means started and connecting, waiting
-   // or retrying; without an address it is grey and opens the broadcast settings.
+   // or retrying; without an address it is yellow and opens the broadcast settings.
    readonly property bool ready: broadcastRuntime.destinationSet || broadcastRuntime.active
+   state_: !ready || broadcastRuntime.statusLevel === "error" ? "warn" : broadcastRuntime.streaming ? "on" : "off"
    enabled: !ready || broadcastRuntime.active || broadcastRuntime.canStart
    text: broadcastRuntime.streaming ? "◉ LIVE\n" + broadcastRuntime.elapsedText : (broadcastRuntime.active ? "◉ …" : "◉ LIVE")
-   font.bold: true
-   font.pixelSize: broadcastRuntime.streaming ? 11 : 14
-   padding: 0; topInset: 0; bottomInset: 0
+   small: broadcastRuntime.streaming
    onClicked: !ready ? root.openBroadcastSettings() : broadcastRuntime.toggle()
-   contentItem: PlainText { text: parent.text; font: parent.font; color: broadcastRuntime.streaming ? "white" : (broadcastRuntime.active ? root.amber : (parent.enabled && parent.ready ? root.green : root.sub)); horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
-   background: Rectangle { radius: 7; color: broadcastRuntime.streaming ? theme.ok : (parent.hovered ? theme.hover : theme.surface2); border.color: broadcastRuntime.streaming ? root.green : (broadcastRuntime.active ? root.amber : theme.line) }
-   HoverHint { text: !parent.ready ? "Трансляцію ще не налаштовано. Натисніть — відкриються «Налаштування станції» → «Трансляція»: вставте адресу сервера (наприклад, rtmp://… з YouTube або Facebook). Решту станція підбере сама." : (broadcastRuntime.status !== "" ? broadcastRuntime.status + " " : "") + (broadcastRuntime.active ? "Бітрейт " + broadcastRuntime.bitrateText + ". Натисніть, щоб зупинити трансляцію." : "Почати трансляцію (" + broadcastRuntime.contentLabel + ") на " + broadcastRuntime.destinationMasked + ". Налаштування — «Налаштування станції» → «Трансляція».") }
+   hint: !ready ? "Трансляцію ще не налаштовано. Натисніть — відкриються «Налаштування станції» → «Трансляція»: вставте адресу сервера (наприклад, rtmp://… з YouTube або Facebook). Решту станція підбере сама." : (broadcastRuntime.status !== "" ? broadcastRuntime.status + " " : "") + (broadcastRuntime.active ? "Бітрейт " + broadcastRuntime.bitrateText + ". Натисніть, щоб зупинити трансляцію." : "Почати трансляцію (" + broadcastRuntime.contentLabel + ") на " + broadcastRuntime.destinationMasked + ". Налаштування — «Налаштування станції» → «Трансляція».")
   }
   // Setting up the flight screen (owner, 2026-12-05, option «А»): no panel over the video, the OSD settings sit
   // beside «⏏ Вийти».
@@ -824,7 +854,7 @@ Rectangle {
    Layout.preferredWidth: 34
    Accessible.name: "Вийти на головний"
    onClicked: root.leaveFlight()
-   contentItem: Item { SidebarIcon { objectName: "flightBarLeaveIcon"; anchors.centerIn: parent; width: 20; height: 20; kind: "home"; color: theme.bad } }
+   contentItem: Item { SidebarIcon { objectName: "flightBarLeaveIcon"; anchors.centerIn: parent; width: 20; height: 20; kind: "home"; color: theme.text } }
    HoverHint { text: root.sim ? "Вийти з налаштувань екрана на головний екран." : "Відключити дрон і повернутися на головний екран. Якщо мотори увімкнено або станція не знає, чи увімкнені мотори, — спершу перепитає." }
   }
   BarButton {
@@ -852,7 +882,7 @@ Rectangle {
   width: root.narrowMessage ? root.width - 16 : messageSlot.width
   height: root.narrowMessage ? root.messageRowHeight - 2 : implicitHeight
   y: root.narrowMessage ? root.height - signalLine.height - root.messageRowHeight : (barRow.height - height) / 2
-  calmText: root.judged && !root.sim ? "Усе працює" : ""
+  calmText: root.judged && !root.sim && root.iconsCalm ? "Усе працює" : ""
   onActionRequested: function (key) { key === "arm" ? root.openHardware() : root.messageAction(key) }
   items: root.lineItems()
  }

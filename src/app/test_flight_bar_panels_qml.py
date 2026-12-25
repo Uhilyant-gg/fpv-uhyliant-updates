@@ -42,7 +42,7 @@ Connections = make('Connections', {'selected': 'QVariantMap', 'statuses': 'QVari
                     'refresh': ((), None, lambda self: refreshed.append(1))})
 Link = make('Link', {'history': 'QVariantList', 'fps': int, 'lost': bool, 'lostSeconds': int, 'frameSize': str,
                      'rebooting': bool, 'cameraRestarting': bool})
-Dvr = make('Dvr', {'recording': bool, 'canStart': bool, 'elapsedText': str, 'freeSpaceText': str, 'lowSpace': bool},
+Dvr = make('Dvr', {'recording': bool, 'canStart': bool, 'elapsedText': str, 'freeSpaceText': str, 'lowSpace': bool, 'trouble': str},
            {'toggle': ((), None, lambda self: None)})
 Ctl = make('Ctl', {'health': str, 'summary': str, 'absent': bool})
 Audio = make('Audio', {'state': str, 'text': str, 'available': bool, 'playing': bool, 'muted': bool, 'volume': int,
@@ -115,7 +115,7 @@ props = dict(
                                                  'cameraKnown': True, 'direct': False}}),
     linkMonitor=Link(history=[30, 30, 0, 12, 30], fps=30, lost=False, lostSeconds=0, frameSize='1280×720',
                      rebooting=False, cameraRestarting=False),
-    dvrRuntime=Dvr(recording=False, canStart=True, elapsedText='', freeSpaceText='вільно 3,1 ГБ', lowSpace=False),
+    dvrRuntime=Dvr(recording=False, canStart=True, elapsedText='', freeSpaceText='вільно 3,1 ГБ', lowSpace=False, trouble=''),
     broadcastRuntime=Broadcast(streaming=False, active=False, canStart=False, elapsedText='', status='', statusLevel='',
                                destinationSet=False, destinationMasked='', contentLabel='чисте відео камери', bitrateText='2,5 Мбіт/с'),
     controllerRuntime=Ctl(health='ready', summary='Пульт готовий', absent=False),
@@ -444,9 +444,21 @@ assert rec.property('text') == '● REC'
 # Narrow buttons (owner 2026-12-23): one size always, the time under the word; «Вийти» is its icon.
 assert rec.property('width') == 64 and child(bar, 'broadcastToggle').property('width') == 64, rec.property('width')
 assert child(bar, 'flightBarLeaveIcon').property('kind') == 'home'
+# Owner 2026-12-25: REC and LIVE are white when off, green while running, yellow with a trouble or not set up; never red.
+_text, _ok, _warn, _bad = ('#eef2f6', '#34d17f', '#f2c037', '#ff5d5d')
+def tone(button):
+    return button.property('tone').name()
+assert child(bar, 'flightBarLeaveIcon').property('color').name() == _text, 'the house is white'
+assert child(bar, 'flightBarChartsOpen').property('drawn') == 'activity'
+assert tone(rec) == _text and tone(child(bar, 'broadcastToggle')) == _warn, 'LIVE without an address'
+props['dvrRuntime']._v.update(canStart=False, trouble='Запис можна почати, коли на екрані є відео з камери.')
+props['dvrRuntime'].changed.emit(); app.processEvents()
+assert tone(rec) == _warn and rec.property('enabled') and 'коли на екрані є відео' in rec.property('hint'), 'and says why'
+props['dvrRuntime']._v.update(canStart=True, trouble='')
 props['dvrRuntime']._v.update(recording=True, elapsedText='12:34', lowSpace=True)
 props['dvrRuntime'].changed.emit(); app.processEvents()
 assert rec.property('text') == '● REC\n12:34', rec.property('text')
+assert tone(rec) == _ok
 assert rec.property('width') == 64, rec.property('width')
 assert not any('вільно' in str(o.property('text') or '') for o in rec.findChildren(QObject))
 props['dvrRuntime']._v.update(recording=False, elapsedText='')  # lowSpace stays: «ПК» in «Обладнання» stays open below
@@ -459,7 +471,7 @@ assert broadcast_toggles == [], 'not set up: the click opens the settings, nothi
 props['broadcastRuntime']._v.update(destinationSet=True, destinationMasked='rtmp://example.test/live/•••', canStart=True)
 props['broadcastRuntime'].changed.emit()
 app.processEvents()
-assert live.property('visible') and live.property('enabled')
+assert live.property('visible') and live.property('enabled') and tone(live) == _text
 live.clicked.emit()
 assert broadcast_toggles == [1], broadcast_toggles
 props['broadcastRuntime']._v.update(active=True, canStart=False, status='Підключаюся до сервера трансляції…', statusLevel='info')
@@ -468,6 +480,7 @@ assert live.property('text') == '◉ …', live.property('text')
 assert live.property('enabled'), 'a started broadcast can always be stopped'
 props['broadcastRuntime']._v.update(streaming=True, elapsedText='00:42', status='Трансляція йде.', statusLevel='ok')
 props['broadcastRuntime'].changed.emit()
+assert tone(live) == _ok
 app.processEvents()
 assert live.property('text') == '◉ LIVE\n00:42' and live.property('width') == 64, live.property('text')
 props['broadcastRuntime']._v.update(streaming=False, active=False, canStart=True, status='Не вдалося почати трансляцію', statusLevel='error')

@@ -82,7 +82,11 @@ def raise_this_thread(platform: str | None = None, kernel32=None) -> bool:
         if kernel32 is None:
             import ctypes
 
+            # The types are a must: without them the thread's handle was cut to 32 bits, Windows refused it (error 6) and
+            # the controls flew at the normal priority from 2.1.32 to 2.1.52 (found 2026-12-25).
             kernel32 = ctypes.WinDLL("kernel32")
+            kernel32.GetCurrentThread.restype = ctypes.c_void_p
+            kernel32.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
         return bool(kernel32.SetThreadPriority(kernel32.GetCurrentThread(), THREAD_PRIORITY_HIGHEST))
     except (OSError, AttributeError):
         return False

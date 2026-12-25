@@ -4,7 +4,7 @@ import QtQuick.Layouts
 // The one chart of every window (approved design 2026-12-15, docs/design/windows-concept/_chart.js): the title and the
 // value now, the scale at the left (top / bottom), a dashed amber line at the threshold, red bands where the link was
 // lost, amber points worse than the threshold, a filled green line, a dot on the last point, and under it
-// «15 хв тому · мін … · сер … · макс … · зараз».
+// «15 хв тому · мін … · сер … · макс … · зараз» (the figures on a line of their own when they do not fit between).
 // values: oldest first, null = no reading (a gap); lost: the same length, true = no link that moment (a red band).
 // values2 (owner 2026-12-16): camera 2's own line over the same span, in its BLUE (line only, no fill), with its value
 // now beside camera 1's; nothing changes while it has no data.
@@ -63,6 +63,12 @@ Rectangle {
                && (points[points.length - 1] === null || points[points.length - 1] === undefined)
     }
     readonly property string nowText: !live || lastValue === null || silentNow(values) ? "—" : theme.winNum(lastValue, decimals)
+    // The first line's own figures (the second line has its value now in the title). In a narrow chart they go under the
+    // time axis whole, never cut (owner 2026-12-25). Charts side by side share `statsBelow`, to stay equally high.
+    readonly property string statsText: hasData ? "мін " + theme.winNum(minValue, decimals) + " · сер " + theme.winNum(meanValue, decimals)
+                                                  + " · макс " + theme.winNum(Math.max.apply(null, numbers), decimals) : emptyText
+    readonly property bool crowded: width > 0 && statsLine.implicitWidth > width - 20 - spanLabel.implicitWidth - endLabel.implicitWidth - 12
+    property bool statsBelow: crowded
     Theme { id: theme }
     Layout.fillWidth: true
     implicitHeight: col.implicitHeight + 16
@@ -224,18 +230,26 @@ Rectangle {
             Layout.fillWidth: true
             Layout.topMargin: 4
             spacing: 6
-            PlainText { text: chart.spanText; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+            PlainText { id: spanLabel; text: chart.spanText; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
             PlainText {
                 objectName: "chartStats"
-                // The first line's own figures (the second line has its value now in the title).
-                text: chart.hasData ? "мін " + theme.winNum(chart.minValue, chart.decimals) + " · сер " + theme.winNum(chart.meanValue, chart.decimals)
-                                      + " · макс " + theme.winNum(Math.max.apply(null, chart.numbers), chart.decimals) : chart.emptyText
+                text: chart.statsBelow ? "" : chart.statsText
                 color: theme.winText2; font.family: theme.font; font.pixelSize: 13
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
-            PlainText { text: chart.endText; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+            PlainText { id: endLabel; text: chart.endText; color: theme.winText2; font.family: theme.font; font.pixelSize: 13 }
+        }
+        PlainText {
+            id: statsLine
+            objectName: "chartStatsBelow"
+            visible: chart.statsBelow
+            text: chart.statsText
+            color: theme.winText2; font.family: theme.font; font.pixelSize: 13
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            Layout.fillWidth: true
         }
     }
 }

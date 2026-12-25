@@ -41,6 +41,7 @@ from rate_log import RateLog
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from crsf_runtime import crc8_dvb_s2
+from fc_failsafe import ACTION_PARAMS
 from fc_switches import MAV_PARAM_NAMES
 import fc_advice
 from msp_runtime import MSP_FC_VARIANT, MspParser, build_request, poll_command
@@ -706,6 +707,19 @@ def scan_reason(scan: dict, streams=None) -> str:
     return text
 
 
+class _NotWanted(Exception):
+    """The flight this SSH reader was started for is over."""
+
+
+def _end(channel, shell):
+    """Close an SSH reader's channel and its login; a camera that is gone is no error."""
+    for closer in (lambda: channel and channel.close(), lambda: shell and shell.__exit__(None, None, None)):
+        try:
+            closer()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 class FcLinkRuntime(QObject):
     """Finds the flight controller on the camera and brings its data to the station's readers."""
 
@@ -751,6 +765,7 @@ class FcLinkRuntime(QObject):
         self._generation = 0
         self._channel = None
         self._shell = None
+        self._reader_lock = threading.Lock()  # the reader's thread hands them over, the screen's thread takes them
         self._searched_at = {}
         # The first look of a flight may listen on the ports; a later one only reads what the camera itself found.
         self._may_listen = False
@@ -1372,29 +1387,43 @@ class FcLinkRuntime(QObject):
 
         def work():
             started, result = time.monotonic(), "не почато"
+            shell = channel = None  # this thread's own until they are handed over (then _close ends them)
             try:
-                shell = self._shell_for(host)
-                session = shell.__enter__()
+                login = self._shell_for(host)
+                session = login.__enter__()
+                shell = login
+                if generation != self._generation:
+                    raise _NotWanted
                 channel = session.client.get_transport().open_session()
                 # The reader's own command in the camera's black box too (it is no session.run: before, only the
                 # login showed, 2026-12-10).
                 _journal(host, action, "почато")
                 channel.exec_command(command)
                 result = "читаю"
-                self._shell, self._channel = shell, channel
+                reading = channel
+                with self._reader_lock:
+                    # Audit 2.1.48, S7: the pilot left the flight while the login ran. Kept here, the channel stood in
+                    # the way of the next flight's reader (_start sees one and returns): no data until a restart.
+                    if generation != self._generation:
+                        raise _NotWanted
+                    self._shell, self._channel = shell, channel
+                    shell = channel = None
                 while generation == self._generation:
-                    data = channel.recv(4096)
+                    data = reading.recv(4096)
                     if not data:
                         break
                     self._take(generation, protocol, bytes(data))
                 if generation == self._generation:  # the camera ended it: its exit status says why
-                    code = channel.recv_exit_status()
+                    code = reading.recv_exit_status()
                     self._reader_wait = code == WAIT_CODE
                     result = "чекає спокійної камери" if code == WAIT_CODE else f"код {code}"
                 else:
                     result = "зупинено станцією"
+            except _NotWanted:
+                result = "зупинено станцією до читання"
             except Exception as error:
                 result = f"помилка {type(error).__name__}"
+            _end(channel, shell)
             _journal(host, action, f"{result} · {round(time.monotonic() - started, 1)} с")
             self._ended.emit(generation)
 
@@ -1543,12 +1572,16 @@ class FcLinkRuntime(QObject):
             return
         if not self._via_agent or self._external:
             return
-        batch = list(PARAM_ORDER[self._param_index : self._param_index + PARAM_BATCH])
+        slot = PARAM_ORDER[self._param_index : self._param_index + PARAM_BATCH]
+        # What it does without a signal is only text in the «Пульт»: asked while the controller says «disarmed».
+        ground = (getattr(self._mavlink, "telemetry", None) or {}).get("armed") is False
+        batch = [i for i in slot if ground or MAV_PARAM_NAMES[i] not in ACTION_PARAMS]
         try:
-            self._agent.fc_ask_params(batch)
+            if batch:
+                self._agent.fc_ask_params(batch)
         except Exception:  # noqa: BLE001
             pass
-        self._param_index += len(batch)
+        self._param_index += len(slot)
         if self._param_index >= len(PARAM_ORDER):
             self._param_index = 0
             self._param_sweeps += 1
@@ -1679,13 +1712,10 @@ class FcLinkRuntime(QObject):
                 self._agent.fc_stop()
             except Exception:  # noqa: BLE001
                 pass
-        channel, shell = self._channel, self._shell
-        self._channel = self._shell = None
-        for closer in (lambda: channel and channel.close(), lambda: shell and shell.__exit__(None, None, None)):
-            try:
-                closer()
-            except Exception:
-                pass
+        with self._reader_lock:
+            channel, shell = self._channel, self._shell
+            self._channel = self._shell = None
+        _end(channel, shell)
 
     def _stop(self):
         self._generation += 1

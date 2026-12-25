@@ -502,15 +502,19 @@ def test_leaving_the_flight_screen_in_the_restart_does_not_hold_a_drone_known_ar
 def test_leaving_the_flight_screen_in_the_restart_does_not_let_arm_through_on_the_ground(tmp_path):
     fly = Flight(tmp_path)
     fly.camera_goes()
-    # Back at home with the switch down (nothing goes from there), raised before «▶»; the controller still says nothing.
-    _leaves_and_opens_again(fly, lambda: (fly.camera_comes("signed request"), fly.switch(True)))
-    fly.hears()
-    for _ in range(3):
-        assert fly.frame() is None
-        fly.long()
-        fly.hears()
+    # Back at home the controls are off (owner 2026-12-24); the switch raised before «▶»; the controller says nothing yet.
+    _leaves_and_opens_again(fly, lambda: (fly.hears(), fly.switch(True)))
+    for armed in (None, False):  # its data come: disarmed, as before the restart
+        fly.says(armed)
+        for _ in range(3):
+            fly.agent._ask_status()
+            assert fly.frame() is None and not fly.agent.enabled
+            fly.long()
+            fly.hears()
     assert fly.agent.controlOff.get("key") == "arm"
     fly.switch(False)
+    fly.agent._auto_next = 0.0
+    fly.agent._ask_status()
     assert fly.frame() is False
 
 

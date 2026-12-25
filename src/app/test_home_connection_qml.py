@@ -150,7 +150,8 @@ def single_shot(delay, callback):
         prep._states['c1'] = 'no-access'; prep.changed.emit()  # …and no password the station knows lets it in
         app.processEvents()
         assert prep.blockFor('c1').get('state') == 'no-access', prep.blockFor('c1')
-        assert line.property('visible') and line.property('text') == 'Не впускає станцію · Ввести пароль ›', line.property('text')
+        assert line.property('visible') and line.property('text') == 'Ввести пароль ›', line.property('text')
+        assert not line.property('truncated'), 'read whole on the card'
         assert line.property('asksPassword') is True and not fly.property('enabled')
         prep._updates.pop('c1'); prep._driven.discard('c1')
         prep._states.pop('c1'); prep._settle('c1'); prep.changed.emit()

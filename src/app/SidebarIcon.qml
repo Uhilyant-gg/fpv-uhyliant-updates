@@ -180,6 +180,10 @@ Canvas {
    ctx.lineWidth = Math.max(1.5, s * 0.08)
    ctx.beginPath(); ctx.arc(0.5 * s, 0.4 * s, 0.12 * s, Math.PI * 1.1, Math.PI * 2.35); ctx.quadraticCurveTo(0.5 * s, 0.5 * s, 0.5 * s, 0.6 * s); ctx.stroke()
    ctx.beginPath(); ctx.arc(0.5 * s, 0.73 * s, 0.045 * s, 0, Math.PI * 2); ctx.fill()
+  } else if (kind === "activity") {
+   // «Графіки потоків» (owner 2026-12-25): a pulse line, the shape of Tabler's «activity» (24 units).
+   ctx.beginPath(); ctx.moveTo(3 / 24 * s, 0.5 * s); ctx.lineTo(7 / 24 * s, 0.5 * s); ctx.lineTo(10 / 24 * s, 20 / 24 * s)
+   ctx.lineTo(14 / 24 * s, 4 / 24 * s); ctx.lineTo(17 / 24 * s, 0.5 * s); ctx.lineTo(21 / 24 * s, 0.5 * s); ctx.stroke()
   } else if (kind === "home") {
    // Leave the flight: a house, the home screen.
    ctx.beginPath(); ctx.moveTo(0.1 * s, 0.5 * s); ctx.lineTo(0.5 * s, 0.14 * s); ctx.lineTo(0.9 * s, 0.5 * s); ctx.stroke()

@@ -33,7 +33,7 @@ words = Words(details={'hasStream': True, 'kbps': 4200, 'lossPct': 0.0}, text=''
               delaySplit={'total': 95}, advice=[])
 alerts = Alerts(active=False, level='warning', text='', alerts=[], telemetrySeen=True, linkQualitySeen=False)
 thresholds = Thresholds(alertThresholds={'showLink': 1}, osdEnabled=True)
-Agent = make('Agent', {'enabled': bool})  # the station holds ARM itself: the chip was red for this event
+Agent = make('Agent', {'enabled': bool, 'agentText': str, 'stuckText': str, 'controlOff': 'QVariantMap'})  # the station holds ARM itself: the chip was red for this event
 # camera_pip: a camera 2 this drone had is not there (lostText), bench 2.1.50
 Pip = make('Pip', {'lostText': str, 'lagging': bool, 'usbTrouble': str, 'usbTroubleTodo': str, 'noDevice': bool})
 pip = Pip(lostText='', lagging=False, usbTrouble='', usbTroubleTodo='', noDevice=False)
@@ -42,7 +42,7 @@ ctx.setContextProperty('cameraPip', pip)
 model = LinkPanel()
 linked = Model(state={}, sound=True)
 for name, obj in (('linkMonitor', monitor), ('linkDoctor', words), ('flightAlerts', alerts), ('station', thresholds),
-                  ('linkPanel', linked), ('cameraAgent', Agent(enabled=True))):
+                  ('linkPanel', linked), ('cameraAgent', Agent(enabled=True, agentText='працює', stuckText='', controlOff={}))):
     props[name] = obj
     ctx.setContextProperty(name, obj)
 GOOD = dict(frameAge=0.03, seenFrame=True, videoMs=95, fps=30, lossPct=0.0, frozenMs=0, controls=True, lostWhy='',
@@ -66,6 +66,8 @@ def emit(obj, **values):
 video = {'streamId': 's1', 'state': 'playing', 'width': 1280, 'height': 720}
 tele = {'connected': True, 'batteryVoltage': 16.4, 'freshness': {}}
 props['extraWindows']._v.update(windows=[], sources=[])
+# Every line of «Обладнання» is well: «Усе працює» is said only then (audit 2.1.52, П3).
+props['cameraFeatures']._v['features'] = {'usb': {}, 'health': {'videoService': True, 'tempC': 61}}
 bar = load('FlightBar.qml', linkKind='local', linkKindLabel='Локальна мережа', linkStatus=statuses['c1']['local'],
            linkFps=30, video=video, telemetry=tele)
 messages = load('FlightMessages.qml')
@@ -77,7 +79,7 @@ def settle():
         obj.changed.emit()
     bar.setProperty('messages', messages.property('items'))
     import time
-    end = time.monotonic() + 0.4
+    end = time.monotonic() + 0.12
     while time.monotonic() < end:
         app.processEvents(); time.sleep(0.01)
 
@@ -99,6 +101,12 @@ def camera_stopped():
 
 CHECKS = r"""
 RED = QColor(bar.property('red')).name()
+from PySide6.QtCore import Property, Signal
+class Pilot(QObject):
+    changed = Signal()
+    controlRole = Property(str, lambda s: 'pilot', notify=changed)
+    stations = Property('QVariantList', lambda s: [{'id': 'b', 'station': 'ПК Б', 'pilot': '', 'label': 'станція «ПК Б»'}] * 2, notify=changed)
+    offer = Property('QVariantMap', lambda s: {}, notify=changed)
 def walk(item):
     yield item
     for c in item.childItems():
@@ -162,7 +170,7 @@ emit(props['cameraAgent'], enabled=True)
 emit(props['armBlock'], reason='', zone='')
 settle()
 assert told() == 'Усе працює', told()
-assert red_texts() == ['● REC'], red_texts()  # buttons' own red, always
+assert red_texts() == [], red_texts()  # REC is never red (owner 2026-12-25)
 # Another alert in the line does not hide that the controller's data are missing; a telemetry alert says it itself.
 bar.setProperty('telemetry', {'connected': False}); settle()
 for _code, _hidden in (('cell-voltage-low', False), ('telemetry-lost', True)):
@@ -195,7 +203,7 @@ emit(pip, lostText=DEAF); settle()
 assert told() == DEAF and lines() == [('warn', DEAF)], lines()
 assert part('messageLineText').property('color').name() == QColor(bar.property('amber')).name()
 assert part('flightBarLine').property('color').name() == QColor(bar.property('green')).name(), 'the line is the link\'s'
-assert part('flightBarLinkOpen').property('level') == 'ready' and red_texts() == ['● REC'], red_texts()
+assert part('flightBarLinkOpen').property('level') == 'ready' and red_texts() == [], red_texts()
 assert places() == calm, (calm, places())
 if os.environ.get('UH_TOPBAR_SHOT'):
     win.grabWindow().save(os.environ['UH_TOPBAR_SHOT'] + '-camera2.png')
@@ -206,6 +214,38 @@ assert told() == DEAF
 emit(pip, lostText=''); settle()
 assert told() == 'Усе працює', told()
 
+# Audit 2.1.52. Н1: «Чистий екран» opens the bar for every red message, those the bar makes itself too, alone and with
+# «Керування з пульта втрачено» of flightMessages.
+assert bar.property('hasBad') is False
+CONTROL_LOST = [{'key': 'control', 'order': 0, 'level': 'bad', 'text': 'Керування з пульта втрачено', 'detail': ''}]
+def with_control(on):
+    bar.setProperty('messages', CONTROL_LOST if on else []); app.processEvents()
+for together in (False, True):
+    for cause, first in ((dict(silentS=3), 'Команди не доходять'), (dict(frameAge=3, fps=0, videoMs=None), 'Картинка стоїть')):
+        good(); run_model(3, **cause); settle(); with_control(together)
+        assert bar.property('hasBad') is True and any(first in t for _l, t in lines()), (cause, together, lines())
+    good()
+    emit(props['cameraAgent'], enabled=True); emit(props['armBlock'], reason='камера: перегрів', zone='other'); settle(); with_control(together)
+    assert bar.property('hasBad') is True and any('ARM заборонено' in t for _l, t in lines()), (together, lines())
+    emit(props['armBlock'], reason='', zone=''); emit(props['cameraAgent'], enabled=False)
+good()
+assert bar.property('hasBad') is False and told() == 'Усе працює', lines()
+# Н3: no button of the bar keeps the keyboard (the space bar pressed REC again).
+for name in ('flightBarStream1', 'flightBarLink', 'messageLine', 'flightBarChartsOpen', 'flightBarHardware', 'dvrToggle',
+             'broadcastToggle', 'flightBarLeave', 'flightBarHide'):
+    policy = part(name).property('focusPolicy')
+    assert getattr(policy, 'value', policy) == 0, (name, policy)
+# П3: «Усе працює» is never said beside a coloured icon.
+emit(props['dvrRuntime'], lowSpace=True); settle()
+assert part('flightBarHardware').property('level') == 'attention' and told() == '', told()
+emit(props['dvrRuntime'], lowSpace=False); settle()
+assert told() == 'Усе працює', told()
+# П6: the station's own restart is blue on «Зв’язок» too.
+emit(monitor, lost=True, rebooting=True, cameraRestarting=True); bar.setProperty('linkLost', True); settle()
+assert part('flightBarLinkOpen').property('level') == 'busy', part('flightBarLinkOpen').property('level')
+emit(monitor, lost=False, rebooting=False, cameraRestarting=False); bar.setProperty('linkLost', False); good()
+run_model.gone = 0.0
+
 camera_stopped()
 assert told().startswith('Картинка стоїть 2 с') and told().endswith('керування працює'), told()
 assert value('flightBarLinkVideo') == 'стоїть' and value('flightBarLinkControls') == '40 мс'
@@ -215,7 +255,7 @@ assert part('flightBarLinkOpen').property('level') == 'problem' and part('flight
 assert not any('ARM' in text for _level, text in lines()), ('held for the same cause: nothing more to say', lines())
 assert part('flightBarHardware').property('level') == 'problem', part('flightBarHardware').property('value')
 assert part('flightBarStreamKbps1').property('text') == '— Мбіт/с'
-assert sorted(t for t in red_texts() if t != '✕') == sorted(['стоїть', told(), '\ueccb', '\uef8e', '● REC']), red_texts()  # and the icons of the two buttons
+assert sorted(t for t in red_texts() if t != '✕') == sorted(['стоїть', told(), '\ueccb', '\uef8e']), red_texts()  # and the icons of the two buttons
 
 # What happened AND the state of the other channel are both seen on a laptop: the message takes a second line.
 import time as _time
@@ -259,6 +299,22 @@ for width, height in ((1099, 76), (1101, 50)):
             seen.add((bar.property('implicitHeight'), round(part('messageSlot').property('width'))))
     assert {h for h, _ in seen} == {height}, (width, seen)
     print('SLOT', width, sorted({w for _, w in seen}))
+# Another station watches (owner 2026-12-25): the eye takes the message's room, no icon moves, all stay on the bar.
+def widths_with_eye():
+    out = []
+    for width in (911, 1024, 1093, 1366, 1920):
+        win.resize(width, 100); bar.setProperty('width', width)
+        viewers.setProperty('agent', None); settle()
+        still = places()
+        viewers.setProperty('agent', pilot); settle()
+        last = part('flightBarHide')
+        out.append((width, viewers.property('visible'), places() == still, last.mapToScene(QPointF(last.property('width'), 0)).x() <= width + 0.5))
+    return out
+viewers = part('viewersButton')
+pilot = Pilot()
+seen = widths_with_eye()
+assert all(row[1:] == (True, True, True) for row in seen), seen
+viewers.setProperty('agent', None); settle()
 emit(alerts, active=False, level='warning', text='', alerts=[], telemetrySeen=True)
 bar.setProperty('linkLost', False); bar.setProperty('linkFps', 30); good()
 # Camera 2 (USB): sent video and stopped: told in the slot (owner 2026-12-23), never «Усе працює» over it.

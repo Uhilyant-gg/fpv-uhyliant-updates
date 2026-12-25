@@ -27,6 +27,14 @@ Item {
     readonly property bool dvrWants: dvrRuntime.recording && dvrRuntime.composed
     readonly property bool broadcastWants: broadcastRuntime.needsFrames
     visible: dvrWants || broadcastWants
+    // Minimised, Windows draws nothing of the window and no picture can be made: the camera's own goes on (camera_only).
+    readonly property bool screenHidden: Window.visibility === Window.Minimized || Window.visibility === Window.Hidden
+    onScreenHiddenChanged: tellHidden()
+    Component.onCompleted: tellHidden()
+    function tellHidden() {
+        dvrRuntime.setScreenHidden(screenHidden);
+        broadcastRuntime.setScreenHidden(screenHidden);
+    }
 
     // An item of another Windows window cannot be copied here: its frames (shared, nothing decoded again) are shown in an
     // output of our own, under everything.
@@ -235,7 +243,7 @@ Item {
                 readonly property int fps: pic.own ? broadcastRuntime.composeFps : Math.max(root.dvrWants ? dvrRuntime.composeFps : 0, root.broadcastWants && !root.apart ? broadcastRuntime.composeFps : 0, 1)
                 interval: Math.max(15, Math.round(1000 / Math.max(1, fps)))
                 repeat: true
-                running: pic.active
+                running: pic.active && !root.screenHidden
                 onTriggered: {
                     if (pic.grabbing || pic.width < 2)
                         return;

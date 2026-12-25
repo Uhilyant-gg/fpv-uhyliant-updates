@@ -125,7 +125,9 @@ def receive(bind: str, seconds: float) -> int:
 
 # --- the bench --------------------------------------------------------------------------------------------------
 def _veth(a: str, a_if: str, a_ip: str, b: str, b_if: str, b_ip: str):
-    _root("ip", "link", "add", a_if, "netns", NS[a], "type", "veth", "peer", "name", b_if, "netns", NS[b])
+    from virtual_camera.wg_video import cable
+
+    _root("ip", *cable(a_if, b_if, 1, NS[a], NS[b]))  # each pair is a network of its own
     for ns, ifname, ip in ((a, a_if, a_ip), (b, b_if, b_ip)):
         _root("ip", "-n", NS[ns], "address", "add", ip, "dev", ifname)
         _root("ip", "-n", NS[ns], "link", "set", ifname, "up")

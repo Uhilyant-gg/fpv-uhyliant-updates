@@ -60,7 +60,19 @@ class FakeFilters:
         self.installed.remove(f)
 
 
-def runtime(kernel=None, user=None, pending=lambda: False, events=None):
+class FakePriority:
+    def __init__(self):
+        self.calls = []
+
+    def take(self):
+        self.calls.append('take')
+        return {'raised': True, 'fullSpeed': True, 'before': 'normal', 'now': 'above-normal'}
+
+    def give_back(self):
+        self.calls.append('back')
+
+
+def runtime(kernel=None, user=None, pending=lambda: False, events=None, priority=None):
     kernel = kernel or FakeKernel32()
     user = user or FakeUser32()
     events = events if events is not None else []
@@ -71,6 +83,7 @@ def runtime(kernel=None, user=None, pending=lambda: False, events=None):
         shutdown_block=pc_power.ShutdownBlock(user32=user),
         pending=pending,
         window=lambda: 4242,
+        priority=priority or FakePriority(),
         event=lambda kind, text='', **data: events.append((kind, text, data)),
         defer=lambda fn: fn(),
         filters=filters,
@@ -94,6 +107,20 @@ def test_flight_holds_sleep_and_screen_and_gives_them_back():
     assert not rt.held and rt.level == 'off'
     assert [e[0] for e in events] == ['pc-hold', 'pc-release']
     assert events[0][2]['held'] is True and events[0][2]['restartBlocked'] is True
+
+
+def test_the_station_goes_first_only_while_flying():
+    priority, events = FakePriority(), []
+    rt, *_ = runtime(priority=priority, events=events)
+    assert priority.calls == []
+    rt.setFlying(True)
+    assert priority.calls == ['take']
+    assert events[0][2]['priority'] == {'raised': True, 'fullSpeed': True, 'before': 'normal', 'now': 'above-normal'}
+    rt.setFlying(False)
+    assert priority.calls == ['take', 'back']
+    rt.setFlying(True)
+    rt.shutdown()  # quit in flight
+    assert priority.calls == ['take', 'back'] * 2
 
 
 def test_flight_start_that_fails_still_gives_everything_back():
@@ -123,6 +150,7 @@ def test_broadcast_and_flight_never_release_each_other():
     rt = PcPowerRuntime(
         hold=hold,
         shutdown_block=pc_power.ShutdownBlock(user32=FakeUser32()),
+        priority=FakePriority(),
         pending=lambda: False,
         event=lambda *a, **k: None,
         defer=lambda fn: fn(),
