@@ -909,6 +909,10 @@ class FcLinkRuntime(QObject):
         """For the link doctor: the flight controller's data came through the camera just now."""
         return self._state == "streaming" and self._clock() - self._data_at <= 2.0
 
+    def data_age(self) -> float:
+        """Seconds since the flight controller's last data."""
+        return self._clock() - self._data_at
+
     @Property(bool, notify=changed)
     def streaming(self):
         return self._state == "streaming"
@@ -1573,9 +1577,7 @@ class FcLinkRuntime(QObject):
         if not self._via_agent or self._external:
             return
         slot = PARAM_ORDER[self._param_index : self._param_index + PARAM_BATCH]
-        # What it does without a signal is only text in the «Пульт»: asked while the controller says «disarmed».
-        ground = (getattr(self._mavlink, "telemetry", None) or {}).get("armed") is False
-        batch = [i for i in slot if ground or MAV_PARAM_NAMES[i] not in ACTION_PARAMS]
+        batch = [i for i in slot if MAV_PARAM_NAMES[i] not in ACTION_PARAMS]
         try:
             if batch:
                 self._agent.fc_ask_params(batch)

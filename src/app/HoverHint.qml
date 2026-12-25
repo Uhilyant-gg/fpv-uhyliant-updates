@@ -20,7 +20,8 @@ Item {
  onVisibleChanged:if(!visible){showTimer.stop();tip.close()}
  Connections{target:hover;function onHoveredChanged(){if(hover.hovered&&root.visible&&root.text!==""){showTimer.restart()}else{showTimer.stop();tip.close()}}}
  // Never forever: gone after 10 s even when a «left» was missed.
- ToolTip{id:tip;objectName:"hoverHintTip";text:root.text;contentWidth:Math.min(Math.ceil(measure.implicitWidth),root.widest)
+ // Not enabled: a hint only shows. Under the mouse it took the wheel and the window behind it stood (bench 2.1.53, F6).
+ ToolTip{id:tip;objectName:"hoverHintTip";enabled:false;text:root.text;contentWidth:Math.min(Math.ceil(measure.implicitWidth),root.widest)
   contentItem:PlainText{text:tip.text;font:tip.font;color:tip.palette.toolTipText;wrapMode:Text.Wrap}
   PlainText{id:measure;visible:false;text:tip.text;font:tip.font}
   delay:0;timeout:10000;visible:false;y:root.below?root.height+4:-implicitHeight-3}

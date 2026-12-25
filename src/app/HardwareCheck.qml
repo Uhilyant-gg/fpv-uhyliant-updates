@@ -64,7 +64,8 @@ QtObject {
  readonly property var cameraHealth: follows(cameraHealthNow, noPicture && !pictureHere && health.videoService === false)
  readonly property var cameraHealthNow: {
   if (rebooting) return line("off")  // silent on purpose, back with the camera
-  if (health.videoService === false) return line("bad", "камера: відеосервіс не працює", "відеосервіс камери впав")
+  // An answer up to a minute old never outvotes the picture on the screen (bench 2.1.53, F1).
+  if (health.videoService === false && !(video.state === "playing" && !lost && !noPicture)) return line("bad", "камера: відеосервіс не працює", "відеосервіс камери впав")
   var t = health.tempC
   if ((t === undefined || t === null) && health.cpuOverloaded) return line("warn", "камера перевантажена · можливі посмикування відео", "камера перевантажена", "Знизьте пресет відео або дайте камері охолонути.")
   if (t === undefined || t === null) return health.videoService ? line("ok") : line(setup ? "off" : "unknown", "стан камери ще не перевірено")

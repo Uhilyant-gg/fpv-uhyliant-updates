@@ -321,16 +321,20 @@ Item {
    }
   }
 
+  // On the map, lowest first: weather, the trail, power lines and obstacles, the points, home, the drone. Each has its z:
+  // items moved by a «parent:» binding lie in the reverse order (the trail ran over the drone's arrow; bench 2.1.53, F11).
   MapPolyline {
    id: trailLine
    objectName: "flightMapTrail"
    parent: view.map
+   z: 0.2
    visible: root.showTrail
    line.width: 3
    line.color: "#ccffb84d"
   }
   MapPolyline { // from the last kept point to where the drone is now
    parent: view.map
+   z: 0.3
    line.width: 3
    line.color: "#ccffb84d"
    path: root.tailPath
@@ -338,6 +342,7 @@ Item {
   // Weather (Open-Meteo): a grid of points over the view; each switch draws its own part (rain, cloud, wind).
   MapItemView {
    parent: view.map
+   z: 0.1
    model: root.weatherPoints
    delegate: MapQuickItem {
     required property var modelData
@@ -379,6 +384,7 @@ Item {
   // Power lines and obstacles (OpenStreetMap), only while «Лінії електропередач і перешкоди» is on.
   MapItemView {
    parent: view.map
+   z: 0.4
    model: root.obstacleLines
    delegate: MapPolyline {
     required property var modelData
@@ -390,6 +396,7 @@ Item {
   }
   MapItemView {
    parent: view.map
+   z: 0.45
    model: root.obstaclePoints
    delegate: MapQuickItem {
     required property var modelData
@@ -401,6 +408,7 @@ Item {
   }
   MapItemView {
    parent: view.map
+   z: 0.5
    model: root.marksAvailable ? mapMarks.marks : []
    delegate: MapQuickItem {
     required property var modelData
@@ -424,6 +432,7 @@ Item {
   MapQuickItem {
    objectName: "flightMapHome"
    parent: view.map
+   z: 0.6
    visible: root.hasHome && saved.showHome
    coordinate: root.home
    anchorPoint.x: homeMark.width / 2
@@ -438,6 +447,7 @@ Item {
   MapQuickItem {
    objectName: "flightMapDrone"
    parent: view.map
+   z: 0.7
    visible: root.hasDrone
    coordinate: root.drone
    // The drone's point is the notch between the arrow's tail wings (owner, 2.0.45: the trail comes out from
@@ -469,6 +479,7 @@ Item {
   MapQuickItem { // the seconds since the drone was last seen, beside the grey arrow
    objectName: "flightMapLostSeconds"
    parent: view.map
+   z: 0.8
    visible: root.lastKnown
    coordinate: root.drone
    anchorPoint.x: -18

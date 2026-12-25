@@ -13,6 +13,7 @@ longer than its worker's ``limit_s`` is written down with the place where it sta
 
 from __future__ import annotations
 
+import _thread
 import queue
 import sys
 import threading
@@ -30,6 +31,12 @@ REPLACED_MAX = 5  # threads given up per worker: a job that hangs every time mus
 
 class JobStuck(RuntimeError):
     """A background job ran longer than its worker allows."""
+
+
+def spawn(job: Callable[[], object]) -> None:
+    """A thread of its own for one long job, started without waiting until it runs (``Thread.start()`` waits, see above):
+    for the screen's thread on a busy PC."""
+    _thread.start_new_thread(job, ())
 
 
 class Worker:

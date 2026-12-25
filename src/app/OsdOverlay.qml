@@ -186,7 +186,7 @@ Item {
  function ipControlLine() {
   var c = root.ipControl || {}
   if (!c.answering) return "КЕР: камера не відповідає"
-  if (c.state === "failsafe") return "КЕР: аварійний режим"
+  if (c.state === "failsafe") return "КЕР: фейлсейв дрона"
   if (c.state === "hold") return "КЕР: зв’язку немає, тримаю"
   if (c.state === "idle") return "КЕР: чекаю канали"
   var age = Number(c.ageMs), loss = Number(c.lossPct)
@@ -478,7 +478,7 @@ Item {
   case "ipControl":
    c = root.ipControl || {}
    if (!c.answering) return "КЕР КАМЕРА МОВЧИТЬ"
-   if (c.state === "failsafe") return "КЕР АВАРІЯ"
+   if (c.state === "failsafe") return "КЕР ФЕЙЛСЕЙВ"
    if (c.state === "hold") return "КЕР ТРИМАЮ"
    if (c.state === "idle") return "КЕР ЧЕКАЮ"
    var age = c.ageMs === null || c.ageMs === undefined ? "-" : root.osdNum(c.ageMs) + "МС"
@@ -505,7 +505,7 @@ Item {
  readonly property var modeWords: ({
   "ACRO": "АКРО", "ANGLE": "СТАБ", "ANGL": "СТАБ", "STAB": "СТАБ", "STABILIZE": "СТАБ", "STABILIZED": "СТАБ",
   "HORIZON": "ГОРИЗОНТ", "HOR": "ГОРИЗОНТ", "AIR": "ЕЙРМОД", "AIRMODE": "ЕЙРМОД", "ACRO TRAINER": "АКРО-ТРЕНЕР",
-  "FAILSAFE": "АВАРІЯ", "!FS!": "АВАРІЯ", "FS": "АВАРІЯ", "RTH": "ДОДОМУ", "RTL": "ДОДОМУ", "SMART_RTL": "ДОДОМУ",
+  "FAILSAFE": "ФЕЙЛСЕЙВ", "!FS!": "ФЕЙЛСЕЙВ", "FS": "ФЕЙЛСЕЙВ", "RTH": "ДОДОМУ", "RTL": "ДОДОМУ", "SMART_RTL": "ДОДОМУ",
   "SMARTRTL": "ДОДОМУ", "GPS RESCUE": "ДОДОМУ", "GPS_RESCUE": "ДОДОМУ", "RESC": "ДОДОМУ", "RETURN": "ДОДОМУ",
   "AUTO_RTL": "ДОДОМУ", "QRTL": "ДОДОМУ", "WRTH": "ДОДОМУ", "RTGS": "ДОДОМУ",
   "LAND": "ПОСАДКА", "LANDING": "ПОСАДКА", "ALT_HOLD": "ВИСОТА", "ALTHOLD": "ВИСОТА", "ALT HOLD": "ВИСОТА",
