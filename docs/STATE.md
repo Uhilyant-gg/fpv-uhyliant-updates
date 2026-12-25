@@ -34,7 +34,7 @@ Before any flight: the owner's «Авто» limits back to 6 and 1,2 Мбіт/с
 
 - The result of «Тести 2.1.53»; the day with the drone, the day with two PCs, the Starlink day.
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private
-  e-mail; the ruleset of `main`: take the apps out of the bypass list, take out `scenario-ci` (keep `verify`), switch off the Copilot review.
+  e-mail. (Done 2026-12-25: nobody can bypass the ruleset of `main`, only `verify` is required, the Copilot review is off.)
 - Optional: the TURN key (a spare way only), the daily encrypted copy of the cloud (#892), both in `tools/meet_worker/README_UA.md`.
 
 ## Decided, not to be asked again
