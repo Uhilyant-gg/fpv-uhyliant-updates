@@ -514,7 +514,7 @@ assert.equal((await look(cam5, { have: [node(71)], keys: [node(71)] })).gone, un
 
 // --- what nobody uses goes by itself ------------------------------------------------------------------------------
 // A one-time word nobody said: gone a minute after its ten.
-const wordless = await post(`/v1/group/${g4.id}/camera`, { camera: hash("camera-never"), name: "Ні", bind: true }, solo);
+const wordless = await post(`/v1/group/${g4.id}/camera`, { camera: hash("camera-never"), name: "Ні", bind: true }, await justTyped(solo));
 const wordName = "w:" + sha(wordless.word);
 assert.equal(env.GROUPS.stored(wordName).size, 1);
 later(9 * 60);

@@ -66,8 +66,9 @@
 // A station's mailbox and SSH key, once said, are changed only by a call that proves that very station, or by that
 // PC right after the account's password was typed on it (FRESH_S; never in an account one of whose PCs is off).
 // 403 {error: "password"}: the call needs a station that proved itself or a session this young, and has neither: a
-// station's first mailbox while a PC of its account is taken out of the group, the owner's decide, remove, owner, delete, code, allow and service, taking another PC out
-// or another person's camera. The group's server that said its mailbox is spoken for by that PC alone (403 station).
+// station's first mailbox, a camera put in or taken out and the call sign while a PC of its account is taken out of
+// the group, the owner's decide, remove, owner, delete, code, allow and service, taking another PC out or another
+// person's camera. The group's server that said its mailbox is spoken for by that PC alone (403 station).
 // When a station leaves a group in any way, the group's cameras are told to ask at once who goes (box.js askCameras).
 // Changes are counted per account (WRITES_PER_HOUR) and per network (worker.js); reading is counted in memory only;
 // the owner's remove, unstation and allow are never refused.
@@ -447,6 +448,14 @@ export class Groups extends DurableObject {
     return node ? "held" : "barred";
   }
 
+  // «camera» is asked before the camera's record is touched or a one-time word is made (groupRequest): the same rule as
+  // in `act`: while a PC of the account is taken out, only a proven PC or right after the password.
+  async needsPassword(me, who) {
+    const group = await this.group();
+    if (!group || !group.members[me] || !(holds(group, me) || stillOut(group, me))) return false;
+    return !(who.age >= 0 && who.age <= FRESH_S) && !(await this.proven(group, me, who));
+  }
+
   async make(id, name, me, email, callsign, code) {
     if (await this.group()) return fail("exists", 409);
     const group = {
@@ -618,8 +627,9 @@ export class Groups extends DurableObject {
     const guarded = ["decide", "remove", "owner", "delete", "code", "allow", "service"];
     if (guarded.includes(action) && !trusted) return fail("password", 403);
     // … and while a PC of the account is taken out, a session alone does not take the account out of the group (alone
-    // in it, that ends the group) and does not take its camera out
-    if (takenOut && !trusted && (action === "leave" || action === "uncamera")) return fail("password", 403);
+    // in it, that ends the group), does not take its camera out or put one in, and does not change the call sign
+    // (`station` and `hub` have their own rules below; `data` takes only a proven PC)
+    if (takenOut && !trusted && ["leave", "uncamera", "camera", "me"].includes(action)) return fail("password", 403);
     // Reading is not counted; what the owner does to take access away or give it back is never refused.
     const free = action === "access" || (manager && ["remove", "unstation", "allow"].includes(action));
     if (!free && this.written(me) >= WRITES_PER_HOUR) return fail("too many", 429);
@@ -1299,6 +1309,7 @@ export async function groupRequest(request, env, url, net) {
     const aliases = (Array.isArray(body.aliases) ? body.aliases : []).map(String).filter((k) => CAMERA.test(k));
     const read = await group.read(me, -1);
     if (read.status !== 200) return json(read.body, read.status);
+    if (await group.needsPassword(me, said)) return json({ error: "password" }, 403);
     const hashes = [...new Set([camera, ...aliases])].slice(0, 8);
     if (body.bind === true) {
       const { records } = await cameraRecords(env, hashes);

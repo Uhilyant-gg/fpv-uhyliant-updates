@@ -947,6 +947,21 @@ for (const pc of [pcOf(92), undefined, null]) {
   assert.equal((await post("/v1/group/release", { cameras: [sha("camera-p")] }, p, pc)).error, "password", "nor its camera freed");
 }
 assert.deepEqual((await group(t12.id, p, pcOf(91))).cameras.map((c) => c.name), ["Ніс"]);
+// … nor put a camera into it (at once, or by a one-time word for the camera), nor a new call sign or shared data
+const before12 = JSON.stringify(await group(t12.id, p, pcOf(91)));
+for (const pc of [pcOf(92), undefined]) {
+  for (const more of [{}, { bind: true }]) {
+    const put12 = await post(`/v1/group/${t12.id}/camera`, { camera: sha("camera-s"), name: "Чужа", ...more }, p, pc);
+    assert.deepEqual([put12.status, put12.error, put12.word], [403, "password", undefined], JSON.stringify(more));
+  }
+  assert.equal((await post(`/v1/group/${t12.id}/me`, { callsign: "Інший" }, p, pc)).error, "password");
+  assert.equal((await post(`/v1/group/${t12.id}/data`, { kind: "settings", value: { a: 1 } }, p, pc)).status, 403);
+}
+assert.equal(JSON.stringify(await group(t12.id, p, pcOf(91))), before12, "the group is as it was");
+// the PC that is in the group, or any PC right after the password: as before
+assert.equal((await post(`/v1/group/${t12.id}/camera`, { camera: sha("camera-s"), name: "Крило" }, p, pcOf(91))).status, 200);
+assert.equal((await post(`/v1/group/${t12.id}/uncamera`, { camera: sha("camera-s") }, p, pcOf(91))).status, 200);
+assert.equal((await post(`/v1/group/${t12.id}/me`, { callsign: "П" }, await justTyped(p))).status, 200);
 // N6. … nor says the account's first key
 assert.equal((await post(`/v1/group/${t12.id}/hub`, { ...hub12, name: "x" }, p, pcOf(91))).status, 200);
 const said12 = await post(`/v1/group/${t12.id}/station`, { node: node(91), wgKey: key(91), name: "ПК", acc: accKey(40), known: true }, p, NOBODY);
