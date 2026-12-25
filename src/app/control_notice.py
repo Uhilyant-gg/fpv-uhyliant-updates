@@ -14,6 +14,11 @@ RESTART_GRACE_S = 15.0
 # … and before it goes down the old agent may answer once more (bench 2.1.48, bug 7: «відновлено» 10,6 s after the order,
 # taken back 0,5 s later): during an ordered restart the controls are back only when they stay back.
 BACK_STEADY_S = 2.0
+# The camera's answers stopped. The commands may still arrive (only the way back is cut) or not: the station cannot know.
+NO_ANSWER = "камера не відповідає"  # camera_agent.control_health
+SILENT = "Немає відповіді від камери: невідомо, чи дрон слухає пульт"
+BACK_ANSWERS = "Камера знову відповідає, керування з пульта працює"
+LOST = ("lost", "silent")
 EVENT_LEVEL = {"info": "info", "warn": "warning", "bad": "error"}
 
 
@@ -38,7 +43,9 @@ class ControlNotice(QObject):
         self._ok_since = None  # the controls answer again after an ordered restart, not yet told
         self._message: dict = {}
         self._until = None
-        self._told = ""  # "" (never steered here) / "on" / "calm" (gone with the ordered restart) / "lost"
+        # "" (never steered here) / "on" / "calm" (gone with the ordered restart) / "lost" / "silent" (no answer from the
+        # camera: whether the drone hears the radio is not known, bench 2.1.53, F10)
+        self._told = ""
         self._off = ""  # why the drone does not listen to the ready radio now (camera_agent.control_off), told once
         self._off_message: dict = {}
         self._timer = QTimer(self)
@@ -49,7 +56,7 @@ class ControlNotice(QObject):
 
     @Property("QVariantMap", notify=changed)
     def message(self):
-        if self._off and self._told != "lost" and (self._told != "calm" or self._off == "arm"):
+        if self._off and self._told not in LOST and (self._told != "calm" or self._off == "arm"):
             # Stays as long as it is true, whatever else was said meanwhile (never over a real loss). The ARM switch also
             # over an ordered restart: «керування повернеться саме» is not true with it up (bench 2.1.47, bug 2).
             return dict(self._off_message)
@@ -69,7 +76,7 @@ class ControlNotice(QObject):
                 port = self._port()
                 self._say("info", "Керування з пульта ввімкнено" + (f" · {port}" if port else ""))
         elif health == "off":
-            if self._told == "lost":
+            if self._told in LOST:
                 self._until = self._clock() + NOTE_S  # «втрачено» stays a little longer, then goes
             elif not self._off:
                 self._say("warn", "Керування з пульта вимкнено")
@@ -81,14 +88,16 @@ class ControlNotice(QObject):
                 if self._clock() - self._ok_since < BACK_STEADY_S:
                     return
             if self._told != "on":
-                self._told = "on"
-                self._say("info", "Керування з пульта відновлено")
+                silent, self._told = self._told == "silent", "on"
+                self._say("info", BACK_ANSWERS if silent else "Керування з пульта відновлено")
         elif health == "lost" or self._told != "on":  # «waiting» after a loss: not back yet
-            now = "calm" if calm else "lost"
+            now = "calm" if calm else ("silent" if why == NO_ANSWER else "lost")
             if now != self._told:
                 self._told = now
                 if calm:  # the pilot (or an update) ordered it: said calmly, as at home (bench 2.1.45, bug 1)
                     self._say("info", "Камера перезапускається: керування повернеться саме", keep=True)
+                elif now == "silent":
+                    self._say("bad", SILENT, keep=True)
                 else:
                     self._say("bad", f"Керування з пульта втрачено: {why or 'дрон його ще не бере'}", keep=True)
         if self._until is not None and self._clock() >= self._until:

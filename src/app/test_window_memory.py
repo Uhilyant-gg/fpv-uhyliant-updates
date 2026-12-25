@@ -78,3 +78,55 @@ def test_the_window_comes_back_after_a_restart(tmp_path):
         timeout=60,
     )
     assert result.returncode == 0 and "ok" in result.stdout, result.stdout[-3000:] + result.stderr[-3000:]
+
+
+BACK = r"""
+import sys, time
+from pathlib import Path
+from PySide6.QtGui import QGuiApplication, QWindow
+import window_memory as wm
+
+app = QGuiApplication(sys.argv)
+V = QWindow.Visibility
+
+def pump(s=0.3):
+    end = time.monotonic() + s
+    while time.monotonic() < end:
+        app.processEvents(); time.sleep(0.01)
+
+first, second = app.screens()
+for mode, seen in ((wm.FULL, V.FullScreen), (wm.MAXIMIZED, V.Maximized)):
+    path = Path(sys.argv[1]) / (mode + ".ini")
+    wm.write(path, {"mode": mode, "screen": second.name(), "rect": None})
+    win = QWindow(); win.showMaximized()  # Main.qml opens on the main display first
+    wm.restore(win, path)
+    memory = wm.WindowMemory(win, path, delay_ms=50)
+    pump()
+    assert win.screen().name() == second.name() and win.visibility() == seen, (mode, win.screen().name(), win.visibility())
+    for bad in ("the button", "the other display"):
+        win.showMinimized(); pump()
+        if bad == "the other display":  # what Windows did on the bench
+            win.setScreen(first); win.setGeometry(first.availableGeometry())
+        win.showNormal(); pump(0.5)
+        assert win.screen().name() == second.name() and win.visibility() == seen, (mode, bad, win.screen().name(), win.visibility())
+        assert wm.read(path)["screen"] == second.name() and wm.read(path)["mode"] == mode, wm.read(path)
+    # The pilot's own change is not a minimise: it stays.
+    win.showNormal(); pump()
+    assert win.visibility() == V.Windowed
+    win.close()
+print("ok", flush=True)
+import os; os._exit(0)
+"""
+
+
+def test_a_minimised_window_comes_back_as_it_was_on_the_same_display(tmp_path):
+    """Bench 2.1.53, F5: it came back on the other display, and from the station's own button not on the whole screen."""
+    screens = tmp_path / "screens.json"
+    one = '{"name": "%s", "x": 0, "y": %d, "width": 1920, "height": 1080, "logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1}'
+    screens.write_text('{"screens": [%s, %s]}' % (one % ("main", 0), one % ("DELL", -1080)), encoding="utf-8")
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen:configfile=screens.json")
+    env["PYTHONPATH"] = os.pathsep.join([str(Path(__file__).resolve().parent), env.get("PYTHONPATH", "")])
+    result = subprocess.run(
+        [sys.executable, "-c", BACK, str(tmp_path)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0 and "ok" in result.stdout, result.stdout[-3000:] + result.stderr[-3000:]

@@ -35,7 +35,8 @@ THR_FAILSAFE = "thr-failsafe"
 OVERRIDE_BOX = 50
 BTFL_FIXED = (26, 6, 1)  # MSP_FC_VERSION counts the year from 2000
 PARAMS = ("FS_THR_ENABLE", "THR_FAILSAFE")
-# Read only: what ArduPlane / Rover does without a signal; Q_ENABLE = a plane that also hovers (it lands there instead).
+# What a vehicle does without a signal. Not asked any more (owner 2026-12-25: it is not named), kept in the list of
+# parameters for its order is what the station and the camera's agent agree on.
 ACTION_PARAMS = ("FS_LONG_ACTN", "FS_ACTION", "Q_ENABLE")
 
 KEEPS_LAST = "Польотник не помітить втрату зв’язку: дрон виконуватиме останні команди"
@@ -60,8 +61,8 @@ UNKNOWN_LINE = {
     "key": "failsafe-unknown",
     "level": "warn",
     "text": "Невідомо, чи помітить польотник втрату зв’язку",
-    "brief": "failsafe не перевірено",
-    "todo": "Перевірте failsafe в налаштуваннях польотника.",
+    "brief": "перевірте фейлсейв дрона",
+    "todo": "Перевірте фейлсейв дрона в налаштуваннях польотника.",
     "mayFly": True,
 }
 
@@ -138,67 +139,6 @@ def mavlink_failsafe(autopilot: str | None, params: dict) -> str | None:
     return None
 
 
-# --- what it does then (owner 2026-12-24: said under «Без сигналу», plain words; not known = the general sentence) --------
-# Read in the sources (2026-12-24): Betaflight 3.5.7 … 2025.12.2 and master, INAV 2.3 … 8.0.1 and master (MSP 75, the 8th
-# byte, the same numbers all along); ArduCopter 4.0 … 4.5 and master, ArduPlane 4.3, 4.5, master, Rover 4.0, 4.5, master.
-# Not said, for it depends on the moment: motors off when the throttle was at zero before (Betaflight, INAV), a mission that
-# goes on (FS_OPTIONS and the like).
-RETURN, LAND, MOTORS_OFF, STOP = "повернення додому", "посадка", "вимкнення моторів", "зупинка"
-NOTHING = "у ньому вибрано нічого не робити"
-GENERAL = "Спрацює захист польотника: те, що в ньому налаштовано."
-NEEDS_GPS = "Для повернення додому потрібен GPS, його не видно."
-
-MSP_ACTIONS = {0: LAND, 1: MOTORS_OFF, 2: RETURN}
-COPTER_TYPES = ("QUADROTOR", "HEXAROTOR", "OCTOROTOR", "TRICOPTER", "HELICOPTER", "COAXIAL", "DODECAROTOR", "DECAROTOR")
-ROVER_TYPES = ("GROUND_ROVER", "SURFACE_BOAT")
-# FS_THR_ENABLE. 6 (a landing by the mission, or home) was not there in 4.0, which lands on it: not said. 7 in 4.0: lands too.
-COPTER_ACTIONS = {1: RETURN, 2: RETURN, 3: LAND, 4: RETURN, 5: f"{RETURN} або {LAND}", 7: LAND}
-PLANE_ACTIONS = {
-    0: RETURN,  # «continue» is for the modes that fly by themselves; from the stick modes it goes home
-    1: RETURN,
-    2: "планування без газу",
-    3: "парашут",
-    4: "політ за місією",
-    5: f"{LAND} або {RETURN}",
-}
-ROVER_ACTIONS = {0: NOTHING, 1: RETURN, 2: STOP, 3: RETURN, 4: f"{RETURN} або {STOP}", 5: MOTORS_OFF, 6: STOP}
-
-
-def msp_action(variant: str, config: bytes | None) -> str:
-    """MSP_FAILSAFE_CONFIG's answer in words; "" = not known."""
-    if config is None or len(config) < 8 or variant not in ("BTFL", "INAV"):
-        return ""
-    if variant == "BTFL":
-        return MSP_ACTIONS.get(config[7], "")
-    names = {**MSP_ACTIONS, 3: NOTHING}
-    said = names.get(config[7], "")
-    if said and len(config) >= 20:  # INAV: nearer to home than this (cm) it may do something else
-        near = int.from_bytes(config[17:19], "little")
-        other = names.get(config[19], "")
-        if near and not other:
-            return ""
-        if near and other != said:
-            return f"{said}, а ближче {near / 100:g} м від дому — {other}".replace(".", ",")
-    return said
-
-
-def mavlink_action(autopilot: str | None, vehicle: str | None, params: dict) -> str:
-    """ArduPilot's parameters in words; "" = not known. PX4's are not read. Only where the controller notices the loss."""
-    if autopilot != "ARDUPILOTMEGA" or mavlink_failsafe(autopilot, params) != OK:
-        return ""
-    if vehicle in COPTER_TYPES:
-        return COPTER_ACTIONS.get(params.get("FS_THR_ENABLE"), "")
-    if vehicle in ROVER_TYPES:
-        return ROVER_ACTIONS.get(params.get("FS_ACTION"), "")
-    if vehicle == "FIXED_WING" and params.get("Q_ENABLE") == 0:
-        # One that also hovers says FIXED_WING too, and in its hover modes it lands: what it does depends on the mode.
-        return PLANE_ACTIONS.get(params.get("FS_LONG_ACTN"), "")
-    return ""
-
-
-def sentence(action: str, gps_present=None) -> str:
-    """Under «Без сигналу»: what this controller does. gps_present False = the controller itself says it has no GPS."""
-    if not action:
-        return GENERAL
-    said = f"Спрацює захист польотника: {action}."
-    return f"{said} {NEEDS_GPS}" if RETURN in action and gps_present is False else said
+# Under «Без сигналу», the same for every controller (owner 2026-12-25). What it is set to do is not named: «Land» of
+# Betaflight is no landing, it levels and holds a set throttle, and the owner's drone climbs on it.
+DOES = "Спрацює фейлсейв дрона."

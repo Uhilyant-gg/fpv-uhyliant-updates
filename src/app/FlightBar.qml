@@ -168,9 +168,10 @@ Rectangle {
   for (var i = 0; i < mine.length; i++)
    out.push({key: "link" + i + mine[i].level, order: i === 0 && p.controlsRed === true ? 0 : 4, level: mine[i].level, detail: i === 0 && why.length ? [why[0].text, why[0].detail].filter(function (t) { return t }).join(". ") : (mine[i].detail || ""), text: mine[i].text})
   out = out.concat(ban)
-  // Camera 2: one amber message, never red (the main video flies the drone); gone by itself with its picture.
+  // Camera 2: one amber message, never red (the main video flies the drone); gone by itself with its picture. Left out
+  // only while the flown video itself is lost: the same cause (bench 2.1.53, F7: a silent radio hid it).
   var second = root.secondLost !== "" ? root.secondLost : (root.secondSilent ? "Камера 2 не шле відео" : "")
-  if (second !== "" && !root.linkRed && colour !== "busy")
+  if (second !== "" && !root.videoRed && colour !== "busy")
    out.push({key: "cam2", level: "warn", text: second, detail: ""})
   var telemetryTold = false
   for (var j = 0; j < told.length; j++) {

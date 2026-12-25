@@ -98,6 +98,8 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     CHANNELS_MAX_AGE,
     STATUS_MS,
     ANSWER_MAX_AGE,
+    FAILSAFE_LATER,
+    NOT_CONNECTED,
     NUMBERS_MAX_AGE,
     SILENT_REASON,
     LOSS_WINDOW,
@@ -388,6 +390,10 @@ class Repair:
                 self._state = "begun"
             return self._state == "begun"
 
+    @property
+    def dropped(self) -> bool:
+        return self._state == "dropped"
+
     def drop(self) -> bool:
         """The screen's thread: True = nothing was changed and nothing will be."""
         with self._lock:
@@ -396,6 +402,7 @@ class Repair:
             return self._state == "dropped"
 
 
+FILES_WAIT_S = 5.0  # a start waits this long for the one before it to be done with its files on the camera
 OFF_AGAIN_MS = 100  # «controls off» is asked again until the agent confirms it…
 OFF_WAIT_S = 5.0  # …this long so often, then with every usual request (2×/s)
 LEFT_FOR_S = 3600.0  # a drone left in the air may still be there this long
@@ -521,6 +528,7 @@ class CameraAgent(QObject):
         self._held_off = False  # setEnabled(False) (no button any more: tests, a future «off»): no auto-on this run
         self._enabled = False  # the controls go through the agent
         self._live = False  # on through the status request (control=2), not by a restart
+        self._files = threading.Lock()  # one start at a time writes its files on the camera (_install)
         self._installing_fs = self._running_fs = None  # the failsafe in the running agent's config
         self._session = False  # the agent runs on the camera with our key (status at least)
         self._started_at = 0.0
@@ -1107,14 +1115,10 @@ class CameraAgent(QObject):
         said = self._status.get("holdMs")
         return min(self._hold_s, HOLD_OLD_MAX_S) if said is None else said / 1000
 
-    @Property(str, notify=changed)
+    @Property(str, constant=True)
     def failsafeDoes(self):
-        """Under «Без сигналу»: what this camera's controller does, or the general sentence when that is not known."""
-        telemetry = getattr(self._telemetry, "telemetry", None) or {}
-        known = self._session and self._fc_notices(telemetry) == fc_failsafe.OK
-        return fc_failsafe.sentence(
-            (telemetry.get("fcFailsafeDoes") or "") if known else "", telemetry.get("gpsPresent")
-        )
+        """Under «Без сигналу», the same for every controller (owner 2026-12-25, fc_failsafe.DOES)."""
+        return fc_failsafe.DOES
 
     @Property(str, notify=changed)
     def holdNote(self):
@@ -1177,13 +1181,14 @@ class CameraAgent(QObject):
             if self.control_off().get("key") == "arm":
                 return {"text": ARM_UP_REASON, "level": "bad"}
             if not st or time.monotonic() - self._status_at > ANSWER_MAX_AGE:
-                return {"text": "камера не відповідає — працює failsafe", "level": "bad"}
+                return {"text": "камера не відповідає: невідомо, чи дрон слухає пульт", "level": "bad"}
             if self._boot_agent:
                 return {"text": "камера перезапустилась: повертаю керування…", "level": "warn"}
             state = st.get("state")
             if state in ("hold", "failsafe"):
                 return {
-                    "text": "зв’язок зник — " + ("тримаю останні команди" if state == "hold" else "failsafe"),
+                    "text": "зв’язок зник — "
+                    + ("тримаю останні команди" if state == "hold" else "працює фейлсейв дрона"),
                     "level": "bad",
                 }
             if state == "idle":
@@ -1228,7 +1233,9 @@ class CameraAgent(QObject):
 
     @Property(str, notify=changed)
     def message(self):
-        return self._message
+        if self._message or not self._enabled or self._running_fs in (None, self._failsafe):
+            return self._message
+        return FAILSAFE_LATER
 
     @Property(str, notify=changed)
     def text(self):
@@ -1242,7 +1249,7 @@ class CameraAgent(QObject):
         state = {
             "active": "керування йде",
             "hold": "зв’язок зник: тримаю останні положення",
-            "failsafe": "зв’язок зник: failsafe",
+            "failsafe": "зв’язок зник: працює фейлсейв дрона",
             "idle": "чекаю канали",
         }[st["state"]]
         parts = [state]
@@ -1502,7 +1509,9 @@ class CameraAgent(QObject):
             return "off", ""  # nothing goes to the drone until the ARM switch is down
         state = st.get("state")
         if state in ("hold", "failsafe"):
-            return "lost", "зв’язок зник, " + ("дрон тримає останні команди" if state == "hold" else "failsafe")
+            return "lost", "зв’язок зник, " + (
+                "дрон тримає останні команди" if state == "hold" else "працює фейлсейв дрона"
+            )
         return ("ok" if state == "active" else "waiting"), ""
 
     def command_watch(self) -> dict:
@@ -1578,9 +1587,9 @@ class CameraAgent(QObject):
         told = self._off_works() and time.monotonic() - self._status_at <= ANSWER_MAX_AGE
         if self._running_fs == "hold" and not told:
             held = f"{self.held_seconds():g}".replace(".", ",")
-            then = f"дрон ще {held} с триматиме останні команди, а потім спрацює failsafe польотника"
+            then = f"дрон ще {held} с триматиме останні команди, а потім спрацює фейлсейв дрона"
         else:
-            then = "за кілька секунд спрацює failsafe польотника"
+            then = "за кілька секунд спрацює фейлсейв дрона"
         return f"Дроном керує пульт через цю станцію. Після виходу команди припиняться одразу: {then}. Спершу посадіть дрон."
 
     def _refuse(self, text):
@@ -1841,7 +1850,9 @@ class CameraAgent(QObject):
             self._judge.reset()  # a new route or a new switch-on: the verdict is earned again
         self._message = ""
         if self._hold_frames:
-            self._message = "Дрон у failsafe: керування продовжиться, щойно відкриється польотний екран цієї камери."
+            self._message = (
+                "Працює фейлсейв дрона: керування продовжиться, щойно відкриється польотний екран цієї камери."
+            )
             self.changed.emit()
             return
         feed = getattr(self._actions, "setFeeding", None)
@@ -1974,7 +1985,7 @@ class CameraAgent(QObject):
         if mode in STATION_FAILSAFES and mode != self._failsafe:
             self._failsafe = mode
             self._save()
-            self._message = "Новий failsafe діятиме, коли знову ввімкнете керування." if self._enabled else ""
+            self._message = ""  # what is still to come says ``message`` itself, for as long as it is true
             self.changed.emit()
 
     # --- on the camera ------------------------------------------------------------------
@@ -1997,7 +2008,7 @@ class CameraAgent(QObject):
 
         def work():
             try:
-                with self._shell_for(host) as shell:
+                with camera_pace.first(host), self._shell_for(host) as shell:
                     code, out = shell.run(READ_SESSION)
                 # Its last line is the camera's clock: without it the answer is cut off.
                 read = code == 0 and any(x.startswith("now=") for x in str(out or "").splitlines())
@@ -2070,7 +2081,7 @@ class CameraAgent(QObject):
         device = self._wanted()
         host = self._control_host(device)
         if not host:
-            self._refuse("Камера не підключена.")
+            self._refuse(NOT_CONNECTED)
             return
         self._device = device
         key = self._random(16)
@@ -2100,9 +2111,12 @@ class CameraAgent(QObject):
         self.changed.emit()
 
         def work():
-            reached = False
+            reached = told = False
+            pace = camera_pace.first(host)  # a young camera: these steps before the station's side questions
+            files = self._files  # held from this start's first file on the camera to its last step
+            holds = False
             try:
-                with self._shell_for(host) as shell:
+                with pace, self._shell_for(host) as shell:
                     reached = True
                     if not kill:
                         # An agent that may steer, never the image's FC scanner nor its status-only boot start.
@@ -2116,14 +2130,18 @@ class CameraAgent(QObject):
                     if binary is not None:
                         want = hashlib.md5(binary).hexdigest()
                         _code, out = shell.run(AGENT_LOOK)
-                    if not repair.begin():
-                        return  # the camera's own agent takes the controls meanwhile (_controls_back)
+                    # Nothing running is touched before the start itself, unless a new program is put: until then the
+                    # camera's own agent may still answer and take the controls (_controls_back, _repair_not_needed).
+                    # Bench 2.1.53: held from here on, it kept a flight 12-15 s without the controls.
+                    step = agent_step(out, want) if binary is not None else "keep"
+                    if repair.dropped or (step != "keep" and not repair.begin()):
+                        return
                     refused = guard_said(*shell.run(guard))
                     if refused:
-                        self._done.emit("start", ("refused", refused, control))
+                        if repair.begin():
+                            self._done.emit("start", ("refused", refused, control))
                         return
                     if binary is not None:
-                        step = agent_step(out, want)
                         if step != "keep":
                             # The scanner runs on: put = a new file moved in.
                             refused = guard_said(*shell.run(f"{guard}; {KILL_AGENTS}; true"))
@@ -2136,38 +2154,51 @@ class CameraAgent(QObject):
                             step, start = ("keep", START) if str(out).strip() == want else ("keep", ROM_START)
                         if step == "put":
                             shell.put(AGENT, binary, 0o755)
-                    shell.put(CONF, conf.encode(), 0o600)
-                    shell.put(SESSION_NEXT, session.encode(), 0o600)
+                    holds = files.acquire(timeout=FILES_WAIT_S)
+                    if not repair.dropped:
+                        shell.put(CONF, conf.encode(), 0o600)
+                    if not repair.dropped:
+                        shell.put(SESSION_NEXT, session.encode(), 0o600)
+                    if not repair.begin():
+                        shell.run(_drop_own_files(me))
+                        return
                     code, out = shell.run(f"{guard}; {start_command(link, start)}")
                     refused = guard_said(code, out)
                     if refused:
                         shell.run(_drop_own_files(me))
                         self._done.emit("start", ("refused", refused, control))
                         return
+                    waited = fc_link_mod.parse_wait(out) if link else None
+                    if code != 0:
+                        result = ("failed", control)
+                    elif waited:  # started without the flight controller's port (and so without the controls)
+                        result = (host, key, None, waited[1], control, waited[0], False)
+                    else:
+                        result = (host, key, link, control)
+                    pace.end()
+                    told = True
+                    tell(result)  # before the boot config: the controls need not wait for that
                     if boot is not None and code == 0:
                         self._boot_put(shell, device, *boot)
-                waited = fc_link_mod.parse_wait(out) if link else None
-                if waited:  # started without the flight controller's port (and so without the controls)
-                    result = (
-                        "start",
-                        (host, key, None, waited[1], control, waited[0], False) if code == 0 else ("failed", control),
-                    )
-                else:
-                    result = ("start", (host, key, link, control) if code == 0 else ("failed", control))
             except Exception:
-                if not repair.begin():
+                if told or not repair.begin():
                     return
                 # Not reached at all (the camera still restarting): tried again soon, not in RETRY_FAILED_S.
-                result = ("start", ("failed" if reached else "unreachable", control))
+                tell(("failed" if reached else "unreachable", control))
+            finally:
+                if holds:
+                    files.release()
+
+        def tell(result):
             camera_journal.note(
                 host,
                 "агент: запуск ("
                 + ("керування з пульта" if control else "лише стан")
                 + (", заміна" if kill else "")
                 + ")",
-                "працює" if result[1][0] == host else "не вдалося",
+                "працює" if result[0] == host else "не вдалося",
             )
-            self._done.emit(*result)
+            self._done.emit("start", result)
 
         self._run(work)
 
@@ -2918,6 +2949,8 @@ class CameraAgent(QObject):
         if self._enabled and self._boot_agent and time.monotonic() - self._status_at <= ANSWER_MAX_AGE:
             if self._may_take(self._link_before()):
                 self._controls_back()  # it could not be asked when it first answered (the station was busy)
+        elif self._boot_agent and time.monotonic() - self._status_at <= ANSWER_MAX_AGE:
+            self._repair_not_needed()
         self.changed.emit()
 
     def _recv(self):
@@ -2980,6 +3013,9 @@ class CameraAgent(QObject):
             if self._off_seq and status["seq"] >= self._off_seq and not status.get("control"):
                 self._off_done()
             self._start_lost = False  # the key in use works: no agent of ours is lost
+            if self._message == NOT_CONNECTED:
+                self._message = ""
+                self.changed.emit()
             if taken and self._enabled:
                 self._ask_status()  # the controls' bit at once
             elif take is not None and status["seq"] == take["seq"] and self._take is take:
@@ -4272,6 +4308,27 @@ class CameraAgent(QObject):
         if self._enabled:
             self._live = False
             QTimer.singleShot(0, self._controls_back)
+        else:
+            QTimer.singleShot(0, self._repair_not_needed)
+
+    def _repair_not_needed(self):
+        """The controls are not on (the home screen, or a flight just opened), and the camera's own agent answered while the
+        station's start over SSH was on its way. That one is given up while it has stopped nothing yet, when the camera's
+        agent has all it would bring: the agent takes the rest by one signed request (_ensure). Bench 2.1.53: ▶ pressed
+        meanwhile got its controls only after that start, 15 s later."""
+        if self._enabled or not self._boot_agent or not self._busy or self._repair is None or self._take:
+            return
+        nonce, link = self._status.get("take") or "", self._fc_link_now()
+        if not nonce or nonce == self._take_asked or rc_of(link) is None or not self._resume_secret():
+            return
+        if not self._boot_current(self._device, link) or not self._repair.drop():
+            return
+        self._repair = None
+        self._busy = False
+        self._next_try = 0.0
+        camera_journal.note(self._host, "агент: камера відповіла сама, запуск по SSH скасовано", "так")
+        self._ensure()
+        self._auto()  # a flight is open already: the controls too, at once
 
     def _controls_back(self):
         """The controls were on when the camera restarted: its own agent takes them; an older one, or one that cannot, goes

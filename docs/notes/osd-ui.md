@@ -2,6 +2,11 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- ITEMS MOVED BY A «parent: <id>» BINDING LIE IN THE REVERSE ORDER (bench 2.1.53, F11). The target's zoom window was all black since
+  #929: its black rectangle lay on top. Now real children of `recorded`. The map had the same: the trail over the drone's arrow,
+  the weather over home and the points; each item has its own `z` now. Several such items in one place: always a `z`. Only a test of
+  the pixels sees it (`test_record_composite_qml.py`, needs a graphics card or Windows; Linux CI checks the order). NOT looked at
+  on the drone.
 - FOUR SMALL CHANGES OF THE LOOK (owner 2026-12-25, «роби всі чотири»; NOT looked at on the station): the card says «Ввести
   пароль ›», the reason is in its hint; a narrow chart puts «мін · сер · макс» on its own line (`UnifiedChart.statsBelow`, shared
   by charts side by side); one `CloseButton.qml` in every window, 10 px from the right edge (`pad` = the space the window leaves

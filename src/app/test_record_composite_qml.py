@@ -213,7 +213,7 @@ def backdrop():
     return main[main.rindex("Rectangle {", 0, end) : end + 1].replace("videoOut.", "mainOut.")
 
 
-def run(case, **more):
+def run(case, scene=SCENE, **more):
     env = dict(os.environ, PYTHONIOENCODING="utf-8", UH_BACKDROP=backdrop(), **more)
     env.pop("QT_QUICK_BACKEND", None)
     if sys.platform == "win32":  # a real window, wholly transparent and never focused, drawn by Windows' software card
@@ -222,7 +222,7 @@ def run(case, **more):
     else:
         env.setdefault("QT_QPA_PLATFORM", "offscreen")
     out = subprocess.run(
-        [sys.executable, "-c", SCENE + case],
+        [sys.executable, "-c", scene + case],
         cwd=HERE,
         env=env,
         capture_output=True,
@@ -356,9 +356,51 @@ quit_ok()
 def test_the_target_zooms_buttons_are_outside_of_what_is_recorded():
     text = (HERE / "TargetZoom.qml").read_text(encoding="utf-8")
     inside = text[text.index("id: recorded") : text.index("// Locked: no outline")]
-    assert text.count("parent: recorded") == 3 and "readonly property Item recordItem: recorded" in text
+    assert "parent: recorded" not in text and "readonly property Item recordItem: recorded" in text
     for button in ("WindowEdge", "ResizeHandles", "HoverHandler"):
         assert button not in inside and button + " {" in text
+
+
+def test_the_target_zoom_shows_its_picture_and_label_on_the_screen_and_in_the_recording():
+    """Bench 2.1.53, F11: all black, with every property right: only the pixels tell."""
+    start = SCENE.index("  Item { id: close;")
+    end = SCENE.index("  Repeater { id: rep;")
+    scene = SCENE[:start] + '  TargetZoom { id: close; objectName: "zoomed"; video: mainOut; z: 29.2 }\n' + SCENE[end:]
+    key = "engine.loadData("
+    scene = scene.replace(
+        key,
+        """
+zone = model("Zone", {"hasTarget": bool, "kind": str, "searching": bool, "outside": bool})(
+    hasTarget=True, kind="track", searching=False, outside=False)
+tracker = model("Tracker", {"shown": "QVariantMap", "lost": bool})(
+    shown={"valid": True, "x": 0.45, "y": 0.45, "w": 0.1, "h": 0.1}, lost=False)
+ctx.setContextProperty("cameraZone", zone); ctx.setContextProperty("zoneTracker", tracker)
+"""
+        + key,
+        1,
+    )
+    run(
+        """
+from PySide6.QtGui import QPainter
+image = QImage(1280, 720, QImage.Format_RGB32); image.fill(QColor("#ff0000"))
+p = QPainter(image); p.fillRect(400, 200, 480, 320, QColor("#00ff00")); p.end()  # the target and all around it
+find("mainOut").property("videoSink").setVideoFrame(QVideoFrame(image))
+dvr.set(recording=True); pump(0.6)
+box, label = find("zoomed"), find("targetZoomFactor")
+assert box.isVisible() and box.width() > 100
+at = box.mapToScene(box.boundingRect().center()); tag = label.mapRectToScene(label.boundingRect())
+for name, picture in (("window", window.grabWindow()), ("recording", last(dvr))):
+    assert seen(picture, at.x(), at.y()) == "cam2", (name, "the enlarged target", seen(picture, at.x(), at.y()))
+    k = picture.width() / 1280
+    lit = [picture.pixelColor(int(x * k), int(y * k)).lightness()
+           for x in range(int(tag.left()) + 4, int(tag.right()) - 4) for y in range(int(tag.top()) + 3, int(tag.bottom()) - 3)]
+    assert max(lit) - min(lit) > 100, (name, "the label's text on its dark plate", min(lit), max(lit))
+if os.environ.get("UH_F11_SHOT"):
+    window.grabWindow().save(os.environ["UH_F11_SHOT"])
+quit_ok()
+""",
+        scene=scene,
+    )
 
 
 def test_the_flight_screen_gives_the_composite_what_the_operator_sees():

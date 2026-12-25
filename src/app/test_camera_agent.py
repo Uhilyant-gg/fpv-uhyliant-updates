@@ -633,6 +633,26 @@ def test_station_switches_control_without_restarting_the_agent(tmp_path):
     assert agent.enabled and any("start-stop-daemon" in c for c in shell.ran)
 
 
+def test_no_note_is_left_when_it_is_not_true_any_more(tmp_path):
+    """Bench 2.1.53, F9: under «Якщо зв’язок зник» stood a choice «ще не діє» after it was put back, and «Камера не
+    підключена.» with everything working."""
+    agent, *_ = make(tmp_path)
+    sock = AnswerSock()
+    agent._socket_factory = lambda h: sock
+    agent._ensure()
+    agent.setEnabled(True)
+    assert agent.enabled and agent.message == ""
+    agent.setFailsafe("hold")
+    assert agent.message == ca.FAILSAFE_LATER, "the running agent has the old one"
+    agent.setFailsafe("stop")
+    assert agent.message == "", "back to what already works"
+    agent._refuse(ca.NOT_CONNECTED)
+    assert agent.message == ca.NOT_CONNECTED
+    agent._ask_status()
+    agent._read_timer.timeout.emit()
+    assert agent.message == "", "the camera answers"
+
+
 def test_station_installs_sends_and_checks(tmp_path):
     agent, shell, sock, telemetry, actions = make(tmp_path)
     agent.setFailsafe("hold")
