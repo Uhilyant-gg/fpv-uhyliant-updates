@@ -205,3 +205,20 @@ def test_the_frames_own_size_changing_keeps_the_object():
         if i in (79, 85, 139, 145, 199):
             assert tracker.moving and not tracker.lost, i
             assert abs(pos[0] * W - (x - 600 + W / 2)) < 2.5 and abs(pos[1] * H - (y - 600 + H / 2)) < 2.5, (i, pos)
+
+
+def test_the_size_changing_with_no_object_look_leaves_the_ground_tracker_alone():
+    # the second review of 2026-12-25: a click on a plain spot (no look of the object) and then another frame size
+    # raised in every frame and stopped the ground tracker too
+    ground = _ground()
+    tracker, alone = ot.TargetTracker(), zt.ZoneTracker()
+    tracker.aim(0.45, 0.55)
+    alone.aim(0.45, 0.55)
+    for i in range(40):
+        full = _full(ground, 600 + 1.5 * i, 600 - 0.5 * i)
+        small = _small(full)
+        if i == 1:
+            tracker.obj.reset()  # as when nothing stood out under the click
+        luma = full if i < 15 else full.reshape(H, 2, W, 2).mean((1, 3)) if i < 30 else None
+        assert tracker.update(small, luma) == alone.update(small), i
+    assert not tracker.moving and not tracker.lost

@@ -64,6 +64,7 @@ MOVED_SIZE = 0.4  # … or this many of its own sizes, whichever is more …
 MOVED_FRAMES = 4  # … for this many frames in a row …
 GONE = 0.15  # … while its look matches the place on the ground this much worse than where it is now
 DRIVES = 0.12  # working px a frame against its surroundings: a thing found again elsewhere that moves so is the object
+EDGE = 0.2  # part of the frame from its edge: an object last seen there and gone on outwards is «за кадром»
 
 
 def _weights(n: int):
@@ -221,6 +222,7 @@ class ObjectTracker:
         self.k = 1.0  # pixels of the frame a working pixel
         self.size = 0.0  # its size at the click, working px
         self.score = 0.0
+        self._at_edge = False  # last seen near the frame's edge (only from there can it have left the frame)
         self.level = 1.0  # how well it has matched lately (a running mean of the found frames' scores)
         self.sure = 0  # sure frames in a row
         self.weak = 0  # frames in a row it was not found
@@ -342,6 +344,7 @@ class ObjectTracker:
             return self._coast(gx, gy)
         old = self.pos
         self.pos = (x, y)
+        self._at_edge = not (EDGE * w <= x <= (1 - EDGE) * w and EDGE * h <= y <= (1 - EDGE) * h)
         self.weak = 0
         self._lost_for = 0
         self.level += 0.1 * (best - self.level)
@@ -376,7 +379,7 @@ class ObjectTracker:
         self.pos = (gx, gy)
         self.rel = (self.rel[0] * REL_KEEP, self.rel[1] * REL_KEEP)
         gone = not (-0.1 * w <= gx <= 1.1 * w and -0.1 * h <= gy <= 1.1 * h)
-        if gone:
+        if gone and self._at_edge:  # (last seen in the middle of the frame: hidden there, not «за кадром»)
             self.outside = True
         self._since += 1
         if self._since < FIND_EVERY:
@@ -508,11 +511,11 @@ class TargetTracker:
         img = gray if luma is None else luma
         ih, iw = img.shape
         k = iw / w
-        if self._img_shape is not None and self._img_shape != img.shape:
+        was, self._img_shape = self._img_shape, img.shape
+        if was is not None and was != img.shape and self.obj.pos is not None:
             # the frame's own size changed (another preset, or this frame came without its luma): the object's place,
             # motion and the size of its samples are in the frame's pixels
-            self.obj.rescale(iw / self._img_shape[1], k)
-        self._img_shape = img.shape
+            self.obj.rescale(iw / was[1], k)
         starting = self._aim is not None
         if not self.moving:
             shown = self.ground.update(gray, texture)
