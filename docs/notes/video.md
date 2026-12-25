@@ -107,8 +107,9 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
   never answers the request for a full frame: the first picture came 6.06 s after the join, now 3.04 s (real UDP, FFmpeg, `_put`).
   The relay's hold (JOIN_MAX_S) and the player's «corrupt» pause ran one after the other; the first corrupt pictures after a join now
   wait only for what is left of its 3 s, and a decoder that is behind is not held longer. As before: a full frame ends the wait at
-  once; a reference lost in normal play has its own 3 s; video that comes back > 0.5 s after the join counts from its first frame.
-  A wave learnt after the join's limit is over still begins a new 3 s («Тести 2.1.13» item 10). Tests: test_join_limit.py.
+  once; a reference lost in normal play has its own 3 s; when the first packet comes > 0.5 s after the join, the 3 s count
+  from it; a later pause or a slow broken full frame moves nothing (review of #982: 3.97–5.97 s, now 3.03).
+  A wave learnt within the limit ends with it (was up to 4.43 s); one learnt after it still begins a new 3 s («Тести 2.1.13» item 10). Tests: test_join_limit.py.
 
 - CAMERA 2 SWAPPED: CAPTURE CARD ↔ USB CAMERA (owner 2026-12-22 «камера має працювати і з uvc і з картою захоплення, оприділяти
   автоматично»; NOT released, NOT verified on the drone; firmware fpv-uhyliant-firmware#81, station PR #884). No setting, no button.

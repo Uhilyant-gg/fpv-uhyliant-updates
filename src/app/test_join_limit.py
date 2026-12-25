@@ -7,6 +7,7 @@ two added up. Now both end JOIN_MAX_S after the join. Everything here goes throu
 
 import random
 import socket
+import struct
 import sys
 import threading
 import time
@@ -44,7 +45,7 @@ class Flight:
 
     def __init__(self, screen, monkeypatch, refresh=12):
         self.player, self.shown = screen
-        self.now, self.n = 100.0, 0
+        self.now, self.n, self.seq = 100.0, 0, 0
         self.relay = rtp_relay.RtpRelay(0, 0, clock=lambda: self.now)
         self.relay.set_refresh(refresh)
         monkeypatch.setitem(llp.HOLD, "relay", lambda: self.relay)
@@ -58,6 +59,12 @@ class Flight:
         self.shown.clear()
         self.joined, self.first, self.late = self.now, self.n + 1, late
 
+    def feed(self, key, last):
+        self.seq = (self.seq + 1) & 0xFFFF
+        head = struct.pack("!BBHII", 0x80, (0x80 if last else 0) | 97, self.seq, self.n * 3000, 0x55)
+        with self.relay._lock:
+            self.relay._gate.feed(head + bytes([(19 if key else 1) << 1, 1]) + b"x" * 40, self.now, self.now)
+
     def run(self, seconds, keys=(), corrupt=(), packets=True):
         """Goes on for so long; ``keys``: seconds from here at which the camera sends a full frame."""
         begin, keys = self.now, sorted(keys)
@@ -68,12 +75,8 @@ class Flight:
                 key = bool(keys) and self.now - begin >= keys[0]
                 if key:
                     keys.pop(0)
-                nal = bytes([(19 if key else 1) << 1, 1]) + b"x" * 40
-                ts = self.n * 3000
-                data = rtp_relay.struct.pack("!BBHII", 0x80, 0x80 | 97, self.n & 0xFFFF, ts, 0x55) + nal
-                with self.relay._lock:
-                    self.relay._gate.feed(data, self.now, self.now)
-                self.relay.sent_ts = ts
+                self.feed(key, last=True)
+                self.relay.sent_ts = self.n * 3000
                 self.waiting.append((self.n, key, self.now + self.late))
             while self.waiting and self.waiting[0][2] <= self.now + 1e-6:
                 n, key, _ = self.waiting.pop(0)
@@ -86,6 +89,18 @@ class Flight:
                     format=SimpleNamespace(name="yuv"),
                 )
                 self.player._put(self.player._generation, frame)
+
+    def slow_full_frame(self, seconds=0.6, lost=True):
+        """A full frame of 20 packets that takes this long to come (a narrow link), one of them lost: it is broken."""
+        self.n += 1
+        for i in range(20):
+            self.now += seconds / 20
+            if lost and i == 7:
+                self.seq += 1
+            else:
+                self.feed(key=True, last=i == 19)
+        self.relay.sent_ts = self.n * 3000
+        self.waiting.append((self.n, not lost, self.now + self.late))
 
     def waited(self):
         """Seconds from the join to the first picture on the screen (None: none)."""
@@ -150,18 +165,59 @@ def test_the_limit_counts_from_the_video_when_it_comes_back_later_than_the_join(
     assert LIMIT - FRAME <= flight.shown[0].at - back <= LIMIT + 2 * FRAME
 
 
-def test_the_wave_learnt_while_the_player_waits_does_not_begin_the_limit_again(screen, monkeypatch):
+@pytest.mark.parametrize("pauses", [[0.3], [1.5], [2.3], [0.3, 1.2, 2.1]])
+def test_a_pause_after_some_video_does_not_begin_the_limit_again(flight, pauses):
+    """The camera was already asked, and could have answered: a stuttering link must not put the first picture off."""
+    flight.join()
+    for at in pauses:
+        flight.run(at - (flight.now - flight.joined))
+        flight.run(0.6, packets=False)
+    flight.run(8)
+    assert LIMIT - FRAME <= flight.waited() <= LIMIT + 2 * FRAME
+
+
+@pytest.mark.parametrize("at", [[0.0], [1.0], [2.3], [0.5, 1.5, 2.3]])
+def test_a_slow_full_frame_that_comes_broken_does_not_begin_the_limit_again(flight, at):
+    flight.join()
+    for begin in at:
+        if begin:
+            flight.run(begin - (flight.now - flight.joined))
+        flight.slow_full_frame()
+    flight.run(8)
+    assert LIMIT - FRAME <= flight.waited() <= LIMIT + 2 * FRAME
+
+
+def test_a_slow_full_frame_that_comes_whole_is_shown_at_once(flight):
+    flight.join()
+    flight.run(1.0)
+    flight.slow_full_frame(lost=False)
+    flight.run(3)
+    assert 1.6 <= flight.waited() <= 1.6 + 2 * FRAME and not any(f.is_corrupt for f in flight.shown)
+
+
+@pytest.mark.parametrize("learnt", [0.5, 1.5, 2.0, 2.5, 2.9])
+@pytest.mark.parametrize("lossy", [False, True])
+def test_the_wave_learnt_while_the_player_waits_does_not_begin_the_limit_again(screen, monkeypatch, learnt, lossy):
     """A new relay hears of the camera's intra refresh a moment after the player opened (camera_refresh)."""
     flight = Flight(screen, monkeypatch, refresh=None)
     flight.join()
     # Until the wave is known FFmpeg hands out nothing before a full frame.
     held, flight.waiting = flight.player._put, []
     flight.player._put = lambda *_: None
-    flight.run(1.5)
+    flight.run(learnt)
+    if lossy:
+        flight.seq += 1  # a lost packet just before: the relay already keeps the picture for its own reason
+        flight.run(1 / FPS)
     flight.player._put = held
+    flight.relay.window()
     flight.relay.set_refresh(12)
+    learnt_at = flight.now
+    flight.run(1 / FPS)
+    assert (
+        flight.relay.window()["frozenMs"] <= 1000 / FPS + 1
+    ), "the pause is counted from when it began, not from the join"
     flight.run(8)
-    assert LIMIT - FRAME <= flight.waited() <= LIMIT + 2 * FRAME
+    assert LIMIT - FRAME <= flight.waited() <= LIMIT + 2 * FRAME and learnt_at < flight.shown[0].at
 
 
 @pytest.mark.parametrize("after", [0.5, 60.0])

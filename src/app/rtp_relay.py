@@ -383,7 +383,7 @@ class FrameGate:
         self.restarts = 0  # the camera's stream started again this many times (a new source id or a jump)
         # The player's new decoder waits for its first full frame since then (join); None: it had one, or the wait is over.
         self._joined_at = None
-        self._frame_at = None  # the stream's last frame
+        self._packet_at = None  # the stream's last packet
         self._corrupt_since = None  # the decoder hands out only «corrupt» frames since then (decoder_frame)
         self._corrupt_until = 0.0  # and the screen waits for a clean one until then
         self._corrupt_counted = 0.0  # up to when that pause is in counts["frozenMs"]
@@ -461,6 +461,11 @@ class FrameGate:
         header = parse_rtp(packet)
         seq, ts, ssrc, _ = header
         out, hidden = [], False
+        joined, before, self._packet_at = self._joined_at, self._packet_at, now
+        if joined is not None and (before is None or before <= joined) and now - joined > FLOW_GAP_S:
+            # The first video since the join: the camera can answer only from here on. A pause later on, or a full frame
+            # that takes long to come, moves nothing: the camera had its chance to answer.
+            self._joined_at = now
         step = 0 if self._last_seq is None else _seq_after(seq, self._last_seq)
         if ssrc != self._ssrc or step >= SEQ_JUMP or step <= -video_fec.JUMP_BACK:
             # A new stream: whatever was gathered is dropped, the picture waits for nothing old.
@@ -535,6 +540,11 @@ class FrameGate:
             if self.frozen_since is None:
                 self.frozen_since = now
                 self.counts["freezes"] += 1
+            # The pause ends with the join's limit (_finish_healing measures it from its start), but only what is a pause
+            # from now on is counted as one.
+            if self._frozen_counted is None:
+                self._frozen_counted = self.frozen_since
+            self.frozen_since = min(self.frozen_since, self._join_until - JOIN_MAX_S)
 
     @property
     def joining(self) -> bool:
@@ -611,9 +621,6 @@ class FrameGate:
     def _finish(self, bad, now):
         frame, self._frame, self._bad = self._frame, [], False
         key = any(starts_keyframe(p[12 + 4 * (p[0] & 0x0F) :], self._codec) for p, _ in frame)
-        if self._joined_at is not None and now - max(self._joined_at, self._frame_at or 0.0) > FLOW_GAP_S:
-            self._joined_at = now  # no video until now: the camera can answer only from here on
-        self._frame_at = now
         if self.refresh_frames:
             return self._finish_healing(frame, bad, key, now)
         # A new decoder (join) drops everything before a full frame by itself: the frames go on, the camera is asked.
