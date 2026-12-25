@@ -74,6 +74,32 @@ def test_hold_keeps_the_switch_low_until_the_pilot_lowers_it_and_never_touches_a
     assert fresh.apply(up, None, ARM5) == up, "not known disarmed and not held: never newly touched"
 
 
+def test_still_held_is_told_only_when_the_switch_is_really_up():
+    """Bench 2.1.53, F3: «тумблер ARM лишився увімкненим» in the second the link came back, with the switch down: the
+    question came before the next frame, when «holding» was not cleared yet."""
+    reason = {"now": "відео втрачено"}
+    hold = ab.ArmHold(lambda: reason["now"])
+    up = [1500, 1500, 1000, 1500, 2000]
+    down = up[:4] + [1000]
+    hold.apply(down, False, ARM5)
+    reason["now"] = ""
+    assert hold.holding and not hold.stuck, "no frame since: not known"
+    hold.apply(down, False)
+    assert not hold.stuck
+    reason["now"] = "відео втрачено"
+    hold.apply(up, False)
+    reason["now"] = ""
+    assert not hold.stuck
+    assert hold.apply(up, False)[4] == ab.ARM_LOW and hold.stuck, "up after the reason is gone: told"
+    reason["now"] = "відео втрачено"
+    assert not hold.stuck
+    hold.apply(up, False)
+    reason["now"] = ""
+    assert not hold.stuck, "a new ban: judged anew"
+    hold.apply(up, True)
+    assert not hold.stuck and not hold.holding
+
+
 def test_a_hold_goes_on_when_the_arm_state_turns_unknown():
     """Audit 2.1.26 A2: the telemetry goes stale exactly when the link is bad or the video lost (the block's reasons):
     armed → None must not release a held switch, or the real «on» goes out and may arm the drone without video."""

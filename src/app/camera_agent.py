@@ -98,6 +98,8 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     CHANNELS_MAX_AGE,
     STATUS_MS,
     ANSWER_MAX_AGE,
+    FAILSAFE_LATER,
+    NOT_CONNECTED,
     NUMBERS_MAX_AGE,
     SILENT_REASON,
     LOSS_WINDOW,
@@ -1113,14 +1115,10 @@ class CameraAgent(QObject):
         said = self._status.get("holdMs")
         return min(self._hold_s, HOLD_OLD_MAX_S) if said is None else said / 1000
 
-    @Property(str, notify=changed)
+    @Property(str, constant=True)
     def failsafeDoes(self):
-        """Under «Без сигналу»: what this camera's controller does, or the general sentence when that is not known."""
-        telemetry = getattr(self._telemetry, "telemetry", None) or {}
-        known = self._session and self._fc_notices(telemetry) == fc_failsafe.OK
-        return fc_failsafe.sentence(
-            (telemetry.get("fcFailsafeDoes") or "") if known else "", telemetry.get("gpsPresent")
-        )
+        """Under «Без сигналу», the same for every controller (owner 2026-12-25, fc_failsafe.DOES)."""
+        return fc_failsafe.DOES
 
     @Property(str, notify=changed)
     def holdNote(self):
@@ -1183,13 +1181,14 @@ class CameraAgent(QObject):
             if self.control_off().get("key") == "arm":
                 return {"text": ARM_UP_REASON, "level": "bad"}
             if not st or time.monotonic() - self._status_at > ANSWER_MAX_AGE:
-                return {"text": "камера не відповідає — працює failsafe", "level": "bad"}
+                return {"text": "камера не відповідає: невідомо, чи дрон слухає пульт", "level": "bad"}
             if self._boot_agent:
                 return {"text": "камера перезапустилась: повертаю керування…", "level": "warn"}
             state = st.get("state")
             if state in ("hold", "failsafe"):
                 return {
-                    "text": "зв’язок зник — " + ("тримаю останні команди" if state == "hold" else "failsafe"),
+                    "text": "зв’язок зник — "
+                    + ("тримаю останні команди" if state == "hold" else "працює фейлсейв дрона"),
                     "level": "bad",
                 }
             if state == "idle":
@@ -1234,7 +1233,9 @@ class CameraAgent(QObject):
 
     @Property(str, notify=changed)
     def message(self):
-        return self._message
+        if self._message or not self._enabled or self._running_fs in (None, self._failsafe):
+            return self._message
+        return FAILSAFE_LATER
 
     @Property(str, notify=changed)
     def text(self):
@@ -1248,7 +1249,7 @@ class CameraAgent(QObject):
         state = {
             "active": "керування йде",
             "hold": "зв’язок зник: тримаю останні положення",
-            "failsafe": "зв’язок зник: failsafe",
+            "failsafe": "зв’язок зник: працює фейлсейв дрона",
             "idle": "чекаю канали",
         }[st["state"]]
         parts = [state]
@@ -1508,7 +1509,9 @@ class CameraAgent(QObject):
             return "off", ""  # nothing goes to the drone until the ARM switch is down
         state = st.get("state")
         if state in ("hold", "failsafe"):
-            return "lost", "зв’язок зник, " + ("дрон тримає останні команди" if state == "hold" else "failsafe")
+            return "lost", "зв’язок зник, " + (
+                "дрон тримає останні команди" if state == "hold" else "працює фейлсейв дрона"
+            )
         return ("ok" if state == "active" else "waiting"), ""
 
     def command_watch(self) -> dict:
@@ -1584,9 +1587,9 @@ class CameraAgent(QObject):
         told = self._off_works() and time.monotonic() - self._status_at <= ANSWER_MAX_AGE
         if self._running_fs == "hold" and not told:
             held = f"{self.held_seconds():g}".replace(".", ",")
-            then = f"дрон ще {held} с триматиме останні команди, а потім спрацює failsafe польотника"
+            then = f"дрон ще {held} с триматиме останні команди, а потім спрацює фейлсейв дрона"
         else:
-            then = "за кілька секунд спрацює failsafe польотника"
+            then = "за кілька секунд спрацює фейлсейв дрона"
         return f"Дроном керує пульт через цю станцію. Після виходу команди припиняться одразу: {then}. Спершу посадіть дрон."
 
     def _refuse(self, text):
@@ -1847,7 +1850,9 @@ class CameraAgent(QObject):
             self._judge.reset()  # a new route or a new switch-on: the verdict is earned again
         self._message = ""
         if self._hold_frames:
-            self._message = "Дрон у failsafe: керування продовжиться, щойно відкриється польотний екран цієї камери."
+            self._message = (
+                "Працює фейлсейв дрона: керування продовжиться, щойно відкриється польотний екран цієї камери."
+            )
             self.changed.emit()
             return
         feed = getattr(self._actions, "setFeeding", None)
@@ -1980,7 +1985,7 @@ class CameraAgent(QObject):
         if mode in STATION_FAILSAFES and mode != self._failsafe:
             self._failsafe = mode
             self._save()
-            self._message = "Новий failsafe діятиме, коли знову ввімкнете керування." if self._enabled else ""
+            self._message = ""  # what is still to come says ``message`` itself, for as long as it is true
             self.changed.emit()
 
     # --- on the camera ------------------------------------------------------------------
@@ -2076,7 +2081,7 @@ class CameraAgent(QObject):
         device = self._wanted()
         host = self._control_host(device)
         if not host:
-            self._refuse("Камера не підключена.")
+            self._refuse(NOT_CONNECTED)
             return
         self._device = device
         key = self._random(16)
@@ -3008,6 +3013,9 @@ class CameraAgent(QObject):
             if self._off_seq and status["seq"] >= self._off_seq and not status.get("control"):
                 self._off_done()
             self._start_lost = False  # the key in use works: no agent of ours is lost
+            if self._message == NOT_CONNECTED:
+                self._message = ""
+                self.changed.emit()
             if taken and self._enabled:
                 self._ask_status()  # the controls' bit at once
             elif take is not None and status["seq"] == take["seq"] and self._take is take:

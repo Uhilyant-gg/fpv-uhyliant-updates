@@ -32,11 +32,11 @@ def test_control_on_lost_back_and_off_is_said_and_recorded():
     now[0] += NOTE_S + 1
     notice.tick()
     assert notice.message == {}
-    agent.health = ("lost", "камера не відповідає")
+    agent.health = ("lost", "пульт не відповідає")
     notice.tick()
     now[0] += NOTE_S * 3
     notice.tick()  # stays while it is lost
-    assert notice.message == {"level": "bad", "text": "Керування з пульта втрачено: камера не відповідає"}
+    assert notice.message == {"level": "bad", "text": "Керування з пульта втрачено: пульт не відповідає"}
     agent.health = ("ok", "")
     notice.tick()
     assert notice.message["text"] == "Керування з пульта відновлено"
@@ -45,6 +45,35 @@ def test_control_on_lost_back_and_off_is_said_and_recorded():
     assert notice.message == {"level": "warn", "text": "Керування з пульта вимкнено"}
     assert [level for level, _ in events] == ["info", "error", "info", "warning"]
     assert black == [text for _, text in events]
+
+
+def test_no_answer_from_the_camera_claims_neither_lost_nor_working():
+    """Bench 2.1.53, F10: only the way back was cut, the drone listened all the time, and the station said «втрачено»."""
+    agent, now, events = Agent(), [0.0], []
+    notice = ControlNotice(
+        agent, lambda: "", record=lambda level, text: events.append(text), clock=lambda: now[0], timer=False
+    )
+    agent.health = ("ok", "")
+    notice.tick()
+    agent.health = ("lost", "камера не відповідає")
+    for _ in range(3):
+        now[0] += NOTE_S
+        notice.tick()
+    assert notice.message == {
+        "level": "bad",
+        "text": "Немає відповіді від камери: невідомо, чи дрон слухає пульт",
+    }
+    agent.health = ("ok", "")
+    notice.tick()
+    assert notice.message["text"] == "Камера знову відповідає, керування з пульта працює"
+    agent.health = ("lost", "камера не відповідає")
+    notice.tick()
+    agent.health = ("lost", "зв’язок зник, працює фейлсейв дрона")  # the camera says it itself: now it is known
+    notice.tick()
+    assert notice.message["text"] == "Керування з пульта втрачено: зв’язок зник, працює фейлсейв дрона"
+    agent.health = ("ok", "")
+    notice.tick()
+    assert events[-1] == "Керування з пульта відновлено"
 
 
 def test_off_before_it_ever_steered_says_nothing_and_a_lost_one_that_stops_goes_away():
@@ -139,7 +168,7 @@ def test_a_restart_the_station_ordered_is_told_calmly_and_one_that_never_ends_is
     assert notice.message["level"] == "info"
     restart[0] = False  # camera_journal.RESTART_CALM_S is over
     until(169 + RESTART_GRACE_S + 1)
-    assert notice.message == {"level": "bad", "text": "Керування з пульта втрачено: камера не відповідає"}
+    assert notice.message["level"] == "bad" and "Немає відповіді від камери" in notice.message["text"]
 
 
 def test_a_restart_ordered_when_the_controls_were_already_lost_turns_calm_too():
