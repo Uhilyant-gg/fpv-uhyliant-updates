@@ -3,6 +3,7 @@ from contextlib import closing, contextmanager
 from PySide6.QtCore import QObject, Property, Signal, Slot
 from camera_identity import normalize_chip, normalize_mac
 from device_center import device_center_fields
+import json_store
 import station_db
 
 
@@ -173,7 +174,7 @@ class Devices(QObject):
     @Property(str, constant=True)
     def storageNotice(self):
         """What the pilot is told once when the list of cameras had to be put back ('' = nothing happened)."""
-        return station_db.notice(self.storage)
+        return ' '.join(x for x in (station_db.notice(self.storage), json_store.notice()) if x)
 
     def cloud_unsynced(self):
         """True until the cloud sync has seen that this file was new, restored or emptied: what it lacks is not the
@@ -216,6 +217,8 @@ class Devices(QObject):
             )
 
     def _load(self):
+        """Reads the list again; the old one is there until the new one is whole: the controls' thread asks activeId for
+        every frame (camera_agent._frames_allowed)."""
         with self._connect() as d:
             # Names the station made up are not names: such cameras show their ID.
             d.execute("UPDATE devices SET name='' WHERE name='OpenIPC '||host OR name='Камера '||host")
@@ -225,8 +228,7 @@ class Devices(QObject):
             srows = d.execute(
                 'SELECT id,device_id,name,kind,port,path,protocol,enabled FROM streams ORDER BY name'
             ).fetchall()
-        self._items = []
-        self._active = ''
+        items, active = [], ''
         for r in rows:
             try:
                 identity = json.loads(r[8]) if r[8] else {}
@@ -258,15 +260,15 @@ class Devices(QObject):
                 'displayName': display_name(r[1], r[0]),
             }
             item.update(device_center_fields(item))
-            self._items.append(item)
+            items.append(item)
             if item['active']:
-                self._active = item['id']
-        self._items.sort(key=lambda item: (item['deviceGroup'], item['displayName'].casefold()))
+                active = item['id']
+        items.sort(key=lambda item: (item['deviceGroup'], item['displayName'].casefold()))
         # A camera named first by another station keeps that station's id (one drone = one ID): its short code may
         # then match one already here. Said on the ⚙, never renamed silently.
-        for item in self._items:
+        for item in items:
             twin = next(
-                (x for x in self._items if x is not item and x['code'] == item['code'] and x['deviceGroup'] == '01'),
+                (x for x in items if x is not item and x['code'] == item['code'] and x['deviceGroup'] == '01'),
                 None,
             )
             item['codeClash'] = twin['displayName'] if twin and item['deviceGroup'] == '01' else ''
@@ -283,6 +285,14 @@ class Devices(QObject):
             }
             for r in srows
         ]
+        self._items, self._active = items, active
+
+    def _in_flight(self, did) -> bool:
+        """Its flight screen is open. Only the pilot ends that («Вийти», another camera, «Втрачено»): leaving ends the
+        controls at once, armed or not (camera_agent._leave_control), so nothing else takes the record away or
+        changes its id in the air: not the ⚙, the group, another PC, a search or a preparation begun before the flight. What
+        would do so is refused here and comes again after the flight, or is stored and seen then."""
+        return bool(did) and did == self._active
 
     @Property('QVariantList', notify=changed)
     def items(self):
@@ -301,6 +311,13 @@ class Devices(QObject):
             (item for item in self._items if item.get('archived')),
             key=lambda item: -int((item.get('archiveInfo') or {}).get('at') or item.get('archivedAt') or 0),
         )
+
+    @Slot(result='QVariantList')
+    def archivedList(self):
+        """archivedItems for a window that goes through all of it. QML reads a list PROPERTY of Python again, whole, for
+        every element taken from it: one letter in the archive's search made 200 lists of 200 cameras (0.7-1.2 s of a
+        standing screen, 2026-12-24). A method's answer is read once."""
+        return self.archivedItems
 
     @Property(int, notify=changed)
     def pendingCount(self):
@@ -326,7 +343,10 @@ class Devices(QObject):
         return self.archive(did)
 
     def archive(self, did, reason='', details=None):
-        """To the archive with who, from which PC and when (owner, 2026-12-05); reason 'lost' = «Втрачено»."""
+        """To the archive with who, from which PC and when (owner, 2026-12-05); reason 'lost' = «Втрачено», the only one
+        that may end a flight: the pilot said it here."""
+        if self._in_flight(did) and reason != 'lost':
+            return False
         if not any(x['id'] == did and not x.get('archived') for x in self._items):
             return False
         info = dict(self._author(), reason=reason, at=int(time.time()))
@@ -368,9 +388,9 @@ class Devices(QObject):
             if not identity or identity.get('onboardingState') == state:
                 return False
             identity['onboardingState'] = state
-            active = ',active=0' if state != 'ready' else ''
+            # In flight it stays the active one: the home screen loses it after «Вийти» (_in_flight).
             d.execute(
-                f'UPDATE devices SET identity_json=?{active} WHERE id=?',
+                'UPDATE devices SET identity_json=? WHERE id=?',
                 (json.dumps(identity, ensure_ascii=False), did),
             )
         self._load()
@@ -446,7 +466,7 @@ class Devices(QObject):
     def adopt_id(self, did, new_id):
         """A camera another station named first (its id on the camera, the station not in that group): this record
         takes that id, so the drone has one ID everywhere. Only for a record not prepared here yet."""
-        if not new_id or new_id == did or any(x['id'] == new_id for x in self._items):
+        if self._in_flight(did) or not new_id or new_id == did or any(x['id'] == new_id for x in self._items):
             return False
         with self._connect() as d:
             identity = self._identity(d, did)
@@ -599,7 +619,7 @@ class Devices(QObject):
     def _forget(self, ids):
         """Forgets these cameras completely: one write and one reload for any number of them. Never one that is flown
         now, here or by another pilot of the group: with its record go its key on the group's hub and its passwords."""
-        ids = [did for did in ids if not self.flown(did)]
+        ids = [did for did in ids if not self.flown(did) and not self._in_flight(did)]
         if not ids:
             return 0
         with self._connect() as d:
@@ -620,7 +640,7 @@ class Devices(QObject):
     @Slot(str)
     def removeDevice(self, did):
         existed = any(x.get('id') == did for x in self._items)
-        if not existed or not self._protect_change():
+        if not existed or self._in_flight(did) or not self._protect_change():
             return
         with self._connect() as d:
             d.execute('DELETE FROM streams WHERE device_id=?', (did,))
@@ -721,14 +741,13 @@ class Devices(QObject):
                     onboarding_state = 'ready'
                     identity['onboardingState'] = 'ready'
                 d.execute(
-                    "UPDATE devices SET name=CASE WHEN ?='' THEN name ELSE ? END,type=?,host=?,port=80,connection=?,active=CASE WHEN ?='ready' THEN active ELSE 0 END,identity_json=?,last_observed_at=strftime('%s','now') WHERE id=?",
+                    "UPDATE devices SET name=CASE WHEN ?='' THEN name ELSE ? END,type=?,host=?,port=80,connection=?,identity_json=?,last_observed_at=strftime('%s','now') WHERE id=?",
                     (
                         name,
                         name,
                         'OpenIPC',
                         host,
                         'Network',
-                        onboarding_state,
                         json.dumps(identity, ensure_ascii=False),
                         did,
                     ),
@@ -813,6 +832,8 @@ class Devices(QObject):
         identity = record.get('identity') if isinstance(record.get('identity'), dict) else {}
         identity = dict(identity, groupAddedBy=str(record.get('addedBy') or ''))
         archived = bool(record.get('archived'))
+        if archived and self._in_flight(did):
+            return False
         with self._connect() as d:
             row = d.execute('SELECT archived_at FROM devices WHERE id=?', (did,)).fetchone()
             values = (
@@ -1036,6 +1057,11 @@ class Devices(QObject):
     def _write_snapshot(self, value, keep_local):
         if not self.validateSnapshot(value):
             return False
+        flown = self._active
+        if flown and (
+            flown not in [x['id'] for x in value['devices']] or flown in (value.get('archivedDeviceIds') or [])
+        ):
+            return False  # after the flight (_in_flight)
         if not self._protect_change():
             return False
         try:
@@ -1050,7 +1076,7 @@ class Devices(QObject):
                 d.execute('DELETE FROM streams')
                 d.execute('DELETE FROM devices')
                 for item in value['devices']:
-                    active = int(item['id'] == value['activeDeviceId'])
+                    active = int(item['id'] == (flown or value['activeDeviceId']))
                     identity = next((x for x in value['openipcIdentities'] if x.get('device_id') == item['id']), {})
                     archived_at = int(time.time()) if item['id'] in value.get('archivedDeviceIds', []) else 0
                     d.execute(

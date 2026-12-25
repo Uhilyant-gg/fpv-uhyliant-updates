@@ -8,6 +8,10 @@ import faulthandler
 import gc
 import sys
 
+import real_data_guard
+
+real_data_guard.start()  # before any module of the station: they read LOCALAPPDATA when imported
+
 import pytest
 from _pytest.faulthandler import fault_handler_stderr_fd_key
 
@@ -25,6 +29,24 @@ def _hang_watchdog(request):
         yield
     finally:
         faulthandler.cancel_dump_traceback_later()
+
+
+@pytest.fixture(autouse=True)
+def _the_real_data_is_never_touched():
+    yield
+    real_data_guard.check()
+
+
+@pytest.fixture(autouse=True)
+def _settings_copies_only_where_asked(request, monkeypatch):
+    # The second copy of a settings file is made a moment later in a worker thread (json_store): it could appear in a
+    # temporary folder while a test removes it. Only a test file with SETTINGS_COPIES = True gets them (and settles).
+    import json_store
+
+    if not getattr(request.module, "SETTINGS_COPIES", False):
+        monkeypatch.setattr(json_store, "_copy_later", lambda path, data: None)
+    yield
+    json_store.forget_session()  # a damaged file of this test is never told in the next one (CI: test_station_db)
 
 
 @pytest.fixture(autouse=True, scope="session")

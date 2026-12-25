@@ -149,3 +149,41 @@ def test_small_stalls_are_tallied_with_their_place_and_period():
     assert "stuck_here" in info["places"][0]["at"]
     text = gui_stall.small_summary(info)
     assert "кожні ~3,0 с" in text and "stuck_here" in text
+
+
+def test_a_stall_says_how_busy_the_whole_pc_was():
+    """Bench 2.1.52: «увесь Python стояв 6 с» with 0.2 s of processor time a thread; what the PC did was not recorded."""
+    clock, seen = Clock(), []
+    pc = {"busy": 10.0, "total": 100.0, "freeMb": 6000, "memPct": 60.0}
+    watch = gui_stall.StallWatch(main_ident=-1, on_stall=seen.append, clock=clock, thread_cpu=dict, pc=lambda: dict(pc))
+    watch.beat()
+    clock.t = 0.05
+    watch.check()  # a quiet look: the figures before the stall
+    clock.t = 5.0  # nobody ran, the watching thread neither
+    pc.update(busy=108.0, total=200.0, freeMb=310, memPct=98.0)
+    watch.check()
+    clock.t = 5.05
+    watch.beat()
+    info = seen[0]
+    assert info["pcCpuPct"] == 98 and info["pcFreeMb"] == 310 and info["pcMemPct"] == 98
+    text = gui_stall.summary(info)
+    assert "увесь ПК: процесор 98 %, вільної пам’яті 310 МБ" in text, text
+
+
+def test_a_stall_without_the_pcs_figures_is_still_told():
+    def broken():
+        raise OSError("no")
+
+    clock, seen = Clock(), []
+    watch = gui_stall.StallWatch(main_ident=-1, on_stall=seen.append, clock=clock, thread_cpu=dict, pc=broken)
+    watch.beat()
+    clock.t = 0.5
+    watch.check()
+    clock.t = 0.6
+    watch.beat()
+    assert seen[0]["ms"] == 600 and "увесь ПК" not in gui_stall.summary(seen[0])
+
+
+def test_the_pcs_figures_are_real():
+    pc = gui_stall._pc_load()
+    assert 0 <= pc["busy"] <= pc["total"] and pc["freeMb"] > 0 and 0 < pc["memPct"] <= 100

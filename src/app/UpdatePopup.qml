@@ -15,7 +15,7 @@ CenterPopup {
         sourceComponent: Component {
             UpdatePanel {
                 anchors.fill: parent
-                anchors.margins: 18
+                anchors.margins: 16
                 onCloseRequested: updatePopup.close()
             }
         }

@@ -249,3 +249,66 @@ def test_the_minute_publish_is_not_put_off_by_the_every_second_look():
     body = text[at : text.index('    def netLook(self):', at)]
     assert 'if self._meet_timer.interval() != every:\n' in body
     assert body.count('self._meet_timer.setInterval(every)') == 1
+
+
+# --- audit 2.1.48, L18: a job that never ends ------------------------------------------------------------------------
+def test_a_job_that_hangs_is_said_and_the_queue_goes_on(faults):
+    import threading
+
+    release, done, told, ended = threading.Event(), threading.Event(), threading.Event(), threading.Event()
+    worker = gui_offload.Worker('hangs', limit_s=0.2)
+
+    def stuck():
+        release.wait(30)
+        ended.set()
+
+    worker.submit(stuck, gave_up=told.set)
+    worker.submit(done.set)
+    try:
+        assert done.wait(10), 'the next job runs although the one before never ended'
+        assert told.wait(5), 'its owner is told, so that no «busy» flag stays'
+        assert any(r['job'] == 'hangs' and 'stuck' in r['error'] for r in faults.recent), faults.recent
+    finally:
+        release.set()
+    assert ended.wait(5)
+    order, last = [], threading.Event()
+    for n in range(20):
+        worker.submit(lambda n=n: order.append(n))
+    worker.submit(last.set)
+    assert last.wait(5) and order == list(range(20)), 'the thread that came back takes no more jobs'
+
+
+def test_a_long_but_living_queue_is_left_alone(faults):
+    import threading
+    import time
+
+    threads, last = set(), threading.Event()
+    worker = gui_offload.Worker('busy', limit_s=1.0)
+    for _ in range(30):
+        worker.submit(lambda: (time.sleep(0.05), threads.add(threading.get_ident())))
+    worker.submit(last.set)
+    assert last.wait(20) and len(threads) == 1 and faults.recent == []
+
+
+def test_group_sync_runs_again_after_a_job_that_hung(tmp_path, monkeypatch, faults):
+    import threading
+
+    from PySide6.QtCore import QCoreApplication
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    _account, group = member(tmp_path)
+    group._run_async = True
+    group._sync_worker = gui_offload.Worker('group-sync', limit_s=0.2)
+    release = threading.Event()
+    group._sync_busy = True
+    try:
+        group._sync_run(lambda: release.wait(30))
+        import time
+
+        deadline = time.monotonic() + 10
+        while group._sync_busy and time.monotonic() < deadline:
+            app.processEvents()
+            time.sleep(0.01)
+        assert not group._sync_busy
+    finally:
+        release.set()

@@ -1100,3 +1100,85 @@ def test_pip_stand_in_decodes_an_mjpg_camera_as_its_cpu_allows(tmp_path):
         assert st["stream"]["paused"] and st["mjpg"] == {"half": False, "fps": 0, "ms": 9.1, "bad": 0, "why": why}
         assert pip.stream_step() == 0 and st["level"] == 3, "not the link"
     assert "mjpg" not in waybeam.Pip(tmp_path / "uhpip.conf", lambda: "yuyv").status()
+
+
+def _download(monkeypatch, answers):
+    """rootfs.fetch against a server that gives ``answers`` in turn (bytes, an HTTP status to fail with, or a network error)."""
+    import io
+    import urllib.error
+    import urllib.request
+
+    asked, waits = [], []
+
+    def urlopen(url, timeout=0):
+        asked.append(url)
+        answer = answers[min(len(asked), len(answers)) - 1]
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(url, answer, "refused", None, io.BytesIO(b""))
+        if isinstance(answer, OSError):
+            raise answer
+        return io.BytesIO(answer)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(rootfs.time, "sleep", waits.append)
+    return asked, waits
+
+
+def test_a_download_is_tried_again_when_the_file_server_is_overloaded(tmp_path, monkeypatch):
+    """CI 2026-12-24: «HTTP Error 503: Backend.max_conn reached» from the file server failed a whole network job twice."""
+    import hashlib
+    import urllib.error
+
+    text = b"#!/bin/sh\nexit 0\n"
+    monkeypatch.setattr(rootfs, "UHWG_SHA256", hashlib.sha256(text).hexdigest())
+    asked, waits = _download(monkeypatch, [503, 502, text])
+    assert rootfs.uhwg_text(tmp_path / "a") == text.decode()
+    assert len(asked) == 3 and len(waits) == 2
+    # a server that stays down fails after a few tries, with its own error
+    asked, waits = _download(monkeypatch, [503])
+    with pytest.raises(urllib.error.HTTPError):
+        rootfs.uhwg_text(tmp_path / "b")
+    assert len(asked) == rootfs.FETCH_TRIES
+    # «no such file» is an answer, not an overload: asked once
+    asked, waits = _download(monkeypatch, [404])
+    with pytest.raises(urllib.error.HTTPError):
+        rootfs.uhwg_text(tmp_path / "c")
+    assert len(asked) == 1 and waits == []
+
+
+def test_a_download_is_tried_again_when_the_network_fails(tmp_path, monkeypatch):
+    """One lost connection left the virtual camera without uhwg for a whole start (CI 2026-12-24, job 159725441864)."""
+    import hashlib
+    import urllib.error
+
+    text = b"#!/bin/sh\nexit 0\n"
+    monkeypatch.setattr(rootfs, "UHWG_SHA256", hashlib.sha256(text).hexdigest())
+    fails = [urllib.error.URLError("no route"), TimeoutError("timed out"), ConnectionResetError("reset")]
+    for n, fail in enumerate([*fails, 429]):
+        asked, waits = _download(monkeypatch, [fail, text])
+        assert rootfs.uhwg_text(tmp_path / str(n)) == text.decode()
+        assert len(asked) == 2 and len(waits) == 1
+    asked, waits = _download(monkeypatch, [fails[0]])
+    with pytest.raises(urllib.error.URLError):
+        rootfs.uhwg_text(tmp_path / "down")
+    assert len(asked) == rootfs.FETCH_TRIES
+
+
+def test_a_download_with_a_wrong_checksum_fails_and_is_not_asked_again(tmp_path, monkeypatch):
+    asked, waits = _download(monkeypatch, [b"something else"])
+    with pytest.raises(SystemExit):
+        rootfs.uhwg_text(tmp_path / "a")
+    assert len(asked) == 1 and waits == [] and not list((tmp_path / "a").glob("*")), "nothing is kept"
+
+
+def test_a_camera_left_without_uhwg_says_so(tmp_path, monkeypatch):
+    """CI 2026-12-24 (job 159725441864): the camera started without uhwg, «Підготовка» took it for an older firmware and
+    gave no pass; the next start had uhwg, and the check failed two minutes later with «none»."""
+
+    def refused(*_):
+        raise OSError("503")
+
+    monkeypatch.setattr(rootfs, "fetch", refused)
+    said = []
+    assert rootfs.install_wireguard(tmp_path / "root", tmp_path / "cache", said.append) is False
+    assert "uhwg" in said[0] and "503" in said[0]

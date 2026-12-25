@@ -35,7 +35,10 @@ def test_map_key_is_the_map_and_sound_moved_to_s():
     main = text("Main.qml")
     assert re.search(r'sequence: "M"\s*\n\s*enabled: [^\n]*\n\s*onActivated: streamsSidebar.toggleMap\(\)', main)
     assert re.search(r'sequence: "S"\s*\n\s*enabled: [^\n]*\n\s*onActivated: cameraAudio.toggleMute\(\)', main)
-    assert re.search(r'sequence: "R"\s*\n\s*enabled: [^\n]*\n\s*onActivated: dvrRuntime.toggle\(\)', main)
+    for key in ("R", "F9"):  # held in flight (test_key_hold); no autoRepeat: a held key would start a new file
+        assert re.search(
+            rf'sequence: "{key}"\s*\n\s*autoRepeat: false\n\s*enabled: [^\n]*\n\s*onActivated: w.recordKey\(\)', main
+        )
     assert "function toggleMap()" in text("StreamsSidebar.qml")
 
 
@@ -57,7 +60,7 @@ def test_every_tile_hint_names_its_key():
 def test_one_meaning_of_the_dots():
     side = text("StreamsSidebar.qml")
     assert "linkMonitor.lost ? root.red" in side, "no video = red"
-    assert 'stream.kind === "main" && linkMonitor.rebooting === true) return root.amber' in side, "own reboot: amber"
+    assert 'stream.kind === "main" && linkMonitor.rebooting === true) return theme.busy' in side, "own reboot: blue"
     assert 'win.state === "error" ? root.red : root.amber' in side
     assert "function dotWord(" in side and side.count("root.dotWord(dot,") >= 4
 
@@ -65,7 +68,9 @@ def test_one_meaning_of_the_dots():
 def test_clean_screen_hides_both_panels_and_the_edge_shows_them_over_the_video():
     main = text("Main.qml")
     assert 'sequence: "H"' in main and "w.flightBarHidden = !w.flightBarHidden" in main
-    assert "readonly property bool chromeShown: !flightBarHidden || chromePeek" in main
+    # A red message of any kind opens it: the bar's own ones (no commands, the picture stands, ARM) are not in
+    # flightMessages (audit 2.1.52, Н1).
+    assert "!flightBarHidden || chromePeek || flightMessages.hasBad || flightBar.hasBad" in main
     # The signal line stays when the bar is hidden (owner 2026-12-23): at the top edge, in the line's own colour.
     assert "onOpenCharts: w.toggleSheet(streamChartsPopup)" in main
     line = main[main.index('objectName: "cleanScreenLine"') :][:400]
@@ -85,6 +90,8 @@ def test_leave_asks_while_the_drone_may_be_armed():
     body = main.split("function mayBeArmed() {", 1)[1].split("\n    }", 1)[0]
     assert 't.connected === true && t.health !== "stale"' in body and "return t.armed !== false;" in body
     assert "flightAlerts.telemetrySeen === true" in body
+    # This station's radio steers it: asked also when the controller has said nothing in this flight (owner 2026-12-24).
+    assert "cameraAgent.leaveWarning" in body and body.index("leaveWarning") < body.index("telemetrySeen")
     assert "else if (w.mayBeArmed())\n                        leaveFlightConfirm.open();" in main
 
 

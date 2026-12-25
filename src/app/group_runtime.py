@@ -10,6 +10,7 @@ never stored.
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
@@ -38,6 +39,7 @@ STATE_TEXT = {
     'failed': 'Не вдалося',
 }
 RETRY_S = (15, 30, 60, 120, 240, 300)  # the waits between the station's own tries of a join nobody answered
+KEYS_AGAIN_MS = 5000  # the group's keys could not be read from Credential Manager: read again after this
 RETRY_NOTE = 'Станція спробує ще раз сама.'
 ERRORS = {
     'password': 'Неправильний пароль для цієї пошти.',
@@ -144,6 +146,8 @@ class GroupRuntime(QObject):
         # nothing is left queued for an object that is gone (a crash at the next event loop on Linux, 2026-12-07).
         self._wg_soon = self._one_shot(0, self._update_wg_timer)
         self._wg_first = self._one_shot(2000, self._wg_check)
+        self._sync_soon = self._one_shot(0, self.syncNow)
+        self._keys_again = self._one_shot(KEYS_AGAIN_MS, self.start)
         self._report.connect(self._on_report)
         self._created.connect(self._on_created)
         self._joined.connect(self._on_joined)
@@ -450,7 +454,11 @@ class GroupRuntime(QObject):
     def _path_for(self, account_id):
         if self._state_path is not None and account_id == self._account.activeId:
             return self._state_path
-        return app_paths.account_data(account_id) / 'group-server.json'
+        # Beside the registry this runtime works with, never always the station's own folder: every test run left stray
+        # account folders in the owner's real data (2026-12-24).
+        registry = getattr(self._account, '_path', None)
+        base = Path(registry).parent if registry else None
+        return app_paths.account_data(account_id, base) / 'group-server.json'
 
     def _one_shot(self, ms, slot):
         timer = QTimer(self)
@@ -566,7 +574,11 @@ class GroupRuntime(QObject):
         if self._sync is not None and not self._sync_timer.isActive():
             self._sync_timer.start()
         if mode == 'owner':
-            if self._state.ready:
+            if not self._state.ready and self._state.sealed.unread:
+                # Credential Manager did not answer (audit 2.1.48, S18): the group is there, its keys are read again.
+                self._status, self._message = 'failed', 'Windows ще не віддала ключі групи. Станція пробує ще раз.'
+                self._keys_again.start()
+            elif self._state.ready:
                 # «Назва цієї станції» changed here: the group's list of stations shows it at once.
                 if self._state.set_station_name(self._state.node_id, self._account.stationName)[0] == 200:
                     self._name_sent = self._account.stationName
@@ -584,7 +596,7 @@ class GroupRuntime(QObject):
                 if self._status != 'approved':
                     self._status, self._message = 'approved', 'Ви в групі «' + server.get('name', '') + '»'
                 if self._account.stationName != self._name_sent:  # a new station name goes to the group at once
-                    QTimer.singleShot(0, self.syncNow)
+                    self._sync_soon.start()
             elif self._join is None and server.get('requestId') and server.get('status') == 'pending':
                 self._start_join(self._account.activeId, server, '')
             elif (
@@ -834,7 +846,7 @@ class GroupRuntime(QObject):
         if self._sync is None or not self._in_group() or self._sync.removed.get(camera_id):
             return  # (a camera another station removed is known already: GroupSync.drop)
         self._sync.removed.set(camera_id, ASK)
-        QTimer.singleShot(0, self.syncNow)
+        self._sync_soon.start()
 
     def flown_by(self, camera_id) -> str:
         """Who of the group flies this camera now ('' nobody known): it is never deleted under them."""
@@ -1030,7 +1042,7 @@ class GroupRuntime(QObject):
         sync saved the group's state (JSON + sealed keys from Credential Manager) on the screen every 5 s (audit after
         the bench run 2026-12-10)."""
         if self._run_async:
-            self._sync_worker.submit(fn)
+            self._sync_worker.submit(fn, gave_up=lambda: self._synced.emit(self._no_answer()))
         else:
             fn()
 
@@ -1041,15 +1053,19 @@ class GroupRuntime(QObject):
             return self._owner_sync_steps(changes, flash_out, outgoing, release, active, deleted)
         except Exception as error:  # noqa: BLE001 - as the member's sync: always an answer (audit 2.1.48, S4)
             self._sync_fault(error)
-            return {
-                'sent': [],
-                'cameras': None,
-                'me': self._my_node,
-                'refused': '',
-                'settingsSent': [],
-                'settings': {},
-                'settingsPending': [],
-            }
+            return self._no_answer()
+
+    def _no_answer(self):
+        """What a sync that got nowhere says: nothing was sent, nothing is known; the next one may run."""
+        return {
+            'sent': [],
+            'cameras': None,
+            'me': self._my_node,
+            'refused': '',
+            'settingsSent': [],
+            'settings': {},
+            'settingsPending': [],
+        }
 
     def _owner_sync_steps(self, changes, flash_out, outgoing, release, active, deleted=()):
         node = self._state.node_id

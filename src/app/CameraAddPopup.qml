@@ -14,7 +14,7 @@ CenterPopup {
     contentItem: Loader {
         id: cameraAddContent
         anchors.fill: parent
-        anchors.margins: 20
+        anchors.margins: 16
         active: cameraAddPopup.wanted
         sourceComponent: Component {
             CameraAddDialog {}
