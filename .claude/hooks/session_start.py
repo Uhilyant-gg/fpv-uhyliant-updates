@@ -72,9 +72,10 @@ def compactions(transcript: str) -> int:
             if b'"compact_boundary"' in line:
                 try:
                     record = json.loads(line)
-                except ValueError:  # a line cut half-way
+                    count += record["type"] == "system" and record["subtype"] == "compact_boundary"
+                except (ValueError, KeyError, TypeError, RecursionError):
+                    # cut half-way, or something else than a record
                     continue
-                count += record.get("type") == "system" and record.get("subtype") == "compact_boundary"
     return count
 
 
@@ -85,28 +86,40 @@ def hand_over(transcript: str) -> str:
     return (
         f"Compaction number {count} of this session. CLAUDE.md, «Working economically»: after the third one a session hands over. "
         "Finish the step at hand, begin no new one, then write the short hand-over text and tell the owner in one line "
-        "that the work goes on in a new session."
+        "that the work goes on in a new session. (A sub-agent ignores this and finishes its task.)"
     )
 
 
 def told() -> dict:
-    """What Claude Code says about this start (JSON on stdin). By hand, from a terminal, there is nothing to wait for."""
-    said = None if sys.stdin is None or sys.stdin.isatty() else sys.stdin.buffer.read()
-    return json.loads(said) if said and said.strip() else {}
+    """What Claude Code says about this start (JSON on stdin). By hand, from a terminal, there is nothing to wait for.
+    Anything unreadable = an ordinary start: the folder is brought up to date all the same."""
+    if sys.stdin is None or sys.stdin.isatty():
+        return {}
+    try:
+        said = json.loads(sys.stdin.buffer.read())
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return said if isinstance(said, dict) else {}
+
+
+def main() -> str:
+    start = told()
+    if start.get("source") == "compact":
+        if "agent_id" in start:  # a sub-agent compacts its own context: the session's hand-over is not its business
+            return ""
+        try:
+            return hand_over(start["transcript_path"])
+        except Exception as error:
+            return f"Could not count the compactions of this session ({type(error).__name__})."
+    try:
+        os.chdir(os.environ.get("CLAUDE_PROJECT_DIR") or ".")
+        return sync()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return f"Could not check whether the project folder is up to date ({type(error).__name__})."
 
 
 if __name__ == "__main__":
-    try:
-        start = told()
-        if start.get("source") == "compact":
-            message = hand_over(start["transcript_path"])
-        else:
-            os.chdir(os.environ.get("CLAUDE_PROJECT_DIR") or ".")
-            message = sync()
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        message = (
-            f"The start hook could not check the project folder or count the compactions ({type(error).__name__})."
-        )
+    message = main()
     if message:
         sys.stdout.reconfigure(encoding="utf-8")
         print(message)

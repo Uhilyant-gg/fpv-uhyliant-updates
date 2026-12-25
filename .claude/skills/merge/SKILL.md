@@ -10,7 +10,7 @@ description: Bring finished work into main - local checks, draft, independent re
 2. Commit, push, `gh pr create --draft`. A draft runs only the Linux tests and can never be merged. Keep it a draft while
    anything is unfinished, a question to the owner is open or the coordinator said «do not merge».
 3. Risky code (controls, camera agent, network, cloud, updates; the list is `RISKY` in `tools/ci/pr_gate.py`): give the pull
-   request's number and what the change must do to the agent `reviewer` (a fresh one, without your conclusions). Fix what it
+   request's number and what the change must do to the agent `reviewer` (a fresh one, without your conclusions; no `model` in the call: its own file says Opus). Fix what it
    finds; a big fix = a second look. Then `python tools/ci/pr_gate.py reviewed N` writes the mark. Never write the mark
    without the review: it is the only second pair of eyes this code gets. Say in the pull request what was found.
 4. `python tools/ci/pr_gate.py go N`, never `gh pr ready` or `gh pr merge` by hand: it asks both rules now, opens the pull request
