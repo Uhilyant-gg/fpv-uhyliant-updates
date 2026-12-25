@@ -2,6 +2,38 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- «СУПРОВІД ОБ’ЄКТА» = THE TARGET FUNCTION FOLLOWS MOVING OBJECTS (owner 2026-12-25: new name for «Захват цілі», «має
+  вести рухомі об’єкти»; for 2.1.54; NOT released, NOT verified on the drone or on the station's live video). RENAME: every
+  user-visible «Захват цілі» / «захват» / «ціль» of the function → «Супровід об’єкта» / «супровід» / «об’єкт» (tile and
+  ⚙ in StreamsSidebar.qml, HotkeyList.qml «Відео і супровід», Main.qml, TargetZoom.qml, controller_actions.py, target_look.py
+  mode «Вести об’єкт», camera_zone.py info, HardwarePanel.qml); identifiers and the changelog history are as they were;
+  «карта захоплення» (capture card) untouched. Line for the release's changelog.json: «„Захват цілі“ тепер „Супровід
+  об’єкта“: станція веде об’єкт, на який ви клікнули, також коли він сам рухається (машина, людина), а не лише місце на
+  землі. Загублений об’єкт шукає вздовж його руху, у кількох розмірах і поворотах.»
+  HOW (option «В», no new setting or button): object_tracker.TargetTracker inside ZoneTrackerRuntime (same thread rules:
+  only the tracker's thread touches it; offer() now hands the frame's own luma — a no-copy view of the Y plane — with
+  every frame). It runs the ground tracker (zone_tracker.ZoneTracker, unchanged for still ground) and beside it an
+  object-sized look taken on the frame's own pixels (thing_size: the smallest blob under the click; Gaussian-weighted
+  NCC; prediction = the ground's motion + the object's own; the look renewed in sure frames and anchored to the look at
+  the click; hidden = goes on as it moved up to COAST frames, then «шукаю…» and a search along its way at several
+  sizes). The station takes the object's place once its look is surely away from the ground point (or the ground
+  tracker lost it while the object's look held). ZoneTracker._find_again: each search that does not find the target as
+  it was lost also tries one of FIND_TRIES (bigger, smaller, turned ±0.22 rad) and then retakes the look.
+  BENCH (tools/target_bench, README_UA.md; before = `was`, origin/main's tracker; after = `obj`): real footage with a
+  moving car and a moving drone (two CC BY 3.0 Commons clips, 9 hand-marked segments, `real_clips.json`, found on the
+  owner's word «відео знайди в інтернеті, там має рухатися дрон і рухатися об’єкт»): on the object 73 → 95 %, lost
+  31 → 0 %. Made-up moving scenes (14 kinds × 4 stills, known truth): on the object 9 → 56 %, lost 9 → 9 %.
+  Still ground (56 scenes = 7 kinds × 8 stills): on target 85 → 90 %, lost 9 → 6 %, no scene worse (roll 56 → 75 %,
+  vibration 88 → 95 %, approach 74 → 82 %); hover: the mark a little livelier (window shake 0.8 → 1.7 %). Cost a
+  frame (median, the bench PC while other cores drew scenes): moving 3.6 → 4.1 ms, still 3.0 → 3.9 ms, p95 6.6 ms; in
+  the tracker's own thread, the newest frame only. NOT measured on a weak laptop.
+  WEAK: an object under ~6 px of the frame, one that looks like its ground (12 %), the camera following it with
+  vibration (29 %), a walker (33 %). Its size is measured once at the click (re-measuring crept by itself).
+  NOT MEASURED: VitTrack (option «Б») — no onnxruntime wheel for the dev PC's Python 3.15 and no model file; its
+  2026-12-17 numbers on still scenes were worse than the template, so it is not shipped.
+  TEST DAY (owner, drone on the ground or in the air): click a walking person and a driving car — the frame and the
+  zoom window go with them; a car passing behind a tree is taken up again; a click on plain ground or a roof holds as
+  before; the tile and ⚙ read «Супровід об’єкта».
 - THE SPARE RECORDER RUNS IN A PROCESS OF ITS OWN, QT'S RECORDER IS GONE (2026-12-25, for 2.1.54; NOT flown, NOT on the drone).
   Up to 2.1.53 a record whose encoder failed went on in Qt's recorder inside the station, and that one can crash its process
   (CI job 159766229047, exit −11; «The crash» below): the end of the controls. Now (`dvr_spare.py` in the station, `recorder_helper.py` in the helper):
