@@ -319,7 +319,7 @@ def _refused(code):
     noted = devices.prepared['c1']['peers']
     assert noted['state'] not in ('ok', 'same', 'full') and camera.applied == [] and camera.kept == [] and said == []
     assert prep._peers_due('c1', devices.prepared['c1']), 'not done: it stays owed'
-    assert prep._wg_next['c1'] - prep._clock() <= camera_prepare.RECHECK_S, 'by itself, in minutes'
+    assert prep._wg_next['c1'] <= prep._clock() + camera_prepare.RECHECK_S, 'by itself, in minutes'
     note = prep.preparedFor('c1')['note']
     camera.refuse_code = 0
     look_again(prep, devices)
