@@ -1,47 +1,8 @@
-# Video, presets, picture, sound, zone and target lock
+# Video: presets, «Авто», losses, picture, camera 2
 
-Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
+Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order. Split 2026-12-25: «Зона», the target lock and the zoom
+window are in `video-target.md`; recording, broadcast and sound in `video-recording.md`.
 
-- THE SPARE RECORDER RUNS IN A PROCESS OF ITS OWN, QT'S RECORDER IS GONE (2026-12-25, for 2.1.54; NOT flown, NOT on the drone).
-  Up to 2.1.53 a record whose encoder failed went on in Qt's recorder inside the station, and that one can crash its process
-  (CI job 159766229047, exit −11; «The crash» below): the end of the controls. Now (`dvr_spare.py` in the station, `recorder_helper.py` in the helper):
-  · `DvrRuntime._fall_back` starts `FPV-Uhyliant.exe --recorder-helper` (dispatched first thing in `main.py`: no Qt, window, settings
-    or network), sends it the pictures and the sound through its standard input, and it writes the same crash-safe MP4
-    (`record_writer.py`, shared with `dvr_own`). First the pictures the failed recorder gave back, so none is lost at that change.
-  · Encoders: `h264_mf` (Windows' own, software), then the graphics card's, last FFmpeg's `mpeg4` (LGPL, needs nothing of the
-    PC), without those that failed in this record or in their trial. No trial here: Qt's recorder had none either.
-  · The helper crashes, is killed, or no picture comes out for 5 s: the next helper with the next encoder and a new file (4 at
-    most); the cut file is mended after the record. No encoder left = the record stops: «Запис перервано. Збережено: …».
-    Said in flight: «Запис продовжується в новому файлі.»; after it «Запис збережено у двох файлах: …». Black box: `record-fallback`.
-  · A helper that is too slow gets fewer pictures (what waits: 180 pictures and 512 MB at most, never over a quarter of the free memory; 10 s after its
-    start 60 pictures and 192 MB); the screen's thread only puts a reference in a line.
-  · No orphan: the station's end of the pipe is its life, and one step longer than 20 s ends it by a guard outside Python.
-    Priority: Windows' ordinary class, below the flying station's. No «program stopped working» window.
-  · Why not a second try inside the station: it helps when an encoder says no, not when native code crashes (a driver's access
-    violation cannot be caught in Python). THE STATION'S FIRST RECORDER STILL RUNS SUCH CODE INSIDE THE STATION (`dvr_own`: NVENC, AMF,
-    Media Foundation; also its trial before REC). `dvr_runtime.OWN_RECORDER = False` puts every record into the helper; not
-    decided, not measured in flight.
-  · Records are not written in parts any more and the code that wrote them is removed; the join (`dvr_join.py`) stays for parts
-    older versions left.
-  · The crash: seen again on Linux with Qt's recorder, 1 of 80 and 1 of 240 runs (0 of 1800 on GitHub's runner). Native stack: the main
-    thread delivers a posted Qt event (`sendPostedEvents` -> `QGuiApplication::notify`) while the station closes after a record.
-    That looks like an object already destroyed; WHICH one is not proven, and it was never seen on Windows.
-  · Found on the way, IN THE STATION'S FIRST RECORDER TOO: 17–24 of 40 recorder objects were destroyed on the recorder's own thread,
-    which Qt forbids (the same kind of fault; not proven to be that crash). `record_threads.py`: both recorders are kept until their
-    threads are gone and are let go on the screen's thread; 0 of 52 now. The encoder itself is
-    freed on the recorder's thread (on the screen's it stopped the picture for 40–60 ms at the end of a record; now under 1 ms).
-  Measured on the owner's PC, 1080p60, real encoders, test folders, 2026-12-25, quiet PC (later the same day with other programs at 40–80 % CPU:
-    hand-over at most 3.7 ms, control beat at most 32 ms, both before and after `record_threads.py`):
-  · A picture's hand-over on the screen's thread: median 0.15 ms, at most 0.7 (the first recorder: the same, at most 0.86).
-  · The first recorder fails -> the spare one: no picture lost, 17 ms between the files = one ordinary step.
-  · The helper crashes or is killed: 19–20 pictures lost, 0.34–0.36 s; all files play. A 4 ms control beat: at most 13.4 ms.
-  · The same with 12 busy processes on the 12 threads: hand-over at most 1.1 ms, control beat at most 18.5 ms, screen step at most
-    48 ms, 0.53 s lost at a kill; the slow helper left out up to half of the pictures.
-  · Memory: the station 273 -> 450 MB during a record, the helper up to 394 MB.
-  · The same access violation inside the station (2.1.53's way) ends it with its controls; in the helper the controls go on.
-  Tests: `test_dvr_spare.py` (a real access violation, kill, hang, no start, the station killed), `tools/check_spare_recorder.py` (the
-  packaged program, in «Windows first-run acceptance» on every PR).
-  NOT verified: the whole station with a camera, a real failure of a driver, a weak PC, an antivirus that holds the helper back.
 - BENCH 2.1.52, three finds (for 2.1.53; checked off screen only, NOT on the station):
   · The small main video (swapped) has its own black backdrop: the big thermal picture showed through its bars (`mainSmallBackdrop`).
   · «камера на зв’язку: виберіть «…»» only when the camera really answered after the loss (`answerAge` = when its answer came, not
@@ -51,29 +12,6 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     Made in a thread of its own, once for both: on the screen's thread a picture took 14 ms (up to 41, the first 252). Measured on
     Windows 2026-12-25, a really minimised window, 1920x1080, REC and the broadcast's queue together: 0.2 ms a picture on
     the screen's thread, no hole in the file (longest gap under 0.2 s); a covered window goes on at 30 a second.
-- THE RECORDING AND THE BROADCAST SHOW WHAT THE OPERATOR SEES (owner 2026-12-24: «запис і трансляція має показувати те, що бачить
-  оператор, приховує тільки системну інформацію»; replaces «what they carry never follows the swap» of 2026-12-16; NOT released, NOT
-  verified on the drone). `RecordComposite.qml` (was inside Main.qml): the big picture and the windows in their places, also after a
-  swap; the picture size never changes. Hidden always: bars, menus, panels, notices, and of a window its frame, buttons and number
-  (`ExtraVideoWindow.recordItem`), of the map its buttons, points panel and notices (`FlightMap.chromeParent`): before, a window's and
-  the map's buttons were recorded while the mouse was over it. Kept: «немає сигналу» / «картинка стоїть» and the dimming.
-  What each mode shows (broadcast / recording):
-  - «Чисте відео»: camera 1's own frames, also after a swap; the broadcast with «Основна + камера 2» also camera 2, as on the screen.
-  - «Відео з OSD» / «Вибрати» without windows: the picture that is big (a camera or a stream) + OSD; the MAP big → camera 1 stays big.
-    On air camera 2 is big only with «Основна + камера 2».
-  - «Усе як на екрані» / «Як на екрані»: everything, also the big picture's wheel zoom, the held target's frame and its zoom
-    window (without its buttons). On air camera 2 is always there (its row in the settings is then not used).
-    THE MAP ON AIR (owner 2026-12-24, asked whether it stays hidden by default: «ні, типово не прихована»; replaces his «так, ховай
-    мапу в трансляції типово» of the same day): shown by default, also on a station updated with no saved choice. «Показувати мапу
-    глядачам» (broadcast option `map`, also while on air) off = hidden, big → camera 1 full size. The recording keeps it.
-  Recording and broadcast with different contents: each gets only its own layers. Before, the viewers of «Відео з OSD» also got the
-  windows and the map while the recording was «Як на екрані».
-  Cost (owner's PC, 1920x1080, tools of the test, 60 asked): 47–48 pictures a second before and after, swapped or not; different
-  contents 30 + 30 asked = 30 + 30 made, 60 + 30 asked = 39 + 30 (before 48, but one wrong picture for both).
-  The screen itself draws 86 times a second then (100 with the recording alone): not below the video.
-  Another monitor: camera 1 moved out stays full size with the OSD (FrameMirror into an output of the composite; the whole picture,
-  without that window's zoom and target frame); other windows moved out are not in it.
-  The flight controller's own OSD may show coordinates if set so there: the station cannot take them out of the picture.
 - EACH CAMERA KEEPS ITS OWN «АВТО»'S LIMITS (owner 2026-12-25: «не має бути Авто 1 спільне для двох камер, тоді для чого взагалі
   обирати авто 2 для другої камери?»; for 2.1.54, NOTHING of it verified on the drone). Replaces «ONE CHANNEL FOR TWO CAMERAS» of
   2026-12-24 (`th_split`: «Авто»'s rate was both pictures and the spares, the small camera at most ¼), which 2.1.52 and 2.1.53 have.
@@ -265,73 +203,6 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   `<main> — <device>.mp4`, broadcast = its window composited (RecordComposite.qml). Capture only on the main video (B).
   E3822A CPU: PiP ~97 % busy (thermal 13–18 fps) → stream+DIVP ~92 % (thermal 22–25 fps); rest = uvcvideo's
   uncached copy (linux-uvc-cached-urbs.patch, NOT hardware-tested).
-- ZOOM WINDOW HELD STILL (owner 2026-12-17, 2.1.35 «проблема змазування це тремтіння картинки в вікні зуму, потрібна
-  стабілізація»; NOT released, NOT verified on the drone). zoom_steady.py on the tracker thread (≈2–4 ms a frame): the
-  ground's motion around the cut from the frame's full-res luma (phase correlation, then Lucas–Kanade similarity: shift +
-  roll + scale to ≈0.05 px), the cut carried with the ground, pulled to the tracker's point slowly for small offsets and
-  fast for big ones (+ target drift feed-forward), roll/scale relax back to level; frozen + dimmed when the target leaves
-  the picture. The window gets the very QVideoFrame on screen and its pose in one GUI step (zone_tracker._zoom_show,
-  zoomChanged) — hidden VideoOutput + ShaderEffectSource of a region + PictureEffect `spin` (counter-roll in the shader);
-  falls back to the 2.1.35 cut when no pose (stale 0.5 s, point mode, camera tracker). Image only (FC attitude: MSP every
-  3.5 s, useless). tools/target_bench (README_UA.md): window shake 7.5 → 2.6 px/refresh, roll 0.29 → 0.08°; vibration
-  scene 13.6 → 2.4 px, 1.15 → 0.07°; real GPU window (zoom_window_live.py) vibration 4.75 → 1.48 px. Weak: very dark
-  noisy frame (6.1 → 8.5 px). Test day: hover, vibration, banking — the zoom window still, no stale jumps.
-- TARGET LOCK V2 (owner 2026-12-17, 2.1.34 «захват погано тримає ціль, картинка в області зуму ривчата і не чітка»,
-  his options Б+В+Г; NOT released, NOT verified on the drone). Measured on tools/target_bench (README_UA.md: made-up
-  flights over real frames with the true place known, 48 scenes; real clips without truth). RESULT, 2.1.34 → new: on
-  target (≤1 % of the width) 57 → 78 %, lost 41 → 24 %, error 1.03 → 0.59 %, zoom-window shake 4.4 → 1.7 % of its width a
-  refresh (camera-led 2.1.34, its tracking taken as perfect: 12.1 %, yaw 21 % on target); still weak: roll ±20° (51 %
-  lost), a very dark noisy picture (91 %). Real clips: lost 54 → 46 % (fast FPV: the target really leaves the frame),
-  shake 2.1 → 1.4 %; the owner's dark-room recording 2.4 → 0.3 %. Б: the STATION follows the
-  target on every decoded frame of the big view; the camera is neither armed nor locked while frames reach the station
-  (zone_tracker.can_track: a frame within FRAMES_STALE_S 1 s) — frees ~50 % of the camera's CPU (tracker-cpu-2.1.26);
-  the camera's tracker only as the fallback (no frames: lock at the held place; frames back: station takes over, camera
-  `off`). Gyro prior NOT built: the station gets FC attitude by MSP once per 3.5 s (msp_runtime POLL_LIVE), MAVLink
-  ATTITUDE ≤10 Hz with an unknown delay vs the video; the per-frame motion of the target's surroundings already does it
-  (yaw 120°/s scene: 97 % on target). Г: the player tells zone_tracker which frame goes on the screen
-  (low_latency_player._tell_tracker → zone_tracker.displayed, just before setVideoFrame); the frame on the video and the
-  zoom window take THAT frame's place (Places: exact / between skipped frames / ahead ≤ AHEAD_S 50 ms while the tracker
-  is still at it); before, the window took the newest place found, one frame ahead of the picture (shake 12.8 % of the
-  window per refresh → 2.2 %). Sharp: the cut is copied at the video's own pixels (copySize) and enlarged by
-  PictureEffect (Catmull-Rom + CAS as «Чіткість відео»), not a bilinear ×3 copy. zone_tracker: carried by sure
-  surroundings RETAKE_AFTER 4 frames while the patch still half matches (≥ RETAKE_SCORE 0.4) within RETAKE_NEAR 2 working
-  px of them = the target turned/grew: the patch takes its look there (before: «lost» after 45 frames on a roll or coming
-  closer). В: VitTrack (OpenCV zoo, ONNX Runtime DirectML, 3 ms GPU / 3.6 ms CPU) measured and NOT shipped: alone 35 %
-  on target / 57 % lost / jitter 10.5 % vs template 68 / 38 / 3.8 (dark-room recording jitter 10 % vs 0.2 %); as the
-  template's helper where it is lost: identical to the template on all 48 scenes; ~25 MB of onnxruntime for nothing.
-  Kept in tools/target_bench/neural_tracker.py for the owner's flight recordings (option А). Not done: aiming on the
-  displayed frame (the tracker starts on the next decoded one, 10–30 ms newer: holding decoded frames could starve the
-  hardware decoder). Test day: capture in hover, sharp yaw, roll, approach; the zoom window steady and sharp, ⚙ line
-  «ціль веде станція»; camera CPU with the capture on ≈ off.
-- ZOOM WINDOW WITH THE CAPTURE (owner 2026-12-16 «при виборі цілі вікно зуму не з'явилося», his choice «Разом із
-  захватом»; NOT released, NOT verified on hardware): TargetZoom.qml in the flight screen (and the detached main window)
-  opens with every capture (right click or the channel-9 switch) and closes with the release; no toggle, no «Зона»
-  trigger/settings/ZoneNotice. A ShaderEffectSource of the main VideoOutput (the decoded frame's own pixels on the GPU,
-  the item's own wheel zoom/effect left out, «Антитуман»/«Чіткість» put on again) cropped around zoneTracker.shown:
-  follows the target in «Стежити», stays on the point in «Точка». ×3 default, wheel over it ×2…×8 (targetLook.zoom,
-  remembered). Corner `auto`: the top corner opposite cameraPip.corner first, then the least covered one (thermal ×100,
-  the target, OSD «osd-» tiles, flight bar/side panel/tool buttons/extra windows), re-checked every 1 s with hysteresis;
-  a left drag → nearest corner kept (targetLook.zoomCorner) unless the thermal picture is moved under it. Right click
-  on it = release (camera_zone.click). In the recording and the broadcast only «як на екрані» since 2026-12-24
-  (RecordComposite.qml). Test: test_target_zoom_qml.py.
-- CAPTURE REDESIGN (owner 2026-12-16; NOT released, NOT verified on hardware; station PR + firmware PR #58, the
-  coordinator pins the new Uhiles): «Зона» removed from the station (window, notice, Z key, settings, autozoom; the
-  firmware's PiP window code stays, the station turns it off if found on). Mouse: left = nothing (wheel zoom and drag
-  stay), right = capture / release. Channel-9 switch wins: middle = capture at the centre, up = release, down = mouse
-  (ControllerActions.mouseMayCapture; no radio = mouse). Setting «Що робить захват» (target-look.json `mode`):
-  «Стежити за ціллю» (camera tracker + ROI on it) / «Точка на екрані» (fixed frame, no tracker, ROI there); OSD word
-  «Ціль»/«Точка». ROI cause: the encoder refused rects reaching the partial last CTU row (720 not 32-aligned) — fixed
-  in firmware; new `pt=1&x&y` place query (older firmware 400 → the station stops sending it). Test day: ROI on the
-  drone (status roiOn true), both modes, switch vs mouse.
-- CAPTURE WITHOUT ROI (owner E3822A 2026-12-16, 2.1.29 «захват робить перешкоди в районі цілі і не виводить
-  зображення»): the stream recorded on the camera (Waybeam record/start into a 64 MB tmpfs), same scene, «Точка» in the
-  middle. Any ROI QP change (-2…-6) at 100 kbit/s 10 fps, 1.3 and 3.7 Mbit/s 30 fps: the 256×256 box got 2–5× more
-  grain flickering frame to frame (the IMX335's noise indoors, gain 3.6×, 3DNR off) and the rest of the frame stopped
-  updating (frame-to-frame change 1.1 → 0.03 at 1.3 Mbit/s): SigmaStar's rate control pays for the box by raising the
-  whole frame's QP ~1:1 (Waybeam HISTORY roiQp). Fix: no ROI for the capture. Station: never sends `pt`, a camera with
-  roi≠0 saved gets `roi=0` once (with enabled=0&swap=0); ⚙ info lines about «якість у рамці» gone. Firmware: capture QP
-  change UH_ZONE_CAP_ROI_QP 0, default roi 0. Verified after (roi=0 on E3822A): frame on = frame off (box grain 0.37 vs
-  0.36, rest updates). Shared notes capture-roi-before-after.png.
 - FASTER PICTURE AFTER A POWER CYCLE (owner's drone 2026-12-10, 2.1.12: picture 9 s after the camera answered; version
   2.1.13; NOT verified on hardware): the station's agent session stood 20 s after the camera died, so every full-frame
   ask waited for the gone agent (no SSH fallback); the agent came back only ≈7 s later. Now camera_outgoing.set_command
@@ -443,32 +314,6 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   (older image: «…ця прошивка камери не робить — оновіть Uhiles»); the remote's channel 10 goes the same way. e2e
   10d++. Test day: grey picture at «Ніч», colour back at «День». Changelog line: ««Ніч» справді робить картинку
   чорно-білою (прошивка Uhiles 0.2.13); станція пише лише те, що камера підтвердила.»
-- CAMERA MICROPHONE SOUND (owner 2026-12-09: mandatory; NOT released, goes into 2.1.0; NOT verified on hardware): Uhiles
-  (firmware PR #19 → image v0.2.8) has Waybeam send Opus ≈24 kbit/s (FEC, complexity 3) as RTP type 98 in the video's own
-  stream (outgoing.audioPort 0: same port, so IPv6/WireGuard/NAT as the video). rtp_relay hands type 98 to camera_audio
-  (never to the video's figures/FEC/gate; the agent makes no spares for it); decoded with PyAV, played at once
-  (≤40 ms reorder, ≤120 ms queued), muted/volume in camera-audio.json. Flight screen: tile «sound» on the left panel
-  (only once the camera sent sound; click/M = on/off, ⚙ = AudioPanel: loudness + meter), «Обладнання» line «Звук».
-  DVR: AAC in the same file, silence wherever no sound (Qt's recorder waits for every input). Broadcast: ffmpeg's 2nd
-  input over local TCP (s16le, narrow ffmpeg now has demuxer pcm_s16le; an older ffmpeg = the old silent RTMP track),
-  sound paced by the pictures sent. Muting is for the speakers only. Virtual camera: tone.opus (build_tone.py), e2e 10c+.
-  Test day: is a microphone soldered on the owner's board, CPU of Opus on the SSC30KQ, lip sync. Changelog line (add with
-  the version bump): «Звук з мікрофона камери: чути на ПК (M — увімкнути/вимкнути, гучність біля значка звуку), він
-  є в записі польоту й у трансляції.»
-- CAMERA SOUND HISS (owner on 2.1.31, 2026-12-16: «звук є, але дуже фонить», meter full green at 0 %): measured on
-  E3822A (raw RTP Opus caught on the camera): a steady broadband hiss −19 dBFS RMS (70 Hz…2 kHz, a 430 Hz hump, no
-  50/100 Hz hum, no DC, 48 kHz mono as expected), Waybeam's audio.volume 80 = +12 dB digital, mi_ai VQE off and
-  impossible (no libAPC_LINUX.so in OpenIPC/our image; camera CPU 85–98 %). Station: camera_audio.NoiseCleaner (STFT
-  20/10 ms, 60–140 Hz high-pass, learnt noise floor, ≤18 dB down) before speakers/DVR/broadcast: hiss −19 → −32.6
-  dBFS, voice 9 dB above it kept within 2 dB, ≈1 % CPU, +10 ms. Meter = RMS of the cleaned sound (was the peak:
-  −10 dBFS for the hiss), «перевантаження» when the raw input clips. Firmware: audio.volume 67 (0 dB, +12 dB headroom
-  for motors). Electrical vs acoustic NOT told apart (needs the owner: battery vs bench power, motors off).
-- CAMERA SOUND GAIN (owner 2026-12-17: «в звук додай підсилення, бо тихо чути»; NOT released, NOT heard on hardware):
-  camera_audio.SoundGain in the decode thread, after NoiseCleaner, before speakers/DVR/broadcast. «Авто» (default):
-  real sound (> learnt floor +6 dB and > −55 dBFS) brought to −20 dBFS RMS, 0…+24 dB, down 30 dB/s, up 6 dB/s; the
-  noise between sounds not raised (gate, 0.3 s hold); by hand 0…+24 dB. Limiter: 2 ms look-ahead, peak ≤ −1 dBFS.
-  ≈0.4 % CPU, +2 ms. Saved in camera-audio.json (gainAuto, gainDb); «Авто» off starts from what it found. Window:
-  «Звук з камери» → «Підсилення» (slider + «Авто»); the meter is after the gain. Owner checks by ear.
 - PRESETS + «АВТО» ON THE CAMERA (owner 2026-12-09, roadmap items 5 and 6, «1 А, 2 Б, 3 А»; NOT released, NOT
   verified on hardware): the agent (src/agent/uhagent.c, vp_*) keeps the station's table (agent type 5: text «id=…,
   lim=minK maxK minF maxF delay reaction, <key>=WxH fps kbps»; /etc/uhpresets.conf, written whole) and takes the
@@ -514,110 +359,6 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   2 «Мінімум» = 100 · 10, 3 = 512. e2e 10d+++. Test day: 100 kbit/s in motion on the SSC30KQ, max_qp live there. Changelog line: «Пресет
   «0,5 Мбіт/с» і найнижчий бітрейт «Авто» тепер справжні: камера з прошивкою Uhiles 0.2.11 шле стільки, скільки
   вибрано (раніше не менше 1 Мбіт/с).»
-- «ЗОНА» НА КАМЕРІ (owner 2026-12-10; NOT released, NOT verified on hardware): the camera crops the zone from the
-  sensor (IMX335 field 2592 px) with VPE port1 and lays it as a window INTO the main video before encoding (MI_RGN
-  handle 8, RGB565; encoder ROI index 7, QP −6): one stream, the zone is in the recording and the broadcast. Firmware
-  PR fpv-uhyliant-firmware#33 (uh_zone, GET /api/v1/zone + UDP 127.0.0.1:5771 for the agent's fast path later; image
-  v0.2.14, to pin). Station camera_zone.CameraZone (cameraZone): polls /api/v1/zone, the «Зона» tile switches the
-  camera's window, its ⚙ = zonePopup (on/off, ×2–8, size 15–50 %, corners; dragged in «Розставити OSD»:
-  CameraZoneFrame → place=free; «Поміняти місцями» = the zone full screen, capped at the sensor's own detail ≈2×);
-  zone_tracker follows the right-clicked ground and the target goes with its speed (≤5×/s through the agent's
-  bridge, sent 0.12 s ahead; the camera extrapolates ≤0.3 s); the camera moves the window aside from the target and the
-  USB picture by itself; USB first: «usb-swap»/«usb-priority»/no overlay → the station's own zone window opens by itself
-  (extra_windows.zone_elsewhere; an image without the zone = as before). Tracker never matches inside the camera's
-  window (mask). e2e 10d++++. BLACK WINDOW on the owner's drone (2026-12-10, 2.1.9 + 0.2.14; fixed in firmware PR
-  fpv-uhyliant-firmware#41 → image v0.2.16, to pin; NOT verified on hardware): port1 frames were read by MI_SYS_Mmap per
-  plane, the kernel refused every chroma map (logread «MI_SYS_IMPL_Mmap») → nothing drawn; the RGN canvas was taken and
-  not given back on that path, then quick resizes → CPU MMU faults (ClientId 0x70) and Waybeam died (not restarted).
-  Now uh_zone_planes reads through GetBuf's own mapping (pVirAddr), canvas always given back, 2 s without a picture =
-  window off «no-picture» → the station's own zone window (camera_zone PROBLEMS); status pics/picErr. uh_pip's tap had
-  the same mapping. Same PR: a new window size is made only after it stood 0.6 s; uhwbwatch (S96) starts a dead Waybeam again (1, 2, 5, then every 10 s, logged); the station's «Зв’язок» says «чекаю, чи камера запустить його знову», after 20 s «…вимкніть і ввімкніть живлення камери» (link_doctor SERVICE_DOWN_LONG_S). Agent type 6 DONE (2.1.14, NOT verified on hardware):
-  the target every tracked frame (x, y, vx, vy, flags off; its own sequence, never the controls') → the agent passes it
-  at once to uh_zone's UDP 127.0.0.1:5771 (zone= in its config, default the encoder's host); status metrics line
-  «uh_zone_fast <fwd> <old>» = camera_zone uses it (first target after a pick still via the bridge for the state), else
-  the bridge ≤5×/s. e2e 10d+++++ measures before/after. Firmware: no change; the image's uhagent to bump later. Test day: the detail at 4–8×, CPU/MMA with the USB picture too.
-  Changelog line: «Зона тепер у самому відео: камера вирізає вибране місце з повної роздільності сенсора й кладе його
-  вікном у той самий потік (видно в записі й трансляції); збільшення, розмір, кут і «Поміняти місцями» — у ⚙ плитки
-  «Зона».»
-- ONE ZONE WINDOW, ONLY A TARGET, 4 CORNERS (owner 2026-12-10, 2.1.12 + 0.2.16: «вікна призумлювання 2, потрібно
-  залишити 1, яке з камери … щоб воно не гуляло по екрану … прибрати щілинки», then 7 decisions; version 2.1.13; NOT
-  verified on hardware): the station's own zone window is GONE (zone_elsewhere / setZone / tracker-in-window / overview /
-  «no-picture» stand-in removed; the zone is no extraWindows source); a camera that cannot show it (older image, USB
-  first, no-picture) → camera_zone mode «problem», the zone ⚙ says why, video untouched. The zone shows ONLY a target:
-  right click (cameraZone.aim, nothing while the tile has it off) → hasTarget, the tracker starts (trackingChanged), the
-  window opens; tracker lost ≥ LOST_GRACE_S 0.8 s / right click on the window / Esc → clearTarget (off=1); enabling sends
-  off=1 too (no stale target). Target under the window: zone_tracker coasts with its speed (COAST_MAX 150 frames), brackets
-  keep marking it. Size 20–50 %, zoom ×2–×6, corners only (older camera values corrected once, free → nearest corner).
-  Wheel over the window = zoomBy, remote: «zone» switch + «zoneZoom» axis (controller_actions AXES). «Зона» tile in the
-  side panel's bottom group (sideZone). Firmware PR fpv-uhyliant-firmware#42 → image v0.2.17 (to pin): never moves aside,
-  corners flush, no frame, size/zoom clamped, free → nearest corner. CameraZoneFrame: drag → nearest corner. Virtual camera
-  Zone follows 0.2.17. Render: shared notes zone-flush-before-after.png.
-  SHARP WINDOW (owner «чітке не замазане»): bench (shared notes zone_sharp_bench.py, real FPV clips, x265 like the
-  camera): the window's ROI is what matters — 2 Mbit/s: no ROI VMAF 64, −6 93, −10 98 but the rest of the frame
-  68 → 56 → 37; so −6 stays. RGB565 costs ≈1 VMAF. Firmware #42: window drawn every stream frame (≤60), Bayer
-  dither in RGB565, status roiOn; ⚙ info says «кодер не дав вікну більше бітів» / «без нових деталей» above native.
-  Test day: roiOn on the SSC30KQ (if false the smear is that), the window at 1 Mbit/s.
-- TARGET LOCK FIXED (owner's recording 2026-12-10 «ремонтуй захват правою кнопкою»: dark room, one lamp, drone held
-  by hand; the zone slid off the clicked box onto the plain lit wall, 14 % of frames on target; NOT released, NOT verified
-  on hardware): zone_tracker matches band-passed texture (_bandpass, the lamp's slope out), finds the target's 96 px
-  surroundings first (half size) and matches the patch only near where they put it; unsure = carried by them, nothing
-  learnt; the patch learns only where its look at the click still matches («template drift»); under the window only the
-  surroundings; out of the frame = lost. Replay of the recording: 14 % → 97 % of frames within 8 px.
-  Same PR, owner 2026-12-11 rules: capture with the LEFT button (right click on the video does nothing); left click on
-  another object = new capture, on the held one (≤3 % of the width, RELEASE_RADIUS) or on the zone window or Esc =
-  release; lost inside the frame = amber «шукаю…» with NO time-out; out of the frame (tracker.outside) = «ціль за кадром»
-  OUT_S 2 s, back = taken up again, else released; a click on plain ground still captures nothing (LOST_GRACE_S). Box
-  (ZoneBrackets): thin corners only, 1.5 px, 60 %, faint dark edge, arms max(4, 15 %), FIXED size = 1 × 1 m at 40 m
-  through lensHfovDeg 120 (0.72 % of the width ≈ 14 px at 1920), min 12 px, × the main video's wheel zoom; state label
-  beside it. The zone's «Поміняти місцями» removed (camera_zone sends swap=0 once to a camera that kept it). Changelog
-  lines (given to the coordinator for 2.1.16): «Захват цілі тепер лівою кнопкою: клік на об’єкт — станція тримає його,
-  поки ви не клікнете на нього ще раз (або Esc); клік на інший об’єкт — захоплює його. Ціль загубилась у кадрі — станція
-  шукає її скільки треба («шукаю…»); вийшла з кадру — 2 с «ціль за кадром», потім відпускається.»; «Рамка цілі маленька й
-  ледь помітна: лише тонкі кутики розміром як ящик 1×1 м з 40 м, не заважає дивитись.»; «Захват тримає ціль і в темному
-  приміщенні з лампою, і коли дрон смикається: рамка більше не з’їжджає на освітлену стіну.»; «У вікні зони прибрано
-  кнопку «Поміняти місцями».»
-- TARGET LOCK FROM THE RADIO (owner 2026-12-15, ONE channel, 3-position switch; NOT verified on hardware): controller_actions
-  action «target» («Пульт», channel found by itself from the movement). Owner's words «середина захопити, вверх вимкнути»:
-  MIDDLE = capture what is under the screen centre (VideoZoom.pickCentre = a click there, zoom/pan counted, pickEnabled
-  rules) on ENTERING it (edge, target_steps); UP = release; DOWN = neutral, changes nothing. The zoom window follows
-  «Показувати зону при захваті», not the switch. A flight starting with the switch in the middle captures nothing.
-  Tile «Захват цілі»: tiny position word + hint (targetPosition).
-  Changelog: «Захват цілі з пульта: один трипозиційний тумблер — посередині захоплює те, що під прицілом, вгору
-  відпускає ціль, вниз нічого не міняє; канал станція знаходить сама.»
-- «ЗАХВАТ ЦІЛІ» TILE + ⚙ (owner 2026-12-11 «додай кнопку для вмикання функції, налаштування форми захвату та розміру»;
-  NOT released, goes with 2.1.16; NOT verified on hardware): target_look.TargetLook («targetLook», ACCOUNT_DATA/
-  target-look.json, station-wide): enabled (tile «Захват цілі» under «Зона», key T; off = Main/PrimaryVideoWindow
-  pickEnabled false, a held target released via released → camera_zone.clearTarget), shape corners (default) / frame /
-  circle / cross / dot (TargetMark.qml, used by ZoneBrackets and the ⚙ preview), size in «ящик N м з 40 м» (0.25–8,
-  presets 0,5/1/2/4, default 1; side = N/2/40/tan(60°) of the width, ≥12 px), opacity 20–100 % (60). ⚙ = targetPopup in
-  StreamsSidebar, NO preview (owner «живий перегляд не потрібно»: changes show on the video), «Як із заводу». Changelog
-  line in 2.1.16.
-  ONE TILE (owner 2026-12-11; NOT released, goes with 2.1.17; NOT verified on hardware): the «Зона» tile and zonePopup
-  are GONE; targetPopup holds «Показувати зону (збільшення) при захваті» (target_look.zone, default on, Z, the remote's
-  «zone» switch; off = camera_zone.setZoneWanted(False): the target is tracked here, only the mark (markOnly), the
-  camera's zone switched off and sent no target), the zone's Авто/zoom/size/corner, then the mark: shape, colour
-  (target_look.colour green default / white / yellow / cyan / red), size as a slider only, opacity; no «Як із заводу».
-  «Біля прицілу не захоплює»: a click within the old RELEASE_RADIUS 3 % of the width (4× the 14-px mark) of the held
-  target released it and captured nothing; now only a click on the mark (max(1 %, sideFraction)) releases, and a click
-  on a searched («шукаю…») target captures anew. QML passes a centre click (checked with the reticle/horizon shown).
-- «ЗОНА» СТЕЖИТЬ ЗА ЗЕМЛЕЮ (owner 2026-12-07; NOT released, NOT verified on hardware): zone_tracker.py follows the
-  right-clicked ground in the main video (gray 320 px wide, a 40 px patch, FFT normalised correlation near the
-  predicted spot, the patch learns slowly while sure; ≈1.3 ms a frame, own thread, fed by the primary
-  LowLatencyPlayer only while the zone window is open; numpy added to requirements). Point leaves the frame / poor
-  match → the zone stands on the last good spot, «ціль втрачено», looked for over the whole frame every 3rd frame
-  (found again only when ≥0.85 sure). Corner marks └ ┘ ┌ ┐ on the main video (ZoneBrackets.qml, also the second-display
-  main and the setup photo; fit/fill via contentRect, the main wheel zoom applied) lie on zoneTracker.shown, which
-  the zone window publishes from its own zoom (no lag); amber when lost. Full-screen zone: a small overview of the
-  whole frame bottom-right with the zone's rectangle. Test day: real flight footage, CPU on a weak laptop, plain fields/water.
-  NO SHAKING WHILE HOVERING (owner 2026-12-08, his recording: the hanging drone sways up to 13 working px a frame
-  at «Авто» 10 fps, the zone shook and slid along a door edge by tens of px; NOT released, NOT verified on hardware):
-  the zone's cut is the place found in the very frame it shows (places kept by frame time; FrameMirror.mirrored →
-  zoneTracker.showFrame; the old 30 Hz notify throttle could drop the last place); SteadyPoint follows the found point
-  exactly and holds only within ~3× the match's own error (from the NCC peak: ERROR_K·√((1−score)/curvature) across,
-  along = how far the match slides with the same score; ≥16 px = a plain edge, nothing taken along it; among equal
-  matches the nearest one wins); the patch learns at the zone's place along an edge. Replay of the recording (points
-  without the station OSD): horizontal jerk in the zone 42–46 → 1–3 screen px. Picture: shared notes
-  zone-steady-before-after.jpg. Test day: the zone on the owner's drone hovering and in flight.
 - PHOTO FROM THE CAMERA IN PLACE OF THE LAST FRAME (owner 2026-12-09; NOT released, goes with 2.1.0; NOT verified on
   hardware): the only place the station keeps a frame is link_monitor's last frame at a video loss. Now the video frame
   shows at once, then camera_photo asks Waybeam's /api/v1/snapshot.jpg (MJPEG channel on the video's VPE port, encodes
@@ -643,23 +384,6 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   «Б»): record, streams, own password, last presets, addresses, FC port, windows (devices.deviceForgotten → forget()
   in each store); found again it is a new record (it takes the id written on the camera; unknown password →
   «Перепрошийте її»).
-- Трансляція відео: окрема вкладка «Трансляція» в налаштуваннях станції; вибір — чисте відео / відео з OSD /
-  усе як на екрані, розмір, кадри, бітрейт; будь-яка адреса (rtsp/rtsps/rtmp/rtmps/srt, логін в адресі)
-  у сховищі Windows; без другого підключення до камери; повтор кожні 5 с; втрата сигналу з дрона
-  не обриває ефір (заставка «Немає сигналу з дрона»); бітрейт сам знижується/повертається;
-  Windows не засинає під час ефіру. Резервний сервер не потрібен (рішення власника). Лишилося: перевірити
-  на реальному сервері, YouTube/Facebook і SRT.
-- TARGET TRACKER ON THE CAMERA (owner 2026-12-15; station #633 + firmware #52; NOT verified on the drone): at a capture
-  (click, or the radio's middle position) the station sends only the point and the age of the frame the pilot saw
-  (type 6 with a 6th value: `lock=1&x&y&age`, age = LEAD_S + rtt/2); while «Захват цілі» is on it sends `arm=1` every
-  1 s (the camera keeps 16 grey frames, so the capture lands on the frame the pilot clicked and is fast-forwarded).
-  The camera's uh_zone thread runs uh_track_core (a port of zone_tracker.ZoneTracker, same constants and rules) on
-  324-px grey frames of VPE port1 (window on: port1 alternates the whole field / the window's crop, frames told apart by
-  8×8 signatures); 10 % CPU token budget; out of the frame 2 s = released on the camera too; `/etc/uhtrack-off`. Each
-  tracked frame → `trk s x y q n` → agent → type 0x86 to the pilot's station → camera_zone: the box, «шукаю…»,
-  «ціль за кадром» follow the camera; the PC tracker keeps running beside it and leads when the camera refuses (plain
-  ground, USB picture took port1) or is silent > 1 s (CAM_STALE_S). Agent metric `uh_zone_fast fwd old trk` (3rd number =
-  capability). Zone ⚙ info: «ціль веде камера (процесор N %)». Status JSON `trk {s,x,y,q,cpu,fps,m,e}`.
 - CAMERA 2 IN STEP (owner 2026-12-17 «відео з юсб камери відстає», «мета, щоб вони працювали одночасно»): FFmpeg's
   parser held every frame until the next one began (measured: 35.7 ms at 30 fps, 42.4 ms at 25 fps). frame_flush adds an
   access unit delimiter (ts + 1) after each frame on the loopback copy and maps FFmpeg's times back to the camera's;
@@ -695,7 +419,6 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   «Авто» tuning.
   NOT verified on the drone.
 
-- Bench 2.1.32 fix (2026-12-16): the PC sound output is opened at the flight's start (relay attach), muted or not, in its own thread; unmute opens nothing (first unmute had stood the station 1,1 s). Not verified on hardware.
 - FIRST FLIGHT AFTER A CAMERA RESTART (bench 2.1.33, 2026-12-17, E3822A): (1) camera 2 «немає сигналу · відновлюю» all
   flight while its packets came: the window's retry for camera 2 never re-opened the player (extra_windows.reconnect
   returned False → the QML Timer only restarted itself), and the SDP kept one name for every loopback port, so a new
@@ -712,147 +435,4 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   station camera whose video arrives becomes the home camera (kept while its video arrives, paused counts); its agent starts
   status only, pauses the video and writes /etc/uhagent.boot. Firmware unchanged: «paused from boot» would break other
   stations and the first picture. Two cameras streaming at once: only one is paused (one agent at a time).
-
-## Recording with sound on Windows = MP4 (2026-12-19)
-
-Default recording is MKV (#781), but on Windows Qt's H.264 encoder (h264_mf, Media Foundation) gives the Matroska muxer frames
-with going-back time stamps once a sound track is mixed in («non monotonically increasing dts», file silent/broken; the
-Windows CI test `test_the_cameras_sound_goes_into_the_recording` failed on it, also reproduced locally). The same frames in MP4
-are fine. So `dvr_runtime.container_options`: Windows + MKV + sound on = the file is recorded as MP4; sound off or other
-systems keep MKV. Cost: on Windows a recording with sound is again an MP4 (does not open after a power loss). NOT verified on
-the drone/hardware. Own fix later: a different encoder or muxing the audio separately.
-
-## The station's own recorder: one file that opens after a crash (owner 2026-12-24, built, ON; NOT flown)
-
-**What it is.** The flight record is written by the station itself (`dvr_own.py`), not by Qt: ONE file under its final name from
-the first second, that opens after a hard crash or a power cut; nothing is joined. The fallback since 2.1.54 is the spare recorder
-in a process of its own (first entry of this file), no longer Qt's recorder in parts. Switch: `dvr_runtime.OWN_RECORDER`.
-- **The file** (`crash_mp4.py`): FFmpeg's `hybrid_fragmented` MP4 (PyAV, already shipped). While written: a row of 0.5 s
-  fragments, each with its own index; closed properly it gets an ordinary index and is an ordinary MP4. The bytes go to a
-  disk thread and are forced onto the disk every second. A plain fragmented MP4 was tried and not taken: a cleanly closed file
-  stays fragmented for ever and its length in Windows is a fragment short.
-- **After a crash** the file plays and seeks as it is, but Windows' engine shows no length, and zeroes at the end (a power
-  cut) make that engine stop. So 8 s after the next start its whole packets are copied into an ordinary MP4 of the same name
-  and time (`crash_mp4.mend`, in the join's queue, never while recording; nothing encoded again; the cut file stays until the new one is checked): «Запис, що
-  обірвався, збережено: …». Found by the kept place of the `mdat` box, so also in the spare folders.
-  A power cut can also end the file inside a fragment's index: FFmpeg then refuses the WHOLE file until the station has mended
-  it (`readable_end` leaves the broken index out). A killed process does not do that: an index is written in one piece.
-- **The encoder** (`own_encoder.py`): `h264_nvenc`, `h264_amf`, `h264_qsv`, `h264_mf`, the first that passes a real trial at
-  the record's size: 1.5 times faster than the pictures come, times and order kept, no B-frames, the result decodes back to the
-  same pictures. Tried in the background when the video appears (0.2–0.5 s), before REC. One that took the station down in its
-  trial is not tried again (`recorder-encoders.json`). libx264 (GPL) is used only off Windows (tests).
-- **Threads.** The screen's thread puts a reference in a line; one thread converts, encodes and packs, one writes the disk. The
-  line holds at most 90 pictures and 256 MB.
-- **When the encoder dies, hangs (3 s) or does not keep up** (the line is full): everything not in the file goes, in order, to
-  the spare recorder (up to 2.1.53: Qt's, in parts); the file gets its end. No question; the line after the flight: «Запис збережено у двох файлах: …»; the
-  black box: `record-fallback`. Nothing written yet = one file, the spare recorder's. A full or dead disk = the spare folder, as before.
-- Another picture size in flight is scaled to the first one's. Sound: AAC on the record's clock.
-- **Frame times:** `time.monotonic()` steps 15.6 ms on Windows with Python 3.11, so 2.1.50 and older rounded the pictures' times
-  to that. Now a fine clock on the same base (`FineClock`): 16.4–17.0 ms between pictures at 60 fps.
-- The thermal file uses the same writer (its H.265 as it comes).
-
-**Measured** (owner's PC, 2026-12-24, release libraries: Python 3.11, PySide6 6.8.3, PyAV 18.1.1; the method of «Record in parts»;
-1080p with sound, 40 s each, the installed 2.1.50 station open beside it):
-
-| | own, NVENC 60 | own, AMD 60 | own, Windows' 60 | **Qt (2.1.50) 60** | own, NVENC 30 | **Qt 30** |
-|---|---|---|---|---|---|---|
-| CPU, % of one core | 28 | 34 | 109 | **119** | 16 | **59** |
-| Memory, MB | 249 | 153 | 447 | **406** | 249 | **409** |
-| Stall at REC, ms | 8 | 8 | 10 | **33** | 10 | **30** |
-| Longest stall after, ms | 10 | 13 | 9 | **12** | 14 | **13** |
-| Stalls over 20 ms / dropped frames | 0 / 0 | 0 / 0 | 0 / 0 | **0 / 0** | 0 / 0 | **0 / 0** |
-| Taken / in the file | 2400 / 2400 | 2400 / 2400 | 2400 / 2400 | **2394 / 2392** | 1199 / 1199 | **1198 / 1198** |
-| Picture, mean / worst dB | 48.7 / 38.7 | 51.9 / 39.7 | 45.3 / 38.1 | **42.7 / 41.9** | — | — |
-| Mbit/s | 5.6 | 11.6 | 6.2 | **10.1** | 5.2 | **5.1** |
-
-(The CPU includes the test's own source, about 9 %.)
-- **Hard kill** at 1080p60: 3 s: 0.48 s lost, 7 s: 0.40, 12 s: 0.27 (NVENC), 5 s: 0.42 (Windows' encoder); every picture up to
-  there once, at its time. A power cut adds up to a second (the forced writes): about 1.5–2 s, by design, not measured.
-- **Failures** at 1080p60 (30 for the first): encoder dies, hangs, is slow, never opens: no picture lost or doubled
-  (210/210, 419/419, 479/479, 418/418), sound in step within a few ms; ONE stall of 33–43 ms (53 at 60 fps) when Qt's encoder is
-  made in flight, 0–3 display frames; memory up to 810 MB for a moment.
-- Length: 85 s at 60 fps: 5099 / 5099, memory 250 → 256 MB. A 40 min file at 60 fps (144 000 pictures, 882 MB, made of repeated
-  packets): closed in 0.04 s, mended after a cut in 6 s.
-- Windows' media engine: right length, exact seeks, sound (a finished file and a mended one).
-
-**Tests:** `test_dvr_own.py` (real encoder: kill, cuts and zeroes, dying/slow/hanging encoder, full disk, formats, thermal file),
-`test_dvr_recording_qt.py` (both recorders).
-**NOT proven:** a real flight; a real power cut; the camera's picture with the whole station running; Intel's encoder (none here:
-its trial simply fails); a real record longer than 85 s; the players by eye and ear. Ground check: `testing.md`.
-
-## Record in parts: parts while flying, ONE file after the flight (owner 2026-12-23; the fallback in 2.1.52–2.1.53; NOT WRITTEN since 2.1.54)
-
-**Decision.** The owner chose option «1» of three: parts while flying, JOINED into one file after the flight. Right after
-that he asked for the simplest thing, his words: «можна так зробити, щоб просто зберігала на обриві станції ?» — one file
-that is simply whole after a crash, no parts. That was checked first (2026-12-24) and **cannot be done with the recorder the
-station ships** (Qt's `QMediaRecorder`), measured on the owner's PC by killing the recording process hard at 3, 7 and 12 s:
-- MP4 (and MOV, the same writer): never opens after a kill (3 of 3). Its index is written at the end; Qt gives its writer one
-  option only (`movflags=negative_cts_offsets`), so a fragmented MP4 cannot be asked for.
-- MKV: opens after a kill with every frame up to about the last second, but Qt offers no H.264 for it (MPEG-1/2/4 part 2 and
-  MJPEG only; H.264 asked for is ignored): an old software codec for the whole flight. Not taken.
-- AVI: opens after a kill with H.264, but the sound track loses its times (the last sound packet stood at 0.01 s of an
-  11 s file) and AVI keeps no real frame times. Not taken.
-A single crash-safe file needs the station's OWN recorder (PyAV: `h264_mf`/GPU encoder, fragmented MP4): the libraries are
-shipped, but it replaces the recording engine (frame conversion, encoder choice per GPU, load in flight). NOT built; a
-separate decision. What is built gives the pilot the same thing to look at: one file.
-
-**The two ways, side by side.** Parts + join (built): a crash or power cut costs at most the last minute; the pilot sees one
-file, and after a crash one file at the next start; cost: a second copy on the disk for a few seconds after the flight.
-Own recorder with a fragmented MP4 (not built): a crash would cost 1–2 s and nothing would be joined; risk: a new encoder
-path in flight on every PC, not proven anywhere.
-
-**What was built** (HISTORY: the writing of parts, `PART_S` and `_offer_next` are removed; only the join and `joinLeftovers` remain):
-- While recording: parts of 60 s in `<record name>.parts` beside where the record will be (`0001.mp4`, `0002.mp4`, …,
-  `parts.jsonl` = each part's first frame on the record's clock, written to the disk at once). The folder holds no file of
-  the record until it is whole. Why 60 s: a cut loses a minute at most; every seam runs a second encoder for under a second.
-- The seam (no frame twice, none lost, nothing re-encoded): the next part's encoder is started ahead and gets the same
-  frames as the part before. Qt refuses frames while an encoder starts (8 frames on CI's Linux): those frames are KEPT
-  (`_offer_next`, at most 90 frames and 96 MB) and sent in order, 3 at a time, with their own times, so a part holds every frame from
-  its first one, which is a key frame. The join keeps of the part before only the frames older than the next part's first
-  frame and goes on from that key frame. Later parts keep the picture size of the record's first frame (a size change in
-  flight would make parts that cannot be joined).
-- The join (`dvr_join.py`, PyAV = the FFmpeg libraries already shipped for the thermal file; no program, no new
-  dependency): packets copied, times moved to the record's clock; the new file is written inside the parts folder, opened
-  again and checked (frame count, length, size), gets the time of the last part, moves to its name, and only then the
-  parts go. One part = only a rename. Runs in its own thread at Windows background priority, never while a recording
-  runs; a new recording cancels it (the half-made file goes, the parts stay) and it is done again after that recording.
-  Given up after 15 min. Closing the station waits for it 20 s at most.
-- Not joined (the parts stay, nothing is lost, a line says so): no room for a second copy (sum of the parts + 50 MB;
-  tried again after the next record and at the next start), frames stored out of order (B-frames), another codec, size or
-  sound format between parts, a joined file that fails the check, a timeout. Parts whose header differs but whose size
-  is the same are joined (H.264: the part's SPS/PPS go in front of its key frames).
-- After a crash or a power cut: 8 s after the next start `joinLeftovers` finds parts folders in the recordings folder,
-  the spare folders and the settings' list `dvr/unjoined` and joins what is whole. A part cut by the crash has no index
-  and does not open: it is left out and removed (it cannot be repaired by copying), and the line says «Остання хвилина не
-  збереглася».
-- The record moved to a spare folder (disk full or gone): it is a record of its own there; each folder gets one file.
-- What the pilot sees: nothing new. «Запис збирається в один файл…» then «Запис збережено: …» after a flight of more than
-  a minute; in «Польотні логи → Відео» a record still in parts is one line: «запис збирається…» or «запис у N частинах»
-  with «Відкрити папку» (no «Видалити»). No setting, no question.
-- Readers of recordings, checked: the video list and disk figure (`video_library.scan`: parts counted and listed), the
-  flight summary's videos and the black box links (`flight_journal.videos`: by the file's name and time; the joined file
-  keeps the flight's time), the thermal file (`current_path()` = the file the record will be, so it lies beside it),
-  «Запис» settings and the free-disk checks (unchanged: they look at the folder). The thermal file itself is still one
-  file written to the end (a crash loses it): not in this work.
-
-**Measured** (owner's PC, 2026-12-24): 20 parts of 61 s, 1080p30, 12 Mbit/s with sound = 1838 MB joined to one 1807 MB
-file of 1201 s in 6.2 s at background priority (3.9 s at normal). Real encoder (`h264_mf`): key frame every 1.4 s, no
-B-frames, no refused frame at a seam here.
-**Seam cost** (owner's PC, 2026-12-24, real Qt recorder, 1080p frames through `QVideoSink` + `LatestFrame`, 5 min, 23
-seams, against one file): longest screen-thread stall at a seam 12.0 ms at 60 fps and 6.9 ms at 30 fps (none over 20 ms;
-the only long stall, 120–150 ms, is the START of any record, with or without parts); no display frame dropped or late;
-every frame taken is in the file (17991 / 17991); record's code per frame 0.06 ms at a seam against 0.04 ms; the encoder's
-CPU about doubles for the 0.15 s of a seam (337 % of one core against 183 % at 60 fps; this PC encodes in software, a GPU
-encoder is not measured); +250 MB of memory for a moment. A second encoder that starts slowly (5 s) or never: the part goes
-on, no frame lost; the 24–36 ms stall found there is fixed (kept frames bounded to 96 MB, sent 3 at a time, freed off the
-screen's thread): 6 ms after. An encoder that is always too slow to start = the record stays one part (as unsafe as 2.1.48),
-silently. Windows' media engine opens the joined file, gives the right length and decodes pictures at every seam; the
-player by eye is the ground check.
-**Tests:** `test_dvr_join.py` (seam by frame times and pictures, sound through seams, interrupted join, timeout, crash,
-no room, disk full while joining, failed check, B-frames, sizes, headers), `test_dvr_runtime.py` (the end of the file),
-`test_dvr_recording_qt.py::test_real_parts_joined_are_one_file_with_every_frame_once_at_its_time` (real encoder and join).
-**NOT proven:** a real flight; a real power cut; 60 fps 1080p from the camera through a seam on the flight PC (two
-encoders for a moment); the sound's step at a seam by ear (under 1/20 s by the times); a GPU encoder that writes
-B-frames (then the record stays in parts and says so); the standard Windows player on a joined file (same writer as
-today's file). Ground check: `testing.md`, «Record in parts».
 

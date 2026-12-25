@@ -9,6 +9,7 @@ on:
       - 'stable/packages/**'
       - 'development/packages/**'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: '17 3 * * *'   # nightly: the full Windows suite (a Windows-only failure must not first show in a release)
 permissions:
@@ -22,6 +23,9 @@ concurrency:
 # version.py, changelog.json, firmware_pin.py) and the notes (text and pictures under docs/, CLAUDE.md) since a green full
 # verify runs the light job instead of the matrix (tools/release_policy.py; the release gate E13 in automated-ota.yml
 # accepts exactly that). The jobs of the matrix delete the notes first, so nothing tested can come to need them unseen.
+# A draft runs only linux-tests, and its last job is called «draft-check»: a draft never gets a green «verify», so nothing
+# can be merged on its short run (owner 2026-12-25: half of all runs were drafts'). «Ready for review» starts the full one.
+# A run by hand on a branch ends as «branch-check» for the same reason: it asks for no review and does not look at main.
 # The job «verify» at the end is the one status branch protection and E13 read: green only when everything this commit
 # needed is green.
 jobs:
@@ -29,8 +33,9 @@ jobs:
     # light=true only for release files and notes on a fully verified base; anything else (and any doubt) = the full matrix.
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    permissions: {contents: read, actions: read}
+    permissions: {contents: read, actions: read, pull-requests: read}
     outputs:
+      draft: ${{ github.event.pull_request.draft == true }}
       light: ${{ steps.classify.outputs.light }}
       pin: ${{ steps.classify.outputs.pin }}
       drones: ${{ steps.drones.outputs.drones }}
@@ -40,6 +45,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Risky code had an independent review
+        # Controls, camera agent, network, cloud, updates (tools/ci/pr_gate.py). First, before anything long starts.
+        if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+        env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+        run: python tools/ci/pr_gate.py review ${{ github.event.pull_request.number }}
       - name: Only release files and notes on a fully verified base?
         id: classify
         env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}", EVENT: "${{ github.event_name }}"}
@@ -237,7 +247,7 @@ jobs:
   virtual-camera-net:
     # The network benches on real namespaces, WireGuard, a TURN server and the real agent (x86): no virtual camera needed.
     needs: changes
-    if: ${{ needs.changes.outputs.light != 'true' }}
+    if: ${{ needs.changes.outputs.light != 'true' && needs.changes.outputs.draft != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -302,7 +312,7 @@ jobs:
     # Two parts side by side, each on its own camera (e2e.PLAN: every step in exactly one; test_ci_workflow.py checks it).
     name: virtual-camera-e2e (${{ matrix.part }})
     needs: changes
-    if: ${{ needs.changes.outputs.light != 'true' }}
+    if: ${{ needs.changes.outputs.light != 'true' && needs.changes.outputs.draft != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -367,7 +377,7 @@ jobs:
     # (drone_e2e.py). A PR runs one of them in turn (by its number), a push to main and the nightly run all.
     name: virtual-camera-drones (${{ matrix.drone }})
     needs: changes
-    if: ${{ needs.changes.outputs.light != 'true' }}
+    if: ${{ needs.changes.outputs.light != 'true' && needs.changes.outputs.draft != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -422,7 +432,7 @@ jobs:
     # of chaos.PLAN (tools/test_ci_workflow.py checks it).
     name: virtual-camera-chaos (${{ matrix.part }})
     needs: changes
-    if: ${{ needs.changes.outputs.light != 'true' }}
+    if: ${{ needs.changes.outputs.light != 'true' && needs.changes.outputs.draft != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -474,7 +484,7 @@ jobs:
           cat "$RUNNER_TEMP/chaos.json" || true
   windows-pairing-secret-store:
     needs: changes
-    if: ${{ needs.changes.outputs.light != 'true' }}
+    if: ${{ needs.changes.outputs.light != 'true' && needs.changes.outputs.draft != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -496,10 +506,10 @@ jobs:
         run: python -m py_compile src/app/pairing.py src/app/windows_secret_store.py src/app/test_windows_secret_store.py src/app/test_windows_secret_store_integration.py
       - name: Run pairing unit and real Credential Manager integration tests
         working-directory: src/app
-        run: python -m pytest -v -rs -p no:cacheprovider test_pairing.py test_windows_secret_store.py test_windows_secret_store_integration.py
+        run: python -m pytest -v -rsfE -p no:cacheprovider test_pairing.py test_windows_secret_store.py test_windows_secret_store_integration.py
       - name: QML windows end cleanly on Windows (a crash at the process's exit shows only here and in a release)
         working-directory: src/app
-        run: python -m pytest -v -rs -p no:cacheprovider test_control_handover_qml.py test_dvr_compose_qml.py test_flight_popups_close_qml.py test_home_connection_qml.py test_record_composite_qml.py test_remember_screen_qml.py test_window_clicks_stay_qml.py test_windows_never_overlap_qml.py
+        run: python -m pytest -v -rsfE -p no:cacheprovider test_control_handover_qml.py test_dvr_compose_qml.py test_flight_popups_close_qml.py test_home_connection_qml.py test_record_composite_qml.py test_remember_screen_qml.py test_window_clicks_stay_qml.py test_windows_never_overlap_qml.py
   windows-full-suite:
     # The whole application + tools test suite on Windows (QML/Qt/path differences show only here: 2.1.26's first release
     # run failed on one), in three shards. Not on pull requests (they stay fast); on main's pushes, nightly and by hand -
@@ -536,14 +546,14 @@ jobs:
           python -m pip install -r src/requirements-dev.txt
       - name: Application tests (this shard's files)
         working-directory: src/app
-        run: python -m pytest -q -rs -p no:cacheprovider -p ci_pytest .
+        run: python -m pytest -q -rsfE -p no:cacheprovider -p ci_pytest .
       - name: Tool tests (this shard's files)
         working-directory: tools
-        run: python -m pytest -q -rs -p no:cacheprovider -p ci_pytest .
+        run: python -m pytest -q -rsfE -p no:cacheprovider -p ci_pytest .
       - name: Launcher and updater boundary tests (src/, once; Linux runs the same)
         if: ${{ matrix.shard == 1 }}
         working-directory: src
-        run: python -m pytest -q -rs -p no:cacheprovider --ignore=app --ignore=agent --ignore=release-tools .
+        run: python -m pytest -q -rsfE -p no:cacheprovider --ignore=app --ignore=agent --ignore=release-tools .
       - name: Flaky tests rerun (job summary)
         if: always()
         run: python tools/ci/rerun_summary.py "$env:UH_RERUN_LOG"
@@ -557,10 +567,12 @@ jobs:
   verify:
     # The one status of this workflow (branch protection requires «verify»; the release gate reads the run): green only
     # when the light job (release files and notes) or every job of the full matrix is green. windows-full-suite is skipped on PRs.
+    name: ${{ github.event.pull_request.draft && 'draft-check' || (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && 'verify' || 'branch-check' }}
     needs: [changes, release-light, linux-tests, virtual-camera-net, virtual-camera-e2e, virtual-camera-drones, virtual-camera-chaos, windows-pairing-secret-store, windows-full-suite]
     if: ${{ always() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
+    permissions: {contents: read, actions: read, pull-requests: read}
     steps:
       - name: Everything this commit needed is green
         env:
@@ -570,11 +582,15 @@ jobs:
         run: |
           import json, os
           needs = {name: job['result'] for name, job in json.loads(os.environ['NEEDS']).items()}
-          light = json.loads(os.environ['NEEDS'])['changes'].get('outputs', {}).get('light') == 'true'
+          outputs = json.loads(os.environ['NEEDS'])['changes'].get('outputs', {})
+          light, draft = outputs.get('light') == 'true', outputs.get('draft') == 'true'
           if needs['changes'] != 'success':
               raise SystemExit(f"changes: {needs['changes']}")
           if light:
               required = {'release-light': 'success'}
+          elif draft:
+              required = {name: 'skipped' for name in needs if name not in ('changes', 'release-light')}
+              required['linux-tests'] = 'success'
           else:
               required = {name: 'success' for name in needs if name not in ('changes', 'release-light')}
               if os.environ['EVENT'] == 'pull_request':
@@ -582,6 +598,18 @@ jobs:
           bad = {name: needs[name] for name, want in required.items() if needs[name] != want}
           for name, result in sorted(needs.items()):
               print(f"{name}: {result}")
-          print('path:', 'light (release files and notes)' if light else 'full')
+          print('path:', 'light (release files and notes)' if light else 'draft' if draft else 'full')
           if bad:
               raise SystemExit(f'not green: {bad}')
+      - uses: actions/checkout@v4
+        if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+      - name: The Windows package of this commit starts
+        # packaged-first-run is a workflow of its own with a path filter, so GitHub cannot require it: asked here.
+        if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+        env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+        run: python3 tools/ci/pr_gate.py package ${{ github.event.pull_request.number }}
+      - name: Main is green
+        # Last, so that it is as fresh as it can be; the name is read by tools/ci/pr_gate.py (MAIN_STEP).
+        if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+        env: {GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}"}
+        run: python3 tools/ci/pr_gate.py main ${{ github.event.pull_request.number }}
