@@ -15,9 +15,10 @@ session and by whoever finishes something named here.
 
 ## The order (owner, 2026-12-25; full text at the top of `DELIVERY_ROADMAP.md`)
 
-1. **2.1.54**, all of it checked in the local network first: bench fixes and the spare recorder, two copies of the firmware (#894, fw#85, fw#95),
-   direct tunnels (#904–#912, fw#87), own limits of «Авто» per camera (#965), the end of «Тримати» does not come back (#958), the
-   camera does not restart itself in the air (fw#96).
+1. **2.1.54**, all of it checked in the local network first. In main: bench fixes, the spare recorder, two copies of the firmware (#894), direct
+   tunnels (#912, holds #904–#911), own limits of «Авто» per camera (#965), the end of «Тримати» does not come back (#958), the password
+   rule (#976). Waits for the camera: fw#96, one head with everything (two copies, tunnels, no restart in the air; holds fw#85, fw#87, fw#95).
+   Then: short repeat of the two copies on the camera (owner's word) → trial build 2.1.54-rc and drone check → ground day with two PCs → release.
 2. Starlink on the ground, the link recorded (#968). 3. New «Авто» and presets (#966), only if better on that recording.
 4. Full audit, the interface too. 5. Full ground check through Starlink. 6. First short flight.
 
@@ -25,11 +26,13 @@ Before any flight: the owner's «Авто» limits back to 6 and 1,2 Мбіт/с
 
 ## Open work and its conditions
 
-- Tunnels: the answers to review 6 are in the drafts; a ground day with two PCs first. Never #911 without #912. Groups have no roles: an owner and
-  members; the camera drops a removed person by the cloud's list.
+- Tunnels: reviewed eight times, no camera, second PC or real cloud yet. Groups have no roles: an owner and members; the camera drops a removed
+  person by the cloud's list. With the release the Worker is deployed too, and the group's server PC is updated FIRST: a station of 2.1.53 cannot
+  read its group from then on. Each PC asks for one Windows «Так».
+- fw#96: may go onto the camera and be merged after the repeat. A trial package must not be `0.0.0-dev` for the station's own «Оновити»: the
+  camera reads it as older. `tools/ci/firmware_ref.txt` names its branch: change it when that branch is merged.
+- Before any handover of the controls in the air: the new pilot's sticks must not be held for the former pilot's «Тримати» time.
 - «Супровід об’єкта» (moving targets): its own session works on it.
-- The first independent reviews (2026-12-25) sent back #894, fw#85, fw#95, fw#96 and #965; all are being fixed and are reviewed again. Then a short repeat
-  of the two copies on the camera, on the owner's word. #965 gets one controller for the whole link instead of one per camera.
 - #962 (every record in a helper process): measured, equal on a free PC, loses up to 10 % of the frames on a fully busy one. Not for 2.1.54.
 - 60 fps: the camera gives 60,1 (processor about 80 %, +1 °C with a fan), the station showed them unevenly (1–53). Cause open, not for 2.1.54.
 - Other boards and cameras (#933, #936, fw#92) and new controller protocols: after the first good flight.
