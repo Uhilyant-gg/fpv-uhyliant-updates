@@ -6,6 +6,7 @@ Without this a stuck test keeps CI "in progress" for hours with no log.
 import contextlib
 import faulthandler
 import gc
+import os
 import sys
 
 import real_data_guard
@@ -15,7 +16,7 @@ real_data_guard.start()  # before any module of the station: they read LOCALAPPD
 import pytest
 from _pytest.faulthandler import fault_handler_stderr_fd_key
 
-HANG_LIMIT_SECONDS = 180
+HANG_LIMIT_SECONDS = float(os.environ.get("UH_HANG_LIMIT", 180))  # shorter only in the test of this watchdog
 
 
 @pytest.fixture(autouse=True)
@@ -23,8 +24,10 @@ def _hang_watchdog(request):
     # A crash (segfault) shows every thread's stack: a test that turned faulthandler off or sent it to a file
     # (test_crash_report) must not hide the next crash. To the real stderr pytest kept for that: while a test runs, fd 2 is
     # its capture file, and the stack went down with the process (CI 2026-12-22: exit code 139 and not a line).
-    faulthandler.enable(file=request.config.stash.get(fault_handler_stderr_fd_key, sys.__stderr__), all_threads=True)
-    faulthandler.dump_traceback_later(HANG_LIMIT_SECONDS, exit=True, file=sys.stderr)
+    # The hang's stack goes there too: written to sys.stderr it was lost the same way (four silent CI runs, 2026-12-23).
+    real_stderr = request.config.stash.get(fault_handler_stderr_fd_key, sys.__stderr__)
+    faulthandler.enable(file=real_stderr, all_threads=True)
+    faulthandler.dump_traceback_later(HANG_LIMIT_SECONDS, exit=True, file=real_stderr)
     try:
         yield
     finally:

@@ -179,6 +179,9 @@ try:
     copy = box.property('copySize')
     assert abs(copy.width() - c.width() * 1.5) <= 1 and abs(copy.height() - c.height() * 1.5) <= 1, (copy, c)
     assert box.findChild(QQuickItem, 'targetZoomSharp') is not None
+    # drawn from the bottom up: black, the picture, the label (bench 2.1.53, F11: the black one was on top)
+    drawn = [i.objectName() for i in sorted(box.property('recordItem').childItems(), key=lambda i: i.z())]
+    assert drawn == ['', 'targetZoomSharp', 'targetZoomFactor'], drawn
     # top left first (opposite «Камера 2 · USB», which opens top right)
     assert box.property('corner') == 'tl', box.property('corner')
     assert box.property('x') < 100 and box.property('y') < 100

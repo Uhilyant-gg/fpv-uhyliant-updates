@@ -385,6 +385,47 @@ def test_the_camera_names_a_station_by_its_place_in_the_group_not_by_its_own_id(
     assert not (cam.keys / ("gone-" + pilot_node)).exists()
 
 
+def test_a_station_let_back_in_is_not_silenced_by_the_old_word_that_it_was_gone(tmp_path, camera):
+    """«gone=<node>» written while no agent ran. The PC is let back in and starts its agent: the config is newer than
+    that word. The same agent started again by itself after the station was taken away: the word is the newer one."""
+    node = "1111aaaa11"
+    cam = camera(node=node)
+    cam.stop()
+    cam.forget(node)
+    left = cam.keys / ("gone-" + node)
+    now = time.time()
+    os.utime(cam.conf, (now - 60, now - 60))
+    os.utime(left, (now - 30, now - 30))
+    cam.run()
+    assert wait_until(lambda: not left.exists(), 3)
+    assert cam.ask(KEY) is None, "taken away after this config was written: refused, as before"
+    cam.stop()
+    cam.forget(node)
+    os.utime(left, (now - 30, now - 30))
+    os.utime(cam.conf, (now - 20, now - 20))
+    cam.run()
+    assert wait_until(lambda: not left.exists(), 3)
+    time.sleep(1.2)  # …and at the agent's next look at the folder too
+    assert cam.ask(KEY) is not None, "let back in"
+
+
+@pytest.mark.parametrize("back", [True, False])
+def test_of_let_in_and_gone_read_in_one_look_the_later_one_counts(camera, back):
+    node = "2222bbbb22"
+    cam = camera()
+    cam.stop()
+    cam.forget(node)
+    text = f"id={READER_ID}\nkey={READER_KEY.hex()}\nname=reader\nstart=1\n" + ca.node_line(node)
+    (cam.keys / READER_ID).write_text(text)
+    now = time.time()
+    os.utime(cam.keys / ("gone-" + node), (now - 30, now - 30))
+    os.utime(cam.keys / READER_ID, (now - 30 + (5 if back else -5),) * 2)
+    cam.run()
+    assert wait_until(lambda: not list(cam.keys.iterdir()), 3)
+    time.sleep(1.2)
+    assert (cam.ask(READER_KEY) is not None) is back
+
+
 def test_the_station_says_its_place_in_the_group_to_the_agent():
     link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP"}
     said = ca.config_text(link, KEY, "stop", [], owner_id="ab" * 8, name="pc", node="1111aaaa11")
@@ -621,3 +662,72 @@ def test_a_silent_agent_is_asked_with_the_key_itself_and_its_new_start_is_taken(
     box.inbox.append(answer(struct.unpack_from("<I", hello, 4)[0], key, "cd" * 16))
     agent._read_answers()
     assert agent._wire() == ca.start_key(key, "cd" * 16) != first
+
+
+class ToCamera(Answers):
+    """The station's own socket, carried to the real agent beside it."""
+
+    def __init__(self, cam):
+        super().__init__()
+        self.cam = cam
+
+    def sendto(self, data, addr):
+        super().sendto(data, addr)
+        self.cam.sock.sendto(data, self.cam.addr)
+
+    def recvfrom(self, n):
+        return self.cam.sock.recv(n, socket.MSG_DONTWAIT), ("10.1.1.2", ca.UDP_PORT)
+
+
+def written(cam, seconds):
+    """How many bytes the flight controller got in this time."""
+    count, end = 0, time.monotonic() + seconds
+    while time.monotonic() < end:
+        if select.select([cam.master], [], [], 0.05)[0]:
+            count += len(os.read(cam.master, 4096))
+    return count
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_the_station_that_quits_in_the_air_switches_the_real_agent_off(tmp_path, camera, monkeypatch, named):
+    """«Вийти» with the drone armed and «Тримати»: no command goes to the flight controller any more, whether the agent
+    gives a key of its own per start or the config is an older station's (the key as it is)."""
+    text = ca.config_text
+    with monkeypatch.context() as patch:
+        patch.setattr(ca, "config_text", lambda link, key, _failsafe, *a, **k: text(link, key, "hold", *a, **k))
+        cam = camera(start=named)
+    (tmp_path / "pc").mkdir()
+    agent, _box = station(tmp_path / "pc")
+    agent._sock, agent._me = ToCamera(cam), lambda: PILOT_ID
+    agent._failsafe = agent._running_fs = "hold"  # the agent above runs with it: switched on without a restart
+    agent._new_key(KEY, 0)
+
+    def turn():
+        agent._ask_status()
+        time.sleep(0.03)
+        agent._read_answers()
+
+    turn()
+    turn()
+    assert (agent._wire() != KEY) is named
+    agent.setEnabled(True)
+    assert agent.enabled and agent._live
+
+    def steers():
+        agent._actions.age = 0.02
+        agent._send()
+        turn()
+        return agent._status.get("control") and agent._status.get("frames", 0) >= 3
+
+    assert wait_until(steers, 5)
+    assert written(cam, 0.3), "the commands go out"
+    agent._telemetry.telemetry = {"armed": True, "rcChannels": [1500, 1600, 1000, 1400]}
+    agent._run_async = True  # as in the station: it waits for the agent's word, OFF_CLOSE_S at most
+    wire, began = agent._wire(), time.monotonic()
+    agent.close()
+    took = time.monotonic() - began
+    written(cam, 0.3)  # what was already on its way
+    assert written(cam, 1.5) == 0, "nothing holds the last sticks"
+    assert took < ca.OFF_CLOSE_S, "the agent confirmed, nobody waited in vain"
+    cam.seq = 100000
+    assert not cam.ask(wire)["control"]

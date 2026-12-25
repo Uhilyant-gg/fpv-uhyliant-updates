@@ -17,7 +17,7 @@ UHILES_RELEASE = 'NAME=Uhiles\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION="{}"\n'.f
 
 
 def answers(**over):
-    base = {"release": (0, UHILES_RELEASE), "usbDevices": (1, "")}
+    base = {"release": (0, UHILES_RELEASE), "usbDevices": (1, ""), "videoService": (0, "812")}
     base.update(over)
     return base
 
@@ -117,6 +117,37 @@ class RuntimeTests(unittest.TestCase):
             self.assertGreater(len(self.session.sent), second, "agent silent: every 15 s as before")
         finally:
             camera_journal.agent_alive = orig
+
+    def test_a_no_of_the_video_service_is_asked_again_soon(self):
+        """Bench 2.1.53, F1: «відеосервіс камери впав» stood in red for a minute while the video ran."""
+        import camera_journal
+
+        now, orig = [100.0], camera_journal.agent_alive
+        self.runtime._clock = lambda: now[0]
+        camera_journal.agent_alive = lambda host, *a, **k: True
+        self.runtime._timer.start()
+        try:
+            self.session.replies["videoService"] = (1, "")
+            self.runtime.poll()
+            self.assertTrue(self.runtime.video_service_down())
+            self.assertTrue(self.runtime._again.isActive() and self.runtime._again.interval() <= 5000)
+            now[0] += 5
+            self.session.replies["videoService"] = (0, "812")
+            self.runtime._again.timeout.emit()
+            self.assertFalse(self.runtime.video_service_down(), "asked again, not in a minute")
+            sent = len(self.session.sent)
+            now[0] += 5
+            self.runtime.poll()
+            self.assertEqual(len(self.session.sent), sent, "it runs: once a minute as before")
+            now[0] += 6
+            self.assertGreater(self.runtime.answer_age(), 10)
+            self.runtime.ask_lost()
+            self.runtime.ask_lost()
+            self.assertEqual(self.runtime.answer_age(), 0, "the video is lost: asked at once")
+            self.assertEqual(len(self.session.sent), sent + len(cf.READ_COMMANDS), "…and once")
+        finally:
+            camera_journal.agent_alive = orig
+            self.runtime.stop()
 
     def test_the_agent_keeps_the_temperature_live(self):
         self.runtime.take_agent_report({"tempC": 80.0, "cpuBusy": 30})

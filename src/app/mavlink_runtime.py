@@ -225,9 +225,6 @@ class MavlinkWorker(QThread):
                 if not field_fresh:
                     out[field] = None
         out["fcFailsafe"] = fc_failsafe.mavlink_failsafe(self._data.get("autopilotType"), self._switch_params)
-        out["fcFailsafeDoes"] = fc_failsafe.mavlink_action(
-            self._data.get("autopilotType"), self._data.get("vehicleType"), self._switch_params
-        )
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")
         out["connected"] = connected
@@ -343,7 +340,7 @@ class MavlinkWorker(QThread):
                 if name == "ARMING_RUDDER":
                     self._emit(armingRudder=int(value))
                 self._emit(rudderArm=ardupilot_rudder(self._switch_params))
-            if name in fc_failsafe.PARAMS + fc_failsafe.ACTION_PARAMS and value is not None and math.isfinite(value):
+            if name in fc_failsafe.PARAMS and value is not None and math.isfinite(value):
                 self._switch_params[name] = int(value)
                 self._emit()
             if field and value is not None and math.isfinite(value) and value > 0:
