@@ -2,6 +2,7 @@
 ground, confirmed in the same session; a camera or a group that is not ready keeps the way before."""
 
 import camera_peers
+import camera_prepare
 import station_ssh_key
 import wireguard_hub
 from group_server import wg_node
@@ -292,6 +293,62 @@ def test_the_camera_refuses_and_nothing_is_said_done():
         prepared(devices)
         assert prep._peers_due('c1', devices.prepared['c1']), 'tried again'
     assert camera_item()  # fixtures of test_camera_prepare stay as they are
+
+
+def _refused(code):
+    """A camera that has one station and refuses the list with the second: nothing on it changed."""
+    camera, group = Uhwg(), [1]
+    hub = Hub(1)
+    prep, devices = make(
+        camera,
+        passwords=KeyStore(1),
+        wireguard=hub,
+        access=lambda *a: group_access(*group)(*a),
+        access_sig=lambda d: str(group),
+    )
+    prep.check()
+    look_again(prep, devices)
+    assert devices.prepared['c1']['peers']['state'] in ('ok', 'same')
+    group.append(2)
+    camera.refuse_code = code
+    camera.applied.clear()
+    camera.kept.clear()
+    said = []
+    prep.stationAdded.connect(lambda device_id, who: said.append(who))
+    look_again(prep, devices)
+    noted = devices.prepared['c1']['peers']
+    assert noted['state'] not in ('ok', 'same', 'full') and camera.applied == [] and camera.kept == [] and said == []
+    assert prep._peers_due('c1', devices.prepared['c1']), 'not done: it stays owed'
+    assert prep._wg_next['c1'] - prep._clock() <= camera_prepare.RECHECK_S, 'by itself, in minutes'
+    note = prep.preparedFor('c1')['note']
+    camera.refuse_code = 0
+    look_again(prep, devices)
+    assert devices.prepared['c1']['peers']['state'] in ('ok', 'same') and len(camera.applied) == 1 and len(said) == 1
+    assert 'note' not in prep.preparedFor('c1'), 'the words go with the refusal'
+    return noted['state'], note
+
+
+def test_a_camera_that_updates_its_firmware_is_asked_again_by_itself():
+    """`uhwg apply` 5: an update or a trial of a new firmware runs, nothing was written."""
+    state, note = _refused(5)
+    assert state == 'busy' and 'оновлює прошивку' in note and 'місця' not in note
+
+
+def test_a_key_the_camera_could_not_take_away_is_said_as_it_is():
+    """`uhwg apply` 1: a key of the old list could not be taken away, nothing was written."""
+    state, note = _refused(1)
+    assert state == 'key-stays' and 'не змогла забрати' in note and 'місця' not in note
+
+
+def test_only_zero_is_done():
+    for code in (6, 127, 255, -1):
+        camera = Uhwg()
+        camera.refuse_code = code
+        prep, devices = make(
+            camera, passwords=KeyStore(1), wireguard=Hub(1), access=group_access(1, 2), access_sig=lambda d: 's'
+        )
+        prep.check()
+        assert devices.prepared['c1']['peers']['state'] == 'failed' and camera.kept == []
 
 
 def look_again(prep, devices):
