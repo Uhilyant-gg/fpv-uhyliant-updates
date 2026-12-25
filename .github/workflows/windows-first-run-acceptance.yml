@@ -66,6 +66,11 @@ jobs:
             if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; throw "$check did not finish" }
             if ($p.ExitCode -ne 0) { throw "$check failed: $($p.ExitCode)" }
           }
+      - name: The packaged program records as the spare recorder's own process (dvr_spare)
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python tools\check_spare_recorder.py dist\FPV-Uhyliant-First-Run\FPV-Uhyliant-First-Run.exe
+          if ($LASTEXITCODE -ne 0) { throw 'The spare recorder does not work in the package' }
       - name: The flight map plugin is in the package
         # Without Qt's OpenStreetMap plugin the flight map stays empty (2.0.29 shipped without it).
         shell: pwsh
