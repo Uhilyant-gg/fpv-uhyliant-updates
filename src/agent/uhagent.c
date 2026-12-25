@@ -2158,11 +2158,22 @@ static void rc_stopped(void) {
     if (fd >= 0 && rc_queue(fd) > 0) tcflush(fd, TCOFLUSH);
 }
 
+/* A failsafe that began stays until new channels come: the hold that ended never comes back, whatever the hold time
+ * becomes later (a longer one asked in the next status request, another pilot's). Sticks that old would go to the
+ * flight controller again as if they were fresh.
+ * A pilot change during a hold that still goes on: the former pilot's sticks live on until the new pilot's first
+ * channels, but never longer than the former pilot's own hold (hold_cap_ms). */
+static int64_t failed_frame_ms = -1; /* last_frame_ms of the channels whose time ended */
+static int hold_cap_ms = -1;         /* >= 0: the hold of the pilot whose channels these are, another one steers now */
+
 static int state_at(int64_t now) {
     if (last_frame_ms < 0) return ST_IDLE;
+    if (last_frame_ms == failed_frame_ms) return ST_FAILSAFE;
     int64_t age = now - last_frame_ms;
     if (age <= timeout_ms) return ST_ACTIVE;
-    if (failsafe == FS_HOLD && age <= timeout_ms + hold_ms) return ST_HOLD;
+    int hold = hold_cap_ms >= 0 && hold_cap_ms < hold_ms ? hold_cap_ms : hold_ms;
+    if (failsafe == FS_HOLD && age <= timeout_ms + hold) return ST_HOLD;
+    failed_frame_ms = last_frame_ms;
     return ST_FAILSAFE;
 }
 
@@ -3612,6 +3623,9 @@ static int slot_of(const char *id) {
 static void pilot_to(int s, const char *why) {
     if (s == pilot || s < 0 || !slots[s].used) return;
     fprintf(stderr, "uhagent: pilot %s -> %s (%s)\n", slots[pilot].used ? slots[pilot].id : "-", slots[s].id, why);
+    /* The channels kept are the former pilot's: they live no longer than its own hold (see state_at). */
+    (void)state_at(now_ms());
+    if (hold_cap_ms < 0 || hold_ms < hold_cap_ms) hold_cap_ms = hold_ms;
     pilot = s;
     offer_to = -1;
     pilot_changes++;
@@ -4126,6 +4140,8 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
             ch[i] = v < 800 ? 800 : v > 2200 ? 2200 : v;
         }
         last_frame_ms = now;
+        failed_frame_ms = -1;
+        hold_cap_ms = -1;
         frames++;
     } else if (b[3] == 2) {
         heard_note(now);
@@ -4152,6 +4168,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         if (enc_host[0]) vp_request(b + 9, count, now);
         if (count >= 12) {
             int h = b[9 + 22] | b[9 + 23] << 8;
+            (void)state_at(now);  /* a hold that has ended is ended before the time changes */
             hold_ms = hold_of(h, count >= 14 ? (int64_t)(b[9 + 26] | b[9 + 27] << 8) * 100 : -1);
         }
         roam_note(from, fromlen, now);  /* signed and new: a path to the station that works */
