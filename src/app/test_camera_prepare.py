@@ -215,7 +215,7 @@ def test_a_switched_off_camera_says_nothing_about_preparing():
     prep, devices = make(camera)
     prep.check()
     assert prep.states["c1"] == "offline" and prep.blockFor("c1") == {} and prep.stateText("c1") == ""
-    assert prep._next["c1"] - prep._clock() <= camera_prepare.OFFLINE_RETRY_S
+    assert prep._next["c1"] <= prep._clock() + camera_prepare.OFFLINE_RETRY_S
     prep._next.pop("c1")
     camera.refuse = False
     prep.check()
