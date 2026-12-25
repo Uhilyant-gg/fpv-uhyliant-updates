@@ -31,7 +31,9 @@ const source = database(mod, { ...mail, BACKUP_KEY: workerKey(key), BACKUP_TOKEN
 const here = await listen(mod, source);
 
 async function call(server, method, path, body, token) {
-  const headers = { "x-uh-api": "3", ...(token ? { authorization: "Bearer " + token } : {}) };
+  // (the group's server names its own place when it speaks of itself)
+  const pc = path.endsWith("/hub") && body && body.node ? body.node : "0000000000";
+  const headers = { "x-uh-api": "3", "x-uh-station": pc + "." + "x".repeat(24), ...(token ? { authorization: "Bearer " + token } : {}) };
   const response = await real(server.url + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   return { status: response.status, ...(await response.json()) };
 }
@@ -75,7 +77,11 @@ for (const [who, n, callsign] of [[admin, 2, "Беркут"], [pilot, 3, "Грі
   assert.equal(asked.state, "pending");
   assert.equal((await post(`/v1/group/${gid}/decide`, { account: who.split(".")[0], approve: true }, owner)).status, 200);
 }
-assert.equal((await post(`/v1/group/${gid}/role`, { account: admin.split(".")[0], role: "admin" }, owner)).status, 200);
+// A group kept from before the roles went: its «admin» is stored as it was (and comes back from a copy as a member).
+const oldGroup = source.GROUPS.get("g:" + gid);
+const oldRecord = await oldGroup.ctx.storage.get("g");
+oldRecord.members[admin.split(".")[0]].role = "admin";
+await oldGroup.ctx.storage.put("g", oldRecord);
 const mine = camera("chip-1");
 assert.equal((await post(`/v1/group/${gid}/camera`, { camera: mine, aliases: [camera("mac-1")], name: "Дрон 1" }, owner)).status, 200);
 assert.equal((await post(`/v1/group/${gid}/camera`, { camera: camera("chip-2"), name: "Дрон 2" }, pilot)).status, 200);
@@ -207,8 +213,8 @@ const data = await get("/v1/data?since=1", again.session, there);
 assert.deepEqual(data.data, document, "the account's data, camera passwords included");
 assert.equal(data.version, 1000001, "a version no station has seen");
 assert.deepEqual((await get("/v1/group/mine", again.session, there)).groups, [{ id: gid, name: "Альфа", role: "owner" }]);
-const group = (await get("/v1/group/" + gid, again.session, there)).group;
-assert.deepEqual(group.members.map((m) => m.role).sort(), ["admin", "owner", "pilot"]);
+const group = (await target.GROUPS.get(target.GROUPS.idFromName("g:" + gid)).read(again.session.split(".")[0], -1)).body.group;
+assert.deepEqual(group.members.map((m) => m.role).sort(), ["owner", "pilot", "pilot"]);
 assert.equal(group.cameras.length, 2);
 assert.equal(group.code, code);
 assert.equal(group.hub.key, wg(9));
@@ -315,9 +321,10 @@ console.log("  refused with nothing written: not empty, another key, cut, change
 }
 
 // --- failed, empty and suddenly smaller copies; old ones ------------------------------------------------------
-assert.equal((await post("/v1/account/delete", { authKey: password(1) }, owner)).status, 200);
+// (the one whose PC is the group's server goes last: with others in the group his account is not deleted, group.js)
 assert.equal((await post("/v1/account/delete", { authKey: password(8) }, admin)).status, 200);
 assert.equal((await post("/v1/account/delete", { authKey: password(3) }, pilot)).status, 200);
+assert.equal((await post("/v1/account/delete", { authKey: password(1) }, owner)).status, 200);
 await assert.rejects(backup(noon + DAY), /much SMALLER/);
 let kept = await store.list();
 assert.deepEqual(kept.map((c) => c.good).sort(), [false, true, true], "the good ones stay, the small one is «suspect»");

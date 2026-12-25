@@ -875,6 +875,8 @@ def test_status_parse_roundtrip():
         "heat": {},
         "videoPause": None,
         "take": "",
+        "start": "",
+        "fcArmed": None,
         "latency": {},
         "zoneFast": False,
         "cameraTracker": False,

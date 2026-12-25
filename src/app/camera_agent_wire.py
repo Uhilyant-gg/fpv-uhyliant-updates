@@ -221,6 +221,10 @@ BOOT_LOOK = (
 # agent over SSH as before (an older agent never says «uh_take»: at once).
 TAKE_EVERY_MS = 100
 TAKE_WAIT_S = 1.0
+# The agent in use named its start and is silent this long: a status request tagged with the key itself goes out beside
+# the usual one (start_key); HELLO_KEPT of their numbers are remembered for the answer.
+HELLO_AFTER_S = 0.6
+HELLO_KEPT = 8
 BOOT_PROBE_S = 1.0  # the agent in use silent this long (the camera restarts): the boot key is tried too
 BINARY = Path(__file__).resolve().parent / "agent" / "uhagent-armv7"
 FAILSAFE_MODES = ("stop", "hold", "values")  # the agent's numbering (its status answer)
@@ -519,6 +523,14 @@ def build_claim(seq: int, kind: int, key: bytes) -> bytes:
     return body + mac(key, body)
 
 
+def start_key(key: bytes, nonce: str) -> bytes:
+    """The key for one start of the agent (direct tunnels, PR 3; uhagent.c «struct slot»). An agent that was told
+    ``start=1`` says its start's own number in every status answer (line «uh_start») and takes this station's packets only
+    with this key; a status request tagged with the key itself is a «hello»: answered, and nothing else. So a packet
+    recorded before the camera restarted is worth nothing after it."""
+    return hmac.new(key, b"uh-start" + nonce.encode(), hashlib.sha256).digest()[:16]
+
+
 def take_key(key: bytes, nonce: str, salt: bytes) -> bytes:
     """The key both sides use once the camera's own agent has taken the controls (never the boot key again)."""
     return hmac.new(key, b"uh-take" + nonce.encode() + salt, hashlib.sha256).digest()[:16]
@@ -568,11 +580,20 @@ def parse_slots(metrics: str) -> dict:
     }
 
 
-def join_command(owner_id: str, key: bytes, name: str) -> str:
-    """A reader's key for the agent (KEYS_DIR, root only, read once and deleted by the agent)."""
+def node_line(node: str) -> str:
+    """«node=<the station's place in its group>» for the agent, '' when it has none: the camera names a station it
+    takes away by it (uhwg take_away), so the agent can forget that station's controls key."""
+    import re
+
+    return f"node={node}\n" if re.fullmatch(r"[0-9a-f]{10}", str(node or "")) else ""
+
+
+def join_command(owner_id: str, key: bytes, name: str, start: bool = False, node: str = "") -> str:
+    """A reader's key for the agent (KEYS_DIR, root only, read once and deleted by the agent). start: as config_text's;
+    node: see node_line."""
     import shlex
 
-    text = f"id={owner_id}\nkey={key.hex()}\nname={name}\n"
+    text = f"id={owner_id}\nkey={key.hex()}\nname={name}\n" + ("start=1\n" if start else "") + node_line(node)
     path = f"{KEYS_DIR}/{owner_id}"
     return (
         f"[ -d {KEYS_DIR} ] || exit 3; umask 077; printf %s {shlex.quote(text)} > {path}.tmp && mv -f {path}.tmp {path}"
@@ -798,6 +819,9 @@ _HEAT_LINE = re.compile(r"^uh_heat (\d) (\d+) (\d+) (\d+)$", re.M)
 _PAUSE_LINE = re.compile(r"^uh_pause ([01]) ([01]) (\d+)$", re.M)
 _HOLD_LINE = re.compile(r"^uh_hold (\d{1,9})$", re.M)
 _TAKE_LINE = re.compile(r"^uh_take ([0-9a-f]{32})$", re.M)
+_START_LINE = re.compile(r"^uh_start ([0-9a-f]{32})$", re.M)
+# «uh_armed 1|0|u»: what the flight controller itself says, read by the agent from the data it carries (u: unknown).
+_ARMED_LINE = re.compile(r"^uh_armed ([01u])$", re.M)
 
 
 def _pause_line(metrics: str) -> dict | None:
@@ -993,6 +1017,8 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "videoPause": _pause_line(metrics),
         # The camera's own agent (started at boot) can take the controls: the number of its start (build_take).
         "take": m.group(1) if (m := _TAKE_LINE.search(metrics)) else "",
+        "start": m.group(1) if (m := _START_LINE.search(metrics)) else "",
+        "fcArmed": {"1": True, "0": False}.get(m.group(1)) if (m := _ARMED_LINE.search(metrics)) else None,
         "latency": _lat_line(metrics),
         "zoneFast": bool(_ZONE_LINE.search(metrics)),
         # «uh_zone_fast <fwd> <old> <tracker lines passed>» (agents from 2026-12-15): it passes the camera's own tracker
@@ -1073,8 +1099,11 @@ def config_text(
     hold_ms: int = int(HOLD_DEFAULT_S * 1000),
     owner_id: str = "",
     name: str = "",
+    start: bool = False,
+    node: str = "",
 ) -> str:
-    """The agent's config. link: the flight controller's port (read on the station's request; written only with
+    """The agent's config. start: this station knows «a key of its own per start» (start_key); the station always says
+    so (camera_agent.py, boot_text), an older agent skips the line. link: the flight controller's port (read on the station's request; written only with
     control, and MSP read questions). control needs an MSP or MAVLink link. ours: a camera with our own firmware (the
     bridge to its encoder, the bitrate counted by the agent)."""
     link = fc_conf(link)
@@ -1083,9 +1112,10 @@ def config_text(
     # switchable: started with the controls OFF, switched on and off by the station's signed status request (no
     # restart: real camera 2026-12-08, every restart touched the flight controller's port and the camera hung).
     mode = 1 if control else (2 if switchable and steer else 0)
-    lines = [f"udp={UDP_PORT}", f"key={key.hex()}", f"control={mode}"]
+    lines = [f"udp={UDP_PORT}", f"key={key.hex()}", f"control={mode}"] + (["start=1"] if start else [])
     if owner_id:  # the starting station = the first pilot (group stations, owner 2026-12-11)
         lines += [f"id={owner_id}", f"name={''.join(c for c in name if c not in chr(10) + chr(13))[:60]}"]
+        lines += [node_line(node).strip()] if node_line(node) else []
     if link:
         lines += [
             f"port={link['port']}",
@@ -1163,7 +1193,7 @@ def boot_text(link, key: bytes, secret: bytes | None, station_name: str, **conf)
     """BOOT_CONF: the status-only config the image starts its agent with at boot (the flight controller's data port, never
     the channels' own one), that this station may give it the controls (take=1; older agents skip the line), and the
     owning station's lines (as in SESSION) the agent ignores."""
-    text = config_text(data_part(fc_conf(link)), key, "stop", [], control=False, switchable=False, **conf)
+    text = config_text(data_part(fc_conf(link)), key, "stop", [], control=False, switchable=False, start=True, **conf)
     return text + "take=1\n" + session_text("", key, secret, station_name)
 
 

@@ -116,6 +116,16 @@ class Pilot:
         self.sock.settimeout(0.5)
         self.to = ("127.0.0.1", camera.udp)
         self.key, self.seq = key, 1000
+        self.hello()
+
+    def hello(self):
+        """The agent names its start to whoever has the key (a request that changes nothing): from here on this start's
+        own key, as the station does (camera_agent_wire.start_key)."""
+        self.seq += 1
+        self.send(ca.build_status_request(self.seq, 0, self.key))
+        status = self.answer()
+        if status and status["start"]:
+            self.key = ca.start_key(self.key, status["start"])
 
     def send(self, data):
         self.sock.sendto(data, self.to)
@@ -162,6 +172,8 @@ def test_the_station_with_the_key_gets_the_controls_and_they_are_off_until_switc
     pilot = Pilot(cam)
     before = pilot.ask()
     assert len(before["take"]) == 32 and not before["switchable"] and not before["control"]
+    assert pilot.key != BOOT_KEY, "the boot agent has a key of its own for every start"
+    pilot.fly(pilot.key)
     pilot.fly(BOOT_KEY)
     assert rc_frames(cam.heard()) == 0, "status only until it is asked"
     assert "uhagent.boot.conf" in cam.command_line()

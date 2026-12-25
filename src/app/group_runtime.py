@@ -490,17 +490,60 @@ class GroupRuntime(QObject):
         if mode == 'member' and server.get('status') != 'approved':
             gid = ''  # a station still joining asks through its CloudJoin
         cloud.this_station = self._this_station
+        cloud.proof = lambda: getattr(self.wireguard_hub, 'direct_proof', lambda: '')()
         cloud.link(gid, hub)
         if mode == 'owner' and self._state.ready and not gid and cloud.available and not self._cloud_making:
             self._cloud_create()
 
     def _this_station(self) -> dict:
         """This PC's station as its cloud group knows it (a worker thread reads the key); {} without WireGuard."""
-        key = self.wireguard_hub.own_key() if self.wireguard_hub is not None else ''
-        return {'node': wg_node(key), 'wgKey': key, 'name': self._account.stationName[:40]} if key else {}
+        hub = self.wireguard_hub
+        key = hub.own_key() if hub is not None else ''
+        if not key:
+            return {}
+        out = {'node': wg_node(key), 'wgKey': key, 'name': self._account.stationName[:40]}
+        # what a direct tunnel needs of this PC: said only when all of it is there (cloud_groups._say_station)
+        box = getattr(hub, 'direct_box', lambda: '')()
+        ssh = ' '.join(self._pc_ssh_key().split()[:2])
+        if box and ssh:
+            from version import VERSION
+
+            out.update(v=str(VERSION), ssh=ssh, meet=box)
+            # the account's key: the way back into this account's OWN cameras (a PC set up anew signs in and has it)
+            acc = ' '.join(self._own_ssh_key().split()[:2])
+            if acc and acc != ssh:
+                out['acc'] = acc
+        return out
+
+    def camera_access(self, device_id, camera_key, box) -> dict:
+        """The stations a camera lets in, for camera_prepare (a worker thread)."""
+        cameras = getattr(self, 'cloud_cameras', None)
+        if cameras is None or not self._cloud_on():
+            return {'state': 'alone'}
+        return cameras.access_for(device_id, camera_key, box)
+
+    def camera_access_sig(self, device_id) -> str:
+        cameras = getattr(self, 'cloud_cameras', None)
+        return cameras.access_sig(device_id) if cameras is not None and self._cloud_on() else 'alone'
 
     def this_node(self) -> str:
         return self._this_station().get('node', '')
+
+    def _cloud_hub_moved(self, have):
+        """The server's addresses as the group's cloud has them now (the server says them there at every move): the
+        ones this station was never told are learned, so a server that moved while this station was off is found
+        (audit 2.1.48). The tunnel is pointed at one at once only while the server was not heard yet (the program
+        just started), on the ground; otherwise it is next in turn for the usual change after three missed checks
+        (_hub_points_learned): one missed check or a flight never turns a tunnel that may be working."""
+        import wireguard_hub as _wh
+
+        told = (self.cloud.group or {}).get('hub') or {}
+        if not have.get('hubKey') or told.get('key') != have.get('hubKey'):
+            return
+        fresh = [str(p) for p in told.get('endpoints') or [] if _wh.ENDPOINT.fullmatch(str(p))]
+        if self._hub_points_learned(have, fresh, self._ping_ms == -1):
+            self._wg_fails = 0
+            self.wireguard_hub.checkReach()
 
     def _cloud_place(self):
         """The group's server put this station on its network anew, at another address: the tunnel follows, on the
@@ -509,18 +552,23 @@ class GroupRuntime(QObject):
         have = dict(server.get('wg') or {})
         if self._account.mode != 'member' or server.get('status') != 'approved' or not have or hub is None:
             return
-        if self._account.inFlight or getattr(self._devices, 'activeId', '') or self._moving:
+        self._cloud_hub_moved(have)
+        have = dict(self._account.server_info().get('wg') or {})
+        if self._in_air() or getattr(self._devices, 'activeId', '') or self._moving:
             return
         account_id, group = self._account.activeId, self.cloud.group
         stations = [s for m in group.get('members') or [] for s in m.get('stations') or []]
-        if not any(s.get('wgAddress') not in ('', None, have.get('address')) for s in stations):
+        # the tunnel was taken down when the owner took this PC's access (_cloud_removed), and he gave it back: the
+        # group names this station again, so the tunnel comes back by itself
+        down = not getattr(hub, 'member_now', lambda: True)() and bool(cloud_groups.member_wg(group, self.this_node()))
+        if not down and not any(s.get('wgAddress') not in ('', None, have.get('address')) for s in stations):
             return
         self._moving = True
 
         def work():
             wg = cloud_groups.member_wg(group, self.this_node())
             moved = {}
-            if wg and wg['hubKey'] == have.get('hubKey') and wg['address'] != have.get('address'):
+            if wg and wg['hubKey'] == have.get('hubKey') and (down or wg['address'] != have.get('address')):
                 moved = dict(have, address=wg['address'])
                 moved = moved if hub.connect_group(moved) else {}
             self._moved.emit(account_id, moved)
@@ -555,12 +603,36 @@ class GroupRuntime(QObject):
         self._cloud_follow()
 
     def _cloud_removed(self, gid, state):
-        """The cloud says this account is no longer in its group: said here; the station leaves the group's network
-        only by the pilot's «Вийти з сервера» (never by itself, and never in flight)."""
-        if self._account.mode == 'member' and self._account.server_info().get('cloudGroup') == gid:
-            self._status = 'declined'
-            self._message = 'Вас вилучено з групи. Доступ до її мережі закрито — натисніть «Вийти з сервера».'
+        """The cloud says this account («removed»), or this PC of it («barred»), is no longer in its group: said here,
+        and on the ground the station leaves by itself. A removed person's PC does what «Вийти з сервера» does on it
+        (its tunnel to the group down, the group with its cameras and their secrets off this PC, a new start); nothing
+        is said to the cloud. Never in a flight or with an armed drone: asked again at every read, so it happens after
+        the landing. A group that is simply gone («none») is only said."""
+        if self._account.mode != 'member' or self._account.server_info().get('cloudGroup') != gid:
+            return
+        hub = self.wireguard_hub
+        if state == 'barred':
+            # this PC only: its tunnel to the group goes down and the group's list leaves its disk and screen. The
+            # group stays among its servers, so the owner's «Повернути доступ» brings it back with nothing typed here
+            # (_cloud_place). What the PC still holds of a camera is worth nothing: the camera took its keys away.
+            if self._in_air() or self._leaving or hub is None or not getattr(hub, 'member_now', lambda: False)():
+                return
+            self.cloud.forget(gid)
+            self._work(hub.leave_group_tunnel)
             self.changed.emit()
+            return
+        self._status = 'declined'
+        self._message = 'Вас вилучено з групи. Доступ до її мережі закрито — натисніть «Вийти з сервера».'
+        self.changed.emit()
+        if state != 'removed' or self._in_air() or self._leaving or not self._on_a_server():
+            return
+        self._message = 'Вас вилучено з групи. Станція виходить із неї.'
+
+        def work():
+            if hub is not None:
+                hub.leave_group_tunnel()
+
+        self._leave_in_worker('current', work)
 
     def _account_changed(self):
         mode = self._account.mode
@@ -1172,6 +1244,14 @@ class GroupRuntime(QObject):
         """Who added which camera of the group, and this station's own node (cloud_cameras: whose camera it is)."""
         return dict(self._adders), self._my_node
 
+    def _pc_ssh_key(self) -> str:
+        """This PC's own key (never synced): the one a camera with station lists holds under this station's name."""
+        key = getattr(self, 'pc_key', None)
+        try:
+            return key.public_line() if key is not None else ''
+        except Exception:  # noqa: BLE001 - no key store: said without it
+            return ''
+
     def _own_ssh_key(self) -> str:
         key = getattr(self, 'ssh_key', None)
         try:
@@ -1282,6 +1362,38 @@ class GroupRuntime(QObject):
         points = list(wg.get('endpoints') or [])
         return wg.get('endpoint') if wg.get('endpoint') in points else (points[0] if points else '')
 
+    def _hub_points_learned(self, have, fresh, turn) -> bool:
+        """The server's addresses this station was never told (``fresh``) join the ones it knows. ``turn``: the tunnel
+        is pointed at the first of them now. Otherwise they are only learned, NEXT in turn after the address in use:
+        the usual change after silence (_on_pinged) tries them first. Never turned in flight or with a drone armed:
+        the server may be well and the new address may not work from here. True when the tunnel is to be turned."""
+        known = [str(p) for p in have.get('endpoints') or []]
+        fresh = [p for p in dict.fromkeys(str(p) for p in fresh) if p not in known][:4]
+        if not fresh:
+            return False
+        current = have.get('endpoint') if have.get('endpoint') in known else (known[0] if known else '')
+        turn = bool(turn and not self._in_air() and not getattr(self._devices, 'activeId', '')) or not current
+        if turn:
+            wg = dict(have, endpoints=(fresh + known)[:8], endpoint=fresh[0])
+        else:
+            at = known.index(current) + 1
+            # The known ones are never pushed out by what was only heard of. Four more than a group names (8): with all of
+            # them full and silent, the address the server moved to would never be tried in this flight.
+            room = max(0, 12 - len(known))
+            wg = dict(have, endpoints=known[:at] + fresh[:room] + known[at:], endpoint=current)
+            if not room:
+                return False
+        self._account.update_server(wg=wg)
+        return turn
+
+    def wireguard_hub_found(self, points) -> bool:
+        """The hub's addresses as the rendezvous has them now (wireguard_hub, when the hub is silent over the tunnel):
+        the ones this station was never told are dialled first, on the ground; in flight they are only learned.
+        True when the tunnel is to be pointed at a new one."""
+        if not self._wireguard_member():
+            return False
+        return self._hub_points_learned(dict(self._account.server_info().get('wg') or {}), points, True)
+
     # --- what QML sees -------------------------------------------------------------------------
     @Property(str, notify=changed)
     def role(self):
@@ -1311,15 +1423,31 @@ class GroupRuntime(QObject):
 
     @Property(str, notify=changed)
     def cloudRole(self):
-        """This account's role in the cloud group: 'owner', 'admin', 'pilot' or '' (not in a cloud group)."""
+        """This account in the cloud group: 'owner', 'pilot' (a member) or '' (not in a cloud group)."""
         if self._cloud_on():
             return self.cloud.role or ('owner' if self._account.mode == 'owner' else '')
         return 'owner' if self._account.mode == 'owner' else ''
 
     @Property(bool, notify=changed)
     def canManage(self):
-        """The owner or an admin: the code, requests, removing pilots."""
-        return self.cloudRole in ('owner', 'admin')
+        """The group's owner: the code, requests, taking access away."""
+        return self.cloudRole == 'owner'
+
+    @Property('QVariantList', notify=changed)
+    def accessTaken(self):
+        """«Доступ забрано»: the PCs taken out of the group and where each is still let in (cloud_groups.taken_lines)."""
+        return plain(self.cloud.taken()) if self._cloud_on() else []
+
+    @Property('QVariantList', notify=changed)
+    def waitingStations(self):
+        """New PCs of members that wait for the owner's word."""
+        return plain(self.cloud.waiting()) if self._cloud_on() else []
+
+    @Slot(str, bool)
+    def allowStation(self, node, approve):
+        """The owner lets a waiting PC in (or not), or gives a PC he took off its access back."""
+        if self._cloud_on():
+            self.cloud.act('allow', {'node': node, 'approve': bool(approve)})
 
     @Property(str, notify=changed)
     def cloudMessage(self):
@@ -1361,7 +1489,9 @@ class GroupRuntime(QObject):
     @Property('QVariantList', notify=changed)
     def cameraNotes(self):
         """The cameras the cloud did not take into the group, and why."""
-        return plain(self.cloud_cameras.notes()) if self._cloud_on() and self.cloud_cameras is not None else []
+        notes = self.cloud_cameras.notes() if self._cloud_on() and self.cloud_cameras is not None else []
+        added = getattr(self, 'access_notes', None)  # camera_prepare: «нова станція отримала доступ»
+        return plain(list(notes) + (list(added()) if callable(added) else []))
 
     @Property('QVariantMap', notify=changed)
     def flights(self):
@@ -1416,10 +1546,13 @@ class GroupRuntime(QObject):
 
     @Slot(str)
     def removeMember(self, node):
-        """«Відключити станцію»: in a cloud group the hub takes it off at its next look (on the ground, never a
-        station in flight)."""
+        """«Забрати доступ» of one PC (the owner) or «Відключити станцію» (one's own): at once in the cloud, also while
+        somebody flies; each camera takes the PC off by itself on the ground, the group's PC at its next look."""
         if self._cloud_on():
-            self.cloud.act('unstation', {'node': node})
+            # the owner takes another person's PC off for good (it comes back only by his «Повернути доступ»); one's
+            # own PC only leaves
+            own = any(s.get('nodeId') == node and s.get('own') for s in self.cloud.stations())
+            self.cloud.act('unstation', {'node': node} if own else {'node': node, 'bar': True})
             return
         if not self._others_fly(node=node):
             self._state.remove(node)
@@ -1436,15 +1569,9 @@ class GroupRuntime(QObject):
             self._state.remove_pilot(email)
         self.changed.emit()
 
-    @Slot(str, str)
-    def setRole(self, account_id, role):
-        """The owner makes a member an admin or a pilot again."""
-        if self._cloud_on() and role in ('admin', 'pilot'):
-            self.cloud.act('role', {'account': account_id, 'role': role})
-
     @Slot(str)
     def handOver(self, account_id):
-        """The owner gives the group to another member (asked twice in the window) and becomes an admin. The group's
+        """The owner gives the group to another member (asked twice in the window) and becomes a member. The group's
         network stays on this PC's hub until the direct tunnels come (plan step 5)."""
         if self._cloud_on():
             self.cloud.act('owner', {'account': account_id})

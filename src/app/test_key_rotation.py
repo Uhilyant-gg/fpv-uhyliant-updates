@@ -272,7 +272,9 @@ def test_a_groups_server_that_is_off_is_said_and_finished_later_by_itself(tmp_pa
 def test_the_groups_server_on_the_accounts_other_pc_needs_the_new_password_there(tmp_path):
     mine = dict(ONE, mine=True)
     s, w = waiting(tmp_path, [mine])
-    s["rotation"].start([mine])
+    said = s["rotation"].start([mine])
+    # (review 4) said at once and never «done»: that PC keeps its access to the group's cameras
+    assert "ваш інший ПК" in said and "далі має доступ" in said and "видаліть групу" in said
     w["now"][0] += 60
     s["rotation"]._look()
     assert "ваш інший ПК" in s["rotation"].state["waits"] and "новий пароль" in s["rotation"].state["waits"]

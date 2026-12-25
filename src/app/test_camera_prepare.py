@@ -445,6 +445,7 @@ def test_a_group_list_the_camera_has_not_finished_with_is_asked_again():
         _wg_next={"c1": 1},
         _clock=lambda: 0,
         _pass_due=lambda *_: False,
+        _peers_due=lambda *_: False,
         changed=SimpleNamespace(emit=lambda: None),
         _soon=lambda: None,
         _busy="c1",

@@ -2127,7 +2127,8 @@ def run_ours_handover(t, host, devices, connections, agent, fc, telemetry, shell
     t.check("канали до польотника йдуть далі (від нової станції)", st["frames"] > frames0 + 20, st)
     # Nobody takes a drone whose pilot talks: even a forced takeover is refused by the agent itself.
     agent._sock.sendto(
-        camera_agent.build_claim(agent._next_seq(), camera_agent.TAKE_KIND, agent._key), (host, camera_agent.UDP_PORT)
+        camera_agent.build_claim(agent._next_seq(), camera_agent.TAKE_KIND, agent._wire()),
+        (host, camera_agent.UDP_PORT),
     )
     tick(other, agent)
     t.check("поки пілот на зв’язку, забрати не можна", other.controlRole == "pilot" and not agent.canTakeOver)

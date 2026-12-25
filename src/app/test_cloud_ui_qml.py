@@ -218,7 +218,7 @@ click(panel, 'accountForeverStart')
 assert not any(c[0] == 'delete' for c in calls) and panel.property('closeBlocked')
 assert not find(panel, 'accountRemove').property('visible'), 'one question at a time'
 what = find(panel, 'accountForeverWhat').property('text')
-for part in ('без повернення', 'pilot@example.com', 'паролі камер', 'звільняться для нового власника', 'перейде адміну',
+for part in ('без повернення', 'pilot@example.com', 'паролі камер', 'звільняться для нового власника', 'перейде найдавнішому учаснику',
              'Мережа групи', 'На інших ваших ПК лишиться копія'):
     assert part in what, part
 assert not find(panel, 'accountForeverConfirm').property('enabled'), 'only with the password'

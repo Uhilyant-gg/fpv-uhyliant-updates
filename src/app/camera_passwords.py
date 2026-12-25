@@ -145,6 +145,9 @@ class CameraPasswords(QObject):
         # The station's SSH key (station_ssh_key) for cameras with our firmware, set by main: first for a camera known
         # to run ours, last for the others (one extra login try only when nothing else worked).
         self.ssh_key = None
+        # This PC's own key (station_ssh_key.PC_KEY_NAME): what a camera with station lists holds under this station's
+        # name. Tried first; the account's key after it (a camera not written yet, or one of the account's own).
+        self.pc_key = None
         # Set by main: in a group, the group's server gives a camera (device id) or every camera ('') a new password
         # (group_runtime.rotate_camera_password; blocking, called from a worker thread). None outside a group.
         self.group_rotate = None
@@ -416,7 +419,8 @@ class CameraPasswords(QObject):
     def key_logins(self) -> list:
         """The station's key as the only login ([] without it)."""
         key = self._key()
-        return ([("root", key)] if key else []) + self._old_logins()
+        own = self.pc_key.login() if self.pc_key is not None else None
+        return ([("root", own)] if own else []) + ([("root", key)] if key else []) + self._old_logins()
 
     def _old_logins(self) -> list:
         old = getattr(self.ssh_key, "old_logins", None)
@@ -451,7 +455,11 @@ class CameraPasswords(QObject):
         """One login for the tools that log in once. Our firmware: the station's key, or None without it."""
         device_id = self.device_for(host)
         if self._runs_ours(device_id):
-            key = self._key()
+            # a camera that holds station lists knows this PC by its own key (it may have dropped the account's)
+            item = next((x for x in getattr(self._devices, "items", None) or [] if x.get("id") == device_id), {})
+            listed = (((item.get("openipcIdentity") or {}).get("prepared") or {}).get("peers") or {}).get("state")
+            own = self.pc_key.login() if self.pc_key is not None and listed in ("ok", "same") else None
+            key = own or self._key()
             return ("root", key) if key else None
         own = self.own(device_id)
         if own:

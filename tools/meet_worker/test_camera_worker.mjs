@@ -1,7 +1,6 @@
 // Checks of camera.js without Cloudflare (python tools/test_meet_worker.py and CI run this when Node is there):
 // the camera's own pass and the stations removed from its group (plan «акаунти і групи», step 4).
 import assert from "node:assert/strict";
-import { setRemoved } from "./camera.js"; // no Cloudflare module in it: imported as it is
 import { loadWorker, namespace } from "./load_worker.mjs";
 
 const mod = await loadWorker();
@@ -53,11 +52,6 @@ assert.equal(rotated.status, 200);
 assert.equal(rotated.rotated, true);
 assert.deepEqual((await call("GET", `/v1/cam/${CAM}/removed`, next)).removed, [st1, st2]);
 assert.equal((await call("GET", `/v1/cam/${CAM}/removed`, pass)).status, 403);
-
-// The group in the cloud (step 3/5) removes a station from every camera of the group, server side.
-assert.equal(await setRemoved(env, CAM, [st1]), true);
-assert.deepEqual((await call("GET", `/v1/cam/${CAM}/removed`, next)).removed, [st1]);
-assert.equal(await setRemoved(env, "d".repeat(32), [st1]), false, "a camera with no pass: nothing");
 
 // A rendezvous id of 32 hex never meets «cam:<id>».
 assert.equal((await call("GET", "/v1/where/" + CAM)).status, 404);

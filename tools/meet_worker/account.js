@@ -160,7 +160,7 @@ export class Account extends DurableObject {
     const token = hex(random(32));
     const now = await this.now();
     account.sessions = (account.sessions || []).filter((s) => s.until > now).slice(-(SESSIONS - 1));
-    account.sessions.push({ th: await sha256hex(token), until: now + SESSION_S });
+    account.sessions.push({ th: await sha256hex(token), until: now + SESSION_S, at: now });
     return token;
   }
 
@@ -224,6 +224,16 @@ export class Account extends DurableObject {
   async whoami(token) {
     const { account } = await this.alone(() => this.signedIn(token));
     return account ? account.email : null;
+  }
+
+  // … with how many seconds ago the password was typed for this session (-1: not known; group.js: a PC that lost its
+  // own secret says a new one only right after the password).
+  async whoSince(token) {
+    const { account } = await this.alone(() => this.signedIn(token));
+    if (!account) return null;
+    const th = await sha256hex(token);
+    const session = (account.sessions || []).find((s) => same(s.th, th));
+    return { email: account.email, age: session && session.at ? (await this.now()) - session.at : -1 };
   }
 
   // Is this the key of the account's password? null when it is, else the refusal (10 wrong ones an hour).
@@ -381,6 +391,12 @@ const BEARER = /^Bearer ([0-9a-f]{32})\.([0-9a-f]{64})$/;
 export async function sessionEmail(request, env) {
   const match = (request.headers.get("authorization") || "").match(BEARER);
   return match ? object(env, match[1]).whoami(match[2]) : null;
+}
+
+// {email, age: seconds since the password was typed for this session, -1 not known} or null.
+export async function sessionSince(request, env) {
+  const match = (request.headers.get("authorization") || "").match(BEARER);
+  return match ? object(env, match[1]).whoSince(match[2]) : null;
 }
 
 // True when this network (limits.js) made more than `limit` requests of `kind` this hour.

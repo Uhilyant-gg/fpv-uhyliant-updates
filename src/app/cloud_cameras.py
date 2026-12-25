@@ -21,6 +21,8 @@ the ground, one call at a time, so a flight that starts stops it.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import time
 
@@ -155,7 +157,7 @@ class CloudCameras(QObject):
         group = self._group.group
         keys = self._keys.get(device_id) or []
         cloud = next((str(c.get('id')) for c in group.get('cameras') or [] if str(c.get('id')) in keys), '')
-        if not cloud or group.get('role') not in ('owner', 'admin') or any(x.get('id') == cloud for x in self._leave):
+        if not cloud or group.get('role') != 'owner' or any(x.get('id') == cloud for x in self._leave):
             return
         self._leave.append({'gid': self._group.gid, 'id': cloud})
         self._save()
@@ -204,7 +206,7 @@ class CloudCameras(QObject):
         for leave in self._leave:
             return {'gid': leave.get('gid', ''), 'action': 'uncamera', 'body': {'camera': leave.get('id', '')}}
         version, me = int(group.get('version') or 0), group['me']
-        manager = group.get('role') in ('owner', 'admin')
+        manager = group.get('role') == 'owner'
         shown = {str(c.get('id')): c for c in group.get('cameras') or []}
         (adders, own_node), releasing = self._adders(), set(self._releasing())
         for item in self._devices.items:
@@ -296,6 +298,96 @@ class CloudCameras(QObject):
         self._save()
         self.changed.emit()
         self.look()
+
+    # --- the stations a camera lets in (camera_prepare, a worker thread, the camera's session open) ------------
+    def access_sig(self, device_id) -> str:
+        """Changes whenever what ``access_for`` gives for this camera may have changed (nothing is asked): the group's
+        stations as they said themselves, the group server's key, the camera's own entry. '' = nothing to look at."""
+        import camera_peers
+
+        group, gid = self._group.group, self._group.gid
+        if not gid or not group.get('me'):
+            return 'alone'
+        item = next((x for x in self._devices.items if x.get('id') == device_id), None)
+        keys = set(camera_hashes(item)[:8]) if item else set()
+        cloud = next((c for c in group.get('cameras') or [] if str(c.get('id')) in keys), {})
+        said = sorted(
+            (str(s.get('node')), str(s.get('wgKey')), str(s.get('ssh')), str(s.get('meet')), str(s.get('address')))
+            for m in group.get('members') or []
+            for s in m.get('stations') or []
+            if camera_peers.knows_direct(s)
+        )
+        hub = group.get('hub') or {}
+        # (the accounts' own keys too: one made anew is written at once, not at the next half-hourly look)
+        ways = sorted(str(m.get('an') or '') for m in group.get('members') or [])
+        whole = [gid, said, hub.get('node'), hub.get('ssh'), ways]
+        whole += [cloud.get('id'), cloud.get('meet'), cloud.get('wg'), cloud.get('address')]
+        return hashlib.sha256(json.dumps(whole, sort_keys=True).encode('utf-8')).hexdigest()[:16]
+
+    def access_for(self, device_id, camera_key, box, renew=False, new_word=True) -> dict:
+        """What this station writes onto the camera now: {state, stations, hub, word, address, names, ownN}.
+                renew: the camera makes its mailbox secret anew with the next word (somebody was taken off it); new_word=False: no
+                new word now (the camera has not reached the cloud since the last one). ownN: which of its addresses the group
+                gave this station (None: the first, as ever).
+
+                state: «ok» (the cloud's list for a camera of the group), «alone» (in no group: this station is added to what
+        the camera has), «wait» (the cloud did not answer, or the camera cannot be told: nothing is written). word: the cloud's one-time word for a camera of THIS account that the cloud has
+                not heard from itself yet (it then says the word in its next look, and only so do its key and mailbox get into
+                the group). address: the camera's own direct address as the group has it ('' = by the rule). names: {node:
+                «call sign · PC»} for what is said to the pilot."""
+
+        group, gid = self._group.group, self._group.gid
+        if not gid or not group.get('me'):
+            return {'state': 'alone'}
+        item = next((x for x in self._devices.items if x.get('id') == device_id), None)
+        keys = camera_hashes(item)[:8] if item else []
+        if not keys:
+            return {'state': 'wait'}
+        shown = {str(c.get('id')): c for c in group.get('cameras') or []}
+        cloud = next((shown[k] for k in keys if k in shown), None)
+        adders, own_node = self._adders()
+        mine = cloud.get('owner') == group['me'] if cloud else is_mine(item, group, adders, own_node)
+        ask = cloud is None or cloud.get('meet') != box or cloud.get('wg') != camera_key or bool(renew)
+        word = ''
+        if mine and ask and new_word:
+            error, answer = self._group.call_now('camera', dict(self._body(keys, name_of(item)), bind=True), gid)
+            if error:
+                return {'state': 'wait', 'error': error}
+            word = str(answer.get('word') or '')
+        if cloud is None:
+            # not in the group yet (it comes in when it says the word itself): this station alone for now
+            return {'state': 'alone', 'word': word} if word else {'state': 'wait'}
+        error, answer = self._group.call_now('access', {'camera': cloud['id']}, gid)
+        if error:
+            return {'state': 'wait', 'error': error}
+        names = {
+            str(s.get('node')): ' · '.join(x for x in (str(m.get('callsign') or ''), str(s.get('name') or '')) if x)
+            for m in group.get('members') or []
+            for s in m.get('stations') or []
+        }
+        address = str(cloud.get('address') or '') if cloud.get('wg') == camera_key else ''
+        return {
+            'state': 'ok',
+            'stations': list(answer.get('stations') or []),
+            'hub': answer.get('hub') or None,
+            # whole: every PC of the group said its own key (until then a list only adds to a camera's logins);
+            # own: the way back of the camera's own account (its account's key)
+            'whole': answer.get('whole') is True,
+            'own': [str(x) for x in answer.get('own') or []][:4],
+            'word': word,
+            'address': address,
+            'names': names,
+            'ownN': self._own_n(group, own_node),
+        }
+
+    def _own_n(self, group, node):
+        """Which of its addresses the group gave this PC's station (None: not said, or the first one)."""
+        import cloud_groups
+        import direct_address
+
+        mine = cloud_groups.my_station(group, node) or {}
+        n = direct_address.n_of(str(mine.get('wgKey') or ''), 'station', mine.get('address'))
+        return n if n else None
 
     # --- what is said ------------------------------------------------------------------------------------------
     def state_of(self, device_id) -> str:

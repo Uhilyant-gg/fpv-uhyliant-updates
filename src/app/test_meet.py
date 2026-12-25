@@ -801,3 +801,13 @@ def test_a_members_camera_is_told_the_group_hubs_secret_id(tmp_path):
     assert f"meet_hub={meet.id_for(HUB)}" in wh.camera_config("10.47.1.0", HUB, ["198.51.100.7:51847"], URL, "")
     with pytest.raises(ValueError):
         wh.camera_config("10.47.1.0", HUB, ["198.51.100.7:51847"], URL, "not-an-id")
+
+
+def test_a_record_names_the_inside_port_only_when_the_router_gave_another():
+    assert meet.hub_record(51847, lan=["192.168.1.10"], inside=51847) == {
+        "v": 1,
+        "port": 51847,
+        "lan": ["192.168.1.10"],
+    }
+    assert meet.hub_record(51849, inside=51847) == {"v": 1, "port": 51849, "in": 51847}
+    assert "in" not in meet.hub_record(51849)

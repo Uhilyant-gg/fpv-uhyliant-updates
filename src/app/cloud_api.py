@@ -65,10 +65,11 @@ class Session:
         return "Session(%r)" % self.email
 
 
-def http(method, url, body=None, token="", timeout=TIMEOUT_S):
+def http(method, url, body=None, token="", timeout=TIMEOUT_S, headers=None):
     """(status, answer). Offline when there is no answer at all."""
     data = None if body is None else json.dumps(body).encode("utf-8")
-    headers = {"Content-Type": "application/json", "User-Agent": "FPV-Uhyliant-station", "X-Uh-Api": str(API)}
+    headers = dict(headers or {})
+    headers.update({"Content-Type": "application/json", "User-Agent": "FPV-Uhyliant-station", "X-Uh-Api": str(API)})
     if token:
         headers["Authorization"] = "Bearer " + token
     request = urllib.request.Request(url, data=data, method=method, headers=headers)
@@ -94,8 +95,11 @@ class CloudClient:
         self.url = str(url).rstrip("/")
         self._http = transport
 
-    def _call(self, method, path, body=None, token=""):
-        status, answer = self._http(method, self.url + path, body, token)
+    def _call(self, method, path, body=None, token="", headers=None):
+        if headers:
+            status, answer = self._http(method, self.url + path, body, token, headers=headers)
+        else:
+            status, answer = self._http(method, self.url + path, body, token)
         if status != 200:
             error = CloudError(str(answer.get("error") or "server"))
             error.answer = answer

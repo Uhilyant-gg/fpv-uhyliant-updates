@@ -206,7 +206,11 @@ def start_local_cloud(*flags):
             with urllib.request.urlopen(url + '/__mail', timeout=10) as response:
                 return json.load(response)[-1]['text'].split(': ')[1].split('\n')[0]
 
-        yield SimpleNamespace(url=url, mail_code=mail_code)
+        def later(seconds):
+            """The cloud's clock goes on: a session grows old without the test waiting."""
+            urllib.request.urlopen(url + '/__later?s=%d' % seconds, timeout=10).close()
+
+        yield SimpleNamespace(url=url, mail_code=mail_code, later=later)
     finally:
         process.stdin.close()
         process.wait(10)

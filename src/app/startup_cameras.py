@@ -131,6 +131,7 @@ def build(rt):
     )
     # This PC changed network (seen within 2 s): «Адреса станції» and our cameras' video target follow at once.
     wireguard_hub.networkChanged.connect(connections.pcNetworkChanged)
+    wireguard_hub.wayChanged.connect(connections.wgWayChanged)
 
     group.attach(d, connections)
     # Nothing deletes a camera that is flown now, by this station or by another pilot of the group.
@@ -162,6 +163,7 @@ def build(rt):
     camera_passwords.group_rotate = group.rotate_camera_password
     station_ssh = rt.station_ssh  # Uhiles takes the station's key only (made before the adapter flashing)
     camera_passwords.ssh_key = station_ssh
+    camera_passwords.pc_key = group.pc_key  # this PC's own key, for a camera with station lists
     import route_discovery as _rd
 
     def read_ours(host):
@@ -193,6 +195,9 @@ def build(rt):
         # the camera is never touched then (preparation, flashing).
         armed = (telemetry.telemetry or {}).get('armed')
         return True if armed is None and rt.account.inFlight else armed
+
+    # A changed tunnel address re-creates the Windows tunnel (seconds without any link): never while a drone is flown.
+    wireguard_hub.flying = lambda: bool(armed_or_unknown_in_flight()) or bool(rt.account.inFlight)
 
     from camera_touch import CameraTouch
 
@@ -257,7 +262,11 @@ def build(rt):
         presence=lambda device_id: connections.presence.get(device_id, 'offline'),
         flying=lambda device_id: bool(rt.account.inFlight) and device_id == d.activeId,
         touch=camera_touch,
+        access=lambda device_id, key, box: group.camera_access(device_id, key, box),
+        access_sig=lambda device_id: group.camera_access_sig(device_id),
     )
+    group.access_notes = camera_prepare.access_notes
+    camera_prepare.stationAdded.connect(lambda _device_id, _who: group.changed.emit())
     connections.changed.connect(camera_prepare.look)
     rt.account.changed.connect(camera_prepare.look)  # «Вийти»: a camera that restarted in flight is checked now
     # «Додавання камери»: one window from «found» to «on the home screen» (owner, 2026-12-05).
@@ -416,6 +425,7 @@ def build(rt):
         d,
         DATA / 'camera-release.json',
         group=lambda: group.cloud.group,
+        proof=lambda: group.cloud.proof() if callable(getattr(group.cloud, 'proof', None)) else '',
     )
     camera_reflash.cloud_release = camera_release
     rt.camera_flash.cloud_release = camera_release
@@ -435,6 +445,8 @@ def build(rt):
     )
     group.cloud_cameras.changed.connect(group.changed)
     group.cloud.changed.connect(group.cloud_cameras.look)
+    group.cloud.changed.connect(camera_prepare._soon)  # the group's list of stations changed: the cameras get it
+    group.cloud.left.connect(camera_prepare.hurry)  # a station left the group: its cameras ask the cloud at once
     d.changed.connect(group.cloud_cameras.soon)
     d.deviceForgotten.connect(group.cloud_cameras.forgotten)
     # «Видалити акаунт назавжди»: this PC's part of the account's groups comes down with it.
@@ -593,6 +605,7 @@ def build(rt):
         vault=WindowsCredentialSecretStore(),
     )
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
+    camera_agent.station_node = camera_prepare.own_node  # the name a camera takes this station away by
     # One pilot among the group's stations: only it gets the camera's video; the others see «Керує станція X».
     connections.video_owner = camera_agent.video_mine
     # The camera's video paused on the home screen (camera_agent.pause_video): its chips stay green meanwhile.

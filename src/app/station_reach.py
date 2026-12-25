@@ -25,6 +25,7 @@ reason). The pilot still chooses the type: the station never switches by itself.
 from __future__ import annotations
 
 import ipaddress
+import re
 import secrets
 import threading
 import time
@@ -169,9 +170,13 @@ def default_gateway() -> str:
 class PortOpener:
     """UPnP-IGD, then PCP, then NAT-PMP: whichever the router speaks."""
 
-    def __init__(self, upnp, lan: str, gateway: str = "", natpmp=None, pcp=None):
+    def __init__(self, upnp, lan: str, gateway: str = "", natpmp=None, pcp=None, tag: str = "", spare: int = 0):
+        """``tag`` (the tunnel's port only): this station's own name in the router's list, so another station's
+        mapping of the same port is known to be another PC's; ``spare``: how many next ports are asked for then."""
         self.upnp = upnp
         self.lan = lan
+        self.tag = re.sub(r"[^0-9a-f]", "", str(tag))[:10]
+        self.spare = max(0, int(spare))
         self.natpmp = natpmp if natpmp is not None else (nat_pmp.NatPmp(gateway) if gateway else None)
         self.pcp = pcp if pcp is not None else (nat_pmp.Pcp(gateway, lan) if gateway and lan else None)
         self._pmp_answered: bool | None = None
@@ -188,10 +193,25 @@ class PortOpener:
         """{ok, method, lease, externalPort, answered, code, holder}."""
         answered, code, holder = False, 0, ""
         if self.upnp.found():
-            result = self.upnp.add(port, self.lan, lease)
-            if result.get("ok"):
-                return {"ok": True, "method": "upnp", "lease": result["lease"], "externalPort": int(port)}
-            answered, code, holder = bool(result.get("answered")), result.get("code", 0), result.get("holder", "")
+            # Two stations behind one router both want this port outside: the second asks for the next one (to its
+            # own same port inside) and tells the cloud the port it really got.
+            for outside in range(int(port), int(port) + 1 + (self.spare if self.tag else 0)):
+                if self.tag:
+                    result = self.upnp.add(
+                        outside, self.lan, lease, f"{pv.OWN_DESCRIPTION} wg {self.tag}", internal=port, only_mine=True
+                    )
+                else:
+                    result = self.upnp.add(outside, self.lan, lease)
+                if result.get("ok"):
+                    return {"ok": True, "method": "upnp", "lease": result["lease"], "externalPort": outside}
+                if outside == int(port):
+                    answered, code, holder = (
+                        bool(result.get("answered")),
+                        result.get("code", 0),
+                        result.get("holder", ""),
+                    )
+                if not result.get("holder"):
+                    break  # refused for another reason: the next port would be refused too
         lifetime = lease or LEASE_S
         try_natpmp = self.natpmp is not None
         if self.pcp is not None:
@@ -221,10 +241,11 @@ class PortOpener:
                 answered, code = True, code or result.get("code", 0)
         return {"ok": False, "method": "", "answered": answered, "code": code, "holder": holder}
 
-    def close(self, port: int, method: str) -> bool:
+    def close(self, port: int, method: str, outside: int = 0) -> bool:
+        """``outside``: the router's port when it is not the same as this PC's (UPnP removes by that one)."""
         try:
             if method == "upnp":
-                return self.upnp.remove(port)
+                return self.upnp.remove(int(outside or port))
             if method == "pcp" and self.pcp is not None:
                 return self.pcp.unmap(port)
             if method == "natpmp" and self.natpmp is not None:

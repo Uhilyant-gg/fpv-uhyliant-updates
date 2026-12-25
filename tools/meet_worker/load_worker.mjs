@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 
 export async function loadWorker() {
   const dir = mkdtempSync(join(tmpdir(), "uh-meet-"));
-  for (const name of ["worker", "account", "licence", "payments", "group", "camera", "limits", "backup"]) {
+  for (const name of ["worker", "account", "licence", "payments", "group", "camera", "limits", "backup", "box", "address"]) {
     const source = readFileSync(new URL(`./${name}.js`, import.meta.url), "utf8")
       .replace(
         'import { DurableObject } from "cloudflare:workers";',
@@ -21,16 +21,18 @@ export async function loadWorker() {
 
 function storage() {
   const data = new Map();
-  return {
+  const kept = {
     data,
+    alarm: 0,
     get: async (k) => structuredClone(data.get(k)),
     put: async (k, v) => void data.set(k, structuredClone(v)),
     delete: async (k) => void (Array.isArray(k) ? k : [k]).forEach((one) => data.delete(one)),
     deleteAll: async () => data.clear(),
     list: async ({ prefix = "" } = {}) =>
       new Map([...data].filter(([k]) => k.startsWith(prefix)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, structuredClone(v)])),
-    setAlarm: async () => {},
+    setAlarm: async (at) => void (kept.alarm = Number(at)),
   };
+  return kept;
 }
 
 // As Cloudflare does it: an id is 64 hex that belongs to its namespace (another namespace gives the same name another
@@ -58,6 +60,19 @@ export function namespace(Class, env = {}) {
       return id(text, undefined);
     },
     get,
+    // For the tests: every alarm that is due at `at` (ms) rings, as Cloudflare would ring it. → how many rang.
+    ring: async (at) => {
+      let rang = 0;
+      for (const o of objects.values())
+        if (o.kept.alarm && o.kept.alarm <= at) {
+          o.kept.alarm = 0;
+          rang += 1;
+          await o.object.alarm();
+        }
+      return rang;
+    },
+    // … and what an object holds now (by name).
+    stored: (name) => (objects.get(idFromName(name).toString()) || { kept: { data: new Map() } }).kept.data,
     // For the tests: [name, object] of every object started by name.
     entries: () => [...objects.values()].filter((o) => o.name !== undefined).map((o) => [o.name, o.object]),
     // What Cloudflare's REST API lists (the objects themselves stay as they are).
