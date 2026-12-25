@@ -515,11 +515,16 @@ def build_offer(seq: int, target_id: str, key: bytes) -> bytes:
     return body + mac(key, body)
 
 
-def build_claim(seq: int, kind: int, key: bytes) -> bytes:
-    """A reader accepts the drone offered to it (ACCEPT_KIND) or takes it from a silent pilot (TAKE_KIND)."""
+def build_claim(seq: int, kind: int, key: bytes, hold_ms: int | None = None) -> bytes:
+    """A reader accepts the drone offered to it (ACCEPT_KIND) or takes it from a silent pilot (TAKE_KIND). ``hold_ms``:
+    its own «Тримати» goes with it, so its very first channels are held for its time, not the former pilot's (the agent
+    reads it as in a status request: up to HOLD_OLD_MAX_S in ms, a longer one in 0.1 s; an older agent ignores both)."""
     if kind not in (TAKE_KIND, ACCEPT_KIND):
         raise ValueError(kind)
-    body = b"UH" + bytes([VERSION, kind]) + struct.pack("<IB", seq & 0xFFFFFFFF, 0)
+    values = []
+    if hold_ms is not None:
+        values = [_u16(hold_ms, 0, int(HOLD_OLD_MAX_S * 1000)), hold_long_ms(hold_ms) // 100]
+    body = b"UH" + bytes([VERSION, kind]) + struct.pack(f"<IB{len(values)}H", seq & 0xFFFFFFFF, len(values), *values)
     return body + mac(key, body)
 
 

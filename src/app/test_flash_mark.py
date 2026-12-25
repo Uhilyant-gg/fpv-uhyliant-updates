@@ -871,6 +871,26 @@ OLD_RELEASE = "NAME=Uhiles\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION=0.0.1-old\n"
 OLD_LABEL = firmware_pin.update_for(OLD_RELEASE)["label"]
 
 
+def test_a_trial_build_is_older_than_the_release_of_its_number(monkeypatch):
+    ours = "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION={}\n"
+
+    def look(pin, camera):
+        monkeypatch.setattr(firmware_pin, "OWN", {"ssc30kq": {"version": pin}})
+        text = ours.format(camera)
+        return bool(firmware_pin.update_for(text)), bool(firmware_pin.newer_for(text))
+
+    assert look("2.1.54", "2.1.54-rc1") == (True, False), "a camera left on the trial build is offered the release"
+    assert look("2.1.54-rc10", "2.1.54-rc9") == (True, False)
+    assert look("2.1.54-rc1", "2.1.53") == (True, False)
+    assert look("2.1.54-rc1", "2.1.54-rc1") == (False, False), "the pinned one itself"
+    assert look("2.1.54-rc1", "2.1.54") == (False, True), "the release on the camera: «оновіть станцію»"
+    assert look("2.1.53", "2.1.54-rc1") == (False, True)
+    monkeypatch.setattr(firmware_pin, "OWN", {"ssc30kq": {"version": "2.1.54"}})
+    assert firmware_pin.update_for(ours.format("2.1.54-rc1"))["label"] == "Uhiles v2.1.54"
+    monkeypatch.setattr(firmware_pin, "OWN", {"ssc30kq": {"version": "2.1.53"}})
+    assert firmware_pin.newer_for(ours.format("2.1.54-rc1"))["label"] == "Uhiles v2.1.54"
+
+
 def test_update_for_finds_only_an_older_build_of_the_same_family(monkeypatch):
     monkeypatch.setitem(firmware_pin.OWN, "ssc30kq", dict(firmware_pin.OWN["ssc30kq"], version="0.2.1-bbbbbbb"))
     ours = "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION={}\n"

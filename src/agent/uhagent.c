@@ -191,6 +191,7 @@ static char tape_path[96] = "/tmp/uhtape";
  * limit, not a number) = hold_ms alone, the shorter one. */
 #define HOLD_OLD_MAX_MS 10000
 #define HOLD_MAX_MS 600000
+#define HOLD_UNSAID_MS 3000 /* a new pilot that has not said its time yet (an older station): the default at most */
 static int timeout_ms = 500, hold_ms = 3000;
 
 static int hold_of(int ms, int64_t longer) {
@@ -2171,17 +2172,19 @@ static void rc_stopped(void) {
 /* A failsafe that began stays until new channels come: the hold that ended never comes back, whatever the hold time
  * becomes later (a longer one asked in the next status request, another pilot's). Sticks that old would go to the
  * flight controller again as if they were fresh.
- * A pilot change during a hold that still goes on: the former pilot's sticks live on until the new pilot's first
- * channels, but never longer than the former pilot's own hold (hold_cap_ms). */
+ * The hold is the time of the pilot whose channels these are. A pilot change: the former pilot's sticks live on until
+ * the new pilot's first channels, for the former pilot's own hold (hold_cap_ms), whatever time the new one brings: a longer
+ * one does not prolong them, a shorter one does not cut them off in the moment of the change. From the new pilot's
+ * first channels its own time counts, said in its claim (pilot_to). */
 static int64_t failed_frame_ms = -1; /* last_frame_ms of the channels whose time ended */
-static int hold_cap_ms = -1;         /* >= 0: the hold of the pilot whose channels these are, another one steers now */
+static int hold_cap_ms = -1;         /* >= 0: the hold of the pilot whose channels these are (hold_ms is the new one's already) */
 
 static int state_at(int64_t now) {
     if (last_frame_ms < 0) return ST_IDLE;
     if (last_frame_ms == failed_frame_ms) return ST_FAILSAFE;
     int64_t age = now - last_frame_ms;
     if (age <= timeout_ms) return ST_ACTIVE;
-    int hold = hold_cap_ms >= 0 && hold_cap_ms < hold_ms ? hold_cap_ms : hold_ms;
+    int hold = hold_cap_ms >= 0 ? hold_cap_ms : hold_ms;
     if (failsafe == FS_HOLD && age <= timeout_ms + hold) return ST_HOLD;
     failed_frame_ms = last_frame_ms;
     return ST_FAILSAFE;
@@ -3700,7 +3703,8 @@ static void trk_pass(int sock) {
 /* Packet: "UH" version type(1 = channels, 2 = status, 3 = encoder request, 4 = MSP questions, 5 = video presets,
  * 6 = the zone's target with its own sequence, 7 = the pilot offers the drone to a reader (its id as text; none = the
  * offer taken back), 8 = a reader takes the drone (only after TAKEOVER_MS of the pilot's silence), 10 = a reader
- * accepts the drone offered to it, 11 = the controls to the agent the image started at boot). Every station tags with its own slot's key; only the pilot's 1, 3, 4, 5, 6 and
+ * accepts the drone offered to it (8 and 10 carry its own hold time, as values 11 and 13 of a status request; an older
+ * station: no values), 11 = the controls to the agent the image started at boot). Every station tags with its own slot's key; only the pilot's 1, 3, 4, 5, 6 and
  * the settings in its status requests are taken.
  * seq(u32 LE) count(u8) count*u16 LE, then HMAC-SHA256(key, everything before) cut to 16 bytes. A status request
  * carries the spares for the video in % (0 = none) and (v5) bit 0 of a second value: send the flight controller's
@@ -3715,12 +3719,19 @@ static int slot_of(const char *id) {
     return -1;
 }
 
-static void pilot_to(int s, const char *why) {
+/* b, count: the new pilot's claim. Its hold time comes with it: its first full status request, which says it too, goes only
+ * after it has read that the drone is its own (0.5 s and more, never while the camera's answers do not reach it), and
+ * its channels go from the first moment. Not said = a short one until that request. */
+static void pilot_to(int s, const char *why, const uint8_t *b, int count) {
     if (s == pilot || s < 0 || !slots[s].used) return;
     fprintf(stderr, "uhagent: pilot %s -> %s (%s)\n", slots[pilot].used ? slots[pilot].id : "-", slots[s].id, why);
-    /* The channels kept are the former pilot's: they live no longer than its own hold (see state_at). */
+    /* The channels kept are the former pilot's (after two changes without channels: still the first one's), see state_at. */
     (void)state_at(now_ms());
-    if (hold_cap_ms < 0 || hold_ms < hold_cap_ms) hold_cap_ms = hold_ms;
+    if (hold_cap_ms < 0) hold_cap_ms = hold_ms;
+    if (count >= 1)
+        hold_ms = hold_of(b[9] | b[10] << 8, count >= 2 ? (int64_t)(b[11] | b[12] << 8) * 100 : -1);
+    else if (hold_ms > HOLD_UNSAID_MS)
+        hold_ms = HOLD_UNSAID_MS;
     pilot = s;
     offer_to = -1;
     pilot_changes++;
@@ -4220,11 +4231,11 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         return;
     }
     if (b[3] == 10) {  /* a reader accepts the drone offered to it */
-        if (!is_pilot && me == offer_to && now < offer_until) pilot_to(me, "handover");
+        if (!is_pilot && me == offer_to && now < offer_until) pilot_to(me, "handover", b, count);
         return;
     }
     if (b[3] == 8) {  /* a reader takes the drone: only when the pilot has been silent TAKEOVER_MS */
-        if (!is_pilot && (!slots[pilot].used || now - slots[pilot].heard_ms >= takeover_ms)) pilot_to(me, "takeover");
+        if (!is_pilot && (!slots[pilot].used || now - slots[pilot].heard_ms >= takeover_ms)) pilot_to(me, "takeover", b, count);
         return;
     }
     if (!is_pilot && b[3] != 2) return;  /* a reader's channels, encoder requests, questions, presets: never taken */

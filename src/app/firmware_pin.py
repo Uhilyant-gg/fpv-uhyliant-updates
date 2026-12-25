@@ -216,6 +216,16 @@ def _numbers(version) -> tuple | None:
     return tuple(int(x) for x in found.group(1).split(".")) if found else None
 
 
+def _order(version) -> tuple | None:
+    """What two versions are compared by: the numbers, then a trial build «-rcN» before the release of the same number
+    (2.1.54-rc1 < 2.1.54-rc2 < 2.1.54), or None. A camera left on a trial build is offered the release."""
+    numbers = _numbers(version)
+    if numbers is None:
+        return None
+    trial = re.search(r"-rc(\d+)$", str(version).strip())
+    return numbers, int(trial.group(1)) if trial else float("inf")
+
+
 def update_for(text, virtual=False) -> dict | None:
     """A camera on an OLDER Uhiles than the pinned one (owner, 2026-12-07 «Б»: it stays on the home screen with «Є нова
     прошивка · Оновити»): {family: "uhyliant", from, to, label}; None for the pinned build itself, another firmware or
@@ -224,13 +234,13 @@ def update_for(text, virtual=False) -> dict | None:
     if values.get("BUILD_OPTION", "").lower() != "uhyliant" or release_ok(text, virtual=virtual):
         return None
     version = values.get("UHYLIANT_VERSION", "")
-    have = _numbers(version)
+    have = _order(version)
     for pin in ([VIRTUAL_OWN] if virtual else []) + list(OWN.values()):
-        want = _numbers(pin["version"])
+        want = _order(pin["version"])
         if have is None or want is None:
             continue
         if have < want:
-            name = OWN_NAME + " v" + ".".join(map(str, want))
+            name = OWN_NAME + " v" + ".".join(map(str, want[0]))
             return {"family": "uhyliant", "from": version, "to": pin["version"], "label": name}
         return None  # the first pin decides: the same or a newer build is not an update
     return None
@@ -244,10 +254,10 @@ def newer_for(text, virtual=False) -> dict | None:
     values = parse_release(text)
     if values.get("BUILD_OPTION", "").lower() != "uhyliant" or release_ok(text, virtual=virtual):
         return None
-    have = _numbers(values.get("UHYLIANT_VERSION", ""))
-    wants = [_numbers(pin["version"]) for pin in ([VIRTUAL_OWN] if virtual else []) + list(OWN.values())]
+    have = _order(values.get("UHYLIANT_VERSION", ""))
+    wants = [_order(pin["version"]) for pin in ([VIRTUAL_OWN] if virtual else []) + list(OWN.values())]
     wants = [want for want in wants if want is not None]
     if have is None or not wants or have <= wants[0]:  # the first pin decides, as in update_for
         return None
-    version = ".".join(map(str, have))
+    version = ".".join(map(str, have[0]))
     return {"family": "uhyliant", "version": version, "label": OWN_NAME + " v" + version}
