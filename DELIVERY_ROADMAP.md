@@ -1,6 +1,6 @@
 # FPV Uhyliant — delivery roadmap (state: 2.1.44, 2026-12-22)
 
-Authoritative: current `main`, `CLAUDE.md` (open items) and `docs/notes/` (details per topic). The old long roadmap is kept
+Authoritative: current `main`, `docs/STATE.md` (current state) and `docs/notes/` (details per topic). The old long roadmap is kept
 verbatim in `docs/notes/roadmap-archive-2026-12-19.md` (P0.x stories, E0–E8, P1/P2 ideas, P2.6 third-party streams).
 
 ## Rules that stay
