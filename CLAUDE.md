@@ -57,15 +57,15 @@
 - CURRENT STATE (2026-12-25): RELEASED 2.1.53 (run 51695691770, channel test; station commit dea56106; Uhiles v2.1.53, only a new agent, md5 6bc55d33). Content, limits, bench of 2.1.52,
   PRs: `docs/notes/releases.md`. Owner page «Тести 2.1.53» (new items and the unchecked ones). The rule «release only on his word»
   stands for every next one.
-  2.1.52 passed five ARM steps on E3822A without propellers, also the link lost with motors on. NOT verified on the drone: all of
-  2.1.53, the new agent too. No flight, one station on, no handover in the air until the ground checks pass.
-  ORDER (owner, 2026-12-25, full text at the top of `DELIVERY_ROADMAP.md`): 2.1.53 on the ground, ARM again (new agent) ->
-  Starlink on the ground -> 2.1.54 two copies (#894, fw#85) and the fallback recorder that may crash the station -> 2.1.55 direct
-  tunnels (#904–#912, fw#87) and cloud security -> FULL audit, the interface too -> full ground check through Starlink -> first
-  short flight. Prepared in parallel, released one at a time. Everything is checked thoroughly before the flight (owner).
+  2.1.53 passed the ground check and the ARM steps on E3822A without propellers, also the link lost with motors on (2026-12-25). No
+  flight, one station on, no handover in the air until the ground checks pass.
+  ORDER (owner, 2026-12-25, full text at the top of `DELIVERY_ROADMAP.md`): 2.1.54 = bench fixes + spare recorder + two copies (#894,
+  fw#85, fw#95) + direct tunnels (#904–#912, fw#87) + own limits per camera (#965), all checked in the LOCAL network first, release on
+  the owner's word -> Starlink on the ground, the link recorded -> new «Авто» and the presets (#966) -> FULL audit, the interface too ->
+  full ground check through Starlink -> first short flight. Before any flight put the owner's «Авто» limits back (6 and 1,2 Мбіт/с).
   DECIDED (owner, 2026-12-24/25): the drone is steered only from the flight screen; the station crashed = no control, a separate
   control process is refused; «Вийти» stops the commands at once; «Тримати» up to 600 s without warnings, the explanation stays.
-  In work: camera-ab, tunnels-code. Other boards (#933, #936, fw#92) and new controller protocols: after the first good flight.
+  Other boards (#933, #936, fw#92) and new controller protocols: after the first good flight.
   Tunnels: review 6 answered in the drafts, not merged, a ground day with two PCs first (private notes `tunnels-code-11.md`); never #911 without #912. ROLES ARE GOING (owner + members; the camera drops a removed person by the cloud's list).
   Failsafe not noticed by the controller = a WARNING only, never a block (owner). Licences foundation OFF until Worker secret
   LICENCES=on. Daily encrypted copy of the cloud (#892) OFF until the owner's steps (`tools/meet_worker/README_UA.md`). The

@@ -19,23 +19,25 @@ verbatim in `docs/notes/roadmap-archive-2026-12-19.md` (P0.x stories, E0–E8, P
   «Not yet verified».
 - Physical OpenIPC hardware E2E (old E0/P0.7) stays release-blocking for hardware claims.
 
-## NOW: the order after 2.1.52 (owner, 2026-12-24; goes before the stages below)
-Prepared in parallel, released one at a time: one drone, so two risky firmware changes never go in one release.
-1. DONE 2026-12-25 on 2.1.52: ground check, ARM by steps, the loss of the link with motors on (no propellers). Again, shorter, on
-   2.1.53 (released 2026-12-25 with the ready fixes only, owner's word): its camera agent is new.
-2. Starlink on the ground with the tunnel the station already has: the drone on its own Starlink, the PC on another
-   internet, no propellers. Finding each other, delay, losses, return after an outage and an antenna restart, and what the
-   flight controller does when Starlink goes away with motors on. Never tried before, not even on the ground.
-3. 2.1.54 = the camera's two copies (#894, fw#85), after a bench day with the programmer near (move to two copies, a spoilt
-   update, a power cut in the middle of a write, back to one copy), plus the fixes found on 2.1.53 and the
-   fallback recorder of Qt, which may crash the whole station (`docs/notes/video.md`). If the bench fails, they
-   wait and the tunnels go next.
-   With it the audit leftovers of 2.1.48: S7 (controller data lost after a quick leave), S12 (settings files after a power
-   cut), S18 (group server keys), L18 (a hung background queue), the flaky tests (`docs/notes/testing.md`).
-4. 2.1.55 = direct tunnels (#904-#912, fw#87), with what step 2 showed, after a repeated code review and the ground day
-   with two PCs. With them S10 and the cloud security: record encryption, hub key rotation.
+## NOW: the order after 2.1.53 (owner, 2026-12-25; goes before the stages below)
+«First everything works perfectly in the local network, then remotely» (owner). One drone: hardware checks one at a time, code in parallel.
+1. DONE 2026-12-25 on 2.1.53: ground check, ARM by steps, the loss of the link with motors on (no propellers).
+2. 2.1.54, all of it checked at home before the release:
+   - the findings of the 2.1.53 bench (#959, #961, #963) and the fallback recorder in its own process (#957; #962 to be measured);
+   - the camera's two copies (#894, fw#85, fw#95), after their bench day;
+   - direct tunnels (#904-#912, fw#87), after a ground day with two PCs in the LOCAL network; never #911 without #912;
+   - each camera keeps the limits of its own «Авто» (#965); the end of «Тримати» does not come back (#958);
+   - the camera's watchdogs believe the controller's «armed» and do not restart the camera in the air.
+   Then a full check at home, ARM without propellers too. The release only on the owner's word.
+3. Starlink on the ground on 2.1.54, no propellers: finding each other, delay, losses, return after an outage and an antenna restart, what
+   the controller does when Starlink goes away with motors on, the tunnels' second part. The link is recorded for step 4.
+4. The video presets (owner, 2026-12-25: decided only on the real link): the new «Авто» that measures the link (#966, simulator only)
+   against today's and fixed bitrates on that recording. Switched on only if it wins on picture quality, delay, frames and quick adapting, and the
+   pilot's commands are never later than today. Until then the eight fixed presets stay as they are. The owner's idea to weigh then:
+   every preset is «Авто» with its own highest bitrate («до 2 Мбіт/с»).
 5. A FULL audit of the code that will fly (owner, 2026-12-24: everything is checked thoroughly before the flight): controls,
-   loss of the link, station and camera failures, video, firmware, network, cloud, security; the serious findings fixed.
+   loss of the link, station and camera failures, video, firmware, network, cloud, security (record encryption, hub key rotation, S10); the
+   serious findings fixed.
 6. A full ground check through Starlink of exactly that version: the whole owner's test page, a long run, every kind of loss
    of the link with motors on (no propellers). Any later change of code = the touched checks again.
 7. The first short flight, only when 1-6 have passed and no serious finding is open.
