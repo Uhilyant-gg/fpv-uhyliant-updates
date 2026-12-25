@@ -1332,7 +1332,9 @@ class GroupRuntime(QObject):
             wg = dict(have, endpoints=(fresh + known)[:8], endpoint=fresh[0])
         else:
             at = known.index(current) + 1
-            room = max(0, 8 - len(known))  # the known ones are never pushed out by what was only heard of
+            # The known ones are never pushed out by what was only heard of. Four more than a group names (8): with all of
+            # them full and silent, the address the server moved to would never be tried in this flight.
+            room = max(0, 12 - len(known))
             wg = dict(have, endpoints=known[:at] + fresh[:room] + known[at:], endpoint=current)
             if not room:
                 return False

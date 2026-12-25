@@ -44,7 +44,7 @@ only.offer(QVideoFrame(image)); other.offer(QVideoFrame(image))
 one, two = wait(got, too)
 assert one.cacheKey() == two.cacheKey(), "made once for the recording and the broadcast"
 # Made off the screen's thread; never a queue; a picture that comes too late is not used.
-jobs = []; camera_only.MAKER = camera_only.Maker(submit=jobs.append)
+jobs = []; camera_only.MAKER = camera_only.Maker(submit=lambda job, gave_up: jobs.append(job))
 now[0] += 1; only.offer(QVideoFrame(image)); assert len(jobs) == 1 and not got
 time.sleep(0.07); now[0] += 1; only.offer(QVideoFrame(image)); assert len(jobs) == 1, "the last one is still being made"
 only.set_hidden(False); only.screen(screen); jobs.pop()(); app.processEvents(); assert not got, "the screen's own are back"
@@ -56,6 +56,19 @@ time.sleep(0.07); only.offer(Broken())
 try: jobs.pop()()
 except RuntimeError: pass
 time.sleep(0.07); now[0] += 1; only.offer(QVideoFrame(image)); jobs.pop()(); app.processEvents(); assert got, "a broken frame stops nothing"
+# A picture that hangs is given up: the next one comes without a restart, the late one is not used.
+class Hung:
+    free = threading.Event()
+    def toImage(self): self.free.wait(20); return image
+camera_only.MAKER = camera_only.Maker(limit_s=0.4); got.clear()
+time.sleep(0.07); now[0] += 1; only.offer(Hung())
+time.sleep(0.07); now[0] += 1; only.offer(QVideoFrame(image)); app.processEvents(); assert not got
+end = time.monotonic() + 10
+while not got and time.monotonic() < end:
+    now[0] += 1; only.offer(QVideoFrame(image)); app.processEvents(); time.sleep(0.02)
+assert got, "pictures again after a hung one"
+time.sleep(0.2); app.processEvents(); got.clear()
+Hung.free.set(); time.sleep(0.2); app.processEvents(); assert not got, "the hung one came back too late"
 # (which letters are drawn depends on this PC's fonts; the mark's dark plate does not)
 green = lambda x, y: picture.pixelColor(x, y).green()
 assert green(640, 360) > 200 and green(18, 720 - 18) < 120, "the mark in the corner"

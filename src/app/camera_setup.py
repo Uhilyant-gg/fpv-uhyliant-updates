@@ -533,4 +533,5 @@ def configure_push(
                 return {"state": "failed", "message": MESSAGES["failed"]}
         return {"state": "configured", "message": MESSAGES["configured"], "codec": codec, "target": target}
 
-    return with_camera(host, credentials, shell, apply)
+    with camera_pace.first(host):  # the picture too goes before the side questions
+        return with_camera(host, credentials, shell, apply)

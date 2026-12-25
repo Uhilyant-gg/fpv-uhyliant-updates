@@ -1,10 +1,10 @@
 """The station's own flight recorder: ONE video file that opens after a crash or a power cut (owner, 2026-12-24).
 
-It has the shape of ``dvr_runtime.QtRecorderPipeline``. The screen's thread only puts the picture's reference in a line
+The screen's thread only puts the picture's reference in a line
 (``send``); a thread of its own takes the picture out of Qt, encodes it (own_encoder: the encoder that really works on this
 PC) and puts it into the file (crash_mp4); a second one writes the disk. When the encoder fails, gets stuck or cannot keep
 up, ``trouble`` says so and ``take_back`` gives back every picture and piece of sound that is not in the file, so dvr_runtime
-goes on with the record in parts from exactly there.
+goes on from exactly there with the spare recorder (dvr_spare), which lives in a process of its own.
 """
 
 from __future__ import annotations
@@ -12,14 +12,15 @@ from __future__ import annotations
 import threading
 import time
 from collections import deque
-from fractions import Fraction
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat
 
 import app_paths
 import crash_mp4
 import own_encoder
+from record_threads import ThreadedRecorder
+from record_writer import Writer as _Writer, output_size  # noqa: F401 - output_size: for dvr_runtime
 
 # Pictures waiting for the encoder: 1080p YUV is 3.1 MB, so 80 of them = 1.3 s at 60 fps. More = it does not keep up.
 WAIT_FRAMES = 90
@@ -27,10 +28,6 @@ WAIT_BYTES = 256 * 1024 * 1024
 STUCK_S = 3.0  # one picture that takes this long: the encoder hangs
 STOP_S = 3.0  # finishing the file; longer = it is finished without the encoder, or left as after a crash (it plays) and
 # mended later. All of it stays below the station's own 5 s at exit (DvrRuntime.shutdown).
-SOUND_RATE = 48000
-SOUND_PIECE = 1024
-BITRATES = {"high": 12_000_000, "normal": 6_000_000, "low": 2_500_000}
-SIZES = {"1080": (1920, 1080), "720": (1280, 720), "480": (854, 480)}
 
 _F = QVideoFrameFormat.PixelFormat
 # Qt's name -> (FFmpeg's, [(bytes a pixel, rows divided by, pixels divided by) of each plane])
@@ -50,7 +47,6 @@ LAYOUTS = {
     _F.Format_ARGB8888: ("argb", [(4, 1, 1)]),
     _F.Format_XRGB8888: ("0rgb", [(4, 1, 1)]),
 }
-RGB = ("rgba", "rgb0", "bgra", "bgr0", "argb", "0rgb")
 
 _picker = None
 
@@ -63,10 +59,9 @@ def picker() -> own_encoder.Picker:
     return _picker
 
 
-def output_size(options, width, height):
-    """The file's picture: the pilot's choice or the first picture's own size (even numbers: H.264 has no others)."""
-    width, height = SIZES.get(options.get("size")) or (width, height)
-    return max(2, width // 2 * 2), max(2, height // 2 * 2)
+def frame_bytes(frame) -> int:
+    """About how much memory the picture takes."""
+    return frame.width() * frame.height() * (3 if source_name(frame) in ("yuv420p", "nv12", "nv21") else 8) // 2
 
 
 def source_name(frame) -> str:
@@ -108,10 +103,9 @@ def to_av(av, np, frame):
         frame.unmap()
 
 
-class OwnRecorderPipeline(QObject):
+class OwnRecorderPipeline(ThreadedRecorder):
     """See the module's text. ``on_finished(failed)`` comes on the screen's thread, once."""
 
-    absolute_sound = True  # send_audio takes the record's own time
     _over = Signal()
 
     def __init__(self, path, on_finished, encoders=None, disk_factory=crash_mp4.DiskFile):
@@ -135,7 +129,8 @@ class OwnRecorderPipeline(QObject):
         self.packets = 0
         self.whole = False  # the file is an ordinary finished MP4
         self.done = False
-        self._thread = threading.Thread(target=self._run, name="recorder", daemon=True)
+        self._ran = threading.Event()  # the recorder's thread is through (or was never started)
+        self._ran.set()
         self._over.connect(self._finish)
         self._limit = QTimer(self)
         self._limit.setSingleShot(True)
@@ -147,11 +142,12 @@ class OwnRecorderPipeline(QObject):
         self._options = dict(options)
 
     def start(self):
-        self._thread.start()
+        self._ran.clear()
+        self._in_thread(self._run, "recorder")
 
     def send(self, frame) -> bool:
         """Never waits. False = the picture was not taken (``trouble`` says why)."""
-        size = frame.width() * frame.height() * (3 if source_name(frame) in ("yuv420p", "nv12", "nv21") else 8) // 2
+        size = frame_bytes(frame)
         with self._cond:
             if self._stopping or self._given_back or self._problem:
                 return False
@@ -204,7 +200,7 @@ class OwnRecorderPipeline(QObject):
             self._cond.notify()
         if self.done:
             return
-        if not self._thread.is_alive():
+        if self._ran.is_set():
             self._over.emit()
         else:
             self._limit.start()
@@ -228,8 +224,7 @@ class OwnRecorderPipeline(QObject):
         there, is finished without it."""
 
         def job():
-            self._thread.join(wait_s)
-            if not self._thread.is_alive():
+            if self._ran.wait(wait_s):
                 return  # it finished the file itself
             writer = self._writer
             try:
@@ -241,14 +236,16 @@ class OwnRecorderPipeline(QObject):
             self._disk.finish()
             self._over.emit()
 
-        threading.Thread(target=job, name="recorder-rescue", daemon=True).start()
+        self._in_thread(job, "recorder-rescue")
 
     def _finish(self):
         if self.done or not self._stopping:
             return
         self.done = True
         self._limit.stop()
-        self._on_finished(bool(self._problem or self._disk.problem))
+        told, self._on_finished = self._on_finished, None  # it leads back to this object: no ring is left
+        self._let_go()
+        told(bool(self._problem or self._disk.problem))
 
     # --- the recorder's thread ---
     def _run(self):
@@ -272,12 +269,15 @@ class OwnRecorderPipeline(QObject):
                     if writer is not None:
                         writer.sound(rest, at)
                     continue
-                if writer is None:
-                    writer = self._writer = _Writer(self, av, np, frame, at)
                 self._busy_since = time.monotonic()
-                writer.picture(frame, at)
+                picture = to_av(av, np, frame)
+                if writer is None:
+                    self._busy_since = None  # the encoder's trial and its start take their time
+                    writer = self._writer = _Writer(self, av, np, picture, at)
+                    self._busy_since = time.monotonic()
+                writer.picture(picture, at)
                 self._busy_since = None
-                del frame
+                del frame, picture
         except Exception:  # noqa: BLE001 - whatever broke, dvr_runtime goes on another way
             self._problem = self._problem or "failed"
         self._busy_since = None
@@ -289,6 +289,10 @@ class OwnRecorderPipeline(QObject):
         except Exception:  # noqa: BLE001 - it plays as after a crash
             self._problem = self._problem or "failed"
         self._disk.finish()
+        # The encoder is freed here: that takes tens of ms, too long for the screen's thread. And it knows its owner: such
+        # a ring would be freed by whichever thread happens to collect it.
+        writer = self._writer = None
+        self._ran.set()
         self._over.emit()
 
     def came_out(self, at) -> bool:
@@ -301,107 +305,3 @@ class OwnRecorderPipeline(QObject):
                 self._inside.popleft()
             self.packets += 1
         return True
-
-
-class _Writer:
-    """The encoders and the file; lives in the recorder's thread."""
-
-    def __init__(self, owner, av, np, frame, first_us):
-        self._owner, self._av, self._np = owner, av, np
-        self._file = threading.Lock()  # the container: this thread's, or the rescuer's when this one hangs
-        self._shut = False
-        self._times = deque()  # the record's times of the pictures inside the encoder
-        options = owner._options
-        self._first = first_us
-        self._last = -1
-        self._size = output_size(options, frame.width(), frame.height())
-        self._source = source_name(frame)
-        fps = float(options.get("rate") or 60)
-        bitrate = BITRATES.get(options.get("quality"), BITRATES["high"])
-        self._samples = 0
-        self._pcm = bytearray()
-        for name in owner._picker.names(*self._size, fps, bitrate, self._source):
-            out = crash_mp4.open_output(av, owner._disk)
-            try:
-                video = out.add_stream(name, rate=max(1, round(fps)))
-                context = own_encoder.prepare(video.codec_context, name, *self._size, fps, bitrate, self._source)
-                video.time_base = own_encoder.US
-                if self._source in RGB:
-                    context.colorspace, context.color_range = 1, 1  # BT.709, TV levels: what the conversion below makes
-                context.open()
-            except Exception:  # noqa: BLE001 - the next one
-                owner._picker.bad(name)
-                continue
-            self._out, self._video, self._context = out, video, context
-            owner.encoder = name
-            break
-        else:
-            raise RuntimeError("no encoder")
-        self._audio = None
-        if options.get("sound") != "0":
-            self._audio = out.add_stream("aac", rate=SOUND_RATE, layout="mono")
-            self._audio.codec_context.bit_rate = 96_000
-
-    def picture(self, frame, at):
-        out = to_av(self._av, self._np, frame)
-        if (out.width, out.height) != self._size or out.format.name != self._context.pix_fmt:
-            how = {"dst_colorspace": "ITU709", "dst_color_range": "MPEG"} if out.format.name in RGB else {}
-            out = out.reformat(*self._size, format=self._context.pix_fmt, **how)
-        pts = max(at - self._first, self._last + 1)
-        self._last = pts
-        out.pts, out.time_base = pts, own_encoder.US
-        self._times.append(at)
-        self._put(self._context.encode(out))
-
-    def _put(self, packets):
-        for packet in packets:
-            if self._owner.came_out(self._times.popleft()):  # no B-frames: they come out in order
-                packet.stream = self._video
-                self._mux(packet)
-
-    def _mux(self, packet):
-        with self._file:
-            if not self._shut:
-                self._out.mux(packet)
-
-    def sound(self, pcm, at):
-        if self._audio is None:
-            return
-        have = self._samples + len(self._pcm) // 2
-        begins = (at - self._first) * SOUND_RATE // 1_000_000
-        if begins > have + SOUND_RATE // 1000:  # a hole nobody filled: silence, so the sound stays in step
-            self._pcm += bytes(2 * (begins - have))
-        elif begins < have:
-            pcm = pcm[(have - begins) * 2 :]
-        self._pcm += pcm
-        while len(self._pcm) >= SOUND_PIECE * 2:
-            self._piece(bytes(self._pcm[: SOUND_PIECE * 2]))
-            del self._pcm[: SOUND_PIECE * 2]
-
-    def _piece(self, pcm):
-        samples = self._np.frombuffer(pcm, "<i2").reshape(1, -1)
-        frame = self._av.AudioFrame.from_ndarray(samples, format="s16", layout="mono")
-        frame.sample_rate, frame.pts, frame.time_base = SOUND_RATE, self._samples, Fraction(1, SOUND_RATE)
-        self._samples += samples.shape[1]
-        for packet in self._audio.encode(frame):
-            self._mux(packet)
-
-    def close(self, flush=True) -> bool:
-        """The file gets its end. False when somebody else did it, or its thread hangs in the file itself."""
-        if flush:
-            self._put(self._context.encode(None))
-        if self._audio is not None:
-            if self._pcm:
-                self._piece(bytes(self._pcm))
-            for packet in self._audio.encode(None):
-                self._mux(packet)
-        if not self._file.acquire(timeout=1.0):
-            return False
-        try:
-            if self._shut:
-                return False
-            self._shut = True
-            self._out.close()
-            return True
-        finally:
-            self._file.release()

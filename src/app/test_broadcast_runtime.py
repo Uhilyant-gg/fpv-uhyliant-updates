@@ -383,7 +383,7 @@ def test_a_minimised_window_does_not_stop_the_broadcasts_picture(monkeypatch):
     from PySide6.QtGui import QImage
 
     monkeypatch.setattr('camera_only.draw_mark', lambda *a: None)
-    monkeypatch.setattr('camera_only.MAKER', camera_only.Maker(submit=lambda job: job()))  # at once, no thread
+    monkeypatch.setattr('camera_only.MAKER', camera_only.Maker(submit=lambda job, gave_up: job()))  # at once, no thread
 
     class Camera:
         def toImage(self):

@@ -393,6 +393,16 @@ def heat_text(video: dict) -> str:
 APPLY_WAIT_S = 4.0  # the camera shows the chosen preset within this, else «Камера не прийняла зміну»
 
 
+def link_loss(loss_pct, packets, second_pct, second_sent) -> float:
+    """The link's loss (%) by both cameras' packets: camera 1's loss and the packets that came, camera 2's loss and the
+    packets it is of (0 = it does not come). With camera 2 on the full screen camera 1 may send only about 15 packets a
+    second, too few to show an overload in time (third review of PR 965)."""
+    loss, second = float(loss_pct or 0), float(second_pct or 0)
+    sent = float(packets or 0) / (1 - loss / 100) if loss < 100 else 0.0
+    total = sent + (second_sent or 0)
+    return round((loss * sent + second * second_sent) / total, 1) if second_sent and total else loss
+
+
 def why_text(why: int, report: dict) -> str:
     """The agent's «why» bits with the station's own figures of that second."""
     parts = []
@@ -400,7 +410,7 @@ def why_text(why: int, report: dict) -> str:
         ping = report.get("latencyMs")
         parts.append(f"пінг {round(float(ping))} мс" if ping is not None else "пінг")
     if why & 2:
-        parts.append(f"втрати {float(report.get('lossPct') or 0):g}%")
+        parts.append(f"втрати {float(report.get('linkLossPct', report.get('lossPct')) or 0):g}%")
     if why & 4:
         parts.append(f"нерівність {round(float(report.get('jitterMs') or 0))} мс")
     return ", ".join(parts) or "канал гірший"
@@ -997,6 +1007,8 @@ class VideoPresetsRuntime(QObject):
             return {}
         if sample.get("lost") or sample.get("held"):
             self._paused_at = now
+        if "linkLossPct" in sample:
+            sample = {**sample, "lossPct": sample["linkLossPct"]}  # both cameras' (link_loss)
         if now - self._paused_at < PING_AFTER_PAUSE_S and sample.get("latencyMs") is not None:
             return {**sample, "latencyMs": None}
         return sample

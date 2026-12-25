@@ -395,6 +395,17 @@ def test_a_server_address_found_in_flight_is_only_learned_and_is_the_next_to_be_
         for _ in range(3):
             runtime._on_pinged(-2)
         assert runtime.wireguard_hub_endpoint() == new, 'after three missed checks, as any other address'
+        # Eight known (all a group may name) and none answers: the server moved while this PC flies.
+        many = [f'203.0.113.{n}:51847' for n in range(1, 9)]
+        account.update_server_for(account.activeId, wg=dict(wg, endpoints=many, endpoint=many[2]))
+        moved = [f'198.51.100.{n}:51847' for n in range(1, 7)]
+        for point in moved:
+            assert runtime.wireguard_hub_found([point]) is False
+        have = account.server_info()['wg']['endpoints']
+        assert set(many) <= set(have) and len(have) == 12, 'nothing known is pushed out, and the list has an end'
+        for _ in range(3):
+            runtime._on_pinged(-2)
+        assert runtime.wireguard_hub_endpoint() in moved, 'the new one is tried next'
         account.setInFlight(False)
         account.droneArmed = lambda: False
     # on the ground: dialled at once, as before
