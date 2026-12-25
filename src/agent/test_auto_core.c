@@ -75,10 +75,20 @@ static void test_meter(void) {
     CHECK("the link's speed by the spread of the frames", r.link_k > 4700 && r.link_k < 5300);
     CHECK("the lost one is counted, over the wrap too", r.expected == 50 && r.lost == 1);
     CHECK("the way down is the caller's", r.down_ms == -1 && r.up_ms == 0);
+    CHECK("a packet from the middle is no frame's end", r.tail == 0);
     ac_meter_packet(&m, now, now - 20000, AC_VIDEO, 99, seq + 1, 1250);
     ac_meter_packet(&m, now + 100, now - 20000, AC_VIDEO, 99, seq, 1250);
     r = ac_meter_take(&m, now + 200000);
     CHECK("a late packet is not a lost one", r.lost == 0 && r.expected == 2);
+    /* 100: three of five came; 101: four of five, but its spare came too */
+    ac_meter t2;
+    ac_meter_start(&t2);
+    for (uint32_t i = 0; i < 3; i++) ac_meter_packet(&t2, now + i, 0, AC_VIDEO, 100, i, 1250);
+    for (uint32_t i = 5; i < 9; i++) ac_meter_packet(&t2, now + 100 + i, 0, AC_VIDEO, 101, i, 1250);
+    ac_meter_packet(&t2, now + 110, 0, AC_SPARE, 101, 0, 1250);
+    ac_meter_packet(&t2, now + 200, 0, AC_VIDEO, 102, 10, 1250);
+    ac_report r2 = ac_meter_take(&t2, now + 200000);
+    CHECK("a frame's end lost with its spares is told from any other loss", r2.lost == 3 && r2.tail == 2);
     ac_meter_packet(&m, now + 300000, -1, AC_VIDEO, 100, seq + 2, 1250);
     r = ac_meter_take(&m, now + 400000);
     CHECK("an agent that does not say when it sent: not known", r.up_ms == -1);
@@ -224,6 +234,68 @@ static void test_losses(void) {
     CHECK("«Захист від втрат» off: no spares", c.out.spares == 0);
 }
 
+static void test_ends_lost(void) {
+    fresh(&ONE, 0);
+    go(6, 9000);
+    int64_t from = t;
+    while (t - from < 5000 && c.out.main_k > 4500) {  /* a rate limit: over 4500 the ends of the frames are dropped */
+        ac_report r = calm(9000);
+        r.lost = r.tail = 100 - 100 * 4500 / c.out.main_k;
+        r.recv_k = 4500;
+        send(&r);
+    }
+    CHECK("frames' ends lost: under the limit in a second, without a trial", t - from <= 1200 && c.est > 3000);
+    CHECK("…and not the most spares, they would be dropped too", c.out.spares < ONE.spares_max);
+}
+
+static void test_no_reports(void) {
+    fresh(&ONE, 0);
+    go(8, 3000);
+    double was = c.est;
+    for (int i = 0; i < 3; i++) ac_tick(&c, t += 100);
+    CHECK("0.3 s without a report: nothing", c.est == was);
+    ac_tick(&c, t += 100);
+    CHECK("0.4 s on a nearly full link: down before the news comes", c.est < was * 0.7);
+    ac_report r = calm(3000);
+    send(&r);
+    CHECK("…it was only a break: back at once", c.est >= was * 0.99);
+    fresh(&ONE, 0);
+    go(8, 50000);
+    for (int i = 0; i < 15; i++) ac_tick(&c, t += 100);
+    CHECK("the same with room to spare: the quality stays (up to 2.2 s)", c.out.main_k == 6144);
+}
+
+static void test_deep_queue(void) {
+    fresh(&ONE, 0);
+    go(8, 6000);
+    for (int i = 1; i <= 3; i++) {
+        ac_report r = calm(1500);
+        r.up_ms = i * 150;
+        r.recv_k = 1400;
+        send(&r);
+    }
+    CHECK("a deep queue: nearly nothing is sent until it is gone", c.est < 400);
+    for (int i = 0; i < 3; i++) {
+        ac_report r = calm(1500);
+        r.recv_k = 400;
+        send(&r);
+    }
+    CHECK("…then at once to what the link carries, never over it", c.est > 800 && c.est <= 1500);
+}
+
+static void test_jump_with_room(void) {
+    fresh(&ONE, 0);
+    go(8, 30000);
+    int writes = c.out.writes;
+    for (int i = 0; i < 4; i++) {
+        ac_report r = calm(30000);
+        r.up_ms = 100 - i * 20;
+        r.down_ms = 5;
+        send(&r);
+    }
+    CHECK("the way out jumps, the link is five times what is sent: waited out", c.out.main_k == 6144 && c.out.writes == writes);
+}
+
 static void test_long_way(void) {
     fresh(&ONE, 0);
     go(6, 9000);
@@ -299,7 +371,8 @@ static void test_anything(void) {
         ac_limits lim = TWO;
         fresh(&lim, 0);
         for (int i = 0; i < 20000; i++) {
-            ac_report r = {ANY(1500), ANY(300), 0, ANY(200000), ANY(3) ? ANY(100000) : 0, ANY(2500), ANY(900) - 1, ANY(900) - 1, ANY(52)};
+            ac_report r = {ANY(1500), ANY(300), 0, ANY(200000), ANY(3) ? ANY(100000) : 0, ANY(2500), ANY(900) - 1, ANY(900) - 1, 0, ANY(52)};
+            r.tail = ANY(3) ? 0 : ANY(5);
             if (r.expected) r.lost = ANY(r.expected + 1);
             if (!ANY(50)) {
                 lim.low_k = 64 + ANY(500);
@@ -333,6 +406,10 @@ int main(void) {
     test_route();
     test_outage();
     test_losses();
+    test_ends_lost();
+    test_no_reports();
+    test_deep_queue();
+    test_jump_with_room();
     test_long_way();
     test_silence();
     test_old_station();

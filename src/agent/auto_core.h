@@ -7,9 +7,11 @@
  *  - the link's speed is MEASURED: a frame leaves the camera at once and arrives spread out by the slowest link on the
  *    way; bytes / spread = that link's speed (the idea of SQP, arXiv 2207.11857), so it need not fill the link to find it;
  *  - a queue is seen when it starts (delay over the lowest), not when packets are lost;
- *  - delay up in BOTH directions = the route changed (a Starlink reconfiguration), nothing is changed; up only on the
- *    camera's way out = the camera sends too much, lowered at once;
- *  - losses without a queue get spare packets, not a lower bitrate; whether a lower bitrate helps is tried once.
+ *  - a jump of the delay while the link is much quicker than what is sent = the route changed (a Starlink
+ *    reconfiguration), waited out; else the camera sends too much, lowered at once. Delay up in BOTH directions says the
+ *    same, but weaker: needed only where the speed is not known;
+ *  - losses at the frames' very ends = a rate limit or a short queue: lowered at once, no spares; any other losses
+ *    without a queue get spare packets; whether a lower bitrate helps is tried once.
  * An old station sends no such reports: ac_usable() stays 0 and the agent goes on with au_second as today. */
 #ifndef AUTO_CORE_H
 #define AUTO_CORE_H
@@ -27,6 +29,8 @@ typedef struct {
     int gap_ms;     /* the longest silence between two packets */
     int up_ms;      /* the camera's way to the station: delay over the lowest; -1 = not known */
     int down_ms;    /* the station's way to the camera, the same; -1 = not known */
+    int tail;       /* of the lost ones: at a frame's very end, none of its spares came either. A short queue or a rate
+                     * limit drops just these; a link that loses by itself drops any */
     int qp;         /* the picture's coarseness, 0 = not known (see tools/auto_bench/REPORT_UA.md) */
 } ac_report;
 
@@ -51,7 +55,8 @@ typedef struct {
     int64_t from_us, last_us;
     int64_t gap_us, up_us;
     int64_t bytes;
-    int seen, lost, started, numbered;
+    int seen, lost, tail, started, numbered, spares;
+    uint32_t last_frame;
     uint32_t next_seq;
     ac_train train[2]; /* the main video's, camera 2's */
     int64_t sum_bytes, sum_us;
@@ -105,18 +110,22 @@ typedef struct {
     double ceil, ceil_link; /* sent more than this lately and it did not fit; the measured speed at that time */
     double fail_k;
     int loss_steps, by_loss, hold;      /* …seen by losses, not by a queue; how long it is not tried again, ms */
-    double loss;
+    double loss, tails; /* tails: how many of the last reports lost frames' ends */
     int up_off, up_last, cut_up;
     double cut_from;
     int cut_open;
     /* does a lower bitrate help against the losses? */
     int trial;
-    int64_t trial_at, random_until, queue_since, link_at, lossy_since;
+    int64_t trial_at, random_until, queue_since, steady_since, link_at, lossy_since;
     double pre_lost, pre_seen, trial_from, trial_loss, trial_lost, trial_seen, trial_recv, trial_ms;
     double before;      /* the estimate before the station went silent */
     double qp;
     int64_t qp_since, fps_since;
     int fps_qp;
+    int every;          /* ms between two reports */
+    int deep;           /* the queue was so deep that nearly nothing was sent; back at once when it is gone */
+    int hushed;         /* lowered because no report came… */
+    double hush_from;   /* …from this */
 } ac_ctl;
 
 /* proven_k: the last rate the link held in this boot, 0 = none. */

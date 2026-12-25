@@ -36,7 +36,7 @@ FIGURES = (
     ("freezeMs", "завмерло, мс/хв"),
     ("lostPct", "не показано кадрів, %"),
     ("telemetry95", "телеметрія p95, мс"),
-    ("control95", "керування p95, мс"),
+    ("control95", "вік команди p95, мс"),
     ("give", "поступився за, с"),
     ("come", "повернувся за, с"),
     ("writes", "змін кодера/хв"),
@@ -109,10 +109,15 @@ def table(result: dict, titles: dict) -> str:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--only", nargs="*", choices=list(TRACES), default=list(TRACES))
+    p.add_argument("--only", nargs="*", choices=list(TRACES), default=[n for n in TRACES if n != "starlink_even"])
     p.add_argument("--who", nargs="*", default=list(WHO))
     p.add_argument("--seeds", type=int, default=8)
-    p.add_argument("--first", type=int, default=100, help="the first seed; 0–7 were used to set the new one's numbers")
+    p.add_argument(
+        "--first",
+        type=int,
+        default=4000,
+        help="the first seed; those under 4000 were used to set the new one's numbers",
+    )
     p.add_argument("--set", nargs="*", default=[], metavar="key=value")
     p.add_argument("--agent", type=Path, default=AGENT)
     p.add_argument("--trace", type=Path)

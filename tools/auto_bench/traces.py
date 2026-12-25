@@ -8,7 +8,7 @@ Format «uhlink 1» (README_UA.md): lines with # first (``# buffer_kb=``, ``# ha
 up = camera to station, down = station to camera; ms = one way without our own queue; cross = somebody else's even
 traffic; greedy = 1 a neighbour that takes all it can (TCP); scene = the most the picture can use (0 = no limit); big2 =
 camera 2 is on the full screen; mark = 1 the link got slower here, 2 faster (only for the figures «gives way», «comes back»).
-Every number of the Starlink traces is an ASSUMPTION (only the 0.2–1.1 s breaks were seen on the owner's dish)."""
+The Starlink traces follow published measurements where there are any; REPORT_UA.md lists what is still assumed."""
 
 from __future__ import annotations
 
@@ -87,33 +87,59 @@ def outages(seed):
     return link
 
 
-def starlink(seed):
-    """Every 15 s another route: both ways later for 0.5–3 s (most of it stays till the next one), sometimes a break of
-    0.1–0.6 s, another rate; between them uneven rate and rare losses."""
+def starlink(seed, low=15000, high=35000, breaks=0.0, even=False):
+    """Starlink by what was published (REPORT_UA.md says which figure is whose, and which is ours): every 15 s another
+    route, its delay jumps far more on the way up than down and is over in a second; a smaller jump before the change;
+    losses of 1 % of the 100-ms intervals; short breaks on some changes; a satellite handover, longer, every 5–10 min."""
     link = Link(seed).span(0, SECONDS)
-    rng, was = link.rng, 0.0
-    for start in range(0, SECONDS, 15):
-        rate, base = rng.uniform(4000, 14000), rng.uniform(18, 45)
-        link.span(start, 15, up_kbps=lambda r, k=rate: k * rng.uniform(0.75, 1.15), up_ms=base, down_ms=base * 0.9)
-        link.span(start, 15, up_loss=0.2, down_loss=0.2)
-        if start:
-            jump = rng.uniform(25, 90)
-            long = rng.uniform(0.5, 3)
-            link.span(start, long, up_ms=base + jump, down_ms=base * 0.9 + jump * rng.uniform(0.7, 1.1))
-            if rng.random() < 0.5:
-                _outage(link, start, rng.uniform(0.1, 0.6), rng.random() < 0.5)
-            link.rows[start * 1000 // STEP_MS]["mark"] = 1 if rate < was else 2
+    rng, was = link.rng, None
+
+    def jump(at, peak_up, peak_down, long):
+        first = int(at * 1000 / STEP_MS)
+        for i in range(int(long * 1000 / STEP_MS)):
+            if 0 <= first + i < link.n:
+                left = 1 - i * STEP_MS / 1000 / long
+                link.rows[first + i]["up_ms"] += peak_up * left
+                link.rows[first + i]["down_ms"] += peak_down * left
+
+    start = -rng.uniform(0, 15)
+    jumps = []
+    while start < SECONDS:
+        rate, up, down = rng.uniform(low, high), rng.uniform(20, 35), rng.uniform(15, 25)
+        link.span(start, 15, up_kbps=lambda r, k=rate: k * rng.uniform(0.8, 1.1), up_ms=up, down_ms=down)
+        if start > 0:
+            peak_up = min(135.0, 64 * math.exp(rng.gauss(0, 0.45)))
+            peak_down = min(51.0, 14 * math.exp(rng.gauss(0, 0.6)))
+            if even:  # what if both ways jumped alike
+                peak_down = peak_up
+            jumps.append((start, peak_up, peak_down, rng.uniform(0.2, 1.0)))
+            jumps.append((start - 0.3, peak_up / 2, peak_down / 2, 0.3))
+            if rng.random() < 0.1:
+                link.span(start, rng.uniform(0.02, 0.2), up_loss=100.0)
+            if rng.random() < 0.025:
+                link.span(start, rng.uniform(0.02, 0.2), down_loss=100.0)
+            if rng.random() < 1 / 30:
+                jumps.append((start, peak_up, peak_down, rng.uniform(1.0, 2.0)))
+            link.rows[int(start * 1000 / STEP_MS)]["mark"] = 1 if rate < was else 2
         was = rate
+        start += 15
+    for one in jumps:  # after the routes' own delays, which span() sets
+        jump(*one)
+    for i in range(0, link.n, 5):  # 100 ms
+        if rng.random() < 0.01:
+            share = math.exp(rng.uniform(math.log(2.5), math.log(100)))
+            for row in link.rows[i : i + 5]:
+                row["up_loss"] = max(row["up_loss"], share)
+    at = rng.uniform(0, 40)
+    while breaks and at < SECONDS:
+        _outage(link, at, rng.uniform(0.2, 1.1), rng.random() < 0.5)
+        at += rng.uniform(0.5, 1.5) * breaks
     return link
 
 
 def starlink_weak(seed):
-    """The same with a poor view of the sky: a rate about what the video needs, longer breaks."""
-    link = starlink(seed)
-    for row in link.rows:
-        row["up_kbps"] *= 0.22
-        row["up_loss"] = max(row["up_loss"], 0.8)
-    return link
+    """The same jumps with a poor view of the sky: a rate about what the video needs, the breaks of the owner's dish."""
+    return starlink(seed, 1000, 6000, 25.0)
 
 
 def fading(seed):
@@ -166,8 +192,8 @@ def two_cameras(seed):
 
 
 def unseen(seed):
-    """Anything at random, made AFTER the new «Авто» was finished and never used to set its numbers: rate, delays, losses,
-    the buffer, breaks, somebody else's traffic change at any moment."""
+    """Anything at random: rate, delays, losses, the buffer, breaks, somebody else's traffic change at any moment. The new
+    «Авто» was worked on with the seeds under 4000 only; the table is made of the others."""
     pick = random.Random(seed * 7919)
     link = Link(seed, buffer_kb=round(math.exp(pick.uniform(math.log(24), math.log(500)))))
     rng, at, was = link.rng, 0.0, None
@@ -192,8 +218,14 @@ TRACES = {
     "slow_encoder": (steps, "те саме, кодер слухається за 2 с", {"tau": 2000}),
     "random_loss": (random_loss, "втрати 2–5 % без перевантаження", {}),
     "outages": (outages, "обриви 0,1–1,5 с", {}),
-    "starlink": (starlink, "Starlink, припущення: збурення що 15 с", {}),
-    "starlink_weak": (starlink_weak, "те саме, слабкий: 1–3 Мбіт/с", {}),
+    "starlink": (starlink, "Starlink за опублікованими вимірами", {}),
+    "starlink_10": (lambda seed: starlink(seed, 12000, 35000), "те саме, межа «Авто» 10 Мбіт/с", {"high": 10000}),
+    "starlink_even": (
+        lambda seed: starlink(seed, 12000, 35000, even=True),
+        "що було б, якби обидва напрямки стрибали однаково; лише за --only",
+        {"high": 10000},
+    ),
+    "starlink_weak": (starlink_weak, "Starlink, поганий огляд неба: 1–6 Мбіт/с", {}),
     "fading": (fading, "повільне завмирання 0,7–7 Мбіт/с", {}),
     "shared": (shared, "канал ділять інші", {}),
     "very_low": (very_low, "дуже мало: 0,16–0,5 Мбіт/с", {}),
@@ -202,5 +234,5 @@ TRACES = {
     "one_way_route": (one_way_route, "довшим стає лише шлях від камери", {}),
     "still": (still, "нерухома картинка, потім рух", {}),
     "two_cameras": (two_cameras, "дві камери, обмін на середині", {"two": 1}),
-    "unseen": (unseen, "випадкова суміш усього, на ній нічого не підбирали", {}),
+    "unseen": (unseen, "випадкова суміш усього", {}),
 }

@@ -6,7 +6,8 @@
  * encoder follows its bitrate), idr=0|1 (a bitrate write costs a full frame, as measured on the SSC338Q), report=<ms>
  * (how often the station of the new «Авто» reports), qp=0|1 (the picture's coarseness is known), down=0|1 (the
  * station-to-camera delay is known), clump=<ms> (the link lets packets out only every so often, all together, as a
- * radio with time slots does: it spoils the speed measured by the frames' spread), log=<file>.
+ * radio with time slots does: it spoils the speed measured by the frames' spread), link=0 (that speed is not known: a
+ * controller of delay alone), head=1 (a full queue drops its oldest packets, not the newest), log=<file>.
  *
  * «old» is the camera's own code: uhagent.c is included whole, au_second and its neighbours run as vp_loop calls them.
  * «new» is src/agent/auto_core.c. The encoder, the network and the station's picture gate are models (README_UA.md). */
@@ -93,7 +94,7 @@ static void load(const char *path) {
 enum { C_FIXED, C_OLD, C_NEW };
 static int kind, fixed_k;
 static int low = 100, high = 6144, low2 = 100, high2 = 3037, two_on, tau = 400, idr_cost = 1, report_ms = 200;
-static int qp_known, down_known = 1, clump;
+static int qp_known, down_known = 1, clump, link_known = 1, head_drop;
 static double enc_k, two_k;
 static int fps = 30, spares, writes;
 static ac_ctl ctl;
@@ -162,7 +163,7 @@ int main(int argc, char **argv) {
 #define KEY(name, var) else if (v = opt(argv[i], name), !isnan(v)) var = (int)v
         KEY("low", low); KEY("high", high); KEY("low2", low2); KEY("high2", high2); KEY("two", two_on);
         KEY("tau", tau); KEY("idr", idr_cost); KEY("report", report_ms); KEY("qp", qp_known); KEY("down", down_known);
-        KEY("clump", clump);
+        KEY("clump", clump); KEY("link", link_known); KEY("head", head_drop);
         else { fprintf(stderr, "unknown %s\n", argv[i]); return 2; }
     }
     int64_t end = (int64_t)(rows[n_rows - 1].t * 1000);
@@ -211,6 +212,7 @@ int main(int argc, char **argv) {
     int mark = 0, n_give = 0, n_back = 0;
     double give = 0, come = 0, police_credit = 20000;
     double q_wait = 0;
+    int64_t newest_ctl = 0;
 
     for (int64_t now = 0; now < end; now += 1000) {
         int64_t ms = now / 1000;
@@ -341,16 +343,17 @@ int main(int argc, char **argv) {
             }
         }
 
-        /* ---- the link: one queue, its tail dropped ---- */
+        /* ---- the link: one queue, its tail dropped (head=1: its oldest) ---- */
         while (q_bytes > buffer_kb * 1000 && q_head != q_tail) {
-            int last = (q_tail + QUEUE - 1) % QUEUE;
+            int last = head_drop ? q_head : (q_tail + QUEUE - 1) % QUEUE;
             packet *p = &queue[last];
             if (p->kind == P_GREEDY) {
                 inflight -= p->bytes;
                 if (now > cut_until) { cwnd = cwnd / 2 > 4380 ? cwnd / 2 : 4380; ssthresh = cwnd; cut_until = now + 100000; }
             }
             q_bytes -= p->bytes;
-            q_tail = last;
+            if (head_drop) q_head = (q_head + 1) % QUEUE;
+            else q_tail = last;
         }
         q_wait = r->kbps > 0 ? q_bytes * 8 / r->kbps : 1000;
         police_credit += r->kbps / 8;
@@ -493,6 +496,7 @@ int main(int argc, char **argv) {
                 double kbit = real_k / fps, fine = 24 + 6 * log2(300 / (kbit > 0.1 ? kbit : 0.1));
                 rep.qp = fine < 12 ? 12 : fine > 48 ? 48 : (int)fine;
             }
+            if (!link_known) rep.link_k = 0;
             sent_reports[n_reports % 1024] = rep;
             packet p = {P_DOWN, 0, 120, 4, (uint32_t)n_reports++, now, 0};
             push(half ? queue : downs, half ? &q_tail : &d_tail, p); q_bytes += half ? 120 : 0;
@@ -514,7 +518,7 @@ int main(int argc, char **argv) {
             packet p = downs[d_head];
             d_head = (d_head + 1) % QUEUE;
             if (p.at < 0) continue;
-            if (p.what == 1 && n_dc < ROWS) d_ctl[n_dc++] = (double)(p.at - p.made) / 1000;
+            if (p.what == 1 && p.made > newest_ctl) newest_ctl = p.made;
             int64_t over = ac_over_base(&down_base, p.at, p.at - p.made);
             if (down_over < 0 || over < down_over) down_over = over;
             if (p.what == 2 && now - key_asked >= 100000) { want_key = 1; key_asked = now; }
@@ -535,6 +539,9 @@ int main(int argc, char **argv) {
                 ac_feed(&ctl, ms, &rep);
             }
         }
+
+        /* how old the pilot's last command is, every 20 ms: a lost packet counts as well as a late one */
+        if (ms % 20 == 0 && ms > 1000 && n_dc < ROWS) d_ctl[n_dc++] = (double)(now - newest_ctl) / 1000;
 
         /* ---- how fast it gives way and comes back ---- */
         double sending = enc_k + two_k;
