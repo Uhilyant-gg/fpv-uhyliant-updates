@@ -202,7 +202,7 @@ class LinkPanel:
             ch.set(now, "busy")
             ch.window.clear()
             return {"frozen": False, "word": ""}
-        word = ("стоїть" if seen else "немає") if frozen else ""
+        word = "немає" if frozen else ""  # the same word as the controls (owner 2026-12-25); the message says which
         if not seen and not frozen:
             ch.set(now, "off")
             return {"frozen": False, "word": ""}
@@ -230,7 +230,7 @@ class LinkPanel:
             ch.set(now, "bad")
         else:
             ch.set(now, yellow)
-        return {"frozen": frozen, "word": word}
+        return {"frozen": frozen, "word": word, "seen": seen}
 
     def _controls(self, now, s, late):
         ch = self.controls
@@ -292,9 +292,7 @@ class LinkPanel:
     def _messages(self, s, video, controls):
         v, c = self.video, self.controls
         frozen, lost = video["frozen"], controls["lost"]
-        picture = (
-            f"Картинка стоїть {v.red_seconds} с" if video["word"] == "стоїть" else f"Відео немає {v.red_seconds} с"
-        )
+        picture = f"Картинка стоїть {v.red_seconds} с" if video.get("seen") else f"Відео немає {v.red_seconds} с"
         if frozen and lost and c.unknown:
             return [_message("bad", f"{picture} · {TEXT_UNKNOWN}")]
         if frozen and lost:

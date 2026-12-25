@@ -331,7 +331,7 @@ Rectangle {
  readonly property int barWidth: tight ? 44 : compact ? 60 : Math.max(64, Math.min(180, Math.round(110 + (width - 1366) / 4)))
  readonly property int linkWidth: barWidth + (compact ? 168 : 190)  // the name, the number, the arrow and the gaps
  readonly property int iconWidth: 32
- // One row of the link block: the name, its bar, the delay or «немає» / «стоїть», the trend. Read at a glance from the
+ // One row of the link block: the name, its bar, the delay or «немає», the trend. Read at a glance from the
  // pilot's seat (owner 2026-12-24).
  component LinkRow: Row {
   id: linkRow
