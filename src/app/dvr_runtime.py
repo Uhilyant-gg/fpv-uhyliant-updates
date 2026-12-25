@@ -190,6 +190,8 @@ class WaitingPipeline:
     def __init__(self, frames, sounds, clock):
         self.frames = deque(frames)
         self.sounds = deque(sounds)
+        self._bytes = sum(dvr_own.frame_bytes(frame) for frame, _ in self.frames)
+        self._room = dvr_spare.room()
         self._clock = clock
         self._since = clock()
 
@@ -198,8 +200,10 @@ class WaitingPipeline:
         return "" if self._clock() - self._since < RESUME_WAIT_S else "never-started"
 
     def send(self, frame) -> bool:
-        if len(self.frames) >= dvr_spare.WAIT_FRAMES:
+        size = dvr_own.frame_bytes(frame)
+        if len(self.frames) >= dvr_spare.WAIT_FRAMES or self._bytes + size > self._room:
             return False
+        self._bytes += size
         self.frames.append((frame, frame.startTime()))
         return True
 
@@ -1100,7 +1104,7 @@ class DvrRuntime(QObject):
         if hopeless:
             self._stop("recorder-failed")
             return
-        folder, name, place = str(old_path.parent), old_path.name, self._place
+        folder, name, place = str(old_path.parent), self._first_path.name, self._place
 
         def done(path):
             if not self._recording or self._pipeline is not waiting:

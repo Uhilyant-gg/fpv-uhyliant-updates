@@ -18,16 +18,21 @@ import time
 from collections import deque
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QTimer, Signal
+import psutil
+from PySide6.QtCore import QTimer, Signal
 
 import dvr_own
-import gui_offload
 import recorder_helper
+from record_threads import ThreadedRecorder
 
 WAIT_FRAMES = (
     180  # 3 s at 60 fps: the pictures the failed recorder gave back and those that come while the helper starts
 )
-WAIT_BYTES = 512 * 1024 * 1024
+WAIT_BYTES = 512 * 1024 * 1024  # and never more than a quarter of the memory that is free (``room``)
+LEAST_BYTES = 64 * 1024 * 1024
+CATCH_UP_S = 10.0  # by then the helper has worked off the pictures of its start; one still behind stays behind:
+STEADY_FRAMES = 60  # from here on it gets a second's worth, and a weak PC its memory back
+STEADY_BYTES = 192 * 1024 * 1024
 START_S = 15.0  # a helper that is not ready by then (a cold disk, an antivirus) never will be
 STUCK_S = 5.0  # not one picture came out for this long
 STOP_S = 3.0  # finishing the file; then the helper is killed and the file is mended as after a crash
@@ -37,13 +42,22 @@ if sys.platform == "win32":
     FLAGS = subprocess.CREATE_NO_WINDOW | subprocess.NORMAL_PRIORITY_CLASS
 
 
+def room() -> int:
+    """Bytes of pictures that may wait now: a PC with little memory must not start to swap in flight."""
+    try:
+        free = psutil.virtual_memory().available
+    except Exception:  # noqa: BLE001 - not known
+        return STEADY_BYTES
+    return max(LEAST_BYTES, min(WAIT_BYTES, free // 4))
+
+
 def command() -> list[str]:
     if getattr(sys, "frozen", False):
         return [sys.executable, "--recorder-helper"]
     return [sys.executable, str(Path(__file__).resolve().parent / "main.py"), "--recorder-helper"]
 
 
-class SpareRecorderPipeline(QObject):
+class SpareRecorderPipeline(ThreadedRecorder):
     """The same shape as dvr_own.OwnRecorderPipeline. ``on_finished(failed)`` comes on the screen's thread, once."""
 
     absolute_sound = True
@@ -59,6 +73,8 @@ class SpareRecorderPipeline(QObject):
         self._cond = threading.Condition()
         self._line = deque()  # (frame, start_us, bytes) and (None, start_us, pcm)
         self._inside = deque()  # sent, not in the file yet: (frame, start_us)
+        self._room = room()
+        self._since = time.monotonic()
         self._sent = self._seen = 0  # pictures given to the helper, and those it is done with
         self._pictures = 0
         self._bytes = 0
@@ -86,7 +102,7 @@ class SpareRecorderPipeline(QObject):
 
     def start(self):
         self._moved = time.monotonic()
-        gui_offload.spawn(self._work)
+        self._in_thread(self._work, "recorder-send")
 
     def resume(self, frames, sounds):
         """What the recorder before did not write goes first, in the order it came."""
@@ -101,10 +117,13 @@ class SpareRecorderPipeline(QObject):
     def send(self, frame) -> bool:
         """Never waits. False = the picture was left out: the helper is behind or gone (``trouble`` says which)."""
         size = dvr_own.frame_bytes(frame)
+        count, most = WAIT_FRAMES, self._room
+        if time.monotonic() - self._since > CATCH_UP_S:
+            count, most = min(count, STEADY_FRAMES), min(most, STEADY_BYTES)
         with self._cond:
             if self._stopping or self._given_back or self._problem:
                 return False
-            if self._pictures >= WAIT_FRAMES or (self._pictures and self._bytes + size > WAIT_BYTES):
+            if self._pictures >= count or (self._pictures and self._bytes + size > most):
                 self.dropped += 1
                 return False
             self._line.append((frame, frame.startTime(), size))
@@ -178,7 +197,9 @@ class SpareRecorderPipeline(QObject):
             return
         self.done = True
         self._limit.stop()
-        self._on_finished(bool(self._problem or (self.packets and not self.whole)))
+        told, self._on_finished = self._on_finished, None  # it leads back to this object: no ring is left
+        self._let_go()
+        told(bool(self._problem or (self.packets and not self.whole)))
 
     # --- the sending thread ---
     def _work(self):
@@ -200,7 +221,7 @@ class SpareRecorderPipeline(QObject):
                 killed = self._killed
             if killed:
                 process.kill()
-            threading.Thread(target=self._listen, args=(process,), name="recorder-hear", daemon=True).start()
+            self._in_thread(lambda: self._listen(process), "recorder-hear")
             order = {"path": str(self.path), "options": self._options, "bad": self._bad}
             self._message(b"C", 0, json.dumps(order).encode())
             while True:

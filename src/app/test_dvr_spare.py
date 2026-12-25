@@ -1,5 +1,6 @@
 """The spare recorder's process really crashes, hangs or is killed during a record: the station and the record go on."""
 
+import gc
 import os
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from pathlib import Path
 import av
 import psutil
 import pytest
+from PySide6.QtCore import Qt
 
 import crash_mp4
 import dvr_own
@@ -27,10 +29,12 @@ SICK = r"""
 import faulthandler, sys, time
 import record_writer, recorder_helper
 real, count = record_writer.Writer.picture, [0]
+# On Windows _sigsegv only raises the signal; a real forbidden address there is _read_null.
+crash = faulthandler._read_null if sys.platform == "win32" else faulthandler._sigsegv
 def picture(self, out, at):
     count[0] += 1
     if count[0] > int(sys.argv[1]) and self._owner.encoder in sys.argv[3:]:
-        {"crash": faulthandler._sigsegv, "hang": lambda: time.sleep(60)}[sys.argv[2]]()
+        {"crash": crash, "hang": lambda: time.sleep(60)}[sys.argv[2]]()
     real(self, out, at)
 record_writer.Writer.picture = picture
 recorder_helper.main()
@@ -100,7 +104,7 @@ def test_a_helper_that_crashes_leaves_the_station_the_video_and_the_controls_alo
     shown = fly(runtime, 20, 180, step=0.02)
     over.set()
     assert len(shown) >= 175, "the video went on, every picture was looked at"
-    assert until(lambda: broken.done) and broken.exit_code not in (0, None), "it did crash"
+    assert until(lambda: broken.done) and broken.exit_code == (0xC0000005 if sys.platform == "win32" else -11)
     assert max(b - a for a, b in zip(beats, beats[1:])) < 0.25, "the controls never waited"
     assert runtime.recording and runtime._pipeline is not broken and runtime._pipeline.encoder in rest
     assert runtime.status == "Запис продовжується в новому файлі."
@@ -165,6 +169,27 @@ def test_a_slow_helper_gets_fewer_pictures_and_the_screen_never_waits(tmp_path, 
     spare.take_back(), spare.kill(), spare.stop()
     assert time.perf_counter() - began < 0.1
     assert until(lambda: spare.done, 5)
+
+
+def test_what_waits_is_bounded_by_the_pcs_free_memory_and_shrinks_for_a_helper_that_stays_behind(monkeypatch):
+    from types import SimpleNamespace
+
+    from dvr_runtime import WaitingPipeline
+
+    app()
+    mb = 1024 * 1024
+    for free, most in ((16_000, 512), (1_200, 300), (100, 64)):
+        monkeypatch.setattr(dvr_spare.psutil, "virtual_memory", lambda free=free: SimpleNamespace(available=free * mb))
+        assert dvr_spare.room() == most * mb
+    picture_mb = dvr_own.frame_bytes(frame := picture(1, 1920, 1080)) / mb
+    waiting = WaitingPipeline([], [], time.monotonic)
+    assert sum(waiting.send(frame) for _ in range(100)) == int(64 // picture_mb), "also between two recorders"
+    monkeypatch.setattr(dvr_spare, "room", lambda: 512 * mb)
+    spare = dvr_spare.SpareRecorderPipeline("never-started", lambda failed: None)  # nobody takes them
+    assert sum(spare.send(frame) for _ in range(300)) == int(512 // picture_mb)
+    spare = dvr_spare.SpareRecorderPipeline("never-started", lambda failed: None)
+    spare._since -= dvr_spare.CATCH_UP_S + 1
+    assert sum(spare.send(frame) for _ in range(300)) == dvr_spare.STEADY_FRAMES
 
 
 STATION = r"""
@@ -251,3 +276,35 @@ def test_the_picker_says_which_encoders_the_spare_recorder_must_not_try():
     assert picker.unfit() == {"b", "d"}
     assert own_encoder.spares(platform="win32") == ["h264_mf", "h264_nvenc", "h264_amf", "h264_qsv", "mpeg4"]
     assert own_encoder.spares({"h264_mf", "h264_nvenc"}, "win32") == ["h264_amf", "h264_qsv", "mpeg4"]
+
+
+@pytest.mark.parametrize("kind", [dvr_own.OwnRecorderPipeline, dvr_spare.SpareRecorderPipeline])
+def test_a_recorder_is_destroyed_on_the_screens_thread_only(tmp_path, monkeypatch, kind):
+    """Destroyed on its own thread, as most were up to 2.1.53, it could take the station down with it (record_threads)."""
+    monkeypatch.setattr(dvr_own, "_picker", own_encoder.Picker(None, names=["mpeg4"]))
+    app()
+    where = []
+    gc.disable()  # a ring of references would be freed by any thread: none may be left
+    try:
+        for turn in range(12 if kind is dvr_own.OwnRecorderPipeline else 3):
+            over = []
+            recorder = kind(tmp_path / f"{turn}.mp4", over.append)
+            recorder.configure({"rate": 40, "sound": "0"})
+            recorder.destroyed.connect(
+                lambda *_: where.append(threading.get_ident()), Qt.ConnectionType.DirectConnection
+            )
+            recorder.start()
+            for number in range(8):
+                frame = picture(number)
+                frame.setStartTime(number * 25_000)
+                recorder.send(frame)
+            recorder.stop()
+            assert until(lambda: over)  # noqa: B023 - awaited at once
+            assert (
+                getattr(recorder, "_writer", None) is None
+            ), "the encoder would be freed on the screen's thread: 40-60 ms"
+            del recorder
+            assert until(lambda: len(where) == turn + 1), "never destroyed"  # noqa: B023
+    finally:
+        gc.enable()
+    assert set(where) == {threading.get_ident()}

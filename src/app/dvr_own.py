@@ -13,13 +13,13 @@ import threading
 import time
 from collections import deque
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat
 
 import app_paths
 import crash_mp4
-import gui_offload
 import own_encoder
+from record_threads import ThreadedRecorder
 from record_writer import Writer as _Writer, output_size  # noqa: F401 - output_size: for dvr_runtime
 
 # Pictures waiting for the encoder: 1080p YUV is 3.1 MB, so 80 of them = 1.3 s at 60 fps. More = it does not keep up.
@@ -103,7 +103,7 @@ def to_av(av, np, frame):
         frame.unmap()
 
 
-class OwnRecorderPipeline(QObject):
+class OwnRecorderPipeline(ThreadedRecorder):
     """See the module's text. ``on_finished(failed)`` comes on the screen's thread, once."""
 
     absolute_sound = True  # send_audio takes the record's own time
@@ -130,7 +130,8 @@ class OwnRecorderPipeline(QObject):
         self.packets = 0
         self.whole = False  # the file is an ordinary finished MP4
         self.done = False
-        self._thread = threading.Thread(target=self._run, name="recorder", daemon=True)
+        self._ran = threading.Event()  # the recorder's thread is through (or was never started)
+        self._ran.set()
         self._over.connect(self._finish)
         self._limit = QTimer(self)
         self._limit.setSingleShot(True)
@@ -142,7 +143,8 @@ class OwnRecorderPipeline(QObject):
         self._options = dict(options)
 
     def start(self):
-        self._thread.start()
+        self._ran.clear()
+        self._in_thread(self._run, "recorder")
 
     def send(self, frame) -> bool:
         """Never waits. False = the picture was not taken (``trouble`` says why)."""
@@ -199,7 +201,7 @@ class OwnRecorderPipeline(QObject):
             self._cond.notify()
         if self.done:
             return
-        if not self._thread.is_alive():
+        if self._ran.is_set():
             self._over.emit()
         else:
             self._limit.start()
@@ -223,8 +225,7 @@ class OwnRecorderPipeline(QObject):
         there, is finished without it."""
 
         def job():
-            self._thread.join(wait_s)
-            if not self._thread.is_alive():
+            if self._ran.wait(wait_s):
                 return  # it finished the file itself
             writer = self._writer
             try:
@@ -236,14 +237,16 @@ class OwnRecorderPipeline(QObject):
             self._disk.finish()
             self._over.emit()
 
-        gui_offload.spawn(job)
+        self._in_thread(job, "recorder-rescue")
 
     def _finish(self):
         if self.done or not self._stopping:
             return
         self.done = True
         self._limit.stop()
-        self._on_finished(bool(self._problem or self._disk.problem))
+        told, self._on_finished = self._on_finished, None  # it leads back to this object: no ring is left
+        self._let_go()
+        told(bool(self._problem or self._disk.problem))
 
     # --- the recorder's thread ---
     def _run(self):
@@ -287,6 +290,10 @@ class OwnRecorderPipeline(QObject):
         except Exception:  # noqa: BLE001 - it plays as after a crash
             self._problem = self._problem or "failed"
         self._disk.finish()
+        # The encoder is freed here: that takes tens of ms, too long for the screen's thread. And it knows its owner: such
+        # a ring would be freed by whichever thread happens to collect it.
+        writer = self._writer = None
+        self._ran.set()
         self._over.emit()
 
     def came_out(self, at) -> bool:

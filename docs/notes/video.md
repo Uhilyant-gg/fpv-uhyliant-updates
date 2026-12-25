@@ -2,13 +2,46 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
-- QT'S RECORDER CAN CRASH THE PROCESS (CI 2026-12-24, Linux, job 159766229047: `test_dvr_recording_qt.py::
-  test_without_sound_the_file_has_no_sound_track[qt]` ended with −11 right after «Recording new media with muxer MP4»; the log has
-  no stack, the cause is NOT found). It is still a way the station records, on Windows too, but only the spare one:
-  `DvrRuntime._fall_back` starts `QtRecorderPipeline` in the middle of a record when the station's own encoder (`dvr_own`,
-  the default since #921) fails, hangs or is too slow; a full or vanished disk does not lead there. It runs inside the station's
-  process, so such a crash would end the station and with it the controls in flight. NOT seen on Windows (another encoder there:
-  Media Foundation). For the audit of 2.1.53: the spare way in a process of its own, or the own encoder once more with software.
+- THE SPARE RECORDER RUNS IN A PROCESS OF ITS OWN, QT'S RECORDER IS GONE (2026-12-25, for 2.1.54; NOT flown, NOT on the drone).
+  Up to 2.1.53 a record whose encoder failed went on in Qt's recorder inside the station, and that one can crash its process
+  (CI job 159766229047, exit −11; «The crash» below): the end of the controls. Now (`dvr_spare.py` in the station, `recorder_helper.py` in the helper):
+  · `DvrRuntime._fall_back` starts `FPV-Uhyliant.exe --recorder-helper` (dispatched first thing in `main.py`: no Qt, window, settings
+    or network), sends it the pictures and the sound through its standard input, and it writes the same crash-safe MP4
+    (`record_writer.py`, shared with `dvr_own`). First the pictures the failed recorder gave back, so none is lost at that change.
+  · Encoders: `h264_mf` (Windows' own, software), then the graphics card's, last FFmpeg's `mpeg4` (LGPL, needs nothing of the
+    PC), without those that failed in this record or in their trial. No trial here: Qt's recorder had none either.
+  · The helper crashes, is killed, or no picture comes out for 5 s: the next helper with the next encoder and a new file (4 at
+    most); the cut file is mended after the record. No encoder left = the record stops: «Запис перервано. Збережено: …».
+    Said in flight: «Запис продовжується в новому файлі.»; after it «Запис збережено у двох файлах: …». Black box: `record-fallback`.
+  · A helper that is too slow gets fewer pictures (what waits: 180 pictures and 512 MB at most, never over a quarter of the free memory; 10 s after its
+    start 60 pictures and 192 MB); the screen's thread only puts a reference in a line.
+  · No orphan: the station's end of the pipe is its life, and one step longer than 20 s ends it by a guard outside Python.
+    Priority: Windows' ordinary class, below the flying station's. No «program stopped working» window.
+  · Why not a second try inside the station: it helps when an encoder says no, not when native code crashes (a driver's access
+    violation cannot be caught in Python). THE STATION'S FIRST RECORDER STILL RUNS SUCH CODE INSIDE THE STATION (`dvr_own`: NVENC, AMF,
+    Media Foundation; also its trial before REC). `dvr_runtime.OWN_RECORDER = False` puts every record into the helper; not
+    decided, not measured in flight.
+  · Records are not written in parts any more; the parts' code in `dvr_runtime` is reached by tests only (to be removed after
+    #954), the join stays for parts older versions left.
+  · The crash: seen again on Linux with Qt's recorder, 1 of 80 and 1 of 240 runs (0 of 1800 on GitHub's runner). Native stack: the main
+    thread delivers a posted Qt event (`sendPostedEvents` -> `QGuiApplication::notify`) while the station closes after a record.
+    That looks like an object already destroyed; WHICH one is not proven, and it was never seen on Windows.
+  · Found on the way, IN THE STATION'S FIRST RECORDER TOO: 17–24 of 40 recorder objects were destroyed on the recorder's own thread,
+    which Qt forbids (the same kind of fault; not proven to be that crash). `record_threads.py`: both recorders are kept until their
+    threads are gone and are let go on the screen's thread; 0 of 52 now. The encoder itself is
+    freed on the recorder's thread (on the screen's it stopped the picture for 40–60 ms at the end of a record; now under 1 ms).
+  Measured on the owner's PC, 1080p60, real encoders, test folders, 2026-12-25, quiet PC (later the same day with other programs at 40–80 % CPU:
+    hand-over at most 3.7 ms, control beat at most 32 ms, both before and after `record_threads.py`):
+  · A picture's hand-over on the screen's thread: median 0.15 ms, at most 0.7 (the first recorder: the same, at most 0.86).
+  · The first recorder fails -> the spare one: no picture lost, 17 ms between the files = one ordinary step.
+  · The helper crashes or is killed: 19–20 pictures lost, 0.34–0.36 s; all files play. A 4 ms control beat: at most 13.4 ms.
+  · The same with 12 busy processes on the 12 threads: hand-over at most 1.1 ms, control beat at most 18.5 ms, screen step at most
+    48 ms, 0.53 s lost at a kill; the slow helper left out up to half of the pictures.
+  · Memory: the station 273 -> 450 MB during a record, the helper up to 394 MB.
+  · The same access violation inside the station (2.1.53's way) ends it with its controls; in the helper the controls go on.
+  Tests: `test_dvr_spare.py` (a real access violation, kill, hang, no start, the station killed), `tools/check_spare_recorder.py` (the
+  packaged program, in «Windows first-run acceptance» on every PR).
+  NOT verified: the whole station with a camera, a real failure of a driver, a weak PC, an antivirus that holds the helper back.
 - BENCH 2.1.52, three finds (for 2.1.53; checked off screen only, NOT on the station):
   · The small main video (swapped) has its own black backdrop: the big thermal picture showed through its bars (`mainSmallBackdrop`).
   · «камера на зв’язку: виберіть «…»» only when the camera really answered after the loss (`answerAge` = when its answer came, not
@@ -684,8 +717,8 @@ the drone/hardware. Own fix later: a different encoder or muxing the audio separ
 ## The station's own recorder: one file that opens after a crash (owner 2026-12-24, built, ON; NOT flown)
 
 **What it is.** The flight record is written by the station itself (`dvr_own.py`), not by Qt: ONE file under its final name from
-the first second, that opens after a hard crash or a power cut; nothing is joined. The record in parts (next section) is the
-fallback, unchanged. Switch: `dvr_runtime.OWN_RECORDER` (False = 2.1.50).
+the first second, that opens after a hard crash or a power cut; nothing is joined. The fallback since 2.1.54 is the spare recorder
+in a process of its own (first entry of this file), no longer Qt's recorder in parts. Switch: `dvr_runtime.OWN_RECORDER`.
 - **The file** (`crash_mp4.py`): FFmpeg's `hybrid_fragmented` MP4 (PyAV, already shipped). While written: a row of 0.5 s
   fragments, each with its own index; closed properly it gets an ordinary index and is an ordinary MP4. The bytes go to a
   disk thread and are forced onto the disk every second. A plain fragmented MP4 was tried and not taken: a cleanly closed file
@@ -703,8 +736,8 @@ fallback, unchanged. Switch: `dvr_runtime.OWN_RECORDER` (False = 2.1.50).
 - **Threads.** The screen's thread puts a reference in a line; one thread converts, encodes and packs, one writes the disk. The
   line holds at most 90 pictures and 256 MB.
 - **When the encoder dies, hangs (3 s) or does not keep up** (the line is full): everything not in the file goes, in order, to
-  Qt's encoder in parts; the file gets its end. No question; the line after the flight: «Запис збережено у двох файлах: …»; the
-  black box: `record-fallback`. Nothing written yet = one record in parts. A full or dead disk = the spare folder, as before.
+  the spare recorder (up to 2.1.53: Qt's, in parts); the file gets its end. No question; the line after the flight: «Запис збережено у двох файлах: …»; the
+  black box: `record-fallback`. Nothing written yet = one file, the spare recorder's. A full or dead disk = the spare folder, as before.
 - Another picture size in flight is scaled to the first one's. Sound: AAC on the record's clock.
 - **Frame times:** `time.monotonic()` steps 15.6 ms on Windows with Python 3.11, so 2.1.50 and older rounded the pictures' times
   to that. Now a fine clock on the same base (`FineClock`): 16.4–17.0 ms between pictures at 60 fps.
@@ -739,7 +772,7 @@ fallback, unchanged. Switch: `dvr_runtime.OWN_RECORDER` (False = 2.1.50).
 **NOT proven:** a real flight; a real power cut; the camera's picture with the whole station running; Intel's encoder (none here:
 its trial simply fails); a real record longer than 85 s; the players by eye and ear. Ground check: `testing.md`.
 
-## Record in parts: parts while flying, ONE file after the flight (owner 2026-12-23, built; since 2026-12-24 the FALLBACK)
+## Record in parts: parts while flying, ONE file after the flight (owner 2026-12-23; the fallback in 2.1.52–2.1.53; NOT WRITTEN since 2.1.54)
 
 **Decision.** The owner chose option «1» of three: parts while flying, JOINED into one file after the flight. Right after
 that he asked for the simplest thing, his words: «можна так зробити, щоб просто зберігала на обриві станції ?» — one file

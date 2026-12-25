@@ -337,10 +337,13 @@ On the ground, no propellers, the camera's picture on the screen (`video.md`, «
 3. Watch fps and delay on the OSD while a record starts, runs and stops: no dip.
 4. The thermal window on: its file lies beside the main one and also plays after step 2.
 5. A record of «все як на екрані» (content «screen»): one file, the picture is right.
+6. Since 2.1.54 a failed encoder's record goes on in a second «FPV-Uhyliant.exe» (`video.md`, first entry). It cannot be provoked by
+   hand; if the Task Manager shows one during a record, end the SMALL one: the video and the controls go on, the station says
+   «Запис продовжується в новому файлі.» and starts another.
 If a flight gives «Запис збережено у двох файлах», the encoder failed in flight: the black box event `record-fallback` says
 which and why.
 
-## Record in parts: ground check before the first flight with it (2026-12-24; now the fallback)
+## Record in parts: ground check before the first flight with it (2026-12-24; NOT NEEDED since 2.1.54: nothing writes parts)
 
 On the ground, no propellers, the camera's picture on the screen:
 1. Record 3–4 minutes and stop. Expected: «Запис збирається в один файл…», then «Запис збережено: …»; ONE file in the
