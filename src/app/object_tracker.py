@@ -96,6 +96,9 @@ BORN_REACH = 1.5
 BORN_ALONE = 12
 BORN_FRAMES = 2
 BORN_ZONE = 3.0
+BORN_GONE = 1.0
+BORN_NEXT = 2.0
+BORN_MANY = 400
 MOVES_CLICK = 90  # frames after the click its picture is compared with too (where the object WAS is known)
 MOVES_GROW = 0.5  # working px a frame the nearness grows by while it is not seen
 MOVES_NEAR = (
@@ -495,6 +498,7 @@ class ObjectTracker:
         self._empty = 0  # frames in a row the place of the click was seen empty of it
         self._blob = self._origin = self._tail = None
         self._anew = True
+        self._aliens = None
         self._strangers = 0
         self.carried = False
         self._born = None
@@ -693,12 +697,21 @@ class ObjectTracker:
         n2 = bx * bx + by * by
         t = np.clip((dx * bx + dy * by) / n2, 0.0, 1.0) if n2 > 0 else np.zeros(len(dx))
         off = np.hypot(dx - t * bx, dy - t * by)
-        strangers = int(((off > reach) & (off <= BORN_ZONE * reach)).sum())
+        alien = (off > reach) & (off <= BORN_ZONE * reach)
+        gxs, gys = xs + e / 2 + mv.ax, ys + e / 2 + mv.ay
+        if self._aliens is not None and len(xs):
+            # what came in from outside stays a stranger where it goes on, however near the object it gets
+            ax_, ay_ = self._aliens
+            near = np.hypot(gxs[:, None] - ax_[None, :], gys[:, None] - ay_[None, :]).min(1) <= BORN_NEXT * per
+            alien |= near & (off <= BORN_ZONE * reach)
+        if alien.any():
+            self._aliens = (gxs[alien][:BORN_MANY], gys[alien][:BORN_MANY])
+        strangers = int(alien.sum())
         ghost = mv.ghost
         gone = (ghost[0] - floor) / full if ghost is not None else -1.0
         peak = None
         self.dbg = f" STR={strangers}/{self._strangers} n={len(xs)} gone={gone:.2f} maxoff={(off.max() if len(off) else 0)/per:.1f} reach={reach/per:.1f} fl={floor2:.1f} full={full:.1f}"
-        own = (off <= reach) & (np.hypot(dx, dy) >= math.hypot(bx, by) - per)  # (never back onto where it was)
+        own = ~alien & (off <= reach) & (np.hypot(dx, dy) >= math.hypot(bx, by) - per)  # (never back onto where it was)
         if own.any():
             v = m[ys[own], xs[own]]
             i = int(np.argmax(v))
@@ -709,6 +722,7 @@ class ObjectTracker:
         elif self._strangers > 0:
             self._strangers -= 1
             if self._strangers == 0:  # alone again: from the picture of where it is now
+                self._aliens = None
                 mv.fresh, mv.left, mv.left_before = True, False, mv.left or mv.left_before
                 self._anew = True
         if self._strangers > 0 or self._origin is None:
@@ -722,7 +736,7 @@ class ObjectTracker:
                 self._tail = (tx + f * (peak[0] - tx), ty + f * (peak[1] - ty))
         ox, oy = self._origin
         away = math.hypot(self._blob[0] - ox, self._blob[1] - oy) >= max(MOVED_MIN, MOVED_SIZE * self.size) * per
-        if away and peak is not None and gone >= MOVES_SURE:
+        if away and peak is not None and gone >= BORN_GONE:
             self._empty += 1
             if self._empty >= BORN_FRAMES:
                 mv.left = True
