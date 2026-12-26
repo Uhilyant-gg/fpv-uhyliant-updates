@@ -105,6 +105,31 @@ def runtime(kernel=None, user=None, pending=lambda: False, events=None, priority
     return rt, kernel, user, events, hold, filters
 
 
+def test_no_memory_for_the_guard_still_leaves_every_other_hold():
+    class Broken(FakeMemory):
+        def take(self):
+            raise RuntimeError("can't start new thread")
+
+    rt, _kernel, user, events, _hold, filters = runtime(memory=Broken())
+    rt.setFlying(True)
+    assert rt.held and rt.filter.blocking and filters.installed and user.blocked
+    assert events[0][0] == 'pc-hold' and events[0][2]['memory'] == {}
+
+
+def test_a_change_of_the_kept_memory_is_recorded_in_flight(monkeypatch):
+    made = []
+    monkeypatch.setattr(pc_power.pc_memory, 'FlightMemory', lambda on_change: made.append(on_change) or FakeMemory())
+    events = []
+    PcPowerRuntime(
+        hold=PowerHold(call=lambda flags: 1, own_thread=False),
+        shutdown_block=pc_power.ShutdownBlock(user32=FakeUser32()),
+        priority=FakePriority(),
+        event=lambda kind, text='', **data: events.append((kind, data)),
+    )
+    made[0]({'keptMb': 700, 'error': 1450})
+    assert events == [('pc-memory', {'keptMb': 700, 'error': 1450})]
+
+
 def test_the_station_keeps_its_memory_from_start_to_exit():
     """Trial 2.1.54-rc1: Windows took the station's memory in flight (pc_memory)."""
     memory = FakeMemory()
@@ -113,7 +138,7 @@ def test_the_station_keeps_its_memory_from_start_to_exit():
     assert memory.calls == ['take']
     rt.setFlying(False)
     assert memory.calls == ['take', 'give_back']
-    assert events[0][2]['memory'] == {'keptMb': 500, 'error': 0} and events[-1][2]['memory']['keptMb'] == 900
+    assert events[0][2]['memory'] == {'keptMb': 500, 'error': 0}
     rt.setFlying(True)
     rt.shutdown()  # quit in mid-flight
     assert memory.calls[-1] == 'give_back'

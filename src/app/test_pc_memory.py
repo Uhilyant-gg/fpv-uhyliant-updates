@@ -108,7 +108,8 @@ def test_a_refusal_breaks_nothing(flight, broken):
         'raise': lambda: flight(Raises()),
         'none': lambda: FlightMemory(platform='linux'),
     }[broken]()
-    assert m.take()['keptMb'] == 0
+    told = m.take()
+    assert told['keptMb'] == 0 and told['error'] == (1450 if broken == 'refuse' else pc_memory.NOT_ASKED)
     m.look()
     m.give_back()
 
@@ -116,7 +117,8 @@ def test_a_refusal_breaks_nothing(flight, broken):
 def test_the_thread_follows_by_itself_and_ends_with_the_flight(flight):
     pc = FakeWindows(used=400)
     others = set(threading.enumerate())
-    m = FlightMemory(pc, every_s=0.01)
+    said = []
+    m = FlightMemory(pc, every_s=0.01, on_change=said.append)
     m.take()
     pc.used = 900
     until = time.monotonic() + 10
@@ -128,6 +130,16 @@ def test_the_thread_follows_by_itself_and_ends_with_the_flight(flight):
     for t in ours:
         t.join(10)
     assert ours and not any(t.is_alive() for t in ours)
+    assert said == [{'keptMb': 900 + HEADROOM_MB, 'error': 0}], 'told in flight, once'
+
+
+def test_no_memory_for_a_thread_does_not_break_the_start(flight, monkeypatch):
+    def no(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, 'start', no)
+    m = flight(FakeWindows(used=400))
+    assert m.take() == {'keptMb': 400 + HEADROOM_MB, 'error': pc_memory.NO_THREAD}
 
 
 @windows

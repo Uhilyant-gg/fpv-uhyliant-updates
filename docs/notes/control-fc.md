@@ -41,7 +41,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 - THE PC'S MEMORY RUNS OUT (rc1 above). REPAIR BY MICROSOFT'S PROMISE, NOT PROVEN on a PC really out of memory. From «Почати політ» to «Вийти» the
   process has a HARD minimum working set (`pc_memory`, through `pc_power.setFlying`): Windows «will not» take it below. A soft one (the
   ordinary call) promises nothing when memory is short. No administrator. It follows what the station uses + 128 MB, every 2 s, at most a
-  quarter of the PC's memory; a refusal (1450) = a smaller step, written into `pc-hold` / `pc-release` (`memory`: `keptMb`, `error`).
+  quarter of the PC's memory; a refusal (1450) = a smaller step, recorded:
+  the start in `pc-hold` (`memory`: `keptMb`, `error`; -1 = could not ask, -2 = no thread), every later change as an event `pc-memory`.
   Measured on one process (Windows 11, 16 GB): the call 0.02–0.2 ms; a maximum below what the process has empties it AT ONCE (302 → 3 MB with Windows' default), so
   the maximum is always the whole memory, also in giving back. Not taken: `VirtualLock` (every block by itself, new ones not), memory
   priority (cannot go above the normal one everybody has).

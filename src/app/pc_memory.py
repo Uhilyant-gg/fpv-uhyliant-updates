@@ -32,6 +32,7 @@ EVERY_S = 2.0
 SHARE = 4  # at most 1/SHARE of the PC's memory
 WINDOWS_MIN_MB = 0.2  # 50 pages, Windows' own default
 
+NOT_ASKED, NO_THREAD = -1, -2  # `error` when it is not Windows' own number
 HARD_MIN, SOFT_MIN, SOFT_MAX = 0x1, 0x2, 0x8  # QUOTA_LIMITS_HARDWS_*
 
 
@@ -100,9 +101,11 @@ class Windows:
 
 
 class FlightMemory:
-    """take() at «Почати політ», give_back() at «Вийти»; neither ever fails or waits."""
+    """take() at «Почати політ», give_back() at «Вийти»; neither ever fails.
 
-    def __init__(self, windows=None, platform: str | None = None, every_s: float = EVERY_S):
+    `on_change(told)` comes from its own thread whenever the minimum or the refusal changed after take()."""
+
+    def __init__(self, windows=None, platform: str | None = None, every_s: float = EVERY_S, on_change=None):
         if windows is None and (platform or sys.platform) == 'win32':
             try:
                 windows = Windows()
@@ -110,11 +113,12 @@ class FlightMemory:
                 windows = None
         self._windows = windows
         self._every_s = every_s
+        self._on_change = on_change
         self._lock = threading.Lock()  # a last look of the thread must not come after give_back
         self._stop: threading.Event | None = None  # of this flight; None = not taken
         self._total = 0.0
         self.kept_mb = 0  # the minimum Windows has granted
-        self.error = 0  # its last refusal in this flight; 0 = none
+        self.error = 0  # the last refusal in this flight; 0 = none, below 0 = not Windows' answer
 
     @property
     def limit_mb(self) -> float:
@@ -125,10 +129,11 @@ class FlightMemory:
         if self._stop is None:
             self._stop = threading.Event()
             self.kept_mb = self.error = 0
-            self._total = self._call('total_mb') or 0.0
             self.look()
-            if self._total:
+            try:
                 threading.Thread(target=self._follow, args=(self._stop,), name='pc-memory', daemon=True).start()
+            except (RuntimeError, MemoryError):  # no memory for a thread: what is kept now stays kept
+                self.error = NO_THREAD
         return self.told()
 
     def told(self) -> dict:
@@ -137,11 +142,15 @@ class FlightMemory:
     def look(self):
         """The minimum follows what the station uses now."""
         with self._lock:
-            if self._stop is None or not self._total:
+            if self._stop is None:
                 return
+            self._total = self._total or self._call('total_mb') or 0.0
             used = self._call('used_mb') or 0.0
+            if not used or not self._total:
+                self.error = NOT_ASKED
+                return
             wanted = int(min(used + HEADROOM_MB, self.limit_mb))
-            if not used or wanted < self.kept_mb + STEP_MB:
+            if wanted < self.kept_mb + STEP_MB:
                 return
             grow = wanted - self.kept_mb
             for part in (1.0, 0.75, 0.5, 0.25):
@@ -150,7 +159,7 @@ class FlightMemory:
                 if error == 0:
                     self.kept_mb = ask
                     return
-                self.error = error if error is not None else -1
+                self.error = error if error is not None else NOT_ASKED
 
     def give_back(self) -> dict:
         """What the flight had, for the flight recorder."""
@@ -163,8 +172,16 @@ class FlightMemory:
         return self.told()
 
     def _follow(self, stop):
+        said = self.told()
         while not stop.wait(self._every_s):
             self.look()
+            now = self.told()
+            if now != said and self._on_change is not None:
+                said = now
+                try:
+                    self._on_change(now)
+                except Exception:  # noqa: BLE001 - a record must not end the watch
+                    pass
 
     def _call(self, name, *args):
         if self._windows is None:
