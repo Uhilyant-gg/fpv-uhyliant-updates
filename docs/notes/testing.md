@@ -467,8 +467,8 @@ FAULTS of the hand steps (6 repaired afterwards, the others not):
     every ~16 s and was refused; the key worked at the LAN address. Gone after leaving and entering the flight. A remote flight always uses the tunnel address: not checked.
 11. Small: «Камера перезапустилась сама» after the battery was unplugged.
 
-KNOW BEFORE FLYING: without commands this controller stayed armed at about half throttle for at least 13 s; фейлсейв дрона did not stop the motors in that time. After «Вийти»
-the ARM switch no longer reaches the drone, so it cannot stop them either.
+KNOW BEFORE FLYING: without commands this controller stayed armed at about half throttle for at least 13 s. That is no fault: its фейлсейв дрона is long and climbs by the
+owner's own setting. But after «Вийти» the ARM switch no longer reaches the drone and cannot stop the motors: ARM off first, then «Вийти».
 
 NOT CHECKED: a weak link and both cameras on «Авто 1»; the spare recorder's helper killed; the camera's video program killed; the red radio alarm with a thermal
 fault; the words in the armed exit and restart dialogs; broadcast; two PCs; Starlink and any remote link.
@@ -477,3 +477,32 @@ BACKGROUND CONTROL OF THE STATION'S WINDOW (for the test mode of the trial build
 while the window is behind others. Input does not: «Пізніше» (by place and by element) and «Світла тема», the Escape key and the wheel were
 all refused, «only accepts real mouse input». So the test mode must offer every step itself; four inputs of the home screen were tried, all of one kind, the
 rest of the buttons were not. Without a name in that list: the account button, «Зберегти копію», «Додати пристрій», four on the camera's card.
+
+## Trial 2.1.54-rc2 on the drone, local network (2026-12-26, 17:50–21:41; E3822A with the thermal camera, no propellers, never armed)
+
+PASS, measured:
+- The deaf receiver (#991). First repeated on the real drone with the old agent (power ≈17:28:50, first controls 18:29:33): RXLOSS while ≈1300 B/s went
+  to the controller, healed at 18:40:25, the second that was predicted. Then the fix: power off and on with rc2 (≈20:50:28), no control frame for 40 min 40 s (the UART
+  counter showed the wake bytes only), controls on at 21:31:08. The first reading, 20 s later, had no RXLOSS and the right channels; the station never warned.
+- Sticks after that, ARM down: all four 989–2012, the other channels still, no RXLOSS (510 answers).
+- The PC's processor at 100 % (36 workers, #992), 44 s and again 45 s while recording: 12–16 fps (limit 15), longest video gap 0.24 s, camera's answer at most
+  21 ms old, screen late by at most 134 ms, nothing lost. In rc1: 1–4 fps, stalls to 2–3 s.
+- 40 min in the flight screen with the radio: median 15 fps, longest gap 0.25 s, nothing lost, 72 °C.
+- Recording 7 min 19 s: both files decode without an error, lengths differ by 0.8 s, longest gap 0.20 / 0.33 s, the sound's 0.02 s.
+- The radio's cable out: said at once. «Вийти» three times without a stall; the station closed in 2.2 s. The installed station's files and settings unchanged.
+- Test mode (#993), disarmed, on the home screen and in a flight without the radio: opened 12 kinds of windows with live data, refused REC, LIVE, «Вийти», the side stream and
+  target, the camera's update and start, quitting.
+
+FAULTS, none fixed (A and B are the station's, C–E only the trial build's):
+A. After the camera's update a false «Камера не віддає відео»; «Спробувати ще раз» was ready in 4 s. The station asks `pidof waybeam` once (`camera_prepare.py`),
+   and Waybeam starts about 15 s after the camera boots. Repair: ask again for some seconds.
+B. Two stops of the screen of about 1 s (18:26:33, 18:29:33) on a calm PC. Cause not found.
+C. Each `picture` of the test mode stops the screen for 0.4–0.8 s and again for about 1.1 s (`grabWindow`): three pictures, three stall reports; six windows without, none.
+D. `escape` answers «ok» but leaves the hotkeys, station settings, OSD settings and flights windows open; `close NAME` works. A person's Esc key was not checked.
+E. After the radio was in use the test mode stays shut for the rest of that flight although the controller says disarmed. Safe, but inconvenient.
+Small: the update's button and result say «2.1.54» without «rc2»; opening «Дані» of the settings stopped the screen for 0.37 s, «Польоти» for 0.35 s.
+
+Not a fault: full stick moves opened Betaflight's own menu in the OSD (flag CMS, no ARM while it is open; gone after power off).
+
+NOT CHECKED: whether the controller heard every command during the full load (it was deaf in most of that time); the moment of the first command heard after 40 min; a PC
+whose memory runs out; motors; two PCs; Starlink and any remote link.

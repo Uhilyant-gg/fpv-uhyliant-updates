@@ -17,18 +17,15 @@ session and by whoever finishes something named here.
 1. **2.1.54**, all of it checked in the local network first. In main: bench fixes, the spare recorder, two copies of the firmware (#894), direct
    tunnels (#912, holds #904–#911), own limits of «Авто» per camera (#965), the end of «Тримати» does not come back (#958), the password
    rule (#976), the hold after a handover (#979), the first picture within 3 s (#982). Firmware main has everything too (fw#96, the new agent
-   fw#97). The short repeat of the two copies passed on E3822A (2026-12-25); that camera runs Uhiles 2.1.54-rc1 since then.
-   Drone check of 2.1.54-rc1 (LAN, 2026-12-26): done, ARM steps too; faults 1–11 and what was not checked are at the end of
-   `docs/notes/testing.md`. Left: repair of those faults → ground day with two PCs → full check at home → release on the owner's word.
+   fw#97). The short repeat of the two copies passed on E3822A (2026-12-25); that camera runs Uhiles 2.1.54-rc2 now.
+   Drone checks in the LAN, 2026-12-26, both at the end of `docs/notes/testing.md`: 2.1.54-rc1, ARM steps too, faults 1–11; 2.1.54-rc2, disarmed:
+   the deaf receiver (#991) and the busy PC (#992) confirmed repaired, new faults A–E. Left: repair of the open faults → ground day with two PCs → full check at home → release on the owner's word.
 2. Starlink on the ground, the link recorded (#968). 3. New «Авто» and presets (#966), only if better on that recording.
 4. Full audit, the interface too. 5. Full ground check through Starlink. 6. First short flight.
 
 Before any flight, all open:
-- the RXLOSS of 2026-12-26: cause found (Betaflight goes deaf after 35.8 min without commands), repaired in the camera agent, in no firmware yet: the
-  firmware needs this agent, then one check on the drone, disarmed: 40 min after power-on without a flight, the sticks must be heard at once.
-  Until then: controls on within 35 min of power-on, or power off and on (`docs/notes/control-fc.md`);
-- a PC with its processor at 100 %: the cause is found and repaired (`pc_adapters`, «BUSY PC» in `control-fc.md`), measured on the
-  virtual camera only: repeat on the drone. A PC whose MEMORY runs out still stops the station: not reproduced, not repaired;
+- a PC whose MEMORY runs out still stops the station: not reproduced, not repaired («BUSY PC» in `docs/notes/control-fc.md`);
+- ARM off before «Вийти»: after it the ARM switch does not reach the drone;
 - the owner's «Авто» limits back to 6 and 1,2 Мбіт/с.
 
 ## Open work and its conditions

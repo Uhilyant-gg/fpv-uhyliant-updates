@@ -8,13 +8,14 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   reads as negative, every byte is dropped until 71.6 min (2^32 µs) after the noise, and the same half of every next 71.6 min while the line stays silent.
   Restarts of the camera do not help, power off and on does. Proof: the real 4.5.4 function with a simulated clock does exactly this; the
   minute it healed, less two periods, falls inside the 26 s in which the camera got its power; the controls were first switched on at 10:04, 13 min into the deaf
-  half; two restarts of the camera in it changed nothing. NOT proven: what made the noise (most likely the camera's pin at power-on; nothing records it), and
-  no repeat on the real drone. The PC's load had no part in it.
+  half; two restarts of the camera in it changed nothing. NOT proven: what made the noise (most likely the camera's pin at power-on; nothing records it).
+  REPEATED on the real drone the same evening: deaf at the first controls an hour after power-on, healed to the second as predicted. The PC's load had no part in it.
   FIX: the boot scan's holding process writes one zero byte to the receiver input at once and then every 5 min, with or without a station (`sc_wake`,
   `uhagent.c`; `test_crsf_receiver_awake.py`). Its price: Betaflight counts the byte as an unfinished frame and at the third in a row (controls
-  off, every 15 min) sets that UART up again, so the first control frame may be lost; right before a frame it costs one, rarely two. It reaches a camera only with a firmware that has this agent. Until then: controls on within 35 min of
+  off, every 15 min) sets that UART up again, so the first control frame may be lost; right before a frame it costs one, rarely two. It reaches a camera only with a firmware that has this agent: Uhiles 2.1.54-rc2 and later. An older one: controls on within 35 min of
   power-on, or power off and on. LIMITS: only the port the scan named (`rc=`), so not another firmware's camera; a camera that starts anew inside the deaf half
-  cannot end it. Check on the drone (disarmed): power on, 40 min without «Почати політ», then the sticks must be heard at once.
+  cannot end it. CONFIRMED on the drone with rc2 (disarmed, 2026-12-26): no controls for 40 min 40 s after power-on, heard by the first reading 20 s after they
+  were switched on, all sticks right.
 - BUSY PC (bench 2.1.52, 2026-12-25 00:00–00:05: all of Python stood up to 6.2 s, video gone up to 7 s, controls 1–3 s, four times).
   Found: `fine_timer.raise_this_thread` never worked on a real Windows (2.1.32–2.1.52: the thread's handle cut to 32 bits, error 6;
   its test used a fake kernel32). Now: that is fixed; the whole process is «above normal» without power throttling from «Почати
@@ -33,7 +34,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   The whole station with the virtual camera, about 17 s of full load. Before (two runs, 36 busy processes): longest gap of the control
   loop 0.8 / 3.4 s, of the video 1.2 / 3.5 s, camera's answer up to 1.4 / 3.9 s old. After (36, then 48): control 0.08 / 0.08 s,
   video 0.15 / 0.09 s at 30 fps, answer up to 0.45 / 0.48 s, «answering» never lost.
-  NOT proven: the drone itself. NOT repaired: in the same record, 12:32:45–12:33:10, the PC's free memory fell to 0.7–350 MB, Windows took
+  CONFIRMED on the drone (2.1.54-rc2, 36 busy processes, twice 45 s): 12–16 fps of 15, longest video gap 0.24 s, answer at most 21 ms old. Whether the
+  controller heard every command then was not measured. NOT repaired: in the same record, 12:32:45–12:33:10, the PC's free memory fell to 0.7–350 MB, Windows took
   the station's memory away (887 → 202 MB) and Python stood while it was read back from the disk. Not reproduced. An idea, not
   tried: keep a minimum working set during the flight.
   `busy_pc.py` runs only parts of the station, without «Мережа ПК», and so never showed this fault.
