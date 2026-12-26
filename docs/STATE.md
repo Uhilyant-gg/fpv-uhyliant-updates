@@ -24,7 +24,8 @@ session and by whoever finishes something named here.
 4. Full audit, the interface too. 5. Full ground check through Starlink. 6. First short flight.
 
 Before any flight, all open:
-- a PC whose MEMORY runs out still stops the station: not reproduced, not repaired («BUSY PC» in `docs/notes/control-fc.md`);
+- a PC whose MEMORY runs out: repaired by Microsoft's promise (`pc_memory`), not proven; the one-minute test on a PC nobody uses is left
+  («THE PC'S MEMORY RUNS OUT» in `docs/notes/control-fc.md`);
 - ARM off before «Вийти»: after it the ARM switch does not reach the drone;
 - the owner's «Авто» limits back to 6 and 1,2 Мбіт/с.
 

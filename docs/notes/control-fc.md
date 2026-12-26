@@ -36,9 +36,22 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   video 0.15 / 0.09 s at 30 fps, answer up to 0.45 / 0.48 s, «answering» never lost.
   CONFIRMED on the drone (2.1.54-rc2, 36 busy processes, twice 45 s): 12–16 fps of 15, longest video gap 0.24 s, answer at most 21 ms old. Whether the
   controller heard every command then was not measured. NOT repaired: in the same record, 12:32:45–12:33:10, the PC's free memory fell to 0.7–350 MB, Windows took
-  the station's memory away (887 → 202 MB) and Python stood while it was read back from the disk. Not reproduced. An idea, not
-  tried: keep a minimum working set during the flight.
+  the station's memory away (887 → 202 MB) and Python stood while it was read back from the disk: next entry.
   `busy_pc.py` runs only parts of the station, without «Мережа ПК», and so never showed this fault.
+- THE PC'S MEMORY RUNS OUT (rc1 above). REPAIR BY MICROSOFT'S PROMISE, NOT PROVEN on a PC really out of memory. From «Почати політ» to «Вийти» the
+  process has a HARD minimum working set (`pc_memory`, through `pc_power.setFlying`): Windows «will not» take it below. A soft one (the
+  ordinary call) promises nothing when memory is short. No administrator. It follows what the station uses + 128 MB, every 2 s, at most a
+  quarter of the PC's memory; a refusal (1450) = a smaller step, written into `pc-hold` / `pc-release` (`memory`: `keptMb`, `error`).
+  Measured on one process (Windows 11, 16 GB): the call 0.02–0.2 ms; a maximum below what the process has empties it AT ONCE (302 → 3 MB with Windows' default), so
+  the maximum is always the whole memory, also in giving back. Not taken: `VirtualLock` (every block by itself, new ones not), memory
+  priority (cannot go above the normal one everybody has).
+  WHY NOT PROVEN: `busy_pc.py --hogs 0 --trim-s 1.7` empties the station's own process, 119 → 3 MB, seven times in 12 s: control at most 22 ms, video 34 ms, the
+  same with the repair. So losing the pages costs nothing while they are still in the PC's memory; the seconds are the disk alone, and only a PC
+  really out of memory reads from it. And an emptying on purpose (`EmptyWorkingSet`, «memory cleaners») goes past a hard minimum.
+  THE TEST THAT WOULD PROVE IT, not run: a PC where nobody works, its owner's word, no drone, no station open, about a minute:
+  `python tools/virtual_camera/busy_pc.py --hogs 0.25 --eat-mb 32000 --leave-mb 100 --seconds 25 --variants priority,flight` (`--eat-mb` = twice the PC's memory).
+  `priority` = as rc2, `flight` = the repair. Proven if in `priority` `stationMb` falls and `control` / `video` `maxMs` grow, and in `flight` they do not.
+  If `priority` does not fall either, the memory was not short enough: it says nothing.
 - ONE NAME, «ФЕЙЛСЕЙВ ДРОНА» (owner 2026-12-25, bench 2.1.53). Under «Без сигналу», for every controller: «Спрацює фейлсейв
   дрона.» No action, throttle or seconds: Betaflight's «Land» is no landing, his drone climbs on it. The reading of what the
   controller does (#946: MSP 75, FS_LONG_ACTN, FS_ACTION, Q_ENABLE) is removed; the three stay in the list of parameters, its order
