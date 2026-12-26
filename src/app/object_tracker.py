@@ -220,6 +220,10 @@ class Moves:
         size of the samples). What was SEEN stays: a thing that left its place is still one that moves."""
         self.left_before, self.left = self.left or self.left_before, False
         self.past = []  # (picture, x, y): its corner in the ground's own coordinates, samples
+        # … and of each (and of the first one): how it lies on the ground (a sample z = x + iy of it is a·z + b there:
+        # shift, turn and growth), and the least and the most of every sample's 3×3 neighbours
+        self.lies = []
+        self.first_lies = None
         self.first = None  # the picture right after the click, and the object's middle in it
         self.fresh = True  # the next picture is that one (also after a frame with the ground's motion unknown)
         self.ghost = None
@@ -243,6 +247,8 @@ class Moves:
         self.gy += moved[1]
         ax, ay = (ox - self.gx) / step, (oy - self.gy) / step
         cur = self.now = _soft(picture)
+        lies = None  # how this picture lies on the ground: one fit a frame, the other old pictures by what is stored
+        span = self._span(cur)
         have = len(self.past)
         out = None
         n = min(MOVES_LAG_MAX, have // 2)
@@ -267,6 +273,7 @@ class Moves:
             # the object's own samples in that picture, how far its parts may reach around them and the ground around
             # all that: (first row, column, size, reach, ring)
             self.first = (cur, ax, ay, hole, (qy, qx, e, g, w))
+            self.first_lies = False  # (this picture's own, once it is known below)
             self.seen = 0
         elif self.first is not None and self.seen >= MOVES_LAG_MIN:
             old, px, py, (a, m), (qy, qx, e, g, w) = self.first
@@ -274,17 +281,20 @@ class Moves:
             # (the middles of the two pictures: a wider search makes a wider picture of the same ground)
             off = (side - old.shape[0]) / 2
             if self.seen <= MOVES_CLICK and max(abs(ax - px + off), abs(ay - py + off)) <= (1.0 - MOVES_SAME) * side:
-                got = self._changed(cur, old, ax - px, ay - py, hole)
+                got = self._fit(cur, old, ax - px, ay - py, hole)
             if got is None:
                 # that ground is out of the picture (or long ago): the next picture is the new first one
-                self.first = None
+                self.first = self.first_lies = None
                 self.fresh = True
                 if self.seen > MOVES_CLICK:
                     # all that time on the same ground: whether it still moves has to be seen anew. (Gone on with
                     # its picture to other ground, it is still the thing that was seen to leave its place.)
                     self.left_before, self.left = self.left, False
             else:
-                out, fx, fy = got
+                fx, fy, turn, shift = got
+                a0, b0, low, high = self.first_lies
+                lies = (a0 * turn, a0 * shift + b0)
+                out = self._differs(cur, low, high, turn, shift)
                 ax, ay = ax + fx, ay + fy
                 self.gx, self.gy = self.gx - fx * step, self.gy - fy * step
                 fitted = True
@@ -304,15 +314,24 @@ class Moves:
             two = None
             for back in (n, 2 * n):
                 old, px, py = self.past[-back]
-                got = self._changed(cur, old, ax - px, ay - py, hole)
-                if got is None:
-                    two = None
-                    break
-                changed, fx, fy = got
-                if not fitted:  # the ground's way so far, put right by the fit: the errors do not add up
+                a0, b0, low, high = self.lies[-back]
+                if lies is None:
+                    got = self._fit(cur, old, ax - px, ay - py, hole)
+                    if got is None:
+                        two = None
+                        break
+                    fx, fy, turn, shift = got
+                    lies = (a0 * turn, a0 * shift + b0)
+                    # the ground's way so far, put right by the fit: the errors do not add up
                     ax, ay = ax + fx, ay + fy
                     self.gx, self.gy = self.gx - fx * step, self.gy - fy * step
                     fitted = True
+                else:
+                    turn, shift = lies[0] / a0, (lies[1] - b0) / a0
+                    if not self._same_ground(cur, old, turn, shift):
+                        two = None
+                        break
+                changed = self._differs(cur, low, high, turn, shift)
                 two = changed if two is None else np.minimum(two, changed)
             self.two = two
             if two is not None:
@@ -330,8 +349,19 @@ class Moves:
                     self.ghost = self.ghost[:4] + (stir,)
                 out = two if out is None else np.maximum(out, two)
         self.ax, self.ay = ax, ay
+        if lies is None:
+            # nothing to fit it to yet: it lies as the last one, moved on by the ground's known way
+            if self.past:
+                (_, px, py), (a0, b0, _, _) = self.past[-1], self.lies[-1]
+                lies = (a0, b0 + a0 * complex(ax - px, ay - py))
+            else:
+                lies = (1.0 + 0.0j, complex(ax, ay))
         self.past.append((cur, ax, ay))
+        self.lies.append(lies + span)
+        if self.first_lies is False:
+            self.first_lies = self.lies[-1]
         del self.past[: -2 * MOVES_LAG_MAX]
+        del self.lies[: -2 * MOVES_LAG_MAX]
         return out
 
     def still_there(self) -> float:
@@ -378,9 +408,10 @@ class Moves:
         return box[w:-w, w:-w] - (ground - corners)
 
     @staticmethod
-    def _changed(cur, old, dx, dy, hole):
-        """How much every sample of `cur` differs from the old picture laid onto it (its corner (dx, dy) samples from
-        the old one's), and the shift that fitted, samples (x, y); None: too little of the same ground in both. The
+    def _fit(cur, old, dx, dy, hole):
+        """How the old picture lies under `cur` (its corner (dx, dy) samples from the old one's, roughly): the whole
+        samples of shift that fitted (x, y), and where a sample z = x + iy of `cur` is in the old one: turn·z + shift;
+        None: too little of the same ground in both. The
         ground also TURNS and grows between the two pictures (a roll, the drone climbing): laid on by a shift alone,
         its far parts miss by more than a sample and pass for things that move (a hover over a city, ±1.7° of roll:
         2–4 samples at the picture's edge) — so after the shift its turn and growth are worked out and the old picture
@@ -457,35 +488,66 @@ class Moves:
                 break
         if p is None:
             p = np.zeros(4)
-        if max(abs(p[0]), abs(p[1])) + far * math.hypot(p[2], p[3]) < 0.5:
-            rows = big[r + sy - 1 : r + sy + h + 1, r + sx - 1 : r + sx + w + 1]
-            ok = None
-            oy0, oy1, ox0, ox1 = max(0, -y0 - sy), min(h, H - y0 - sy), max(0, -x0 - sx), min(w, W - x0 - sx)
-        else:
-            ys_ = np.arange(-1, h + 1, dtype=np.float32)[:, None] - cy
-            xs_ = np.arange(-1, w + 1, dtype=np.float32)[None, :] - cx
-            ix = np.rint((xs_ * (1.0 + p[2]) + (cx + r + sx + p[0])) - p[3] * ys_).astype(np.intp)
-            iy = np.rint((ys_ * (1.0 + p[2]) + (cy + r + sy + p[1])) + p[3] * xs_).astype(np.intp)
-            # (the rows and columns of `big` the old picture really has)
-            ok = ((ix >= max(0, r - x0)) & (ix < min(big.shape[1], W + r - x0)) & (iy >= max(0, r - y0)) & (iy < min(big.shape[0], H + r - y0)))[1:-1, 1:-1]
-            np.clip(ix, 0, big.shape[1] - 1, out=ix)
-            np.clip(iy, 0, big.shape[0] - 1, out=iy)
-            iy *= bw
-            iy += ix
-            rows = flat[iy]
+        turn = complex(1.0 + p[2], p[3])
+        mid = complex(cx, cy)
+        return sx, sy, turn, mid + complex(x0 + sx + p[0], y0 + sy + p[1]) - turn * mid
+
+    @staticmethod
+    def _span(picture):
+        """The least and the most of every sample's 3×3 neighbours (the picture's edge counted as going on)."""
+        h, w = picture.shape
+        rows = picture.take(np.arange(-1, h + 1), 0, mode="clip").take(np.arange(-1, w + 1), 1, mode="clip")
         lo = np.minimum(np.minimum(rows[:-2], rows[1:-1]), rows[2:])
         hi = np.maximum(np.maximum(rows[:-2], rows[1:-1]), rows[2:])
         lo = np.minimum(np.minimum(lo[:, :-2], lo[:, 1:-1]), lo[:, 2:])
         hi = np.maximum(np.maximum(hi[:, :-2], hi[:, 1:-1]), hi[:, 2:])
-        changed = np.maximum(np.maximum(cur - hi, lo - cur), 0.0)
-        if ok is None:
-            changed[:oy0] = 0.0
-            changed[oy1:] = 0.0
-            changed[:, :ox0] = 0.0
-            changed[:, ox1:] = 0.0
-        else:
-            changed *= ok
-        return changed, sx, sy
+        return lo, hi
+
+    @staticmethod
+    def _whole(cur, turn, shift):
+        """The whole samples of shift (x, y) the old picture lies at under the middle of `cur`, and how far from that
+        any sample of `cur` is, samples (under half of one: the shift alone lays it on)."""
+        h, w = cur.shape
+        cy, cx = (h - 1) / 2, (w - 1) / 2
+        at = (turn - 1.0) * complex(cx, cy) + shift
+        tx, ty = int(round(at.real)), int(round(at.imag))
+        return tx, ty, max(abs(at.real - tx), abs(at.imag - ty)) + math.hypot(cy + 1, cx + 1) * abs(turn - 1.0)
+
+    @classmethod
+    def _same_ground(cls, cur, old, turn, shift):
+        """Whether enough of the old picture is under `cur` to compare them (as _fit asks)."""
+        h, w = cur.shape
+        H, W = old.shape
+        tx, ty, _ = cls._whole(cur, turn, shift)
+        return min(h, H - ty) - max(0, -ty) >= 0.4 * h and min(w, W - tx) - max(0, -tx) >= 0.4 * w
+
+    @classmethod
+    def _differs(cls, cur, low, high, turn, shift):
+        """How much every sample of `cur` is outside what the 3×3 neighbours of its place in the old picture were
+        (`low`, `high` of it: _span; the place: _fit); 0 where the old picture has no such place."""
+        h, w = cur.shape
+        H, W = low.shape
+        tx, ty, off = cls._whole(cur, turn, shift)
+        changed = np.zeros((h, w), dtype=np.float32)
+        if off < 0.5:
+            y0, y1, x0, x1 = max(0, -ty), min(h, H - ty), max(0, -tx), min(w, W - tx)
+            if y1 > y0 and x1 > x0:
+                part = cur[y0:y1, x0:x1]
+                lo, hi = low[y0 + ty : y1 + ty, x0 + tx : x1 + tx], high[y0 + ty : y1 + ty, x0 + tx : x1 + tx]
+                np.maximum(np.maximum(part - hi, lo - part), 0.0, out=changed[y0:y1, x0:x1])
+            return changed
+        ys = np.arange(h, dtype=np.float32)[:, None]
+        xs = np.arange(w, dtype=np.float32)[None, :]
+        ix = np.rint((xs * turn.real + shift.real) - turn.imag * ys).astype(np.intp)
+        iy = np.rint((ys * turn.real + shift.imag) + turn.imag * xs).astype(np.intp)
+        ok = (ix >= 0) & (ix < W) & (iy >= 0) & (iy < H)
+        np.clip(ix, 0, W - 1, out=ix)
+        np.clip(iy, 0, H - 1, out=iy)
+        iy *= W
+        iy += ix
+        np.maximum(np.maximum(cur - high.reshape(-1)[iy], low.reshape(-1)[iy] - cur), 0.0, out=changed)
+        changed *= ok
+        return changed
 
 
 class Look:
