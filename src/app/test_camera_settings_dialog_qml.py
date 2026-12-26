@@ -117,7 +117,7 @@ Reach = make('Reach', {'revision': int},
 Zone = make('Zone', {'info': str}, {})
 prepared = []
 Prepare = make('Prepare', {'states': 'QVariantMap'},
-               {'blockFor': ((str,), 'QVariantMap', lambda self, d: {'state': 'update', 'update': {'label': 'Uhiles 2.1.28'}} if UPDATE else {'state': 'ready'})})
+               {'blockFor': ((str,), 'QVariantMap', lambda self, d: {'state': 'update', 'update': {'label': 'Uhiles v2.1.28-rc2'}} if UPDATE else {'state': 'ready'})})
 Add = make('Add', {'updating': bool, 'deviceId': str}, {'update': ((str,), None, lambda self, d: prepared.append(d))})
 stock_calls = []
 REFLASH = {}
@@ -190,7 +190,7 @@ assert item('cameraFirmwareName').property('text') == 'Uhiles 0.2.6' and not dia
 assert not visible('cameraAgentSilent'), 'the agent answers: no warning'
 if UPDATE:
     # The camera's firmware is older than the station's: «↑ Оновити до X», the same update as the device card.
-    assert visible('cameraUpdate') and item('cameraUpdate').property('text') == '↑ Оновити прошивку до 2.1.28'
+    assert visible('cameraUpdate') and item('cameraUpdate').property('text') == '↑ Оновити прошивку до 2.1.28-rc2'
     item('cameraUpdate').clicked.emit()
     assert prepared == ['c1']
     print('ok')

@@ -206,7 +206,7 @@ def test_our_image_with_the_id_from_its_first_start_is_still_taken_as_wiped(tmp_
 def own_firmware_check_ran(camera):
     import camera_prepare
 
-    return camera_prepare.OURS_CHECK in camera.ran and "pidof waybeam >/dev/null" in camera.ran
+    return camera_prepare.OURS_CHECK in camera.ran and camera_prepare.VIDEO_COMMAND in camera.ran
 
 
 def test_a_camera_with_another_build_of_ours_needs_a_flash(tmp_path, monkeypatch):

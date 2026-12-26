@@ -8,6 +8,7 @@ import json
 import pytest
 from PySide6.QtCore import QCoreApplication, QObject, Signal
 
+import camera_copies
 import camera_identity
 import camera_prepare
 import camera_refind
@@ -888,7 +889,10 @@ def test_a_trial_build_is_older_than_the_release_of_its_number(monkeypatch):
     monkeypatch.setattr(firmware_pin, "OWN", {"ssc30kq": {"version": "2.1.54"}})
     assert firmware_pin.update_for(ours.format("2.1.54-rc1"))["label"] == "Uhiles v2.1.54"
     monkeypatch.setattr(firmware_pin, "OWN", {"ssc30kq": {"version": "2.1.53"}})
-    assert firmware_pin.newer_for(ours.format("2.1.54-rc1"))["label"] == "Uhiles v2.1.54"
+    assert firmware_pin.newer_for(ours.format("2.1.54-rc1"))["label"] == "Uhiles v2.1.54-rc1"
+    monkeypatch.setattr(firmware_pin, "OWN", {"ssc30kq": {"version": "2.1.54-rc2"}})
+    assert firmware_pin.update_for(ours.format("2.1.54-rc1"))["label"] == "Uhiles v2.1.54-rc2"
+    assert camera_copies.short("2.1.54-rc1") == "v2.1.54-rc1" and camera_copies.short("0.2.0-a1261e7") == "v0.2.0"
 
 
 def test_update_for_finds_only_an_older_build_of_the_same_family(monkeypatch):

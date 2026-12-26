@@ -7,6 +7,7 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QObject, Signal
 
 import camera_identity
+import camera_pace
 import camera_prepare
 import camera_setup
 import devices as devices_module
@@ -114,6 +115,7 @@ def camera_item(**kw):
 
 def make(camera, items=None, passwords=None, **kw):
     devices = Devices(items or [camera_item()])
+    kw.setdefault("sleep", lambda s: None)
     prep = CameraPreparation(devices, passwords or Passwords(), camera.shell, run_async=False, timer=False, **kw)
     return prep, devices
 
@@ -205,6 +207,86 @@ def test_no_video_no_home_screen_and_a_reset_camera_is_prepared_again():
     assert item["openipcIdentity"] == {}, "prepared again"
     prep.check()
     assert devices.prepared["c1"]["v"] == VERSION
+
+
+class Booting(Camera):
+    """Up for ``up`` s (None = it does not say); pids(up) = Waybeam's process then, "" = none."""
+
+    def __init__(self, up, pids, **kw):
+        super().__init__(**kw)
+        self.start, self.tells, self.pids, self.now, self.asked = up or 0.0, up is not None, pids, 0.0, 0
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def shell(self, host, user, password):
+        session = super().shell(host, user, password)
+        run = session.run
+
+        def answer(command):
+            up = self.start + self.now
+            if command == camera_pace.UPTIME_COMMAND:
+                return (0, str(int(up))) if self.tells else (1, "")
+            if command == camera_prepare.VIDEO_COMMAND:
+                self.asked += 1
+                pid = self.pids(up)
+                return (0, pid) if pid else (1, "")
+            return run(command)
+
+        session.run = answer
+        return session
+
+
+def booting(up, pids, **kw):
+    camera = Booting(up, pids, **kw)
+    prep, devices = make(camera, clock=lambda: camera.now, sleep=camera.sleep)
+    prep.check()
+    return camera, prep, devices
+
+
+@pytest.mark.parametrize("up", [4.0, None])
+@pytest.mark.parametrize("starts", [14.6, 40.0])
+def test_waybeam_that_starts_late_is_waited_for(up, starts):
+    """Trial 2.1.54-rc2: after its update the camera answered before Waybeam ran, and the station said «не віддає відео»."""
+    camera, prep, devices = booting(up, lambda t: "812" if t >= starts else "")
+    assert devices.prepared["c1"]["video"] and prep.stateText("c1") == ""
+    assert camera.start + camera.now <= starts + 2 * camera_prepare.VIDEO_ASK_S, "no longer than it needs"
+
+
+def test_a_camera_already_ready_is_asked_once_and_never_waits():
+    camera, prep, devices = booting(4.0, lambda t: "812")
+    assert devices.prepared["c1"]["video"] and camera.now == 0 and camera.asked == 1
+
+
+@pytest.mark.parametrize("up, longest", [(4.0, 60), (None, 64), (5000.0, 16)])
+def test_waybeam_that_never_starts_is_still_a_fault(up, longest):
+    camera, prep, devices = booting(up, lambda t: "")
+    assert devices.prepared == {} and prep.states["c1"] == "no-video"
+    assert camera_prepare.VIDEO_AGAIN_S <= camera.now <= longest, "a camera long up is not waited for a whole boot"
+
+
+def test_waybeam_that_dies_again_and_again_is_a_fault():
+    camera, prep, devices = booting(6.0, lambda t: str(int(t)) if int(t) % 4 == 0 else "")
+    assert devices.prepared == {} and prep.states["c1"] == "no-video"
+
+
+def test_a_link_lost_while_waiting_is_tried_again_and_keeps_who_got_access(monkeypatch):
+    def pids(up):
+        if up > 10:
+            raise OSError("the link broke")
+        return ""
+
+    links = {"peers": {"state": "ok", "added": ["Ноутбук"]}}
+    monkeypatch.setattr(CameraPreparation, "_link_steps", lambda self, session, device_id: links)
+    camera, prep, devices = booting(4.0, pids)
+    assert devices.prepared == {} and prep.states["c1"] == "failed", "not «no video»: nobody saw that"
+    assert len(prep.access_notes()) == 1 and "Ноутбук" in prep.access_notes()[0]
+
+
+def test_a_camera_without_our_parts_does_not_wait_for_video(monkeypatch):
+    monkeypatch.setattr(camera_prepare, "OURS_CHECK", "pidof waybeam-parts")  # the fake camera answers 1 to it
+    camera, prep, devices = booting(4.0, lambda t: "", encoder=False)
+    assert prep.states["c1"] == "failed" and camera.now == 0
 
 
 def test_a_switched_off_camera_says_nothing_about_preparing():

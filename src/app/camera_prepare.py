@@ -52,6 +52,7 @@ import camera_peers
 import camera_refind
 import camera_setup
 import firmware_pin
+import camera_pace
 import own_firmware
 import station_ssh_key
 import flash_mark
@@ -68,6 +69,12 @@ RECHECK_S = 300.0
 # A camera that came online and is not checked yet keeps «▶» grey (owner, 2.1.44: an outdated camera must not fly), but no
 # longer than this: on some links its SSH never answers.
 UNCHECKED_WAIT_S = 45.0
+# Waybeam starts well after the camera answers (bench 2.1.54-rc2: 14.6 s after the boot): while the camera is younger than
+# this, no Waybeam is «not yet». Later it may only be starting again (the camera's own watcher tries every 10 s at most).
+VIDEO_BOOT_S = 60.0
+VIDEO_AGAIN_S = 12.0
+VIDEO_ASK_S = 2.0  # between two questions
+VIDEO_COMMAND = "pidof waybeam"
 PREPARED_WAIT_S = 15.0  # the same for a camera already checked on this very build (its record says so): one login
 
 TEXT = {
@@ -160,6 +167,7 @@ class CameraPreparation(QObject):
         touch=None,
         access=None,
         access_sig=lambda device_id: "",
+        sleep=time.sleep,
     ):
         super().__init__()
         # Somebody else flies this camera (the group's list, the notes on the camera): nothing on it changes.
@@ -169,7 +177,7 @@ class CameraPreparation(QObject):
         self._devices, self._passwords, self._shell = devices, passwords, shell
         self._armed, self._group_active = armed, group_active
         self._host_for = host_for
-        self._clock = clock
+        self._clock, self._sleep = clock, sleep
         self._marks, self._forget_host, self._busy_for = marks, forget_host, busy
         # The official OpenIPC firmware (2026-12+) waits for a person on its own page first (route_discovery).
         self._setup_check = setup_check
@@ -883,10 +891,15 @@ class CameraPreparation(QObject):
                 return dict(ident, state="identity")
             code, _ = session.run(OURS_CHECK)
             self.progress.emit(device_id, "video")
-            encoder, _ = session.run("pidof waybeam >/dev/null")
-            return dict(
-                ident, state="done", parts=code == 0, encoder=encoder == 0, **self._link_steps(session, device_id)
-            )
+            encoder = session.run(VIDEO_COMMAND)[0] == 0
+            links = self._link_steps(session, device_id)
+            lost = False
+            if not encoder and code == 0:
+                try:
+                    encoder = self._video_starts(session)  # last: the other steps are done while it starts
+                except Exception:  # noqa: BLE001 - the link broke meanwhile: tried again, what was written is kept
+                    lost = True
+            return dict(ident, state="done", parts=code == 0, encoder=encoder, lost=lost, **links)
 
         action = self._unless_flown(device_id, apply)
         answer = camera_setup.with_camera(host, self._logins(device_id, host), self._shell, action)
@@ -908,8 +921,29 @@ class CameraPreparation(QObject):
             result["chip"] = answer.get("chip", "")
             # No RTSP on our image (the camera only sends): the encoder running is the video check.
             result["video"] = bool(answer.get("encoder"))
-            result["state"] = ("ready" if result["video"] else "no-video") if parts else "failed"
+            seen = parts and not answer.get("lost")
+            result["state"] = ("ready" if result["video"] else "no-video") if seen else "failed"
         self._finished.emit(device_id, result)
+
+    def _video_starts(self, session) -> bool:
+        """A camera without Waybeam yet: asked again until it runs, or until a healthy camera would have started it.
+        Seen twice as the same process: one that starts and dies again and again is no video."""
+        _, up = session.run(camera_pace.UPTIME_COMMAND)
+        try:
+            wait = max(VIDEO_AGAIN_S, VIDEO_BOOT_S - float(up))
+        except (TypeError, ValueError):
+            wait = VIDEO_BOOT_S  # not told: as if it had just started
+        until, seen = self._clock() + wait, ""
+        for _ in range(int(wait / VIDEO_ASK_S) + 1):
+            self._sleep(VIDEO_ASK_S)
+            code, out = session.run(VIDEO_COMMAND)
+            running = str(out).strip() if code == 0 else ""
+            if running and running == seen:
+                return True
+            seen = running
+            if self._clock() >= until and not running:
+                break
+        return False
 
     # --- WireGuard (our firmware only) -----------------------------------------------------------------
     def _link_steps(self, session, device_id) -> dict:
