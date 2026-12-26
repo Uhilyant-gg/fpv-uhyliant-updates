@@ -508,3 +508,58 @@ def test_the_first_start_leaves_the_main_display_alone(monkeypatch, tmp_path, na
     assert (first["mode"], first["screen"]) == expected
     window_memory.write(path, {"mode": "full", "screen": "A"})  # chosen since then
     assert restore(None, path)["mode"] == "full"
+
+
+# --- the picture of a real window -----------------------------------------------------------------------------------
+REAL_WINDOW = """
+import base64, os, sys, time
+import trial_driver as td
+from PySide6.QtCore import QByteArray
+from PySide6.QtGui import QGuiApplication, QImage
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow  # noqa: F401 - the window is one
+
+app, engine = QGuiApplication([]), QQmlApplicationEngine()
+engine.loadData(b'''import QtQuick
+import QtQuick.Controls
+ApplicationWindow { width: 1600; height: 900; visible: true; color: "#203040"
+    Rectangle { width: 90; height: 90; color: "lime"; NumberAnimation on x { to: 900; loops: -1; duration: 900 } } }''')
+root = engine.rootObjects()[0]
+
+def turn(until, seconds):
+    end = time.monotonic() + seconds
+    while not until() and time.monotonic() < end:
+        app.processEvents()
+
+turn(lambda: False, 0.5)
+td.Driver.qml = lambda self, text: '["", false, null]' if text == td.FLIGHT_NOW else False
+driver = td.Driver(root)
+
+def picture(wait):
+    td.FRAME_MS, got = wait, []
+    later = driver.picture()
+    later.ready.connect(got.append)
+    turn(lambda: got, 10)
+    later.deleteLater()
+    return got[0]
+
+image = QImage.fromData(QByteArray(base64.b64decode(picture(5000)()["png"])))
+late = 0
+for number in range(120):
+    late += picture(number % 24).__name__ == "refused"
+turn(lambda: not driver._frames, 10)
+print(image.width(), image.height(), late > 0, len(driver._frames), flush=True)
+os._exit(0)
+"""
+
+
+def test_a_late_frame_does_not_take_the_station_down_and_the_size_is_the_displays_own():
+    """Qt draws in a thread of its own there: a frame let go while it was being drawn ended the whole program."""
+    env = os.environ | {
+        "QT_QPA_PLATFORM": "offscreen",
+        "QSG_RENDER_LOOP": "threaded",
+        "QT_SCALE_FACTOR": "1.5",
+        "PYTHONPATH": os.pathsep.join([str(ROOT / "tools" / "trial_station"), str(ROOT / "src" / "app")]),
+    }
+    done = subprocess.run([sys.executable, "-c", REAL_WINDOW], env=env, capture_output=True, text=True, timeout=90)
+    assert done.stdout.split() == ["2400", "1350", "True", "0"], (done.returncode, done.stderr[-2000:])

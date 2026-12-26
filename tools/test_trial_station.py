@@ -292,7 +292,7 @@ def test_a_picture_whose_frame_does_not_come_or_comes_with_motors_on_is_refused(
         "import trial_driver as td\nfrom PySide6.QtCore import QObject, QTimer, Signal\n"
         "class Frame(QObject):\n    ready = Signal()\n"
         "class Scene:\n"
-        "    def grabToImage(self, size):\n        bench.frame = Frame()\n        return bench.frame\n"
+        "    def grabToImage(self):\n        bench.frame = Frame()\n        return bench.frame\n"
         "bench.kept = [td.Driver.scene, td.FRAME_MS, rt.telemetry._fields._values.copy()]\n"
         "td.Driver.scene, td.FRAME_MS = lambda self: Scene(), 300"
     )

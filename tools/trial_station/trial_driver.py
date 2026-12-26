@@ -22,7 +22,6 @@ from PySide6.QtCore import (
     QPoint,
     QPointF,
     QRectF,
-    QSize,
     Qt,
     QTimer,
     Signal,
@@ -189,6 +188,7 @@ class Driver:
             json.loads(os.environ.get(NOT_OFF) or "[]")
         )  # drones whose motors were not known to be off when they were heard last
         self._drone, self._drone_since = "", float("-inf")
+        self._frames = {}  # asked of Qt and not there yet
         self._watch = QTimer(root)
         self._watch.setInterval(WATCH_MS)
         self._watch.timeout.connect(self.watch)
@@ -609,28 +609,32 @@ class Driver:
             image = root.grabWindow()
             QTimer.singleShot(0, later, lambda: give(image))
             return later
-        ratio = root.devicePixelRatio()
-        asked = {"frame": self.scene().grabToImage(QSize(round(root.width() * ratio), round(root.height() * ratio)))}
-        if asked["frame"] is None:
+        frame = self.scene().grabToImage()  # in the display's own pixels: Qt counts Windows' scale in by itself
+        if frame is None:
             raise Refused("вікно не дало картинки")
+        # Kept until Qt has said «ready», however late: freed while Qt still draws into it, it takes the station down.
+        self._frames[id(frame)] = frame
+        waiting = [True]
 
         def drawn():
-            timer.stop()
-            frame = asked.pop("frame", None)
-            if frame is None:  # too late
+            QTimer.singleShot(0, lambda: self._frames.pop(id(frame), None))  # not inside its own signal
+            if not waiting:  # too late: refused already
                 return
+            waiting.clear()
+            timer.stop()
             if self.may_be_armed():
                 later.refuse(self.why_shut())
             else:
                 give(frame.image())
 
         def waited():
-            if asked.pop("frame", None) is not None:
+            if waiting:
+                waiting.clear()
                 later.refuse("вікно зараз нічого не малює")
 
         timer = QTimer(later)
         timer.setSingleShot(True)
         timer.timeout.connect(waited)
         timer.start(FRAME_MS)
-        asked["frame"].ready.connect(drawn)
+        frame.ready.connect(drawn)
         return later
