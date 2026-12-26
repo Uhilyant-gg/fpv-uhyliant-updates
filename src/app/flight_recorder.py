@@ -196,6 +196,9 @@ class Recorder:
             if self._spare is None:
                 raise
             self._open_spare(error)
+        except MemoryError:  # none for the compressor: its file is there already, empty
+            self.path.unlink(missing_ok=True)
+            raise
         head = {
             "format": FORMAT,
             "version": VERSION,
@@ -223,7 +226,7 @@ class Recorder:
             try:  # each on its own: a full disk refuses the close, the file must go all the same
                 if step is not None:
                     step()
-            except OSError:
+            except (OSError, MemoryError):
                 pass
 
     def _open_spare(self, error):

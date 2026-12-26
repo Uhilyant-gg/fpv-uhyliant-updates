@@ -95,10 +95,14 @@ class KeyFrameRequester(QObject):
                 self._busy = False
 
         if self._run_async:
-            thread_start.start(threading.Thread(target=work, name="key-frame", daemon=True))
+            thread_start.start(threading.Thread(target=work, name="key-frame", daemon=True), self._not_asked)
         else:
             work()
         return True
+
+    def _not_asked(self):
+        """No memory for its thread: asked again by the relay, for the camera of then."""
+        self._busy = False
 
     def _nudge(self, host) -> bool:
         """Waybeam's bitrate one kbit/s aside and back; True when the encoder took it."""

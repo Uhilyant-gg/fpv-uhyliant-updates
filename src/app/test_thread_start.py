@@ -191,7 +191,7 @@ def test_the_relay_stopped_before_its_thread_started_lets_the_port_go(no_memory)
 # The jobs of «Почати політ» and of the flight's first seconds: every thread of theirs starts through thread_start.
 FLIGHT_START = (
     "pc_network wind starlink_runtime fc_link dns_ping link_doctor link_monitor key_frame low_latency_player "
-    "frame_pacing rtp_relay gui_offload devices controller_discovery flight_log"
+    "frame_pacing rtp_relay stream_sync camera_agent gui_offload devices controller_discovery flight_log"
 ).split()
 
 
@@ -200,3 +200,121 @@ def test_no_thread_of_the_flights_start_is_started_bare(name):
     source = Path(__file__).with_name(f"{name}.py").read_text(encoding="utf-8")
     bare = re.findall(r"daemon=True\s*\)\.start\(\)|_thread\.start\(\)", source)
     assert not bare, f"{name}: use thread_start.start(), Thread.start() raises when the PC has no memory"
+
+
+# --- a job decided by the state of now is never run late: memory comes back with the drone armed, another pilot…
+
+
+@pytest.fixture
+def agent(tmp_path, monkeypatch, no_memory):
+    from test_camera_agent import make
+
+    monkeypatch.setattr(camera_agent, "RETRY_UNREACHABLE_S", 0.0)
+    no_memory.on = False
+    made, shell, _sockets, telemetry, _alerts = make(tmp_path)
+    made._ensure()
+    made._run_async = True
+    shell.ran.clear()
+    yield SimpleNamespace(it=made, shell=shell, telemetry=telemetry)
+    made._run_async = False
+    thread_start._pending.clear()
+
+
+def spin(seconds=0.15):
+    wait_for(lambda: False, seconds)
+
+
+def test_an_agent_replaced_on_the_ground_is_not_replaced_in_the_air(agent, no_memory):
+    from test_camera_agent import RC_OTHER
+
+    it = agent.it
+    it._run_async = False
+    it._status, it._status_at = {"switchable": True, "uptimeS": 900}, time.monotonic()
+    it.setEnabled(True)
+    it._run_async = True
+    it._fc_link.rc = RC_OTHER  # the camera's scan names another receiver input: a restart, on the ground only
+    it._status = {"state": "active", "switchable": True, "uptimeS": 901}
+    agent.shell.ran.clear()
+    no_memory.refused.clear()
+    no_memory.on = True
+    it._ensure()
+    assert "camera-agent" in no_memory.refused and it._busy
+    agent.telemetry.telemetry = {"armed": True}  # the controls work meanwhile: the pilot takes off
+    no_memory.on = False
+    assert wait_for(lambda: not it._busy), "the refused start is told as one that failed"
+    it._status_at = time.monotonic()
+    spin()
+    assert not agent.shell.ran, "nothing on the camera is touched later"
+    assert it.enabled and it._repair is None
+
+
+def test_a_reader_never_writes_itself_as_the_pilot_late(agent, no_memory):
+    it = agent.it
+    it._owner_noted = False
+    it._owner_command = ("10.1.1.2", camera_agent.owner_command("a" * 16, "A", ""))
+    no_memory.on = True
+    for _ in range(5):
+        it._note_owner()
+        it._unpark()
+    assert not thread_start._pending, "refused jobs do not pile up"
+    it._become_reader({"id": "b" * 16, "station": "B"})
+    no_memory.on = False
+    spin()
+    assert not any("owner=" + "a" * 16 in command for command in agent.shell.ran)
+
+
+@pytest.mark.parametrize("survey", [False, True], ids=["flight", "home screen"])
+def test_a_port_search_allowed_on_the_ground_never_begins_in_the_air(tmp_path, monkeypatch, no_memory, survey):
+    import fc_link
+
+    armed, looked = [False], []
+    items = [{"id": "cam", "openipcIdentity": {"prepared": True}}]
+    link = fc_link.FcLinkRuntime(
+        SimpleNamespace(activeId="cam", items=items),
+        SimpleNamespace(control_host=lambda _d: "10.1.1.2"),
+        lambda _host: looked.append(armed[0]),
+        store_path=tmp_path / "fc.json",
+        may_probe=lambda: not armed[0],
+    )
+    if survey:
+        link.surveyOnce()
+    else:
+        link.setActive(True)
+    assert "fc-link" in no_memory.refused and link._state == "searching"
+    armed[0], no_memory.on = True, False
+    assert wait_for(lambda: link._state != "searching" and not link._surveying), "it may be searched again"
+    spin()
+    assert not looked, "no login, no ports opened while armed"
+    link.setActive(False)
+
+
+def test_a_late_dish_question_does_not_go_to_the_camera_left(no_memory):
+    import starlink_runtime
+
+    asked = []
+    dish = starlink_runtime.StarlinkRuntime.__new__(starlink_runtime.StarlinkRuntime)
+    dish._run_async, dish._generation, dish._late = True, 0, threading.local()
+    dish._lock, dish._session, dish._session_host = threading.Lock(), None, ""
+    dish._shell_for = lambda host: asked.append(host)
+    told = []
+
+    def work():
+        try:
+            dish._with_session("10.1.1.2", lambda s: None)
+        except ConnectionError:
+            told.append("no answer")
+
+    dish._run(work)
+    dish._close()  # «Вийти» before there was memory
+    no_memory.on = False
+    assert wait_for(lambda: told == ["no answer"]) and not asked
+
+
+def test_no_empty_record_is_left_when_the_compressor_has_no_memory(tmp_path, monkeypatch):
+    def none(*_a, **_k):
+        raise MemoryError("Can't allocate memory for compression object")
+
+    monkeypatch.setattr(flight_recorder.gzip.zlib, "compressobj", none)
+    with pytest.raises(MemoryError):
+        flight_recorder.start(tmp_path / "f")
+    assert not flight_recorder.recording() and not list((tmp_path / "f").iterdir())

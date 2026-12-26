@@ -2037,11 +2037,13 @@ class CameraAgent(QObject):
                 result = (device, host, None)
             self._done.emit("session", result)
 
-        self._run(work)
+        self._run(work, lambda: self._done.emit("session", (device, host, None)))
 
-    def _run(self, work):
+    def _run(self, work, refused):
+        """``refused`` tells the job's usual failure when the PC has no memory for its thread: none of these jobs waits
+        for one, they are decided by the state of now (an agent replaced on the ground must not be replaced in the air)."""
         if self._run_async:
-            thread_start.start(threading.Thread(target=work, name="camera-agent", daemon=True))
+            thread_start.start(threading.Thread(target=work, name="camera-agent", daemon=True), refused)
         else:
             work()
 
@@ -2222,7 +2224,11 @@ class CameraAgent(QObject):
             )
             self._done.emit("start", result)
 
-        self._run(work)
+        def refused():
+            if repair.begin():
+                tell(("unreachable", control))
+
+        self._run(work, refused)
 
     @Slot()
     def ensureNow(self):
@@ -2404,7 +2410,7 @@ class CameraAgent(QObject):
                 ok = False
             self._done.emit("unpark", (device, ok))
 
-        self._run(work)
+        self._run(work, lambda: self._done.emit("unpark", (device, False)))
 
     def _yield_to_pilot(self, device) -> bool:
         """This station only read the camera and its agent fell silent (audit 2.1.26 A5): no agent is put there by this
@@ -2479,7 +2485,7 @@ class CameraAgent(QObject):
                 ok = False
             self._done.emit(kind, ok)
 
-        self._run(work)
+        self._run(work, lambda: self._done.emit(kind, False))
 
     def _wire(self) -> bytes:
         """The key this station's packets are tagged with now: the agent's start's own (start_key) once the agent named
@@ -3528,7 +3534,8 @@ class CameraAgent(QObject):
             # still stood 20 s): over SSH too, in a thread of its own, so the quick asks go on meanwhile.
             if time.monotonic() - max(self._status_at, self._started_at) >= IDR_SSH_AFTER_S:
                 thread_start.start(
-                    threading.Thread(target=self._idr_over_ssh, args=(host,), name="key-frame-ssh", daemon=True)
+                    threading.Thread(target=self._idr_over_ssh, args=(host,), name="key-frame-ssh", daemon=True),
+                    lambda: None,  # asked again until a full frame comes
                 )
             return {"state": "applied"}
         if idr and not self._answering(host):
@@ -3889,7 +3896,7 @@ class CameraAgent(QObject):
             camera_journal.note(host, "агент: керує інша станція, ця читає стан", "так" if ok else "ні")
             self._done.emit("join", (device, host, key if ok else None, record))
 
-        self._run(work)
+        self._run(work, lambda: self._done.emit("join", (device, host, None, record)))
 
     def _start_reader(self, device, host, key, record):
         self._device, self._host, self._key = device, host, key
@@ -4007,7 +4014,7 @@ class CameraAgent(QObject):
                 ok = False
             self._done.emit("owner", (host, ok))
 
-        self._run(work)
+        self._run(work, lambda: self._done.emit("owner", (host, False)))
 
     def _become_reader(self, pilot):
         offered = bool(self._offer and self._offer["id"] == pilot["id"])

@@ -338,7 +338,14 @@ class LinkMonitor(QObject):
             return
         self._photo_busy = True
         episode = self._episode
-        thread_start.start(threading.Thread(target=self._take_photo, args=(episode,), name="camera-photo", daemon=True))
+        thread_start.start(
+            threading.Thread(target=self._take_photo, args=(episode,), name="camera-photo", daemon=True),
+            self._photo_refused,
+        )
+
+    def _photo_refused(self):
+        """No memory for its thread: the next one is asked in PHOTO_EVERY_S, of the camera of then."""
+        self._photo_busy = False
 
     def _take_photo(self, episode):
         path = ""

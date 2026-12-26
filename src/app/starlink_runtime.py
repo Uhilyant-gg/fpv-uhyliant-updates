@@ -118,6 +118,7 @@ class StarlinkRuntime(QObject):
         self._session_host = ""
         self._lock = threading.Lock()  # guards the session fields only; never held over the network
         self._generation = 0  # bumped by every close: a login that finishes after it is dropped
+        self._late = threading.local()  # .stale: this job began after the session it was asked for was closed
         self._data: dict = {}
         self._available = False
         self._reason = ""
@@ -593,8 +594,16 @@ class StarlinkRuntime(QObject):
         return self._connections.control_host(device_id) if device_id else ""
 
     def _run(self, work):
+        generation = self._generation
+
+        def on_time():
+            # A thread the PC had no memory for may start much later: after «Вийти» or on another camera its question to
+            # the old one ends as «no answer», and frees its place for the next.
+            self._late.stale = generation != self._generation
+            work()
+
         if self._run_async:
-            thread_start.start(threading.Thread(target=work, name="starlink-dish", daemon=True))
+            thread_start.start(threading.Thread(target=on_time, name="starlink-dish", daemon=True))
         else:
             work()
 
@@ -603,6 +612,8 @@ class StarlinkRuntime(QObject):
 
         The lock is never held while connecting (up to 10 s over a weak link): setActive(False) on the
         interface thread takes it to close the session and must not wait for a login."""
+        if getattr(self._late, "stale", False):
+            raise ConnectionError("starlink session closed")
         with self._lock:
             session = self._session if self._session_host == host else None
             stale = None
