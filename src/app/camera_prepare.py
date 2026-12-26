@@ -893,9 +893,13 @@ class CameraPreparation(QObject):
             self.progress.emit(device_id, "video")
             encoder = session.run(VIDEO_COMMAND)[0] == 0
             links = self._link_steps(session, device_id)
+            lost = False
             if not encoder and code == 0:
-                encoder = self._video_starts(session)  # last: the other steps are done while it starts
-            return dict(ident, state="done", parts=code == 0, encoder=encoder, **links)
+                try:
+                    encoder = self._video_starts(session)  # last: the other steps are done while it starts
+                except Exception:  # noqa: BLE001 - the link broke meanwhile: tried again, what was written is kept
+                    lost = True
+            return dict(ident, state="done", parts=code == 0, encoder=encoder, lost=lost, **links)
 
         action = self._unless_flown(device_id, apply)
         answer = camera_setup.with_camera(host, self._logins(device_id, host), self._shell, action)
@@ -917,7 +921,8 @@ class CameraPreparation(QObject):
             result["chip"] = answer.get("chip", "")
             # No RTSP on our image (the camera only sends): the encoder running is the video check.
             result["video"] = bool(answer.get("encoder"))
-            result["state"] = ("ready" if result["video"] else "no-video") if parts else "failed"
+            seen = parts and not answer.get("lost")
+            result["state"] = ("ready" if result["video"] else "no-video") if seen else "failed"
         self._finished.emit(device_id, result)
 
     def _video_starts(self, session) -> bool:

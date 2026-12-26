@@ -270,6 +270,19 @@ def test_waybeam_that_dies_again_and_again_is_a_fault():
     assert devices.prepared == {} and prep.states["c1"] == "no-video"
 
 
+def test_a_link_lost_while_waiting_is_tried_again_and_keeps_who_got_access(monkeypatch):
+    def pids(up):
+        if up > 10:
+            raise OSError("the link broke")
+        return ""
+
+    links = {"peers": {"state": "ok", "added": ["Ноутбук"]}}
+    monkeypatch.setattr(CameraPreparation, "_link_steps", lambda self, session, device_id: links)
+    camera, prep, devices = booting(4.0, pids)
+    assert devices.prepared == {} and prep.states["c1"] == "failed", "not «no video»: nobody saw that"
+    assert len(prep.access_notes()) == 1 and "Ноутбук" in prep.access_notes()[0]
+
+
 def test_a_camera_without_our_parts_does_not_wait_for_video(monkeypatch):
     monkeypatch.setattr(camera_prepare, "OURS_CHECK", "pidof waybeam-parts")  # the fake camera answers 1 to it
     camera, prep, devices = booting(4.0, lambda t: "", encoder=False)
