@@ -58,7 +58,7 @@ RISKY = (
             # controls and the flight controller
             "arm_block.py backend.py controller_*.py crsf_runtime.py fc_*.py fine_timer.py key_hold.py main.py "
             "mavlink_runtime.py msp_runtime.py "
-            "pc_priority.py radio_setup.py rc_readback.py stick_order.py "
+            "pc_memory.py pc_power.py pc_priority.py radio_setup.py rc_readback.py stick_order.py "
             # the camera: agent, firmware, flash
             "camera_agent*.py camera_flash*.py camera_guard.py camera_prepare.py camera_reflash.py camera_setup.py "
             "ch341a.py "
