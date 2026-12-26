@@ -24,7 +24,9 @@ session and by whoever finishes something named here.
 4. Full audit, the interface too. 5. Full ground check through Starlink. 6. First short flight.
 
 Before any flight, all open:
-- the cause of the RXLOSS of 2026-12-26 (the controller heard no commands for at least 13 min, then did again by itself);
+- the RXLOSS of 2026-12-26: cause found (Betaflight goes deaf after 35.8 min without commands), repaired in the camera agent, in no firmware yet: the
+  firmware needs this agent, then one check on the drone, disarmed: 40 min after power-on without a flight, the sticks must be heard at once.
+  Until then: controls on within 35 min of power-on, or power off and on (`docs/notes/control-fc.md`);
 - controls and main video must survive a PC with its processor at 100 % (now 1–4 fps, no answer from the camera for up to 2.9 s);
 - the owner's «Авто» limits back to 6 and 1,2 Мбіт/с.
 

@@ -47,7 +47,8 @@
  * the port's speed (the station's search set it; a port at another speed is not read: the station falls back to
  * SSH). It writes to the port only (a) the channels with control=1, as before, and (b) MSP "read" questions the
  * station asks (type 4: command ids only, each checked against a fixed list of read-only MSP commands; the agent
- * builds the frame itself, with no payload). MAVLink and CRSF are only read. The port is closed again when the
+ * builds the frame itself, with no payload). MAVLink and CRSF are only read. (Beside the agent the boot scan's holding
+ * process writes one zero byte every few minutes to the CRSF receiver input: sc_wake.) The port is closed again when the
  * station stops asking (3 s), so the station's own UART check can use it.
  *
  * Config, one key=value per line:
@@ -2077,11 +2078,13 @@ static int64_t rc_checked_ms = 0;
 
 static int rc_same(void) { return !strcmp(rc_path, port); }
 
-static int rc_speed_ok(int fd) {
+static int speed_ok(int fd, int want) {
     int got = sc_get_speed(fd);
-    if (got <= 0 || rc_baud <= 0) return 1;  /* unknown (a file in the tests): taken as right */
-    return (got > rc_baud ? got - rc_baud : rc_baud - got) * 100 <= rc_baud * 3;
+    if (got <= 0 || want <= 0) return 1;  /* unknown (a file in the tests): taken as right */
+    return (got > want ? got - want : want - got) * 100 <= want * 3;
 }
+
+static int rc_speed_ok(int fd) { return speed_ok(fd, rc_baud); }
 
 static int rc_open(int64_t now) {
     if (rc_same()) {
@@ -4331,7 +4334,8 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
  * changed under a running video pipeline. Every port but the console is opened ONCE; speeds are changed with termios
  * on that open descriptor (never a reopen per speed: on the owner's SSC30KQ an open of ttyS3 while Betaflight streams
  * hung the camera ~1 time in 10, «Стенд з портом» 2026-12-10). With --hold the process keeps every port open for the
- * rest of the boot (it never reads them), so a later open by the agent or the station is never the first one.
+ * rest of the boot (it never reads them), so a later open by the agent or the station is never the first one. The one
+ * thing it writes is the wake byte (sc_wake below).
  *
  *   1. A saved flight controller (/etc/uhfc.conf) that still answers at its speed is taken at once (<1 s, no scan).
  *   2. Else every port at each common speed: listen first (MSP DisplayPort, MAVLink, CRSF, LTM and SmartPort stream by
@@ -4344,7 +4348,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
  *      found and changed), /tmp/uh-uart-boot («<port> <speed>» of every port held: the station never opens these to
  *      read or set their speed).
  * Options (tests): --ports "<p> <p>" --state F --conf F --list F --log F --avoid F --bootid F --cmdline F --listen MS
- *                  --probe MS --slow-probe MS --hold --pid F
+ *                  --probe MS --slow-probe MS --hold --wake MS --pid F
  */
 #define SC_MAX 8
 #define SC_BUF 4096
@@ -4723,6 +4727,24 @@ static int sc_rank(const char *proto) {
     return !strcmp(proto, "MSP") ? 0 : !strcmp(proto, "MAVLink") ? 1 : !strcmp(proto, "CRSF") ? 2 : 3;
 }
 
+/* The flight controller's CRSF receiver input must not stay silent for long (trial 2.1.54-rc1, 2026-12-26: 22 minutes
+ * without commands, healed by itself). Betaflight up to 4.5.x and 2025.12.5 (rx/crsf.c) knows a new frame by the time
+ * since the last one's first byte, in SIGNED 32-bit microseconds. Noise at power-on whose second byte is 0 or 1, then
+ * silence for more than 2^31 us (35.8 min: the drone stands, the controls are off), and that time is negative: every
+ * command is dropped until 2^32 us (71.6 min) after the noise. A restart of the camera does not help then.
+ * So one zero byte goes there every few minutes for the whole boot, station or not. A lone byte is no frame: it has
+ * no type, no channels and no checksum, no firmware takes it for a command or for a radio that is there. The kernel
+ * puts each write in its queue whole, so it never lands inside the agent's frame; right before one it may cost that one
+ * frame of 50 a second. Only the port the channels go to, only at the speed the scan left it. */
+#define SC_WAKE_MS 300000
+static int sc_wake_ms = SC_WAKE_MS;
+
+static void sc_wake(const sc_port *p) {
+    static const uint8_t zero = 0;
+    if (!p || !speed_ok(p->fd, p->speed)) return;
+    if (write(p->fd, &zero, 1) < 0) return;  /* the next one will do */
+}
+
 static int sc_main(int argc, char **argv) {
     char ports[512] = "", hold = 0;
     for (int i = 1; i < argc; i++) {
@@ -4734,6 +4756,7 @@ static int sc_main(int argc, char **argv) {
                   : !strcmp(a, "--pid") ? sc_pid : NULL;
         if (dst) { snprintf(dst, dst == ports ? sizeof ports : 128, "%s", v); i++; continue; }
         if (!strcmp(a, "--listen")) { sc_listen = atoi(v); i++; continue; }
+        if (!strcmp(a, "--wake")) { sc_wake_ms = atoi(v) > 0 ? atoi(v) : SC_WAKE_MS; i++; continue; }
         if (!strcmp(a, "--probe")) { sc_probe = atoi(v); i++; continue; }
         if (!strcmp(a, "--slow-probe")) { sc_slow_probe = atoi(v); i++; continue; }
     }
@@ -4903,7 +4926,8 @@ static int sc_main(int argc, char **argv) {
             if (sc[i].fd >= 0) close(sc[i].fd);
         return 0;
     }
-    /* 4. Held open for the rest of the boot, never read. O_NOCTTY: setsid gives no controlling terminal. */
+    /* 4. Held open for the rest of the boot, never read, the receiver input kept awake. O_NOCTTY: setsid gives no
+     * controlling terminal. */
     pid_t pid = fork();
     if (pid < 0) return 0;
     if (pid > 0) return 0;
@@ -4912,7 +4936,10 @@ static int sc_main(int argc, char **argv) {
     if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
     snprintf(text, sizeof text, "%d\n", (int)getpid());
     sc_write_file(sc_pid, text, 0);
-    for (;;) pause();
+    for (;;) {
+        sc_wake(rc >= 0 ? &sc[rc] : NULL);
+        poll(NULL, 0, sc_wake_ms);
+    }
 }
 
 int main(int argc, char **argv) {
