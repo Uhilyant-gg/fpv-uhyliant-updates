@@ -19,7 +19,10 @@ session and by whoever finishes something named here.
    rule (#976), the hold after a handover (#979), the first picture within 3 s (#982). Firmware main has everything too (fw#96, the new agent
    fw#97). The short repeat of the two copies passed on E3822A (2026-12-25); that camera runs Uhiles 2.1.54-rc2 now.
    Drone checks in the LAN, 2026-12-26, both at the end of `docs/notes/testing.md`: 2.1.54-rc1, ARM steps too, faults 1–11; 2.1.54-rc2, disarmed:
-   the deaf receiver (#991) and the busy PC (#992) confirmed repaired, new faults A–E. Left: repair of the open faults → ground day with two PCs → full check at home → release on the owner's word.
+   the deaf receiver (#991) and the busy PC (#992) confirmed repaired, new faults A–E. Since then in main, not yet checked on the drone: A (false
+   «Камера не віддає відео» after an update, #997), C and D (test mode, #999), the new picture in the flight screen's settings (#998). E stays shut on
+   purpose. B (two ~1 s stops of the screen) is open, cause unknown. The trial build 2.1.54-rc3 with all this is in work.
+   Left: short check of rc3 on the drone → repair of what is still open → ground day with two PCs → full check at home → release on the owner's word.
 2. Starlink on the ground, the link recorded (#968). 3. New «Авто» and presets (#966), only if better on that recording.
 4. Full audit, the interface too. 5. Full ground check through Starlink. 6. First short flight.
 
