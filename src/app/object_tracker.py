@@ -114,10 +114,16 @@ MOVES_AROUND = 85  # … («all around»: this percentile of the picture; the me
 MOVES_NOISE = 1.0  # … and above this (0..255): the picture's own noise
 MOVES_LAG_MIN, MOVES_LAG_MAX = 2, 45  # frames back the ground is compared with (and twice that)
 MOVES_SAME = 0.7  # … as far back as this part of the picture is still the same ground
+MOVES_FINE = 0.1  # working px a sample of the judge's picture, at the finest (0.1 = never coarser: 0.5 breaks city and forest, see handoff-8)
 MOVES_FIT = 2  # samples each way the old picture is tried onto the new one (the ground's motion is known roughly)
 TURN_FITS = 3  # … then its turn and growth between the two are worked out, in this many steps
 TURN_MOST = 0.15  # … (rad, and the same part of its size: more than that between two pictures is no fit) …
 TURN_SHIFT = 2.0  # … with a shift of the picture's middle of at most this many samples more
+TURN_DONE = 0.1  # … (a step that moves no sample by this much is the last)
+MOVES_FIT_EVERY = 2  # … both fits on every this many-th sample each way (the ground is big: a part of it says the same)
+_SHIFT_COST = np.array(
+    [[1.0 + 0.01 * (abs(x) + abs(y)) for x in range(-MOVES_FIT, MOVES_FIT + 1)] for y in range(-MOVES_FIT, MOVES_FIT + 1)]
+)  # (of two shifts that fit alike, the smaller)
 EDGE = 0.2  # part of the frame from its edge: an object last seen there and gone on outwards is «за кадром»
 
 
@@ -371,96 +377,112 @@ class Moves:
 
     @staticmethod
     def _changed(cur, old, dx, dy, hole):
+        """How much every sample of `cur` differs from the old picture laid onto it (its corner (dx, dy) samples from
+        the old one's), and the shift that fitted, samples (x, y); None: too little of the same ground in both. The
+        ground also TURNS and grows between the two pictures (a roll, the drone climbing): laid on by a shift alone,
+        its far parts miss by more than a sample and pass for things that move (a hover over a city, ±1.7° of roll:
+        2–4 samples at the picture's edge) — so after the shift its turn and growth are worked out and the old picture
+        is taken turned."""
         h, w = cur.shape
+        H, W = old.shape
         r = MOVES_FIT + 1
         x0, y0 = int(round(dx)), int(round(dy))
-        ys, xs = np.arange(-r, h + r) + y0, np.arange(-r, w + r) + x0
-        vy, vx = (ys >= 0) & (ys < old.shape[0]), (xs >= 0) & (xs < old.shape[1])
-        if vy[r:-r].mean() < 0.4 or vx[r:-r].mean() < 0.4:
+        # rows and columns of the new picture the old one has (it covers one unbroken stretch of them)
+        if min(h, H - y0) - max(0, -y0) < 0.4 * h or min(w, W - x0) - max(0, -x0) < 0.4 * w:
             return None
-        big = old[np.clip(ys, 0, old.shape[0] - 1)][:, np.clip(xs, 0, old.shape[1] - 1)]
-        # rows and columns the old picture covers at every shift tried
-        iy = np.flatnonzero(np.convolve(vy, np.ones(2 * r + 1), "same")[r:-r] >= 2 * r + 1)[::2]
-        ix = np.flatnonzero(np.convolve(vx, np.ones(2 * r + 1), "same")[r:-r] >= 2 * r + 1)[::2]
-        if len(iy) < 6 or len(ix) < 6:
+        big = old.take(np.arange(y0 - r, y0 + h + r), 0, mode="clip").take(np.arange(x0 - r, x0 + w + r), 1, mode="clip")
+        # … at every shift tried, every MOVES_FIT_EVERY-th of them
+        ya, yb = max(0, r - y0), min(h, H - r - y0)
+        xa, xb = max(0, r - x0), min(w, W - r - x0)
+        s = MOVES_FIT_EVERY
+        ny, nx = (yb - ya + s - 1) // s, (xb - xa + s - 1) // s
+        if (yb - ya + 1) // 2 < 6 or (xb - xa + 1) // 2 < 6:
             return None
-        # (every second row and column of one unbroken stretch: plain slices, no copies by index)
-        ya, yb, xa, xb = int(iy[0]), int(iy[-1]) + 1, int(ix[0]), int(ix[-1]) + 1
-        part = cur[ya:yb:2, xa:xb:2]
+        part = cur[ya:yb:s, xa:xb:s]
         keep = np.ones(part.shape, dtype=np.float32)
         a, m = hole
-        keep[np.ix_((iy >= a) & (iy < a + m), (ix >= a) & (ix < a + m))] = 0.0
-        if keep.sum() < 0.3 * keep.size:  # the object fills the picture: no ground to lay onto itself
+        keep[max(0, -(-(a - ya) // s)) : max(0, -(-(a + m - ya) // s)), max(0, -(-(a - xa) // s)) : max(0, -(-(a + m - xa) // s))] = 0.0
+        if keep.sum() < 0.3 * keep.size:
             return None
-        best = None
-        gap = np.empty(part.shape, dtype=np.float32)  # (one buffer for every shift tried: this loop is the cost)
-        for sy in range(-MOVES_FIT, MOVES_FIT + 1):
-            for sx in range(-MOVES_FIT, MOVES_FIT + 1):
-                np.subtract(part, big[ya + r + sy : yb + r + sy : 2, xa + r + sx : xb + r + sx : 2], out=gap)
-                np.abs(gap, out=gap)
-                cost = float(np.vdot(gap, keep))
-                cost *= 1.0 + 0.01 * (abs(sx) + abs(sy))
-                if best is None or cost < best[0]:
-                    best = (cost, sx, sy)
-        _, sx, sy = best
-        # The ground also TURNS and grows between the two pictures (a roll, the drone climbing): laid on by a shift
-        # alone, its far parts miss by more than a sample and pass for things that move (a hover over a city, ±1.7°
-        # of roll: 2–4 samples at the picture's edge, the judge saw «strangers» all around and stood aside).
+        f = MOVES_FIT
+        sy_, sx_ = big.strides
+        tries = np.lib.stride_tricks.as_strided(big[ya:, xa:], (2 * r + 1, 2 * r + 1, ny, nx), (sy_, sx_, sy_ * s, sx_ * s), writeable=False)
+        cost = np.abs(tries[1:-1, 1:-1] - part)
+        cost *= keep
+        cost = cost.reshape(2 * f + 1, 2 * f + 1, -1).sum(2) * _SHIFT_COST
+        sy, sx = divmod(int(np.argmin(cost)), 2 * f + 1)
+        sy, sx = sy - f, sx - f
         cy, cx = (h - 1) / 2, (w - 1) / 2
         y1, x1 = ya + r + sy, xa + r + sx
-        py = np.arange(ya, yb, 2, dtype=np.float32)[:, None]
-        px = np.arange(xa, xb, 2, dtype=np.float32)[None, :]
+        py = np.arange(ya, yb, s, dtype=np.float32)[:, None]
+        px = np.arange(xa, xb, s, dtype=np.float32)[None, :]
         ys_, xs_ = py - cy, px - cx
+        far = math.hypot(cy + 1, cx + 1)
         p = np.zeros(4)
         top, side = big.shape[0] - 2, big.shape[1] - 2
+        flat = big.reshape(-1)
+        bw = big.shape[1]
         for turn in range(TURN_FITS):
             if turn == 0:
-                ref = big[y1 : y1 + yb - ya : 2, x1 : x1 + xb - xa : 2]
-                gx = big[y1 : y1 + yb - ya : 2, x1 + 1 : x1 + 1 + xb - xa : 2] - big[y1 : y1 + yb - ya : 2, x1 - 1 : x1 - 1 + xb - xa : 2]
-                gy = big[y1 + 1 : y1 + 1 + yb - ya : 2, x1 : x1 + xb - xa : 2] - big[y1 - 1 : y1 - 1 + yb - ya : 2, x1 : x1 + xb - xa : 2]
-                gap = part - ref
+                gx = tries[r + sy, r + sx + 1] - tries[r + sy, r + sx - 1]
+                gy = tries[r + sy + 1, r + sx] - tries[r + sy - 1, r + sx]
+                gap = part - tries[r + sy, r + sx]
             else:
-                fx = px + (r + sx + p[0]) + p[2] * xs_ - p[3] * ys_
-                fy = py + (r + sy + p[1]) + p[3] * xs_ + p[2] * ys_
+                fx = (px + (r + sx + p[0]) + p[2] * xs_) - p[3] * ys_
+                fy = (py + (r + sy + p[1]) + p[2] * ys_) + p[3] * xs_
                 ix = np.clip(np.rint(fx), 1, side).astype(np.intp)
                 iy = np.clip(np.rint(fy), 1, top).astype(np.intp)
-                gx = big[iy, ix + 1] - big[iy, ix - 1]
-                gy = big[iy + 1, ix] - big[iy - 1, ix]
-                gap = part - big[iy, ix] - 0.5 * (gx * (fx - ix) + gy * (fy - iy))
-            # (what moves, and the object's own place, do not say how the ground went)
-            wgt = keep * (np.abs(gap) <= 3.0 * float(np.abs(gap).mean()) + 1.0)
+                at = iy * bw + ix
+                gx = flat[at + 1] - flat[at - 1]
+                gy = flat[at + bw] - flat[at - bw]
+                gap = part - flat[at] - 0.5 * (gx * (fx - ix) + gy * (fy - iy))
+            mag = np.abs(gap)
+            wgt = keep * (mag <= 3.0 * float(mag.mean()) + 1.0)
             j = np.stack((gx, gy, gx * xs_ + gy * ys_, gy * xs_ - gx * ys_)).reshape(4, -1) * 0.5
             jw = j * wgt.reshape(1, -1)
             a = jw @ j.T
             a[np.diag_indices(4)] *= 1.001
             try:
-                p = p + np.linalg.solve(a, jw @ gap.reshape(-1))
+                d = np.linalg.solve(a, jw @ gap.reshape(-1))
             except np.linalg.LinAlgError:
                 p = None
-            if p is None or max(abs(p[0]), abs(p[1])) > TURN_SHIFT or max(abs(p[2]), abs(p[3])) > TURN_MOST:
-                p = np.zeros(4)  # (flat ground, or nothing of it left: as a shift alone)
                 break
-        far = math.hypot(cy + 1, cx + 1)
+            p = p + d
+            if max(abs(p[0]), abs(p[1])) > TURN_SHIFT or max(abs(p[2]), abs(p[3])) > TURN_MOST:
+                p = None
+                break
+            if max(abs(d[0]), abs(d[1])) + far * math.hypot(d[2], d[3]) < TURN_DONE:
+                break
+        if p is None:
+            p = np.zeros(4)
         if max(abs(p[0]), abs(p[1])) + far * math.hypot(p[2], p[3]) < 0.5:
-            # the least and the most of each sample's 3×3 neighbours in the old picture (rows first, then columns)
             rows = big[r + sy - 1 : r + sy + h + 1, r + sx - 1 : r + sx + w + 1]
-            ok = vy[r + sy : r + sy + h][:, None] & vx[r + sx : r + sx + w][None, :]
+            ok = None
+            oy0, oy1, ox0, ox1 = max(0, -y0 - sy), min(h, H - y0 - sy), max(0, -x0 - sx), min(w, W - x0 - sx)
         else:
-            # … of the old picture turned onto the new one (each sample from the nearest old one)
             ys_ = np.arange(-1, h + 1, dtype=np.float32)[:, None] - cy
             xs_ = np.arange(-1, w + 1, dtype=np.float32)[None, :] - cx
-            ix = np.rint(xs_ + (cx + r + sx + p[0]) + p[2] * xs_ - p[3] * ys_).astype(np.intp)
-            iy = np.rint(ys_ + (cy + r + sy + p[1]) + p[3] * xs_ + p[2] * ys_).astype(np.intp)
-            inside = (ix >= 0) & (ix < big.shape[1]) & (iy >= 0) & (iy < big.shape[0])
-            ix, iy = np.clip(ix, 0, big.shape[1] - 1), np.clip(iy, 0, big.shape[0] - 1)
-            rows = big[iy, ix]
-            ok = (inside & vy[iy] & vx[ix])[1:-1, 1:-1]
+            ix = np.rint((xs_ * (1.0 + p[2]) + (cx + r + sx + p[0])) - p[3] * ys_).astype(np.intp)
+            iy = np.rint((ys_ * (1.0 + p[2]) + (cy + r + sy + p[1])) + p[3] * xs_).astype(np.intp)
+            # (the rows and columns of `big` the old picture really has)
+            ok = ((ix >= max(0, r - x0)) & (ix < min(big.shape[1], W + r - x0)) & (iy >= max(0, r - y0)) & (iy < min(big.shape[0], H + r - y0)))[1:-1, 1:-1]
+            np.clip(ix, 0, big.shape[1] - 1, out=ix)
+            np.clip(iy, 0, big.shape[0] - 1, out=iy)
+            iy *= bw
+            iy += ix
+            rows = flat[iy]
         lo = np.minimum(np.minimum(rows[:-2], rows[1:-1]), rows[2:])
         hi = np.maximum(np.maximum(rows[:-2], rows[1:-1]), rows[2:])
         lo = np.minimum(np.minimum(lo[:, :-2], lo[:, 1:-1]), lo[:, 2:])
         hi = np.maximum(np.maximum(hi[:, :-2], hi[:, 1:-1]), hi[:, 2:])
         changed = np.maximum(np.maximum(cur - hi, lo - cur), 0.0)
-        changed *= ok
+        if ok is None:
+            changed[:oy0] = 0.0
+            changed[oy1:] = 0.0
+            changed[:, :ox0] = 0.0
+            changed[:, ox1:] = 0.0
+        else:
+            changed *= ok
         return changed, sx, sy
 
 
@@ -552,6 +574,7 @@ class ObjectTracker:
         self._over = (0.0, 0.0)  # how the ground went since (pixels of the frame)
         self._empty = 0  # frames in a row the place of the click was seen empty of it
         self._rode = RODE + 1  # frames since it was last put where its motion is
+        self._owned = 0  # frames since its own motion was last seen
         self._blob = self._origin = self._tail = None
         self._anew = True
         self._aliens = self._owns = None
@@ -663,12 +686,23 @@ class ObjectTracker:
             py, px = divmod(int(np.argmax(plain[0][r - c : r + c + 1, r - c : r + c + 1])), 2 * c + 1)
             at = (r - c + py + self.look.n // 2, r - c + px + self.look.n // 2)
             self._corner = (cx - n * step / 2, cy - n * step / 2)
-            changed = self.moves.see(
-                picture, cx - n * step / 2, cy - n * step / 2, step, moved, (r, self.look.n), core, at
-            )
+            # (the judge's own samples: MOVES_FINE of a working pixel at the finest. A big frame's own pixels say no
+            # more of what moves, and cost four times the time)
+            b = max(1, int(round(MOVES_FINE * self.k / step)))
+            seen, hole = picture, (r, self.look.n)
+            if b > 1:
+                m = n // b
+                seen = picture[: m * b, : m * b].reshape(m, b, m, b).mean((1, 3))
+                hole = (r // b, -(-(r + self.look.n) // b) - r // b)
+                core, at = max(2, int(round(core / b))), (at[0] // b, at[1] // b)
+            changed = self.moves.see(seen, cx - n * step / 2, cy - n * step / 2, step * b, moved, hole, core, at)
             if changed is not None:
+                fine = changed
+                if b > 1:
+                    fine = np.zeros((n, n), dtype=np.float32)
+                    fine[: m * b, : m * b] = np.repeat(np.repeat(changed, b, 0), b, 1)
                 shape = (zt._fast_len(n), zt._fast_len(n))
-                e = np.fft.irfft2(np.fft.rfft2(changed, shape) * self.look._kernels(shape)[1], shape)[
+                e = np.fft.irfft2(np.fft.rfft2(fine, shape) * self.look._kernels(shape)[1], shape)[
                     : 2 * r + 1, : 2 * r + 1
                 ]
                 # what changes over MOST of the picture is the ground not laid onto itself (a roll, a turn, things
@@ -779,7 +813,15 @@ class ObjectTracker:
         peak = None
         self.dbg = f" STR={strangers}/{self._strangers} n={len(xs)} gone={gone:.2f} maxoff={(off.max() if len(off) else 0)/per:.1f} reach={reach/per:.1f} fl={floor2:.1f} full={full:.1f}"
         mine = ~alien & (off <= BORN_ZONE * reach) if self._owns is not None else ~alien & (off <= reach)
-        self._owns = (gxs[mine][:BORN_MANY], gys[mine][:BORN_MANY]) if mine.any() and self._origin is not None else None
+        if self._origin is None:
+            self._owns = None
+        elif mine.any():
+            self._owns = (gxs[mine][:BORN_MANY], gys[mine][:BORN_MANY])
+            self._owned = 0
+        else:  # (a moment its motion is not seen: where it was last is still its own)
+            self._owned += 1
+            if self._owned > RODE:
+                self._owns = None
         own = mine & (np.hypot(dx, dy) >= math.hypot(bx, by) - per)  # (never back onto where it was)
         if own.any():
             v = m[ys[own], xs[own]]
