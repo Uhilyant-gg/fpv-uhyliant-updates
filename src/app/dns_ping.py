@@ -13,6 +13,8 @@ import time
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
+import thread_start
+
 SERVERS = (
     ("Cloudflare", "1.1.1.1"),
     ("Google", "8.8.8.8"),
@@ -93,7 +95,9 @@ class DnsPingRuntime(QObject):
             return
         self._running = True
         self.changed.emit()
-        threading.Thread(target=lambda: self._done.emit(self._measure()), name="dns-ping", daemon=True).start()
+        thread_start.start(
+            threading.Thread(target=lambda: self._done.emit(self._measure()), name="dns-ping", daemon=True)
+        )
 
     def _finish(self, results):
         self._results = list(results)

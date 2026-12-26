@@ -57,6 +57,7 @@ import time
 
 import frame_flush
 import stream_sync
+import thread_start
 import udp_probes
 import video_fec
 
@@ -699,7 +700,7 @@ class _PacedSender:
         self._cv = threading.Condition()
         self._stopped = False
         self._thread = threading.Thread(target=self._run, name="rtp-pacer", daemon=True)
-        self._thread.start()
+        thread_start.start(self._thread)
 
     def busy(self) -> bool:
         """Packets are still waiting: a new one must queue behind them, never overtake them."""
@@ -741,7 +742,7 @@ class _PacedSender:
         with self._cv:
             self._stopped = True
             self._cv.notify()
-        self._thread.join(timeout=1)
+        thread_start.join(self._thread, 1)
 
 
 def plain_ip(address) -> str:
@@ -861,7 +862,7 @@ class RtpRelay:
             self._sock, self._given_sock = self._given_sock, None
             frame_flush.register(self.forward_port, self.flush)
             self._thread = threading.Thread(target=self._run, name="rtp-relay", daemon=True)
-            self._thread.start()
+            thread_start.start(self._thread)
             return True
         # All interfaces on purpose: the camera pushes from the internet to this PC's public
         # address (the router forwards the port here), exactly like the pre-flight listener.
@@ -873,12 +874,12 @@ class RtpRelay:
         self._sock = sock
         frame_flush.register(self.forward_port, self.flush)
         self._thread = threading.Thread(target=self._run, name="rtp-relay", daemon=True)
-        self._thread.start()
+        thread_start.start(self._thread)
         side = self._bind(self.listen_port + THERMAL_PORT_STEP)
         if side is not None:  # no second stream without it; the video never waits for it
             self._side = side
             self._side_thread = threading.Thread(target=self._run_side, args=(side,), name="rtp-side", daemon=True)
-            self._side_thread.start()
+            thread_start.start(self._side_thread)
         return True
 
     def _bind(self, port=None):
@@ -917,7 +918,7 @@ class RtpRelay:
 
     def alive(self) -> bool:
         """The relay's thread still forwards (False: never started or ended, e.g. its socket closed under it)."""
-        return self._thread is not None and self._thread.is_alive()
+        return thread_start.up(self._thread)
 
     def punch(self, host, port=9):
         """A tiny packet from the video port (and the second stream's) toward the camera: opens the routers' IPv6
@@ -1233,7 +1234,7 @@ class RtpRelay:
                 pass
             side.close()
             if self._side_thread is not None:
-                self._side_thread.join(timeout=1)
+                thread_start.join(self._side_thread, 1)
                 self._side_thread = None
         with self._rebinding:
             sock, self._sock = self._sock, None
@@ -1244,7 +1245,7 @@ class RtpRelay:
                 pass
             sock.close()
         if self._thread is not None:
-            self._thread.join(timeout=1)
+            thread_start.join(self._thread, 1)
             self._thread = None
         out, self._out = self._out, None
         if out is not None:

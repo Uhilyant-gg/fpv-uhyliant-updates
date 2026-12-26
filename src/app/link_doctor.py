@@ -17,6 +17,7 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import link_advice
+import thread_start
 import video_starved
 
 LOSS_WARN_PCT = 3.0
@@ -537,7 +538,7 @@ class LinkDoctor(QObject):
             self._internetChecked.emit(ok)
 
         if self._run_async:
-            threading.Thread(target=work, name="internet-check", daemon=True).start()
+            thread_start.start(threading.Thread(target=work, name="internet-check", daemon=True))
         else:
             work()
 

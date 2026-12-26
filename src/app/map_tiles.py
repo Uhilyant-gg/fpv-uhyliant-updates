@@ -29,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import gui_offload
+import thread_start
 from PySide6.QtCore import Property, QObject, QSettings, QTimer, Signal, Slot
 from json_store import write_bytes_atomic
 
@@ -822,7 +823,7 @@ class MapTilesRuntime(QObject):
 
     def _run(self, work):
         if self._run_async:
-            threading.Thread(target=work, name="map-ahead", daemon=True).start()
+            thread_start.start(threading.Thread(target=work, name="map-ahead", daemon=True))
         else:
             work()
 

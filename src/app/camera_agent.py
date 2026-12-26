@@ -75,6 +75,7 @@ from PySide6.QtCore import Property, QObject, QSocketNotifier, Qt, QTimer, Signa
 import fine_timer
 import fc_link as fc_link_mod
 import rc_readback
+import thread_start
 from rate_log import RateLog
 from json_store import read_json
 
@@ -344,7 +345,7 @@ class ControlLoop:
             return
         self._stop = stop = threading.Event()
         if self._threaded:
-            threading.Thread(target=self._run, args=(stop,), name="control", daemon=True).start()
+            thread_start.start(threading.Thread(target=self._run, args=(stop,), name="control", daemon=True))
 
     def stop(self):
         if self._stop is not None:
@@ -2036,11 +2037,13 @@ class CameraAgent(QObject):
                 result = (device, host, None)
             self._done.emit("session", result)
 
-        self._run(work)
+        self._run(work, lambda: self._done.emit("session", (device, host, None)))
 
-    def _run(self, work):
+    def _run(self, work, refused):
+        """``refused`` tells the job's usual failure when the PC has no memory for its thread: none of these jobs waits
+        for one, they are decided by the state of now (an agent replaced on the ground must not be replaced in the air)."""
         if self._run_async:
-            threading.Thread(target=work, name="camera-agent", daemon=True).start()
+            thread_start.start(threading.Thread(target=work, name="camera-agent", daemon=True), refused)
         else:
             work()
 
@@ -2221,7 +2224,11 @@ class CameraAgent(QObject):
             )
             self._done.emit("start", result)
 
-        self._run(work)
+        def refused():
+            if repair.begin():
+                tell(("unreachable", control))
+
+        self._run(work, refused)
 
     @Slot()
     def ensureNow(self):
@@ -2403,7 +2410,7 @@ class CameraAgent(QObject):
                 ok = False
             self._done.emit("unpark", (device, ok))
 
-        self._run(work)
+        self._run(work, lambda: self._done.emit("unpark", (device, False)))
 
     def _yield_to_pilot(self, device) -> bool:
         """This station only read the camera and its agent fell silent (audit 2.1.26 A5): no agent is put there by this
@@ -2478,7 +2485,7 @@ class CameraAgent(QObject):
                 ok = False
             self._done.emit(kind, ok)
 
-        self._run(work)
+        self._run(work, lambda: self._done.emit(kind, False))
 
     def _wire(self) -> bytes:
         """The key this station's packets are tagged with now: the agent's start's own (start_key) once the agent named
@@ -3526,7 +3533,10 @@ class CameraAgent(QObject):
             # comes). An agent silent IDR_SSH_AFTER_S (a power cycle in flight, owner's drone 2026-12-10: the session
             # still stood 20 s): over SSH too, in a thread of its own, so the quick asks go on meanwhile.
             if time.monotonic() - max(self._status_at, self._started_at) >= IDR_SSH_AFTER_S:
-                threading.Thread(target=self._idr_over_ssh, args=(host,), name="key-frame-ssh", daemon=True).start()
+                thread_start.start(
+                    threading.Thread(target=self._idr_over_ssh, args=(host,), name="key-frame-ssh", daemon=True),
+                    lambda: None,  # asked again until a full frame comes
+                )
             return {"state": "applied"}
         if idr and not self._answering(host):
             return self._idr_over_ssh(host)  # no agent session yet (it is being started): SSH is the only way
@@ -3646,9 +3656,9 @@ class CameraAgent(QObject):
         self._fc_sink = sink
         self._fc_on = True
         self._fc_restart()
-        if self._run_async and (self._fc_thread is None or not self._fc_thread.is_alive()):
+        if self._run_async and not thread_start.up(self._fc_thread):
             self._fc_thread = threading.Thread(target=self._fc_loop, name="fc-agent", daemon=True)
-            self._fc_thread.start()
+            thread_start.start(self._fc_thread)
         if self._session and not self._busy:
             self._ask_status()  # at once, not at the next half second
 
@@ -3886,7 +3896,7 @@ class CameraAgent(QObject):
             camera_journal.note(host, "агент: керує інша станція, ця читає стан", "так" if ok else "ні")
             self._done.emit("join", (device, host, key if ok else None, record))
 
-        self._run(work)
+        self._run(work, lambda: self._done.emit("join", (device, host, None, record)))
 
     def _start_reader(self, device, host, key, record):
         self._device, self._host, self._key = device, host, key
@@ -4004,7 +4014,7 @@ class CameraAgent(QObject):
                 ok = False
             self._done.emit("owner", (host, ok))
 
-        self._run(work)
+        self._run(work, lambda: self._done.emit("owner", (host, False)))
 
     def _become_reader(self, pilot):
         offered = bool(self._offer and self._offer["id"] == pilot["id"])

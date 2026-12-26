@@ -573,6 +573,8 @@ def test_two_copies_the_trial_is_confirmed_or_the_camera_goes_back(tmp_path):
             assert "waits=station" in said.read_text(), "nobody noted the arm state yet"
             (camera.root / "tmp/uh_station").write_text("at=5\narmed=0\n")
             assert not copies.judge() and "state=ok" in said.read_text()
+    assert "state=trial" in said.read_text(), "the new copy still answers: «failed» is said after the restart only"
+    copies.tell()  # the restart (VirtualCamera._place_copies)
     assert "state=failed" in said.read_text() and "why=video" in said.read_text() and copies.version == "0.0-virtual"
     assert Copies(camera).now == copies.now, "kept over a restart of this program"
     copies.command("ні")

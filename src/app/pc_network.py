@@ -14,6 +14,7 @@ import re
 import threading
 
 import pc_adapters
+import thread_start
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 REFRESH_MS = 5000
@@ -175,7 +176,7 @@ class PcNetwork(QObject):
                 result = {"state": "unknown", "text": "не вдалося прочитати", "detail": "", "fix": False}
             self._ready.emit(result)
 
-        threading.Thread(target=work, name="pc-network", daemon=True).start()
+        thread_start.start(threading.Thread(target=work, name="pc-network", daemon=True))
 
     def _take(self, result):
         self._busy = False

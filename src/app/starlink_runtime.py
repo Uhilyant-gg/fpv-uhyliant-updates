@@ -18,6 +18,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import starlink_dish as sd
 import starlink_mount as sm
+import thread_start
 from qml_safe import plain
 from starlink_safety import StarlinkUpdateGate
 from starlink_safety import message as safety_message
@@ -117,6 +118,7 @@ class StarlinkRuntime(QObject):
         self._session_host = ""
         self._lock = threading.Lock()  # guards the session fields only; never held over the network
         self._generation = 0  # bumped by every close: a login that finishes after it is dropped
+        self._late = threading.local()  # .stale: this job began after the session it was asked for was closed
         self._data: dict = {}
         self._available = False
         self._reason = ""
@@ -592,8 +594,16 @@ class StarlinkRuntime(QObject):
         return self._connections.control_host(device_id) if device_id else ""
 
     def _run(self, work):
+        generation = self._generation
+
+        def on_time():
+            # A thread the PC had no memory for may start much later: after «Вийти» or on another camera its question to
+            # the old one ends as «no answer», and frees its place for the next.
+            self._late.stale = generation != self._generation
+            work()
+
         if self._run_async:
-            threading.Thread(target=work, name="starlink-dish", daemon=True).start()
+            thread_start.start(threading.Thread(target=on_time, name="starlink-dish", daemon=True))
         else:
             work()
 
@@ -602,6 +612,8 @@ class StarlinkRuntime(QObject):
 
         The lock is never held while connecting (up to 10 s over a weak link): setActive(False) on the
         interface thread takes it to close the session and must not wait for a login."""
+        if getattr(self._late, "stale", False):
+            raise ConnectionError("starlink session closed")
         with self._lock:
             session = self._session if self._session_host == host else None
             stale = None
@@ -773,6 +785,8 @@ class StarlinkRuntime(QObject):
                 result = sd.status(message)
             except Exception:
                 result = {"error": "Антена Starlink не відповідає через камеру"}
+                if getattr(self._late, "stale", False):
+                    result["stale"] = True  # nobody asked the dish: says nothing about it
             self._status.emit(result)
 
         self._run(work)
@@ -928,6 +942,8 @@ class StarlinkRuntime(QObject):
 
     def _apply(self, result):
         self._busy = False
+        if result.get("stale"):
+            return  # asked for the flight left: the next poll asks for this one
         self._drone_told = True
         if "error" in result:
             self._available, self._reason = False, result["error"]

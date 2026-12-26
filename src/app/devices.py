@@ -5,6 +5,7 @@ from camera_identity import normalize_chip, normalize_mac
 from device_center import device_center_fields
 import json_store
 import station_db
+import thread_start
 
 
 def camera_code(did):
@@ -58,9 +59,9 @@ class _DiskWriter:
 
     def put(self, job):
         with self._lock:
-            if self._thread is None or not self._thread.is_alive():
+            if not thread_start.up(self._thread):
                 self._thread = threading.Thread(target=self._loop, name=self._name, daemon=True)
-                self._thread.start()
+                thread_start.start(self._thread)
         self._jobs.put(job)
 
     def _loop(self):
