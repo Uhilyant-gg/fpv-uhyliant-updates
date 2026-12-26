@@ -46,7 +46,7 @@ def test_every_tile_hint_names_its_key():
     side = text("StreamsSidebar.qml")
     for part in (
         '"Мапа (M). "',
-        '"Захват цілі (T): "',
+        '"Супровід об’єкта (T): "',
         '"Звук (S): "',
         '"OSD (O): "',
         '"Імовірна зона приземлення (L): "',

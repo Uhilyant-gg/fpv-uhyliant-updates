@@ -452,7 +452,7 @@ Rectangle {
    spacing: 8
    RowLayout {
     Layout.fillWidth: true
-    PlainText { text: "Захват цілі"; color: root.fg; font.pixelSize: 14; font.bold: true; Layout.fillWidth: true }
+    PlainText { text: "Супровід об’єкта"; color: root.fg; font.pixelSize: 14; font.bold: true; Layout.fillWidth: true }
     Switch {
      objectName: "targetEnabled"
      palette.dark: theme.accent  // on looked like off (Basic style, our theme's greys)
@@ -463,14 +463,14 @@ Rectangle {
    PlainText {
     objectName: "targetHelp"
     text: root.hasLook && targetLook.enabled
-          ? "Права кнопка миші на відео — захопити; ще раз права кнопка або Esc — відпустити. Рух тумблера на пульті перемагає мишу. T — вимкнути."
-          : "Вимкнено: клік на відео нічого не захоплює. T — увімкнути."
+          ? "Права кнопка миші на об’єкті у відео — станція веде його, також коли він рухається; ще раз права кнопка або Esc — відпустити. Рух тумблера на пульті перемагає мишу. T — вимкнути."
+          : "Вимкнено: клік на відео нічого не бере на супровід. T — увімкнути."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
 
    // --- what a capture does (owner 2026-12-16) ---
    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
-   PlainText { text: "Що робить захват"; color: root.fg; font.pixelSize: 12; font.bold: true }
+   PlainText { text: "Що робить супровід"; color: root.fg; font.pixelSize: 12; font.bold: true }
    Repeater {
     model: root.hasLook ? targetLook.modeChoices : []
     RadioButton {
@@ -503,7 +503,7 @@ Rectangle {
 
    // --- the held target's mark ---
    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: theme.hover }
-   PlainText { text: "Рамка цілі"; color: root.fg; font.pixelSize: 12; font.bold: true }
+   PlainText { text: "Рамка об’єкта"; color: root.fg; font.pixelSize: 12; font.bold: true }
    Flow {
     spacing: 6
     Layout.fillWidth: true
@@ -562,7 +562,7 @@ Rectangle {
     onMoved: targetLook.setOpacity(value)
    }
    PlainText {
-    text: "Загубилась ціль — рамка жовта. Станція це все запам’ятовує."
+    text: "Загубився об’єкт — рамка жовта. Станція це все запам’ятовує."
     color: root.sub; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }
@@ -595,7 +595,7 @@ Rectangle {
   }
   SourceTile { objectName: "sideMap"; source: root.mapSource }
   // Target capture on/off (owner 2026-12-11): off = a right click on the video captures nothing. Its ⚙ — what a capture
-  // does (the mode «Стежити за ціллю» / «Точка на екрані») and the frame's look.
+  // does (the mode «Вести об'єкт» / «Точка на екрані») and the frame's look.
   Tile {
    id: targetTile
    objectName: "sideTarget"
@@ -607,11 +607,11 @@ Rectangle {
    readonly property string radio: typeof controllerActions !== "undefined" && controllerActions ? controllerActions.targetPosition : ""
    readonly property string radioShort: radio.indexOf("·") >= 0 ? radio.split("·")[0].trim() : radio
    badge: radioShort
-   hint: (radio !== "" ? "Тумблер на пульті: " + radio + ". " : "") + "Захват цілі (T): " + (on ? "увімкнено — права кнопка миші на відео захоплює ціль, ще раз — відпускає. Клік або T — вимкнути."
-                                    : "вимкнено — клік на відео нічого не захоплює. Клік або T — увімкнути.")
-         + " Тумблер на пульті (три положення, «Пульт»): середина — захопити ціль під прицілом, вгору — відпустити (захват вимкнено), вниз — нічого не змінює. Права кнопка миші працює в будь-якому положенні; кожен рух тумблера перемагає останній клік."
-         + " ⚙ — що робить захват (стежити за ціллю чи точка на екрані), рамка цілі: форма, колір, розмір, прозорість."
-         + root.dotWord(dot, "ціль тримається", "ціль загубилась, шукаю", "")
+   hint: (radio !== "" ? "Тумблер на пульті: " + radio + ". " : "") + "Супровід об’єкта (T): " + (on ? "увімкнено — права кнопка миші на відео бере об’єкт на супровід (станція веде його, також коли він рухається), ще раз — відпускає. Клік або T — вимкнути."
+                                    : "вимкнено — клік на відео нічого не бере на супровід. Клік або T — увімкнути.")
+         + " Тумблер на пульті (три положення, «Пульт»): середина — взяти на супровід об’єкт під прицілом, вгору — відпустити (супровід вимкнено), вниз — нічого не змінює. Права кнопка миші працює в будь-якому положенні; кожен рух тумблера перемагає останній клік."
+         + " ⚙ — що робить супровід (вести об’єкт чи точка на екрані), рамка об’єкта: форма, колір, розмір, прозорість."
+         + root.dotWord(dot, "об’єкт на супроводі", "об’єкт загубився, шукаю", "")
    onClicked: targetLook.toggle()
    onSettingsRequested: {
     targetPopup.tileY = targetTile.mapToItem(root, 0, 0).y

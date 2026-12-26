@@ -92,7 +92,7 @@ def titles():
     return [g['title'] for g in panel.property('ordered').toVariant()]
 
 
-assert titles()[:2] == ['Політ', 'Відео і ціль'], titles()
+assert titles()[:2] == ['Політ', 'Відео і супровід'], titles()
 panel.setProperty('flight', False)
 assert titles()[0] == 'Головний екран', titles()
 panel.setProperty('flight', True)
