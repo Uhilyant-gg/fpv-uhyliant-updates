@@ -201,6 +201,9 @@ def _soft(a):
     return (rows[:, :-2] + rows[:, 1:-1] + rows[:, 2:]) / 9.0
 
 
+_FAR = 1e9  # (brighter and darker than any sample)
+
+
 class Moves:
     """What moves against the ground around the object: the picture now against the same ground some frames ago, and
     twice as many (a thing that moved shows in both where it is NOW; where it was shows in one only). The old picture
@@ -494,14 +497,17 @@ class Moves:
 
     @staticmethod
     def _span(picture):
-        """The least and the most of every sample's 3×3 neighbours (the picture's edge counted as going on)."""
+        """The least and the most of every sample's 3×3 neighbours (the picture's edge counted as going on), with a
+        rim of one sample around that nothing differs from (a place the picture has not)."""
         h, w = picture.shape
         rows = picture.take(np.arange(-1, h + 1), 0, mode="clip").take(np.arange(-1, w + 1), 1, mode="clip")
         lo = np.minimum(np.minimum(rows[:-2], rows[1:-1]), rows[2:])
         hi = np.maximum(np.maximum(rows[:-2], rows[1:-1]), rows[2:])
-        lo = np.minimum(np.minimum(lo[:, :-2], lo[:, 1:-1]), lo[:, 2:])
-        hi = np.maximum(np.maximum(hi[:, :-2], hi[:, 1:-1]), hi[:, 2:])
-        return lo, hi
+        low = np.full((h + 2, w + 2), -_FAR, dtype=np.float32)
+        high = np.full((h + 2, w + 2), _FAR, dtype=np.float32)
+        np.minimum(np.minimum(lo[:, :-2], lo[:, 1:-1]), lo[:, 2:], out=low[1:-1, 1:-1])
+        np.maximum(np.maximum(hi[:, :-2], hi[:, 1:-1]), hi[:, 2:], out=high[1:-1, 1:-1])
+        return low, high
 
     @staticmethod
     def _whole(cur, turn, shift):
@@ -526,28 +532,26 @@ class Moves:
         """How much every sample of `cur` is outside what the 3×3 neighbours of its place in the old picture were
         (`low`, `high` of it: _span; the place: _fit); 0 where the old picture has no such place."""
         h, w = cur.shape
-        H, W = low.shape
+        H, W = low.shape[0] - 2, low.shape[1] - 2
         tx, ty, off = cls._whole(cur, turn, shift)
-        changed = np.zeros((h, w), dtype=np.float32)
         if off < 0.5:
+            changed = np.zeros((h, w), dtype=np.float32)
             y0, y1, x0, x1 = max(0, -ty), min(h, H - ty), max(0, -tx), min(w, W - tx)
             if y1 > y0 and x1 > x0:
                 part = cur[y0:y1, x0:x1]
-                lo, hi = low[y0 + ty : y1 + ty, x0 + tx : x1 + tx], high[y0 + ty : y1 + ty, x0 + tx : x1 + tx]
+                lo = low[y0 + ty + 1 : y1 + ty + 1, x0 + tx + 1 : x1 + tx + 1]
+                hi = high[y0 + ty + 1 : y1 + ty + 1, x0 + tx + 1 : x1 + tx + 1]
                 np.maximum(np.maximum(part - hi, lo - part), 0.0, out=changed[y0:y1, x0:x1])
             return changed
         ys = np.arange(h, dtype=np.float32)[:, None]
         xs = np.arange(w, dtype=np.float32)[None, :]
-        ix = np.rint((xs * turn.real + shift.real) - turn.imag * ys).astype(np.intp)
-        iy = np.rint((ys * turn.real + shift.imag) + turn.imag * xs).astype(np.intp)
-        ok = (ix >= 0) & (ix < W) & (iy >= 0) & (iy < H)
-        np.clip(ix, 0, W - 1, out=ix)
-        np.clip(iy, 0, H - 1, out=iy)
-        iy *= W
+        ix = np.rint((xs * turn.real + (shift.real + 1.0)) - turn.imag * ys).astype(np.intp)
+        iy = np.rint((ys * turn.real + (shift.imag + 1.0)) + turn.imag * xs).astype(np.intp)
+        np.clip(ix, 0, W + 1, out=ix)
+        np.clip(iy, 0, H + 1, out=iy)
+        iy *= W + 2
         iy += ix
-        np.maximum(np.maximum(cur - high.reshape(-1)[iy], low.reshape(-1)[iy] - cur), 0.0, out=changed)
-        changed *= ok
-        return changed
+        return np.maximum(np.maximum(cur - high.reshape(-1)[iy], low.reshape(-1)[iy] - cur), 0.0)
 
 
 class Look:
@@ -557,6 +561,7 @@ class Look:
     def __init__(self, patch):
         self.n = patch.shape[0]
         self.w = _weights(self.n)
+        self._rows = {}
         self.set(patch)
 
     def set(self, patch):
@@ -574,6 +579,18 @@ class Look:
 
     def learn(self, patch, rate: float):
         self.set((1.0 - rate) * self.patch + rate * np.asarray(patch, dtype=np.float64))
+
+    def rows(self, r: int):
+        """The weights of one row of the look at each of the 2r+1 places it is tried at along a row of n+2r samples
+        (the weights are those of a row times those of a column)."""
+        got = self._rows.get(r)
+        if got is None:
+            one = self.w.sum(0)
+            got = np.zeros((2 * r + 1, self.n + 2 * r), dtype=np.float32)
+            for i in range(2 * r + 1):
+                got[i, i : i + self.n] = one
+            self._rows = {r: got}
+        return got
 
     def _kernels(self, shape):
         got = self._fft.get(shape)
@@ -768,10 +785,10 @@ class ObjectTracker:
                 if b > 1:
                     fine = np.zeros((n, n), dtype=np.float32)
                     fine[: m * b, : m * b] = np.repeat(np.repeat(changed, b, 0), b, 1)
-                shape = (zt._fast_len(n), zt._fast_len(n))
-                e = np.fft.irfft2(np.fft.rfft2(fine, shape) * self.look._kernels(shape)[1], shape)[
-                    : 2 * r + 1, : 2 * r + 1
-                ]
+                # (how much changes under the look's weights at every place: the weights are a bell each way, so
+                # rows, then columns)
+                rows = self.look.rows(r)
+                e = rows @ fine @ rows.T
                 # what changes over MOST of the picture is the ground not laid onto itself (a roll, a turn, things
                 # standing high): a thing that moves stands out of that, in a small part of the picture
                 floor = max(MOVES_FLOOR * float(np.percentile(e, MOVES_AROUND)), MOVES_NOISE)
