@@ -415,7 +415,7 @@ Also: no line «paused» in the camera's log except «the chip is overheated»; 
 row is not amber for it; the summary has no fault for a slowed camera 2. A capture card instead of the thermal camera: the same cuts.
 Not on the bench: the stop at 100 °C (tests only).
 
-## Trial 2.1.54-rc1 on the drone, local network (2026-12-26; E3822A with the thermal camera, no propellers, never armed)
+## Trial 2.1.54-rc1 on the drone, local network (2026-12-26; E3822A with the thermal camera, no propellers)
 
 Station a9e242c7 (= main but for the version and the firmware pin), Uhiles 2.1.54-rc1. The owner worked on the same PC, its processor often at
 100 %: frame rates and pauses of that day say little about a free PC.
@@ -423,7 +423,7 @@ Station a9e242c7 (= main but for the version and the firmware pin), Uhiles 2.1.5
 **Before any flight.** From 10:04 to at least 10:17 the flight controller heard no commands (RXLOSS); by 11:02 it did again, with no restart of
 the camera and none seen of the controller. The cause is NOT known. It did not come back after a power cycle (one try).
 
-PASS, measured: a two-way cut of 15 s, disarmed, «Тримати» 3 s (commands end about 3 s after the last frame heard, the controller says RXLOSS,
+PASS without ARM, measured: a two-way cut of 15 s, disarmed, «Тримати» 3 s (commands end about 3 s after the last frame heard, the controller says RXLOSS,
 commands again within 1 s of the return); a one-way cut camera → PC (commands never stop, the station says «невідомо», not «втрачено»); power off/on
 (controls and video back in 91 s, thermal 2 s later); «Вийти» disarmed (the control port silent within 1 s); «Вийти» while recording (the file whole);
 records of 28–170 s and short REC presses; a 77 min record with the map (main file whole, sound unbroken); own limits of «Авто» for camera 2; rejoin (picture 1–2 s,
@@ -442,9 +442,35 @@ FAULTS, none fixed:
    47.4–50.9 V at 46.9 V; the black box has the start of «Дрон не слухає пульт», not its end.
 Also: that 77 min record has 138 picture gaps over 0.5 s (max 1.6 s) and «Вийти» once stood the screen for 1.1 s, both with the PC's processor full.
 
-NOT CHECKED: everything with ARM (a two-way cut with motors on and «Тримати» 3 s; «Вийти» with «Тримати» 30 s, also while recording); the sticks at the
-controller; the thermal camera without power for 15 min; a weak link and both cameras on «Авто 1»; the spare recorder's helper killed; the camera's
-video program killed; the red radio alarm with a thermal fault; the words in the armed exit and restart dialogs; broadcast; two PCs; Starlink.
+WITH THE OWNER'S HANDS (12:09–13:16, a free PC for all but the thermal step; ARM, sticks and power only by the owner):
+- Five quiet minutes on a free PC: 14.7–15.0 fps, no stall. PASS.
+- Sticks, ARM down: all four 989–2012 at the controller, the other channels still, no RXLOSS (605 answers). PASS.
+- Two-way cut of 15 s with motors on, «Тримати» 3 s, twice. Controls as designed both times: commands end after 3–4 s, back 0.5–1 s after the return.
+  The first time faults 7 and 8 below; the second time picture and words came 1–1.5 s after the return. Three disarmed cuts in between: picture within about 1 s.
+- «Вийти» with motors on, «Тримати» 30 s: the last byte to the controller less than 0.5 s after the flight record's end, then nothing for 12.8 s until the battery
+  was out. While recording the same (12.6 s of silence), both files whole with sound. PASS. The moment of the click itself is not logged.
+- The thermal camera without power for 15 min: the camera never restarted. After the first plug-in a picture for seconds, then USB errors; four port starts did not
+  help and the station rightly asked for power off and on. After the second plug-in a picture in 6 s, steady. Bad contact or a hung module: not told apart.
+- Afterwards: «Тримати» back to 3 s, no blocked routes and none of the bench's files on the camera, chip 68–69 °C.
+
+FAULTS of the hand steps, none fixed:
+6. **Before any flight.** With the PC's processor at 100 % (another program's 8 workers) the main video fell to 1–4 fps, the screen stood up to 2.0 s, and the
+   station had no answer from the camera for up to 2.9 s; ping stayed at 3 ms with no loss. The station already runs above normal priority. Whether the drone missed
+   commands then was not measured.
+7. After the first armed cut the picture came about 4 s later than the controls (once in 5 cuts of that hour). The path went LAN ↔ tunnel three times in 0.55 s and no direct
+   request for a key frame went out, only the one over SSH. Probable, from the code: `_idr_direct` refuses when its host is not the agent session's host.
+8. After the same cut a false «Дрон не слухає пульт» while the drone obeyed. The bench's own reader was taking the controller's answers from the agent; in the cuts without it, not seen.
+   `TakesJudge` (`rc_readback.py`) takes an old read-back as evidence, so lost controller data and a moved switch could give the same in flight.
+9. The red line outlives the return of the controls by 1–2 s (the owner saw it too).
+10. The Starlink icon was grey for 11 min 40 s while the dish answered. After a return over the tunnel the station asked for a login at the tunnel address with a password
+    every ~16 s and was refused; the key worked at the LAN address. Gone after leaving and entering the flight. A remote flight always uses the tunnel address: not checked.
+11. Small: «Камера перезапустилась сама» after the battery was unplugged.
+
+KNOW BEFORE FLYING: without commands this controller stayed armed at about half throttle for at least 13 s; фейлсейв дрона did not stop the motors in that time. After «Вийти»
+the ARM switch no longer reaches the drone, so it cannot stop them either.
+
+NOT CHECKED: a weak link and both cameras on «Авто 1»; the spare recorder's helper killed; the camera's video program killed; the red radio alarm with a thermal
+fault; the words in the armed exit and restart dialogs; broadcast; two PCs; Starlink and any remote link.
 
 BACKGROUND CONTROL OF THE STATION'S WINDOW (for the test mode of the trial build): a picture of the window and the list of its buttons with their names work
 while the window is behind others. Input does not: «Пізніше» (by place and by element) and «Світла тема», the Escape key and the wheel were
