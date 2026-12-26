@@ -1,4 +1,4 @@
-# Current state (2026-12-26)
+# Current state (2026-12-27)
 
 One page: what is out, what is in work, what waits for whom. Finished things leave it; details are in the notes. Changed by the coordinator
 session and by whoever finishes something named here.
@@ -19,21 +19,27 @@ session and by whoever finishes something named here.
    rule (#976), the hold after a handover (#979), the first picture within 3 s (#982). Firmware main has everything too (fw#96, the new agent
    fw#97). The short repeat of the two copies passed on E3822A (2026-12-25); that camera runs Uhiles 2.1.54-rc2 now.
    Drone checks in the LAN, 2026-12-26, both at the end of `docs/notes/testing.md`: 2.1.54-rc1, ARM steps too, faults 1–11; 2.1.54-rc2, disarmed:
-   the deaf receiver (#991) and the busy PC (#992) confirmed repaired, new faults A–E. Since then in main, not yet checked on the drone: A (false
-   «Камера не віддає відео» after an update, #997), C and D (test mode, #999), the new picture in the flight screen's settings (#998). E stays shut on
-   purpose. B (two ~1 s stops of the screen) is open, cause unknown. The trial build 2.1.54-rc3 with all this is in work.
-   Left: short check of rc3 on the drone → repair of what is still open → ground day with two PCs → full check at home → release on the owner's word.
+   the deaf receiver (#991) and the busy PC (#992) confirmed repaired, new faults A–E. Since then: A repaired (#997), C and D (test mode,
+   #999), the new picture in the settings (#998); E stays shut on purpose; B explained, the test mode's own pictures, not the station (#1002). The PC
+   without memory: the station keeps its pages (#1001) and «Почати політ» goes on when Windows gives no thread (#1003).
+   rc3 was taken away by Windows Defender during its drone check (a guess, `Bearfoos.A!ml`). Now the programs carry name, publisher and version, and
+   Defender scans every build (#1004). 2.1.54-rc4 with all this is built, passed Defender on the owner's PC and the check without the drone.
+   Left: short check of rc4 on the drone → repair of what is still open → ground day with two PCs → full check at home → release on the owner's word.
+   «Супровід об’єкта» (#987) is merged right after this release, for 2.1.55.
 2. Starlink on the ground, the link recorded (#968). 3. New «Авто» and presets (#966), only if better on that recording.
 4. Full audit, the interface too. 5. Full ground check through Starlink. 6. First short flight.
 
 Before any flight, all open:
-- a PC whose MEMORY runs out: repaired by Microsoft's promise (`pc_memory`), not proven; the one-minute test on a PC nobody uses is left
+- a PC whose MEMORY runs out: repaired (`pc_memory`, `thread_start`), not proven on a real shortage; the one-minute test on a PC nobody uses is left
   («THE PC'S MEMORY RUNS OUT» in `docs/notes/control-fc.md`);
 - ARM off before «Вийти»: after it the ARM switch does not reach the drone;
 - the owner's «Авто» limits back to 6 and 1,2 Мбіт/с.
 
 ## Open work and its conditions
 
+- Defender may take the release away too: the programs are not signed, the cloud's guess can change any day. Before publishing scan the release on a PC.
+  Blocked again = never got round: the file goes to Microsoft as a false detection, only with the owner's «так». A paid signature: later.
+  The installer's new version lines (#1004) are first compiled in the release build.
 - Tunnels: in main, no real camera, second PC or real cloud yet. Groups have no roles: an owner and members; the camera drops a removed
   person by the cloud's list. With the release the Worker is deployed too, and the group's server PC is updated FIRST: a station of 2.1.53 cannot
   read its group from then on. Each PC asks for one Windows «Так».

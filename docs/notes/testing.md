@@ -512,3 +512,19 @@ Not a fault: full stick moves opened Betaflight's own menu in the OSD (flag CMS,
 
 NOT CHECKED: whether the controller heard every command during the full load (it was deaf in most of that time); the moment of the first command heard after 40 min; a PC
 whose memory runs out; motors; two PCs; Starlink and any remote link.
+
+## Trials 2.1.54-rc3 and rc4 (2026-12-26/27)
+
+rc3 (main 74967390) passed without the drone; on the drone, 23:32, Windows Defender put its exe into quarantine about half a minute after the start
+(`Trojan:Win32/Bearfoos.A!ml`): not a crash of the station. Nothing was restored or allowed. Of the drone only the card, the 3 ms network and 39 °C were seen.
+A likely false guess, not proven: rc1, rc2 and the installed 2.1.53 scan clean; the exe was unsigned and had no name, publisher or version.
+
+rc4 = main fc8dbfe6 + only the firmware pin (Uhiles 2.1.54-rc2, no flashing needed); run 52026287341; sha256 of the exe 486b6d6b…6540. Without the drone:
+- Defender on the owner's PC, cloud on: whole folder clean, nothing taken away in three runs of at most 2 min each. One day's answer, no promise.
+- Three starts; windows station, OSD, flights, hotkeys, what's new, instructions, account, devices opened and closed by `escape`; closes in 0.5 s, code 0.
+- One stop of the screen, 1.87 s, 10 s after the FIRST start of the new copy: Windows did not begin a new thread. Not at starts 2 and 3; the cause not proven.
+FOUND in rc3, not repaired, also in the release: every start shows the window on the main screen before it moves to the saved one (`Main.qml` visible before
+`window_memory.restore`); «Інструкції» stopped the screen for 1.2 s once (`radio_setup.scan()` on the screen's thread).
+
+LEFT FOR THE DRONE (disarmed): live video and pictures during it; screen stops; every command heard at 100 % of the processor; the test mode's refusal with the
+radio and its return. A (after a camera update) only at the next update of the camera.
