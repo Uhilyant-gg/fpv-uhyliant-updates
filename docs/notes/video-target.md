@@ -13,9 +13,22 @@ Out of `video.md` verbatim (2026-12-25). Newest first; where two entries disagre
   look at the click is looked for among moving places, and it overrules the look now ONLY when that look is in doubt
   (unsure, not distinct, or just jumped) and the moving place is where the object should be, or when the look STANDS
   on the ground 4 frames on a place that no more looks like the click — a sure look that itself travels is never
-  overruled (the edge of a mid-size object moves too: without this guard 640-px scenes fell 52 → 33 %); it needs proof
-  that the object LEFT the place of the click (`left`); (3) PAUSE: up to 3 unsure frames do not restart the «went away»
+  overruled (the edge of a mid-size object moves too: without this guard 640-px scenes fell 52 → 33 %); it needs the
+  place of the click to have CHANGED (`left`); (3) PAUSE: up to 3 unsure frames do not restart the «went away»
   count once it was seen to leave. `MOVES = 0` = the first part's behaviour exactly.
+  A CHANGED PLACE IS NOT BY ITSELF «IT LEFT» (review 2026-12-26: a standing clicked object lost the mark to a passer
+  crossing over it; the place changes the same way). The difference is BEFORE: a passer is seen COMING (`_passing`:
+  the nearest motion gets ≥ 3 samples nearer frame after frame, first seen beside the place and not at it, while the
+  object stands where it was and its place is quiet; or it is so near that most of the judge's picture changes and
+  the place less than that). For 30 frames after it (8× slower while the place is changed, not counted down while
+  something still moves within 2 look widths) a change of the place does not set `left`. The object's own leaving
+  moves AT its place first; its parts, a shadow, a shaking camera move beside it but come no nearer. 480 passers (object
+  2–12 px, passer 3–8 px, three tones, 0.2–2 px a frame, over it and 1.5 px beside): with the judge the mark is taken
+  exactly where it is taken with MOVES 0 (a passer as bright as the object and bigger takes it by its LOOK: the first
+  part's weakness, not solved here). An object that drives off after a passer crossed it is taken up in 5–8 frames.
+  ALSO FROM THAT REVIEW: the judge started no more after one frame without the ground's motion or the luma, a change
+  of the frame's size, or lost-and-found: fixed, a test for each. Left: the blind frame ITSELF may jump onto a still
+  look-alike 2–3 px big (the same with MOVES 0).
   «MOVES» ONLY ABOVE WHAT CHANGES OVER 85 % OF THE PICTURE (MOVES_AROUND): with the median a roll over a city (ground
   not laid onto itself) passed for motion on a STILL scene (65 → 11 %) and mid objects lost (91 → 81 %); the price is no
   gain for mid-size objects (median variant had m-mid-roll 77 → 99 %, m-mid-follow 39 → 71 %): not taken, still ground first.

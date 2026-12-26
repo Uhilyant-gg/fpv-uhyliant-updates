@@ -81,11 +81,14 @@ MOVES_LOOK = 0.25  # … when it looks at least this much like the object at the
 MOVES_SURE = 0.5  # a place that moves at least this much (0..1) moves
 # The moving place overrules the look now only when that look is in doubt (unsure, or just jumped) and the moving
 # place is where the object should be, or when the look STANDS on the ground:
-BACK_FRAMES = 90  # frames after the look was put onto a moving place its old place is watched: seen there again …
-BACK_DROP = (
-    0.2  # … as at the click, after matching this much worse, it was only COVERED by what passed: the mark returns
-)
-BACK_REACH = 2  # … (looked for this many samples around that place)
+PASSER_NEAR = 2  # something moves TOWARDS the click's place, to within this many look widths of it, …
+PASSER_COMES = 3  # … this many samples nearer than it was first seen (frame after frame, never at the place itself), …
+PASSER_STANDS = 2  # … while the object is where it was (within this many samples) …
+PASSER_QUIET = 0.5  # … and the place has not changed (under this part of what «it left» takes): ANOTHER thing is
+PASSER_FRAMES = 30  # … passing by. For this many frames after it a change of the place is not read as «the object left»
+PASSER_COVERS = 8  # … (the count runs this many times slower while the place is changed: the passer is over it)
+PASSER_FILLS = 1.0  # what was coming is so near that MOST of the picture around changes (nothing stands out of it any
+# more) while the place changed this much less than that: it is still coming
 STANDS_FRAMES = 4  # … its last places, this many frames in a row, show no motion …
 STANDS_WAY = 1.0  # … and lie within this (working px) on the ground, on a place that no more looks like the click
 MOVES_CLICK = 90  # frames after the click its picture is compared with too (where the object WAS is known)
@@ -397,7 +400,8 @@ class ObjectTracker:
         self.moves.fresh = True
         self._way = []  # where the look now was found the last frames, laid onto the ground, and how much it moved there
         self._over = (0.0, 0.0)  # how the ground went since (pixels of the frame)
-        self._back = None  # [x, y on the ground, frames left, its worst match since]: the place a «went» took it from
+        self._passer = 0.0  # frames left: another thing was seen coming to the object while it stood
+        self._coming = None  # [samples from the click's place it was first seen at, is at now; frames seen beside it]
         self.in_motion = 0.0  # how much the place it was found at moves against the ground (0..1)
         self.first = None  # its look at the click
         self.pos = None  # its middle, pixels of the frame given (x, y)
@@ -470,7 +474,7 @@ class ObjectTracker:
         self.weak = self.sure = 0
         self._lost_for = 0
         self._way = []
-        self._back = None
+        self._coming = None  # (a passer seen coming stays noted: it is why the look went astray)
 
     def rescale(self, ratio: float, k: float):
         """The frame's own size changed `ratio` times: the place, the motion and the samples' size go with it."""
@@ -482,9 +486,6 @@ class ObjectTracker:
         self.k = float(k)
         self._over = (self._over[0] * ratio, self._over[1] * ratio)
         self._way = [(x * ratio, y * ratio, m) for x, y, m in self._way]
-        if self._back is not None:
-            self._back[0] *= ratio
-            self._back[1] *= ratio
 
     def _search(self, img, cx, cy, radius, step=None, near=True, moved=None):
         """The best place of the look now, and of the look at the click, within `radius` (pixels of the frame) of
@@ -510,6 +511,7 @@ class ObjectTracker:
                 full = MOVES_FULL * max(self.first.contrast, FLAT)
                 m = np.clip((e - floor) / full, 0.0, 1.0)
                 self._changed = (changed, floor, full)
+                everywhere = m
                 near = MOVES_NEAR * self.size * self.scale + MOVES_GROW * self.weak
                 d = (np.arange(2 * r + 1) - r) / max(near * self.k / step, 1.0)
                 m = m * np.exp(-0.5 * (d[:, None] ** 2 + d[None, :] ** 2))
@@ -546,11 +548,57 @@ class ObjectTracker:
                 float(plain[1][ny, nx]),
             )
             ghost = self.moves.ghost
-            if ghost is not None and (ghost[0] - self._changed[1]) / self._changed[2] >= MOVES_SURE:
-                # the place it was at is no more what it was: it LEFT it, so it does move over this ground (a part of
-                # a big thing, or a thing the camera follows, never leaves the picture laid onto itself)
-                self.moves.left = True
+            if ghost is not None:
+                gone = (ghost[0] - self._changed[1]) / self._changed[2]
+                self._passing(everywhere, ghost, gone)
+                if gone >= MOVES_SURE and not self._passer:
+                    # the place it was at is no more what it was and nothing else was seen coming to it: it LEFT it,
+                    # so it does move over this ground (a part of a big thing, or a thing the camera follows, never
+                    # leaves the picture laid onto itself)
+                    self.moves.left = True
         return found[0], found[1], maps[0], r
+
+    def _passing(self, moves, ghost, gone):
+        """The click's place changes the same way when the object leaves it and when another thing passes OVER a
+        standing object. The difference is before: a passer is seen COMING to the place, frame after frame nearer,
+        while the place itself is as it was and nothing moves at it (the object's own leaving moves at its place
+        first; its parts, a shadow, a shaking camera move beside it but do not come nearer). From then on, for a
+        while, a change of the place is the passer's doing."""
+        if gone >= PASSER_QUIET * MOVES_SURE:
+            # the place is changed: the passer is over it (or the object left just after one passed: the wait ends)
+            self._passer = max(0.0, self._passer - 1.0 / PASSER_COVERS)
+            self._coming = None
+            return
+        n = self.look.n
+        side = moves.shape[0]
+        r = (side - 1) // 2  # (the middle of the map: where the object is now)
+        # (a place of the map = a look-sized window by its corner; `ghost`: the corner of the click's own window)
+        dy = np.abs(np.arange(side) - ghost[2])[:, None]
+        dx = np.abs(np.arange(side) - ghost[1])[None, :]
+        far = np.maximum(dy, dx)[moves >= MOVES_SURE]
+        nearest = int(far.min()) if far.size else None  # what moves nearest to the place
+        if self.left or max(abs(ghost[1] - r), abs(ghost[2] - r)) > PASSER_STANDS:
+            # the object is on its way itself (or was seen to leave its place a moment ago: with a small object and
+            # the camera turning, the ground's misfit comes and goes around it): what moves here is not a passer
+            self._coming = None
+        elif nearest is None:
+            if gone <= -PASSER_FILLS and (self._coming is not None or self._passer):
+                self._passer = float(PASSER_FRAMES)
+                return
+            self._coming = None
+        elif self._coming is not None and nearest <= self._coming[1] + 1:
+            self._coming[1] = nearest
+            self._coming[2] += nearest >= n
+        else:
+            # (first seen AT the place: the object's own motion, nothing is coming)
+            self._coming = [nearest, nearest, 1] if nearest >= n else None
+        came = (
+            self._coming is not None and self._coming[0] - self._coming[1] >= PASSER_COMES and self._coming[2] >= 2
+        )
+        if came and nearest <= PASSER_NEAR * n:
+            self._passer = float(PASSER_FRAMES)
+        elif nearest is None or nearest > PASSER_NEAR * n:
+            self._passer = max(0.0, self._passer - 1.0)  # (not while something still moves here)
 
     def _value(self, score, r, step, cx, cy, x, y) -> float:
         """The score map's value at the frame's place (x, y) (the map is centred on (cx, cy)); -1 outside it."""
@@ -583,11 +631,8 @@ class ObjectTracker:
         radius = (RADIUS if moved is not None and self.weak == 0 else RADIUS_WIDE) * k
         if moved is None:
             self._way = []
-            self._back = None
         else:
             self._over = (self._over[0] + moved[0] * k, self._over[1] + moved[1] * k)
-            if self._back is not None and self._came_back(img):
-                return self.pos
         self.step_own = (0.0, 0.0)
         (x, y, best, distinct), first, score, r = self._search(
             img, gx, gy, radius, moved=None if moved is None else (moved[0] * k, moved[1] * k)
@@ -622,6 +667,7 @@ class ObjectTracker:
                 and wplain >= MOVES_LOOK
                 and wm >= MOVES_SURE
                 and self.left
+                and not self._passer
                 and m_now <= 0.5 * wm
                 and (stands or ((tied or jumped) and math.hypot(wx - gx, wy - gy) <= JUMP * k + math.hypot(*self.rel)))
                 and (
@@ -651,8 +697,6 @@ class ObjectTracker:
             return self._coast(gx, gy)
         old = self.pos
         self.pos = (x, y)
-        if went:
-            self._back = [old[0] - self._over[0], old[1] - self._over[1], BACK_FRAMES, 1.0]
         here = (x - self._over[0], y - self._over[1], self._went[6] if self._went is not None else None)
         self._way = ([] if went else self._way[-STANDS_FRAMES + 1 :]) + [here]
         self._at_edge = not (EDGE * w <= x <= (1 - EDGE) * w and EDGE * h <= y <= (1 - EDGE) * h)
@@ -677,37 +721,6 @@ class ObjectTracker:
         else:
             self.sure = 0
         return self.pos
-
-    def _came_back(self, img):
-        """The place a «went» took the mark from, watched for a while: something that passes OVER a standing object
-        changes its place just as its leaving would, and the look goes with the passer. When the object is seen there
-        again as at the click (after it was not), it never left: the mark returns to it."""
-        back = self._back
-        bx, by = back[0] + self._over[0], back[1] + self._over[1]
-        back[2] -= 1
-        h, w = img.shape
-        if back[2] <= 0 or not (0 <= bx <= w - 1 and 0 <= by <= h - 1):
-            self._back = None
-            return False
-        n, r = self.look.n, BACK_REACH
-        score = self.first.scores(sample(img, bx, by, self.step, n + 2 * r))
-        py, px = np.unravel_index(int(np.argmax(score)), score.shape)
-        best = float(score[py, px])
-        back[3] = min(back[3], best)
-        if best < GOOD or best - back[3] < BACK_DROP:
-            return False
-        x, y = bx + (px - r) * self.step, by + (py - r) * self.step
-        self.pos = (float(x), float(y))
-        self.rel = self.vel = (0.0, 0.0)
-        self.weak = self.sure = 0
-        self.score = min(best, 1.0)
-        self.went = False
-        self.in_motion = 0.0
-        self.look.learn(sample(img, x, y, self.step, n), 1.0)
-        self.moves.reset()
-        self._way = []
-        self._back = None
-        return True
 
     def _coast(self, gx, gy):
         """Not seen this frame (hidden, smeared): it goes on as it moved; for long = lost, looked for along that way."""

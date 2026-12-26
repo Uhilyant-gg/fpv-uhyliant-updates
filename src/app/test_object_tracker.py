@@ -4,6 +4,7 @@ followed exactly as before (zone_tracker.ZoneTracker)."""
 import os
 
 import numpy as np
+import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -313,3 +314,92 @@ def test_a_look_alike_never_takes_the_mark_while_the_drone_yaws():
     x, y = c * 6 + s * -4 + W / 2, -s * 6 + c * -4 + H / 2
     assert not tracker.moving
     assert abs(pos[0] * W - x) < 3.5 and abs(pos[1] * H - y) < 3.5, (pos[0] * W, pos[1] * H, x, y)
+
+
+def _passed_over(size, passer, tone, speed, steps=200, start=70, leaves=None):
+    """A clicked thing STANDS and another one (`passer` px, brightness `tone`, `speed` px a frame) passes right over
+    it, over it at frame `start`; from frame `leaves` on the clicked one drives off. The tracker and the mark's error
+    against the clicked thing, working px, every frame."""
+    ground = _ground(seed=3)
+    rng = np.random.default_rng(4)
+    empty = _full(ground, 600.0, 600.0)
+    tracker = ot.TargetTracker()
+    tracker.aim((W / 2 + 6) / W, (H / 2 - 4) / H)
+    errors = []
+    for i in range(steps):
+        x = 606.0 + (0.6 * (i - leaves) if leaves is not None and i > leaves else 0.0)
+        full = _full(ground, 600.0, 600.0, (x, 596.0, size, 235.0))
+        over = _full(ground, 600.0, 600.0, (606.0 + speed * (i - start), 596.0, passer, tone))
+        full = np.where(over != empty, over, full) + rng.normal(0, 1.5, empty.shape)
+        full = np.clip(full, 0, 255).astype(np.float32)
+        pos = tracker.update(_small(full), full)
+        errors.append(float(np.hypot(pos[0] * W - (x - 600 + W / 2), pos[1] * H - (H / 2 - 4))))
+    return tracker, errors
+
+
+PASSERS = ((2, 3, 235.0, 0.4), (2, 3, 235.0, 0.8), (3, 5, 235.0, 0.4), (3, 4, 60.0, 0.4), (5, 5, 200.0, 0.4))
+
+
+@pytest.mark.parametrize("case", PASSERS)
+def test_a_thing_passing_over_a_standing_clicked_one_never_takes_the_mark(case):
+    # the review of 2026-12-26 (five cases): the click's place changes the same way when the object leaves it and when
+    # a passer covers it; the passer was taken for the object «that went». It is seen COMING before the place changes.
+    tracker, errors = _passed_over(*case)
+    assert not tracker.moving, case
+    assert max(errors) <= max(2.0, case[0]), (case, max(errors))
+
+
+def test_without_seeing_the_passer_come_it_would_take_the_mark(monkeypatch):
+    monkeypatch.setattr(ot, "PASSER_FRAMES", 0)
+    tracker, errors = _passed_over(*PASSERS[3])
+    assert tracker.moving and errors[-1] > 30, (tracker.moving, errors[-1])
+
+
+def test_a_thing_that_drives_off_after_another_passed_over_it_is_followed():
+    # (the passer comes from the other side and is still beside it when it starts)
+    tracker, errors = _passed_over(3, 5, 235.0, -0.4, steps=260, leaves=100)
+    assert tracker.moving
+    assert max(errors[:100]) <= 3.0 and max(errors[160:]) < 2.0, (max(errors[:100]), max(errors[160:]))
+
+
+class _BlindOnce(ot.TargetTracker):
+    """One frame comes without the ground's motion known (`ground`), or without the frame's own luma."""
+
+    def __init__(self, at, ground):
+        super().__init__()
+        self.at, self.blind_ground, self.count = at, ground, 0
+
+    def update(self, frame, luma=None):
+        self.count += 1
+        if self.count != self.at:
+            return super().update(frame, luma)
+        if not self.blind_ground:
+            return super().update(frame, None)
+        real = self.obj.update
+        self.obj.update = lambda img, moved=None, ground=None: real(img, None, ground)
+        try:
+            return super().update(frame, luma)
+        finally:
+            self.obj.update = real
+
+
+@pytest.mark.parametrize("at,ground,size", ((5, True, 3.0), (5, True, 2.0), (20, False, 3.0), (5, False, 2.0)))
+def test_what_moves_is_told_again_after_a_frame_without_it(at, ground, size):
+    # the review of 2026-12-26: one frame without the ground's motion (or the luma) and for the rest of the click the
+    # one that moves was no more told from its still look-alikes
+    speed, gap, side, steps = ((0.3, 0.12), 6.0, 3.5, 200) if size == 3.0 else ((0.85, 0.34), 5.0, 3.0, 90)
+    tracker, errors, _ = _drive(
+        steps, size=size, speed=speed, ground=_look_alikes(size, gap, side), tracker=_BlindOnce(at, ground)
+    )
+    assert tracker.moving
+    assert max(errors[60:]) < 1.5, max(errors[60:])
+    assert tracker.obj.left, "it was seen to leave its place after that frame too"
+
+
+def test_what_moves_is_told_again_after_it_was_lost_and_found():
+    # (the same review: after «шукаю…» the judge of motion started no more)
+    tracker, errors, lost = _drive(330, speed=(0.3, 0.12), hidden=((110, 190),))
+    assert any(lost[150:190]) and not lost[-1]
+    assert tracker.obj.moves.first is not None and tracker.obj.moves.ghost is not None, "the judge looks again"
+    assert tracker.obj.left, "and saw it leave the place it was found at"
+    assert errors[-1] < 2.0, errors[-1]
