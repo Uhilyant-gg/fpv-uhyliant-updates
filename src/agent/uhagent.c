@@ -4733,9 +4733,11 @@ static int sc_rank(const char *proto) {
  * silence for more than 2^31 us (35.8 min: the drone stands, the controls are off), and that time is negative: every
  * command is dropped until 2^32 us (71.6 min) after the noise. A restart of the camera does not help then.
  * So one zero byte goes there every few minutes for the whole boot, station or not. A lone byte is no frame: it has
- * no type, no channels and no checksum, no firmware takes it for a command or for a radio that is there. The kernel
- * puts each write in its queue whole, so it never lands inside the agent's frame; right before one it may cost that one
- * frame of 50 a second. Only the port the channels go to, only at the speed the scan left it. */
+ * no type, no channels and no checksum, no firmware takes it for a command or for a radio that is there. Betaflight
+ * counts it as an unfinished frame: with the controls off, every third one (15 min) makes it set that UART up again,
+ * and the first control frame may be the one lost to that. The kernel puts each write in its queue whole, so it never
+ * lands inside the agent's frame; right before one it may cost one frame of 50 a second, rarely two. Only the port the
+ * channels go to, only at the speed the scan left it. */
 #define SC_WAKE_MS 300000
 static int sc_wake_ms = SC_WAKE_MS;
 

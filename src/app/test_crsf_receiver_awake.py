@@ -21,16 +21,23 @@ CHANNELS = crsf_frame(0x16, bytes(range(22)))
 
 
 class BetaflightCrsf:
-    """rx/crsf.c crsfDataReceive() of Betaflight 4.5.4: only what decides whether a frame is heard."""
+    """rx/crsf.c crsfDataReceive() of Betaflight 4.5.4: only what decides whether a frame is heard. An unfinished
+    frame counts as an error, a valid one clears the count; at 3 the receiver's UART is set up again."""
+
+    UART_RESET_US = 30  # assumed: a byte or two are lost
 
     def __init__(self):
         self.buf, self.start, self.heard = bytearray(), 0, 0
+        self.errors, self.deaf_until, self.resets = 0, 0, 0
 
     def take(self, at: int, data: bytes):
         for i, byte in enumerate(data):
             now = at + i * 24  # 420000 baud
+            if now < self.deaf_until:
+                continue
             since = (now - self.start + HALF) % FULL - HALF  # cmpTimeUs: signed 32 bit
             if since > 1750:
+                self.errors += bool(self.buf)
                 self.buf.clear()
             if not self.buf:
                 self.start = now
@@ -42,6 +49,9 @@ class BetaflightCrsf:
                 frame = bytes(self.buf)
                 self.buf.clear()
                 self.heard += frame == CHANNELS
+                self.errors = 0 if frame == CHANNELS else self.errors + 1
+            if self.errors >= 3:
+                self.errors, self.deaf_until, self.resets = 0, now + self.UART_RESET_US, self.resets + 1
 
 
 def first_heard(noise: bytes, controls_at: int, wake: int = 0) -> int:
@@ -70,8 +80,21 @@ def test_the_fault_a_silent_line_makes_betaflight_deaf():
 
 @pytest.mark.parametrize("noise", [b"\0\0\0", b"\xc8\x01\x55", b"\0\x02\0", b"\xff\xff\xff", b"\0"])
 @pytest.mark.parametrize("minutes", [1, 20, 36, 48, 65, 80])
-def test_with_the_wake_byte_the_first_frame_is_heard(noise, minutes):
-    assert first_heard(noise, minutes * MINUTE, wake_us()) == minutes * MINUTE
+def test_with_the_wake_byte_the_controls_are_heard_at_once(noise, minutes):
+    """The second frame at the latest: the first one may be the third «error» in a row, which sets the UART up again."""
+    assert first_heard(noise, minutes * MINUTE, wake_us()) - minutes * MINUTE <= 20_000
+
+
+def test_a_wake_byte_among_the_control_frames_costs_two_of_them_at_most():
+    for gap in range(len(CHANNELS) * 24, 20_000, 7):  # µs after a frame's first byte
+        fc = BetaflightCrsf()
+        for n in range(6):
+            stream = [(n * 20_000 + i * 24, CHANNELS[i : i + 1]) for i in range(len(CHANNELS))]
+            if n == 1:
+                stream.append((n * 20_000 + gap, b"\0"))
+            for at, byte in stream:
+                fc.take(1_000_000 + at, byte)
+        assert fc.heard >= 4, gap
 
 
 def test_the_wake_byte_comes_several_times_in_the_safe_half():
@@ -79,6 +102,11 @@ def test_the_wake_byte_comes_several_times_in_the_safe_half():
 
 
 def _hold(binary, tmp_path, ports, wake=100):  # noqa: F811
+    # The fake controllers import this in their own threads: a slow first import keeps them silent through the scan's
+    # 150 ms, and it then asks the CRSF port its MSP questions. Waiting for it here, they talk before the scan starts.
+    import pymavlink.dialects.v20.ardupilotmega  # noqa: F401
+
+    time.sleep(0.1)
     state, _ = scan(binary, tmp_path, ports, ("--hold", "--wake", str(wake), "--pid", str(tmp_path / "pid")))
     end = time.monotonic() + 5
     while not (tmp_path / "pid").exists() or not (tmp_path / "pid").read_text().strip():
@@ -118,12 +146,16 @@ def test_a_port_moved_to_another_speed_gets_nothing(binary, tmp_path, fcs):  # n
     crsf = fcs("crsf", 420000)
     _, pid = _hold(binary, tmp_path, [crsf.path])
     try:
+        end = time.monotonic() + 10
+        while len(crsf.written) < 3 and time.monotonic() < end:
+            time.sleep(0.05)
+        assert len(crsf.written) >= 3, "at its own speed the bytes come"
         attrs = termios.tcgetattr(crsf.slave)
         attrs[4] = attrs[5] = termios.B115200
         termios.tcsetattr(crsf.slave, termios.TCSANOW, attrs)
         time.sleep(0.3)
         count = len(crsf.written)
         time.sleep(0.5)
-        assert len(crsf.written) == count
+        assert len(crsf.written) == count and crsf.thread.is_alive()
     finally:
         os.kill(pid, signal.SIGTERM)

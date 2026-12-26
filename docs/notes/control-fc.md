@@ -11,7 +11,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   half; two restarts of the camera in it changed nothing. NOT proven: what made the noise (most likely the camera's pin at power-on; nothing records it), and
   no repeat on the real drone. The PC's load had no part in it.
   FIX: the boot scan's holding process writes one zero byte to the receiver input at once and then every 5 min, with or without a station (`sc_wake`,
-  `uhagent.c`; `test_crsf_receiver_awake.py`). It reaches a camera only with a firmware that has this agent. Until then: controls on within 35 min of
+  `uhagent.c`; `test_crsf_receiver_awake.py`). Its price: Betaflight counts the byte as an unfinished frame and at the third in a row (controls
+  off, every 15 min) sets that UART up again, so the first control frame may be lost; right before a frame it costs one, rarely two. It reaches a camera only with a firmware that has this agent. Until then: controls on within 35 min of
   power-on, or power off and on. LIMITS: only the port the scan named (`rc=`), so not another firmware's camera; a camera that starts anew inside the deaf half
   cannot end it. Check on the drone (disarmed): power on, 40 min without «Почати політ», then the sticks must be heard at once.
 - BUSY PC (bench 2.1.52, 2026-12-25 00:00–00:05: all of Python stood up to 6.2 s, video gone up to 7 s, controls 1–3 s, four times).
