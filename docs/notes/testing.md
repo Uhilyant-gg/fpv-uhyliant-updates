@@ -421,7 +421,8 @@ Station a9e242c7 (= main but for the version and the firmware pin), Uhiles 2.1.5
 100 %: frame rates and pauses of that day say little about a free PC.
 
 **Before any flight.** From 10:04 to at least 10:17 the flight controller heard no commands (RXLOSS); by 11:02 it did again, with no restart of
-the camera and none seen of the controller. The cause is NOT known. It did not come back after a power cycle (one try).
+the camera and none seen of the controller. It did not come back after a power cycle (one try). Cause found the same day: Betaflight's own
+receiver code after 35.8 min of silence, repaired in the camera agent; `control-fc.md`, «The deaf CRSF receiver». Exact: 10:04:38–10:26:56.
 
 PASS without ARM, measured: a two-way cut of 15 s, disarmed, «Тримати» 3 s (commands end about 3 s after the last frame heard, the controller says RXLOSS,
 commands again within 1 s of the return); a one-way cut camera → PC (commands never stop, the station says «невідомо», not «втрачено»); power off/on
