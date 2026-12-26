@@ -533,11 +533,12 @@ def turn(until, seconds):
 
 turn(lambda: False, 0.5)
 td.Driver.qml = lambda self, text: '["", false, null]' if text == td.FLIGHT_NOW else False
-driver = td.Driver(root)
+driver, freed = td.Driver(root), []
 
 def picture(wait):
     td.FRAME_MS, got = wait, []
     later = driver.picture()
+    list(driver._frames.values())[-1].destroyed.connect(lambda: freed.append(1))
     later.ready.connect(got.append)
     turn(lambda: got, 10)
     later.deleteLater()
@@ -547,8 +548,8 @@ image = QImage.fromData(QByteArray(base64.b64decode(picture(5000)()["png"])))
 late = 0
 for number in range(120):
     late += picture(number % 24).__name__ == "refused"
-turn(lambda: not driver._frames, 10)
-print(image.width(), image.height(), late > 0, len(driver._frames), flush=True)
+turn(lambda: len(freed) == 121, 10)
+print(image.width(), image.height(), late > 0, len(driver._frames), len(freed), flush=True)
 os._exit(0)
 """
 
@@ -562,4 +563,4 @@ def test_a_late_frame_does_not_take_the_station_down_and_the_size_is_the_display
         "PYTHONPATH": os.pathsep.join([str(ROOT / "tools" / "trial_station"), str(ROOT / "src" / "app")]),
     }
     done = subprocess.run([sys.executable, "-c", REAL_WINDOW], env=env, capture_output=True, text=True, timeout=90)
-    assert done.stdout.split() == ["2400", "1350", "True", "0"], (done.returncode, done.stderr[-2000:])
+    assert done.stdout.split() == ["2400", "1350", "True", "0", "121"], (done.returncode, done.stderr[-2000:])

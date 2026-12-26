@@ -613,11 +613,13 @@ class Driver:
         if frame is None:
             raise Refused("вікно не дало картинки")
         # Kept until Qt has said «ready», however late: freed while Qt still draws into it, it takes the station down.
-        self._frames[id(frame)] = frame
+        # drawn() knows only its key: holding the frame it is connected to, neither would ever be freed.
+        key = id(frame)
+        self._frames[key] = frame
         waiting = [True]
 
         def drawn():
-            QTimer.singleShot(0, lambda: self._frames.pop(id(frame), None))  # not inside its own signal
+            QTimer.singleShot(0, lambda: self._frames.pop(key, None))  # not inside its own signal
             if not waiting:  # too late: refused already
                 return
             waiting.clear()
@@ -625,7 +627,7 @@ class Driver:
             if self.may_be_armed():
                 later.refuse(self.why_shut())
             else:
-                give(frame.image())
+                give(self._frames[key].image())
 
         def waited():
             if waiting:
