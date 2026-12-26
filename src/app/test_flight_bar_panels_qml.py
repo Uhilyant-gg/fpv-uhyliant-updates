@@ -148,9 +148,9 @@ SP = make('SP', {'available': bool, 'auto': bool, 'shortLabel': str, 'presets': 
           {'choose': ((str,), bool, lambda self, k: second_chosen.append(k) or True)})
 second_chosen = []
 props['secondPresets'] = SP(available=True, auto=False, shortLabel='Високий',
-                            autoShare={'text': 'до 0,4 Мбіт/с · канал ділить з Кам 1, поступається першою'},
+                            autoShare={'text': 'до 0,4 Мбіт/с · поступається першою'},
                             autoRows=[{'key': '1', 'title': 'Авто 1', 'details': '0,1…6 Мбіт/с', 'chosen': False},
-                                      {'key': '2', 'title': 'Авто 2', 'details': '0,1…1,2 Мбіт/с · до 0,4 Мбіт/с · канал ділить з Кам 1, поступається першою', 'chosen': False}],
+                                      {'key': '2', 'title': 'Авто 2', 'details': '0,1…1,2 Мбіт/с · до 0,4 Мбіт/с · поступається першою', 'chosen': False}],
                             presets=[{'key': '2', 'name': 'Мінімум', 'size': '352x288', 'fps': 15, 'bitrateKbps': 100, 'active': False, 'nearest': ''},
                                      {'key': '7', 'name': 'Високий', 'size': '720x576', 'fps': 25, 'bitrateKbps': 4096, 'active': True, 'nearest': ''}])
 Watch = make('Watch', {'graph': 'QVariantMap', 'longGraph': 'QVariantMap', 'history': 'QVariantMap', 'worsening': bool, 'trendText': str})

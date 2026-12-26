@@ -44,6 +44,7 @@ from crsf_runtime import crc8_dvb_s2
 from fc_failsafe import ACTION_PARAMS
 from fc_switches import MAV_PARAM_NAMES
 import fc_advice
+import thread_start
 from msp_runtime import MSP_FC_VARIANT, MspParser, build_request, poll_command
 from json_store import read_json_dict, write_json_atomic
 
@@ -1093,7 +1094,7 @@ class FcLinkRuntime(QObject):
                 result = None
             self._scan_read.emit(device, result)
 
-        self._run(work)
+        self._run(work, lambda: self._scan_read.emit(device, None))
 
     def _apply_scan_read(self, device, result):
         if device == self._scan_reading:
@@ -1166,7 +1167,7 @@ class FcLinkRuntime(QObject):
                     result = None
                 self._detected.emit(device, result)
 
-            self._run(work)
+            self._run(work, lambda: self._detected.emit(device, None))
             return
 
     def _restart(self):
@@ -1179,9 +1180,11 @@ class FcLinkRuntime(QObject):
         device = self._device()
         return self._connections.control_host(device) if device else ""
 
-    def _run(self, work):
+    def _run(self, work, refused):
+        """``refused`` tells the job's usual failure when the PC has no memory for its thread: a search allowed on the
+        ground must not begin later in the air."""
         if self._run_async:
-            threading.Thread(target=work, name="fc-link", daemon=True).start()
+            thread_start.start(threading.Thread(target=work, name="fc-link", daemon=True), refused)
         else:
             work()
 
@@ -1252,7 +1255,14 @@ class FcLinkRuntime(QObject):
                 result = None
             self._detected.emit(device, result)
 
-        self._run(work)
+        def refused():
+            # Nothing was looked at: the flight's one listening search is still due, and at once (_search_due asks
+            # again whether the drone is on the ground).
+            self._may_listen = self._may_listen or listen
+            self._searched_at.pop(device, None)
+            self._detected.emit(device, None)
+
+        self._run(work, refused)
 
     def _detect(self, session, device, ports, try_ports=None, bauds=AUTO_BAUDS, protocol="", listen=True):
         """detect() with the speed changes this camera hung on before left out; what was heard is kept. A camera that
@@ -1431,7 +1441,7 @@ class FcLinkRuntime(QObject):
             _journal(host, action, f"{result} · {round(time.monotonic() - started, 1)} с")
             self._ended.emit(generation)
 
-        self._run(work)
+        self._run(work, lambda: self._ended.emit(generation))
         if link["protocol"] == "MSP" and not self._external:
             self._poll.start()
         self._route_timer.start()

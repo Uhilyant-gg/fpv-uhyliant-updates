@@ -14,7 +14,7 @@ import threading
 import time
 
 import shiboken6
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 
 import camera_journal
 import connection_profiles as cp
@@ -28,7 +28,8 @@ LOCAL_DETAIL_S = 10.0  # the camera ⚙ «Локальна мережа»: this 
 # The path the camera's agent answered on last (camera_agent, owner 2026-12-11 «завжди відновлюватись»): the station's
 # other work (settings, SSH) goes that way while it is this fresh.
 AGENT_PATH_FRESH_S = 3.0
-WG_NETWORK = "10.47.0.0/16"  # wireguard_hub.NETWORK: the group's tunnel addresses
+# wireguard_hub.NETWORK and DIRECT_NET: the group's tunnel addresses and the direct ones (one connection, two hosts)
+WG_NETWORKS = (ipaddress.ip_network("10.47.0.0/16"), ipaddress.ip_network("10.64.0.0/12"))
 # Read the camera on every periodic check (5 s); it never happens in flight, and the
 # SSH session stays open between reads. After a failed login wait a minute.
 INSPECT_EVERY_S = 5.0
@@ -115,6 +116,7 @@ class ConnectionsRuntime(QObject):
     _ipv6Checked = Signal(str, object)
     _publicRead = Signal(object)
     _pcV6Read = Signal()
+    _adaptersRead = Signal(object)
 
     def __init__(
         self,
@@ -174,6 +176,7 @@ class ConnectionsRuntime(QObject):
         self._pc_v6_busy = False
         self._pc_v6_worker = None
         self._pcV6Read.connect(self._watch_pc_ipv6)
+        self._adaptersRead.connect(self._adapters_came)
         # Pushed video passes through the station on its way to the player (see rtp_relay).
         self._relay_factory = relay
         self._relays: dict[str, object] = {}
@@ -217,6 +220,8 @@ class ConnectionsRuntime(QObject):
         self._window_timer = QTimer(self)  # says «offline» the moment the window passes
         self._window_timer.setSingleShot(True)
         self._window_timer.setInterval(int(PRESENCE_WINDOW_S * 1000) + 100)
+        # Qt lets an ordinary timer come 5 % early (Linux): still «checking» then, and nothing says «offline» later.
+        self._window_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._window_timer.timeout.connect(self.changed.emit)
         self._restart_told: dict[str, str] = {}
         self._restart_timer = QTimer(self)  # while a camera is «restarting»: its end is told at once
@@ -236,6 +241,7 @@ class ConnectionsRuntime(QObject):
         self._auto_store = link_auto.AutoStore.beside(store)
         self._adapters: list = []
         self._adapters_at = None
+        self._adapters_busy = False
         # The camera ⚙: the order «Авто» tries the kinds in and the kinds it may take («Дозволено»), per camera.
         self._link_prefs = link_auto.LinkPrefs.beside(store)
         self._auto_state: dict[str, link_auto.AutoState] = {}
@@ -547,7 +553,7 @@ class ConnectionsRuntime(QObject):
             address = ipaddress.ip_address(str(host or "").split("%", 1)[0])
         except ValueError:
             return 0
-        tunnel = address.version == 4 and address in ipaddress.ip_network(WG_NETWORK)
+        tunnel = address.version == 4 and any(address in network for network in WG_NETWORKS)
         if selected == "cloud":
             return port if tunnel and self._wg(device_id) else 0
         if selected == "starlink":
@@ -605,6 +611,14 @@ class ConnectionsRuntime(QObject):
         self._public_at = -1e9
         self._urgent.update(self._statuses)
         self.refresh()
+
+    @Slot(str)
+    def wgWayChanged(self, device_id):
+        """«Через WireGuard» of this camera goes through its other host now (direct ↔ the group's hub): it is looked at
+        there at once and its video is pointed at this station's address on that network."""
+        if device_id in self._statuses:
+            self._urgent.add(device_id)
+            self.refresh()
 
     @Slot(str, str, result=bool)
     def select(self, device_id, kind):
@@ -996,14 +1010,16 @@ class ConnectionsRuntime(QObject):
         if not camera or ":" in str(camera):
             return {"pcAddress": "", "sameSubnet": None}
         now = self._clock()
-        if self._adapters_at is None or now - self._adapters_at > LOCAL_DETAIL_S:
+        if not self._adapters_busy and (self._adapters_at is None or now - self._adapters_at > LOCAL_DETAIL_S):
             self._adapters_at = now
-            try:
-                import pc_network
-
-                self._adapters = pc_network.read_adapters()
-            except Exception:  # noqa: BLE001 - shown as unknown
-                self._adapters = []
+            if self._run_async:
+                # Never on the screen's thread: on a busy PC Windows answers late (pc_adapters). Until then the last list.
+                self._adapters_busy = True
+                threading.Thread(
+                    target=lambda: self._tell("_adaptersRead", self._read_adapters()), name="pc-adapters", daemon=True
+                ).start()
+            else:
+                self._adapters = self._read_adapters()
         try:
             ip = ipaddress.ip_address(camera)
         except ValueError:
@@ -1018,6 +1034,21 @@ class ConnectionsRuntime(QObject):
             "pcAddress": self._lan_for(camera) if self._adapters else "",
             "sameSubnet": False if self._adapters else None,
         }
+
+    @staticmethod
+    def _read_adapters() -> list:
+        try:
+            import pc_network
+
+            return pc_network.read_adapters()
+        except Exception:  # noqa: BLE001 - shown as unknown
+            return []
+
+    def _adapters_came(self, adapters):
+        self._adapters_busy = False
+        if adapters != self._adapters:
+            self._adapters = adapters
+            self.changed.emit()
 
     @Slot(str, str)
     def recheckKind(self, device_id, kind):
@@ -1212,7 +1243,9 @@ class ConnectionsRuntime(QObject):
         if kind in cp.ADDRESS_TYPES:
             return self._addresses.get(device_id, {}).get(kind, "")
         if kind == "cloud" and self._wg(device_id):
-            return self._wireguard.address_of(device_id)
+            # direct while the camera answers there, else its place on the group's hub (wireguard_hub.way_of)
+            host = getattr(self._wireguard, "camera_host", None)
+            return host(device_id) if callable(host) else self._wireguard.address_of(device_id)
         return ""
 
     def _wg_hint(self) -> str:
@@ -1722,7 +1755,10 @@ class ConnectionsRuntime(QObject):
             # A public address not read again yet after the PC changed network is never written (_apply_public).
             return ("" if self._public_busy else addresses.get("static")), self._external_port(port)
         if self._selected.get(device_id) == "cloud":
-            return (self._wireguard.own_address() if self._wg(device_id) else ""), port
+            if not self._wg(device_id):
+                return "", port
+            own = getattr(self._wireguard, "own_address_for", None)  # this station's address on the camera's network
+            return (own(device_id) if callable(own) else self._wireguard.own_address()), port
         if self._selected.get(device_id) == "starlink":
             return self._pc_ipv6(), port
         camera = self._host(device_id, "local")

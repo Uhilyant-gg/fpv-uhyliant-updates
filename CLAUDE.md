@@ -43,12 +43,14 @@ notes file of the task (index below), never all of them.
 
 ## Working economically
 
+- These rules and the project's skills win over general plugin skills (Superpowers: brainstorming, plans, worktrees, finishing a branch):
+  what is decided is not brainstormed again, a small change needs no written plan. Its `systematic-debugging` is welcome.
 - A new big topic = a new session. Small remarks are gathered into one session per area (3–5 remarks or «запускай»).
 - Texts and looks on a cheaper model; the strongest one for network, firmware and work on the drone.
 - No multi-agent workflows unless the owner asks for an audit. The one reviewer before a merge is not a workflow.
 - A side session reports once, at the end.
 - **After the third compaction a session hands over**: a short text (done, left, decisions, branches and pull requests, what was not checked) and a
-  new session goes on from it. The coordinator starts afresh after every release.
+  new session goes on from it (the start hook counts and reminds). The coordinator starts afresh after every release.
 - `docs/STATE.md` stays one page: what is finished leaves it, details go to the notes.
 
 ## Notes (`docs/notes/`; read only the one the task touches)

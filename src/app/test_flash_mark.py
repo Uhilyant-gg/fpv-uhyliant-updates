@@ -8,6 +8,7 @@ import json
 import pytest
 from PySide6.QtCore import QCoreApplication, QObject, Signal
 
+import camera_copies
 import camera_identity
 import camera_prepare
 import camera_refind
@@ -414,7 +415,7 @@ def test_network_reflash_sends_the_firmware_wipes_and_notes_the_flash(tmp_path):
         run_async=False,
         sleep=lambda s: None,
     )
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     assert camera.files[PACKAGE] == firmware.read_bytes(), "the whole package, as OpenIPC's split layout needs"
     upgrade = next(c for c in camera.ran if "sysupgrade" in c)
     assert f"--archive={PACKAGE}" in upgrade and " -n" in upgrade and " -z" in upgrade and "--kernel" not in upgrade
@@ -451,7 +452,7 @@ def test_network_reflash_says_why_the_camera_refused(tmp_path):
         run_async=False,
         sleep=lambda s: None,
     )
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and "Nothing was written" in state["text"] and ESC not in state["text"]
     assert not marks.pending_for("c1") and again == []
@@ -480,7 +481,7 @@ def test_network_reflash_that_ends_while_the_camera_answers_did_not_flash(tmp_pa
         sleep=sleep,
         clock=lambda: now[0],
     )
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and "majestic restarted its video" in state["text"]
     assert now[0] < 60, "said within a minute, not after five"
@@ -490,11 +491,11 @@ def test_network_reflash_refuses_while_armed_and_other_chips(tmp_path):
     marks = registry(tmp_path)
     items = [{"id": "c1", "host": "192.168.1.10", "deviceGroup": "01", "openipcIdentity": {"platform": "gk7205v300"}}]
     reflash = CameraReflash(Devices(items), Passwords(), Camera().shell, None, marks, run_async=False)
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     assert reflash.stateFor("c1")["adapter"] is True
     items[0]["openipcIdentity"] = {}
     reflash = CameraReflash(Devices(items), Passwords(), Camera().shell, None, marks, armed=lambda: True)
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     assert reflash.stateFor("c1")["state"] == "failed" and not marks.pending_for("c1")
 
 
@@ -505,7 +506,7 @@ def test_network_reflash_asks_the_camera_its_chip_and_never_assumes_one(tmp_path
         camera.soc = soc
         reflash, marks = make_reflash(tmp_path, camera)
         reflash._devices.items[0]["openipcIdentity"] = {"platform": known} if known else {}
-        reflash.start("c1")
+        reflash.start("c1", ground=True)
         wrote = bool(camera.files) or any("sysupgrade --" in c or "fw_setenv" in c for c in camera.ran)
         return reflash.stateFor("c1"), wrote, marks.pending_for("c1", [MAC])
 
@@ -643,7 +644,7 @@ def test_network_reflash_writes_a_token_and_keeps_the_mac_in_u_boot(tmp_path):
         run_async=False,
         sleep=lambda s: None,
     )
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     token = camera.env.get(camera_refind.VAR, "")
     pending = marks.pending_for("c1")
     assert len(token) == 16 and pending["token"] == token and pending["host"] == "192.168.1.10"
@@ -871,6 +872,29 @@ OLD_RELEASE = "NAME=Uhiles\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION=0.0.1-old\n"
 OLD_LABEL = firmware_pin.update_for(OLD_RELEASE)["label"]
 
 
+def test_a_trial_build_is_older_than_the_release_of_its_number(monkeypatch):
+    ours = "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION={}\n"
+
+    def look(pin, camera):
+        monkeypatch.setattr(firmware_pin, "OWN", {"ssc30kq": {"version": pin}})
+        text = ours.format(camera)
+        return bool(firmware_pin.update_for(text)), bool(firmware_pin.newer_for(text))
+
+    assert look("2.1.54", "2.1.54-rc1") == (True, False), "a camera left on the trial build is offered the release"
+    assert look("2.1.54-rc10", "2.1.54-rc9") == (True, False)
+    assert look("2.1.54-rc1", "2.1.53") == (True, False)
+    assert look("2.1.54-rc1", "2.1.54-rc1") == (False, False), "the pinned one itself"
+    assert look("2.1.54-rc1", "2.1.54") == (False, True), "the release on the camera: «оновіть станцію»"
+    assert look("2.1.53", "2.1.54-rc1") == (False, True)
+    monkeypatch.setattr(firmware_pin, "OWN", {"ssc30kq": {"version": "2.1.54"}})
+    assert firmware_pin.update_for(ours.format("2.1.54-rc1"))["label"] == "Uhiles v2.1.54"
+    monkeypatch.setattr(firmware_pin, "OWN", {"ssc30kq": {"version": "2.1.53"}})
+    assert firmware_pin.newer_for(ours.format("2.1.54-rc1"))["label"] == "Uhiles v2.1.54-rc1"
+    monkeypatch.setattr(firmware_pin, "OWN", {"ssc30kq": {"version": "2.1.54-rc2"}})
+    assert firmware_pin.update_for(ours.format("2.1.54-rc1"))["label"] == "Uhiles v2.1.54-rc2"
+    assert camera_copies.short("2.1.54-rc1") == "v2.1.54-rc1" and camera_copies.short("0.2.0-a1261e7") == "v0.2.0"
+
+
 def test_update_for_finds_only_an_older_build_of_the_same_family(monkeypatch):
     monkeypatch.setitem(firmware_pin.OWN, "ssc30kq", dict(firmware_pin.OWN["ssc30kq"], version="0.2.1-bbbbbbb"))
     ours = "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION={}\n"
@@ -964,7 +988,7 @@ def make_reflash(tmp_path, camera):
 def test_an_update_keeps_the_cameras_settings(tmp_path):
     camera = Camera(release=OLD_RELEASE)
     reflash, marks = make_reflash(tmp_path, camera)
-    reflash.start("c1", True)
+    reflash.start("c1", True, ground=True)
     upgrades = [c for c in camera.ran if "sysupgrade --archive" in c]
     assert len(upgrades) == 1 and " -n" not in upgrades[0], "keys, host key, id, mark stay on the camera"
     assert not camera.flashing, "not noted as a wipe"
@@ -977,7 +1001,7 @@ def test_an_update_whose_settings_do_not_fit_wipes_once(tmp_path):
         None if any(" -n " in c for c in camera.ran if "sysupgrade --archive" in c) else NO_ROOM
     )
     reflash, _ = make_reflash(tmp_path, camera)
-    reflash.start("c1", True)
+    reflash.start("c1", True, ground=True)
     upgrades = [c for c in camera.ran if "sysupgrade --archive" in c]
     assert len(upgrades) == 2 and " -n" not in upgrades[0] and " -n " in upgrades[1]
     assert camera.flashing and reflash.stateFor("c1")["state"] == "done"
@@ -986,7 +1010,7 @@ def test_an_update_whose_settings_do_not_fit_wipes_once(tmp_path):
 def test_an_update_refused_for_another_reason_is_not_retried(tmp_path):
     camera = Camera(release=OLD_RELEASE, upgrade_log="sysupgrade: error: firmware archive not found")
     reflash, marks = make_reflash(tmp_path, camera)
-    reflash.start("c1", True)
+    reflash.start("c1", True, ground=True)
     assert len([c for c in camera.ran if "sysupgrade --archive" in c]) == 1
     assert reflash.stateFor("c1")["state"] == "failed" and marks.pending_for("c1", [MAC]) == {}
 
@@ -1049,7 +1073,7 @@ def test_an_older_sysupgrade_gets_the_kernel_and_the_file_system_apart(tmp_path)
     marks = registry(tmp_path)
     camera = OldCamera()
     reflash = _reflash(tmp_path, camera, marks)
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     assert camera.files[camera_reflash.KERNEL_FILE] == b"K" * 1000
     assert camera.files[camera_reflash.ROOTFS_FILE] == b"R" * 2000
     assert PACKAGE not in camera.files
@@ -1062,7 +1086,7 @@ def test_an_older_sysupgrade_camera_too_small_for_uhiles_is_not_touched(tmp_path
     marks = registry(tmp_path)
     camera = OldCamera(kernel=512)
     reflash = _reflash(tmp_path, camera, marks)
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and state["text"] == camera_reflash.TEXT["no-fit"]
     assert not camera.files and not any("sysupgrade --" in c for c in camera.ran)
@@ -1097,7 +1121,7 @@ def test_an_older_sysupgrade_that_aborts_and_reboots_did_not_flash(tmp_path):
         return session
 
     reflash._shell = shell
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and "Aborting" in state["text"]
     assert not marks.pending_for("c1")

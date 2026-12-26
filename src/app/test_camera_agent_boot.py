@@ -452,7 +452,7 @@ class _Later:
 
     def __init__(self, agent, shell):
         self.agent, self.shell, self.works = agent, shell, []
-        agent._run = self.works.append
+        agent._run = lambda work, _refused: self.works.append(work)
 
     def login(self, host="10.1.1.2"):
         """The login of the oldest work ends now: the rest of it runs."""

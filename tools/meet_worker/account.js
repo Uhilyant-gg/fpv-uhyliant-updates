@@ -12,10 +12,10 @@
 //   (plan step 1, 2026-12-21: an account exists only with a confirmed address, so no session without one)
 // POST /v1/account/login     {email, authKey}                 → {session, version} | 403 auth
 // POST /v1/account/password  Bearer; {salt, authKey, current, keep?} → {session, groups?} | 403 current | auth
-//   (every other session ends. current: the key of the password until now; a station of the API before does not send
-//   it: then the owner gets a letter and the account cannot be deleted for a day. keep: «Вийти на всіх інших ПК» — the
-//   account's other stations leave every group first, all but this one (its node in the group, "" none); groups: the
-//   groups they left, group.js othersOff)
+//   (every other session ends. current: the key of the password until now, always needed, whatever the caller's API; a
+//   station of the API before does not send it and is told 426 «update»: «Забули пароль?» works there. keep: «Вийти на
+//   всіх інших ПК» — the account's other stations leave every group first, all but this one (its node in the group, ""
+//   none); groups: the groups they left, group.js othersOff)
 // POST /v1/account/forgot    {email}                          → {ok}  (the same for an unknown e-mail) | 501
 // POST /v1/account/reset     {email, code, salt, authKey, keep?} → {session, version, groups?}  (the data stays; keep:
 //   as above, a station of the API before does not send it and no station leaves a group)
@@ -160,7 +160,7 @@ export class Account extends DurableObject {
     const token = hex(random(32));
     const now = await this.now();
     account.sessions = (account.sessions || []).filter((s) => s.until > now).slice(-(SESSIONS - 1));
-    account.sessions.push({ th: await sha256hex(token), until: now + SESSION_S });
+    account.sessions.push({ th: await sha256hex(token), until: now + SESSION_S, at: now });
     return token;
   }
 
@@ -226,6 +226,16 @@ export class Account extends DurableObject {
     return account ? account.email : null;
   }
 
+  // … with how many seconds ago the password was typed for this session (-1: not known; group.js: a PC that lost its
+  // own secret says a new one only right after the password).
+  async whoSince(token) {
+    const { account } = await this.alone(() => this.signedIn(token));
+    if (!account) return null;
+    const th = await sha256hex(token);
+    const session = (account.sessions || []).find((s) => same(s.th, th));
+    return { email: account.email, age: session && session.at ? (await this.now()) - session.at : -1 };
+  }
+
   // Is this the key of the account's password? null when it is, else the refusal (10 wrong ones an hour).
   async wrongKey(account, authKey) {
     if ((await this.recent("confirm", HOUR)).length >= 10) return fail("too many", 429);
@@ -234,8 +244,8 @@ export class Account extends DurableObject {
     return fail("auth", 403);
   }
 
-  // The password once more before the account is deleted (group.js deleteAccount). A password set without the one before
-  // it (a station of the API before) does not delete the account for a day: its owner has got a letter meanwhile.
+  // The password once more before the account is deleted (group.js deleteAccount). «unproven»: only in records from
+  // before every new password needed the current one; such an account is not deleted for a day after that change.
   async confirm(token, authKey) {
     return this.alone(async () => {
       const { account, ...refused } = await this.signedIn(token);
@@ -252,13 +262,14 @@ export class Account extends DurableObject {
     return this.alone(() => this.ctx.storage.deleteAll());
   }
 
-  // May this session set a new password: the refusal or {ok, email}. old: the station is of the API before.
-  async mayChange(token, body, old) {
+  // May this session set a new password: the refusal or {ok}. Always with the current one; without it there is only the
+  // letter's code (reset).
+  async mayChange(token, body) {
     return this.alone(async () => {
       const { account, ...refused } = await this.signedIn(token);
       if (!account) return refused;
       if (!credentials(body)) return fail("bad request", 400);
-      if (body.current === undefined) return old && body.keep === undefined ? answer({ ok: true }) : fail("current", 403);
+      if (body.current === undefined) return fail("current", 403);
       return (await this.wrongKey(account, body.current)) || answer({ ok: true });
     });
   }
@@ -268,16 +279,14 @@ export class Account extends DurableObject {
     return this.alone(async () => {
       const { account, ...refused } = await this.signedIn(token);
       if (!account) return refused;
-      const proven = body.current !== undefined;
-      const wrong = proven ? await this.wrongKey(account, body.current) : null;
+      const wrong = await this.wrongKey(account, body.current);
       if (wrong) return wrong;
       await this.setPassword(account, body);
-      if (proven) delete account.unproven;
-      else account.unproven = await this.now();
+      delete account.unproven;
       account.sessions = [];
       const next = await this.session(account);
       await this.ctx.storage.put("a", account);
-      return answer({ session: next, tell: proven ? "" : account.email });
+      return answer({ session: next });
     });
   }
 
@@ -384,6 +393,12 @@ export async function sessionEmail(request, env) {
   return match ? object(env, match[1]).whoami(match[2]) : null;
 }
 
+// {email, age: seconds since the password was typed for this session, -1 not known} or null.
+export async function sessionSince(request, env) {
+  const match = (request.headers.get("authorization") || "").match(BEARER);
+  return match ? object(env, match[1]).whoSince(match[2]) : null;
+}
+
 // True when this network (limits.js) made more than `limit` requests of `kind` this hour.
 export async function limited(env, net, kind, limit) {
   return !(await object(env, "ip:" + net).hit(kind, limit, HOUR));
@@ -410,11 +425,6 @@ const LETTER = {
     subject: "FPV Uhyliant: код для вашого акаунта",
     text: "Код для вашого акаунта FPV Uhyliant: CODE\n\nВведіть його на станції. Код діє 30 хвилин.\n" +
       "Якщо ви не створювали акаунт FPV Uhyliant, просто не зважайте на цей лист.",
-  },
-  changed: {
-    subject: "FPV Uhyliant: пароль вашого акаунта змінено",
-    text: "Пароль вашого акаунта FPV Uhyliant щойно змінено.\n\nЯкщо це були ви, нічого робити не треба.\n" +
-      "Якщо ні: на своїй станції відкрийте «Акаунт» → «Забули пароль?» і задайте новий пароль. Код прийде на цю пошту.",
   },
   deleted: {
     subject: "FPV Uhyliant: ваш акаунт видалено",
@@ -457,7 +467,7 @@ export async function tellDevelopers(env, subject, text) {
   return true;
 }
 
-// Tells the account's owner what was done with it (LETTER changed, deleted). Never stops what was done.
+// Tells the account's owner what was done with it (LETTER deleted). Never stops what was done.
 export async function tellOwner(env, email, kind) {
   if (!email || !env.BREVO_API_KEY || !env.MAIL_FROM) return;
   try {
@@ -499,9 +509,11 @@ const PER_ADDRESS = { salt: 120, signup: 10, register: 20, login: 60, forgot: 10
 // The station's API version (header X-Uh-Api; none = 1). null when it is served.
 const apiOf = (request) => Number(request.headers.get("x-uh-api") ?? 1);
 
+const update = () => json({ error: "update", api: API }, 426);
+
 function tooOld(request) {
   const api = apiOf(request);
-  return !Number.isInteger(api) || api < API - 1 ? json({ error: "update", api: API }, 426) : null;
+  return !Number.isInteger(api) || api < API - 1 ? update() : null;
 }
 
 export async function accountRequest(request, env, url, net) {
@@ -530,13 +542,14 @@ export async function accountRequest(request, env, url, net) {
     const match = (request.headers.get("authorization") || "").match(/^Bearer ([0-9a-f]{32})\.([0-9a-f]{64})$/);
     if (!match) return json({ error: "session" }, 401);
     const account = object(env, match[1]);
-    const may = await account.mayChange(match[2], body, apiOf(request) < 3);
+    const may = await account.mayChange(match[2], body);
+    // Refused all the same; a station of the API before only has other words for it («Оновіть станцію»).
+    if (may.body.error === "current" && apiOf(request) < 3) return update();
     if (may.status !== 200) return json(may.body, may.status);
     // First the other stations off the groups, then the password: a station never keeps its place without the account.
     const groups = typeof body.keep === "string" ? await othersOff(env, match[1], body.keep) : undefined;
     const result = await account.password(match[2], body);
-    const { tell, ...said } = result.body;
-    if (tell) await tellOwner(env, tell, "changed");
+    const said = result.body;
     if (said.session) Object.assign(said, { session: match[1] + "." + said.session, groups });
     return json(said, result.status);
   }

@@ -11,9 +11,9 @@ Owner decisions (the plan for the flight screen's stream rows):
 3. «Авто 1» / «Авто 2» go to the camera with their limits (amin / amax, a firmware that takes them); its device's
    frames stay (smooth before sharp, it is often a thermal camera); on a weak link first less bitrate, then a smaller
    picture, then 5 frames/s (firmware up to 2.1.50: a pause). A change of the station's set reaches camera 2 at once.
-4. The channel is shared by the camera's agent alone (uhagent.c th_split): the camera on the full screen comes first, the
-   one in the small window gets less and gives way first (owner 2026-12-24). The station only says which one is big
-   (``setBig``, with every status request, kept nowhere) and shows the figures the camera reports; it computes no share.
+4. Each camera keeps the limits of the «Авто» it is on (owner 2026-12-25). What a weak link cannot carry the camera in the
+   small window gives first (owner 2026-12-24); the camera's agent does it (uhagent.c mc_second). The station only says
+   which one is big (``setBig``, with every status request, kept nowhere) and shows the figures the camera reports.
 
 A firmware with an older ladder or without one gets the nearest of its own steps (camera_pip.wire); a firmware
 without «Авто»'s limits keeps its own tuning; the menu says so.
@@ -105,7 +105,7 @@ def size_text(w: int, h: int) -> str:
 
 
 class SecondPresets(QObject):
-    """«secondPresets»: camera 2's row on the flight bar — its presets, its «Авто», the link's share."""
+    """«secondPresets»: camera 2's row on the flight bar — its presets, its «Авто»."""
 
     changed = Signal()
 
@@ -209,7 +209,7 @@ class SecondPresets(QObject):
 
     @Property("QVariantList", notify=changed)
     def autoRows(self):
-        """Its menu's «Авто 1» and «Авто 2» rows: {key, title, details, chosen}; the chosen one says its share."""
+        """Its menu's «Авто 1» and «Авто 2» rows: {key, title, details, chosen}; the chosen one says what it gives now."""
         mode, out = self._mode(), []
         for m, key in ((1, AUTO_KEY), (2, AUTO2_KEY)):
             limits = self._limits(m)
@@ -246,7 +246,7 @@ class SecondPresets(QObject):
 
     @Property("QVariantMap", notify=changed)
     def autoShare(self):
-        """{kbps, paused, text}: what «Авто» of camera 2 gets of the channel now, as the camera itself says it."""
+        """{kbps, paused, text}: what «Авто» of camera 2 gives now, as the camera itself says it."""
         w, h, fps, scale = self._source()
         top = stream_params(AUTO_KEY, w, h, fps, scale)["kbps"]
         if self.limitsTaken:
@@ -262,9 +262,9 @@ class SecondPresets(QObject):
             return {"kbps": 0, "paused": True, "text": f"пауза{why}"}
         kbps = now.get("bitrateKbps") or 0
         if not kbps:
-            return {"kbps": top, "paused": False, "text": f"до {vp.mbps(top)} Мбіт/с · канал ділить з Кам 1, {who}"}
+            return {"kbps": top, "paused": False, "text": f"до {vp.mbps(top)} Мбіт/с · {who}"}
         if kbps <= CRAWL_KBPS:
-            return {"kbps": kbps, "paused": False, "text": f"мінімум, 5 к/с — каналу замало, {who}"}
+            return {"kbps": kbps, "paused": False, "text": "мінімум, 5 к/с — каналу замало"}
         return {"kbps": kbps, "paused": False, "text": f"зараз {vp.mbps(kbps)} Мбіт/с · {who}"}
 
     @Slot(bool)

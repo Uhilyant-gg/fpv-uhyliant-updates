@@ -145,6 +145,9 @@ class CameraPasswords(QObject):
         # The station's SSH key (station_ssh_key) for cameras with our firmware, set by main: first for a camera known
         # to run ours, last for the others (one extra login try only when nothing else worked).
         self.ssh_key = None
+        # This PC's own key (station_ssh_key.PC_KEY_NAME): what a camera with station lists holds under this station's
+        # name. Tried first; the account's key after it (a camera not written yet, or one of the account's own).
+        self.pc_key = None
         # Set by main: in a group, the group's server gives a camera (device id) or every camera ('') a new password
         # (group_runtime.rotate_camera_password; blocking, called from a worker thread). None outside a group.
         self.group_rotate = None
@@ -413,10 +416,21 @@ class CameraPasswords(QObject):
         """The camera takes the station's key only (Uhiles): no password is ever tried on it."""
         return self._runs_ours(str(device_id or ""))
 
-    def key_logins(self) -> list:
-        """The station's key as the only login ([] without it)."""
+    def _listed(self, device_id) -> bool:
+        """This camera holds the group's station lists, so it knows this PC by its own key."""
+        items = getattr(self._devices, "items", None) or []
+        item = next((x for x in items if x.get("id") == device_id), {}) if device_id else {}
+        prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
+        return (prepared.get("peers") or {}).get("state") in ("ok", "same")
+
+    def key_logins(self, device_id="") -> list:
+        """The station's keys as the only logins ([] without them), the one this camera is known to take first: each
+        refused one costs the single-core camera a whole SSH handshake. This PC's own key goes first only on a camera
+        with station lists (it may have dropped the account's); any other knows the account's."""
         key = self._key()
-        return ([("root", key)] if key else []) + self._old_logins()
+        own = self.pc_key.login() if self.pc_key is not None else None
+        order = [own, key] if self._listed(device_id) else [key, own]
+        return [("root", k) for k in order if k] + self._old_logins()
 
     def _old_logins(self) -> list:
         old = getattr(self.ssh_key, "old_logins", None)
@@ -428,7 +442,7 @@ class CameraPasswords(QObject):
         Uhiles to Uhiles keeps its keys): the station's key only."""
         device_id = str(device_id or "")
         if key_only:
-            return self.key_logins()
+            return self.key_logins(device_id)
         out = self.own(device_id)
         return self._with_key(device_id, out + [tuple(x) for x in self._fallback() if tuple(x) not in out])
 
@@ -441,22 +455,24 @@ class CameraPasswords(QObject):
         single-core camera a whole SSH handshake). Other cameras: their passwords, the key last."""
         key = self._key()
         if self._runs_ours(device_id):
-            return self.key_logins()
+            return self.key_logins(device_id)
         return [*out, *([("root", key)] if key else []), *self._old_logins()]
 
     def has_own(self, device_id) -> bool:
         return valid(self._camera(device_id).get("on"))
 
-    def first_login(self, host):
-        """One login for the tools that log in once. Our firmware: the station's key, or None without it."""
+    def shell_logins(self, host) -> list:
+        """The logins of the tools that open one shell (the controls, the flight controller's link, the dish): our
+        firmware: every key of the station's, the likeliest first ([] without any); other cameras: one login."""
         device_id = self.device_for(host)
         if self._runs_ours(device_id):
-            key = self._key()
-            return ("root", key) if key else None
-        own = self.own(device_id)
-        if own:
-            return own[0]
-        return ([tuple(x) for x in self._fallback() if x and x[1]] + [(USER, "")])[0]
+            return camera_setup.key_taken_first(host, self.key_logins(device_id))
+        out = self.own(device_id) or [tuple(x) for x in self._fallback() if x and x[1]] or [(USER, "")]
+        return out[:1]
+
+    def first_login(self, host):
+        """The first of them, or None (our firmware without the station's key)."""
+        return next(iter(self.shell_logins(host)), None)
 
     # --- copies (station_backup, 🔒 part only) ------------------------------------------------------------
     def export(self) -> dict:

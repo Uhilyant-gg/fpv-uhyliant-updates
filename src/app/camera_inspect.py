@@ -203,8 +203,12 @@ class InspectorPool:
         return self._login_and_read(host)
 
     def _login_and_read(self, host: str) -> dict:
+        with cs.key_round():
+            return self._first_that_opens(host, cs.key_taken_first(host, self._credentials(host)))
+
+    def _first_that_opens(self, host: str, logins) -> dict:
         last = "no-access"
-        for username, password in self._credentials(host):
+        for username, password in logins:
             if not password:
                 continue
             shell = self._shell(host, username, password)

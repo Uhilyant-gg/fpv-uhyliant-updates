@@ -186,6 +186,32 @@ jobs:
       - name: Run tooling unit tests (this shard's files)
         working-directory: tools
         run: python -m pytest -v -p no:cacheprovider -p ci_pytest .
+      - name: Which camera firmware the station is tested against (tools/ci/firmware_ref.txt)
+        if: ${{ matrix.shard == 1 }}
+        id: firmware
+        shell: bash
+        run: echo "ref=$(tr -d ' \r\n' < tools/ci/firmware_ref.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: ${{ matrix.shard == 1 }}
+        with:
+          repository: Uhilyant-gg/fpv-uhyliant-firmware
+          ref: ${{ steps.firmware.outputs.ref }}
+          path: firmware-under-test
+          persist-credentials: false
+      - name: The station's list on a camera - its own code, the camera's real scripts, the real cloud service (sh, then BusyBox)
+        if: ${{ matrix.shard == 1 }}
+        working-directory: src/app
+        shell: bash
+        env:
+          UH_FIRMWARE_DIR: ${{ github.workspace }}/firmware-under-test
+          UH_SHARD: ''
+        run: |
+          set -euo pipefail
+          python -m pytest -v -p no:cacheprovider -p no_skip test_camera_list_real.py
+          sudo apt-get install -y -qq busybox
+          mkdir -p /tmp/bb
+          for a in $(busybox --list); do [ "$a" = curl ] || ln -sf "$(command -v busybox)" "/tmp/bb/$a"; done
+          PATH=/tmp/bb:$PATH UHWG_SH="busybox sh" python -m pytest -v -p no:cacheprovider -p no_skip test_camera_list_real.py
       - name: Run launcher and updater boundary tests (every test file directly in src/; Windows runs the same)
         if: ${{ matrix.shard == 1 }}
         working-directory: src
@@ -365,6 +391,11 @@ jobs:
           echo "::add-mask::$pw"
           curl -s -X POST --data-binary "налаштувати $pw" "http://$VCAM_HOST:8099/vcam/cmd"
           UH_TEST_CAMERA_PASSWORD="$pw" python test_day/collect.py --label ci-vcam --host "$VCAM_HOST" --seconds 5 --no-pc --out "$RUNNER_TEMP/test-day"
+      - name: The trial station's test mode with a camera (windows only, nothing with motors on)
+        if: ${{ matrix.part == 'service' }}
+        working-directory: tools
+        env: {PYTHONPATH: "${{ github.workspace }}/tools/ci"}
+        run: python -m pytest -v -s -p no:cacheprovider -p no_skip virtual_camera/test_trial_camera.py
       - name: Virtual camera log
         if: always()
         run: |
@@ -569,7 +600,9 @@ jobs:
     # when the light job (release files and notes) or every job of the full matrix is green. windows-full-suite is skipped on PRs.
     name: ${{ github.event.pull_request.draft && 'draft-check' || (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && 'verify' || 'branch-check' }}
     needs: [changes, release-light, linux-tests, virtual-camera-net, virtual-camera-e2e, virtual-camera-drones, virtual-camera-chaos, windows-pairing-secret-store, windows-full-suite]
-    if: ${{ always() }}
+    # Always, even when a job before it was cancelled: a required check that is skipped counts as passed. Only a draft's run
+    # that «Ready for review» or a new commit has replaced ends without a word (it was a false alarm for every such one).
+    if: ${{ always() && !(cancelled() && github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions: {contents: read, actions: read, pull-requests: read}

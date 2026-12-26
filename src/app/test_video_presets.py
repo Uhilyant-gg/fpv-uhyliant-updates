@@ -244,6 +244,23 @@ def test_key_1_turns_auto_on_on_the_camera(tmp_path):
     assert rt.choose("5") and not rt.auto and agent.want == {"number": 5}, "the pilot's key wins over Auto"
 
 
+def test_both_cameras_losses_tell_the_link(tmp_path):
+    """Third review of PR 965: with camera 2 on the full screen camera 1 sends about 15 packets a second, and an overload
+    was seen late. Each camera's loss weighs by its packets."""
+    assert vp.link_loss(0, 15, 10, 285) == 9.5, "seen at once, though none of camera 1's few packets was lost"
+    assert vp.link_loss(6.2, 15, 0, 285) == 0.3, "one of camera 1's few is not an overload"
+    assert vp.link_loss(5, 400, 5, 10) == 5
+    assert vp.link_loss(5, 400, 0, 0) == 5 and vp.link_loss(None, 0, None, 0) == 0, "one camera: its own"
+    rt, agent, _ = make(tmp_path)
+    rt.choose("1")
+    rt.observe({"lossPct": 0, "linkLossPct": 9.5, "jitterMs": 2, "latencyMs": 20, "lost": False, "kbps": 120})
+    assert agent.report["lossPct"] == 9.5, "the camera is told the link's loss"
+    agent.answer(bitrateKbps=100, fps=15, reason=2, why=2, trend="down")
+    assert rt.autoStateFor(0)["reason"] == "втрати 9.5%"
+    rt.observe({"lossPct": 3, "jitterMs": 2, "latencyMs": 20, "lost": False})
+    assert agent.report["lossPct"] == 3
+
+
 def test_auto_on_the_camera_says_why_with_no_video_no_figures_and_heat(tmp_path):
     """«Авто» on the camera (owner 2026-12-15): the station only shows what the camera chose and why: video lost or
     figures gone = the camera steps down by itself (uhagent.c AU_QUIET_WAIT), the heat easing named too."""

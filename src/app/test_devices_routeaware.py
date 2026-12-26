@@ -186,17 +186,13 @@ class Tests(unittest.TestCase):
         self.assertIn("впишіть її адресу вручну", d._scan_note)
 
     def test_this_pcs_networks_come_with_their_real_mask(self):
-        import socket
-        from types import SimpleNamespace as NS
+        import pc_adapters
 
-        import psutil
-
-        stats = {"Ethernet": NS(isup=True), "Старий": NS(isup=False)}
-        addrs = {
-            "Ethernet": [NS(family=socket.AF_INET, address="10.1.2.3", netmask="255.255.252.0")],
-            "Старий": [NS(family=socket.AF_INET, address="192.168.9.9", netmask="255.255.255.0")],
-        }
-        with patch.object(psutil, "net_if_stats", lambda: stats), patch.object(psutil, "net_if_addrs", lambda: addrs):
+        adapters = [
+            pc_adapters.Adapter("Ethernet", True, 1000, (("10.1.2.3", "255.255.252.0"),)),
+            pc_adapters.Adapter("Старий", False, 0, (("192.168.9.9", "255.255.255.0"),)),
+        ]
+        with patch.object(pc_adapters, "read", lambda: adapters):
             self.assertEqual(self.orig(), [{"name": "10.1.2.3", "address": "10.1.2.3", "network": "10.1.0.0/22"}])
 
     def test_manual_result_for_unrequested_host_fails_closed(self):

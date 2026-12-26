@@ -40,6 +40,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
+import camera_copies
 import camera_refind
 import update_timing
 
@@ -49,9 +50,10 @@ STEPS = (
     ("claim", "Перше налаштування камери"),
     ("prepare", "Підготовка камери"),
     ("video", "Перевірка відео"),
+    ("trial", "Перевірка нової прошивки"),  # only a camera with two copies of the firmware (camera_copies)
     ("home", "Камера на головному екрані"),
 )
-QUESTION = "Камеру буде прошито прошивкою Uhiles з нуля, усе на ній зітреться. Продовжити?"
+QUESTION = "Камеру буде прошито прошивкою Uhiles з нуля, усе на ній зітреться. Дрон має стояти на землі. Продовжити?"
 QUESTION_ADAPTER = "Камеру буде прошито прошивкою Uhiles з нуля, все на ній зітреться. Продовжити?"
 PLATFORM = "ssc30kq"
 WAIT_S = 420.0  # after a flash: the camera writes it and boots again (owner's SSC30KQ, 2026-12-10: ~4 min)
@@ -104,6 +106,7 @@ STEP_LOG = {
     "backup": "копію флешки збережено",
     "checked": "відповіла",
     "video": "перевірка відео",
+    "trial": "камера перевіряє нову прошивку",
     "done": "готово",
 }
 FAIL = {
@@ -140,8 +143,16 @@ TITLES = {
     "reboot": ("Перезапуск камери", "Камера перезапускається…", "Камера перезапустилась"),
     "prepare": ("Підготовка камери", "Готую камеру…", "Камеру підготовлено"),
     "video": ("Перевірка відео", "Перевіряю відео…", "Відео перевірено"),
+    "trial": ("Перевірка нової прошивки", "Камера перевіряє нову прошивку…", "Нову прошивку підтверджено"),
 }
-TIMED = ("send", "write", "reboot", "prepare", "video")  # steps with a bar, a time left and the seconds they took
+TIMED = (
+    "send",
+    "write",
+    "reboot",
+    "prepare",
+    "video",
+    "trial",
+)  # steps with a bar, a time left and the seconds they took
 POWER = "⚠ Не вимикайте живлення камери"
 CLOSE_NOTE = {
     True: "Вікно можна закрити: оновлення продовжиться, станція сама все доробить.",
@@ -239,6 +250,11 @@ class CameraAdd(QObject):
         prepare.changed.connect(self._update)
         prepare.progress.connect(self._progress)
         reflash.changed.connect(self._update)
+        # camera_copies.CopiesWatch (or None); its «changed» is connected to _update where the station starts.
+        self.copies = None
+        self._on_trial = False  # the camera flashed last has two copies: its new firmware must prove itself
+        self._proved = False  # … and has: the only way to «готово»
+        self._copies_text = ""  # what the watch says of it meanwhile
         devices.changed.connect(self._update)
         self.changed.connect(self._track)
         self._timer = QTimer(self)
@@ -296,7 +312,9 @@ class CameraAdd(QObject):
             if self._updating and not self._adapter_way:
                 return UPDATE_TEXT
             return TEXT["confirm-adapter" if self._adapter_way else "confirm"]
-        if self._phase in ("check", "flash", "prepare", "video"):
+        if self._phase in ("reboot", "prepare", "video", "trial") and self._copies_text:
+            return self._copies_text
+        if self._phase in ("check", "flash", "prepare", "video", "trial"):
             return ""  # the step itself says it (with its bar)
         if self._phase == "claim":
             return TEXT["claim"]
@@ -444,6 +462,7 @@ class CameraAdd(QObject):
             "reset": "claim",
             "prepare": "prepare",
             "video": "video",
+            "trial": "trial",
             "done": "home",
             "failed": self._failed_at or "check",
         }.get(self._phase, "check")
@@ -485,6 +504,8 @@ class CameraAdd(QObject):
                 continue  # the camera is known: the update starts at its question
             if key == "claim" and not self._claimed and current != "claim":
                 continue  # shown only when a first setup comes
+            if key == "trial" and not self._on_trial and current != "trial":
+                continue
             if key == "flash" and self._net_flash:
                 keys += FLASH_STEPS
                 continue
@@ -546,11 +567,34 @@ class CameraAdd(QObject):
     def closeNote(self):
         """The window can be closed: the flash runs in its own thread and the station's 3-s tick drives the rest
         whether the window is shown or not (close() only hides it in these phases)."""
-        if self._phase in ("flash", "reboot", "prepare", "video"):
+        if self._phase in ("flash", "reboot", "prepare", "video", "trial"):
             return CLOSE_NOTE[self._updating]
         return ""
 
     # --- the person's buttons ---------------------------------------------------------------------------
+    def _begin(self, item, updating=False, label=""):
+        """A new job of the window: nothing of the one before is left, of this camera or of another. Every way in goes
+        through here (start, update, adapterFlashed)."""
+        self._phase = ""  # nothing is said until the first step
+        self._id, self._host = str(item.get("id") or ""), str(item.get("host") or "")
+        self._updating, self._update_label = updating, label
+        self._skipped_flash = self._adapter_way = self._net_flash = False
+        self._claimed = self._copied = self._refound = self._relogin = False
+        self._claim_host, self._claim_why = "", "claim"
+        self._knows_not, self._login_error = False, ""
+        self._backup_folder = ""
+        self._failed_at = self._reason = self._action = ""
+        self._step_key = ""
+        self._timeline = []
+        self._new_flash()
+
+    def _new_flash(self):
+        """Nothing of an earlier flash, also of an earlier try in the same job."""
+        self._flashed = self._backup_failed = False
+        self._on_trial = self._proved = False
+        self._copies_text = self._found_host = self._logged_state = ""
+        self._took = {}
+
     @Slot(str)
     def start(self, device_id):
         """«Додати»: opens the window for this camera and starts at once (the check is read-only)."""
@@ -558,14 +602,8 @@ class CameraAdd(QObject):
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
         if item is None:
             return
-        self._id, self._host, self._shown = device_id, str(item.get("host") or ""), True
-        self._updating, self._update_label = False, ""
-        self._skipped_flash = self._flashed = self._adapter_way = self._net_flash = False
-        self._claimed = self._copied = self._refound = False
-        self._found_host = ""
-        self._claim_host, self._claim_why = "", "claim"
-        self._knows_not, self._login_error = False, ""
-        self._backup_failed, self._backup_folder = False, ""
+        self._begin(item)
+        self._shown = True
         # An added camera the station can no longer log in to (another password on it: audit 2.1.48, A1) is not
         # «вже додано»: the window asks for its password, as for a new camera («Введіть пароль камери»).
         self._relogin = self._added(item) and self._prep_state() == "no-access"
@@ -592,14 +630,8 @@ class CameraAdd(QObject):
         if not update:
             self.start(device_id)
             return
-        self._id, self._host, self._shown = device_id, str(item.get("host") or ""), True
-        self._updating, self._update_label = True, str(update.get("label") or "")
-        self._skipped_flash = self._flashed = self._adapter_way = self._net_flash = False
-        self._claimed = self._copied = self._refound = False
-        self._found_host = ""
-        self._claim_host, self._claim_why = "", "claim"
-        self._knows_not, self._login_error = False, ""
-        self._backup_failed, self._backup_folder = False, ""
+        self._begin(item, True, str(update.get("label") or ""))
+        self._shown = True
         if self._armed():
             self._fail("flash", ARMED, "close")
             return
@@ -726,19 +758,32 @@ class CameraAdd(QObject):
         self._shown = False
         self.changed.emit()
 
+    @Slot(str, result=bool)
+    def onTrialNow(self, device_id):
+        """For the panel's search: on trial after an update over the network, so not the camera flashed by wire."""
+        return self.copies is not None and self.copies.on_trial_now(str(device_id or ""))
+
     @Slot(str)
     def adapterFlashed(self, device_id):
         """The adapter / programmer panel found the camera it flashed: preparation goes on by itself (also when
         that panel was opened on its own from «Пристрої»)."""
         device_id = str(device_id or "")
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
-        if item is None or self._added(item):
+        if item is None or self.onTrialNow(device_id):
             return
-        if self._phase not in ("adapter", "failed", "") and self._id != device_id:
+        same = self._id == device_id
+        updating = same and self._updating  # «Оновити» of this camera ended with the adapter
+        waits = same and self._on_trial and self._phase not in ("", "done")  # for a trial that is over now
+        goes = waits or not self._added(item, updating) and (same or self._phase in ("adapter", "failed", ""))
+        if goes:
+            folder = self._backup_folder if same else ""
+            self._begin(item, updating, self._update_label if same else "")
+            self._backup_folder = folder
+        if self.copies is not None:
+            self.copies.flashed_by_wire(device_id)
+        if not goes:
             return
-        self._id, self._host = device_id, str(item.get("host") or "")
         self._flashed = True
-        self._skipped_flash = False
         self._prepare_now()
         self._set("prepare")  # flashed and booted already: no waiting for a reboot
 
@@ -746,10 +791,11 @@ class CameraAdd(QObject):
     def _item(self):
         return next((x for x in self._devices.items if x.get("id") == self._id), {})
 
-    def _added(self, item) -> bool:
+    def _added(self, item, updating=None) -> bool:
+        updating = self._updating if updating is None else updating
         prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
         ready = item.get("onboardingState") == "ready" and bool(prepared) and not item.get("archived")
-        if ready and self._updating:
+        if ready and updating:
             return not self._prepare.updateFor(str(item.get("id") or ""))  # updated and prepared again
         return ready
 
@@ -807,16 +853,14 @@ class CameraAdd(QObject):
             self._devices.set_onboarding(self._id, "found")
 
     def _flash(self, no_backup=False):
-        self._flashed = False
-        self._backup_failed = False
-        self._net_flash, self._took = True, {}
-        self._found_host = ""
-        self._timeline, self._timeline_at, self._logged_state = [(0, "flash")], self._clock(), ""
+        self._new_flash()
+        self._net_flash = True
+        self._timeline, self._timeline_at = [(0, "flash")], self._clock()
         self._set("flash")
         if self._updating:  # the camera's settings kept: its keys, id, mark come back with it (camera_reflash)
-            self._reflash.start(self._id, True)
+            self._reflash.start(self._id, True, ground=True)  # UPDATE_TEXT said «на землі»
         else:
-            self._reflash.start(self._id, False, bool(no_backup))
+            self._reflash.start(self._id, False, bool(no_backup), ground=True)  # QUESTION did
         self._update()
 
     def _prepare_now(self):
@@ -895,7 +939,7 @@ class CameraAdd(QObject):
                 self._fail("check", FAIL["unreachable"], "retry")
             return
         state = self._prep_state()
-        if state in ("failed", "needs-flash", "no-access") and self._clock() < self._deadline:
+        if state in ("failed", "needs-flash", "no-access") and (self._clock() < self._deadline or self._watched()):
             self._prepare.again(self._id)
         else:
             self._update()
@@ -925,6 +969,8 @@ class CameraAdd(QObject):
                 return
             self._id = item["id"]
             self._prepare.drive(self._id)
+        if self._copies_say():
+            return
         # After «Увійти» on an added camera: «готово» only when the preparation has answered with that password.
         relogin_waits = (
             self._relogin
@@ -940,12 +986,14 @@ class CameraAdd(QObject):
             job = self._reflash.stateFor(self._id) or {}
             if job.get("state") == "done":
                 self._flashed = True
+                self._on_trial = bool(job.get("copies"))
                 if job.get("backupFolder"):
                     self._backup_folder = str(job["backupFolder"])
                     self._note("backup")
                 self._note("flashed")
                 self._prepare_now()
             elif job.get("state") == "failed":
+                self._backup_folder = str(job.get("backupFolder") or self._backup_folder)
                 if job.get("adapter"):
                     self._adapter_way = True
                     self._set("adapter")
@@ -992,13 +1040,49 @@ class CameraAdd(QObject):
             self._fail("video", FAIL["no-video"], "retry")
         elif state == "archived-other":
             self._fail("prepare", FAIL["archived-other"], "close")
+        elif late and self._watched():
+            pass  # the watch of its two copies says how long to wait, not this window's own clock
         elif self._updating and self._flashed and late and state in ("", "failed", "no-access"):
-            self._fail("prepare", NOT_BACK, "retry")  # never «зникла» silently: said, with one action
+            # never «зникла» silently: said, with one action
+            self._fail("prepare", camera_copies.TEXT["not-back"] if self._on_trial else NOT_BACK, "retry")
         elif state in ("failed", "needs-flash", "no-access") and late:
             if state == "failed":
                 self._fail("prepare", FAIL["failed"], "retry")
             else:
                 self._fail("flash", FAIL["not-flashed"], "adapter")
+
+    def _copies_say(self) -> bool:
+        """A camera with two copies of the firmware decides about the new one itself (camera_copies): prepared here
+        meanwhile, but «готово» only once it is confirmed; back on the previous one = said, one press tries again."""
+        if not self._on_trial or not self._flashed or self.copies is None:
+            return False
+        copies = self.copies.stateFor(self._id)
+        state = copies.get("state")
+        if state == "ok" and not self._proved:
+            self._proved = True
+            self._deadline = max(self._deadline, self._clock() + CHECK_S)  # only the preparation is left
+        # What the steps do not say: it still writes («away» with words), or it does not answer. Followed on either way.
+        said = str(copies.get("text") or "") if state in ("away", "not-back") else ""
+        if said != self._copies_text:
+            self._copies_text = said
+            self.changed.emit()
+        if self._proved:
+            return False
+        if state == "failed":
+            self._flashed = False  # nothing new on the camera: the retry writes it again
+            self._fail("reboot", copies["text"], "retry")
+            return True
+        if state == "undecided":
+            self._fail("trial", copies["text"], "close")
+            return True
+        if self._phase != "trial" and self._added(self._item()):
+            self._prepare.release(self._id)
+            self._note("trial")
+            self._set("trial")
+        return self._phase == "trial"
+
+    def _watched(self) -> bool:
+        return self._on_trial and self.copies is not None and bool(self.copies.stateFor(self._id)) and not self._proved
 
     # --- the first setup (official OpenIPC 2026-12+) and the camera found again after a flash ----------------
     def _token(self) -> str:

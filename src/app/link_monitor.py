@@ -17,6 +17,7 @@ from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtMultimedia import QVideoSink
 from frame_tap import LatestFrame
 import camera_journal
+import thread_start
 
 LOST_AFTER_S = 1.0
 # The first frame after entering the flight screen may take a few seconds.
@@ -197,7 +198,7 @@ class LinkMonitor(QObject):
             self._frameSaved.emit(episode, url)
 
         if self._run_async:
-            threading.Thread(target=save, name="last-frame", daemon=True).start()
+            thread_start.start(threading.Thread(target=save, name="last-frame", daemon=True))
         else:
             save()
 
@@ -337,7 +338,14 @@ class LinkMonitor(QObject):
             return
         self._photo_busy = True
         episode = self._episode
-        threading.Thread(target=self._take_photo, args=(episode,), name="camera-photo", daemon=True).start()
+        thread_start.start(
+            threading.Thread(target=self._take_photo, args=(episode,), name="camera-photo", daemon=True),
+            self._photo_refused,
+        )
+
+    def _photo_refused(self):
+        """No memory for its thread: the next one is asked in PHOTO_EVERY_S, of the camera of then."""
+        self._photo_busy = False
 
     def _take_photo(self, episode):
         path = ""

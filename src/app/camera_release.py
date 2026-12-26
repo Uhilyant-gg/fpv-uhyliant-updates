@@ -10,6 +10,7 @@ and is sent at the next sign-in or start. The same account putting Uhiles back o
 The licence binding never changes here (licences.py).
 """
 
+import re
 import threading
 
 import cloud_api
@@ -35,14 +36,24 @@ def account_of(session) -> str:
 
 
 class ReleaseClient(cloud_api.CloudClient):
+    station = None  # () -> «<node>.<this PC's mailbox secret>»: which PC of the account asks (cloud_groups.GroupClient)
+
     def release(self, session, hashes) -> dict:
-        return self._call("POST", "/v1/group/release", {"cameras": list(hashes)[:8]}, session.token)
+        try:
+            said = str(self.station() or "") if callable(self.station) else ""
+        except Exception:  # noqa: BLE001 - no key store: asked as the account alone
+            said = ""
+        headers = {"X-Uh-Station": said} if re.fullmatch(r"[0-9a-f]{10}\.[\x21-\x7e]{20,200}", said) else None
+        return self._call("POST", "/v1/group/release", {"cameras": list(hashes)[:8]}, session.token, headers=headers)
 
 
 class CameraRelease:
-    def __init__(self, url, session, devices, path, group=lambda: {}, client=None):
-        """session(): the signed-in cloud_api.Session or None; group(): the cloud group's last view (cloud_groups)."""
+    def __init__(self, url, session, devices, path, group=lambda: {}, client=None, proof=None):
+        """session(): the signed-in cloud_api.Session or None; group(): the cloud group's last view (cloud_groups);
+        proof(): which PC of the account this is, as the group's own calls say it."""
         self._client = client or (ReleaseClient(url) if url else None)
+        if proof is not None and isinstance(self._client, ReleaseClient):
+            self._client.station = proof
         self._session_of, self._devices, self._path, self._group = session, devices, path, group
         self.cameras = None  # cloud_cameras.CloudCameras: which cameras this station has in the group (set by main)
         self._lock = threading.Lock()

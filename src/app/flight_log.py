@@ -30,6 +30,8 @@ from PySide6.QtGui import QDesktopServices
 import flight_journal
 import flight_recorder
 import flight_verdict
+import job_faults
+import thread_start
 from json_store import read_json_dict, write_json_atomic
 from local_path import local_path
 
@@ -349,8 +351,8 @@ class FlightLog:
 # Values the recorder samples once a second (kept between those samples).
 _SLOW_KEYS = frozenset(
     (
-        "lossPct jitterMs kbps smoothingMs hiddenFrames frozenMs frameSize decoder fecLost fecRebuilt fecUnrebuilt "
-        "fecBurst fec pingMs verdict verdictText internet link preset armBlock camTempC camLoad camCpu camUptimeS "
+        "lossPct linkLossPct jitterMs kbps smoothingMs hiddenFrames frozenMs frameSize decoder fecLost fecRebuilt "
+        "fecUnrebuilt fecBurst fec pingMs verdict verdictText internet link preset armBlock camTempC camLoad camCpu camUptimeS "
         "camKbps pcNet pcNetText dishMs dishDropPct dishBlocked dishState cpuPct ramMb threads pcCpuPct pcFreeMb pageFaults gpsFix sats lat "
         "lon alt speed heading homeM mah cells fcProto mode"
     ).split()
@@ -365,6 +367,10 @@ def recorder_trouble_text(recorded: dict) -> str:
             + str(recorded["movedTo"])
             + ": на диску з польотними логами закінчилося місце або диск зник."
         )
+    if recorded.get("noMemory"):
+        return "Детального запису цього польоту (чорна скринька) немає: на ПК закінчилася пам’ять."
+    if recorded.get("notStarted"):
+        return "Детального запису цього польоту (чорна скринька) немає: диск заповнений або недоступний."
     return "Детальний запис цього польоту (чорна скринька) обірвався: диск заповнений або недоступний."
 
 
@@ -433,6 +439,7 @@ class BlackBoxRuntime(QObject):
         self._after_flight = after_flight
         self._run_async = run_async
         self._show_file = show_file or _show_in_explorer
+        self._no_recorder: dict = {}  # why this flight has no recorder
         self._slow: dict = {}
         self._fast_n = 0
         self._fast_at = None
@@ -472,9 +479,11 @@ class BlackBoxRuntime(QObject):
         if not self._run_async:
             self._flights_read(list_flights(root, today))
             return
-        threading.Thread(
-            target=lambda: self._flightsRead.emit(list_flights(root, today)), name="flights-list", daemon=True
-        ).start()
+        thread_start.start(
+            threading.Thread(
+                target=lambda: self._flightsRead.emit(list_flights(root, today)), name="flights-list", daemon=True
+            )
+        )
 
     # --- what QML shows -------------------------------------------------------
     @Property(bool, notify=changed)
@@ -723,6 +732,7 @@ class BlackBoxRuntime(QObject):
         if self._log is not None:
             self._timer.start()
             self.tick()
+            self._no_recorder = {}
             if self._recorder_sample is not None:
                 try:
                     flight_recorder.start(
@@ -730,13 +740,18 @@ class BlackBoxRuntime(QObject):
                         {"station": header.get("station", ""), "flight": header},
                         spare=self.spare_root / self._log.folder.name if self.spare_root else None,
                     )
+                except (OSError, *thread_start.NO_THREAD) as error:
+                    # No disk or no memory for its thread: the flight goes on without it (this slot is one line of
+                    # Main.qml's handler: an error out of it skipped the lines after it). Told after the flight.
+                    job_faults.note("flight-recorder", error)
+                    self._no_recorder = {"error": f"{type(error).__name__}: {error}", "notStarted": True}
+                    self._no_recorder["noMemory"] = not isinstance(error, OSError)
+                else:
                     self._fast_n, self._fast_at, self._slow = 0, None, {}
                     self._fast.start()
                     self.record()
-                except OSError:
-                    pass
             if self._link_tape is not None:
-                self._link_tape.start(self._log.folder)
+                self._link_tape.start(self._log.folder)  # never raises: no memory for its threads = no recording
 
     @Slot()
     def record(self):
@@ -790,9 +805,10 @@ class BlackBoxRuntime(QObject):
             summary["short"] = True
         elif summary and recorded:
             summary["recorder"] = recorded
-        if recorded.get("movedTo") or recorded.get("error"):
+        trouble = recorded or self._no_recorder
+        if trouble.get("movedTo") or trouble.get("error"):
             # Said once, in the window that opens after every flight (and in «Польотні логи»), never silently.
-            self._error = recorder_trouble_text(recorded)
+            self._error = recorder_trouble_text(trouble)
             verdict = summary.setdefault("verdict", {}) if summary else {}
             verdict["causes"] = list(verdict.get("causes") or []) + [{"time": "", "text": self._error, "level": "warn"}]
         self._summary = summary
@@ -826,7 +842,7 @@ class BlackBoxRuntime(QObject):
                     flight_log_error(folder, f"camera logs: {type(error).__name__}: {error}")
 
         if self._run_async:
-            threading.Thread(target=work, name="flight-after", daemon=True).start()
+            thread_start.start(threading.Thread(target=work, name="flight-after", daemon=True))
         else:
             work()
 

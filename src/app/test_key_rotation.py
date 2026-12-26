@@ -63,6 +63,7 @@ class Camera:
         self.mark = flash_mark.text_of(mark)
         self.keys = ""
         self.ran = []
+        self.code, self.applied = 0, 0  # what `uhkeys apply` answers
 
     def shell(self, host, user, password):
         camera = self
@@ -83,9 +84,12 @@ class Camera:
                     return 0, ""
                 if command == station_ssh_key.READ_CAMERA_KEYS:
                     return 0, camera.keys
-                if command.startswith("mkdir -p /etc/uhyliant && printf"):
+                if command == station_ssh_key.APPLY_KEYS:
+                    camera.applied += 1
+                    return camera.code, ""
+                if "/usr/bin/uhkeys apply" in command:
                     camera.keys = "\n".join(command.split("'")[3::2])
-                    return 0, ""
+                    return camera.code, ""
                 return 0, ""
 
         return Session()
@@ -268,7 +272,26 @@ def test_a_groups_server_that_is_off_is_said_and_finished_later_by_itself(tmp_pa
 def test_the_groups_server_on_the_accounts_other_pc_needs_the_new_password_there(tmp_path):
     mine = dict(ONE, mine=True)
     s, w = waiting(tmp_path, [mine])
-    s["rotation"].start([mine])
+    said = s["rotation"].start([mine])
+    # (review 4) said at once and never «done»: that PC keeps its access to the group's cameras
+    assert "ваш інший ПК" in said and "далі має доступ" in said and "видаліть групу" in said
     w["now"][0] += 60
     s["rotation"]._look()
     assert "ваш інший ПК" in s["rotation"].state["waits"] and "новий пароль" in s["rotation"].state["waits"]
+
+
+@pytest.mark.parametrize("code", (1, 5, 77, 127))
+def test_a_camera_is_done_only_when_it_says_so(tmp_path, code):
+    """The new list is there from the first time on, and the camera is asked again until its 0."""
+    s = station(tmp_path)
+    s["rotation"].rotate()
+    s["camera"].code = code
+    for _ in range(3):
+        s["prep"]._rekey_next.clear()
+        s["prep"].check()
+        assert s["rotation"].state["left"] == ["Ніс"]
+    assert s["camera"].keys == s["ssh"].public_line() and s["camera"].applied == 2, "the same list: only asked again"
+    s["camera"].code = 0
+    s["prep"]._rekey_next.clear()
+    s["prep"].check()
+    assert s["rotation"].state["left"] == [] and s["camera"].keys == s["ssh"].public_line()

@@ -1330,7 +1330,7 @@ ApplicationWindow {
                     z: -2
                 }
                 // Setting up the flight screen (owner, 2026-12-05): a still photo stands in for the camera's video (a
-                // field from a drone, tools/build_setup_background.py).
+                // river gorge from a drone, tools/build_setup_background.py).
                 Image {
                     id: setupPicture
                     objectName: "setupVideo"

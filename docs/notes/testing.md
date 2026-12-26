@@ -2,6 +2,14 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- TWO COPIES OF THE FIRMWARE: HOW IT IS TESTED ON A PC (2026-12-23). Firmware repo, workflow `two-copies`: the real `uhupgrade` under
+  busybox, the real boot script under U-Boot v2015.01 (sandbox), a chip that is one file. `tools/test_two_copies.py` = the loader's sectors,
+  refusals, an older station; `python3 -m two_copies` = the power goes at every erase and every write, the table is in the job's summary.
+  Station: `src/app/test_camera_copies.py`; virtual camera, console «копії так | ні | вимк», «копії версія 0.0-virtual», «копії погана», e2e step
+  «two-copies» (part service): asked, updated, confirmed; a new image without video; a camera that cannot.
+  NOT verified on a camera: the repaired way back to one copy, a cut during the change and during the way back, a start from the
+  loader's built-in settings, the station closed during a trial, an older station, the USB camera after the change. The list of the next
+  day on the bench is with the coordinator (`two-copies-with-tunnels.md`).
 - TESTS NEVER TOUCH THE PILOT'S FOLDERS EITHER (2026-12-25): with `UH_TEST_DATA` set (`real_data_guard.start`) the station takes
   Documents, Videos (`app_paths.user_folder`) and the pilot's settings (`app_paths.settings`, Windows' registry otherwise) from the
   test's temporary folder; the guard refuses «FPV Uhyliant» in the real Documents and Videos. New code asks `app_paths`, never
@@ -106,6 +114,21 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   in its shard, the freshly built agent started cold, 0.3 s after its start the one request went to a port nobody had yet.
   Reproduced with an agent started 0.4 s late (the same line, the same error); that the runner was that slow is the likely
   cause, not measured. The agent's tests now wait for its port (udp_ports.wait_listening) before their pause.
+  Access violation in test_wireguard_hub «a member asking…» at processEvents (windows 3/3, run 51820498076, 2026-12-25): test_dvr_spare
+  (new in #957) ended with a plain gc.enable(), so conftest's «no automatic collection» was off for the rest of the shard; a
+  StarlinkRuntime with its 3-s timer freed in a worker = the same crash at the same line, 4 of 4 with a thread that allocates, 0 of 4
+  without that test and 0 of 4 with the fix. Which object and thread it was in that CI run is not known. conftest now fails a test
+  that leaves the collection on. The station is not touched: main_thread_gc keeps it off there.
+  Flakes fixed 2026-12-25 (four tests, the station untouched): camera_agent «a silent agent is started again» (windows 3/3 of run
+  51820498076: only an «F» among the dots, the process crashed before the summary; its place in the shard is this test's): it stood
+  exactly on SILENT_S, and with the clock not moved the rounding of (t + 1) - (SILENT_S + 1) decided (untouched test, clock
+  frozen at 511.334 s: fails). video_rejoin «the camera is asked»: copies side by side took each other's ports (one got two
+  videos, one none, one could not open), and a decoder 0.2 s late got «not hidden» from the relay for the wave's pictures; the
+  player's second question (FFmpeg's «corrupt» mark, _put) hides them, the test did not ask it. rtp_relay «the player can always take
+  its ports» (linux 3/3, run 51818152910): the test's own camera or relay socket on the player's port, 65 of 300 000 tries on
+  Linux = 0.2 % of runs; the holder in that CI run is not known. dvr_spare «crashes» / «killed from outside»: faulthandler._read_null
+  is gone in Python 3.15; now a real read of address 0. Found on the way: the first
+  picture 6 s after a join nobody answered, not 3 (repaired: video.md, «ONE LIMIT»).
   RELEASE GUARD kept: `source-checks` runs test for test what windows-full-suite ran for the commit (2.1.47: 3412 passed,
   83 skipped, both), plus compileall and the MAVLink self-test on Windows. Taking it out saves nothing: 5 min BESIDE the
   6-min `windows` build. And on the short path it is the only Windows run of the release commit itself.
@@ -391,3 +414,101 @@ Read the times from the black box as `return-times.txt` of the 2.1.50 bench did.
 Also: no line «paused» in the camera's log except «the chip is overheated»; the texts say «кадрів менше: …», never «пауза», and the
 row is not amber for it; the summary has no fault for a slowed camera 2. A capture card instead of the thermal camera: the same cuts.
 Not on the bench: the stop at 100 °C (tests only).
+
+## Trial 2.1.54-rc1 on the drone, local network (2026-12-26; E3822A with the thermal camera, no propellers)
+
+Station a9e242c7 (= main but for the version and the firmware pin), Uhiles 2.1.54-rc1. The owner worked on the same PC, its processor often at
+100 %: frame rates and pauses of that day say little about a free PC.
+
+**Before any flight.** From 10:04 to at least 10:17 the flight controller heard no commands (RXLOSS); by 11:02 it did again, with no restart of
+the camera and none seen of the controller. It did not come back after a power cycle (one try). Cause found the same day: Betaflight's own
+receiver code after 35.8 min of silence, repaired in the camera agent; `control-fc.md`, «The deaf CRSF receiver». Exact: 10:04:38–10:26:56.
+
+PASS without ARM, measured: a two-way cut of 15 s, disarmed, «Тримати» 3 s (commands end about 3 s after the last frame heard, the controller says RXLOSS,
+commands again within 1 s of the return); a one-way cut camera → PC (commands never stop, the station says «невідомо», not «втрачено»); power off/on
+(controls and video back in 91 s, thermal 2 s later); «Вийти» disarmed (the control port silent within 1 s); «Вийти» while recording (the file whole);
+records of 28–170 s and short REC presses; a 77 min record with the map (main file whole, sound unbroken); own limits of «Авто» for camera 2; rejoin (picture 1–2 s,
+thermal 3 s, controls 1 s).
+PASS, seen: minimise and back on the same display, map and zoom window open, colours at every entry, no stale notes in «Пульт».
+
+FAULTS, none fixed:
+1. After one start (11:35) the whole first flight, 3 min 15 s, had no camera temperature, processor, Starlink, heading or position, and
+   «Обладнання» said «Перевіряю обладнання…»; video, controls and the controller's data were fine. The camera refused 19 logins of the station, one
+   try each, every 15–20 s; the next flight had everything at once. Cause not found; #988 was in the build. Suspect, unproven: `dish_shell` got one login only
+   (`camera_passwords.shell_logins`, the branch for a camera not known as ours). `dish_shell` has no test.
+2. The wheel in «Обладнання» with «Камера» unfolded still jumps back; the scroll bar works. `test_hardware_scroll_qml.py` never turns a wheel.
+3. The thermal camera's file is shorter than the main one by the time the camera was away (126 s of 77 min): out of step after it.
+4. Camera 2 falls to 100 kbit/s for up to 10 s while camera 1 climbs after its limit was raised.
+5. Small: the preset button's hint covers two rows of its open list; «1 разів»; «Втрачається 91,5 % пакетів» for 5 s after a cut; single battery readings of
+   47.4–50.9 V at 46.9 V; the black box has the start of «Дрон не слухає пульт», not its end.
+Also: that 77 min record has 138 picture gaps over 0.5 s (max 1.6 s) and «Вийти» once stood the screen for 1.1 s, both with the PC's processor full.
+
+WITH THE OWNER'S HANDS (12:09–13:16, a free PC for all but the thermal step; ARM, sticks and power only by the owner):
+- Five quiet minutes on a free PC: 14.7–15.0 fps, no stall. PASS.
+- Sticks, ARM down: all four 989–2012 at the controller, the other channels still, no RXLOSS (605 answers). PASS.
+- Two-way cut of 15 s with motors on, «Тримати» 3 s, twice. Controls as designed both times: commands end after 3–4 s, back 0.5–1 s after the return.
+  The first time faults 7 and 8 below; the second time picture and words came 1–1.5 s after the return. Three disarmed cuts in between: picture within about 1 s.
+- «Вийти» with motors on, «Тримати» 30 s: the last byte to the controller less than 0.5 s after the flight record's end, then nothing for 12.8 s until the battery
+  was out. While recording the same (12.6 s of silence), both files whole with sound. PASS. The moment of the click itself is not logged.
+- The thermal camera without power for 15 min: the camera never restarted. After the first plug-in a picture for seconds, then USB errors; four port starts did not
+  help and the station rightly asked for power off and on. After the second plug-in a picture in 6 s, steady. Bad contact or a hung module: not told apart.
+- Afterwards: «Тримати» back to 3 s, no blocked routes and none of the bench's files on the camera, chip 68–69 °C.
+
+FAULTS of the hand steps (6 repaired afterwards, the others not):
+6. **Before any flight.** With the PC's processor at 100 % (another program's 8 workers) the main video fell to 1–4 fps, the screen stood up to 2.0 s, and the
+   station had no answer from the camera for up to 2.9 s; ping stayed at 3 ms with no loss. The station already runs above normal priority. Whether the drone missed
+   commands then was not measured. Repaired after this check (`pc_adapters`), not yet seen on the drone: `control-fc.md`, «BUSY PC», with what is left (memory).
+7. After the first armed cut the picture came about 4 s later than the controls (once in 5 cuts of that hour). The path went LAN ↔ tunnel three times in 0.55 s and no direct
+   request for a key frame went out, only the one over SSH. Probable, from the code: `_idr_direct` refuses when its host is not the agent session's host.
+8. After the same cut a false «Дрон не слухає пульт» while the drone obeyed. The bench's own reader was taking the controller's answers from the agent; in the cuts without it, not seen.
+   `TakesJudge` (`rc_readback.py`) takes an old read-back as evidence, so lost controller data and a moved switch could give the same in flight.
+9. The red line outlives the return of the controls by 1–2 s (the owner saw it too).
+10. The Starlink icon was grey for 11 min 40 s while the dish answered. After a return over the tunnel the station asked for a login at the tunnel address with a password
+    every ~16 s and was refused; the key worked at the LAN address. Gone after leaving and entering the flight. A remote flight always uses the tunnel address: not checked.
+11. Small: «Камера перезапустилась сама» after the battery was unplugged.
+
+KNOW BEFORE FLYING: without commands this controller stayed armed at about half throttle for at least 13 s. That is no fault: its фейлсейв дрона is long and climbs by the
+owner's own setting. But after «Вийти» the ARM switch no longer reaches the drone and cannot stop the motors: ARM off first, then «Вийти».
+
+NOT CHECKED: a weak link and both cameras on «Авто 1»; the spare recorder's helper killed; the camera's video program killed; the red radio alarm with a thermal
+fault; the words in the armed exit and restart dialogs; broadcast; two PCs; Starlink and any remote link.
+
+BACKGROUND CONTROL OF THE STATION'S WINDOW (for the test mode of the trial build): a picture of the window and the list of its buttons with their names work
+while the window is behind others. Input does not: «Пізніше» (by place and by element) and «Світла тема», the Escape key and the wheel were
+all refused, «only accepts real mouse input». So the test mode must offer every step itself; four inputs of the home screen were tried, all of one kind, the
+rest of the buttons were not. Without a name in that list: the account button, «Зберегти копію», «Додати пристрій», four on the camera's card.
+
+## Trial 2.1.54-rc2 on the drone, local network (2026-12-26, 17:50–21:41; E3822A with the thermal camera, no propellers, never armed)
+
+PASS, measured:
+- The deaf receiver (#991). First repeated on the real drone with the old agent (power ≈17:28:50, first controls 18:29:33): RXLOSS while ≈1300 B/s went
+  to the controller, healed at 18:40:25, the second that was predicted. Then the fix: power off and on with rc2 (≈20:50:28), no control frame for 40 min 40 s (the UART
+  counter showed the wake bytes only), controls on at 21:31:08. The first reading, 20 s later, had no RXLOSS and the right channels; the station never warned.
+- Sticks after that, ARM down: all four 989–2012, the other channels still, no RXLOSS (510 answers).
+- The PC's processor at 100 % (36 workers, #992), 44 s and again 45 s while recording: 12–16 fps (limit 15), longest video gap 0.24 s, camera's answer at most
+  21 ms old, screen late by at most 134 ms, nothing lost. In rc1: 1–4 fps, stalls to 2–3 s.
+- 40 min in the flight screen with the radio: median 15 fps, longest gap 0.25 s, nothing lost, 72 °C.
+- Recording 7 min 19 s: both files decode without an error, lengths differ by 0.8 s, longest gap 0.20 / 0.33 s, the sound's 0.02 s.
+- The radio's cable out: said at once. «Вийти» three times without a stall; the station closed in 2.2 s. The installed station's files and settings unchanged.
+- Test mode (#993), disarmed, on the home screen and in a flight without the radio: opened 12 kinds of windows with live data, refused REC, LIVE, «Вийти», the side stream and
+  target, the camera's update and start, quitting.
+
+FAULTS, none fixed (A and B are the station's, C–E only the trial build's):
+A. REPAIRED afterwards. After the camera's update a false «Камера не віддає відео»; «Спробувати ще раз» was ready in 4 s. The station asks `pidof waybeam` once (`camera_prepare.py`),
+   and Waybeam starts about 15 s after the camera boots. Now, not yet seen on the drone: asked again
+   until the camera is 60 s old (12 s when it has been up longer), and the button and the result say «-rc2».
+B. Two stops of the screen of about 1 s (18:26:33, 18:29:33) on a calm PC. EXPLAINED, no fault of the station: the late second half of C. The first `grabWindow` of a run costs nothing later,
+   each next one leaves one stop of ~1 s that is paid when the window draws its NEXT frame, and a still home screen draws none until something on it changes. Pictures of the home screen: 17:52:27 (the first, free), 17:52:42,
+   18:25:32, 18:27:00; stops: 17:52:43, 18:26:33 (as «Спробувати ще раз» was used), 18:29:33 (▶, the flight opened). The 17 stall reports of 20:08–20:11 (not 19) are 17 pictures, each stop ~1.1 s after its picture.
+   Shown again with the station from the source (Qt 6.8.3, second display, no camera): two `grabWindow`, 16 s without a frame, then opening the settings stood 1015 ms; the same without pictures or with the repaired `picture` (#999): no stop over 250 ms.
+   `src/` has no `grabWindow`, so a release cannot do this. Not checked: that the camera's update window also draws no frame for 61 s, and a repeat on the drone.
+   A run writes at most 20 stall reports: that run reached the limit, later stops of it would not be in the reports.
+C. Each `picture` of the test mode stops the screen for 0.4–0.8 s and again for about 1.1 s (`grabWindow`): three pictures, three stall reports; six windows without, none. REPAIRED: the window's next frame is taken and the PNG is made in another thread; Qt 6.8.3 on the second display: no pause over 25 ms (before ~600 and ~1000 ms). Not checked with live video on the drone.
+D. `escape` answers «ok» but leaves the hotkeys, station settings, OSD settings and flights windows open; `close NAME` works. A person's Esc key was not checked. REPAIRED: the key did nothing while the station was not the active program; now the window is closed as the key does, and «не закрилося» is said when it stays. A person's Esc in the active station closes all four (checked): no fault of the station.
+E. After the radio was in use the test mode stays shut for the rest of that flight although the controller says disarmed. Safe, but inconvenient. LEFT SHUT ON PURPOSE: the radio may start the motors at any moment and data are up to 3 s old. The refusal and `state` («why») now say so; it returns when the control is switched off or the flight is left.
+Small: the update's button and result say «2.1.54» without «rc2»; opening «Дані» of the settings stopped the screen for 0.37 s, «Польоти» for 0.35 s.
+
+Not a fault: full stick moves opened Betaflight's own menu in the OSD (flag CMS, no ARM while it is open; gone after power off).
+
+NOT CHECKED: whether the controller heard every command during the full load (it was deaf in most of that time); the moment of the first command heard after 40 min; a PC
+whose memory runs out; motors; two PCs; Starlink and any remote link.

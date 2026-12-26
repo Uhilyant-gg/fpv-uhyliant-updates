@@ -279,12 +279,13 @@ def test_the_station_quit_runs_every_step_even_after_a_failure():
     names = (
         "pc_power dvr_runtime timeline station_reach wireguard_hub zone_runtime camera_agent group credentials camera_audio camera_thermal link_panel "
         "broadcast connections camera_features black_box map_tiles fc_link inspector video links pairing m msp_serial "
-        "crsf_serial controller u"
+        "crsf_serial controller u d"
     ).split()
     rt = type("Rt", (), {n: Step(n, fail=n in ("pc_power", "camera_agent")) for n in names})()
     failed = []
     main.make_shutdown(rt, log=lambda name, error: failed.append(name))()
-    assert done[1:6] == [
+    assert done[:4] == ["camera_agent", "black_box", "fc_link", "d"], "the sticks stop before anything that may wait"
+    assert done[5:10] == [
         "dvr_runtime",
         "camera_thermal",  # the USB camera's own file closes with the recording
         "timeline",
@@ -292,7 +293,7 @@ def test_the_station_quit_runs_every_step_even_after_a_failure():
         "wireguard_hub",
     ], "the recording and the ports first"
     assert set(names) <= set(done), "every step runs"
-    assert failed == ["pc power", "camera agent"]
+    assert failed == ["controls", "pc power"]
 
 
 def test_camera_agent_stop_at_quit_waits_a_bounded_time(tmp_path, monkeypatch):

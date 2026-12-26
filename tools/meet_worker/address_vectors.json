@@ -1,0 +1,257 @@
+{
+ "about": "sha256('uh-addr\\n' + key + '\\n' + c), first 19 bits; see src/app/direct_address.py",
+ "vectors": [
+  {
+   "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+   "kind": "station",
+   "n": 0,
+   "address": "10.71.233.10"
+  },
+  {
+   "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+   "kind": "station",
+   "n": 1,
+   "address": "10.70.35.68"
+  },
+  {
+   "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+   "kind": "station",
+   "n": 5,
+   "address": "10.69.160.1"
+  },
+  {
+   "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+   "kind": "camera",
+   "n": 0,
+   "address": "10.79.233.10"
+  },
+  {
+   "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+   "kind": "camera",
+   "n": 1,
+   "address": "10.78.35.68"
+  },
+  {
+   "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+   "kind": "camera",
+   "n": 5,
+   "address": "10.77.160.1"
+  },
+  {
+   "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+   "kind": "station",
+   "n": 0,
+   "address": "10.65.101.120"
+  },
+  {
+   "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+   "kind": "station",
+   "n": 1,
+   "address": "10.70.239.57"
+  },
+  {
+   "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+   "kind": "station",
+   "n": 5,
+   "address": "10.70.177.204"
+  },
+  {
+   "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+   "kind": "camera",
+   "n": 0,
+   "address": "10.73.101.120"
+  },
+  {
+   "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+   "kind": "camera",
+   "n": 1,
+   "address": "10.78.239.57"
+  },
+  {
+   "key": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+   "kind": "camera",
+   "n": 5,
+   "address": "10.78.177.204"
+  },
+  {
+   "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+   "kind": "station",
+   "n": 0,
+   "address": "10.64.182.125"
+  },
+  {
+   "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+   "kind": "station",
+   "n": 1,
+   "address": "10.70.39.45"
+  },
+  {
+   "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+   "kind": "station",
+   "n": 5,
+   "address": "10.65.85.136"
+  },
+  {
+   "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+   "kind": "camera",
+   "n": 0,
+   "address": "10.72.182.125"
+  },
+  {
+   "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+   "kind": "camera",
+   "n": 1,
+   "address": "10.78.39.45"
+  },
+  {
+   "key": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+   "kind": "camera",
+   "n": 5,
+   "address": "10.73.85.136"
+  },
+  {
+   "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+   "kind": "station",
+   "n": 0,
+   "address": "10.67.143.198"
+  },
+  {
+   "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+   "kind": "station",
+   "n": 1,
+   "address": "10.66.196.175"
+  },
+  {
+   "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+   "kind": "station",
+   "n": 5,
+   "address": "10.64.111.63"
+  },
+  {
+   "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+   "kind": "camera",
+   "n": 0,
+   "address": "10.75.143.198"
+  },
+  {
+   "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+   "kind": "camera",
+   "n": 1,
+   "address": "10.74.196.175"
+  },
+  {
+   "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+   "kind": "camera",
+   "n": 5,
+   "address": "10.72.111.63"
+  },
+  {
+   "key": "yMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMg=",
+   "kind": "station",
+   "n": 0,
+   "address": "10.71.197.194"
+  },
+  {
+   "key": "yMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMg=",
+   "kind": "station",
+   "n": 1,
+   "address": "10.71.119.123"
+  },
+  {
+   "key": "yMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMg=",
+   "kind": "station",
+   "n": 5,
+   "address": "10.66.32.114"
+  },
+  {
+   "key": "yMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMg=",
+   "kind": "camera",
+   "n": 0,
+   "address": "10.79.197.194"
+  },
+  {
+   "key": "yMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMg=",
+   "kind": "camera",
+   "n": 1,
+   "address": "10.79.119.123"
+  },
+  {
+   "key": "yMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMg=",
+   "kind": "camera",
+   "n": 5,
+   "address": "10.74.32.114"
+  },
+  {
+   "key": "//////////////////////////////////////////8=",
+   "kind": "station",
+   "n": 0,
+   "address": "10.71.167.23"
+  },
+  {
+   "key": "//////////////////////////////////////////8=",
+   "kind": "station",
+   "n": 1,
+   "address": "10.65.21.33"
+  },
+  {
+   "key": "//////////////////////////////////////////8=",
+   "kind": "station",
+   "n": 5,
+   "address": "10.65.70.46"
+  },
+  {
+   "key": "//////////////////////////////////////////8=",
+   "kind": "camera",
+   "n": 0,
+   "address": "10.79.167.23"
+  },
+  {
+   "key": "//////////////////////////////////////////8=",
+   "kind": "camera",
+   "n": 1,
+   "address": "10.73.21.33"
+  },
+  {
+   "key": "//////////////////////////////////////////8=",
+   "kind": "camera",
+   "n": 5,
+   "address": "10.73.70.46"
+  },
+  {
+   "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+   "kind": "station",
+   "n": 0,
+   "address": "10.67.7.181"
+  },
+  {
+   "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+   "kind": "station",
+   "n": 1,
+   "address": "10.69.134.55"
+  },
+  {
+   "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+   "kind": "station",
+   "n": 5,
+   "address": "10.66.115.110"
+  },
+  {
+   "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+   "kind": "camera",
+   "n": 0,
+   "address": "10.75.7.181"
+  },
+  {
+   "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+   "kind": "camera",
+   "n": 1,
+   "address": "10.77.134.55"
+  },
+  {
+   "key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+   "kind": "camera",
+   "n": 5,
+   "address": "10.74.115.110"
+  }
+ ]
+}

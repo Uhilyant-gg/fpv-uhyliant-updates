@@ -9,6 +9,7 @@ From «Почати політ» until «Вийти» (`setFlying`):
   restart screen names the station. A FORCED restart (an administrator's or a policy's, `shutdown /f`) cannot be
   refused by any program: that is why a restart Windows is waiting for is shown before the flight;
 - the station goes before the PC's other programs (`pc_priority`): a busy PC must not hold the controls and the video;
+- Windows may not take the station's memory away when the PC runs out of it (`pc_memory`);
 - nothing in the system settings is changed: Windows Update's active hours and pausing updates need an administrator
   (HKLM), so the station does not touch them; nor the power plan (a laptop on battery, closing its lid).
 
@@ -25,6 +26,7 @@ from PySide6.QtCore import Property, QAbstractNativeEventFilter, QCoreApplicatio
 
 import flight_recorder
 import keep_awake
+import pc_memory
 import pc_priority
 
 NAME = 'flight'
@@ -158,6 +160,7 @@ class PcPowerRuntime(QObject):
         defer=None,
         filters=None,
         priority=None,
+        memory=None,
     ):
         super().__init__()
         self._hold = hold if hold is not None else keep_awake.shared()
@@ -171,6 +174,7 @@ class PcPowerRuntime(QObject):
         self._filters = filters  # the application (install/removeNativeEventFilter); None = QCoreApplication's
         self._filter_on = False
         self._priority = priority if priority is not None else pc_priority.FlightPriority()
+        self._memory = memory if memory is not None else pc_memory.FlightMemory(on_change=self._memory_changed)
         self._flying = False
         self._held = False
         self._blocked_hwnd = 0
@@ -284,6 +288,10 @@ class PcPowerRuntime(QObject):
         self._set_filter(True)
         self._refusals = 0
         self.checkPending()
+        try:
+            memory = self._memory.take()  # last: nothing in it may cost the flight the holds above
+        except Exception:  # noqa: BLE001
+            memory = {}
         held, pending = self._held, self._pending
 
         def note():
@@ -295,6 +303,7 @@ class PcPowerRuntime(QObject):
                 restartBlocked=blocked,
                 restartPending=pending,
                 priority=priority,
+                memory=memory,
             )
 
         self._defer(note)
@@ -317,6 +326,7 @@ class PcPowerRuntime(QObject):
 
     def _give_back(self):
         self._priority.give_back()
+        self._memory.give_back()
         self.filter.blocking = False
         self._set_filter(False)
         if self._blocked_hwnd:
@@ -327,6 +337,11 @@ class PcPowerRuntime(QObject):
         self._held = False
         if was:
             self._event('pc-release', 'ПК знову може засинати', refusals=self._refusals)
+
+    def _memory_changed(self, told: dict):
+        """In flight, from pc_memory's own thread (at «Вийти» the recorder is closed before the holds are given back)."""
+        text = f'Пам’ять станції, яку Windows не забере: {told["keptMb"]} МБ'
+        self._event('pc-memory', text, **told)
 
     def _refused(self, lparam: int):
         self._refusals += 1

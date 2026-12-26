@@ -61,6 +61,8 @@ HELP = """Команди:
   ipv6 <адреса> | вимк         публічна IPv6-адреса камери (SSH і агент відповідають і там)
   дрон <профіль>               інший дрон навколо камери (drones.py: bench, no-fc, ardupilot, betaflight-old-uvc, inav)
   польотник вимк | увімк       від’єднати / під’єднати польотник MAVLink на ttyS2
+  копії так | ні | вимк        дві копії прошивки: камера може | не може | прошивка їх ще не знає (без цієї команди)
+  копії версія 0.0-virtual     на камері ця старіша версія; «копії погана» — наступне оновлення не запрацює
   журнал                       останні дії станції на камері
   вихід                        вимкнути камеру й вийти"""
 
@@ -198,6 +200,8 @@ def command(camera, line: str) -> str:
     if head == "ipv6":
         address = words[1] if len(words) > 1 and words[1] not in ("вимк", "off") else ""
         return "IPv6 камери: " + (camera.set_ipv6(address) or "немає")
+    if head in ("копії", "copies") and len(words) > 1:
+        return camera.copies.command(words[1], words[2] if len(words) > 2 else "")
     if head in ("журнал", "log"):
         return "\n".join(f"{e['kind']:8} {e['text'][:150]}" for e in list(camera.events)[-40:])
     return HELP
@@ -229,7 +233,8 @@ def admin(camera, port=ADMIN_PORT):
                 return self._send(200, json.dumps(camera.status(), ensure_ascii=False))
             if self.path == "/vcam/events":
                 return self._send(200, json.dumps(list(camera.events), ensure_ascii=False))
-            package = firmware.PACKAGES.get(self.path)
+            kind = {firmware.PATH: firmware.OFFICIAL, firmware.PATH_OWN: firmware.OURS}.get(self.path)
+            package = firmware.package(kind, camera.copies.offered) if kind else None
             if package is not None:  # the test firmware for the station's «прошити з нуля» (firmware.py)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")

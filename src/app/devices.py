@@ -5,6 +5,7 @@ from camera_identity import normalize_chip, normalize_mac
 from device_center import device_center_fields
 import json_store
 import station_db
+import thread_start
 
 
 def camera_code(did):
@@ -58,9 +59,9 @@ class _DiskWriter:
 
     def put(self, job):
         with self._lock:
-            if self._thread is None or not self._thread.is_alive():
+            if not thread_start.up(self._thread):
                 self._thread = threading.Thread(target=self._loop, name=self._name, daemon=True)
-                self._thread.start()
+                thread_start.start(self._thread)
         self._jobs.put(job)
 
     def _loop(self):
@@ -98,18 +99,17 @@ def interfaces():
 
     out = []
     try:
-        import psutil
+        import pc_adapters
 
-        up = {name for name, stat in psutil.net_if_stats().items() if stat.isup}
-        for name, addrs in psutil.net_if_addrs().items():
-            for a in addrs:
-                if a.family != socket.AF_INET or name not in up or not valid_host(a.address):
+        for adapter in pc_adapters.read():
+            for address, mask in adapter.ipv4:
+                if not adapter.up or not valid_host(address):
                     continue
                 try:
-                    network = ipaddress.ip_network(f"{a.address}/{a.netmask or 24}", strict=False)
+                    network = ipaddress.ip_network(f"{address}/{mask or 24}", strict=False)
                 except ValueError:
-                    network = ipaddress.ip_network(a.address + '/24', strict=False)
-                out.append({'name': a.address, 'address': a.address, 'network': str(network)})
+                    network = ipaddress.ip_network(address + '/24', strict=False)
+                out.append({'name': address, 'address': address, 'network': str(network)})
     except Exception:  # noqa: BLE001 - no adapter list: the addresses the host name gives, as before
         out = []
     if out:

@@ -314,8 +314,19 @@ class Upnp:
             return False
         return True
 
-    def add(self, port: int, lan_ip: str, lease: int = 0, description: str = OWN_DESCRIPTION + " video") -> dict:
-        """{answered, ok, code, lease}: UDP ``port`` of the router forwarded to the same port of ``lan_ip``.
+    def add(
+        self,
+        port: int,
+        lan_ip: str,
+        lease: int = 0,
+        description: str = OWN_DESCRIPTION + " video",
+        internal: int = 0,
+        only_mine: bool = False,
+    ) -> dict:
+        """{answered, ok, code, lease}: UDP ``port`` of the router forwarded to the same port of ``lan_ip`` (to
+        ``internal`` when given). ``only_mine``: a mapping to another computer is this station's own (its old
+        address) only with exactly this description or the one of stations before the direct tunnels; with another
+        station's it is that PC's, and is left alone (two stations behind one router).
 
         A mapping of this port to another computer is taken over only when it is the station's own (its
         description starts with «FPV Uhyliant»: this PC's old address); another device's is never removed
@@ -325,7 +336,10 @@ class Upnp:
             return {"answered": False, "ok": False, "code": -1, "lease": 0}
         held = self.mapping(port)
         if held and held["client"] != lan_ip:
-            if not held["description"].startswith(OWN_DESCRIPTION):
+            ours = held["description"].startswith(OWN_DESCRIPTION)
+            if only_mine:
+                ours = held["description"] in (description, OWN_DESCRIPTION + " video")
+            if not ours:
                 return {"answered": True, "ok": False, "code": CONFLICT, "lease": 0, "holder": held["client"]}
             self.remove(port)
         leases = [int(lease)] + ([0] if lease else [])
@@ -333,7 +347,7 @@ class Upnp:
         for value in leases:
             arguments = (
                 f"<NewRemoteHost></NewRemoteHost><NewExternalPort>{int(port)}</NewExternalPort>"
-                f"<NewProtocol>UDP</NewProtocol><NewInternalPort>{int(port)}</NewInternalPort>"
+                f"<NewProtocol>UDP</NewProtocol><NewInternalPort>{int(internal or port)}</NewInternalPort>"
                 f"<NewInternalClient>{lan_ip}</NewInternalClient><NewEnabled>1</NewEnabled>"
                 f"<NewPortMappingDescription>{description}</NewPortMappingDescription>"
                 f"<NewLeaseDuration>{value}</NewLeaseDuration>"

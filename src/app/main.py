@@ -1,4 +1,4 @@
-import argparse, json, os, sys, time, traceback, types
+import argparse, json, os, sys, threading, time, traceback, types
 from pathlib import Path
 
 if __name__ == '__main__' and sys.argv[1:] == ['--recorder-helper']:
@@ -199,10 +199,20 @@ def set_window_icon(app, here):
 
 
 def make_shutdown(rt, log=None):
-    """The station quits: every step runs even when one before it failed (code audit 2.1.26, C3); the recording is
-    finished and the router's ports are given back first, before anything that may wait on a camera."""
+    """The station quits: every step runs even when one before it failed (code audit 2.1.26, C3). The controls go off
+    before anything else: the recording may take JOIN_EXIT_S and longer to finish, and until 2.1.54 the sticks went to
+    the drone all that time, with the window already gone. Then the recording is finished and the router's ports are
+    given back, before anything that may wait on a camera."""
 
     closing = []  # the threads that give the router's ports back: they work beside the other steps
+    parting = []  # the one that parks or stops the camera's agent: it works beside the recording
+
+    def camera_agent_done():
+        import camera_agent_wire
+
+        for worker in parting:
+            if worker is not None:
+                worker.join(camera_agent_wire.CLOSE_STOP_S)
 
     def keep_awake_off():
         import keep_awake
@@ -216,6 +226,12 @@ def make_shutdown(rt, log=None):
                 worker.join(max(0.0, deadline - time.monotonic()))
 
     steps = (
+        ('controls', lambda: parting.append(rt.camera_agent.close(0))),  # nothing is sent to the drone from here on
+        # Both live on the agent's answers and on timers that go on while the recording is finished: the summary would tell
+        # of a link lost at the quit, and the flight controller's data would be looked for over SSH, maybe in the air.
+        ('black box', lambda: rt.black_box.setActive(False)),
+        ('fc link', lambda: rt.fc_link.setActive(False)),
+        ('camera search', lambda: rt.d.stopSearches()),  # told to stop now; main() looks at the end whether it did
         ('pc power', lambda: rt.pc_power.shutdown()),  # the PC may sleep and restart again (also quit mid-flight)
         ('recording', lambda: rt.dvr_runtime.shutdown()),
         ('thermal recording', lambda: rt.camera_thermal.shutdown()),
@@ -228,8 +244,7 @@ def make_shutdown(rt, log=None):
         ('updater asked', lambda: rt.u.shutdown(0)),  # told to stop now, waited for at the end
         ('keep awake', keep_awake_off),
         ('zone', lambda: rt.zone_runtime.shutdown()),
-        # While the camera's login still works: stop (on the ground) or forget the camera agent (waits ≤ 3 s).
-        ('camera agent', lambda: rt.camera_agent.close()),
+        ('camera agent', camera_agent_done),  # while the camera's login still works: parked or stopped (≤ 3 s)
         ('group', lambda: rt.group.shutdown()),
         ('credentials', lambda: rt.credentials.clear()),
         ('camera audio', lambda: rt.camera_audio.shutdown()),
@@ -237,9 +252,7 @@ def make_shutdown(rt, log=None):
         ('broadcast', lambda: rt.broadcast.shutdown()),
         ('connections', lambda: rt.connections.stop()),
         ('camera features', lambda: rt.camera_features.stop()),
-        ('black box', lambda: rt.black_box.setActive(False)),
         ('map tiles', lambda: rt.map_tiles.shutdown()),
-        ('fc link', lambda: rt.fc_link.setActive(False)),
         ('inspector', lambda: rt.inspector.close_all()),
         ('video', lambda: rt.video.stopAll()),
         ('links', lambda: rt.links.clear()),
@@ -271,6 +284,27 @@ def make_shutdown(rt, log=None):
         notice.stop()
 
     return shutdown
+
+
+def still_working(rt):
+    """Something at work that Python would wait for (a pool asking the network's addresses) or destroy under itself (a
+    running QThread: Qt aborts the process then)."""
+    me = threading.current_thread()
+    return (
+        not rt.u.stopped()
+        or not rt.d.searchesStopped()
+        or any(t is not me and not t.daemon and t.is_alive() for t in threading.enumerate())
+    )
+
+
+def end_process(code):
+    """The process ends now, whatever still works. The packaged station has no console: its streams are None there."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except (AttributeError, OSError, ValueError):
+            pass
+    os._exit(code)
 
 
 def _shutdown_log(name, error):
@@ -407,7 +441,6 @@ def schedule_start(rt, x, harness, app, root):
         QTimer.singleShot(500, rt.group.start)
         QTimer.singleShot(2000, rt.cloud.start)
         QTimer.singleShot(4000, rt.licences.start)
-        import threading
 
         import desktop_shortcut
 
@@ -548,8 +581,7 @@ def main():
     code = app.exec()
     crashes.finish()
     destroy_qml(app, e)
-    # The window is gone and everything is saved: a new start must not be turned away while this process still waits
-    # for a camera search to finish (seen for minutes, 2026-12-17).
+    # The window is gone and everything is saved: a new start must not be turned away by what still ends here.
     one_station.release()
     root = None
     front['root'] = None
@@ -560,12 +592,10 @@ def main():
         from PySide6.QtCore import QProcess
 
         QProcess.startDetached(sys.executable, restart_args[0])
-    if not rt.u.stopped():
-        # An update check still blocked in the network: Python must not destroy its running QThread
-        # (Qt aborts the process then); everything is saved and shut down, so the process ends here.
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os._exit(code)
+    if still_working(rt):
+        # An update check or a camera search still in the network: everything is saved and shut down, so the process
+        # ends here (a search kept it for a minute and more behind the closed window until 2.1.54).
+        end_process(code)
     return code
 
 

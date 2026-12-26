@@ -31,7 +31,8 @@ def test_the_one_status_is_verify_and_it_waits_for_every_job():
     assert "verify" in found, "branch protection and the release gate read the status «verify»"
     needs = re.search(r"needs: \[([^\]]+)\]", found["verify"]).group(1)
     assert {n.strip() for n in needs.split(",")} == set(found) - {"verify"}
-    assert "if: ${{ always() }}" in found["verify"], "a failed job must make «verify» red, not skipped"
+    # A skipped required check counts as passed: only a draft's run (its name is never «verify») may be skipped.
+    assert "    if: ${{ always() && !(cancelled() && github.event.pull_request.draft) }}\n" in found["verify"]
 
 
 def test_the_light_job_runs_only_on_the_short_path_and_the_rest_only_off_it():
@@ -130,8 +131,8 @@ def test_the_e2e_parts_run_every_step_exactly_once():
     assert 'VCAM_PART: "${{ matrix.part }}"' in block and "fail-fast: false" in block
     # The job's other checks: each in one part, none in a part that does not exist.
     only = [re.search(r"if: \$\{\{ matrix\.part == '([^']+)' \}\}", s) for s in steps(block)]
-    assert [m.group(1) in parts for m in only if m] == [True, True]
-    for check in ("test_virtual_camera.py", "test_day/collect.py"):
+    assert [m.group(1) in parts for m in only if m] == [True, True, True]
+    for check in ("test_virtual_camera.py", "test_day/collect.py", "test_trial_camera.py"):
         assert sum(check in s for s in steps(block)) == 1, check
 
 
@@ -168,7 +169,7 @@ def test_a_skipped_network_bench_fails_the_job():
     found = jobs(VERIFY)
     for job, files in (
         ("virtual-camera-net", ("test_hub_probe.py", "test_relay_nat.py", "test_net_move.py", "test_net_priority.py")),
-        ("virtual-camera-e2e", ("test_e2e.py",)),
+        ("virtual-camera-e2e", ("test_e2e.py", "test_trial_camera.py")),
     ):
         lines = found[job].splitlines()
         for name in files:

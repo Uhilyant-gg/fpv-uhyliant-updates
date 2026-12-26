@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import Qt, QObject, Signal
 
 import connection_profiles as cp
 import connections_runtime as cr
@@ -125,6 +125,12 @@ def test_at_start_a_camera_is_neither_online_nor_offline_until_it_is_heard(push_
     rt.refresh()
     assert rt.presence == {"c1": "online"}
     rt.stop()
+
+
+def test_the_window_never_ends_before_its_time(push_runtime):
+    """An ordinary timer may come 5 % early (Linux): the camera was still «checking» then and stayed so on the screen."""
+    timer = push_runtime._window_timer
+    assert timer.interval() > PRESENCE_WINDOW_S * 1000 and timer.timerType() == Qt.TimerType.PreciseTimer
 
 
 def test_a_camera_long_unseen_never_stands_among_the_live_ones_at_the_start(push_runtime):
@@ -1132,6 +1138,17 @@ def test_member_station_gets_its_cameras_video_at_its_own_tunnel_address(tmp_pat
     )
     assert rt.select("c1", "cloud")
     assert calls == [("10.47.1.4", "10.47.0.2", rt.pushPortFor("c1"))]
+    # Direct tunnels: the same connection goes through the camera's direct address while it answers there
+    # (wireguard_hub.way_of), and its video to this station's address on that network.
+    hub.camera_host = lambda device_id: "10.72.0.9"
+    hub.own_address_for = lambda device_id: "10.64.0.5"
+    prober.reachable["10.72.0.9"] = 20
+    rt.wgWayChanged("c1")
+    assert rt.control_host("c1") == "10.72.0.9" and rt.statuses["c1"]["cloud"]["state"] == "available"
+    assert calls[-1] == ("10.72.0.9", "10.64.0.5", rt.pushPortFor("c1"))
+    del hub.camera_host, hub.own_address_for
+    rt.wgWayChanged("c1")
+    assert rt.control_host("c1") == "10.47.1.4"
     hub.state, hub.addresses = "joining", {}
     rt._rebuild()
     assert rt.statuses["c1"]["cloud"]["label"] == "WireGuard: підключаюся до хаба групи"

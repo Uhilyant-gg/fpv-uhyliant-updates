@@ -14,8 +14,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   and passwords (at the latest after 45 s; then «Акаунт» says which group's PC did not answer, and they change once more by
   themselves). Nothing in flight. The account's own other PC returns to the group by itself once the new password is typed.
   PASSWORD: a new one needs the current one or the letter's code; deleting the account sends a letter. Limits count by network
-  (IPv6 /64, `limits.js`). Cloud API 3; stations of 2.1.48 (API 2) are served for this one release, after it `API = 4` drops
-  their branch (`account.js` mayChange). A hub before 2.1.49 never says `applied`: «Акаунт» keeps saying so until it updates.
+  (IPv6 /64, `limits.js`). Cloud API 3; since #976 every station, an older one too, needs the current
+  password or the letter's code (works once the Worker of 2.1.54 is deployed). A hub before 2.1.49 never says `applied`: «Акаунт» keeps saying so until it updates.
 
 - A DELETED CAMERA CAME BACK (bench 2.1.46, released in 2.1.47; two PCs NOT checked): the group server kept its record and gave it back at
   the next sync. Now the server remembers what was deleted (`group_server`, last 200) and refuses old copies; only a camera

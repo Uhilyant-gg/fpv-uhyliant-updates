@@ -30,6 +30,8 @@ import threading
 import time
 from pathlib import Path
 
+import thread_start
+
 log = logging.getLogger("link_recorder")
 
 FORMAT = "uh-link"
@@ -142,7 +144,11 @@ class LinkRecorder:
         if threaded:
             for work, name in ((self._run, "link-recorder"), (self._prober.run, "link-prober")):
                 thread = threading.Thread(target=work, args=(self._stop,), name=name, daemon=True)
-                thread.start()
+                try:
+                    thread.start()
+                except thread_start.NO_THREAD:  # no memory: no recording, and nothing of it left running
+                    self.close()
+                    raise
                 self._threads.append(thread)
 
     # --- called by others: a tuple into the deque, nothing more ------------------------------------------------------

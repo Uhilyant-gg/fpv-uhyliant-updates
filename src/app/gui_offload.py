@@ -23,6 +23,7 @@ import weakref
 from typing import Callable
 
 import job_faults
+import thread_start
 
 LIMIT_S = 180.0  # far over the longest honest job (network answers have time limits of seconds)
 LOOK_S = 5.0
@@ -66,7 +67,7 @@ class Worker:
 
     def _start(self):
         self._thread = threading.Thread(target=self._run, name=self._name, daemon=True)
-        self._thread.start()
+        thread_start.start(self._thread)
 
     def _run(self):
         me = threading.current_thread()
@@ -123,7 +124,7 @@ class _Watch:
             self._every = min(self._every, max(0.05, limit_s / 4))
             if self._thread is None:
                 self._thread = threading.Thread(target=self._run, name="worker-watch", daemon=True)
-                self._thread.start()
+                thread_start.start(self._thread)
         self._wake.set()
 
     def _run(self):

@@ -131,6 +131,7 @@ def build(rt):
     )
     # This PC changed network (seen within 2 s): «Адреса станції» and our cameras' video target follow at once.
     wireguard_hub.networkChanged.connect(connections.pcNetworkChanged)
+    wireguard_hub.wayChanged.connect(connections.wgWayChanged)
 
     group.attach(d, connections)
     # Nothing deletes a camera that is flown now, by this station or by another pilot of the group.
@@ -162,6 +163,7 @@ def build(rt):
     camera_passwords.group_rotate = group.rotate_camera_password
     station_ssh = rt.station_ssh  # Uhiles takes the station's key only (made before the adapter flashing)
     camera_passwords.ssh_key = station_ssh
+    camera_passwords.pc_key = group.pc_key  # this PC's own key, for a camera with station lists
     import route_discovery as _rd
 
     def read_ours(host):
@@ -194,6 +196,9 @@ def build(rt):
         armed = (telemetry.telemetry or {}).get('armed')
         return True if armed is None and rt.account.inFlight else armed
 
+    # A changed tunnel address re-creates the Windows tunnel (seconds without any link): never while a drone is flown.
+    wireguard_hub.flying = lambda: bool(armed_or_unknown_in_flight()) or bool(rt.account.inFlight)
+
     from camera_touch import CameraTouch
 
     # «May this camera be touched?»: this drone, the group's flights, the notes of every station on the camera itself.
@@ -213,6 +218,7 @@ def build(rt):
         host_for=connections.control_host,
         prepare_again=lambda device_id: camera_prepare.again(device_id),
         touch=camera_touch,
+        station=lambda: camera_guard._me(),
         # The virtual camera's own test firmware, for it only (tools/virtual_camera/firmware.py).
         test_package=lambda host, ours=False: (
             virtual_camera_link.test_package(host, DATA / 'firmware-cache', ours=ours)
@@ -256,7 +262,11 @@ def build(rt):
         presence=lambda device_id: connections.presence.get(device_id, 'offline'),
         flying=lambda device_id: bool(rt.account.inFlight) and device_id == d.activeId,
         touch=camera_touch,
+        access=lambda device_id, key, box: group.camera_access(device_id, key, box),
+        access_sig=lambda device_id: group.camera_access_sig(device_id),
     )
+    group.access_notes = camera_prepare.access_notes
+    camera_prepare.stationAdded.connect(lambda _device_id, _who: group.changed.emit())
     connections.changed.connect(camera_prepare.look)
     rt.account.changed.connect(camera_prepare.look)  # «Вийти»: a camera that restarted in flight is checked now
     # «Додавання камери»: one window from «found» to «on the home screen» (owner, 2026-12-05).
@@ -290,6 +300,20 @@ def build(rt):
             setup_check=route_discovery.setup_pending,
         )
 
+    # A camera with two copies of the firmware decides about a new one itself: followed until it has (camera_copies).
+    from camera_copies import CopiesWatch
+
+    camera_copies = CopiesWatch(
+        lambda device_id, host: camera_passwords.with_factory(host),
+        camera_shell,
+        connections.control_host,
+        # What is known is the flown camera's drone; about any other one this station knows nothing.
+        armed=lambda device_id: armed_or_unknown_in_flight() if device_id == d.activeId else None,
+        station=lambda: camera_guard._me(),  # its note on the camera, one file a station
+    )
+    camera_reflash.copies = camera_prepare.copies = camera_copies
+    camera_copies.changed.connect(camera_prepare.changed)
+
     camera_add = CameraAdd(
         d,
         camera_prepare,
@@ -308,6 +332,8 @@ def build(rt):
         log_path=DATA / 'camera-updates.log',
         times_path=DATA / 'camera-update-times.json',
     )
+    camera_add.copies = camera_copies
+    camera_copies.changed.connect(camera_add._update)
     transfer.camera_passwords = camera_passwords
     camera_passwords.changed.connect(transfer.changed)
     # The pilot's cloud account (owner 2026-12-21): the account, cameras and settings on every PC he signs in on.
@@ -399,6 +425,7 @@ def build(rt):
         d,
         DATA / 'camera-release.json',
         group=lambda: group.cloud.group,
+        proof=lambda: group.cloud.proof() if callable(getattr(group.cloud, 'proof', None)) else '',
     )
     camera_reflash.cloud_release = camera_release
     rt.camera_flash.cloud_release = camera_release
@@ -418,6 +445,8 @@ def build(rt):
     )
     group.cloud_cameras.changed.connect(group.changed)
     group.cloud.changed.connect(group.cloud_cameras.look)
+    group.cloud.changed.connect(camera_prepare._soon)  # the group's list of stations changed: the cameras get it
+    group.cloud.left.connect(camera_prepare.hurry)  # a station left the group: its cameras ask the cloud at once
     d.changed.connect(group.cloud_cameras.soon)
     d.deviceForgotten.connect(group.cloud_cameras.forgotten)
     # «Видалити акаунт назавжди»: this PC's part of the account's groups comes down with it.
@@ -425,11 +454,12 @@ def build(rt):
     from starlink_runtime import StarlinkRuntime
 
     def dish_shell(host):
-        login = camera_passwords.first_login(host)
-        if login is None:  # our firmware without the station's key: no password is ever tried there
+        logins = camera_passwords.shell_logins(host)
+        if not logins:  # our firmware without the station's key: no password is ever tried there
             raise camera_setup.SetupError('no-access')
-        username, password = login
-        return camera_setup.CameraShell(host, username, password, ACCOUNT_DATA / 'camera_known_hosts')
+        (username, password), *others = logins
+        known = ACCOUNT_DATA / 'camera_known_hosts'
+        return camera_setup.CameraShell(host, username, password, known, other_logins=others)
 
     from starlink_runtime import open_direct
 
@@ -576,6 +606,7 @@ def build(rt):
         vault=WindowsCredentialSecretStore(),
     )
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
+    camera_agent.station_node = camera_prepare.own_node  # the name a camera takes this station away by
     # One pilot among the group's stations: only it gets the camera's video; the others see «Керує станція X».
     connections.video_owner = camera_agent.video_mine
     # The camera's video paused on the home screen (camera_agent.pause_video): its chips stay green meanwhile.
@@ -595,6 +626,9 @@ def build(rt):
 
     connections.agent_path_age = agent_path_age
     camera_agent.pilot_name = lambda: account.displayName
+    camera_reflash.copies.follow = camera_agent.follow_trial
+    camera_features.copies_text = camera_reflash.copies.textFor
+    camera_reflash.copies.changed.connect(camera_features.changed)
     # The flight controller's data through the agent when it can (no SSH `cat` on the camera); SSH otherwise.
     fc_link.use_agent(camera_agent)
     from camera_lost import CameraLost

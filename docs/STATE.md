@@ -1,4 +1,4 @@
-# Current state (2026-12-25)
+# Current state (2026-12-26)
 
 One page: what is out, what is in work, what waits for whom. Finished things leave it; details are in the notes. Changed by the coordinator
 session and by whoever finishes something named here.
@@ -9,32 +9,48 @@ session and by whoever finishes something named here.
   2.1.52: `docs/notes/releases.md`. Nothing was ever promoted to «stable».
 - It passed the ground check and the ARM steps on camera E3822A without propellers, also the link lost with motors on (2026-12-25).
   Not one flight yet. Until the ground checks pass: one station on, no handover in the air.
-- Owner page «Тести 2.1.53»: his result decides when 2.1.54 may go out.
+- «Тести 2.1.53»: done, the owner accepted the bench of 2026-12-25 as the result. Two «no» (the words about the controller's failsafe, the circle
+  «2»), both fixed in main. Not seen on the drone yet: those two fixes.
 
 ## The order (owner, 2026-12-25; full text at the top of `DELIVERY_ROADMAP.md`)
 
-1. **2.1.54**, all of it checked in the local network first: bench fixes and the spare recorder, two copies of the firmware (#894, fw#85, fw#95),
-   direct tunnels (#904–#912, fw#87), own limits of «Авто» per camera (#965), the end of «Тримати» does not come back (#958), the
-   camera does not restart itself in the air (fw#96).
+1. **2.1.54**, all of it checked in the local network first. In main: bench fixes, the spare recorder, two copies of the firmware (#894), direct
+   tunnels (#912, holds #904–#911), own limits of «Авто» per camera (#965), the end of «Тримати» does not come back (#958), the password
+   rule (#976), the hold after a handover (#979), the first picture within 3 s (#982). Firmware main has everything too (fw#96, the new agent
+   fw#97). The short repeat of the two copies passed on E3822A (2026-12-25); that camera runs Uhiles 2.1.54-rc2 now.
+   Drone checks in the LAN, 2026-12-26, both at the end of `docs/notes/testing.md`: 2.1.54-rc1, ARM steps too, faults 1–11; 2.1.54-rc2, disarmed:
+   the deaf receiver (#991) and the busy PC (#992) confirmed repaired, new faults A–E. Since then in main, not yet checked on the drone: A (false
+   «Камера не віддає відео» after an update, #997), C and D (test mode, #999), the new picture in the flight screen's settings (#998). E stays shut on
+   purpose. B (two ~1 s stops of the screen) is open, cause unknown. The trial build 2.1.54-rc3 with all this is in work.
+   Left: short check of rc3 on the drone → repair of what is still open → ground day with two PCs → full check at home → release on the owner's word.
 2. Starlink on the ground, the link recorded (#968). 3. New «Авто» and presets (#966), only if better on that recording.
 4. Full audit, the interface too. 5. Full ground check through Starlink. 6. First short flight.
 
-Before any flight: the owner's «Авто» limits back to 6 and 1,2 Мбіт/с.
+Before any flight, all open:
+- a PC whose MEMORY runs out: repaired by Microsoft's promise (`pc_memory`), not proven; the one-minute test on a PC nobody uses is left
+  («THE PC'S MEMORY RUNS OUT» in `docs/notes/control-fc.md`);
+- ARM off before «Вийти»: after it the ARM switch does not reach the drone;
+- the owner's «Авто» limits back to 6 and 1,2 Мбіт/с.
 
 ## Open work and its conditions
 
-- Tunnels: the answers to review 6 are in the drafts; a ground day with two PCs first. Never #911 without #912. Groups have no roles: an owner and
-  members; the camera drops a removed person by the cloud's list.
+- Tunnels: in main, no real camera, second PC or real cloud yet. Groups have no roles: an owner and members; the camera drops a removed
+  person by the cloud's list. With the release the Worker is deployed too, and the group's server PC is updated FIRST: a station of 2.1.53 cannot
+  read its group from then on. Each PC asks for one Windows «Так».
+- A trial firmware is built by hand («Run workflow» in the firmware repository, version `X.Y.Z-rcN`): the camera reads `0.0.0-dev` as older and
+  refuses it. A trial build is never published.
+- After every merge into the firmware main move `tools/ci/firmware_ref.txt` to its new commit: CI checks the station against that one only.
 - «Супровід об’єкта» (moving targets): its own session works on it.
-- #962 (every record in a helper process): not measured, not for 2.1.54.
+- #962 (every record in a helper process): measured, equal on a free PC, loses up to 10 % of the frames on a fully busy one. Not for 2.1.54.
+- 60 fps: the camera gives 60,1 (processor about 80 %, +1 °C with a fan), the station showed them unevenly (1–53). Cause open, not for 2.1.54.
 - Other boards and cameras (#933, #936, fw#92) and new controller protocols: after the first good flight.
 - Keep the old uh-meet worker until every camera has the new address.
 
 ## Waits for the owner
 
-- The result of «Тести 2.1.53»; the day with the drone, the day with two PCs, the Starlink day.
+- The day with two PCs, the Starlink day.
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private
-  e-mail; the ruleset of `main`: take the apps out of the bypass list, take out `scenario-ci` (keep `verify`), switch off the Copilot review.
+  e-mail. (Done 2026-12-25: nobody can bypass the ruleset of `main`, only `verify` is required, the Copilot review is off.)
 - Optional: the TURN key (a spare way only), the daily encrypted copy of the cloud (#892), both in `tools/meet_worker/README_UA.md`.
 
 ## Decided, not to be asked again

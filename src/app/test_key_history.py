@@ -1,0 +1,13 @@
+"""The cloud remembers no fewer of an account's keys from before than a station keeps beside its own: a camera that was
+off through that many changes still holds a key its owner has (tools/meet_worker/group.js OLD_KEYS)."""
+
+import re
+from pathlib import Path
+
+import key_history
+
+
+def test_the_cloud_remembers_as_many_old_account_keys_as_a_station_keeps():
+    text = (Path(__file__).resolve().parents[2] / 'tools' / 'meet_worker' / 'group.js').read_text(encoding='utf-8')
+    kept = int(re.search(r'^const OLD_KEYS = (\d+);', text, re.MULTILINE).group(1))
+    assert kept >= key_history.KEEP

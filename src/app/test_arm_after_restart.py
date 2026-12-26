@@ -571,7 +571,7 @@ def _boot_agent_heard(fly):
 def _comes_only_so_far(fly, point):
     agent, works = fly.agent, []
     if point == "own start on its way":  # the camera's agent is an old one: the station's login is under way
-        run, agent._run = agent._run, works.append
+        run, agent._run = agent._run, lambda work, _refused: works.append(work)
         agent._status_at = agent._started_at = time.monotonic() - ca.SILENT_S - 1
         agent._next_try = 0.0
         agent._ensure()
@@ -622,7 +622,7 @@ def test_the_camera_goes_away_again_before_the_controls_are_back(tmp_path, name,
     if agent._take:  # the request that nobody answers any more; the station's own start waits for the camera
         run, works = agent._run, []
         agent._take["until"] = 0.0
-        agent._run = works.append
+        agent._run = lambda work, _refused: works.append(work)
         agent._take_tick()
         agent._run = run
     # Back again: another start of the camera's agent, so another number.

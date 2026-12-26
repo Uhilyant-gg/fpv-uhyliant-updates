@@ -16,6 +16,8 @@ import urllib.request
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+import thread_start
+
 URL = "https://api.open-meteo.com/v1/forecast"
 LEVELS = (10, 80, 120, 180)
 ROUND_DEG = 0.05
@@ -156,7 +158,7 @@ class WindRuntime(QObject):
             self._fetched.emit(result, level)
 
         if self._run_async:
-            threading.Thread(target=work, name="wind", daemon=True).start()
+            thread_start.start(threading.Thread(target=work, name="wind", daemon=True))
         else:
             work()
 

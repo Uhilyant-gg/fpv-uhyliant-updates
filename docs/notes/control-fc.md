@@ -2,6 +2,20 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- THE DEAF CRSF RECEIVER (trial 2.1.54-rc1, 2026-12-26, 10:04:38–10:26:56: no command heard, healed by itself). CAUSE, in Betaflight itself:
+  `crsfDataReceive()` (`rx/crsf.c`; read in 4.2.11, 4.3.2, 4.4.3, 4.5.1, 4.5.2, 4.5.4, 2025.12.5; fixed in its `master`) knows a new frame by the time
+  since the last one's first byte, in SIGNED 32-bit µs. Noise whose length byte is 0 or 1, then a line silent for over 35.8 min (2^31 µs): the time
+  reads as negative, every byte is dropped until 71.6 min (2^32 µs) after the noise, and the same half of every next 71.6 min while the line stays silent.
+  Restarts of the camera do not help, power off and on does. Proof: the real 4.5.4 function with a simulated clock does exactly this; the
+  minute it healed, less two periods, falls inside the 26 s in which the camera got its power; the controls were first switched on at 10:04, 13 min into the deaf
+  half; two restarts of the camera in it changed nothing. NOT proven: what made the noise (most likely the camera's pin at power-on; nothing records it).
+  REPEATED on the real drone the same evening: deaf at the first controls an hour after power-on, healed to the second as predicted. The PC's load had no part in it.
+  FIX: the boot scan's holding process writes one zero byte to the receiver input at once and then every 5 min, with or without a station (`sc_wake`,
+  `uhagent.c`; `test_crsf_receiver_awake.py`). Its price: Betaflight counts the byte as an unfinished frame and at the third in a row (controls
+  off, every 15 min) sets that UART up again, so the first control frame may be lost; right before a frame it costs one, rarely two. It reaches a camera only with a firmware that has this agent: Uhiles 2.1.54-rc2 and later. An older one: controls on within 35 min of
+  power-on, or power off and on. LIMITS: only the port the scan named (`rc=`), so not another firmware's camera; a camera that starts anew inside the deaf half
+  cannot end it. CONFIRMED on the drone with rc2 (disarmed, 2026-12-26): no controls for 40 min 40 s after power-on, heard by the first reading 20 s after they
+  were switched on, all sticks right.
 - BUSY PC (bench 2.1.52, 2026-12-25 00:00–00:05: all of Python stood up to 6.2 s, video gone up to 7 s, controls 1–3 s, four times).
   Found: `fine_timer.raise_this_thread` never worked on a real Windows (2.1.32–2.1.52: the thread's handle cut to 32 bits, error 6;
   its test used a fake kernel32). Now: that is fixed; the whole process is «above normal» without power throttling from «Почати
@@ -11,6 +25,34 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   yes), 2x15 s each, 48 busy processes: control frames, longest gap 129 / 139 ms before, 20 / 30 ms after; over 50 ms 24 / 25 times
   before, never after; video, longest gap 527 / 958 ms before, 68 / 62 ms after. The stalls of 1–8 s themselves were NOT
   reproduced (memory was not loaded): the new figures of the PC will tell the next time.
+- BUSY PC, THE STALLS OF SECONDS (fault 6 of 2.1.54-rc1, 2026-12-26). Cause: «Мережа ПК» read the PC's adapters every 5 s of a flight through
+  `psutil.net_if_stats()`. It keeps Python's lock while a Windows service answers, and that service waits for the processor behind the
+  other programs: 11 ms on a calm PC, up to 3.9 s with 36 busy processes. All of Python stands: controls, video, radio, screen. No priority
+  of the station helps, because it is not the station that waits for the processor. Now `pc_adapters.read()` asks Windows through ctypes,
+  which gives the lock back (longest hold 3–12 ms under the same load; the asking thread itself waits up to 0.23 s, so never ask on the
+  screen's thread). A test forbids psutil's network calls in the station.
+  The whole station with the virtual camera, about 17 s of full load. Before (two runs, 36 busy processes): longest gap of the control
+  loop 0.8 / 3.4 s, of the video 1.2 / 3.5 s, camera's answer up to 1.4 / 3.9 s old. After (36, then 48): control 0.08 / 0.08 s,
+  video 0.15 / 0.09 s at 30 fps, answer up to 0.45 / 0.48 s, «answering» never lost.
+  CONFIRMED on the drone (2.1.54-rc2, 36 busy processes, twice 45 s): 12–16 fps of 15, longest video gap 0.24 s, answer at most 21 ms old. Whether the
+  controller heard every command then was not measured. NOT repaired: in the same record, 12:32:45–12:33:10, the PC's free memory fell to 0.7–350 MB, Windows took
+  the station's memory away (887 → 202 MB) and Python stood while it was read back from the disk: next entry.
+  `busy_pc.py` runs only parts of the station, without «Мережа ПК», and so never showed this fault.
+- THE PC'S MEMORY RUNS OUT (rc1 above). REPAIR BY MICROSOFT'S PROMISE, NOT PROVEN on a PC really out of memory. From «Почати політ» to «Вийти» the
+  process has a HARD minimum working set (`pc_memory`, through `pc_power.setFlying`): Windows «will not» take it below. A soft one (the
+  ordinary call) promises nothing when memory is short. No administrator. It follows what the station uses + 128 MB, every 2 s, at most a
+  quarter of the PC's memory; a refusal (1450) = a smaller step, recorded:
+  the start in `pc-hold` (`memory`: `keptMb`, `error`; -1 = could not ask, -2 = no thread), every later change as an event `pc-memory`.
+  Measured on one process (Windows 11, 16 GB): the call 0.02–0.2 ms; a maximum below what the process has empties it AT ONCE (302 → 3 MB with Windows' default), so
+  the maximum is always the whole memory, also in giving back. Not taken: `VirtualLock` (every block by itself, new ones not), memory
+  priority (cannot go above the normal one everybody has).
+  WHY NOT PROVEN: `busy_pc.py --hogs 0 --trim-s 1.7` empties the station's own process, 119 → 3 MB, seven times in 12 s: control at most 22 ms, video 34 ms, the
+  same with the repair. So losing the pages costs nothing while they are still in the PC's memory; the seconds are the disk alone, and only a PC
+  really out of memory reads from it. And an emptying on purpose (`EmptyWorkingSet`, «memory cleaners») goes past a hard minimum.
+  THE TEST THAT WOULD PROVE IT, not run: a PC where nobody works, its owner's word, no drone, no station open, about a minute:
+  `python tools/virtual_camera/busy_pc.py --hogs 0.25 --eat-mb 32000 --leave-mb 100 --seconds 25 --variants priority,flight` (`--eat-mb` = twice the PC's memory).
+  `priority` = as rc2, `flight` = the repair. Proven if in `priority` `stationMb` falls and `control` / `video` `maxMs` grow, and in `flight` they do not.
+  If `priority` does not fall either, the memory was not short enough: it says nothing.
 - ONE NAME, «ФЕЙЛСЕЙВ ДРОНА» (owner 2026-12-25, bench 2.1.53). Under «Без сигналу», for every controller: «Спрацює фейлсейв
   дрона.» No action, throttle or seconds: Betaflight's «Land» is no landing, his drone climbs on it. The reading of what the
   controller does (#946: MSP 75, FS_LONG_ACTN, FS_ACTION, Q_ENABLE) is removed; the three stay in the list of parameters, its order
@@ -28,8 +70,10 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     field is at 10 s and it is ≤ 600 s; a number out of range or unreadable = the shorter time. `uh_hold <ms>` in the status = the time in use.
   * An older agent holds 10 s at most: the station says so under the choice (`holdNote`), in plain text.
   * The pilot's text under the choice is the owner's, the same for every number; no warning, question or colour (his decision).
-  * The hold and the takeover: after 10 s of silence another station of the group may take the drone although the hold goes on; its
-    first full request sets the hold to ITS OWN time; until its controls are on the agent writes nothing (as before this change).
+  * The hold and the takeover: after 10 s of silence another station of the group may take the drone although the hold goes on.
+    THE HOLD IS THE TIME OF THE PILOT WHOSE STICKS THEY ARE: the new pilot's own time comes in its claim (types 8 and 10, two
+    values) and counts from its first channels; an older station says none = 3 s at most (and not over the former pilot's) until its
+    first full request. The former pilot's kept sticks live for his own hold, neither longer nor cut by the new one's.
   * The hold and ARM: the last sticks include the ARM switch. A drone on the ground with ARM up keeps its motors on for the whole
     hold; the ARM guard of the station works only once the station is back.
   * The same agent now also passes MSP 75 (FAILSAFE_CONFIG) and FS_LONG_ACTN / FS_ACTION / Q_ENABLE: read only.

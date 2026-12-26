@@ -1,13 +1,80 @@
 # Design: safe A/B update of the Uhiles camera (stage 4 before the first stable)
 
-Status: research + design only (2026-12-22). No firmware or station code yet; the code starts after the step-4
-firmware work (uhwg multi-peer) is merged. Owner approved A/B, then signed firmware, before the first stable release
+Status: design of 2026-12-22; the code is in two draft PRs since 2026-12-23 («Built 2026-12»), meant for 2.1.54 after a second day on the bench. Owner approved A/B, then signed firmware, before the first stable release
 (2026-12-22); this replaces «A/B — ідея на потім» in `docs/OWN_FIRMWARE_PLAN_UA.md` §3.
 
 **Коротко (для власника):** дві повні копії прошивки на камері. Нова пишеться в запасну копію, стара не чіпається;
 обірване живлення чи зв’язок під час запису нічого не ламає. Нова копія, що не запустилась, сама повертає стару
 після 3 спроб. Завантажувач камери (U-Boot) не міняємо — лише його налаштування, тож перехід на дві копії йде по
 мережі, без адаптера.
+
+## Built 2026-12 (drafts, not merged; what ran on a real camera: `docs/notes/testing.md`)
+
+Firmware: `uhupgrade`, its hooks and `tools/two_copies` in fpv-uhyliant-firmware. Station: `src/app/camera_copies.py`. Where this
+section and the text below differ, this section is right.
+
+- **Sizes, v2.1.48:** kernel 2009.3 of 2048 KiB (38.7 left), squashfs 4941.3 of 5120 KiB (178.7 left). It fits. `rootfs_size` in the
+  released manifest counts the kernel's padding too; `check_image.py` measures the squashfs itself.
+- **Layout:** A 0x50000 / 0x250000, B 0x750000 / 0x950000 (2048 + 5120 KiB each), settings 0xE50000 (1536 KiB), `uh_copy` 0xFD0000
+  (a copy of the loader's settings), `uh_good` 0xFE0000 (which copy is proved), `uh_tries` 0xFF0000 (which one is on trial, and three
+  marks the loader programs by itself, without an erase).
+- **The loader's settings are written only** for the question, the change to two copies, a repair and the way back to one copy. An
+  ordinary update writes the other copy, `uh_tries` and, once confirmed, `uh_good` (the design wrote them twice an update).
+- **The kernel needs a patch:** OpenIPC's `split_layout.c` ignores `mtdparts=` and `root=` when it sees its own layout. With
+  `(kernel_alt)` in the command line it now takes the line as given.
+- **`/init` asks `uhupgrade guard` before it mounts:** it formats settings it cannot read, and with the loader's settings lost that part
+  would lie over copy B. The guard writes the lost settings back from `uh_copy`, or leaves the flash alone.
+- **A refused copy stops being one that starts before its tries are cleared.** The power-cut table found it: an erase of `uh_tries` cut
+  halfway gave the used tries back and left the record, and the loader started the refused image again.
+- **Confirmation:** 45 s or more after the start, with the agent running, the first frame sent, a signed request of a station heard and a
+  station's note about the arm state. Else a restart after 10 minutes, three tries. Never a restart while «armed» or while the arm state is
+  unknown. No flight controller is needed for it.
+- **«On the ground» is never guessed (review 2026-12-25).** When no station and not the agent says it now, `uhupgrade` asks the flight
+  controller itself, over the port the start has found (MSP: one question; MAVLink: its heartbeat). «Armed» refuses (`error=armed`). A
+  controller that was found and is silent refuses too (`error=unknown`), whoever says otherwise. Where none can be asked (no
+  controller, CRSF) the station's operator answers: both windows say «Дрон має стояти на землі», and the station passes `ground` on.
+  An older station cannot pass it: its `sysupgrade` goes through on «unknown» as today, but not when the controller says «armed».
+  A trial that nobody can place on the ground is not ended by a restart: it goes on until the next power-on, which takes one try.
+- **A take-off ends an update** into the spare copy (`error=armed`, the running copy stays, no restart after the landing). The first change to
+  two copies and the last restart of the way back cannot stop: they wait for the landing and say so (`uhupgrade.lock/held`), so that the
+  camera's watchers go on working in that flight.
+- **An older image, or another board's, is refused** (`error=older`, `error=board`; the package names its version and board). The station never
+  offers one; for the bench there is the word `older`.
+- **The trial needs a station.** The station helps by itself: it asks the agent of a camera on trial and writes the arm note once when there is
+  none. A camera updated and left without a station goes back to the previous firmware, as designed (by itself when its flight controller
+  says «not armed», else after three power-ons).
+- **A camera that cannot** (another layout, another start command, a loader that does not answer the question) says why; the station then does
+  today's one-copy update and says «без запасної». The question costs one restart, once.
+- **A first change that did not work out** (a cut, or three failed trials; bench 2026-12-25): the old firmware's kernel divides the flash
+  itself whatever the loader says, so it is the ONLY copy again, with its packed settings; copy B and the records are gone, the loader's
+  settings are still those of two copies (`uh_ab=1`). The next «Оновити» is the change once more, without the question. The station goes by
+  the same two words as the camera (`camera_copies.ASKED`), and one press never writes twice by itself.
+- **The link lost** during the upload: said, nothing was changed. During the write: the camera goes on alone, the station waits for it and
+  says «записано» only once it is back.
+- **Before the change to two copies** the whole old flash is copied to the PC and checked, before the first write of any kind (the
+  question to the loader is one). A failed read is tried once more; no copy = no update, with the true reason, nothing written. The window says
+  where the copy lies. An update between two copies needs none.
+- **No last word is no answer** (review 2026-12-25): the start's own answer lost, the link gone at any step, or a write longer than `WAIT_S`:
+  the station follows the camera (`CopiesWatch`), never «спробуйте через адаптер». `busy=1` in the look (uhupgrade's lock) = it still works.
+- **«Готово» only after `ok`:** the window waits for the camera's confirmation whatever else it hears; silence on trial is said and followed on.
+  While the watch follows the camera, the window's own clock says nothing.
+- **A loader that did not answer the question:** `install` once more in the same press; the camera puts its old start back, answers `cannot`,
+  and its one copy is updated. `ground` goes along only from a window whose question said «Дрон має стояти на землі».
+- **The list of station keys** is written at any time and stays; during an update or a trial the camera answers 5 («not now») and finishes
+  later. The station asks again until 0, any other answer is «not done».
+- **Two stations:** each has its own package and tool on the camera and every press its own log (`camera_copies.mine`, `new_log`); an update of
+  another station that runs already stops this one before anything is sent.
+- **On top of 2.1.49:** «armed» is read by the one rule of the camera's scripts (`uh.sh`: `armed_now`, `armed_last`) from every station's own
+  note (`/tmp/uh_station.<id>`), and «an update runs» (`updating`) is one rule too: the guard, the network and the video watchers wait for
+  `uhupgrade` as for `sysupgrade`. The tool inside the package carries `uh.sh` in itself (`tools/one_file.sh`): a camera up to 2.1.48 has
+  none. In the station `camera_touch` is asked at the start and again after the upload, before `uhupgrade` is called.
+- **«Has it restarted?»** is told by `/tmp`, not by the clock: the log of the command in question (`/tmp/uh-copies.log.<station>-<press>`) is gone.
+- **A failed update leaves the flight free:** «камера працює на попередній vX», with «Оновити» still there. ▶ and ARM wait only during
+  the trial; ▶ waits also while the next attempt runs. A camera left with one copy tells nothing of the failure: the station remembers it until it is closed.
+- **Old station, new camera:** its `sysupgrade --archive=…` is taken over by `uhupgrade`: the other copy, a trial, the settings kept.
+  **New station, old camera or an image without `uhupgrade`:** exactly today's update.
+- **Signature (§4.7):** a camera with two copies updates with its OWN `uhupgrade`, a one-copy camera with the package's. So the check
+  belongs in `stage()` of `uhupgrade`: the program that is already trusted looks at the new image.
 
 ## 1. Goal and what «never bricks» means here
 

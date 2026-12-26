@@ -1,7 +1,9 @@
+import time
+
 import cloud_api
 import cloud_groups
 import test_wireguard_hub as twh
-from cloud_groups import CloudGroup, CloudJoin, hub_plan, member_wg, norm_code
+from cloud_groups import CloudGroup, CloudJoin, GroupClient, hub_plan, member_wg, norm_code
 from group_server import wg_node
 from test_group_server import wg_group
 
@@ -119,7 +121,7 @@ def test_the_hub_follows_the_cloud_group_on_the_ground_only(tmp_path, monkeypatc
     assert list(on_hub) == [one['node']] and on_hub[one['node']]['wgAddress'].startswith('10.47.0.')
     hub_call = next(c for c in client.calls if c[0] == 'hub')[1]
     assert hub_call['key'] == hub.hub_key() and hub_call['addresses'] == {one['node']: on_hub[one['node']]['wgAddress']}
-    assert [p['callsign'] for p in group.pilots()] == ['Сокіл', 'Пілот0'] and group.manager
+    assert [p['callsign'] for p in group.pilots()] == ['Сокіл', 'Пілот0'] and group.owner
     client.group = a_group(one, hub_node=state.node_id)
     client.group['hub']['account'] = 'o' * 32
     group.refresh()
@@ -218,9 +220,10 @@ def test_the_group_window_uses_the_cloud_when_linked(tmp_path, monkeypatch):
     assert [r['callsign'] for r in runtime.requests] == ['Орел']
     runtime.approve('r' * 32)
     assert ('decide', {'account': 'r' * 32, 'approve': True}) in client.calls
-    runtime.setRole('0' * 32, 'admin')
+    assert not hasattr(runtime, 'setRole'), 'no roles: the owner and the members'
     runtime.handOver('0' * 32)
-    assert ('role', {'account': '0' * 32, 'role': 'admin'}) in client.calls
+    runtime.allowStation('abcdef0123', True)
+    assert ('allow', {'node': 'abcdef0123', 'approve': True}) in client.calls
     assert ('owner', {'account': '0' * 32}) in client.calls
     runtime.removePilot('p0@x.com')
     assert ('remove', {'account': '0' * 32}) in client.calls
@@ -253,7 +256,7 @@ def test_a_server_removed_from_the_list_leaves_its_cloud_group(tmp_path, monkeyp
     for mode, extra, role, action in (
         ('member', CODE, 'pilot', 'leave'),
         ('owner', 'Бета', 'owner', 'delete'),
-        ('owner', 'Гамма', 'admin', 'leave'),
+        ('owner', 'Гамма', 'pilot', ''),  # the group's server is this PC and others are in it: no way out
     ):
         assert account.createServer(mode, extra) == ''
         sid = account.lastCreatedId
@@ -261,9 +264,9 @@ def test_a_server_removed_from_the_list_leaves_its_cloud_group(tmp_path, monkeyp
         client.group = dict(a_group(station(1), role=role), me='0' * 32 if role != 'owner' else 'o' * 32)
         runtime.askLeave(sid)
         client.calls.clear()
-        assert runtime.removeServer(sid)
-        assert [c[0] for c in client.calls] == [action]
-        assert [s['mode'] for s in account.servers] == ['local']
+        assert runtime.removeServer(sid) == bool(action)
+        assert [c[0] for c in client.calls] == ([action] if action else [])
+        assert [s['mode'] for s in account.servers] == (['local'] if action else ['local', 'owner'])
 
 
 def test_the_group_window_lists_the_cameras_and_the_adders_come_from_the_server(tmp_path, monkeypatch):
@@ -358,6 +361,60 @@ def test_a_station_comes_back_to_its_group_only_after_the_password_was_typed(tmp
     assert len([c for c in client.calls if c[0] == 'station']) == 1, 'once'
 
 
+def test_a_server_address_found_in_flight_is_only_learned_and_is_the_next_to_be_tried(tmp_path):
+    """Review 6. One unanswered request turned the tunnel to the server at once, under a working flight. In flight, or
+    with a drone armed, a new address is learned and put NEXT in turn: the usual three missed checks turn to it."""
+    from account import AccountRuntime
+    from group_runtime import GroupRuntime
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', CODE) == ''
+    one, two, new = '203.0.113.5:51847', '[2001:db8::5]:51847', '198.51.100.77:51847'
+    wg = {'address': '10.47.0.4', 'hubKey': twh.HUB, 'endpoints': [one, two], 'endpoint': one}
+    account.update_server_for(account.activeId, mode='member', status='approved', wg=wg)
+    checks = []
+
+    class Hub:
+        checkReach = staticmethod(lambda: checks.append(1))
+
+    runtime = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    runtime.wireguard_hub = Hub()
+    for flown in ('flight', 'armed'):
+        account.update_server_for(account.activeId, wg=dict(wg))
+        if flown == 'flight':
+            account.setInFlight(True)
+        else:
+            account.droneArmed = lambda: True
+        assert runtime.wireguard_hub_found([new]) is False, 'nothing to dial now'
+        assert runtime.wireguard_hub_endpoint() == one, flown
+        assert account.server_info()['wg']['endpoints'] == [one, new, two], 'next in turn, not last'
+        assert runtime.wireguard_hub_found([new]) is False and account.server_info()['wg']['endpoints'] == [
+            one,
+            new,
+            two,
+        ]
+        for _ in range(3):
+            runtime._on_pinged(-2)
+        assert runtime.wireguard_hub_endpoint() == new, 'after three missed checks, as any other address'
+        # Eight known (all a group may name) and none answers: the server moved while this PC flies.
+        many = [f'203.0.113.{n}:51847' for n in range(1, 9)]
+        account.update_server_for(account.activeId, wg=dict(wg, endpoints=many, endpoint=many[2]))
+        moved = [f'198.51.100.{n}:51847' for n in range(1, 7)]
+        for point in moved:
+            assert runtime.wireguard_hub_found([point]) is False
+        have = account.server_info()['wg']['endpoints']
+        assert set(many) <= set(have) and len(have) == 12, 'nothing known is pushed out, and the list has an end'
+        for _ in range(3):
+            runtime._on_pinged(-2)
+        assert runtime.wireguard_hub_endpoint() in moved, 'the new one is tried next'
+        account.setInFlight(False)
+        account.droneArmed = lambda: False
+    # on the ground: dialled at once, as before
+    account.update_server_for(account.activeId, wg=dict(wg))
+    assert runtime.wireguard_hub_found([new]) is True
+    assert runtime.wireguard_hub_endpoint() == new and account.server_info()['wg']['endpoints'] == [new, one, two]
+
+
 def test_the_tunnel_follows_a_new_address_on_the_ground_only(tmp_path):
     from account import AccountRuntime
     from group_runtime import GroupRuntime
@@ -389,3 +446,459 @@ def test_the_tunnel_follows_a_new_address_on_the_ground_only(tmp_path):
     assert joined == ['10.47.0.9'] and account.server_info()['wg']['address'] == '10.47.0.9'
     runtime.cloud.refresh()
     assert len(joined) == 1
+
+
+def test_a_member_finds_the_server_that_moved_while_they_were_apart_from_the_groups_cloud(tmp_path):
+    """Audit 2.1.48, S10. The server says its addresses to the cloud at every move; a member whose program was closed
+    meanwhile knew only the old one and dialled it for good."""
+    from account import AccountRuntime
+    from group_runtime import GroupRuntime
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', CODE) == ''
+    old, new = '203.0.113.5:51847', '198.51.100.77:51847'
+    wg = {'address': '10.47.0.4', 'hubKey': twh.HUB, 'endpoints': [old], 'endpoint': old}
+    account.update_server_for(account.activeId, mode='member', status='approved', wg=wg, cloudGroup='g' * 32)
+    checks = []
+
+    class Hub:
+        own_key = staticmethod(lambda: twh.key(1))
+        connect_group = staticmethod(lambda place: True)
+        checkReach = staticmethod(lambda: checks.append(1))
+
+    runtime = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    runtime.wireguard_hub = Hub()
+    group = a_group(station(1, '10.47.0.4'))
+    client = FakeClient(group)
+    runtime.cloud = cloud(tmp_path, client)
+    runtime._account_changed()
+    runtime.cloud.refresh()
+    assert account.server_info()['wg']['endpoints'] == [old] and checks == [], 'the same addresses: nothing touched'
+    # the program was closed while the server moved: at its start the server is not heard yet, the cloud names the place
+    group['hub']['endpoints'] = [new]
+    runtime.cloud.refresh()
+    assert runtime.wireguard_hub_endpoint() == new and checks == [1]
+    # the server answers at an address this station knows and has one more: learned NEXT in turn, the working one stays
+    two = '[2001:db8::5]:51847'
+    both = dict(wg, endpoints=[old, two])
+    runtime._ping_ms = 12
+    group['hub']['endpoints'] = [old, two]
+    account.update_server_for(account.activeId, wg=dict(both))
+    del checks[:]
+    group['hub']['endpoints'] = [new, old, two]
+    runtime.cloud.refresh()
+    assert account.server_info()['wg']['endpoints'] == [old, new, two] and runtime.wireguard_hub_endpoint() == old
+    assert checks == []
+    # one missed check is not silence, and a drone that is armed is flown: learned, not turned (review 6)
+    for held in ('missed once', 'in flight', 'armed'):
+        group['hub']['endpoints'] = [old, two]
+        account.update_server_for(account.activeId, wg=dict(both))
+        runtime._ping_ms = -2 if held == 'missed once' else -1
+        account.setInFlight(held == 'in flight')
+        account.droneArmed = lambda held=held: held == 'armed'
+        del checks[:]
+        group['hub']['endpoints'] = [new]
+        runtime.cloud.refresh()
+        assert runtime.wireguard_hub_endpoint() == old and checks == [], held
+        assert account.server_info()['wg']['endpoints'] == [old, new, two], held
+        for _ in range(3):  # the usual change after three missed checks has the learned address next in turn
+            runtime._on_pinged(-2)
+        assert runtime.wireguard_hub_endpoint() == new and checks == [1], held
+    account.setInFlight(False)
+    account.droneArmed = lambda: False
+    runtime._ping_ms = 12
+    group['hub']['endpoints'] = [old]
+    del checks[:]
+    # another server's key is not this station's server: its addresses are not taken
+    group['hub'] = {'node': '0000000009', 'key': twh.key(77), 'endpoints': ['192.0.2.1:51847']}
+    account.update_server_for(account.activeId, wg=dict(wg))
+    runtime.cloud.refresh()
+    assert account.server_info()['wg']['endpoints'] == [old]
+    # words that are no address are not taken
+    group['hub'] = {'node': '0000000009', 'key': twh.HUB, 'endpoints': ['not an address', old]}
+    runtime.cloud.refresh()
+    runtime._cloud_place()
+    assert account.server_info()['wg']['endpoints'] == [old]
+
+
+def test_a_station_says_what_a_direct_tunnel_needs_of_it_once_and_only_when_it_is_in_the_group(tmp_path):
+    one = station(1)
+    ssh = 'ssh-ed25519 ' + 'A' * 68
+    mine = dict(one, v='2.2.0', ssh=ssh, meet='a' * 32)
+    client = FakeClient(a_group(one))
+    ground = {'idle': False}
+    group = cloud(tmp_path, client, idle=lambda: ground['idle'])
+    group.this_station = lambda: dict(mine)
+    group.link('g' * 32)
+    assert not [c for c in client.calls if c[0] == 'station'], 'not in flight'
+    ground['idle'] = True
+    group.refresh()
+    said = [c[1] for c in client.calls if c[0] == 'station']
+    assert len(said) == 1 and (said[0]['v'], said[0]['ssh'], said[0]['meet']) == ('2.2.0', ssh, 'a' * 32)
+    assert said[0]['known'] is True, 'only said again: the cloud never puts a PC into the group by this'
+    client.group = a_group(dict(one, v='2.2.0', ssh=ssh, meet='a' * 32))
+    group.refresh()
+    group.refresh()
+    assert len([c for c in client.calls if c[0] == 'station']) == 1, 'the group has it: nothing is sent'
+    # a PC the owner took off is never put back by this
+    client.group = a_group()
+    group.refresh()
+    assert len([c for c in client.calls if c[0] == 'station']) == 1
+    # one call waited for (camera_prepare): the answer, or the reason
+    assert group.call_now('access', {'camera': 'c' * 64}) == ('', {'version': 8, 'code': 'UH-2222-3333-4444'})
+    client.act = lambda *a: (_ for _ in ()).throw(cloud_api.CloudError('offline'))
+    assert group.call_now('access', {'camera': 'c' * 64}) == ('offline', {})
+
+
+def test_the_group_server_says_its_own_ssh_key_with_the_hub(tmp_path, monkeypatch):
+    state, hub, _ = wg_group(tmp_path, monkeypatch)
+    client = FakeClient(a_group(hub_node=state.node_id))
+    group = cloud(tmp_path, client)
+    ssh = 'ssh-ed25519 ' + 'B' * 68
+    group.this_station = lambda: {'node': 'f' * 10, 'wgKey': twh.key(3), 'name': 'ПК', 'ssh': ssh + ' uhyliant-station'}
+    group.link('g' * 32, (state, hub))
+    said = [c[1] for c in client.calls if c[0] == 'hub']
+    assert said[-1]['ssh'] == ssh, 'the key alone, no comment'
+    assert not [c for c in client.calls if c[0] == 'station'], 'the server PC is never a station of the list'
+    client.group = a_group(hub_node=state.node_id)
+    client.group['hub'].update(ssh=ssh, key=hub.hub_key(), endpoints=said[-1]['endpoints'], applied=said[-1]['applied'])
+    count = len(said)
+    group.refresh()
+    assert len([c for c in client.calls if c[0] == 'hub']) == count, 'said once'
+    assert 'meet' not in said[-1] and 'v' not in said[-1], 'nothing a direct tunnel needs is there yet'
+    # its mailbox and version, once it has them: by them the cloud tells this PC knows the direct tunnels
+    own = {'node': 'f' * 10, 'wgKey': hub.hub_key(), 'name': 'ПК', 'ssh': ssh, 'meet': 'c' * 32, 'v': '2.2.0'}
+    group.this_station = lambda: dict(own)
+    group.refresh()
+    said = [c[1] for c in client.calls if c[0] == 'hub']
+    assert len(said) == count + 1 and (said[-1]['meet'], said[-1]['v']) == ('c' * 32, '2.2.0')
+    client.group['hub'].update(meet='c' * 32, v='2.2.0')
+    group.refresh()
+    assert len([c for c in client.calls if c[0] == 'hub']) == count + 1
+
+
+def test_the_group_server_says_the_removal_it_has_seen_while_it_waits_for_a_landing(tmp_path, monkeypatch):
+    state, hub, _ = wg_group(tmp_path, monkeypatch)
+    one = station(1)
+    client = FakeClient(a_group(one, hub_node=state.node_id))
+    group = cloud(tmp_path, client)
+    group.link('g' * 32, (state, hub))
+    state.data.setdefault('flights', {})['cam'] = {'node': one['node'], 'callsign': 'Пілот0', 'until': 10**12}
+    client.group = a_group(hub_node=state.node_id, gen=2)
+    group.refresh()
+    said = [c[1] for c in client.calls if c[0] == 'hub']
+    assert (said[-1]['saw'], said[-1]['applied']) == (2, 1), 'seen, not reached: that station is in flight'
+    count = len(said)
+    # (a cloud that does not keep it is not told again and again)
+    client.group['hub'].update(key=hub.hub_key(), endpoints=said[-1]['endpoints'], applied=1)
+    group.refresh()
+    assert len([c for c in client.calls if c[0] == 'hub']) == count, 'said once'
+
+
+def test_a_station_says_which_pc_it_is_with_every_call_about_its_group():
+    asked = []
+
+    def transport(method, url, body=None, token='', headers=None):
+        asked.append((url.rsplit('/', 1)[1].split('?')[0], headers))
+        return 200, {'version': 3, 'group': {'name': 'Альфа'}}
+
+    client = GroupClient('https://cloud.example', transport)
+    session = type('S', (), {'token': 't' * 40})()
+    client.read(session, 'g' * 32)
+    assert asked[-1][1] is None, 'a PC with no tunnel end of its own says nothing'
+    proof = 'ab12cd34ef.' + '5' * 48
+    client.station = lambda: proof
+    client.read(session, 'g' * 32, 2)
+    client.act(session, 'g' * 32, 'access', {'camera': 'c' * 64})
+    assert [h for _, h in asked[-2:]] == [{'X-Uh-Station': proof}] * 2
+    for bad in ('', 'no', 'ab12cd34ef.short', 'ab12cd34ef.' + 'я' * 30, None):
+        client.station = lambda bad=bad: bad
+        client.read(session, 'g' * 32)
+        assert asked[-1][1] is None, bad
+    client.station = lambda: (_ for _ in ()).throw(OSError('no key store'))
+    client.read(session, 'g' * 32)
+    assert asked[-1][1] is None
+
+
+def test_the_owner_sees_where_a_pc_he_took_off_is_still_let_in():
+    """«Доступ забрано»: a line per camera that asks the cloud itself, one for the group's own PC, until all is done.
+    A line is «✓» only when the camera said, after the removal, that it holds neither the PC's tunnel end nor a key
+    that may be its."""
+    from cloud_groups import taken_lines
+
+    node, other = 'a' * 10, 'b' * 10
+    group = a_group()
+    group['passwordGen'] = 3
+    group['hub']['applied'] = 2
+    group['removed'] = [{'node': node, 'account': '0' * 32, 'at': 1000, 'gen': 3, 'name': 'Ноут', 'callsign': 'Грім'}]
+
+    def said(have, keys, at=1500, **more):
+        return {'have': have, 'keys': keys, 'old': 0, 'fly': False, 'at': at, **more}
+
+    group['cameras'] = [
+        {'id': 'c1', 'name': 'Ніс', 'meet': 'm' * 32, 'said': said([other], [other])},
+        {'id': 'c2', 'name': 'Хвіст', 'meet': 'n' * 32, 'said': said([node], [node], at=900)},
+        {'id': 'c3', 'name': 'Крило', 'meet': 'o' * 32, 'said': said([node, other], [node, other], fly=True)},
+        {'id': 'c4', 'name': 'Стара', 'owner': 'x'},  # never asked the cloud itself: nothing can be said of it
+        {'id': 'c5', 'name': 'Гак', 'meet': 'p' * 32, 'said': said([node, other], [node, other])},
+        {'id': 'c6', 'name': 'Дзьоб', 'meet': 'q' * 32, 'said': said([other], [node, other])},
+        {'id': 'c7', 'name': 'Жало', 'meet': 'r' * 32, 'said': said([other], [other], old=2)},
+    ]
+    (row,) = taken_lines(group, now=2000)
+    assert (row['node'], row['title'], row['barred']) == (node, 'Грім · Ноут', False)
+    assert row['lines'] == [
+        {'text': 'Гак: забирає', 'done': False},
+        {'text': 'Дзьоб: забирає', 'done': False},  # the tunnel end is gone, the SSH key is not: not «✓»
+        {'text': 'Жало: забере, коли камеру підготує станція групи', 'done': False},  # keys nobody can tell whose
+        {'text': 'Крило: забере після посадки', 'done': False},
+        {'text': 'Ніс: доступ забрано ✓', 'done': True},
+        {'text': 'Хвіст: камера ще не виходила на зв’язок', 'done': False},
+        {'text': 'ПК групи ще не забрав: вимкнений або забере за хвилину', 'done': False},
+    ]
+    # the group's PC has seen the removal and waits for a landing: said so, not «it was not on»
+    group['hub']['saw'] = 3
+    assert taken_lines(group, now=2000)[0]['lines'][-1] == {'text': 'ПК групи: забере після посадки', 'done': False}
+    # every camera and the group's PC are done: the removal is not listed any more
+    for camera in group['cameras']:
+        if camera.get('meet'):
+            camera['said'] = said([other], [other], at=1600)
+    group['hub']['applied'] = 3
+    assert taken_lines(group, now=2000) == []
+    # … unless the owner can still let that PC back
+    group['barred'] = [{'node': node, 'account': '0' * 32, 'at': 1000}]
+    (row,) = taken_lines(group, now=2000)
+    assert row['barred'] and all(line['done'] for line in row['lines'])
+    # a PC taken off so long ago that its removal is not listed any more still has its row and its button
+    group['barred'].append({'node': 'c' * 10, 'account': '0' * 32, 'at': 5, 'name': 'Старий ноут', 'callsign': 'Грім'})
+    rows = taken_lines(group, now=2000)
+    assert [(r['title'], r['barred'], r['lines']) for r in rows][1] == ('Грім · Старий ноут', True, [])
+    # a camera that is never switched on again does not keep the line for ever
+    group['barred'] = []
+    group['cameras'][1]['said'] = said([node], [node], at=900)
+    assert len(taken_lines(group, now=2000)) == 1 and taken_lines(group, now=1000 + 31 * 86400) == []
+    # the PC came back and was taken off again: one row, the latest removal
+    group['removed'].append(dict(group['removed'][0], at=1700))
+    (row,) = taken_lines(group, now=2000)
+    assert not any(line['done'] for line in row['lines']), 'said before the second removal'
+    # a camera on a firmware that says only its tunnel ends: as it was
+    group['cameras'] = [{'id': 'c1', 'name': 'Ніс', 'meet': 'm' * 32, 'said': {'have': [other], 'at': 1800}}]
+    group['barred'] = [{'node': node, 'account': '0' * 32, 'at': 1700}]
+    assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: доступ забрано ✓', 'done': True}
+    # a PC of the owner's own account: the account's key it knew is on the camera yet (under the cloud's name)
+    # It knows the ACCOUNT's key too, and that key opens the account's own cameras: never «✓» while a camera holds
+    # it and it was not made anew. The line names the step that ends it.
+    way, new_way, bars, record = 'd' * 10, 'e' * 10, group['barred'], dict(group['removed'][-1])
+    group['barred'] = []
+    group['removed'][-1].update(an=way, off=True, account='x' * 32)
+    group['me'] = 'x' * 32
+    group['members'].append({'id': 'x' * 32, 'an': way, 'callsign': 'Сокіл', 'stations': []})
+    group['cameras'][0]['said'] = said([other], [other, way], at=1800)
+    lines = taken_lines(group, now=2000)[0]['lines']
+    assert lines[0] == {'text': 'Ніс: ще відкривається ключем вашого акаунта', 'done': False}
+    assert lines[-1] == {'text': 'Щоб завершити: «Акаунт» → «Вийти на всіх інших ПК»', 'done': False}
+    # another person's PC taken out without «забрати доступ»: his account's key is his to end
+    group['me'] = 'o' * 32
+    assert taken_lines(group, now=2000)[0]['lines'][0]['text'].startswith('Ніс: ще відкривається ключем акаунта Грім')
+    # … with «забрати доступ» too: the PC's own key went, the camera is that person's own and stays his (review 5)
+    group['barred'] = [{'node': group['removed'][-1]['node'], 'account': 'x' * 32, 'ans': [way]}]
+    line = taken_lines(group, now=2000)[0]['lines'][0]
+    assert line == {'text': 'Ніс: це камера пілота «Грім», ключ його акаунта лишається на ній', 'done': False}
+    group['barred'] = []
+    group['me'] = 'x' * 32
+    # the PC may know a key of the account from before as well (the camera was off while it was made anew and still
+    # holds the old one): not done either
+    group['removed'][-1].update(ans=[new_way, way])
+    group['members'][-1]['an'] = new_way
+    assert taken_lines(group, now=2000)[0]['lines'][0]['text'] == 'Ніс: ще відкривається ключем вашого акаунта'
+    group['removed'][-1].pop('ans')
+    group['members'][-1]['an'] = way
+    # the key was made anew: the camera drops the old one once it holds the new one
+    group['members'][-1]['an'] = new_way
+    assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: забирає', 'done': False}
+    group['cameras'][0]['said'] = said([other], [other, new_way], at=1900)
+    assert taken_lines(group, now=2000) == [], 'done: nothing left to show'
+    # a PC that left by itself is nobody to keep out: its account's key is the way back, nothing to wait for
+    group['members'][-1]['an'] = way
+    group['cameras'][0]['said'] = said([other], [other, way], at=1800)
+    group['removed'][-1].pop('off')
+    assert taken_lines(group, now=2000) == []
+    # a PC taken out under the cloud of a station before (the record says neither how it left nor which keys it may
+    # know): «not known» is never «nothing». The account's present key on the camera may be the one it knows.
+    kept = dict(group['removed'][-1])
+    group['removed'][-1] = {'node': kept['node'], 'account': 'x' * 32, 'at': kept['at']}
+    lines = taken_lines(group, now=2000)[0]['lines']
+    assert lines[0] == {'text': 'Ніс: ще відкривається ключем вашого акаунта', 'done': False}
+    assert lines[-1] == {'text': 'Щоб завершити: «Акаунт» → «Вийти на всіх інших ПК»', 'done': False}
+    # «Вийти на всіх інших ПК»: the cloud writes into the record the keys there were, the account makes a new one
+    group['removed'][-1].update(ans=[way], closed=True)
+    group['members'][-1]['an'] = new_way
+    assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: забирає', 'done': False}
+    group['cameras'][0]['said'] = said([other], [other, new_way], at=1900)
+    assert taken_lines(group, now=2000) == []
+    # the same for a PC taken out before its account said any key, when the key came later
+    group['removed'][-1] = dict(kept, off=True, account='x' * 32)
+    group['removed'][-1].pop('an', None)
+    assert taken_lines(group, now=2000)[0]['lines'][0]['text'] == 'Ніс: ще відкривається ключем вашого акаунта'
+    group['removed'][-1] = kept
+    group['members'][-1]['an'] = way
+    group['cameras'][0]['said'] = said([other], [other, way], at=1800)
+    group['members'].pop()
+    group['removed'][-1], group['barred'] = record, bars
+    group['cameras'][0]['said'] = said([other], [other], at=1800)
+    # heard within the second of the removal: the cloud's mark tells the order
+    group['cameras'][0]['said'] = said([other], [other], at=1700, after=1700)
+    assert taken_lines(group, now=2000)[0]['lines'][0] == {'text': 'Ніс: доступ забрано ✓', 'done': True}
+    group['cameras'][0]['said'] = said([other], [other], at=1700, after=1000)
+    assert taken_lines(group, now=2000)[0]['lines'][0] == {
+        'text': 'Ніс: камера ще не виходила на зв’язок',
+        'done': False,
+    }
+
+
+def test_a_pc_whose_access_was_taken_says_so_after_a_restart_and_comes_back_by_itself(tmp_path):
+    """The cloud tells such a PC nothing of the group (403 «barred» and where it stands)."""
+    one = station(1)
+    client = FakeClient(a_group(one))
+    mine = cloud(tmp_path, client)
+    mine.this_station = lambda: dict(one)
+    mine.link('g' * 32)
+    assert mine.message == ''
+
+    def refuses(state):
+        def read(session, gid, since=-1):
+            client.calls.append(('read', gid))
+            error = cloud_api.CloudError('barred')
+            error.answer = {'error': 'barred', 'state': state}
+            raise error
+
+        return read
+
+    plain = client.read
+    client.read = refuses('barred')
+    mine.refresh()
+    assert mine.message.startswith('Власник групи забрав доступ у цього ПК')
+    assert mine.group.get('name'), 'the copy on this PC stays'
+    # the program is started again: it still says so (nothing was typed, nothing is asked of the cloud for it)
+    again = cloud(tmp_path, client)
+    again.this_station = lambda: dict(one)
+    again.link('g' * 32)
+    assert again.message.startswith('Власник групи забрав доступ у цього ПК')
+    assert not [c for c in client.calls if c[0] == 'station'], 'a PC that was taken off never asks by itself'
+    # «Повернути доступ»: the cloud lets it read again, and that is all it takes
+    client.read = plain
+    again.refresh()
+    assert again.message == '' and not [c for c in client.calls if c[0] == 'station']
+    # another PC of that account, not in the group: it asks for its place by itself and waits for the owner
+    client.read = refuses('held')
+    again.refresh()
+    asked = [c[1] for c in client.calls if c[0] == 'station']
+    assert len(asked) == 1 and asked[0]['node'] == one['node'] and 'known' not in asked[0]
+    assert again.message.startswith('Цей ПК чекає дозволу власника групи')
+    client.read = refuses('waiting')
+    again.refresh()
+    assert len([c for c in client.calls if c[0] == 'station']) == 1, 'asked once'
+    assert again.message.startswith('Цей ПК чекає дозволу власника групи')
+    # … in flight nothing is asked: said only
+    client.read = refuses('held')
+    flying = cloud(tmp_path / 'f', client, idle=lambda: False)
+    flying.this_station = lambda: dict(one)
+    flying.link('g' * 32)
+    assert len([c for c in client.calls if c[0] == 'station']) == 1
+    assert flying.message.startswith('Власник групи забрав доступ в одного з ваших ПК')
+
+
+def test_only_the_owner_is_told_and_a_waiting_pc_is_said_on_both_sides(tmp_path):
+    one = station(1)
+    group = a_group(one)
+    group['removed'] = [
+        {'node': 'a' * 10, 'account': '0' * 32, 'at': 10**10, 'gen': 5, 'name': 'Ноут', 'callsign': 'Грім'}
+    ]
+    group['passwordGen'] = 5
+    group['waiting'] = [{'node': 'b' * 10, 'account': '0' * 32, 'name': 'Новий ноут', 'at': 5}]
+    client = FakeClient(group)
+    mine = cloud(tmp_path, client)
+    mine.link('g' * 32)
+    assert [r['title'] for r in mine.taken()] == ['Грім · Ноут'] and mine.owner
+    assert mine.waiting() == [{'node': 'b' * 10, 'title': 'Пілот0 · Новий ноут'}]
+    rows = {p['callsign']: p for p in mine.pilots()}
+    assert rows['Пілот0']['removable'] and rows['Пілот0']['canHandOver'] and not rows['Сокіл']['removable']
+    assert 'roleText' not in rows['Сокіл'] and 'canRole' not in rows['Сокіл']
+    client.group = dict(group, role='pilot', me='0' * 32)
+    mine.refresh()
+    assert mine.taken() == [] and mine.waiting() == [] and not mine.owner
+    assert [(s['own'], s['removable']) for s in mine.stations()] == [(True, True)], 'only his own PC'
+    # the member's new PC: the cloud holds it until the owner says so, and the station says that
+    client.group = dict(a_group(), role='pilot', me='0' * 32)
+    client.act = lambda session, gid, action, body=None: client.calls.append((action, body)) or {'pending': True}
+    mine.this_station = lambda: dict(one)
+    mine.signed_in()
+    assert mine.message.startswith('Цей ПК чекає дозволу власника групи')
+    client.act = lambda *a: (_ for _ in ()).throw(cloud_api.CloudError('barred'))
+    mine.signed_in()
+    assert mine.message.startswith('Власник групи забрав доступ у цього ПК')
+
+
+def test_the_group_is_read_often_only_while_another_station_is_on_the_hub(tmp_path, monkeypatch):
+    """Every read is a request to the cloud, counted by the day: the group server reads every few seconds only while
+    there is somebody to take off its hub (review 3)."""
+    import cloud_groups
+
+    assert cloud_groups.MEMBER_EVERY_MS >= 60_000 and cloud_groups.HUB_EVERY_MS <= 5_000
+    state, hub, _ = wg_group(tmp_path, monkeypatch)
+    client = FakeClient(a_group(hub_node=state.node_id))
+    group = cloud(tmp_path, client)
+    group.link('g' * 32, (state, hub))
+    reads = lambda: len([c for c in client.calls if c[0] == 'read'])  # noqa: E731
+    first = reads()
+    for _ in range(5):
+        group._tick()
+    assert reads() == first, 'nobody else on its hub: the calm pace'
+    group._read_at -= cloud_groups.CALM_EVERY_S
+    group._tick()
+    assert reads() == first + 1
+    one = station(1)
+    state.admit_station(one['node'], {'callsign': 'P', 'email': 'p@x.com'}, 'ПК', one['wgKey'])
+    client.group = a_group(one, hub_node=state.node_id)
+    group._tick()
+    assert reads() == first + 1, 'a station of the group that is switched off: still calm'
+    state.heard[one['node']] = time.monotonic()  # it asked the group server something just now
+    group._tick()
+    group._tick()
+    assert reads() == first + 3, 'a station is at work on the hub: every turn'
+    state.heard[one['node']] -= 200
+    group._tick()
+    assert reads() == first + 3, 'it went silent: calm again'
+    group.refresh()
+    assert reads() == first + 4, 'its own click is followed by a read at once'
+
+
+def test_a_pc_whose_key_store_was_cleared_says_its_new_mailbox_only_after_the_password_was_typed(tmp_path):
+    one = station(1)
+    client = FakeClient(a_group(one))
+    group = cloud(tmp_path, client)
+    said = {
+        'node': one['node'],
+        'wgKey': one['wgKey'],
+        'name': 'ПК 1',
+        'meet': 'b' * 32,
+        'ssh': 'ssh-ed25519 ' + 'A' * 68,
+    }
+    group.this_station = lambda: dict(said)
+
+    class Other(FakeClient):
+        def read(self, session, gid, since=-1):
+            if self.reads:
+                self.calls.append(('read', gid))
+                error = cloud_api.CloudError('station')
+                error.answer = {'state': self.reads.pop(0)}
+                raise error
+            return super().read(session, gid, since)
+
+    client.__class__ = Other
+    client.reads = ['other']
+    group.link('g' * 32)
+    assert not [c for c in client.calls if c[0] == 'station'], 'not by itself: the cloud holds another mailbox'
+    client.reads = ['other']
+    group.signed_in()
+    told = [c[1] for c in client.calls if c[0] == 'station']
+    assert told and told[0]['meet'] == 'b' * 32 and told[0]['known'] is True

@@ -318,6 +318,27 @@ def test_a_flight_is_recorded_into_its_own_folder(tmp_path):
     assert "50.45" not in json.dumps(kept["rows"])
 
 
+@pytest.mark.parametrize("refused", ["link-recorder", "link-prober"])
+def test_no_memory_for_its_threads_leaves_nothing_running(tmp_path, monkeypatch, refused):
+    begin = threading.Thread.start
+
+    def start(thread):
+        if thread.name == refused:
+            raise RuntimeError("can't start new thread")
+        begin(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    before = set(threading.enumerate())
+    agent = Agent()
+    tape = lr.FlightTape(
+        agent, relay=lambda: None, host=lambda: "", dish=dict, make=lambda folder: lr.LinkRecorder(folder, free=ROOM)
+    )
+    tape.start(tmp_path)
+    assert tape.recorder is None and agent.tape is None
+    assert set(threading.enumerate()) <= before
+    assert lines(tmp_path / lr.FILE)[-1]["k"] == "end"
+
+
 def test_a_recording_that_cannot_begin_never_stops_the_flight(tmp_path):
     def full(_folder):
         raise OSError("not enough free disk")

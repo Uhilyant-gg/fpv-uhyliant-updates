@@ -22,6 +22,8 @@ import time
 from typing import Any, Callable, Iterable, Mapping
 from number_utils import finite_number as _finite_number
 
+import thread_start
+
 TRANSPORT_USB_HID = "usb-hid"
 DEFAULT_MAX_AGE_SECONDS = 1.0
 _MAX_CHANNELS = 32  # EdgeTX has 32 output channels; our script sends them all
@@ -431,7 +433,7 @@ class WinMMJoystickSource:
         if self._threaded:
             if self._thread is None:
                 self._thread = threading.Thread(target=self._run, name="joystick", daemon=True)
-                self._thread.start()
+                thread_start.start(self._thread)
             elif idle:
                 self._wake.set()  # read at 20×/s from now on
         else:
@@ -505,7 +507,7 @@ class ThreadedSource:
                 if start:
                     self._thread = threading.Thread(target=self._run, name="radio", daemon=True)
             if start:
-                self._thread.start()
+                thread_start.start(self._thread)
         elif idle:
             self._wake.set()
         if snapshot is None:
