@@ -6,6 +6,7 @@ and has nothing of this folder inside (tools/check_no_test_mode.py looks into th
     python tools/trial_station/trial_main.py
 """
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -18,6 +19,16 @@ if __name__ == "__main__" and sys.argv[1:] == ["--recorder-helper"]:
     import recorder_helper
 
     recorder_helper.main()
+
+
+def own_folder(env=os.environ):
+    """The trial's data never lie in the folder of the station installed on this computer, also after a double click.
+    Before the station is loaded: it reads LOCALAPPDATA at once. tools/trial_ctl.py looks in the same place."""
+    env["LOCALAPPDATA"] = str(Path(env.get("LOCALAPPDATA", Path.home())) / "FPV-Uhyliant-Trial")
+
+
+if __name__ == "__main__":
+    own_folder()
 import main as station  # noqa: E402
 
 TRIAL = re.compile(r"\d+\.\d+\.\d+-rc\d+")
@@ -48,12 +59,35 @@ def with_test_mode(schedule_start):
 
 def own_settings():
     """What is switched here never reaches the station installed on this computer: its settings are in Windows' registry
-    and in Windows' own folder, and a data folder of the trial's own (LOCALAPPDATA) moves neither."""
+    and in Windows' own folder, and a data folder of the trial's own moves neither. Nor does a second start of one
+    station bring the other to the front."""
     import app_paths
+    import single_instance
+    import window_memory
     from PySide6.QtCore import QStandardPaths
 
     app_paths.ORGANIZATION = "FPV-Uhyliant-Trial"
     QStandardPaths.setTestModeEnabled(True)
+    name = single_instance.server_name()
+    single_instance.server_name = lambda: name + "-trial"
+    window_memory.restore = beside_the_owner(window_memory.restore)
+
+
+def beside_the_owner(restore):
+    """A first start would cover the main display: the trial opens on another one, or as a plain window when it is alone."""
+
+    def restored(window, path):
+        import window_memory
+        from PySide6.QtGui import QGuiApplication
+
+        if not Path(path).exists():
+            main = QGuiApplication.primaryScreen()
+            other = next((s for s in QGuiApplication.screens() if s is not main and s.name() != main.name()), None)
+            mode = window_memory.MAXIMIZED if other is not None else window_memory.WINDOWED
+            window_memory.write(path, {"mode": mode, "screen": other.name() if other is not None else ""})
+        return restore(window, path)
+
+    return restored
 
 
 def run():

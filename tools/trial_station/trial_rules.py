@@ -5,7 +5,8 @@ objectName, never by its text. Everything else is refused: the controls, ARM, a 
 controller's settings, passwords, accounts, the camera's archive, anything that sends or saves for good.
 
 A new name goes in only after reading its handler in the QML: it may open, close, fold, scroll or switch a view, and
-nothing else. ``test_trial_rules.py`` holds the same list a second time, against every objectName of the station.
+nothing else. One name does a little more, as a person's click does: «cameraSettings» also has this station's agent start
+on that camera and tell its state (no controls), and it goes on after the window is closed. ``test_trial_rules.py`` holds the same list a second time, against every objectName of the station.
 """
 
 from __future__ import annotations

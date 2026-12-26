@@ -1,6 +1,7 @@
 """The test mode inside the whole station (off-screen, no network): what it presses happens, what it must not does not."""
 
 import base64
+import time
 
 import pytest
 from trial_station_bench import Station
@@ -32,6 +33,20 @@ def home(station):
             break
     if station.ask("state")["page"] == "setup":
         station.do("press", "flightBarLeave")
+
+
+def landed(station):
+    """The flight controller says «motors off»: what is needed after a test that left it not known. Not believed in the
+    first seconds of a drone: they may still be the words of the one before."""
+    off = "{**rt.telemetry.telemetry, 'connected': True, 'health': 'ok', 'armed': False}"
+
+    def believed():
+        station.person(f"rt.telemetry._fields.update({off})")  # again: the runtimes write their own values too
+        return station.ask("state")["mayBeArmed"] is False
+
+    station.until(believed, "believed", 8)
+    station.person("rt.telemetry._fields.update(rt.telemetry.telemetry)")
+    assert station.ask("state")["mayBeArmed"] is False
 
 
 def test_a_press_does_what_the_mouse_would(station):
@@ -127,7 +142,7 @@ def test_with_motors_on_or_unknown_nothing_works_but_the_state(station, armed):
             assert "мотори" in station.refused(command, **more), command
     finally:
         station.person("rt.telemetry._fields.update(bench.kept)")
-    assert station.ask("state")["mayBeArmed"] is False
+    landed(station)
 
 
 def test_a_flight_without_a_flight_controller_is_not_known(station):
@@ -143,6 +158,72 @@ def test_a_flight_without_a_flight_controller_is_not_known(station):
         assert "мотори" in station.refused("picture")
     finally:
         station.person("root.disconnectDevice()")
+    assert station.ask("state")["mayBeArmed"] is True, "left without knowing"
+    landed(station)
+    assert station.ask("state")["mayBeArmed"] is False
+
+
+@pytest.mark.parametrize("armed", [True, False])
+def test_what_was_heard_last_is_remembered_after_the_flight(station, armed):
+    """Real answers of a flight controller, the flight is left, the answers stop: the station itself forgets «armed»."""
+    feed = (
+        "import struct, msp_runtime as m\n"
+        "body = bytes((11, m.MSP_STATUS)) + struct.pack('<HHHIB', 125, 0, 1, {}, 0)\n"
+        "crc = 0\nfor b in body: crc ^= b\nrt.msp.feed(b'$M>' + body + bytes((crc,)))"
+    ).format(int(armed))
+    station.person("rt.telemetry.select('MSP')\nroot.connectDevice('cam1')")
+    try:
+        station.person(feed)
+        station.until(lambda: station.person("bench.said = rt.telemetry.telemetry.get('armed')") is armed, "armed", 3)
+
+        def seen():
+            station.person(feed)
+            return station.ask("state")["mayBeArmed"] is armed
+
+        station.until(seen, "the answer is seen", 8)
+        station.person(feed)
+        time.sleep(0.4)
+    finally:
+        station.person("root.disconnectDevice()")
+    told = "bench.said = [rt.telemetry.telemetry.get(k) for k in ('connected', 'armed')]"
+    station.until(lambda: station.person(told) == [False, None], "the data are old", 15)
+    assert station.ask("state")["mayBeArmed"] is armed
+    if armed:
+        assert "мотори" in station.refused("open", "hotkeys")
+        assert "мотори" in station.refused("escape")
+        landed(station)
+    station.person("rt.telemetry.select('MAVLink')")
+
+
+def test_another_drones_motors_off_do_not_clear_the_first(station):
+    """The first one was left not known; then a flight on another one says «off»."""
+    station.person(
+        "with rt.d._connect() as d:\n"
+        "    names = 'name,type,host,port,connection,notes,active,identity_json,last_observed_at'\n"
+        "    d.execute(f\"INSERT INTO devices(id,{names}) SELECT 'cam2',{names} FROM devices WHERE id='cam1'\")\n"
+        "rt.d._load()\nrt.d.changed.emit()"
+    )
+    off = "{**rt.telemetry.telemetry, 'connected': True, 'health': 'ok', 'armed': False}"
+    flight = "bench.said = rt.d.activeId"
+    station.person("root.connectDevice('cam1')")
+    assert station.person(flight) == "cam1" and station.ask("state")["mayBeArmed"] is True
+    station.person("root.connectDevice('cam2')")
+    try:
+        for _ in range(12):  # longer than OTHERS_DATA_S: its own words by then
+            station.person(f"rt.telemetry._fields.update({off})")
+            assert station.ask("state")["mayBeArmed"] is True
+            time.sleep(0.4)
+        assert station.person(flight) == "cam2"
+        # Back to the first: what the second one said still stands on the screen and is not believed.
+        station.person(f"root.connectDevice('cam1')\nrt.telemetry._fields.update({off})")
+        assert station.person(flight) == "cam1" and station.ask("state")["mayBeArmed"] is True
+    finally:
+        station.person("root.disconnectDevice()")
+        landed(station)
+        station.person(
+            "with rt.d._connect() as d: d.execute(\"DELETE FROM devices WHERE id='cam2'\")\n"
+            "rt.d._load()\nrt.d.changed.emit()"
+        )
     assert station.ask("state")["mayBeArmed"] is False
 
 
@@ -175,11 +256,9 @@ def test_escape_leaves_the_windows_of_a_person_alone(station, name):
 
 
 def test_its_settings_are_not_the_installed_stations(station):
-    code = (
-        "import app_paths\nfrom PySide6.QtCore import QStandardPaths\n"
-        "bench.said = [app_paths.ORGANIZATION, QStandardPaths.isTestModeEnabled()]"
-    )
-    assert station.person(code) == ["FPV-Uhyliant-Trial", True]
+    code = "import app_paths, single_instance\nbench.said = [app_paths.ORGANIZATION, single_instance.server_name()]"
+    organization, name = station.person(code)
+    assert organization == "FPV-Uhyliant-Trial" and name.endswith("-trial")
 
 
 def test_the_picture_is_the_window(station):

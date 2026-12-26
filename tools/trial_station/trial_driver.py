@@ -8,10 +8,11 @@ display, and the owner's mouse and keyboard are never touched. Everything runs o
 from __future__ import annotations
 
 import base64
+import json
 import time
 
 import trial_rules as rules
-from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QIODevice, QObject, QPoint, QPointF, QRectF, Qt
+from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QIODevice, QObject, QPoint, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QAccessible,
     QGuiApplication,
@@ -36,6 +37,16 @@ MAY_BE_ARMED = """(function(f) {
     if (f.connected === true && f.health !== "stale") return f.armed !== false;
     return w.connected || flightAlerts.telemetrySeen === true || f.connected === true || f.armed === true;
 })(telemetryRuntime.fields)"""
+# [the drone of the open flight or "", its data are fresh, armed]
+FLIGHT_NOW = """(function(f) {
+    return JSON.stringify([devicesModel.activeId, f.connected === true && f.health !== "stale", f.armed]);
+})(telemetryRuntime.fields)"""
+WATCH_MS = 250
+OTHERS_DATA_S = 4.0  # after a change of the drone the last one's data still look fresh (3 s)
+UNKNOWN = (
+    "мотори увімкнено або стан невідомий: тестовий режим не діє, доки польотник не скаже «вимкнено» "
+    "(або до перезапуску пробної станції)"
+)
 
 
 class Refused(Exception):
@@ -119,6 +130,27 @@ class Driver:
         self.context = QQmlEngine.contextForObject(root)
         self._presser, self._roller = _mouse(1, root), _mouse(2, root)
         self._clock = 0
+        self._not_off: set[str] = set()  # drones whose motors were not known to be off when they were heard last
+        self._drone, self._drone_since = "", float("-inf")
+        self._watch = QTimer(root)
+        self._watch.setInterval(WATCH_MS)
+        self._watch.timeout.connect(self.watch)
+        self._watch.start()
+
+    def watch(self):
+        """Remembers what the station forgets: once the flight is left and the data stop, its «armed» is empty, as if
+        there had been no drone. Only fresh data of the same drone that say «off» clear it."""
+        try:
+            flight, fresh, armed = json.loads(self.qml(FLIGHT_NOW))
+        except Exception:  # noqa: BLE001 - may_be_armed() cannot read them either and refuses
+            return
+        if flight and flight != self._drone:
+            self._drone, self._drone_since = flight, time.monotonic()
+        own = time.monotonic() - self._drone_since > OTHERS_DATA_S
+        if fresh and armed is False and own:
+            self._not_off.discard(self._drone)
+        elif flight or (fresh and armed):
+            self._not_off.add(self._drone)
 
     def _tick(self) -> int:
         """A second after the step before at the earliest: two presses are never one double click."""
@@ -153,8 +185,9 @@ class Driver:
         return value[0] if isinstance(value, tuple) else value
 
     def may_be_armed(self) -> bool:
+        self.watch()
         try:
-            return self.qml(MAY_BE_ARMED) is not False
+            return bool(self._not_off) or self.qml(MAY_BE_ARMED) is not False
         except Exception:  # noqa: BLE001 - not known = may be armed
             return True
 
@@ -240,7 +273,7 @@ class Driver:
     def _free(self):
         """Before every step. With motors that run or may run the test mode does nothing at all."""
         if self.may_be_armed():
-            raise Refused("мотори увімкнено або стан невідомий: тестовий режим не діє")
+            raise Refused(UNKNOWN)
         if QGuiApplication.mouseButtons() != Qt.MouseButton.NoButton:
             raise Refused("натиснуто кнопку миші: спробуйте ще раз")
 
@@ -414,7 +447,7 @@ class Driver:
     def _quiet(self):
         """Reading takes the screen's thread for a moment: never while the motors run or may run."""
         if self.may_be_armed():
-            raise Refused("мотори увімкнено або стан невідомий: тестовий режим не діє")
+            raise Refused(UNKNOWN)
 
     def state(self):
         """Light and always answered."""

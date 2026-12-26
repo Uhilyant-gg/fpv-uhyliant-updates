@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -366,3 +367,46 @@ def test_a_fault_at_its_start_leaves_the_station_running(app, monkeypatch, tmp_p
     monkeypatch.setattr(trial_main.station, "DATA", tmp_path)
     trial_main.with_test_mode(lambda *a: None)(1, SimpleNamespace(first_run_acceptance_smoke=False), 3, app, 5)
     assert "no space" in (tmp_path / "startup.log").read_text(encoding="utf-8")
+
+
+def test_a_double_click_does_not_open_the_installed_stations_data(tmp_path):
+    """trial_main.py as the program itself, with a stand-in for the station: what LOCALAPPDATA it is loaded with."""
+    code = (
+        "import os, runpy, sys, types\nfrom PySide6.QtCore import QStandardPaths\n"
+        "class Main(types.ModuleType):\n"
+        "    def __getattr__(self, name):\n"
+        "        if name == 'VERSION': self.first = os.environ['LOCALAPPDATA']; return '1.2.3-rc1'\n"
+        "        if name == 'schedule_start': return None\n"
+        "        raise AttributeError(name)\n"
+        "    def main(self): print(self.first, QStandardPaths.isTestModeEnabled(), sep='|'); return 0\n"
+        "sys.modules['main'] = Main('main')\nsys.argv = ['trial']\nrunpy.run_path(FILE, run_name='__main__')"
+    ).replace("FILE", repr(trial_main.__file__))
+    env = {k: v for k, v in os.environ.items() if k != "UH_TEST_DATA"} | {"LOCALAPPDATA": str(tmp_path)}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60)
+    assert done.stdout.strip() == f"{tmp_path / 'FPV-Uhyliant-Trial'}|True", done.stderr
+
+
+def test_the_client_looks_where_the_trial_station_writes(monkeypatch, tmp_path):
+    env = {"LOCALAPPDATA": str(tmp_path)}
+    trial_main.own_folder(env)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert trial_ctl.mark_file() == Path(env["LOCALAPPDATA"]) / "FPV-Uhyliant" / trial_server.FILE
+
+
+@pytest.mark.parametrize("names, expected", [(["A", "B"], ("max", "B")), (["A"], ("window", ""))])
+def test_the_first_start_leaves_the_main_display_alone(monkeypatch, tmp_path, names, expected):
+    from types import SimpleNamespace
+
+    import window_memory
+    from PySide6 import QtGui
+
+    screens = [SimpleNamespace(name=lambda n=n: n) for n in names]
+    monkeypatch.setattr(
+        QtGui, "QGuiApplication", SimpleNamespace(screens=lambda: screens, primaryScreen=lambda: screens[0])
+    )
+    path = tmp_path / "window.ini"
+    restore = trial_main.beside_the_owner(lambda window, path: window_memory.read(path))
+    first = restore(None, path)
+    assert (first["mode"], first["screen"]) == expected
+    window_memory.write(path, {"mode": "full", "screen": "A"})  # chosen since then
+    assert restore(None, path)["mode"] == "full"

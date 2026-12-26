@@ -74,7 +74,7 @@ jobs:
           $p = Start-Process -FilePath $exe -PassThru
           try {
             $end = (Get-Date).AddSeconds(90)
-            while ((Get-Date) -lt $end -and -not $p.HasExited -and -not (Test-Path "$env:LOCALAPPDATA\FPV-Uhyliant\test-mode.json")) { Start-Sleep -Milliseconds 500 }
+            while ((Get-Date) -lt $end -and -not $p.HasExited -and -not (Test-Path "$env:LOCALAPPDATA\FPV-Uhyliant-Trial\FPV-Uhyliant\test-mode.json")) { Start-Sleep -Milliseconds 500 }
             Start-Sleep -Seconds 5
             python tools/trial_ctl.py state
             if ($LASTEXITCODE -ne 0) { throw "The test mode does not answer: $LASTEXITCODE" }
