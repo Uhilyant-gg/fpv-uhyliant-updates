@@ -2544,8 +2544,6 @@ class WireGuardHub(QObject):
                 pass
 
     def _beat(self, ip):
-        import socket
-
         if self._beat_sock is None:
             self._beat_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             self._beat_sock.setblocking(False)
@@ -2596,14 +2594,9 @@ NET_CLASH_TEXT = (
 
 def _own_networks() -> list:
     """(interface, address, mask) of every IPv4 address of this PC; blocking, cheap."""
-    import psutil
+    import pc_adapters
 
-    out = []
-    for name, addrs in psutil.net_if_addrs().items():
-        for one in addrs:
-            if one.family == socket.AF_INET and one.address and one.netmask:
-                out.append((name, one.address, one.netmask))
-    return out
+    return [(a.name, address, mask) for a in pc_adapters.read() for address, mask in a.ipv4 if mask]
 
 
 def direct_net_clash(networks) -> str:
@@ -2640,7 +2633,6 @@ def _gateway() -> str:
     if sys.platform != "win32":
         return ""
     import ctypes
-    import socket
     import struct
     from ctypes import wintypes
 
@@ -2702,7 +2694,6 @@ def _agent_alive(ip) -> bool:
 
 def _alive(host, port=22, timeout=2.0) -> bool:
     """Does the camera answer over the tunnel? Its SSH port answering (or refusing) is enough; nothing is sent."""
-    import socket
 
     try:
         with socket.create_connection((host, port), timeout=timeout):

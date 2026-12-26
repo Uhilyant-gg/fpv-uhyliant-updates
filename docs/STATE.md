@@ -27,7 +27,8 @@ Before any flight, all open:
 - the RXLOSS of 2026-12-26: cause found (Betaflight goes deaf after 35.8 min without commands), repaired in the camera agent, in no firmware yet: the
   firmware needs this agent, then one check on the drone, disarmed: 40 min after power-on without a flight, the sticks must be heard at once.
   Until then: controls on within 35 min of power-on, or power off and on (`docs/notes/control-fc.md`);
-- controls and main video must survive a PC with its processor at 100 % (now 1–4 fps, no answer from the camera for up to 2.9 s);
+- a PC with its processor at 100 %: the cause is found and repaired (`pc_adapters`, «BUSY PC» in `control-fc.md`), measured on the
+  virtual camera only: repeat on the drone. A PC whose MEMORY runs out still stops the station: not reproduced, not repaired;
 - the owner's «Авто» limits back to 6 and 1,2 Мбіт/с.
 
 ## Open work and its conditions

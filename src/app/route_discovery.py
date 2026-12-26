@@ -126,14 +126,9 @@ def adapter_names() -> dict:
     Routes and interfaces name an adapter only by its address, so a virtual one (WSL, Hyper-V, WireGuard, VPN) would be
     swept like a real network: found on the owner's PC on 2026-12-07 (WSL's 254 addresses = half of every search)."""
     try:
-        import psutil
+        import pc_adapters
 
-        return {
-            a.address: str(name)
-            for name, addrs in psutil.net_if_addrs().items()
-            for a in addrs
-            if a.family == socket.AF_INET
-        }
+        return {address: adapter.name for adapter in pc_adapters.read() for address, _mask in adapter.ipv4}
     except Exception:  # noqa: BLE001 - unnamed adapters are judged by their address only
         return {}
 

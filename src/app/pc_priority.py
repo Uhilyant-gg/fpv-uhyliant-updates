@@ -12,6 +12,7 @@ programs. So the whole process is raised from «Почати політ» until 
 
 The programs the station starts (FFmpeg of the broadcast, wg) do not inherit «above normal»: Windows gives them the
 normal class, so they stay behind the flight. The flight video is decoded in the station's own process.
+It does not help against a call that keeps Python's lock while a Windows service answers: see pc_adapters.
 Whatever Windows refuses is only written into the flight recorder; the flight goes on as before.
 """
 

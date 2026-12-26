@@ -116,6 +116,7 @@ class ConnectionsRuntime(QObject):
     _ipv6Checked = Signal(str, object)
     _publicRead = Signal(object)
     _pcV6Read = Signal()
+    _adaptersRead = Signal(object)
 
     def __init__(
         self,
@@ -175,6 +176,7 @@ class ConnectionsRuntime(QObject):
         self._pc_v6_busy = False
         self._pc_v6_worker = None
         self._pcV6Read.connect(self._watch_pc_ipv6)
+        self._adaptersRead.connect(self._adapters_came)
         # Pushed video passes through the station on its way to the player (see rtp_relay).
         self._relay_factory = relay
         self._relays: dict[str, object] = {}
@@ -237,6 +239,7 @@ class ConnectionsRuntime(QObject):
         self._auto_store = link_auto.AutoStore.beside(store)
         self._adapters: list = []
         self._adapters_at = None
+        self._adapters_busy = False
         # The camera ⚙: the order «Авто» tries the kinds in and the kinds it may take («Дозволено»), per camera.
         self._link_prefs = link_auto.LinkPrefs.beside(store)
         self._auto_state: dict[str, link_auto.AutoState] = {}
@@ -1005,14 +1008,16 @@ class ConnectionsRuntime(QObject):
         if not camera or ":" in str(camera):
             return {"pcAddress": "", "sameSubnet": None}
         now = self._clock()
-        if self._adapters_at is None or now - self._adapters_at > LOCAL_DETAIL_S:
+        if not self._adapters_busy and (self._adapters_at is None or now - self._adapters_at > LOCAL_DETAIL_S):
             self._adapters_at = now
-            try:
-                import pc_network
-
-                self._adapters = pc_network.read_adapters()
-            except Exception:  # noqa: BLE001 - shown as unknown
-                self._adapters = []
+            if self._run_async:
+                # Never on the screen's thread: on a busy PC Windows answers late (pc_adapters). Until then the last list.
+                self._adapters_busy = True
+                threading.Thread(
+                    target=lambda: self._tell("_adaptersRead", self._read_adapters()), name="pc-adapters", daemon=True
+                ).start()
+            else:
+                self._adapters = self._read_adapters()
         try:
             ip = ipaddress.ip_address(camera)
         except ValueError:
@@ -1027,6 +1032,21 @@ class ConnectionsRuntime(QObject):
             "pcAddress": self._lan_for(camera) if self._adapters else "",
             "sameSubnet": False if self._adapters else None,
         }
+
+    @staticmethod
+    def _read_adapters() -> list:
+        try:
+            import pc_network
+
+            return pc_network.read_adapters()
+        except Exception:  # noqa: BLE001 - shown as unknown
+            return []
+
+    def _adapters_came(self, adapters):
+        self._adapters_busy = False
+        if adapters != self._adapters:
+            self._adapters = adapters
+            self.changed.emit()
 
     @Slot(str, str)
     def recheckKind(self, device_id, kind):
