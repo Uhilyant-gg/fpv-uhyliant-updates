@@ -32,7 +32,9 @@ class NoStation(Exception):
 
 
 def mark_file() -> Path:
-    return Path(os.environ.get("LOCALAPPDATA", Path.home())) / "FPV-Uhyliant-Trial" / "FPV-Uhyliant" / "test-mode.json"
+    base = Path(os.environ.get("LOCALAPPDATA", Path.home()))
+    base = base if base.name == "FPV-Uhyliant-Trial" else base / "FPV-Uhyliant-Trial"  # as trial_main.own_folder()
+    return base / "FPV-Uhyliant" / "test-mode.json"
 
 
 def ask(do, file=None, timeout=20, **arguments) -> dict:

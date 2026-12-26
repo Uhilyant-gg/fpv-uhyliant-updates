@@ -23,8 +23,10 @@ if __name__ == "__main__" and sys.argv[1:] == ["--recorder-helper"]:
 
 def own_folder(env=os.environ):
     """The trial's data never lie in the folder of the station installed on this computer, also after a double click.
-    Before the station is loaded: it reads LOCALAPPDATA at once. tools/trial_ctl.py looks in the same place."""
-    env["LOCALAPPDATA"] = str(Path(env.get("LOCALAPPDATA", Path.home())) / "FPV-Uhyliant-Trial")
+    Before the station is loaded: it reads LOCALAPPDATA at once. tools/trial_ctl.py looks in the same place. The station
+    restarts itself (another account, a restored copy) and the new one inherits the folder already changed."""
+    base = Path(env.get("LOCALAPPDATA", Path.home()))
+    env["LOCALAPPDATA"] = str(base if base.name == "FPV-Uhyliant-Trial" else base / "FPV-Uhyliant-Trial")
 
 
 if __name__ == "__main__":

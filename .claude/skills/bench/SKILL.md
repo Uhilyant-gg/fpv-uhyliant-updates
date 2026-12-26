@@ -30,7 +30,7 @@ never the owner's mouse or main screen. Build: `gh workflow run trial-build.yml 
    Shared: the cameras' passwords in Windows. `cameraSettings` also starts the agent on that camera (its state only, no controls).
 2. `python tools/trial_ctl.py state`, then `items` (`+` may be pressed, `-` may not), `open station:osd`, `press homeThemeToggle`,
    `wheel hardwareScroll 3`, `escape`, `close devices`, `picture file.png`. A wrong name prints the list; exit code 1 = refused, with the reason.
-3. It refuses, and must: motors on or not known (also a flight whose flight controller tells nothing, and after a flight left so: until its data say «off» or the trial station is started again), a button of the mouse held, a button under another window, everything that changes the
+3. It refuses, and must: motors on or not known (also a flight whose flight controller tells nothing, and after a flight left so: until its data say «off» or a person starts the trial station again), a button of the mouse held, a button under another window, everything that changes the
    drone, the camera, passwords, controls or the flight. Refused = the owner does it by hand. Never get it done another way, never widen
    `tools/trial_station/trial_rules.py` in passing.
 4. Put back what you switched (theme, folded rows, the flight bar) and close what you opened.

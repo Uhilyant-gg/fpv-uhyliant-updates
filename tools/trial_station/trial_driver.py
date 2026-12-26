@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import time
 
 import trial_rules as rules
@@ -42,6 +43,7 @@ FLIGHT_NOW = """(function(f) {
     return JSON.stringify([devicesModel.activeId, f.connected === true && f.health !== "stale", f.armed]);
 })(telemetryRuntime.fields)"""
 WATCH_MS = 250
+NOT_OFF = "UH_TRIAL_NOT_OFF"  # the station may restart itself: the new one inherits what was not known, a person's start does not
 OTHERS_DATA_S = 4.0  # after a change of the drone the last one's data still look fresh (3 s)
 UNKNOWN = (
     "мотори увімкнено або стан невідомий: тестовий режим не діє, доки польотник не скаже «вимкнено» "
@@ -130,7 +132,9 @@ class Driver:
         self.context = QQmlEngine.contextForObject(root)
         self._presser, self._roller = _mouse(1, root), _mouse(2, root)
         self._clock = 0
-        self._not_off: set[str] = set()  # drones whose motors were not known to be off when they were heard last
+        self._not_off: set[str] = set(
+            json.loads(os.environ.get(NOT_OFF) or "[]")
+        )  # drones whose motors were not known to be off when they were heard last
         self._drone, self._drone_since = "", float("-inf")
         self._watch = QTimer(root)
         self._watch.setInterval(WATCH_MS)
@@ -146,11 +150,14 @@ class Driver:
             return
         if flight and flight != self._drone:
             self._drone, self._drone_since = flight, time.monotonic()
+            if "" in self._not_off:  # heard before any flight: whose it was is not known, so this one must say «off»
+                self._not_off = self._not_off - {""} | {flight}
         own = time.monotonic() - self._drone_since > OTHERS_DATA_S
         if fresh and armed is False and own:
             self._not_off.discard(self._drone)
         elif flight or (fresh and armed):
             self._not_off.add(self._drone)
+        os.environ[NOT_OFF] = json.dumps(sorted(self._not_off))
 
     def _tick(self) -> int:
         """A second after the step before at the earliest: two presses are never one double click."""

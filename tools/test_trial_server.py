@@ -391,6 +391,35 @@ def test_the_client_looks_where_the_trial_station_writes(monkeypatch, tmp_path):
     trial_main.own_folder(env)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert trial_ctl.mark_file() == Path(env["LOCALAPPDATA"]) / "FPV-Uhyliant" / trial_server.FILE
+    first = dict(env)
+    trial_main.own_folder(env)  # the station restarted itself
+    assert env == first
+    monkeypatch.setenv("LOCALAPPDATA", env["LOCALAPPDATA"])  # a shell that inherited it
+    assert trial_ctl.mark_file() == Path(first["LOCALAPPDATA"]) / "FPV-Uhyliant" / trial_server.FILE
+
+
+def test_what_was_not_known_goes_over_to_a_restarted_station(app, monkeypatch):
+    from PySide6.QtCore import QObject
+
+    said = {"now": ["", True, True]}
+    monkeypatch.setenv(trial_driver.NOT_OFF, "")
+    monkeypatch.setattr(trial_driver.QQmlEngine, "contextForObject", lambda root: None)
+    monkeypatch.setattr(
+        trial_driver.Driver,
+        "qml",
+        lambda self, text: json.dumps(said["now"]) if text == trial_driver.FLIGHT_NOW else False,
+    )
+    roots = [QObject(), QObject()]
+    first = trial_driver.Driver(roots[0])
+    assert first.may_be_armed() is True  # armed, heard at home before any flight
+    said["now"] = ["", False, None]
+    second = trial_driver.Driver(roots[1])
+    assert second.may_be_armed() is True  # the station restarted itself, the data are old
+    said["now"] = ["cam1", True, False]
+    assert second.may_be_armed() is True
+    second._drone_since -= trial_driver.OTHERS_DATA_S + 1
+    assert second.may_be_armed() is False  # that drone says «off»: enough
+    assert json.loads(os.environ[trial_driver.NOT_OFF]) == []
 
 
 @pytest.mark.parametrize("names, expected", [(["A", "B"], ("max", "B")), (["A"], ("window", ""))])
