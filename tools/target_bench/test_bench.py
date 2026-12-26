@@ -109,7 +109,9 @@ def test_a_person_is_an_upright_figure_whose_picture_changes_with_every_step():
     x1, y1, _ = mover.at(4.0)
     assert 0.5 < np.hypot(x1 - x0, y1 - y0) / mover.length / 4 < 1.5, "it walks about its own height a second"
     one, two = mover._person(0.5, 1.0), mover._person(0.5 + np.pi / 2, 1.0)
-    assert any(np.abs(np.asarray(a, float) - np.asarray(b, float)).max() > 0 for a, b in zip(one, two)), "its legs swing"
+    assert any(
+        np.abs(np.asarray(a, float) - np.asarray(b, float)).max() > 0 for a, b in zip(one, two)
+    ), "its legs swing"
 
 
 def test_hit_counts_the_mark_on_the_object_itself():
