@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ipaddress
 import sys
+from functools import lru_cache
 from typing import NamedTuple
 
 AF_INET = 2
@@ -30,7 +31,8 @@ class Adapter(NamedTuple):
 
 
 def read(platform: str | None = None) -> list[Adapter]:
-    """Every adapter of this PC. OSError when Windows gives no list. May take long on a busy PC."""
+    """Every adapter of this PC, tunnels (no hardware address) last: whoever tries them in order meets the real network
+    first. OSError when Windows gives no list. May take long on a busy PC."""
     return _windows() if (platform or sys.platform) == 'win32' else _psutil()
 
 
@@ -48,7 +50,9 @@ def _psutil() -> list[Adapter]:
     return out
 
 
-def _structures():
+@lru_cache(maxsize=None)
+def _library():
+    """(the function of Windows, its structure): made once. Made at every read, ctypes would keep them for ever."""
     import ctypes as c
     from ctypes import wintypes as w
 
@@ -99,18 +103,18 @@ def _structures():
         ('TransmitLinkSpeed', c.c_uint64),
         ('ReceiveLinkSpeed', c.c_uint64),
     ]
-    return Addresses
+    # WinDLL (never PyDLL): Python's lock is free during the call.
+    call = c.WinDLL('iphlpapi').GetAdaptersAddresses
+    call.argtypes = [w.ULONG, w.ULONG, c.c_void_p, c.c_void_p, c.POINTER(w.ULONG)]
+    call.restype = w.ULONG
+    return call, Addresses
 
 
 def _windows() -> list[Adapter]:
     import ctypes as c
     from ctypes import wintypes as w
 
-    addresses = _structures()
-    # WinDLL (never PyDLL): Python's lock is free during the call.
-    call = c.WinDLL('iphlpapi').GetAdaptersAddresses
-    call.argtypes = [w.ULONG, w.ULONG, c.c_void_p, c.c_void_p, c.POINTER(w.ULONG)]
-    call.restype = w.ULONG
+    call, addresses = _library()
     size = w.ULONG(32 * 1024)
     for _ in range(4):  # the list may grow between two calls
         buffer = c.create_string_buffer(size.value)
@@ -121,7 +125,7 @@ def _windows() -> list[Adapter]:
         return []
     if code:
         raise OSError(code, 'GetAdaptersAddresses')
-    out = []
+    out, tunnels = [], []
     item = c.cast(buffer, c.POINTER(addresses))
     while item:
         a = item.contents
@@ -135,7 +139,7 @@ def _windows() -> list[Adapter]:
                 ipv4.append((address, mask))
             one = one.contents.Next
         speed = a.TransmitLinkSpeed
-        out.append(
+        (out if a.PhysicalAddressLength else tunnels).append(
             Adapter(
                 a.FriendlyName or '',
                 a.OperStatus == UP,
@@ -144,4 +148,4 @@ def _windows() -> list[Adapter]:
             )
         )
         item = a.Next
-    return out
+    return out + tunnels

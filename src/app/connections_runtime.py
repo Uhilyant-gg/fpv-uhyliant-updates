@@ -1014,7 +1014,7 @@ class ConnectionsRuntime(QObject):
                 # Never on the screen's thread: on a busy PC Windows answers late (pc_adapters). Until then the last list.
                 self._adapters_busy = True
                 threading.Thread(
-                    target=lambda: self._adaptersRead.emit(self._read_adapters()), name="pc-adapters", daemon=True
+                    target=lambda: self._tell("_adaptersRead", self._read_adapters()), name="pc-adapters", daemon=True
                 ).start()
             else:
                 self._adapters = self._read_adapters()

@@ -26,8 +26,42 @@ def test_the_station_never_asks_psutil_for_the_networks():
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows' own list")
 def test_windows_gives_the_same_adapters_as_psutil():
-    ours = {(a.name, a.up, a.ipv4) for a in pc_adapters.read()}
-    assert ours == {(a.name, a.up, a.ipv4) for a in pc_adapters._psutil()}
+    import psutil
+
+    ours, theirs = pc_adapters.read(), pc_adapters._psutil()
+    assert {(a.name, a.up, a.ipv4) for a in ours} == {(a.name, a.up, a.ipv4) for a in theirs}
+    speeds = {a.name: a.speed for a in theirs}
+    assert all(a.speed == speeds[a.name] for a in ours if a.up and a.speed < 4294)  # psutil counts no further
+    # A tunnel (no hardware address) never before a real network: preparing a camera over UART tries them in order.
+    hardware = {n for n, items in psutil.net_if_addrs().items() if any(i.family == psutil.AF_LINK for i in items)}
+    order = [a.name in hardware for a in ours]
+    assert order == sorted(order, reverse=True)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own list")
+def test_reading_every_five_seconds_leaves_nothing_behind():
+    """Structures made at every read stayed in ctypes for ever: 20 KB each time (Python 3.11, review of #992)."""
+    import ctypes
+
+    pc_adapters.read()
+    before = len(ctypes.Structure.__subclasses__())
+    for _ in range(20):
+        pc_adapters.read()
+    assert len(ctypes.Structure.__subclasses__()) == before
+
+
+def test_windows_refuses_the_list_and_every_reader_goes_on(monkeypatch):
+    import camera_flash
+    import pc_network
+    import route_discovery
+
+    def refuse():
+        raise OSError(5, "GetAdaptersAddresses")
+
+    monkeypatch.setattr(pc_adapters, "read", refuse)
+    assert (
+        pc_network.read_adapters() == [] and camera_flash.local_ipv4() == [] and route_discovery.adapter_names() == {}
+    )
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows' own list")
@@ -44,10 +78,12 @@ def test_the_call_leaves_pythons_lock_free():
             super().__init__(name, *args, **kwargs)
 
     ctypes.WinDLL = Spy
+    pc_adapters._library.cache_clear()
     try:
         pc_adapters.read()
     finally:
         ctypes.WinDLL = real
+        pc_adapters._library.cache_clear()
     assert seen == ["iphlpapi"] and not issubclass(real, ctypes.PyDLL)
 
 
