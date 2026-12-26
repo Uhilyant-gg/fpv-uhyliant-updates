@@ -316,10 +316,10 @@ def test_a_look_alike_never_takes_the_mark_while_the_drone_yaws():
     assert abs(pos[0] * W - x) < 3.5 and abs(pos[1] * H - y) < 3.5, (pos[0] * W, pos[1] * H, x, y)
 
 
-def _passed_over(size, passer, tone, speed, steps=200, start=70, leaves=None):
+def _passed_over(size, passer, tone, speed, steps=200, start=70, leaves=None, pan=0.0):
     """A clicked thing STANDS and another one (`passer` px, brightness `tone`, `speed` px a frame) passes right over
-    it, over it at frame `start`; from frame `leaves` on the clicked one drives off. The tracker and the mark's error
-    against the clicked thing, working px, every frame."""
+    it, over it at frame `start`; from frame `leaves` on the clicked one drives off; the camera pans `pan` px a
+    frame. The tracker and the mark's error against the clicked thing, working px, every frame."""
     ground = _ground(seed=3)
     rng = np.random.default_rng(4)
     empty = _full(ground, 600.0, 600.0)
@@ -328,12 +328,15 @@ def _passed_over(size, passer, tone, speed, steps=200, start=70, leaves=None):
     errors = []
     for i in range(steps):
         x = 606.0 + (0.6 * (i - leaves) if leaves is not None and i > leaves else 0.0)
-        full = _full(ground, 600.0, 600.0, (x, 596.0, size, 235.0))
-        over = _full(ground, 600.0, 600.0, (606.0 + speed * (i - start), 596.0, passer, tone))
+        cx = 600.0 + pan * i
+        if pan:
+            empty = _full(ground, cx, 600.0)
+        full = _full(ground, cx, 600.0, (x, 596.0, size, 235.0))
+        over = _full(ground, cx, 600.0, (606.0 + speed * (i - start), 596.0, passer, tone))
         full = np.where(over != empty, over, full) + rng.normal(0, 1.5, empty.shape)
         full = np.clip(full, 0, 255).astype(np.float32)
         pos = tracker.update(_small(full), full)
-        errors.append(float(np.hypot(pos[0] * W - (x - 600 + W / 2), pos[1] * H - (H / 2 - 4))))
+        errors.append(float(np.hypot(pos[0] * W - (x - cx + W / 2), pos[1] * H - (H / 2 - 4))))
     return tracker, errors
 
 
@@ -343,16 +346,87 @@ PASSERS = ((2, 3, 235.0, 0.4), (2, 3, 235.0, 0.8), (3, 5, 235.0, 0.4), (3, 4, 60
 @pytest.mark.parametrize("case", PASSERS)
 def test_a_thing_passing_over_a_standing_clicked_one_never_takes_the_mark(case):
     # the review of 2026-12-26 (five cases): the click's place changes the same way when the object leaves it and when
-    # a passer covers it; the passer was taken for the object «that went». It is seen COMING before the place changes.
+    # a passer covers it; the passer was taken for the object «that went»
     tracker, errors = _passed_over(*case)
     assert not tracker.moving, case
+    assert not tracker.obj.left, "a passer over it is no proof that the object left its place"
     assert max(errors) <= max(2.0, case[0]), (case, max(errors))
 
 
-def test_without_seeing_the_passer_come_it_would_take_the_mark(monkeypatch):
-    monkeypatch.setattr(ot, "PASSER_FRAMES", 0)
+# (the object's size, the passer's, its brightness, its speed, the frame it is right over the object, the camera's pan)
+CROSSINGS = tuple(
+    (size, passer, tone, speed, start, pan)
+    for (size, passer), tone, speed, start, pan in (
+        # right after the click: the passer is in the click's own picture, never seen coming (the second review)
+        ((2, 3), 235.0, 0.4, 5, 0.0),
+        ((2, 3), 60.0, 1.2, 5, 0.0),
+        ((3, 4), 60.0, 0.4, 5, 0.0),
+        ((3, 5), 235.0, 4.0, 5, 0.0),
+        ((5, 5), 200.0, 0.4, 5, 0.5),
+        ((2, 2), 235.0, 1.2, 5, 0.0),
+        ((2, 3), 235.0, 1.2, 12, 0.0),
+        ((3, 4), 60.0, 4.0, 12, 0.0),
+        ((3, 5), 235.0, 0.4, 12, 0.5),
+        ((5, 5), 60.0, 1.2, 12, 0.0),
+        ((4, 5), 235.0, 0.4, 12, 0.0),
+        ((2, 3), 60.0, 0.4, 20, 0.0),
+        ((3, 4), 60.0, 0.4, 20, 0.0),
+        ((3, 5), 235.0, 1.2, 20, 0.0),
+        ((5, 5), 200.0, 4.0, 20, 0.0),
+        ((2, 2), 60.0, 0.4, 20, 0.5),
+        # quick ones, never seen coming either (a frame or two beside the object)
+        ((2, 3), 235.0, 4.0, 70, 0.0),
+        ((3, 4), 60.0, 1.2, 70, 0.5),
+        ((3, 5), 60.0, 4.0, 70, 0.0),
+        ((5, 5), 200.0, 1.2, 70, 0.0),
+        ((4, 5), 235.0, 4.0, 70, 0.5),
+    )
+)
+
+
+# (in these the look alone, with no judge of motion at all, goes a few px after a slow passer that looks alike)
+ALIKE = {
+    (3, 4, 60.0, 0.4, 5, 0.0),
+    (3, 5, 235.0, 0.4, 12, 0.5),
+    (4, 5, 235.0, 0.4, 12, 0.0),
+    (3, 4, 60.0, 0.4, 20, 0.0),
+}
+
+
+@pytest.mark.parametrize("case", CROSSINGS)
+def test_a_passer_never_proves_that_the_standing_object_left(case, monkeypatch):
+    # whenever it comes, however quick, bright or dark, the camera still or panning: the place of the click is never
+    # seen EMPTY of the object, so the judge of motion does nothing at all — frame for frame the mark is where it is
+    # with the judge switched off
+    size, passer, tone, speed, start, pan = case
+    tracker, errors = _passed_over(size, passer, tone, speed, steps=start + 70, start=start, pan=pan)
+    assert not tracker.obj.left, case
+    if case not in ALIKE:
+        assert not tracker.moving and max(errors) <= max(2.0, size), (case, max(errors))
+    monkeypatch.setattr(ot, "MOVES", 0.0)
+    _, without = _passed_over(size, passer, tone, speed, steps=start + 70, start=start, pan=pan)
+    assert errors == pytest.approx(without, abs=1e-6), case
+
+
+def test_a_changed_place_alone_would_take_the_passer_for_the_object(monkeypatch):
+    # the proof as it was before the reviews: «the place of the click changed, so the object left it»
+    def changed(self):
+        ghost = self.moves.ghost
+        if ghost is not None and (ghost[0] - self._changed[1]) / self._changed[2] >= ot.MOVES_SURE:
+            self.moves.left = True
+
+    monkeypatch.setattr(ot.ObjectTracker, "_see_it_leave", changed)
     tracker, errors = _passed_over(*PASSERS[3])
-    assert tracker.moving and errors[-1] > 30, (tracker.moving, errors[-1])
+    assert tracker.obj.left and tracker.moving and errors[-1] > 30, (tracker.obj.left, tracker.moving, errors[-1])
+
+
+def test_the_place_is_empty_only_after_the_object_itself_left_it():
+    # the proof itself, frame by frame: a walker's place is seen empty once it is clear of it, and stays so
+    tracker, errors, _ = _drive(40, speed=(0.3, 0.12))
+    assert tracker.obj.left
+    # a thing that stands is never «left», whatever the camera does
+    tracker, errors, _ = _drive(120, speed=(0.0, 0.0), pan=(0.7, -0.3))
+    assert not tracker.obj.left and not tracker.moving and max(errors) < 1.5
 
 
 def test_a_thing_that_drives_off_after_another_passed_over_it_is_followed():
@@ -403,3 +477,58 @@ def test_what_moves_is_told_again_after_it_was_lost_and_found():
     assert tracker.obj.moves.first is not None and tracker.obj.moves.ghost is not None, "the judge looks again"
     assert tracker.obj.left, "and saw it leave the place it was found at"
     assert errors[-1] < 2.0, errors[-1]
+
+
+def test_an_error_in_the_objects_part_is_reported_once_and_the_ground_goes_on(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ot.sys, "excepthook", lambda kind, exc, trace: seen.append((kind, str(exc))))
+
+    def broken(self, img, moved=None, ground=None):
+        raise ValueError("no look")
+
+    ground = _ground(seed=3)
+    tracker, alone = ot.TargetTracker(), zt.ZoneTracker()
+    tracker.aim(0.45, 0.55)
+    alone.aim(0.45, 0.55)
+    for i in range(12):
+        full = _full(ground, 600 + 1.5 * i, 600 - 0.5 * i, (596.0 + 1.5 * i, 606.0 - 0.5 * i, 4.0, 235.0))
+        if i in (3, 4, 8):
+            tracker.aim(0.45, 0.55)  # (the look starts anew after every error)
+            alone.aim(0.45, 0.55)
+        if i == 2:
+            monkeypatch.setattr(ot.ObjectTracker, "update", broken)
+        small = _small(full)
+        assert tracker.update(small, full) == alone.update(small), i
+    assert seen == [(ValueError, "no look")], "written to the crash reports once per kind of error"
+    assert not tracker.moving and not tracker.lost
+
+
+def test_the_frame_changing_its_size_and_proportions_takes_the_objects_way_along():
+    obj = ot.ObjectTracker()
+    obj.reset()
+    obj.pos, obj.rel, obj.vel = (100.0, 60.0), (2.0, 1.0), (4.0, 2.0)
+    obj.step = obj.step0 = 1.0
+    obj._over, obj._way = (10.0, 6.0), [(90.0, 54.0, 0.7), (92.0, 55.0, None)]
+    obj.rescale(2.0, 4.0)
+    assert (obj.pos, obj.rel, obj.vel) == ((200.0, 120.0), (4.0, 2.0), (8.0, 4.0))
+    assert (obj.step, obj.step0, obj.k) == (2.0, 2.0, 4.0)
+    assert obj._over == (20.0, 12.0), "the ground's way since the click is in the frame's pixels too"
+    assert obj._way == [(180.0, 108.0, 0.7), (184.0, 110.0, None)]
+    # another shape of the frame (16:9 → 4:3): across and down change differently
+    obj.rescale(0.5, 2.0, 0.75)
+    assert obj.pos == (100.0, 90.0) and obj._over == (10.0, 9.0) and obj._way[0] == (90.0, 81.0, 0.7)
+    assert obj.rel == (2.0, 1.5) and obj.vel == (4.0, 3.0) and obj.step == 1.0
+
+
+def test_put_back_onto_the_grounds_place_the_object_stands_there_anew():
+    obj = ot.ObjectTracker()
+    obj.reset()
+    obj.pos, obj.rel, obj.vel = (100.0, 60.0), (2.0, 1.0), (4.0, 2.0)
+    obj.lost = obj.outside = True
+    obj.weak, obj.sure, obj._lost_for = 5, 7, 9
+    obj._way = [(90.0, 54.0, 0.7)] * 4
+    obj.put((40, 30))
+    assert obj.pos == (40.0, 30.0) and obj.rel == obj.vel == (0.0, 0.0)
+    assert not obj.lost and not obj.outside
+    assert (obj.weak, obj.sure, obj._lost_for) == (0, 0, 0)
+    assert obj._way == [], "where it stood before says nothing about the new place"
