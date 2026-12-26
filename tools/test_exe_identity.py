@@ -1,6 +1,7 @@
 """The programs' name, publisher and version, and the Defender scan of every build."""
 
 import re
+from types import SimpleNamespace as Node
 
 import defender_scan as scan
 import exe_identity as identity
@@ -32,6 +33,13 @@ def test_a_program_without_them_is_refused():
     assert identity.wrong("x/FPV-Uhyliant.exe", "2.1.54", lambda _exe: good) == []
     assert len(identity.wrong("x/FPV-Uhyliant.exe", "2.1.54", lambda _exe: {})) == len(good)
     assert identity.wrong("x/FPV-Uhyliant.exe", "2.1.55", lambda _exe: good)
+
+
+def test_the_texts_are_read_beside_the_languages():
+    """PyInstaller 6.11.1 gives both; the languages are numbers (the first trial build fell on them)."""
+    texts = Node(kids=[Node(name="040904B0", kids=[Node(name="CompanyName", val="FPV Uhyliant")])])
+    languages = Node(kids=[Node(name="Translation", kids=[1033, 1200])])
+    assert identity.strings_in(Node(kids=[texts, languages])) == {"CompanyName": "FPV Uhyliant"}
 
 
 @BUILDS

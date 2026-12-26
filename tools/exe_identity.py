@@ -69,13 +69,17 @@ def write(folder, version: str) -> None:
         (Path(folder) / f"{name}.txt").write_text(version_file(name, version), encoding="utf-8", newline="\n")
 
 
+def strings_in(info) -> dict[str, str]:
+    """The texts only: beside them stands the list of languages, whose items are plain numbers."""
+    items = [item for kid in info.kids for table in kid.kids for item in table.kids]
+    return {item.name: item.val for item in items if not isinstance(item, int)}
+
+
 def read_strings(exe) -> dict[str, str]:
     from PyInstaller.utils.win32.versioninfo import read_version_info_from_executable
 
     info = read_version_info_from_executable(str(exe))
-    if info is None:
-        return {}
-    return {item.name: item.val for kid in info.kids for table in kid.kids for item in getattr(table, "kids", [])}
+    return strings_in(info) if info else {}
 
 
 def wrong(exe, version: str, read=read_strings) -> list[str]:
