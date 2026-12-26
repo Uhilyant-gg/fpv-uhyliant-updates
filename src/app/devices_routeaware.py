@@ -340,6 +340,17 @@ class RouteAwareDevices(LegacyDevices):
             self._manual_requested_host = ""
             self._set_manual("idle", "", "")
 
+    def stopSearches(self):
+        """The station quits: the camera searches stop asking (what is already asked ends within PROBE_TIMEOUT). Nobody
+        told them, and the process stayed over a minute behind its closed window (trial 2.1.54-rc1, 2026-12-26)."""
+        for worker in (self._worker, self._manual_worker):
+            if worker is not None:
+                worker.cancel.set()
+
+    def searchesStopped(self):
+        """False while a search still runs: Python must not destroy its running QThread (as with updater.stopped)."""
+        return not any(w is not None and w.isRunning() for w in (self._worker, self._manual_worker))
+
     @Slot(str)
     def inspectManualIp(self, value):
         if self._manual_busy:

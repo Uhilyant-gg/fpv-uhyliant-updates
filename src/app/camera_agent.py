@@ -659,6 +659,9 @@ class CameraAgent(QObject):
         self._ensure_timer = QTimer(self)
         self._ensure_timer.setInterval(ENSURE_MS)
         self._ensure_timer.timeout.connect(self._ensure)
+        self._closed = (
+            False  # close() was called: whatever still comes in while the station closes starts nothing again
+        )
         self._seen_active = ""
         self._state_seen: dict = {}
         self._state_timer = QTimer(self)
@@ -2229,7 +2232,7 @@ class CameraAgent(QObject):
     def _ensure(self):
         """Every few seconds, on the ground and in flight: the connected camera has our agent answering; start it (status
         only) if not."""
-        if self._busy:
+        if self._busy or self._closed:
             return
         self._home_follow()
         device = self._wanted()
@@ -2519,6 +2522,8 @@ class CameraAgent(QObject):
         self._start_lost = False
 
     def _finish(self, kind, result):
+        if self._closed:
+            return  # an agent's start that ends while the station closes takes nothing back
         if kind == "owner" and result and result[1] and self._owner_command and result[0] == self._owner_command[0]:
             self._owner_noted, self._owner_noted_at = True, time.monotonic()
         if kind == "unpark":
@@ -2875,7 +2880,7 @@ class CameraAgent(QObject):
         правило - керування тільки в польотному екрані»; it replaces his rule of 2026-12-17, frames from home while the
         drone is known armed). Any flight controller, any ARM channel: nothing at all is sent, not one channel lowered.
         Control thread: reads what the screen set."""
-        if not self._flown() or not (self._enabled or self._claim):
+        if self._closed or not self._flown() or not (self._enabled or self._claim):
             return False  # (a frame begun just as the controls went off)
         return not self._arm_look or not self._arm_waits(*self._armed_for_hold())
 
@@ -4581,7 +4586,7 @@ class CameraAgent(QObject):
         except Exception:  # noqa: BLE001 - nothing stored
             pass
 
-    def _park(self) -> bool:
+    def _park(self, wait_s=None) -> bool:
         """The station quits on the known ground (owner 2026-12-16): its agent stays on the camera with the controls off
         (as after «Вийти»), its key in Credential Manager; the next start takes it back at once (a full frame in
         milliseconds, the flight controller's data at once) instead of starting a new one over SSH (~4 s to the first
@@ -4608,9 +4613,9 @@ class CameraAgent(QObject):
         if not self._run_async:
             park()
             return True
-        worker = threading.Thread(target=park, name="agent-park", daemon=True)
-        worker.start()
-        worker.join(CLOSE_STOP_S)
+        self._closing = threading.Thread(target=park, name="agent-park", daemon=True)
+        self._closing.start()
+        self._closing.join(CLOSE_STOP_S if wait_s is None else wait_s)
         return True
 
     def _parked(self, device) -> bool:
@@ -4702,22 +4707,27 @@ class CameraAgent(QObject):
         self._note_steering(True)  # still maybe steering: never killed while the drone may fly
         self._next_try = 0.0
 
-    def close(self):
-        """The station quits. On the known ground its agent is parked (status only, its key kept: _park) for a quick
+    def close(self, wait_s=None):
+        """The station quits: no control frame goes out from here on. The thread that still works on the camera (parks or
+        stops the agent), or None; wait_s: how long it is waited for here (CLOSE_STOP_S).
+
+        On the known ground its agent is parked (status only, its key kept: _park) for a quick
         start next time, or stopped when it cannot be parked; maybe in the air it keeps its failsafe (the station's
         frames stop anyway) and nothing starts it again. The pilot confirmed that quit: the controls go off at once, no
         hold (_off_at_close); the station opened again in flight takes the agent back as ever."""
+        self._closed = True
+        self._closing = None
         if self._reader:  # another station's agent: nothing is done on the camera
             self._ensure_timer.stop()
             self._stop_sending()
             self._reader = False
-            return
+            return None
         was_on, running = self._enabled, self._session
         armed = self._armed()
         self._ensure_timer.stop()
         flying = was_on and armed
-        if not flying and self._park():
-            return
+        if not flying and self._park(wait_s):
+            return self._closing
         if flying and running and not self._hold_frames:
             self._off_at_close()
         self._stop_sending()
@@ -4726,11 +4736,11 @@ class CameraAgent(QObject):
         # An agent whose key is lost may still be the one that steered: the next start looks at it the same careful way.
         self._note_steering(flying or bool(self._orphan and self._steering and not running))
         if flying:
-            return
+            return None
         self._forget_session()
         host = self._host
         if not running or not host:
-            return
+            return None
 
         def stop_agent():
             try:
@@ -4741,9 +4751,10 @@ class CameraAgent(QObject):
 
         if not self._run_async:
             stop_agent()
-            return
+            return None
         # Code audit 2.1.26 (C3): an SSH login to a camera that is gone waited up to ~10 s and the station's quit with it.
         # The quit waits CLOSE_STOP_S at most; an agent not stopped by then only goes to its failsafe (no frames come).
-        worker = threading.Thread(target=stop_agent, name="agent-stop", daemon=True)
-        worker.start()
-        worker.join(CLOSE_STOP_S)
+        self._closing = threading.Thread(target=stop_agent, name="agent-stop", daemon=True)
+        self._closing.start()
+        self._closing.join(CLOSE_STOP_S if wait_s is None else wait_s)
+        return self._closing
