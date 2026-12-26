@@ -5,8 +5,10 @@
 
 Windows took the launcher away after 2.0.54 and the trial 2.1.54-rc3 half a minute into a flight check (both
 «Trojan:Win32/Bearfoos.A!ml», a guess of its machine learning at an unsigned, never seen program).
-Exit code 0 = nothing found, 1 = a program is taken for a virus, 3 = Defender did not work here (said, never a pass).
-LIMIT: a clean answer is no promise. The guess may come from Microsoft's cloud later, on the PC that runs the program.
+Exit code 0 = nothing found, 4 = a program is taken for a virus (1 is Python's own, for a crash), 3 = Defender did not
+work here (said, never a pass).
+LIMIT: a clean answer is no promise. GitHub's machines have Microsoft's cloud switched off, so only the list of known
+viruses is asked there. The guess may come from the cloud later, on the PC that runs the program.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-CLEAN, FOUND, BROKEN = 0, 1, 3
+CLEAN, BROKEN, FOUND = 0, 3, 4
 
 
 def scanner() -> Path | None:
@@ -55,7 +57,10 @@ def main(args) -> int:
         print("Defender is not on this machine")
         return BROKEN
     if update:  # an old list still scans, so a failure here is only said
-        code = subprocess.run([str(tool), "-SignatureUpdate"], capture_output=True, timeout=600).returncode
+        try:
+            code = subprocess.run([str(tool), "-SignatureUpdate"], capture_output=True, timeout=300).returncode
+        except (OSError, subprocess.TimeoutExpired) as error:
+            code = type(error).__name__
         print("virus list updated" if code == 0 else f"virus list NOT updated ({code})")
     results = []
     for path in args:
@@ -63,8 +68,10 @@ def main(args) -> int:
         print(f"== {path}: {({CLEAN: 'nothing found', FOUND: 'TAKEN FOR A VIRUS', BROKEN: 'not scanned'})[result]}")
         print(text.strip())
         results.append(result)
-    return FOUND if FOUND in results else max(results)
+    print("Microsoft's cloud may still guess otherwise: GitHub's build machines do not ask it")
+    return max(results)
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="replace")
     sys.exit(main(sys.argv[1:]))

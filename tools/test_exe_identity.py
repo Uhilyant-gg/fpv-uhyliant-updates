@@ -56,7 +56,8 @@ def test_every_packed_program_gets_its_own(text, job):
 def test_defender_looks_before_the_build_is_handed_over(text, job):
     order = steps(jobs(text)[job])
     looked = [i for i, s in enumerate(order) if "defender_scan.py --update dist/FPV-Uhyliant" in s]
-    assert len(looked) == 1 and "\n        if:" not in order[looked[0]] and "{ throw" in order[looked[0]]
+    assert len(looked) == 1 and "\n        if:" not in order[looked[0]] and "-eq 4) { throw" in order[looked[0]]
+    assert "elseif ($LASTEXITCODE -ne 0) { throw" in order[looked[0]]
     assert looked[0] < next(i for i, s in enumerate(order) if "upload-artifact" in s)
     assert (job == "windows") == ("FPV-Uhyliant-Setup-" in order[looked[0]])
 
@@ -81,10 +82,22 @@ def test_defenders_words(text, result):
 
 def test_the_worst_answer_counts(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(scan, "scanner", lambda: "tool")
-    for answers, result in (((0, 0), 0), ((0, 1), 1), ((3, 1), 1), ((0, 3), 3)):
+    for answers, result in (((0, 0), 0), ((0, 4), 4), ((4, 3), 4), ((0, 3), 3)):
         left = list(answers)
         monkeypatch.setattr(scan, "scan", lambda *_a, left=left: (left.pop(0), "words"))
         assert scan.main([str(tmp_path), str(tmp_path)]) == result
     monkeypatch.setattr(scan, "scanner", lambda: None)
     assert scan.main([str(tmp_path)]) == scan.BROKEN and scan.main([]) == scan.BROKEN
     capsys.readouterr()
+
+
+@pytest.mark.parametrize("error", [scan.subprocess.TimeoutExpired("x", 1), OSError("x")])
+def test_a_failed_update_of_the_list_is_said_and_the_scan_goes_on(tmp_path, monkeypatch, capsys, error):
+    def fails(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(scan, "scanner", lambda: "tool")
+    monkeypatch.setattr(scan, "scan", lambda *_a: (scan.CLEAN, "words"))
+    monkeypatch.setattr(scan.subprocess, "run", fails)
+    assert scan.main(["--update", str(tmp_path)]) == scan.CLEAN
+    assert "NOT updated" in capsys.readouterr().out

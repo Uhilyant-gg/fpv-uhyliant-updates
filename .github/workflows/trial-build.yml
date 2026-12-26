@@ -69,7 +69,8 @@ jobs:
         run: |
           python tools/defender_scan.py --update dist/FPV-Uhyliant
           if ($LASTEXITCODE -eq 3) { Write-Output '::warning title=Not scanned::Microsoft Defender did not work on this build machine: scan the build on a PC'; $global:LASTEXITCODE = 0 }
-          elseif ($LASTEXITCODE -ne 0) { throw 'Microsoft Defender takes a program of this build for a virus' }
+          elseif ($LASTEXITCODE -eq 4) { throw 'Microsoft Defender takes a program of this build for a virus' }
+          elseif ($LASTEXITCODE -ne 0) { throw "The scan itself failed: $LASTEXITCODE" }
       - name: The built program starts, its test mode answers
         shell: pwsh
         run: |
