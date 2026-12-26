@@ -104,6 +104,7 @@ BORN_MANY = 400
 CARRY_ALL = 1
 BORN_CALM = 2.0
 RODE = 12
+HELD_WAY = 2.0  # working px its look may creep over the ground in RODE frames and still stand (the ground's own way is known to a tenth of a pixel a frame; the slowest walker goes twice as far)
 MOVES_CLICK = 90  # frames after the click its picture is compared with too (where the object WAS is known)
 MOVES_GROW = 0.5  # working px a frame the nearness grows by while it is not seen
 MOVES_NEAR = (
@@ -995,7 +996,7 @@ class ObjectTracker:
         at = (x - self._over[0], y - self._over[1])  # (over the ground)
         if self.carried or went or self._held == 0:
             self._held, self._held_at = (0 if self.carried or went else 1), at
-        elif math.hypot(at[0] - self._held_at[0], at[1] - self._held_at[1]) > STANDS_WAY * k:
+        elif math.hypot(at[0] - self._held_at[0], at[1] - self._held_at[1]) > HELD_WAY * k:
             self._held, self._held_at = 1, at  # (it goes)
         elif best >= GOOD:
             self._held += 1
