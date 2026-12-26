@@ -7,7 +7,9 @@ from source_text import SourceText, main_qml_text, startup_text
 
 class QmlUiPolicyAuditTests(unittest.TestCase):
     def setUp(self):
-        self.qml = {path.name: path.read_text(encoding="utf-8") for path in Path(__file__).parent.glob("*.qml")}
+        # «_…_scene.qml»: another test's scene, there only while it runs beside this one (check_touched.py).
+        paths = [p for p in Path(__file__).parent.glob("*.qml") if not re.fullmatch(r"_\w+_scene\.qml", p.name)]
+        self.qml = {path.name: path.read_text(encoding="utf-8") for path in paths}
         self.main = main_qml_text()
 
     def visible_literals(self, source):
