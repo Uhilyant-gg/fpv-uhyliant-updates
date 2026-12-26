@@ -33,6 +33,7 @@ No Qt, no threads: zone_tracker.ZoneTrackerRuntime's own thread drives it, as it
 from __future__ import annotations
 
 import math
+import sys
 
 import zone_tracker as zt
 from zone_tracker import np
@@ -80,6 +81,11 @@ MOVES_LOOK = 0.25  # … when it looks at least this much like the object at the
 MOVES_SURE = 0.5  # a place that moves at least this much (0..1) moves
 # The moving place overrules the look now only when that look is in doubt (unsure, or just jumped) and the moving
 # place is where the object should be, or when the look STANDS on the ground:
+BACK_FRAMES = 90  # frames after the look was put onto a moving place its old place is watched: seen there again …
+BACK_DROP = (
+    0.2  # … as at the click, after matching this much worse, it was only COVERED by what passed: the mark returns
+)
+BACK_REACH = 2  # … (looked for this many samples around that place)
 STANDS_FRAMES = 4  # … its last places, this many frames in a row, show no motion …
 STANDS_WAY = 1.0  # … and lie within this (working px) on the ground, on a place that no more looks like the click
 MOVES_CLICK = 90  # frames after the click its picture is compared with too (where the object WAS is known)
@@ -182,7 +188,7 @@ class Moves:
     def reset(self):
         self.past = []  # (picture, x, y): its corner in the ground's own coordinates, samples
         self.first = None  # the picture right after the click, and the object's middle in it
-        self.fresh = False  # the next picture is that one
+        self.fresh = True  # the next picture is that one (also after a frame with the ground's motion unknown)
         self.ghost = None
         self.left = self.left_before = False  # it was seen gone from where this (the last) first picture had it
         self.seen = 0
@@ -195,9 +201,8 @@ class Moves:
         of the middle the object itself fills (left out when the old picture is fitted). How much every sample
         changed (0..255), or None (not enough frames yet, or the old pictures lie elsewhere)."""
         if step != self.step:
-            fresh = self.fresh and not self.step
             self.reset()
-            self.step, self.fresh = step, fresh
+            self.step = step
         self.gx += moved[0]
         self.gy += moved[1]
         ax, ay = (ox - self.gx) / step, (oy - self.gy) / step
@@ -392,6 +397,7 @@ class ObjectTracker:
         self.moves.fresh = True
         self._way = []  # where the look now was found the last frames, laid onto the ground, and how much it moved there
         self._over = (0.0, 0.0)  # how the ground went since (pixels of the frame)
+        self._back = None  # [x, y on the ground, frames left, its worst match since]: the place a «went» took it from
         self.in_motion = 0.0  # how much the place it was found at moves against the ground (0..1)
         self.first = None  # its look at the click
         self.pos = None  # its middle, pixels of the frame given (x, y)
@@ -463,6 +469,8 @@ class ObjectTracker:
         self.lost = self.outside = False
         self.weak = self.sure = 0
         self._lost_for = 0
+        self._way = []
+        self._back = None
 
     def rescale(self, ratio: float, k: float):
         """The frame's own size changed `ratio` times: the place, the motion and the samples' size go with it."""
@@ -472,6 +480,11 @@ class ObjectTracker:
         self.step *= ratio
         self.step0 *= ratio
         self.k = float(k)
+        self._over = (self._over[0] * ratio, self._over[1] * ratio)
+        self._way = [(x * ratio, y * ratio, m) for x, y, m in self._way]
+        if self._back is not None:
+            self._back[0] *= ratio
+            self._back[1] *= ratio
 
     def _search(self, img, cx, cy, radius, step=None, near=True, moved=None):
         """The best place of the look now, and of the look at the click, within `radius` (pixels of the frame) of
@@ -570,8 +583,11 @@ class ObjectTracker:
         radius = (RADIUS if moved is not None and self.weak == 0 else RADIUS_WIDE) * k
         if moved is None:
             self._way = []
+            self._back = None
         else:
             self._over = (self._over[0] + moved[0] * k, self._over[1] + moved[1] * k)
+            if self._back is not None and self._came_back(img):
+                return self.pos
         self.step_own = (0.0, 0.0)
         (x, y, best, distinct), first, score, r = self._search(
             img, gx, gy, radius, moved=None if moved is None else (moved[0] * k, moved[1] * k)
@@ -635,6 +651,8 @@ class ObjectTracker:
             return self._coast(gx, gy)
         old = self.pos
         self.pos = (x, y)
+        if went:
+            self._back = [old[0] - self._over[0], old[1] - self._over[1], BACK_FRAMES, 1.0]
         here = (x - self._over[0], y - self._over[1], self._went[6] if self._went is not None else None)
         self._way = ([] if went else self._way[-STANDS_FRAMES + 1 :]) + [here]
         self._at_edge = not (EDGE * w <= x <= (1 - EDGE) * w and EDGE * h <= y <= (1 - EDGE) * h)
@@ -659,6 +677,37 @@ class ObjectTracker:
         else:
             self.sure = 0
         return self.pos
+
+    def _came_back(self, img):
+        """The place a «went» took the mark from, watched for a while: something that passes OVER a standing object
+        changes its place just as its leaving would, and the look goes with the passer. When the object is seen there
+        again as at the click (after it was not), it never left: the mark returns to it."""
+        back = self._back
+        bx, by = back[0] + self._over[0], back[1] + self._over[1]
+        back[2] -= 1
+        h, w = img.shape
+        if back[2] <= 0 or not (0 <= bx <= w - 1 and 0 <= by <= h - 1):
+            self._back = None
+            return False
+        n, r = self.look.n, BACK_REACH
+        score = self.first.scores(sample(img, bx, by, self.step, n + 2 * r))
+        py, px = np.unravel_index(int(np.argmax(score)), score.shape)
+        best = float(score[py, px])
+        back[3] = min(back[3], best)
+        if best < GOOD or best - back[3] < BACK_DROP:
+            return False
+        x, y = bx + (px - r) * self.step, by + (py - r) * self.step
+        self.pos = (float(x), float(y))
+        self.rel = self.vel = (0.0, 0.0)
+        self.weak = self.sure = 0
+        self.score = min(best, 1.0)
+        self.went = False
+        self.in_motion = 0.0
+        self.look.learn(sample(img, x, y, self.step, n), 1.0)
+        self.moves.reset()
+        self._way = []
+        self._back = None
+        return True
 
     def _coast(self, gx, gy):
         """Not seen this frame (hidden, smeared): it goes on as it moved; for long = lost, looked for along that way."""
@@ -724,7 +773,16 @@ class TargetTracker:
         self.obj = ObjectTracker()
         self._probe = zt.ZoneTracker()  # only its _surroundings: the picture's motion around the object
         self._mask = None
+        self._errors = set()
         self.reset()
+
+    def _report(self, exc):
+        """An error in the object's part never stops the ground tracker, but it is written to the crash reports, once
+        per kind: otherwise a flight shows only «it does not follow»."""
+        key = (type(exc).__name__, str(exc))
+        if key not in self._errors:
+            self._errors.add(key)
+            sys.excepthook(type(exc), exc, exc.__traceback__)
 
     @property
     def mask(self):
@@ -828,8 +886,9 @@ class TargetTracker:
             self._aim = None
             try:
                 started = self.obj.start(img, fx, fy, self.ground.size * w, k)
-            except Exception:  # noqa: BLE001 - the object's look only adds to the ground tracker
+            except Exception as exc:  # noqa: BLE001 - the object's look only adds to the ground tracker
                 started = False
+                self._report(exc)
                 self.obj.reset()
             if started and self.ground.lost:
                 # plain ground with one thing on it (a boat on the water): nothing for the ground tracker, the object
@@ -858,7 +917,8 @@ class TargetTracker:
         try:
             self.obj.update(img, moved, place)
             leads = self._object_leads(tied, place, k)
-        except Exception:  # noqa: BLE001 - the object's look only adds to the ground tracker
+        except Exception as exc:  # noqa: BLE001 - the object's look only adds to the ground tracker
+            self._report(exc)
             self.obj.reset()
             return shown
         if leads:
