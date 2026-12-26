@@ -217,18 +217,23 @@ def test_a_fault_of_the_test_mode_is_an_answer_and_the_station_goes_on(server, c
 
 
 def test_a_silent_connection_is_closed_and_a_slow_reader_gets_the_whole_picture(server, monkeypatch):
-    monkeypatch.setattr(trial_server, "PATIENCE_MS", 400)
+    monkeypatch.setattr(trial_server, "PATIENCE_MS", 1500)
+    monkeypatch.setattr(sys.modules[__name__], "PICTURE", PICTURE * 4)  # more than the system holds (Linux)
     began = time.monotonic()
     assert raw(server, b"") == b""
     assert time.monotonic() - began < 10
 
     def slowly():
-        with socket.create_connection(("127.0.0.1", mark(server)["port"]), timeout=15) as s:
+        with socket.socket() as s:
+            s.settimeout(15)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 16)  # else the system takes the picture at once
+            s.connect(("127.0.0.1", mark(server)["port"]))
             s.sendall(line(secret=mark(server)["secret"], do="picture"))
             got = b""
-            while piece := s.recv(1 << 20):
-                got += piece
-                time.sleep(0.15)  # longer altogether than the patience
+            with s.makefile("rb") as reader:
+                while piece := reader.read(1 << 18):  # a whole piece, in however many parts it comes
+                    got += piece
+                    time.sleep(0.04)  # altogether longer than the patience, each pause much shorter
             return got
 
     assert base64.b64decode(json.loads(beside(slowly))["png"]) == PICTURE

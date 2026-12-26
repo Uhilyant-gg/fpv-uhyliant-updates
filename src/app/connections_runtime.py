@@ -14,7 +14,7 @@ import threading
 import time
 
 import shiboken6
-from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtCore import Property, QObject, Qt, QTimer, Signal, Slot
 
 import camera_journal
 import connection_profiles as cp
@@ -218,6 +218,8 @@ class ConnectionsRuntime(QObject):
         self._window_timer = QTimer(self)  # says «offline» the moment the window passes
         self._window_timer.setSingleShot(True)
         self._window_timer.setInterval(int(PRESENCE_WINDOW_S * 1000) + 100)
+        # Qt lets an ordinary timer come 5 % early (Linux): still «checking» then, and nothing says «offline» later.
+        self._window_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._window_timer.timeout.connect(self.changed.emit)
         self._restart_told: dict[str, str] = {}
         self._restart_timer = QTimer(self)  # while a camera is «restarting»: its end is told at once

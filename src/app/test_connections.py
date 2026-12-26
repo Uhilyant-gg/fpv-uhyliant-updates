@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import Qt, QObject, Signal
 
 import connection_profiles as cp
 import connections_runtime as cr
@@ -125,6 +125,12 @@ def test_at_start_a_camera_is_neither_online_nor_offline_until_it_is_heard(push_
     rt.refresh()
     assert rt.presence == {"c1": "online"}
     rt.stop()
+
+
+def test_the_window_never_ends_before_its_time(push_runtime):
+    """An ordinary timer may come 5 % early (Linux): the camera was still «checking» then and stayed so on the screen."""
+    timer = push_runtime._window_timer
+    assert timer.interval() > PRESENCE_WINDOW_S * 1000 and timer.timerType() == Qt.TimerType.PreciseTimer
 
 
 def test_a_camera_long_unseen_never_stands_among_the_live_ones_at_the_start(push_runtime):
