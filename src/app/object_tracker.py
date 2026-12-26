@@ -577,6 +577,7 @@ class ObjectTracker:
         self._rode = RODE + 1  # frames since it was last put where its motion is
         self._held = 0  # sure frames its look has stood on the ground by itself, not put where its motion is
         self._held_at = (0.0, 0.0)
+        self._put = (0.0, 0.0)  # where its motion last put it, taken along with the ground since
         self._owned = 0  # frames since its own motion was last seen
         self._blob = self._origin = self._tail = None
         self._anew = True
@@ -917,6 +918,7 @@ class ObjectTracker:
             self._way = []
         else:
             self._over = (self._over[0] + moved[0] * k, self._over[1] + moved[1] * k)
+            self._put = (self._put[0] + moved[0] * k, self._put[1] + moved[1] * k)
         self.step_own = (0.0, 0.0)
         (x, y, best, distinct), first, score, r = self._search(
             img, gx, gy, radius, moved=None if moved is None else (moved[0] * k, moved[1] * k)
@@ -999,7 +1001,12 @@ class ObjectTracker:
             self._held += 1
         if self.carried:
             x, y = self._born
+            if anchored and math.hypot(first[0] - x, first[1] - y) <= (0.5 * self.size * self.scale + BORN_REACH) * k:
+                # (its look at the click, surely found within its own body of where its motion is strongest, is the
+                # place clicked to the pixel: the strongest motion is at the edge of a big object, not its middle)
+                x, y = first[0], first[1]
             self._rode = 0
+            self._put = (x, y)
         else:
             self._rode = min(self._rode + 1, RODE + 1)
             if (
@@ -1007,7 +1014,10 @@ class ObjectTracker:
                 and self.left
                 and self._rode <= RODE
                 and moved is not None
-                and math.hypot(x - gx, y - gy) > JUMP * k + math.hypot(*self.rel)
+                # (from where its motion last put it, that place taken along with the ground: measured from where
+                # the mark has been going on meanwhile, a wrong speed alone would keep it going)
+                and math.hypot(x - self._put[0], y - self._put[1])
+                > max(JUMP, 0.5 * self.size * self.scale + BORN_REACH) * k + math.hypot(*self.rel) * self._rode
             ):
                 # its motion, followed until now, is not seen for a moment, and its look is found somewhere it cannot
                 # have got to: it goes on as it moved
@@ -1035,7 +1045,11 @@ class ObjectTracker:
             self.vel = (0.5 * (x - old[0]) + 0.5 * self.vel[0], 0.5 * (y - old[1]) + 0.5 * self.vel[1])
             if moved is not None:
                 own = self.step_own = (x - old[0] - moved[0] * k, y - old[1] - moved[1] * k)
-                self.rel = (0.3 * own[0] + 0.7 * self.rel[0], 0.3 * own[1] + 0.7 * self.rel[1])
+                # (where its motion is strongest hops about inside the object from frame to frame: a hop is no speed,
+                # and a moment of going on as it moved would take the mark away with it)
+                hop = math.hypot(own[0] - self.rel[0], own[1] - self.rel[1])
+                f = 0.3 * min(1.0, JUMP * k / hop) if hop > 0 else 0.0
+                self.rel = (self.rel[0] + f * (own[0] - self.rel[0]), self.rel[1] + f * (own[1] - self.rel[1]))
             self.look.learn(sample(img, x, y, self.step, self.look.n), LEARN)
         elif best >= GOOD:
             # only a sure frame says how it moves (an unsure one may be a little off: its place is taken, the motion
