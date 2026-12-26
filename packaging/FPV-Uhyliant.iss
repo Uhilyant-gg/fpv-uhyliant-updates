@@ -2,7 +2,7 @@
 #ifndef MyAppVersion
   #define MyAppVersion "2.0.13"
 #endif
-#define MyAppPublisher "Uhilyant-gg"
+#define MyAppPublisher "FPV Uhyliant"
 #define MyLauncher "FPV-Uhyliant-Launcher.exe"
 
 [Setup]
@@ -11,6 +11,9 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+VersionInfoVersion={#MyAppVersion}
+VersionInfoProductName={#MyAppName}
+VersionInfoDescription={#MyAppName} installer
 DefaultDirName={localappdata}\Programs\FPV Uhyliant
 DefaultGroupName=FPV Uhyliant
 DisableProgramGroupPage=yes

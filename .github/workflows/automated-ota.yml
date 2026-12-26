@@ -199,19 +199,22 @@ jobs:
           # The rendezvous uh-meet (meet.py): its address is the repository variable MEET_URL (it names the owner's
           # Cloudflare account, so it is not in the source); none = the station runs without it.
           if ($env:MEET_URL) { Set-Content -NoNewline -Encoding ascii -LiteralPath src/app/agent/meet.url -Value $env:MEET_URL } else { Write-Warning 'MEET_URL is not set: no rendezvous in this build' }
-          & pyinstaller --noconfirm --clean --onedir --windowed --exclude-module PIL --exclude-module lxml --exclude-module tkinter --name FPV-Uhyliant --icon assets/fpv-uhyliant.ico --paths src/app @qmlArgs --add-data "src/app/setup-field.jpg;." --add-data "src/app/setup-field-thermal.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --add-data "src/app/probe;probe" --add-data "src/app/shaders;shaders" --add-data "src/app/radio;radio" --add-data "src/app/flashart;flashart" --add-data "src/app/agent;agent" --add-data "src/app/fonts;fonts" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtLocation --hidden-import PySide6.QtPositioning --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --hidden-import serial --hidden-import serial.tools.list_ports --hidden-import usb --hidden-import usb.backend.libusb1 --collect-all libusb_package --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko --hidden-import av --collect-all av --collect-submodules numpy --add-binary "third_party\ffmpeg\bin\ffmpeg.exe;ffmpeg" --add-data "third_party\ffmpeg\LICENSE.txt;ffmpeg" src/app/main.py
+          # What Windows shows for the programs: the name, the publisher, the version (tools/exe_identity.py).
+          python tools/exe_identity.py write build/exe-identity; if ($LASTEXITCODE -ne 0) { throw 'No version files for the programs' }
+          & pyinstaller --noconfirm --clean --onedir --windowed --exclude-module PIL --exclude-module lxml --exclude-module tkinter --name FPV-Uhyliant --version-file build/exe-identity/FPV-Uhyliant.txt --icon assets/fpv-uhyliant.ico --paths src/app @qmlArgs --add-data "src/app/setup-field.jpg;." --add-data "src/app/setup-field-thermal.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --add-data "src/app/probe;probe" --add-data "src/app/shaders;shaders" --add-data "src/app/radio;radio" --add-data "src/app/flashart;flashart" --add-data "src/app/agent;agent" --add-data "src/app/fonts;fonts" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtLocation --hidden-import PySide6.QtPositioning --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --hidden-import serial --hidden-import serial.tools.list_ports --hidden-import usb --hidden-import usb.backend.libusb1 --collect-all libusb_package --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko --hidden-import av --collect-all av --collect-submodules numpy --add-binary "third_party\ffmpeg\bin\ffmpeg.exe;ffmpeg" --add-data "third_party\ffmpeg\LICENSE.txt;ffmpeg" src/app/main.py
           # The browser engine and other parts the station never loads (≈40 % of the package).
           python tools/slim_package.py dist/FPV-Uhyliant; if ($LASTEXITCODE -ne 0) { throw 'Slimming the package failed' }
           # The launcher and the update helper as folders (exe + its own files), never one-file: a one-file program
           # unpacks itself into a temporary folder and runs from there, which antiviruses guess at.
-          pyinstaller --noconfirm --clean --onedir --windowed --contents-directory _launcher --name FPV-Uhyliant-Launcher --icon assets/fpv-uhyliant.ico src/launcher.py
-          pyinstaller --noconfirm --clean --onedir --windowed --contents-directory _update --name FPV-Uhyliant-Update --icon assets/fpv-uhyliant.ico src/update_helper.py
+          pyinstaller --noconfirm --clean --onedir --windowed --contents-directory _launcher --name FPV-Uhyliant-Launcher --version-file build/exe-identity/FPV-Uhyliant-Launcher.txt --icon assets/fpv-uhyliant.ico src/launcher.py
+          pyinstaller --noconfirm --clean --onedir --windowed --contents-directory _update --name FPV-Uhyliant-Update --version-file build/exe-identity/FPV-Uhyliant-Update.txt --icon assets/fpv-uhyliant.ico src/update_helper.py
           Set-Content dist\FPV-Uhyliant-Launcher\_launcher\uh-version.txt $env:VERSION -NoNewline
           Set-Content dist\FPV-Uhyliant-Update\_update\uh-version.txt $env:VERSION -NoNewline
           # Each package carries both; the running version puts them beside the program (tool_refresh.py), so a
           # launcher an antivirus took away comes back by itself.
           Copy-Item dist\FPV-Uhyliant-Launcher\* dist\FPV-Uhyliant\ -Recurse -Force
           Copy-Item dist\FPV-Uhyliant-Update\* dist\FPV-Uhyliant\ -Recurse -Force
+          python tools/exe_identity.py check dist/FPV-Uhyliant/FPV-Uhyliant.exe dist/FPV-Uhyliant/FPV-Uhyliant-Launcher.exe dist/FPV-Uhyliant/FPV-Uhyliant-Update.exe; if ($LASTEXITCODE -ne 0) { throw 'A program has no name, publisher or version' }
       - name: The test mode of the trial station is not in the package
         shell: pwsh
         run: python tools/check_no_test_mode.py dist/FPV-Uhyliant; if ($LASTEXITCODE -ne 0) { throw 'The test mode is in the package, or the package could not be checked' }
@@ -265,6 +268,14 @@ jobs:
           if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
           & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$env:VERSION" packaging\FPV-Uhyliant.iss
           if (-not (Test-Path "installer-output\FPV-Uhyliant-Setup-$env:VERSION.exe")) { throw 'Installer not found' }
+      - name: Microsoft Defender does not take the programs for a virus
+        # A clean answer is no promise: the guess may come later from Microsoft's cloud (tools/defender_scan.py).
+        shell: pwsh
+        run: |
+          python tools/defender_scan.py --update dist/FPV-Uhyliant "installer-output/FPV-Uhyliant-Setup-$env:VERSION.exe"
+          if ($LASTEXITCODE -eq 3) { Write-Output '::warning title=Not scanned::Microsoft Defender did not work on this build machine: scan the build on a PC'; $global:LASTEXITCODE = 0 }
+          elseif ($LASTEXITCODE -eq 4) { throw 'Microsoft Defender takes a program of this build for a virus' }
+          elseif ($LASTEXITCODE -ne 0) { throw "The scan itself failed: $LASTEXITCODE" }
       - name: Validate installed launcher layout and startup
         shell: pwsh
         run: |

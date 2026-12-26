@@ -51,8 +51,11 @@ jobs:
           # A trial may go with a firmware already published: said, not refused (a release refuses).
           python tools/check_release_pin.py; if ($LASTEXITCODE -ne 0) { Write-Output '::warning::The pinned camera firmware is not of this trial version or has another agent' }
           if ($env:MEET_URL) { Set-Content -NoNewline -Encoding ascii -LiteralPath src/app/agent/meet.url -Value $env:MEET_URL } else { Write-Warning 'MEET_URL is not set: no rendezvous in this build' }
-          & pyinstaller --noconfirm --clean --onedir --windowed --exclude-module PIL --exclude-module lxml --exclude-module tkinter --name FPV-Uhyliant --icon assets/fpv-uhyliant.ico --paths src/app --paths tools/trial_station @qmlArgs --add-data "src/app/setup-field.jpg;." --add-data "src/app/setup-field-thermal.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --add-data "src/app/probe;probe" --add-data "src/app/shaders;shaders" --add-data "src/app/radio;radio" --add-data "src/app/flashart;flashart" --add-data "src/app/agent;agent" --add-data "src/app/fonts;fonts" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtLocation --hidden-import PySide6.QtPositioning --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --hidden-import serial --hidden-import serial.tools.list_ports --hidden-import usb --hidden-import usb.backend.libusb1 --collect-all libusb_package --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko --hidden-import av --collect-all av --collect-submodules numpy --add-binary "third_party\ffmpeg\bin\ffmpeg.exe;ffmpeg" --add-data "third_party\ffmpeg\LICENSE.txt;ffmpeg" tools/trial_station/trial_main.py
+          # What Windows shows for the programs: the name, the publisher, the version (tools/exe_identity.py).
+          python tools/exe_identity.py write build/exe-identity; if ($LASTEXITCODE -ne 0) { throw 'No version files for the programs' }
+          & pyinstaller --noconfirm --clean --onedir --windowed --exclude-module PIL --exclude-module lxml --exclude-module tkinter --name FPV-Uhyliant --version-file build/exe-identity/FPV-Uhyliant.txt --icon assets/fpv-uhyliant.ico --paths src/app --paths tools/trial_station @qmlArgs --add-data "src/app/setup-field.jpg;." --add-data "src/app/setup-field-thermal.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --add-data "src/app/probe;probe" --add-data "src/app/shaders;shaders" --add-data "src/app/radio;radio" --add-data "src/app/flashart;flashart" --add-data "src/app/agent;agent" --add-data "src/app/fonts;fonts" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtLocation --hidden-import PySide6.QtPositioning --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --hidden-import serial --hidden-import serial.tools.list_ports --hidden-import usb --hidden-import usb.backend.libusb1 --collect-all libusb_package --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko --hidden-import av --collect-all av --collect-submodules numpy --add-binary "third_party\ffmpeg\bin\ffmpeg.exe;ffmpeg" --add-data "third_party\ffmpeg\LICENSE.txt;ffmpeg" tools/trial_station/trial_main.py
           if ($LASTEXITCODE -ne 0) { throw 'The build failed' }
+          python tools/exe_identity.py check dist/FPV-Uhyliant/FPV-Uhyliant.exe; if ($LASTEXITCODE -ne 0) { throw 'The program has no name, publisher or version' }
           python tools/slim_package.py dist/FPV-Uhyliant; if ($LASTEXITCODE -ne 0) { throw 'Slimming the package failed' }
       - name: The check that keeps the test mode out of a release sees it here
         shell: pwsh
@@ -60,6 +63,14 @@ jobs:
           python tools/check_no_test_mode.py dist/FPV-Uhyliant
           if ($LASTEXITCODE -ne 1) { throw "The check does not see the test mode in the trial station: $LASTEXITCODE" }
           $global:LASTEXITCODE = 0
+      - name: Microsoft Defender does not take the programs for a virus
+        # A clean answer is no promise: the guess may come later from Microsoft's cloud (tools/defender_scan.py).
+        shell: pwsh
+        run: |
+          python tools/defender_scan.py --update dist/FPV-Uhyliant
+          if ($LASTEXITCODE -eq 3) { Write-Output '::warning title=Not scanned::Microsoft Defender did not work on this build machine: scan the build on a PC'; $global:LASTEXITCODE = 0 }
+          elseif ($LASTEXITCODE -eq 4) { throw 'Microsoft Defender takes a program of this build for a virus' }
+          elseif ($LASTEXITCODE -ne 0) { throw "The scan itself failed: $LASTEXITCODE" }
       - name: The built program starts, its test mode answers
         shell: pwsh
         run: |
