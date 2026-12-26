@@ -96,6 +96,7 @@ BORN_REACH = 1.5
 BORN_ALONE = 12
 BORN_FRAMES = 2
 BORN_ZONE = 3.0
+ALIEN_NOW = 0
 BORN_GONE = 1.0
 BORN_NEXT = 2.0
 BORN_MANY = 400
@@ -498,7 +499,7 @@ class ObjectTracker:
         self._empty = 0  # frames in a row the place of the click was seen empty of it
         self._blob = self._origin = self._tail = None
         self._anew = True
-        self._aliens = None
+        self._aliens = self._owns = None
         self._strangers = 0
         self.carried = False
         self._born = None
@@ -698,7 +699,16 @@ class ObjectTracker:
         t = np.clip((dx * bx + dy * by) / n2, 0.0, 1.0) if n2 > 0 else np.zeros(len(dx))
         off = np.hypot(dx - t * bx, dy - t * by)
         alien = (off > reach) & (off <= BORN_ZONE * reach)
+        if mv.two is not None and ALIEN_NOW:
+            # (a stranger MOVES now; ground that only differs from the picture at the click is not one)
+            alien &= (parts(mv.two)[ys, xs] - floor2) / full >= MOVES_SURE
+        elif ALIEN_NOW:
+            alien &= False
         gxs, gys = xs + e / 2 + mv.ax, ys + e / 2 + mv.ay
+        if self._owns is not None and alien.any():
+            # (its own motion spreads: what goes on from where its own was is its own, however far that reaches)
+            ox_, oy_ = self._owns
+            alien &= np.hypot(gxs[:, None] - ox_[None, :], gys[:, None] - oy_[None, :]).min(1) > BORN_NEXT * per
         if self._aliens is not None and len(xs):
             # what came in from outside stays a stranger where it goes on, however near the object it gets
             ax_, ay_ = self._aliens
@@ -711,7 +721,9 @@ class ObjectTracker:
         gone = (ghost[0] - floor) / full if ghost is not None else -1.0
         peak = None
         self.dbg = f" STR={strangers}/{self._strangers} n={len(xs)} gone={gone:.2f} maxoff={(off.max() if len(off) else 0)/per:.1f} reach={reach/per:.1f} fl={floor2:.1f} full={full:.1f}"
-        own = ~alien & (off <= reach) & (np.hypot(dx, dy) >= math.hypot(bx, by) - per)  # (never back onto where it was)
+        mine = ~alien & (off <= BORN_ZONE * reach) if self._owns is not None else ~alien & (off <= reach)
+        self._owns = (gxs[mine][:BORN_MANY], gys[mine][:BORN_MANY]) if mine.any() and self._origin is not None else None
+        own = mine & (np.hypot(dx, dy) >= math.hypot(bx, by) - per)  # (never back onto where it was)
         if own.any():
             v = m[ys[own], xs[own]]
             i = int(np.argmax(v))
