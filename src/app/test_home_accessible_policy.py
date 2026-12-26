@@ -1,5 +1,5 @@
-"""Home screen (audit 2.6/2.7): every Button without its own `text` names itself for the screen reader, and every
-custom button background shows keyboard focus."""
+"""Home screen (audit 2.6/2.7): every Button names itself for the screen reader (a Button's `text` does not become its
+name there: «Зберегти копію» and «Додати пристрій» had none), and every custom background shows keyboard focus."""
 
 import re
 from pathlib import Path
@@ -25,11 +25,11 @@ def _own_part(block):
     return block
 
 
-def test_every_textless_button_has_an_accessible_name():
+def test_every_button_has_an_accessible_name():
     bad = []
     for block in _blocks(HOME):
         own = _own_part(block)
-        if not re.search(r"(?<![\w.])text\s*:", own) and "Accessible.name" not in own:
+        if "Accessible.name" not in own:
             bad.append(own.strip()[:80])
     assert not bad, bad
 
