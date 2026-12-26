@@ -1,0 +1,144 @@
+"""«Авто» on simulated links: fixed bitrates, today's «Авто» (the camera's own C code) and the new one (auto_core.c).
+
+Runs on Linux (WSL): needs gcc and nothing else; no camera, no station, no network.
+
+    python3 tools/auto_bench/bench.py                    the table (REPORT_UA.md is made of it), about 20 s
+    python3 tools/auto_bench/bench.py --only steps lte --seeds 3
+    python3 tools/auto_bench/bench.py --set idr=0        another model of the encoder (sim.c lists the keys)
+    python3 tools/auto_bench/bench.py --agent ../uhagent.c    today's «Авто» of another version
+    python3 tools/auto_bench/bench.py --trace rec.csv    a recording (README_UA.md) instead of the made ones
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import statistics
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from auto_bench.traces import TRACES  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+AGENT = ROOT / "src" / "agent" / "uhagent.c"
+WHO = ("fixed:1024", "fixed:3072", "old", "new")
+FIGURES = (
+    ("kbps", "відео, кбіт/с"),
+    ("fps", "к/с"),
+    ("delay50", "затримка p50, мс"),
+    ("delay95", "затримка p95, мс"),
+    ("freezes", "завмирань/хв"),
+    ("freezeMs", "завмерло, мс/хв"),
+    ("lostPct", "не показано кадрів, %"),
+    ("telemetry95", "телеметрія p95, мс"),
+    ("control95", "вік команди p95, мс"),
+    ("give", "поступився за, с"),
+    ("come", "повернувся за, с"),
+    ("writes", "змін кодера/хв"),
+    ("two", "камера 2, кбіт/с"),
+)
+
+
+def build(out: Path, agent: Path = AGENT, sanitize: bool = False, cc: str = "gcc") -> Path:
+    """The simulator with this uhagent.c inside; its two-camera part differs since «each its own limits» (#965)."""
+    source = (ROOT / "tools" / "auto_bench" / "sim.c").read_text(encoding="utf-8")
+    source = source.replace('"../../src/agent/uhagent.c"', f'"{agent.resolve().as_posix()}"')
+    source = source.replace('"../../src/agent/auto_core.h"', f'"{(ROOT / "src/agent/auto_core.h").as_posix()}"')
+    made = out.with_suffix(".c")
+    made.write_text(source, encoding="utf-8")
+    flags = ["-DEACH_OWN_LIMITS"] if "static int mc_on" in agent.read_text(encoding="utf-8") else []
+    flags += ["-O1", "-g", "-fsanitize=address,undefined"] if sanitize else ["-O2"]
+    core = ROOT / "src" / "agent" / "auto_core.c"
+    subprocess.run([cc, "-w", "-pthread", *flags, "-o", str(out), str(made), str(core), "-lm"], check=True)
+    return out
+
+
+def run(sim: Path, trace: Path, who: str, seed: int, options: dict) -> dict:
+    args = [str(sim), str(trace), who, str(seed), *(f"{k}={v}" for k, v in options.items())]
+    done = subprocess.run(args, capture_output=True, text=True, timeout=60)
+    if done.returncode:
+        raise RuntimeError(f"{' '.join(args)}: {done.returncode}\n{done.stderr[-2000:]}")
+    return json.loads(done.stdout)
+
+
+def compare(sim: Path, work: Path, names, seeds: int, extra: dict, who=WHO, workers: int = 4, first: int = 0) -> dict:
+    """{trace: {who: [figures of each seed]}}. At most `workers` at once: the PC may be busy with something else."""
+    jobs = []
+    for name in names:
+        maker, _, options = TRACES[name]
+        for seed in range(first, first + seeds):
+            path = maker(1000 + seed).save(work / f"{name}-{seed}.csv")
+            jobs += [(name, w, seed, path, {**options, **extra}) for w in who]
+    with ThreadPoolExecutor(workers) as pool:
+        got = list(pool.map(lambda j: run(sim, j[3], j[1], j[2], j[4]), jobs))
+    out: dict = {}
+    for (name, w, *_), figures in zip(jobs, got):
+        out.setdefault(name, {}).setdefault(w, []).append(figures)
+    return out
+
+
+def cell(runs: list[dict], key: str) -> str:
+    values = [r[key] for r in runs if r[key] >= 0]
+    if not values:
+        return "—"
+    digits = 1 if key in ("fps", "freezes", "lostPct", "give", "come", "writes") else 0
+    mid, low, high = statistics.median(values), min(values), max(values)
+    text = f"{mid:.{digits}f}"
+    return text if high - low < 0.5 * 10**-digits else f"{text} ({low:.{digits}f}–{high:.{digits}f})"
+
+
+def table(result: dict, titles: dict) -> str:
+    lines = []
+    for name, by in result.items():
+        lines += [f"### {titles.get(name, name)} (`{name}`)", "", "| | " + " | ".join(by) + " |"]
+        lines.append("|---" * (len(by) + 1) + "|")
+        for key, label in FIGURES:
+            if key == "two" and not any(r["two"] for runs in by.values() for r in runs):
+                continue
+            if key in ("give", "come") and all(r[key] < 0 for runs in by.values() for r in runs):
+                continue
+            lines.append(f"| {label} | " + " | ".join(cell(runs, key) for runs in by.values()) + " |")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--only", nargs="*", choices=list(TRACES), default=[n for n in TRACES if n != "starlink_even"])
+    p.add_argument("--who", nargs="*", default=list(WHO))
+    p.add_argument("--seeds", type=int, default=8)
+    p.add_argument(
+        "--first",
+        type=int,
+        default=4000,
+        help="the first seed; those under 4000 were used to set the new one's numbers",
+    )
+    p.add_argument("--set", nargs="*", default=[], metavar="key=value")
+    p.add_argument("--agent", type=Path, default=AGENT)
+    p.add_argument("--trace", type=Path)
+    p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--json", type=Path)
+    a = p.parse_args(argv)
+    extra = dict(item.split("=", 1) for item in a.set)
+    if hasattr(os, "nice"):
+        os.nice(10)
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        sim = build(work / "sim", a.agent)
+        if a.trace:
+            result = {a.trace.stem: {w: [run(sim, a.trace, w, s, extra) for s in range(a.seeds)] for w in a.who}}
+        else:
+            result = compare(sim, work, a.only, a.seeds, extra, a.who, a.workers, a.first)
+    if a.json:
+        a.json.write_text(json.dumps(result), encoding="utf-8")
+    print(table(result, {name: item[1] for name, item in TRACES.items()}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

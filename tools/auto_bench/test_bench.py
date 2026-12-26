@@ -1,0 +1,62 @@
+"""The «Авто» bench: the traces are the same for every controller, a run repeats itself, and what REPORT_UA.md says of the
+new «Авто» still holds roughly (short: 2 seeds; the whole table is bench.py's). The simulator needs Linux and gcc."""
+
+from __future__ import annotations
+
+import os
+import shutil
+
+import pytest
+
+from auto_bench import bench, traces
+
+
+@pytest.fixture(scope="module")
+def sim(tmp_path_factory):
+    if os.name == "nt" or not shutil.which("gcc"):
+        if os.environ.get("GITHUB_ACTIONS") and os.name != "nt":
+            pytest.fail("Linux CI without gcc: the «Авто» bench must run here")
+        pytest.skip("симулятор «Авто» збирається лише в Linux (WSL) з gcc")
+    return bench.build(tmp_path_factory.mktemp("sim") / "sim", sanitize=True)
+
+
+def test_a_trace_is_the_same_for_the_same_seed_and_another_for_another(tmp_path):
+    for name, (maker, _title, _options) in traces.TRACES.items():
+        one = maker(5).save(tmp_path / "a.csv").read_text(encoding="utf-8")
+        assert one == maker(5).save(tmp_path / "b.csv").read_text(encoding="utf-8"), name
+        lines = one.splitlines()
+        assert lines[0] == "# uhlink 1" and lines[-1].count(",") == len(traces.COLUMNS) - 1, name
+    assert traces.steps(1).rows != traces.steps(2).rows
+
+
+def test_the_table_shows_the_middle_and_the_spread():
+    runs = [dict.fromkeys((k for k, _ in bench.FIGURES), v) for v in (1, 2, 9)]
+    assert bench.cell(runs, "kbps") == "2 (1–9)"
+    assert bench.cell([{"give": -1.0}], "give") == "—"
+    assert "| відео, кбіт/с | 2 (1–9) |" in bench.table({"x": {"new": runs}}, {})
+
+
+def middle(result, name, who, key):
+    values = sorted(r[key] for r in result[name][who])
+    return values[len(values) // 2]
+
+
+def test_the_new_one_against_todays_on_the_same_links(sim, tmp_path):
+    names = ["lan", "steps", "starlink_weak", "very_low", "two_cameras"]
+    got = bench.compare(sim, tmp_path, names, 2, {}, ("old", "new"))
+    assert middle(got, "lan", "new", "kbps") > 0.95 * middle(got, "lan", "old", "kbps")
+    for name in names[1:]:
+        assert middle(got, name, "new", "kbps") > middle(got, name, "old", "kbps"), name
+        assert middle(got, name, "new", "lostPct") < middle(got, name, "old", "lostPct"), name
+    assert min(r["two"] for r in got["two_cameras"]["new"]) > 200  # never a pause of camera 2
+
+
+def test_a_run_repeats_itself_and_a_recording_is_played(sim, tmp_path):
+    record = tmp_path / "rec.csv"
+    rows = "\n".join(f"{t},4000,30,0,28,0,0,0,0,0,0" for t in range(0, 10000, 500))
+    record.write_text(f"# uhlink 1\n# buffer_kb=64\n{rows}\n", encoding="utf-8")
+    first = bench.run(sim, record, "new", 3, {"idr": 0})
+    assert first == bench.run(sim, record, "new", 3, {"idr": 0})
+    assert 1000 < first["kbps"] < 4000 and first["lostPct"] < 5
+    with pytest.raises(RuntimeError):
+        bench.run(sim, record, "new", 3, {"nonsense": 1})
