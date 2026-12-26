@@ -67,7 +67,11 @@ class Server(QObject):
             self._sockets.add(socket)
             socket.readyRead.connect(lambda s=socket: self._read(s))
             socket.disconnected.connect(lambda s=socket: self._gone(s))
-            QTimer.singleShot(PATIENCE_MS, socket, socket.abort)
+            patience = QTimer(socket)  # goes with the socket
+            patience.setSingleShot(True)
+            patience.timeout.connect(lambda s=socket: s.abort())
+            patience.start(PATIENCE_MS)
+            socket.bytesWritten.connect(lambda _, timer=patience: timer.start(PATIENCE_MS))  # a picture on its way
 
     def _gone(self, socket):
         self._sockets.discard(socket)
@@ -82,6 +86,7 @@ class Server(QObject):
         if answer is None:
             socket.abort()
             return
+        socket.readyRead.disconnect()  # one line, one answer
         socket.write(json.dumps(answer, ensure_ascii=False).encode("utf-8") + b"\n")
         socket.disconnectFromHost()
 

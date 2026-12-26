@@ -391,6 +391,11 @@ jobs:
           echo "::add-mask::$pw"
           curl -s -X POST --data-binary "налаштувати $pw" "http://$VCAM_HOST:8099/vcam/cmd"
           UH_TEST_CAMERA_PASSWORD="$pw" python test_day/collect.py --label ci-vcam --host "$VCAM_HOST" --seconds 5 --no-pc --out "$RUNNER_TEMP/test-day"
+      - name: The trial station's test mode with a camera (windows only, nothing with motors on)
+        if: ${{ matrix.part == 'service' }}
+        working-directory: tools
+        env: {PYTHONPATH: "${{ github.workspace }}/tools/ci"}
+        run: python -m pytest -v -s -p no:cacheprovider -p no_skip virtual_camera/test_trial_camera.py
       - name: Virtual camera log
         if: always()
         run: |

@@ -427,7 +427,7 @@ class Driver:
             "windows": [popup.objectName() or _kind(popup) for popup, _ in self.popups()],
             "menuOpen": bool(self.qml("homePanel.menuOpen")),
             "osdMoving": bool(root.property("osdMoving")),
-            "dark": bool(self.qml("uiPreferences.dark")),
+            "dark": bool(self.qml('uiPreferences.theme === "dark"')),
         }
 
     def items(self):

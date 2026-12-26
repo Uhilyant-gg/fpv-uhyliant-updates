@@ -212,6 +212,9 @@ jobs:
           # launcher an antivirus took away comes back by itself.
           Copy-Item dist\FPV-Uhyliant-Launcher\* dist\FPV-Uhyliant\ -Recurse -Force
           Copy-Item dist\FPV-Uhyliant-Update\* dist\FPV-Uhyliant\ -Recurse -Force
+      - name: The test mode of the trial station is not in the package
+        shell: pwsh
+        run: python tools/check_no_test_mode.py dist/FPV-Uhyliant; if ($LASTEXITCODE -ne 0) { throw 'The test mode is in the package, or the package could not be checked' }
       - name: Verify packaged application QML inventory
         shell: pwsh
         run: |

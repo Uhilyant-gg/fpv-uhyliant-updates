@@ -1,0 +1,355 @@
+"""The door of the trial station's test mode and its client: who is let in, what is said back, when it is not there."""
+
+import base64
+import json
+import os
+import socket
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+import trial_ctl
+from PySide6.QtCore import QCoreApplication
+from PySide6.QtNetwork import QHostAddress
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "trial_station"))
+import trial_driver  # noqa: E402
+import trial_main  # noqa: E402
+import trial_server  # noqa: E402
+
+PICTURE = b"\x89PNG" + bytes(range(256)) * 20000  # 5 MB: more than one write to the network
+
+
+class Driver:
+    """The driver's methods, each noting what it was asked."""
+
+    def __init__(self):
+        self.asked = []
+
+    def state(self):
+        self.asked.append(("state",))
+        return {"page": "home"}
+
+    def press(self, name, number=None):
+        self.asked.append(("press", name, number))
+        if name != "homeThemeToggle":
+            raise trial_driver.Refused(f"«{name}» не в переліку дозволених")
+        return {"pressed": name}
+
+    def wheel(self, name, notches):
+        self.asked.append(("wheel", name, notches))
+        return {"wheel": name, "before": 0}
+
+    def scrolled(self, name):
+        return {"at": 120}
+
+    def picture(self):
+        return {"png": base64.b64encode(PICTURE).decode()}
+
+    def items(self):
+        raise RuntimeError("broken")
+
+
+@pytest.fixture
+def app():
+    return QCoreApplication.instance() or QCoreApplication([])
+
+
+@pytest.fixture
+def server(app, tmp_path):
+    made = trial_server.Server(Driver(), tmp_path, app)  # as in the station
+    assert made.start()
+    yield made
+    made.stop()
+
+
+def beside(work):
+    """Runs ``work`` in a thread while the station's side answers here."""
+    result = {}
+
+    def run():
+        try:
+            result["got"] = work()
+        except BaseException as error:  # noqa: BLE001 - raised again below
+            result["error"] = error
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    end = time.monotonic() + 30
+    while thread.is_alive() and time.monotonic() < end:
+        QCoreApplication.processEvents()
+        time.sleep(0.002)
+    assert not thread.is_alive(), "no answer"
+    if "error" in result:
+        raise result["error"]
+    return result["got"]
+
+
+def mark(server):
+    return json.loads(server.path.read_text(encoding="utf-8"))
+
+
+def raw(server, data: bytes, *more) -> bytes:
+    def talk():
+        with socket.create_connection(("127.0.0.1", mark(server)["port"]), timeout=15) as s:
+            s.sendall(data)
+            for piece in more:
+                time.sleep(0.1)
+                s.sendall(piece)
+            try:
+                return b"".join(iter(lambda: s.recv(65536), b""))
+            except ConnectionError:
+                return b""
+
+    return beside(talk)
+
+
+def line(**fields) -> bytes:
+    return json.dumps(fields).encode() + b"\n"
+
+
+# --- the door --------------------------------------------------------------------------------------------------------
+def test_it_listens_on_this_computer_only(server):
+    assert server._tcp.serverAddress() == QHostAddress(QHostAddress.SpecialAddress.LocalHost)
+    assert mark(server)["port"] == server._tcp.serverPort() != 0
+    assert mark(server)["pid"] == os.getpid()
+
+
+def test_the_secret_is_long_and_new_at_every_start(app, tmp_path):
+    seen = set()
+    for _ in range(3):
+        made = trial_server.Server(Driver(), tmp_path, app)  # as in the station
+        assert made.start()
+        seen.add(mark(made)["secret"])
+        made.stop()
+    assert len(seen) == 3 and all(len(secret) == 64 for secret in seen)
+
+
+def test_the_file_with_the_secret_goes_with_the_station(server):
+    assert server.path.exists()
+    server.stop()
+    assert not server.path.exists()
+
+
+def test_the_right_secret_is_answered(server):
+    answer = json.loads(raw(server, line(secret=mark(server)["secret"], do="state")))
+    assert answer == {"ok": True, "page": "home"}
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        line(do="state"),
+        line(secret="", do="state"),
+        line(secret="0" * 64, do="state"),
+        line(secret=None, do="state"),
+        line(secret=["x"], do="state"),
+        line(secret="ї\ud800", do="state"),
+        b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+        b"POST / HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}",
+        b"[]\n",
+        b"5\n",
+        b"\n",
+        b"\xff\xfe\n",
+        b"[" * 4000 + b"\n",
+        b"x" * 9000,
+        b"x" * 9000 + b"\n",
+    ],
+)
+def test_without_the_secret_nothing_is_said_and_nothing_done(server, data):
+    assert raw(server, data) == b""
+    assert server._driver.asked == []
+
+
+def test_a_web_page_with_the_secret_in_its_body_is_not_let_in_either(server):
+    body = line(secret=mark(server)["secret"], do="state")
+    assert raw(server, b"POST / HTTP/1.1\r\nContent-Length: %d\r\n\r\n" % len(body) + body) == b""
+    assert server._driver.asked == []
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"do": "fly"},
+        {"do": "qml", "text": "1"},
+        {"do": "answer"},
+        {"do": "__init__"},
+        {"do": None},
+        {"do": ["state"]},
+        {},
+        {"do": "state", "name": "x"},
+        {"do": "press", "name": "homeThemeToggle", "where": "home"},
+    ],
+)
+def test_an_unknown_command_or_a_field_too_many_does_nothing(server, fields):
+    answer = json.loads(raw(server, line(secret=mark(server)["secret"], **fields)))
+    assert answer["ok"] is False and answer["why"]
+    assert server._driver.asked == []
+
+
+def test_every_command_is_a_method_of_the_driver_and_takes_what_is_written():
+    import inspect
+
+    for method, names in trial_server.COMMANDS.values():
+        found = inspect.signature(getattr(trial_driver.Driver, method)).parameters
+        assert tuple(found)[1:] == names, method
+    assert set(trial_server.COMMANDS) == {
+        "state", "items", "picture", "scrolled", "press", "open", "close", "wheel", "escape",
+    }  # fmt: skip
+
+
+def test_a_command_in_pieces_is_put_together_and_one_connection_is_one_command(server):
+    whole = line(secret=mark(server)["secret"], do="state")
+    assert json.loads(raw(server, whole[:20], whole[20:]))["ok"]
+    server._driver.asked.clear()
+    assert raw(server, whole + whole).count(b"\n") == 1
+    assert server._driver.asked == [("state",)]
+
+
+def test_a_fault_of_the_test_mode_is_an_answer_and_the_station_goes_on(server, capsys):
+    answer = json.loads(raw(server, line(secret=mark(server)["secret"], do="items")))
+    assert answer == {"ok": False, "why": "RuntimeError: broken"}
+    assert json.loads(raw(server, line(secret=mark(server)["secret"], do="state")))["ok"]
+
+
+def test_a_silent_connection_is_closed_and_a_slow_reader_gets_the_whole_picture(server, monkeypatch):
+    monkeypatch.setattr(trial_server, "PATIENCE_MS", 400)
+    began = time.monotonic()
+    assert raw(server, b"") == b""
+    assert time.monotonic() - began < 10
+
+    def slowly():
+        with socket.create_connection(("127.0.0.1", mark(server)["port"]), timeout=15) as s:
+            s.sendall(line(secret=mark(server)["secret"], do="picture"))
+            got = b""
+            while piece := s.recv(1 << 20):
+                got += piece
+                time.sleep(0.15)  # longer altogether than the patience
+            return got
+
+    assert base64.b64decode(json.loads(beside(slowly))["png"]) == PICTURE
+
+
+def test_too_many_connections_are_closed(server):
+    def many():
+        port = mark(server)["port"]
+        held = [socket.create_connection(("127.0.0.1", port), timeout=15) for _ in range(trial_server.MOST)]
+        time.sleep(0.3)
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=15) as s:
+                try:
+                    return s.recv(10)
+                except ConnectionError:
+                    return b""
+        finally:
+            for s in held:
+                s.close()
+
+    assert beside(many) == b""
+
+
+# --- the client --------------------------------------------------------------------------------------------------------
+@pytest.fixture
+def client(server, monkeypatch):
+    monkeypatch.setattr(trial_ctl, "mark_file", lambda: server.path)
+    monkeypatch.setattr(trial_ctl, "SETTLE_S", 0.01)
+    return lambda *argv: beside(lambda: trial_ctl.main(list(argv)))
+
+
+def test_the_client_says_done_refused_and_no_station(client, server, capsys):
+    assert client("press", "homeThemeToggle") == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "ok": True,
+        "pressed": "homeThemeToggle",
+        "state": {"ok": True, "page": "home"},
+    }
+    assert client("press", "cameraFly") == 1
+    assert "не в переліку" in capsys.readouterr().err
+    server.stop()
+    assert client("state") == trial_ctl.NO_STATION
+    assert "не працює" in capsys.readouterr().err
+
+
+def test_a_file_left_by_a_station_that_died_is_no_station(client, server, capsys):
+    kept = server.path.read_text(encoding="utf-8")
+    server.stop()
+    server.path.write_text(kept, encoding="utf-8")
+    assert client("state") == trial_ctl.NO_STATION
+    server.path.write_text("{", encoding="utf-8")
+    assert client("state") == trial_ctl.NO_STATION
+
+
+def test_the_client_never_shows_the_secret(client, server, capsys):
+    for argv in (("state",), ("press", "cameraFly"), ("items",)):
+        client(*argv)
+    said = capsys.readouterr()
+    assert mark(server)["secret"] not in said.out + said.err
+
+
+def test_the_wheel_waits_and_says_where_the_list_is(client, server, capsys):
+    assert client("wheel", "hardwareScroll", "-3") == 0
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "wheel": "hardwareScroll", "before": 0, "at": 120}
+    assert server._driver.asked == [("wheel", "hardwareScroll", -3)]
+
+
+def test_the_picture_goes_to_the_file(client, tmp_path, capsys):
+    assert client("picture", str(tmp_path / "w.png")) == 0
+    assert (tmp_path / "w.png").read_bytes() == PICTURE
+
+
+def test_the_list_says_what_may_be_pressed():
+    lines = trial_ctl.item_lines(
+        [
+            {"name": "homeArchive", "text": "Архів", "seen": True, "allowed": True},
+            {"name": "cameraFly", "text": "", "label": "Летіти", "seen": True, "allowed": False, "enabled": False},
+            {"name": "", "text": "просто\nтекст", "seen": True},
+            {"name": "hubClose", "text": "x", "seen": False, "allowed": True},
+        ]
+    )
+    assert [x.split() for x in lines] == [
+        ["+", "homeArchive", "Архів"],
+        ["-", "cameraFly", "Летіти", "(неактивна)"],
+        ["·", "просто", "текст"],
+    ]
+
+
+# --- when it is there ---------------------------------------------------------------------------------------------------
+def test_a_built_program_needs_a_trial_version():
+    assert trial_main.allowed("2.1.54-rc1", True)
+    for version in ("2.1.54", "2.1.54-rc", "2.1.54-rc1.2", "2.1.54-beta1", "v2.1.54-rc1", ""):
+        assert not trial_main.allowed(version, True), version
+    assert trial_main.allowed("2.1.54", False), "from the source"
+
+
+def test_a_release_built_from_this_entry_does_not_start(monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(trial_main.station, "VERSION", "2.1.54")
+    monkeypatch.setattr(trial_main.station, "main", lambda: pytest.fail("started"))
+    with pytest.raises(SystemExit, match="not a trial version"):
+        trial_main.run()
+
+
+@pytest.mark.parametrize("smoke", [True, False])
+def test_no_door_in_the_first_run_check(app, monkeypatch, tmp_path, smoke):
+    from types import SimpleNamespace
+
+    made = []
+
+    class Server:
+        def __init__(self, driver, folder, parent):
+            made.append(folder)
+
+        def start(self):
+            return False
+
+    monkeypatch.setattr(trial_server, "Server", Server)
+    monkeypatch.setattr(trial_driver, "Driver", lambda root: None)
+    monkeypatch.setattr(trial_main.station, "DATA", tmp_path)
+    began = []
+    started = trial_main.with_test_mode(lambda *a: began.append(a))
+    started(1, SimpleNamespace(first_run_acceptance_smoke=smoke), 3, app, 5)
+    assert len(began) == 1, "the station itself starts either way"
+    assert made == ([] if smoke else [tmp_path])

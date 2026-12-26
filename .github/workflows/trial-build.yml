@@ -1,0 +1,87 @@
+name: Trial station build
+# A TRIAL station X.Y.Z-rcN with the test mode (tools/trial_station) for a check on this PC and on the bench. Packed as
+# the release is; the program starts from tools/trial_station/trial_main.py. Publishes nothing: no secrets, no tag, no
+# release, only an artifact of this run. By hand: gh workflow run trial-build.yml --ref BRANCH -f version=2.1.54-rc2
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Trial version X.Y.Z-rcN'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11', cache: pip, cache-dependency-path: 'src/requirements*.txt'}
+      - name: The trial version, written into the source of this build only
+        shell: pwsh
+        run: python tools/trial_version.py; if ($LASTEXITCODE -ne 0) { throw 'Not a trial version' }
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --require-hashes --no-deps -r src/requirements-windows.lock
+          if ($LASTEXITCODE -ne 0) { throw 'The runtime packages did not install' }
+          $env:PYINSTALLER_COMPILE_BOOTLOADER = '1'  # as the release: antiviruses guess at the prebuilt boot loader
+          python -m pip install --no-binary pyinstaller pyinstaller==6.11.1 pillow==13.0.0
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller with its own boot loader did not install' }
+      - name: Build the shipped ffmpeg (composed broadcast encoder)
+        uses: ./.github/actions/build-ffmpeg
+      - name: Prepare assets
+        shell: pwsh
+        run: |
+          python tools/build_icon.py
+          New-Item -ItemType Directory -Force src\app\security | Out-Null
+          Copy-Item test\release-public-key.pem src\app\security\production-v1-public.pem -Force
+          Copy-Item assets\fpv-uhyliant.ico src\app\fpv-uhyliant.ico -Force
+      - name: Build the trial station
+        shell: pwsh
+        env: {MEET_URL: "${{ vars.MEET_URL }}"}
+        run: |
+          . tools\qml_data_args.ps1  # $qmlArgs: the QML files and the «Що нового» text
+          python -m pip install -r tools/agent-requirements.txt; python tools/build_agent.py; if ($LASTEXITCODE -ne 0) { throw 'Camera agent build failed' }
+          # A trial may go with a firmware already published: said, not refused (a release refuses).
+          python tools/check_release_pin.py; if ($LASTEXITCODE -ne 0) { Write-Output '::warning::The pinned camera firmware is not of this trial version or has another agent' }
+          if ($env:MEET_URL) { Set-Content -NoNewline -Encoding ascii -LiteralPath src/app/agent/meet.url -Value $env:MEET_URL } else { Write-Warning 'MEET_URL is not set: no rendezvous in this build' }
+          & pyinstaller --noconfirm --clean --onedir --windowed --exclude-module PIL --exclude-module lxml --exclude-module tkinter --name FPV-Uhyliant --icon assets/fpv-uhyliant.ico --paths src/app --paths tools/trial_station @qmlArgs --add-data "src/app/setup-field.jpg;." --add-data "src/app/setup-field-thermal.jpg;." --add-data "src/app/fpv-uhyliant.png;." --add-data "src/app/fpv-uhyliant.ico;." --add-data "src/app/security;security" --add-data "src/app/probe;probe" --add-data "src/app/shaders;shaders" --add-data "src/app/radio;radio" --add-data "src/app/flashart;flashart" --add-data "src/app/agent;agent" --add-data "src/app/fonts;fonts" --hidden-import PySide6.QtQml --hidden-import PySide6.QtQuick --hidden-import PySide6.QtQuickControls2 --hidden-import PySide6.QtLocation --hidden-import PySide6.QtPositioning --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtSerialPort --hidden-import pymavlink --hidden-import pymavlink.mavutil --hidden-import paramiko --hidden-import serial --hidden-import serial.tools.list_ports --hidden-import usb --hidden-import usb.backend.libusb1 --collect-all libusb_package --collect-all PySide6.QtMultimedia --collect-all pymavlink --collect-all paramiko --hidden-import av --collect-all av --collect-submodules numpy --add-binary "third_party\ffmpeg\bin\ffmpeg.exe;ffmpeg" --add-data "third_party\ffmpeg\LICENSE.txt;ffmpeg" tools/trial_station/trial_main.py
+          if ($LASTEXITCODE -ne 0) { throw 'The build failed' }
+          python tools/slim_package.py dist/FPV-Uhyliant; if ($LASTEXITCODE -ne 0) { throw 'Slimming the package failed' }
+      - name: The check that keeps the test mode out of a release sees it here
+        shell: pwsh
+        run: |
+          python tools/check_no_test_mode.py dist/FPV-Uhyliant
+          if ($LASTEXITCODE -ne 1) { throw "The check does not see the test mode in the trial station: $LASTEXITCODE" }
+          $global:LASTEXITCODE = 0
+      - name: The built program starts, its test mode answers
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path 'dist\FPV-Uhyliant\FPV-Uhyliant.exe'
+          foreach ($check in '--smoke-test', '--mavlink-self-test') {
+            $p = Start-Process -FilePath $exe -ArgumentList $check -PassThru
+            if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; throw "$check did not finish" }
+            if ($p.ExitCode -ne 0) { throw "$check failed: $($p.ExitCode)" }
+          }
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'trial-data'
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
+          $p = Start-Process -FilePath $exe -PassThru
+          try {
+            $end = (Get-Date).AddSeconds(90)
+            while ((Get-Date) -lt $end -and -not $p.HasExited -and -not (Test-Path "$env:LOCALAPPDATA\FPV-Uhyliant\test-mode.json")) { Start-Sleep -Milliseconds 500 }
+            Start-Sleep -Seconds 5
+            python tools/trial_ctl.py state
+            if ($LASTEXITCODE -ne 0) { throw "The test mode does not answer: $LASTEXITCODE" }
+          } finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trial-station-${{ inputs.version }}
+          path: dist/FPV-Uhyliant
+          if-no-files-found: error
+          retention-days: 14
