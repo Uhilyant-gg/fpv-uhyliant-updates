@@ -29,6 +29,7 @@ in all; older flights keep their summary (flight_log's own files) only.
 from __future__ import annotations
 
 import gzip
+import io
 import json
 import queue
 import shutil
@@ -167,6 +168,23 @@ def _round(value):
     return value
 
 
+def _open_packed(path):
+    """gzip.open(path, "wt"), but nothing is left on the disk when it fails: Python 3.11's keeps the file open when its
+    compressor gets no memory, and Windows does not delete an open file."""
+    raw = open(path, "wb")
+    try:
+        packed = gzip.GzipFile(str(path), "wb", 6, raw)
+        packed.myfileobj = raw  # closed together with it, as in gzip.open
+        return io.TextIOWrapper(packed, encoding="utf-8")
+    except (OSError, MemoryError):
+        for step in (raw.close, path.unlink):
+            try:
+                step()
+            except OSError:
+                pass
+        raise
+
+
 class Recorder:
     """One flight's recorder: ``sample()``/``event()`` from anywhere, the writer thread does the rest."""
 
@@ -191,14 +209,11 @@ class Recorder:
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             self.path = self.folder / FILE
-            self._file = gzip.open(self.path, "wt", encoding="utf-8", compresslevel=6)
+            self._file = _open_packed(self.path)
         except OSError as error:
             if self._spare is None:
                 raise
             self._open_spare(error)
-        except MemoryError:  # none for the compressor: its file is there already, empty
-            self.path.unlink(missing_ok=True)
-            raise
         head = {
             "format": FORMAT,
             "version": VERSION,
@@ -234,7 +249,7 @@ class Recorder:
         self._spare.mkdir(parents=True, exist_ok=True)
         self.error = f"{type(error).__name__}: {error}"
         self.path = self._spare / FILE
-        self._file = gzip.open(self.path, "wt", encoding="utf-8", compresslevel=6)
+        self._file = _open_packed(self.path)
         self.moved = str(self._spare)
 
     def _move(self, error) -> bool:

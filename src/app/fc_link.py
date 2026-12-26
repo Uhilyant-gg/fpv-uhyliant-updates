@@ -1255,7 +1255,14 @@ class FcLinkRuntime(QObject):
                 result = None
             self._detected.emit(device, result)
 
-        self._run(work, lambda: self._detected.emit(device, None))
+        def refused():
+            # Nothing was looked at: the flight's one listening search is still due, and at once (_search_due asks
+            # again whether the drone is on the ground).
+            self._may_listen = self._may_listen or listen
+            self._searched_at.pop(device, None)
+            self._detected.emit(device, None)
+
+        self._run(work, refused)
 
     def _detect(self, session, device, ports, try_ports=None, bauds=AUTO_BAUDS, protocol="", listen=True):
         """detect() with the speed changes this camera hung on before left out; what was heard is kept. A camera that

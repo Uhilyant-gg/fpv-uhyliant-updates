@@ -1,5 +1,6 @@
 """«Почати політ» on a PC that has no memory for a new thread (Thread.start raises): the flight starts as usual."""
 
+import contextlib
 import re
 import threading
 import time
@@ -318,3 +319,38 @@ def test_no_empty_record_is_left_when_the_compressor_has_no_memory(tmp_path, mon
     with pytest.raises(MemoryError):
         flight_recorder.start(tmp_path / "f")
     assert not flight_recorder.recording() and not list((tmp_path / "f").iterdir())
+
+
+def test_a_poll_of_the_flight_left_does_not_hide_the_dish_in_the_next(no_memory):
+    import starlink_runtime
+
+    dish = starlink_runtime.StarlinkRuntime.__new__(starlink_runtime.StarlinkRuntime)
+    dish._busy, dish._no_dish_at = True, -1e9
+    dish._apply({"error": "Антена Starlink не відповідає через камеру", "stale": True})
+    assert not dish._busy and dish._no_dish_at == -1e9, "asked at the next poll, not in 30 s"
+
+
+def test_a_refused_search_still_listens_once_there_is_memory(tmp_path, monkeypatch, no_memory):
+    import fc_link
+
+    link = fc_link.FcLinkRuntime(
+        SimpleNamespace(activeId="cam", items=[{"id": "cam"}]),
+        SimpleNamespace(control_host=lambda _d: "10.1.1.2"),
+        lambda _host: contextlib.nullcontext(SimpleNamespace(run=lambda _c: (0, ""))),
+        store_path=tmp_path / "fc.json",
+        may_probe=lambda: True,
+    )
+    link._retry.setInterval(10)
+    listened = []
+
+    def detect(*_a, listen=True, **_k):
+        listened.append(listen)
+        return {"ports": [], "found": None, "streams": [], "wait": 0}
+
+    monkeypatch.setattr(link, "_detect", detect)
+    link.setActive(True)
+    spin(0.1)
+    assert not listened
+    no_memory.on = False
+    assert wait_for(lambda: listened == [True]), "the flight's one listening search is not lost"
+    link.setActive(False)

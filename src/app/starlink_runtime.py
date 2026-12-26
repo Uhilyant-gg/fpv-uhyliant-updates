@@ -785,6 +785,8 @@ class StarlinkRuntime(QObject):
                 result = sd.status(message)
             except Exception:
                 result = {"error": "Антена Starlink не відповідає через камеру"}
+                if getattr(self._late, "stale", False):
+                    result["stale"] = True  # nobody asked the dish: says nothing about it
             self._status.emit(result)
 
         self._run(work)
@@ -940,6 +942,8 @@ class StarlinkRuntime(QObject):
 
     def _apply(self, result):
         self._busy = False
+        if result.get("stale"):
+            return  # asked for the flight left: the next poll asks for this one
         self._drone_told = True
         if "error" in result:
             self._available, self._reason = False, result["error"]
