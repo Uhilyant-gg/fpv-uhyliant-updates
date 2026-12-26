@@ -453,10 +453,10 @@ WITH THE OWNER'S HANDS (12:09–13:16, a free PC for all but the thermal step; A
   help and the station rightly asked for power off and on. After the second plug-in a picture in 6 s, steady. Bad contact or a hung module: not told apart.
 - Afterwards: «Тримати» back to 3 s, no blocked routes and none of the bench's files on the camera, chip 68–69 °C.
 
-FAULTS of the hand steps, none fixed:
+FAULTS of the hand steps (6 repaired afterwards, the others not):
 6. **Before any flight.** With the PC's processor at 100 % (another program's 8 workers) the main video fell to 1–4 fps, the screen stood up to 2.0 s, and the
    station had no answer from the camera for up to 2.9 s; ping stayed at 3 ms with no loss. The station already runs above normal priority. Whether the drone missed
-   commands then was not measured.
+   commands then was not measured. Repaired after this check (`pc_adapters`), not yet seen on the drone: `control-fc.md`, «BUSY PC», with what is left (memory).
 7. After the first armed cut the picture came about 4 s later than the controls (once in 5 cuts of that hour). The path went LAN ↔ tunnel three times in 0.55 s and no direct
    request for a key frame went out, only the one over SSH. Probable, from the code: `_idr_direct` refuses when its host is not the agent session's host.
 8. After the same cut a false «Дрон не слухає пульт» while the drone obeyed. The bench's own reader was taking the controller's answers from the agent; in the cuts without it, not seen.

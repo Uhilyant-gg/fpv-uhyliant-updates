@@ -25,7 +25,8 @@ session and by whoever finishes something named here.
 
 Before any flight, all open:
 - the cause of the RXLOSS of 2026-12-26 (the controller heard no commands for at least 13 min, then did again by itself);
-- controls and main video must survive a PC with its processor at 100 % (now 1–4 fps, no answer from the camera for up to 2.9 s);
+- a PC with its processor at 100 %: the cause is found and repaired (`pc_adapters`, «BUSY PC» in `control-fc.md`), measured on the
+  virtual camera only: repeat on the drone. A PC whose MEMORY runs out still stops the station: not reproduced, not repaired;
 - the owner's «Авто» limits back to 6 and 1,2 Мбіт/с.
 
 ## Open work and its conditions

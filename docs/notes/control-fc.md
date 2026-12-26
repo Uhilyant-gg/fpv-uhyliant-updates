@@ -11,6 +11,19 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   yes), 2x15 s each, 48 busy processes: control frames, longest gap 129 / 139 ms before, 20 / 30 ms after; over 50 ms 24 / 25 times
   before, never after; video, longest gap 527 / 958 ms before, 68 / 62 ms after. The stalls of 1–8 s themselves were NOT
   reproduced (memory was not loaded): the new figures of the PC will tell the next time.
+- BUSY PC, THE STALLS OF SECONDS (fault 6 of 2.1.54-rc1, 2026-12-26). Cause: «Мережа ПК» read the PC's adapters every 5 s of a flight through
+  `psutil.net_if_stats()`. It keeps Python's lock while a Windows service answers, and that service waits for the processor behind the
+  other programs: 11 ms on a calm PC, up to 3.9 s with 36 busy processes. All of Python stands: controls, video, radio, screen. No priority
+  of the station helps, because it is not the station that waits for the processor. Now `pc_adapters.read()` asks Windows through ctypes,
+  which gives the lock back (longest hold 3–12 ms under the same load; the asking thread itself waits up to 0.23 s, so never ask on the
+  screen's thread). A test forbids psutil's network calls in the station.
+  The whole station with the virtual camera, about 17 s of full load. Before (two runs, 36 busy processes): longest gap of the control
+  loop 0.8 / 3.4 s, of the video 1.2 / 3.5 s, camera's answer up to 1.4 / 3.9 s old. After (36, then 48): control 0.08 / 0.08 s,
+  video 0.15 / 0.09 s at 30 fps, answer up to 0.45 / 0.48 s, «answering» never lost.
+  NOT proven: the drone itself. NOT repaired: in the same record, 12:32:45–12:33:10, the PC's free memory fell to 0.7–350 MB, Windows took
+  the station's memory away (887 → 202 MB) and Python stood while it was read back from the disk. Not reproduced. An idea, not
+  tried: keep a minimum working set during the flight.
+  `busy_pc.py` runs only parts of the station, without «Мережа ПК», and so never showed this fault.
 - ONE NAME, «ФЕЙЛСЕЙВ ДРОНА» (owner 2026-12-25, bench 2.1.53). Under «Без сигналу», for every controller: «Спрацює фейлсейв
   дрона.» No action, throttle or seconds: Betaflight's «Land» is no landing, his drone climbs on it. The reading of what the
   controller does (#946: MSP 75, FS_LONG_ACTN, FS_ACTION, Q_ENABLE) is removed; the three stay in the list of parameters, its order

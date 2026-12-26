@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import ipaddress
 import re
-import socket
 import threading
 
+import pc_adapters
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 REFRESH_MS = 5000
@@ -43,24 +43,15 @@ def skipped(name: str) -> bool:
 def read_adapters():
     """[{name, address, network, speedMbps, wifi}] of the adapters that are up and have an IPv4."""
     try:
-        import psutil
-    except ImportError:  # pragma: no cover - psutil is a declared dependency
-        return []
-    try:
-        addrs = psutil.net_if_addrs()
-        stats = psutil.net_if_stats()
+        adapters = pc_adapters.read()
     except OSError:
         return []
     out = []
-    for name, items in addrs.items():
-        stat = stats.get(name)
-        if stat is None or not stat.isup or skipped(name):
+    for name, up, speed, ipv4 in adapters:
+        if not up or skipped(name):
             continue
-        for item in items:
-            if getattr(item, "family", None) != socket.AF_INET:
-                continue
-            address = str(item.address or "")
-            mask = str(item.netmask or "255.255.255.0")
+        for address, mask in ipv4:
+            mask = mask or "255.255.255.0"
             try:
                 ip = ipaddress.ip_address(address)
                 network = ipaddress.ip_network(f"{address}/{mask}", strict=False)
@@ -74,7 +65,7 @@ def read_adapters():
                     "name": name,
                     "address": address,
                     "network": str(network),
-                    "speedMbps": int(stat.speed or 0),
+                    "speedMbps": speed,
                     "wifi": any(k in lowered for k in WIFI_WORDS),
                 }
             )
