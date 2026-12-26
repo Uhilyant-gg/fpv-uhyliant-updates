@@ -95,7 +95,12 @@ assert len(boxes) == 2 and apart(boxes), boxes
 fa = [x for x in boxes if x[0] == a][0]; fb = [x for x in boxes if x[0] == b][0]
 start = QPoint(int(fb[1] + fb[3] / 2), int(fb[2] + 10))
 end = QPoint(int(fa[1] + fa[3] / 2), int(fa[2] + fa[4] / 2 + 10))
-QTest.mouseMove(window, start); pump(0.1)
+# The strip is there only under the mouse: on a slow computer it comes later than one look (CI, 2026-12-26).
+strip = find("extraWindowHandle%d" % b); until = time.monotonic() + 20; step = 0
+while not strip.isVisible() and time.monotonic() < until:
+    step += 1
+    QTest.mouseMove(window, QPoint(start.x() + step % 2, start.y())); pump(0.1)
+assert strip.isVisible(), "the map's strip under the mouse"
 QTest.mousePress(window, Qt.LeftButton, Qt.NoModifier, start); pump(0.05)
 for k in range(1, 11):
     QTest.mouseMove(window, QPoint(start.x() + (end.x() - start.x()) * k // 10, start.y() + (end.y() - start.y()) * k // 10)); pump(0.02)
