@@ -127,11 +127,12 @@ class Copies:
     def version(self) -> str:
         return self.now["version"]
 
-    def set(self, **values):
+    def set(self, tell=True, **values):
         self.now.update(values)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(self.now), encoding="utf-8")
-        self.tell()
+        if tell:
+            self.tell()
 
     def command(self, what: str, value: str = "") -> str:
         if what in ("версія", "version"):
@@ -194,7 +195,9 @@ class Copies:
             self.set(state="ok")
             self.camera._event("flash", "uhupgrade: confirmed")
         elif self.now["bad"] and up >= self.GIVE_UP_S:
-            self.set(state="failed", why=" ".join(waits), version=self.now["back"], bad=False)
+            # Said by the copy before, once it runs (_place_copies): until the restart the new version is still the one that
+            # answers, and «failed» beside it read as an update that worked (CI, 2026-12-27).
+            self.set(tell=False, state="failed", why=" ".join(waits), version=self.now["back"], bad=False)
             self.camera._event("flash", "uhupgrade: back to the copy before")
             return True
         return False
