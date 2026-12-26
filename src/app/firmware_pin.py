@@ -226,6 +226,15 @@ def _order(version) -> tuple | None:
     return numbers, int(trial.group(1)) if trial else float("inf")
 
 
+def words(version) -> str:
+    """A version as the pilot reads it: «2.1.54», a trial build «2.1.54-rc2»; "" when it has no number."""
+    order = _order(version)
+    if order is None:
+        return ""
+    numbers, trial = order
+    return ".".join(map(str, numbers)) + ("" if trial == float("inf") else f"-rc{trial}")
+
+
 def update_for(text, virtual=False) -> dict | None:
     """A camera on an OLDER Uhiles than the pinned one (owner, 2026-12-07 «Б»: it stays on the home screen with «Є нова
     прошивка · Оновити»): {family: "uhyliant", from, to, label}; None for the pinned build itself, another firmware or
@@ -240,7 +249,7 @@ def update_for(text, virtual=False) -> dict | None:
         if have is None or want is None:
             continue
         if have < want:
-            name = OWN_NAME + " v" + ".".join(map(str, want[0]))
+            name = OWN_NAME + " v" + words(pin["version"])
             return {"family": "uhyliant", "from": version, "to": pin["version"], "label": name}
         return None  # the first pin decides: the same or a newer build is not an update
     return None
@@ -259,5 +268,5 @@ def newer_for(text, virtual=False) -> dict | None:
     wants = [want for want in wants if want is not None]
     if have is None or not wants or have <= wants[0]:  # the first pin decides, as in update_for
         return None
-    version = ".".join(map(str, have[0]))
+    version = words(values.get("UHYLIANT_VERSION", ""))
     return {"family": "uhyliant", "version": version, "label": OWN_NAME + " v" + version}

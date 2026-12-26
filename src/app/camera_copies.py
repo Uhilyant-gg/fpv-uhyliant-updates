@@ -163,7 +163,7 @@ def missing(words) -> str:
 
 
 def short(version) -> str:
-    return "v" + str(version or "").split("-")[0].removeprefix("v")
+    return "v" + (firmware_pin.words(version) or str(version or "").split("-")[0].removeprefix("v"))
 
 
 def copies_text(seen: dict) -> str:

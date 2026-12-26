@@ -210,7 +210,7 @@ def version_words(version: str) -> str:
     reports of itself («пробна збірка 7378eac», bench 2.1.50: «Uhiles 0.0.0» for «0.0.0-dev-7378eac»)."""
     head, _, tail = str(version or "").partition("-")
     if head.strip("0.") or not head:
-        return head
+        return firmware_pin.words(version) or head  # a trial build keeps its «-rc2»
     build = tail.removeprefix("dev").strip("-")
     return "пробна збірка" + (f" {build}" if build else "")
 

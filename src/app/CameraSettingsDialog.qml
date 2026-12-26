@@ -387,7 +387,7 @@ Popup {
    readonly property var block: root.prepareKnown ? (cameraPrepare.states, devicesModel.items, cameraPrepare.blockFor(root.deviceId)) : ({})
    readonly property bool pinned: block.state === "update" || !!block.update
    readonly property bool updating: root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId
-   readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((block.update || {}).label || "")); return m ? m[0] : "" }
+   readonly property string version: { var m = /\d+(\.\d+)+(-rc\d+)?/.exec(String((block.update || {}).label || "")); return m ? m[0] : "" }
    PlainText { text: "Прошивка"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
    PlainText { objectName: "cameraFirmwareName"; text: settingsColumn.facts.firmware || ""; color: root.fg; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
    // Beside the version (owner 2026-12-20): «актуальна» when it is the pinned one, «є нова» when the card offers an update.
