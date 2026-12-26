@@ -1,0 +1,141 @@
+"""What the trial station's test mode may do: the whole list, nothing by default (owner 2026-12-26).
+
+A press is allowed by where the control is (the window it stands in, or the page: «home», «flight», «setup») AND by its
+objectName, never by its text. Everything else is refused: the controls, ARM, a flash or an update, the flight
+controller's settings, passwords, accounts, the camera's archive, anything that sends or saves for good.
+
+A new name goes in only after reading its handler in the QML: it may open, close, fold, scroll or switch a view, and
+nothing else. ``test_trial_rules.py`` holds the same list a second time, against every objectName of the station.
+"""
+
+from __future__ import annotations
+
+import re
+
+HOME, FLIGHT, SETUP = "home", "flight", "setup"  # SETUP: the flight screen without a drone («Налаштування екрана»)
+
+_FLIGHT = (
+    "flightBarHardware",
+    "flightBarLink",
+    "flightBarLinkOpen",
+    "flightBarChartsOpen",
+    "flightBarStarlinkStatus",
+    "flightBarHotkeys",
+    "flightBarHide",
+    "flightBarScreen",
+    "sideMap",
+    "sideOsd",
+    "flightMapFollow",
+    "flightMapCourseUp",
+    "flightMapShowHome",
+    "flightMapMarks",
+)
+_OSD = ("osdArrangeOnScreen", "osd-style-*")
+_CONTROLLER = ("closeController", "controllerChannelsToggle", "controllerAllChannels")
+
+# where -> objectNames; «x-*» = any name that starts with «x-».
+PRESS: dict[str, tuple[str, ...]] = {
+    HOME: (
+        "mainMenuToggle",
+        "menu-whatsnew",
+        "menu-flights",
+        "menu-station",
+        "menu-instructions",
+        "menu-hotkeys",
+        "homeUpdateNotes",
+        "homeAccounts",
+        "homeServers",
+        "homeThemeToggle",
+        "homeOfflineToggle",
+        "homeArchive",
+        "windowScreen",
+        "windowMaximize",
+        "cameraSettings",
+    ),
+    FLIGHT: _FLIGHT,
+    # Leaving is one harmless click only here: with a drone it ends the flight.
+    SETUP: (*_FLIGHT, "flightBarLeave", "setupOsd", "osdMoveUndo"),
+    "firstRunWizard": ("wizardLater",),
+    "accountsPopup": (),
+    "serversPopup": (),
+    "archiveDialog": ("archiveClose", "archiveRowToggle"),
+    "cameraSettingsDialog": ("cameraSettingsClose",),
+    "stationSettingsPopup": ("hubTab-*", "hubClose", *_OSD, *_CONTROLLER),
+    "flightsPopup": ("hubTab-*", "hubClose", "flightLogClose", "recordingClose"),
+    "instructionsPopup": ("instructionsGuide_*",),
+    "whatsNewPopup": ("whatsNewClose",),
+    "hotkeysPopup": ("hotkeysClose",),
+    "osdSettingsPopup": ("osdClose", *_OSD),
+    "hardwarePopup": ("closeHardware", "hardwareCamera", "hardwareFcRow", "hardwareBroadcast"),
+    "hardwareRebootDialog": ("hardwareRebootCancel",),
+    "connectionPopup": ("closeConnection", "chainLink_*", "connectionMoreCharts", "connectionStreamCharts"),
+    "controllerSidePopup": _CONTROLLER,
+    "starlinkPopup": ("closeStarlink", "starlinkFactsToggle"),
+    "starlinkConfirm": ("starlinkConfirmCancel",),
+    "streamChartsPopup": ("closeStreamCharts",),
+    "streamSettingsPopup": ("streamSettingsClose",),
+    "videoPresetsPopup": ("closeVideoPresets",),
+    "flightSummaryPopup": ("flightSummaryClose",),
+    "quitConfirm": ("quitCancel",),
+    "leaveFlightConfirm": ("leaveFlightStay",),
+}
+
+# name -> (the page it needs, "" = any; the QML run in Main.qml's own context). Constant text only: nothing a client sent
+# ever becomes a part of it. Never flashPopup, cameraAddPopup, updatePopup.
+OPEN: dict[str, tuple[str, str]] = {
+    "station": ("", 'openStationSettings("")'),
+    "station:controller": ("", 'openStationSettings("controller")'),
+    "station:osd": ("", 'openStationSettings("osd")'),
+    "station:streams": ("", 'openStationSettings("streams")'),
+    "station:recording": ("", 'openStationSettings("recording")'),
+    "station:broadcast": ("", 'openStationSettings("broadcast")'),
+    "station:data": ("", 'openStationSettings("station")'),
+    "flights": ("", "flightsPopup.open()"),
+    "instructions": ("", 'openInstructions("", 0)'),
+    "whatsnew": ("", "whatsNewPopup.open()"),
+    "hotkeys": ("", "hotkeysPopup.open()"),
+    "osd": ("", "openOsdSettings()"),
+    "account": (HOME, 'openAccount("profile")'),
+    "server": (HOME, 'openAccount("server")'),
+    "devices": (HOME, "devices.open()"),  # looks for cameras in the network, as the station's start does
+    "setup": (HOME, "setupScreen.start()"),
+    "hardware": (FLIGHT, "hardwarePopup.open()"),
+    "connection": (FLIGHT, "connectionPopup.open()"),
+    "controller": (FLIGHT, "controllerSidePopup.open()"),
+    "charts": (FLIGHT, "streamChartsPopup.open()"),
+    "starlink": (FLIGHT, "starlinkPopup.open()"),
+    "presets": (FLIGHT, "videoPresetsPopup.open()"),
+    "flightbar": (FLIGHT, "flightBarHidden = false"),  # back after «flightBarHide»
+}
+
+# Windows «close» may close: the ones above and the two a press opens. Not the wizard, a question or a camera's work.
+CLOSE = (
+    "stationSettingsPopup",
+    "flightsPopup",
+    "instructionsPopup",
+    "whatsNewPopup",
+    "hotkeysPopup",
+    "osdSettingsPopup",
+    "accountSettingsPopup",
+    "serverSettingsPopup",
+    "devices",
+    "hardwarePopup",
+    "connectionPopup",
+    "controllerSidePopup",
+    "streamChartsPopup",
+    "starlinkPopup",
+    "videoPresetsPopup",
+    "accountsPopup",
+    "serversPopup",
+    "archiveDialog",
+    "cameraSettingsDialog",
+)
+
+
+def may_press(where: str, name: str) -> bool:
+    if not isinstance(where, str) or not isinstance(name, str) or not re.fullmatch(r"[\w.:-]{1,80}", name):
+        return False
+    return any(
+        name.startswith(rule[:-1]) and name != rule[:-1] if rule.endswith("*") else name == rule
+        for rule in PRESS.get(where, ())
+    )

@@ -247,6 +247,7 @@ Item {
      objectName: "homeUpdateNotes"
      visible: parent.roomy
      text: "Що нового"; flat: true
+     Accessible.name: text
      Layout.preferredHeight: theme.target
      onClicked: root.openWhatsNew()
      HoverHint { text: "Що змінилося у версії " + updater.availableVersion + "." }
@@ -258,7 +259,7 @@ Item {
     spacing: 8
     Layout.maximumWidth: 360; Layout.minimumWidth: 0
     PlainText { Layout.fillWidth: true; elide: Text.ElideRight; text: "Оновлення: спробую ще"; color: theme.warn; font.pixelSize: 14; font.bold: true }
-    Button { text: "Деталі"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.openUpdate() }
+    Button { objectName: "homeUpdateDetails"; text: "Деталі"; Accessible.name: "Деталі оновлення"; flat: true; Layout.preferredHeight: theme.target; onClicked: root.openUpdate() }
    }
    Item { Layout.fillWidth: true }
    // Accounts: the pilots of this station; moving to another one asks for its password.
@@ -603,7 +604,7 @@ Item {
      RowLayout {
       anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
       PlainText { text: parent.parent.note; color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
-      Button { objectName: "homeCloudOpen"; text: "Відкрити «Акаунт»"; flat: true; onClicked: root.openAccount() }
+      Button { objectName: "homeCloudOpen"; text: "Відкрити «Акаунт»"; Accessible.name: text; flat: true; onClicked: root.openAccount() }
      }
     }
     // A camera got a password of its own that only this PC holds (owner, 2026-12-05): save a copy.
@@ -620,7 +621,7 @@ Item {
      RowLayout {
       anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 8
       PlainText { text: "Нові паролі камер ще не в копії даних."; color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-      Button { objectName: "homePasswordsSave"; text: "Зберегти копію"; highlighted: true; onClicked: root.openBackup() }
+      Button { objectName: "homePasswordsSave"; text: "Зберегти копію"; Accessible.name: text; highlighted: true; onClicked: root.openBackup() }
      }
     }
     // Windows waits to restart after an update (pc_power): during a flight the station refuses it, but a forced
@@ -657,8 +658,8 @@ Item {
        text: "Запит на приєднання до групи: " + (parent.parent.first.callsign || "") + (parent.parent.first.email ? " (" + parent.parent.first.email + ")" : "") + (groupServer.requests.length > 1 ? " · ще " + (groupServer.requests.length - 1) : "")
        color: theme.text; font.pixelSize: 14; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true
       }
-      Button { text: "Відхилити"; flat: true; onClicked: groupServer.decline(parent.parent.first.requestId) }
-      Button { objectName: "homeJoinApprove"; text: "Погодити"; onClicked: groupServer.approve(parent.parent.first.requestId) }
+      Button { objectName: "homeJoinDecline"; text: "Відхилити"; Accessible.name: "Відхилити запит до групи"; flat: true; onClicked: groupServer.decline(parent.parent.first.requestId) }
+      Button { objectName: "homeJoinApprove"; text: "Погодити"; Accessible.name: "Погодити запит до групи"; onClicked: groupServer.approve(parent.parent.first.requestId) }
      }
     }
     RowLayout {
@@ -672,6 +673,7 @@ Item {
       objectName: "homeAddCamera"
       visible: account.hasServer || account.accounts.length === 0
       text: "＋  Додати пристрій"
+      Accessible.name: "Додати пристрій"
       font.pixelSize: 15; font.bold: true
       Layout.preferredHeight: theme.target
       onClicked: root.openDevices()
@@ -713,7 +715,7 @@ Item {
       anchors.fill: parent; anchors.margins: 14
       spacing: 12
       PlainText { text: "У акаунта «" + account.displayName + "» ще немає сервера. Камери належать серверу: додайте сервер — локальний, свій або групи."; color: theme.text; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-      Button { objectName: "homeNoServerAdd"; text: "＋  Додати сервер"; font.bold: true; Layout.preferredHeight: theme.target; onClicked: root.addServer() }
+      Button { objectName: "homeNoServerAdd"; text: "＋  Додати сервер"; Accessible.name: "Додати сервер"; font.bold: true; Layout.preferredHeight: theme.target; onClicked: root.addServer() }
      }
     }
     // Cameras that answer first; the ones that do not are folded into "Не в мережі".
@@ -751,6 +753,7 @@ Item {
        visible: root.offlineCameras.length > 0
        flat: true
        text: (root.showOffline ? "▾  " : "▸  ") + "Не в мережі (" + root.offlineCameras.length + ")"
+       Accessible.name: "Не в мережі: " + root.offlineCameras.length
        font.pixelSize: 15; font.bold: true
        Layout.preferredHeight: 32
        topPadding: 0; bottomPadding: 0
@@ -871,6 +874,7 @@ Item {
              font.pixelSize: 11; font.bold: true; implicitHeight: 22; topPadding: 0; bottomPadding: 0; leftPadding: 6; rightPadding: 6
              Layout.maximumWidth: statusSlot.width
              onClicked: videoFirewall.allow()
+             Accessible.name: text
              Accessible.description: "Windows блокує відео"
              contentItem: PlainText { text: parent.text; font: parent.font; color: parent.enabled ? theme.bad : theme.textDim; elide: Text.ElideRight; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
              HoverHint { text: "Windows блокує відео від камери (UDP). " + (parent.parent.known && videoFirewall.text ? videoFirewall.text + " " : "") + "Станція сама дозволить цій програмі вхідний UDP у брандмауері Windows. Windows спитає один раз — натисніть «Так». Потім станція знову перевірить пробним пакетом." }
@@ -1184,8 +1188,8 @@ Item {
    RowLayout {
     Layout.alignment: Qt.AlignRight
     spacing: 8
-    Button { text: "Скасувати"; flat: true; onClicked: serverSwitch.close() }
-    Button { objectName: "serverSwitchConfirm"; text: "Перейти"; onClicked: { serverSwitch.close(); account.switchTo(serverSwitch.target.id) } }
+    Button { text: "Скасувати"; Accessible.name: text; flat: true; onClicked: serverSwitch.close() }
+    Button { objectName: "serverSwitchConfirm"; text: "Перейти"; Accessible.name: text; onClicked: { serverSwitch.close(); account.switchTo(serverSwitch.target.id) } }
    }
   }
  }
@@ -1239,9 +1243,10 @@ Item {
    RowLayout {
     Layout.alignment: Qt.AlignRight
     spacing: 8
-    Button { text: "Скасувати"; flat: true; enabled: !serverRemove.going; onClicked: serverRemove.close() }
+    Button { text: "Скасувати"; Accessible.name: text; flat: true; enabled: !serverRemove.going; onClicked: serverRemove.close() }
     Button {
      objectName: "serverRemoveConfirm"
+     Accessible.name: text
      text: serverRemove.going ? "Зачекайте…" : (serverRemove.leaves ? "Вийти з групи" : "Видалити")
      enabled: !!serverRemove.info.action && !serverRemove.going
      opacity: enabled ? 1 : 0.5
@@ -1304,8 +1309,8 @@ Item {
    RowLayout {
     Layout.alignment: Qt.AlignRight
     spacing: 8
-    Button { text: "Скасувати"; flat: true; onClicked: accountSwitch.close() }
-    Button { objectName: "accountSwitchConfirm"; text: "Перейти"; onClicked: accountSwitch.go() }
+    Button { text: "Скасувати"; Accessible.name: text; flat: true; onClicked: accountSwitch.close() }
+    Button { objectName: "accountSwitchConfirm"; text: "Перейти"; Accessible.name: text; onClicked: accountSwitch.go() }
    }
   }
  }
