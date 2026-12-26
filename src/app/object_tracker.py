@@ -92,6 +92,10 @@ EMPTY_QUIET = 0.5  # … changed, and moves now beside the place, under this par
 EMPTY_LOOK = 0.35  # … while under this part of what the object was against the ground around is still at its place …
 EMPTY_FRAMES = 3  # … this many frames in a row. A thing passing OVER a standing object moves beside it and covers its
 # ground too, and after it the place looks as at the click again; the object's own leaving leaves bare, still ground
+BORN_REACH = 1.5
+BORN_ALONE = 12
+BORN_FRAMES = 2
+BORN_ZONE = 3.0
 MOVES_CLICK = 90  # frames after the click its picture is compared with too (where the object WAS is known)
 MOVES_GROW = 0.5  # working px a frame the nearness grows by while it is not seen
 MOVES_NEAR = (
@@ -201,6 +205,8 @@ class Moves:
         self.first = None  # the picture right after the click, and the object's middle in it
         self.fresh = True  # the next picture is that one (also after a frame with the ground's motion unknown)
         self.ghost = None
+        self.two = None  # what moves NOW (differs from both old pictures), every sample of the last picture
+        self.here = None  # the middle of the object's own samples at the click, in the last picture (x, y), samples
         self.now = None  # the last picture
         self.seen = 0
         self.step = 0.0
@@ -230,6 +236,7 @@ class Moves:
             n = max(MOVES_LAG_MIN, n * 2 // 3)
         fitted = False
         self.ghost = None  # how much the place it was clicked at has changed since, and where that place is now
+        self.two = self.here = None
         self.seen += 1
         if self.fresh:
             self.fresh = False
@@ -268,6 +275,7 @@ class Moves:
                 was = out[max(0, y0) : max(0, y0 + m), max(0, x0) : max(0, x0 + m)]
                 # the object's own samples in the middle of that place, and the ground around all it may reach
                 ya, xa = y0 - a + qy, x0 - a + qx
+                self.here = (xa + e / 2, ya + e / 2)
                 d = g + w
                 if g >= 1 and min(ya, xa) >= d and ya + e + d <= out.shape[0] and xa + e + d <= out.shape[1]:
                     box = out[ya - d : ya + e + d, xa - d : xa + e + d]
@@ -288,6 +296,7 @@ class Moves:
                     self.gx, self.gy = self.gx - fx * step, self.gy - fy * step
                     fitted = True
                 two = changed if two is None else np.minimum(two, changed)
+            self.two = two
             if two is not None:
                 if self.ghost is not None:
                     # what moves NOW beside the click's place (not at the object's own samples: the place it has
@@ -302,6 +311,7 @@ class Moves:
                     stir = float((c[e:, e:] - c[:-e, e:] - c[e:, :-e] + c[:-e, :-e]).max()) / (e * e)
                     self.ghost = self.ghost[:4] + (stir,)
                 out = two if out is None else np.maximum(out, two)
+        self.ax, self.ay = ax, ay
         self.past.append((cur, ax, ay))
         del self.past[: -2 * MOVES_LAG_MAX]
         return out
@@ -483,6 +493,11 @@ class ObjectTracker:
         self._way = []  # where the look now was found the last frames, laid onto the ground, and how much it moved there
         self._over = (0.0, 0.0)  # how the ground went since (pixels of the frame)
         self._empty = 0  # frames in a row the place of the click was seen empty of it
+        self._blob = self._origin = self._tail = None
+        self._anew = True
+        self._strangers = 0
+        self.carried = False
+        self._born = None
         self.in_motion = 0.0  # how much the place it was found at moves against the ground (0..1)
         self.first = None  # its look at the click
         self.pos = None  # its middle, pixels of the frame given (x, y)
@@ -585,8 +600,9 @@ class ObjectTracker:
             # after the click, and a quick thing is not in its middle any more), and how many samples it fills
             core = max(2, int(round(self.size * self.scale * self.k / step)))
             c = min(core, r)
-            py, px = divmod(int(np.argmax(plain[1][r - c : r + c + 1, r - c : r + c + 1])), 2 * c + 1)
+            py, px = divmod(int(np.argmax(plain[0][r - c : r + c + 1, r - c : r + c + 1])), 2 * c + 1)
             at = (r - c + py + self.look.n // 2, r - c + px + self.look.n // 2)
+            self._corner = (cx - n * step / 2, cy - n * step / 2)
             changed = self.moves.see(
                 picture, cx - n * step / 2, cy - n * step / 2, step, moved, (r, self.look.n), core, at
             )
@@ -640,28 +656,84 @@ class ObjectTracker:
         return found[0], found[1], maps[0], r
 
     def _see_it_leave(self):
-        """The object LEFT the place it was clicked at — so it does move over this ground (a part of a big thing, or
-        a thing the camera follows, never leaves the picture laid onto itself) — only when that place is seen EMPTY
-        of it: the object's own samples are no more what they were, the place no more looks like its picture at the
-        click, and the ground right around it is as it was, some frames in a row. That the place CHANGED is no proof
-        (the reviews of 2026-12-26: another thing passing over a standing object changes it the same way, whether it
-        was seen coming or not): a passer covers the ground around the object too while it is over it, and after it
-        the place looks as at the click again."""
-        ghost = self.moves.ghost
-        if ghost is None:
+        """PROTOTYPE: the motion was BORN at the object's place and went away from it; it is followed over the ground."""
+        mv = self.moves
+        self.dbg = ""
+        self._born = None
+        if self._anew:
+            if mv.first is None:
+                return
+            _, px, py, _, (qy, qx, e, _, _) = mv.first
+            self._tail = self._origin = self._blob = (px + qx + e / 2, py + qy + e / 2)
+            self._anew = False
             self._empty = 0
+        if self._changed is None:
             return
-        _, floor, full = self._changed
-        gone, around = (ghost[0] - floor) / full, (ghost[3] - floor) / full
-        stir = gone if ghost[4] is None else (ghost[4] - floor) / full
-        # (against how much the place itself changed: over a city the ground laid onto itself is never all quiet)
-        quiet = max(around, stir) < EMPTY_QUIET * max(gone, MOVES_SURE)
-        if gone >= MOVES_SURE and quiet and self.moves.still_there() < EMPTY_LOOK:
-            self._empty += 1
-            if self._empty >= EMPTY_FRAMES:
-                self.moves.left = True
-        else:
+        changed, floor, full = self._changed
+        if self._origin is None:  # (not alone: whatever moves is measured from where its look is)
+            self._tail = self._blob = (mv.ax + changed.shape[1] / 2, mv.ay + changed.shape[0] / 2)
+        per = self.k / mv.step  # samples a working pixel
+        e = max(2, int(round(self.size * self.scale * per)))
+        e = min(e, changed.shape[0] // 4)
+
+        def parts(a):
+            c = np.zeros((a.shape[0] + 1, a.shape[1] + 1), dtype=np.float64)
+            c[1:, 1:] = a.cumsum(0).cumsum(1)
+            return (c[e:, e:] - c[:-e, e:] - c[e:, :-e] + c[:-e, :-e]) / (e * e)
+
+        m = parts(changed)
+        floor2 = max(MOVES_FLOOR * float(np.percentile(m, MOVES_AROUND)), MOVES_NOISE)
+        m = (m - floor2) / full
+        ys, xs = np.nonzero(m >= MOVES_SURE)
+        reach = (0.5 * self.size * self.scale + BORN_REACH) * per + e / 2
+        # (all in samples of the ground: the picture's corner is at (mv.ax, mv.ay) there)
+        tx, ty = self._tail
+        bx, by = self._blob[0] - tx, self._blob[1] - ty
+        dx, dy = xs + e / 2 + mv.ax - tx, ys + e / 2 + mv.ay - ty  # from the tail of its way
+        n2 = bx * bx + by * by
+        t = np.clip((dx * bx + dy * by) / n2, 0.0, 1.0) if n2 > 0 else np.zeros(len(dx))
+        off = np.hypot(dx - t * bx, dy - t * by)
+        strangers = int(((off > reach) & (off <= BORN_ZONE * reach)).sum())
+        ghost = mv.ghost
+        gone = (ghost[0] - floor) / full if ghost is not None else -1.0
+        peak = None
+        self.dbg = f" STR={strangers}/{self._strangers} n={len(xs)} gone={gone:.2f} maxoff={(off.max() if len(off) else 0)/per:.1f} reach={reach/per:.1f} fl={floor2:.1f} full={full:.1f}"
+        own = (off <= reach) & (np.hypot(dx, dy) >= math.hypot(bx, by) - per)  # (never back onto where it was)
+        if own.any():
+            v = m[ys[own], xs[own]]
+            i = int(np.argmax(v))
+            peak = (float(dx[own][i]) + tx, float(dy[own][i]) + ty)
+        if strangers:
+            self._strangers = BORN_ALONE
             self._empty = 0
+        elif self._strangers > 0:
+            self._strangers -= 1
+            if self._strangers == 0:  # alone again: from the picture of where it is now
+                mv.fresh, mv.left, mv.left_before = True, False, mv.left or mv.left_before
+                self._anew = True
+        if self._strangers > 0 or self._origin is None:
+            self._origin = None
+            return
+        if peak is not None:
+            self._blob = peak
+            far = math.hypot(peak[0] - tx, peak[1] - ty)
+            if far > 3 * reach:  # (its way is long: what comes near its old part is a stranger again)
+                f = (far - 3 * reach) / far
+                self._tail = (tx + f * (peak[0] - tx), ty + f * (peak[1] - ty))
+        ox, oy = self._origin
+        away = math.hypot(self._blob[0] - ox, self._blob[1] - oy) >= max(MOVED_MIN, MOVED_SIZE * self.size) * per
+        if away and peak is not None and gone >= MOVES_SURE:
+            self._empty += 1
+            if self._empty >= BORN_FRAMES:
+                mv.left = True
+        elif not self.left:
+            self._empty = 0
+        if self.left and peak is not None:
+            self._born = (
+                self._corner[0] + (self._blob[0] - mv.ax) * mv.step,
+                self._corner[1] + (self._blob[1] - mv.ay) * mv.step,
+            )
+        self.dbg = f" B=({(self._blob[0]-ox)/per:4.1f},{(self._blob[1]-oy)/per:4.1f}) str={strangers}/{self._strangers} gone={gone:5.2f} n={len(xs)} emp={self._empty}"
 
     def _value(self, score, r, step, cx, cy, x, y) -> float:
         """The score map's value at the frame's place (x, y) (the map is centred on (cx, cy)); -1 outside it."""
@@ -724,14 +796,21 @@ class ObjectTracker:
             jumped = math.hypot(
                 x - self.pos[0] - moved[0] * k - self.rel[0], y - self.pos[1] - moved[1] * k - self.rel[1]
             ) > JUMP * k + math.hypot(*self.rel)
+            born = self._born is not None and math.hypot(wx - self._born[0], wy - self._born[1]) <= (
+                0.5 * self.size * self.scale + BORN_REACH
+            ) * k
             went = (
-                wbest >= GOOD
-                and wdistinct >= DISTINCT
+                (born or (wbest >= GOOD and wdistinct >= DISTINCT))
                 and wplain >= MOVES_LOOK
                 and wm >= MOVES_SURE
                 and self.left
+                and self._strangers == 0
                 and m_now <= 0.5 * wm
-                and (stands or ((tied or jumped) and math.hypot(wx - gx, wy - gy) <= JUMP * k + math.hypot(*self.rel)))
+                and (
+                    stands
+                    or ((tied or jumped) and math.hypot(wx - gx, wy - gy) <= JUMP * k + math.hypot(*self.rel))
+                    or born
+                )
                 and (
                     wplain >= plain_now or plain_now < GOOD
                 )  # (the object at the click is not surely where the look is)
@@ -744,17 +823,31 @@ class ObjectTracker:
         if went:
             # from here on: against the picture where it surely is
             self.moves.fresh, self.moves.left, self.moves.left_before = True, False, True
+            self._anew = True
             x, y, best, distinct, plain = wx, wy, min(wbest, 1.0), wdistinct, wplain
         elif anchored and (best < WEAK or not apart):
             x, y, best, distinct = first
             plain = self._plain[1]
+        # its look is not sure, and the motion born at its place is followed alone: it is where that motion is
+        self.carried = (
+            not went
+            and self._born is not None
+            and (
+                best < GOOD
+                or distinct < DISTINCT
+                # (… or it is sure of a place where that motion is not: another thing that looks the same)
+                or math.hypot(x - self._born[0], y - self._born[1]) > (0.5 * self.size * self.scale + BORN_REACH) * k
+            )
+        )
+        if self.carried:
+            x, y = self._born
         self.score = best
         self.in_motion = 0.0
         if self._moves is not None and self.left:
             self.in_motion = max(0.0, self._value(self._moves, self._r, self.step, gx, gy, x, y))
         # (places that look the same — the stripes of a crossing — are no rivals of the one that moves)
         alone = distinct >= DISTINCT or self.in_motion >= MOVES_SURE
-        if best < max(WEAK, DROP * self.level) or not alone:
+        if not self.carried and (best < max(WEAK, DROP * self.level) or not alone):
             self.sure = 0
             return self._coast(gx, gy)
         old = self.pos
@@ -766,7 +859,11 @@ class ObjectTracker:
         self._lost_for = 0
         self._found += 1
         self.level += 0.1 * ((plain if went else best) - self.level)
-        if best >= GOOD:
+        if self.carried:
+            self.sure += 1
+            if moved is not None:
+                self.step_own = (x - old[0] - moved[0] * k, y - old[1] - moved[1] * k)
+        elif best >= GOOD:
             # only a sure frame says how it moves (an unsure one may be a little off: its place is taken, the motion
             # it would show is not)
             if not went:
@@ -1059,7 +1156,7 @@ class TargetTracker:
                 return False
             self._unbroken = True
         # (at_ground -1: the ground's place is outside what was searched, so not known)
-        gone = obj.at_ground <= obj.score - GONE if obj.at_ground > -1.0 else drives
+        gone = obj.carried or (obj.at_ground <= obj.score - GONE if obj.at_ground > -1.0 else drives)
         if self._run >= SURE_RUN and gone:
             self._away += 1
         else:
