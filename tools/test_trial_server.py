@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 import trial_ctl
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QTimer
 from PySide6.QtNetwork import QHostAddress
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -237,6 +237,70 @@ def test_a_silent_connection_is_closed_and_a_slow_reader_gets_the_whole_picture(
             return got
 
     assert base64.b64decode(json.loads(beside(slowly))["png"]) == PICTURE
+
+
+class Slow(Driver):
+    """Answers later, as a picture does."""
+
+    def __init__(self, work=None, after_ms=0):
+        super().__init__()
+        self.work, self.after_ms, self.threads = work, after_ms, []
+
+    def picture(self):
+        later = trial_driver.Later()
+        self.kept = later
+
+        def made():
+            self.threads.append(threading.current_thread())
+            return self.work()
+
+        QTimer.singleShot(self.after_ms, lambda: later.ready.emit(made))
+        return later
+
+
+def test_what_takes_long_is_made_beside_the_screen_and_the_client_waits_for_it(server, monkeypatch):
+    monkeypatch.setattr(trial_server, "PATIENCE_MS", 300)
+
+    def work():
+        time.sleep(0.6)  # longer than a silent client is waited for
+        return {"png": "x" * 3_000_000}
+
+    server._driver = Slow(work, after_ms=500)
+    ticks = []
+    beat = QTimer()
+    beat.timeout.connect(lambda: ticks.append(time.monotonic()))
+    beat.start(10)
+    answer = json.loads(raw(server, line(secret=mark(server)["secret"], do="picture")))
+    assert answer == {"ok": True, "png": "x" * 3_000_000}
+    assert server._driver.threads[0] is not threading.main_thread()
+    assert len(ticks) > 20, "the screen's thread went on"
+
+
+def test_a_later_answer_may_be_a_refusal_or_a_fault(server, capsys):
+    def refuse():
+        raise trial_driver.Refused("не вийшло")
+
+    server._driver = Slow(refuse)
+    assert json.loads(raw(server, line(secret=mark(server)["secret"], do="picture"))) == {
+        "ok": False,
+        "why": "не вийшло",
+    }
+    server._driver = Slow(lambda: 1 / 0)
+    assert "ZeroDivisionError" in json.loads(raw(server, line(secret=mark(server)["secret"], do="picture")))["why"]
+
+
+def test_a_client_that_went_away_before_its_answer_harms_nothing(server):
+    server._driver = Slow(lambda: {"png": "x"}, after_ms=400)
+
+    def leave():
+        with socket.create_connection(("127.0.0.1", mark(server)["port"]), timeout=15) as s:
+            s.sendall(line(secret=mark(server)["secret"], do="picture"))
+            time.sleep(0.1)
+
+    beside(leave)
+    beside(lambda: time.sleep(0.8))
+    assert server._driver.threads and not server._sockets
+    assert json.loads(raw(server, line(secret=mark(server)["secret"], do="state")))["ok"]
 
 
 def test_too_many_connections_are_closed(server):

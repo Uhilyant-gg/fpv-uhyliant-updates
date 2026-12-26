@@ -266,6 +266,120 @@ def test_the_picture_is_the_window(station):
     assert png.startswith(b"\x89PNG") and len(png) > 20000
 
 
+def test_a_picture_does_not_hold_the_screen(station):
+    """No drawing of its own beside the screen's frames, and the PNG is made in another thread (bench 2.1.54-rc2)."""
+    station.person(
+        "import threading, trial_driver as td\nbench.png_of, bench.where = td.png_of, []\n"
+        "def made(image, under):\n"
+        "    bench.where.append(threading.current_thread() is threading.main_thread())\n"
+        "    return bench.png_of(image, under)\n"
+        "td.png_of = made\n"
+        "def never(): raise AssertionError('grabWindow')\n"
+        "root.grabWindow = never"
+    )
+    try:
+        assert base64.b64decode(station.do("picture")["png"]).startswith(b"\x89PNG")
+        assert station.person("bench.said = bench.where") == [False]
+        station.person("del root.grabWindow\nroot.isExposed = lambda: False")  # minimised
+        assert len(base64.b64decode(station.do("picture")["png"])) > 20000
+    finally:
+        station.person("root.__dict__.pop('grabWindow', None)\nroot.__dict__.pop('isExposed', None)")
+        station.person("import trial_driver\ntrial_driver.png_of = bench.png_of")
+
+
+def test_a_picture_whose_frame_does_not_come_or_comes_with_motors_on_is_refused(station):
+    station.person(
+        "import trial_driver as td\nfrom PySide6.QtCore import QObject, QTimer, Signal\n"
+        "class Frame(QObject):\n    ready = Signal()\n"
+        "class Scene:\n"
+        "    def grabToImage(self, size):\n        bench.frame = Frame()\n        return bench.frame\n"
+        "bench.kept = [td.Driver.scene, td.FRAME_MS, rt.telemetry._fields._values.copy()]\n"
+        "td.Driver.scene, td.FRAME_MS = lambda self: Scene(), 300"
+    )
+    try:
+        assert "нічого не малює" in station.refused("picture")
+        station.person("td = __import__('trial_driver')\ntd.FRAME_MS = 5000")
+        station.person(
+            "def drawn():\n"
+            "    rt.telemetry._fields.update({**bench.kept[2], 'connected': True, 'armed': True})\n"
+            "    bench.frame.ready.emit()\n"
+            "bench.drawn = drawn\n"
+            "__import__('PySide6.QtCore').QtCore.QTimer.singleShot(1000, drawn)"
+        )
+        assert "мотори" in station.refused("picture")
+    finally:
+        station.person(
+            "td = __import__('trial_driver')\ntd.Driver.scene, td.FRAME_MS = bench.kept[:2]\n"
+            "rt.telemetry._fields.update(bench.kept[2])"
+        )
+    landed(station)
+
+
+WINDOWS = {
+    "hotkeys": "hotkeysPopup",
+    "station": "stationSettingsPopup",
+    "osd": "osdSettingsPopup",
+    "flights": "flightsPopup",
+    "whatsnew": "whatsNewPopup",
+}
+
+
+def test_escape_closes_the_windows_also_when_the_station_is_not_the_active_program(station):
+    """Bench 2.1.54-rc2: «ok» and the window stayed. Its windows have no focus once the owner went to another program."""
+    station.person(
+        "from PySide6.QtCore import QCoreApplication, QEvent\nfrom PySide6.QtGui import QFocusEvent\n"
+        "for kind in (QEvent.Type.FocusIn, QEvent.Type.FocusOut): QCoreApplication.sendEvent(root, QFocusEvent(kind))"
+    )
+    for name in WINDOWS:
+        station.do("open", name)
+        [shown] = station.windows()
+        assert station.do("escape")["escape"] == shown
+        assert station.windows() == [], name
+
+
+@pytest.mark.parametrize("command, name", [("escape", None), ("close", "hotkeysPopup")])
+def test_a_window_that_stays_open_is_not_called_closed(station, command, name):
+    find = "p = root.findChild(__import__('PySide6.QtCore', fromlist=['QObject']).QObject, 'hotkeysPopup')\n"
+    station.do("open", "hotkeys")
+    station.person(  # as a window whose typing could not be saved
+        find
+        + "from PySide6.QtCore import QMetaObject, QTimer\nbench.again = lambda: QMetaObject.invokeMethod(p, 'open')\n"
+        "p.closed.connect(bench.again)"
+    )
+    try:
+        assert "не закрилося" in station.refused(command, name)
+        assert station.windows() == ["hotkeysPopup"]
+    finally:
+        station.person(find + "p.closed.disconnect(bench.again)")
+        station.do("escape")
+    assert station.windows() == []
+
+
+def test_with_the_radio_in_use_it_stays_shut_and_says_why(station):
+    """The controller says «off», but this station's radio may start the motors at any moment (bench 2.1.54-rc2)."""
+    station.person(
+        "a = rt.camera_agent\nbench.kept = [a._enabled, rt.telemetry._fields._values.copy()]\n"
+        "a._enabled, a._idle_at_home = True, lambda: False"
+    )
+    says = "rt.telemetry._fields.update({{**rt.telemetry.telemetry, 'connected': True, 'health': '{}', 'armed': {}}})"
+    try:
+        station.person(says.format("ok", "False"))
+        state = station.ask("state")
+        assert state["mayBeArmed"] is True and "пульт" in state["why"] and "windows" not in state
+        for command, more in (("open", {"name": "hotkeys"}), ("escape", {}), ("items", {}), ("picture", {})):
+            station.person(says.format("ok", "False"))
+            assert "пульт" in station.refused(command, **more), command
+        for health, armed in (("ok", "True"), ("ok", "None"), ("stale", "False")):
+            station.person(says.format(health, armed))
+            why = station.refused("open", "hotkeys")
+            assert "увімкнено або стан невідомий" in why, (health, armed)
+    finally:
+        station.person(
+            "a = rt.camera_agent\na._enabled = bench.kept[0]\ndel a._idle_at_home\nrt.telemetry._fields.update(bench.kept[1])"
+        )
+    landed(station)
+
+
 def test_strange_arguments_are_refused_and_the_station_goes_on(station):
     for do, more in (
         ("press", {"name": 5}),

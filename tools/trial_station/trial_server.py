@@ -11,13 +11,14 @@ import hmac
 import json
 import os
 import secrets
+import threading
 import traceback
 from pathlib import Path
 
 from json_store import write_json_atomic
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtNetwork import QHostAddress, QTcpServer
-from trial_driver import Refused
+from trial_driver import Later, Refused
 
 FILE = "test-mode.json"
 LONGEST = 4096
@@ -37,7 +38,25 @@ COMMANDS = {
 }
 
 
+def said(work) -> dict | Later:
+    """What ``work`` gives, or why not."""
+    try:
+        got = work()
+        return got if isinstance(got, Later) else {"ok": True} | got
+    except Refused as refused:
+        return {"ok": False, "why": str(refused)}
+    except Exception as error:  # noqa: BLE001 - a fault of the test mode must never stop the station
+        traceback.print_exc()
+        return {"ok": False, "why": f"{type(error).__name__}: {error}"}
+
+
+def one_line(answer) -> bytes:
+    return json.dumps(answer, ensure_ascii=False).encode("utf-8") + b"\n"
+
+
 class Server(QObject):
+    _made = Signal(object, object)  # (the socket, the line for it), from the thread that made it
+
     def __init__(self, driver, folder, parent=None):
         super().__init__(parent)
         self._driver = driver
@@ -46,6 +65,7 @@ class Server(QObject):
         self.path = Path(folder) / FILE
         self._tcp = QTcpServer(self)
         self._tcp.newConnection.connect(self._come)
+        self._made.connect(self._send, Qt.ConnectionType.QueuedConnection)
 
     def start(self) -> bool:
         if not self._tcp.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost), 0):
@@ -68,6 +88,7 @@ class Server(QObject):
             socket.readyRead.connect(lambda s=socket: self._read(s))
             socket.disconnected.connect(lambda s=socket: self._gone(s))
             patience = QTimer(socket)  # goes with the socket
+            patience.setObjectName("patience")
             patience.setSingleShot(True)
             patience.timeout.connect(lambda s=socket: s.abort())
             patience.start(PATIENCE_MS)
@@ -87,10 +108,32 @@ class Server(QObject):
             socket.abort()
             return
         socket.readyRead.disconnect()  # one line, one answer
-        socket.write(json.dumps(answer, ensure_ascii=False).encode("utf-8") + b"\n")
+        if isinstance(answer, Later):
+            socket.findChild(QTimer, "patience").stop()  # the station makes it wait, not the client
+            answer.ready.connect(lambda work: self._make(socket, answer, work))
+        else:
+            self._send(socket, one_line(answer))
+
+    def _make(self, socket, later, work):
+        later.deleteLater()
+
+        def run():
+            line = one_line(said(work))
+            try:
+                self._made.emit(socket, line)
+            except RuntimeError:  # the station closed meanwhile
+                pass
+
+        threading.Thread(target=run, name="trial-answer", daemon=True).start()
+
+    def _send(self, socket, line):
+        if socket not in self._sockets:  # the client went away
+            return
+        socket.findChild(QTimer, "patience").start(PATIENCE_MS)
+        socket.write(line)
         socket.disconnectFromHost()
 
-    def answer(self, line: bytes) -> dict | None:
+    def answer(self, line: bytes) -> dict | Later | None:
         """None = not ours: nothing is said back."""
         try:
             asked = json.loads(line)
@@ -105,10 +148,4 @@ class Server(QObject):
         method, names = COMMANDS[command]
         if set(asked) - {"secret", "do", *names}:
             return {"ok": False, "why": "зайві поля в команді"}
-        try:
-            return {"ok": True} | getattr(self._driver, method)(**{n: asked[n] for n in names if n in asked})
-        except Refused as refused:
-            return {"ok": False, "why": str(refused)}
-        except Exception as error:  # noqa: BLE001 - a fault of the test mode must never stop the station
-            traceback.print_exc()
-            return {"ok": False, "why": f"{type(error).__name__}: {error}"}
+        return said(lambda: getattr(self._driver, method)(**{n: asked[n] for n in names if n in asked}))

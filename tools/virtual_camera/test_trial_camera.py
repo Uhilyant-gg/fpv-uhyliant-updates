@@ -84,6 +84,7 @@ def in_flight(t, station):
     station.do("open", "hardware")
     assert "hardwarePopup" in station.windows()
     station.do("press", "closeHardware")
+    assert station.do("picture")["png"]
     assert station.ask("press", name="flightBarLeave")["ok"] is False
     assert station.person("bench.said = root.property('connected')") is True
 

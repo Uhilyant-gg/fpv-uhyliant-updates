@@ -13,13 +13,27 @@ import os
 import time
 
 import trial_rules as rules
-from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QIODevice, QObject, QPoint, QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import (
+    QBuffer,
+    QCoreApplication,
+    QEvent,
+    QIODevice,
+    QObject,
+    QPoint,
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QAccessible,
     QGuiApplication,
+    QImage,
     QInputDevice,
-    QKeyEvent,
     QMouseEvent,
+    QPainter,
     QPointingDevice,
     QPointingDeviceUniqueId,
     QWheelEvent,
@@ -42,17 +56,56 @@ MAY_BE_ARMED = """(function(f) {
 FLIGHT_NOW = """(function(f) {
     return JSON.stringify([devicesModel.activeId, f.connected === true && f.health !== "stale", f.armed]);
 })(telemetryRuntime.fields)"""
+# The controller says «off» now, and the mode is shut only because this station's radio steers: its switch may start the
+# motors at any moment, and the data that would say so come up to 3 s later. Only the words differ, never the refusal.
+RADIO_STEERS = """(function(f) {
+    return (cameraAgent.leaveWarning || "") !== "" && f.connected === true && f.health !== "stale" && f.armed === false;
+})(telemetryRuntime.fields)"""
 WATCH_MS = 250
+LOOK_MS = 50  # a window that closes is looked at so often,
+LOOKS = 30  # so many times before «it did not close»,
+GONE = 2  # and is closed when it was gone twice in a row: one whose typing could not be saved opens again at once
+FRAME_MS = 3000  # a picture waits so long for the screen's next frame
 NOT_OFF = "UH_TRIAL_NOT_OFF"  # the station may restart itself: the new one inherits what was not known, a person's start does not
 OTHERS_DATA_S = 4.0  # after a change of the drone the last one's data still look fresh (3 s)
 UNKNOWN = (
     "мотори увімкнено або стан невідомий: тестовий режим не діє, доки польотник не скаже «вимкнено» "
     "(або до перезапуску пробної станції)"
 )
+STEERED = (
+    "дроном керує пульт через цю станцію: мотори зараз вимкнено, але пульт може увімкнути їх будь-якої миті. "
+    "Тестовий режим повернеться, коли керування буде вимкнено або після виходу з польоту"
+)
 
 
 class Refused(Exception):
     """Not done, and why. The text goes to the client."""
+
+
+class Later(QObject):
+    """An answer that is not there yet. ``ready`` gives a function once: it makes the answer (or raises Refused) and may
+    run in any thread, so what takes long there does not stop the screen."""
+
+    ready = Signal(object)
+
+    def refuse(self, why):
+        def refused():
+            raise Refused(why)
+
+        self.ready.emit(refused)
+
+
+def png_of(image, under) -> dict:
+    """The picture as the client gets it, on the window's own colour. Half a second for a big window."""
+    whole = QImage(image.size(), QImage.Format.Format_RGB32)
+    whole.fill(under)
+    painter = QPainter(whole)
+    painter.drawImage(QRectF(whole.rect()), image)
+    painter.end()
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    whole.save(buffer, "PNG")
+    return {"png": base64.b64encode(bytes(buffer.data())).decode("ascii")}
 
 
 def _has(item, prop) -> bool:
@@ -198,6 +251,12 @@ class Driver:
         except Exception:  # noqa: BLE001 - not known = may be armed
             return True
 
+    def why_shut(self) -> str:
+        try:
+            return STEERED if not self._not_off and self.qml(RADIO_STEERS) is True else UNKNOWN
+        except Exception:  # noqa: BLE001 - not known
+            return UNKNOWN
+
     def page(self) -> str:
         if self.root.property("setupMode"):
             return rules.SETUP
@@ -280,7 +339,7 @@ class Driver:
     def _free(self):
         """Before every step. With motors that run or may run the test mode does nothing at all."""
         if self.may_be_armed():
-            raise Refused(UNKNOWN)
+            raise Refused(self.why_shut())
         if QGuiApplication.mouseButtons() != Qt.MouseButton.NoButton:
             raise Refused("натиснуто кнопку миші: спробуйте ще раз")
 
@@ -360,7 +419,31 @@ class Driver:
         if popup.property("modal") and not self._policy(popup) & CLOSE_ON_ESCAPE:
             raise Refused(f"«{name}» зараз зайняте: його закривають лише власні кнопки")
         QQmlExpression(self.context, popup, "close()").evaluate()
-        return {"closed": name}
+        return self._gone(popup, {"closed": name})
+
+    def _gone(self, popup, answer) -> Later:
+        """``answer`` once the window is really closed, else the refusal."""
+        later = Later(self.root)
+        timer = QTimer(later)
+        looks = {"all": 0, "gone": 0}
+
+        def look():
+            looks["all"] += 1
+            try:
+                shown = bool(popup.property("visible"))
+            except RuntimeError:  # taken away with what it stood in
+                shown = False
+            looks["gone"] = 0 if shown else looks["gone"] + 1
+            if looks["gone"] >= GONE:
+                timer.stop()
+                later.ready.emit(lambda: answer)
+            elif looks["all"] >= LOOKS:
+                timer.stop()
+                later.refuse(f"«{popup.objectName()}» не закрилося")
+
+        timer.timeout.connect(look)
+        timer.start(LOOK_MS)
+        return later
 
     def _policy(self, popup) -> int:
         value = QQmlExpression(self.context, popup, "Number(closePolicy)").evaluate()
@@ -374,13 +457,17 @@ class Driver:
             if self._policy(popup) & CLOSE_ON_ESCAPE:
                 if popup.objectName() not in rules.ESCAPE:
                     raise Refused(f"«{popup.objectName()}» не в переліку: його закриває лише людина")
-                for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
-                    QCoreApplication.sendEvent(item, QKeyEvent(kind, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
-                return {"escape": popup.objectName()}
+                # What Qt itself does on the key (QQuickPopup::keyPressEvent). A key sent to the window's item did nothing
+                # while the station was not the active program: its windows have no focus then.
+                dialog = popup.metaObject().indexOfMethod("reject()") >= 0
+                QQmlExpression(self.context, popup, "reject()" if dialog else "close()").evaluate()
+                return self._gone(popup, {"escape": popup.objectName()})
             if popup.property("modal"):
                 raise Refused(f"«{popup.objectName()}» Escape не закриває")
         if self.root.property("flightPopupOpen"):
-            self.qml("flightCatcher.closeAll()")  # what the key itself does (FlightCatcher.qml)
+            closed = self.qml("flightCatcher.closeAll()")  # what the key itself does (FlightCatcher.qml)
+            if closed is not True or self.root.property("flightPopupOpen"):
+                raise Refused("вікно не закрилося: у ньому є незбережене")
             return {"escape": "flightCatcher"}
         if self.root.property("osdMoving"):
             self.qml("finishOsdMove(false)")  # as the key: the arrangement goes back
@@ -454,7 +541,7 @@ class Driver:
     def _quiet(self):
         """Reading takes the screen's thread for a moment: never while the motors run or may run."""
         if self.may_be_armed():
-            raise Refused(UNKNOWN)
+            raise Refused(self.why_shut())
 
     def state(self):
         """Light and always answered."""
@@ -468,7 +555,7 @@ class Driver:
             "geometry": [root.x(), root.y(), root.width(), root.height()],
         }
         if armed:
-            return found
+            return found | {"why": self.why_shut()}
         return found | {
             "windows": [popup.objectName() or _kind(popup) for popup, _ in self.popups()],
             "menuOpen": bool(self.qml("homePanel.menuOpen")),
@@ -507,11 +594,43 @@ class Driver:
         return {"items": found}
 
     def picture(self):
+        """The window as it is drawn, taken with its next frame. grabWindow() drew one of its own beside them: Qt then
+        stood still for about a second (Windows, Qt 6.8.3), and the video with it. The rest is not the screen's work."""
         self._quiet()
-        image = self.root.grabWindow()
-        if image.isNull():
+        root, later, under = self.root, Later(self.root), self.root.color()
+
+        def give(image):
+            if image.isNull():
+                later.refuse("вікно не дало картинки")
+            else:
+                later.ready.emit(lambda: png_of(image, under))
+
+        if not root.isExposed():  # minimised: it draws no frames, and nobody sees it stand still
+            image = root.grabWindow()
+            QTimer.singleShot(0, later, lambda: give(image))
+            return later
+        ratio = root.devicePixelRatio()
+        asked = {"frame": self.scene().grabToImage(QSize(round(root.width() * ratio), round(root.height() * ratio)))}
+        if asked["frame"] is None:
             raise Refused("вікно не дало картинки")
-        buffer = QBuffer()
-        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-        image.save(buffer, "PNG")
-        return {"png": base64.b64encode(bytes(buffer.data())).decode("ascii")}
+
+        def drawn():
+            timer.stop()
+            frame = asked.pop("frame", None)
+            if frame is None:  # too late
+                return
+            if self.may_be_armed():
+                later.refuse(self.why_shut())
+            else:
+                give(frame.image())
+
+        def waited():
+            if asked.pop("frame", None) is not None:
+                later.refuse("вікно зараз нічого не малює")
+
+        timer = QTimer(later)
+        timer.setSingleShot(True)
+        timer.timeout.connect(waited)
+        timer.start(FRAME_MS)
+        asked["frame"].ready.connect(drawn)
+        return later
