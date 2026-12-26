@@ -414,3 +414,39 @@ Read the times from the black box as `return-times.txt` of the 2.1.50 bench did.
 Also: no line «paused» in the camera's log except «the chip is overheated»; the texts say «кадрів менше: …», never «пауза», and the
 row is not amber for it; the summary has no fault for a slowed camera 2. A capture card instead of the thermal camera: the same cuts.
 Not on the bench: the stop at 100 °C (tests only).
+
+## Trial 2.1.54-rc1 on the drone, local network (2026-12-26; E3822A with the thermal camera, no propellers, never armed)
+
+Station a9e242c7 (= main but for the version and the firmware pin), Uhiles 2.1.54-rc1. The owner worked on the same PC, its processor often at
+100 %: frame rates and pauses of that day say little about a free PC.
+
+**Before any flight.** From 10:04 to at least 10:17 the flight controller heard no commands (RXLOSS); by 11:02 it did again, with no restart of
+the camera and none seen of the controller. The cause is NOT known. It did not come back after a power cycle (one try).
+
+PASS, measured: a two-way cut of 15 s, disarmed, «Тримати» 3 s (commands end about 3 s after the last frame heard, the controller says RXLOSS,
+commands again within 1 s of the return); a one-way cut camera → PC (commands never stop, the station says «невідомо», not «втрачено»); power off/on
+(controls and video back in 91 s, thermal 2 s later); «Вийти» disarmed (the control port silent within 1 s); «Вийти» while recording (the file whole);
+records of 28–170 s and short REC presses; a 77 min record with the map (main file whole, sound unbroken); own limits of «Авто» for camera 2; rejoin (picture 1–2 s,
+thermal 3 s, controls 1 s).
+PASS, seen: minimise and back on the same display, map and zoom window open, colours at every entry, no stale notes in «Пульт».
+
+FAULTS, none fixed:
+1. After one start (11:35) the whole first flight, 3 min 15 s, had no camera temperature, processor, Starlink, heading or position, and
+   «Обладнання» said «Перевіряю обладнання…»; video, controls and the controller's data were fine. The camera refused 19 logins of the station, one
+   try each, every 15–20 s; the next flight had everything at once. Cause not found; #988 was in the build. Suspect, unproven: `dish_shell` got one login only
+   (`camera_passwords.shell_logins`, the branch for a camera not known as ours). `dish_shell` has no test.
+2. The wheel in «Обладнання» with «Камера» unfolded still jumps back; the scroll bar works. `test_hardware_scroll_qml.py` never turns a wheel.
+3. The thermal camera's file is shorter than the main one by the time the camera was away (126 s of 77 min): out of step after it.
+4. Camera 2 falls to 100 kbit/s for up to 10 s while camera 1 climbs after its limit was raised.
+5. Small: the preset button's hint covers two rows of its open list; «1 разів»; «Втрачається 91,5 % пакетів» for 5 s after a cut; single battery readings of
+   47.4–50.9 V at 46.9 V; the black box has the start of «Дрон не слухає пульт», not its end.
+Also: that 77 min record has 138 picture gaps over 0.5 s (max 1.6 s) and «Вийти» once stood the screen for 1.1 s, both with the PC's processor full.
+
+NOT CHECKED: everything with ARM (a two-way cut with motors on and «Тримати» 3 s; «Вийти» with «Тримати» 30 s, also while recording); the sticks at the
+controller; the thermal camera without power for 15 min; a weak link and both cameras on «Авто 1»; the spare recorder's helper killed; the camera's
+video program killed; the red radio alarm with a thermal fault; the words in the armed exit and restart dialogs; broadcast; two PCs; Starlink.
+
+BACKGROUND CONTROL OF THE STATION'S WINDOW (for the test mode of the trial build): a picture of the window and the list of its buttons with their names work
+while the window is behind others. Input does not: «Пізніше» (by place and by element) and «Світла тема», the Escape key and the wheel were
+all refused, «only accepts real mouse input». So the test mode must offer every step itself; four inputs of the home screen were tried, all of one kind, the
+rest of the buttons were not. Without a name in that list: the account button, «Зберегти копію», «Додати пристрій», four on the camera's card.

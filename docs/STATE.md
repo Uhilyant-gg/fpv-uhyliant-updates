@@ -18,8 +18,10 @@ session and by whoever finishes something named here.
 1. **2.1.54**, all of it checked in the local network first. In main: bench fixes, the spare recorder, two copies of the firmware (#894), direct
    tunnels (#912, holds #904–#911), own limits of «Авто» per camera (#965), the end of «Тримати» does not come back (#958), the password
    rule (#976), the hold after a handover (#979), the first picture within 3 s (#982). Firmware main has everything too (fw#96, the new agent
-   fw#97). The short repeat of the two copies passed on E3822A (2026-12-25); that camera is back on 2.1.53 with one copy.
-   Left: trial build 2.1.54-rc1 and the drone check with it (LAN) → ground day with two PCs → full check at home → release on the owner's word.
+   fw#97). The short repeat of the two copies passed on E3822A (2026-12-25); that camera runs Uhiles 2.1.54-rc1 since then.
+   Drone check of 2.1.54-rc1 (LAN, 2026-12-26): done without ARM, faults and what is left at the end of `docs/notes/testing.md`; the
+   morning RXLOSS has no known cause and must have one before any flight. Left: its steps with the owner's hands → ground day with two PCs → full check at home →
+   release on the owner's word.
 2. Starlink on the ground, the link recorded (#968). 3. New «Авто» and presets (#966), only if better on that recording.
 4. Full audit, the interface too. 5. Full ground check through Starlink. 6. First short flight.
 
@@ -41,7 +43,8 @@ Before any flight: the owner's «Авто» limits back to 6 and 1,2 Мбіт/с
 
 ## Waits for the owner
 
-- The drone check of 2.1.54-rc1 and their word for flashing it onto the camera; the day with two PCs, the Starlink day.
+- Their hands for the rest of the drone check of 2.1.54-rc1 (thermal camera without power, sticks, ARM last);
+  the day with two PCs, the Starlink day.
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private
   e-mail. (Done 2026-12-25: nobody can bypass the ruleset of `main`, only `verify` is required, the Copilot review is off.)
 - Optional: the TURN key (a spare way only), the daily encrypted copy of the cloud (#892), both in `tools/meet_worker/README_UA.md`.
