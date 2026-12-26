@@ -130,6 +130,58 @@ def test_with_motors_on_or_unknown_nothing_works_but_the_state(station, armed):
     assert station.ask("state")["mayBeArmed"] is False
 
 
+def test_a_flight_without_a_flight_controller_is_not_known(station):
+    station.person("root.connectDevice('cam1')")
+    try:
+        assert (
+            station.person("bench.said = [root.property('connected'), rt.telemetry.telemetry.get('connected')]")[0]
+            is True
+        )
+        state = station.ask("state")
+        assert state["page"] == "flight" and state["mayBeArmed"] is True and "windows" not in state
+        assert "мотори" in station.refused("open", "hardware")
+        assert "мотори" in station.refused("picture")
+    finally:
+        station.person("root.disconnectDevice()")
+    assert station.ask("state")["mayBeArmed"] is False
+
+
+@pytest.mark.parametrize(
+    "last", ["'connected': True, 'armed': True", "'connected': True, 'armed': False", "'armed': True"]
+)
+def test_old_data_at_home_are_not_known(station, last):
+    station.person("bench.kept = rt.telemetry._fields._values.copy()")
+    station.person(f"rt.telemetry._fields.update({{**bench.kept, 'health': 'stale', {last}}})")
+    try:
+        assert station.ask("state")["mayBeArmed"] is True
+        assert "мотори" in station.refused("open", "hotkeys")
+    finally:
+        station.person("rt.telemetry._fields.update(bench.kept)")
+    assert station.ask("state")["mayBeArmed"] is False
+
+
+@pytest.mark.parametrize("name", ["offerPopup", "flashPopup", "updatePopup"])
+def test_escape_leaves_the_windows_of_a_person_alone(station, name):
+    find = f"p = root.findChild(__import__('PySide6.QtCore', fromlist=['QObject']).QObject, '{name}')\n"
+    station.person(find + "from PySide6.QtCore import QMetaObject\nQMetaObject.invokeMethod(p, 'open')")
+    station.until(lambda: name in station.windows(), name, 10)
+    try:
+        assert "не в переліку" in station.refused("escape")
+        assert "в переліку немає" in station.refused("close", name)
+        assert name in station.windows()
+    finally:
+        station.person(find + "QMetaObject.invokeMethod(p, 'close')")
+        station.until(lambda: station.windows() == [], "closed", 10)
+
+
+def test_its_settings_are_not_the_installed_stations(station):
+    code = (
+        "import app_paths\nfrom PySide6.QtCore import QStandardPaths\n"
+        "bench.said = [app_paths.ORGANIZATION, QStandardPaths.isTestModeEnabled()]"
+    )
+    assert station.person(code) == ["FPV-Uhyliant-Trial", True]
+
+
 def test_the_picture_is_the_window(station):
     png = base64.b64decode(station.do("picture")["png"])
     assert png.startswith(b"\x89PNG") and len(png) > 20000

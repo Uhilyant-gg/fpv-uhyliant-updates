@@ -33,19 +33,33 @@ def with_test_mode(schedule_start):
         schedule_start(rt, x, harness, app, root)
         if x.first_run_acceptance_smoke:
             return
-        from trial_driver import Driver
-        from trial_server import Server
+        try:
+            from trial_driver import Driver
+            from trial_server import Server
 
-        server = Server(Driver(root), station.DATA, app)
-        if server.start():
-            app.aboutToQuit.connect(server.stop)
+            server = Server(Driver(root), station.DATA, app)
+            if server.start():
+                app.aboutToQuit.connect(server.stop)
+        except Exception:  # noqa: BLE001 - the station goes on without the test mode
+            station.log_startup()
 
     return started
+
+
+def own_settings():
+    """What is switched here never reaches the station installed on this computer: its settings are in Windows' registry
+    and in Windows' own folder, and a data folder of the trial's own (LOCALAPPDATA) moves neither."""
+    import app_paths
+    from PySide6.QtCore import QStandardPaths
+
+    app_paths.ORGANIZATION = "FPV-Uhyliant-Trial"
+    QStandardPaths.setTestModeEnabled(True)
 
 
 def run():
     if not allowed(station.VERSION, getattr(sys, "frozen", False)):
         raise SystemExit("not a trial version: " + station.VERSION)
+    own_settings()
     station.schedule_start = with_test_mode(station.schedule_start)
     return station.main()
 

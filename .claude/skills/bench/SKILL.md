@@ -26,9 +26,10 @@ A trial station X.Y.Z-rcN lets you open, press, scroll and photograph its own wi
 never the owner's mouse or main screen. Build: `gh workflow run trial-build.yml --ref BRANCH -f version=X.Y.Z-rcN`, then the run's artifact.
 
 1. Start it with its own data folder (`$env:LOCALAPPDATA = '…\data'` before the program), and run the commands with the same `LOCALAPPDATA`.
+   Its settings (OSD, map, window) are its own too; the cameras' passwords in Windows are shared with the installed station.
 2. `python tools/trial_ctl.py state`, then `items` (`+` may be pressed, `-` may not), `open station:osd`, `press homeThemeToggle`,
    `wheel hardwareScroll 3`, `escape`, `close devices`, `picture file.png`. A wrong name prints the list; exit code 1 = refused, with the reason.
-3. It refuses, and must: motors on or not known, a button of the mouse held, a button under another window, everything that changes the
+3. It refuses, and must: motors on or not known (also a flight whose flight controller tells nothing), a button of the mouse held, a button under another window, everything that changes the
    drone, the camera, passwords, controls or the flight. Refused = the owner does it by hand. Never get it done another way, never widen
    `tools/trial_station/trial_rules.py` in passing.
 4. Put back what you switched (theme, folded rows, the flight bar) and close what you opened.

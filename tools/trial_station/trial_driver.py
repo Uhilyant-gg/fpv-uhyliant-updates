@@ -27,11 +27,15 @@ from PySide6.QtQml import QQmlEngine, QQmlExpression
 CLOSE_ON_ESCAPE = 0x10  # QQuickPopup::CloseOnEscape
 HINT = "hoverHintTip"  # the tip under the mouse: not a window
 MAX_NOTCHES = 20
-# The real drone, also behind «Налаштування екрана», whose sample numbers say «armed». Anything not known = may be armed.
-MAY_BE_ARMED = (
-    "setupMode ? (telemetryRuntime.fields.connected === true && telemetryRuntime.fields.armed !== false)"
-    ' || (cameraAgent.leaveWarning || "") !== "" : mayBeArmed()'
-)
+# The real drone, also behind «Налаштування екрана», whose sample numbers say «armed». Stricter than the station's own
+# mayBeArmed() («ask before leaving?»): there no flight controller ever seen = nothing to ask; here it is «not known».
+# Fresh data decide; without them it may be armed when a flight is open, when this station's radio steers, when a flight
+# controller was seen in this flight, or when the last data known say connected or armed.
+MAY_BE_ARMED = """(function(f) {
+    if ((cameraAgent.leaveWarning || "") !== "") return true;
+    if (f.connected === true && f.health !== "stale") return f.armed !== false;
+    return w.connected || flightAlerts.telemetrySeen === true || f.connected === true || f.armed === true;
+})(telemetryRuntime.fields)"""
 
 
 class Refused(Exception):
@@ -328,6 +332,8 @@ class Driver:
         popups = self.popups()
         for popup, item in reversed(popups):
             if self._policy(popup) & CLOSE_ON_ESCAPE:
+                if popup.objectName() not in rules.ESCAPE:
+                    raise Refused(f"«{popup.objectName()}» не в переліку: його закриває лише людина")
                 for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
                     QCoreApplication.sendEvent(item, QKeyEvent(kind, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
                 return {"escape": popup.objectName()}

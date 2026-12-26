@@ -131,6 +131,18 @@ CLOSE = (
     "cameraSettingsDialog",
 )
 
+# Windows Escape may close: the same and the questions where it means «no». Any other on top stops it: Escape on another
+# pilot's offer of the drone declines it, on a flash or a camera being added it ends the work.
+ESCAPE = (
+    *CLOSE,
+    "hardwareRebootDialog",
+    "starlinkConfirm",
+    "streamSettingsPopup",
+    "flightSummaryPopup",
+    "quitConfirm",
+    "leaveFlightConfirm",
+)
+
 
 def may_press(where: str, name: str) -> bool:
     if not isinstance(where, str) or not isinstance(name, str) or not re.fullmatch(r"[\w.:-]{1,80}", name):

@@ -126,3 +126,11 @@ def test_close_names_only_windows_of_the_station():
     for name in rules.CLOSE:
         assert name in WORDS, name
     assert not {"flashPopup", "cameraAddPopup", "updatePopup", "firstRunWizard", "quitConfirm"} & set(rules.CLOSE)
+
+
+def test_escape_closes_only_what_close_may_and_the_questions():
+    questions = {"hardwareRebootDialog", "starlinkConfirm", "streamSettingsPopup", "flightSummaryPopup"}
+    assert set(rules.ESCAPE) == set(rules.CLOSE) | questions | {"quitConfirm", "leaveFlightConfirm"}
+    assert not {"offerPopup", "flashPopup", "cameraAddPopup", "updatePopup", "firstRunWizard", ""} & set(rules.ESCAPE)
+    for name in rules.ESCAPE:
+        assert name in WORDS, name

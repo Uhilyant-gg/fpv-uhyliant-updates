@@ -353,3 +353,16 @@ def test_no_door_in_the_first_run_check(app, monkeypatch, tmp_path, smoke):
     started(1, SimpleNamespace(first_run_acceptance_smoke=smoke), 3, app, 5)
     assert len(began) == 1, "the station itself starts either way"
     assert made == ([] if smoke else [tmp_path])
+
+
+def test_a_fault_at_its_start_leaves_the_station_running(app, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    def full(*_a, **_k):
+        raise OSError("no space")
+
+    monkeypatch.setattr(trial_server, "write_json_atomic", full)
+    monkeypatch.setattr(trial_driver, "Driver", lambda root: None)
+    monkeypatch.setattr(trial_main.station, "DATA", tmp_path)
+    trial_main.with_test_mode(lambda *a: None)(1, SimpleNamespace(first_run_acceptance_smoke=False), 3, app, 5)
+    assert "no space" in (tmp_path / "startup.log").read_text(encoding="utf-8")

@@ -96,4 +96,10 @@ def in_flight(t, station):
         assert "мотори" in station.refused(command, name), command
     assert "мотори" in station.refused("picture")
     assert station.person("bench.said = root.property('connected')") is True
+
+    # Landed and left: the test mode is back.
+    t.admin.cmd("сценарій flight вимк")
+    station.until(lambda: station.person(armed) is False, "the drone is disarmed", 30)
+    station.person("root.disconnectDevice()")
+    station.until(lambda: station.ask("state")["mayBeArmed"] is False, "the test mode is back after the flight", 30)
     print("  ✓ the test mode with a camera: windows only, nothing with motors on")
