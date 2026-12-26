@@ -1,6 +1,6 @@
 """A trial station of a test's own (test_trial_station.py, virtual_camera/test_trial_camera.py): started from the source
-in another process, on an off-screen window, with its data in the given folder and its passwords in a file there. The
-real data and the passwords kept in Windows are never touched.
+in another process, on an off-screen window, with its data in the given folder and its passwords only in its memory
+(the first line of its stdin). The real data and the passwords kept in Windows are never touched.
 
 What a person would do beside the test mode (a flight, motors on) is given on the child's stdin as Python with ``root``
 (the window), ``rt`` (the runtimes) and ``bench``; the test mode itself has no such door.
@@ -39,8 +39,6 @@ class Station:
         self.folder = Path(folder).resolve()
         self.data = self.folder / "FPV-Uhyliant"
         self.data.mkdir(parents=True)
-        self.vault = self.folder / "vault.json"
-        self.vault.write_text(json.dumps(passwords or {}), encoding="utf-8")
         self._record(host, device, identity or {})
         self.mark = self.data / trial_ctl.mark_file().name
         self.log = self.folder / "station.log"
@@ -50,7 +48,6 @@ class Station:
             UH_TEST_DATA=str(self.folder),
             QT_QPA_PLATFORM="offscreen",
             PYTHONUTF8="1",
-            TRIAL_BENCH_VAULT=str(self.vault),
             TRIAL_BENCH_NETWORK="1" if network else "",
         )
         if sys.platform == "win32":
@@ -63,7 +60,12 @@ class Station:
                 stdout=log,
                 stderr=log,
             )
+        self._tell(passwords or {})
         self.until(self.mark.exists, "the test mode's file", 120)
+
+    def _tell(self, what):
+        self.process.stdin.write(json.dumps(what).encode() + b"\n")
+        self.process.stdin.flush()
 
     def _record(self, host, device, identity):
         db = sqlite3.connect(self.data / "station.db")
@@ -102,8 +104,7 @@ class Station:
         """Runs ``code`` in the station's own thread and gives back ``bench.said``."""
         answer = self.folder / "said.json"
         answer.unlink(missing_ok=True)
-        self.process.stdin.write(json.dumps([code, str(answer)]).encode() + b"\n")
-        self.process.stdin.flush()
+        self._tell([code, str(answer)])
         self.until(answer.exists, code, 30)
         said = json.loads(answer.read_text(encoding="utf-8"))
         assert "error" not in said, said
@@ -127,15 +128,35 @@ class Station:
         self.process.stdin.close()
 
 
+class MemoryVault:
+    """Windows' Credential Manager stand-in: nothing of it reaches the disk."""
+
+    available = True
+
+    def __init__(self, data):
+        self.data = data
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def put(self, key, value):
+        self.data[key] = bytes(value)
+
+    def delete(self, key):
+        self.data.pop(key, None)
+
+    def contains(self, key):
+        return key in self.data
+
+
 def child():
     sys.path[:0] = [str(APP), str(TOOLS), str(TOOLS / "trial_station")]
     sys.argv = ["trial"]
     import desktop_shortcut
     import windows_secret_store
     from PySide6.QtCore import QObject, Qt, Signal
-    from virtual_camera.chaos_station import FileVault
 
-    vault = FileVault(os.environ["TRIAL_BENCH_VAULT"])
+    vault = MemoryVault({key: bytes.fromhex(value) for key, value in json.loads(sys.stdin.readline()).items()})
     windows_secret_store.WindowsCredentialSecretStore = lambda: vault
     desktop_shortcut.ensure = lambda *_a, **_k: None
     import trial_main
