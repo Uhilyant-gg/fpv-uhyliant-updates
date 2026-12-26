@@ -131,8 +131,8 @@ def test_the_e2e_parts_run_every_step_exactly_once():
     assert 'VCAM_PART: "${{ matrix.part }}"' in block and "fail-fast: false" in block
     # The job's other checks: each in one part, none in a part that does not exist.
     only = [re.search(r"if: \$\{\{ matrix\.part == '([^']+)' \}\}", s) for s in steps(block)]
-    assert [m.group(1) in parts for m in only if m] == [True, True]
-    for check in ("test_virtual_camera.py", "test_day/collect.py"):
+    assert [m.group(1) in parts for m in only if m] == [True, True, True]
+    for check in ("test_virtual_camera.py", "test_day/collect.py", "test_trial_camera.py"):
         assert sum(check in s for s in steps(block)) == 1, check
 
 
@@ -169,7 +169,7 @@ def test_a_skipped_network_bench_fails_the_job():
     found = jobs(VERIFY)
     for job, files in (
         ("virtual-camera-net", ("test_hub_probe.py", "test_relay_nat.py", "test_net_move.py", "test_net_priority.py")),
-        ("virtual-camera-e2e", ("test_e2e.py",)),
+        ("virtual-camera-e2e", ("test_e2e.py", "test_trial_camera.py")),
     ):
         lines = found[job].splitlines()
         for name in files:

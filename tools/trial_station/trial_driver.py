@@ -1,0 +1,517 @@
+"""The test mode's hands and eyes inside the trial station: finds a control, presses it, turns the wheel, sends Escape,
+reads the screen. Only what trial_rules.py lists.
+
+The events are made here and given to the station's own window, so they work while it is behind others or on the second
+display, and the owner's mouse and keyboard are never touched. Everything runs on the screen's thread, one step at a time.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import time
+
+import trial_rules as rules
+from PySide6.QtCore import QBuffer, QCoreApplication, QEvent, QIODevice, QObject, QPoint, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import (
+    QAccessible,
+    QGuiApplication,
+    QInputDevice,
+    QKeyEvent,
+    QMouseEvent,
+    QPointingDevice,
+    QPointingDeviceUniqueId,
+    QWheelEvent,
+)
+from PySide6.QtQml import QQmlEngine, QQmlExpression
+
+CLOSE_ON_ESCAPE = 0x10  # QQuickPopup::CloseOnEscape
+HINT = "hoverHintTip"  # the tip under the mouse: not a window
+MAX_NOTCHES = 20
+# The real drone, also behind «Налаштування екрана», whose sample numbers say «armed». Stricter than the station's own
+# mayBeArmed() («ask before leaving?»): there no flight controller ever seen = nothing to ask; here it is «not known».
+# Fresh data decide; without them it may be armed when a flight is open, when this station's radio steers, when a flight
+# controller was seen in this flight, or when the last data known say connected or armed.
+MAY_BE_ARMED = """(function(f) {
+    if ((cameraAgent.leaveWarning || "") !== "") return true;
+    if (f.connected === true && f.health !== "stale") return f.armed !== false;
+    return w.connected || flightAlerts.telemetrySeen === true || f.connected === true || f.armed === true;
+})(telemetryRuntime.fields)"""
+# [the drone of the open flight or "", its data are fresh, armed]
+FLIGHT_NOW = """(function(f) {
+    return JSON.stringify([devicesModel.activeId, f.connected === true && f.health !== "stale", f.armed]);
+})(telemetryRuntime.fields)"""
+WATCH_MS = 250
+NOT_OFF = "UH_TRIAL_NOT_OFF"  # the station may restart itself: the new one inherits what was not known, a person's start does not
+OTHERS_DATA_S = 4.0  # after a change of the drone the last one's data still look fresh (3 s)
+UNKNOWN = (
+    "мотори увімкнено або стан невідомий: тестовий режим не діє, доки польотник не скаже «вимкнено» "
+    "(або до перезапуску пробної станції)"
+)
+
+
+class Refused(Exception):
+    """Not done, and why. The text goes to the client."""
+
+
+def _has(item, prop) -> bool:
+    return item.metaObject().indexOfProperty(prop) >= 0
+
+
+def _kind(item) -> str:
+    return item.metaObject().className().split("_QML")[0]
+
+
+# What Qt itself presses, scrolls or types in; everything else only draws, unless a handler was put into it.
+_NATIVE = ("QQuickControl", "QQuickMouseArea", "QQuickFlickable", "QQuickTextInput", "QQuickTextEdit")
+
+
+def _handlers(item, *kinds) -> bool:
+    """A handler that acts on the left button or the wheel (a tile's right click opens its settings: not that one)."""
+    return any(
+        child.metaObject().className().startswith(kinds)
+        and child.property("enabled")
+        and (not _has(child, "acceptedButtons") or _left(child.property("acceptedButtons")))
+        for child in item.children()
+    )
+
+
+def _left(buttons) -> bool:
+    return bool(int(getattr(buttons, "value", buttons)) & Qt.MouseButton.LeftButton.value)
+
+
+def _takes_press(item) -> bool:
+    """A text (for a link in it) and an item with a hover handler also say they take the press, and let it go on."""
+    if not item.isEnabled():
+        return False
+    if _handlers(item, "QQuickTapHandler", "QQuickDragHandler"):
+        return True
+    return any(item.inherits(kind) for kind in _NATIVE) and item.acceptedMouseButtons() != Qt.MouseButton.NoButton
+
+
+def _own_button(item) -> bool:
+    """A button in its own right (Button, WindowButton, CloseButton say «clicked()»; a MouseArea says it with the event)."""
+    return item.metaObject().indexOfSignal("clicked()") >= 0
+
+
+def _spoken(item) -> str:
+    """The name in the accessibility list: what a picture button says about itself."""
+    face = QAccessible.queryAccessibleInterface(item)
+    return face.text(QAccessible.Text.Name) if face is not None else ""
+
+
+def _rect(item) -> QRectF:
+    return item.mapRectToScene(QRectF(0, 0, item.width(), item.height()))
+
+
+def _mouse(number, parent) -> QPointingDevice:
+    """A mouse of the test mode's own: Qt keeps where each mouse was pressed, and the owner's stays out of it."""
+    kinds, can = QInputDevice.DeviceType, QInputDevice.Capability
+    return QPointingDevice(
+        f"trial test mode {number}",
+        9000 + number,
+        kinds.Mouse,
+        QPointingDevice.PointerType.Generic,
+        can.Position | can.Scroll | can.Hover,
+        1,
+        3,
+        "",
+        QPointingDeviceUniqueId(),
+        parent,
+    )
+
+
+def _in_paint_order(items):
+    return sorted(items, key=lambda i: i.z())  # stable: equal z keeps the order they were declared in
+
+
+class Driver:
+    def __init__(self, root):
+        self.root = root
+        self.context = QQmlEngine.contextForObject(root)
+        self._presser, self._roller = _mouse(1, root), _mouse(2, root)
+        self._clock = 0
+        self._not_off: set[str] = set(
+            json.loads(os.environ.get(NOT_OFF) or "[]")
+        )  # drones whose motors were not known to be off when they were heard last
+        self._drone, self._drone_since = "", float("-inf")
+        self._watch = QTimer(root)
+        self._watch.setInterval(WATCH_MS)
+        self._watch.timeout.connect(self.watch)
+        self._watch.start()
+
+    def watch(self):
+        """Remembers what the station forgets: once the flight is left and the data stop, its «armed» is empty, as if
+        there had been no drone. Only fresh data of the same drone that say «off» clear it."""
+        try:
+            flight, fresh, armed = json.loads(self.qml(FLIGHT_NOW))
+        except Exception:  # noqa: BLE001 - may_be_armed() cannot read them either and refuses
+            return
+        if flight and flight != self._drone:
+            self._drone, self._drone_since = flight, time.monotonic()
+            if "" in self._not_off:  # heard before any flight: whose it was is not known, so this one must say «off»
+                self._not_off = self._not_off - {""} | {flight}
+        own = time.monotonic() - self._drone_since > OTHERS_DATA_S
+        if fresh and armed is False and own:
+            self._not_off.discard(self._drone)
+        elif flight or (fresh and armed):
+            self._not_off.add(self._drone)
+        os.environ[NOT_OFF] = json.dumps(sorted(self._not_off))
+
+    def _tick(self) -> int:
+        """A second after the step before at the earliest: two presses are never one double click."""
+        self._clock = max(int(time.monotonic() * 1000), self._clock + 1000)
+        return self._clock
+
+    def _turn(self, device, point, notches) -> QWheelEvent:
+        spot, delta = QPointF(self.root.mapToGlobal(point)), QPoint(0, -120 * notches)
+        no = Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase
+        source = Qt.MouseEventSource.MouseEventNotSynthesized
+        return QWheelEvent(point, spot, QPoint(), delta, *no, False, source, device)
+
+    def _click(self, point):
+        # Not sent, only made: Qt writes down where a press begins on its way from the real mouse, or here. Without it the
+        # home screen's header took the press for a drag from the corner and moved the window.
+        self._turn(self._presser, point, 0)
+        spot, at = QPointF(self.root.mapToGlobal(point)), self._tick()
+        left, none, plain = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier
+        for kind, buttons in ((QEvent.Type.MouseButtonPress, left), (QEvent.Type.MouseButtonRelease, none)):
+            event = QMouseEvent(kind, point, point, spot, left, buttons, plain, self._presser)
+            event.setTimestamp(at)
+            at += 30
+            QCoreApplication.sendEvent(self.root, event)
+
+    # --- what is there -------------------------------------------------------------------------------------------------
+    def qml(self, text):
+        """Runs constant QML of this package in Main.qml's context."""
+        expression = QQmlExpression(self.context, self.root, text)
+        value = expression.evaluate()
+        if expression.hasError():
+            raise Refused("QML: " + expression.error().toString())
+        return value[0] if isinstance(value, tuple) else value
+
+    def may_be_armed(self) -> bool:
+        self.watch()
+        try:
+            return bool(self._not_off) or self.qml(MAY_BE_ARMED) is not False
+        except Exception:  # noqa: BLE001 - not known = may be armed
+            return True
+
+    def page(self) -> str:
+        if self.root.property("setupMode"):
+            return rules.SETUP
+        return rules.HOME if self.qml("pages.currentIndex") == 0 else rules.FLIGHT
+
+    def popups(self) -> list[tuple[QObject, object]]:
+        """The open windows, the lowest first: (window, its item)."""
+        found = []
+        for popup in self.root.findChildren(QObject):
+            if not _has(popup, "closePolicy") or popup.objectName() == HINT or not popup.property("visible"):
+                continue
+            content = popup.property("contentItem")
+            item = content.parentItem() if content is not None else None
+            if item is not None and item.isVisible():
+                found.append((popup, item))
+        if not found:
+            return []
+        order = _in_paint_order(found[0][1].parentItem().childItems())
+        return sorted(found, key=lambda pair: order.index(pair[1]) if pair[1] in order else -1)
+
+    def scene(self):
+        """The item everything stands in, the layer of the windows included."""
+        item = self.root.contentItem()
+        while item.parentItem() is not None:
+            item = item.parentItem()
+        return item
+
+    def visible(self):
+        """(item, the part of the window it is cut to) of everything shown."""
+        todo = [(self.scene(), QRectF(0, 0, self.root.width(), self.root.height()))]
+        while todo:
+            item, clip = todo.pop()
+            if not item.isVisible() or item.opacity() <= 0:
+                continue
+            yield item, clip
+            if item.clip():
+                clip = clip.intersected(_rect(item))
+            todo.extend((child, clip) for child in reversed(item.childItems()))
+
+    def under(self, point: QPointF, item=None):
+        """The items under a point of the window, the one on top first."""
+        item = self.scene() if item is None else item
+        if not item.isVisible() or item.opacity() <= 0:
+            return
+        inside = item.contains(item.mapFromScene(point))
+        if item.clip() and not inside:
+            return
+        children = list(reversed(_in_paint_order(item.childItems())))
+        for child in children:
+            if child.z() >= 0:
+                yield from self.under(point, child)
+        if inside:
+            yield item
+        for child in children:
+            if child.z() < 0:
+                yield from self.under(point, child)
+
+    @staticmethod
+    def _within(item, ancestor) -> bool:
+        while item is not None:
+            if item == ancestor:
+                return True
+            item = item.parentItem()
+        return False
+
+    def where(self, item, popups) -> str:
+        for popup, popup_item in popups:
+            if self._within(item, popup_item):
+                return popup.objectName() or "?"
+        return self.page()
+
+    def _reachable(self, item, popups):
+        """A modal window lets nothing under it be used."""
+        above = [i for i, (popup, _) in enumerate(popups) if popup.property("modal")]
+        own = next((i for i, (_, popup_item) in enumerate(popups) if self._within(item, popup_item)), -1)
+        if above and own < above[-1]:
+            raise Refused(f"вікно «{popups[above[-1]][0].objectName()}» відкрите поверх")
+
+    # --- what may be done ----------------------------------------------------------------------------------------------
+    def _free(self):
+        """Before every step. With motors that run or may run the test mode does nothing at all."""
+        if self.may_be_armed():
+            raise Refused(UNKNOWN)
+        if QGuiApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            raise Refused("натиснуто кнопку миші: спробуйте ще раз")
+
+    def _press_point(self, target, clip) -> QPointF:
+        """The middle of the part that takes the press: the control itself, or the line of a row that unfolds."""
+        taker = None
+        todo = [target]
+        while todo and taker is None:
+            item = todo.pop(0)
+            if item is not target and (_own_button(item) or not item.isVisible()):
+                continue
+            if _takes_press(item):
+                taker = item
+            todo.extend(item.childItems())
+        if taker is None:
+            raise Refused("цей елемент не натискається")
+        point = _rect(taker).center()
+        if not clip.contains(point):
+            raise Refused("елемент поза видимою частиною: спершу прокрутіть")
+        top = next((item for item in self.under(point) if _takes_press(item)), None)
+        if top is not taker:
+            named = top
+            while named is not None and not named.objectName():
+                named = named.parentItem()
+            raise Refused(f"елемент закритий іншим: «{named.objectName() if named is not None else '?'}»")
+        return point
+
+    def press(self, name, number=None):
+        self._free()
+        if not isinstance(name, str) or not name:
+            raise Refused("потрібне ім’я елемента")
+        popups = self.popups()
+        found = [(item, clip) for item, clip in self.visible() if item.objectName() == name]
+        if not found:
+            raise Refused(f"«{name}» зараз не показано")
+        allowed = [pair for pair in found if rules.may_press(self.where(pair[0], popups), name)]
+        if not allowed:
+            raise Refused(f"«{name}» не в переліку дозволених")
+        if number is None and len(allowed) > 1:
+            raise Refused(f"«{name}» показано {len(allowed)} рази: додайте номер від 1")
+        number = 1 if number is None else number
+        if type(number) is not int or not 1 <= number <= len(allowed):
+            raise Refused(f"номер від 1 до {len(allowed)}")
+        target, clip = allowed[number - 1]
+        if not target.isEnabled():
+            raise Refused(f"«{name}» зараз неактивний")
+        self._reachable(target, popups)
+        point = self._press_point(target, clip)
+        self._click(point)
+        return {"pressed": name}
+
+    def open(self, name):
+        self._free()
+        if not isinstance(name, str) or name not in rules.OPEN:
+            raise Refused(f"такого вікна в переліку немає; є: {', '.join(rules.OPEN)}")
+        need, text = rules.OPEN[name]
+        page = self.page()
+        if need == rules.HOME and page != rules.HOME:
+            raise Refused("лише з головного екрана")
+        if need == rules.FLIGHT and page == rules.HOME:
+            raise Refused("лише на польотному екрані")
+        modal = [popup.objectName() for popup, _ in self.popups() if popup.property("modal")]
+        if modal:
+            raise Refused(f"вікно «{modal[-1]}» відкрите: спершу закрийте його")
+        self.qml(text)
+        return {"opened": name}
+
+    def close(self, name):
+        self._free()
+        if name not in rules.CLOSE:
+            raise Refused(f"такого вікна в переліку немає; є: {', '.join(rules.CLOSE)}")
+        popups = self.popups()
+        popup, item = next(((p, i) for p, i in popups if p.objectName() == name), (None, None))
+        if popup is None:
+            raise Refused(f"«{name}» не відкрите")
+        self._reachable(item, popups)
+        if popup.property("modal") and not self._policy(popup) & CLOSE_ON_ESCAPE:
+            raise Refused(f"«{name}» зараз зайняте: його закривають лише власні кнопки")
+        QQmlExpression(self.context, popup, "close()").evaluate()
+        return {"closed": name}
+
+    def _policy(self, popup) -> int:
+        value = QQmlExpression(self.context, popup, "Number(closePolicy)").evaluate()
+        value = value[0] if isinstance(value, tuple) else value
+        return int(value or 0)
+
+    def escape(self):
+        self._free()
+        popups = self.popups()
+        for popup, item in reversed(popups):
+            if self._policy(popup) & CLOSE_ON_ESCAPE:
+                if popup.objectName() not in rules.ESCAPE:
+                    raise Refused(f"«{popup.objectName()}» не в переліку: його закриває лише людина")
+                for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+                    QCoreApplication.sendEvent(item, QKeyEvent(kind, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
+                return {"escape": popup.objectName()}
+            if popup.property("modal"):
+                raise Refused(f"«{popup.objectName()}» Escape не закриває")
+        if self.root.property("flightPopupOpen"):
+            self.qml("flightCatcher.closeAll()")  # what the key itself does (FlightCatcher.qml)
+            return {"escape": "flightCatcher"}
+        if self.root.property("osdMoving"):
+            self.qml("finishOsdMove(false)")  # as the key: the arrangement goes back
+            return {"escape": "osdMoving"}
+        if self.qml("homePanel.menuOpen"):
+            self.qml("homePanel.menuOpen = false")
+            return {"escape": "mainMenuDrawer"}
+        raise Refused("Escape зараз нічого не закриває")
+
+    def _list(self, name, popups):
+        """The scrolled list by its name, by the name of the ScrollView around it, or the biggest one of a window."""
+        shown = {}
+        window = next((item for popup, item in popups if popup.objectName() == name), None)
+        for item, clip in self.visible():
+            if not (_has(item, "contentY") and _has(item, "flickableDirection")):
+                continue
+            parent = item.parentItem()
+            own = item.objectName() == name or (parent is not None and parent.objectName() == name)
+            if own or (window is not None and self._within(item, window)):
+                shown[item] = (own, item.width() * item.height(), clip.intersected(_rect(item)))
+        if not shown:
+            raise Refused(f"«{name}»: списку з таким ім’ям не показано")
+        item = max(shown, key=lambda i: shown[i][:2])
+        return item, shown[item][2]
+
+    def wheel(self, name, notches):
+        """Down with a plus, up with a minus. The place is one where nothing else takes the wheel (a slider, the map)."""
+        self._free()
+        if type(notches) is not int or not notches or abs(notches) > MAX_NOTCHES:
+            raise Refused(f"кроки коліщатка: від −{MAX_NOTCHES} до {MAX_NOTCHES}, не 0")
+        popups = self.popups()
+        area, shown = self._list(name, popups)
+        self._reachable(area, popups)
+        if not area.property("interactive") or area.property("atYEnd" if notches > 0 else "atYBeginning"):
+            raise Refused("далі прокручувати нікуди")
+        point = self._wheel_point(area, shown)
+        before = area.property("contentY")
+        event = self._turn(self._roller, point, notches)
+        event.setTimestamp(self._tick())
+        QCoreApplication.sendEvent(self.root, event)
+        return {"wheel": name, "before": before}
+
+    def scrolled(self, name):
+        self._quiet()
+        area, _ = self._list(name, self.popups())
+        return {"at": area.property("contentY"), "height": area.height(), "whole": area.property("contentHeight")}
+
+    def _wheel_point(self, area, shown) -> QPointF:
+        for column in (0.5, 0.25, 0.75, 0.05, 0.95):
+            for row in (0.5, 0.3, 0.7, 0.15, 0.85, 0.05, 0.95):
+                point = QPointF(shown.x() + shown.width() * column, shown.y() + shown.height() * row)
+                if self._only(area, point):
+                    return point
+        raise Refused("немає місця, де коліщатко отримає лише цей список")
+
+    def _only(self, area, point) -> bool:
+        for item in self.under(point):
+            if item == area:
+                return True
+            if (
+                _kind(item).startswith("QQuickMouseArea")
+                or _has(item, "contentY")
+                or _has(item, "zoomLevel")
+                or (_has(item, "wheelEnabled") and item.property("wheelEnabled"))
+                or _handlers(item, "QQuickWheelHandler")
+            ):
+                return False
+        return False
+
+    # --- what is on the screen -----------------------------------------------------------------------------------------
+    def _quiet(self):
+        """Reading takes the screen's thread for a moment: never while the motors run or may run."""
+        if self.may_be_armed():
+            raise Refused(UNKNOWN)
+
+    def state(self):
+        """Light and always answered."""
+        root, armed = self.root, self.may_be_armed()
+        screen = root.screen()
+        found = {
+            "page": self.page(),
+            "mayBeArmed": armed,
+            "active": root.isActive(),
+            "screen": screen.name() if screen is not None else "",
+            "geometry": [root.x(), root.y(), root.width(), root.height()],
+        }
+        if armed:
+            return found
+        return found | {
+            "windows": [popup.objectName() or _kind(popup) for popup, _ in self.popups()],
+            "menuOpen": bool(self.qml("homePanel.menuOpen")),
+            "osdMoving": bool(root.property("osdMoving")),
+            "dark": bool(self.qml('uiPreferences.theme === "dark"')),
+        }
+
+    def items(self):
+        """Everything shown that has a text, and every named control; a password field gives its dots."""
+        self._quiet()
+        popups, found = self.popups(), []
+        top = popups[-1][1] if popups and popups[-1][0].property("modal") else None
+        for item, clip in self.visible():
+            if top is not None and not self._within(item, top):
+                continue
+            if _kind(item).startswith("HoverHint"):  # the words under the mouse: not on the screen
+                continue
+            name = item.objectName()
+            prop = "displayText" if _has(item, "displayText") else "text"
+            text = item.property(prop) if _has(item, prop) else ""
+            text = text if isinstance(text, str) else ""
+            where = self.where(item, popups) if name else ""
+            allowed = bool(name) and rules.may_press(where, name)
+            button = _own_button(item)
+            if not text and not allowed and not (name and button):
+                continue
+            rect = _rect(item)
+            row = {"name": name, "text": text, "rect": [round(v) for v in rect.getRect()]}
+            row["seen"] = clip.contains(rect.center())
+            if button or allowed:
+                row["label"] = _spoken(item)
+                row |= {"where": where, "enabled": item.isEnabled(), "allowed": allowed}
+                if _has(item, "checked"):
+                    row["checked"] = bool(item.property("checked"))
+            found.append(row)
+        return {"items": found}
+
+    def picture(self):
+        self._quiet()
+        image = self.root.grabWindow()
+        if image.isNull():
+            raise Refused("вікно не дало картинки")
+        buffer = QBuffer()
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(buffer, "PNG")
+        return {"png": base64.b64encode(bytes(buffer.data())).decode("ascii")}

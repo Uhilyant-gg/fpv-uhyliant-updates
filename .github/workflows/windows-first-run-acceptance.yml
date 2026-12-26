@@ -14,6 +14,8 @@ on:
       - 'tools/agent-requirements.txt'
       - 'tools/qml_data_args.ps1'
       - 'tools/check_spare_recorder.py'
+      - 'tools/check_no_test_mode.py'
+      - 'tools/trial_station/**'
       - 'assets/**'
       - 'test/release-public-key.pem'
       - '.github/workflows/windows-first-run-acceptance.yml'
@@ -30,6 +32,8 @@ on:
       - 'tools/agent-requirements.txt'
       - 'tools/qml_data_args.ps1'
       - 'tools/check_spare_recorder.py'
+      - 'tools/check_no_test_mode.py'
+      - 'tools/trial_station/**'
       - 'assets/**'
       - 'test/release-public-key.pem'
       - '.github/workflows/windows-first-run-acceptance.yml'
@@ -83,6 +87,20 @@ jobs:
         run: |
           .\.venv\Scripts\python tools\check_spare_recorder.py dist\FPV-Uhyliant-First-Run\FPV-Uhyliant-First-Run.exe
           if ($LASTEXITCODE -ne 0) { throw 'The spare recorder does not work in the package' }
+      - name: The test mode of the trial station is not in the package
+        # And the check itself sees it: a small program with one of its modules inside must be refused.
+        shell: pwsh
+        run: |
+          .\.venv\Scripts\python tools\check_no_test_mode.py dist\FPV-Uhyliant-First-Run
+          if ($LASTEXITCODE -ne 0) { throw 'The test mode is in the package, or the package could not be checked' }
+          $sample = Join-Path $env:RUNNER_TEMP 'trial-sample'
+          New-Item -ItemType Directory -Force $sample | Out-Null
+          Set-Content "$sample\sample.py" "import json`nimport trial_rules"
+          & .\.venv\Scripts\pyinstaller --noconfirm --onedir --name Sample --specpath $sample --workpath "$sample\work" --distpath "$sample\dist" --paths tools/trial_station "$sample\sample.py"
+          if ($LASTEXITCODE -ne 0) { throw 'The sample was not built' }
+          .\.venv\Scripts\python tools\check_no_test_mode.py "$sample\dist\Sample"
+          if ($LASTEXITCODE -ne 1) { throw "The check does not see the test mode where it is: $LASTEXITCODE" }
+          $global:LASTEXITCODE = 0
       - name: The flight map plugin is in the package
         # Without Qt's OpenStreetMap plugin the flight map stays empty (2.0.29 shipped without it).
         shell: pwsh

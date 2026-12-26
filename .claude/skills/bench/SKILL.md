@@ -19,3 +19,19 @@ risky flashing only on his word.
 6. Results: the page «Автоперевірка на дроні» (https://claude.ai/artifact/4X6MEz2bXtT8mkSaL8aQzh; a new group, never over old rows) and
    `docs/notes/testing.md`. Say apart what was measured, what was seen and what was not checked.
 7. Every fault found gets its cause and a line in the plan. A fault in the controls stops the next step.
+
+## The trial station's windows by commands (not a release: it has no such thing)
+
+A trial station X.Y.Z-rcN lets you open, press, scroll and photograph its own windows by itself, also when they are behind others:
+never the owner's mouse or main screen. Build: `gh workflow run trial-build.yml --ref BRANCH -f version=X.Y.Z-rcN`, then the run's artifact.
+
+1. Start it. Its data are its own (`FPV-Uhyliant-Trial` in `LOCALAPPDATA`), its settings (OSD, map, window) too; a clean one for each check =
+   another `$env:LOCALAPPDATA` before the program and the commands alike. The first start opens on the second display, or as a window.
+   Shared: the cameras' passwords in Windows. `cameraSettings` also starts the agent on that camera (its state only, no controls).
+2. `python tools/trial_ctl.py state`, then `items` (`+` may be pressed, `-` may not), `open station:osd`, `press homeThemeToggle`,
+   `wheel hardwareScroll 3`, `escape`, `close devices`, `picture file.png`. A wrong name prints the list; exit code 1 = refused, with the reason.
+3. It refuses, and must: motors on or not known (also a flight whose flight controller tells nothing, and after a flight left so: until its data say «off» or a person starts the trial station again), a button of the mouse held, a button under another window, everything that changes the
+   drone, the camera, passwords, controls or the flight. Refused = the owner does it by hand. Never get it done another way, never widen
+   `tools/trial_station/trial_rules.py` in passing.
+4. Put back what you switched (theme, folded rows, the flight bar) and close what you opened.
+5. `items` and pictures may show addresses, mail, coordinates and names: keep them on this PC, never in the public repository.
