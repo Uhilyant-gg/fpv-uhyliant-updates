@@ -21,7 +21,9 @@ Out of `video.md` verbatim (2026-12-25). Newest first; where two entries disagre
   the nearest motion gets ≥ 3 samples nearer frame after frame, first seen beside the place and not at it, while the
   object stands where it was and its place is quiet; or it is so near that most of the judge's picture changes and
   the place less than that). For 30 frames after it (8× slower while the place is changed, not counted down while
-  something still moves within 2 look widths) a change of the place does not set `left`. The object's own leaving
+  something still moves within 2 look widths) a change of the place does not set `left`. Not armed once the object
+  was seen to leave (`left`): with a 4.5-px object and the camera yawing the ground's misfit «came nearer» too (640
+  city m-small-yaw lost 0 → 83 % without this). The object's own leaving
   moves AT its place first; its parts, a shadow, a shaking camera move beside it but come no nearer. 480 passers (object
   2–12 px, passer 3–8 px, three tones, 0.2–2 px a frame, over it and 1.5 px beside): with the judge the mark is taken
   exactly where it is taken with MOVES 0 (a passer as bright as the object and bigger takes it by its LOOK: the first

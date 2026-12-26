@@ -592,9 +592,7 @@ class ObjectTracker:
         else:
             # (first seen AT the place: the object's own motion, nothing is coming)
             self._coming = [nearest, nearest, 1] if nearest >= n else None
-        came = (
-            self._coming is not None and self._coming[0] - self._coming[1] >= PASSER_COMES and self._coming[2] >= 2
-        )
+        came = self._coming is not None and self._coming[0] - self._coming[1] >= PASSER_COMES and self._coming[2] >= 2
         if came and nearest <= PASSER_NEAR * n:
             self._passer = float(PASSER_FRAMES)
         elif nearest is None or nearest > PASSER_NEAR * n:
