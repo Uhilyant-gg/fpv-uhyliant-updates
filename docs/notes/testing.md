@@ -446,7 +446,7 @@ WITH THE OWNER'S HANDS (12:09–13:16, a free PC for all but the thermal step; A
 - Five quiet minutes on a free PC: 14.7–15.0 fps, no stall. PASS.
 - Sticks, ARM down: all four 989–2012 at the controller, the other channels still, no RXLOSS (605 answers). PASS.
 - Two-way cut of 15 s with motors on, «Тримати» 3 s, twice. Controls as designed both times: commands end after 3–4 s, back 0.5–1 s after the return.
-  The first time faults 6 and 7 below; the second time picture and words came 1–1.5 s after the return. Three disarmed cuts in between: picture within about 1 s.
+  The first time faults 7 and 8 below; the second time picture and words came 1–1.5 s after the return. Three disarmed cuts in between: picture within about 1 s.
 - «Вийти» with motors on, «Тримати» 30 s: the last byte to the controller less than 0.5 s after the flight record's end, then nothing for 12.8 s until the battery
   was out. While recording the same (12.6 s of silence), both files whole with sound. PASS. The moment of the click itself is not logged.
 - The thermal camera without power for 15 min: the camera never restarted. After the first plug-in a picture for seconds, then USB errors; four port starts did not
@@ -459,7 +459,7 @@ FAULTS of the hand steps, none fixed:
    commands then was not measured.
 7. After the first armed cut the picture came about 4 s later than the controls (once in 5 cuts of that hour). The path went LAN ↔ tunnel three times in 0.55 s and no direct
    request for a key frame went out, only the one over SSH. Probable, from the code: `_idr_direct` refuses when its host is not the agent session's host.
-8. After the same cut a false «Дрон не слухає пульт» while the drone obeyed. The bench's own reader was taking the controller's answers from the agent; without it, never seen.
+8. After the same cut a false «Дрон не слухає пульт» while the drone obeyed. The bench's own reader was taking the controller's answers from the agent; in the cuts without it, not seen.
    `TakesJudge` (`rc_readback.py`) takes an old read-back as evidence, so lost controller data and a moved switch could give the same in flight.
 9. The red line outlives the return of the controls by 1–2 s (the owner saw it too).
 10. The Starlink icon was grey for 11 min 40 s while the dish answered. After a return over the tunnel the station asked for a login at the tunnel address with a password
@@ -470,7 +470,7 @@ KNOW BEFORE FLYING: without commands this controller stayed armed at about half 
 the ARM switch no longer reaches the drone, so it cannot stop them either.
 
 NOT CHECKED: a weak link and both cameras on «Авто 1»; the spare recorder's helper killed; the camera's video program killed; the red radio alarm with a thermal
-fault; broadcast; two PCs; Starlink and any remote link.
+fault; the words in the armed exit and restart dialogs; broadcast; two PCs; Starlink and any remote link.
 
 BACKGROUND CONTROL OF THE STATION'S WINDOW (for the test mode of the trial build): a picture of the window and the list of its buttons with their names work
 while the window is behind others. Input does not: «Пізніше» (by place and by element) and «Світла тема», the Escape key and the wheel were
