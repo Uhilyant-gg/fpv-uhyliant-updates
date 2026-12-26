@@ -583,7 +583,7 @@ class CameraPreparation(QObject):
         """The logins at ``host`` for this camera: the station's key only on Uhiles."""
         key_logins = getattr(self._passwords, "key_logins", None)
         if callable(key_logins) and self._key_only(device_id):
-            return list(key_logins())
+            return list(key_logins(device_id))
         return list(self._passwords.logins(host))
 
     def _decide(self, device_id, camera_id):

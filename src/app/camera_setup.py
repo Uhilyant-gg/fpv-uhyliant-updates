@@ -230,9 +230,12 @@ sleep = time.sleep
 
 
 def _login_mark(host, username, secret) -> tuple:
-    """Which login this is (in memory only, like the login itself; the station's key by name)."""
-    if getattr(secret, "pkey", None) is not None:
-        return (host, username, "key")
+    """Which login this is (in memory only, like the login itself). A key by its public part: the station has several
+    (this PC's own, the account's, older ones), and one refused says nothing about the next (trial 2.1.54, 2026-12-26:
+    the PC's key was refused, the account's was then never tried and the camera could not be opened)."""
+    pkey = getattr(secret, "pkey", None)
+    if pkey is not None:
+        return (host, username, "key", pkey.get_base64())
     return (host, username, "password", secret)
 
 

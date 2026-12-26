@@ -416,11 +416,21 @@ class CameraPasswords(QObject):
         """The camera takes the station's key only (Uhiles): no password is ever tried on it."""
         return self._runs_ours(str(device_id or ""))
 
-    def key_logins(self) -> list:
-        """The station's key as the only login ([] without it)."""
+    def _listed(self, device_id) -> bool:
+        """This camera holds the group's station lists, so it knows this PC by its own key."""
+        items = getattr(self._devices, "items", None) or []
+        item = next((x for x in items if x.get("id") == device_id), {}) if device_id else {}
+        prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
+        return (prepared.get("peers") or {}).get("state") in ("ok", "same")
+
+    def key_logins(self, device_id="") -> list:
+        """The station's keys as the only logins ([] without them), the one this camera is known to take first: each
+        refused one costs the single-core camera a whole SSH handshake. This PC's own key goes first only on a camera
+        with station lists (it may have dropped the account's); any other knows the account's."""
         key = self._key()
         own = self.pc_key.login() if self.pc_key is not None else None
-        return ([("root", own)] if own else []) + ([("root", key)] if key else []) + self._old_logins()
+        order = [own, key] if self._listed(device_id) else [key, own]
+        return [("root", k) for k in order if k] + self._old_logins()
 
     def _old_logins(self) -> list:
         old = getattr(self.ssh_key, "old_logins", None)
@@ -432,7 +442,7 @@ class CameraPasswords(QObject):
         Uhiles to Uhiles keeps its keys): the station's key only."""
         device_id = str(device_id or "")
         if key_only:
-            return self.key_logins()
+            return self.key_logins(device_id)
         out = self.own(device_id)
         return self._with_key(device_id, out + [tuple(x) for x in self._fallback() if tuple(x) not in out])
 
@@ -445,7 +455,7 @@ class CameraPasswords(QObject):
         single-core camera a whole SSH handshake). Other cameras: their passwords, the key last."""
         key = self._key()
         if self._runs_ours(device_id):
-            return self.key_logins()
+            return self.key_logins(device_id)
         return [*out, *([("root", key)] if key else []), *self._old_logins()]
 
     def has_own(self, device_id) -> bool:
@@ -456,9 +466,7 @@ class CameraPasswords(QObject):
         device_id = self.device_for(host)
         if self._runs_ours(device_id):
             # a camera that holds station lists knows this PC by its own key (it may have dropped the account's)
-            item = next((x for x in getattr(self._devices, "items", None) or [] if x.get("id") == device_id), {})
-            listed = (((item.get("openipcIdentity") or {}).get("prepared") or {}).get("peers") or {}).get("state")
-            own = self.pc_key.login() if self.pc_key is not None and listed in ("ok", "same") else None
+            own = self.pc_key.login() if self.pc_key is not None and self._listed(device_id) else None
             key = own or self._key()
             return ("root", key) if key else None
         own = self.own(device_id)

@@ -344,6 +344,11 @@ def test_the_station_key_comes_first_only_for_a_camera_with_our_firmware():
     blob = lambda login: login.pkey.get_base64()  # noqa: E731
     assert isinstance(own, station_ssh_key.KeyLogin) and blob(own) != blob(account)
     assert blob(own) == station_ssh_key.key_blob(runtime.pc_key.public_line())
+    order = lambda: [blob(login) for _, login in runtime.logins(HOST)]  # noqa: E731
+    assert order() == [blob(own), blob(account)], "station lists: this PC's own key first, the account's after it"
+    assert [blob(x) for _, x in runtime.refind_logins("c1", key_only=True)] == order()
+    del runtime._devices.items[0]["openipcIdentity"]["prepared"]["peers"]
+    assert order() == [blob(account), blob(own)], "a camera without station lists knows only the account's key"
     runtime.pc_key = None
     runtime.ssh_key = None
     assert runtime.logins(HOST) == [] and runtime.first_login(HOST) is None, "no key: nothing tried at all"
@@ -424,6 +429,71 @@ def test_a_password_just_put_on_the_camera_is_tried_at_once_despite_its_earlier_
     camera = Camera()
     runtime, vault, _ = make(camera)
     assert runtime.ensure_now("c1", HOST) and forgotten == [(HOST, "root", gens(vault)[-1])]
+
+
+def test_one_refused_station_key_does_not_stop_the_next_one(monkeypatch, tmp_path):
+    """Trial 2.1.54 on the owner's camera, 2026-12-26: the PC's own key was refused, the pause then counted for EVERY key,
+    the account's was never tried: «Камера не відповідає на своїй адресі» and no flight, with the camera on."""
+    import paramiko
+    import station_ssh_key
+
+    tried = []
+
+    class Client:
+        def __init__(self):
+            self.keys = paramiko.HostKeys()
+
+        def get_host_keys(self):
+            return self.keys
+
+        def set_missing_host_key_policy(self, policy):
+            pass
+
+        def connect(self, host, pkey=None, **_):
+            tried.append(pkey.get_base64())
+            if pkey.get_base64() != taken:
+                raise paramiko.AuthenticationException()
+
+        def save_host_keys(self, path):
+            pass
+
+        def get_transport(self):
+            return None
+
+        def close(self):
+            pass
+
+    class KeyStore:
+        available = True
+
+        def __init__(self):
+            self.data = {}
+
+        def get(self, key):
+            return self.data.get(key)
+
+        def put(self, key, value):
+            self.data[key] = bytes(value)
+
+    store = KeyStore()
+    pc = station_ssh_key.StationSshKey(store, station_ssh_key.PC_KEY_NAME).login()
+    account = station_ssh_key.StationSshKey(store).login()
+    taken = account.pkey.get_base64()
+    monkeypatch.setattr(paramiko, "SSHClient", Client)
+    monkeypatch.setattr(camera_setup, "HOST_PINS", None)
+    monkeypatch.setattr(camera_setup, "sleep", lambda _s: None)
+    monkeypatch.setattr(camera_setup.camera_pace, "needs_look", lambda _host: False)
+
+    def login():
+        return camera_setup.with_camera(
+            HOST,
+            [("root", pc), ("root", account)],
+            lambda h, u, p: camera_setup.CameraShell(h, u, p, tmp_path / "known"),
+            lambda _session: {"state": "done"},
+        )
+
+    assert login()["state"] == "done" and tried == [pc.pkey.get_base64(), taken]
+    assert login()["state"] == "done" and tried[2:] == [taken], "the refused key itself keeps its pause"
 
 
 def test_the_cameras_cloud_pass_is_kept_with_its_password_and_goes_to_every_pc_of_the_account():
