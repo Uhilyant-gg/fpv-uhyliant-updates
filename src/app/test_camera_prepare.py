@@ -366,7 +366,7 @@ def test_a_uhiles_camera_is_logged_into_with_the_station_key_only_even_while_its
         def key_only(self, did):
             return self.ours
 
-        def key_logins(self):
+        def key_logins(self, device_id=""):
             return [("root", "KEY")]
 
         def logins(self, host):

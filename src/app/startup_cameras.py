@@ -454,11 +454,12 @@ def build(rt):
     from starlink_runtime import StarlinkRuntime
 
     def dish_shell(host):
-        login = camera_passwords.first_login(host)
-        if login is None:  # our firmware without the station's key: no password is ever tried there
+        logins = camera_passwords.shell_logins(host)
+        if not logins:  # our firmware without the station's key: no password is ever tried there
             raise camera_setup.SetupError('no-access')
-        username, password = login
-        return camera_setup.CameraShell(host, username, password, ACCOUNT_DATA / 'camera_known_hosts')
+        (username, password), *others = logins
+        known = ACCOUNT_DATA / 'camera_known_hosts'
+        return camera_setup.CameraShell(host, username, password, known, other_logins=others)
 
     from starlink_runtime import open_direct
 

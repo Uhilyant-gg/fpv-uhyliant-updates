@@ -1,6 +1,8 @@
 """A hidden password of its own for every camera (owner 2026-12-21): set on the ground, never locking the station out."""
 
 import json
+import threading
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QCoreApplication
@@ -344,6 +346,11 @@ def test_the_station_key_comes_first_only_for_a_camera_with_our_firmware():
     blob = lambda login: login.pkey.get_base64()  # noqa: E731
     assert isinstance(own, station_ssh_key.KeyLogin) and blob(own) != blob(account)
     assert blob(own) == station_ssh_key.key_blob(runtime.pc_key.public_line())
+    order = lambda: [blob(login) for _, login in runtime.logins(HOST)]  # noqa: E731
+    assert order() == [blob(own), blob(account)], "station lists: this PC's own key first, the account's after it"
+    assert [blob(x) for _, x in runtime.refind_logins("c1", key_only=True)] == order()
+    del runtime._devices.items[0]["openipcIdentity"]["prepared"]["peers"]
+    assert order() == [blob(account), blob(own)], "a camera without station lists knows only the account's key"
     runtime.pc_key = None
     runtime.ssh_key = None
     assert runtime.logins(HOST) == [] and runtime.first_login(HOST) is None, "no key: nothing tried at all"
@@ -424,6 +431,137 @@ def test_a_password_just_put_on_the_camera_is_tried_at_once_despite_its_earlier_
     camera = Camera()
     runtime, vault, _ = make(camera)
     assert runtime.ensure_now("c1", HOST) and forgotten == [(HOST, "root", gens(vault)[-1])]
+
+
+def test_one_refused_station_key_does_not_stop_the_next_one(monkeypatch, tmp_path):
+    """Trial 2.1.54 on the owner's camera, 2026-12-26: the PC's own key was refused, the pause then counted for EVERY key,
+    the account's was never tried: «Камера не відповідає на своїй адресі» and no flight, with the camera on."""
+    import paramiko
+    import station_ssh_key
+
+    tried = []
+
+    class Client:
+        def __init__(self):
+            self.keys = paramiko.HostKeys()
+
+        def get_host_keys(self):
+            return self.keys
+
+        def set_missing_host_key_policy(self, policy):
+            pass
+
+        def connect(self, host, pkey=None, **_):
+            tried.append(pkey.get_base64() if pkey is not None else "password")
+            if tried[-1] != taken:
+                raise paramiko.AuthenticationException()
+
+        def save_host_keys(self, path):
+            pass
+
+        def get_transport(self):
+            return None
+
+        def close(self):
+            pass
+
+    class KeyStore:
+        available = True
+
+        def __init__(self):
+            self.data = {}
+
+        def get(self, key):
+            return self.data.get(key)
+
+        def put(self, key, value):
+            self.data[key] = bytes(value)
+
+    store = KeyStore()
+    pc = station_ssh_key.StationSshKey(store, station_ssh_key.PC_KEY_NAME).login()
+    account = station_ssh_key.StationSshKey(store).login()
+    taken = account.pkey.get_base64()
+    monkeypatch.setattr(paramiko, "SSHClient", Client)
+    monkeypatch.setattr(camera_setup, "HOST_PINS", None)
+    monkeypatch.setattr(camera_setup, "sleep", lambda _s: None)
+    monkeypatch.setattr(camera_setup.camera_pace, "needs_look", lambda _host: False)
+
+    def login():
+        return camera_setup.with_camera(
+            HOST,
+            [("root", pc), ("root", account)],
+            lambda h, u, p: camera_setup.CameraShell(h, u, p, tmp_path / "known"),
+            lambda _session: {"state": "done"},
+        )
+
+    assert login()["state"] == "done" and tried == [pc.pkey.get_base64(), taken]
+    assert login()["state"] == "done" and tried[2:] == [taken], "the refused key itself keeps its pause"
+    # The key the camera took is offered first from now on, also when the refused one's pause is over.
+    camera_setup._refused.clear()
+    assert login()["state"] == "done" and tried[3:] == [taken]
+    runtime, _vault, _ = make(Camera())
+    runtime.pc_key = SimpleNamespace(login=lambda: pc)
+    runtime.ssh_key = SimpleNamespace(login=lambda: account)
+    runtime._devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True, "peers": {"state": "ok"}}}
+    assert runtime.first_login(HOST)[1] is account, "a login with one try uses the key that worked"
+    camera_setup.forget_refusals()
+    assert runtime.first_login(HOST)[1] is pc
+
+    # The tools that open one shell (the controls among them) go on to the next key by themselves.
+    (user, secret), *others = runtime.shell_logins(HOST)
+    assert secret is pc
+    before = len(tried)
+    with camera_setup.CameraShell(HOST, user, secret, tmp_path / "known", other_logins=others) as opened:
+        assert opened.password is account
+    assert tried[before:] == [pc.pkey.get_base64(), taken]
+
+    # In a worker thread many old keys do not add up to a long wait (review: ten keys were 55 s), and another
+    # round after them still waits its turn.
+    waits = []
+    monkeypatch.setattr(camera_setup, "sleep", waits.append)
+    keys = [station_ssh_key.StationSshKey(KeyStore()).login() for _ in range(9)]
+
+    def rounds():
+        for _ in range(2):
+            camera_setup.with_camera(
+                HOST,
+                [("root", k) for k in (keys if _ == 0 else [pc])],
+                lambda h, u, p: camera_setup.CameraShell(h, u, p, tmp_path / "known"),
+                lambda _session: {"state": "done"},
+            )
+            if _ == 0:
+                assert waits == []
+
+    failures = []
+
+    def guarded():
+        try:
+            rounds()
+        except AssertionError as error:
+            failures.append(error)
+
+    camera_setup.forget_refusals()  # the refused key's own pause from the step above is not what is measured here
+    before = len(tried)
+    thread = threading.Thread(target=guarded)
+    thread.start()
+    thread.join(20)
+    assert not failures and len(tried) - before == 10 and len(waits) == 1 and waits[0] <= 1.0
+
+    # The inspector's own loop is such a round too; passwords after a refused key wait their turn as before.
+    import camera_inspect
+
+    def shell(h, u, p):
+        return camera_setup.CameraShell(h, u, p, tmp_path / "known")
+
+    for logins, expected in ([("root", k) for k in keys], 0), ([("root", pc), ("root", "aaa"), ("root", "bbb")], 2):
+        camera_setup.forget_refusals()
+        waits.clear()
+        before = len(tried)
+        pool = camera_inspect.InspectorPool(lambda _host, logins=logins: logins, shell)
+        thread = threading.Thread(target=pool.inspect, args=(HOST,))
+        thread.start()
+        thread.join(20)
+        assert len(tried) - before == len(logins) and len(waits) == expected, waits
 
 
 def test_the_cameras_cloud_pass_is_kept_with_its_password_and_goes_to_every_pc_of_the_account():
