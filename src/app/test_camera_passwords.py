@@ -1,6 +1,8 @@
 """A hidden password of its own for every camera (owner 2026-12-21): set on the ground, never locking the station out."""
 
 import json
+import threading
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QCoreApplication
@@ -494,6 +496,47 @@ def test_one_refused_station_key_does_not_stop_the_next_one(monkeypatch, tmp_pat
 
     assert login()["state"] == "done" and tried == [pc.pkey.get_base64(), taken]
     assert login()["state"] == "done" and tried[2:] == [taken], "the refused key itself keeps its pause"
+    # The key the camera took is offered first from now on, also when the refused one's pause is over.
+    camera_setup._refused.clear()
+    assert login()["state"] == "done" and tried[3:] == [taken]
+    runtime, _vault, _ = make(Camera())
+    runtime.pc_key = SimpleNamespace(login=lambda: pc)
+    runtime.ssh_key = SimpleNamespace(login=lambda: account)
+    runtime._devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True, "peers": {"state": "ok"}}}
+    assert runtime.first_login(HOST)[1] is account, "a login with one try uses the key that worked"
+    camera_setup.forget_refusals()
+    assert runtime.first_login(HOST)[1] is pc
+
+    # In a worker thread many old keys do not add up to a long wait (review: ten keys were 55 s), and another
+    # round after them still waits its turn.
+    waits = []
+    monkeypatch.setattr(camera_setup, "sleep", waits.append)
+    keys = [station_ssh_key.StationSshKey(KeyStore()).login() for _ in range(9)]
+
+    def rounds():
+        for _ in range(2):
+            camera_setup.with_camera(
+                HOST,
+                [("root", k) for k in (keys if _ == 0 else [pc])],
+                lambda h, u, p: camera_setup.CameraShell(h, u, p, tmp_path / "known"),
+                lambda _session: {"state": "done"},
+            )
+            if _ == 0:
+                assert waits == []
+
+    failures = []
+
+    def guarded():
+        try:
+            rounds()
+        except AssertionError as error:
+            failures.append(error)
+
+    before = len(tried)
+    thread = threading.Thread(target=guarded)
+    thread.start()
+    thread.join(20)
+    assert not failures and len(tried) - before == 10 and len(waits) == 1 and waits[0] <= 1.0
 
 
 def test_the_cameras_cloud_pass_is_kept_with_its_password_and_goes_to_every_pc_of_the_account():

@@ -466,9 +466,7 @@ class CameraPasswords(QObject):
         device_id = self.device_for(host)
         if self._runs_ours(device_id):
             # a camera that holds station lists knows this PC by its own key (it may have dropped the account's)
-            own = self.pc_key.login() if self.pc_key is not None and self._listed(device_id) else None
-            key = own or self._key()
-            return ("root", key) if key else None
+            return next(iter(camera_setup.key_taken_first(host, self.key_logins(device_id))), None)
         own = self.own(device_id)
         if own:
             return own[0]
