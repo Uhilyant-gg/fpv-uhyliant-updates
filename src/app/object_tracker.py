@@ -98,6 +98,7 @@ BORN_FRAMES = 2
 BORN_ZONE = 3.0
 ALIEN_NOW = 0
 BORN_GONE = 1.0
+BORN_STAYS = 0.65
 BORN_NEXT = 2.0
 BORN_MANY = 400
 CARRY_ALL = 1
@@ -574,6 +575,8 @@ class ObjectTracker:
         self._over = (0.0, 0.0)  # how the ground went since (pixels of the frame)
         self._empty = 0  # frames in a row the place of the click was seen empty of it
         self._rode = RODE + 1  # frames since it was last put where its motion is
+        self._held = 0  # sure frames its look has stood on the ground by itself, not put where its motion is
+        self._held_at = (0.0, 0.0)
         self._owned = 0  # frames since its own motion was last seen
         self._blob = self._origin = self._tail = None
         self._anew = True
@@ -822,6 +825,15 @@ class ObjectTracker:
             self._owned += 1
             if self._owned > RODE:
                 self._owns = None
+        if self.left and self._held > RODE:
+            # its look has stood on the ground by itself for a while, sure, and no motion carried it: it stands. Whether
+            # it stopped, or never left (a passer covered it and walked on), it is judged anew as at the click: the way
+            # it — or that passer — came by is no longer its own, the next one walking the same path is a stranger
+            mv.fresh, mv.left, mv.left_before = True, False, False
+            self._anew = True
+            self._owns = None
+            self._held = 0
+            return
         own = mine & (np.hypot(dx, dy) >= math.hypot(bx, by) - per)  # (never back onto where it was)
         if own.any():
             v = m[ys[own], xs[own]]
@@ -847,9 +859,21 @@ class ObjectTracker:
                 self._tail = (tx + f * (peak[0] - tx), ty + f * (peak[1] - ty))
         ox, oy = self._origin
         away = math.hypot(self._blob[0] - ox, self._blob[1] - oy) >= max(MOVED_MIN, MOVED_SIZE * self.size) * per
-        if away and peak is not None and gone >= BORN_GONE:
+        stays = away and peak is not None and gone >= BORN_GONE and not self.left and mv.still_there() >= BORN_STAYS
+        if stays:
+            # the motion goes, and what was clicked is still at its place: it has not left it yet — or the first
+            # picture had another thing touching the object (a passer right beside it at the click), and that one
+            # walked off: once the motion is clear of the place, it is a stranger's
+            self._empty = 0
+            clear = (1.5 * self.size * self.scale + BORN_REACH) * per
+            if math.hypot(self._blob[0] - ox, self._blob[1] - oy) >= clear:
+                self._strangers = BORN_ALONE
+                self._origin = None
+        elif away and peak is not None and gone >= BORN_GONE:
             self._empty += 1
             if self._empty >= BORN_FRAMES:
+                if not self.left:
+                    self._held = 0
                 mv.left = True
         elif not self.left:
             self._empty = 0
@@ -966,6 +990,13 @@ class ObjectTracker:
                 or math.hypot(x - self._born[0], y - self._born[1]) > (0.5 * self.size * self.scale + BORN_REACH) * k
             )
         )
+        at = (x - self._over[0], y - self._over[1])  # (over the ground)
+        if self.carried or went or self._held == 0:
+            self._held, self._held_at = (0 if self.carried or went else 1), at
+        elif math.hypot(at[0] - self._held_at[0], at[1] - self._held_at[1]) > STANDS_WAY * k:
+            self._held, self._held_at = 1, at  # (it goes)
+        elif best >= GOOD:
+            self._held += 1
         if self.carried:
             x, y = self._born
             self._rode = 0
