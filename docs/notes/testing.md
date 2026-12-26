@@ -498,9 +498,9 @@ A. REPAIRED afterwards. After the camera's update a false «Камера не в
    and Waybeam starts about 15 s after the camera boots. Now, not yet seen on the drone: asked again
    until the camera is 60 s old (12 s when it has been up longer), and the button and the result say «-rc2».
 B. Two stops of the screen of about 1 s (18:26:33, 18:29:33) on a calm PC. Cause not found.
-C. Each `picture` of the test mode stops the screen for 0.4–0.8 s and again for about 1.1 s (`grabWindow`): three pictures, three stall reports; six windows without, none.
-D. `escape` answers «ok» but leaves the hotkeys, station settings, OSD settings and flights windows open; `close NAME` works. A person's Esc key was not checked.
-E. After the radio was in use the test mode stays shut for the rest of that flight although the controller says disarmed. Safe, but inconvenient.
+C. Each `picture` of the test mode stops the screen for 0.4–0.8 s and again for about 1.1 s (`grabWindow`): three pictures, three stall reports; six windows without, none. REPAIRED: the window's next frame is taken and the PNG is made in another thread; Qt 6.8.3 on the second display: no pause over 25 ms (before ~600 and ~1000 ms). Not checked with live video on the drone.
+D. `escape` answers «ok» but leaves the hotkeys, station settings, OSD settings and flights windows open; `close NAME` works. A person's Esc key was not checked. REPAIRED: the key did nothing while the station was not the active program; now the window is closed as the key does, and «не закрилося» is said when it stays. A person's Esc in the active station closes all four (checked): no fault of the station.
+E. After the radio was in use the test mode stays shut for the rest of that flight although the controller says disarmed. Safe, but inconvenient. LEFT SHUT ON PURPOSE: the radio may start the motors at any moment and data are up to 3 s old. The refusal and `state` («why») now say so; it returns when the control is switched off or the flight is left.
 Small: the update's button and result say «2.1.54» without «rc2»; opening «Дані» of the settings stopped the screen for 0.37 s, «Польоти» for 0.35 s.
 
 Not a fault: full stick moves opened Betaflight's own menu in the OSD (flag CMS, no ARM while it is open; gone after power off).

@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 import trial_ctl
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QTimer
 from PySide6.QtNetwork import QHostAddress
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -239,6 +239,70 @@ def test_a_silent_connection_is_closed_and_a_slow_reader_gets_the_whole_picture(
     assert base64.b64decode(json.loads(beside(slowly))["png"]) == PICTURE
 
 
+class Slow(Driver):
+    """Answers later, as a picture does."""
+
+    def __init__(self, work=None, after_ms=0):
+        super().__init__()
+        self.work, self.after_ms, self.threads = work, after_ms, []
+
+    def picture(self):
+        later = trial_driver.Later()
+        self.kept = later
+
+        def made():
+            self.threads.append(threading.current_thread())
+            return self.work()
+
+        QTimer.singleShot(self.after_ms, lambda: later.ready.emit(made))
+        return later
+
+
+def test_what_takes_long_is_made_beside_the_screen_and_the_client_waits_for_it(server, monkeypatch):
+    monkeypatch.setattr(trial_server, "PATIENCE_MS", 300)
+
+    def work():
+        time.sleep(0.6)  # longer than a silent client is waited for
+        return {"png": "x" * 3_000_000}
+
+    server._driver = Slow(work, after_ms=500)
+    ticks = []
+    beat = QTimer()
+    beat.timeout.connect(lambda: ticks.append(time.monotonic()))
+    beat.start(10)
+    answer = json.loads(raw(server, line(secret=mark(server)["secret"], do="picture")))
+    assert answer == {"ok": True, "png": "x" * 3_000_000}
+    assert server._driver.threads[0] is not threading.main_thread()
+    assert len(ticks) > 20, "the screen's thread went on"
+
+
+def test_a_later_answer_may_be_a_refusal_or_a_fault(server, capsys):
+    def refuse():
+        raise trial_driver.Refused("не вийшло")
+
+    server._driver = Slow(refuse)
+    assert json.loads(raw(server, line(secret=mark(server)["secret"], do="picture"))) == {
+        "ok": False,
+        "why": "не вийшло",
+    }
+    server._driver = Slow(lambda: 1 / 0)
+    assert "ZeroDivisionError" in json.loads(raw(server, line(secret=mark(server)["secret"], do="picture")))["why"]
+
+
+def test_a_client_that_went_away_before_its_answer_harms_nothing(server):
+    server._driver = Slow(lambda: {"png": "x"}, after_ms=400)
+
+    def leave():
+        with socket.create_connection(("127.0.0.1", mark(server)["port"]), timeout=15) as s:
+            s.sendall(line(secret=mark(server)["secret"], do="picture"))
+            time.sleep(0.1)
+
+    beside(leave)
+    beside(lambda: time.sleep(0.8))
+    assert server._driver.threads and not server._sockets
+    assert json.loads(raw(server, line(secret=mark(server)["secret"], do="state")))["ok"]
+
+
 def test_too_many_connections_are_closed(server):
     def many():
         port = mark(server)["port"]
@@ -444,3 +508,59 @@ def test_the_first_start_leaves_the_main_display_alone(monkeypatch, tmp_path, na
     assert (first["mode"], first["screen"]) == expected
     window_memory.write(path, {"mode": "full", "screen": "A"})  # chosen since then
     assert restore(None, path)["mode"] == "full"
+
+
+# --- the picture of a real window -----------------------------------------------------------------------------------
+REAL_WINDOW = """
+import base64, os, sys, time
+import trial_driver as td
+from PySide6.QtCore import QByteArray
+from PySide6.QtGui import QGuiApplication, QImage
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow  # noqa: F401 - the window is one
+
+app, engine = QGuiApplication([]), QQmlApplicationEngine()
+engine.loadData(b'''import QtQuick
+import QtQuick.Controls
+ApplicationWindow { width: 1600; height: 900; visible: true; color: "#203040"
+    Rectangle { width: 90; height: 90; color: "lime"; NumberAnimation on x { to: 900; loops: -1; duration: 900 } } }''')
+root = engine.rootObjects()[0]
+
+def turn(until, seconds):
+    end = time.monotonic() + seconds
+    while not until() and time.monotonic() < end:
+        app.processEvents()
+
+turn(lambda: False, 0.5)
+td.Driver.qml = lambda self, text: '["", false, null]' if text == td.FLIGHT_NOW else False
+driver, freed = td.Driver(root), []
+
+def picture(wait):
+    td.FRAME_MS, got = wait, []
+    later = driver.picture()
+    list(driver._frames.values())[-1].destroyed.connect(lambda: freed.append(1))
+    later.ready.connect(got.append)
+    turn(lambda: got, 10)
+    later.deleteLater()
+    return got[0]
+
+image = QImage.fromData(QByteArray(base64.b64decode(picture(5000)()["png"])))
+late = 0
+for number in range(120):
+    late += picture(number % 24).__name__ == "refused"
+turn(lambda: len(freed) == 121, 10)
+print(image.width(), image.height(), late > 0, len(driver._frames), len(freed), flush=True)
+os._exit(0)
+"""
+
+
+def test_a_late_frame_does_not_take_the_station_down_and_the_size_is_the_displays_own():
+    """Qt draws in a thread of its own there: a frame let go while it was being drawn ended the whole program."""
+    env = os.environ | {
+        "QT_QPA_PLATFORM": "offscreen",
+        "QSG_RENDER_LOOP": "threaded",
+        "QT_SCALE_FACTOR": "1.5",
+        "PYTHONPATH": os.pathsep.join([str(ROOT / "tools" / "trial_station"), str(ROOT / "src" / "app")]),
+    }
+    done = subprocess.run([sys.executable, "-c", REAL_WINDOW], env=env, capture_output=True, text=True, timeout=90)
+    assert done.stdout.split() == ["2400", "1350", "True", "0", "121"], (done.returncode, done.stderr[-2000:])
