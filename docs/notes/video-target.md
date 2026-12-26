@@ -2,6 +2,38 @@
 
 Out of `video.md` verbatim (2026-12-25). Newest first; where two entries disagree, the newer one counts.
 
+- «СУПРОВІД»: A WALKER AND A SMALL OBJECT — WHAT MOVES OVER THE GROUND IS THE JUDGE (2026-12-26, same PR as the entry
+  below, for 2.1.54; NOT released, NOT verified on the drone or the station's live video). WHY: a small object's look
+  is mostly the ground around it, and ground looks like other ground: the look stayed behind or jumped to a neighbour
+  (bench at the camera's own 1280 px: walker 58 %, 9-px car 51 %).
+  HOW (object_tracker.Moves; no setting, no button): the picture around the object now against the same ground some
+  frames ago and twice as many (laid on by the ground's known motion, fitted ±2 samples; a sample «changed» only
+  outside what its 3×3 neighbours were). A JUDGE ONLY, never added to the look's scores: (1) among places that look
+  alike the one that moves is the object (`alone`), rivals of a moving object are only moving places; (2) «went»: the
+  look at the click is looked for among moving places, and it overrules the look now ONLY when that look is in doubt
+  (unsure, not distinct, or just jumped) and the moving place is where the object should be, or when the look STANDS
+  on the ground 4 frames on a place that no more looks like the click — a sure look that itself travels is never
+  overruled (the edge of a mid-size object moves too: without this guard 640-px scenes fell 52 → 33 %); it needs proof
+  that the object LEFT the place of the click (`left`); (3) PAUSE: up to 3 unsure frames do not restart the «went away»
+  count once it was seen to leave. `MOVES = 0` = the first part's behaviour exactly.
+  «MOVES» ONLY ABOVE WHAT CHANGES OVER 85 % OF THE PICTURE (MOVES_AROUND): with the median a roll over a city (ground
+  not laid onto itself) passed for motion on a STILL scene (65 → 11 %) and mid objects lost (91 → 81 %); the price is no
+  gain for mid-size objects (median variant had m-mid-roll 77 → 99 %, m-mid-follow 39 → 71 %): not taken, still ground first.
+  BENCH (`--width 1280`: scenes at the camera's own size; new kinds m-person, m-person-vibe, m-person-near; before =
+  MOVES 0): 1280 moving 53 → 59 % on the object, lost 8 → 6 % (walker 58 → 86, small 51 → 76, small-shake 16 → 38 with
+  lost 0 → 9, person-near 46 → 55, person-vibe 34 → 41, person 31 → 31); 640 moving 52 → 53 %, lost 7 → 4 % (walker
+  27 → 46); still scenes 640 and 1280 and the 9 real segments: the same to the digit (88 %, 91 %, 91 %/1 %). No kind
+  worse; two single scenes mixed (city m-hide on 33 → 28 but lost 57 → 0; FPV m-small-shake 1280 lost 0 → 35).
+  COST: real clips, quiet dev PC, median 2.9 → 3.8 ms a frame (the 25 shifts of the ground's fit, three compares a
+  frame); cheaper variants changed results or were slower, not taken. NOT measured on a weak laptop.
+  PHYSICAL LIMIT (not a tuning matter): under ~6 px of the frame's OWN pixels (4.5 px: 7 % before and after) the look
+  is ground and its motion is not above noise and misfit. A figure 9×2.5 px walking 0.26 px a frame (40 m away in a
+  1280-px frame): 31 %, «left» cannot be proven in time; a looser threshold broke the real clips. From ~9 px and a
+  motion seen within a few frames: 76–86 %. A 1920-px camera stream gives 1.5× the pixels: expect the limit farther.
+  WEAK STILL: m-person far, small + shake/yaw (38–42 %), camo (10 %), mid object with the camera following + vibration
+  (39 %), city crossing (zebra) under a small car.
+  TEST DAY adds: click a walking person from ~20 m and from ~40 m, and a small far car: the frame goes with them and
+  does not stay on the ground or jump to a look-alike; roll the drone over still ground with a mark on it: it holds.
 - «СУПРОВІД ОБ’ЄКТА» = THE TARGET FUNCTION FOLLOWS MOVING OBJECTS (owner 2026-12-25: new name for «Захват цілі», «має
   вести рухомі об’єкти»; for 2.1.54; NOT released, NOT verified on the drone or on the station's live video). RENAME: every
   user-visible «Захват цілі» / «захват» / «ціль» of the function → «Супровід об’єкта» / «супровід» / «об’єкт» (tile and

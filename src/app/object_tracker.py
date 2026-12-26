@@ -283,10 +283,12 @@ class Moves:
         if keep.sum() < 0.3 * keep.size:  # the object fills the picture: no ground to lay onto itself
             return None
         best = None
+        gap = np.empty(part.shape, dtype=np.float32)  # (one buffer for every shift tried: this loop is the cost)
         for sy in range(-MOVES_FIT, MOVES_FIT + 1):
             for sx in range(-MOVES_FIT, MOVES_FIT + 1):
-                there = big[ya + r + sy : yb + r + sy : 2, xa + r + sx : xb + r + sx : 2]
-                cost = float((np.abs(part - there) * keep).sum())
+                np.subtract(part, big[ya + r + sy : yb + r + sy : 2, xa + r + sx : xb + r + sx : 2], out=gap)
+                np.abs(gap, out=gap)
+                cost = float(np.vdot(gap, keep))
                 cost *= 1.0 + 0.01 * (abs(sx) + abs(sy))
                 if best is None or cost < best[0]:
                     best = (cost, sx, sy)

@@ -552,7 +552,7 @@ def test_shift_u_swaps_camera_2_and_the_capture_follows_the_big_view():
     assert "video: w.setupMode ? setupPicture : (w.bigWindow ? w.bigWindow.videoItem : videoOut)" in main
     assert "pickEnabled: root.pickAllowed && root.shownAsMain && !root.fullscreen" in window
     assert "onPicked: function(fx, fy) { root.picked(fx, fy) }" in window and "cameraZone.click(fx, fy);" in main
-    assert "function showCaptureHint(text)" in notes and "Ціль відпущено" in main
+    assert "function showCaptureHint(text)" in notes and "Об’єкт відпущено" in main
     assert "лише на основному відео" not in notes + main
 
 
