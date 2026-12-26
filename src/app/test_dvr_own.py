@@ -10,6 +10,7 @@ from pathlib import Path
 
 import av
 import numpy as np
+import psutil
 import pytest
 from PySide6.QtCore import QCoreApplication, QSettings, QSize
 from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat
@@ -180,7 +181,9 @@ def test_a_hard_kill_loses_two_seconds_at_most_and_the_next_start_finishes_the_f
             assert begun and child.poll() is None, errors.read_text(errors="replace")
             time.sleep(seconds)
         finally:
-            child.kill()  # TerminateProcess / SIGKILL: nothing is closed
+            # TerminateProcess / SIGKILL of the station and of its recorder, as a power cut: nothing is closed.
+            for process in [*psutil.Process(child.pid).children(recursive=True), child]:
+                process.kill()
             child.wait()
     rows = [line.split() for line in log.read_text().splitlines() if len(line.split()) == 2]
     taken = [(int(n) % 1024, int(at)) for n, at in rows]

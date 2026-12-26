@@ -1,4 +1,4 @@
-"""The spare recorder's own process (started by dvr_spare as ``FPV-Uhyliant.exe --recorder-helper``).
+"""The recorder's own process (started by dvr_spare and dvr_first as ``FPV-Uhyliant.exe --recorder-helper``).
 
 It encodes the pictures the station sends and writes the file. An encoder that crashes or hangs here takes down only
 this process: the station, its video and the controls do not notice. No Qt, no window, no settings, no network.
@@ -7,7 +7,8 @@ The station's end of the pipe is its life: when the station exits, crashes or is
 proper end and the process goes. An encoder that hangs cannot keep it alive either: a guard outside Python (faulthandler)
 ends the process when one step takes longer than HANG_S.
 
-In: HEAD + body for each message: C (json: the file, the options, the encoders not to try), P (a picture: PICTURE, then
+In: HEAD + body for each message: T (json: find the encoder for this picture size, before a record), C (json: the file, the
+options, the encoders not to try; with ``known`` = the first recorder: the graphics card first, each tried), P (a picture: PICTURE, then
 its planes), S (48 kHz mono 16-bit sound), E (the end). Out: a line of json for each thing the station must know.
 """
 
@@ -50,22 +51,67 @@ def crash_quietly():
         ctypes.WinDLL("kernel32").SetErrorMode(0x0001 | 0x0002 | 0x8000)
 
 
+def lower_this_thread(platform=None, kernel=None):
+    """The encoding thread stays behind the station's threads also when the process has the station's class
+    (dvr_first): a class «above normal» with a thread «below normal» = after the flight, before other programs. In the
+    ordinary class it stays as it is: lowered there, it came after every program, and on a full PC it never ran."""
+    if (platform or sys.platform) != "win32":
+        return
+    if kernel is None:
+        import ctypes
+
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetCurrentThread.restype = kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        kernel.GetPriorityClass.argtypes = [ctypes.c_void_p]
+    if kernel.GetPriorityClass(kernel.GetCurrentProcess()) in (0x8000, 0x80):  # above normal, high
+        kernel.SetThreadPriority(kernel.GetCurrentThread(), -1)
+
+
 class Helper:
     def __init__(self, source, out, guard):
         self._source, self._out, self._guard = source, out, guard
         self._picker = self  # record_writer asks it for the encoders
         self._options, self._disk, self._names = {}, None, []
+        self._tried = None  # own_encoder.Picker: this process finds its encoder by trial (the first recorder)
         self.encoder = ""
         self.packets = 0
 
     # --- what record_writer.Writer asks of its owner ---
-    def names(self, *_):
-        for name in self._names:
-            self.say(encoder=name)  # said before it is opened: the station knows which one took the process down
-            yield name
+    def names(self, *what):
+        given = set()
+        for source in (self._tried.names(*what) if self._tried else (), self._names):
+            for name in source:
+                if name not in given:
+                    given.add(name)
+                    self.say(
+                        encoder=name
+                    )  # said before it is opened: the station knows which one took the process down
+                    yield name
 
     def bad(self, name):
-        pass
+        if self._tried:
+            self._tried.bad(name)
+            self.say(known={"bad": [name]})
+
+    def _learn(self, known):
+        import own_encoder
+
+        if self._tried is None:
+            self._tried = own_encoder.Picker(None, tester=self._trial)
+        self._tried.learn(known)
+
+    def _trial(self, name, width, height, rate, *rest):
+        import own_encoder
+
+        self._guard(HANG_S)
+        self.say(trying=name)
+        why = own_encoder.trial(name, width, height, rate, *rest)
+        self.say(
+            trying="",
+            known={"failed": [[name, width, height, rate, why]]} if why else {"passed": {name: width * height * rate}},
+        )
+        return why
 
     def came_out(self, _at) -> bool:
         self.packets += 1
@@ -104,10 +150,19 @@ class Helper:
         import own_encoder
         import record_writer
 
-        first = self._message()
-        if first is None or first[0] != b"C":
-            return
-        order = json.loads(bytes(first[2]))
+        while True:
+            faulthandler.cancel_dump_traceback_later()  # it may stand ready for hours
+            first = self._message()
+            if first is None or first[0] not in (b"T", b"C"):
+                return
+            self._guard(HANG_S)
+            order = json.loads(bytes(first[2]))
+            if "known" in order:
+                self._learn(order["known"])
+            if first[0] == b"C":
+                break
+            self.say(warm=self._tried.warm(*order["picture"]))
+        lower_this_thread()  # the station gave the class before this order
         self._options = order["options"]
         self._names = own_encoder.spares(order["bad"])
         self._disk = crash_mp4.DiskFile(order["path"])

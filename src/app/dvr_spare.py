@@ -57,6 +57,17 @@ def command() -> list[str]:
     return [sys.executable, str(Path(__file__).resolve().parent / "main.py"), "--recorder-helper"]
 
 
+def open_helper(argv=None):
+    return subprocess.Popen(  # noqa: S603 - the station's own program
+        argv or command(),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        bufsize=0,
+        creationflags=FLAGS,
+    )
+
+
 class SpareRecorderPipeline(ThreadedRecorder):
     """The same shape as dvr_own.OwnRecorderPipeline. ``on_finished(failed)`` comes on the screen's thread, once."""
 
@@ -79,6 +90,7 @@ class SpareRecorderPipeline(ThreadedRecorder):
         self._bytes = 0
         self._stopping = self._given_back = self._killed = self._ended = False
         self._problem = ""
+        self._trying = ""  # the encoder the helper tries now (dvr_first)
         self._ready = False
         self._moved = time.monotonic()  # when the helper last showed that it works
         self._process = None
@@ -144,7 +156,9 @@ class SpareRecorderPipeline(ThreadedRecorder):
         """'' while all is well; 'failed', 'stuck', 'disk', 'disk-full'."""
         if not self._problem and not self._stopping:
             silent = time.monotonic() - self._moved
-            if silent > (STUCK_S if self._ready else START_S) and (self._sent > self._seen or not self._ready):
+            if silent > (STUCK_S if self._ready and not self._trying else START_S) and (
+                self._sent > self._seen or not self._ready
+            ):
                 self._problem = "stuck"
         return self._problem
 
@@ -201,27 +215,27 @@ class SpareRecorderPipeline(ThreadedRecorder):
         told(bool(self._problem or (self.packets and not self.whole)))
 
     # --- the sending thread ---
+    def _get_process(self):
+        return open_helper(self._argv)
+
+    def _more(self) -> dict:
+        """More for the helper's order (dvr_first)."""
+        return {}
+
     def _work(self):
         process = None
         try:
             import av  # noqa: PLC0415
             import numpy as np  # noqa: PLC0415
 
-            process = subprocess.Popen(  # noqa: S603 - the station's own program
-                self._argv or command(),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                bufsize=0,
-                creationflags=FLAGS,
-            )
+            process = self._get_process()
             with self._cond:
                 self._process = process
                 killed = self._killed
             if killed:
                 process.kill()
             self._in_thread(lambda: self._listen(process), "recorder-hear")
-            order = {"path": str(self.path), "options": self._options, "bad": self._bad}
+            order = {"path": str(self.path), "options": self._options, "bad": self._bad, **self._more()}
             self._message(b"C", 0, json.dumps(order).encode())
             while True:
                 with self._cond:
@@ -269,9 +283,7 @@ class SpareRecorderPipeline(ThreadedRecorder):
         self._write(recorder_helper.HEAD.pack(kind, at, len(body)) + bytes(body))
 
     def _write(self, data):
-        view = memoryview(data)
-        while view:
-            view = view[self._process.stdin.write(view) :]
+        write_all(self._process, data)
 
     # --- the hearing thread ---
     def _listen(self, process):
@@ -288,6 +300,7 @@ class SpareRecorderPipeline(ThreadedRecorder):
             self._moved = time.monotonic()
             if said.get("ready"):
                 self._ready = True
+            self._trying = said.get("trying", self._trying)
             if "encoder" in said:
                 self.encoder = said["encoder"]
             if "written" in said:
@@ -308,6 +321,12 @@ class SpareRecorderPipeline(ThreadedRecorder):
             self._over.emit()
         except RuntimeError:
             pass  # the station is closing: the object is gone
+
+
+def write_all(process, data):
+    view = memoryview(data)
+    while view:
+        view = view[process.stdin.write(view) :]
 
 
 def io_lines(pipe):

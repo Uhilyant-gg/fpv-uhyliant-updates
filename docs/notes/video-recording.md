@@ -3,6 +3,34 @@
 Out of `video.md` verbatim (2026-12-25). Record in parts (nothing writes parts since 2.1.54) is in
 `docs/archive/RECORD_IN_PARTS_2026-12.md`.
 
+- EVERY RECORD IN THE HELPER PROCESS, THE ENCODER'S TRIAL TOO (draft 2026-12-25; measured: equal on a quiet PC, WORSE on a full one; NOT on
+  the drone, NOT recommended for 2.1.54). Until this is merged the first recorder's encoder (NVENC, AMF, Media Foundation) runs inside the station, and a driver's
+  crash there ends the controls. In the draft (`dvr_first.py`, `OWN_RECORDER = False`; True = the encoder in the station again):
+  · One helper stands ready while the camera's picture comes: libraries loaded, encoders tried at the picture's size, the graphics
+    card first (`own_encoder.Picker`, now run in the helper). REC takes it; the next one is made after the record.
+  · What the trials gave is kept in the station. A crash in a trial: that encoder is written into `recorder-encoders.json` and not
+    tried again; a hang: not before the next start; a helper somebody killed says nothing about the encoder.
+  · The first helper fails: the spare recorder, as in the entry below.
+  · Priority: the station's class in flight («above normal»), its encoding thread «below normal», so behind the station's threads and
+    before other programs. The thread is lowered only when a record begins and only in that class: lowered while it waited in the
+    ordinary class it came after every program, and on a full PC no encoder was tried and REC wrote no file (found by this measurement).
+  · The station alone killed: the helper closes the file, it is whole at once. A power cut: as before, mended at the next start.
+  Measured 2026-12-25 on the owner's PC (Ryzen 5 5600H, h264_nvenc in every run, with sound, station closed, `tools/bench_recorders.py`, a
+  new process for each run, order alternated). The bench hands over ready pictures; it has no real decoder, window or camera.
+  · Quiet PC, 10 s, 3 to 5 runs of each way (station / helper in its own process):
+    - 720p60: 0.10–0.13 core, 235 MB / 0.09–0.11 + 0.14 core, 88 + 209 MB.
+    - 1080p30: 0.09–0.12 core, 287 MB / 0.07–0.08 + 0.11 core, 120 + 234 MB.
+    - 1080p60: 0.13–0.17 core, 287 MB / 0.11–0.16 + 0.17–0.21 core, 120 + 234 MB.
+    - Both: no picture lost, no screen step lost, step late by 0.3 ms (median), as without a record; hand-over at most 0.4 ms; control
+      beat at most 10 ms; first picture written after about 0.1 s; stop under 0.1 s; the file whole, every picture and the sound decode.
+  · The helper killed in the middle: the file plays, 28 pictures of 60 fps missing at its end (0.5 s).
+  · FULL PC (12 busy processes on 12 threads), 1080p60: in the station 600 of 600 (3 runs) and 1800 of 1800 (30 s), stop 0.1 s. In the
+    helper 599 and 600 of 600, but 1624 OF 1800 IN 30 s (10 % lost), stop 1.5–1.9 s: it falls behind, 10 s only hides it. The
+    helper at the ordinary class: 213 of 600. Beats stayed under 9 ms; in the 30-s helper run 3 screen steps were lost (at most 26 ms), cause not found.
+  · One 30-s run of each way only. Other programs loaded the PC by 2–38 % in some quiet runs, with no difference seen.
+  · A trap: walking over the PC's processes (psutil children) inside the bench added 6 ms to the beats of one way only; the first
+    figures were thrown away.
+  Open: why the helper falls behind on a full PC (the pipe, or which of its threads waits); without that no switch.
 - THE SPARE RECORDER RUNS IN A PROCESS OF ITS OWN, QT'S RECORDER IS GONE (2026-12-25, for 2.1.54; NOT flown, NOT on the drone).
   Up to 2.1.53 a record whose encoder failed went on in Qt's recorder inside the station, and that one can crash its process
   (CI job 159766229047, exit −11; «The crash» below): the end of the controls. Now (`dvr_spare.py` in the station, `recorder_helper.py` in the helper):
