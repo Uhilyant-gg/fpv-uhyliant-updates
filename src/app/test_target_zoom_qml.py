@@ -1,6 +1,6 @@
 """TargetZoom.qml: the zoom window of a captured target (owner 2026-12-16 «Разом із захватом»). It opens with a capture
 (the right mouse button or the radio's switch) and closes with the release; it shows the target's part of the main
-video enlarged, follows a followed target («Стежити за ціллю»), stays on a fixed point («Точка на екрані»), never
+video enlarged, follows a followed target («Вести об'єкт»), stays on a fixed point («Точка на екрані»), never
 stands over the other windows or the OSD, the wheel changes and remembers its zoom, a drag puts it in
 another corner."""
 
@@ -185,7 +185,7 @@ try:
     # top left first (opposite «Камера 2 · USB», which opens top right)
     assert box.property('corner') == 'tl', box.property('corner')
     assert box.property('x') < 100 and box.property('y') < 100
-    # «Стежити за ціллю»: the tracker moves the target, the window goes with it
+    # «Вести об'єкт»: the tracker moves the target, the window goes with it
     tracker.setShown(0.6 - 0.05, 0.3 - 0.05, 0.1, 0.1)
     settle()
     mx, my = crop_middle()
