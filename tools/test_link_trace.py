@@ -1,0 +1,138 @@
+"""A made-up link, recorded by the station's recorder and read back: what was put in must come out (link_trace), and the
+«Авто» bench must give the same figures on the trace read back as on the link itself."""
+
+from __future__ import annotations
+
+import gzip
+import os
+import shutil
+from pathlib import Path
+
+import link_synth
+import link_trace
+import pytest
+
+HERE = Path(__file__).resolve().parent
+
+
+def link(seconds, steps, up=30.0, down=25.0, up_loss=0.0, down_loss=0.0):
+    """Rows of «uhlink 1» by the bench's step of 20 ms: ``steps`` = [(from second, kbit/s)]."""
+    rows = []
+    for t in range(0, seconds * 1000 + 1, 20):
+        rate = [k for at, k in steps if at * 1000 <= t][-1]
+        rows.append(dict(zip(link_synth.COLUMNS, (t, rate, up, up_loss, down, down_loss))))
+    return rows
+
+
+def write(path, head, rows):
+    text = "# uhlink 1\n" + "".join(f"# {k}={v}\n" for k, v in head.items())
+    text += "\n".join(",".join(f"{v:g}" for v in row.values()) + ",0,0,0,0,0" for row in rows)
+    path.write_text(text + "\n", encoding="utf-8")
+    return path
+
+
+def read(folder, head, rows, **how):
+    folder.mkdir(exist_ok=True)
+    return link_trace.Link(link_trace.load(link_synth.record(folder, head, rows, **how)))
+
+
+SLOW = [(0, 6000), (12, 1000), (32, 6000)]
+
+
+def test_one_queue_for_commands_and_video_is_told_from_two(tmp_path):
+    """The LTE case: 1500 kbit/s into 1000. The commands of a shared queue are over a second old, of a separate one fresh."""
+    rows = link(44, SLOW)
+    one = read(tmp_path / "one", {"half": 1, "buffer_kb": 150}, rows)
+    two = read(tmp_path / "two", {"buffer_kb": 150}, rows)
+    assert one.half and one.figures()["share"] > 0.9 and one.figures()["control95"] > 1000
+    assert not two.half and two.figures()["share"] < 0.1 and two.figures()["control95"] < 60
+    assert "ТАК" in link_trace.text(one) and "своєю дорогою" in link_trace.text(two)
+    for got in (one, two):
+        assert got.figures()["lostPct"] > 2 and got.figures()["lostOfQueuePct"] > 90, "the full queue's, not the link's"
+        assert abs(got.buffer_kb - 150) < 15
+        for second, kbps in ((6, 6000), (20, 1000), (28, 1000), (40, 6000)):
+            assert abs(got.rate[second * 50] / kbps - 1) < 0.15, second
+            assert abs(got.up[second * 50] / 1000 - 30) < 6, "the standing queue is not taken for a longer route"
+
+
+def test_a_longer_route_is_not_taken_for_a_queue(tmp_path):
+    rows = link(30, [(0, 9000)])
+    for row in rows[500:1000]:
+        row["up_ms"] = 75.0
+    got = read(tmp_path / "x", {}, rows, kbps=2000)
+    assert abs(got.up[750] / 1000 - got.up[250] / 1000 - 45) < 5
+    assert got.up_loss[750] == 0 and got.share is None, "no queue stood: nothing is said of the commands' one"
+
+
+def test_chance_losses_and_breaks(tmp_path):
+    rows = link(40, [(0, 9000)], up_loss=3.0, down_loss=2.0)
+    for row in rows[1000:1030]:
+        row["up_loss"] = row["down_loss"] = 100.0  # 0.6 s of nothing
+    got = read(tmp_path / "x", {}, rows, kbps=4000, fps=60)
+    assert 2 < got.up_loss[500] < 4.5 and got.up_loss[1015] == 100 and got.down_loss[1015] == 100
+    assert 0.3 < got.down_loss[500] < 4.5 and got.figures()["lostOfQueuePct"] == 0
+
+
+def test_a_camera_that_tells_no_frame_times(tmp_path, capsys):
+    """Another firmware, no dish: the packets, losses and speed stay; delays are not made up, the bench gets nothing."""
+    path = link_synth.record(tmp_path, {}, link(12, [(0, 4000)]), sidecar=False, camera2=400)
+    figures = link_trace.Link(link_trace.load(path)).figures()
+    assert figures["control95"] is None and figures["video50"] is None and not figures["frameTimes"]
+    assert 1200 < figures["kbps"] < 1800 and figures["camera2Kbps"] > 300 and figures["rate50"] > 3000
+    assert link_trace.main([str(path), "--out", str(tmp_path / "road")]) == 1
+    assert "Камера не сказала часу кадрів" in capsys.readouterr().out and not list(tmp_path.glob("road*"))
+
+
+def test_a_file_cut_short_is_read_as_far_as_it_goes(tmp_path):
+    path = link_synth.record(tmp_path, {}, link(20, [(0, 9000)]))
+    whole = path.read_bytes()
+    path.write_bytes(whole[: len(whole) // 2])
+    assert 5 < link_trace.Link(link_trace.load(path)).figures()["seconds"] < 15
+    with gzip.open(path, "wt") as file:
+        file.write('{"format":"other"}\n')
+    with pytest.raises(ValueError):
+        link_trace.load(path)
+
+
+def test_a_long_recording_is_cut_for_the_bench(tmp_path, capsys):
+    path = link_synth.record(tmp_path, {}, link(30, [(0, 9000)]))
+    assert link_trace.main([str(path), "--out", str(tmp_path / "road"), "--cut", "15"]) == 0
+    made = sorted(p.name for p in tmp_path.glob("road*"))
+    assert made == ["road-000.csv", "road-015.csv"]
+    head, rows = link_synth.read_trace(tmp_path / made[1])
+    assert head["buffer_kb"] == 128 and rows[0]["t"] == 0 and len(rows) > 700
+
+
+@pytest.fixture(scope="module")
+def bench(tmp_path_factory):
+    if not (HERE / "auto_bench" / "bench.py").exists():
+        pytest.skip("стенд «Авто» ще не в main")
+    if os.name == "nt" or not shutil.which("gcc"):
+        pytest.skip("симулятор «Авто» збирається лише в Linux (WSL) з gcc")
+    from auto_bench import bench
+
+    sim = bench.build(tmp_path_factory.mktemp("sim") / "sim")
+
+    def figures(trace, who, **options):
+        runs = [bench.run(sim, trace, who, seed, options) for seed in range(5)]
+        return {key: sorted(r[key] for r in runs)[2] for key in runs[0]}
+
+    return figures
+
+
+@pytest.mark.parametrize("oldest", [False, True])
+def test_the_bench_gives_the_same_figures_on_the_recording(bench, tmp_path, oldest):
+    """The case the new «Авто» is still worse in: one queue for both ways, its newest or its oldest packets dropped."""
+    head, rows = {"half": 1, "buffer_kb": 200}, link(110, [(0, 6000), (20, 1500), (45, 3500), (65, 1000), (90, 5000)])
+    given = write(tmp_path / "given.csv", head, rows)
+    got = read(tmp_path / "x", head, rows, head_drop=oldest)
+    back = got.save(tmp_path / "back.csv", oldest=oldest)
+    options = {"head": int(oldest)}
+    # Not at 1000: right at the link's speed one part in a hundred decides whether a queue stands.
+    for who in ("fixed:800", "fixed:1500", "new"):
+        one, two = bench(given, who, **options), bench(back, who, **options)
+        assert abs(two["kbps"] / one["kbps"] - 1) < 0.1, (who, one, two)
+        assert abs(two["control95"] / one["control95"] - 1) < 0.2, (who, one, two)
+        assert abs(two["delay50"] - one["delay50"]) < 8 and abs(two["lostPct"] - one["lostPct"]) < 3, (who, one, two)
+    measured, replayed = got.figures()["control95"], bench(back, "fixed:1500", **options)["control95"]
+    assert abs(replayed / measured - 1) < 0.2, "the age measured in the recording and the one the bench says of it"

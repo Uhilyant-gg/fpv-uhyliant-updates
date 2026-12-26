@@ -433,8 +433,22 @@ def build(rt):
 
     link_monitor.station_restart = flight_alerts.station_restart = flown_camera_restart
 
+    link_tape = None
+    import link_recorder
+
+    if link_recorder.wanted():  # a test day's tool, off as a rule
+        link_tape = link_recorder.FlightTape(
+            camera_agent,
+            relay=lambda: connections.relay_for(d.activeId),
+            host=lambda: connections.control_host(d.activeId),
+            dish=lambda: starlink_dish.status if starlink_dish.available else {},
+        )
     black_box = BlackBoxRuntime(
-        flight_sample, flight_header, recorder_sample=recorder_sample, after_flight=pull_camera_logs
+        flight_sample,
+        flight_header,
+        recorder_sample=recorder_sample,
+        after_flight=pull_camera_logs,
+        link_tape=link_tape,
     )
     wireguard_hub.networkChanged.connect(lambda: flight_recorder.event('pc-network', 'мережа ПК змінилась'))
     from video_library import VideoLibrary

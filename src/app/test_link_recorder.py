@@ -1,0 +1,330 @@
+"""The recorder of a real link (link_recorder): off as a rule, never in the way of the video, nothing private in its file."""
+
+from __future__ import annotations
+
+import gzip
+import json
+import socket
+import struct
+import threading
+import time
+from datetime import datetime
+
+import flight_log as fl
+import link_recorder as lr
+import pytest
+from PySide6.QtCore import QSettings
+from rtp_relay import RtpRelay
+from test_rtp_relay import packet as video
+
+ROOM = lambda _folder: 1 << 40  # noqa: E731
+
+
+def rtp(seq, ts=0, kind=97, body=100):
+    return struct.pack("!BBHII", 0x80, kind, seq & 0xFFFF, ts, 7) + bytes(body)
+
+
+def lines(path):
+    with gzip.open(path, "rt", encoding="ascii") as file:
+        return [json.loads(text) for text in file]
+
+
+def of(rows, kind):
+    return [r for r in rows if r.get("k") == kind]
+
+
+class Clock:
+    t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+def quiet(folder, clock=None, **more):
+    return lr.LinkRecorder(folder, clock=clock or Clock(), threaded=False, free=ROOM, **more)
+
+
+def test_off_unless_asked_for():
+    assert not lr.wanted({}) and not lr.wanted({lr.ENV: "0"}) and lr.wanted({lr.ENV: "1"})
+    assert RtpRelay(1, 2).tape is None
+
+
+def test_packets_of_every_kind_keep_their_arrival_size_and_number(tmp_path):
+    clock = Clock()
+    rec = quiet(tmp_path, clock)
+    start = clock.t
+    for at, data in (
+        (0.001, rtp(65535, 3000)),
+        (0.0015, rtp(2, 3000)),  # 0 and 1 lost; the number went round
+        (0.0016, rtp(1, 3000)),  # late
+        (0.002, rtp(9, 900, kind=99, body=500)),
+        (0.003, rtp(4, 5, kind=98)),
+        (0.004, b"UF" + bytes([2, 0]) + struct.pack("!HBBI", 65535, 10, 2, 7) + bytes(90)),
+        (0.005, b"UHUDP1"),
+        (0.006, b""),
+    ):
+        rec.packet(data, start + at)
+    rec.control(41)
+    rec.control(44)
+    rec.close()
+    rows = lines(tmp_path / lr.FILE)
+    assert rows[0]["format"] == "uh-link" and rows[-1] == {"k": "end", "why": "closed", "dropped": 0}
+    (video,) = of(rows, "v")
+    assert (video["t"], video["dt"], video["n"], video["dn"]) == (1000, [0, 500, 100], 65535, [0, 3, -1])
+    assert video["b"] == [112] * 3 and video["ts"] == 3000
+    assert of(rows, "w")[0]["b"] == [512] and of(rows, "a")[0]["n"] == 4
+    assert of(rows, "s")[0]["n"] == [65535]
+    assert of(rows, "c")[0]["dn"] == [0, 3]
+
+
+def test_a_standing_disk_never_holds_the_video(tmp_path, monkeypatch):
+    """The writer hangs in the disk; the relay's thread goes on, past the queue's end the packets are only counted."""
+    monkeypatch.setattr(lr, "QUEUE_MAX", 500)
+    monkeypatch.setattr(lr, "WRITE_S", 0.01)
+    rec = lr.LinkRecorder(tmp_path, free=ROOM)
+    file, stuck, go = rec._file, threading.Event(), threading.Event()
+
+    class Hanging:
+        def write(self, _text):
+            stuck.set()
+            go.wait(20)
+
+    rec._file = Hanging()
+    rec.packet(rtp(0), time.perf_counter())
+    assert stuck.wait(5)
+    longest = 0.0
+    for seq in range(2000):
+        began = time.perf_counter()
+        rec.packet(rtp(seq), began)
+        longest = max(longest, time.perf_counter() - began)
+    assert rec.dropped >= 1500 and len(rec._in) <= 500
+    assert longest < 0.2, "never the disk's wait"
+    assert rec.close(timeout=0.1)["ended"] == "stuck"
+    rec._file = file
+    go.set()
+    for thread in rec._threads:
+        thread.join(5)
+    file.close()
+
+
+def test_the_relays_thread_pays_next_to_nothing(tmp_path):
+    rec, data = quiet(tmp_path), rtp(1, body=1400)
+    best = 1.0
+    for _ in range(5):
+        rec._in.clear()
+        began = time.perf_counter()
+        for _ in range(5000):
+            rec.packet(data, 1.0)
+        best = min(best, (time.perf_counter() - began) / 5000)
+    assert best < 20e-6
+    rec.close()
+
+
+def test_the_file_has_no_address_name_position_or_key(tmp_path):
+    rec = quiet(tmp_path)
+    rec.follow(None, "10.47.1.5")
+    secret = {"lat": 50.4501, "lon": 30.5234, "device": "Сокіл", "host": "192.168.7.31", "key": "tellnoone"}
+    status = {
+        **secret,
+        "frames": 5,
+        "ageMs": 12,
+        "state": "active",
+        "video": {"bitrateKbps": 3000, **secret},
+        "fec": {},
+    }
+    rec.status(100.0, 7, status)
+    rec.slow({**secret, "pingMs": 30, "dishState": 1, "path": "tunnel", "preset": "Сокіл", "dishOutage": "Сокіл"})
+    rec.close()
+    with gzip.open(tmp_path / lr.FILE, "rt", encoding="ascii") as file:
+        text = file.read()
+    for word in ("50.45", "30.52", "\\u0421\\u043e\\u043a\\u0456\\u043b", "192.168", "10.47", "tellnoone"):
+        assert word not in text, word
+    rows = lines(tmp_path / lr.FILE)
+    assert {k: v for k, v in of(rows, "x")[0].items() if k != "t"} == {
+        "k": "x", "path": "tunnel", "pingMs": 30, "dishState": 1}  # fmt: skip
+    assert of(rows, "q")[0]["row"][2:7] == [5, 12, 7, "active", 3000]
+    assert not {"lat", "lon", "heading", "speed", "alt", "preset", "dishOutage"} & set(lr.SLOW)
+
+
+def test_the_path_is_said_without_its_address():
+    assert lr.path_kind("10.47.1.5") == "tunnel"
+    assert lr.path_kind("192.168.1.20") == "lan" and lr.path_kind("fe80::1") == "lan"
+    assert lr.path_kind("8.8.8.8") == "other" and lr.path_kind("") == "" and lr.path_kind("camera.local") == ""
+
+
+def test_it_ends_by_itself_at_its_limits_and_the_file_stays_whole(tmp_path):
+    clock = Clock()
+    for name, more, after in (("size", {"limit_bytes": 1}, 3), ("time", {"limit_s": 60}, 61)):
+        (tmp_path / name).mkdir()
+        rec = quiet(tmp_path / name, clock, **more)
+        clock.t += after
+        rec.packet(rtp(1), clock.t)
+        rec.write()
+        rec.packet(rtp(2), clock.t)
+        assert rec.close()["ended"] == name
+        rows = lines(tmp_path / name / lr.FILE)
+        assert rows[-1]["why"] == name and rows[-1]["dropped"] == 1 and len(of(rows, "v")) == 1
+    room = [1 << 40]
+    rec = lr.LinkRecorder(tmp_path, clock=clock, threaded=False, free=lambda _: room[0])
+    room[0] = 1 << 20
+    clock.t += 11
+    rec.write()
+    assert rec.close()["ended"] == "disk"
+    with pytest.raises(OSError):
+        lr.LinkRecorder(tmp_path, threaded=False, free=lambda _: 1 << 20)
+
+
+def sidecar(sock, stop, sizes=True):
+    """A camera's encoder as Waybeam's «sidecar» answers: clock exchanges, and a frame's times after each."""
+    sock.settimeout(0.05)
+    while not stop.is_set():
+        try:
+            data, who = sock.recvfrom(64)
+        except (TimeoutError, OSError):
+            continue
+        _, _, kind, number = struct.unpack(">IBBxxQ", data)
+        assert kind == 3
+        sock.sendto(struct.pack(">IBBxxQQQ", lr.SIDECAR_MAGIC, 1, 4, number, 500, 600), who)
+        flags = 6 if sizes else 0
+        frame = struct.pack(">IBBBBIIQQHHQQ", lr.SIDECAR_MAGIC, 1, 2, 0, flags, 7, 3000, 5, 1000, 65535, 12, 900, 1300)
+        if sizes:
+            frame += struct.pack(">IBBBBBBH", 15000, 2, 0, 0, 0, 0, 0, 0) + struct.pack(">BBxxIII", 0, 0, 3, 0, 9)
+        sock.sendto(frame, who)
+
+
+@pytest.mark.parametrize("sizes", [True, False])
+def test_through_a_real_relay_with_the_cameras_own_frame_times(tmp_path, monkeypatch, sizes):
+    camera, player = (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2))
+    for sock in (camera, player):
+        sock.bind(("127.0.0.1", 0))
+    player.settimeout(5)
+    monkeypatch.setattr(lr, "SIDECAR_PORT", camera.getsockname()[1])
+    stop = threading.Event()
+    thread = threading.Thread(target=sidecar, args=(camera, stop, sizes), daemon=True)
+    thread.start()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    relay = RtpRelay(port, player.getsockname()[1])
+    assert relay.start()
+    rec = lr.LinkRecorder(tmp_path, free=ROOM)
+    try:
+        rec.follow(relay, "127.0.0.1")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as out:
+            for seq in range(20):
+                out.sendto(video(seq, 3000), ("127.0.0.1", port))
+                player.recv(2048)  # the video goes on as it did
+        until = time.monotonic() + 10
+        while rec._prober._n < 5 and time.monotonic() < until:
+            time.sleep(0.02)
+        time.sleep(0.1)
+    finally:
+        rec.close(timeout=5)
+        relay.stop()
+        stop.set()
+        thread.join(5)
+        camera.close()
+        player.close()
+    assert relay.tape is None
+    rows = lines(tmp_path / lr.FILE)
+    assert sum(len(v["b"]) for v in of(rows, "v")) == 20
+    answered = [r for p in of(rows, "p") for r in p["rows"] if r[3] is not None]
+    assert answered and all(t4 >= t1 and (t2, t3) == (500, 600) for t1, t2, t3, t4 in answered)
+    told = of(rows, "f")[0]["rows"][0][1:]
+    assert told == [3000, 65535, 12, 1000, 1300, 900, *((15000, 2, 3) if sizes else (None, None, None))]
+
+
+def test_a_camera_without_frame_times_is_asked_seldom():
+    """Another firmware: a question a second, not fifty."""
+
+    class Recorder:
+        _start = 0.0
+
+    prober = lr.Prober(Recorder(), Clock())
+    assert prober.every(1.0) == lr.PROBE_S and prober.every(6.0) == lr.QUIET_PROBE_S
+    prober._heard = 5.0
+    assert prober.every(6.0) == lr.PROBE_S
+
+
+def test_an_unanswered_exchange_is_kept_as_lost(tmp_path):
+    clock = Clock()
+    rec = quiet(tmp_path, clock)
+
+    class Dead:
+        def sendto(self, *_):
+            raise OSError("no route")
+
+    rec._prober.host = "camera"
+    rec._prober.ask(Dead(), clock.t)
+    clock.t += lr.LOST_S + 1
+    rec._prober.ask(Dead(), clock.t)
+    rec.close()
+    assert of(lines(tmp_path / lr.FILE), "p")[0]["rows"] == [[0, None, None, None]]
+
+
+def test_a_broken_recorder_leaves_the_relay_working():
+    relay = RtpRelay(1, 2)
+
+    def broken(_data, _now):
+        raise ValueError
+
+    relay.tape = broken
+    relay._tape(rtp(1), 0.0)
+    assert relay.tape is None
+
+
+class Agent:
+    tape = None
+
+
+def black_box(tmp_path, tape):
+    return fl.BlackBoxRuntime(
+        lambda: {"fps": 30, "armed": True},
+        lambda: {"camera": "K", "cameraId": "abc"},
+        settings=QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat),
+        default_folder=str(tmp_path / "box"),
+        now=lambda: datetime(2026, 12, 25, 10, 0, 0),
+        recorder_sample=lambda slow: {"fps": 30, "pingMs": 31, "lat": 50.45} if slow else {"fps": 30},
+        run_async=False,
+        link_tape=tape,
+    )
+
+
+def test_a_flight_is_recorded_into_its_own_folder(tmp_path):
+    agent, relay = Agent(), RtpRelay(1, 2)
+    tape = lr.FlightTape(
+        agent,
+        relay=lambda: relay,
+        host=lambda: "10.47.1.5",
+        dish=lambda: {"upMbps": 12.5, "latitude": 50.45},
+        make=lambda folder: lr.LinkRecorder(folder, threaded=False, free=ROOM),
+    )
+    box = black_box(tmp_path, tape)
+    box.setActive(True)
+    assert agent.tape is tape.recorder is not None
+    box._fast_n = 0
+    box.record()
+    assert relay.tape == agent.tape.packet
+    folder = box._log.folder
+    copy = folder / lr.FILE
+    path = tape.recorder.path
+    kept = {}
+    stop = tape.stop
+    tape.stop = lambda: kept.update(stop(), rows=lines(path)) if tape.recorder else {}  # a short flight's folder goes
+    box.setActive(False)
+    assert path == copy and agent.tape is None and relay.tape is None
+    (second,) = of(kept["rows"], "x")
+    assert second["path"] == "tunnel" and second["pingMs"] == 31 and second["dishUpMbps"] == 12.5
+    assert "50.45" not in json.dumps(kept["rows"])
+
+
+def test_a_recording_that_cannot_begin_never_stops_the_flight(tmp_path):
+    def full(_folder):
+        raise OSError("not enough free disk")
+
+    agent = Agent()
+    box = black_box(tmp_path, lr.FlightTape(agent, lambda: None, lambda: "", lambda: {}, make=full))
+    box.setActive(True)
+    box.record()
+    assert box._log is not None and agent.tape is None
+    box.setActive(False)

@@ -3,6 +3,14 @@
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order. Split 2026-12-25: «Зона», the target lock and the zoom
 window are in `video-target.md`; recording, broadcast and sound in `video-recording.md`.
 
+- A REAL LINK IS RECORDED FOR THE «АВТО» BENCH (2026-12-25; NOT on the camera, NOT through the tunnel, NOT on Starlink; OFF as a
+  rule, no UI). `UH_LINK_RECORD=1` before the station starts: `link_recorder.py` writes `link.jsonl.gz` into the flight's folder,
+  `tools/link_trace.py` says what the link did and makes the «uhlink 1» traces of `tools/auto_bench`. Send times come from
+  Waybeam's «sidecar» (UDP 5602), the agent is unchanged; the age of a command is measured by clock exchanges every 20 ms, because
+  the agent's `ageMs` counts from the last command's ARRIVAL and hides a queue. Whatever hangs on the relay's `tape` only puts a
+  tuple into a deque. Found with it: today's «Авто» is unstable on a shared drop-oldest queue (LTE): of 12 seeds 6 gave a command
+  age p95 of 229–269 ms, 6 of 649–789; compare at least 12 seeds and the whole spread, never one run. What is
+  recorded, sizes, the smallest agent change: `docs/LINK_RECORD_UA.md`; the day: `docs/STARLINK_DAY_PLAN_UA.md`.
 - BENCH 2.1.52, three finds (for 2.1.53; checked off screen only, NOT on the station):
   · The small main video (swapped) has its own black backdrop: the big thermal picture showed through its bars (`mainSmallBackdrop`).
   · «камера на зв’язку: виберіть «…»» only when the camera really answered after the loss (`answerAge` = when its answer came, not
