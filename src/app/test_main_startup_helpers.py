@@ -69,7 +69,7 @@ def test_the_black_box_keeps_the_loss_auto_decided_by(monkeypatch, tmp_path):
     for row in (sample(), recorder_sample(True)):
         assert (row['lossPct'], row['linkLossPct']) == (0.0, 9.5) == (given['lossPct'], given['linkLossPct'])
     assert 'linkLossPct' in flight_recorder.FIELDS and 'linkLossPct' in flight_log._SLOW_KEYS
-    recorder = flight_recorder.Recorder(tmp_path)  # a record of an older station, without it
+    recorder = flight_recorder.Recorder(tmp_path, clock=lambda: 5.0)  # a record of an older station, without it
     recorder.sample({'fps': 30, 'lossPct': 1.5})
     recorder.close()
     assert flight_recorder.load(tmp_path / flight_recorder.FILE)[1] == [{'t': 0.0, 'fps': 30, 'lossPct': 1.5}]
