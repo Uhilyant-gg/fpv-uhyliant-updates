@@ -75,6 +75,7 @@ from PySide6.QtCore import Property, QObject, QSocketNotifier, Qt, QTimer, Signa
 import fine_timer
 import fc_link as fc_link_mod
 import rc_readback
+import thread_start
 from rate_log import RateLog
 from json_store import read_json
 
@@ -344,7 +345,7 @@ class ControlLoop:
             return
         self._stop = stop = threading.Event()
         if self._threaded:
-            threading.Thread(target=self._run, args=(stop,), name="control", daemon=True).start()
+            thread_start.start(threading.Thread(target=self._run, args=(stop,), name="control", daemon=True))
 
     def stop(self):
         if self._stop is not None:
@@ -2040,7 +2041,7 @@ class CameraAgent(QObject):
 
     def _run(self, work):
         if self._run_async:
-            threading.Thread(target=work, name="camera-agent", daemon=True).start()
+            thread_start.start(threading.Thread(target=work, name="camera-agent", daemon=True))
         else:
             work()
 
@@ -3526,7 +3527,9 @@ class CameraAgent(QObject):
             # comes). An agent silent IDR_SSH_AFTER_S (a power cycle in flight, owner's drone 2026-12-10: the session
             # still stood 20 s): over SSH too, in a thread of its own, so the quick asks go on meanwhile.
             if time.monotonic() - max(self._status_at, self._started_at) >= IDR_SSH_AFTER_S:
-                threading.Thread(target=self._idr_over_ssh, args=(host,), name="key-frame-ssh", daemon=True).start()
+                thread_start.start(
+                    threading.Thread(target=self._idr_over_ssh, args=(host,), name="key-frame-ssh", daemon=True)
+                )
             return {"state": "applied"}
         if idr and not self._answering(host):
             return self._idr_over_ssh(host)  # no agent session yet (it is being started): SSH is the only way
@@ -3646,9 +3649,9 @@ class CameraAgent(QObject):
         self._fc_sink = sink
         self._fc_on = True
         self._fc_restart()
-        if self._run_async and (self._fc_thread is None or not self._fc_thread.is_alive()):
+        if self._run_async and not thread_start.up(self._fc_thread):
             self._fc_thread = threading.Thread(target=self._fc_loop, name="fc-agent", daemon=True)
-            self._fc_thread.start()
+            thread_start.start(self._fc_thread)
         if self._session and not self._busy:
             self._ask_status()  # at once, not at the next half second
 

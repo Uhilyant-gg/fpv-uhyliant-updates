@@ -344,5 +344,5 @@ def test_the_pilot_is_told_after_the_flight(tmp_path):
     assert str(tmp_path / "Запасна") in text and text.endswith(".") and "OSError" not in text
     assert "обірвався" in flight_log.recorder_trouble_text({"error": "OSError: [Errno 28]"})
     source = Path(flight_log.__file__).read_text(encoding="utf-8")
-    at = source.index('if recorded.get("movedTo") or recorded.get("error"):')
+    at = source.index('if trouble.get("movedTo") or trouble.get("error"):')
     assert 'verdict["causes"]' in source[at : at + 600], "it goes into the window that opens after every flight"

@@ -210,9 +210,21 @@ class Recorder:
             **(header or {}),
         }
         self._head = head
-        self._write(json.dumps(head, ensure_ascii=False) + "\n")
-        self._thread = threading.Thread(target=self._run, name="flight-recorder", daemon=True)
-        self._thread.start()
+        try:
+            self._write(json.dumps(head, ensure_ascii=False) + "\n")
+            self._thread = threading.Thread(target=self._run, name="flight-recorder", daemon=True)
+            self._thread.start()
+        except (OSError, RuntimeError, MemoryError):  # e.g. no memory for a thread: no empty file is left as a record
+            self._discard()
+            raise
+
+    def _discard(self):
+        for step in (self._file.close, self.path.unlink, self._spare.rmdir if self.moved else None):
+            try:  # each on its own: a full disk refuses the close, the file must go all the same
+                if step is not None:
+                    step()
+            except OSError:
+                pass
 
     def _open_spare(self, error):
         """Open the file in the spare folder (raises OSError when that cannot be written either)."""

@@ -30,6 +30,7 @@ import frame_flush
 import stream_sync
 from frame_pacing import FramePacer, Presenter
 from frame_tap import LatestFrame
+import thread_start
 import zone_tracker
 
 QML_IMPORT_NAME = "Uhyliant.Video"
@@ -393,7 +394,9 @@ class LowLatencyPlayer(QObject):
             self._direct_sink = self.sink()
             self._presenter = Presenter(self._present_paced)
         self._set_state(PLAYING)
-        threading.Thread(target=self._run, args=(generation, self._source), name="video-decoder", daemon=True).start()
+        thread_start.start(
+            threading.Thread(target=self._run, args=(generation, self._source), name="video-decoder", daemon=True)
+        )
 
     @Slot()
     def stop(self):
@@ -540,7 +543,9 @@ class LowLatencyPlayer(QObject):
                 done.notify_all()
 
         for transport in ("udp", "tcp"):
-            threading.Thread(target=attempt, args=(transport,), name="video-" + transport, daemon=True).start()
+            thread_start.start(
+                threading.Thread(target=attempt, args=(transport,), name="video-" + transport, daemon=True)
+            )
         winner, deadline = None, None
         with done:
             while generation == self._generation:
@@ -596,7 +601,7 @@ class LowLatencyPlayer(QObject):
                             p["result"] = self._start(generation, source, "udp", p["cancel"])[0]
                             p["done"].set()
 
-                        threading.Thread(target=try_udp, name="video-udp-retry", daemon=True).start()
+                        thread_start.start(threading.Thread(target=try_udp, name="video-udp-retry", daemon=True))
                     elif probe is not None and probe["done"].is_set():
                         if probe["result"] is not None:  # UDP gets through again: the picture moves to it
                             _close(container)

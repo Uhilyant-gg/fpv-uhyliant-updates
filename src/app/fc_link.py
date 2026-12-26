@@ -44,6 +44,7 @@ from crsf_runtime import crc8_dvb_s2
 from fc_failsafe import ACTION_PARAMS
 from fc_switches import MAV_PARAM_NAMES
 import fc_advice
+import thread_start
 from msp_runtime import MSP_FC_VARIANT, MspParser, build_request, poll_command
 from json_store import read_json_dict, write_json_atomic
 
@@ -1181,7 +1182,7 @@ class FcLinkRuntime(QObject):
 
     def _run(self, work):
         if self._run_async:
-            threading.Thread(target=work, name="fc-link", daemon=True).start()
+            thread_start.start(threading.Thread(target=work, name="fc-link", daemon=True))
         else:
             work()
 

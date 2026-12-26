@@ -18,6 +18,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import starlink_dish as sd
 import starlink_mount as sm
+import thread_start
 from qml_safe import plain
 from starlink_safety import StarlinkUpdateGate
 from starlink_safety import message as safety_message
@@ -593,7 +594,7 @@ class StarlinkRuntime(QObject):
 
     def _run(self, work):
         if self._run_async:
-            threading.Thread(target=work, name="starlink-dish", daemon=True).start()
+            thread_start.start(threading.Thread(target=work, name="starlink-dish", daemon=True))
         else:
             work()
 

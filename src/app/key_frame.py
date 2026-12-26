@@ -14,6 +14,8 @@ import time
 
 from PySide6.QtCore import QObject, Slot
 
+import thread_start
+
 LOSS_PCT = 0.5  # the station's loss over the last seconds that counts as damage
 # A full frame costs bits: not more often than this. Owner, 2026-12-05 («А + Г»): the relay hides every broken
 # frame until a key frame comes, so it asks at once on a hidden frame (rtp_relay.DAMAGE) and again while the
@@ -93,7 +95,7 @@ class KeyFrameRequester(QObject):
                 self._busy = False
 
         if self._run_async:
-            threading.Thread(target=work, name="key-frame", daemon=True).start()
+            thread_start.start(threading.Thread(target=work, name="key-frame", daemon=True))
         else:
             work()
         return True
