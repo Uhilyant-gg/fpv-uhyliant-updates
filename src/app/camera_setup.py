@@ -12,6 +12,7 @@ so a camera record pointed at someone else's SSH never gets the station's passwo
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import os
 import re
@@ -226,7 +227,7 @@ BACKOFF_FORGET_S = 60.0
 _streak: dict = {}  # host → (refusals in a row, clock() of the last one)
 _next_slot: dict = {}  # host → clock() the next waiting login may start
 _taken: dict = {}  # host → the mark of the key the camera took last: offered first (in memory only)
-_round = threading.local()  # .refused: a key was refused in this thread's with_camera round, the next key goes at once
+_round = threading.local()  # .refused: a key was refused in this thread's key_round, the next key goes at once
 clock = time.monotonic
 sleep = time.sleep
 
@@ -268,10 +269,12 @@ def _note_refused(mark):
         _streak[host] = ((count if now - at <= BACKOFF_FORGET_S else 0) + 1, now)
 
 
-def _backoff(host) -> float:
+def _backoff(host, mark=None) -> float:
     """Seconds this login waits before it may try the camera (0 = at once): after refusals, one at a time."""
-    if threading.current_thread() is threading.main_thread() or getattr(_round, "refused", None):
+    if threading.current_thread() is threading.main_thread():
         return 0.0
+    if mark is not None and mark[2] == "key" and getattr(_round, "refused", None):
+        return 0.0  # the station's next key in the same round; a password always waits its turn
     with _refused_lock:
         count, at = _streak.get(host, (0, 0.0))
         now = clock()
@@ -281,6 +284,16 @@ def _backoff(host) -> float:
         slot = max(at + gap, _next_slot.get(host, 0.0), now)
         _next_slot[host] = slot + gap
         return slot - now
+
+
+@contextlib.contextmanager
+def key_round():
+    """One round through the logins of one camera: the station's several keys count as one refusal in it."""
+    before, _round.refused = getattr(_round, "refused", None), False
+    try:
+        yield
+    finally:
+        _round.refused = before
 
 
 def key_taken_first(host, credentials) -> list:
@@ -324,8 +337,17 @@ class CameraShell:
     and each try costs the single-core camera a whole SSH handshake (2026-12-07, our firmware)."""
 
     def __init__(
-        self, host: str, username: str, password: str, known_hosts: Path, client_factory=None, timeout=10, port=22
+        self,
+        host: str,
+        username: str,
+        password: str,
+        known_hosts: Path,
+        client_factory=None,
+        timeout=10,
+        port=22,
+        other_logins=(),
     ):
+        self.other_logins = list(other_logins)  # tried in turn when the camera refuses the first one
         self.host, self.username, self.password, self.port = host, username, password, port
         self.known_hosts = Path(known_hosts)
         self.client_factory = client_factory
@@ -333,13 +355,25 @@ class CameraShell:
         self.client = None
 
     def __enter__(self):
+        if not self.other_logins:
+            return self._enter()
+        with key_round():
+            logins = key_taken_first(self.host, [(self.username, self.password), *self.other_logins])
+            for at, (self.username, self.password) in enumerate(logins, 1):
+                try:
+                    return self._enter()
+                except SetupError as error:
+                    if error.state != "no-access" or at == len(logins):
+                        raise
+
+    def _enter(self):
         # Only cameras on the station's own networks: the local LAN or the WireGuard tunnel (private addresses).
         if not ipaddress.ip_address(self.host).is_private:
             raise SetupError("unreachable")
         mark = _login_mark(self.host, self.username, self.password)
         if not self.client_factory and _refused_recently(mark):
             raise SetupError("no-access")
-        wait = 0.0 if self.client_factory else _backoff(self.host)
+        wait = 0.0 if self.client_factory else _backoff(self.host, mark)
         if wait > 0:
             sleep(wait)
             if _refused_recently(mark):  # refused meanwhile by another poller's try of this same login
@@ -515,11 +549,8 @@ def forget_host(known_hosts: Path, host: str) -> bool:
 
 def with_camera(host: str, credentials: Iterable[tuple[str, str]], shell, action) -> dict:
     """Log in with the first working credentials and run ``action(session)``. Never raises."""
-    before, _round.refused = getattr(_round, "refused", None), False
-    try:
+    with key_round():
         return _with_camera(host, key_taken_first(host, credentials), shell, action)
-    finally:
-        _round.refused = before
 
 
 def _with_camera(host, credentials, shell, action) -> dict:

@@ -452,8 +452,8 @@ def test_one_refused_station_key_does_not_stop_the_next_one(monkeypatch, tmp_pat
             pass
 
         def connect(self, host, pkey=None, **_):
-            tried.append(pkey.get_base64())
-            if pkey.get_base64() != taken:
+            tried.append(pkey.get_base64() if pkey is not None else "password")
+            if tried[-1] != taken:
                 raise paramiko.AuthenticationException()
 
         def save_host_keys(self, path):
@@ -507,6 +507,14 @@ def test_one_refused_station_key_does_not_stop_the_next_one(monkeypatch, tmp_pat
     camera_setup.forget_refusals()
     assert runtime.first_login(HOST)[1] is pc
 
+    # The tools that open one shell (the controls among them) go on to the next key by themselves.
+    (user, secret), *others = runtime.shell_logins(HOST)
+    assert secret is pc
+    before = len(tried)
+    with camera_setup.CameraShell(HOST, user, secret, tmp_path / "known", other_logins=others) as opened:
+        assert opened.password is account
+    assert tried[before:] == [pc.pkey.get_base64(), taken]
+
     # In a worker thread many old keys do not add up to a long wait (review: ten keys were 55 s), and another
     # round after them still waits its turn.
     waits = []
@@ -532,11 +540,28 @@ def test_one_refused_station_key_does_not_stop_the_next_one(monkeypatch, tmp_pat
         except AssertionError as error:
             failures.append(error)
 
+    camera_setup.forget_refusals()  # the refused key's own pause from the step above is not what is measured here
     before = len(tried)
     thread = threading.Thread(target=guarded)
     thread.start()
     thread.join(20)
     assert not failures and len(tried) - before == 10 and len(waits) == 1 and waits[0] <= 1.0
+
+    # The inspector's own loop is such a round too; passwords after a refused key wait their turn as before.
+    import camera_inspect
+
+    def shell(h, u, p):
+        return camera_setup.CameraShell(h, u, p, tmp_path / "known")
+
+    for logins, expected in ([("root", k) for k in keys], 0), ([("root", pc), ("root", "aaa"), ("root", "bbb")], 2):
+        camera_setup.forget_refusals()
+        waits.clear()
+        before = len(tried)
+        pool = camera_inspect.InspectorPool(lambda _host, logins=logins: logins, shell)
+        thread = threading.Thread(target=pool.inspect, args=(HOST,))
+        thread.start()
+        thread.join(20)
+        assert len(tried) - before == len(logins) and len(waits) == expected, waits
 
 
 def test_the_cameras_cloud_pass_is_kept_with_its_password_and_goes_to_every_pc_of_the_account():

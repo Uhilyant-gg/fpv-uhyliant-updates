@@ -461,16 +461,18 @@ class CameraPasswords(QObject):
     def has_own(self, device_id) -> bool:
         return valid(self._camera(device_id).get("on"))
 
-    def first_login(self, host):
-        """One login for the tools that log in once. Our firmware: the station's key, or None without it."""
+    def shell_logins(self, host) -> list:
+        """The logins of the tools that open one shell (the controls, the flight controller's link, the dish): our
+        firmware: every key of the station's, the likeliest first ([] without any); other cameras: one login."""
         device_id = self.device_for(host)
         if self._runs_ours(device_id):
-            # a camera that holds station lists knows this PC by its own key (it may have dropped the account's)
-            return next(iter(camera_setup.key_taken_first(host, self.key_logins(device_id))), None)
-        own = self.own(device_id)
-        if own:
-            return own[0]
-        return ([tuple(x) for x in self._fallback() if x and x[1]] + [(USER, "")])[0]
+            return camera_setup.key_taken_first(host, self.key_logins(device_id))
+        out = self.own(device_id) or [tuple(x) for x in self._fallback() if x and x[1]] or [(USER, "")]
+        return out[:1]
+
+    def first_login(self, host):
+        """The first of them, or None (our firmware without the station's key)."""
+        return next(iter(self.shell_logins(host)), None)
 
     # --- copies (station_backup, 🔒 part only) ------------------------------------------------------------
     def export(self) -> dict:
