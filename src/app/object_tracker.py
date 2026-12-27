@@ -597,7 +597,6 @@ class ObjectTracker:
         self._blob = self._origin = self._tail = None
         self._anew = True
         self._aliens = self._owns = None
-        self._mid, self._unseen = None, 0  # where the mark was (the ground's samples) when its motion was last seen
         self._strangers = 0
         self.carried = False
         self._born = None
@@ -743,7 +742,6 @@ class ObjectTracker:
         # the look at the click, where it is found when — among the places that look alike — the one that moves counts
         self._went = None
         self._born = None  # (no picture of what moves in this frame: nowhere to carry the mark to)
-        self._unseen += 1
         if went is not None:
             py, px, best, distinct = _best(went, (r, r) if near else None)
             iy, ix = min(max(int(round(py)), 0), 2 * r), min(max(int(round(px)), 0), 2 * r)
@@ -783,7 +781,6 @@ class ObjectTracker:
                 return
             _, px, py, _, (qy, qx, e, _, _) = mv.first
             self._tail = self._origin = self._blob = (px + qx + e / 2, py + qy + e / 2)
-            self._mid, self._unseen = self._origin, 2  # (the mark was there in that picture, some frames ago)
             self._anew = False
             self._empty = 0
         if self._changed is None:
@@ -791,13 +788,6 @@ class ObjectTracker:
         changed, floor, full = self._changed
         if self._origin is None:  # (not alone: whatever moves is measured from where its look is)
             self._tail = self._blob = (mv.ax + changed.shape[1] / 2, mv.ay + changed.shape[0] / 2)
-        mid = (mv.ax + changed.shape[1] / 2, mv.ay + changed.shape[0] / 2)
-        if self._origin is not None and self._unseen > 1:
-            # its own motion was not seen for some frames (the judge's pictures began anew, a frame told nothing):
-            # the object went on meanwhile, and so did the end of its way — with the mark. Left where the motion was
-            # last seen, a small quick thing came back beyond its reach of it: its own motion a stranger, for good
-            self._blob = (self._blob[0] + mid[0] - self._mid[0], self._blob[1] + mid[1] - self._mid[1])
-            self._mid = mid
         per = self.k / mv.step  # samples a working pixel
         e = max(2, int(round(self.size * self.scale * per)))
         e = min(e, changed.shape[0] // 4)
@@ -876,7 +866,6 @@ class ObjectTracker:
             return
         if peak is not None:
             self._blob = peak
-            self._mid, self._unseen = mid, 0
             far = math.hypot(peak[0] - tx, peak[1] - ty)
             if far > 3 * reach:  # (its way is long: what comes near its old part is a stranger again)
                 f = (far - 3 * reach) / far
