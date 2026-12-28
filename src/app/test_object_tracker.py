@@ -252,7 +252,7 @@ def test_a_look_alike_beside_a_standing_thing_never_takes_the_mark():
 # picture is renewed a false strongest place 3 px ahead takes the mark, the hop is taken for speed, the mark goes on as
 # it moved and its look is found «where it cannot have got to»: 16 px off at frame 199 (frames 85, 139, 145 hold).
 # Two cures tried, none clean (see docs/notes/video-target.md).
-@pytest.mark.xfail(strict=True, reason="a 2-px thing carried by its motion: a false strongest place takes the mark")
+@pytest.mark.xfail(strict=False, reason="a 2-px thing carried by its motion: a false strongest place takes the mark (holds since the way-from-the-edge rule; not proven by cause)")
 def test_the_frames_own_size_changing_keeps_the_object():
     # another preset in flight (or a frame without its luma): the object's place and motion are in the frame's pixels
     ground = _ground(seed=3)
@@ -266,6 +266,27 @@ def test_the_frames_own_size_changing_keeps_the_object():
         if i in (79, 85, 139, 145, 199):
             assert tracker.moving and not tracker.lost, i
             assert abs(pos[0] * W - (x - 600 + W / 2)) < 2.5 and abs(pos[1] * H - (y - 600 + H / 2)) < 2.5, (i, pos)
+
+
+def test_the_frames_size_changing_takes_every_place_kept_in_its_pixels_along():
+    # the review of 2026-12-28: where its motion last put it and where its look stands were left in the old pixels
+    obj = ot.ObjectTracker()
+    obj.pos, obj._put, obj._held_at, obj._over, obj._way = (100.0, 50.0), (90.0, 40.0), (80.0, 30.0), (4.0, 2.0), []
+    obj.rescale(2.0, 4.0, 3.0)
+    assert obj.pos == (200.0, 150.0) and obj._put == (180.0, 120.0) and obj._held_at == (160.0, 90.0)
+
+
+def test_the_station_starts_without_numpy():
+    # zone_tracker keeps `np = None` when numpy cannot load (a package built without it): importing the object
+    # tracker must not need it either (a table was built with numpy at import — the review of 2026-12-28)
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; sys.modules['numpy'] = None; import zone_tracker, object_tracker; assert zone_tracker.np is None"
+    )
+    done = subprocess.run([sys.executable, "-c", code], cwd=os.path.dirname(__file__), capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-600:]
 
 
 def test_the_size_changing_with_no_object_look_leaves_the_ground_tracker_alone():

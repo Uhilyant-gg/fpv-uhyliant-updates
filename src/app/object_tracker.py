@@ -594,7 +594,7 @@ class ObjectTracker:
         self._owned = 0  # frames since its own motion was last seen
         self._blob = self._origin = self._tail = None
         self._anew = True
-        self._aliens = self._owns = None
+        self._aliens = self._owns = self._enters = None
         self._strangers = 0
         self.carried = False
         self._born = None
@@ -775,7 +775,7 @@ class ObjectTracker:
             # the frames the judge saw nothing — came back beyond its reach: a stranger, never followed again
             mv.forgot = False
             self._anew = True
-            self._aliens = self._owns = None
+            self._aliens = self._owns = self._enters = None
         if self._anew:
             if mv.first is None:
                 return
@@ -798,14 +798,42 @@ class ObjectTracker:
             return (c[e:, e:] - c[:-e, e:] - c[e:, :-e] + c[:-e, :-e]) / (e * e)
 
         m = parts(changed)
-        floor2 = max(MOVES_FLOOR * float(np.percentile(m, MOVES_AROUND)), MOVES_NOISE)
-        # (a frame where the picture as a whole does not lie on the old one — a jolt, a smear — shows no strangers.
-        # «As a whole» is its middle value: a stranger that fills a good part of the small picture raises MOVES_AROUND
-        # by itself, and, never told in a calm frame, it rode over the object from behind as the object's own motion)
-        calm = MOVES_FLOOR * float(np.median(m)) <= BORN_CALM * MOVES_NOISE
+        around = MOVES_FLOOR * float(np.percentile(m, MOVES_AROUND))
+        floor2 = max(around, MOVES_NOISE)
+        # a frame where the picture as a whole does not lie on the old one — a jolt, a smear — shows no strangers
+        calm = around <= BORN_CALM * MOVES_NOISE
+        whole = calm
+        reach = (0.5 * self.size * self.scale + BORN_REACH) * per + e / 2
+        if not calm:
+            # … «as a whole»: less the object's own way and the strangers already known. In the small picture of a
+            # small object its own motion and a stranger's coming in fill more than the part MOVES_AROUND leaves out:
+            # the frame was never calm, the stranger never told, and it rode over the object as the object's own motion
+            d = int(math.ceil(BORN_NEXT * per))
+            hit = np.zeros((m.shape[0] + 2 * d, m.shape[1] + 2 * d), dtype=np.int32)
+            for one in (self._enters, self._aliens):
+                if one is not None:
+                    ix = np.rint(one[0] - mv.ax - e / 2).astype(np.intp) + d
+                    iy = np.rint(one[1] - mv.ay - e / 2).astype(np.intp) + d
+                    ok = (ix >= 0) & (ix < hit.shape[1]) & (iy >= 0) & (iy < hit.shape[0])
+                    hit[iy[ok], ix[ok]] = 1
+            c = np.zeros((hit.shape[0] + 1, hit.shape[1] + 1), dtype=np.int32)
+            c[1:, 1:] = hit.cumsum(0).cumsum(1)
+            b = 2 * d + 1
+            gy_, gx_ = np.indices(m.shape)
+            wx, wy = self._blob[0] - self._tail[0], self._blob[1] - self._tail[1]
+            ux, uy = gx_ + e / 2 + mv.ax - self._tail[0], gy_ + e / 2 + mv.ay - self._tail[1]
+            w2 = wx * wx + wy * wy
+            tt = np.clip((ux * wx + uy * wy) / w2, 0.0, 1.0) if w2 > 0 else 0.0
+            way = np.hypot(ux - tt * wx, uy - tt * wy) <= reach
+            rest = m[((c[b:, b:] - c[:-b, b:] - c[b:, :-b] + c[:-b, :-b]) == 0) & ~way]
+            if rest.size >= 0.3 * m.size:
+                ground = MOVES_FLOOR * float(np.percentile(rest, MOVES_AROUND))
+                calm = ground <= BORN_CALM * MOVES_NOISE
+                if calm and self._aliens is not None:
+                    # (and a stranger known to be there is seen above what changes on the GROUND, not above itself)
+                    floor2 = max(ground, MOVES_NOISE)
         m = (m - floor2) / full
         ys, xs = np.nonzero(m >= MOVES_SURE)
-        reach = (0.5 * self.size * self.scale + BORN_REACH) * per + e / 2
         # (all in samples of the ground: the picture's corner is at (mv.ax, mv.ay) there)
         tx, ty = self._tail
         bx, by = self._blob[0] - tx, self._blob[1] - ty
@@ -819,6 +847,27 @@ class ObjectTracker:
             # (its own motion spreads: what goes on from where its own was is its own, however far that reaches)
             ox_, oy_ = self._owns
             alien &= np.hypot(gxs[:, None] - ox_[None, :], gys[:, None] - oy_[None, :]).min(1) > BORN_NEXT * per
+        enters = np.zeros(len(xs), dtype=bool)
+        came = np.zeros(len(xs), dtype=bool)
+        if len(xs):
+            # a thing that comes into the picture right along the object's way is within its reach at once, and was
+            # the object's own motion from there on. What is first seen at the picture's very edge is nobody's yet;
+            # what goes on from it into the picture came from outside: a stranger
+            d_ = BORN_NEXT * per
+            band = (xs < d_) | (ys < d_) | (xs >= m.shape[1] - d_) | (ys >= m.shape[0] - d_)
+            free = np.ones(len(xs), dtype=bool)
+            if self._owns is not None:
+                ox_, oy_ = self._owns
+                free = np.hypot(gxs[:, None] - ox_[None, :], gys[:, None] - oy_[None, :]).min(1) > d_
+            enters = band & free & (off <= reach)
+            if self._enters is not None:
+                ex_, ey_ = self._enters
+                goes = np.hypot(gxs[:, None] - ex_[None, :], gys[:, None] - ey_[None, :]).min(1) <= d_
+                goes &= free & (off <= BORN_ZONE * reach)
+                enters |= goes & band
+                came = goes & ~band
+                alien |= came
+            self._enters = (gxs[enters][:BORN_MANY], gys[enters][:BORN_MANY]) if enters.any() else None
         known = np.zeros(len(xs), dtype=bool)
         if self._aliens is not None and len(xs):
             # what came in from outside stays a stranger where it goes on, however near the object it gets
@@ -829,7 +878,7 @@ class ObjectTracker:
         # a frame that is not calm tells no NEW stranger, but one already known goes on being followed through it: a
         # stranger that fills the small picture raises its floor by itself, and, lost there, it came out beside the
         # object as the object's own motion (a vehicle overtaking the followed one took the mark)
-        told = alien if calm else known
+        told = alien if whole else (came | known) if calm else known
         if told.any():
             self._aliens = (gxs[told][:BORN_MANY], gys[told][:BORN_MANY])
         strangers = int(told.sum())
@@ -838,6 +887,7 @@ class ObjectTracker:
         gone = (ghost[0] - floor) / full if ghost is not None else -1.0
         peak = None
         mine = ~alien & (off <= BORN_ZONE * reach) if self._owns is not None else ~alien & (off <= reach)
+        mine &= ~enters
         if self._origin is None:
             self._owns = None
         elif mine.any():
@@ -876,15 +926,8 @@ class ObjectTracker:
         if peak is not None:
             self._blob = peak
             far = math.hypot(peak[0] - tx, peak[1] - ty)
-            # its way is long: what comes near its old part is a stranger again. And a stranger is told only where it
-            # is first seen BESIDE the way — so the way never reaches so near the picture's edge that a thing coming
-            # in there, right along it, is within the object's reach of it at once (a vehicle that overtook the
-            # followed one came in as the object's own motion, and took the mark on with it)
+            # its way is long: what comes near its old part is a stranger again
             long = BORN_TAIL * reach
-            px_, py_ = peak[0] - mv.ax, peak[1] - mv.ay
-            room = min(px_, py_, changed.shape[1] - px_, changed.shape[0] - py_) - e / 2 - reach - BORN_NEXT * per
-            if room > 0:  # (a big object fills its picture: nothing is seen coming in beside it anyway)
-                long = min(long, room)
             if far > long:
                 f = (far - long) / far
                 self._tail = (tx + f * (peak[0] - tx), ty + f * (peak[1] - ty))
