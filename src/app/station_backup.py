@@ -9,6 +9,7 @@ from PySide6.QtCore import QObject, Property, Signal, Slot
 
 from settings_presets import PresetError, validate_state
 from station_settings import validate_station_settings
+import radio_records
 from json_store import write_json_atomic
 
 SCHEMA = 'fpv-uhyliant-station-backup'
@@ -179,6 +180,8 @@ def stage_files(files, server_dir, covered=None):
     for group in ('server', 'personal'):
         (temp / group).mkdir(parents=True, exist_ok=True)
         for name, value in files.get(group, {}).items():
+            if name == radio_records.FILE:
+                value = radio_records.restored(value)
             (temp / group / name).write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding='utf-8')
     # The files the copy speaks for: one of them it does not have is removed too. The list of
     # files to remove is fixed here, so a restore cut short and finished at the next start never

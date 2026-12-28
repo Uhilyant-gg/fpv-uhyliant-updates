@@ -349,6 +349,7 @@ def test_a_switch_found_to_be_arm_is_taken_off_once(tmp_path, monkeypatch):
     monkeypatch.setattr(flight_recorder, "event", lambda kind, text, **kw: noted.append(kind))
     saved(tmp_path / "a.json", rec={"channel": 4, "low": -1, "high": 1})
     actions = ControllerActions(five_channel_source(), tmp_path / "a.json", clock=Clock())
+    actions.poll()
     actions.noteFcTelemetry(ARM_ON_5)
     assert actions.textFor("rec") == "не призначено"
     assert "«Запис» з нього прибрано" in actions.message and noted == ["remote-unassigned"]

@@ -4,7 +4,7 @@ Keys of the records:
 - ``account`` — the call sign;
 - ``server:<id>`` — a server of the account and the role in it;
 - ``file:me:<name>`` — the pilot's settings files (OSD, controller, map marks);
-- ``radio:me:<radio>`` — the switch actions and the stick order of one radio, each on its own (radio_records);
+- ``radio:me:<radio>`` — the switch actions of one radio, joined action by action (radio_records);
 - ``file:<id>:<name>``, ``osd:<id>`` — a server's presets, logo, camera sound and the station's OSD;
 - ``device:<id>:<camera>`` — a camera of a local server with its video streams and addresses;
 - ``secret:…`` — the cameras' passwords, the station's SSH key and flash-mark key (without them another PC cannot
@@ -50,11 +50,12 @@ OLD_KEYS = {"secret:ssh-old": "station/ssh-key", "secret:flash-old": "station/fl
 
 
 class StationData:
+    joins = {"radio:me:": radio_records.join}  # cloud_doc.merge
+
     def __init__(self, account, devices, station, passwords, vault, invite=lambda: "", folders=None):
         self.account, self.devices, self.station = account, devices, station
         self.passwords, self.vault, self._invite = passwords, vault, invite
         self.pc_id = ""  # this PC (cloud_runtime sets it)
-        self._radios = {}  # the radios' records as the last gather() saw them
         # (server_dir(server_id), personal_dir(person_id)); the station's own by default.
         self._folders = folders or (app_paths.account_data, app_paths.personal_data)
 
@@ -123,8 +124,7 @@ class StationData:
         here = [k for k in local if k.startswith(prefix)]
         lost = bool(ui.get("devicesLost")) or (len(known) >= 2 and not here and observable(prefix))
         drop = {k for k in state if k.startswith(prefix)} if lost else set()
-        # The radios' records are one file: missing one by one they were only let go (radio_records.MAX_RADIOS).
-        files = ("file:",) if any(k.startswith("radio:") for k in local) else ("file:", "radio:")
+        files = ("file:", "radio:")
         drop |= {k for k, e in state.items() if k.startswith(files) and k not in local and e.get("h") and observable(k)}
         return {k: v for k, v in state.items() if k not in drop} if drop else state
 
@@ -157,8 +157,11 @@ class StationData:
             text = self._read_whole(personal / name, name)
             if text is not None:
                 local["file:me:" + name] = text
-        self._radios = radio_records.load(personal / radio_records.FILE)[0]
-        for name, record in self._radios.items():
+        try:
+            radios = radio_records.shared(personal / radio_records.FILE)
+        except OSError:  # cannot be read now: nothing is said, the next sync puts it together
+            radios = {}
+        for name, record in radios.items():
             local["radio:me:" + name] = record
         sid = ui["active"]
         if ui["mode"] in ("local", "owner"):
@@ -243,7 +246,9 @@ class StationData:
                     ok = self._apply_file(folder / name, name, value)
                     restart |= ok and before != value
                 elif kind == "radio":
-                    ok = self._apply_radio(self._folders[1](person), rest.partition(":")[2], value)
+                    ok = radio_records.put(
+                        self._folders[1](person) / radio_records.FILE, rest.partition(":")[2], value
+                    )  # no restart: controller_actions looks again
                 elif kind == "osd":
                     ok = bool(self.station.applySettings(value))
                 elif key in KEYS:
@@ -266,14 +271,6 @@ class StationData:
                 done.update(key for key, _ in devices.values())
                 restart |= links_changed
         return done, restart
-
-    def _apply_radio(self, folder, name, record) -> bool:
-        """Another PC's record of this radio; no restart (controller_actions looks again). One assigned here while the
-        cloud was asked is newer than what was compared: it stays, and the next sync says it."""
-        path = folder / radio_records.FILE
-        if radio_records.load(path)[0].get(name) != self._radios.get(name):
-            return False
-        return radio_records.put(path, name, record)
 
     def _apply_file(self, path, name, text) -> bool:
         if not isinstance(text, str) or not valid_content(name, text):

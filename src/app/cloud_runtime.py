@@ -772,7 +772,7 @@ class CloudAccount(QObject):
                 if document is None and version == since:
                     return None
                 items = (document or {}).get("items") or {}
-                result = cloud_doc.merge(local, state, items, observable)
+                result = cloud_doc.merge(local, state, items, observable, data.joins)
                 if not result.push:
                     break
                 try:

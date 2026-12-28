@@ -41,11 +41,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 - SWITCH ACTIONS BELONG TO ONE RADIO (fault H of 2026-12-28: channel 9 of a new radio started the action of the old one; `controller_actions.py`,
   `radio/uhpult.lua`, `radio_setup.py`; NOT ONE REAL RADIO YET). A radio = its model + a number of 16 hex digits the station writes once beside the script
   (`SCRIPTS/FUNCTIONS/uhpult.id`; a good one is never replaced). The script reads it at its start and says it before every set of channels (frame
-  "UI"). Kept by that name: the actions and the learned stick order (`radio_records.py`, `controller-radios.json`: `last`, `radios`; 16 radios at most).
-  * THE ACCOUNT'S OTHER PCS (review of #1025): every radio is a cloud record of its own (`radio:me:<name>`), the later change of ONE radio wins, nobody
-    restarts for it. Plugging a radio in changes nothing in the cloud (`last` stays on the PC). A radio first assigned on a PC that has not synced yet takes
-    the cloud's record if there is one. The older `controller-actions.json` is never written or synced: an older station keeps its own.
-    A group server's own exchange of personal files (`settings_sync`) does not carry it. An older station refuses a copy (.fub) made by this one.
+  "UI"). Kept by that name: the actions and the learned stick order (`radio_records.py`, `controller-radios.json`: `last`, `radios`; 100 radios at most).
+  * THE ACCOUNT'S OTHER PCS (two reviews of #1025): a radio is a cloud record of its own (`radio:me:<name>`) and it is JOINED action by action
+    (`radio_records.join`, `cloud_doc.merge(joins)`): every action carries when the pilot assigned it or took it off (`at`), the later one wins, no matter
+    when the PCs sync; nobody restarts. The stick order and `last` never leave the PC: moving the sticks or plugging in changes nothing in the cloud.
+    The older `controller-actions.json` is never written or synced: an older station keeps its own. A group server's own exchange of personal files
+    (`settings_sync`) does not carry the records. An older station refuses a copy (.fub) made by this one; a restored copy counts as the newest wish,
+    an action the copy does not have comes back from the cloud. LIMIT: «later» goes by the PCs' clocks.
+  * A FILE THAT CANNOT BE READ NOW (antivirus) is not written either; the actions read before work on. An action is taken off as the controller's
+    ARM / mode switch only for the radio that is being read.
   * A FULL DISK: the actions work until the restart, «Пульт» says it was not written; the ARM switch is freed before anything is written.
   * Another radio has its own or none, the old one gets its own back. Nothing acts before the radio has said its name. When it comes, its actions are
     compared again with the controller's ARM and mode switches. ARM, throttle and sticks of the flight do not go through this.

@@ -281,9 +281,10 @@ class ControllerActions(QObject):
         self._clock = clock or time.monotonic
         self._sticks = sticks or (lambda controller_id: {})
         self._generation = radio_records.generation  # the cloud's changes of the file seen so far
-        self._radios, self._radio = radio_records.load(self._path)  # radio → its record; the one used last
+        self._radios, self._written = {}, {}  # radio → its record; the actions of self._radio as they are on the disk
+        self._unwritten = {}  # radio → its changes the disk refused (full)
+        self._radio = self._read_file()  # the one used last
         self._dropped = radio_records.old_actions(self._path)  # actions of an older station, without a radio
-        self._unsaved = False  # the last change is not on the disk (full, refused)
         self._config, self._order = self._record()  # of self._radio, "" = the radio is not known: nothing acts
         self._said = None  # which radio the last look saw
         self._mine = False  # the radio read now has said that it is self._radio
@@ -338,17 +339,36 @@ class ControllerActions(QObject):
                 continue
         return out
 
+    def _read_file(self):
+        """The records as they are on the disk now; what cannot be read now leaves the ones read before."""
+        try:
+            self._radios, last = radio_records.load(self._path)
+            return last
+        except OSError as error:
+            flight_recorder.event("remote-unread", f"Дії пульта не прочитано: {error}")
+            return ""
+
     def _record(self):
+        """(the radio's actions, its stick order): the disk's, and over them what could not be written there."""
         record = self._radios.get(self._radio) or {}
-        return self._load_actions(record.get("actions")), StickOrder(record.get("sticks"))
+        self._written = self._load_actions(record.get("actions"))
+        config = {**self._written, **self._unwritten.get(self._radio, {})}
+        return {key: entry for key, entry in config.items() if entry}, StickOrder(record.get("sticks"))
 
     def _save(self):
-        """This radio's record. A disk that refuses it stops nothing: the actions work on, the pilot is told."""
+        """What has changed in this radio's actions, each on its own. A disk that refuses it stops nothing: the actions
+        work on, the pilot is told and the next change writes this one too."""
         if not self._radio:
             return  # nobody's: kept nowhere
-        record = {"actions": dict(self._config), "sticks": dict(self._order.mapping)}
-        self._radios[self._radio] = record
-        self._unsaved = not self._write(radio_records.save, self._radio, record)
+        changes = {k: self._config.get(k) for k in KEYS if self._config.get(k) != self._written.get(k)}
+        self._unwritten.pop(self._radio, None)
+        if not changes:
+            return
+        if self._write(radio_records.change, self._radio, changes):
+            self._read_file()  # as it is now: also the reserve when it cannot be read later
+            self._written = dict(self._config)
+        else:
+            self._unwritten[self._radio] = changes
 
     def _write(self, how, *what) -> bool:
         try:
@@ -359,13 +379,11 @@ class ControllerActions(QObject):
             return False
 
     def _look_again(self):
-        """The cloud brought records made on another PC: taken without a restart, also for the radio plugged in now."""
+        """The cloud brought actions assigned on another PC: taken without a restart, also for the radio plugged in now."""
         self._generation = radio_records.generation
-        self._radios, _last = radio_records.load(self._path)
-        config, order = self._record()
-        if self._unsaved:
-            return  # what the pilot has just assigned is only here
-        if self._radio and (config, order.mapping) != (self._config, self._order.mapping):
+        self._read_file()
+        config, _order = self._record()
+        if self._radio and config != self._config:
             self._take_radio(self._radio)
 
     # -- which radio it is ------------------------------------------------------------
@@ -378,7 +396,7 @@ class ControllerActions(QObject):
             self.changed.emit()
 
     def _find_radio(self, seen):
-        self._mine = False
+        before, self._mine = self._mine, False
         if self._generation != radio_records.generation:
             self._look_again()
         if not seen:
@@ -390,6 +408,8 @@ class ControllerActions(QObject):
             self._silent_since = None
             if self._said != self._radio:
                 self._take_radio(self._said)
+            elif not before:
+                self._drop_fc_switches()  # they may have become the controller's while this radio was away
             self._mine = True
             return
         now = self._clock()
@@ -402,10 +422,11 @@ class ControllerActions(QObject):
 
     def _take_radio(self, name):
         self._radio = name
+        self._read_file()
         self._config, self._order = self._record()
         self._last, self._pending, self._resting, self._offer = {}, {}, {}, None
         self._set_target_pos(None)
-        self._message, self._unsaved = "", False
+        self._message = ""
         if self._learning is not None and (self._learning["lows"] is not None or not name):
             self._learning = None  # begun on another radio
             self._sync_timer()
@@ -547,7 +568,10 @@ class ControllerActions(QObject):
         self.channelsChanged.emit()
 
     def _drop_fc_switches(self):
-        """An action of this radio on a switch that is the controller's own ARM / modes is taken off, said once."""
+        """An action of this radio on a switch that is the controller's own ARM / modes is taken off, said once. Only of
+        the radio that is read now: one that is away may fly another drone, from another PC."""
+        if not self._radio or self._said != self._radio:
+            return
         fc, taken = self._fc or {}, []
         for key in KEYS:
             entry = self._config.get(key)
@@ -821,7 +845,7 @@ class ControllerActions(QObject):
     @Property(str, notify=changed)
     def message(self):
         text = self._message or self._unknown()
-        if self._unsaved:
+        if self._radio in self._unwritten:
             text = (text.rstrip(".") + ". " if text else "") + (
                 "Не вдалося записати це на диск: після перезапуску станції призначте ще раз. Перевірте місце на диску."
             )
@@ -964,7 +988,8 @@ class ControllerActions(QObject):
         self._live = (values, self._fresh_at) if channels is not None and self._via == "script" else None
         if channels is not None and self._via == "script" and self._raw_sticks is not None:
             if (self._mine or not self._radio) and self._order.feed(values, self._raw_sticks):
-                self._save()
+                if self._radio:
+                    self._write(radio_records.learned, self._radio, self._order.mapping)
                 self.channelsChanged.emit()
         self._note_sticks(channels is not None)
         self._values = values

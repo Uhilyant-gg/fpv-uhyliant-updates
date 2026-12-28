@@ -50,7 +50,9 @@ class Merge:
     push: bool  # the cloud's items changed
 
 
-def merge(local: dict, state: dict, remote: dict, observable) -> Merge:
+def merge(local: dict, state: dict, remote: dict, observable, joins=None) -> Merge:
+    """``joins``: the start of a key → join(mine, theirs): such records are put together, neither side wins as a whole
+    (a side may be None)."""
     items, apply, push = dict(remote), {}, False
     gone = {
         k for k, e in state.items() if not e.get("h") and k not in local and k.startswith(DELETABLE) and observable(k)
@@ -58,6 +60,18 @@ def merge(local: dict, state: dict, remote: dict, observable) -> Merge:
     for key in set(local) | set(remote) | gone:
         entry = state.get(key) or {}
         theirs = items.get(key)
+        join = next((how for start, how in (joins or {}).items() if key.startswith(start)), None)
+        if join is not None and observable(key):
+            here, there = local.get(key), (theirs or {}).get("v")
+            both = join(here, there)
+            if digest(both) != digest(there):
+                items[key], push = (
+                    {"at": max(int(entry.get("at") or 0), int((theirs or {}).get("at") or 0)), "v": both},
+                    True,
+                )
+            if digest(both) != digest(here):
+                apply[key] = both
+            continue
         if key not in local and key not in gone:
             # Never had it here (or a settings file went missing): taken once, never again after it was agreed.
             if theirs is not None and theirs.get("v") is not None and observable(key):

@@ -248,57 +248,125 @@ def test_changes_spread_both_ways_and_deletions_too(pcs):
 RADIO, OTHER = "tx16s 00000000000000aa", "pocket 00000000000000bb"
 
 
-def radio_record(channel):
-    return {"actions": {"rec": {"channel": channel, "low": 988.0, "high": 2012.0}}, "sticks": {}}
+def switch(channel):
+    return {"channel": channel, "low": 988.0, "high": 2012.0}
 
 
-def test_the_radios_records_travel_one_by_one_and_restart_nobody(pcs):
-    """Review of #1025: the whole file went, so plugging a radio in restarted the other PC, and one PC's radios wiped the
-    other's."""
+def radios_file(pc):
+    return pc.personal_dir(pc.account.personId) / radio_records.FILE
+
+
+def switches(pc, name=RADIO):
+    """This PC's actions of the radio: action → channel."""
+    found = radio_records.load(radios_file(pc))[0].get(name, {"actions": {}})["actions"]
+    return {key: action["channel"] for key, action in found.items() if "channel" in action}
+
+
+@pytest.fixture
+def radio_pcs(pcs, monkeypatch):
+    """Two PCs of one account, and the clock of what the pilot does."""
     one = first_pc(pcs)
     two = pcs.make("two")
     two.use()
     two.cloud.signIn(EMAIL, PASSWORD)
     two.boot()
     two.sync()
+    clock = SimpleNamespace(now=1000)
+    monkeypatch.setattr(radio_records, "time", SimpleNamespace(time=lambda: clock.now))
+    before = one.restarts, two.restarts
+    yield one, two, clock
+    assert (one.restarts, two.restarts) == before, "no restart for a radio's record"
 
-    def path(pc):
-        return pc.personal_dir(pc.account.personId) / radio_records.FILE
 
-    def radios(pc):
-        return radio_records.load(path(pc))[0]
+def assign(pc, clock, name=RADIO, **actions):
+    clock.now += 10
+    radio_records.change(radios_file(pc), name, {k: ch and switch(ch) for k, ch in actions.items()})
 
-    restarts = one.restarts, two.restarts
-    radio_records.save(path(one), RADIO, radio_record(8))
-    radio_records.save(path(two), OTHER, radio_record(9))
+
+def test_the_radios_records_travel_one_by_one(radio_pcs):
+    """Review of #1025: the whole file went, so plugging a radio in restarted the other PC, and one PC's radios wiped the
+    other's."""
+    one, two, clock = radio_pcs
+    assign(one, clock, rec=8)
+    assign(two, clock, OTHER, rec=9)
     for pc in (one, two, one):
         pc.sync()
-    assert radios(one) == radios(two) == {RADIO: radio_record(8), OTHER: radio_record(9)}
+    for pc in (one, two):
+        assert switches(pc) == {"rec": 8} and switches(pc, OTHER) == {"rec": 9}
 
-    in_cloud, before = one.cloud._link()["version"], path(two).read_bytes()
-    radio_records.used(path(one), OTHER)
-    radio_records.used(path(one), RADIO)
+    in_cloud, before = one.cloud._link()["version"], radios_file(two).read_bytes()
+    radio_records.used(radios_file(one), OTHER)
+    radio_records.used(radios_file(one), RADIO)
+    radio_records.learned(radios_file(one), RADIO, {"газ": 0})
     one.sync()
     two.sync()
-    assert one.cloud._link()["version"] == in_cloud and path(two).read_bytes() == before, "plugged in, nothing more"
+    assert one.cloud._link()["version"] == in_cloud and radios_file(two).read_bytes() == before, "plugged in, no more"
 
-    radio_records.save(path(two), RADIO, radio_record(10))
+    radios_file(one).write_text("{cut", encoding="utf-8")
+    one.sync()
+    assert switches(one) == {"rec": 8} and switches(one, OTHER) == {"rec": 9}, "a damaged file is no deletion"
+
+
+def test_sticks_moved_on_one_pc_do_not_undo_what_was_assigned_on_the_other(radio_pcs):
+    one, two, clock = radio_pcs
+    assign(one, clock, rec=8)
+    one.sync()
+    two.sync()
+    assign(one, clock, pip=9)
+    one.sync()
+    radio_records.learned(radios_file(two), RADIO, {"газ": 0})
     two.sync()
     one.sync()
-    assert radios(one)[RADIO] == radio_record(10) and radios(one)[OTHER] == radio_record(9)
-    path(one).write_text("{cut", encoding="utf-8")
+    assert switches(one) == switches(two) == {"rec": 8, "pip": 9}
+
+
+def test_assigned_on_a_pc_that_has_not_met_the_cloud_s_record_yet(radio_pcs):
+    one, two, clock = radio_pcs
+    assign(one, clock, rec=8)
     one.sync()
-    assert radios(one) == radios(two), "a damaged file is no deletion"
-    assert (one.restarts, two.restarts) == restarts
+    assign(two, clock, pip=9)
+    for pc in (two, one, two):
+        pc.sync()
+    assert switches(one) == switches(two) == {"rec": 8, "pip": 9}
 
 
-def test_a_switch_assigned_while_the_cloud_is_asked_is_not_lost(pcs):
-    one = first_pc(pcs)
-    path = one.personal_dir(one.account.personId) / radio_records.FILE
-    one.cloud.data.gather(one.cloud.data.ui())
-    radio_records.save(path, RADIO, radio_record(8))
-    assert one.cloud.data.apply({"radio:me:" + RADIO: radio_record(9)}) == (set(), False)
-    assert radio_records.load(path)[0] == {RADIO: radio_record(8)}
+def test_assigned_while_the_cloud_is_asked(radio_pcs):
+    one, two, clock = radio_pcs
+    assign(one, clock, rec=8)
+    one.sync()
+    data = two.cloud.data
+    cloud = {"radio:me:" + RADIO: {"actions": radio_records.load(radios_file(one))[0][RADIO]["actions"]}}
+    data.gather(data.ui())
+    assign(two, clock, pip=9)
+    data.apply(cloud)
+    for pc in (two, one, two):
+        pc.sync()
+    assert switches(one) == switches(two) == {"rec": 8, "pip": 9}
+
+
+def test_the_later_assignment_wins_not_the_later_sync(radio_pcs):
+    one, two, clock = radio_pcs
+    assign(one, clock, rec=8, pip=11)
+    one.sync()
+    two.sync()
+    assign(one, clock, rec=9)  # and the station is closed before it is synced
+    assign(two, clock, rec=10, pip=None)
+    for pc in (two, one, two):
+        pc.sync()
+    assert switches(one) == switches(two) == {"rec": 10}, "also what was taken off stays off"
+
+
+def test_a_radio_let_go_here_comes_back(radio_pcs, monkeypatch):
+    one, two, clock = radio_pcs
+    assign(one, clock, rec=8)
+    assign(one, clock, OTHER, rec=9)
+    one.sync()
+    records = json.loads(radios_file(one).read_text(encoding="utf-8"))
+    del records["radios"][RADIO]
+    radios_file(one).write_text(json.dumps(records), encoding="utf-8")
+    assign(one, clock, pip=10)
+    one.sync()
+    assert switches(one) == {"rec": 8, "pip": 10}
 
 
 def test_the_older_station_s_file_of_actions_is_left_alone(pcs):

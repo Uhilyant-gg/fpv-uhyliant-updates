@@ -238,7 +238,8 @@ def test_a_broken_file_is_no_assignment(tmp_path):
         assert b.actions.textFor("rec") == "не призначено"
 
 
-def test_the_file_does_not_grow_without_end(tmp_path):
+def test_the_file_does_not_grow_without_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(radio_records, "MAX_RADIOS", 16)
     b = bench(tmp_path)
     b.assign("rec")
     for n in range(40):
@@ -270,9 +271,64 @@ def test_a_record_from_another_pc_is_taken_at_once_also_for_the_radio_plugged_in
     assert b.done == []
     b.flip(9)
     assert b.done
-    radio_records.put(path, NEW, {"actions": {}, "sticks": {"газ": 0}})
-    b.assign("pip", 10)  # begun before the next look: the other record is not lost
-    assert set(radio_records.load(path)[0]) == {OLD, NEW}
+    zoom = {"channel": 5, "low": 988, "high": 2012, "at": 5}
+    radio_records.put(path, NEW, {"actions": {"zoom": zoom}})
+    radio_records.put(path, OLD, {"actions": {"zoom": zoom}})
+    b.assign("pip", 10)  # begun before the next look: nothing of the others is lost
+    assert radio_records.load(path)[0][NEW]["actions"] == {"zoom": zoom}
+    b.look()
+    assert [b.actions.textFor(k) for k in ("rec", "pip", "zoom")] == ["канал 10", "канал 11", "канал 6"]
+
+
+def test_a_file_that_cannot_be_read_now_is_not_written_over(tmp_path, monkeypatch):
+    """An antivirus holds it: «no records» would then be saved over everything (review of #1025)."""
+    b = bench(tmp_path)
+    b.assign("rec")
+    before = (tmp_path / "a.json").read_bytes()
+    real = type(tmp_path).read_text
+
+    def held(self, *a, **k):
+        if self.name == "a.json":
+            raise PermissionError(13, "held")
+        return real(self, *a, **k)
+
+    with monkeypatch.context() as m:
+        m.setattr(type(tmp_path), "read_text", held)
+        b.plug(NEW)
+        b.assign("pip", 9)
+        b.plug(OLD)
+        assert b.actions.textFor("rec") == "канал 9", "what was read before still works"
+        assert (tmp_path / "a.json").read_bytes() == before
+    b.plug(NEW)
+    assert b.actions.textFor("pip") == "канал 10" and "Не вдалося записати" in b.actions.message
+    b.assign("rec", 10)
+    kept = radio_records.load(tmp_path / "a.json")[0]
+    assert set(kept[OLD]["actions"]) == {"rec"} and set(kept[NEW]["actions"]) == {"rec", "pip"}
+
+
+def test_only_a_radio_that_is_here_loses_an_action_to_this_drone_s_arm_switch(tmp_path):
+    """It was assigned on another PC, for another drone."""
+    b = bench(tmp_path)
+    b.look()
+    b.actions.noteFcTelemetry({"fcSwitches": [{"channel": SWITCH, "name": "ARM", "kind": "arm", "block": True}]})
+    b.radio.there = False
+    b.look()
+    rec = {"channel": SWITCH, "low": 988.0, "high": 2012.0, "at": 5}
+    radio_records.put(tmp_path / "a.json", OLD, {"actions": {"rec": rec}})
+    b.look()
+    assert radio_records.load(tmp_path / "a.json")[0][OLD]["actions"] == {"rec": rec}
+    b.actions.setActive(True)
+    b.radio.there = True
+    b.look()
+    b.flip()
+    assert b.done == [] and b.actions.textFor("rec") == "не призначено" and "ARM польотника" in b.actions.message
+
+
+def test_a_restored_copy_is_the_pilot_s_newest_wish():
+    data = {"radios": {OLD: {"actions": {"rec": {"channel": 1, "low": 0, "high": 1, "at": 5}}}, "x": 3}}
+    back = radio_records.restored(data)["radios"][OLD]
+    cloud = {"actions": {"rec": {"at": 50}}}
+    assert radio_records.join(back, cloud)["actions"]["rec"]["channel"] == 1
 
 
 def test_a_full_disk_does_not_leave_an_action_on_the_arm_switch(tmp_path, monkeypatch):
