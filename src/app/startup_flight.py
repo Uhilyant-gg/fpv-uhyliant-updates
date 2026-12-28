@@ -2,6 +2,7 @@
 wind, landing zone, link test, reports, preflight check, «Заборона арму»)."""
 
 import camera_only
+import connections_runtime
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA
 from startup_objects import publish
 from version import VERSION, WINDOW_TITLE
@@ -343,6 +344,13 @@ def build(rt):
                 'fecRebuilt': fec.get('recovered'),
                 'fecUnrebuilt': fec.get('unrecovered'),
                 'fecBurst': fec.get('burst'),
+                'videoPackets': fec.get('packets'),
+                'lostRun': fec.get('run'),
+                'lostInFrame': fec.get('runInFrame'),
+                'lostGapMs': fec.get('runGapMs'),
+                'relayRefused': fec.get('refused'),
+                'relayFailed': fec.get('failed'),
+                'videoVia': connections_runtime.video_via(fec.get('sender')),
                 'fec': (video_fec.status or {}).get('state'),
                 'pingMs': status.get('latencyMs'),
                 'verdict': link_doctor.code,
@@ -434,7 +442,11 @@ def build(rt):
     link_monitor.station_restart = flight_alerts.station_restart = flown_camera_restart
 
     black_box = BlackBoxRuntime(
-        flight_sample, flight_header, recorder_sample=recorder_sample, after_flight=pull_camera_logs
+        flight_sample,
+        flight_header,
+        recorder_sample=recorder_sample,
+        after_flight=pull_camera_logs,
+        armed_changes=telemetry.take_armed,
     )
     wireguard_hub.networkChanged.connect(lambda: flight_recorder.event('pc-network', 'мережа ПК змінилась'))
     from video_library import VideoLibrary

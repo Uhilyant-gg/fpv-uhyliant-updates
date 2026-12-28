@@ -991,6 +991,11 @@ def test_the_relay_never_plays_a_second_sender():
         except TimeoutError:
             pass
         assert got and set(got) == {0x1234}, "only the camera's packets reach the player"
+        relay.errors += 2
+        first, second = relay.fec_window(), relay.fec_window()
+        assert first["refused"] == relay.senders.refused > 0 and first["failed"] == 2, "the flight's record says it"
+        assert second["refused"] == second["failed"] == 0, "each second its own"
+        assert second["sender"] == "127.0.0.1"
     finally:
         relay.stop()
         for s in (player, camera, rogue):
