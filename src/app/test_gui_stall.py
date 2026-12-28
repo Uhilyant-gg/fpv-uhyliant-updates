@@ -222,11 +222,12 @@ def test_a_stall_just_over_the_limit_says_whether_the_screen_worked_or_waited():
     """Fault K of trial 2.1.54-rc4: 0.30 and 0.31 s, `busy` empty, and nobody could say which of the two it was."""
 
     def work():
-        end = time.thread_time() + 0.31
-        while time.thread_time() < end:
+        # Windows counts processor time in ticks of 15.6 ms: 0.31 s of it can pass in 0.297 s, under the limit (main red, 2026-12-28)
+        end, wall = time.thread_time() + 0.31, time.perf_counter() + 0.35
+        while time.thread_time() < end or time.perf_counter() < wall:
             pass
 
-    worked, waited = _one_stall(work), _one_stall(lambda: time.sleep(0.33))
+    worked, waited = _one_stall(work), _one_stall(lambda: time.sleep(0.35))
     assert worked["screenCpuMs"] >= 280
     assert waited["screenCpuMs"] <= 100
     assert worked["inputAgoMs"] == 40
