@@ -36,6 +36,10 @@ the camera is told from an overtaking by its cause, not by a threshold: the grou
 and what a jolt leaves «moving» begins nowhere and goes nowhere — no way, no stranger. A stranger that can no more be
 told from the object (it merged with it in the wide picture, or went out of sight right at it) silences the judge
 around the object until it shows apart again: the mark then goes as it would with no judge at all.
+KNOWN WEAKNESS: for the first frames after the click (Strangers.blind, some 24) the wide look has seen too little to
+know a thing that comes. Till then what moves beyond the object's reach is held for a stranger unless the object's own
+motion began first — and a passer already half over a standing object at the click passes for that beginning: the mark
+goes with it (tools/target_bench/test_bench.py, PASSER_AT_THE_CLICK).
 
 No Qt, no threads: zone_tracker.ZoneTrackerRuntime's own thread drives it, as it drove ZoneTracker.
 """

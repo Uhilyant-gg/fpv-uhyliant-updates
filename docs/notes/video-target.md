@@ -2,8 +2,81 @@
 
 Out of `video.md` verbatim (2026-12-25). Newest first; where two entries disagree, the newer one counts.
 
+- «СУПРОВІД»: THE JUDGE OF MOTION REBUILT — STRANGERS, A WIDE LOOK AROUND THE MARK (2026-12-28, the same PR #987, for
+  2.1.54; NOT released, NOT verified on the drone or the station's live video; the owner chose this construction after
+  the review found the old one giving the mark away). WHY: the review's new grid (tools/target_bench/movers.py, 216
+  scenes: the clicked thing GOES and another one overtakes it, comes towards it, crosses its way or rides beside it)
+  showed 25 scenes where the mark held without the judge and went away with the other thing with it, nothing said
+  «lost». The old judge told «own» from «stranger» in the small search picture by thresholds: a thing on the object's
+  own way was within its reach from the first frame it was seen, so it counted as the object's motion.
+  HOW (object_tracker.Strangers, _Way): a 96×96 working-px picture around the mark (a sample a working pixel) against
+  the same ground 10 and 20 frames ago; up to 6 moving things a frame, each followed as a way of its own (place, speed,
+  age, where it began). A way that began at the mark is the object's own. One that began elsewhere, was seen ≥ 4
+  frames and went ≥ 2.5 px is a STRANGER: its body is never the object's motion, and is taken out of the fit of the
+  ground (a big stranger used to drag the ground's summed way for ~40 frames). «Own» is only the motion that began at
+  the click's place and goes on unbroken (the old `_owns/_aliens/calm` are gone). A shake leaves «motion» that begins
+  nowhere and goes nowhere: no way, no stranger — told by its cause, not by a threshold. A stranger followed long
+  (≥ 20 frames, ≥ 8 px) that is no more seen (ground of its tone, the object's trail, merged with another thing) goes
+  on with its speed; when it is at the object or inside another thing the judge around the object is SILENT (= the
+  behaviour with no judge) until it shows apart again, at most FAR_KEEP 150 frames.
+  THE FIRST ~24 FRAMES AFTER THE CLICK the wide look is blind (Strangers.blind: it needs 2 × 10 + 4 frames). Till
+  then what moves beyond the object's reach is held for a stranger, UNLESS the object's own motion began at its place
+  first (`_began`), or the wide look already has someone near (`Strangers.maybe`).
+  WHAT IS NOT TRUE ANY MORE (said by the entry below and the PR before 2026-12-28): «a motion that came from outside
+  never takes the mark» — true only as far as the grids below show; «worse with the judge: 0, has to stay 0» — 0 on
+  the movers grid, ONE scene on the passer grid.
+  GRIDS (640-px and 1280-px frames, held / says «lost» / taken, the final commit, 2026-12-28):
+  movers.py (216): with the judge 172 / 8 / 36, without 166 / 10 / 40; «worse with the judge» (held without, taken
+  with) 0. One scene is held without the judge and «lost» with it (a 2-px thing, 1 px a frame, its way crossed: the
+  station says «шукаю…», so the grid does not count it). 36 scenes are taken with the judge too — mostly a 640-px
+  frame (33 of 144; 1280: 3 of 72), a thing overtaken right over itself (9 of 27) or its way crossed (7 of 27): the
+  look gives them away, the judge does not save them.
+  passers.py, object (216): with the judge 202 / 2 / 12, without 203 / 2 / 11; bare point (108): 78 / 0 / 30, without
+  78 / 1 / 29. «Worse with the judge»: 1 — see (a) below.
+  BENCH, the final commit (on the object / lost / silently elsewhere, %). 1280, 68 moving scenes: 66/9/25 (the old
+  construction 66/9/25, judge off 57/8/35); walker 100 (was 97), small 9 px 99 (88), small-shake 73/20/7 (74/6/20),
+  person-near 67/0/33 (55/20/25), turn 77/18/4, hide 68/30/2, mid 94, mid-roll 77, stop-go 100, grow 58/20/23 (was
+  71/20/10), person 31, person-vibe 34, camo 9, mid-follow 40, small-yaw 42; 1280 still (28) 91/3/6, roll 69/21/10,
+  dark 93/0/7 — the same. 640 (56 + 56): moving 62/6/32 (old construction 60/8/33: small 4.5 px 12 → 32, walker 49
+  → 55; camo 10/20/70 → 10/0/90: what said «lost» is silently elsewhere now; every other kind the same), still 89/6/6
+  the same. 9 real segments 91/1/8, every segment as before (track-side 73, flip-over 82, forest 73,
+  small-from-above 89, the rest 100).
+  COST: NOT MEASURED CLEAN on the final commit: on 2026-12-28 other programs held 30–70 % of the PC's processor.
+  Back to back with the old construction under that load (fox m-mid 1280, one thread, medians of three pairs): new
+  14.7 / 7.4 / 8.8 ms, old 15.6 / 6.7 / 9.9 ms, judge off 4.4 / 4.0 / 4.3 ms — the same as the old one within the
+  noise; the old one on a free PC was 6.1–6.4 ms (judge off 3.3–3.7). The grids at idle priority: movers 5.7 ms with
+  the judge, 2.4 without (median of the scenes' medians). The aim «≤ 6.2 ms at 1280 on a free PC» is neither
+  confirmed nor refuted; measure with `tools/target_bench/bench.py --width 1280` on a free PC. A weak laptop: not
+  measured.
+  KNOWN WEAKNESSES OF THIS CONSTRUCTION (they replace (b) and (c) of the entry below; (a) there has new numbers):
+  (a) THE ONE PASSER SCENE WORSE WITH THE JUDGE, silently: a standing 3-px thing, the click 5 frames before a dark 4-px
+  passer going 0.4 px a frame is right over it (at the click it is 2 px from the thing's middle, half over it). The
+  wide look is still blind, the motion at the click's place looks like the object's own beginning (`_began` on the 2nd
+  frame), the mark goes with the passer: 66 px off at the end, 4.8 px with the judge off, nothing says «lost».
+  `xfail(strict)`: tools/target_bench/test_bench.py PASSER_AT_THE_CLICK. The same passer at 1.2 px a frame is held
+  (it was lost before). FOUR CURES TRIED, NOT TO BE REPEATED: plain «beyond the reach = a stranger» (m-small-shake 73 →
+  15 %); the same with a «calm» threshold (forest 47); «motion at the place and 2 px beyond the reach = bigger than
+  the object» as a condition of `_began` (shake 15); the same where the judge only waits (shake 15) — a small object's
+  own motion in the first frames reaches beyond its reach by itself. The coordinator decided 2026-12-28: one described
+  scene is accepted, a class of them would not be.
+  (b) m-grow 1280: 58/20/23 (the old construction 71/20/10, judge off 77/20/4). Not cured.
+  (c) m-small-shake 1280: 73 % over four grounds, but the city one 11 % (lost 78 %: the station says so).
+  (d) the judge is silent around the object for up to 150 frames while a long-followed stranger is out of sight at it:
+  the mark then goes by the look alone, as with no judge (and with all the look's weaknesses, (e) of the entry below).
+  (e) a 2-px thing whose way is crossed (movers, above): «lost» with the judge, held without.
+  (f) still an `xfail(strict)`: a 2-working-px thing carried by its motion after the frame's size changed ((d) of the
+  entry below). The other old one — a 2-px quick thing after a blind frame — passes now, its mark is taken off.
+  (g) a lost object: it is looked for every FIND_EVERY-th frame, and such a frame costs more than a followed one — an
+  earlier measurement of this work: every third frame up to ~20 ms (over the 16.7 ms of 60 fps). Under the load of
+  2026-12-28 (city m-small-shake and m-grow at 1280, 281 lost frames each): median 5–7 ms, 95th percentile 9–12 ms,
+  the longest 15–17 ms. Not measured clean either.
+  NOT MEASURED: a weak laptop; the judge off at 1280 on this construction (the «judge off» numbers above are of
+  2026-12-27); anything on the drone or on the station's live video.
+  TEST DAY adds to the list of the entry below: a car driving with another one overtaking it and one coming towards
+  it — the mark stays on the clicked car; a click on a parked car at the moment a person walks right past it (the
+  known weak scene (a): expected to fail sometimes, note how often).
 - «СУПРОВІД»: A WALKER AND A SMALL OBJECT — WHAT MOVES OVER THE GROUND IS THE JUDGE (2026-12-26/27, same PR as the
-  entry below, #987, for 2.1.54; NOT released, NOT verified on the drone or the station's live video). WHY: a small
+  entry below, #987, for 2.1.54; THE JUDGE WAS REBUILT 2026-12-28: the entry above counts where they disagree; NOT released, NOT verified on the drone or the station's live video). WHY: a small
   object's look is mostly the ground around it, and ground looks like other ground: the look stayed behind or jumped
   to a neighbour (bench at the camera's own 1280 px, judge off: walker 58 %, 9-px car 51 %).
   HOW (object_tracker.Moves; no setting, no button): the picture around the object now against the same ground some
@@ -16,7 +89,7 @@ Out of `video.md` verbatim (2026-12-25). Newest first; where two entries disagre
   over the ground frame after frame: a way from its tail to where it is strongest. What moves beside that way came
   from somewhere else: a stranger (a passer, another car). While a stranger is near, and BORN_ALONE 12 frames after,
   nothing is proven and the mark is not carried — a passer crossing a standing object changes its place exactly as
-  the object's own leaving would. A motion that came from outside never takes the mark. When the born motion is
+  the object's own leaving would. (Who is a stranger is decided by the wide look now, the entry above.) When the born motion is
   followed alone, the mark is CARRIED by it (`_born`), whatever the look says (carried only when the look was in
   doubt, a slow walker and a small car stayed on look-alike ground: walker 97 → 72 %, small 88 → 76 %). A look that
   has stood on the ground by itself, sure, for a while = it stands: judged anew as at the click. After the judge's
@@ -26,16 +99,17 @@ Out of `video.md` verbatim (2026-12-25). Newest first; where two entries disagre
   PASSER GRID (tools/target_bench/passers.py, 324 scenes, a 640-px frame: a standing thing 2–6 px or a bare point, a
   passer 3–8 px, light/dark, 0.4/1.2/4 px a frame, over the place at frame 5/12/20/70, panning, one after another).
   Held / says «lost» / taken: object (216) 204 / 1 / 11, bare point (108) 78 / 1 / 29; judge off: object 203 / 2 / 11;
-  «worse with the judge» (held without it, taken with it): 0 — this number has to stay 0. What IS taken is taken
-  by the LOOK (a passer as bright as the object and bigger): the first part's weakness, the same with the judge off.
+  «worse with the judge» (held without it, taken with it): 0 THEN; the rebuilt judge: 202 / 2 / 12 and 1, the entry
+  above. Most of what is taken is taken by the LOOK (a passer as bright as the object and bigger): the first part's
+  weakness, the same with the judge off.
   «MOVES» ONLY ABOVE WHAT CHANGES OVER 85 % OF THE PICTURE (MOVES_AROUND): with the median a roll over a city (ground
   not laid onto itself) passed for motion on a STILL scene (65 → 11 %) and mid objects lost (91 → 81 %).
-  BENCH 2026-12-27 (on the object / lost / silently elsewhere, %; before = MOVES 0). 1280 (`--width 1280`, 68 moving
+  BENCH 2026-12-27, THE OLD CONSTRUCTION (on the object / lost / silently elsewhere, %; before = MOVES 0). 1280 (`--width 1280`, 68 moving
   scenes): moving 57/8/35 → 66/9/25; walker 58 → 97, small (9 px) 51 → 88, small-shake → 74/6/20, person-near
   → 55/20/25, person 31 → 31, person-vibe 34 → 34, turn 77/18/4 the same, hide 68/30/2 the same, camo 9 the same;
   1280 still (28) 91/3/6 the same, roll 69/21/10, dark 93/0/7. 640: moving 58/8/35 → 60/8/33 (walker 26 → 49), still
   89/6/6 the same. 9 real segments 91/1/8 the same.
-  COST: 6,1–6,4 ms a frame at 1280 on one thread of a free Ryzen 5 5600H (judge off 3,3–3,7; 640: 4,3–4,4 (без судді 2,2)), the owner's choice
+  COST THEN: 6,1–6,4 ms a frame at 1280 on one thread of a free Ryzen 5 5600H (judge off 3,3–3,7; 640: 4,3–4,4 (без судді 2,2)), the owner's choice
   2026-12-27: FULL QUALITY, three fits of the ground a frame. A weak laptop is NOT measured; estimate (one core
   2.5–3× slower) 13–17 ms at 1280 — near the 16.7 ms of 60 fps. The «light mode» (one fit a frame, the other two
   pictures laid on by the kept fit: ≈ 1.75 ms for the judge, walker 100 %, small 87 %, but a worse passer grid and
@@ -45,9 +119,9 @@ Out of `video.md` verbatim (2026-12-25). Newest first; where two entries disagre
   NanoTrack equals ours on moving objects overall (1280: 64 vs 62 %), is better on mid and big ones (camo 76–80 vs
   9–11 %, real clips 96–100 vs 91 %), worse on small ones at 1280 (walker 36 %, small car 27 %), in the dark (48–52 vs
   93 %), NEVER says «lost» (score 0.99 on and off the object) and gives the mark to a passer more often (17–23 of 216
-  vs our 11); a click is a point, and no one box size fits all. VitTrack is worse than all (34–60 %). Same time a
+  vs our 11 then, 12 now); a click is a point, and no one box size fits all. VitTrack is worse than all (34–60 %). Same time a
   frame (3–6 ms), +17…48 MB to the installer. Possible later only as a helper for objects from 2–3 % of the width.
-  KNOWN WEAKNESSES (each has an `xfail(strict)` test or a bench kind):
+  KNOWN WEAKNESSES OF 2026-12-27 (each had an `xfail(strict)` test or a bench kind; (a)–(c) have new numbers above):
   (a) `m-grow` 1280 (the object comes 2× nearer): 71/20/10 with the judge, 77/20/4 without: size and look are measured
   once, at the click; the mark holds until ×1.37, then lags. Two cures tried 2026-12-27, none better.
   (b) a click at the very moment a passer of ANOTHER brightness is half over the object (3-px thing, 4-px dark passer,

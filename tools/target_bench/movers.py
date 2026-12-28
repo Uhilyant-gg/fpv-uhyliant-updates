@@ -9,8 +9,9 @@ Every scene is tracked twice: as the station does it, and with the judge of moti
 
 Held: at the end the mark is within 5 working px of the clicked thing and not «lost». Taken: neither held nor lost —
 the mark went away with the other thing (or stayed behind). «Worse with the judge»: held without it, taken with it.
-The judge of motion may help, never give the mark away: this number has to be 0, and it may not take more than the
-tracker without it does. `passers.py` asks the same of a clicked thing that stands.
+The judge of motion may help, not give the mark away: this number has to be 0 on this grid, and it may not take more
+than the tracker without it does. (A scene held without the judge and «lost» with it is not counted here: the station
+says so.) `passers.py` asks the same of a clicked thing that stands.
 """
 
 from __future__ import annotations
