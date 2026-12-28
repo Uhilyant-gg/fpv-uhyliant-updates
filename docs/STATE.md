@@ -12,7 +12,7 @@ session and by whoever finishes something named here.
 - «Тести 2.1.53»: done, the owner accepted the bench of 2026-12-25 as the result. Two «no» (the words about the controller's failsafe, the circle
   «2»), both fixed in main. Not seen on the drone yet: those two fixes.
 
-## The order (owner, 2026-12-25; full text at the top of `DELIVERY_ROADMAP.md`)
+## The order (owner, 2026-12-28; all 12 steps: «NOW» in `DELIVERY_ROADMAP.md`). We are at step 1
 
 1. **2.1.54**, all of it checked in the local network first. In main: bench fixes, the spare recorder, two copies of the firmware (#894), direct
    tunnels (#912, holds #904–#911), own limits of «Авто» per camera (#965), the end of «Тримати» does not come back (#958), the password
@@ -28,19 +28,20 @@ session and by whoever finishes something named here.
    Since rc4, in main, none of it on real hardware yet: the radio's first package (swapped sticks told #1007; ARM in words, a new radio, the script
    #1008, #1016), short ARM in the journal (#1009), counters of lost video (#1010), what a stopped screen did (#1011), the crash of rc4 on the slow
    second PC (#1014), the second PC joins the group and says the real reason (#1012), the cloud from 2.1.53 to 2.1.54 and back (#1013).
-   Left: the group change (opens after sign-in, a known camera is not «new», repeated writes to the cloud) and the radio's settings written by the
-   station → the old radio's actions on a new one (H) → fw#98 and the firmware pin → a new trial 2.1.54-rcN → ground day with two PCs, part 1 on the
-   deployed Worker, part 2 (direct tunnels, access taken away) after the new Worker → full check at home → release on the owner's word.
-   «Супровід об’єкта» (#987) is merged right after this release, for 2.1.55.
-2. Starlink on the ground, the link recorded (#968). 3. New «Авто» and presets (#966), only if better on that recording.
-4. Full audit, the interface too. 5. Full ground check through Starlink. 6. First short flight.
+   Left of step 1: the group change (opens after sign-in, a known camera is not «new», repeated writes to the cloud, the way back to 2.1.53) and the radio's
+   settings written by the station, both in work → the old radio's actions on a new one (H); faults 1, 7, 8, 10 of rc1, not started, no
+   repair in the code; fw#98 and the firmware pin.
+2. A new trial 2.1.54-rcN on the drone at home. 3. Two PCs, part 1. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
+   taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
+   8. Starlink on the ground. 9. New «Авто». 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
 
 Before any flight, all open:
 - a PC whose MEMORY runs out: repaired (`pc_memory`, `thread_start`), not proven on a real shortage; the one-minute test on a PC nobody uses is left
   («THE PC'S MEMORY RUNS OUT» in `docs/notes/control-fc.md`);
 - what the unknown arming flag 25 of the owner's custom controller build means, and which flight mode the switch SC gives (in the middle: not ANGLE);
 - ARM off before «Вийти»: after it the ARM switch does not reach the drone;
-- the owner's «Авто» limits back to 6 and 1,2 Мбіт/с.
+- the owner's «Авто» limits back to 6 and 1,2 Мбіт/с;
+- why the current sensor says 5–14 A with the motors off.
 
 ## Open work and its conditions
 
@@ -63,11 +64,11 @@ Before any flight, all open:
 
 ## Waits for the owner
 
-- The day with two PCs (on the project's own cloud; the new Worker only on his word), the Starlink day.
+- The days with two PCs (part 1 before the release, part 2 after it; the new Worker comes with the release), the second drone, the Starlink day.
 - The radio, one at a time: always «USB Serial» without asking (recommended no); steering through the plain joystick mode (recommended: keep refusing).
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private
   e-mail. (Done 2026-12-25: nobody can bypass the ruleset of `main`, only `verify` is required, the Copilot review is off.)
-- Optional: the TURN key (a spare way only), the daily encrypted copy of the cloud (#892), both in `tools/meet_worker/README_UA.md`.
+- Optional: the TURN key (a spare way only), the daily encrypted copy of the cloud (#892; better on before the release of 2.1.54), both in `tools/meet_worker/README_UA.md`.
 
 ## Decided, not to be asked again
 
