@@ -558,17 +558,23 @@ class Strangers:
         lag = min(FAR_LAG, len(self.past) // 2)
         found = []
         if lag >= 2:
-            two = None
+            # Where the object itself was then is not the ground to lay the new picture against (a thing of its tone
+            # that comes up behind it would be seen nowhere on its trail): there the other old picture alone tells.
+            ys, xs = np.mgrid[0:n, 0:n]
+            maps = []
             for back in (lag, 2 * lag):
-                changed = self._changed(cur, *self.past[-back], ax, ay)
-                two = changed if two is None else np.minimum(two, changed)
+                lo, hi, px, py, mx, my = self.past[-back]
+                changed = self._changed(cur, lo, hi, px, py, ax, ay)
+                maps.append((changed, np.hypot(xs + 0.5 + ax - mx, ys + 0.5 + ay - my) <= own))
+            (c1, m1), (c2, m2) = maps
+            two = np.where(m1, np.where(m2, 0.0, c2), np.where(m2, c1, np.minimum(c1, c2)))
             found = [(x + ax, y + ay, size) for x, y, size in self._things(two, level)]
         p = np.pad(cur, 1, mode="edge")
         lo = np.minimum(np.minimum(p[:-2], p[1:-1]), p[2:])
         hi = np.maximum(np.maximum(p[:-2], p[1:-1]), p[2:])
         lo = np.minimum(np.minimum(lo[:, :-2], lo[:, 1:-1]), lo[:, 2:])
         hi = np.maximum(np.maximum(hi[:, :-2], hi[:, 1:-1]), hi[:, 2:])
-        self.past.append((lo, hi, ax, ay))
+        self.past.append((lo, hi, ax, ay, mark[0] - self.gx, mark[1] - self.gy))
         del self.past[: -2 * FAR_LAG]
         self._follow(found, (mark[0] - self.gx, mark[1] - self.gy), own, (ax, ay, n))
 
@@ -626,6 +632,8 @@ class Strangers:
             way.age += 1
             x, y = way.x + way.vx, way.y + way.vy
             way.near = None
+            if way.hid:
+                continue  # (inside another thing: it takes only what nobody else does, below)
             gate = max(FAR_GATE, way.size) if way.missed > FAR_MISS else FAR_GATE
             for i, (fx, fy, _) in enumerate(found):
                 d = math.hypot(fx - x, fy - y)
@@ -633,25 +641,61 @@ class Strangers:
                     way.near = (d, i)
             if way.near is not None:
                 claims[way.near[1]].append(way)
+        for way in ways:
+            if way.hid:  # it comes out of the thing it was in: a moving thing beside it that is nobody's
+                for i, (fx, fy, _) in enumerate(found):
+                    d = math.hypot(fx - way.x, fy - way.y)
+                    if not claims[i] and d <= FAR_BOX + way.size and (way.near is None or d < way.near[0]):
+                        way.near = (d, i)
+                if way.near is not None:
+                    claims[way.near[1]].append(way)
         # a stranger that touches the object: the two are one moving thing in this coarse picture
         close = [
-            way for way in ways if way.stranger and math.hypot(way.x - mark[0], way.y - mark[1]) <= own + way.size + FAR_GATE
+            way
+            for way in ways
+            if way.stranger
+            and (way.ride is not None or math.hypot(way.x - mark[0], way.y - mark[1]) <= own + way.size + FAR_GATE)
         ]
         for way in ways:
             x, y = way.x + way.vx, way.y + way.vy
             if way.own and math.hypot(way.x - mark[0], way.y - mark[1]) > 2 * own + way.size:
                 way.own = False  # it went away and the object did not: not the object
                 way.born = (2e9, 2e9)
-            if way.near is None:
+            host = None
+            if way.near is None and way.stranger and way.missed < FAR_KEEP:
+                # a stranger gone where another thing moves: two things this near are one in this coarse picture,
+                # it is inside that one
+                for other in ways:
+                    if other is not way and other.near is not None and len(claims[other.near[1]]) == 1:
+                        fx, fy, _ = found[other.near[1]]
+                        d = math.hypot(fx - x, fy - y)
+                        if d <= FAR_BOX + way.size and (host is None or d < host[0]):
+                            host = (d, fx, fy)
+            way.hid = host is not None
+            if host is not None:
                 way.missed += 1
+                x, y = host[1:]
+                way.seen = (x, y)
+                way.vx = way.vy = 0.0
+                way.ride = None
+            elif way.near is None:
+                way.missed += 1
+                if way.missed == 1 and len(way.was) > FAR_HITS:
+                    # It goes on as it went all its way here, not as its last frames say: a thing that fades (the
+                    # ground of its tone) is seen less and less from its front, and so seems to slow down.
+                    n = len(way.was) - 1
+                    way.vx = (way.was[-1][0] - way.was[0][0]) / n
+                    way.vy = (way.was[-1][1] - way.was[0][1]) / n
+                    x, y = way.x + way.vx, way.y + way.vy
                 if way in close and way.missed <= FAR_KEEP:
                     # … so unseen it rides on beside the object, where it was
                     if way.ride is None:
-                        way.ride = (way.x - mark[0], way.y - mark[1])
+                        way.ride = (0.0, 0.0)
+                    way.hid = True
                     x, y = mark[0] + way.ride[0], mark[1] + way.ride[1]
                     way.seen = (x, y)
                     way.vx = way.vy = 0.0
-                elif way.missed == FAR_MISS + 1 or way.ride is not None:
+                elif way.ride is not None:
                     x, y = way.seen
                     way.ride = None
                     way.vx = way.vy = 0.0
@@ -689,7 +733,10 @@ class Strangers:
         """The strangers: (where each is now and was the frames before — the last one first, working px of the
         picture —, how far around its middle is the stranger)."""
         return [
-            (np.asarray(way.was[::-1], dtype=np.float64) + (self.gx, self.gy), way.size + FAR_BODY)
+            (
+                np.asarray(way.was[::-1], dtype=np.float64) + (self.gx, self.gy),
+                way.size + FAR_BODY + (FAR_BOX if way.hid else 0),
+            )
             for way in self.ways
             if way.stranger
         ]
@@ -698,7 +745,7 @@ class Strangers:
 class _Way:
     """One moving thing's way over the ground (Strangers), working px."""
 
-    __slots__ = ("x", "y", "vx", "vy", "age", "hits", "missed", "born", "seen", "size", "own", "stranger", "was", "near", "ride")
+    __slots__ = ("x", "y", "vx", "vy", "age", "hits", "missed", "born", "seen", "size", "own", "stranger", "was", "near", "ride", "hid")
 
     def __init__(self, x, y, size, own):
         self.x, self.y = x, y
@@ -710,6 +757,7 @@ class _Way:
         self.stranger = False
         self.was = [(x, y)]
         self.near = self.ride = None
+        self.hid = False  # it is inside another moving thing
 
 
 class Look:
