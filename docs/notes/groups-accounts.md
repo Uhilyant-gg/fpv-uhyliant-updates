@@ -29,10 +29,19 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   it (`_send`). A trial (`-rc`, development) never sets such a hub up by itself: it says whose it is, and only «Налаштувати
   WireGuard», or «Спробувати ще» after that text, does it; the other station then loses the group network for good.
   `request\hub.pub`, `state.txt` or `version.txt` = a station of 2.1.53 or older set the hub up LAST (ours clears «request»).
-  WAY BACK to 2.1.53 is broken on such a PC: its setup stops (exit 12) on the `id` line of the `peers.txt` this version left.
-  Idea: delete `peers.txt` once the task has answered; try it on a spare PC first.
+  WAY BACK to 2.1.53 (repaired 2026-12-28; proven with 2.1.53's own parsing on temporary folders, NOT with its real elevated setup):
+  2.1.53's setup stops (exit 12) at a `peers.txt` with `id`, `self` or `cam` lines. 60 s after the SYSTEM task has answered for a list
+  those lines are taken out of it (`_make_plain`). NEVER delete the file: a setup or a late run of the task then makes a bare hub
+  (no lobby, no peers, no member's place). A PC
+  left by rc4 or older is clean only after this version has applied a list once. Still to check on a spare PC: 2.1.54, then the
+  setup of 2.1.53, «WireGuard налаштовано» and the tunnel up.
   A released station updates an older hub as before (one «Так»). NOT guarded: two stations with the SAME script version share one
   hub and each writes its whole list; do not run both in a flight.
+
+- AN OLDER WORKER USED UP ITS HOUR (2026-12-28, reproduced on the Worker of dea56106 run locally, one hour in fast motion, two PCs):
+  it keeps no `ssh`, `meet`, `v` of a station, 2.1.54 saw them missing at every read and said them again: 553 `hub` + 46 `station`
+  writes, «too many» from minute 46, and then reads were refused as well. `CloudGroup._unsaid`: the same words once an hour
+  (`EXTRAS_EVERY_S`) until the cloud shows them; changed words at once. After it: 1 + 1 writes, no refusal.
 
 - NAMES, PLACES IN A GROUP, PASSWORD (2026-12-23, for 2.1.49; NOT checked on real Cloudflare or two PCs):
   NAMES: every text in QML is `PlainText {` (a bare `Text {` fails `test_qml_plain_text.py`; own markup is listed there);

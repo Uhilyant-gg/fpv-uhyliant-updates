@@ -252,11 +252,12 @@ def test_windows_backend_writes_public_keys_and_runs_the_task(tmp_path):
     (state / "hub.pub").write_text(HUB + "\n")
     (tmp_path / "pf" / "WireGuard").mkdir(parents=True)
     (tmp_path / "pf" / "WireGuard" / "wireguard.exe").write_bytes(b"")
-    calls = []
+    calls, lists = [], []
 
     def run(args, **kw):
         calls.append(args)
         # as the task does: its answer ends with the hash of the list it read
+        lists.append((request / "peers.txt").read_text())
         (state / "state.txt").write_text("ok 1 " + hashlib.sha256((request / "peers.txt").read_bytes()).hexdigest())
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
@@ -265,7 +266,7 @@ def test_windows_backend_writes_public_keys_and_runs_the_task(tmp_path):
     (state / "version.txt").write_text(wh.SCRIPT_VERSION + "\n")
     assert backend.installed() and backend.public_key() == HUB
     assert backend.apply(f"peer {key(1)} 10.47.1.0\n") == (True, "ok 1")
-    first = (request / "peers.txt").read_text()
+    first = lists[0]
     assert re.fullmatch(rf"peer {re.escape(key(1))} 10\.47\.1\.0\nid [0-9a-f]{{16}}\n", first)
     assert calls == [["schtasks", "/run", "/tn", wh.TASK]]
     # The same list once more is a list of its own: the answer to the first one is never taken for the second.
@@ -1477,3 +1478,192 @@ def test_a_hub_folder_closed_to_this_windows_account_is_anothers(tmp_path, monke
     backend = wh.WindowsHub(env={"ProgramData": str(tmp_path), "ProgramFiles": str(tmp_path)})
     monkeypatch.setattr(wh.os, "lstat", closed)
     assert backend.of_another_version() and not backend.installed()
+
+
+def test_a_program_folder_closed_to_this_windows_account_is_no_hub(tmp_path, monkeypatch):
+    """Path.is_file() raises for a folder that is closed: the station's window asks this and must not fall."""
+    backend = wh.WindowsHub(env={"ProgramData": str(tmp_path), "ProgramFiles": str(tmp_path)})
+
+    def closed(self, *a, **kw):
+        raise PermissionError(13, "denied", str(self))
+
+    monkeypatch.setattr(wh.Path, "is_file", closed)
+    assert backend.installed() is False
+
+
+# --- the way back to 2.1.53 ------------------------------------------------------------------------------------------
+# What the SYSTEM task of 2.1.53 does with «request\\peers.txt», word for word (its setup runs that task and stops with 12
+# when the answer is not «ok»).
+TASK_2153 = r"""
+  $peers = @()
+  $seen = @{}
+  $client = $null
+  $lobby = $null
+  $file = Join-Path $req 'peers.txt'
+  if (Test-Path -LiteralPath $file) {
+    foreach ($line in (Get-Content -LiteralPath $file -TotalCount 2000)) {
+      if (-not $line.Trim()) { continue }
+      if ($line -match '^join (?<p>[A-Za-z0-9+/]{43}=) (?<k>[A-Za-z0-9+/]{43}=) (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5})$') {
+        if ($client -or $peers.Count -or $lobby) { throw 'mixed lines' }
+        $client = @($Matches['k'], $Matches['e'], '10.46.0.2')
+        $key = $Matches['p']
+        continue
+      }
+      if ($line -match '^lobby (?<k>[A-Za-z0-9+/]{43}=)$') {
+        if ($client -or $lobby) { throw 'mixed lines' }
+        $lobby = $Matches['k']
+        continue
+      }
+      if ($line -match '^hub (?<k>[A-Za-z0-9+/]{43}=) (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5}) 10\.47\.0\.(?<c>\d{1,3})$') {
+        if ($client -or $peers.Count -or $lobby) { throw 'mixed lines' }
+        $c = [int]$Matches['c']
+        if ($c -lt 2 -or $c -gt 255) { throw 'bad address' }
+        $client = @($Matches['k'], $Matches['e'], "10.47.0.$c")
+        continue
+      }
+      if ($client) { throw 'mixed lines' }
+      if ($line -notmatch '^peer ([A-Za-z0-9+/]{43}=) 10\.47\.(\d{1,3})\.(\d{1,3})( (?<e>(\d{1,3}(\.\d{1,3}){3}|\[[0-9A-Fa-f:]+\]):\d{1,5}))?$') { throw 'bad line' }
+      $a = [int]$Matches[2]; $b = [int]$Matches[3]
+      if ($a -gt 255 -or $b -gt 255 -or ($a -eq 0 -and $b -lt 2)) { throw 'bad address' }
+      if ($seen.ContainsKey($Matches[1])) { throw 'same key twice' }
+      $seen[$Matches[1]] = 1
+      $peers += , @($Matches[1], "10.47.$a.$b", $Matches['e'])
+    }
+  }
+  $bits = 16
+  if ($client) {
+    $address = $client[2]
+    $allowed = '10.47.0.0/16'
+    if ($address -eq '10.46.0.2') { $allowed = '10.47.0.1/32'; $bits = 32 }
+    $wgconf = "[Interface]`r`nPrivateKey = $key`r`n`r`n[Peer]`r`nPublicKey = $($client[0])`r`nEndpoint = $($client[1])`r`nAllowedIPs = $allowed`r`nPersistentKeepalive = 25`r`n"
+  } else {
+    $address = '10.47.0.1'
+    $wgconf = "[Interface]`r`nPrivateKey = $key`r`nListenPort = 51847`r`n"
+    foreach ($p in $peers) {
+      $wgconf += "`r`n[Peer]`r`nPublicKey = $($p[0])`r`nAllowedIPs = $($p[1])/32`r`n"
+      # The rendezvous' address of a camera that does not answer: the hub sends toward it (punching both NATs).
+      if ($p[2]) { $wgconf += "Endpoint = $($p[2])`r`nPersistentKeepalive = 15`r`n" }
+    }
+    if ($lobby) {
+      if ($seen.ContainsKey($lobby)) { throw 'same key twice' }
+      $wgconf += "`r`n[Peer]`r`nPublicKey = $lobby`r`nAllowedIPs = 10.46.0.2/32`r`n"
+    }
+  }
+"""
+
+
+def task_2153(tmp_path, request):
+    """The answer 2.1.53's task writes and the config it makes, from the list in ``request`` (a temporary folder)."""
+    script = tmp_path / "task-2153.ps1"
+    script.write_text(
+        "$ErrorActionPreference = 'Stop'\n$req = $args[0]\n$key = 'PRIVATE'\ntry {\n"
+        + TASK_2153
+        + '\n  "ok $($peers.Count)"\n  $wgconf\n} catch { \'error \' + $_.Exception.Message }\n',
+        encoding="utf-8-sig",
+    )
+    done = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script),
+            str(request),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    return done.stdout.strip()
+
+
+def windows_hub(tmp_path):
+    """WindowsHub on temporary folders with a task that answers what it is told to; ``task.wait()`` = a minute later."""
+    folder = tmp_path / "data" / "FPV-Uhyliant" / "wireguard"
+    request, state = folder / "request", folder / "state"
+    request.mkdir(parents=True)
+    state.mkdir()
+    waiting = []
+    task = SimpleNamespace(answer="ok 1", wait=lambda: [waiting.pop(0)() for _ in list(waiting)])
+
+    def run(args, **kw):
+        if task.answer:
+            mark = hashlib.sha256((request / "peers.txt").read_bytes()).hexdigest()
+            (state / "state.txt").write_text(f"{task.answer} {mark}")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    clock = iter(range(0, 100000, 5))
+    env = {"ProgramFiles": str(tmp_path / "pf"), "ProgramData": str(tmp_path / "data")}
+    backend = wh.WindowsHub(env=env, run=run, sleep=lambda s: None, clock=lambda: next(clock), later=waiting.append)
+    return backend, request / "peers.txt", task
+
+
+# (the station's list, what 2.1.53's task makes of it afterwards)
+LISTS_2154 = [
+    (f"hub {HUB} 203.0.113.5:51847 10.47.0.7\nself 10.65.2.3\ncam {key(1)} 10.72.9.9\n", f"PublicKey = {HUB}"),
+    (f"peer {key(1)} 10.47.1.0\nself 10.65.2.3\n", f"PublicKey = {key(1)}"),
+    (f"lobby {key(9)}\npeer {key(1)} 10.47.1.0 203.0.113.9:51848\n", f"PublicKey = {key(9)}"),
+]
+
+
+@windows
+@pytest.mark.parametrize("text, kept", LISTS_2154, ids=["member", "server", "lobby"])
+def test_a_pc_that_goes_back_to_2153_gets_its_wireguard(tmp_path, text, kept):
+    backend, peers, task = windows_hub(tmp_path)
+    assert backend.apply(text)[0]
+    assert task_2153(tmp_path, peers.parent).startswith("error "), "the fault: its setup stopped here, with 12"
+    task.wait()
+    answer = task_2153(tmp_path, peers.parent)
+    assert answer.startswith("ok ") and kept in answer, "and it is no bare hub: the tunnel is as it was"
+
+
+def test_only_a_list_that_was_read_is_made_plain_and_none_is_ever_deleted(tmp_path):
+    backend, peers, task = windows_hub(tmp_path)
+    text = LISTS_2154[0][0]
+    task.answer = ""  # the task did not get to it (a busy PC): it may still read it
+    assert backend.apply(text) == (False, "no answer")
+    task.wait()
+    assert "self " in peers.read_text() and "cam " in peers.read_text()
+    task.answer = "ok 1"
+    assert backend.apply(text)[0]
+    assert "self " in peers.read_text(), "a late run of the task still finds the whole list"
+    newer = b"self 10.65.2.4\n"
+    peers.write_bytes(newer)  # another station's, meanwhile
+    task.wait()
+    assert peers.read_bytes() == newer, "left to its own task"
+    assert backend.apply(text)[0]
+    task.wait()
+    assert peers.read_text() == text.splitlines(keepends=True)[0]
+
+
+@pytest.mark.parametrize("code, sent", [(0, True), (19, False)])
+def test_a_member_set_up_again_gets_its_place_back_also_while_the_server_is_off(tmp_path, code, sent):
+    """The setup starts a bare hub (no list on the disk): the member's own cameras would wait for the server's PC.
+    With a new key the server knows only the old one: the PC joins anew first."""
+
+    class Again(MemberBackend):
+        def setup(self, msi, run=None):
+            super().setup(msi)
+            return code
+
+    class Off(Server):
+        def wireguard_station(self, key):
+            return None
+
+    (tmp_path / "wg-joined.json").write_text(json.dumps(JOINED))
+    backend = Again()
+    runtime = hub(tmp_path, backend, member=True, server=Off(None))
+    runtime._joined = dict(JOINED)
+    runtime.install()
+    place = f"hub {JOINED['hubKey']} {JOINED['endpoint']} {JOINED['address']}\n"
+    assert (place in backend.requests) is sent
+
+
+def test_a_group_nobody_is_in_yet_keeps_its_way_in_after_a_setup(tmp_path):
+    backend = FakeBackend()
+    runtime = hub(tmp_path, backend)
+    runtime._lobby = key(9)
+    runtime.install()
+    assert f"lobby {key(9)}\n" in backend.requests[-1]

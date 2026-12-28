@@ -864,11 +864,21 @@ def program_data(env=None) -> Path:
     return _known_folder(0x23, "ProgramData", r"C:\ProgramData", env)
 
 
+PLAIN_AFTER_S = 60  # a run of the SYSTEM task asked for by now has long read its list (WindowsHub._make_plain)
+
+
+def _later(work):
+    timer = threading.Timer(PLAIN_AFTER_S, work)
+    timer.daemon = True
+    timer.start()
+
+
 class WindowsHub:
     """WireGuard for Windows as the hub (see the module's text)."""
 
-    def __init__(self, env=None, run=subprocess.run, sleep=time.sleep, clock=time.monotonic):
+    def __init__(self, env=None, run=subprocess.run, sleep=time.sleep, clock=time.monotonic, later=_later):
         self._data, self._program = program_data(env), program_files(env)
+        self._later, self._list_lock = later, threading.Lock()
         base = self._data / "FPV-Uhyliant" / "wireguard"
         # «request»: the only folder the pilot writes; «state»: what the SYSTEM task says, read only here.
         self._request, self._answers = base / "request", base / "state"
@@ -876,12 +886,11 @@ class WindowsHub:
         self._key = ""
 
     def installed(self) -> bool:
-        return (
-            (self._program / "WireGuard" / "wireguard.exe").is_file()
-            and (self._answers / "hub.pub").is_file()
-            and not self._set_up_by_older()
-            and self.version() in COMPATIBLE_VERSIONS
-        )
+        try:
+            there = (self._program / "WireGuard" / "wireguard.exe").is_file() and (self._answers / "hub.pub").is_file()
+        except OSError:
+            return False  # closed to this Windows account (is_file() raises then): not a hub this station can use
+        return there and not self._set_up_by_older() and self.version() in COMPATIBLE_VERSIONS
 
     def version(self) -> str:
         try:
@@ -945,9 +954,10 @@ class WindowsHub:
         data = (request_text + f"id {os.urandom(8).hex()}\n").encode("ascii", "ignore")
         mark = " " + hashlib.sha256(data).hexdigest()
         try:
-            tmp = self._request / "peers.tmp"
-            tmp.write_bytes(data)
-            os.replace(tmp, self._request / "peers.txt")
+            with self._list_lock:
+                tmp = self._request / "peers.tmp"
+                tmp.write_bytes(data)
+                os.replace(tmp, self._request / "peers.txt")
         except OSError as exc:
             return False, f"request: {exc}"
         try:
@@ -969,9 +979,27 @@ class WindowsHub:
             except OSError:
                 text = ""
             if text.endswith(mark):
+                self._later(lambda: self._make_plain(data))
                 return text.startswith("ok"), text[: -len(mark)]
             self._sleep(0.3)
         return False, "no answer"
+
+    def _make_plain(self, data):
+        """The list ``data`` that the task has read, left in the words of 2.1.53: its setup reads whatever list lies
+        there and stops (12) at a line it does not know («self», «cam», «id»), so a PC that went back to such a station
+        had no WireGuard. Never deleted: a setup, or a late run of the task, starts the tunnel from what lies here, and
+        with nothing there it would be a bare hub, without the peers, the lobby and a member's place. A newer list (of
+        another station too) is left alone; done a while after the answer, when no run can be on its way to this one."""
+        path = self._request / "peers.txt"
+        plain = b"".join(x for x in data.splitlines(keepends=True) if not x.startswith((b"self ", b"cam ", b"id ")))
+        try:
+            with self._list_lock:
+                if plain != data and path.read_bytes() == data:
+                    tmp = self._request / "peers-plain.tmp"
+                    tmp.write_bytes(plain)
+                    os.replace(tmp, path)
+        except OSError:
+            pass  # held by an antivirus for a moment: the next list goes the same way
 
     def setup(self, msi, run=None, renew=False) -> int:
         """One elevated step (Windows asks once): installs WireGuard (msi, may be None) and the hub. ``renew``: a key
@@ -2066,8 +2094,17 @@ class WireGuardHub(QObject):
                 if code == 19:
                     self._key_note = KEY_NEW_TEXT
                 with self._apply_lock:
-                    self._client_text = ""  # the setup started the tunnel from the list on disk: told again
-                if code in (0, 19) and (self._book.items() or self._direct.book.items()) and not self._member():
+                    self._client_text = ""  # the setup started the tunnel anew: told again
+                # The list on the disk has no direct tunnels (WindowsHub._make_plain). A member's place on its group's hub
+                # is told too: its own cameras need the tunnel also while that PC is off (not with a new key: the hub
+                # knows the old one, so the member joins anew first).
+                if code == 0 and self._member():
+                    self._apply()
+                elif (
+                    code in (0, 19)
+                    and not self._member()
+                    and (self._book.items() or self._direct.book.items() or self._lobby)
+                ):
                     self._apply()
                 state, message = SETUP_RESULTS.get(code, SETUP_RESULTS[None])
                 if state == "ready" and not self._backend.installed():
