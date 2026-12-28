@@ -182,7 +182,7 @@ class FakeAv:
             streams = type("S", (), {"video": ["tmpl"]})()
 
             def add_stream_from_template(self, template):
-                return "out-stream"
+                return type("Stream", (), {})()
 
             def mux(self, packet):
                 av.muxed.append(packet)
@@ -221,7 +221,7 @@ def _file_times(tmp_path, pictures, zero=None):
     for seq, (at, own) in enumerate(pictures):
         rec.feed(rtp(seq, round(own * 90000), ap(VPS, SPS, PPS, IDR), marker=True), at)
         if seq % 500 == 499:
-            while not rec._queue.empty():
+            while rec._thread.is_alive() and not rec._queue.empty():
                 time.sleep(0.001)
     rec.stop(wait_s=10)
     assert rec.error == "" and rec.dropped == 0

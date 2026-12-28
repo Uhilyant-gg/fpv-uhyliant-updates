@@ -52,6 +52,7 @@ CLOCK = Fraction(1, 90000)
 QUEUE_MAX = 2000  # packets waiting for the recording's disk (≈ 10 s of the thermal stream)
 APART_S = 5.0  # the camera's clock this far from the station's: it was started again
 LAG_S = 10.0  # how long the least delay is looked for
+GAP_MAX_S = 6 * 3600.0  # a picture's length must fit in 31 bits of CLOCK (6.6 h)
 ZERO_WAIT_S = 10.0  # the main file's first picture is waited for no longer
 KEY_TYPES = (19, 20, 21)  # IDR_W_RADL, IDR_N_LP, CRA
 VPS = 32
@@ -195,7 +196,12 @@ class FileTimes:
                 self._shift += self._least
                 self._least, self._since = None, at
         # The file begins with the main one: its first picture stands from there on, as the last one does over a gap.
-        pts = 0 if self._last is None else max(self._last + 1, round(self._camera + self._shift))
+        last = self._last or 0
+        over = round(self._camera + self._shift) - last - round(GAP_MAX_S * 90000)
+        if over > 0:  # the file cannot say it: a shorter gap, out of step but whole
+            self._zero += over / 90000.0
+            self._shift -= over
+        pts = 0 if self._last is None else max(last + 1, round(self._camera + self._shift))
         self._last = pts
         return pts
 
@@ -270,6 +276,8 @@ class ThermalRecorder:
                             disk = crash_mp4.DiskFile(self.path)
                             out = crash_mp4.open_output(av, disk)
                             stream = out.add_stream_from_template(template.streams.video[0])
+                            # Its own is 1/1200000: no picture could last over 30 min (31 bits), nor a gap (GAP_MAX_S).
+                            stream.time_base = CLOCK
                         finally:
                             template.close()
                     frame = av.Packet(annexb(nals))

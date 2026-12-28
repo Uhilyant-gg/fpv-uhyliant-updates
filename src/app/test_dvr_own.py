@@ -426,6 +426,30 @@ def feed_thermal(recorder, clock):
             seq += 1
 
 
+@pytest.mark.parametrize("away_min", (45, 9 * 60))
+@pytest.mark.parametrize("first", (1, 25), ids=("came late", "was away"))
+def test_a_very_long_gap_does_not_ruin_the_rest_of_the_thermal_file(tmp_path, first, away_min):
+    """Review of PR 1020: a picture's length must fit in 31 bits of the track's clock. Longer, and every later picture
+    stood one tick after the one before: the rest of the file was a flash."""
+    from camera_thermal import GAP_MAX_S, ThermalRecorder
+
+    recorder = ThermalRecorder(tmp_path / "c_thermal.mp4", zero=lambda: 50.0)
+    away = away_min * 60
+    feed_thermal(recorder, lambda n: (50 + n * 0.04 + (away if n >= first else 0), 20 + n * 0.04))
+    assert until(lambda: recorder.frames == 75)
+    time.sleep(0.3)
+    cut = tmp_path / "cut.mp4"
+    cut.write_bytes((tmp_path / "c_thermal.mp4").read_bytes())
+    recorder.stop(wait_s=5)
+    shown = min(away, GAP_MAX_S)  # longer than the file can say: the gap is shorter, the pictures go on evenly
+    assert dvr_join.join(cut).ok
+    for path, least in ((tmp_path / "c_thermal.mp4", 75), (cut, 55)):
+        _, times = numbers(path)
+        assert recorder.error == "" and len(times) >= least
+        for number, us in enumerate(times):
+            assert abs(us / 1e6 - number * 0.04 - (shown if number >= first else 0)) < 0.05, (path.name, number, us)
+
+
 def test_the_thermal_file_keeps_the_time_the_camera_was_away(tmp_path):
     """Trial 2.1.54-rc1: 126 s without the camera were missing from its file. Through the real writer."""
     from camera_thermal import ThermalRecorder

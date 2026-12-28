@@ -437,12 +437,12 @@ FAULTS (none fixed in rc1):
    «Обладнання» said «Перевіряю обладнання…»; video, controls and the controller's data were fine. The camera refused 19 logins of the station, one
    try each, every 15–20 s; the next flight had everything at once. Cause not found; #988 was in the build. Suspect, unproven: `dish_shell` got one login only
    (`camera_passwords.shell_logins`, the branch for a camera not known as ours). `dish_shell` has no test.
-2. The wheel in «Обладнання» with «Камера» unfolded still jumps back; the scroll bar works. REPAIRED for 2.1.55, not looked at on the station.
+2. The wheel in «Обладнання» with «Камера» unfolded still jumps back; the scroll bar works. REPAIRED for 2.1.54, not looked at on the station.
    Any refresh that changed the content's height in the middle of the wheel's glide put the window back to the place of a moment before
    (`restoreY`), and Qt itself ends the glide at such a change. Now the place comes back only after a collapse really took it, and the height
    waits for the end of the glide. The test turns a real wheel. LOOK: «Камера» unfolded, wheel down and up for 20 s with the camera on.
 3. The thermal camera's file is shorter than the main one by the time the camera was away (126 s of 77 min): out of step after it.
-   REPAIRED for 2.1.55, not seen on the drone: `video-recording.md`, «The second file in step».
+   REPAIRED for 2.1.54, not seen on the drone: `video-recording.md`, «The second file in step».
    LOOK: REC, the camera's power off for a minute and on, a minute more, stop: the same moment at the same time in both files.
 4. Camera 2 falls to 100 kbit/s for up to 10 s while camera 1 climbs after its limit was raised. Cause proven in the real agent's code
    (host build), NOT repaired, it needs the agent: `video.md`, «A raised limit takes camera 2's share».
