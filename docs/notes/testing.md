@@ -432,14 +432,20 @@ records of 28–170 s and short REC presses; a 77 min record with the map (main 
 thermal 3 s, controls 1 s).
 PASS, seen: minimise and back on the same display, map and zoom window open, colours at every entry, no stale notes in «Пульт».
 
-FAULTS (1, 7, 8 and 10 repaired since, not yet seen on the drone: «Repaired after rc1» below):
+FAULTS (1, 2, 3, 7, 8 and 10 repaired since, not yet seen on the drone: in place or «Repaired after rc1» below):
 1. After one start (11:35) the whole first flight, 3 min 15 s, had no camera temperature, processor, Starlink, heading or position, and
    «Обладнання» said «Перевіряю обладнання…»; video, controls and the controller's data were fine. The camera refused 19 logins of the station, one
    try each, every 15–20 s; the next flight had everything at once. Cause not found; #988 was in the build. Suspect, unproven: `dish_shell` got one login only
    (`camera_passwords.shell_logins`, the branch for a camera not known as ours). `dish_shell` has no test.
-2. The wheel in «Обладнання» with «Камера» unfolded still jumps back; the scroll bar works. `test_hardware_scroll_qml.py` never turns a wheel.
+2. The wheel in «Обладнання» with «Камера» unfolded still jumps back; the scroll bar works. REPAIRED for 2.1.54, not looked at on the station.
+   Any refresh that changed the content's height in the middle of the wheel's glide put the window back to the place of a moment before
+   (`restoreY`), and Qt itself ends the glide at such a change. Now the place comes back only after a collapse really took it, and the height
+   waits for the end of the glide. The test turns a real wheel. LOOK: «Камера» unfolded, wheel down and up for 20 s with the camera on.
 3. The thermal camera's file is shorter than the main one by the time the camera was away (126 s of 77 min): out of step after it.
-4. Camera 2 falls to 100 kbit/s for up to 10 s while camera 1 climbs after its limit was raised.
+   REPAIRED for 2.1.54, not seen on the drone: `video-recording.md`, «The second file in step».
+   LOOK: REC, the camera's power off for a minute and on, a minute more, stop: the same moment at the same time in both files.
+4. Camera 2 falls to 100 kbit/s for up to 10 s while camera 1 climbs after its limit was raised. Cause proven in the real agent's code
+   (host build), NOT repaired, it needs the agent: `video.md`, «A raised limit takes camera 2's share».
 5. Small: the preset button's hint covers two rows of its open list; «1 разів»; «Втрачається 91,5 % пакетів» for 5 s after a cut; single battery readings of
    47.4–50.9 V at 46.9 V; the black box has the start of «Дрон не слухає пульт», not its end.
 Also: that 77 min record has 138 picture gaps over 0.5 s (max 1.6 s) and «Вийти» once stood the screen for 1.1 s, both with the PC's processor full.
