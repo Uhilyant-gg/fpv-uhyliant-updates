@@ -645,6 +645,22 @@ proven. So the tunnel lost practically nothing with an EVEN flow; real video goe
 tunnel with the counters of #1010. The camera meanwhile: 57–58 °C, processor 47 %; signing in after a restart worked.
 A trial cannot use the tunnel of PC 1: its hub is of the installed 2.1.53. It is not set up again, the installed station needs it.
 
+TRIAL 2.1.54-rc5 (2026-12-28) = main b580fc08 + only the firmware pin (Uhiles 2.1.54-rc2, no flashing; the agent is the same, md5 3d478109); run 52374553575,
+sha256 of the exe 7b4ffd8f…524c, in `trial-2.1.54-rc1\app-rc5` on PC 1. NOT on the drone yet. Without the drone, own empty data, only the DELL touched, rc4 running beside it:
+- Defender: the folder clean, nothing taken away in four runs of at most 2 min (the last left standing a few minutes). One day's answer, no promise.
+- Four starts, the test mode answers in 6–7 s; station, its page «Пульт», OSD, flights, hotkeys, what's new, instructions, account, devices, «Обладнання» open and
+  close by `escape`; theme there and back; closes in 0.7–1.2 s, code 0; no stall report.
+- FOUND: closing the window in «Налаштування екрана» asked «Мотори увімкнено…» with no drone: it read that page's sample numbers. Old, not in rc5; repaired in #1029.
+- NOT CHECKED: the wheel in «Обладнання» (#1020: without a drone everything fits, nothing to scroll); everything with a camera, a radio, a second PC.
+
+ASK THE NEXT DRONE CHECK, new since rc4 (all in the local network first, then the camera through the tunnel):
+- #1020: the wheel in «Обладнання»; REC with the camera's power off for a minute; one same moment in both cameras' files; a link stall over 5 s while recording
+  (simulated: those pictures of camera 2 are squeezed into a flash, worse than before; confirmed = repair in 2.1.55). Leftovers: `video-recording.md`.
+- #1021: temperature, processor, Starlink, heading and position after a return through the tunnel; how soon the picture is back; no false «Дрон не слухає пульт».
+- #1024, #1026: frame names, only by tests so far. Camera 2 with a doubled first packet and a stalled thread may be one frame off until its stream restarts.
+- #1010: the counters of lost video on a flight on the bench through the tunnel (J). The current sensor and flag 25: below.
+- #1008, #1016, #1023, the radio: the ten points in `control-fc.md`, first on a radio that is not flown or on a test card.
+
 CI, main red on 2026-12-28 (first full Windows run after #1008, #1012, #1014, #1016): only `test_a_stall_just_over_the_limit_…`, a fault of the test, not of the
 station: Windows counts processor time in ticks of 15.6 ms, so 0.31 s of it can pass in 0.298 s. Repaired in #1017.
 FAILED ONCE by timing, cause not looked for; again = a real investigation: `test_the_station_that_quits_in_the_air_switches_the_real_agent_off[False]`,
