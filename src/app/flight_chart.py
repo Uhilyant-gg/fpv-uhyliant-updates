@@ -102,7 +102,7 @@ def build(path) -> str:
             "kind": EVENT_WORDS.get(e.get("ev", ""), e.get("ev", "")),
             "text": str(e.get("text") or e.get("action") or "")[:200],
         }
-        for e in events
+        for e in sorted(events, key=lambda e: e.get("t") or 0)
         if e.get("ev") not in ("dropped",)
     ][:2000]
     data = {

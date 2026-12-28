@@ -85,6 +85,11 @@ def format_duration(seconds: float) -> str:
     return f"{hours} год {minutes:02d} хв"
 
 
+def in_time(events: list[dict]) -> list[dict]:
+    """The events by their own time: an ARM is written up to a second after it, behind what came later."""
+    return sorted(events, key=lambda event: event.get("t") or 0)
+
+
 def armed_length(seconds: float, at_least: bool, at_most: bool) -> str:
     """How long the motors were on, no more exact than the station knows it."""
     if at_least and at_most:
@@ -302,6 +307,7 @@ class FlightLog:
         self._armed: bool | None = None  # what the journal last wrote of the motors (write_armed)
         self._armed_at = self._start
         self._armed_at_least = False  # they were on before the station heard of it
+        self._armed_silence = False  # the controller was silent meanwhile: they may have been off in between
         self.was_armed = False
         self.armed_told = False  # write_armed tells the motors: the once-a-second look does not tell them again
         self.samples: list[dict] = []
@@ -351,18 +357,22 @@ class FlightLog:
     def _write_armed(self, change: ArmedChange):
         at, armed, before = change
         was, self._armed = self._armed, armed
-        if armed is None or armed == was:
+        if armed is None:
             return
         unsure = before is None or at - before > FRESH_S  # nobody saw the moment itself
+        if armed == was:
+            self._armed_silence = self._armed_silence or unsure
+            return
         if armed:
             self.was_armed = True
-            self._armed_at, self._armed_at_least = at, unsure
+            self._armed_at, self._armed_at_least, self._armed_silence = at, unsure, False
             first = was is None and before is None
             self.event("Мотори вже були увімкнені" if first else "Мотори увімкнено", "armed", at=at)
         elif was:
             seconds = max(0.0, at - self._armed_at)
-            text = "Мотори вимкнено" + armed_length(seconds, self._armed_at_least, unsure)
-            exact = not (self._armed_at_least or unsure)
+            at_most = unsure or self._armed_silence
+            text = "Мотори вимкнено" + armed_length(seconds, self._armed_at_least, at_most)
+            exact = not (self._armed_at_least or at_most)
             self.event(text, "armed", {"seconds": round(seconds, 1)} if exact else None, at=at)
 
     def event(self, text: str, kind: str = "note", data: dict | None = None, at: float | None = None):
@@ -377,7 +387,7 @@ class FlightLog:
         if data:
             entry["data"] = dict(data)
         self.events.append(entry)
-        flight_recorder.event("flight-" + str(kind), text, **({"data": dict(data)} if data else {}))
+        flight_recorder.event("flight-" + str(kind), text, ago, **({"data": dict(data)} if data else {}))
         self._events.write(json.dumps(entry, ensure_ascii=False) + "\n")
         self._events.flush()
 
@@ -393,7 +403,7 @@ class FlightLog:
             summary
         )
         if self.events:
-            text += ["", "Події:"] + [f"{e['time']}  {e['text']}" for e in self.events]
+            text += ["", "Події:"] + [f"{e['time']}  {e['text']}" for e in in_time(self.events)]
         (self.folder / "Підсумок.txt").write_text("\n".join(text) + "\n", encoding="utf-8")
         return summary
 
@@ -831,11 +841,14 @@ class BlackBoxRuntime(QObject):
     def _end(self):
         self._timer.stop()
         self._fast.stop()
+        try:
+            if self._armed_changes is not None:
+                self._log.write_armed(*self._take_armed())  # an ARM of the last second, for the recorder too
+        except OSError:
+            pass  # the disk is full: said by the recorder below
         recorded = flight_recorder.stop() if flight_recorder.recording() else {}
         log, self._log = self._log, None
         try:
-            if self._armed_changes is not None:
-                log.write_armed(*self._take_armed())  # an ARM of the last second
             summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"))
         except OSError:
             summary = {}

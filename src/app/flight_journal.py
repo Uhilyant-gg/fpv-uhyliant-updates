@@ -153,6 +153,8 @@ def _plain(event: dict) -> str:
 def plain_events(events: list[dict]) -> list[dict]:
     """[{time, text, level}] in plain words: «відео зникло» and «повернулося» are one line with its length and cause,
     the station's technical duplicates of it are dropped, what happened in one second is one line."""
+    # By their own time: an ARM is written up to a second after it, behind what came later.
+    events = sorted(events, key=lambda event: event.get("t") or 0)
     used: set[int] = set()
     lines = []  # (position, time, text, level)
     for i, event in enumerate(events):
@@ -186,11 +188,12 @@ def plain_events(events: list[dict]) -> list[dict]:
             level = "warn" if event.get("kind") in ("alert", "starlink", "outage", "preflight", "camera-lost") else ""
             lines.append((i, event.get("time", ""), text, level))
     rows: list[dict] = []
-    for _, clock, text, level in sorted(lines, key=lambda line: line[0]):
+    for i, clock, text, level in sorted(lines, key=lambda line: line[0]):
         clock = str(clock)
         if rows and rows[-1]["time"] == clock:
             row = rows[-1]
-            if text not in row["text"].split("; "):
+            # Two short ARMs in one second are two, never one.
+            if events[i].get("kind") == "armed" or text not in row["text"].split("; "):
                 row["text"] += "; " + text
             row["level"] = "bad" if "bad" in (level, row["level"]) else row["level"] or level
         else:

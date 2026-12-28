@@ -28,9 +28,10 @@ class ArmedChanges:
         self._seen: float | None = None
 
     def note(self, armed: bool, at: float):
-        """What the controller said (any thread). The same again is no change."""
+        """What the controller said (any thread). The same again is no change, except after a silence: what happened
+        in it nobody knows, and the length of that ARM is not exact any more."""
         with self._lock:
-            if armed != self.last:
+            if armed != self.last or (armed and at - self._seen > FRESH_S):
                 self._changes.append(ArmedChange(at, armed, self._seen))
                 self.last = armed
             self._seen = at

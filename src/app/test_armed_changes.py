@@ -250,3 +250,69 @@ def test_the_station_gives_the_journal_its_armed_changes():
 
     text = (Path(__file__).parent / "startup_flight.py").read_text(encoding="utf-8")
     assert "armed_changes=telemetry.take_armed" in text
+
+
+def test_a_silence_in_the_middle_of_an_arm_makes_its_length_inexact(tmp_path):
+    f = Flight(tmp_path)
+    f.say(0, False)
+    f.open()
+    f.say(0.5, True)
+    f.look(1)
+    f.say(30.5, True)  # half a minute of silence: a disarm and a new ARM may have been in it
+    f.look(31)
+    f.say(31.0, False)
+    f.look(32)
+    assert armed_events(f.rt) == [(0.5, "Мотори увімкнено"), (31.0, "Мотори вимкнено (були увімкнені не довше 30 с)")]
+    assert "data" not in f.rt._log.events[-1]
+
+
+def test_the_recorder_and_its_chart_have_the_arm_at_its_own_time_even_in_the_last_second(tmp_path):
+    import time
+
+    import flight_recorder
+
+    source = ArmedChanges()
+    source.note(False, time.monotonic())
+    rt = fl.BlackBoxRuntime(
+        lambda: {"fps": 30},
+        lambda: {"camera": "Квадрик"},
+        settings=QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat),
+        default_folder=str(tmp_path / "box"),
+        recorder_sample=lambda slow: {"fps": 30},
+        run_async=False,
+        armed_changes=source.take,
+    )
+    KEPT.append(rt)
+    rt.setActive(True)
+    folder = rt._log.folder
+    time.sleep(0.6)
+    now = time.monotonic()
+    source.note(True, now - 0.4)
+    source.note(False, now - 0.1)
+    rt.setActive(False)  # no look in between: the last second of the flight
+    _, _, events = flight_recorder.load(folder / flight_recorder.FILE)
+    on, off = (e for e in events if e["ev"] == "flight-armed")
+    assert on["text"] == "Мотори увімкнено" and off["text"].startswith("Мотори вимкнено")
+    assert off["t"] - on["t"] == pytest.approx(0.3, abs=0.03)
+    journal_t = [json.loads(x)["t"] for x in (folder / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert journal_t == pytest.approx([on["t"], off["t"]], abs=0.2)
+
+
+def test_the_journal_window_shows_arms_in_their_order_and_each_of_them():
+    import flight_journal
+
+    def event(t, clock, kind, text):
+        return {"t": t, "time": clock, "kind": kind, "text": text}
+
+    on, off = "Мотори увімкнено", "Мотори вимкнено (були увімкнені близько 0,3 с)"
+    written = [  # as in the file: the note came before the look that wrote the ARMs
+        event(2.9, "10:00:03", "note", "Нотатка"),
+        event(2.0, "10:00:02", "armed", on),
+        event(2.3, "10:00:02", "armed", off),
+        event(2.5, "10:00:02", "armed", on),
+        event(2.8, "10:00:02", "armed", off),
+    ]
+    rows = flight_journal.plain_events(written)
+    assert [row["time"] for row in rows] == ["10:00:02", "10:00:03"]
+    assert rows[0]["text"].count("увімкнено") == 2 and rows[0]["text"].count("вимкнено") == 2
+    assert [e["t"] for e in fl.in_time(written)] == [2.0, 2.3, 2.5, 2.8, 2.9]
