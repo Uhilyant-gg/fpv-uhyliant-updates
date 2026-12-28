@@ -15,7 +15,8 @@ The controller's answer is new only every 3.5 s over MSP (msp_runtime.POLL_LIVE)
    channel of the frames sent moved with it: that is the channel this stick drives;
 2. the answer is one of those frames (rc_readback's match), and in it that channel stood clearly away from the other
    three: the place of its value is the axis the stick moves.
-Two such answers about one stick, with none between them that fits nothing, are a verdict: one chance match says nothing. The stick seen on its own axis takes it back.
+Two such answers about one stick, with different values and none between them that fits nothing, are a
+verdict: one chance match says nothing. The stick seen on its own axis takes it back.
 """
 
 from __future__ import annotations
@@ -33,6 +34,8 @@ STICK_STILL = 0.1
 MOVED_US = 45  # small travel (rates, limits) still counts
 MIXED = 0.34  # a second channel moving this much of the first: a mix, whose channel it is is not known
 APART_US = 60  # the stick's value is this far from the other three: no doubt which one it is
+US_PER_STICK = 900  # a stick moves its channel at most this much per unit (150 % travel is 768): more is not its doing
+FOLLOWS = 0.8  # how closely the channel goes with the stick (1 = exactly)
 NEW_S = 0.25  # an answer this much later than the last one is a new one
 SURE_S = 3.0  # the verdict needs a second answer about the same stick this much later, all between them fitting too …
 FORGET_S = 60.0  # … and not later than this
@@ -79,6 +82,20 @@ def driven_channel(frames) -> int | None:
     return top
 
 
+def follows(stick, channel, sticks, frames) -> bool:
+    """Did this channel go with the stick (either way round)? ``sticks`` and ``frames``: [(when, row)]. A switch that
+    jumped the throttle's channel while the yaw was moved a little did not."""
+    pairs = [(row[stick], min(frames, key=lambda f, t=t: abs(f[0] - t))[1][channel]) for t, row in sticks]
+    if len(pairs) < 4:
+        return False
+    a, b = ([float(v) for v in column] for column in zip(*pairs))
+    if max(b) - min(b) > US_PER_STICK * (max(a) - min(a)):
+        return False
+    a, b = ([v - sum(c) / len(c) for v in c] for c in (a, b))
+    size = (sum(v * v for v in a) * sum(v * v for v in b)) ** 0.5
+    return size > 0 and abs(sum(x * y for x, y in zip(a, b))) / size >= FOLLOWS
+
+
 def place_of(channel, frames, read, protocol) -> int | None:
     """Where the value of this radio channel stands in the controller's answer; None = no frame fits, or in doubt."""
     places = set()
@@ -101,7 +118,9 @@ class StickAxes:
 
     def reset(self):
         self.wrong: dict[str, str] = {}
-        self._found: dict[str, tuple[int, float]] = {}  # stick → (the wrong place it was seen in, when first)
+        self._found: dict[
+            str, tuple[int, float, int]
+        ] = {}  # stick → (the wrong place, when first seen there, its value)
         self._answer_at = None  # when the last answer judged came
 
     def note(self, now: float, trail, frames, read, came, axes: dict[int, str], protocol: str = "") -> bool:
@@ -113,7 +132,8 @@ class StickAxes:
         if self._answer_at is not None and came - self._answer_at < NEW_S:
             return False  # the same answer again
         self._answer_at = came
-        sent = [f for t, f in frames if came - LAG_S <= t <= came]
+        timed = [(t, f) for t, f in frames if came - LAG_S <= t <= came]
+        sent = [f for _t, f in timed]
         if not any(channels_match(f, read, protocol) for f in sent):
             # A late or a foreign answer. Among such ones some fit by chance: what they said counts for nothing.
             self._found = {n: f for n, f in self._found.items() if n in self.wrong}
@@ -121,25 +141,28 @@ class StickAxes:
         sticks = [(now - a, s) for a, s in trail or [] if s and len(s) == len(STICKS)]
         moved = lone_stick(_between(sticks, came - LAG_S - EDGE_S, came))
         channel = driven_channel(sent) if moved is not None else None
-        place = place_of(channel, sent, read, protocol) if channel is not None else None
-        return place is not None and self._judge(STICKS[moved], place, axes, came)
+        if channel is None or not follows(moved, channel, [s for s in sticks if came - LAG_S <= s[0] <= came], timed):
+            return False
+        place = place_of(channel, sent, read, protocol)
+        return place is not None and self._judge(STICKS[moved], place, int(read[place]), axes, came)
 
-    def _judge(self, stick, place, axes, came) -> bool:
+    def _judge(self, stick, place, value, axes, came) -> bool:
         before = dict(self.wrong)
         axis = axes.get(place, "")
         own = axis == stick or (not axis and stick not in axes.values())
         # Its own axis (or one of ArduPilot's three whose places are not known, on a channel that is not the yaw): the
         # order was put right. And whoever was seen in this place before is not there now.
-        gone = [n for n, (p, _t) in self._found.items() if (own and n == stick) or (p == place and n != stick)]
+        gone = [n for n, (p, _t, _v) in self._found.items() if (own and n == stick) or (p == place and n != stick)]
         for name in gone:
             self._found.pop(name)
             self.wrong.pop(name, None)
         if not own:
             first = self._found.get(stick)
             if first is None or first[0] != place or (stick not in self.wrong and came - first[1] > FORGET_S):
-                self._found[stick] = (place, came)
+                self._found[stick] = (place, came, value)
                 self.wrong.pop(stick, None)
-            elif came - first[1] >= SURE_S:
+            elif came - first[1] >= SURE_S and abs(value - first[2]) > 2 * TOLERANCE_US:
+                # The channel itself moved between the two: a controller that holds its last channels proves nothing.
                 self.wrong[stick] = axis
         return self.wrong != before
 

@@ -188,6 +188,46 @@ def test_the_message_over_the_video_follows_the_verdict():
     assert "переплутані" in notice.message["text"] and len([t for t in noted if "Стіки" in t]) == 2
 
 
+@pytest.mark.parametrize("every", [0.25, 0.5, 3.5])
+@pytest.mark.parametrize("held", [(1700, 1500, 1500, 1000), (1500, 1500, 1500, 1000), (1300, 1650, 1500, 1200)])
+def test_a_controller_that_holds_its_last_channels_is_no_proof(held, every):
+    """Its answers are new, its channels are not; one swept stick passes any held value."""
+    for k, speed in itertools.product(range(4), (1.0, 2.1, 5.0)):
+        for rest in (REST, (0.0, 0.0, 0.0, 0.0), (0.4, 0.0, -1.0, 0.0)):
+            bench = Bench(every=every)
+            bench.reads = lambda _frame: [*held, 1000, 1800, 1500, 1500]
+            bench.play(20, lambda t, k=k, w=speed, r=rest: tuple(math.sin(t * w) if i == k else r[i] for i in range(4)))
+            assert set(bench.told) == {""}, (k, speed, rest)
+
+
+def test_a_switch_on_the_throttle_channel_is_not_taken_for_the_stick():
+    bench = Bench(every=0.25)
+
+    def cut(frame):
+        frame[2] = 1000 if int(bench.t) % 2 else 1800
+        return frame
+
+    bench.mix = cut
+    bench.play(40, lambda t: (0.0, 0.0, -1.0, 0.2 * math.sin(t * 3)))
+    assert set(bench.told) == {""}
+
+
+def test_another_drones_controller_is_not_judged_and_another_drone_starts_anew(tmp_path):
+    agent, _sock, _telemetry, actions = flight(tmp_path)
+    actions.channels[4] = 1000
+    agent._ask_status()
+    actions.stickTrail = lambda: [(0.0, REST)]
+    looks = []
+    agent._axes.note = lambda *a: looks.append(a) or False
+    agent._fc_link.stream_device = "another"
+    agent._judge_read()
+    assert looks == [], "the last camera's controller"
+    agent._fc_link.stream_device = agent._device
+    agent._axes_of, agent._axes.wrong = "another", {"крен": "рискання"}
+    agent._judge_read()
+    assert len(looks) == 1 and agent._axes.wrong == {}
+
+
 def test_two_sticks_together_a_mix_and_a_still_stick_say_nothing():
     swapped = order("рискання", "тангаж", "газ", "крен")
     bench = Bench(swapped)
