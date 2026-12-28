@@ -287,6 +287,7 @@ class ControllerActions(QObject):
         self._said = None  # which radio the last look saw
         self._mine = False  # the radio read now has said that it is self._radio
         self._silent_since = None  # a radio gives channels since then and does not say which one it is
+        self._why = ""  # _unknown() as the windows were told it last
         self._raw_sticks = None  # the four sticks from our newer script (None: an older script or a joystick)
         self._stick_trail = collections.deque()  # (when, the four sticks) of the last seconds (stick_axes)
         self._active = False
@@ -371,9 +372,18 @@ class ControllerActions(QObject):
     # -- which radio it is ------------------------------------------------------------
     def _note_radio(self, seen):
         """After every look: the actions of the radio that is read now, none while it has not said which one it is."""
+        self._find_radio(seen)
+        why = self._unknown()
+        if why != self._why:  # it comes and goes by the time alone
+            self._why = why
+            self.changed.emit()
+
+    def _find_radio(self, seen):
         self._mine = False
         if not seen:
             self._silent_since = None
+            if not self._radio and self._order.mapping:
+                self._order = StickOrder()  # the next radio without a name may be another one
             return
         if self._said:
             self._silent_since = None
@@ -412,7 +422,7 @@ class ControllerActions(QObject):
         if self._radio or self._silent_since is None:
             return ""
         if self._via != "script":
-            return "Дії станції не працюють: пульт підключено як джойстик, і станція не знає, який це пульт. Поставте наш скрипт."
+            return "Дії станції не працюють: пульт підключено як джойстик, і станція не знає, який це пульт. Для пульта EdgeTX відкрийте «Як налаштувати пульт»."
         if self._clock() - self._silent_since < NAME_WAIT_S:
             return ""
         return (
@@ -437,6 +447,10 @@ class ControllerActions(QObject):
         if self._via != "script":
             return None
         return next((ch for ch, name in self._stick_channels().items() if name == "газ"), None)
+
+    def throttleGuessed(self) -> bool:
+        """throttleChannel is only the usual one: this radio sends its sticks, but its throttle has not moved yet."""
+        return self._via == "script" and self._raw_sticks is not None and "газ" not in self._order.mapping
 
     def _stick_channels(self) -> dict[int, str]:
         """Channel → stick name. Through our script: learned from the sticks the script sends (stick_order; owner,

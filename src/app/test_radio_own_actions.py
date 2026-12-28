@@ -2,6 +2,7 @@
 the target action assigned on the old one)."""
 
 import json
+import math
 
 from controller_actions import NAME_WAIT_S, ControllerActions
 from controller_serial import RadioSerialSource
@@ -132,6 +133,30 @@ def test_nothing_acts_before_the_radio_has_said_who_it_is(tmp_path):
     assert b.done, "the same radio again: its switch was moved meanwhile"
 
 
+def test_the_windows_are_told_when_the_reason_comes_and_goes(tmp_path):
+    """The reason appears by time alone, on a station that has never known a radio: without the signal nobody sees it."""
+    b = bench(tmp_path, None)
+    told = []
+    b.actions.changed.connect(lambda: told.append(b.actions.message))
+    b.look(20)
+    assert len(told) == 1 and "який це пульт" in told[0]
+    b.radio.there = False
+    b.look()
+    assert told[1:] == [""]
+
+
+def test_two_radios_without_a_name_do_not_share_the_stick_order(tmp_path):
+    b = bench(tmp_path, None)
+    b.radio.sticks = [0.0] * 4
+    assert not b.actions.throttleGuessed(), "no radio"
+    b.look()
+    assert b.actions.throttleGuessed()
+    move_throttle(b)
+    assert b.actions.throttleChannel() == 0 and not b.actions.throttleGuessed()
+    b.plug(None)
+    assert b.actions.throttleChannel() == 2 and b.actions.throttleGuessed()
+
+
 def test_a_joystick_starts_nothing(tmp_path):
     """Every EdgeTX radio looks the same as a joystick, and its axes are not the script's channels."""
     b = bench(tmp_path)
@@ -159,15 +184,17 @@ def test_actions_saved_without_a_radio_are_dropped(tmp_path):
     assert again.actions.message == "" and again.actions.textFor("rec") == "канал 9"
 
 
-def test_the_stick_order_belongs_to_the_radio_too(tmp_path):
-    import math
-
-    b = bench(tmp_path)
+def move_throttle(b):
     for step in range(80):
         v = math.sin(step / 5)
         b.radio.sticks = [0.0, 0.0, v, 0.0]
         b.radio.channels[0] = 1500 + v * 500  # its throttle is channel 1
         b.look(1)
+
+
+def test_the_stick_order_belongs_to_the_radio_too(tmp_path):
+    b = bench(tmp_path)
+    move_throttle(b)
     assert b.actions.throttleChannel() == 0
     b.plug(NEW)
     assert b.actions.throttleChannel() == 2, "the usual order until its own sticks have moved"

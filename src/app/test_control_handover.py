@@ -939,6 +939,24 @@ def test_the_handover_compares_throttle_with_throttle(tmp_path, order, read):
     assert hint(1400) == "" and "менше" in hint(1000) and "більше" in hint(1600)
 
 
+def test_no_handover_on_a_guessed_throttle_channel(tmp_path):
+    """A new radio: its stick order is not learned yet, and the usual one may name another stick (its own order since the
+    actions belong to one radio, 2.1.54)."""
+    world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    b._telemetry.telemetry = {
+        "armed": True,
+        "rcChannels": [1500, 1500, 1500, 1400, 1900, 1300],
+        "fcSwitches": ARM5,
+        "provider": "MSP",
+    }
+    b._actions.channels = [1500, 1500, 1400, 1500, 1900, 1300]
+    b._actions.throttleGuessed = lambda: True
+    assert "порухайте газ" in b._ready_to_steer()
+    assert b._ready_to_steer(ca.TAKE_KIND) == "", "after 10 s of silence the throttle is not compared at all"
+    b._actions.throttleGuessed = lambda: False
+    assert b._ready_to_steer() == ""
+
+
 def test_take_is_refused_with_the_arm_switch_off_but_not_for_the_failsafe_throttle(tmp_path):
     world, (a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
     world.cut[id(link_a)] = True
