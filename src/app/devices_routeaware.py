@@ -127,6 +127,7 @@ class RouteAwareDevices(LegacyDevices):
         self._manual_status = "idle"
         self._manual_message = ""
         self._manual_worker = None
+        self._leaving = []  # searches that gave their result; their threads may still be ending
         self._manual_requested_host = ""
         self.discoveryChanged.connect(self.scanStateChanged)
         self._init_discovery_history()
@@ -253,6 +254,7 @@ class RouteAwareDevices(LegacyDevices):
         worker.live.connect(self._on_live)
         worker.found_one.connect(self._on_found_one)
         worker.done.connect(self._on_done)
+        worker.finished.connect(self._search_ended)
         worker.start()
 
     def _on_progress(self, stage, done, total, found):
@@ -310,6 +312,15 @@ class RouteAwareDevices(LegacyDevices):
                 return did
         return ""
 
+    def _let_go(self, worker):
+        """The result is here, the thread may still be ending: a running QThread that Python destroys ends the whole
+        station («QThread: Destroyed while thread is still running»), so it is held until it has finished."""
+        if worker is not None and worker.isRunning():
+            self._leaving.append(worker)
+
+    def _search_ended(self):
+        self._leaving = [w for w in self._leaving if w.isRunning()]
+
     def _on_done(self, items, cancelled, error):
         firmware_device = ""
         for item in items:
@@ -318,6 +329,7 @@ class RouteAwareDevices(LegacyDevices):
         note = getattr(self._worker, "note", "")
         self._discovered = items
         self._scanning = False
+        self._let_go(self._worker)
         self._worker = None
         self._stage = "Скасовано" if cancelled else ("Помилка" if error else "Готово")
         self._status = DISCOVERY_ERROR_MESSAGE if error else ("Пошук скасовано" if cancelled else "Пошук завершено")
@@ -349,7 +361,7 @@ class RouteAwareDevices(LegacyDevices):
 
     def searchesStopped(self):
         """False while a search still runs: Python must not destroy its running QThread (as with updater.stopped)."""
-        return not any(w is not None and w.isRunning() for w in (self._worker, self._manual_worker))
+        return not any(w is not None and w.isRunning() for w in (self._worker, self._manual_worker, *self._leaving))
 
     @Slot(str)
     def inspectManualIp(self, value):
@@ -370,11 +382,13 @@ class RouteAwareDevices(LegacyDevices):
         worker = ManualWorker(address)
         self._manual_worker = worker
         worker.done.connect(self._on_manual_done)
+        worker.finished.connect(self._search_ended)
         worker.start()
 
     def _on_manual_done(self, result, error):
         requested = self._manual_requested_host
         self._manual_busy = False
+        self._let_go(self._manual_worker)
         self._manual_worker = None
         if error:
             self._manual_result = {}

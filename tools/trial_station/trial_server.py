@@ -11,10 +11,10 @@ import hmac
 import json
 import os
 import secrets
-import threading
 import traceback
 from pathlib import Path
 
+import gui_offload
 from json_store import write_json_atomic
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtNetwork import QHostAddress, QTcpServer
@@ -124,7 +124,7 @@ class Server(QObject):
             except RuntimeError:  # the station closed meanwhile
                 pass
 
-        threading.Thread(target=run, name="trial-answer", daemon=True).start()
+        gui_offload.spawn(run)  # Thread.start() waits until Windows runs it: 1.4 s of a still screen (2026-12-28)
 
     def _send(self, socket, line):
         if socket not in self._sockets:  # the client went away

@@ -101,3 +101,51 @@ def test_install_refuses_a_worker_thread(app):
     worker.start()
     worker.join()
     assert errors
+
+
+def test_a_player_dropped_while_its_decoder_opens_dies_on_the_main_thread(app):
+    """Trial 2.1.54-rc4 on a slow PC, 2026-12-28: decode_probe gave up while the decoder was still opening, the player
+    died in the decoder's thread, its queued last signal found no Python object: python311.dll+0x311ca."""
+    import low_latency_player
+
+    collector = main_thread_gc.install(app)
+    collector._timer.stop()  # tick() by hand
+    opening, go_on, died = threading.Event(), threading.Event(), []
+
+    def opener(_source, _transport):
+        opening.set()
+        go_on.wait(10)
+        raise OSError("timeout")
+
+    try:
+        player = low_latency_player.LowLatencyPlayer(opener=opener)
+        weakref.finalize(player, lambda: died.append(threading.current_thread().name))
+        player.source = "clip.sdp"
+        player.play()
+        assert opening.wait(10)
+        player.stop()
+        del player
+        go_on.set()
+        for thread in threading.enumerate():
+            if thread.name == "video-decoder":
+                thread.join(10)
+        assert died == [], "never in the decoder's thread"
+        app.processEvents()  # its last signal is delivered to a living player
+        collector.tick()
+        assert died == ["MainThread"]
+    finally:
+        collector.stop()
+        collector.deleteLater()
+
+
+def test_without_a_collector_nothing_is_kept_for_ever():
+    @main_thread_gc.freed_on_screen
+    class Thing:
+        pass
+
+    held = [Thing()]
+    ref = weakref.ref(held[0])
+    worker = threading.Thread(target=held.clear)
+    worker.start()
+    worker.join()
+    assert ref() is None

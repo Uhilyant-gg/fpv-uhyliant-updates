@@ -93,7 +93,7 @@ def test_the_camera_search_stops_when_the_station_quits(app, monkeypatch):
 
     monkeypatch.setattr(route_discovery.socket, "create_connection", nobody)
     worker = devices_routeaware.DiscoveryWorker([f"192.168.77.{n}" for n in range(1, 255)])
-    devices = types.SimpleNamespace(_worker=worker, _manual_worker=None)
+    devices = types.SimpleNamespace(_worker=worker, _manual_worker=None, _leaving=[])
     quit_ = devices_routeaware.RouteAwareDevices
     worker.start()
     deadline = time.monotonic() + 5

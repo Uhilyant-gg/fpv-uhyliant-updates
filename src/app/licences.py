@@ -26,6 +26,7 @@ import uuid
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import cloud_api
+import gui_offload
 from camera_identity import chip_of, known_macs, normalize_chip, normalize_mac
 from json_store import read_json_dict, write_json_atomic
 
@@ -212,7 +213,7 @@ class Licences(QObject):
             self._done.emit(lambda: finish(outcome))
 
         if self._run_async:
-            threading.Thread(target=work, name="licences", daemon=True).start()
+            gui_offload.spawn(work)  # Thread.start() held the screen for 5.2 s on a slow PC (2026-12-28)
         else:
             work()
 

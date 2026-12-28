@@ -3,6 +3,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 
+import threading
 import pytest
 from PySide6.QtCore import QCoreApplication
 
@@ -218,3 +219,12 @@ def test_the_network_flash_asks_before_writing_and_a_refusal_writes_nothing(tmp_
     reflash.licence = lambda device_id, macs, ours, chip="": ""
     reflash.start("c1", ground=True)
     assert reflash.stateFor("c1")["state"] == "done"
+
+
+def test_asking_the_cloud_never_waits_for_windows_to_start_the_thread(tmp_path, monkeypatch):
+    # Thread.start() waits until the new thread runs: 5.2 s of a still screen on a slow PC (2026-12-28).
+    monkeypatch.setattr(threading.Thread, "start", lambda _self: pytest.fail("the screen would wait here"))
+    made = lic.Licences("", lambda: None, devices(), tmp_path / "c.json")
+    ran = threading.Event()
+    made._background(ran.set, lambda _outcome: None)
+    assert ran.wait(10)
