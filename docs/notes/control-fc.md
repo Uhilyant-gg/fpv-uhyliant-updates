@@ -2,6 +2,39 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- THE STATION SETS THE RADIO ITSELF (owner 2026-12-28; `radio_settings.py`, `radio_drive.py`, `radio_setup.py`, guide «Пульт» in `InstructionsPanel.qml`).
+  NOT ONE REAL RADIO YET. While an EdgeTX radio is connected as «USB Storage (SD)» the station, after the script, writes USB-VCP = LUA and one
+  global function (ON · Lua Script · uhpult) into `RADIO/radio.yml`: 2 steps instead of 5. The 3 others appear only with a reason.
+  * ALLOWED: EdgeTX 2.11.4-2.11.9 and 2.12.1-2.12.6 (the same lines, order, checksum and spare file in the source of each; x.y.0 is out, a
+    test build says the same number), boards whose firmware has a USB serial port (`BOARDS`; X7, X9, X-Lite, T8, T12, TX12, Commando 8 have none).
+    A new version: read its source, add it to `VERSIONS`.
+  * ANYTHING ELSE = nothing written, the reason and the manual steps: a wrong checksum, an unknown line, VCP used for something else, LUA on another
+    port, no free slot, a uhpult function that is off, Global Functions off, little room, two radios, a card Windows gives no number for.
+  * THE WAY: RADIO and MODELS copied to `%LOCALAPPDATA%/FPV-Uhyliant/radio-backups/<number>` and compared; the pilot's file put as the radio's own
+    spare (`radio_new.yml`); the new file written under a temporary name, read back past Windows' memory, renamed, read again; the card ejected.
+    The old checksum stays and `manuallyEdited: 1` tells the radio to take the file. A cut file WITH that mark is accepted with settings lost:
+    never write straight into `radio.yml`.
+  * THE UNDO (one button, only while the radio is there as a drive): the very same file if the radio has not read ours yet, otherwise only our lines are
+    taken out of the file as it is NOW, so later changes stay. It works for the change it was offered for, never for another radio. The script file
+    stays on the card, and the station does not set that radio up again by itself.
+  * LIMITS: a second radio with a copied card has the same volume number and looks like the first one calibrated anew: manual steps with the words
+    «після станції ці налаштування змінили». An older file named `radio_new.yml` on the card is replaced.
+  * PROVEN with EdgeTX's own reader and writer (POCKET, 2.11.4 and 2.12.6, built on the PC): our file and the undo file are accepted, calibration and
+    switches the same; missing, empty, cut or refused `radio.yml` = the spare is taken, byte for byte. ONLY READ: every other version and board,
+    the colour radios (TX16S) too. NOT TRIED: a real card, the eject, Windows' calls on a removable drive.
+  * THE CHECK ON A REAL RADIO, in this order, propellers off, the drone without power; stop at the first difference:
+    1. Write down the EdgeTX version; photos of SYS → Hardware (calibration, USB-VCP) and Global Functions.
+    2. «USB Storage», the station CLOSED: copy the whole card to the PC by hand, compare it. This copy, not the station's, is the way back.
+    3. A radio nobody flies, or an SD card copied for the test, goes first; the owner's own radio last.
+    4. The station open, «Інструкції» → «Пульт»: connect as storage. Expected: «Пульт налаштовано», the drive gone from Windows by itself.
+    5. Before unplugging: the station's copy in `radio-backups` is the same as the one of point 2 (RADIO, MODELS).
+    6. Unplug, switch the radio off and on: no warning, no «calibrate»; compare with the photos: only USB-VCP and one function are new;
+       the sticks and every switch in the channel monitor. No `radio_error.yml` on the card.
+    7. «USB Serial»: all channels in «Пульт».
+    8. Storage again: nothing is written («✓», the button is there). Change the volume on the radio, storage again, press the button, off and on:
+       USB-VCP and the function as on the photos, the volume stays changed.
+    9. Storage again: nothing written, manual steps «повернуто, як було».
+    10. Only after all that, on the test card: the cable pulled during «Не відключайте кабель», the radio must start with its calibration.
 - CROSSED STICKS ARE TOLD (radio audit 2026-12-28, fault 1; `stick_axes.py`). `rc_readback` accepts the four sticks in any order, so a radio with another
   channel order flew with every line green. Now one stick moved alone is looked for in the controller's own channels; two answers at least 3 s apart = a red
   line «Летіти небезпечно · крен і рискання переплутані» in «Обладнання». A warning only, on the ground only: it never touches the controls. The stick seen

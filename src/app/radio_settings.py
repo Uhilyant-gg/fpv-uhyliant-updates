@@ -402,7 +402,7 @@ class Settings:
     why: str = ""
     wrote: bool = False
     ejected: bool = False
-    undo: bool = False  # there is something of ours to put back
+    undo: str = ""  # the change that can be put back (its folder's name); "" = there is nothing of ours
     unsure: bool = False  # failed after the new file had got its name
 
 
@@ -447,18 +447,18 @@ def visit(card: Path, store: Store, drive, may_write=True, stopping=lambda: Fals
         return Settings("manual", "на картці немає файла налаштувань пульта")
     record = store.find(serial, data)
     try:
-        undo = _back(card, data, record) is not None
+        undo = record["folder"].name if _back(card, data, record) is not None else ""
         if record is not None and record["state"] == "undoing":  # cut short: what is on the card says how it ended
             store.set_state(record, "done" if undo else "undone")
     except Unknown:
-        undo = False
+        undo = ""
     if record is not None and record["state"] == "undone" and data == record["back"]:
         return Settings("manual", RETURNED)
     live = record is not None and record["state"] in ("prepared", "done")
     if live and data == record["after"]:
         if record["state"] == "prepared":
             store.set_state(record, "done")
-        return Settings("ready", undo=True)
+        return Settings("ready", undo=record["folder"].name)
     try:
         edit = plan(data)
         if edit is None:
@@ -475,27 +475,29 @@ def visit(card: Path, store: Store, drive, may_write=True, stopping=lambda: Fals
         if not may_write or stopping():
             return Settings("failed", undo=undo)
         begun()
-        record = store.begin(card, serial, data, edit, stopping)
+        earlier, record = record, store.begin(card, serial, data, edit, stopping)
+        if live and earlier["state"] == "prepared":  # that try changed nothing: its copy would only take room
+            shutil.rmtree(earlier["folder"], ignore_errors=True)
         replace_settings(card, data, edit.data, drive, stopping)
     except Unknown as reason:
         return Settings("manual", str(reason), undo=undo)
     store.set_state(record, "done")
-    return Settings("ready", wrote=True, ejected=drive.eject(card), undo=True)
+    return Settings("ready", wrote=True, ejected=drive.eject(card), undo=record["folder"].name)
 
 
-def put_back(card: Path, store: Store, drive, stopping=lambda: False) -> Settings:
-    """The one undo button."""
+def put_back(card: Path, store: Store, drive, change: str, stopping=lambda: False) -> Settings:
+    """The one undo button. ``change``: what ``visit`` offered to put back; another radio by now = nothing is done."""
     data = _read(card / "RADIO" / FILE)
     serial = drive.serial(card)
     record = store.find(serial, data) if serial else None
-    if record is None:
-        return Settings("manual", "на цьому пульті станція нічого не змінювала")
+    if record is None or record["folder"].name != change:
+        return Settings()
     try:
         old = _back(card, data, record)
         if old is not None:
             _room(card, len(old), drive)
     except Unknown as reason:
-        return Settings("manual", f"{reason}; поверніть USB-VCP і функцію uhpult на пульті вручну")
+        return Settings("manual", str(reason))
     if old is None:
         store.set_state(record, "undone")
         return Settings("back")

@@ -192,10 +192,11 @@ class RadioSetup(QObject):
         self._drive = drive or radio_drive.Drive()
         self._store = radio_settings.Store(copies or app_paths.BASE / "radio-backups")
         self._settings = Settings()  # of the last card seen, as ``installed``
-        self._settings_word = ""  # what to say: "set", "back", "failed", "not back"
+        self._settings_word = ""  # what to say: "set", "back", "failed", "not back", "by hand"
+        self._undo_why = ""  # why the station could not put them back
         self._settings_failed = 0  # tries in a row the card refused the settings
         self._working = False
-        self._undo_wanted = False
+        self._undo_wanted = ""  # the change whose button was pressed (Settings.undo), until a look takes it
         self._undoing = False  # the look that runs now puts the settings back
         self._failed = 0  # writes in a row this card refused
         self._unsure = False  # one of them failed only after the script had got its name
@@ -230,6 +231,11 @@ class RadioSetup(QObject):
             return f"{what} {wait}" + (" і зробіть крок 2." if self._settings_word == "set" else ".")
         if self._settings_word == "not back":
             return "Не вдалося повернути налаштування пульта. Підключіть його як флешку й натисніть кнопку ще раз."
+        if self._settings_word == "by hand":
+            return (
+                f"Станція не може повернути налаштування пульта: {self._undo_why}. Поверніть на пульті самі: "
+                "SYS → «Hardware» → «USB-VCP» і SYS → «Global Functions» → функція uhpult."
+            )
         if self._settings_word == "failed" and self._card:
             return "Не вдалося записати налаштування пульта, пробую ще раз. Не відключайте кабель."
         if self._settings_word == "failed":
@@ -259,19 +265,22 @@ class RadioSetup(QObject):
     @Property(str, notify=changed)
     def settingsReason(self):
         """Why the pilot sets them by hand ("" = no need, or not known yet)."""
+        if self._settings.state == "back":
+            return radio_settings.RETURNED
         return self._settings.why if self._settings.state == "manual" else ""
 
     @Property(bool, notify=changed)
     def canUndo(self):
         """The radio is here as a drive and has something the station set."""
-        return self._card is not None and self._settings.undo and not self._working and not self._undo_wanted
+        busy = self._working or self._undoing or self._undo_wanted
+        return self._card is not None and self._settings.undo != "" and not busy
 
     @Slot()
     def undoSettings(self):
         """«Повернути налаштування пульта»: in the worker's thread, right after a look that runs now."""
         if not self.canUndo:
             return
-        self._undo_wanted = True
+        self._undo_wanted = self._settings.undo
         self.changed.emit()
         self.scan()
 
@@ -299,16 +308,14 @@ class RadioSetup(QObject):
             return not closing.is_set() and (tries_left or seen != card)
 
         store, drive, found = self._store, self._drive, self._found
-        undo_of = self._card if self._undo_wanted else None
-        self._undoing, self._undo_wanted = self._undo_wanted, False
+        undo_of = self._undo_wanted
+        self._undoing, self._undo_wanted = bool(undo_of), ""
         settings_left = self._settings_failed < TRIES
 
         def settings(seen):
-            if undo_of is not None:
-                if seen != undo_of:
-                    return Settings()  # another radio by now: its button was not pressed
+            if undo_of:
                 found.put(Working(seen))
-                return radio_settings.put_back(seen, store, drive, closing.is_set)
+                return radio_settings.put_back(seen, store, drive, undo_of, closing.is_set)
             may = settings_left or seen != card
             return radio_settings.visit(seen, store, drive, may, closing.is_set, lambda: found.put(Working(seen)))
 
@@ -392,7 +399,9 @@ class RadioSetup(QObject):
         if seen.card is not None and seen.card != card_before:
             self._settings_failed, self._settings_word = 0, ""
         if undoing and new.state != "back":
-            self._settings_word = "not back"
+            self._settings_word, self._undo_why = ("by hand", new.why) if new.state == "manual" else ("not back", "")
+        elif self._settings_word == "not back" and new.state == "manual" and new.why == radio_settings.RETURNED:
+            self._settings_word = "back"  # the cable went after the file had got its name: it is back all the same
         if not new.state:  # nothing learnt: no card, or its script is not there yet
             if seen.card is not None:
                 self._settings = new
@@ -400,7 +409,7 @@ class RadioSetup(QObject):
         if new.state == "failed" and not undoing:
             self._settings_failed += 1
             if self._settings_failed >= TRIES and seen.card is not None:
-                new = Settings("manual", "картка не дає змінити файл налаштувань", undo=new.undo)
+                new = Settings("manual", "не вдалося зберегти копію або змінити файл на картці", undo=new.undo)
                 self._settings_word = ""
             else:
                 self._settings_word = "failed"
