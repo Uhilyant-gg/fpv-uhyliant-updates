@@ -752,6 +752,14 @@ class Strangers:
             if not claimed:
                 self.ways.append(_Way(fx, fy, size, not close and math.hypot(fx - mark[0], fy - mark[1]) <= own))
 
+    def maybe(self, mark, far):
+        """A thing that moves within `far` of the mark and did not begin at the object: not yet known for a stranger."""
+        x, y = mark[0] - self.gx, mark[1] - self.gy
+        return any(
+            not way.own and way.hits >= 2 and way.missed == 0 and math.hypot(way.x - x, way.y - y) <= far
+            for way in self.ways
+        )
+
     def bodies(self):
         """The strangers: (where each is now and was the frames before — the last one first, working px of the
         picture —, how far around its middle is the stranger)."""
@@ -910,6 +918,8 @@ class ObjectTracker:
         self._put = (0.0, 0.0)  # where its motion last put it, taken along with the ground since
         self._blob = self._origin = self._tail = None
         self._anew = True
+        self._maybe = False  # (while the wide look is young) something not begun at the object moves near it
+        self._began = False  # its own motion began at its place before anything else moved near it
         self._strangers = 0
         self.carried = False
         self._born = None
@@ -1120,6 +1130,7 @@ class ObjectTracker:
             _, px, py, _, (qy, qx, e, _, _) = mv.first
             self._tail = self._origin = self._blob = (px + qx + e / 2, py + qy + e / 2)
             self._anew = False
+            self._began = False
             self._empty = 0
         if self._changed is None:
             return
@@ -1154,13 +1165,22 @@ class ObjectTracker:
             for sx, sy, body in mv.them:
                 alien |= np.hypot(xs + e / 2 - sx, ys + e / 2 - sy) <= body
             alien &= off <= BORN_ZONE * reach
-        if self.strangers.blind:
-            # (the wide look has not seen long enough to know a stranger that comes: till then what moves beyond the
-            # object's reach is held to be one)
-            alien |= (off > reach) & (off <= BORN_ZONE * reach)
-        strangers = int(alien.sum())
         ghost = mv.ghost
         gone = (ghost[0] - floor) / full if ghost is not None else -1.0
+        if self.strangers.blind and (not self._began or self._maybe):
+            # The wide look has not seen long enough to know a stranger that comes. Till then: what moves beyond the
+            # object's reach while the object itself has not begun to move is held to be one (a passer walking up to a
+            # standing thing). Once its own motion began at its place first, what else «moves» out there does not
+            # silence the judge (a shake leaves such motion: silenced, a small thing drove out from under the mark
+            # and its own motion, begun elsewhere then, was the stranger for good).
+            far = (off > reach) & (off <= BORN_ZONE * reach)
+            if self._maybe:
+                alien |= far
+            elif self._strangers == 0 and gone >= BORN_GONE and (off <= reach).any():
+                self._began = True
+            else:
+                alien |= far
+        strangers = int(alien.sum())
         peak = None
         mine = ~alien & (off <= reach)
         if self.left and self._held > RODE:
@@ -1236,6 +1256,7 @@ class ObjectTracker:
         k = self.k
         if work is None or moved is None or MOVES <= 0:
             self.strangers.reset()
+            self._maybe = False
         else:
             self.strangers.see(
                 work,
@@ -1244,6 +1265,8 @@ class ObjectTracker:
                 0.5 * self.size * self.scale + BORN_REACH + FAR_BODY,
                 MOVES_SURE * MOVES_FULL * max(self.first.contrast, FLAT),
             )
+            own = 0.5 * self.size * self.scale + BORN_REACH
+            self._maybe = self.strangers.blind and self.strangers.maybe((self.pos[0] / k, self.pos[1] / k), 3 * own)
         if moved is not None:
             step_x, step_y = moved[0] * k + self.rel[0], moved[1] * k + self.rel[1]
         else:
