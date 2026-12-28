@@ -19,8 +19,18 @@ app = QGuiApplication(sys.argv)
 tmp = Path(tempfile.mkdtemp())
 card = tmp / "card"
 (card / "RADIO").mkdir(parents=True); (card / "MODELS").mkdir()
-setup = RadioSetup(find=lambda: [card])
+drives = [card]
+setup = RadioSetup(find=lambda: list(drives))
 engine = QQmlEngine()
+from controller_actions import ControllerActions
+class Radio:
+    def __init__(self): self.told, self.devices = [], []
+    def setWatched(self, on): self.told.append(on)
+    def diagnosis(self): return {"stage": "no-port", "port": ""}
+    def poll(self): return list(self.devices)
+radio = Radio()
+actions = ControllerActions(radio, tmp / "a.json")
+engine.rootContext().setContextProperty("controllerActions", actions)
 engine.rootContext().setContextProperty("radioSetup", setup)
 asked = []
 firewall = VideoFirewall(check=lambda platform: "missing", allow=lambda platform: asked.append(1) or "ok",
@@ -29,7 +39,14 @@ engine.rootContext().setContextProperty("videoFirewall", firewall)
 component = QQmlComponent(engine, QUrl.fromLocalFile(str(Path("InstructionsPanel.qml").resolve())))
 panel = component.create()
 assert panel is not None, [e.toString() for e in component.errors()]
-app.processEvents()
+import time
+def until(what):  # the drives are looked at by a thread of their own
+    end = time.monotonic() + 20
+    while not what() and time.monotonic() < end:
+        app.processEvents(); time.sleep(0.01)
+    assert what()
+until(lambda: setup.installed)
+assert radio.told == [True], "the instructions are open: the radio's port is tried again sooner"
 
 def find(name):
     found = []
@@ -43,6 +60,23 @@ def find(name):
 
 assert (card / "SCRIPTS" / "FUNCTIONS" / "uhpult.lua").is_file(), "opening the instructions writes the script"
 assert find("instructionsCard").property("text").startswith("✓ Скрипт уже на пульті")
+assert find("instructionsStep1").property("done") is True
+# The pilot goes on to step 2: the radio is no drive any more, the tick stays; what is not known is not claimed.
+drives.clear()
+until(lambda: setup.card == "")
+card_text = lambda: find("instructionsCard").property("text")
+assert find("instructionsStep1").property("done") is True
+assert "який ви підключали як флешку" in card_text() and "Інший пульт" in card_text(), card_text()
+assert "Крок 1 зроблено" in find("instructionsGuide_radio").parentItem().property("summary")
+# A gamepad is not the radio on «USB Serial»; our script answering is.
+radio.devices = [{"vendorId": 1, "productId": 2, "name": "Gamepad", "channels": [1500] * 6}]
+actions.poll(); app.processEvents()
+assert find("instructionsStep4").property("done") is False and find("instructionsStep5").property("done") is False
+radio.devices = [{"vendorId": 0x483, "productId": 0x5740, "name": "R", "channels": [1500.0] * 16, "sticks": [0, 0, 0, 0], "unit": "us", "via": "script"}]
+until(lambda: actions.poll() or find("instructionsStep5").property("done"))
+assert card_text() == "✓ Скрипт на пульті працює", card_text()
+radio.devices = []
+until(lambda: actions.poll() or not find("instructionsStep5").property("done"))
 assert find("instructionsStep1").property("done") is True
 assert find("instructionsSave") is None and find("instructionsInstall") is None, "written by itself (owner 2026-12-10)"
 assert not find("instructionsBody_radio").property("visible"), "the instructions fold (owner)"
@@ -95,6 +129,9 @@ for key in ("radio", "preflight"):
         if 0 <= y <= 200: break
     y = find("instructionsGuide_" + key).mapToScene(QPointF(0, 0)).y()
     assert 0 <= y <= 200, (key, y)
+panel.deleteLater(); app.sendPostedEvents(None, 52); app.processEvents()  # 52: DeferredDelete
+assert radio.told == [True, False], radio.told
+setup.shutdown()
 print("ok")
 """
 

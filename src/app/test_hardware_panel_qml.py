@@ -237,9 +237,9 @@ hw.setProperty('video', playing); emit('cameraFeatures', features=good_features)
 from camera_agent_wire import CONTROL_ARM_UP
 emit('controllerRuntime', health='ready', summary='Пульт готовий', absent=False)
 emit('cameraAgent', controlOff=dict(CONTROL_ARM_UP))
-assert find('hardwareTopText').property('text') == 'Летіти не можна · опустіть тумблер ARM', find('hardwareTopText').property('text')
+assert find('hardwareTopText').property('text') == 'Летіти не можна · вимкніть ARM на пульті', find('hardwareTopText').property('text')
 assert find('hardwareSummary').property('text') == CONTROL_ARM_UP['todo'], find('hardwareSummary').property('text')
-assert hw.property('radioValue') == 'опустіть тумблер ARM', hw.property('radioValue')
+assert hw.property('radioValue') == 'вимкніть ARM на пульті', hw.property('radioValue')
 if os.environ.get('UH_SHOT_ARM'):
     win.grabWindow().save(os.environ['UH_SHOT_ARM'])
 # The controller would not notice a lost link: red, but a warning only (owner 2026-12-24), so never «Летіти не можна».

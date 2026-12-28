@@ -527,6 +527,12 @@ class ThreadedSource:
             again()
         self._wake.set()
 
+    def setWatched(self, on):  # noqa: N802
+        """«Пульт» or the instructions are open (controller_serial.RadioSerialSource.setWatched); never waits."""
+        tell = getattr(self._inner, "setWatched", None)
+        if callable(tell):
+            tell(on)
+
     def diagnosis(self) -> dict[str, Any] | None:
         """Where the radio's USB port is lost (controller_serial.RadioSerialSource.diagnosis); never waits."""
         find = getattr(self._inner, "diagnosis", None)

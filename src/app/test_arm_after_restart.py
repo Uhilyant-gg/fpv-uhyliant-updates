@@ -159,7 +159,7 @@ def test_armed_before_the_controls_come_back_at_once_with_arm(tmp_path, name, wa
     fly.frame()
     fly.camera_comes(way)
     assert fly.frame() is True, "it may be flying: the very first frame, with ARM"
-    assert fly.agent.controlOff == {}, "«опустіть ARM» is never said to a drone that may fly"
+    assert fly.agent.controlOff == {}, "«вимкніть ARM» is never said to a drone that may fly"
 
 
 @every_way
@@ -412,14 +412,14 @@ def test_the_message_line_says_it_during_an_ordered_restart_and_the_restart_is_n
     fly.camera_goes()
     assert "перезапускається" in tick()
     fly.switch(True)
-    assert "опустіть тумблер ARM" in tick() and notice.message["level"] == "bad"
+    assert "вимкніть ARM тумблером" in tick() and notice.message["level"] == "bad"
     fly.switch(False)
     assert "перезапускається" in tick(), "lowered while it is still away: the restart goes on"
     fly.switch(True)
     tick()
     fly.camera_comes("signed request")
     restarting[0] = False
-    assert "опустіть тумблер ARM" in tick()
+    assert "вимкніть ARM тумблером" in tick()
     fly.switch(False)
     assert "Керування з пульта" in tick() and notice.message["level"] == "info"
     assert [e for e in events if "ARM" in e[1]] and not [e for e in events if "втрачено" in e[1]]

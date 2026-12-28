@@ -9,6 +9,21 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   throttle need three more parameters in the agent's list (`MAV_PARAMS`, firmware). Anything else, CRSF alone, a joystick or an old script: nothing is said.
   LIMITS: over MSP the station gets new channels only every 3.5 s, so it is found surely only when each stick is moved for about 6 s with the others
   still (simulated: half of the time in 18 s, at most 54 s; quick flicks or a «slow» set on the radio may stay unnamed; answers over 2 s old may rarely name a wrong pair: 5 of 120 simulated runs); quick checks of 1.5 s per stick may miss it. «Nothing said» is not «checked and right».
+- A NEW RADIO, WORDS AND LOOKS (radio package, second part, 2026-12-28; only simulated; `controller_serial.py`, `controller_actions.py`,
+  `radio_setup.py`, both windows' QML). Nothing about when the controls come on, what is sent, or ARM has changed.
+  * ARM IN WORDS: never «опустіть / вгору», always «вимкніть ARM тумблером на пульті». EdgeTX: a switch up is −100 %, so a direction told
+    some pilots to arm. `test_control_off.py` looks through every text of the station.
+  * A PORT WITHOUT OUR FRAMES: the USB id is the same for a radio and an STM32 flight controller, so the words are «якщо це пульт, він
+    підключений, але ще не налаштований: …» with the settings and «Як налаштувати пульт». No guess «це польотник».
+  * FOREIGN DATA ON A PORT (radio in CLI, a flight controller): looked at again after 8 s only while «Пульт» or «Інструкції» is open
+    (`setWatched`), otherwise after 60 s, counted from when the port was let go: a flight controller's port should rarely be opened.
+  * A GAMEPAD no longer hides the radio's own problem («лише джойстик» + what to do on the radio); it does not tick step 4 either.
+  * TWO DEVICES: while the radio is read and a window is open, the ports are listed every 5 s in a short thread of their own; the card says
+    which port is read and which one is not used. The other port is never opened. LIMIT: two radios that are both joysticks are not told.
+  * THE SCRIPT (`radio_setup.py`): the drives and the copying run in a short «radio-card» thread, Qt is touched by the screen's thread only. A temporary
+    file is flushed and read back, then takes the name, and is read again; a refused write is tried 5 times, 2 s apart, then waits for the radio
+    to be plugged in again. The tick stays when the radio leaves the storage mode, until the station closes, and speaks of «пульт, який ви підключали як
+    флешку»: which radio is plugged in later cannot be known. LIMIT: the reading back may come from Windows' memory, after the flush.
 - THE DEAF CRSF RECEIVER (trial 2.1.54-rc1, 2026-12-26, 10:04:38–10:26:56: no command heard, healed by itself). CAUSE, in Betaflight itself:
   `crsfDataReceive()` (`rx/crsf.c`; read in 4.2.11, 4.3.2, 4.4.3, 4.5.1, 4.5.2, 4.5.4, 2025.12.5; fixed in its `master`) knows a new frame by the time
   since the last one's first byte, in SIGNED 32-bit µs. Noise whose length byte is 0 or 1, then a line silent for over 35.8 min (2^31 µs): the time
@@ -143,16 +158,16 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   * ARM RAISED WHILE THE CAMERA RESTARTS (bug 2, safety). `camera_agent._arm_guard`, one look for every way the controls come
     back (signed request, the station's own agent, SSH repair, after a hang, the new pilot after a handover, a station opened
     again). The station remembers the controller's last word on ARM (`_arm_word`) and since when frames with ARM up went out:
-    (a) known disarmed before, ARM up now → no frame goes, red «опустіть тумблер ARM» at once (also while the camera is still
+    (a) known disarmed before, ARM up now → no frame goes, red «вимкніть ARM на пульті» at once (also while the camera is still
         away, before any controller data), the switch down → the controls go on by themselves. No time limit;
     (b) known armed → the first frame goes at once with ARM;
     (c) not known (controller data gone > 5 s before the restart, station just started, ARM raised in the last seconds before
         the camera went silent) → at once with ARM, nothing said. Why: a held frame leaves a flying drone in its failsafe
-        and «опустіть ARM» would make the pilot stop the motors in the air; on the ground the pilot raised the switch
+        and «вимкніть ARM» would make the pilot stop the motors in the air; on the ground the pilot raised the switch
         himself and the controller's own protection is still there.
     The controller says «armed» → any hold ends at that moment. ARM raised while the camera is silent ≥ `ARM_QUIET_S` (1 s) is
     held from the first frame on, also when only the link was gone. The journal says which case it was («агент: керування
-    повертається, тумблер ARM угорі: …»).
+    повертається, ARM на пульті увімкнено: …»).
     LIMITS: ARM raised in the first second of the silence counts as (c) (the frame may have been taken); a controller that
     does not name its ARM switch (PX4, CRSF telemetry only) cannot be held.
     That evening ARM was most probably held low by «Заборона арму» (`ArmHold`: the picture was gone before the arm state
@@ -209,7 +224,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   `test_control_notice.py`, `test_flight_verdict.py`):
   * CONTROLS OFF ARE NEVER GREEN: `camera_agent.controlOff` {key, level, text, brief, todo} = the radio is fine, but the
     drone does not listen to it and the pilot can change that. ARM switch up before «▶» = red in the message line,
-    «Обладнання» («Летіти не можна · опустіть тумблер ARM») and the flight bar until the switch is lowered; then the
+    «Обладнання» («Летіти не можна · вимкніть ARM на пульті») and the flight bar until the switch is lowered; then the
     controls come by themselves. The guard is stricter, not weaker: the last known switch map of the camera is kept, and the
     first frame waits for the map (≤ `ARM_MAP_WAIT_S`, MSP/MAVLink only) or for the ARM state (≤ `ARM_LOOK_S`); a drone
     known armed gets its controls at once.

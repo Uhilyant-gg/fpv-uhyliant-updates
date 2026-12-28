@@ -12,13 +12,21 @@ sends no frame in 2 s is closed and left alone for a while. Nothing is ever writ
 station was silent about why): no port, the port busy (and by which program, when that can be seen), the port silent
 (the radio's USB-VCP is not «LUA» or the script is off), other data on it (CRSF / telemetry / CLI), or this copy of
 the station without its serial module. A port that appears anew (plugged in) is tried at once.
+
+The USB id cannot tell a radio from a flight controller, so the words are true for both. A port with other data on it is
+left alone for a minute, but only for WATCHED_SKIP_S while «Пульт» or the instructions are open (``setWatched``): the pilot
+is setting the radio up right now. A second such port beside the radio in use is named (``diagnosis()["others"]``),
+never opened.
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from typing import Any
+
+from thread_start import NO_THREAD
 
 _log = logging.getLogger(__name__)
 
@@ -31,7 +39,9 @@ GAP_S = 0.2  # polled later than this after the last time: the waiting frames ar
 STALE_S = 0.3  # the radio sends every ~30 ms; older channels must not reach the drone (audit)
 SKIP_S = 60.0  # a port with other data on it (a flight controller?) is left alone this long
 SILENT_SKIP_S = 10.0  # a silent port is tried again this soon: the pilot may be turning the script on right now
+WATCHED_SKIP_S = 8.0  # …and only this long while the pilot looks at «Пульт» or the instructions (sets the radio up)
 SCAN_S = 2.0
+OTHERS_S = 5.0  # how often the ports beside the radio in use are listed, only while the pilot looks at «Пульт»
 
 # The programs that hold an STM32 radio's or flight controller's USB port (lower-case process names, no ".exe").
 PORT_USERS = {
@@ -130,12 +140,15 @@ def diagnosis_text(diag: dict | None) -> str:
     """What the pilot reads on the «Пульт» card for ``diagnosis()`` ("" = nothing to add to the plain line)."""
     diag = diag or {}
     stage, port = diag.get("stage", ""), diag.get("port") or ""
+    # The USB id is the same for a radio and a flight controller: «якщо це пульт» stays true for both.
     lua = (
-        "на пульті SYS → «Hardware» → «USB-VCP» = «LUA» і в SYS → «Global Functions» функція «ON · Lua Script · uhpult»"
+        "SYS → «Hardware» → «USB-VCP» = «LUA» і SYS → «Global Functions» → «ON · Lua Script · uhpult». "
+        "Усі кроки: «Як налаштувати пульт»"
     )
+    new = f"якщо це пульт, він підключений, але ще не налаштований: {lua}"
     if stage == "no-module":
-        where = f"Пульт є ({port}), але" if port else "Ця"
-        return f"{where} ця копія станції не може читати пульт: бракує модуля pyserial. Запустіть станцію з ярлика «ФПВ Ухилянт»"
+        where = f"порт {port} знайдено, але ця" if port else "Ця"
+        return f"{where} копія станції не може читати пульт: бракує модуля pyserial. Запустіть станцію з ярлика «ФПВ Ухилянт»"
     if stage == "busy":
         users = diag.get("users") or []
         who = (
@@ -145,11 +158,11 @@ def diagnosis_text(diag: dict | None) -> str:
         )
         return f"порт {port} знайдено, але його тримає {who} — закрийте її, станція підхопить пульт сама"
     if stage == "silent":
-        return f"порт {port} знайдено, але пульт не надсилає даних — {lua}"
+        return f"порт {port} знайдено, але даних немає — якщо це пульт, він підключений, але ще не налаштований або скрипт на ньому вимкнено: {lua}"
     if stage == "crsf":
-        return f"порт {port} знайдено, але пульт шле телеметрію CRSF, а не наш скрипт — {lua} (не «Telem Mirror»)"
+        return f"порт {port} знайдено, але на ньому телеметрія CRSF, а не наш скрипт — {new}"
     if stage == "foreign":
-        return f"порт {port} знайдено, але на ньому інші дані (не наш скрипт; можливо, це польотник) — {lua}"
+        return f"порт {port} знайдено, але на ньому інші дані, не наш скрипт — {new}"
     if stage == "error":
         return f"порт {port} знайдено, але його не вдалося відкрити — перепідключіть кабель USB"
     return ""
@@ -219,7 +232,7 @@ class _PySerialPort:
 class RadioSerialSource:
     """Reads the script's frames; ``poll()`` gives the same device list as the joystick source."""
 
-    def __init__(self, ports=None, open_port=None, clock=None, users=None):
+    def __init__(self, ports=None, open_port=None, clock=None, users=None, spawn=None):
         self._clock = clock or time.monotonic
         self._users = users or port_users
         self._diag = {"stage": "no-port", "port": ""}
@@ -236,8 +249,13 @@ class RadioSerialSource:
         self._channels = None
         self._sticks = None  # ail, ele, thr, rud −1…1 from a newer script, else None
         self._buffer = bytearray()
-        self._skip = {}
+        self._skip = {}  # port → (when it was let go, "silent" or "foreign")
         self._next_scan = 0.0
+        self._watched = False  # the pilot looks at «Пульт» or the instructions
+        self._spawn = spawn or self._own_thread
+        self._lister = None  # the thread that lists the ports beside the radio in use
+        self._next_others = 0.0
+        self._listed = ()
 
     @staticmethod
     def _serial_ports():
@@ -257,8 +275,48 @@ class RadioSerialSource:
 
     def diagnosis(self) -> dict[str, Any]:
         """Where the radio is lost now: {"stage", "port", "users"?}; stage "ok" | "no-port" | "busy" | "silent" |
-        "crsf" | "foreign" | "no-module" | "error". Any thread (the dict is replaced whole)."""
-        return dict(self._diag)
+        "crsf" | "foreign" | "no-module" | "error". Any thread (the dict is replaced whole). While «Пульт» is open and
+        the radio is read: "others" = the other ports with the same USB id, if any (not used, not opened)."""
+        diag = dict(self._diag)
+        if diag["stage"] == "ok" and self._watched:
+            others = [name for name in self._listed if name != diag["port"]]
+            if others:
+                diag["others"] = others
+        return diag
+
+    def setWatched(self, on):  # noqa: N802 - beside controllerActions.setWatching, which calls it
+        """«Пульт» or the instructions are open (any thread): a port with other data on it is looked at again soon.
+        Closed: its whole minute counts again, from when it was let go."""
+        self._watched, self._listed, self._next_others = bool(on), (), 0.0
+
+    @staticmethod
+    def _own_thread(work):
+        thread = threading.Thread(target=work, name="radio-ports", daemon=True)
+        thread.start()
+        return thread
+
+    def _look_for_others(self, now):
+        """Listing the ports takes long (Windows): never in this thread, the drone's controls come through it."""
+        if not self._watched or now < self._next_others or (self._lister is not None and self._lister.is_alive()):
+            return
+        self._next_others = now + OTHERS_S
+        try:
+            self._lister = self._spawn(self._list_others)
+        except NO_THREAD:  # no memory for a thread: the flight does without this line
+            self._lister = None
+
+    def _list_others(self):
+        try:
+            self._listed = tuple(self._ports())
+        except Exception:  # noqa: BLE001 - not known: nothing is said
+            self._listed = ()
+
+    def _left_alone(self, name, now):
+        at, kind = self._skip.get(name, (None, ""))
+        if at is None:
+            return False
+        pause = SILENT_SKIP_S if kind == "silent" else (WATCHED_SKIP_S if self._watched else SKIP_S)
+        return now < at + pause
 
     def recheck(self):
         """«Перевірити пульт»: forget the pauses and look at the ports at the next poll (nothing is written)."""
@@ -271,14 +329,15 @@ class RadioSerialSource:
             self._diag = diag
             _log.info("radio usb: %s %s %s", stage, port, extra or "")
 
-    def _close(self, skip):
+    def _close(self, skip=""):
+        """``skip``: why the port is left alone for a while ("silent" / "foreign"), "" = it may be opened again now."""
         if self._port is not None:
             try:
                 self._port.close()
             except Exception:  # noqa: BLE001 - an unplugged port may fail to close
                 pass
         if skip:
-            self._skip[self._name] = self._clock() + skip
+            self._skip[self._name] = (self._clock(), skip)
         self._port, self._channels, self._last_frame_at, self._sticks = None, None, None, None
         self._buffer.clear()
         self._seen_bytes.clear()
@@ -298,7 +357,7 @@ class RadioSerialSource:
             self._note("no-port")
             return
         for name in names:
-            if self._skip.get(name, 0) > now:
+            if self._left_alone(name, now):
                 continue
             try:
                 port = self._open_port(name)
@@ -323,7 +382,7 @@ class RadioSerialSource:
         try:
             data = bytes(self._port.readAll())
         except Exception:  # noqa: BLE001 - unplugged
-            self._close(0)
+            self._close()
             return []
         if stood and self._last_frame_at is not None:
             # This thread stood still: what waited in the USB buffer is old by an unknown time (an ARM since lowered).
@@ -347,16 +406,17 @@ class RadioSerialSource:
                 seen, name = bytes(self._seen_bytes), self._name
                 if not seen:
                     self._note("silent", name)
-                    self._close(SILENT_SKIP_S)  # the radio's USB-VCP is not «LUA» / the script is off: soon again
+                    self._close("silent")  # the radio's USB-VCP is not «LUA» / the script is off: soon again
                 else:
                     self._note("crsf" if looks_like_crsf(seen) else "foreign", name)
-                    self._close(SKIP_S)  # not our radio (a flight controller?): leave it alone
+                    self._close("foreign")  # not our radio (a flight controller?): leave it alone
             return []
         if now - self._last_frame_at > STALE_S:
             if now - self._resumed_at > STALE_S:
-                self._close(0)
+                self._close()
             return []
         self._note("ok", self._name)
+        self._look_for_others(now)
         return [
             {
                 "vendorId": VENDOR_ID,
@@ -415,6 +475,12 @@ class CombinedSource:
             if callable(again):
                 again()
 
+    def setWatched(self, on):  # noqa: N802
+        for source in self._sources:
+            tell = getattr(source, "setWatched", None)
+            if callable(tell):
+                tell(on)
+
     def diagnosis(self) -> dict[str, Any] | None:
         """The first source's that can tell where the radio is lost (the USB serial one)."""
         for source in self._sources:
@@ -447,6 +513,8 @@ def radio_steps(via: str, diag: dict | None, agent: dict | None) -> list[dict[st
     diag, agent = diag or {}, agent or {}
     stage, port = diag.get("stage", ""), diag.get("port") or ""
     steps = []
+    # Only a gamepad is read, and the radio's own port is there with a problem of its own: that one is shown.
+    lost = via == "joystick" and port != "" and stage != "ok"
     if via or stage not in ("", "no-port"):
         value = port or ("як джойстик" if via == "joystick" else "є")
         steps.append({"key": "usb", "state": "ok", "value": value, "text": ""})
@@ -459,7 +527,7 @@ def radio_steps(via: str, diag: dict | None, agent: dict | None) -> list[dict[st
                 "text": "Підключіть пульт USB-кабелем; на пульті виберіть «USB Serial (VCP)»",
             }
         )
-    if via:
+    if via and not lost:
         steps.append(
             {"key": "data", "state": "ok", "value": "наш скрипт" if via == "script" else "джойстик", "text": ""}
         )
@@ -476,9 +544,10 @@ def radio_steps(via: str, diag: dict | None, agent: dict | None) -> list[dict[st
             for old, new in (("його ", "порт "), ("на ньому ", "на порту ")):
                 if head.startswith(old):
                     head = new + head[len(old) :]
-            if stage in ("busy", "foreign", "error"):
+            if stage in ("busy", "foreign", "crsf", "error"):
                 text = head + " — " + text
-        steps.append({"key": "data", "state": "bad", "value": "немає", "text": text[:1].upper() + text[1:]})
+        value = "лише джойстик" if lost else "немає"
+        steps.append({"key": "data", "state": "bad", "value": value, "text": text[:1].upper() + text[1:]})
     if not agent.get("present"):
         steps.append({"key": "drone", "state": "off", "value": "камеру не вибрано", "text": ""})
     elif not via:

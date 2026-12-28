@@ -402,6 +402,7 @@ def test_status_line():
         "text": "✓ Пульт: наш скрипт · 16 каналів · керування дроном: працює · 12 мс",
         "level": "ok",
         "problem": "",
+        "note": "",
     }
     wait = status_line(
         "script", 16, True, {"present": True, "state": {"text": "чекаю, поки дрон на землі", "level": "warn"}}
@@ -410,6 +411,7 @@ def test_status_line():
         "text": "⚠ Пульт: наш скрипт · 16 каналів — керування дроном: чекаю, поки дрон на землі",
         "level": "warn",
         "problem": "керування дроном: чекаю, поки дрон на землі",
+        "note": "",
     }
     silent = status_line(
         "script", 16, True, {"present": True, "state": {"text": "камера не відповідає", "level": "bad"}}
@@ -418,6 +420,80 @@ def test_status_line():
     assert "старий скрипт" in status_line("script", 16, False, {})["text"]
     assert "один тумблер на дві дії" in status_line("script", 16, True, {}, conflicts=1)["text"]
     assert status_line("joystick", 4, True, {})["text"].startswith("⚠ Пульт: як джойстик · 4 канали")
+
+
+def test_the_radio_s_own_problem_is_told_beside_a_gamepad():
+    from controller_actions import status_line
+    from controller_serial import radio_steps
+
+    for diag, word in (
+        ({"stage": "silent", "port": "COM19"}, "LUA"),
+        ({"stage": "foreign", "port": "COM19"}, "LUA"),
+        ({"stage": "busy", "port": "COM19", "users": ["EdgeTX Companion"]}, "EdgeTX Companion"),
+    ):
+        line = status_line("joystick", 6, True, {}, 0, diag)
+        assert line["level"] == "warn" and "COM19" in line["problem"] and word in line["problem"], line
+        usb, data, _drone = radio_steps("joystick", diag, {})
+        assert usb["state"] == "ok" and usb["value"] == "COM19"
+        assert data["state"] == "bad" and data["value"] == "лише джойстик" and word in data["text"], data
+    # Nothing on USB but the gamepad: nothing to repair on a port.
+    for diag in (None, {"stage": "no-port", "port": ""}):
+        assert [s["state"] for s in radio_steps("joystick", diag, {})][:2] == ["ok", "ok"]
+        assert "поставте наш скрипт" in status_line("joystick", 6, True, {}, 0, diag)["problem"]
+
+
+def test_with_two_devices_on_usb_the_one_in_use_is_named():
+    from controller_actions import status_line
+
+    diag = {"stage": "ok", "port": "COM3"}
+    assert status_line("script", 16, True, {}, 0, diag)["note"] == ""
+    one = status_line("script", 16, True, {}, 0, diag | {"others": ["COM11"]})
+    assert (
+        one["note"]
+        == "Пульт читаю з COM3. На COM11 ще один пристрій (пульт або польотник), станція його не використовує."
+    )
+    assert one["level"] == "ok" and one["problem"] == "", "no fault, no yellow card"
+    two = status_line("script", 16, True, {}, 0, diag | {"others": ["COM11", "COM12"]})
+    assert "На COM11, COM12 ще пристрої" in two["note"]
+
+
+class WatchedSource:
+    def __init__(self):
+        self.told, self.diag, self.devices = [], {"stage": "silent", "port": "COM19"}, []
+
+    def setWatched(self, on):  # noqa: N802
+        self.told.append(on)
+
+    def diagnosis(self):
+        return self.diag
+
+    def poll(self):
+        return self.devices
+
+
+def test_the_reader_knows_while_any_window_about_the_radio_is_open(tmp_path):
+    source = WatchedSource()
+    actions = ControllerActions(source, tmp_path / "a.json", clock=Clock())
+    actions.setWatching(True)  # «Пульт»
+    actions.setWatching(True)  # the instructions over it
+    actions.setWatching(False)
+    assert source.told == [True]
+    actions.setWatching(False)
+    actions.setWatching(False)
+    assert source.told == [True, False]
+
+
+def test_the_open_card_follows_the_radio_s_problem_beside_a_gamepad(tmp_path):
+    source = WatchedSource()
+    source.devices = Source().poll()
+    actions = ControllerActions(source, tmp_path / "a.json", clock=Clock())
+    actions.setWatching(True)
+    actions.poll()
+    drawn = []
+    actions.channelsChanged.connect(lambda: drawn.append(actions.statusLine({})["problem"]))
+    source.diag = {"stage": "foreign", "port": "COM19"}
+    actions.poll()
+    assert drawn and "інші дані" in drawn[-1], "the sticks rest, the card is drawn anew all the same"
 
 
 def test_target_switch_steps_are_edges():

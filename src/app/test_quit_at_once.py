@@ -33,7 +33,7 @@ def station(**parts):
     names = (
         "pc_power dvr_runtime camera_thermal timeline zone_runtime camera_agent group credentials camera_audio link_panel "
         "broadcast connections camera_features black_box map_tiles fc_link inspector video links pairing m msp_serial "
-        "crsf_serial controller u d station_reach wireguard_hub"
+        "crsf_serial controller radio_setup u d station_reach wireguard_hub"
     ).split()
     return types.SimpleNamespace(**{**{n: Anything() for n in names}, **parts})
 

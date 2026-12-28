@@ -915,10 +915,10 @@ class CameraAgent(QObject):
         down (camera restart, bench 2.1.47, bug 2; raised while the agent was starting, audit 2.1.26 A6).
 
         Three cases, whichever way the controls come back:
-        * known disarmed before: held, however long, and the pilot is told «опустіть тумблер ARM» (control_off);
+        * known disarmed before: held, however long, and the pilot is told «вимкніть ARM» (control_off);
         * known armed: at once with ARM, it may be flying;
         * not known (its data were gone before, this station has just started, it was armed a moment before the restart):
-          at once with ARM too. A held frame would leave a flying drone in its failsafe, and «опустіть ARM» would make
+          at once with ARM too. A held frame would leave a flying drone in its failsafe, and «вимкніть ARM» would make
           the pilot stop its motors in the air; on the ground the switch was raised by the pilot's own hand and the
           controller's own protection is still there. The worse mistake is the one in the air."""
         armed = (getattr(self._telemetry, "telemetry", None) or {}).get("armed")
@@ -940,11 +940,11 @@ class CameraAgent(QObject):
         if not self._arm_switch_on():
             return
         if self._arm_ground:
-            text = "дрон був роззброєний — команди чекають, поки тумблер опустять"
+            text = "дрон був роззброєний — команди чекають, поки ARM на пульті вимкнуть"
         else:
             text = "мотори були увімкнені" if self._arm_word[1] else "стан дрона до цього невідомий"
             text += " — команди йдуть одразу"
-        camera_journal.note(self._host, "агент: керування повертається, тумблер ARM угорі: " + text, "так")
+        camera_journal.note(self._host, "агент: керування повертається, ARM на пульті увімкнено: " + text, "так")
 
     def _hold_for_arm(self):
         self._arm_ground = True  # before the look: the control thread reads both
@@ -1840,7 +1840,7 @@ class CameraAgent(QObject):
             )
             return
         if on and self._arm_switch_on():
-            self._refuse("Опустіть тумблер ARM на пульті: з увімкненим ARM керування не вмикається.")
+            self._refuse("Вимкніть ARM тумблером на пульті: з увімкненим ARM керування не вмикається.")
             return
         if not on:
             if self._live and self._session:
