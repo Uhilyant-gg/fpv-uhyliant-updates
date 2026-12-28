@@ -13,10 +13,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   * THE WAY: RADIO and MODELS copied to `%LOCALAPPDATA%/FPV-Uhyliant/radio-backups/<number>` and compared; the pilot's file put as the radio's own
     spare (`radio_new.yml`); the new file written under a temporary name, read back past Windows' memory, renamed, read again; the card ejected.
     The old checksum stays and `manuallyEdited: 1` tells the radio to take the file. A cut file WITH that mark is accepted with settings lost:
-    never write straight into `radio.yml`.
+    never write straight into `radio.yml`. The spare never has the mark: EdgeTX before 2.11.9 / 2.12.6 saves such a spare with a wrong checksum
+    and loses everything at the start after next (read in the source).
   * THE UNDO (one button, only while the radio is there as a drive): the very same file if the radio has not read ours yet, otherwise only our lines are
     taken out of the file as it is NOW, so later changes stay. It works for the change it was offered for, never for another radio. The script file
-    stays on the card, and the station does not set that radio up again by itself.
+    stays on the card, and the station does not set that radio up again by itself, also when the pilot took the settings away on the radio.
+    `radio_error.yml` = the radio refused our file: the whole old file is offered only while the sticks have EdgeTX's empty calibration
+    (1023 / 1008 / 1008), never over a new one; then `before.yml` in the copies is the only way back.
   * LIMITS: a second radio with a copied card has the same volume number and looks like the first one calibrated anew: manual steps with the words
     «після станції ці налаштування змінили». An older file named `radio_new.yml` on the card is replaced.
   * PROVEN with EdgeTX's own reader and writer (POCKET, 2.11.4 and 2.12.6, built on the PC): our file and the undo file are accepted, calibration and

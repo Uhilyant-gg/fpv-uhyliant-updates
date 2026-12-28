@@ -22,6 +22,7 @@ AUX = "   AUX1:\n      mode: GPS\n      power: 1\n"
 def radio_file(functions=OTHER + VOLUME, ports=CLI, version="2.12.6", board="pocket", mid=1000, disabled=0, volume=4):
     text = f"manuallyEdited: 0\nsemver: {version}\nboard: {board}\n"
     text += f"calib: \n   LH:\n      mid: {mid}\n      spanNeg: 900\n      spanPos: 950\n"
+    text += "   :\n      mid: 1091\n      spanNeg: 949\n      spanPos: 985\n"  # as on a real radio: no such input
     text += f'currModel: 0\nttsLanguage: "en"\nwavVolume: {volume}\nvarioRepeat: 0\n'
     text += ("customFn: \n" + functions) if functions else ""
     text += ("serialPort: \n" + ports) if ports else ""
@@ -164,6 +165,8 @@ def broken(change):
         (radio_file(ports=CLI.replace("CLI", "TELEMETRY_MIRROR")), "зайнято"),
         (radio_file(ports=AUX.replace("GPS", "LUA") + CLI), "іншого порту"),
         (radio_file(OTHER + "   5:\n" + OWN.replace('"ON"', '"SA0"').replace(",On", ",1x")), "uhpult"),
+        (radio_file(OTHER + "   5:\n" + OWN.replace('"ON"', '"SA0"')), "uhpult"),
+        (radio_file(OTHER + "   5:\n" + OWN.replace('"ON"', '"SA0"'), CLI.replace("CLI", "LUA")), "uhpult"),
         (radio_file("   3:\n      weird\n"), rs.UNKNOWN),
         (radio_file(VOLUME + OTHER), rs.UNKNOWN),
         (radio_file(OTHER + OTHER), rs.UNKNOWN),
@@ -289,11 +292,41 @@ def test_the_radio_refused_the_file(card, store):
     seen = rs.visit(card, store, Card())
     assert seen.state == "manual" and "не прийняв" in seen.why and not seen.undo, "not tried again and again"
     assert settings_of(card).read_bytes() == old
-    empty = radio_file("", "", mid=0)  # the worst: the spare did not help and the radio began anew
+    empty = began_empty()  # the worst: the spare did not help and the radio began anew
     settings_of(card).write_bytes(empty)
     assert rs.visit(card, store, Card()).undo == done.undo
     assert rs.put_back(card, store, Card(), done.undo).state == "back"
     assert settings_of(card).read_bytes() == old
+
+
+def began_empty():
+    body = radio_file("", "", mid=1023).split(NL, 1)[1]
+    return signed(body.replace(b"spanNeg: 900", b"spanNeg: 1008").replace(b"spanPos: 950", b"spanPos: 1008"))
+
+
+@pytest.mark.parametrize("since", ["by hand", "calibrated anew", "from empty"])
+def test_an_old_refused_file_never_brings_the_old_settings_over_new_ones(card, store, since):
+    """The refused file stays on the card; the pilot set the radio up by hand and calibrated it anew since."""
+    old = settings_of(card).read_bytes()
+    done = rs.visit(card, store, Card())
+    settings_of(card).replace(card / "RADIO" / "radio_error.yml")
+    now = radio_saves(rs.plan(old).data)
+    if since == "calibrated anew":
+        now = radio_saves(now, (b"mid: 1000", b"mid: 1024"), (b"wavVolume: 4", b"wavVolume: 1"))
+    elif since == "from empty":
+        now = radio_saves(began_empty(), (b"mid: 1023", b"mid: 1011"), (b"spanNeg: 1008", b"spanNeg: 930"))
+    settings_of(card).write_bytes(now)
+    assert rs.visit(card, store, Card()).undo == ""
+    rs.put_back(card, store, Card(), done.undo)
+    assert settings_of(card).read_bytes() == now
+
+
+def test_settings_taken_away_on_the_radio_are_not_written_again(card, store):
+    old = settings_of(card).read_bytes()
+    rs.visit(card, store, Card())
+    settings_of(card).write_bytes(old)
+    seen = rs.visit(card, store, Card())
+    assert seen.state == "manual" and not seen.wrote and seen.undo == "" and settings_of(card).read_bytes() == old
 
 
 # ── The cable, the card, other programs ──
@@ -363,6 +396,43 @@ def test_the_cable_pulled_at_every_point_of_the_setting(tmp_path):
     else:
         raise AssertionError("the visit never came to its end")
     assert ends == {(False, False), (True, False), (True, True)}
+
+
+def the_radio_can_start(card):
+    """radio.yml is there whole, or the spare is a file the radio wrote itself: a right checksum and no mark."""
+    if not settings_of(card).exists():
+        rs.parse((card / "RADIO" / "radio_new.yml").read_bytes())
+    return True
+
+
+@pytest.mark.parametrize("read_by_the_radio", [False, True])
+def test_the_cable_pulled_while_a_name_changes_hands(tmp_path, read_by_the_radio):
+    """On FAT the old name may be gone before the new one is there."""
+    for undo in (False, True):
+        for name in ("radio.yml", "radio_new.yml"):
+            root = tmp_path / f"{undo}-{name}"
+            card, store = make_card(root / "card"), rs.Store(root / "copies")
+            old = settings_of(card).read_bytes()
+            if undo:
+                done = rs.visit(card, store, Card())
+                if read_by_the_radio:
+                    settings_of(card).write_bytes(radio_saves(settings_of(card).read_bytes()))
+            real = os.replace
+
+            def cut(a, b, name=name, real=real):
+                if os.path.basename(b) == name:
+                    if os.path.exists(b):
+                        os.unlink(b)
+                    raise Pulled("the cable is out")
+                real(a, b)
+
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(rs.os, "replace", cut)
+                with pytest.raises(Pulled):
+                    rs.put_back(card, store, Card(), done.undo) if undo else rs.visit(card, store, Card())
+            assert the_radio_can_start(card)
+            if name == "radio.yml" and not (undo and read_by_the_radio):
+                assert (card / "RADIO" / "radio_new.yml").read_bytes() == old
 
 
 def test_the_cable_pulled_at_every_point_of_the_undo(tmp_path):

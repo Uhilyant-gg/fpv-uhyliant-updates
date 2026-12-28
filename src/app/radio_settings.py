@@ -42,6 +42,8 @@ BOARDS = set(
 SLOTS = 64
 SCRIPT_NAME = b"uhpult"
 OURS = (b'swtch: "ON"', b"func: PLAY_SCRIPT", b'def: "uhpult,1,On"')
+STICKS = (b"LH", b"LV", b"RV", b"RH", b"ST", b"TH")
+NOT_CALIBRATED = (b"mid: 1023", b"spanNeg: 1008", b"spanPos: 1008")
 FREE_MODES = (b"NONE", b"CLI")
 FILE, SPARE, REFUSED = "radio.yml", "radio_new.yml", "radio_error.yml"
 TEMP, SPARE_TEMP = "uhradio.tmp", "uhspare.tmp"
@@ -173,6 +175,15 @@ def calibration_of(data: bytes) -> str:
     return hashlib.sha256(b"\n".join(lines[slice(*block)])).hexdigest()[:16] if block else ""
 
 
+def _never_calibrated(data: bytes) -> bool:
+    """Every stick as EdgeTX sets it when it begins with empty settings (adcCalibDefaults)."""
+    lines = parse(data)
+    start, end = _block(lines, b"calib") or (0, 0)
+    # Read by name: the places a radio has no input for stand in this block without one («   :»).
+    sticks = [i for i in range(start, end) if lines[i].strip().rstrip(b":") in STICKS]
+    return bool(sticks) and all(tuple(line.strip() for line in lines[i + 1 : i + 4]) == NOT_CALIBRATED for i in sticks)
+
+
 def _mark(lines: list[bytes]) -> bytes:
     """The changed file: the mark is set, the old checksum line stays."""
     lines[1] = b"manuallyEdited: 1"
@@ -210,7 +221,7 @@ def plan(data: bytes) -> Edit | None:
         for _, start, end in functions
         if any(b'"' + SCRIPT_NAME + b"," in line for line in lines[start + 1 : end])
     ]
-    running = any(OURS[1] in script and OURS[2] in script for script in scripts)
+    running = OURS in scripts  # on a switch of the pilot's it would stop with that switch
     if scripts and not running:
         raise Unknown("функція uhpult на пульті вже є, але вимкнена або інша")
     if running and mode == b"LUA":
@@ -292,15 +303,17 @@ def _put(folder: Path, temp: str, name: str, data: bytes, drive, last_look=lambd
         raise
 
 
-def replace_settings(card: Path, old: bytes, new: bytes, drive, stopping=lambda: False) -> None:
-    """``radio.yml``: old -> new. Until the last step the pilot's file is untouched; the radio's spare is that same file."""
+def replace_settings(card: Path, old: bytes, new: bytes, spare: bytes, drive, stopping=lambda: False) -> None:
+    """``radio.yml``: old -> new. Until the last step the old file is untouched. ``spare``: what the radio takes if the
+    cable goes while the name changes hands. Always a file the radio wrote itself, never one with our mark: EdgeTX before
+    2.11.9 / 2.12.6 takes such a spare, saves it with a wrong checksum and begins with empty settings the next time."""
     folder = card / "RADIO"
 
     def still_the_same():
         if stopping() or drive.read(folder / FILE) != old:
             raise Stopped("the settings changed meanwhile, or the station quits")
 
-    _put(folder, SPARE_TEMP, SPARE, old, drive, still_the_same)
+    _put(folder, SPARE_TEMP, SPARE, spare, drive, still_the_same)
     _put(folder, TEMP, FILE, new, drive, still_the_same)
     try:
         good = drive.read(folder / FILE) == new
@@ -435,8 +448,10 @@ def _back(card: Path, data: bytes, record: dict | None) -> bytes | None:
     if data == record["before"]:
         return None
     if _refused(card, record):
-        # Refused, and the spare did not help either: the radio began with empty settings. The pilot's file returns.
-        return record["before"] if calibration_of(data) != record["calib"] else None
+        # Refused, and the spare did not help either: the radio began with empty settings. The pilot's file returns, but
+        # only while the sticks are not calibrated: the refused file stays on the card for good, and whatever the pilot
+        # has set since is worth more than the old file.
+        return record["before"] if _never_calibrated(data) and calibration_of(data) != record["calib"] else None
     return take_back(data, record["slot"], record["mode"])
 
 
@@ -477,7 +492,7 @@ def visit(card: Path, store: Store, drive, may_write=True, stopping=lambda: Fals
             return Settings("manual", "пульт не прийняв налаштування від станції", undo=undo)
         if record is not None and record["state"] in ("undone", "undoing"):
             return Settings("manual", RETURNED)
-        if live and record["state"] == "done" and data != record["before"]:
+        if live and record["state"] == "done":  # the very file of before too: taken away on the radio
             return Settings("manual", "після станції ці налаштування змінили на пульті", undo=undo)
         _room(card, len(edit.data), drive)
         if not may_write or stopping():
@@ -486,7 +501,7 @@ def visit(card: Path, store: Store, drive, may_write=True, stopping=lambda: Fals
         earlier, record = record, store.begin(card, serial, data, edit, stopping)
         if live and earlier["state"] == "prepared":  # that try changed nothing: its copy would only take room
             shutil.rmtree(earlier["folder"], ignore_errors=True)
-        replace_settings(card, data, edit.data, drive, stopping)
+        replace_settings(card, data, edit.data, data, drive, stopping)
     except Unknown as reason:
         return Settings("manual", str(reason), undo=undo)
     store.set_state(record, "done")
@@ -512,6 +527,7 @@ def put_back(card: Path, store: Store, drive, change: str, stopping=lambda: Fals
     _write_through(record["folder"] / "before-undo.yml", data)
     _write_through(record["folder"] / "back.yml", old)
     store.set_state(record, "undoing")
-    replace_settings(card, data, old, drive, stopping)
+    spare = old if old == record["before"] else data
+    replace_settings(card, data, old, spare, drive, stopping)
     store.set_state(record, "undone")
     return Settings("back", wrote=True, ejected=drive.eject(card))
