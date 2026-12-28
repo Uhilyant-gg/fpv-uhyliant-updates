@@ -75,6 +75,7 @@ from PySide6.QtCore import Property, QObject, QSocketNotifier, Qt, QTimer, Signa
 import fine_timer
 import fc_link as fc_link_mod
 import rc_readback
+import stick_axes
 import thread_start
 from rate_log import RateLog
 from json_store import read_json
@@ -565,6 +566,8 @@ class CameraAgent(QObject):
         self._moved_at = 0.0  # the last move to a quicker path
         self._sent: list = []
         self._judge = rc_readback.TakesJudge()  # does the flight controller take them (its read-back, over time)
+        self._axes = stick_axes.StickAxes()  # does each stick move its own axis (a warning only)
+        self._axes_of = None  # whose verdict it is (the camera)
         self._sent_count = 0  # control frames sent this session
         self._counts: list = []  # (frames sent when asked, frames the camera had taken) per status answer
         self._fec_pct = 0  # spares for the video the station wants (VideoFec sets it)
@@ -1486,7 +1489,27 @@ class CameraAgent(QObject):
         with self._ctl_lock:
             before = self._judge.verdict
             after = self._judge.note_read(time.monotonic() if now is None else now, read, protocol)
+            frames = self._judge.frames()
         if after is not before:
+            self.changed.emit()
+        self._judge_axes(time.monotonic() if now is None else now, read, frames, protocol)
+
+    def _judge_axes(self, now, read, frames, protocol):
+        """Does each stick move its own axis (stick_axes)? Said in «Обладнання», never a reason to hold the controls."""
+        source = getattr(self._fc_link, "stream_device", None)
+        if source is not None and source != self._device:
+            return  # the last camera's controller
+        look = getattr(self._actions, "stickTrail", None)
+        trail = look() if callable(look) else []
+        told = self._axes.words()
+        if self._axes_of != self._device or not trail:
+            self._axes_of = self._device
+            self._axes.reset()  # another drone, or the radio went: another one may come back
+        if trail:
+            telemetry = getattr(self._telemetry, "telemetry", None) or {}
+            came = telemetry.get("rcChannelsAt")
+            self._axes.note(now, trail, frames, read, came, stick_axes.axes_of(telemetry), protocol)
+        if self._axes.words() != told:
             self.changed.emit()
 
     @Property(str, notify=changed)
@@ -1572,7 +1595,8 @@ class CameraAgent(QObject):
         if self._enabled and not self._arm_look:
             if self.takes is False:
                 return dict(CONTROL_NOT_TAKEN, todo=self.fixHint)
-            return self._failsafe_line(telemetry) if armed is False else {}
+            sticks = self._axes.line() if armed is False and self._axes_of == self._device else {}
+            return sticks or (self._failsafe_line(telemetry) if armed is False else {})
         if armed is None and self._arm_look and self._arm_ground:
             armed = False  # held after a camera restart: said at once, not only when the controller's data are back
         if armed is False and self._was_reader == self._device and self._session:
