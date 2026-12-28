@@ -1,11 +1,11 @@
 """The station's own recorder with real encoders: one file that opens after a crash (owner, 2026-12-24)."""
 
 import errno
-import functools
 import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -200,20 +200,23 @@ def test_a_hard_kill_loses_two_seconds_at_most_and_the_next_start_finishes_the_f
     assert "що обірвався, збережено" in runtime.status and list((tmp_path / "rec").iterdir()) == files
 
 
-def a_working_encoder():
-    """The first that writes right, or ''. Its speed is not looked at: a CI machine that stood still for a second had none
-    that was fast enough (run 52389773927). The recorder's own choice, speed and all, is what `make` runs with."""
-    tester = functools.partial(own_encoder.trial, clock=lambda: 0.0)
-    return own_encoder.Picker(None, tester=tester).warm(320, 180, 30, 1_000_000)
+def on_its_own_thread(job):
+    """Encoders run on threads of their own, as in the station. The tests' main thread will not do on Windows: once a test
+    before made a QGuiApplication there, Windows' encoder refuses it («COM must not be in STA mode», run 52389773927)."""
+    with ThreadPoolExecutor(1) as pool:
+        return pool.submit(job).result()
 
 
 @pytest.fixture(scope="module")
 def cut_record(tmp_path_factory):
     """The bytes of a record that was never closed: 100 pictures, 25 ms apart, a fragment every half a second."""
-    folder = tmp_path_factory.mktemp("record")
+    return on_its_own_thread(lambda: unfinished_record(tmp_path_factory.mktemp("record")))
+
+
+def unfinished_record(folder):
     disk = crash_mp4.DiskFile(folder / "a.mp4")
     out = crash_mp4.open_output(av, disk)
-    name = a_working_encoder()
+    name = next(iter(own_encoder.Picker(None).names(320, 180, 30, 1_000_000)))
     video = out.add_stream(name, rate=40)
     context = own_encoder.prepare(video.codec_context, name, 320, 180, 40, 1_000_000)
     video.time_base = own_encoder.US
@@ -506,10 +509,11 @@ def test_the_first_encoder_that_really_works_is_taken_and_each_is_tried_once():
 
 
 def test_a_trial_refuses_what_does_not_work():
-    works = a_working_encoder()
+    works = on_its_own_thread(lambda: own_encoder.Picker(None).warm(320, 180, 30, 1_000_000))
     assert works, "an encoder works on every machine the tests run on"
-    assert own_encoder.trial("no-such-encoder", 320, 180, 30, 1_000_000)
-    assert own_encoder.trial(works, 320, 180, 100_000, 1_000_000), "too slow for it, or it says no by itself"
+    assert on_its_own_thread(lambda: own_encoder.trial("no-such-encoder", 320, 180, 30, 1_000_000))
+    too_fast = on_its_own_thread(lambda: own_encoder.trial(works, 320, 180, 100_000, 1_000_000))
+    assert too_fast, "too slow for it, or it says no by itself"
 
 
 def test_an_encoder_that_took_the_station_down_is_not_tried_again(tmp_path):
