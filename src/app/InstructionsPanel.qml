@@ -33,6 +33,11 @@ Item {
  readonly property bool scriptThere: scriptRuns || (known && radioSetup.installed)
  readonly property bool radioSeen: typeof controllerRuntime !== "undefined" && controllerRuntime !== null && controllerRuntime.controllerName !== ""
    && !(actionsKnown && controllerActions.via === "joystick") // a gamepad is not the radio on «USB Serial»
+ // Why the station did not set the radio up itself ("" = it did, or does it as soon as the radio is here as a drive):
+ // only then the pilot gets the two steps on the radio, and the guide has 5 steps instead of 2.
+ readonly property string radioReason: known && !radioAll ? radioSetup.settingsReason : ""
+ readonly property bool radioByHand: radioReason !== ""
+ readonly property bool radioStep1: scriptThere && (scriptRuns || radioByHand || radioSetup.settingsReady)
  readonly property bool cameraOk: hw.camera.level === "ok"
  readonly property bool fcOk: hw.fc.level === "ok"
  readonly property bool controlOk: agentKnown && (cameraAgent.state || ({})).level === "ok"
@@ -226,7 +231,7 @@ Item {
     Intro { text: "Усе, що станція бачить сама, вона відмічає ✓. Незавершене — або ще не ввімкнене, або треба виправити. Нижче — те, чого станція побачити не може: це перевіряєте ви." }
     Step { objectName: "preflightCamera"; number: 1; live: true; done: root.cameraOk; title: "Камера дає відео"; hint: "Картка камери на головному екрані → «Політ». Немає відео — «Зв’язок» покаже, чому." }
     Step { objectName: "preflightFc"; number: 2; live: true; done: root.fcOk; title: "Польотник знайдено й шле дані"; hint: "Камера сама шукає польотник на своїх портах під час ввімкнення. Не знайдено — перевірте дроти (інструкція «Камера ↔ польотник») і перезапустіть камеру."; goKey: "wiring"; goStep: 4 }
-    Step { objectName: "preflightRadio"; number: 3; live: true; done: root.radioAll; title: "Пульт віддає всі канали"; hint: "Пульт увімкнено, USB-кабель у ПК, на пульті «USB Serial (VCP)»."; goKey: "radio"; goStep: 5 }
+    Step { objectName: "preflightRadio"; number: 3; live: true; done: root.radioAll; title: "Пульт віддає всі канали"; hint: "Пульт увімкнено, USB-кабель у ПК, на пульті «USB Serial (VCP)»."; goKey: "radio"; goStep: root.radioByHand ? 5 : 2 }
     Step { objectName: "preflightControl"; number: 4; live: true; done: root.controlOk; title: "Керування з пульта готове"; hint: "Верхня панель → «Пульт»: рядок «Керування з пульта» має бути «працює». Станція вмикає його сама, коли бачить пульт, камеру й польотник." }
     Step { objectName: "preflightDish"; number: 5; live: true; done: root.dishOk; title: "Starlink на зв’язку"; hint: "Антена увімкнена й відповідає станції: вікно «Starlink»."; goKey: "starlink"; goStep: 1 }
     Step { objectName: "preflightSky"; number: 6; live: true; done: root.skyOk; title: "Мапа неба чиста"; hint: "Вікно «Starlink» → мапа неба: темні сектори — перешкоди над антеною. Мапа наповнюється, поки антена працює; змінили кріплення — «Скинути мапу неба»."; goKey: "starlink"; goStep: 5 }
@@ -252,7 +257,7 @@ Item {
     Step { number: 2; title: "TX камери → RX вільного UART польотника, RX камери ← TX того UART"; hint: "Це канал даних. На цьому UART польотника має бути вмикнений протокол MSP (Betaflight, INAV) або MAVLink (ArduPilot, PX4). Камера сама перебере порти й швидкості." }
     Step { number: 3; title: "Для керування з пульта: другий UART камери (TX) → вхід приймача польотника"; hint: "Польотник працює в режимі приймача CRSF: станція шле йому канали пульта так, як це робив би приймач. Свій приймач від цього входу відключіть: станція вмикає керування, лише поки не чує власного приймача." }
     Step { number: 4; live: true; done: root.fcOk; title: "Увімкніть живлення — камера сама знайде польотник"; hint: "Вона перевіряє свої порти на звичних швидкостях і запам’ятовує знайдене; наступного разу це займає менше секунди. Результат: «Обладнання» → «Польотник». Підключили інший польотник — перезапустіть камеру." }
-    Step { number: 5; live: true; done: root.controlOk; title: "Перевірте: «Пульт» → «Керування з пульта» = «працює»"; hint: "Якщо польотник «не бере канали», станція пише причину й підказку у цьому ж рядку."; goKey: "radio"; goStep: 4 }
+    Step { number: 5; live: true; done: root.controlOk; title: "Перевірте: «Пульт» → «Керування з пульта» = «працює»"; hint: "Якщо польотник «не бере канали», станція пише причину й підказку у цьому ж рядку."; goKey: "radio"; goStep: root.radioByHand ? 4 : 2 }
     }
 
     // ── Starlink на дроні ──
@@ -300,17 +305,17 @@ Item {
     Guide {
     key: "radio"
     title: "Пульт RadioMaster TX16S (EdgeTX): усі канали на станцію"
-    summary: root.radioAll ? "✓ Станція отримує всі канали пульта" : (root.known && radioSetup.installed ? "✓ Крок 1 зроблено · далі кроки 2–5" : "5 кроків, один раз, близько 2 хвилин")
-    summaryColor: root.radioAll || (root.known && radioSetup.installed) ? theme.ok : theme.textDim
-    Intro { text: "Станція бачитиме кожен канал пульта так, як його видає сам пульт. Для цього на пульт ставиться наш маленький скрипт; станція записує його сама." }
+    summary: root.radioAll ? "✓ Станція отримує всі канали пульта" : (root.radioStep1 ? "✓ Крок 1 зроблено · далі " + (root.radioByHand ? "кроки 2–5" : "крок 2") : "2 кроки, один раз, близько хвилини")
+    summaryColor: root.radioAll || root.radioStep1 ? theme.ok : theme.textDim
+    Intro { text: "Станція бачитиме кожен канал пульта так, як його видає сам пульт. Для цього на пульт ставиться наш маленький скрипт; станція сама записує його й вмикає на пульті." }
     Step {
      objectName: "instructionsStep1"
      number: 1
      live: true
-     done: root.scriptThere
+     done: root.radioStep1
      title: "Підключіть пульт USB-кабелем і виберіть на пульті «USB Storage (SD)»"
      pic: "usb"
-     hint: "Станція сама знайде пульт і запише на нього скрипт."
+     hint: "Станція сама знайде пульт, збереже на комп’ютері копію його налаштувань, запише скрипт і ввімкне його: «USB-VCP» = «LUA» і функція <b>uhpult</b>. Решту налаштувань вона не змінює."
      PlainText {
       objectName: "instructionsCard"
       // Without the drive the station only knows what it did itself: which radio is plugged in now, it cannot tell.
@@ -322,29 +327,49 @@ Item {
       wrapMode: Text.WordWrap; Layout.fillWidth: true
      }
      // No «Записати скрипт» / «Зберегти скрипт…» (owner 2026-12-10): the station writes it as soon as it sees the radio.
+     // The one button (owner 2026-12-28): the radio's settings as they were before the station.
+     Button {
+      objectName: "instructionsRadioUndo"
+      visible: root.known && radioSetup.canUndo
+      text: "Повернути налаштування пульта"
+      onClicked: radioSetup.undoSettings()
+     }
     }
+    PlainText {
+     objectName: "instructionsRadioReason"
+     visible: root.radioByHand
+     text: "Кроки 2 і 3 зробіть на пульті самі: " + root.radioReason + "."
+     color: theme.warn; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
+    }
+    // −1: a step that is not shown is never the one to jump to.
     Step {
-     number: 2
+     objectName: "instructionsStep2"
+     visible: root.radioByHand
+     number: root.radioByHand ? 2 : -1
      manual: true
      title: "Відключіть USB. На пульті: SYS → «Hardware» → «USB-VCP» = «LUA»"
     }
     Step {
-     number: 3
+     objectName: "instructionsStep3"
+     visible: root.radioByHand
+     number: root.radioByHand ? 3 : -1
      manual: true
      title: "SYS → «Global Functions»: нова функція"
      hint: "Перемикач <b>ON</b>, дія <b>Lua Script</b>, скрипт <b>uhpult</b>. Так скрипт працює в кожній моделі пульта."
     }
     Step {
      objectName: "instructionsStep4"
-     number: 4
+     number: root.radioByHand ? 4 : 2
      live: true
-     done: root.radioSeen
-     title: "Підключіть USB знову і виберіть «USB Serial (VCP)»"
-     hint: "Щоб пульт не питав щоразу: SYS → «Hardware» → «USB Mode» = «USB Serial (VCP)»."
+     // The last step of two: done = the channels come. Of five: the next one tells it.
+     done: root.radioByHand ? root.radioSeen : root.radioAll
+     title: (root.radioByHand ? "Підключіть USB знову" : "Відключіть USB, підключіть знову") + " і виберіть «USB Serial (VCP)»"
+     hint: (root.radioByHand ? "" : "Верхня панель → «Пульт» покаже «усі канали з пульта». Там же призначте тумблери (шторка, потоки, пресет, запис, зум) і один раз налаштуйте стіки. ") + "Щоб пульт не питав щоразу: SYS → «Hardware» → «USB Mode» = «USB Serial (VCP)»."
     }
     Step {
      objectName: "instructionsStep5"
-     number: 5
+     visible: root.radioByHand
+     number: root.radioByHand ? 5 : -1
      live: true
      done: root.radioAll
      title: "Перевірте: верхня панель → «Пульт» показує «усі канали з пульта»"

@@ -233,3 +233,51 @@ def test_the_record_keeps_the_chip_the_camera_told(station):
     assert ci.chip_of(station.items[0]) == "1a2b3c4d5e6f"
     station.note_camera_identity(did, A, [A], chip="000000000000")
     assert ci.chip_of(station.items[0]) == "1a2b3c4d5e6f", "an unreadable chip never wipes a known serial"
+
+
+def ours_at(host, camera_id):
+    return dict(found(host), cameraId=camera_id, ours=True)
+
+
+def saved_uhiles(station):
+    station._on_done([found("192.168.1.10", A)], False, "")
+    return station.items[0]["id"]
+
+
+def test_the_tunnel_answer_of_a_search_never_takes_the_record_from_the_lan(station):
+    """Trial 2.1.54-rc1: every start searches, and the same camera answers at its LAN and at its tunnel address. The
+    last answer took the record, so the LAN address belonged to nobody until the search ended: passwords refused."""
+    did = saved_uhiles(station)
+    host = lambda: station.items[0]["host"]  # noqa: E731
+    station._scanning = True
+    for tunnel in ("10.47.1.1", "10.64.3.9"):
+        for order in ((tunnel, "192.168.1.10"), ("192.168.1.10", tunnel)):
+            for answered in order:
+                station._on_found_one(ours_at(answered, did))
+                assert host() == "192.168.1.10", "during the search"
+    station._on_done([ours_at("10.47.1.1", did), ours_at("192.168.1.10", did)], False, "")
+    assert host() == "192.168.1.10"
+    station._on_done([ours_at("192.168.1.10", did), ours_at("10.47.1.1", did)], False, "")
+    assert host() == "192.168.1.10" and len(station.items) == 1
+
+
+def test_a_new_lan_address_is_still_followed_at_once(station):
+    did = saved_uhiles(station)
+    station._scanning = True
+    station._on_found_one(ours_at("192.168.1.44", did))
+    assert station.items[0]["host"] == "192.168.1.44"
+
+
+def test_a_camera_found_only_in_the_tunnel_is_reached_there(station):
+    did = saved_uhiles(station)
+    station._on_done([ours_at("10.47.1.1", did)], True, "")
+    assert station.items[0]["host"] == "192.168.1.10", "a cancelled search did not look everywhere"
+    station._on_done([ours_at("10.47.1.1", did)], False, "")
+    assert station.items[0]["host"] == "10.47.1.1"
+
+
+def test_another_camera_at_the_old_lan_address_does_not_hold_the_record(station):
+    """Our camera is reached only through the tunnel and the router gave its old LAN address to another one."""
+    did = saved_uhiles(station)
+    station._on_done([dict(found("192.168.1.10", B), cameraId="other"), ours_at("10.47.1.1", did)], False, "")
+    assert {x["id"]: x["host"] for x in station.items}[did] == "10.47.1.1"

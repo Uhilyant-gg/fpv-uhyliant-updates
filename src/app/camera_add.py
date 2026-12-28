@@ -196,6 +196,9 @@ class CameraAdd(QObject):
         log_path=None,
         times_path=None,
     ):
+        self.belongs = (
+            None  # main: a camera's record -> where it already is ({}: nowhere), camera_home.CameraHome.place
+        )
         super().__init__()
         # How long each step took before (DATA/camera-update-times.json): the bar's estimate (update_timing).
         self._times = update_timing.StepTimes(times_path)
@@ -225,6 +228,7 @@ class CameraAdd(QObject):
         self._failed_time = 0.0
         self._login_error = ""
         self._knows_not = False  # «Не знаю пароль»: the reset / adapter advice instead of the field
+        self._access = self._where = ""  # where the camera already is (camera_home), said beside the question
         self._looked_at = -1e9
         self._flashed_at = 0.0
         self._refound = False
@@ -311,7 +315,8 @@ class CameraAdd(QObject):
         if self._phase == "confirm":
             if self._updating and not self._adapter_way:
                 return UPDATE_TEXT
-            return TEXT["confirm-adapter" if self._adapter_way else "confirm"]
+            text = TEXT["confirm-adapter" if self._adapter_way else "confirm"]
+            return f"{self._where} {text}" if self._where else text
         if self._phase in ("reboot", "prepare", "video", "trial") and self._copies_text:
             return self._copies_text
         if self._phase in ("check", "flash", "prepare", "video", "trial"):
@@ -320,7 +325,7 @@ class CameraAdd(QObject):
             return TEXT["claim"]
         if self._phase == "reset":
             if not self._knows_not:
-                return TEXT["login"]
+                return f"{self._access} Або введіть її пароль." if self._access else TEXT["login"]
             return TEXT[self._claim_why if self._claim_why in ("reset", "reset-claim") else "reset"]
         after = self._after()
         if after:
@@ -582,6 +587,7 @@ class CameraAdd(QObject):
         self._claimed = self._copied = self._refound = self._relogin = False
         self._claim_host, self._claim_why = "", "claim"
         self._knows_not, self._login_error = False, ""
+        self._access = self._where = ""
         self._backup_folder = ""
         self._failed_at = self._reason = self._action = ""
         self._step_key = ""
@@ -636,6 +642,17 @@ class CameraAdd(QObject):
             self._fail("flash", ARMED, "close")
             return
         self._set("confirm")
+
+    def _theirs(self, item, state) -> str:
+        """The camera is the group's or in the account already and another station prepared it: where it belongs is said
+        and no flashing is offered. A camera with no mark or other firmware works with no station: flashing it stays
+        possible. One that refuses the password is asked for it (it may have been reset), with the same words."""
+        code = (self._prepare.flashFor(self._id) or {}).get("code") if state == "needs-flash" else state
+        if self._relogin or not callable(self.belongs):
+            return ""
+        place = self.belongs(item) or {}
+        self._access, self._where = (str(place.get(k) or "") for k in ("access", "where"))
+        return str(place.get("why") or "") if code in ("foreign", "forged", "unsafe") else ""
 
     def _armed(self) -> bool:
         armed_now = getattr(self._prepare, "armed_now", None)
@@ -1011,7 +1028,10 @@ class CameraAdd(QObject):
             self._claim(str(item.get("host") or self._host))
             return
         if self._phase == "check":
-            if state == "no-access":
+            theirs = self._theirs(item, state)
+            if theirs:
+                self._fail("check", theirs, "close")
+            elif state == "no-access":
                 self._claim_why = "reset"
                 self._looked_at = self._clock()
                 self._set("reset")

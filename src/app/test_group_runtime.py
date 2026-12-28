@@ -572,3 +572,14 @@ def test_a_join_the_cloud_was_too_busy_for_is_tried_again_by_itself(tmp_path):
     group._join = object()
     group._on_joined(account.activeId, {'status': 'failed', 'error': 'busy'})
     assert group._retry_timer.isActive()
+
+
+def test_a_join_without_the_cloud_says_only_that(tmp_path):
+    """It said «група працює з копією на цьому ПК» to a PC that is in no group yet."""
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', 'UH-ABCD-EFGH-JKLM') == ''
+    group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    group.cloud = None
+    group._start_join(account.activeId, account.server_info(), '')
+    assert group.status == 'failed' and group.message.startswith('Немає зв’язку з хмарою.')
+    assert 'копією' not in group.message

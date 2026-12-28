@@ -422,3 +422,236 @@ def test_a_renaming_cut_by_the_cable_is_not_confirmed_a_refused_one_has_failed(
     setup.scan()
     assert ("не підтверджено" in setup.message) == card_gone and not setup.installed
     assert ("Не вдалося записати" in setup.message) == (not card_gone)
+
+
+# ── The radio's own settings (radio_settings has its own tests) ──
+
+
+@pytest.fixture
+def radio(tmp_path, script):
+    """A radio's card, its answers, and a station's worker over them; ``radio.found`` = the drives that are there."""
+    from types import SimpleNamespace
+
+    from test_radio_settings import Card, settings_of
+    from test_radio_settings import make_card as card_with_settings
+
+    card = card_with_settings(tmp_path / "card")
+    drive, found = Card(), [card]
+
+    def ejected(root):  # safely removed: Windows does not show it any more
+        found.remove(root)
+        return True
+
+    drive.eject = ejected
+
+    def station(**more):
+        return RadioSetup(find=lambda: list(found), script=script, drive=drive, copies=tmp_path / "copies", **more)
+
+    return SimpleNamespace(
+        card=card, drive=drive, found=found, file=settings_of(card), station=station, other=card_with_settings
+    )
+
+
+def test_one_visit_sets_the_radio_up_and_the_button_puts_it_back(radio):
+    old, setup = radio.file.read_bytes(), radio.station(run_async=False)
+    setup.scan()
+    assert setup.installed and setup.settingsReady and setup.settingsReason == ""
+    assert b"mode: LUA" in radio.file.read_bytes()
+    assert setup.message == "Пульт налаштовано. Відключіть USB і зробіть крок 2."
+    setup.scan()
+    assert setup.card == "" and setup.settingsReady and not setup.canUndo, "ejected: the button waits for the radio"
+    assert "Пульт налаштовано" in setup.message
+    setup.undoSettings()
+    assert b"mode: LUA" in radio.file.read_bytes()
+    radio.found.append(radio.card)
+    setup.scan()
+    assert setup.canUndo and setup.message == "" and setup.settingsReady
+    setup.undoSettings()
+    assert radio.file.read_bytes() == old and not setup.canUndo and not setup.settingsReady
+    assert (
+        setup.message == "Налаштування пульта повернуто, як було. Відключіть USB."
+        and "повернуто" in setup.settingsReason
+    )
+    radio.found.append(radio.card)
+    for _ in range(3):
+        setup.scan()
+    assert radio.file.read_bytes() == old and "повернуто" in setup.settingsReason and not setup.canUndo
+
+
+def test_the_settings_wait_for_the_script(radio, monkeypatch):
+    """A function without its script on the card is no use."""
+    old = radio.file.read_bytes()
+    monkeypatch.setattr(radio_setup, "install", lambda *_a: (_ for _ in ()).throw(OSError("read only")))
+    setup = radio.station(run_async=False)
+    setup.scan()
+    assert not setup.installed and radio.file.read_bytes() == old
+    assert not setup.settingsReady and setup.settingsReason == "" and not setup.canUndo
+
+
+def test_two_radios_at_once_are_not_touched(radio, tmp_path):
+    old = radio.file.read_bytes()
+    radio.found.append(radio.other(tmp_path / "second"))
+    setup = radio.station(run_async=False)
+    setup.scan()
+    assert "два пульти" in setup.settingsReason and radio.file.read_bytes() == old and not setup.canUndo
+    del radio.found[1]
+    setup.scan()
+    assert setup.settingsReady, "one is left: set up"
+
+
+def test_a_refused_change_is_tried_again_and_then_left_to_the_pilot(radio, monkeypatch):
+    import radio_settings
+
+    old, tries, real = radio.file.read_bytes(), [], radio_settings.replace_settings
+
+    def refuse(*_a):
+        tries.append(1)
+        raise PermissionError("held by another program")
+
+    monkeypatch.setattr(radio_settings, "replace_settings", refuse)
+    setup = radio.station(run_async=False)
+    setup.scan()
+    assert "пробую ще раз" in setup.message and setup.settingsReason == "" and setup.installed
+    for _ in range(TRIES + 3):
+        setup.scan()
+    assert len(tries) == TRIES and setup.settingsReason and "пробую" not in setup.message
+    assert "кроки 2–5" in setup.message and radio.file.read_bytes() == old
+    radio.found.clear()
+    setup.scan()
+    assert setup.settingsReason, "the radio is on USB Serial now: the pilot still needs the steps"
+    monkeypatch.setattr(radio_settings, "replace_settings", real)
+    radio.found.append(radio.card)
+    setup.scan()
+    assert setup.settingsReady and setup.settingsReason == "", "plugged in again: tried again"
+
+
+def test_the_cable_goes_while_the_settings_are_written(radio, monkeypatch):
+    import radio_settings
+
+    def pulled(*_a):
+        radio.found.clear()
+        for path in (radio.card / "RADIO", radio.card / "MODELS"):
+            path.rename(path.with_suffix(".gone"))
+        raise OSError("the cable is out")
+
+    monkeypatch.setattr(radio_settings, "replace_settings", pulled)
+    setup = radio.station(run_async=False)
+    setup.scan()
+    assert setup.card == "" and "не змінено" in setup.message and "Не відключайте" not in setup.message
+    setup.scan()
+    assert "не змінено" in setup.message and not setup.settingsReady
+
+
+def test_an_undo_that_failed_can_be_pressed_again(radio, monkeypatch):
+    import radio_settings
+
+    old, real = radio.file.read_bytes(), radio_settings.replace_settings
+    setup = radio.station(run_async=False)
+    setup.scan()
+    radio.found.append(radio.card)
+    setup.scan()
+    monkeypatch.setattr(radio_settings, "replace_settings", lambda *_a: (_ for _ in ()).throw(OSError("busy")))
+    setup.undoSettings()
+    assert "Не вдалося повернути" in setup.message
+    monkeypatch.setattr(radio_settings, "replace_settings", real)
+    setup.scan()
+    assert setup.canUndo and "Не вдалося повернути" in setup.message
+    setup.undoSettings()
+    assert radio.file.read_bytes() == old and "повернуто, як було" in setup.message
+
+
+def test_an_undo_that_was_not_confirmed_but_is_there(radio, monkeypatch):
+    import radio_settings
+
+    old, real = radio.file.read_bytes(), radio_settings.replace_settings
+    setup = radio.station(run_async=False)
+    setup.scan()
+    radio.found.append(radio.card)
+    setup.scan()
+
+    def unsure(*args):
+        real(*args)
+        raise radio_settings.Unsure("not read back")
+
+    monkeypatch.setattr(radio_settings, "replace_settings", unsure)
+    setup.undoSettings()
+    assert "Не вдалося повернути" in setup.message
+    setup.scan()
+    assert radio.file.read_bytes() == old and "повернуто, як було" in setup.message and not setup.canUndo
+
+
+def test_an_undo_the_station_cannot_do_says_what_to_do_on_the_radio(radio):
+    from test_radio_settings import radio_saves
+
+    setup = radio.station(run_async=False)
+    setup.scan()
+    radio.found.append(radio.card)
+    setup.scan()
+    now = radio_saves(radio.file.read_bytes(), (b"semver: 2.12.6", b"semver: 2.13.0"))
+    radio.file.write_bytes(now)
+    setup.undoSettings()
+    assert "2.13.0" in setup.message and "USB-VCP" in setup.message and "ще раз" not in setup.message
+    setup.scan()
+    assert not setup.canUndo and "USB-VCP" in setup.message and radio.file.read_bytes() == now
+
+
+def test_the_button_of_one_radio_never_works_on_another(radio, tmp_path):
+    """The other radio comes on the same letter between the look and the press."""
+    setup = radio.station(run_async=False)
+    setup.scan()
+    first = radio.file.read_bytes()
+    radio.found.append(radio.card)
+    setup.scan()
+    radio.drive.number = "0000beef"
+    assert setup.canUndo
+    setup.undoSettings()
+    assert radio.file.read_bytes() == first and "Не вдалося повернути" in setup.message
+
+
+def test_the_copying_never_holds_the_screen_and_says_not_to_pull_the_cable(app, radio, monkeypatch):
+    import radio_settings
+
+    go, by, real = threading.Event(), [], radio_settings.copy_all
+
+    def slow(*args):
+        by.append(threading.current_thread())
+        go.wait(10)
+        return real(*args)
+
+    monkeypatch.setattr(radio_settings, "copy_all", slow)
+    setup = radio.station()
+    began = time.monotonic()
+    setup.setWatching(True)
+    assert time.monotonic() - began < 2
+    wait_for(app, lambda: "Не відключайте кабель" in setup.message)
+    assert by[0] is not threading.main_thread() and not setup.canUndo
+    go.set()
+    wait_for(app, lambda: setup.settingsReady)
+    assert "Пульт налаштовано" in setup.message
+    setup.setWatching(False)
+    setup.shutdown()
+
+
+def test_the_station_quits_while_the_settings_are_copied(app, radio, monkeypatch):
+    import radio_settings
+
+    old, inside, go, real = radio.file.read_bytes(), threading.Event(), threading.Event(), radio_settings.copy_all
+
+    def slow(*args):
+        inside.set()
+        go.wait(10)
+        return real(*args)
+
+    monkeypatch.setattr(radio_settings, "copy_all", slow)
+    monkeypatch.setattr(radio_setup, "CLOSE_S", 0.1)
+    setup = radio.station()
+    setup.setWatching(True)
+    assert inside.wait(5)
+    setup.shutdown()
+    go.set()
+    assert setup._ended.wait(5)
+    assert radio.file.read_bytes() == old and sorted(p.name for p in radio.file.parent.iterdir()) == ["radio.yml"]
+
+
+def test_a_test_never_sees_a_real_drive():
+    assert radio_setup.drives() == []

@@ -90,7 +90,7 @@ assert.equal(g.name, "Альфа");
 assert.equal(g.role, "owner");
 assert.equal(g.members.length, 1);
 assert.equal(g.code, made.code);
-assert.deepEqual((await get("/v1/group/mine", owner)).groups, [{ id: gid, name: "Альфа", role: "owner" }]);
+assert.deepEqual((await get("/v1/group/mine", owner)).groups, [{ id: gid, name: "Альфа", role: "owner", cameras: [] }]);
 
 // The hub (the owner's PC) publishes itself.
 assert.equal((await post(`/v1/group/${gid}/hub`, { node: node(97), key: key(9), endpoints: ["1.2.3.4:51847"] }, owner)).status, 200);
@@ -141,7 +141,7 @@ assert.equal(g.members.length, 3);
 assert.equal(g.requests.length, 0); // a pilot sees no requests, no code, no log
 assert.equal(g.code, "");
 assert.deepEqual(g.log, []);
-assert.deepEqual((await get("/v1/group/mine", pilot)).groups, [{ id: gid, name: "Альфа", role: "pilot" }]);
+assert.deepEqual((await get("/v1/group/mine", pilot)).groups, [{ id: gid, name: "Альфа", role: "pilot", cameras: [] }]);
 const pilotStation = g.members.find((m) => m.id === idOf(pilot)).stations[0];
 assert.equal(pilotStation.node, node(3));
 assert.equal(pilotStation.wgAddress, "");
@@ -194,6 +194,11 @@ await post(`/v1/group/${gid}/decide`, { account: idOf(stranger), approve: false 
 // Cameras: a member puts his own camera into the group; nobody else can take it or put it into another group.
 assert.equal((await post(`/v1/group/${gid}/camera`, { camera: camera("a"), name: "Камера А" }, pilot)).status, 200);
 assert.equal((await post(`/v1/group/${gid}/camera`, { camera: camera("a"), name: "Моя" }, admin)).status, 409);
+// His own list says which of his groups has it (a PC that has just signed in opens that group); nobody else's does.
+let own = await get("/v1/group/mine", pilot);
+assert.deepEqual([own.groups.find((x) => x.id === gid).cameras, own.cameras], [[camera("a")], [camera("a")]]);
+own = await get("/v1/group/mine", admin);
+assert.deepEqual([own.groups.find((x) => x.id === gid).cameras, own.cameras], [[], []], "another member's camera is not named");
 assert.equal((await post(`/v1/group/${gid}/camera`, { camera: "abc" }, pilot)).status, 400);
 const other = await post("/v1/group/create", { name: "Бета", callsign: "Грім" }, pilot);
 const inOther = await post(`/v1/group/${other.id}/camera`, { camera: camera("a") }, pilot);
@@ -309,7 +314,7 @@ const codeBefore = (await group(gid, owner)).code;
 assert.equal((await post(`/v1/group/${gid}/remove`, { account: idOf(pilot) }, owner)).status, 200);
 assert.equal((await get("/v1/group/" + gid, pilot)).status, 404);
 assert.equal((await get("/v1/group/" + gid, pilot)).state, "removed");
-assert.deepEqual((await get("/v1/group/mine", pilot)).groups, [{ id: other.id, name: "Бета", role: "owner" }]);
+assert.deepEqual((await get("/v1/group/mine", pilot)).groups, [{ id: other.id, name: "Бета", role: "owner", cameras: [] }]);
 g = await group(gid, owner);
 assert.ok(g.passwordGen > gen + 1);
 assert.ok(g.removed.some((r) => r.node === node(3)));

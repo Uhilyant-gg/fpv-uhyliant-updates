@@ -286,6 +286,13 @@ class AccountRuntime(QObject):
         items = getattr(self._devices, 'items', None) or []
         return sum(1 for x in items if not x.get('archived'))
 
+    def has_own_cameras(self):
+        """A camera somebody added here: one a search only heard («found») is in the network, not this PC's."""
+        items = getattr(self._devices, 'items', None) or []
+        return any(
+            not x.get('archived') and (x.get('onboardingState') or 'ready') in ('ready', 'adding') for x in items
+        )
+
     @Property('QVariantMap', notify=changed)
     def localSummary(self):
         """What the current server keeps on this station: cameras, drone presets and the folder."""
@@ -856,6 +863,15 @@ class AccountRuntime(QObject):
         ok = self._save()
         self.changed.emit()
         return ok
+
+    def open_first(self, server_id):
+        """The server a PC opens after its first sign-in (camera_home.choose_server); the caller restarts. Any later
+        choice is the pilot's (switchTo)."""
+        person = self._person()
+        if person is None or not any(s['id'] == server_id for s in person['servers']):
+            return False
+        person['activeServer'] = server_id
+        return self._save()
 
     def cloud_remove(self, server_id):
         """A server removed on another PC (its data here is put aside, not deleted)."""

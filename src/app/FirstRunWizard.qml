@@ -293,6 +293,13 @@ Popup {
     text: "Зачекайте: «Далі» стане доступною, щойно цей крок закінчиться."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
+   // The retry button lives in «Сервери»: the message above may name it, and this page has none.
+   PlainText {
+    objectName: "wizardGroupRetry"
+    visible: groupServer.status === "failed" || groupServer.status === "declined"
+    text: "Кнопка «Спробувати ще» є в «Сервери» після переходу на новий сервер."
+    color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
+   }
    PlainText {
     visible: root.choice === "owner" && groupServer.status === "ready"
     text: "Код запрошення для інших пілотів буде в «Сервери» після переходу на новий сервер."

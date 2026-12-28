@@ -19,7 +19,7 @@ SideSheet {
                 onCloseRequested: controllerSidePopup.close()
                 onInstructionsRequested: {
                     controllerSidePopup.close();
-                    w.openInstructions("radio", 4);
+                    w.openInstructions("radio", 1);
                 }
             }
         }

@@ -432,7 +432,7 @@ records of 28–170 s and short REC presses; a 77 min record with the map (main 
 thermal 3 s, controls 1 s).
 PASS, seen: minimise and back on the same display, map and zoom window open, colours at every entry, no stale notes in «Пульт».
 
-FAULTS (none fixed in rc1):
+FAULTS (1, 2, 3, 7, 8 and 10 repaired since, not yet seen on the drone: in place or «Repaired after rc1» below):
 1. After one start (11:35) the whole first flight, 3 min 15 s, had no camera temperature, processor, Starlink, heading or position, and
    «Обладнання» said «Перевіряю обладнання…»; video, controls and the controller's data were fine. The camera refused 19 logins of the station, one
    try each, every 15–20 s; the next flight had everything at once. Cause not found; #988 was in the build. Suspect, unproven: `dish_shell` got one login only
@@ -461,7 +461,7 @@ WITH THE OWNER'S HANDS (12:09–13:16, a free PC for all but the thermal step; A
   help and the station rightly asked for power off and on. After the second plug-in a picture in 6 s, steady. Bad contact or a hung module: not told apart.
 - Afterwards: «Тримати» back to 3 s, no blocked routes and none of the bench's files on the camera, chip 68–69 °C.
 
-FAULTS of the hand steps (6 repaired afterwards, the others not):
+FAULTS of the hand steps (6, 7, 8 and 10 repaired afterwards, 9 and 11 not):
 6. **Before any flight.** With the PC's processor at 100 % (another program's 8 workers) the main video fell to 1–4 fps, the screen stood up to 2.0 s, and the
    station had no answer from the camera for up to 2.9 s; ping stayed at 3 ms with no loss. The station already runs above normal priority. Whether the drone missed
    commands then was not measured. Repaired after this check (`pc_adapters`), not yet seen on the drone: `control-fc.md`, «BUSY PC», with what is left (memory).
@@ -473,6 +473,29 @@ FAULTS of the hand steps (6 repaired afterwards, the others not):
 10. The Starlink icon was grey for 11 min 40 s while the dish answered. After a return over the tunnel the station asked for a login at the tunnel address with a password
     every ~16 s and was refused; the key worked at the LAN address. Gone after leaving and entering the flight. A remote flight always uses the tunnel address: not checked.
 11. Small: «Камера перезапустилась сама» after the battery was unplugged.
+
+**Repaired after rc1 (2026-12-28): faults 1, 7, 8, 10.** Each has a test that failed before; none is checked on the drone yet.
+- 1 and 10, one cause: the station did not know whose the address was, so the tools with one shell (`shell_opener`, was `dish_shell`) offered a
+  password to a camera that takes only the key. Two ways into it. The tunnel address was known only from the agent's answers (10, and the
+  second part of 1); now `ConnectionsRuntime.device_at` believes them for 30 s and knows both tunnel addresses. And the search that runs at
+  every start finds one camera twice, LAN and tunnel, and each answer moved the record's address (`_follow`), so the LAN address belonged to
+  nobody until the search ended; now a tunnel answer never takes the record from the LAN one. That the search caused the first minute of
+  flight 1 is inferred: it began 35 s after the start, but the record's address of that moment is not logged. An address of no record now
+  gets the key first, and a refused login's line in the journal names the thread that asked.
+- 7: as suspected. The asker named the LAN address, the session was at the tunnel one, `_idr_direct` refused. Any address of the same camera
+  now asks its agent on the path in use. Not changed: the path itself may still go to and fro within a second after a return (`_heard_hello`
+  moves again at once).
+- 8: as suspected. Now each answer of the controller counts once, against the frames sent in the second before it came, and answers that
+  stop say nothing. A controller that followed and stopped taking the channels is told as fast as before (about 5 s after the switch moved; a lost
+  answer waits for the next one). After a switch-on or a cut (the camera silent over 1.3 s) two wrong answers are needed, as the first may still
+  show the failsafe: with MSP's 3.5 s round that is up to 7.5 s instead of about 4.5 s.
+- Left as it is: a search whose login at the LAN address fails while the one in the tunnel goes through still moves the record to the tunnel
+  address until the next search (the key goes first there now). With 20–30 % of status answers lost, a true «не слухає» with MSP's slow round may take
+  20–40 s (simulated); a cut under 1.3 s with moving sticks may still, rarely, give a false one.
+- Look at in the next trial: temperature, processor and Starlink within 20 s of a flight begun right after the station's start; the same 1 min
+  after a return over the tunnel (block the LAN); no «вхід не прийнято» in the black box; after a two-way cut of 15 s with motors on, the line
+  «агент → повний кадр (напряму)» and the picture within 1.5 s of the controls; no «Дрон не слухає пульт» after it, also with a free switch (not ARM)
+  moved during the cut.
 
 KNOW BEFORE FLYING: without commands this controller stayed armed at about half throttle for at least 13 s. That is no fault: its фейлсейв дрона is long and climbs by the
 owner's own setting. But after «Вийти» the ARM switch no longer reaches the drone and cannot stop the motors: ARM off first, then «Вийти».
@@ -613,5 +636,30 @@ The radio package, second part (#1008; F, G and more; `control-fc.md`, «A NEW R
 - a gamepad and the radio without the script together: the radio's problem is shown; the radio and a USB flight controller (or a second radio) together:
   the port that is read is named, the sticks go on evenly;
 - ARM on before «▶» (motors cannot start, by the owner only): the words «вимкніть ARM на пульті».
+
+J, both ways to the camera measured at once (2026-12-28, 15:59–16:19; PC on Wi-Fi 5 GHz, camera on the cable; echo packets of 1200 bytes, about 3 Mbit/s each way,
+no flight, no radio): direct 191 of 378469 not answered within 1 s, tunnel 198 of 378058, nearly all in the same 40 s on both. The tunnel's own counters show that those
+answers did reach the PC: late or lost inside the PC, not on the way (for the direct way there is no such counter). The PC was busy with tests then: likely, not
+proven. So the tunnel lost practically nothing with an EVEN flow; real video goes in bursts, so J stays unexplained. NEXT: a flight on the bench through the
+tunnel with the counters of #1010. The camera meanwhile: 57–58 °C, processor 47 %; signing in after a restart worked.
+A trial cannot use the tunnel of PC 1: its hub is of the installed 2.1.53. It is not set up again, the installed station needs it.
+
+CI, main red on 2026-12-28 (first full Windows run after #1008, #1012, #1014, #1016): only `test_a_stall_just_over_the_limit_…`, a fault of the test, not of the
+station: Windows counts processor time in ticks of 15.6 ms, so 0.31 s of it can pass in 0.298 s. Repaired in #1017.
+FAILED ONCE by timing, cause not looked for; again = a real investigation: `test_the_station_that_quits_in_the_air_switches_the_real_agent_off[False]`,
+`test_closing_the_station_does_not_wait_for_a_long_join_the_next_start_does_it`.
+
+CURRENT SENSOR OF E3822A (flight records of 2026-12-22…28, read 2026-12-28): the reading is FALSE, on some days grossly. Motors off, medians by day: 2–3 A,
+7–8 A (12-22), 5 A and 12 A (12-23), 1,8–2,5 A (12-23 evening to 12-26), 13 A falling to 6,7 A within one flight (12-28).
+- Not a real load: at 12,3 A the pack lost 0,31 V in 178 min, at 2,3 A 0,35 V in 165 min, much the same place of the curve; 12 A at 49 V would be about 590 W.
+- Not the station: the controller's own mAh, summed by it, agrees with its current in the flights where mAh was not reset.
+- Armed at idle (8 readings of 12-26) 1,7–2,4 A, the same as disarmed: a weak sign that it does not feel the motors at all. Whether 2 A is true: unknown.
+- The zero moves, so one new offset in the controller would not hold. SUPPOSED: a loose or absent sensor wire, or a wrong input; not looked at.
+- What it touches here: the OSD's current and «спожито». «Скільки ще летіти» goes by the voltage on this controller, because MSP brings no percent
+  (`flight_time_left.py`); a controller that gives a percent AND such a sensor would get a wrong time: not repaired, no warning about it.
+- NEXT TRIAL, reading only: the current meter's source, scale and offset in the controller; its wiring by the owner's eye. mAh is not to be trusted till then.
+
+ARMING FLAG 25: searched 2026-12-28, no public trace of the build «SyneVyr» or of a flag put before ARM_SWITCH. Only the controller can name it: `status` in
+Betaflight's CLI prints the names from the firmware itself. By the owner on USB, no battery; leaving the CLI restarts the controller; nothing is saved.
 
 STILL NOT CHECKED: A (after a camera update) only at the next update of the camera; a PC whose memory runs out; two PCs; Starlink and any remote link.
