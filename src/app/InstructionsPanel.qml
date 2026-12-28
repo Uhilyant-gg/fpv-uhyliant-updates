@@ -19,14 +19,20 @@ Item {
  property var telemetry: ({})
  HardwareCheck { id: hw; video: root.video; telemetry: root.telemetry }
 
- Component.onCompleted: if (known) radioSetup.setWatching(true)
- Component.onDestruction: if (known) radioSetup.setWatching(false)
+ readonly property bool actionsKnown: typeof controllerActions !== "undefined" && controllerActions !== null
+ // While the window is open: the radio as a drive is looked for, and its port is tried again sooner (steps 4 and 5).
+ Component.onCompleted: { if (known) radioSetup.setWatching(true); if (actionsKnown) controllerActions.setWatching(true) }
+ Component.onDestruction: { if (known) radioSetup.setWatching(false); if (actionsKnown) controllerActions.setWatching(false) }
 
  // What the station knows by itself (each one is false when it is not known: never a guess).
  readonly property bool dishKnown: typeof starlinkDish !== "undefined" && starlinkDish !== null
  readonly property bool agentKnown: typeof cameraAgent !== "undefined" && cameraAgent !== null
- readonly property bool radioAll: typeof controllerActions !== "undefined" && controllerActions !== null && controllerActions.via === "script"
+ readonly property bool radioAll: actionsKnown && controllerActions.via === "script"
+ // Our script of today answers from the radio (an older one sends no sticks and has to be written anew).
+ readonly property bool scriptRuns: radioAll && controllerActions.sticksKnown === true
+ readonly property bool scriptThere: scriptRuns || (known && radioSetup.installed)
  readonly property bool radioSeen: typeof controllerRuntime !== "undefined" && controllerRuntime !== null && controllerRuntime.controllerName !== ""
+   && !(actionsKnown && controllerActions.via === "joystick") // a gamepad is not the radio on «USB Serial»
  readonly property bool cameraOk: hw.camera.level === "ok"
  readonly property bool fcOk: hw.fc.level === "ok"
  readonly property bool controlOk: agentKnown && (cameraAgent.state || ({})).level === "ok"
@@ -294,22 +300,25 @@ Item {
     Guide {
     key: "radio"
     title: "Пульт RadioMaster TX16S (EdgeTX): усі канали на станцію"
-    summary: root.radioAll ? "✓ Станція отримує всі канали пульта" : (root.known && radioSetup.installed ? "✓ Скрипт уже на пульті" : "5 кроків, один раз, близько 2 хвилин")
+    summary: root.radioAll ? "✓ Станція отримує всі канали пульта" : (root.known && radioSetup.installed ? "✓ Крок 1 зроблено · далі кроки 2–5" : "5 кроків, один раз, близько 2 хвилин")
     summaryColor: root.radioAll || (root.known && radioSetup.installed) ? theme.ok : theme.textDim
     Intro { text: "Станція бачитиме кожен канал пульта так, як його видає сам пульт. Для цього на пульт ставиться наш маленький скрипт; станція записує його сама." }
     Step {
      objectName: "instructionsStep1"
      number: 1
      live: true
-     done: root.known && radioSetup.installed
+     done: root.scriptThere
      title: "Підключіть пульт USB-кабелем і виберіть на пульті «USB Storage (SD)»"
      pic: "usb"
      hint: "Станція сама знайде пульт і запише на нього скрипт."
      PlainText {
       objectName: "instructionsCard"
-      text: !root.known ? "" : (radioSetup.installed ? "✓ Скрипт уже на пульті (" + radioSetup.card + ")"
-            : (radioSetup.card !== "" ? "Пульт знайдено: " + radioSetup.card : "Пульт як флешку поки не видно…"))
-      color: root.known && radioSetup.installed ? theme.ok : theme.text; font.pixelSize: 14; font.bold: true
+      // Without the drive the station only knows what it did itself: which radio is plugged in now, it cannot tell.
+      text: !root.known ? "" : radioSetup.card !== "" ? (radioSetup.installed ? "✓ Скрипт уже на пульті (" + radioSetup.card + ")" : "Пульт знайдено: " + radioSetup.card)
+            : root.scriptRuns ? "✓ Скрипт на пульті працює"
+            : radioSetup.installed ? "✓ Скрипт є на пульті, який ви підключали як флешку. Інший пульт підключіть так само."
+            : "Пульт як флешку поки не видно…"
+      color: root.scriptThere ? theme.ok : theme.text; font.pixelSize: 14; font.bold: true
       wrapMode: Text.WordWrap; Layout.fillWidth: true
      }
      // No «Записати скрипт» / «Зберегти скрипт…» (owner 2026-12-10): the station writes it as soon as it sees the radio.
@@ -337,7 +346,7 @@ Item {
      objectName: "instructionsStep5"
      number: 5
      live: true
-     done: typeof controllerActions !== "undefined" && controllerActions && controllerActions.via === "script"
+     done: root.radioAll
      title: "Перевірте: верхня панель → «Пульт» показує «усі канали з пульта»"
      hint: "Поворушіть стіки й тумблери — кожен канал рухається так само, як у моніторі каналів пульта. Далі там же призначте тумблери (шторка, потоки, пресет, запис, зум) і один раз налаштуйте стіки."
     }
@@ -402,7 +411,9 @@ Item {
     }
     }
 
-    PlainText { objectName: "instructionsMessage"; visible: text !== ""; text: root.known ? radioSetup.message : ""; color: theme.warn; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    PlainText { objectName: "instructionsMessage"; visible: text !== ""
+     // The script answers from the radio: a write that failed or was not confirmed is no news any more.
+     text: root.known && !(root.scriptRuns && radioSetup.card === "") ? radioSetup.message : ""; color: theme.warn; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    }
   }
  }

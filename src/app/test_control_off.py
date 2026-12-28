@@ -36,7 +36,7 @@ def test_the_arm_switch_up_is_told_at_once_and_goes_by_itself_when_it_is_lowered
     assert not agent.enabled, "the protection stays"
     off = agent.controlOff
     assert off["level"] == "bad" and off["key"] == "arm"
-    assert "опустіть тумблер ARM" in off["text"] and off["todo"]
+    assert "вимкніть ARM тумблером" in off["text"] and off["todo"]
     actions.channels[4] = 1000
     assert agent.controlOff == {}
     agent._ask_status()
@@ -44,6 +44,31 @@ def test_the_arm_switch_up_is_told_at_once_and_goes_by_itself_when_it_is_lowered
     actions.channels[4] = UP
     telemetry.telemetry = {"armed": True, "fcSwitches": AUX1}
     assert agent.enabled and agent.controlOff == {}, "a normal arming in the flight screen is no problem"
+
+
+def test_no_text_about_arm_names_a_direction():
+    """EdgeTX: a switch up is −100 %, down +100 %, and ARM may sit at either end or be a button. «Опустіть ARM» would tell
+    some pilots to arm. Everything the pilot reads goes from these modules: the message line, the journal, «Готово»."""
+    import ast
+    import re
+
+    direction = re.compile(r"опуст|опущ|підніміть|піднят|вгор|угор|вниз|унизу|внизу|догори|донизу", re.IGNORECASE)
+    arm = re.compile(r"ARM|арм", re.IGNORECASE)
+    here, bad, seen = Path(__file__).resolve().parent, [], 0
+    for path in sorted(here.glob("*.py")):
+        if path.name.startswith("test_") or path.name == "changelog.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.search("[а-яіїє]", node.value):
+                seen += 1
+                if arm.search(node.value) and direction.search(node.value):
+                    bad.append((path.name, node.lineno, node.value))
+    for path in sorted(here.glob("*.qml")):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for said in re.findall(r'"([^"]*)"', line.split(" //")[0]):
+                if arm.search(said) and direction.search(said):
+                    bad.append((path.name, number, said))
+    assert seen > 500 and bad == []
 
 
 def test_an_arm_switch_on_another_channel_and_reversed_is_told_the_same(tmp_path):
@@ -232,7 +257,7 @@ def test_a_drone_in_the_air_is_never_left_without_the_controls(tmp_path):
     agent, sock, telemetry, _ = reentered(tmp_path, None)
     agent._send_frame()
     assert frames(sock) == [], "a moment to learn it"
-    assert agent.controlOff == {}, "«опустіть ARM» is never said to a drone that may fly"
+    assert agent.controlOff == {}, "«вимкніть ARM» is never said to a drone that may fly"
     agent._arm_look = time.monotonic() - 0.01
     agent._send_frame()
     assert len(frames(sock)) == 1, "not known: as before"

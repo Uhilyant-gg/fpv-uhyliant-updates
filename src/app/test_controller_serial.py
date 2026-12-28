@@ -1,6 +1,10 @@
+import _thread
 import struct
+import threading
+import time
 
-from controller_discovery import discover_controllers
+import controller_serial
+from controller_discovery import ThreadedSource, discover_controllers
 from controller_serial import CombinedSource, RadioSerialSource, parse
 
 
@@ -196,11 +200,20 @@ def test_plugging_the_radio_in_again_is_tried_at_once():
 def test_a_station_without_pyserial_still_finds_the_port_and_says_so():
     from controller_serial import MissingSerialModule, diagnosis_text
 
-    combined = CombinedSource(MissingSerialModule(ports=lambda: ["COM19"]))
-    diag = combined.diagnosis()
-    assert diag == {"stage": "no-module", "port": "COM19"}
-    assert "pyserial" in diagnosis_text(diag) and "COM19" in diagnosis_text(diag)
-    assert combined.poll() == []
+    listed = []  # by which thread
+    module = MissingSerialModule(ports=lambda: listed.append(threading.get_ident()) or ["COM19"])
+    combined = CombinedSource(module)
+    combined.setWatched(True)
+    try:
+        until(lambda: combined.diagnosis()["port"])
+        diag = combined.diagnosis()
+        assert diag == {"stage": "no-module", "port": "COM19"}
+        assert "pyserial" in diagnosis_text(diag) and "COM19" in diagnosis_text(diag)
+        for _ in range(100):  # the screen's thread and the one a gamepad flies by
+            assert combined.diagnosis() == diag and combined.poll() == []
+        assert len(listed) == 1 and listed[0] != threading.get_ident()
+    finally:
+        combined.setWatched(False)
 
 
 def test_the_status_line_gives_the_step_instead_of_connect_the_cable():
@@ -212,8 +225,6 @@ def test_the_status_line_gives_the_step_instead_of_connect_the_cable():
 
 
 def test_the_threaded_source_passes_the_diagnosis_without_waiting():
-    from controller_discovery import ThreadedSource
-
     source = ThreadedSource(CombinedSource(_source({}, [0.0])), threaded=False)
     source.poll()
     assert source.diagnosis()["stage"] == "no-port"
@@ -227,7 +238,8 @@ def test_the_three_steps_say_what_is_done_and_what_to_do():
     assert [s["state"] for s in none] == ["bad", "wait", "wait"] and "USB Serial" in none[0]["text"]
     silent = radio_steps("", {"stage": "silent", "port": "COM19"}, agent)
     assert [s["state"] for s in silent] == ["ok", "bad", "wait"] and silent[0]["value"] == "COM19"
-    assert silent[1]["text"].startswith("На пульті") and "LUA" in silent[1]["text"]
+    assert silent[1]["text"].startswith("Якщо це пульт, він підключений, але ще не налаштований")
+    assert "LUA" in silent[1]["text"] and "«Як налаштувати пульт»" in silent[1]["text"], "the way to the steps"
     # Bench 2.1.32: a busy port says what holds it, not only «закрийте її».
     busy = radio_steps("", {"stage": "busy", "port": "COM19", "users": ["EdgeTX Companion"]}, agent)
     assert busy[1]["text"] == "Порт тримає EdgeTX Companion — закрийте її, станція підхопить пульт сама"
@@ -296,3 +308,546 @@ def test_a_radio_unplugged_during_a_stall_is_gone():
     source.poll()
     now[0] += 0.35 / 2 + 0.01
     assert source.poll() == [] and port.closed
+
+
+# -- the radio is being set up right now (audit of the radio, 2026-12-28) --------------------------------------------
+
+
+def _pump(source, now, seconds, step=0.1, feed=None):
+    """The radio thread's life for ``seconds``; the devices seen at the end."""
+    found = []
+    for _ in range(round(seconds / step)):
+        now[0] += step
+        if feed:
+            feed()
+        found = source.poll()
+    return found
+
+
+class Bench:
+    """Ports that count how often they were opened; ``data[name]`` is what the device there sends at every look (an
+    exception: the USB line fails); ``held`` = the ports open now."""
+
+    def __init__(self, *names):
+        self.names, self.data, self.opened, self.now = list(names), {}, [], [100.0]
+        self.source = RadioSerialSource(
+            ports=lambda: list(self.names),
+            open_port=self.open,
+            clock=lambda: self.now[0],
+            users=lambda: [],
+            spawn=lambda work, args: self.listers.append((work, args)),
+        )
+        self.listers, self.held = [], []
+
+    def open(self, name):
+        self.opened.append((round(self.now[0], 1), name))
+        bench = self
+
+        class Live(Port):
+            def readAll(self):  # noqa: N802
+                data = bench.data.get(name, b"")
+                if isinstance(data, Exception):
+                    bench.data[name] = frame([0] * 16)  # it failed once
+                    raise data
+                return data
+
+            def close(self):
+                if not self.closed:
+                    bench.held.remove(name)
+                super().close()
+
+        self.held.append(name)
+        return Live()
+
+    def run(self, seconds):
+        return _pump(self.source, self.now, seconds)
+
+
+def test_the_words_are_true_for_a_radio_and_for_a_flight_controller():
+    from controller_serial import diagnosis_text
+
+    for stage in ("silent", "crsf", "foreign"):
+        text = diagnosis_text({"stage": stage, "port": "COM7"})
+        assert "польотник" not in text and "якщо це пульт" in text, text
+        assert "підключений, але ще не налаштований" in text and "«Як налаштувати пульт»" in text, text
+
+
+def test_other_data_on_the_port_is_looked_at_again_soon_only_while_a_window_is_open():
+    """The pilot sets USB-VCP from CLI to LUA with «Пульт» open: 60 s of nothing looked like a failure."""
+    bench = Bench("COM7")
+    bench.data["COM7"] = b"> "  # a radio's CLI, or a flight controller
+    bench.source.setWatched(True)
+    bench.run(3)
+    assert bench.source.diagnosis()["stage"] == "foreign"
+    bench.data["COM7"] = frame([0] * 16)
+    assert bench.run(10), "read within 10 s, without replugging"
+
+    closed = Bench("COM7")
+    closed.data["COM7"] = b"> "
+    closed.run(55)
+    assert len(closed.opened) == 1, "no window: a flight controller's port is left alone for the minute"
+    closed.run(12)
+    assert len(closed.opened) == 2
+
+
+def test_closing_the_window_ends_the_short_pause_at_once():
+    bench = Bench("COM7")
+    bench.data["COM7"] = b"> "
+    bench.source.setWatched(True)
+    bench.run(3)
+    bench.source.setWatched(False)
+    bench.run(50)
+    assert len(bench.opened) == 1, "the minute counts again although the port was let go with the window open"
+    bench.source.setWatched(True)
+    bench.run(3)
+    assert len(bench.opened) == 2, "opened again: looked at now"
+
+
+def test_a_script_that_pauses_comes_back_by_itself():
+    for pause in (2, 15):
+        bench = Bench("COM7")
+        bench.data["COM7"] = frame([0] * 16)
+        assert bench.run(3)
+        bench.data["COM7"] = b""
+        assert bench.run(pause) == [], pause
+        bench.data["COM7"] = frame([0] * 16)
+        assert bench.run(13), pause
+
+
+def test_a_flight_controller_on_the_first_port_does_not_hide_the_radio():
+    bench = Bench("COM3", "COM11")
+    bench.data = {"COM3": b"\x01\x02 something else", "COM11": frame([0] * 16)}
+    bench.source.setWatched(True)
+    assert bench.run(8) and bench.source.diagnosis()["port"] == "COM11"
+    look(bench)
+    assert bench.source.diagnosis()["others"] == ["COM3"]
+    opened = len(bench.opened)
+    bench.run(60)
+    assert len(bench.opened) == opened, "the other port is named, never opened, while the radio is read"
+
+
+def look(bench):
+    """One turn of the open window's lister, which has a thread of its own in the station."""
+    bench.source._others.look()
+
+
+def test_two_radios_the_second_is_named_when_it_comes_and_forgotten_when_it_goes():
+    bench = Bench("COM3")
+    bench.data = {"COM3": frame([0] * 16), "COM11": frame([5] * 16)}
+    assert bench.run(3)
+    assert bench.listers == [], "nobody looks at «Пульт»: the ports are not listed in flight"
+    bench.source.setWatched(True)
+    look(bench)
+    assert "others" not in bench.source.diagnosis()
+    bench.names.append("COM11")
+    look(bench)
+    assert bench.source.diagnosis() == {"stage": "ok", "port": "COM3", "others": ["COM11"]}
+    bench.source.setWatched(False)
+    bench.source.setWatched(True)
+    assert "others" not in bench.source.diagnosis(), "a new window looks anew"
+    look(bench)
+    bench.names.remove("COM11")
+    look(bench)
+    assert "others" not in bench.source.diagnosis()
+    assert len(bench.listers) == 1, "the second window wakes the lister, it starts no other"
+
+
+def until(what, seconds=10):
+    end = time.monotonic() + seconds
+    while not what() and time.monotonic() < end:
+        time.sleep(0.005)
+    assert what()
+
+
+def test_the_lister_sleeps_without_a_window_and_ends_with_the_station(monkeypatch):
+    monkeypatch.setattr(controller_serial, "OTHERS_S", 0.01)
+    monkeypatch.setattr(controller_serial, "NOT_READ_S", 0.01)
+    ended, listed = [], []
+    source = RadioSerialSource(
+        ports=lambda: listed.append(threading.get_ident()) or ["COM3", "COM11"],
+        open_port=lambda n: Port(),
+        users=lambda: [],
+        spawn=lambda work, args: _thread.start_new_thread(lambda: (work(*args), ended.append(1)), ()),
+    )
+    whole = ThreadedSource(CombinedSource(source))
+    source._note("ok", "COM3")
+    for _ in range(3):
+        whole.setWatched(True)
+        until(lambda: whole.diagnosis().get("others") == ["COM11"])
+        whole.setWatched(False)
+        time.sleep(0.1)
+        count = len(listed)
+        time.sleep(0.1)
+        assert len(listed) == count, "no window: nothing is listed"
+    assert not ended and len(set(listed)) == 1, "one thread for all the windows"
+    whole.setWatched(True)
+    whole.stopListing()
+    until(lambda: ended)
+
+
+def slow_start(monkeypatch, delay):
+    """Windows takes ``delay`` s to begin any new thread (a busy PC); → the threads that asked for one."""
+    asked, start, raw = [], threading.Thread.start, _thread.start_new_thread
+
+    def late(work, args, *more):
+        asked.append(threading.get_ident())
+        return raw(lambda: (time.sleep(delay), work(*args, *more)), ())
+
+    def thread_start(thread):
+        asked.append(threading.get_ident())
+        time.sleep(delay)  # Thread.start() waits until the new thread runs
+        start(thread)
+
+    monkeypatch.setattr(_thread, "start_new_thread", late)
+    monkeypatch.setattr(threading.Thread, "start", thread_start)
+    return asked
+
+
+def test_a_slow_start_of_a_thread_holds_neither_the_sticks_nor_the_screen(monkeypatch):
+    """Review of #1008: ``Thread.start()`` in ``poll()`` waits until the new thread runs; 1.5 s of that = 1.5 s without
+    channels (nothing older than 0.2 s is sent)."""
+    now, held, asked = [0.0], [], []
+
+    class Live(Port):
+        def readAll(self):  # noqa: N802
+            return frame([0] * 16)
+
+    source = RadioSerialSource(
+        ports=lambda: ["COM3", "COM11"], open_port=lambda n: Live(), clock=lambda: now[0], users=lambda: []
+    )
+
+    def sticks():
+        for _ in range(300):  # 30 s of the radio's clock
+            now[0] += 0.1
+            began = time.monotonic()
+            assert source.poll()
+            held.append(time.monotonic() - began)
+            time.sleep(0.002)
+        asked.append(threading.get_ident())
+
+    reader = threading.Thread(target=sticks, daemon=True)
+    reader.start()
+    started = slow_start(monkeypatch, 1.5)
+    began = time.monotonic()
+    source.setWatched(True)
+    screen = time.monotonic() - began
+    reader.join(20)
+    assert asked and asked[0] not in started, "the thread the controls come through never starts another"
+    assert max(held) < 0.2 and screen < 0.2, (max(held), screen)
+    until(lambda: source.diagnosis().get("others") == ["COM11"])
+    before = len(started)
+    source.setWatched(False)
+    source.setWatched(True)
+    assert len(started) == before, "the next window starts no thread"
+    source.stopListing()
+
+
+def test_the_joystick_s_reader_never_holds_the_controls(monkeypatch):
+    """``poll()`` of the joystick is called by the thread the script's channels come through."""
+    from controller_discovery import WinMMJoystickSource
+
+    source = WinMMJoystickSource(object(), present=lambda: frozenset())
+    slow_start(monkeypatch, 1.5)
+    try:
+        began = time.monotonic()
+        assert source.poll() == []
+        assert time.monotonic() - began < 0.2
+        until(lambda: source._snapshot is not None)
+    finally:
+        source.stop()
+
+
+def test_a_slow_list_of_ports_holds_nothing(monkeypatch):
+    go, now = threading.Event(), [0.0]
+    asked = []
+
+    def ports():
+        asked.append(threading.get_ident())
+        if len(asked) > 1:
+            go.wait(10)
+        return ["COM3", "COM11"]
+
+    class Live(Port):
+        def readAll(self):  # noqa: N802
+            return frame([0] * 16)
+
+    source = RadioSerialSource(ports=ports, open_port=lambda n: Live(), clock=lambda: now[0], users=lambda: [])
+    assert source.poll()
+    source.setWatched(True)
+    try:
+        until(lambda: len(asked) == 2)
+        for _ in range(100):
+            now[0] += 0.1
+            assert source.poll()
+        assert len(asked) == 2 and asked[1] != asked[0], "one list at a time, not on this thread"
+    finally:
+        source.setWatched(False)
+        go.set()
+
+
+def test_no_memory_for_the_list_s_thread_costs_only_the_line():
+    def refused(_work, _args):
+        raise RuntimeError("can't start new thread")
+
+    now, port = [0.0], Port()
+    source = RadioSerialSource(ports=lambda: ["COM3"], open_port=lambda n: port, clock=lambda: now[0], spawn=refused)
+    source.setWatched(True)
+    port.data = frame([0] * 16)
+    assert source.poll() and source.diagnosis() == {"stage": "ok", "port": "COM3"}
+
+
+def without_channels(bench, seconds, step=0.01):
+    """How long ``poll()`` gives no channels in ``seconds``."""
+    lost = 0
+    for _ in range(round(seconds / step)):
+        bench.now[0] += step
+        lost += not bench.source.poll()
+    return lost * step
+
+
+def held(bench, seconds):
+    """How many seconds of them a port is open."""
+    total = 0
+    for _ in range(round(seconds / 0.01)):
+        bench.now[0] += 0.01
+        bench.source.poll()
+        total += len(bench.held)
+    return total * 0.01
+
+
+def paused(watched, pause, before=20):
+    """A foreign device on the earlier port; our radio is read for ``before`` s, then sends nothing for ``pause`` s."""
+    bench = Bench("COM3", "COM11")
+    bench.data = {"COM3": b"something else", "COM11": frame([0] * 16)}
+    bench.source.setWatched(watched)
+    without_channels(bench, 6)
+    assert without_channels(bench, before) == 0
+    opened = len(bench.opened)
+    bench.data["COM11"] = b""
+    without_channels(bench, pause)
+    bench.data["COM11"] = frame([0] * 16)
+    return without_channels(bench, 20), [name for _at, name in bench.opened[opened:]]
+
+
+def test_a_short_pause_of_our_radio_never_gives_its_turn_to_another_device():
+    """Review of #1008: with the window open the foreign port's 8 s had run out, it was opened first and held for 2 s."""
+    for watched in (True, False):
+        for pause in (0.2, 0.5, 1.0, 2.0):
+            for before in (20, 90):  # 90 s: the whole minute has run out too
+                lost, opened = paused(watched, pause, before)
+                assert lost < 0.05 and "COM3" not in opened, (watched, pause, before, lost, opened)
+
+
+def test_short_pauses_in_a_row_cost_no_extra_time():
+    """Second review of #1008: the second pause within 2 s of the first waited for the general look (1.45 s more)."""
+    for names in (["COM3", "COM11"], ["COM11"]):
+        for watched in (True, False):
+            for pause, between in ((0.35, 0.15), (0.5, 0.5), (0.4, 1.0)):
+                bench = Bench(*names)
+                bench.data = {"COM3": b"something else", "COM11": frame([0] * 16)}
+                bench.source.setWatched(watched)
+                without_channels(bench, 26)
+                lost, opened = 0, len(bench.opened)
+                for _ in range(4):
+                    bench.data["COM11"] = b""
+                    without_channels(bench, pause)
+                    bench.data["COM11"] = frame([0] * 16)
+                    lost += without_channels(bench, between)
+                assert lost < 0.05, (names, watched, pause, between, lost)
+                assert [name for _at, name in bench.opened[opened:]] == ["COM11"] * 4
+
+
+def test_a_port_that_does_not_open_after_a_pause_is_not_tried_all_the_time():
+    from controller_serial import PortOpenError
+
+    bench = Bench("COM11")
+    bench.data["COM11"] = frame([0] * 16)
+    without_channels(bench, 10)
+    tried = []
+
+    def refuses(name):
+        tried.append(name)
+        raise PortOpenError("error")
+
+    bench.source._open_port = refuses
+    bench.data["COM11"] = b""
+    without_channels(bench, 10)
+    assert 2 <= len(tried) <= 7, "once at once, then every 2 s"
+    assert bench.source.diagnosis() == {"stage": "error", "port": "COM11"}
+
+
+def test_a_longer_pause_of_our_radio_costs_nothing_extra():
+    """Third review of #1008: a pause of 2.3-4.3 s cost up to 9.85 s more (its own port was left alone for 10 s)."""
+    for other in (None, b"", b"something else"):
+        for watched in (True, False):
+            for earlier in (0, 0.4):
+                for pause in (0.4, 2.2, 2.5, 3, 4, 6, 15, 75):
+                    bench = Bench(*(["COM11"] if other is None else ["COM3", "COM11"]))
+                    bench.data = {"COM3": other or b"", "COM11": frame([0] * 16)}
+                    bench.source.setWatched(watched)
+                    without_channels(bench, 16)
+                    for silence in (earlier, pause):
+                        bench.data["COM11"] = b""
+                        without_channels(bench, silence)
+                        bench.data["COM11"] = frame([0] * 16)
+                        lost = without_channels(bench, 0.7)
+                        assert lost < 0.05, (other, watched, earlier, pause, lost)
+
+
+def test_the_first_bytes_after_a_pause_are_not_another_device():
+    """The radio starts again in the middle of a read (half a frame), or one stray byte comes: its port is not let go."""
+    for silence in (2.31, 3, 5, 9.5, 25):
+        for first in (frame([0] * 16)[:9], b"\x00"):
+            bench = Bench("COM11")
+            bench.data["COM11"] = frame([0] * 16)
+            without_channels(bench, 10)
+            bench.data["COM11"] = b""
+            without_channels(bench, silence)
+            bench.data["COM11"] = first
+            without_channels(bench, 0.01)
+            assert bench.source.diagnosis()["stage"] in ("ok", "silent"), (silence, first)
+            bench.data["COM11"] = b""
+            without_channels(bench, 0.02 if len(first) > 1 else 4)
+            bench.data["COM11"] = frame([0] * 16)
+            assert without_channels(bench, 20) < 0.05, (silence, first)
+
+
+def test_only_the_radio_itself_keeps_its_port_while_quiet():
+    """Unplugged, or sending other data (a flight controller took its port's name): a port like any other again."""
+    for watched in (True, False):
+        for change in ("unplugged", "at once", "other data"):
+            bench = Bench("COM11")
+            bench.source.setWatched(watched)
+            bench.data["COM11"] = frame([0] * 16)
+            without_channels(bench, 10)
+            bench.data["COM11"] = b""
+            opened = len(bench.opened)
+            without_channels(bench, 100)
+            assert len(bench.opened) - opened <= 11, "a gamepad is read by the same thread: no opening all the time"
+            assert bench.held == ["COM11"], "its script may start again at any moment"
+            if change == "unplugged":
+                bench.names.clear()
+                bench.data["COM11"] = OSError("gone")
+                bench.source.poll()
+                without_channels(bench, 5)
+                bench.names.append("COM11")
+            elif change == "at once":  # another device, before the next look at the list
+                bench.data["COM11"] = OSError("gone")
+                bench.source.poll()
+            bench.data["COM11"] = b"something else" if change == "other data" else b""
+            without_channels(bench, 5)
+            assert held(bench, 60) < 13, (watched, change)
+
+
+def test_old_bytes_of_a_quiet_radio_are_not_new_channels():
+    """The port is open while the radio is quiet: what waited there while this thread stood still is old (ARM since lowered)."""
+    bench = Bench("COM11")
+    bench.data["COM11"] = frame([0] * 16)
+    without_channels(bench, 10)
+    bench.data["COM11"] = b""
+    without_channels(bench, 1)
+    bench.now[0] += 0.9
+    bench.data["COM11"] = frame([1024] * 16)
+    assert bench.source.poll() == []
+    bench.now[0] += 0.03
+    bench.data["COM11"] = frame([-1024] * 16)
+    assert bench.source.poll()[0]["channels"][0] == 988.0
+
+
+def test_our_own_port_is_opened_before_a_foreign_one_after_a_usb_failure():
+    """The first device's pause has run out too: opened first, it held our radio's turn for 2 s."""
+    for watched in (True, False):
+        bench = Bench("COM3", "COM11")
+        bench.data = {"COM3": b"something else", "COM11": frame([0] * 16)}
+        bench.source.setWatched(watched)
+        without_channels(bench, 90)
+        opened = len(bench.opened)
+        bench.data["COM11"] = OSError("the USB line failed")
+        assert without_channels(bench, 5) < 0.05, watched
+        assert [name for _at, name in bench.opened[opened:]] == ["COM11"], watched
+
+
+def test_a_foreign_port_is_held_only_briefly_when_it_is_looked_at_again():
+    """Third review of #1008: an open window held a flight controller's port for 20 % of the time."""
+    bench = Bench("COM3")
+    bench.data["COM3"] = b"something else"
+    bench.source.setWatched(True)
+    without_channels(bench, 10)
+    assert held(bench, 100) < 8
+    bench.data["COM3"] = frame([0] * 16)
+    assert without_channels(bench, 20) < 8.1, "a radio set to LUA meanwhile is found as soon as before"
+
+
+def stages(bench, seconds):
+    """Every change of what the pilot is told, for ``seconds``."""
+    told = []
+    for _ in range(round(seconds / 0.05)):
+        bench.now[0] += 0.05
+        bench.source.poll()
+        diag = bench.source.diagnosis()
+        if not told or told[-1] != (diag["stage"], diag["port"]):
+            told.append((diag["stage"], diag["port"]))
+    return told
+
+
+def test_what_the_pilot_is_told_stays_the_same_and_never_names_a_port_that_is_gone():
+    """Second review of #1008: with the window open it changed every few seconds; an unplugged port was named for a minute."""
+    for watched in (True, False):
+        for names in (["COM3", "COM11"], ["COM11", "COM3"]):
+            bench = Bench(*names)
+            bench.data = {"COM3": b"something else", "COM11": b""}
+            bench.source.setWatched(watched)
+            stages(bench, 6)
+            assert stages(bench, 130) == [("silent", "COM11")], (watched, names)
+            bench.names.remove("COM11")
+            stages(bench, 4.5)
+            assert stages(bench, 130) == [("foreign", "COM3")], (watched, names)
+            bench.names.clear()
+            stages(bench, 4.5)
+            assert stages(bench, 10) == [("no-port", "")]
+
+
+def test_the_radio_read_until_now_is_not_named_when_it_is_gone():
+    for watched in (True, False):
+        bench = Bench("COM3", "COM11")
+        bench.data = {"COM3": b"something else", "COM11": frame([0] * 16)}
+        bench.source.setWatched(watched)
+        without_channels(bench, 20)
+        bench.data["COM11"] = b""
+        bench.names.remove("COM11")
+        stages(bench, 4.5)
+        assert stages(bench, 100) == [("foreign", "COM3")]
+
+
+def test_the_radio_plugged_into_another_port_is_found_soon():
+    for watched in (True, False):
+        for gone in (True, False):  # False: another device still stands on the old port, silent
+            bench = Bench("COM3", "COM11")
+            bench.data = {"COM3": b"something else", "COM11": frame([0] * 16)}
+            bench.source.setWatched(watched)
+            without_channels(bench, 90)
+            bench.data["COM11"] = b""
+            if gone:
+                bench.names.remove("COM11")
+            without_channels(bench, 1)
+            bench.names.append("COM20")
+            bench.data["COM20"] = frame([7] * 16)
+            assert without_channels(bench, 20) < 5, (watched, gone)
+            assert bench.source.diagnosis()["port"] == "COM20"
+
+
+def test_the_open_window_reaches_the_reader_through_the_whole_source():
+    class Joystick:
+        def poll(self):
+            return []
+
+    bench = Bench("COM7")
+    source = ThreadedSource(CombinedSource(bench.source, Joystick()), clock=lambda: bench.now[0], threaded=False)
+    bench.data["COM7"] = b"> "
+    source.setWatched(True)
+    for seconds, count in ((14, 2), (0, 2)):
+        _pump(source, bench.now, seconds)
+        assert len(bench.opened) == count
+    source.setWatched(False)
+    _pump(source, bench.now, 40)
+    assert len(bench.opened) == 2

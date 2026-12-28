@@ -262,6 +262,8 @@ def make_shutdown(rt, log=None):
         ('crsf serial', lambda: rt.crsf_serial.stop()),
         ('controller watch', lambda: rt.controller.stopIdleObservation()),
         ('controller', lambda: rt.controller.deactivate()),
+        ('radio ports', lambda: rt.controller_actions.shutdown()),
+        ('radio card', lambda: rt.radio_setup.shutdown()),  # the script being written onto the radio (≤ 1 s)
         ('updater', lambda: rt.u.shutdown(3000)),
         ('ports given back', ports_given_back),
         ('settings copies', lambda: json_store.settle()),

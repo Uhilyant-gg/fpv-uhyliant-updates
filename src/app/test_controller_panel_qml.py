@@ -72,6 +72,16 @@ find("controllerRecheck").clicked.emit(); app.processEvents()  # «Переві�
 line = text("controllerStatusLine") + " " + text("controllerStatusText")
 assert line.startswith("Пульт: потрібна увага видно лише 4 канали") and "поставте наш скрипт" in line, line
 assert panel.property("radioName") == "EdgeTX Radio"
+# The radio itself is on USB too and has a problem of its own: it is told, the gamepad does not hide it.
+radio.diagnosis = lambda: {"stage": "silent", "port": "COM19"}
+actions.setWatching(True); actions.poll(); app.processEvents()
+assert text("controllerStatusText") == "Працює лише джойстик, ним дроном не керують.", text("controllerStatusText")
+told = text("controllerStepText_data")
+assert "якщо це пульт" in told.lower() and "ще не налаштований" in told and "LUA" in told, told
+assert find("controllerInstructions").property("visible"), "the way to the steps"
+assert not find("controllerSummary").property("visible"), "no «Пульт підключено» of the gamepad over it"
+del radio.diagnosis
+actions.poll(); actions.setWatching(False); app.processEvents()
 assert "EdgeTX Radio" in text("controllerSummary")
 assert "Налаштуйте" in text("controllerSummary")
 find("controllerMore").setProperty("open", True); app.processEvents()
@@ -266,6 +276,14 @@ assert find("controllerFcMode").property("value") == "Канал 6 · HORIZON", 
 agent._state_look(); app.processEvents()
 assert text("agentState") == "польотник не знайдено на порту камери", text("agentState")
 assert text("controllerStepText_drone") == "польотник не знайдено на порту камери", text("controllerStepText_drone")
+# A second radio or a flight controller on USB: which one is read is said, beside whatever else is wrong.
+actions._source.diagnosis = lambda: {"stage": "ok", "port": "COM3", "others": ["COM11"]}
+actions.setWatching(True); actions.poll(); app.processEvents()
+assert "Пульт читаю з COM3. На COM11 ще один пристрій" in text("controllerStatusText"), text("controllerStatusText")
+actions._source.diagnosis = lambda: {"stage": "ok", "port": "COM3"}
+actions.poll(); app.processEvents()
+assert "COM11" not in text("controllerStatusText")
+actions.setWatching(False)
 if os.environ.get("PULT_SHOT"):
     from PySide6.QtQuick import QQuickWindow
     shot = QQuickWindow(); shot.resize(640, 1000); shot.setColor("#121a23")

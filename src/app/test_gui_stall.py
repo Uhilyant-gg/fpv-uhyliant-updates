@@ -1,4 +1,5 @@
 import threading
+import time
 
 import gui_stall
 
@@ -194,3 +195,39 @@ def test_a_stall_without_the_pcs_figures_is_still_told():
 def test_the_pcs_figures_are_real():
     pc = gui_stall._pc_load()
     assert 0 <= pc["busy"] <= pc["total"] and pc["freeMb"] > 0 and 0 < pc["memPct"] <= 100
+
+
+def _one_stall(do):
+    """A stall of the real clocks: what the screen's thread did between two beats, looked at from another thread."""
+    seen = []
+    watch = gui_stall.StallWatch(on_stall=seen.append, thread_cpu=dict, pc=dict, input_ago=lambda: 40)
+    stop = threading.Event()
+
+    def look():
+        while not stop.wait(0.02):
+            watch.check()
+
+    looker = threading.Thread(target=look, daemon=True)
+    time.sleep(0.1)
+    watch.beat()
+    looker.start()
+    do()
+    watch.beat()
+    stop.set()
+    looker.join(2)
+    return seen[0]
+
+
+def test_a_stall_just_over_the_limit_says_whether_the_screen_worked_or_waited():
+    """Fault K of trial 2.1.54-rc4: 0.30 and 0.31 s, `busy` empty, and nobody could say which of the two it was."""
+
+    def work():
+        end = time.thread_time() + 0.31
+        while time.thread_time() < end:
+            pass
+
+    worked, waited = _one_stall(work), _one_stall(lambda: time.sleep(0.33))
+    assert worked["screenCpuMs"] >= 280
+    assert waited["screenCpuMs"] <= 100
+    assert worked["inputAgoMs"] == 40
+    assert "сам працював" in gui_stall.summary(waited)
