@@ -1,0 +1,343 @@
+{
+ "note": "What the Worker of station 2.1.53 (v2.1.53) stored, made-up data only: written by its own routes (test_old_storage_worker.mjs)",
+ "at": 1797768000000,
+ "sessions": {
+  "owner": "a263c4f2b40bc00215af8bb7737c8713.ba981d629d3db0e3256ba87482be8c47ac61f78ab7ef0d8258a4e752eba79e12",
+  "pilot": "fbb56866ca4d3b09480295c3c9564203.81d569fb513a71e15a8e57964366515ed2dfcbb765fda56f82695a10a9392c04"
+ },
+ "groups": {
+  "Альфа": "614b82c525f6525c721dd64d07547288",
+  "Бета": "bf0cd26a68b43b170871b5d7638473a6"
+ },
+ "objects": [
+  [
+   "ACCOUNT",
+   "a263c4f2b40bc00215af8bb7737c8713",
+   {
+    "a": {
+     "email": "owner@example.com",
+     "version": 1,
+     "sessions": [
+      {
+       "th": "29d86d04ad02d92801fa96a8602e6b535ce94952f58408b78a392e0540e9adc1",
+       "until": 1813320000
+      }
+     ],
+     "salt": "11111111111111111111111111111111",
+     "serverSalt": "854c4a3ccce4b8e6bb473f582ec22fc6",
+     "auth": "38a605883f565eb03840dc758e078956df412d9d808869f78f2cc68ac031b597"
+    },
+    "data": "{\"v\":1,\"items\":{\"device:cam-one\":{\"at\":100,\"v\":{\"name\":\"Камера один\"}}}}"
+   }
+  ],
+  [
+   "ACCOUNT",
+   "fbb56866ca4d3b09480295c3c9564203",
+   {
+    "a": {
+     "email": "pilot@example.com",
+     "version": 0,
+     "sessions": [
+      {
+       "th": "06a2badb8c8864363d2eedb255f3e5b6e0f93ada623dc98d1c7f66ca33e51781",
+       "until": 1813320000
+      }
+     ],
+     "salt": "22222222222222222222222222222222",
+     "serverSalt": "c68eb3ef6fec8aae15b70fd922a4904c",
+     "auth": "d4737001d5e745dcaff35111479fc379cd9b9c03b4ba3c93941f91fdaf5e3c64"
+    }
+   }
+  ],
+  [
+   "GROUPS",
+   "a:a263c4f2b40bc00215af8bb7737c8713",
+   {
+    "cameras": [
+     "57168bb8a67fcf249bb1041960d4b076a53e88cc4cd1d4a003de8906888d125a",
+     "4badf9aaef6cb5b95fe9d5e6a470a3d462c6503bad627efcdad7df6321cecd09"
+    ],
+    "groups": [
+     "614b82c525f6525c721dd64d07547288",
+     "bf0cd26a68b43b170871b5d7638473a6"
+    ]
+   }
+  ],
+  [
+   "GROUPS",
+   "i:8240303b59afe8d28ab1877e0f301c1114326166c35370bcbc7c7a9330aaf643",
+   {
+    "i": "614b82c525f6525c721dd64d07547288"
+   }
+  ],
+  [
+   "GROUPS",
+   "g:614b82c525f6525c721dd64d07547288",
+   {
+    "g": {
+     "id": "614b82c525f6525c721dd64d07547288",
+     "name": "Альфа",
+     "version": 6,
+     "created": 1797768000,
+     "members": {
+      "a263c4f2b40bc00215af8bb7737c8713": {
+       "email": "owner@example.com",
+       "callsign": "Сокіл",
+       "role": "owner",
+       "since": 1797768000,
+       "stations": {
+        "de5eb0a78e": {
+         "wgKey": "CwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCwsLCws=",
+         "name": "ПК 11",
+         "wgAddress": "",
+         "at": 1797768000
+        }
+       }
+      },
+      "fbb56866ca4d3b09480295c3c9564203": {
+       "email": "pilot@example.com",
+       "callsign": "Грім",
+       "role": "pilot",
+       "since": 1797768000,
+       "stations": {
+        "7aaa3c3414": {
+         "wgKey": "DAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw=",
+         "name": "ПК 12",
+         "wgAddress": "",
+         "at": 1797768000
+        }
+       }
+      }
+     },
+     "requests": {},
+     "code": "UH-FJXN-6RNW-26AA",
+     "codeAt": 1797768000,
+     "codeUses": 0,
+     "cameras": {
+      "57168bb8a67fcf249bb1041960d4b076a53e88cc4cd1d4a003de8906888d125a": {
+       "owner": "a263c4f2b40bc00215af8bb7737c8713",
+       "name": "Дрон",
+       "at": 1797768000
+      }
+     },
+     "hub": {
+      "account": "a263c4f2b40bc00215af8bb7737c8713",
+      "node": "46f4b76e30",
+      "key": "Dw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8PDw8=",
+      "endpoints": [
+       "1.2.3.4:51847"
+      ],
+      "applied": 0
+     },
+     "service": "",
+     "passwordGen": 1,
+     "removed": [],
+     "log": [
+      {
+       "at": 1797768000,
+       "who": "a263c4f2b40bc00215af8bb7737c8713",
+       "what": "create",
+       "whom": ""
+      },
+      {
+       "at": 1797768000,
+       "who": "a263c4f2b40bc00215af8bb7737c8713",
+       "what": "hub",
+       "whom": ""
+      },
+      {
+       "at": 1797768000,
+       "who": "fbb56866ca4d3b09480295c3c9564203",
+       "what": "request",
+       "whom": ""
+      },
+      {
+       "at": 1797768000,
+       "who": "a263c4f2b40bc00215af8bb7737c8713",
+       "what": "decide",
+       "whom": "fbb56866ca4d3b09480295c3c9564203"
+      },
+      {
+       "at": 1797768000,
+       "who": "a263c4f2b40bc00215af8bb7737c8713",
+       "what": "station",
+       "whom": "de5eb0a78e"
+      },
+      {
+       "at": 1797768000,
+       "who": "a263c4f2b40bc00215af8bb7737c8713",
+       "what": "camera",
+       "whom": ""
+      }
+     ]
+    }
+   }
+  ],
+  [
+   "GROUPS",
+   "a:fbb56866ca4d3b09480295c3c9564203",
+   {
+    "groups": [
+     "614b82c525f6525c721dd64d07547288",
+     "bf0cd26a68b43b170871b5d7638473a6"
+    ]
+   }
+  ],
+  [
+   "GROUPS",
+   "c:57168bb8a67fcf249bb1041960d4b076a53e88cc4cd1d4a003de8906888d125a",
+   {
+    "c": {
+     "account": "a263c4f2b40bc00215af8bb7737c8713",
+     "group": "614b82c525f6525c721dd64d07547288",
+     "id": "57168bb8a67fcf249bb1041960d4b076a53e88cc4cd1d4a003de8906888d125a",
+     "keys": [
+      "57168bb8a67fcf249bb1041960d4b076a53e88cc4cd1d4a003de8906888d125a"
+     ]
+    }
+   }
+  ],
+  [
+   "GROUPS",
+   "i:7a1acf120c6973f70e15b61e9107eca6755e1d256d89621b0f00a4f8f6f3d147",
+   {
+    "i": "bf0cd26a68b43b170871b5d7638473a6"
+   }
+  ],
+  [
+   "GROUPS",
+   "g:bf0cd26a68b43b170871b5d7638473a6",
+   {
+    "g": {
+     "id": "bf0cd26a68b43b170871b5d7638473a6",
+     "name": "Бета",
+     "version": 8,
+     "created": 1797768000,
+     "members": {
+      "a263c4f2b40bc00215af8bb7737c8713": {
+       "email": "owner@example.com",
+       "callsign": "Сокіл",
+       "role": "owner",
+       "since": 1797768000,
+       "stations": {
+        "2252a71d34": {
+         "wgKey": "FRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRU=",
+         "name": "ПК 21",
+         "wgAddress": "",
+         "at": 1797768000
+        }
+       }
+      },
+      "fbb56866ca4d3b09480295c3c9564203": {
+       "email": "pilot@example.com",
+       "callsign": "Грім",
+       "role": "pilot",
+       "since": 1797768000,
+       "stations": {
+        "8a18217f57": {
+         "wgKey": "FhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhY=",
+         "name": "ПК 22",
+         "wgAddress": "",
+         "at": 1797768000
+        }
+       }
+      }
+     },
+     "requests": {},
+     "code": "UH-2SHT-PS7Z-T3ND",
+     "codeAt": 1797768000,
+     "codeUses": 0,
+     "cameras": {
+      "4badf9aaef6cb5b95fe9d5e6a470a3d462c6503bad627efcdad7df6321cecd09": {
+       "owner": "a263c4f2b40bc00215af8bb7737c8713",
+       "name": "Дрон",
+       "at": 1797768000
+      }
+     },
+     "hub": {
+      "account": "a263c4f2b40bc00215af8bb7737c8713",
+      "node": "9eafa620ed",
+      "key": "GRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRk=",
+      "endpoints": [
+       "1.2.3.4:51847"
+      ],
+      "applied": 0
+     },
+     "service": "",
+     "passwordGen": 2,
+     "removed": [
+      {
+       "node": "d2d42109f5",
+       "account": "a263c4f2b40bc00215af8bb7737c8713",
+       "at": 1797768000
+      }
+     ],
+     "log": [
+      {
+       "at": 1797768000,
+       "who": "a263c4f2b40bc00215af8bb7737c8713",
+       "what": "create",
+       "whom": ""
+      },
+      {
+       "at": 1797768000,
+       "who": "a263c4f2b40bc00215af8bb7737c8713",
+       "what": "hub",
+       "whom": ""
+      },
+      {
+       "at": 1797768000,
+       "who": "fbb56866ca4d3b09480295c3c9564203",
+       "what": "request",
+       "whom": ""
+      },
+      {
+       "at": 1797768000,
+       "who": "a263c4f2b40bc00215af8bb7737c8713",
+       "what": "decide",
+       "whom": "fbb56866ca4d3b09480295c3c9564203"
+      },
+      {
+       "at": 1797768000,
+       "who": "a263c4f2b40bc00215af8bb7737c8713",
+       "what": "station",
+       "whom": "2252a71d34"
+      },
+      {
+       "at": 1797768000,
+       "who": "a263c4f2b40bc00215af8bb7737c8713",
+       "what": "camera",
+       "whom": ""
+      },
+      {
+       "at": 1797768000,
+       "who": "a263c4f2b40bc00215af8bb7737c8713",
+       "what": "station",
+       "whom": "d2d42109f5"
+      },
+      {
+       "at": 1797768000,
+       "who": "a263c4f2b40bc00215af8bb7737c8713",
+       "what": "unstation",
+       "whom": ""
+      }
+     ]
+    }
+   }
+  ],
+  [
+   "GROUPS",
+   "c:4badf9aaef6cb5b95fe9d5e6a470a3d462c6503bad627efcdad7df6321cecd09",
+   {
+    "c": {
+     "account": "a263c4f2b40bc00215af8bb7737c8713",
+     "group": "bf0cd26a68b43b170871b5d7638473a6",
+     "id": "4badf9aaef6cb5b95fe9d5e6a470a3d462c6503bad627efcdad7df6321cecd09",
+     "keys": [
+      "4badf9aaef6cb5b95fe9d5e6a470a3d462c6503bad627efcdad7df6321cecd09"
+     ]
+    }
+   }
+  ]
+ ]
+}
