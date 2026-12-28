@@ -543,7 +543,12 @@ FOUND:
 - H. Actions kept from the old radio act on the new one: channel 9 (here switch SE, «MODES») starts the target action.
 - I. An ARM shorter than a second can be missing from `events.jsonl` (13:28:17); `recorder.jsonl.gz` has it.
 - J. Lost video packets for single seconds, 3–14 % (13:11, 13:13, 13:21, 13:24), no visible freeze, the PC not loaded then. Cause open.
-- K. Two stops of 0.3 s in the first 7 s of the second flight. Cause open.
+- K. Two stops (0.31 and 0.30 s, 2 s apart) in the first 7 s of the second flight. What stood: the screen's thread, inside Qt or Windows, not in our Python;
+  decoding and the controls went on. Cause NOT proven: not repeated by two flights in one run with the virtual camera and camera 2, nor in the other recorded
+  flights. No sign of: Python held, garbage collection, a full PC, paging. Excluded: a press on a native window's title buttons (it does stop the thread while held, but no
+  separate window was open). The recording could not say whether the thread worked or waited (`busy` starts only at 300 ms). Now each stop has `screenCpuMs`
+  and `inputAgoMs` (`gui_stall.py`). Next trial: open the second flight without closing the station, once touching nothing for 10 s and once clicking as
+  usual, then read `gui-stall`: time near the length = drawing or QML, near zero = Windows or the graphics driver; `inputAgoMs` under the length = a click.
 - `tools/test_day/failsafe.py` named an arming flag wrongly: this controller is a custom Betaflight 4.5.4 («SyneVyr», 27 flags instead of 26). Bit 26 is the ARM
   switch; bit 25 is always set while disarmed, unknown, and does NOT keep the motors from starting. Never count on it.
 - SC in the middle = the controller gets 1500 on channel 6 and ANGLE (1700–2100) is off. To be decided before the flight.
