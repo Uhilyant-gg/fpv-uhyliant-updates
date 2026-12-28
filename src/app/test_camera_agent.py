@@ -427,8 +427,11 @@ def test_a_long_hold_goes_past_ten_seconds_with_the_last_sticks_and_new_ones_end
         assert frames and all(f[:4] == [1600, 1700, 1300, 1450] for f in frames)
         assert status(sock, addr, 10)["state"] == "hold"
         sock.sendto(ca.build_frame(11, [1200, 1200, 1200, 1200], KEY), addr)
-        fresh = lambda: msp_frames(out.read_bytes())[-1][:4] == [1200, 1200, 1200, 1200]  # noqa: E731
-        assert wait_until(fresh), "the station is back: its fresh sticks"
+        assert status(sock, addr, 12)["state"] == "active"  # answered after them: the agent has the new sticks
+        size = out.stat().st_size - out.stat().st_size % 14
+        wait_until(lambda: len(msp_frames(out.read_bytes()[size:])) >= 10)
+        frames = msp_frames(out.read_bytes()[size:])
+        assert len(frames) >= 10 and all(f[:4] == [1200] * 4 for f in frames[1:]), "at once: its fresh sticks"
     finally:
         proc.kill()
 

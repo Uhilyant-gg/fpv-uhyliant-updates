@@ -123,7 +123,7 @@ class Real:
         half = self.keys / f"{ident}.tmp"
         half.write_text(f"id={ident}\nkey={key.hex()}\nname={name}\n", encoding="utf-8")
         os.replace(half, self.keys / ident)
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + ANSWER_S  # it looks once a second
         while (self.keys / ident).exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         assert self.proc.poll() is None, f"the agent ended by itself with {self.proc.returncode}"

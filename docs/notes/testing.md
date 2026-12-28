@@ -134,7 +134,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   QObject's method, ~QObject runs in the finishing thread. On CI's own versions (3.11.18, PySide6 6.8.3; run 52379530005) a small
   script stood still 12 times of 12 with the stacks of both logs, 0 of 12 when the main thread lets the target go; with 3.14 / 6.10
   it does not hang, so do not look for it on this PC. That those two runs were this very lock is concluded from the stacks. conftest
-  now keeps what every thread ran and lets it go on the main thread after the test (test_thread_targets.py). It hides such a fault of the station too: a test about
+  now keeps what every `threading.Thread` ran (not `_thread.start_new_thread`) and lets it go on the main thread after the test (test_thread_targets.py). It hides such a fault of the station too: a test about
   where the station's own object dies takes the fixture `threads_let_go_themselves`.
   TIMES that were the machine's, not the code's: agent tests (agent_start, agent_take, control_handover, camera_agent) gave a real
   process 0.5-1 s to answer; an answer now has 5 s (udp_ports.ANSWER_S) and a silence is waited out on purpose (`assert_silent`).
