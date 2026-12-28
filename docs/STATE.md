@@ -47,6 +47,8 @@ Before any flight, all open:
 
 ## Open work and its conditions
 
+- The daily encrypted copy of the cloud (#892) is on since 2026-12-28, with the Worker of 2.1.53; the owner's `try` matched 10 of 10. BEFORE the release of 2.1.54
+  look once that a run by schedule (02:17 UTC, first on 2026-12-29) was green. Not checked: a restore into a real cloud; where the owner keeps the key file.
 - Defender may take the release away too: the programs are not signed, the cloud's guess can change any day. Before publishing scan the release on a PC.
   Blocked again = never got round: the file goes to Microsoft as a false detection, only with the owner's «так». A paid signature: later.
   The installer's new version lines (#1004) are first compiled in the release build.
@@ -71,9 +73,7 @@ Before any flight, all open:
 - The radio, one at a time: always «USB Serial» without asking (recommended no); steering through the plain joystick mode (recommended: keep refusing).
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private
   e-mail. (Done 2026-12-25: nobody can bypass the ruleset of `main`, only `verify` is required, the Copilot review is off.)
-- BEFORE the release of 2.1.54 (agreed 2026-12-28): the daily encrypted copy of the cloud (#892), switched on by the owner alone (`node backup_setup.mjs`,
-  steps in `tools/meet_worker/README_UA.md`). Not done yet; then check that a copy exists and that `try` was run on it.
-- Optional: the TURN key (a spare way only), same file.
+- Optional: the TURN key (a spare way only), `tools/meet_worker/README_UA.md`.
 
 ## Decided, not to be asked again
 
