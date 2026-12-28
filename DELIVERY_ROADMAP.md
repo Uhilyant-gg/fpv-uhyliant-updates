@@ -28,7 +28,7 @@ A step starts when the one before it is done; code of a later step may be writte
    to 2.1.53 tried; Defender's scan of the built files. The release deploys the new Worker; the group's server PC is updated FIRST.
 5. **Two PCs, part 2**, right after the release: direct tunnels, access taken away. Not before it: a trial cannot use the first PC's tunnel (it
    belongs to the installed station) and the new Worker is needed. A serious fault = an urgent repair, or back by `tools/meet_worker/README_UA.md`.
-6. **2.1.55** at home: «Супровід об’єкта» (#987), the small faults left from rc1 (2–5, 9, 11), what part 2 found. A short check of what changed.
+6. **2.1.55** at home: «Супровід об’єкта» (#987), the small faults left from rc1 (4: camera 2's share; 5, 9, 11), what part 2 found. A short check of what changed.
 7. **The second drone** (ArduPilot + StabX) at home: found, set up, video, controls, telemetry, what StabX reports. Finds of it = repaired before step 8.
 8. **Starlink on the ground**, no propellers: finding each other, delay, losses, return after an outage and an antenna restart, what the controller does
    when Starlink goes away with motors on, the tunnels. The link is recorded (#968).
