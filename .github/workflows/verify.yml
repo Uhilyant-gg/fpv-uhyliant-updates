@@ -146,8 +146,8 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}/tools/ci
       UH_SHARD: ${{ matrix.shard }}/3
       UH_SHARD_LABEL: linux ${{ matrix.shard }}/3
-      # What shard 1 does beside its tests, measured in five runs of 2026-12-28: 195-278 s, the median 270.
-      UH_SHARD_OWN_S: '270,0,0'
+      # What shard 1 does beside its tests, measured in 24 runs up to 2026-12-28: 191-309 s, the median 236.
+      UH_SHARD_OWN_S: '236,0,0'
       UH_RERUN_LOG: ${{ github.workspace }}/.ci-reruns.txt
       UH_DURATIONS_OUT: ${{ github.workspace }}/ci-durations.json
     steps:

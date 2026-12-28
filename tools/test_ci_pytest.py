@@ -110,12 +110,20 @@ def test_two_folders_of_one_job_share_one_plan(tmp_path):
     for i in (1, 2, 3):
         for folder in ("src/app", "tools"):
             code, passed = _run(tmp_path / folder, f"{i}/3", env_extra=env)
-            assert code in (0, 5), "5: no test of this folder is this shard's"
+            assert code == 0, "a folder without files for this shard is no error"
             ran.setdefault(i, []).extend(f"{folder}/{x.split('::')[0]}" for x in passed)
     assert sorted(sum(ran.values(), [])) == sorted([*short, "src/app/test_long.py"]), "each once, none lost"
     # A file that is gone from the disk (500 s) takes nobody's place; the long one stays alone, shard 1's own steps count.
     assert ran[2] == ["src/app/test_long.py"]
     assert (len(ran[1]), len(ran[3])) == (5, 7), ran
+
+
+def test_a_shard_without_files_is_green_and_a_folder_without_tests_is_red(tmp_path):
+    (tmp_path / "test_one.py").write_text("def test_it(): pass\n")
+    runs = [_run(tmp_path, f"{i}/3") for i in (1, 2, 3)]
+    assert [code for code, _ in runs] == [0, 0, 0] and [len(passed) for _, passed in runs].count(1) == 1
+    (tmp_path / "test_one.py").unlink()
+    assert _run(tmp_path, "1/3")[0] == 5, "nothing collected at all: an error, never a quiet green"
 
 
 def test_a_flaky_test_is_rerun_once_and_reported(tmp_path):

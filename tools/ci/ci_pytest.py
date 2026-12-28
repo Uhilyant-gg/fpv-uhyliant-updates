@@ -8,7 +8,7 @@ Loaded by the workflows only (``PYTHONPATH=<repo>/tools/ci python -m pytest -p c
   lands in exactly one shard: the shards together run every test the unsharded run would.
   The split is made over ALL files of the table, whichever folder this run is about: src/app and tools run one after the
   other in the same job, and split apart each looked even while their sums were not.
-* ``UH_SHARD_OWN_S=270,0,0``: the seconds every shard spends beside its tests (one number a shard, the same text in all of
+* ``UH_SHARD_OWN_S=236,0,0``: the seconds every shard spends beside its tests (one number a shard, the same text in all of
   them): a shard with steps of its own gets fewer files.
 * ``UH_RERUN_LOG=path``: a test marked ``@pytest.mark.flaky(reruns=1)`` (pytest-rerunfailures) that failed once and was
   run again is written there, one line each; the workflow puts the lines into the job summary and a warning, so a
@@ -26,6 +26,8 @@ import statistics
 import sys
 from collections import defaultdict
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 DURATIONS = Path(__file__).with_name("test_durations.json")
@@ -50,7 +52,7 @@ def parse_shard(text: str | None):
 
 
 def parse_own(text: str | None, shards: int) -> list[float]:
-    """``"270,0,0"`` -> what each shard is loaded with before the first file; empty -> nothing. A wrong text is an error."""
+    """``"236,0,0"`` -> what each shard is loaded with before the first file; empty -> nothing. A wrong text is an error."""
     if not text:
         return [0.0] * shards
     try:
@@ -58,7 +60,7 @@ def parse_own(text: str | None, shards: int) -> list[float]:
     except ValueError:
         own = []
     if len(own) != shards or not all(math.isfinite(x) and x >= 0 for x in own):
-        raise ValueError(f"UH_SHARD_OWN_S must be {shards} numbers of seconds like 270,0,0, not {text!r}")
+        raise ValueError(f"UH_SHARD_OWN_S must be {shards} numbers of seconds like 236,0,0, not {text!r}")
     return own
 
 
@@ -107,6 +109,7 @@ def pytest_collection_modifyitems(config, items):
     items[:] = keep
     mine = sorted({_file_of(item) for item in keep})
     config._uh_shard_files = mine  # noqa: SLF001 - our own note for the summary line
+    config._uh_all_elsewhere = bool(drop) and not keep  # noqa: SLF001
 
 
 _seconds: dict[str, float] = defaultdict(float)
@@ -130,7 +133,11 @@ def pytest_terminal_summary(terminalreporter, config):
             terminalreporter.write_line(f"RERUN {nodeid}")
 
 
-def pytest_sessionfinish(session):
+def pytest_sessionfinish(session, exitstatus):
+    if exitstatus == pytest.ExitCode.NO_TESTS_COLLECTED and getattr(session.config, "_uh_all_elsewhere", False):
+        session.exitstatus = (
+            pytest.ExitCode.OK
+        )  # this folder's files are all in the other shards; an empty folder stays red
     log = os.environ.get("UH_RERUN_LOG")
     if log and _reruns:
         with open(log, "a", encoding="utf-8") as out:
