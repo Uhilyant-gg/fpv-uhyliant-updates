@@ -71,10 +71,13 @@ Before any flight, all open:
 - The radio, one at a time: always «USB Serial» without asking (recommended no); steering through the plain joystick mode (recommended: keep refusing).
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private
   e-mail. (Done 2026-12-25: nobody can bypass the ruleset of `main`, only `verify` is required, the Copilot review is off.)
-- Optional: the TURN key (a spare way only), the daily encrypted copy of the cloud (#892; better on before the release of 2.1.54), both in `tools/meet_worker/README_UA.md`.
+- BEFORE the release of 2.1.54 (agreed 2026-12-28): the daily encrypted copy of the cloud (#892), switched on by the owner alone (`node backup_setup.mjs`,
+  steps in `tools/meet_worker/README_UA.md`). Not done yet; then check that a copy exists and that `try` was run on it.
+- Optional: the TURN key (a spare way only), same file.
 
 ## Decided, not to be asked again
 
+- «Супровід об’єкта» (#987) stays in 2.1.55, not moved behind the first flight (2026-12-28).
 - Steering only from the flight screen; no separate control process; «Вийти» stops the commands at once; «Тримати» up to 600 s without
   warnings (2026-12-24/25).
 - A controller that would not notice a lost link = a warning only, never a block.

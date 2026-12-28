@@ -658,7 +658,8 @@ ASK THE NEXT DRONE CHECK, new since rc4 (all in the local network first, then th
   (simulated: those pictures of camera 2 are squeezed into a flash, worse than before; confirmed = repair in 2.1.55). Leftovers: `video-recording.md`.
 - #1021: temperature, processor, Starlink, heading and position after a return through the tunnel; how soon the picture is back; no false «Дрон не слухає пульт».
 - #1024, #1026: frame names, only by tests so far. Camera 2 with a doubled first packet and a stalled thread may be one frame off until its stream restarts.
-- #1010: the counters of lost video on a flight on the bench through the tunnel (J). The current sensor and flag 25: below.
+- #1010: the counters of lost video on a flight on the bench through the tunnel (J). The current sensor: below.
+- NOT in this check (owner, 2026-12-28): arming flag 25 over USB and the mode of the switch SC; both stay before the first flight, as in the roadmap.
 - #1008, #1016, #1023, the radio: the ten points in `control-fc.md`, first on a radio that is not flown or on a test card.
 
 CI, main red on 2026-12-28 (first full Windows run after #1008, #1012, #1014, #1016): only `test_a_stall_just_over_the_limit_…`, a fault of the test, not of the
