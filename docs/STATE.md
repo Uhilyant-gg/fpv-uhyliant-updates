@@ -28,9 +28,10 @@ session and by whoever finishes something named here.
    Since rc4, in main, none of it on real hardware yet: the radio's first package (swapped sticks told #1007; ARM in words, a new radio, the script
    #1008, #1016), short ARM in the journal (#1009), counters of lost video (#1010), what a stopped screen did (#1011), the crash of rc4 on the slow
    second PC (#1014), the second PC joins the group and says the real reason (#1012), the cloud from 2.1.53 to 2.1.54 and back (#1013).
-   Left of step 1: the group change (opens after sign-in, a known camera is not «new», repeated writes to the cloud, the way back to 2.1.53) and the radio's
-   settings written by the station, both in work → the old radio's actions on a new one (H); faults 1, 7, 8, 10 of rc1, in work;
-   fw#98 (checked, ready: the agent of main, rc2 passed on the camera) merged when no repair of step 1 touches the agent, then the pin.
+   Then: the group opens after the first sign-in, a known camera is not «new», no repeated writes to the older cloud (#1019, #1022); faults 1, 7, 8, 10 of rc1 (#1021); the station
+   writes the radio's settings itself (#1023); the flight controller's receiver kept awake is in the firmware's main (fw#98).
+   Left of step 1: the switches' actions belong to the radio they were given on (H, #1025); the wheel in «Обладнання» and camera 2's file (#1020);
+   the frame named before the decoder has it (#1024, #1026).
 2. A new trial 2.1.54-rcN on the drone at home. 3. Two PCs, part 1. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
    taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
    8. Starlink on the ground. 9. New «Авто». 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
@@ -49,8 +50,8 @@ Before any flight, all open:
 - Defender may take the release away too: the programs are not signed, the cloud's guess can change any day. Before publishing scan the release on a PC.
   Blocked again = never got round: the file goes to Microsoft as a false detection, only with the owner's «так». A paid signature: later.
   The installer's new version lines (#1004) are first compiled in the release build.
-- Going back from 2.1.54 to 2.1.53 leaves a PC without WireGuard once the newer station has set the tunnel up there (`docs/notes/groups-accounts.md`, first
-  entry). Until it is repaired: «Налаштувати WireGuard» is not pressed in a trial on PC 1.
+- The way back from 2.1.54 to 2.1.53 keeps WireGuard (#1019): run 2.1.54 over a minute after connecting first. Not tried with 2.1.53's real setup
+  yet. In a trial on PC 1 «Налаштувати WireGuard» is still not pressed: the installed station would lose the group network.
 - Tunnels: in main, no real camera, second PC or real cloud yet. Groups have no roles: an owner and members; the camera drops a removed
   person by the cloud's list. With the release the Worker is deployed too, and the group's server PC is updated FIRST: a station of 2.1.53 cannot
   read its group from then on. Each PC asks for one Windows «Так».
