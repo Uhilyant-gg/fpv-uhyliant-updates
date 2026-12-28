@@ -18,6 +18,7 @@ class ArmedChange(NamedTuple):
     at: float  # time.monotonic of the answer that brought it
     armed: bool | None  # None: another controller from here on, nothing is known of it yet
     before: float | None  # when the state before it was last confirmed; None = this is the controller's first word
+    again: bool = False  # «on» as before, said after a silence: no new ARM
 
 
 class ArmedChanges:
@@ -32,7 +33,7 @@ class ArmedChanges:
         in it nobody knows, and the length of that ARM is not exact any more."""
         with self._lock:
             if armed != self.last or (armed and at - self._seen > FRESH_S):
-                self._changes.append(ArmedChange(at, armed, self._seen))
+                self._changes.append(ArmedChange(at, armed, self._seen, armed == self.last))
                 self.last = armed
             self._seen = at
 

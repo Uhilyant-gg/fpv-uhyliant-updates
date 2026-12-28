@@ -316,3 +316,21 @@ def test_the_journal_window_shows_arms_in_their_order_and_each_of_them():
     assert [row["time"] for row in rows] == ["10:00:02", "10:00:03"]
     assert rows[0]["text"].count("увімкнено") == 2 and rows[0]["text"].count("вимкнено") == 2
     assert [e["t"] for e in fl.in_time(written)] == [2.0, 2.3, 2.5, 2.8, 2.9]
+
+
+@pytest.mark.parametrize(
+    ("last_word", "text"),
+    [(True, "Мотори вже були увімкнені"), (False, "Мотори увімкнено")],
+)
+def test_a_flight_opened_in_a_silence_tells_an_old_arm_from_a_new_one(tmp_path, last_word, text):
+    f = Flight(tmp_path)
+    f.say(-10, last_word)
+    f.open()
+    f.look(1)
+    f.say(2.0, True)
+    f.look(3)
+    assert armed_events(f.rt) == [(2.0, text)]
+    f.say(3.5, True)
+    f.say(4.0, False)
+    f.look(5)
+    assert armed_events(f.rt)[1:] == [(4.0, "Мотори вимкнено (були увімкнені щонайменше 2,0 с)")]

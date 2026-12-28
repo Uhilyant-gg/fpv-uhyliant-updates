@@ -355,7 +355,7 @@ class FlightLog:
             self._write_armed(ArmedChange(now, last, None))
 
     def _write_armed(self, change: ArmedChange):
-        at, armed, before = change
+        at, armed, before, again = change
         was, self._armed = self._armed, armed
         if armed is None:
             return
@@ -366,7 +366,7 @@ class FlightLog:
         if armed:
             self.was_armed = True
             self._armed_at, self._armed_at_least, self._armed_silence = at, unsure, False
-            first = was is None and before is None
+            first = was is None and (before is None or again)
             self.event("Мотори вже були увімкнені" if first else "Мотори увімкнено", "armed", at=at)
         elif was:
             seconds = max(0.0, at - self._armed_at)
