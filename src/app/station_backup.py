@@ -27,9 +27,10 @@ PERSONAL_FILES = (
     'osd-presets.json',
     'extra-windows.json',
     'controller-profiles.json',
-    'controller-actions.json',
+    'controller-radios.json',
     'map-marks.json',
 )
+RETIRED_FILES = ('controller-actions.json',)  # in copies made before 2.1.54: read over, never put back
 PENDING = 'pending-restore'
 MAX_FILE = 4 * 1024 * 1024
 KDF = 'scrypt'
@@ -148,8 +149,9 @@ def _valid_files(value):
     out = {}
     for group, names in (('server', SERVER_FILES), ('personal', PERSONAL_FILES)):
         part = value.get(group) or {}
-        if not isinstance(part, dict) or set(part) - set(names):
+        if not isinstance(part, dict) or set(part) - set(names) - set(RETIRED_FILES):
             raise ValueError('invalid files')
+        part = {n: v for n, v in part.items() if n not in RETIRED_FILES}
         if any(len(_json(v)) > MAX_FILE for v in part.values()):
             raise ValueError('file too large')
         if not all(_valid_file(name, v) for name, v in part.items()):

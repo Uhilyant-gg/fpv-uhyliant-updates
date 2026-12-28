@@ -28,7 +28,7 @@ PERSONAL_FILES = (
     'osd-presets.json',
     'extra-windows.json',
     'controller-profiles.json',
-    'controller-actions.json',
+    'controller-radios.json',
     'map-marks.json',
 )
 

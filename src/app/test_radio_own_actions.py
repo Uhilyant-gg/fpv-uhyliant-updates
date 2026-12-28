@@ -4,6 +4,7 @@ the target action assigned on the old one)."""
 import json
 import math
 
+import radio_records
 from controller_actions import NAME_WAIT_S, ControllerActions
 from controller_serial import RadioSerialSource
 from test_controller_serial import Port, frame
@@ -23,7 +24,7 @@ class Radio:
         if not self.there:
             return []
         found = {"vendorId": 0x483, "productId": 0x5740, "name": "R", "via": self.via, "unit": "us"}
-        return [dict(found, channels=list(self.channels), sticks=list(self.sticks), radio=self.name)]
+        return [dict(found, channels=list(self.channels), sticks=self.sticks and list(self.sticks), radio=self.name)]
 
 
 class Bench:
@@ -148,13 +149,13 @@ def test_the_windows_are_told_when_the_reason_comes_and_goes(tmp_path):
 def test_two_radios_without_a_name_do_not_share_the_stick_order(tmp_path):
     b = bench(tmp_path, None)
     b.radio.sticks = [0.0] * 4
-    assert not b.actions.throttleGuessed(), "no radio"
+    assert not b.actions.throttleUnknown(), "no radio"
     b.look()
-    assert b.actions.throttleGuessed()
+    assert b.actions.throttleUnknown()
     move_throttle(b)
-    assert b.actions.throttleChannel() == 0 and not b.actions.throttleGuessed()
+    assert b.actions.throttleChannel() == 0 and not b.actions.throttleUnknown()
     b.plug(None)
-    assert b.actions.throttleChannel() == 2 and b.actions.throttleGuessed()
+    assert b.actions.throttleChannel() == 2 and b.actions.throttleUnknown()
 
 
 def test_a_joystick_starts_nothing(tmp_path):
@@ -168,20 +169,25 @@ def test_a_joystick_starts_nothing(tmp_path):
 
 
 def test_actions_saved_without_a_radio_are_dropped(tmp_path):
-    path = tmp_path / "a.json"
-    path.write_text(
+    path, old = tmp_path / "a.json", tmp_path / "controller-actions.json"
+    old.write_text(
         '{"actions": {"rec": {"channel": 8, "low": 988, "high": 2012}}, "sticks": {"газ": 0}}', encoding="utf-8"
     )
     b = Bench(path, Radio(OLD))
     b.actions.setActive(True)
+    before = old.read_bytes()
     b.look()
     assert "Призначте" in b.actions.message
+    told_once = Bench(path, Radio(OLD))
+    told_once.look()
+    assert told_once.actions.message == ""
     b.flip()
     assert b.done == [] and b.actions.textFor("rec") == "не призначено" and b.actions.sticks["газ"] == 2
     b.assign("rec")
     again = Bench(path, Radio(OLD))
     again.look()
     assert again.actions.message == "" and again.actions.textFor("rec") == "канал 9"
+    assert old.read_bytes() == before, "an older station of the same account still works with it"
 
 
 def move_throttle(b):
@@ -242,6 +248,73 @@ def test_the_file_does_not_grow_without_end(tmp_path):
     assert len(kept) <= 16 and f"pocket {39:016x}" in kept
 
 
+def test_the_file_keeps_its_radios_when_another_one_is_only_plugged_in(tmp_path):
+    b = bench(tmp_path)
+    b.assign("rec")
+    kept = radio_records.load(tmp_path / "a.json")[0]
+    b.plug(NEW)
+    radios, last = radio_records.load(tmp_path / "a.json")
+    assert radios == kept and last == NEW
+
+
+def test_a_record_from_another_pc_is_taken_at_once_also_for_the_radio_plugged_in(tmp_path):
+    path = tmp_path / "a.json"
+    b, elsewhere = bench(tmp_path), Bench(tmp_path / "b.json", Radio(OLD))
+    b.look()
+    elsewhere.assign("rec", 9)
+    assert radio_records.put(path, OLD, radio_records.load(tmp_path / "b.json")[0][OLD])
+    b.look()
+    assert b.actions.textFor("rec") == "канал 10"
+    b.actions.setActive(True)
+    b.look()
+    assert b.done == []
+    b.flip(9)
+    assert b.done
+    radio_records.put(path, NEW, {"actions": {}, "sticks": {"газ": 0}})
+    b.assign("pip", 10)  # begun before the next look: the other record is not lost
+    assert set(radio_records.load(path)[0]) == {OLD, NEW}
+
+
+def test_a_full_disk_does_not_leave_an_action_on_the_arm_switch(tmp_path, monkeypatch):
+    b = bench(tmp_path)
+    b.assign("rec")
+    b.plug(NEW)
+    b.actions.setActive(True)
+    b.actions.noteFcTelemetry({"fcSwitches": [{"channel": SWITCH, "name": "ARM", "kind": "arm", "block": True}]})
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(radio_records, "write_json_atomic", full)
+    b.plug(OLD)
+    b.flip()
+    assert b.done == [] and b.actions.textFor("rec") == "не призначено"
+    b.assign("rec", 9)
+    assert "Не вдалося записати" in b.actions.message
+    b.flip(9)
+    assert b.done, "it works until the restart"
+    monkeypatch.undo()
+    b.assign("pip", 10)
+    assert "Не вдалося" not in b.actions.message
+    assert set(radio_records.load(tmp_path / "a.json")[0][OLD]["actions"]) == {"rec", "pip"}
+
+
+def test_the_throttle_is_not_known_on_an_old_script_nor_right_after_a_swap(tmp_path):
+    b = bench(tmp_path)
+    move_throttle(b)
+    assert b.actions.throttleUnknown() == ""
+    b.radio.there = False
+    b.look()
+    b.radio.there, b.radio.name = True, None
+    b.look(3, 0.01)
+    assert b.actions.throttleChannel() == 0 and "впізнає" in b.actions.throttleUnknown(), "still the old radio's order"
+    b.look(20)
+    assert "порухайте газ" in b.actions.throttleUnknown()
+    b.radio.sticks = None
+    b.look()
+    assert "старий скрипт" in b.actions.throttleUnknown()
+
+
 # -- the name on its way: the script's frame ---------------------------------------------------------------------
 
 
@@ -275,3 +348,10 @@ def test_a_name_that_is_not_ours_is_no_name():
         port.data = named(text) + frame([0] * 16)
         found = source.poll()
         assert found and found[0]["radio"] is None, text
+
+
+def test_a_copy_of_an_older_station_is_still_restored():
+    from station_backup import _valid_files
+
+    old = {"server": {}, "personal": {"controller-actions.json": {"actions": {}}, "map-marks.json": []}}
+    assert _valid_files(old)["personal"] == {"map-marks.json": []}

@@ -20,7 +20,6 @@ PERSONAL = (
     'osd-presets.json',
     'extra-windows.json',
     'controller-profiles.json',
-    'controller-actions.json',
     'map-marks.json',
 )
 GROUP = ('presets.json', 'video-presets.json')

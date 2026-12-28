@@ -950,10 +950,10 @@ def test_no_handover_on_a_guessed_throttle_channel(tmp_path):
         "provider": "MSP",
     }
     b._actions.channels = [1500, 1500, 1400, 1500, 1900, 1300]
-    b._actions.throttleGuessed = lambda: True
+    b._actions.throttleUnknown = lambda: "порухайте газ"
     assert "порухайте газ" in b._ready_to_steer()
     assert b._ready_to_steer(ca.TAKE_KIND) == "", "after 10 s of silence the throttle is not compared at all"
-    b._actions.throttleGuessed = lambda: False
+    b._actions.throttleUnknown = lambda: ""
     assert b._ready_to_steer() == ""
 
 

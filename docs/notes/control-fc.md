@@ -41,7 +41,12 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 - SWITCH ACTIONS BELONG TO ONE RADIO (fault H of 2026-12-28: channel 9 of a new radio started the action of the old one; `controller_actions.py`,
   `radio/uhpult.lua`, `radio_setup.py`; NOT ONE REAL RADIO YET). A radio = its model + a number of 16 hex digits the station writes once beside the script
   (`SCRIPTS/FUNCTIONS/uhpult.id`; a good one is never replaced). The script reads it at its start and says it before every set of channels (frame
-  "UI"). Kept by that name: the actions and the learned stick order (`controller-actions.json`: `last`, `radios`; 16 radios at most).
+  "UI"). Kept by that name: the actions and the learned stick order (`radio_records.py`, `controller-radios.json`: `last`, `radios`; 16 radios at most).
+  * THE ACCOUNT'S OTHER PCS (review of #1025): every radio is a cloud record of its own (`radio:me:<name>`), the later change of ONE radio wins, nobody
+    restarts for it. Plugging a radio in changes nothing in the cloud (`last` stays on the PC). A radio first assigned on a PC that has not synced yet takes
+    the cloud's record if there is one. The older `controller-actions.json` is never written or synced: an older station keeps its own.
+    A group server's own exchange of personal files (`settings_sync`) does not carry it. An older station refuses a copy (.fub) made by this one.
+  * A FULL DISK: the actions work until the restart, «Пульт» says it was not written; the ARM switch is freed before anything is written.
   * Another radio has its own or none, the old one gets its own back. Nothing acts before the radio has said its name. When it comes, its actions are
     compared again with the controller's ARM and mode switches. ARM, throttle and sticks of the flight do not go through this.
   * NO NAME (an older script, a joystick): nothing acts, «Призначити» refuses, «Пульт» says why. An older script: one connection as a drive.
@@ -49,7 +54,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     00000000001B; the model alone would let a second radio of that model act, and the axes are not the script's channels.
   * RECORDS WITHOUT A RADIO (before 2.1.54) are dropped, one line asks to assign again.
   * THE HANDOVER: until this radio's throttle has moved, its channel is only guessed (the usual AETR), so «Прийняти» asks to move it
-    (`throttleGuessed`). Not for «Забрати керування»: there the throttle is not compared.
+    (`throttleUnknown`; an old script without sticks: asks to update it). Not for «Забрати керування»: there the throttle is not compared.
+    LIMIT: a radio whose throttle is on channel 9 or later is never learned (`stick_order.CANDIDATES`), so its «Прийняти» stays refused.
   * CHECKED: the script in LuaJIT with EdgeTX's functions imitated (no file, an empty or cut one, no `io`) through the station's own reader. ONLY READ:
     EdgeTX lists scripts by their extension, so the `.id` file is not offered; `io.read(file, n)`.
   * LIMITS: a card copied whole to a second radio of the same model carries the same number; another model chosen on the same radio is not told apart.

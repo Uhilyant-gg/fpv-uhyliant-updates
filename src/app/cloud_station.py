@@ -4,6 +4,7 @@ Keys of the records:
 - ``account`` — the call sign;
 - ``server:<id>`` — a server of the account and the role in it;
 - ``file:me:<name>`` — the pilot's settings files (OSD, controller, map marks);
+- ``radio:me:<radio>`` — the switch actions and the stick order of one radio, each on its own (radio_records);
 - ``file:<id>:<name>``, ``osd:<id>`` — a server's presets, logo, camera sound and the station's OSD;
 - ``device:<id>:<camera>`` — a camera of a local server with its video streams and addresses;
 - ``secret:…`` — the cameras' passwords, the station's SSH key and flash-mark key (without them another PC cannot
@@ -24,11 +25,13 @@ from pathlib import Path
 
 import app_paths
 import key_history
+import radio_records
 from connection_profiles import ConnectionStore
+from controller_serial import radio_name
 from json_store import write_text_atomic
 from settings_sync import valid_content
 
-PERSONAL = ("osd-presets.json", "controller-profiles.json", "controller-actions.json", "map-marks.json")
+PERSONAL = ("osd-presets.json", "controller-profiles.json", "map-marks.json")
 SERVER = ("presets.json", "video-presets.json", "camera-audio.json", "osd-logo.json")
 # Of a camera's addresses only what a person or the camera's setup chose: the rest is found out again on each PC.
 LINK_KEYS = ("static", "starlink", "pushPort", "pushCodec", "starlinkSource", "staticSource", "ours")
@@ -51,6 +54,7 @@ class StationData:
         self.account, self.devices, self.station = account, devices, station
         self.passwords, self.vault, self._invite = passwords, vault, invite
         self.pc_id = ""  # this PC (cloud_runtime sets it)
+        self._radios = {}  # the radios' records as the last gather() saw them
         # (server_dir(server_id), personal_dir(person_id)); the station's own by default.
         self._folders = folders or (app_paths.account_data, app_paths.personal_data)
 
@@ -119,9 +123,9 @@ class StationData:
         here = [k for k in local if k.startswith(prefix)]
         lost = bool(ui.get("devicesLost")) or (len(known) >= 2 and not here and observable(prefix))
         drop = {k for k in state if k.startswith(prefix)} if lost else set()
-        drop |= {
-            k for k, e in state.items() if k.startswith("file:") and k not in local and e.get("h") and observable(k)
-        }
+        # The radios' records are one file: missing one by one they were only let go (radio_records.MAX_RADIOS).
+        files = ("file:",) if any(k.startswith("radio:") for k in local) else ("file:", "radio:")
+        drop |= {k for k, e in state.items() if k.startswith(files) and k not in local and e.get("h") and observable(k)}
         return {k: v for k, v in state.items() if k not in drop} if drop else state
 
     def settled(self, ui) -> None:
@@ -153,6 +157,9 @@ class StationData:
             text = self._read_whole(personal / name, name)
             if text is not None:
                 local["file:me:" + name] = text
+        self._radios = radio_records.load(personal / radio_records.FILE)[0]
+        for name, record in self._radios.items():
+            local["radio:me:" + name] = record
         sid = ui["active"]
         if ui["mode"] in ("local", "owner"):
             folder = self._folders[0](sid)
@@ -200,6 +207,8 @@ class StationData:
             scope, _, name = rest.partition(":")
             if kind == "file" and scope == "me":
                 return name in PERSONAL
+            if kind == "radio":
+                return scope == "me" and radio_name(name) is not None
             if kind == "file":
                 return scope == sid and mode in ("local", "owner") and name in SERVER
             if kind == "osd":
@@ -233,6 +242,8 @@ class StationData:
                     before = self._read(folder / name)
                     ok = self._apply_file(folder / name, name, value)
                     restart |= ok and before != value
+                elif kind == "radio":
+                    ok = self._apply_radio(self._folders[1](person), rest.partition(":")[2], value)
                 elif kind == "osd":
                     ok = bool(self.station.applySettings(value))
                 elif key in KEYS:
@@ -255,6 +266,14 @@ class StationData:
                 done.update(key for key, _ in devices.values())
                 restart |= links_changed
         return done, restart
+
+    def _apply_radio(self, folder, name, record) -> bool:
+        """Another PC's record of this radio; no restart (controller_actions looks again). One assigned here while the
+        cloud was asked is newer than what was compared: it stays, and the next sync says it."""
+        path = folder / radio_records.FILE
+        if radio_records.load(path)[0].get(name) != self._radios.get(name):
+            return False
+        return radio_records.put(path, name, record)
 
     def _apply_file(self, path, name, text) -> bool:
         if not isinstance(text, str) or not valid_content(name, text):

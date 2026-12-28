@@ -40,7 +40,7 @@ FILE_LABELS = {
     'osd-presets.json': 'Пресети OSD',
     'extra-windows.json': 'Розташування вікон',
     'controller-profiles.json': 'Пульт',
-    'controller-actions.json': 'Кнопки пульта',
+    'controller-radios.json': 'Кнопки пульта',
     'map-marks.json': 'Мітки на мапі',
 }
 NO_COPY = 'Не вдалося зберегти теперішній стан перед відновленням. Нічого не змінено. Перевірте місце на диску.'

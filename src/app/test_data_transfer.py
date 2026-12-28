@@ -120,10 +120,10 @@ def test_without_the_key_the_password_is_asked_once(tmp_path):
 def test_restore_shows_the_copy_keeps_the_current_state_and_restarts(tmp_path):
     me = Account(servers=[{'id': 'g', 'mode': 'member', 'code': 'AAAAA-BBBBB', 'name': 'Група Схід'}])
     transfer, devices, server, personal, clock = make(tmp_path, account=me)
-    (personal / 'controller-actions.json').write_text('{"arm": 5}', encoding='utf-8')
+    (personal / 'controller-radios.json').write_text('{"arm": 5}', encoding='utf-8')
     transfer.save()
     path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
-    (personal / 'controller-actions.json').write_text('{"arm": 7}', encoding='utf-8')
+    (personal / 'controller-radios.json').write_text('{"arm": 7}', encoding='utf-8')
     me._servers = []
     clock.now += 3600
     transfer.chooseFile(path.as_uri())
@@ -138,7 +138,7 @@ def test_restore_shows_the_copy_keeps_the_current_state_and_restarts(tmp_path):
     assert [x['code'] for x in me._servers] == ['AAAAA-BBBBB'], 'the joined server comes back'
     assert transfer.undoAvailable, 'the state before the restore can be put back'
     assert apply_pending(server, personal) == 1
-    assert json.loads((personal / 'controller-actions.json').read_text(encoding='utf-8')) == {'arm': 5}
+    assert json.loads((personal / 'controller-radios.json').read_text(encoding='utf-8')) == {'arm': 5}
     clock.now += 8 * 24 * 3600
     assert not transfer.undoAvailable, 'for 7 days'
 
@@ -251,22 +251,22 @@ def test_a_damaged_settings_file_is_left_out_and_a_copy_of_a_wrong_shape_is_refu
     transfer, devices, server, personal, _ = make(tmp_path)
     (personal / 'map-marks.json').write_text('[]', encoding='utf-8')
     # Cut short by a power loss: it is left out of the copy, saving (and so updates) still works.
-    (personal / 'controller-actions.json').write_text('{broken', encoding='utf-8')
+    (personal / 'controller-radios.json').write_text('{broken', encoding='utf-8')
     transfer.save()
     assert transfer.ok, 'a damaged file never blocks a copy'
     path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
     wrapper = json.loads(path.read_text(encoding='utf-8'))
-    assert 'controller-actions.json' not in wrapper['settings']['files']['personal']
-    assert 'controller-actions.json' not in wrapper['settings']['covered'], 'nor removed by its restore'
+    assert 'controller-radios.json' not in wrapper['settings']['files']['personal']
+    assert 'controller-radios.json' not in wrapper['settings']['covered'], 'nor removed by its restore'
     # A file of a shape its module cannot read is refused on export as on restore.
-    (personal / 'controller-actions.json').write_text('[]', encoding='utf-8')
+    (personal / 'controller-radios.json').write_text('[]', encoding='utf-8')
     (personal / 'osd-presets.json').write_text('{"presets": null}', encoding='utf-8')
     path.unlink()
     transfer.save()
     path = next((tmp_path / 'docs' / 'FPV-Uhyliant').glob('*.fub'))
     wrapper = json.loads(path.read_text(encoding='utf-8'))
     assert set(wrapper['settings']['files']['personal']) == {'map-marks.json'}
-    wrapper['settings']['files']['personal']['controller-actions.json'] = []
+    wrapper['settings']['files']['personal']['controller-radios.json'] = []
     path.write_text(json.dumps(wrapper), encoding='utf-8')
     transfer.chooseFile(str(path))
     assert not transfer.plan, 'a copy a module could not read is refused as a whole'
@@ -277,15 +277,15 @@ def test_a_full_copy_removes_settings_it_does_not_have(tmp_path):
 
     server, personal = tmp_path / 's', tmp_path / 'p'
     personal.mkdir()
-    (personal / 'controller-actions.json').write_text('{}', encoding='utf-8')
+    (personal / 'controller-radios.json').write_text('{}', encoding='utf-8')
     (personal / 'extra-windows.json').write_text('{}', encoding='utf-8')
     stage_files(
         {'server': {}, 'personal': {'map-marks.json': []}},
         server,
-        covered=['map-marks.json', 'controller-actions.json'],
+        covered=['map-marks.json', 'controller-radios.json'],
     )
     apply_pending(server, personal)
-    assert not (personal / 'controller-actions.json').exists() and (personal / 'map-marks.json').exists()
+    assert not (personal / 'controller-radios.json').exists() and (personal / 'map-marks.json').exists()
     assert (personal / 'extra-windows.json').exists(), 'a file the copy does not cover stays'
 
 

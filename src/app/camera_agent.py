@@ -4134,7 +4134,7 @@ class CameraAgent(QObject):
         learned = getattr(self._actions, "throttleChannel", None)
         throttle = learned() if callable(learned) else None
         throttle = arm_block.THROTTLE if throttle is None else throttle
-        guessed = getattr(self._actions, "throttleGuessed", None)
+        unknown = getattr(self._actions, "throttleUnknown", None)
         return arm_block.handover_why(
             channels,
             telemetry.get("rcChannels"),
@@ -4143,7 +4143,7 @@ class CameraAgent(QObject):
             take=kind == TAKE_KIND,
             throttle=throttle,
             drone_throttle=arm_block.drone_throttle(telemetry.get("provider"), throttle),
-            guessed=bool(guessed()) if callable(guessed) else False,
+            unknown=unknown() if callable(unknown) else "",
         )
 
     def _match_look(self):

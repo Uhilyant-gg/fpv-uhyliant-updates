@@ -43,7 +43,7 @@ KEPT = {
     'osd-presets.json': 'розкладка OSD',
     'extra-windows.json': 'вікна',
     'controller-profiles.json': 'калібрування пульта',
-    'controller-actions.json': 'кнопки пульта',
+    'controller-radios.json': 'кнопки пульта',
     'map-marks.json': 'мітки на мапі',
     'presets.json': 'пресети',
     'pairing-trust.json': 'довірені камери',

@@ -191,7 +191,7 @@ def build(rt):
         return (record.get('profile') or {}).get('mapping') or {}
 
     controller_actions = ControllerActions(
-        controller_source, PERSONAL_DATA / 'controller-actions.json', sticks=controller_sticks
+        controller_source, PERSONAL_DATA / 'controller-radios.json', sticks=controller_sticks
     )
     app._runtime_refs = app._runtime_refs + (display_runtime, controller, controller_actions)
     # The flight controller's own battery warnings become the station's thresholds (unless the pilot typed his own).

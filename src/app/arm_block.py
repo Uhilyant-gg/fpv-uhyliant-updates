@@ -361,7 +361,7 @@ MATCH_US = 100  # «the same»: within ~10 % of the 1000…2000 µs travel
 
 
 def handover_why(
-    mine, flying, switches, armed, take=False, throttle=THROTTLE, drone_throttle=None, guessed=False
+    mine, flying, switches, armed, take=False, throttle=THROTTLE, drone_throttle=None, unknown=""
 ) -> str:
     """Why this station's radio must not take the drone now ("" = it may). Audit 2.1.26 A1: the new pilot's ARM switch,
     flight-mode switches and throttle must be where the drone flies on, else the first frame disarms it in the air (ARM
@@ -369,8 +369,8 @@ def handover_why(
     read-back, rcChannels), ``armed``: its arm state (None = not known: treated as maybe flying). ``take``: «Забрати
     керування» after the pilot fell silent — the drone is in its failsafe then (throttle there is the failsafe's), so
     the throttle is not compared. ``throttle`` / ``drone_throttle``: the throttle's channel on this radio and in the
-    controller's read-back (drone_throttle()); ``guessed``: this radio's throttle channel is not known yet, only the usual
-    one, so nothing can be compared until the pilot moves it."""
+    controller's read-back (drone_throttle()); ``unknown``: why this radio's throttle channel is not known yet (the
+    usual one is only a guess, nothing can be compared), said to the pilot."""
     drone_throttle = throttle if drone_throttle is None else drone_throttle
     mine = [float(v) for v in list(mine or [])]
     flying = [float(v) for v in list(flying or [])] or None
@@ -409,11 +409,8 @@ def handover_why(
     for ch, name in modes:
         if 0 <= ch < min(len(mine), len(flying)) and abs(mine[ch] - flying[ch]) > MATCH_US:
             return f"Тумблер «{name}» (канал {ch + 1}) стоїть не так, як у дрона: поставте його як у пілота."
-    if maybe_flying and not take and guessed:
-        return (
-            "Станція ще не знає, на якому каналі газ у цього пульта: кілька разів швидко порухайте газ вгору-вниз, "
-            "потім виставте його як у дрона."
-        )
+    if maybe_flying and not take and unknown:
+        return unknown
     if maybe_flying and not take and throttle < len(mine) and drone_throttle < len(flying):
         if abs(mine[throttle] - flying[drone_throttle]) > MATCH_US:
             more = "більше" if mine[throttle] > flying[drone_throttle] else "менше"

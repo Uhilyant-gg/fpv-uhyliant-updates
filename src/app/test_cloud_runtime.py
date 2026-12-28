@@ -12,6 +12,7 @@ from PySide6.QtCore import QCoreApplication
 import devices as devices_module
 from account import AccountRuntime
 from camera_passwords import CameraPasswords
+import radio_records
 from cloud_runtime import CloudAccount
 from cloud_station import StationData
 from flash_mark import FlashRegistry
@@ -242,6 +243,73 @@ def test_changes_spread_both_ways_and_deletions_too(pcs):
     one.sync()
     assert one.station.settings == {"osd": {"scale": 1.4}}
     assert one.names() == two.names() == ["Ніс", "Хвіст"]
+
+
+RADIO, OTHER = "tx16s 00000000000000aa", "pocket 00000000000000bb"
+
+
+def radio_record(channel):
+    return {"actions": {"rec": {"channel": channel, "low": 988.0, "high": 2012.0}}, "sticks": {}}
+
+
+def test_the_radios_records_travel_one_by_one_and_restart_nobody(pcs):
+    """Review of #1025: the whole file went, so plugging a radio in restarted the other PC, and one PC's radios wiped the
+    other's."""
+    one = first_pc(pcs)
+    two = pcs.make("two")
+    two.use()
+    two.cloud.signIn(EMAIL, PASSWORD)
+    two.boot()
+    two.sync()
+
+    def path(pc):
+        return pc.personal_dir(pc.account.personId) / radio_records.FILE
+
+    def radios(pc):
+        return radio_records.load(path(pc))[0]
+
+    restarts = one.restarts, two.restarts
+    radio_records.save(path(one), RADIO, radio_record(8))
+    radio_records.save(path(two), OTHER, radio_record(9))
+    for pc in (one, two, one):
+        pc.sync()
+    assert radios(one) == radios(two) == {RADIO: radio_record(8), OTHER: radio_record(9)}
+
+    in_cloud, before = one.cloud._link()["version"], path(two).read_bytes()
+    radio_records.used(path(one), OTHER)
+    radio_records.used(path(one), RADIO)
+    one.sync()
+    two.sync()
+    assert one.cloud._link()["version"] == in_cloud and path(two).read_bytes() == before, "plugged in, nothing more"
+
+    radio_records.save(path(two), RADIO, radio_record(10))
+    two.sync()
+    one.sync()
+    assert radios(one)[RADIO] == radio_record(10) and radios(one)[OTHER] == radio_record(9)
+    path(one).write_text("{cut", encoding="utf-8")
+    one.sync()
+    assert radios(one) == radios(two), "a damaged file is no deletion"
+    assert (one.restarts, two.restarts) == restarts
+
+
+def test_a_switch_assigned_while_the_cloud_is_asked_is_not_lost(pcs):
+    one = first_pc(pcs)
+    path = one.personal_dir(one.account.personId) / radio_records.FILE
+    one.cloud.data.gather(one.cloud.data.ui())
+    radio_records.save(path, RADIO, radio_record(8))
+    assert one.cloud.data.apply({"radio:me:" + RADIO: radio_record(9)}) == (set(), False)
+    assert radio_records.load(path)[0] == {RADIO: radio_record(8)}
+
+
+def test_the_older_station_s_file_of_actions_is_left_alone(pcs):
+    """2.1.53 and older on the same account: neither its file nor its cloud record is touched, and it cannot erase ours."""
+    one = first_pc(pcs)
+    data = one.cloud.data
+    folder = one.personal_dir(one.account.personId)
+    (folder / radio_records.OLD_FILE).write_text('{"actions": {}}', encoding="utf-8")
+    ui = data.ui()
+    key = "file:me:" + radio_records.OLD_FILE
+    assert key not in data.gather(ui) and not data.observable(ui)(key)
 
 
 def test_nothing_is_applied_away_from_the_home_screen(pcs):
