@@ -36,6 +36,11 @@ class TelemetryProvider(QObject):
         normalized["provider"] = self._name
         return normalized
 
+    def take_armed(self):
+        """Every ARM and disarm since the last take (armed_changes); a protocol that does not tell it gives nothing."""
+        changes = getattr(self._runtime, "armed_changes", None)
+        return changes.take() if changes is not None else ([], None, None)
+
     @Property(str, notify=changed)
     def error(self):
         return str(self._runtime.error or "")
@@ -113,6 +118,11 @@ class TelemetryRouter(QObject):
     def available(self):
         provider = self._providers.get(self._active)
         return bool(provider and provider.available)
+
+    def take_armed(self):
+        """The chosen protocol's ARM changes (one reader: the flight journal); what the others said is let go."""
+        taken = {name: provider.take_armed() for name, provider in self._providers.items()}
+        return taken.get(self._active, ([], None, None))
 
     @Slot(str, result=bool)
     def select(self, name):

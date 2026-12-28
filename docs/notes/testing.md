@@ -541,7 +541,10 @@ FOUND:
 - F. «Опустіть тумблер ARM» is the wrong way round on this radio: ARM = switch SF, no reverse, so UP is off and DOWN is on. Better «Вимкніть ARM».
 - G. A new radio is told «можливо, це польотник»; the tick «Скрипт уже на пульті» goes when the radio leaves the storage mode.
 - H. Actions kept from the old radio act on the new one: channel 9 (here switch SE, «MODES») starts the target action.
-- I. An ARM shorter than a second can be missing from `events.jsonl` (13:28:17); `recorder.jsonl.gz` has it.
+- I. An ARM shorter than a second was missing from `events.jsonl` (13:28:17, 0.46 s); `recorder.jsonl.gz` had it. Cause: the journal compared «armed» only once a
+  second; a visit under 20 s with only such an ARM was even deleted as «never armed». Repaired (`armed_changes.py`): the thread that reads the controller notes
+  every change with its time, the journal writes it with the length. Limit: MSP is asked every 0.5 s and a MAVLink heartbeat comes about once a second, so an ARM
+  between two answers is never heard. Proven by tests only; at the next trial compare one short ARM with the recorder.
 - J. Lost video packets for single seconds, 3–14 % (13:11, 13:13, 13:21, 13:24), no visible freeze, the PC not loaded then. Cause open.
 - K. Two stops of 0.3 s in the first 7 s of the second flight. Cause open.
 - `tools/test_day/failsafe.py` named an arming flag wrongly: this controller is a custom Betaflight 4.5.4 («SyneVyr», 27 flags instead of 26). Bit 26 is the ARM
