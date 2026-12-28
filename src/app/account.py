@@ -225,9 +225,13 @@ class AccountRuntime(QObject):
                     'mine': mode != 'member',
                     'mode': mode,
                     'status': status,
-                    'statusLabel': {'pending': 'чекає схвалення власника', 'declined': 'запит відхилено'}.get(
-                        status, ''
-                    ),
+                    'statusLabel': {
+                        # «asked»: the group's owner was really asked; an own group on a new PC needs nobody's word
+                        'pending': 'чекає схвалення власника'
+                        if server.get('asked')
+                        else 'ще не під’єднано на цьому ПК',
+                        'declined': 'запит відхилено',
+                    }.get(status, ''),
                     'callsign': person.get('callsign', ''),
                     'deviceCount': self.deviceCount if active else int(s.get('deviceCount') or 0),
                     'active': active,

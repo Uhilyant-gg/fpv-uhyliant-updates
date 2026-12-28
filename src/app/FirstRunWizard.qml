@@ -300,7 +300,7 @@ Popup {
    }
    PlainText {
     visible: root.choice === "member" && groupServer.status === "waiting"
-    text: "Можна вже працювати: щойно власник погодить, станція сама підключиться до мережі групи."
+    text: "Можна вже працювати: станція сама підключиться до мережі групи, щойно це стане можливо."
     color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
   }

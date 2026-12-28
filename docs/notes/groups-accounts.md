@@ -2,6 +2,23 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- JOIN OF A SECOND PC HUNG 15 MINUTES (2026-12-28, second PC with rc4; the repair is NOT checked on two real PCs): the trial
+  station was started from a .cmd with a `ProgramData` of its own; the elevated setup and the SYSTEM task write to the folder
+  Windows itself names, so the station never saw the hub that was set up and working. `wireguard_hub.program_data()` asks
+  Windows, never the environment: a trial station with its own `ProgramData` therefore uses the PC's REAL tunnel. A setup that
+  ended with no hub to be seen is said at once (`UNSEEN_TEXT`), every join gives the hub's own reason (`why_not_ready`).
+  Report state «place» (`CloudJoin`) = the account is in the group already and only the group's server PC can give this PC an
+  address; «чекає схвалення власника» is written only when the owner was really asked (`server.asked`).
+  A join asks again by itself only for what passes (`PASSES`: no internet, a busy cloud); every other refusal ends it with its reason.
+  ANOTHER VERSION'S HUB (PC 1: 2.1.53 installed beside a trial): no station writes its list to a hub that is not `installed()` for
+  it (`_send`). A trial (`-rc`, development) never sets such a hub up by itself: it says whose it is, and only «Налаштувати
+  WireGuard», or «Спробувати ще» after that text, does it; the other station then loses the group network for good.
+  `request\hub.pub`, `state.txt` or `version.txt` = a station of 2.1.53 or older set the hub up LAST (ours clears «request»).
+  WAY BACK to 2.1.53 is broken on such a PC: its setup stops (exit 12) on the `id` line of the `peers.txt` this version left.
+  Idea: delete `peers.txt` once the task has answered; try it on a spare PC first.
+  A released station updates an older hub as before (one «Так»). NOT guarded: two stations with the SAME script version share one
+  hub and each writes its whole list; do not run both in a flight.
+
 - NAMES, PLACES IN A GROUP, PASSWORD (2026-12-23, for 2.1.49; NOT checked on real Cloudflare or two PCs):
   NAMES: every text in QML is `PlainText {` (a bare `Text {` fails `test_qml_plain_text.py`; own markup is listed there);
   a name on a button, a list row or a hint has a `PlainText` / `HoverHint` of its own. `plain_names.py`, the group's server

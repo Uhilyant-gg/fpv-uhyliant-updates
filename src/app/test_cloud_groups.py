@@ -902,3 +902,144 @@ def test_a_pc_whose_key_store_was_cleared_says_its_new_mailbox_only_after_the_pa
     group.signed_in()
     told = [c[1] for c in client.calls if c[0] == 'station']
     assert told and told[0]['meet'] == 'b' * 32 and told[0]['known'] is True
+
+
+class NoHub(FakeHub):
+    def ensure_ready(self):
+        return False
+
+    def why_not_ready(self):
+        return 'Інсталятор WireGuard не має підпису WireGuard — його не запущено.'
+
+
+def joining(client, answers, hub=None):
+    """A join whose reads get these answers one after another: a CloudError or a group. → (its result, its reports)."""
+    left, reports, waits = list(answers), [], []
+
+    def read(session, gid, since=-1):
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return 7, answer
+
+    client.read = read
+
+    def sleep(seconds):
+        waits.append(seconds)
+        join.cancelled = not left
+
+    join = CloudJoin(hub or FakeHub(), client, lambda: cloud_api.Session('p@x.com', 't'), sleep=sleep)
+    return join.run(CODE, {}, lambda *a: reports.append(a)), reports
+
+
+def refusal(code, state=''):
+    error = cloud_api.CloudError(code)
+    error.answer = {'state': state}
+    return error
+
+
+def test_the_true_reason_is_said_when_wireguard_is_not_set_up():
+    result, reports = joining(FakeClient(), [], hub=NoHub())
+    assert result == {'status': 'failed'}
+    assert reports[-1] == ('failed', NoHub().why_not_ready())
+
+
+def test_a_new_pc_of_a_member_waits_for_the_groups_pc_and_not_for_the_owner():
+    client = FakeClient()
+    client.join = lambda *a, **k: {'id': 'g' * 32, 'state': 'member'}
+    me = station(3)
+    result, reports = joining(client, [a_group(me), a_group(me), a_group(dict(me, wgAddress='10.47.0.6'))])
+    assert result['status'] == 'approved'
+    waited = [r for r in reports if r[0] in ('waiting', 'place')]
+    assert all(r[0] == 'place' for r in waited) and not any('погодить' in r[1] for r in waited)
+    assert 'ПК-сервер' in waited[-1][1] and len(waited) == 2, 'the same words are not said again at every look'
+
+
+def test_the_cloud_away_during_a_join_is_said_and_the_join_goes_on():
+    client = FakeClient()
+    me = station(3)
+    result, reports = joining(
+        client, [refusal('not found', 'pending'), refusal('offline'), a_group(dict(me, wgAddress='10.47.0.6'))]
+    )
+    assert result['status'] == 'approved'
+    assert [r[1] for r in reports if r[0] == 'waiting'] == [
+        cloud_groups.TEXT['asked'],
+        cloud_groups.TEXT['cloud away'],
+    ]
+
+
+def test_a_pc_whose_place_the_owner_has_to_give_waits_for_it():
+    """The owner took off another PC of this account: this one is not «taken away», it waits for a yes."""
+    client = FakeClient()
+    client.join = lambda *a, **k: {'id': 'g' * 32, 'state': 'member'}
+    me = station(3)
+    result, reports = joining(
+        client,
+        [refusal('barred', 'waiting'), refusal('barred', 'waiting'), a_group(dict(me, wgAddress='10.47.0.6'))],
+    )
+    assert result['status'] == 'approved' and ('waiting', cloud_groups.TEXT['held'], 'g' * 32) in reports
+    result, reports = joining(client, [refusal('barred', 'barred')])
+    assert result['status'] == 'failed' and reports[-1][1] == cloud_groups.TEXT['barred']
+
+
+def test_a_pc_the_cloud_holds_asks_for_its_place_once():
+    client = FakeClient()
+    me = station(3)
+    joining(client, [refusal('barred', 'held'), refusal('barred', 'waiting'), a_group(dict(me, wgAddress='10.47.0.6'))])
+    assert [c[0] for c in client.calls].count('station') == 1
+
+
+def test_a_group_whose_server_pc_was_never_on_says_so():
+    group = a_group(station(3))
+    group['hub'] = None
+    client = FakeClient()
+    client.join = lambda *a, **k: {'id': 'g' * 32, 'state': 'member'}
+    assert 'ще жодного разу' in joining(client, [group])[1][-1][1]
+
+
+def test_a_place_the_owner_was_never_asked_for_is_not_awaited():
+    """Review of #1012: the cloud took the PC's word and still holds it, and the owner has nothing to answer."""
+    result, reports = joining(FakeClient(), [refusal('barred', 'held')] * 2)
+    assert result == {'status': 'failed'} and reports[-1][1] == cloud_groups.TEXT['no place']
+    assert not any(r[1] == cloud_groups.TEXT['held'] for r in reports)
+
+
+def test_a_session_that_ended_during_a_join_ends_it_with_the_reason():
+    for before in ([], [refusal('not found', 'pending')]):
+        result, reports = joining(FakeClient(), before + [refusal('session')])
+        assert result == {'status': 'failed'} and reports[-1][:2] == ('failed', cloud_groups.TEXT['session'])
+
+
+def test_a_cloud_that_refuses_for_a_moment_is_said_and_asked_again():
+    me = station(3)
+    for code in ('too many', 'server'):
+        result, reports = joining(FakeClient(), [refusal(code), a_group(dict(me, wgAddress='10.47.0.6'))])
+        assert result['status'] == 'approved'
+        assert cloud_groups.TEXT['cloud busy'] in [r[1] for r in reports]
+
+
+def test_a_full_group_is_said_and_not_blamed_on_its_server_pc():
+    """The Worker before 2.1.54 shows the group to any PC of the account and refuses its place apart."""
+    client = FakeClient()
+    client.act = lambda *a, **k: (_ for _ in ()).throw(refusal('full'))
+    result, reports = joining(client, [a_group()])
+    assert result == {'status': 'failed'} and reports[-1][1] == cloud_groups.TEXT['full']
+
+
+def test_a_busy_cloud_never_ends_a_join_nor_tells_to_delete_the_group():
+    """Second review of #1012: «server» is also the cloud's own failure; TEXT['server'] speaks of deleting a group."""
+    for code in ('too many', 'server'):
+        client = FakeClient()
+        client.join = lambda *a, c=code, **k: (_ for _ in ()).throw(refusal(c))
+        result, reports = joining(client, [])
+        assert result == {'status': 'failed', 'error': 'busy'} and reports[-1][1] == cloud_groups.TEXT['cloud no']
+        # its place is refused for the moment: that is said, not «switch the server PC on»
+        client = FakeClient()
+        client.act = lambda *a, c=code, **k: (_ for _ in ()).throw(refusal(c))
+        result, reports = joining(client, [a_group()])
+        assert result['status'] == 'cancelled' and reports[-1][1] == cloud_groups.TEXT['cloud busy']
+
+
+def test_an_unknown_refusal_ends_a_join():
+    result, reports = joining(FakeClient(), [refusal('something new')])
+    assert result == {'status': 'failed'} and reports[-1][0] == 'failed'

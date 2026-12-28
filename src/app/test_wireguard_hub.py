@@ -1314,3 +1314,166 @@ def test_a_change_of_the_installed_scripts_is_decided_on_purpose():
     """Changed scripts? If the installed hub still works as before (only the installer's own checks changed), add the
     previous version to COMPATIBLE_VERSIONS; then put the new one here."""
     assert wh.SCRIPT_VERSION == "fdb8fd92600c83cf"
+
+
+class UnseenBackend(FakeBackend):
+    """The setup ends well, and the hub is not where the station looks (second PC, 2026-12-28)."""
+
+    def setup(self, msi, run=None):
+        self.setups.append(msi)
+        return 0
+
+
+def test_a_setup_that_ended_with_no_hub_to_be_seen_is_said_at_once_and_tried_again(tmp_path):
+    backend = UnseenBackend(installed=False)
+    runtime = hub(tmp_path, backend, download=lambda u, t: t.write_bytes(b"x"), verify=lambda p: True)
+    waited = []
+    assert not runtime.ensure_ready(sleep=waited.append, clock=lambda: sum(waited))
+    assert sum(waited) < 15, "not the whole quarter of an hour"
+    assert runtime.state == "failed" and runtime.why_not_ready() == runtime.message == wh.UNSEEN_TEXT
+    backend.setup = lambda msi, run=None: FakeBackend.setup(backend, msi)
+    assert runtime.ensure_ready(sleep=waited.append, clock=lambda: sum(waited)), "the next try is a whole one"
+
+
+def test_a_setup_of_the_installer_thread_that_ended_unseen_does_not_keep_the_join_waiting(tmp_path):
+    """The same with the setup in its own thread: seen running, then ended, whatever state it left."""
+    runtime = hub(tmp_path, UnseenBackend(installed=False))
+    runtime._busy = True
+    waited = []
+
+    def sleep(seconds):
+        waited.append(seconds)
+        if len(waited) == 4:
+            runtime._busy, runtime._state = False, ""  # «ready» said, and no hub
+
+    assert not runtime.ensure_ready(sleep=sleep, clock=lambda: sum(waited))
+    assert len(waited) == 4
+
+
+def test_the_hub_that_appears_just_as_the_setup_ends_is_ready(tmp_path):
+    backend = FakeBackend(installed=False)
+    runtime = hub(tmp_path, backend)
+    runtime._busy = True
+    looks = []
+
+    def installed():
+        looks.append(1)
+        if len(looks) == 3:  # looked at while it still ran; it ends right after this look
+            runtime._busy, backend._installed = False, True
+            return False
+        return backend._installed
+
+    backend.installed = installed
+    assert runtime.ensure_ready(sleep=lambda s: None, clock=lambda: 0)
+
+
+def test_why_there_is_no_wireguard_is_the_true_reason(tmp_path):
+    runtime = hub(tmp_path, FakeBackend(installed=False))
+    runtime._busy = True
+    assert "ще триває" in runtime.why_not_ready()
+    runtime._busy, runtime._message = False, "Не вдалося завантажити WireGuard. Перевірте інтернет."
+    assert runtime.why_not_ready() == "Не вдалося завантажити WireGuard. Перевірте інтернет."
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the known folders of Windows")
+def test_the_hub_is_looked_for_where_windows_keeps_it_whatever_this_process_was_told(monkeypatch, tmp_path):
+    """The elevated setup and the SYSTEM task never see this process's environment."""
+    monkeypatch.setenv("ProgramData", str(tmp_path))
+    assert wh.program_data() != tmp_path and wh.program_data().is_dir()
+    assert wh.program_data({"ProgramData": str(tmp_path)}) == tmp_path
+    assert tmp_path not in wh.WindowsHub()._answers.parents
+
+
+class OthersHub(FakeBackend):
+    """The hub an installed station of another version set up (PC 1, 2026-12-28: 2.1.53 beside a trial station)."""
+
+    def __init__(self):
+        super().__init__(installed=False)
+
+    def of_another_version(self):
+        return not self._installed
+
+    def wireguard_present(self):
+        return True  # the program is there: nothing to download
+
+
+def test_a_trial_station_sets_up_anothers_hub_only_after_a_told_yes(tmp_path):
+    backend = OthersHub()
+    runtime = hub(tmp_path, backend, trial=True)
+    runtime.setUpAlone()  # a camera flashed, a way chosen, a member that asks for a place
+    runtime.agree("Немає зв’язку з хмарою.")  # «Спробувати ще» of something else: nothing was told there
+    assert not runtime.ensure_ready(sleep=lambda s: None) and backend.setups == []
+    assert "іншої версії" in runtime.why_not_ready() and "«Спробувати ще»" in runtime.why_not_ready()
+    assert "«Налаштувати WireGuard»" in runtime.message
+    assert not runtime.ensure_ready(sleep=lambda s: None) and backend.setups == [], "tried again by itself: still no"
+    runtime.agree(runtime.why_not_ready())
+    runtime.agree("")  # that attempt ended before the hub was needed
+    assert not runtime.ensure_ready(sleep=lambda s: None) and backend.setups == [], "the yes was for that one attempt"
+    assert runtime.kept
+    runtime.agree(runtime.why_not_ready() + " Станція спробує ще раз сама.")
+    assert runtime.ensure_ready(sleep=lambda s: None) and len(backend.setups) == 1
+
+
+def test_a_released_station_sets_an_older_hub_up_as_before(tmp_path):
+    for go in ("setUpAlone", "ensure_ready"):
+        backend = OthersHub()
+        getattr(hub(tmp_path, backend, trial=False), go)()
+        assert len(backend.setups) == 1
+
+
+def test_no_station_writes_its_list_to_a_hub_that_is_not_its_own(tmp_path):
+    for trial in (True, False):
+        backend = OthersHub()
+        runtime = hub(tmp_path, backend, trial=trial)
+        assert not runtime.connect_group({"hubKey": key(9), "endpoint": "203.0.113.5:51847", "address": "10.47.0.6"})
+        assert not runtime._apply()[0] and backend.requests == []
+
+
+def test_whose_hub_this_pc_has(tmp_path):
+    base = tmp_path / "FPV-Uhyliant" / "wireguard"
+    backend = wh.WindowsHub(env={"ProgramData": str(tmp_path), "ProgramFiles": str(tmp_path)})
+    assert not backend.of_another_version(), "no hub at all"
+    for name in ("request", "state"):
+        (base / name).mkdir(parents=True)
+    (base / "request" / "version.txt").write_text("af9abfb69be3e47e\n")  # as 2.1.53 leaves it
+    assert backend.of_another_version() and not backend.installed()
+    wireguard = tmp_path / "WireGuard"
+    wireguard.mkdir()
+    (wireguard / "wireguard.exe").write_text("")
+    (base / "state" / "hub.pub").write_text(HUB)
+    (base / "state" / "version.txt").write_text(wh.SCRIPT_VERSION)
+    # 2.1.53 set it up again after this one: it writes only «request» and leaves «state»
+    assert backend.of_another_version() and not backend.installed()
+    (base / "request" / "version.txt").unlink()  # this one's setup clears «request»
+    assert backend.installed() and not backend.of_another_version()
+    # its setup stopped on this one's list («bad line», exit 12): no version.txt, but its task is in place already
+    for name in ("hub.pub", "state.txt"):
+        (base / "request" / name).write_text(HUB)
+        assert backend.of_another_version() and not backend.installed(), name
+        (base / "request" / name).unlink()
+    (base / "request" / "peers.txt").write_text("")  # the only file of this station's there
+    assert backend.installed()
+    (base / "state" / "version.txt").write_text("d016cbe16dbb658d")
+    assert backend.of_another_version() and not backend.installed()
+
+
+def test_the_setup_is_given_the_folders_the_station_looks_in(tmp_path):
+    seen = {}
+
+    def run(args, **kw):
+        seen.update(kw.get("env") or {})
+        return SimpleNamespace(returncode=0, stdout='"x","S-1-5-21-1-2-3-1001"')
+
+    wh.WindowsHub(env={"ProgramData": str(tmp_path / "d"), "ProgramFiles": str(tmp_path / "p")}).setup(None, run=run)
+    assert (seen["PROGRAMDATA"], seen["PROGRAMFILES"]) == (str(tmp_path / "d"), str(tmp_path / "p"))
+
+
+def test_a_hub_folder_closed_to_this_windows_account_is_anothers(tmp_path, monkeypatch):
+    """2.1.53 opens «request» only to the Windows account that set the hub up."""
+
+    def closed(path, **kw):
+        raise PermissionError(13, "denied", str(path))
+
+    backend = wh.WindowsHub(env={"ProgramData": str(tmp_path), "ProgramFiles": str(tmp_path)})
+    monkeypatch.setattr(wh.os, "lstat", closed)
+    assert backend.of_another_version() and not backend.installed()

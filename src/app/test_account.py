@@ -153,7 +153,9 @@ def test_a_joined_server_shows_its_owner_and_state(tmp_path):
     code = invite_code.make_wireguard(invite_code.new_wireguard_secret(), HUB_KEY, ['203.0.113.5:51847'])
     assert a.createAccount('member', 'Орел', 'orel@example.com', '', code) == ''
     member = next(s for s in a.servers if s['mode'] == 'member')
-    assert member['statusLabel'] == 'чекає схвалення власника' and member['owner'] == ''
+    assert member['statusLabel'] == 'ще не під’єднано на цьому ПК' and member['owner'] == '', 'nobody was asked yet'
+    a.update_server_for(member['id'], asked=True)
+    assert next(s for s in a.servers if s['mode'] == 'member')['statusLabel'] == 'чекає схвалення власника'
     a.update_server_for(member['id'], status='approved', name='Захід', owner='Беркут')
     member = next(s for s in a.servers if s['mode'] == 'member')
     assert (member['name'], member['owner'], member['mine'], member['statusLabel']) == ('Захід', 'Беркут', False, '')
