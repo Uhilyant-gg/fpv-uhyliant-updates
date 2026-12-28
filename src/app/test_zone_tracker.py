@@ -2,6 +2,7 @@
 
 import os
 import time
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -274,6 +275,54 @@ def test_zone_moves_with_the_very_frame_it_shows(qapp):
         runtime.offer_gray(_view(ground, 570, 600), 99_000)
         _wait(qapp, lambda: (runtime.x - start) * W > 29)
         assert (runtime.x - start) * W == pytest.approx(30, abs=0.5)
+    finally:
+        runtime.shutdown()
+
+
+def test_only_the_claimed_cameras_frames_are_followed(qapp):
+    """Owner 2026-12-28: the object is followed on the camera whose picture was clicked. The player that claimed last
+    feeds the tracker; a frame of the camera before, still on its way from its decoder, is not taken (a capture on
+    «Камера 2» never begins on the main camera's picture), neither for the tracker nor as «frames reach the station»."""
+    av = pytest.importorskip("av")
+    runtime = zt.ZoneTrackerRuntime()
+    main, second = object(), object()
+
+    def frame(width, height, level, when):
+        picture = np.full((height, width), level, np.uint8)
+        picture[::7, ::5] = 255 - level
+        out = av.VideoFrame.from_ndarray(picture, format="gray")
+        out.time_base = Fraction(1, 1_000_000)
+        out.pts = when
+        return out
+
+    try:
+        runtime._ensure_thread = lambda: None  # no tracker thread: the frames stay where offer puts them
+        runtime.set_active(True, 0.5, 0.5)
+        runtime.claim(main)
+        runtime.offer(frame(1280, 720, 40, 1000), main)
+        assert runtime._frame is not None and runtime._frame[1] == 1000 and runtime.can_track()
+        generation = runtime._generation
+        runtime.claim(second)
+        assert runtime._frame is None and runtime._generation > generation, "the old camera's waiting frame is dropped"
+        runtime.offer(frame(1280, 720, 40, 2000), main)
+        assert runtime._frame is None, "a late frame of the camera before"
+        runtime._seen_at = -1e9
+        runtime.offer(frame(1280, 720, 40, 3000), main)
+        assert not runtime.can_track(), "nor does it count as the followed camera's picture"
+        runtime.offer(frame(640, 512, 90, 4000), second)
+        assert runtime._frame[1] == 4000 and runtime.can_track()
+        assert runtime._frame[0].shape == (round(zt.WORK_WIDTH * 512 / 640), zt.WORK_WIDTH), "its own size"
+        runtime.displayed(2000, None, main)
+        assert runtime._showing is None, "the old camera's frame on the screen does not move the mark"
+        runtime.release(main)
+        assert runtime._source is second, "who is not followed releases nothing"
+        runtime.release(second)
+        runtime._frame = None
+        runtime.offer(frame(640, 512, 90, 5000), second)
+        runtime.offer(frame(1280, 720, 40, 6000), main)
+        assert runtime._frame is None, "nobody claimed since: nobody's frames"
+        runtime.offer(frame(1280, 720, 40, 7000))
+        assert runtime._frame[1] == 7000, "a caller that does not say who it is (as before) is taken"
     finally:
         runtime.shutdown()
 

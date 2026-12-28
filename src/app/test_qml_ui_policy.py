@@ -127,6 +127,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "PictureEffect.qml",
                 "VideoZoom.qml",
                 "TargetFrame.qml",
+                "TargetSource.qml",
                 "TargetZoom.qml",
                 "TargetMark.qml",
                 "TargetKeys.qml",
@@ -343,7 +344,10 @@ def test_the_frame_follows_the_tracked_ground_and_says_when_it_lost_it():
         "x, y = _clamp(float(tr.x), 0.0, 1.0), _clamp(float(tr.y), 0.0, 1.0)" in zone
     ), "the frame follows the tracker"
     player = (Path(__file__).parent / "low_latency_player.py").read_text(encoding="utf-8")
-    assert "if self._primary:" in player and "zone_tracker.offer(frame)" in player, "fed by the main video only"
+    # (owner 2026-12-28: by the camera whose picture was clicked — the player marked `tracked`, its frames signed)
+    assert (
+        "if self._get_tracked():" in player and "zone_tracker.offer(frame, self)" in player
+    ), "fed by the followed camera only"
 
 
 def test_the_main_video_marks_the_held_target():

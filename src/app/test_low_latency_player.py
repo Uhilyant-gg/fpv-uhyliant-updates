@@ -379,6 +379,31 @@ def test_the_big_view_feeds_the_station_tracker(app):
     assert other.tracked is True and other.primary is False
 
 
+def test_the_tracked_player_claims_the_tracker_and_signs_its_frames(app, monkeypatch):
+    """Owner 2026-12-28: the object is followed on the camera whose picture was clicked. The player made the tracked
+    one says so to the tracker (claim), the one that stops being it releases, and the frame going on the screen is told
+    with the player it comes from: the tracker refuses a late frame of the camera before."""
+    from PySide6.QtCore import QSize
+    from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat
+
+    said = []
+    monkeypatch.setattr(llp.zone_tracker, "claim", lambda who: said.append(("claim", who)))
+    monkeypatch.setattr(llp.zone_tracker, "release", lambda who: said.append(("release", who)))
+    monkeypatch.setattr(
+        llp.zone_tracker, "displayed", lambda when, frame=None, source=None: said.append(("shown", source))
+    )
+    main, second = llp.LowLatencyPlayer(), llp.LowLatencyPlayer()
+    main.tracked = True
+    main.tracked = False
+    second.tracked = True
+    second.tracked = True
+    assert said == [("claim", main), ("release", main), ("claim", second)]
+    second._direct_sink = type("S", (), {"setVideoFrame": lambda self, f: None})()
+    frame = QVideoFrame(QVideoFrameFormat(QSize(16, 16), QVideoFrameFormat.PixelFormat.Format_BGRA8888))
+    second._present_paced((second._generation, frame))
+    assert said[-1] == ("shown", second)
+
+
 def test_the_frame_going_on_the_screen_tells_the_tracker_which_it_is(app, monkeypatch):
     """Owner 2026-12-17 «картинка в області зуму ривчата»: the zoom window takes the target's place of the very frame
     going on the screen (zone_tracker.displayed), told just before the frame goes into the video output; a player
@@ -387,7 +412,7 @@ def test_the_frame_going_on_the_screen_tells_the_tracker_which_it_is(app, monkey
     from PySide6.QtCore import QSize
 
     told, put = [], []
-    monkeypatch.setattr(llp.zone_tracker, "displayed", lambda when, frame=None: told.append(when))
+    monkeypatch.setattr(llp.zone_tracker, "displayed", lambda when, frame=None, source=None: told.append(when))
     sink = type("S", (), {"setVideoFrame": lambda self, f: put.append(told[:])})()
     player = llp.LowLatencyPlayer()
     player.primary = True

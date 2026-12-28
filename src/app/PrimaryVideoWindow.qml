@@ -5,6 +5,10 @@ import QtMultimedia
 Window {
     id: primaryStreamWindow
     property alias videoOut: detachedPrimaryVideoOut
+    // «Супровід об'єкта»: a right click on this picture (Main's targetSource takes it), and whether the followed camera
+    // is the main one (its mark and zoom window are drawn here only then, never another camera's).
+    signal picked(real fx, real fy)
+    property bool targetHere: true
     visible: connected && primaryDetached
     x: w.x + 40
     y: w.y + 40
@@ -34,14 +38,13 @@ Window {
             // nothing; any switch position, its next move wins: camera_zone.click). Not with «Захват цілі» switched off.
             pickEnabled: (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
             onPicked: function (fx, fy) {
-                if (typeof cameraZone !== "undefined" && cameraZone)
-                    cameraZone.click(fx, fy);
+                primaryStreamWindow.picked(fx, fy);
             }
         }
     }
     TargetFrame {
         objectName: "detachedTargetFrame"
-        video: detachedPrimaryVideoOut
+        video: primaryStreamWindow.targetHere ? detachedPrimaryVideoOut : null
         zoom: detachedPrimaryZoom
         enabled: false
     }
@@ -49,7 +52,7 @@ Window {
     TargetZoom {
         id: detachedTargetZoom
         objectName: "detachedTargetZoom"
-        video: detachedPrimaryVideoOut
+        video: primaryStreamWindow.targetHere ? detachedPrimaryVideoOut : null
         area: detachedPrimaryVideoOut
         pictureSettings: extraWindows.mainDisplay
     }

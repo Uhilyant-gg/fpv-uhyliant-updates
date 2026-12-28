@@ -151,13 +151,18 @@ def test_main_lists_only_the_buttons_of_the_main_video_as_a_window_over_it():
 
 
 def test_main_and_the_detached_video_give_the_right_click_to_the_capture_toggle():
-    """Main.qml and PrimaryVideoWindow.qml: a pick goes to cameraZone.click (capture / release, the switch's priority);
-    the radio's switch captures at the centre with cameraZone.aim (never through the mouse's gate)."""
+    """Main.qml and PrimaryVideoWindow.qml: a pick goes through TargetSource (owner 2026-12-28: the camera whose picture
+    was clicked) to cameraZone.click (capture / release, the switch's priority); the radio's switch captures at the centre
+    of the big picture with cameraZone.aim (never through the mouse's gate)."""
     here = Path(__file__).resolve().parent
     zoom = (here / "VideoZoom.qml").read_text(encoding="utf-8")
     assert "acceptedButtons: Qt.RightButton" in zoom and "pickCentre" not in zoom
-    for name in ("Main.qml", "PrimaryVideoWindow.qml"):
-        text = (here / name).read_text(encoding="utf-8")
-        assert "cameraZone.click(fx, fy)" in text and "cameraZone.aim(fx, fy)" not in text, name
     main = (here / "Main.qml").read_text(encoding="utf-8")
-    assert "var p = mainZoom.centreFrame();" in main and "cameraZone.aim(p.x, p.y);" in main
+    detached = (here / "PrimaryVideoWindow.qml").read_text(encoding="utf-8")
+    source = (here / "TargetSource.qml").read_text(encoding="utf-8")
+    assert "targetSource.pick(-1, fx, fy);" in main and "primaryStreamWindow.picked(fx, fy);" in detached
+    assert "cameraZone." not in detached and "cameraZone.aim(" not in main and "cameraZone.click(" not in main
+    # the followed camera's own click: capture / release; another camera's: a fresh capture there
+    assert "if (src === root.source && root.alive) {\n            root.zone.click(fx, fy);" in source
+    assert "var p = (w.bigWindow ? w.bigWindow.zoomItem : mainZoom).centreFrame();" in main
+    assert "targetSource.captureOnBig(p.x, p.y);" in main and "root.zone.aim(fx, fy);" in source

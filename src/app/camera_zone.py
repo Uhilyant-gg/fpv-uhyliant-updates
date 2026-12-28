@@ -24,11 +24,17 @@ What a capture does is the pilot's choice (target_look.mode, «Що робить
 
 Released: ``off=1`` — the camera forgets its tracker's target.
 
-The big view (owner 2026-12-16, «основна камера — це та, яка розгорнута на весь екран»): the right click, the radio's
-switch and the zoom window act on the camera that is big now. With a second camera swapped onto the big screen
-(«Камера 2 · USB», Shift+U) the station's own tracker follows the target on that picture (its player feeds
-zone_tracker); the camera's tracker is not asked (it sees only its own sensor). Swapping lets a held target go
-(setOnSecond), with a line saying so.
+Which camera (owner 2026-12-28, «клік супроводу на меншому екрані, наприклад камера 2, ставить супровід саме на ній»):
+the object is followed on the camera whose picture was right-clicked, small or big, also with the cameras swapped
+(TargetSource.qml keeps which one; its player feeds zone_tracker); one object at a time, a click on another camera
+moves the capture there. The radio's switch captures at the centre of the big picture. On a second camera
+(«Камера 2 · USB» or any other stream; setSecond) the station's own tracker follows it and the main camera's tracker is
+not asked (it sees only its own sensor). Swapping the pictures changes nothing for a held object: its mark and zoom
+window stay with its camera (till 2026-12-28 the swap let it go).
+
+No picture (noPicture): the followed camera's frames stopped (FRAMES_STALE_S) and no camera's tracker leads — always
+so on a second camera, which has none: the object counts as lost («шукаю…», amber) and a line says so, the mark never
+goes over to another camera; frames back = the station goes on from where it was.
 
 A stale target (owner 2026-12-16, «Автоперевірка 2.1.31»: the camera kept tracking a target of an earlier flight while
 the station showed none): whenever the camera says it holds a target the station does not, the station releases it —
@@ -96,7 +102,11 @@ class CameraZone(QObject):
         self._tracker = tracker
         self._run_async = run_async
         self.switch_holds = lambda: False  # the radio's switch stands in «захват» (controller_actions)
-        self._on_second = False  # another camera's picture is the big view (a window swapped in): the station tracks
+        self._on_second = (
+            False  # the object is followed on another camera's picture (not the main one): the station tracks
+        )
+        self._blind = False  # the followed camera's frames stopped and no camera's tracker leads (noPicture)
+        self._cam_refused = False  # the camera's tracker was asked for this object and did not take it
         self._fresh = True  # the next answer is the first one of this camera / since it was gone: reconcile
         self._camera = ""
         self._state: dict | None = None
@@ -159,12 +169,18 @@ class CameraZone(QObject):
     @Property(bool, notify=changed)
     def searching(self):
         """The followed target is lost: the frame stays on its last place while it is searched for."""
-        return self._has_target and self._lost_since is not None
+        return self._has_target and (self._lost_since is not None or self._blind)
+
+    @Property(bool, notify=changed)
+    def noPicture(self):
+        """The followed object's camera gives no frames (and no camera's own tracker holds it): it is lost until they
+        come back. Said in a line by the flight screen."""
+        return self._has_target and self._blind
 
     @Property(bool, notify=changed)
     def outside(self):
         """The held target left the frame: «ціль за кадром» (released after OUT_S unless it comes back)."""
-        return self.searching and self._out
+        return self._has_target and self._lost_since is not None and self._out
 
     @Property(str, notify=changed)
     def info(self):
@@ -209,6 +225,8 @@ class CameraZone(QObject):
         self._aim_point = (x, y)
         self._lost_since = None
         self._out = False
+        self._blind = False
+        self._cam_refused = False
         self._lost_timer.stop()
         was = self._tracking
         self._has_target = True
@@ -243,6 +261,7 @@ class CameraZone(QObject):
         self._lost_timer.stop()
         self._lost_since = None
         self._out = False
+        self._blind = False
         if not self._has_target:
             return
         self._has_target = False
@@ -256,22 +275,21 @@ class CameraZone(QObject):
         self.changed.emit()
 
     # --- the camera's own tracker -------------------------------------------------------------------
-    @Slot(bool, result=bool)
-    def setOnSecond(self, on):
-        """The big view is another camera's picture (on = a window swapped onto the big screen, e.g. «Камера 2 · USB»)
-        or the main camera again (owner 2026-12-16: «основна камера — це та, яка розгорнута на весь екран»). The capture
-        follows it: on the second picture the station's own tracker follows the target (the camera's tracker sees only
-        its sensor; on E3822A at 87–88 °C a second tracker on the camera was not an option). A held target is let go
-        (its place belongs to the other picture); True when one was, for the line saying so."""
+    @Slot(bool)
+    def setSecond(self, on):
+        """The camera the object is (or will be) followed on is another one than the main camera (on; «Камера 2 · USB»,
+        any other stream) or the main one again (owner 2026-12-28: the camera whose picture was clicked). There the
+        station's own tracker follows it; the main camera's tracker sees only its own sensor: not asked, and let go if
+        it held the object. A held object is NOT let go here: who moves it to another camera aims anew (aim)."""
         on = bool(on)
         if on == self._on_second:
-            return False
+            return
         self._on_second = on
-        held = self._has_target
-        if held:
-            self.clearTarget()
+        if on and self._cam:
+            self._cam = self._cam_held = False
+            self._cam_state = 0
+            self._release_on_camera()
         self.changed.emit()
-        return held
 
     @Property(bool, notify=changed)
     def onSecond(self):
@@ -334,6 +352,26 @@ class CameraZone(QObject):
         except Exception:  # noqa: BLE001 - a doubt: the old way (the camera's tracker beside the station's)
             return False
 
+    def _no_frames(self) -> bool:
+        """The station's tracker says the followed camera's frames do not reach it (a tracker that cannot tell: no)."""
+        check = getattr(self._tracker, "can_track", None)
+        try:
+            return check is not None and not check()
+        except Exception:  # noqa: BLE001 - a doubt: not said
+            return False
+
+    def _see_picture(self):
+        """Every ARM_S: a followed object whose camera gives no frames, with no camera's tracker holding or taking it
+        (a second camera has none), is lost; frames back = the station's tracker goes on."""
+        frames = not self._no_frames()
+        if frames or self._cam_held:
+            self._cam_refused = False
+        waited = self._cam and not self._cam_held and not self._cam_refused  # asked, its answer not due yet
+        blind = self._has_target and self._kind == "track" and not frames and not self._cam_live() and not waited
+        if blind != self._blind:
+            self._blind = blind
+            self.changed.emit()
+
     def _cam_live(self) -> bool:
         """The camera's tracker leads now: it holds the target and keeps answering."""
         return self._cam and self._cam_held and self._clock() - self._cam_at < CAM_STALE_S
@@ -352,6 +390,7 @@ class CameraZone(QObject):
         if self._station_leads():
             if self._cam:
                 self._station_takes_over()
+            self._see_picture()
             return
         if self._has_target and self._kind == "track" and not self._cam and self._target is not None:
             self._lock_on_camera(*self._target)  # the station lost its frames: the camera's tracker, if it has one
@@ -359,6 +398,8 @@ class CameraZone(QObject):
             self._camera_gone()
         elif self._cam and not self._cam_held and self._clock() - self._cam_at >= CAM_WAIT_S:
             self._cam = False  # never taken up: the station's tracker goes on alone
+            self._cam_refused = True
+        self._see_picture()
         if not self._capture_on or self._mode != "track" or self._cam_live():
             return
         host = self._tracker_host()
@@ -399,6 +440,7 @@ class CameraZone(QObject):
                     self._camera_gone()
             elif now - self._cam_at >= CAM_WAIT_S:
                 self._cam = False  # refused (plain ground, its port busy): the station's tracker goes on alone
+                self._cam_refused = True
             return
         self._cam_held = True
         self._cam_at = now

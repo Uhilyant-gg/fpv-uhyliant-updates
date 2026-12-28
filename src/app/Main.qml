@@ -228,7 +228,7 @@ ApplicationWindow {
             swapWithWindow(i);
     }
     // Shift+U: «Камера 2 · USB» and the main video change places (owner 2026-12-16, the generic swap with the main
-    // camera); again = back. The capture follows the camera that is big (bigWindow).
+    // camera); again = back. A held object stays with its own camera (targetSource).
     function thermalWindowIndex() {
         for (var i = 0; i < extraWindows.windows.length; i++) {
             var win = extraWindows.windows[i] || {};
@@ -245,15 +245,33 @@ ApplicationWindow {
             extraWindows.setFullscreen(i, false);
         swapWithWindow(i);
     }
-    // The window whose camera is the big view now (swapped), or null: the main camera is big. The capture, the target's
-    // frame and its zoom window follow the big view (owner 2026-12-16).
+    // The window whose camera is the big view now (swapped), or null: the main camera is big.
     readonly property Item bigWindow: mainSource >= 0 && extraRepeater.itemAt(mainSource) && (extraWindows.windows[mainSource] || {}).kind !== "map" ? extraRepeater.itemAt(mainSource) : null
-    // (on bigWindow itself, not on mainSource: a handler of mainSource may run before this binding has followed it)
-    onBigWindowChanged: {
-        // Another camera is big: a held target is let go (its place belongs to the other picture), said in a line.
-        if (typeof cameraZone !== "undefined" && cameraZone !== null && cameraZone.setOnSecond(bigWindow !== null))
-            flightMessages.showCaptureHint("Об’єкт відпущено: супровід тепер на камері " + (bigWindow !== null ? "«" + ((extraWindows.windows[mainSource] || {}).name || "2") + "»" : "1") + ", права кнопка — взяти на супровід");
+    // Which camera «Супровід об'єкта» follows (owner 2026-12-28): the one whose picture was right-clicked, small or big;
+    // swapping the pictures changes nothing for a held object (TargetSource.qml). Its window, or null: the main camera.
+    TargetSource {
+        id: targetSource
+        windows: extraWindows.windows
+        mainSource: w.mainSource
+        zone: typeof cameraZone !== "undefined" ? cameraZone : null
+        onSaid: function (text) {
+            flightMessages.showCaptureHint(text);
+        }
     }
+    // The boxes of the windows on the flight screen, without window `but` (-1: all): a right click there is that
+    // window's camera's, never also the picture's under it. (`count`: asked again when the windows are made.)
+    function windowBoxes(but, count) {
+        var boxes = [];
+        for (var i = 0; i < count; i++) {
+            var item = extraRepeater.itemAt(i);
+            if (i !== but && item)
+                boxes.push(item.box);
+        }
+        return boxes;
+    }
+    readonly property Item targetWindow: targetSource.source >= 0 ? extraRepeater.itemAt(targetSource.source) : null
+    // The followed camera's window lies over everything (full screen) or is big in place of the main video.
+    readonly property bool targetWindowBig: targetWindow !== null && targetWindow.shownAsMain && !targetWindow.fullscreen
     // U: «Камера 2 · USB» shown or closed (closed = the camera does not send it).
     function toggleUsbCamera() {
         var src = (extraWindows.sources || []).filter(function (s) {
@@ -413,7 +431,7 @@ ApplicationWindow {
     LowLatencyPlayer {
         id: player
         primary: true  // its pulled video gives the link figures and the spares for the video
-        tracked: w.bigWindow === null  // the big view feeds the station's tracker (zone_tracker)
+        tracked: targetSource.source < 0  // the followed camera's player feeds the station's tracker (zone_tracker)
         videoOutput: primaryDetached ? primaryStreamWindow.videoOut : videoOut
         onPlayingChanged: {
             timelineRuntime.observe("primary-video", player.playing ? "playing" : "stopped");
@@ -562,8 +580,9 @@ ApplicationWindow {
             var look = typeof targetLook !== "undefined" ? targetLook : null;
             if (look && !look.enabled)
                 return;
-            var p = mainZoom.centreFrame();  // the picture point under the screen's centre: zoom/pan counted
-            cameraZone.aim(p.x, p.y);  // always a fresh capture there, whatever the mouse held
+            // the point of the big picture under the screen's centre (zoom/pan counted), on the camera that is big
+            var p = (w.bigWindow ? w.bigWindow.zoomItem : mainZoom).centreFrame();
+            targetSource.captureOnBig(p.x, p.y);  // always a fresh capture there, whatever the mouse held
         }
     }
     // The controller's switches in flight (the «Пульт» panel): what each one does.
@@ -789,6 +808,10 @@ ApplicationWindow {
     }
     PrimaryVideoWindow {
         id: primaryStreamWindow
+        targetHere: targetSource.source < 0
+        onPicked: function (fx, fy) {
+            targetSource.pick(-1, fx, fy);
+        }
     }
     SecondaryVideoWindow {
         id: secondaryStreamWindow
@@ -1430,15 +1453,16 @@ ApplicationWindow {
                         enabled: !w.setupMode
                         // Every window over the video keeps its clicks and wheel (owner 2.1.25): popups and side windows
                         // are found by VideoZoom itself, these panels of the flight screen are listed here.
-                        blockers: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard, targetZoom]
+                        // The other cameras' and the map's windows too: a right click there is that camera's (owner 2026-12-28),
+                        // never also the main video's under it; not the window whose place the main video has taken.
+                        blockers: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard, targetZoom].concat(w.windowBoxes(w.mainSource, extraRepeater.count))
                         // A RIGHT click captures the target, or releases the held one (owner 2026-12-16; the left
                         // button captures nothing), in any position of the radio's switch (camera_zone.click).
-                        // Not while swapped into a window (the camera that is big then captures), nor while the OSD is arranged, nor with «Захват цілі»
-                        // switched off (owner 2026-12-11, its tile / T).
-                        pickEnabled: !w.readOnly && !videoOut.box && !w.osdMoving && (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
+                        // Also while swapped into a window (owner 2026-12-28: the camera whose picture was clicked). Not
+                        // while the OSD is arranged, nor with «Захват цілі» switched off (owner 2026-12-11, its tile / T).
+                        pickEnabled: !w.readOnly && !w.osdMoving && (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
                         onPicked: function (fx, fy) {
-                            if (typeof cameraZone !== "undefined" && cameraZone)
-                                cameraZone.click(fx, fy);
+                            targetSource.pick(-1, fx, fy);
                         }
                         // Remembered per camera (owner, 2026-12-08), a moment after the wheel stops.
                         onTargetFactorChanged: mainZoomSave.restart()
@@ -1467,11 +1491,12 @@ ApplicationWindow {
                 TargetFrame {
                     id: mainTargetFrame
                     objectName: "mainTargetFrame"
-                    // Over the camera that is big now (the main one or a window's swapped in).
-                    video: w.setupMode ? setupPicture : (w.bigWindow ? w.bigWindow.videoItem : videoOut)
-                    zoom: w.setupMode ? null : (w.bigWindow ? w.bigWindow.zoomItem : mainZoom)
+                    // Over the followed camera's picture, wherever it is now: the main video or a window's, small, big
+                    // (swapped) or full screen.
+                    video: w.setupMode ? setupPicture : (w.targetWindow ? w.targetWindow.videoItem : videoOut)
+                    zoom: w.setupMode ? null : (w.targetWindow ? w.targetWindow.zoomItem : mainZoom)
                     enabled: false
-                    z: w.setupMode ? setupPicture.z + 0.5 : (w.bigWindow ? 2.5 : videoOut.z + 0.5)
+                    z: w.setupMode ? setupPicture.z + 0.5 : (w.targetWindow ? (w.targetWindowBig ? 2.5 : w.targetWindow.z + 0.5) : videoOut.z + 0.5)
                     opacity: w.setupMode ? (setupPicture.box ? 0 : 1) : 1
                 }
                 // The zoom window of the held target (owner 2026-12-16 «Разом із захватом»): opens with a capture (mouse or
@@ -1480,15 +1505,17 @@ ApplicationWindow {
                 // recording and the broadcast only «як на екрані» (RecordComposite).
                 TargetZoom {
                     id: targetZoom
-                    video: w.setupMode ? setupPicture : (w.bigWindow ? w.bigWindow.videoItem : videoOut)
+                    video: w.setupMode ? setupPicture : (w.targetWindow ? w.targetWindow.videoItem : videoOut)
                     area: flightArea
                     osd: flightOsd
-                    pictureSettings: w.bigWindow ? (w.bigWindow.win.display || null) : extraWindows.mainDisplay
-                    visible: active && frame.width > 0 && !primaryDetached && !w.osdMoving
+                    pictureSettings: w.targetWindow ? (w.targetWindow.win.display || null) : extraWindows.mainDisplay
+                    // (the main video in its own Windows window has its own zoom window there)
+                    visible: active && frame.width > 0 && !(primaryDetached && !w.targetWindow) && !w.osdMoving
                     // Over the main video's own buttons (mainVideoTools, z 29, as big as the whole video), under the windows
                     // (from 29.5): Qt gives the hover only to the topmost item, so under them the zoom window never knew of
-                    // the mouse and its lock and ✕ never showed (bench 2.1.45, bug 7).
-                    z: 29.2
+                    // the mouse and its lock and ✕ never showed (bench 2.1.45, bug 7). Over the followed camera's window
+                    // when that one is full screen.
+                    z: w.targetWindow && w.targetWindow.fullscreen ? w.targetWindow.z + 0.6 : 29.2
                     obstacles: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard,
                         extraRepeater.count > 0 && extraRepeater.itemAt(0) ? extraRepeater.itemAt(0).box : null,
                         extraRepeater.count > 1 && extraRepeater.itemAt(1) ? extraRepeater.itemAt(1).box : null,
@@ -1513,11 +1540,14 @@ ApplicationWindow {
                         onSwapRequested: function (s) {
                             w.swapWithWindow(s);
                         }
-                        // A right click on a camera swapped onto the big screen captures on it (owner 2026-12-16).
+                        // A right click on this camera's picture, small, big or full screen, captures on it (owner
+                        // 2026-12-28); its player feeds the tracker while it is the followed one.
                         pickAllowed: !w.readOnly && !w.osdMoving && (typeof targetLook === "undefined" || !targetLook || targetLook.enabled)
+                        tracked: targetSource.source === index
+                        // big: a click in the main video's small box or on a panel is theirs, not this picture's under them
+                        pickBlockers: shownAsMain ? [videoOut, flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard, targetZoom].concat(w.windowBoxes(index, extraRepeater.count)) : [targetZoom]
                         onPicked: function (fx, fy) {
-                            if (typeof cameraZone !== "undefined" && cameraZone)
-                                cameraZone.click(fx, fy);
+                            targetSource.pick(index, fx, fy);
                         }
                     }
                 }

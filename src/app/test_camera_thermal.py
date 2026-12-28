@@ -536,8 +536,9 @@ def test_capture_is_only_on_the_main_video():
 def test_shift_u_swaps_camera_2_and_the_capture_follows_the_big_view():
     """Owner 2026-12-16: Shift+U is the generic swap of «Камера 2 · USB» with the main video (the main video in the small
     window, never gone); «основна камера — це та, яка розгорнута на весь екран»: the right click captures on the camera
-    that is big, its player feeds the station's tracker, the target's frame and zoom draw over it, a held target is let go
-    on the swap with a line. The recording and the broadcast follow the swap: test_record_composite_qml.py."""
+    that is big. Owner 2026-12-28: on the camera whose picture was clicked, big or small — its player feeds the station's
+    tracker, the target's frame and zoom draw over it, and a swap lets nothing go (test_target_second_camera_qml.py).
+    The recording and the broadcast follow the swap: test_record_composite_qml.py."""
     here = Path(__file__).parent
     main = (here / "Main.qml").read_text(encoding="utf-8")
     window = (here / "ExtraVideoWindow.qml").read_text(encoding="utf-8")
@@ -547,12 +548,19 @@ def test_shift_u_swaps_camera_2_and_the_capture_follows_the_big_view():
     # the camera is told which one is big: swapped in, or its window opened whole (owner 2026-12-24)
     assert "win.channel === 1 && (i === mainSource || win.fullscreen === true)" in main
     assert "secondPresets.setBig(cameraTwoBig);" in main
-    assert "readonly property Item bigWindow:" in main and "cameraZone.setOnSecond(bigWindow !== null)" in main
-    assert "tracked: w.bigWindow === null" in main and "tracked: root.shownAsMain" in window
-    assert "video: w.setupMode ? setupPicture : (w.bigWindow ? w.bigWindow.videoItem : videoOut)" in main
-    assert "pickEnabled: root.pickAllowed && root.shownAsMain && !root.fullscreen" in window
-    assert "onPicked: function(fx, fy) { root.picked(fx, fy) }" in window and "cameraZone.click(fx, fy);" in main
-    assert "function showCaptureHint(text)" in notes and "Об’єкт відпущено" in main
+    assert "readonly property Item bigWindow:" in main and "setOnSecond" not in main
+    assert "tracked: targetSource.source < 0" in main and "tracked: targetSource.source === index" in main
+    assert "tracked: root.tracked && !root.isMap" in window
+    assert "video: w.setupMode ? setupPicture : (w.targetWindow ? w.targetWindow.videoItem : videoOut)" in main
+    assert "pickEnabled: root.pickAllowed && !root.isMap && !root.detached" in window
+    assert (
+        "onPicked: function(fx, fy) { root.picked(fx, fy) }" in window and "targetSource.pick(index, fx, fy);" in main
+    )
+    source = (here / "TargetSource.qml").read_text(encoding="utf-8")
+    assert "function showCaptureHint(text)" in notes and "flightMessages.showCaptureHint(text)" in main
+    assert (
+        "Об’єкт відпущено" in source and "Об’єкт відпущено" not in main
+    ), "only when its picture is gone, never on a swap"
     assert "лише на основному відео" not in notes + main
 
 

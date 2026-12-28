@@ -21,12 +21,15 @@ Item {
  property color green: "#27d59a"
  property color amber: "#ffb84d"
  signal swapRequested(int slot)
- // A right click on this window's picture while it is the big view (swapped): the capture is on the camera that is big
- // (owner 2026-12-16, «основна камера — це та, яка розгорнута на весь екран»).
+ // A right click on this window's picture, small, big (swapped) or full screen: the object is followed on this camera
+ // (owner 2026-12-28, «клік супроводу на меншому екрані, наприклад камера 2, ставить супровід саме на ній»).
  signal picked(real fx, real fy)
- // Main says when a right click may capture (not read-only, «Захват цілі» on, the OSD not being arranged).
+ // Main says when a right click may capture (not read-only, «Захват цілі» on, the OSD not being arranged), whether
+ // this camera is the followed one (its player feeds the tracker) and what lies over its picture while it is big.
  property bool pickAllowed: false
- // The picture's own item (the target's frame and zoom window draw over it while it is the big view) and its wheel zoom.
+ property bool tracked: false
+ property var pickBlockers: []
+ // The picture's own item (the target's frame and zoom window draw over it while it is followed) and its wheel zoom.
  readonly property Item videoItem: out
  // For the recording and the broadcast (RecordComposite.qml): the window's picture with what is written on it, without
  // the frame and its buttons; what is on the big screen while swapped (the video or the map); camera 2's window or not.
@@ -82,8 +85,8 @@ Item {
   id: livePlayer
   source: root.live ? (root.win.url || "") : ""
   videoOutput: out
-  // The big view feeds the station's tracker (zone_tracker): the capture follows the camera that is big.
-  tracked: root.shownAsMain && !root.fullscreen && !root.isMap
+  // The followed camera's player feeds the station's tracker (zone_tracker).
+  tracked: root.tracked && !root.isMap
   onSourceChanged: if (source.toString() !== "") play(); else stop()
   onPlayingChanged: if (playing) { root.stillS = 0; retry.stop(); extraWindows.markPlaying(root.slot) }
   onTransportChanged: extraWindows.reportTransport(root.slot, transport)
@@ -187,8 +190,9 @@ Item {
    // The mouse wheel zooms this window's picture, towards the cursor (owner, 2026-12-03).
    VideoZoom {
     id: outZoom; objectName: "extraVideoZoom" + root.slot; visible: !root.isMap
-    // On the big screen in place of the main video (swapped): a right click captures here, as on the main video.
-    pickEnabled: root.pickAllowed && root.shownAsMain && !root.fullscreen
+    // A right click captures here, as on the main video; the left button keeps swapping and moving the window.
+    pickEnabled: root.pickAllowed && !root.isMap && !root.detached
+    blockers: root.pickBlockers
     onPicked: function(fx, fy) { root.picked(fx, fy) }
     // A stream's zoom is remembered with the session (owner, 2026-12-08) and comes back with the window.
     onTargetFactorChanged: zoomSave.restart()

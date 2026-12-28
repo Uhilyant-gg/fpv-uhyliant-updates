@@ -271,8 +271,9 @@ class LowLatencyPlayer(QObject):
         # The last run that showed a picture ended by itself (the video stopped in flight): race next time.
         self._race_next = False
         self._primary = False  # the main flight video (Main.qml): its decoding feeds the flight figures
-        # Its frames feed the station's tracker (zone_tracker): the camera that is the big view now (owner 2026-12-16:
-        # the capture follows it). None = as `primary` (no QML says otherwise).
+        # Its frames feed the station's tracker (zone_tracker): the camera whose picture the pilot right-clicked, the
+        # one on the big screen until then (owner 2026-12-28; Main.qml, TargetSource.qml). None = as `primary` (no QML
+        # says otherwise).
         self._tracked: bool | None = None
         self.udp_retry_s = UDP_RETRY_S
         self.pacing = True  # even frame pacing for live streams (off: each frame shown the moment it is decoded)
@@ -362,6 +363,11 @@ class LowLatencyPlayer(QObject):
         value = bool(value)
         if value != self._tracked:
             self._tracked = value
+            # the tracker takes this player's frames only (owner 2026-12-28: the camera whose picture was clicked)
+            if value:
+                zone_tracker.claim(self)
+            else:
+                zone_tracker.release(self)
             self.trackedChanged.emit()
 
     tracked = Property(bool, _get_tracked, _set_tracked, notify=trackedChanged)
@@ -651,8 +657,8 @@ class LowLatencyPlayer(QObject):
         if decoder != self._decoder:
             self._decoder = decoder
             self.decoderChanged.emit()
-        if self._get_tracked():  # the zone follows the ground in the big view (zone_tracker, its own thread)
-            zone_tracker.offer(frame)
+        if self._get_tracked():  # the target is followed on this camera's picture (zone_tracker, its own thread)
+            zone_tracker.offer(frame, self)
         qt_frame = frame_to_qt(frame)
         if qt_frame is None:
             return False
@@ -768,7 +774,7 @@ class LowLatencyPlayer(QObject):
         if qt_frame is None or not self._get_tracked():
             return
         try:
-            zone_tracker.displayed(int(qt_frame.startTime()), qt_frame)
+            zone_tracker.displayed(int(qt_frame.startTime()), qt_frame, self)
         except Exception:  # noqa: BLE001 - only the zoom window's timing: the picture goes on
             pass
 

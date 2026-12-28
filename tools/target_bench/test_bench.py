@@ -184,3 +184,46 @@ def test_the_same_passer_a_little_quicker_is_held():
 
     row = passers.track((3, 3, 4, 60.0, 1.2, 0.0, 5, 0, 0))
     assert row["judge"]["held"], row
+
+
+# «Супровід об'єкта» on a second camera (second_camera.py; owner 2026-12-28): the pictures of a thermal camera — gray,
+# little texture, hot spots — 640x512 and smaller, down to 5 frames a second (speeds are given a SECOND).
+def test_the_second_cameras_pictures_are_what_the_grid_says():
+    from target_bench import second_camera
+
+    frames, truth = second_camera.scene((384, 288, 5, 25.0, 0, 0))
+    assert len(frames) == 30 and frames[0].shape == (288, 384) and frames[0].dtype == np.uint8
+    assert float(np.std(frames[0])) < 40, "gray, little texture"
+    x, y = truth[0][0] * 384, truth[0][1] * 288
+    assert frames[0][int(y), int(x)] > float(np.median(frames[0])) + 60, "the clicked thing is hot"
+    # 25 px of a 640-px frame a second: 5 px a frame at 5 frames a second (the camera's own sway aside)
+    way = (truth[-1][0] - truth[0][0]) * 640
+    assert abs(way - 25.0 * 29 / 5) < 12, way
+    assert len(list(second_camera.cases())) == 3 * 3 * 3 * 3 * 6
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (640, 512, 5, 25.0, 0, 0),  # a hot thing going slowly, 5 frames a second
+        (256, 192, 5, 70.0, 2, 0),  # a faint one going fast on the smallest camera: 7 working px a frame
+        (384, 288, 10, 70.0, 1, 0),
+        (256, 192, 5, 0.0, 2, 3),  # a standing faint one, hidden for a second: taken back
+    ],
+)
+def test_a_thing_on_the_second_camera_is_held_at_few_frames_a_second(case):
+    from target_bench import second_camera
+
+    row = second_camera.track(case)
+    assert row["held"], row
+
+
+# KNOWN WEAKNESS (xfail, strict): a thing that GOES and is hidden for a second (under a roof). The mark stays where it
+# vanished and the station never says «шукаю»: 19 of the 54 such scenes of the grid, at 25 frames a second as often as
+# at 5 (not the few frames: the same tracker as on the main camera).
+@pytest.mark.xfail(strict=True, reason="a going thing hidden for a second: the mark stays behind, nothing says «lost»")
+def test_a_going_thing_hidden_for_a_second_is_taken_back():
+    from target_bench import second_camera
+
+    row = second_camera.track((640, 512, 5, 70.0, 1, 3))
+    assert row["held"] or row["lost"], row

@@ -920,6 +920,9 @@ class ZoneTrackerRuntime(QObject):
         self._failed = 0  # frames in a row the tracker could not take
         self._book = Places()  # the places by the frames' times: the frame on the screen's own, or foreseen
         self._seen_at = -1e9  # the tracked player's last frame (whether the station can follow a target itself)
+        # Whose frames are followed (owner 2026-12-28: the camera whose picture was clicked, the main one or «Камера 2»):
+        # the player that said so last (claim). None: nobody said, every tracked player's frames are taken (as before).
+        self._source = None
         # the zoom window held still (zoom_steady): its cut's size (fractions; 0 = closed), the cut of each frame, the
         # frames on the screen waiting for their cut, its video outputs
         self._steady = zoom_steady.ZoomSteady()
@@ -938,8 +941,36 @@ class ZoneTrackerRuntime(QObject):
         self._displayed.connect(self.showFrame)
 
     # --- from the decoder thread -----------------------------------------------------------------------
-    def offer(self, frame):
-        """A decoded frame of the main video (any thread): taken only while the zone is open."""
+    def claim(self, source):
+        """The frames to follow are this player's from now on (the GUI thread; the camera whose picture was clicked).
+        A frame of the camera before still on its way (its decoder's or pacing thread) is not taken any more: a
+        capture on the new camera never begins on the old one's picture."""
+        if source is self._source:
+            return
+        with self._lock:
+            self._source = source
+            self._frame = None
+            self._generation += 1
+            self._places.clear()  # the other camera's frames have their own times
+            self._book.clear()
+        self._showing = None
+        self._synced_at = -1.0
+        self._zoom_forget()
+
+    def release(self, source):
+        """This player's frames are not followed any more (it stopped being the tracked one): until another one
+        claims, nobody's are."""
+        if source is not None and source is self._source:
+            self.claim(_NOBODY)
+
+    def _foreign(self, source) -> bool:
+        return source is not None and self._source is not None and source is not self._source
+
+    def offer(self, frame, source=None):
+        """A decoded frame of the followed camera (any thread): taken only while a target is held. `source`: the
+        player it comes from (None: not told, taken)."""
+        if self._foreign(source):
+            return
         self._seen_at = time.monotonic()
         if not self._active or not AVAILABLE:
             return
@@ -1114,10 +1145,12 @@ class ZoneTrackerRuntime(QObject):
         self._tell(dict(state))
         return exact
 
-    def displayed(self, when, frame=None):
+    def displayed(self, when, frame=None, source=None):
         """The tracked player puts the frame of this startTime (µs) on the screen (any thread, just before the frame
         goes into the video output): the zoom window and the frame on the video take that frame's place; `frame` (the
         QVideoFrame itself) is shown in the held-still zoom window with its own cut."""
+        if self._foreign(source):
+            return
         if self._active and when is not None:
             if frame is not None and self._cut[0] > 0:
                 with self._lock:
@@ -1340,6 +1373,7 @@ class ZoneTrackerRuntime(QObject):
             self.shownChanged.emit()
 
 
+_NOBODY = object()  # ZoneTrackerRuntime._source after the followed player let go: no player's frames are taken
 _runtime: ZoneTrackerRuntime | None = None
 
 
@@ -1349,15 +1383,28 @@ def install(runtime: ZoneTrackerRuntime | None):
     _runtime = runtime
 
 
-def offer(frame):
+def offer(frame, source=None):
     runtime = _runtime
     if runtime is not None:
-        runtime.offer(frame)
+        runtime.offer(frame, source)
 
 
-def displayed(when, frame=None):
+def displayed(when, frame=None, source=None):
     """The tracked player puts the frame of this startTime (µs) on the screen (its pacing or GUI thread); `frame`: that
     QVideoFrame (for the held-still zoom window)."""
     runtime = _runtime
     if runtime is not None:
-        runtime.displayed(when, frame)
+        runtime.displayed(when, frame, source)
+
+
+def claim(source):
+    """This player's frames are the followed ones now (LowLatencyPlayer.tracked set by QML)."""
+    runtime = _runtime
+    if runtime is not None:
+        runtime.claim(source)
+
+
+def release(source):
+    runtime = _runtime
+    if runtime is not None:
+        runtime.release(source)

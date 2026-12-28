@@ -450,26 +450,92 @@ def test_a_reconnect_reconciles_again(qapp):
     assert not zone.hasTarget and agent.sent[-1] == ("off",)
 
 
-# --- the capture follows the big view (owner 2026-12-16) ------------------------------------------------------------
-def test_a_second_camera_on_the_big_screen_is_tracked_by_the_station(qapp):
-    """«основна камера — це та, яка розгорнута на весь екран»: with «Камера 2 · USB» swapped onto the big screen the
-    right click captures on it, the station's tracker follows it and the camera's own tracker is not asked; swapping
-    lets the held target go (True: the line says so); swapping back gives the capture to the camera again."""
+# --- the capture is on the camera whose picture was clicked (owner 2026-12-28) ------------------------------------------------
+def test_an_object_on_a_second_camera_is_tracked_by_the_station(qapp):
+    """«клік супроводу на меншому екрані, наприклад камера 2, ставить супровід саме на ній»: on a second camera the
+    station's tracker follows the object and the main camera's tracker is not asked; one that held the object before
+    is let go. Saying which camera never releases the object by itself (swapping the pictures changes nothing for
+    it): whoever moves it to another camera aims anew."""
     tracker = Tracker()
     zone, agent, _ = make(tracker=tracker)
     zone.refresh()
     zone.aim(0.4, 0.4)
     assert locks(agent), "the main camera's tracker takes the target"
-    assert zone.setOnSecond(True) is True and not zone.hasTarget, "the swap lets the target go"
-    assert agent.calls[-1] == "/api/v1/zone?off=1"
-    assert zone.setOnSecond(True) is False, "no change, nothing said"
+    zone.setSecond(True)
+    assert zone.hasTarget and zone.onSecond, "the object stays held: the one who moves it aims anew"
+    assert agent.calls[-1] == "/api/v1/zone?off=1" and not zone._cam, "the main camera's tracker lets its one go"
     before = len(locks(agent))
-    zone.click(0.3, 0.6)
+    zone.aim(0.3, 0.6)
     assert zone.hasTarget and zone.kind == "track" and zone.wants_tracking()
     assert middle(tracker) == (0.3, 0.6) and len(locks(agent)) == before, "the station tracks, the camera is not asked"
-    assert zone.setOnSecond(False) is True and not zone.hasTarget
-    zone.click(0.5, 0.5)
+    zone._arm()
+    assert len(locks(agent)) == before, "nor later, when the station's frames stop"
+    zone.setSecond(False)
+    assert zone.hasTarget and not zone.onSecond
+    zone.aim(0.5, 0.5)
     assert len(locks(agent)) == before + 1, "back on the main camera: its tracker again"
+
+
+def test_a_second_camera_without_picture_loses_the_object_aloud_and_takes_it_back(qapp):
+    """«Камера 2» gave no frames any more (unplugged, its stream fell): the object is lost — amber, noPicture for the
+    line — and stays on its camera (the main camera's tracker is not asked); frames back = followed again."""
+    tracker = Tracker()
+    tracker.frames = True
+    zone, agent, _ = make(tracker=tracker)
+    zone.refresh()
+    zone.setSecond(True)
+    zone.aim(0.3, 0.6)
+    zone._arm()
+    assert zone.hasTarget and not zone.searching and not zone.noPicture
+    said = []
+    zone.changed.connect(lambda: said.append(zone.noPicture))
+    tracker.frames = False
+    zone._arm()
+    assert zone.hasTarget and zone.searching and zone.noPicture and said[-1] is True
+    assert not zone.outside and locks(agent) == [], "lost in place; the main camera's tracker is not asked"
+    tracker.frames = True
+    zone._arm()
+    assert zone.hasTarget and not zone.searching and not zone.noPicture
+    tracker.frames = False
+    zone._arm()
+    zone.clearTarget()
+    assert not zone.noPicture and not zone.searching
+
+
+def test_the_main_camera_without_picture_says_so_only_when_its_own_tracker_does_not_hold(qapp):
+    """The main camera's frames stopped: its own tracker is asked first and leads while it holds (no line); refused or
+    absent, the object is lost aloud as well."""
+    tracker = Tracker()
+    tracker.frames = True
+    zone, agent, clock = make(tracker=tracker)
+    zone.refresh()
+    zone.aim(0.4, 0.6)
+    tracker.frames = False
+    zone._arm()
+    assert locks(agent) and not zone.noPicture, "asked; its answer is not due yet"
+    agent._lines.line.emit(camera_line(1, 0.4, 0.6))
+    zone._arm()
+    assert not zone.noPicture, "the camera's tracker holds it"
+    zone.clearTarget()
+
+    zone, agent, clock = make(agent=Agent(tracker=False), tracker=tracker)
+    zone.refresh()
+    tracker.frames = True
+    zone.aim(0.4, 0.6)
+    tracker.frames = False
+    zone._arm()
+    assert zone.noPicture and zone.searching, "no tracker on this camera: said at once"
+
+    zone, agent, clock = make(tracker=tracker)
+    zone.refresh()
+    tracker.frames = True
+    zone.aim(0.4, 0.6)
+    tracker.frames = False
+    zone._arm()
+    assert not zone.noPicture
+    clock.t += camera_zone.CAM_WAIT_S + 0.1
+    zone._arm()
+    assert zone.noPicture, "the camera's tracker never took it up"
 
 
 # --- the station leads (owner 2026-12-17, «Б»): the camera is neither armed nor asked while the station has frames ---------------
