@@ -201,6 +201,7 @@ class FecReceiver:
         self._progress_at = None
         self._active_until = -1.0
         self._max_seq = None  # the newest that arrived (for the loss pattern)
+        self._max_ts = self._max_at = None  # its frame's time and when it came
         self._ssrc = None  # the stream (source id) the data packets seen last belong to
         self._reset_window()
 
@@ -214,11 +215,18 @@ class FecReceiver:
             "recovered": 0,
             "unrecovered": 0,
             "spares": 0,
+            # The longest loss of the second (the flight recorder): packets in a row, 1 = all out of one frame, and the
+            # silence before the packet after it. A burst cut inside a frame is not a link that was away.
+            "run": 0,
+            "runInFrame": None,
+            "runGapMs": None,
         }
 
     def window(self) -> dict:
         """The counters since the last call (normally a second)."""
         out = dict(self.counts)
+        if not out["lost"]:  # what was missing only came late
+            out.update(run=0, runInFrame=None, runGapMs=None)
         self._reset_window()
         return out
 
@@ -266,17 +274,17 @@ class FecReceiver:
 
     def _feed(self, packet: bytes, now: float) -> list[tuple[bytes, float]]:
         seq = _seq(packet)
-        self._note_arrival(seq)
+        self._note_arrival(seq, struct.unpack_from("!I", packet, 4)[0], now)
         self._remember(seq, packet)
         out = self._take(seq, packet, now, now)
         out += self._try_groups(seq, now)
         return out + self.poll(now)
 
-    def _note_arrival(self, seq: int):
+    def _note_arrival(self, seq: int, ts: int, now: float):
         c = self.counts
         c["packets"] += 1
         if self._max_seq is None:
-            self._max_seq = seq
+            self._max_seq, self._max_ts, self._max_at = seq, ts, now
             c["expected"] += 1
             return
         d = _after(seq, self._max_seq)
@@ -286,9 +294,11 @@ class FecReceiver:
             if run:
                 c["lost"] += run
                 c["burst" if run >= BURST_RUN else "scattered"] += run
-            self._max_seq = seq
+                if run > c["run"]:
+                    c.update(run=run, runInFrame=int(ts == self._max_ts), runGapMs=(now - self._max_at) * 1000)
+            self._max_seq, self._max_ts, self._max_at = seq, ts, now
         elif d >= JUMP or d <= -JUMP_BACK:
-            self._max_seq = seq
+            self._max_seq, self._max_ts, self._max_at = seq, ts, now
             c["expected"] += 1
         else:  # late (reordered) or a duplicate: it was counted as lost, it was not
             if d < 0 and c["lost"] > 0:

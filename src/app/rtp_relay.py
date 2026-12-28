@@ -819,6 +819,7 @@ class RtpRelay:
         self._gate = FrameGate(codec, clock=clock)
         self.errors = 0  # packets whose handling failed (skipped; the video goes on)
         self.resets = 0  # Windows «connection reset» answers on the video socket (ignored; the video goes on)
+        self._told = (0, 0)  # refused and failed packets already said by fec_window
         self.sent_ts = None  # FFmpeg's RTP time of the last frame handed to the player whole (frame_flush)
         self._codec = codec if codec in CODEC_NAMES else "h265"
         # Each frame to the player's decoder at its last packet, not one frame later (frame_flush, 2026-12-17).
@@ -1207,9 +1208,12 @@ class RtpRelay:
         return held, held or recent
 
     def fec_window(self) -> dict:
-        """The spares' counters since the last call: what came, what was lost on the way, what was rebuilt."""
+        """The spares' counters since the last call: what came, what was lost on the way, what was rebuilt.
+        «refused» (another sender) and «failed»: packets that did reach this socket and the relay itself dropped."""
         with self._lock:
-            return self._fec.window()
+            now, before = (self.senders.refused, self.errors), self._told
+            self._told = now
+            return {**self._fec.window(), "refused": now[0] - before[0], "failed": now[1] - before[1]}
 
     def window(self) -> dict:
         with self._lock:
