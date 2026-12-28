@@ -5221,3 +5221,97 @@ def test_the_home_camera_never_follows_off_the_home_screen(tmp_path):
     agent._devices.items = [{"id": "cam", "openipcIdentity": {"prepared": {"ours": True}}}]
     agent._home_follow()
     assert agent._home == "cam"
+
+
+# --- trial 2.1.54-rc1, faults 7 and 8 -------------------------------------------------------------------------------
+def in_worker(call):
+    import threading
+
+    out = {}
+    worker = threading.Thread(target=lambda: out.update(r=call()))
+    worker.start()
+    worker.join(5)
+    return out.get("r")
+
+
+def two_way_agent(tmp_path):
+    """Our camera reached at 10.1.1.2 (LAN) and at 10.47.0.5 (tunnel); another camera of the station at 10.1.1.9."""
+    sock = PathSock(answering={"10.1.1.2", "10.47.0.5"})
+    agent, _noted = path_agent(tmp_path, sock)
+    ours = {"prepared": {"ours": True}}
+    agent._devices.items = [
+        {"id": "cam", "host": "10.1.1.2", "openipcIdentity": ours},
+        {"id": "other", "host": "10.1.1.9", "openipcIdentity": ours},
+    ]
+    control = agent._connections.control_host
+    agent._connections.control_host = lambda d: control(d) if d == "cam" else "10.1.1.9"
+    agent._status_at = time.monotonic()
+    return agent, sock
+
+
+def test_a_full_frame_reaches_the_agent_after_the_session_moved_to_another_path(tmp_path):
+    """The path went LAN -> tunnel after a cut while the asker still named the LAN address: the agent of the same
+    camera was asked nothing and the picture came 4 s after the controls."""
+    for asked, session in (("10.1.1.2", "10.47.0.5"), ("10.47.0.5", "10.1.1.2")):
+        agent, sock = two_way_agent(tmp_path)
+        agent._host = session
+        shell = agent._shell_for(asked)
+        shell.ran.clear()
+        sock.sent.clear()
+        assert in_worker(lambda: agent.encoder_call(asked, "/request/idr")) == {"state": "applied"}
+        assert [(a[0], d[3]) for d, a in sock.sent] == [(session, 3)], "to the path the agent answers on"
+        assert agent.idr_direct == 1 and shell.ran == [], "no slow SSH login instead"
+
+
+def test_a_full_frame_for_another_camera_never_goes_to_this_session(tmp_path):
+    agent, sock = two_way_agent(tmp_path)
+    agent._host = "10.47.0.5"
+    sock.sent.clear()
+    in_worker(lambda: agent.encoder_call("10.1.1.9", "/request/idr"))
+    assert agent.idr_direct == 0 and not [d for d, _a in sock.sent if d[3] == 3]
+
+
+def test_a_reader_asks_nothing_at_any_address_of_the_camera(tmp_path):
+    agent, sock = two_way_agent(tmp_path)
+    agent._host = "10.47.0.5"
+    agent._reader = {"name": "ПК А"}
+    shell = agent._shell_for("10.1.1.2")
+    shell.ran.clear()
+    sock.sent.clear()
+    assert in_worker(lambda: agent.encoder_call("10.1.1.2", "/request/idr"))["state"] == "failed"
+    assert not sock.sent and shell.ran == [], "neither the agent nor an SSH login"
+
+
+def test_the_controllers_old_channels_are_no_fault_of_the_drone(tmp_path):
+    """The controller's answers stopped (a cut); its last channels stay in the telemetry for 8 s while ARM moved."""
+    agent, _shell, _sock, telemetry, _actions = make(tmp_path)
+    agent._enabled = True
+    telemetry.telemetry = {"rcChannels": [1500, 1500, 1000, 1500, 1000], "rcChannelsAt": 99.9}
+    agent._judge.note_sent(99.5, [1500, 1500, 1000, 1500, 1000])
+    agent._judge_read(100.0)
+    for k in range(1, 16):
+        now = 100.0 + k * 0.5
+        agent._judge.note_sent(now, [1500, 1500, 1000, 1500, 2000])
+        agent._judge_read(now)
+    assert agent.takes is None and agent.fixHint == ""
+
+
+def test_a_cut_is_told_to_the_judge_during_it_and_once_after_it(tmp_path):
+    agent, _shell, _sock, _telemetry, _actions = make(tmp_path)
+    agent._enabled = True
+    cuts = []
+    agent._judge.cut = lambda: cuts.append(1)
+    agent._status_at = agent._judge_heard = time.monotonic()
+    agent._judge_read()
+    assert cuts == []
+    agent._status_at -= 1.0  # one status answer lost
+    agent._judge_heard = agent._status_at
+    agent._judge_read()
+    assert cuts == [], "one lost answer is no cut"
+    agent._status_at -= 1.0
+    agent._judge_read()
+    assert len(cuts) == 1, "silent now"
+    agent._status_at = time.monotonic()
+    agent._judge_read()
+    agent._judge_read()
+    assert len(cuts) == 2, "just back: once"

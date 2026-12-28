@@ -10,7 +10,10 @@
 // station applies what changed here only on the ground (flight-safety rule of the plan).
 //
 // Every call: Authorization: Bearer <account id>.<session> (account.js). Answers are JSON; refusals {error}.
-// GET  /v1/group/mine                          → {groups: [{id, name, role}]}
+// GET  /v1/group/mine                          → {groups: [{id, name, role, cameras}], cameras}
+//                                              groups[].cameras: the account's OWN cameras in that group (their ids, never
+//                                              another member's); cameras: every key of every camera of the account.
+//                                              A PC that has just signed in is in no group yet and may ask only this.
 // POST /v1/group/create  {name, callsign}     → {id, code, version}
 // POST /v1/group/join    {code, callsign, station?: {node, wgKey, name}}
 //                                              → {id, name, state: "pending" | "member"} | 403 code | 409 full
@@ -1255,10 +1258,12 @@ export async function groupRequest(request, env, url, net) {
     const groups = [];
     for (const id of await object(env, "a:" + me).list()) {
       const read = await object(env, "g:" + id).read(me, -1);
-      if (read.status === 200) groups.push({ id, name: read.body.group.name, role: read.body.group.role });
-      else await object(env, "a:" + me).take(id); // left or deleted meanwhile
+      if (read.status === 200) {
+        const { name, role, cameras } = read.body.group;
+        groups.push({ id, name, role, cameras: cameras.filter((c) => c.owner === me).map((c) => c.id) });
+      } else await object(env, "a:" + me).take(id); // left or deleted meanwhile
     }
-    return json({ groups });
+    return json({ groups, cameras: await object(env, "a:" + me).owned() });
   }
 
   // (a call with no station named still says how old its session is: «right after the password»)

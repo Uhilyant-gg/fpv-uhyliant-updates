@@ -102,3 +102,102 @@ def test_nothing_sent_lately_keeps_the_verdict():
     judge = rb.TakesJudge()
     judge.note_sent(0.0, [1500] * 4)
     assert judge.note_read(5.0, [1000] * 4) is None
+
+
+# --- trial 2.1.54-rc1, fault 8: a cut stops the controller's answers and the old one stayed the evidence ------------
+SAFE = [1500, 1500, 1000, 1500, 1000]
+ARM_UP = [1500, 1500, 1000, 1500, 2000]
+
+
+def looks(judge, until, sent_at, answer_at, start=0.0, cut=lambda t: False):
+    """50 frames a second and a look every 0.5 s, as the station does. ``sent_at(t)`` = the frame sent then,
+    ``answer_at(t)`` = (channels, when they came): the last answer the station holds, dropped after 8 s.
+    When the verdict became False."""
+    false_at = None
+    for k in range(int(round((until - start) / 0.02))):
+        t = start + k * 0.02
+        judge.note_sent(t, sent_at(t))
+        if k % 25 == 24:
+            if cut(t):
+                judge.cut()
+            read, came = answer_at(t)
+            if judge.note_read(t, read, "", came) is False and false_at is None:
+                false_at = t
+    return false_at
+
+
+def polled(read_at, period, first=0.2, lost=lambda t: False):
+    """The controller asked every ``period`` seconds from ``first`` on; the last answer that came is kept for 8 s."""
+
+    def answer(t):
+        came = [first + n * period for n in range(int(max(0.0, t - first) / period) + 1)]
+        came = [c for c in came if t - 8 <= c <= t and not lost(c)]
+        return (read_at(came[-1]), came[-1]) if came else (None, None)
+
+    return answer
+
+
+def arm_at_10(t):
+    return SAFE if t < 10 else ARM_UP
+
+
+PHASES = [k * 0.5 + 0.1 for k in range(7)]
+
+
+def test_an_old_answer_is_no_evidence_when_the_answers_stop():
+    for first in PHASES:
+        judge = rb.TakesJudge()
+        answers = polled(lambda c: arm_at_10(c - 0.1), 3.5, first, lost=lambda c: 9 < c < 17)
+        assert looks(judge, 25, arm_at_10, answers) is None, "the drone obeys: never «Дрон не слухає пульт»"
+        assert judge.verdict is True
+
+
+def test_the_first_answer_after_a_cut_may_still_show_the_time_without_the_station():
+    failsafe = [1500, 1500, 885, 1500, 1000]
+    for first in PHASES:
+        for end in (12.0, 20.0):  # a short cut (the last answer still kept) and a long one
+            away = lambda t, end=end: 10 < t < end  # noqa: E731
+            judge = rb.TakesJudge()
+            first_back = next(first + n * 3.5 for n in range(99) if first + n * 3.5 >= end)
+            read = lambda c, last=first_back: failsafe if 10 < c <= last else arm_at_10(c)  # noqa: E731
+            assert looks(judge, 32, arm_at_10, polled(read, 3.5, first, lost=away), cut=away) is None, (first, end)
+            assert judge.verdict is True
+
+
+def test_one_wrong_answer_right_after_the_switch_on_is_no_verdict():
+    """The controller still shows its failsafe values at the first question; then it obeys, or a cut follows."""
+    obeys = polled(lambda c: SAFE if c < 2 else ARM_UP, 3.5, 1.2)
+    assert looks(rb.TakesJudge(), 20, lambda t: ARM_UP, obeys) is None
+    silent = polled(lambda c: SAFE, 3.5, 1.2, lost=lambda c: c > 2)
+    assert looks(rb.TakesJudge(), 9, lambda t: ARM_UP, silent) is None
+
+
+def test_a_controller_that_stops_taking_the_channels_is_told_as_fast_as_before():
+    """15.5 s = what 2.1.53 needed: 1 s of frames, FAIL_S and a look after the switch moved, whatever the poll's phase."""
+    for period in (0.2, 1.0, 3.5):  # MAVLink's stream, a quick poll, MSP's slow round
+        for first in PHASES:
+            false_at = looks(rb.TakesJudge(), 25, arm_at_10, polled(lambda c: SAFE, period, first))
+            assert false_at is not None and false_at <= 15.5, (period, first)
+
+
+def test_lost_answers_only_delay_the_true_verdict_to_the_next_one():
+    for first in PHASES:
+        half = polled(lambda c: SAFE, 7.0, first)  # every second answer of MSP's round lost
+        false_at = looks(rb.TakesJudge(), 40, arm_at_10, half)
+        assert false_at is not None and false_at <= 18.5, first
+
+
+def test_a_controller_that_never_took_them_is_told():
+    """Two wrong answers and FAIL_S, counted from the first answer when none was there at the switch-on."""
+    for period in (0.2, 1.0, 3.5):
+        for first in PHASES:
+            false_at = looks(rb.TakesJudge(), 12, lambda t: ARM_UP, polled(lambda c: SAFE, period, first))
+            assert false_at is not None and 4 <= false_at <= first + rb.FAIL_S + 0.5, (period, first)
+
+
+def test_a_repaired_controller_clears_the_warning():
+    judge = rb.TakesJudge()
+    answers = polled(lambda c: SAFE if c < 12 else ARM_UP, 3.5)
+    assert looks(judge, 12, lambda t: ARM_UP, answers) is not None
+    looks(judge, 18, lambda t: ARM_UP, answers, start=12)
+    assert judge.verdict is True

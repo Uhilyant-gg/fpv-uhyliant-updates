@@ -1880,7 +1880,7 @@ ApplicationWindow {
     // «Інструкції», with one of them opened (from «Пульт»: the radio one).
     property string instructionsGuide: ""
     property int instructionsStep: 0
-    // openInstructions("radio", 5): opens that instruction and jumps to its step (the verdict that sent you there).
+    // openInstructions("radio", 1): opens that instruction and jumps to its step (the verdict that sent you there).
     function openInstructions(key, step) {
         instructionsGuide = key;
         instructionsStep = step || 0;

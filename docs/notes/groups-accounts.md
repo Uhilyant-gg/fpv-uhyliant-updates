@@ -2,6 +2,21 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- FIRST SIGN-IN ON A PC AND THE CAMERAS OF THE GROUP (2026-12-28, for 2.1.54; checked against the local Worker, the new one and
+  that of 2.1.53, NOT on two real PCs): the station opened the first server by its id, so «Локально» as a rule.
+  `camera_home.choose_server`: the group with the most cameras of this account; the cloud does not say = the local server
+  with cameras, else the newest group; a PC with cameras ADDED on it keeps its local server (one the search only heard counts not). Chosen only at the first
+  sign-in (`CloudRuntime._arrive`), so the person's later choice stays. The network of the group is still joined as before.
+  `group/mine` of the new Worker names the account's own cameras by group and `cameras` = all keys of them; the old one says
+  neither, there the station reads every group. A Worker that is not deployed yet therefore only costs one more request a group.
+  WHERE A CAMERA BELONGS: `CameraHome.place` (context property `cameraHome`): «Пристрої» says «Знайдено камеру групи» or
+  «Знайдено вашу камеру» with the group's name, never «нова». `CameraAdd.belongs`: such a camera with a foreign, forged or changed
+  mark is refused with the reason, no reflash is offered. Way out: delete it from the group (then only the account knows it, and it may be flashed), or the adapter. One that refuses the
+  password is asked for it (it may have been reset), with the same words. A camera with no mark or another firmware may still be
+  flashed. A group lists a camera by its CHIP: what the search heard is kept in the record as `seenChip`, a hint for this only
+  (`chip` stays what the camera itself told preparation). Other pilots' cameras of a group that is not open are known only
+  after this PC has opened that group once (`CloudRuntime.keep_group`): the new `mine` names the own ones only, on purpose.
+
 - JOIN OF A SECOND PC HUNG 15 MINUTES (2026-12-28, second PC with rc4; the repair is NOT checked on two real PCs): the trial
   station was started from a .cmd with a `ProgramData` of its own; the elevated setup and the SYSTEM task write to the folder
   Windows itself names, so the station never saw the hub that was set up and working. `wireguard_hub.program_data()` asks
@@ -17,8 +32,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   WAY BACK to 2.1.53 (repaired 2026-12-28; proven with 2.1.53's own parsing on temporary folders, NOT with its real elevated setup):
   2.1.53's setup stops (exit 12) at a `peers.txt` with `id`, `self` or `cam` lines. 60 s after the SYSTEM task has answered for a list
   those lines are taken out of it (`_make_plain`). NEVER delete the file: a setup or a late run of the task then makes a bare hub
-  (no lobby, no peers, no member's place). A PC
-  left by rc4 or older is clean only after this version has applied a list once. Still to check on a spare PC: 2.1.54, then the
+  (no lobby, no peers, no member's place). A station closed
+  within that minute leaves the lines; the next start takes them out (`WindowsHub.tidy`, only of a list the task has answered
+  for, on a hub this station can use). Still to check on a spare PC: 2.1.54, then the
   setup of 2.1.53, «WireGuard налаштовано» and the tunnel up.
   A released station updates an older hub as before (one «Так»). NOT guarded: two stations with the SAME script version share one
   hub and each writes its whole list; do not run both in a flight.

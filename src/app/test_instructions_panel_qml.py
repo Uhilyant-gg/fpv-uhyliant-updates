@@ -22,6 +22,7 @@ card = tmp / "card"
 drives = [card]
 setup = RadioSetup(find=lambda: list(drives))
 engine = QQmlEngine()
+from PySide6.QtCore import QMetaObject, Q_ARG
 from controller_actions import ControllerActions
 class Radio:
     def __init__(self): self.told, self.devices = [], []
@@ -61,6 +62,11 @@ def find(name):
 assert (card / "SCRIPTS" / "FUNCTIONS" / "uhpult.lua").is_file(), "opening the instructions writes the script"
 assert find("instructionsCard").property("text").startswith("✓ Скрипт уже на пульті")
 assert find("instructionsStep1").property("done") is True
+# This card has no settings file the station knows: the two steps on the radio stay, with the reason.
+number = lambda step: find("instructionsStep%d" % step).property("number")
+assert setup.settingsReason and setup.settingsReason in find("instructionsRadioReason").property("text")
+assert [number(n) for n in (1, 2, 3, 4, 5)] == [1, 2, 3, 4, 5]
+assert "кроки 2–5" in find("instructionsGuide_radio").parentItem().property("summary")
 # The pilot goes on to step 2: the radio is no drive any more, the tick stays; what is not known is not claimed.
 drives.clear()
 until(lambda: setup.card == "")
@@ -87,6 +93,28 @@ assert not find("instructionsBody_radio").property("visible"), "the instructions
 find("instructionsGuide_radio").clicked.emit()
 app.processEvents()
 assert find("instructionsBody_radio").property("visible"), "a click on the title opens it"
+# Set up by the station: two steps, no reason, and the one button only while there is something to put back.
+from radio_settings import Settings
+shown = lambda name: find(name).property("visible")
+assert shown("instructionsStep2") and shown("instructionsStep3") and shown("instructionsStep5")
+assert shown("instructionsRadioReason") and not shown("instructionsRadioUndo")
+setup._settings, setup._card = Settings("ready", undo="00001"), card; setup.changed.emit(); app.processEvents()
+assert not any(shown(n) for n in ("instructionsStep2", "instructionsStep3", "instructionsStep5", "instructionsRadioReason"))
+assert number(1) == 1 and number(4) == 2 and shown("instructionsRadioUndo")
+assert "далі крок 2" in find("instructionsGuide_radio").parentItem().property("summary")
+assert find("instructionsStep1").property("done") is True and find("instructionsStep4").property("done") is False
+QMetaObject.invokeMethod(panel, "openGuide", Q_ARG("QVariant", "radio"), Q_ARG("QVariant", 2)); app.processEvents()
+assert find("instructionsStep4").property("focused") and not find("instructionsStep2").property("focused")
+setup._card = None; setup.changed.emit(); app.processEvents()
+assert not shown("instructionsRadioUndo") and find("instructionsStep1").property("done") is True
+setup._settings = Settings("failed"); setup.changed.emit(); app.processEvents()
+assert find("instructionsStep1").property("done") is False, "the script alone is not all of step 1"
+radio.devices = [{"vendorId": 0x483, "productId": 0x5740, "name": "R", "channels": [1500.0] * 16, "sticks": [0, 0, 0, 0], "unit": "us", "via": "script"}]
+until(lambda: actions.poll() or find("instructionsStep4").property("done"))
+assert find("instructionsStep1").property("done") is True, "the script answers: the radio is set up"
+radio.devices = []
+until(lambda: actions.poll() or not find("instructionsStep4").property("done"))
+panel.setProperty("openStep", 0)
 # The UDP guide (owner, 2026-12-04): it says how the video comes now and ticks its steps on UDP.
 find("instructionsGuide_udp").clicked.emit()
 app.processEvents()
@@ -113,7 +141,6 @@ assert "0 з 10" in str(panel.property("preflightDone")) or panel.property("pref
 # w.openInstructions(key, step): jumps to the step and opens its «?».
 panel.setProperty("openStep", 0)
 panel.metaObject()
-from PySide6.QtCore import QMetaObject, Q_ARG
 QMetaObject.invokeMethod(panel, "openGuide", Q_ARG("QVariant", "wiring"), Q_ARG("QVariant", 4))
 app.processEvents()
 assert panel.property("openKey") == "wiring" and panel.property("openStep") == 4
@@ -160,3 +187,10 @@ def test_the_picture_names_the_same_usb_mode_as_its_step():
     picture = (here / "InstructionDiagram.qml").read_text(encoding="utf-8")
     assert "USB Storage (SD)" in picture and "USB Serial (VCP)" not in picture
     assert "USB Storage (SD)" in (here / "InstructionsPanel.qml").read_text(encoding="utf-8")
+
+
+def test_the_radio_guide_is_opened_at_a_step_that_is_always_there():
+    """Two steps or five, the first one is the same; «4» was the USB Serial step of the old five."""
+    here = Path(__file__).resolve().parent
+    for name in ("ControllerSidePopup.qml", "StationSettingsPopup.qml"):
+        assert 'openInstructions("radio", 1)' in (here / name).read_text(encoding="utf-8"), name
