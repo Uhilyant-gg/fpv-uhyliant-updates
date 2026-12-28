@@ -442,7 +442,11 @@ def build(rt):
     link_monitor.station_restart = flight_alerts.station_restart = flown_camera_restart
 
     black_box = BlackBoxRuntime(
-        flight_sample, flight_header, recorder_sample=recorder_sample, after_flight=pull_camera_logs
+        flight_sample,
+        flight_header,
+        recorder_sample=recorder_sample,
+        after_flight=pull_camera_logs,
+        armed_changes=telemetry.take_armed,
     )
     wireguard_hub.networkChanged.connect(lambda: flight_recorder.event('pc-network', 'мережа ПК змінилась'))
     from video_library import VideoLibrary

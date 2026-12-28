@@ -149,11 +149,12 @@ _current: Recorder | None = None
 _MISSING = object()
 
 
-def event(kind: str, text: str = "", **data):
-    """An event of the flight being recorded, from any thread; nothing while no flight is recorded."""
+def event(kind: str, text: str = "", ago: float = 0.0, **data):
+    """An event of the flight being recorded, from any thread; nothing while no flight is recorded. ago: it happened
+    this many seconds before now."""
     recorder = _current
     if recorder is not None:
-        recorder.event(kind, text, **data)
+        recorder.event(kind, text, ago, **data)
 
 
 def current():
@@ -303,8 +304,8 @@ class Recorder:
     def sample(self, values: dict):
         self._put(("s", round(self.elapsed(), 2), values))
 
-    def event(self, kind: str, text: str = "", **data):
-        self._put(("e", round(self.elapsed(), 2), (str(kind), str(text or ""), data)))
+    def event(self, kind: str, text: str = "", ago: float = 0.0, **data):
+        self._put(("e", round(max(0.0, self.elapsed() - ago), 2), (str(kind), str(text or ""), data)))
 
     def close(self, timeout: float = 5.0) -> dict:
         self._queue.put(None)

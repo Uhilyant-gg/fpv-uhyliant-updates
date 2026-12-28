@@ -541,7 +541,10 @@ FOUND:
 - F. «Опустіть тумблер ARM» is the wrong way round on this radio: ARM = switch SF, no reverse, so UP is off and DOWN is on. Better «Вимкніть ARM».
 - G. A new radio is told «можливо, це польотник»; the tick «Скрипт уже на пульті» goes when the radio leaves the storage mode.
 - H. Actions kept from the old radio act on the new one: channel 9 (here switch SE, «MODES») starts the target action.
-- I. An ARM shorter than a second can be missing from `events.jsonl` (13:28:17); `recorder.jsonl.gz` has it.
+- I. An ARM shorter than a second was missing from `events.jsonl` (13:28:17, 0.46 s); `recorder.jsonl.gz` had it. Cause: the journal compared «armed» only once a
+  second; a visit under 20 s with only such an ARM was even deleted as «never armed». Repaired (`armed_changes.py`): the thread that reads the controller notes
+  every change with its time, the journal writes it with the length. Limit: MSP is asked every 0.5 s and a MAVLink heartbeat comes about once a second, so an ARM
+  between two answers is never heard. Proven by tests only; at the next trial compare one short ARM with the recorder.
 - J. Lost video packets for single seconds, 1.4–14 %: 8 seconds of 31 min (13:11 twice, 13:13 twice, 13:21, 13:23, 13:24 twice). CAUSE NOT PROVEN; what the record says:
   - Real, not a counting fault: both counters of the relay agree every time, frames were hidden and full frames asked for. They are FEW packets, 1–4 and once 12: the
     stream was only about 0.3 Mbit/s (70–130 packets a second), so one packet is about 1 %.
