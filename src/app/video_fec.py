@@ -40,6 +40,7 @@ KEEP = 1024  # recent data packets kept for rebuilding (by sequence number)
 # that counts from its start again must never be taken for late packets.
 JUMP = 3000
 JUMP_BACK = 512
+MAX_GAPS = 200  # gaps remembered for one window (nobody may be reading the windows)
 BURST_RUN = 3  # this many packets lost in a row and more = a break (the spares do not cover it)
 
 # --- GF(256), x^8 + x^4 + x^3 + x^2 + 1 (0x11D) --------------------------------------------------------------
@@ -215,18 +216,17 @@ class FecReceiver:
             "recovered": 0,
             "unrecovered": 0,
             "spares": 0,
-            # The longest loss of the second (the flight recorder): packets in a row, 1 = all out of one frame, and the
-            # silence before the packet after it. A burst cut inside a frame is not a link that was away.
-            "run": 0,
-            "runInFrame": None,
-            "runGapMs": None,
         }
+        self._gaps = []  # this window's gaps: [first number, how many, how many never came, in one frame, silence ms]
 
     def window(self) -> dict:
         """The counters since the last call (normally a second)."""
         out = dict(self.counts)
-        if not out["lost"]:  # what was missing only came late
-            out.update(run=0, runInFrame=None, runGapMs=None)
+        # The biggest gap (the flight recorder): the packets of it that never came, 1 = cut out of the inside of one
+        # frame, and the silence before the packet after it.
+        gap = max(self._gaps, key=lambda g: g[2], default=None)
+        run, inside, silence = gap[2:] if gap and gap[2] else (0, None, None)
+        out.update(run=run, runInFrame=inside, runGapMs=silence)
         self._reset_window()
         return out
 
@@ -294,13 +294,17 @@ class FecReceiver:
             if run:
                 c["lost"] += run
                 c["burst" if run >= BURST_RUN else "scattered"] += run
-                if run > c["run"]:
-                    c.update(run=run, runInFrame=int(ts == self._max_ts), runGapMs=(now - self._max_at) * 1000)
+                silence = (now - self._max_at) * 1000
+                self._gaps.append([(self._max_seq + 1) & 0xFFFF, run, run, int(ts == self._max_ts), silence])
+                del self._gaps[:-MAX_GAPS]
             self._max_seq, self._max_ts, self._max_at = seq, ts, now
         elif d >= JUMP or d <= -JUMP_BACK:
             self._max_seq, self._max_ts, self._max_at = seq, ts, now
             c["expected"] += 1
         else:  # late (reordered) or a duplicate: it was counted as lost, it was not
+            for gap in self._gaps:
+                if gap[2] and 0 <= _after(seq, gap[0]) < gap[1]:
+                    gap[2] -= 1
             if d < 0 and c["lost"] > 0:
                 c["lost"] -= 1
                 c["scattered" if c["scattered"] else "burst"] = max(

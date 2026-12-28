@@ -30,6 +30,17 @@ LOCAL_DETAIL_S = 10.0  # the camera ⚙ «Локальна мережа»: this 
 AGENT_PATH_FRESH_S = 3.0
 # wireguard_hub.NETWORK and DIRECT_NET: the group's tunnel addresses and the direct ones (one connection, two hosts)
 WG_NETWORKS = (ipaddress.ip_network("10.47.0.0/16"), ipaddress.ip_network("10.64.0.0/12"))
+
+
+def video_via(sender):
+    """The flight's record: the way the video itself comes, by its sender's address (None: no video yet)."""
+    try:
+        address = ipaddress.ip_address(str(sender or "").split("%", 1)[0])
+    except ValueError:
+        return None
+    return "tunnel" if any(address in network for network in WG_NETWORKS) else "direct"
+
+
 # Read the camera on every periodic check (5 s); it never happens in flight, and the
 # SSH session stays open between reads. After a failed login wait a minute.
 INSPECT_EVERY_S = 5.0

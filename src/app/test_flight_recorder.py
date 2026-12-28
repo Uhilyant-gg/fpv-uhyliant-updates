@@ -346,3 +346,19 @@ def test_the_pilot_is_told_after_the_flight(tmp_path):
     source = Path(flight_log.__file__).read_text(encoding="utf-8")
     at = source.index('if trouble.get("movedTo") or trouble.get("error"):')
     assert 'verdict["causes"]' in source[at : at + 600], "it goes into the window that opens after every flight"
+
+
+def test_the_shape_of_a_video_loss_reaches_the_record():
+    # A key written differently in one of the three places would silently record nothing (review of the J change).
+    source = (Path(__file__).parent / "startup_flight.py").read_text(encoding="utf-8")
+    keys = "videoPackets lostRun lostInFrame lostGapMs relayRefused relayFailed videoVia".split()
+    for key in keys:
+        assert key in fr.FIELDS and key in fl._SLOW_KEYS and f"'{key}': " in source, key
+
+
+def test_the_record_names_the_way_the_video_came():
+    from connections_runtime import video_via
+
+    assert video_via("10.47.1.1") == "tunnel" and video_via("10.64.0.2") == "tunnel"
+    assert video_via("192.168.1.10") == "direct" and video_via("fe80::1%5") == "direct"
+    assert video_via(None) is None and video_via("") is None

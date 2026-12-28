@@ -1209,11 +1209,16 @@ class RtpRelay:
 
     def fec_window(self) -> dict:
         """The spares' counters since the last call: what came, what was lost on the way, what was rebuilt.
-        «refused» (another sender) and «failed»: packets that did reach this socket and the relay itself dropped."""
+        «refused» (another sender) and «failed»: packets that did reach this socket and the relay itself dropped; «sender»: whose video it is."""
         with self._lock:
             now, before = (self.senders.refused, self.errors), self._told
             self._told = now
-            return {**self._fec.window(), "refused": now[0] - before[0], "failed": now[1] - before[1]}
+            return {
+                **self._fec.window(),
+                "refused": now[0] - before[0],
+                "failed": now[1] - before[1],
+                "sender": self.senders.ip,
+            }
 
     def window(self) -> dict:
         with self._lock:

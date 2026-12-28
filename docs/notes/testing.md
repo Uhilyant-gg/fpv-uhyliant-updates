@@ -545,19 +545,22 @@ FOUND:
 - J. Lost video packets for single seconds, 1.4–14 %: 8 seconds of 31 min (13:11 twice, 13:13 twice, 13:21, 13:23, 13:24 twice). CAUSE NOT PROVEN; what the record says:
   - Real, not a counting fault: both counters of the relay agree every time, frames were hidden and full frames asked for. They are FEW packets, 1–4 and once 12: the
     stream was only about 0.3 Mbit/s (70–130 packets a second), so one packet is about 1 %.
-  - Only through the WireGuard tunnel (both ends in one LAN, the PC on Wi-Fi): 9 such seconds in 33 min of tunnel (one of them on 2026-12-26), 0 in 5 h of the direct
-    path; the direct path had 8 real outages (117–399 packets) instead. Another day and scene, so a strong sign, not proof.
-  - The 12 packets went in a row from the main video while the thermal video (44 packets a second) lost none: rather a burst cut than a link that was away.
-  - Not it: the PC's load (7–35 %), the screen, pictures and windows, the chip's heat (58–59 °C), a full receive buffer (the relay's socket keeps about 3000 unread
+  - All while the station reached the camera through the WireGuard tunnel (both ends in one LAN, the PC on Wi-Fi): 9 such seconds in 33 min (one of them on
+    2026-12-26), 0 in 5 h of the direct path; the direct path had 8 real outages (117–399 packets) instead. The video's own way was NOT recorded, only the
+    station's address of the camera (`pcNetText`), and the day and scene differ: a sign, not proof.
+  - At 13:24:05 the main video lost 12 packets and the thermal one none (worked out from `linkLossPct`): perhaps a burst cut, not a link that was away. Whether
+    they went in a row is not recorded. At 13:11:43 the thermal video lost packets too.
+  - Not it: the PC's load (7–35 %), the screen, pictures and windows, the chip's heat (58–62 °C), a full receive buffer (the relay's socket keeps about 3000 unread
     packets, some 20 s), WireGuard's own queues on the camera (128 and 1024 packets), its new key every 2 min. The higher bitrate in those seconds is mostly the
-    full frame asked for after the loss. All 8 fell into the time with control on (0 in the first 10 min without): could be chance (about 5 %).
+    full frame asked for after the loss. All 8 fell into the time with control on (0 in the first 10 min without): could be chance (5–14 %).
   - Open: the camera before its tunnel, the way between (Wi-Fi), or the PC's tunnel. The record had no counter of any of them. New in the record: `videoPackets`,
-    `lostRun`, `lostInFrame`, `lostGapMs`, `relayRefused`, `relayFailed`.
+    `lostRun`, `lostInFrame`, `lostGapMs`, `relayRefused`, `relayFailed`, `videoVia` (the way the video itself came).
   - NEXT TRIAL, by Claude, only reading: (1) one preset and scene, 30 min through the tunnel and 30 min direct, control on and off in each; (2) once a second with
     the time: on the camera `/proc/net/dev` (packets, drops, errors sent by the tunnel and by the network card) and `Udp:` of `/proc/net/snmp` (`SndbufErrors`), on
     the PC `Get-NetAdapterStatistics` (unicast packets received by the tunnel). Tunnel sent by the camera minus tunnel received by the PC grows at a loss = lost on
-    the way or in the PC's tunnel; it does not grow = lost in the camera before the tunnel. Windows does not count what a full UDP buffer drops (tried:
-    195 of 200 dropped, its counters stayed 0), so its zeros prove nothing.
+    the way or in the PC's tunnel; it does not grow = lost in the camera before the tunnel OR in the PC after it (firewall, the station: `relayRefused` and
+    `relayFailed` show a part of that). Windows does not count what a full UDP buffer drops (tried: 195 of 200 dropped, its counters stayed 0), so its zeros
+    prove nothing.
 - K. Two stops of 0.3 s in the first 7 s of the second flight. Cause open.
 - `tools/test_day/failsafe.py` named an arming flag wrongly: this controller is a custom Betaflight 4.5.4 («SyneVyr», 27 flags instead of 26). Bit 26 is the ARM
   switch; bit 25 is always set while disarmed, unknown, and does NOT keep the motors from starting. Never count on it.
