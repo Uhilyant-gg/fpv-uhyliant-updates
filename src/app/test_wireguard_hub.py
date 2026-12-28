@@ -1393,6 +1393,9 @@ class OthersHub(FakeBackend):
     def of_another_version(self):
         return not self._installed
 
+    def wireguard_present(self):
+        return True  # the program is there: nothing to download
+
 
 def test_a_trial_station_sets_up_anothers_hub_only_after_a_told_yes(tmp_path):
     backend = OthersHub()
