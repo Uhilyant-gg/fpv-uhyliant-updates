@@ -115,6 +115,10 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   both folders (`ci_pytest.py`), those steps as `UH_SHARD_OWN_S` (measure again when such a step is added or grows), and
   `test_durations.json` = the median of several runs (one slow machine does not shift it). Measured, whole jobs: linux 1/3
   914-1015 s and the others 417-604 (five runs before) → 663 / 616 / 609 (run 52384339342, the only one so far). No job was added.
+  The new grouping showed an order fault at once (main red, run 52389773927): test_dvr_own.py encoded on the main thread, and
+  after any QGuiApplication there Windows' encoder refuses it («COM must not be in STA mode»). The tests encode on a thread of
+  their own now, as the station does. A new grouping = run the Windows suite on the branch by hand (`gh workflow run verify.yml
+  --ref BRANCH`) before the merge: pull requests do not run it.
   Flake fixed with it: test_agent_take «the station with the key gets the controls» (run 51182840981): the test came first
   in its shard, the freshly built agent started cold, 0.3 s after its start the one request went to a port nobody had yet.
   Reproduced with an agent started 0.4 s late (the same line, the same error); that the runner was that slow is the likely
