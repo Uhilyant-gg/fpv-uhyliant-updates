@@ -148,6 +148,10 @@ in a process of its own (first entry of this file), no longer Qt's recorder in p
   PR 1020: a gap over 30 min left a file of 1 s). So the track's clock is 1/90000, and a gap over 6 h is written as 6 h: out of step from
   there on, but whole. Known, left: a restart whose new clock lands less than 5 s behind the station's reads as a delay of the link:
   pictures up to 5 s early for about 10 s.
+  Second look, left too (simulated or cut files, not seen in flight): a link that stands over 5 s and then gives everything held back at
+  once squeezes those pictures into a flash (`APART_S`); a crash within about 0.5 s of pictures after a long gap leaves the file unmended
+  (`crash_mp4.mend` takes the last picture's length, the whole gap, for an error; the file still opens). Repair of the second: compare with
+  the last picture's time plus its length.
 
 **Measured** (owner's PC, 2026-12-24, release libraries: Python 3.11, PySide6 6.8.3, PyAV 18.1.1; the method of «Record in parts»;
 1080p with sound, 40 s each, the installed 2.1.50 station open beside it):
