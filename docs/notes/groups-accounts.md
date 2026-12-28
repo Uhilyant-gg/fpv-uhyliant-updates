@@ -15,8 +15,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   WireGuard», or «Спробувати ще» after that text, does it; the other station then loses the group network for good.
   `request\hub.pub`, `state.txt` or `version.txt` = a station of 2.1.53 or older set the hub up LAST (ours clears «request»).
   WAY BACK to 2.1.53 (repaired 2026-12-28; proven with 2.1.53's own parsing on temporary folders, NOT with its real elevated setup):
-  2.1.53's setup stops (exit 12) at a `peers.txt` with `id`, `self` or `cam` lines. The list is now deleted once the SYSTEM task has
-  answered for that very list, and after a finished setup; on «no answer» it stays (without it the task makes a bare hub). A PC
+  2.1.53's setup stops (exit 12) at a `peers.txt` with `id`, `self` or `cam` lines. 60 s after the SYSTEM task has answered for a list
+  those lines are taken out of it (`_make_plain`). NEVER delete the file: a setup or a late run of the task then makes a bare hub
+  (no lobby, no peers, no member's place). A PC
   left by rc4 or older is clean only after this version has applied a list once. Still to check on a spare PC: 2.1.54, then the
   setup of 2.1.53, «WireGuard налаштовано» and the tunnel up.
   A released station updates an older hub as before (one «Так»). NOT guarded: two stations with the SAME script version share one

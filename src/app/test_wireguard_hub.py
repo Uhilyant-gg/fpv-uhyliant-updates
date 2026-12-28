@@ -267,7 +267,6 @@ def test_windows_backend_writes_public_keys_and_runs_the_task(tmp_path):
     assert backend.installed() and backend.public_key() == HUB
     assert backend.apply(f"peer {key(1)} 10.47.1.0\n") == (True, "ok 1")
     first = lists[0]
-    assert not (request / "peers.txt").exists(), "read by the task: a 2.1.53 setup would stop at it"
     assert re.fullmatch(rf"peer {re.escape(key(1))} 10\.47\.1\.0\nid [0-9a-f]{{16}}\n", first)
     assert calls == [["schtasks", "/run", "/tn", wh.TASK]]
     # The same list once more is a list of its own: the answer to the first one is never taken for the second.
@@ -1581,63 +1580,62 @@ def task_2153(tmp_path, request):
 
 
 def windows_hub(tmp_path):
-    """WindowsHub on temporary folders with a task that answers what it is told to."""
+    """WindowsHub on temporary folders with a task that answers what it is told to; ``task.wait()`` = a minute later."""
     folder = tmp_path / "data" / "FPV-Uhyliant" / "wireguard"
     request, state = folder / "request", folder / "state"
     request.mkdir(parents=True)
     state.mkdir()
-    task = SimpleNamespace(answer="ok 1", before=lambda: None)
+    waiting = []
+    task = SimpleNamespace(answer="ok 1", wait=lambda: [waiting.pop(0)() for _ in list(waiting)])
 
     def run(args, **kw):
         if task.answer:
             mark = hashlib.sha256((request / "peers.txt").read_bytes()).hexdigest()
             (state / "state.txt").write_text(f"{task.answer} {mark}")
-        task.before()
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     clock = iter(range(0, 100000, 5))
     env = {"ProgramFiles": str(tmp_path / "pf"), "ProgramData": str(tmp_path / "data")}
-    return wh.WindowsHub(env=env, run=run, sleep=lambda s: None, clock=lambda: next(clock)), request, task
+    backend = wh.WindowsHub(env=env, run=run, sleep=lambda s: None, clock=lambda: next(clock), later=waiting.append)
+    return backend, request / "peers.txt", task
 
 
+# (the station's list, what 2.1.53's task makes of it afterwards)
 LISTS_2154 = [
-    f"hub {HUB} 203.0.113.5:51847 10.47.0.7\nself 10.65.2.3\ncam {key(1)} 10.72.9.9\n",  # a member's PC
-    f"peer {key(1)} 10.47.1.0\nself 10.65.2.3\n",  # the group's server PC
-    f"peer {key(1)} 10.47.1.0\n",  # its «id» line alone is enough
+    (f"hub {HUB} 203.0.113.5:51847 10.47.0.7\nself 10.65.2.3\ncam {key(1)} 10.72.9.9\n", f"PublicKey = {HUB}"),
+    (f"peer {key(1)} 10.47.1.0\nself 10.65.2.3\n", f"PublicKey = {key(1)}"),
+    (f"lobby {key(9)}\npeer {key(1)} 10.47.1.0 203.0.113.9:51848\n", f"PublicKey = {key(9)}"),
 ]
 
 
 @windows
-@pytest.mark.parametrize("text", LISTS_2154)
-def test_a_pc_that_goes_back_to_2153_gets_its_wireguard(tmp_path, text):
-    backend, request, _ = windows_hub(tmp_path)
-    (request / "peers.txt").write_text(text + "id 0123456789abcdef\n")
-    assert task_2153(tmp_path, request).startswith("error "), "the fault: its setup stopped here, with 12"
+@pytest.mark.parametrize("text, kept", LISTS_2154, ids=["member", "server", "lobby"])
+def test_a_pc_that_goes_back_to_2153_gets_its_wireguard(tmp_path, text, kept):
+    backend, peers, task = windows_hub(tmp_path)
     assert backend.apply(text)[0]
-    answer = task_2153(tmp_path, request)
-    assert answer.startswith("ok 0") and "ListenPort = 51847" in answer, "a plain hub; that station tells its list next"
+    assert task_2153(tmp_path, peers.parent).startswith("error "), "the fault: its setup stopped here, with 12"
+    task.wait()
+    answer = task_2153(tmp_path, peers.parent)
+    assert answer.startswith("ok ") and kept in answer, "and it is no bare hub: the tunnel is as it was"
 
 
-def test_only_a_list_that_was_read_is_taken_away(tmp_path):
-    backend, request, task = windows_hub(tmp_path)
-    task.answer = ""  # the task did not get to it (a busy PC): it may still read it, and without it it makes a bare hub
-    assert backend.apply(LISTS_2154[0]) == (False, "no answer")
-    assert (request / "peers.txt").exists()
-    task.answer = "error bad line"  # refused: read all the same
-    assert backend.apply(LISTS_2154[0])[0] is False
-    assert not (request / "peers.txt").exists()
-    task.answer, newer = "ok 1", b"another station's newer list\n"
-    task.before = lambda: (request / "peers.txt").write_bytes(newer)
-    assert backend.apply(LISTS_2154[0])[0]
-    assert (request / "peers.txt").read_bytes() == newer, "left to its own task"
-
-
-@pytest.mark.parametrize("code, left", [(0, False), (19, False), (12, True), (-1, True)])
-def test_a_finished_setup_leaves_no_list(tmp_path, code, left):
-    backend, request, _ = windows_hub(tmp_path)
-    (request / "peers.txt").write_text(LISTS_2154[0])
-    backend.setup(None, run=lambda *a, **kw: SimpleNamespace(returncode=code, stdout="", stderr=""))
-    assert (request / "peers.txt").exists() is left
+def test_only_a_list_that_was_read_is_made_plain_and_none_is_ever_deleted(tmp_path):
+    backend, peers, task = windows_hub(tmp_path)
+    text = LISTS_2154[0][0]
+    task.answer = ""  # the task did not get to it (a busy PC): it may still read it
+    assert backend.apply(text) == (False, "no answer")
+    task.wait()
+    assert "self " in peers.read_text() and "cam " in peers.read_text()
+    task.answer = "ok 1"
+    assert backend.apply(text)[0]
+    assert "self " in peers.read_text(), "a late run of the task still finds the whole list"
+    newer = b"self 10.65.2.4\n"
+    peers.write_bytes(newer)  # another station's, meanwhile
+    task.wait()
+    assert peers.read_bytes() == newer, "left to its own task"
+    assert backend.apply(text)[0]
+    task.wait()
+    assert peers.read_text() == text.splitlines(keepends=True)[0]
 
 
 @pytest.mark.parametrize("code, sent", [(0, True), (19, False)])
@@ -1661,3 +1659,11 @@ def test_a_member_set_up_again_gets_its_place_back_also_while_the_server_is_off(
     runtime.install()
     place = f"hub {JOINED['hubKey']} {JOINED['endpoint']} {JOINED['address']}\n"
     assert (place in backend.requests) is sent
+
+
+def test_a_group_nobody_is_in_yet_keeps_its_way_in_after_a_setup(tmp_path):
+    backend = FakeBackend()
+    runtime = hub(tmp_path, backend)
+    runtime._lobby = key(9)
+    runtime.install()
+    assert f"lobby {key(9)}\n" in backend.requests[-1]
