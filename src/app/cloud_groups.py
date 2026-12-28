@@ -33,6 +33,7 @@ from plain_names import plain_texts
 HUB_EVERY_MS = 5_000  # the hub station while another station is on its hub: a removed one is off it within seconds
 CALM_EVERY_S = 60  # … with no other station at work on its hub: nobody to take off within seconds
 MEMBER_EVERY_MS = 60_000  # another station of the group: what it shows; its own click is followed by a read at once
+EXTRAS_EVERY_S = 3600  # words an older cloud does not keep are not said more often (CloudGroup._unsaid)
 FLIGHT_EVERY_S = 60  # … while this station flies: nothing of the group is acted on then, it is only read
 JOIN_POLL_S = 6
 CODE_SIGNS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
@@ -625,6 +626,7 @@ class CloudGroup(QObject):
         self._asks_password = False
         self._read_at = -1e9
         self._saw_said = (0, '')
+        self._extras_said = {}  # 'hub' / 'station' -> (gid, words, when): see _unsaid
         self.on_removed = None  # GroupRuntime: this account is no longer in the group (shown, applied on the ground)
         self._timer = QTimer(self)
         self._timer.setInterval(MEMBER_EVERY_MS)
@@ -865,7 +867,22 @@ class CloudGroup(QObject):
         on another one), it comes back by itself. Only then: a station taken off by the owner stays off."""
         self._cache['again'] = bool(self._gid) and self.hub is None
         self._cache['typed'] = bool(self._gid)
+        self._extras_said.clear()
         self.refresh()
+
+    def _unsaid(self, kind, gid, words, shown) -> bool:
+        """The words a direct tunnel needs (SSH key, mailbox, version) are missing in what the cloud shows and were not
+        just said. A cloud before 2.1.54 takes them and keeps none: said at every read they used up its writes of an
+        hour in 46 minutes, and then nobody could read the group (2026-12-28). The same words are said again after
+        ``EXTRAS_EVERY_S``; once the cloud has shown them, a new lack of them is said at once."""
+        if all(shown.get(k) == v for k, v in words.items()):
+            self._extras_said.pop(kind, None)
+            return False
+        said_gid, said, at = self._extras_said.get(kind) or ('', {}, 0)
+        return (said_gid, said) != (gid, words) or time.monotonic() - at >= EXTRAS_EVERY_S
+
+    def _was_said(self, kind, gid, words):
+        self._extras_said[kind] = (gid, dict(words), time.monotonic())
 
     def _say_station(self, session, gid, version, group, station):
         """This PC's station tells the group what a direct tunnel needs of it (its version, SSH key, mailbox), when the
@@ -877,7 +894,10 @@ class CloudGroup(QObject):
         # (it was made anew), once: a key the cloud does not take (an older one) is not said at every read
         acc = str(station.get('acc') or '')
         keyed = bool(acc) and account_key_name(acc) != my_account_key(group) and self._acc_said != (acc, gid)
-        if not mine or not said or (all(mine.get(k) == v for k, v in said.items()) and not keyed):
+        if not mine:
+            self._extras_said.pop('station', None)  # back in the group later: said at once
+            return version, group
+        if not said or not (self._unsaid('station', gid, said, mine) or keyed):
             return version, group
         if not keyed:
             station = {k: v for k, v in station.items() if k != 'acc'}
@@ -888,7 +908,10 @@ class CloudGroup(QObject):
         except cloud_api.CloudError as error:
             if error.code == 'offline':
                 raise
+            if error.code != 'too many':
+                self._was_said('station', gid, said)  # refused: not asked at every read
             return version, group
+        self._was_said('station', gid, said)
         if int(answer.get('version') or 0) <= version:
             return version, group
         return self._client.read(session, gid, -1)
@@ -1013,6 +1036,7 @@ class CloudGroup(QObject):
         own = self.this_station() if self.this_station else {}
         ssh = ' '.join(str(own.get('ssh') or '').split()[:2])
         more = {k: str(own[k]) for k in ('meet', 'v') if own.get(k) and own.get('wgKey') == body['key']}
+        extras = dict(more, **({'ssh': ssh} if ssh else {}))
         acc = str(own.get('acc') or '') if own.get('wgKey') == body['key'] else ''
         keyed = bool(acc) and account_key_name(acc) != my_account_key(group) and self._acc_said != (acc, gid)
         # the generation it has SEEN (it may wait for a landing to reach it): «забере після посадки», not «не вмикався»
@@ -1025,19 +1049,19 @@ class CloudGroup(QObject):
             or hub_info.get('node') != body['node']
             or list(hub_info.get('endpoints') or []) != body['endpoints']
             or any(known.get(n, a) != a for n, a in addresses.items())
-            or (ssh and hub_info.get('ssh') != ssh)
-            or any(hub_info.get(k) != v for k, v in more.items())
+            or self._unsaid('hub', gid, extras, hub_info)
             or keyed
             or (applied > int(hub_info.get('applied') or 0) and self._applied_said != (applied, gid))
             or (saw and self._saw_said != (saw, gid))
         ):
-            said = dict(body, addresses=addresses, applied=applied, **({'ssh': ssh} if ssh else {}), **more)
+            said = dict(body, addresses=addresses, applied=applied, **extras)
             if keyed:
                 said['acc'] = acc
                 self._acc_said = (acc, gid)
             if saw:
                 said['saw'] = saw
             self._client.act(session, gid, 'hub', said)
+            self._was_said('hub', gid, extras)
             self._applied_said = (applied, gid)  # once: a cloud before 2.1.49 does not keep it
             self._saw_said = (saw, gid)
         return applied

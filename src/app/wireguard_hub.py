@@ -876,12 +876,11 @@ class WindowsHub:
         self._key = ""
 
     def installed(self) -> bool:
-        return (
-            (self._program / "WireGuard" / "wireguard.exe").is_file()
-            and (self._answers / "hub.pub").is_file()
-            and not self._set_up_by_older()
-            and self.version() in COMPATIBLE_VERSIONS
-        )
+        try:
+            there = (self._program / "WireGuard" / "wireguard.exe").is_file() and (self._answers / "hub.pub").is_file()
+        except OSError:
+            return False  # closed to this Windows account (is_file() raises then): not a hub this station can use
+        return there and not self._set_up_by_older() and self.version() in COMPATIBLE_VERSIONS
 
     def version(self) -> str:
         try:
@@ -969,9 +968,22 @@ class WindowsHub:
             except OSError:
                 text = ""
             if text.endswith(mark):
+                self._take_away(data)
                 return text.startswith("ok"), text[: -len(mark)]
             self._sleep(0.3)
         return False, "no answer"
+
+    def _take_away(self, data=None):
+        """The list the task has read is of no more use to it (the tunnel has its own config), and it must not stay:
+        the setup of 2.1.53 and before reads whatever list lies there and stops (12) at a line it does not know
+        («self», «cam», «id»), so a PC that went back to such a station had no WireGuard. ``data``: only that very
+        list; another station's newer one is left to its task."""
+        path = self._request / "peers.txt"
+        try:
+            if data is None or path.read_bytes() == data:
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass  # held by an antivirus for a moment: the next list takes its place and goes the same way
 
     def setup(self, msi, run=None, renew=False) -> int:
         """One elevated step (Windows asks once): installs WireGuard (msi, may be None) and the hub. ``renew``: a key
@@ -1015,6 +1027,8 @@ class WindowsHub:
                 folder.rmdir()
             except OSError:
                 pass
+        if code in (0, 19):
+            self._take_away()  # the setup has started the tunnel from it; the station tells its own list next
         return code if code < 2**31 else code - 2**32
 
 
@@ -2066,8 +2080,12 @@ class WireGuardHub(QObject):
                 if code == 19:
                     self._key_note = KEY_NEW_TEXT
                 with self._apply_lock:
-                    self._client_text = ""  # the setup started the tunnel from the list on disk: told again
-                if code in (0, 19) and (self._book.items() or self._direct.book.items()) and not self._member():
+                    self._client_text = ""  # the setup started the tunnel anew: told again
+                # A member's place on its group's hub too: its own cameras need the tunnel also while that PC is off
+                # (not with a new key: the hub knows the old one, so the member joins anew first).
+                if code == 0 and self._member():
+                    self._apply()
+                elif code in (0, 19) and not self._member() and (self._book.items() or self._direct.book.items()):
                     self._apply()
                 state, message = SETUP_RESULTS.get(code, SETUP_RESULTS[None])
                 if state == "ready" and not self._backend.installed():
