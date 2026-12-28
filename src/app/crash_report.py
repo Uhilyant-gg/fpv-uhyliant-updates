@@ -57,6 +57,7 @@ class CrashReporter:
         self._trail = None
         self._trail_lock = threading.Lock()
         self._unwritten = deque(maxlen=200)
+        self._newest = deque(maxlen=TRAIL_LINES)
         self._threads = Counter()
         self.written = []  # paths of the reports of this run (tests)
 
@@ -67,7 +68,7 @@ class CrashReporter:
             import flight_recorder
 
             if kind != 'stall':  # gui_stall has told the recorder itself
-                whole = str(text or '').strip()
+                whole = _sanitize(str(text or '').strip())  # before any cut: a cut «password=» hides nothing
                 # The chart shows the first 200 characters: of a traceback the error is its LAST line.
                 first = whole[whole.rfind('\n') + 1 :] if 'Traceback (most recent' in whole else whole[:400]
                 # «report», not «kind»: that is event()'s own argument, and the call failed in silence until 2.1.54.
@@ -111,7 +112,8 @@ class CrashReporter:
 
     # --- the trail ----------------------------------------------------------------------------------------
     def follow(self):
-        """Every second from the watching thread, never the screen's: the threads that came and went, the new messages.
+        """Every second from a thread of its own: the threads that came and went, the new messages. Not the screen's
+        and not the freeze watch's: a disk that hangs would stop them too.
 
         A hard crash leaves only the stack of the thread that died; in 2.1.54-rc4 that was the event loop alone, and
         that a decoder was just ending had to be worked out from file times (2026-12-28)."""
@@ -128,14 +130,17 @@ class CrashReporter:
         while self._unwritten:
             lines.append(_sanitize(self._unwritten.popleft()))
         with self._trail_lock:
-            if not lines or self._trail is None:
+            trail = self._trail
+            if not lines or trail is None:
                 return
+            self._newest.extend(lines)
             try:
-                if self._trail.tell() > TRAIL_BYTES:
-                    self._trail.seek(0)
-                    self._trail.truncate()
-                self._trail.write('\n'.join(lines) + '\n')
-                self._trail.flush()  # to Windows: it survives the station's crash
+                if trail.tell() > TRAIL_BYTES:
+                    trail.seek(0)
+                    trail.truncate()
+                    lines = list(self._newest)  # a crash right now must not find an empty trail
+                trail.write('\n'.join(lines) + '\n')
+                trail.flush()  # to Windows: it survives the station's crash
             except (OSError, ValueError):
                 self._trail = None  # a full disk: the station goes on without it
 
@@ -180,7 +185,9 @@ class CrashReporter:
                 {'previousRun': before, 'trail': trail},
             )
         try:
-            self._trail = open(self.folder / TRAIL, 'w', encoding='utf-8')  # noqa: SIM115 - kept open for follow()
+            self._trail = open(  # noqa: SIM115 - kept open for follow()
+                self.folder / TRAIL, 'w', encoding='utf-8', errors='replace'
+            )
         except OSError:
             self._trail = None
         try:
@@ -202,14 +209,15 @@ class CrashReporter:
     def finish(self):
         """The normal exit: nothing to report next time."""
         self._stop.set()
-        with self._trail_lock:
-            trail, self._trail = self._trail, None
+        trail, self._trail = self._trail, None
+        if trail is not None and self._trail_lock.acquire(timeout=0.5):  # a disk that hangs must not hold the exit
             try:
-                if trail is not None:
-                    trail.close()
-                    (self.folder / TRAIL).unlink(missing_ok=True)
-            except OSError:
+                trail.close()
+                (self.folder / TRAIL).unlink(missing_ok=True)
+            except (OSError, ValueError):
                 pass
+            finally:
+                self._trail_lock.release()
         try:
             if self._fatal is not None:
                 faulthandler.disable()
@@ -304,8 +312,15 @@ class CrashReporter:
         def loop():
             while not self._stop.wait(1.0):
                 self.check_freeze(main_id)
-                self.follow()
 
+        def trail():
+            while not self._stop.wait(1.0):
+                try:
+                    self.follow()
+                except Exception:  # noqa: BLE001 - the trail only helps, it must not end or report itself
+                    pass
+
+        threading.Thread(target=trail, name='crash-trail', daemon=True).start()
         threading.Thread(target=loop, name='freeze-watch', daemon=True).start()
         return timer
 

@@ -166,26 +166,40 @@ class Tests(unittest.TestCase):
         # Its result came while the thread was still leaving: Python destroyed a running QThread and the whole station
         # ended («QThread: Destroyed while thread is still running», reproduced 2026-12-28).
         app = QCoreApplication.instance() or QCoreApplication([])
-        for make, field, done in (
-            (lambda: module.DiscoveryWorker([]), "_worker", lambda d: d._on_done([], False, "")),
-            (lambda: module.ManualWorker("192.168.1.50"), "_manual_worker", lambda d: d._on_manual_done({}, "x")),
+        made = []  # held by the test too: without the repair the lost search would take the test run down
+
+        def until(ready):
+            end = time.monotonic() + 10
+            while not ready() and time.monotonic() < end:
+                app.processEvents()
+                time.sleep(0.002)
+            self.assertTrue(ready())
+
+        for name, field, ask, result in (
+            ("DiscoveryWorker", "_worker", lambda d: d.discoverOpenIPC(), ([], False, "")),
+            ("ManualWorker", "_manual_worker", lambda d: d.inspectManualIp("192.168.1.50"), ({}, "x")),
         ):
-            d, leave = module.Devices(), threading.Event()
-            worker = make()  # held by the test too: without the repair it would take the test run down
-            worker.run = lambda leave=leave: leave.wait(10)
-            worker.finished.connect(d._search_ended)
-            setattr(d, field, worker)
-            worker.start()
-            done(d)
-            self.assertIsNone(getattr(d, field))
+            leave = threading.Event()
+
+            def run(self, leave=leave, result=result):
+                self.done.emit(*result)
+                leave.wait(10)
+
+            slow = type("Slow", (getattr(module, name),), {"run": run})
+            d = module.Devices()
+
+            def make(*args, slow=slow, **kwargs):
+                made.append(slow(*args, **kwargs))
+                return made[-1]
+
+            with patch.object(module, name, make):
+                ask(d)
+            until(lambda d=d, field=field: getattr(d, field) is None)
             self.assertFalse(d.searchesStopped())
             leave.set()
-            worker.wait(5000)
-            until = time.monotonic() + 5
-            while d._leaving and time.monotonic() < until:
-                app.processEvents()
-            self.assertEqual(d._leaving, [])
+            until(lambda d=d: not d._leaving)
             self.assertTrue(d.searchesStopped())
+            made[-1].wait(5000)
 
     def test_a_large_network_is_searched_in_two_parts_and_says_what_it_covered(self):
         # Audit 2.1.48, U5: this PC's /24 in full, then only the live addresses of the rest; what was left is said.
