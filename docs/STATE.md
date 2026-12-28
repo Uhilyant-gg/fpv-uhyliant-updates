@@ -29,8 +29,8 @@ session and by whoever finishes something named here.
    #1008, #1016), short ARM in the journal (#1009), counters of lost video (#1010), what a stopped screen did (#1011), the crash of rc4 on the slow
    second PC (#1014), the second PC joins the group and says the real reason (#1012), the cloud from 2.1.53 to 2.1.54 and back (#1013).
    Left of step 1: the group change (opens after sign-in, a known camera is not «new», repeated writes to the cloud, the way back to 2.1.53) and the radio's
-   settings written by the station, both in work → the old radio's actions on a new one (H); faults 1, 7, 8, 10 of rc1, not started, no
-   repair in the code; fw#98 and the firmware pin.
+   settings written by the station, both in work → the old radio's actions on a new one (H); faults 1, 7, 8, 10 of rc1, in work;
+   fw#98 (checked, ready: the agent of main, rc2 passed on the camera) merged when no repair of step 1 touches the agent, then the pin.
 2. A new trial 2.1.54-rcN on the drone at home. 3. Two PCs, part 1. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
    taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
    8. Starlink on the ground. 9. New «Авто». 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
@@ -38,10 +38,11 @@ session and by whoever finishes something named here.
 Before any flight, all open:
 - a PC whose MEMORY runs out: repaired (`pc_memory`, `thread_start`), not proven on a real shortage; the one-minute test on a PC nobody uses is left
   («THE PC'S MEMORY RUNS OUT» in `docs/notes/control-fc.md`);
-- what the unknown arming flag 25 of the owner's custom controller build means, and which flight mode the switch SC gives (in the middle: not ANGLE);
+- what the unknown arming flag 25 of the owner's custom controller build means (nothing public; `status` in Betaflight's CLI names it), and which flight mode the switch SC gives (in the middle: not ANGLE);
 - ARM off before «Вийти»: after it the ARM switch does not reach the drone;
 - the owner's «Авто» limits back to 6 and 1,2 Мбіт/с;
-- why the current sensor says 5–14 A with the motors off.
+- the current sensor's reading is false (2–13 A with the motors off, end of `docs/notes/testing.md`): its settings and wiring to be looked at;
+  until then current and mAh are not to be trusted.
 
 ## Open work and its conditions
 
