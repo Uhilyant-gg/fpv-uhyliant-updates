@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 import cloud_api
 import cloud_groups
 import test_wireguard_hub as twh
@@ -1043,3 +1045,75 @@ def test_a_busy_cloud_never_ends_a_join_nor_tells_to_delete_the_group():
 def test_an_unknown_refusal_ends_a_join():
     result, reports = joining(FakeClient(), [refusal('something new')])
     assert result == {'status': 'failed'} and reports[-1][0] == 'failed'
+
+
+class OldCloud(FakeClient):
+    """The cloud of 2.1.53: takes every word and keeps only those it knows (its group.js, «station» and «hub»)."""
+
+    keeps = {'station': ('node', 'wgKey', 'name'), 'hub': ('node', 'key', 'endpoints', 'applied')}
+
+    def act(self, session, gid, action, body=None):
+        answer = super().act(session, gid, action, body)
+        kept = {k: v for k, v in (body or {}).items() if k in self.keeps.get(action, ())}
+        if action == 'hub':
+            self.group['hub'] = {**self.group['hub'], **kept, 'account': 'o' * 32}
+        for member in self.group['members']:
+            for mine in member['stations']:
+                if action == 'hub':
+                    mine['wgAddress'] = body['addresses'].get(mine['node'], mine['wgAddress'])
+                elif action == 'station' and mine['node'] == body['node']:
+                    mine.update(kept)
+        return answer
+
+    def said(self, action):
+        return [body for a, body in (c for c in self.calls if len(c) == 2) if a == action]
+
+
+class NewCloud(OldCloud):
+    keeps = {k: v + ('ssh', 'meet', 'v') for k, v in OldCloud.keeps.items()}
+
+
+def an_hour_of_reads(tmp_path, monkeypatch, client, hub_too):
+    """(the group, its clock, the PC's words) after 720 reads, 5 s apart."""
+    state, hub, _ = wg_group(tmp_path, monkeypatch)
+    one = station(1, '10.47.0.4')
+    client.group = a_group(one, hub_node=state.node_id)
+    own = {'node': state.node_id, 'wgKey': hub.hub_key()} if hub_too else {k: one[k] for k in ('node', 'wgKey')}
+    own.update(name=one['name'], ssh='ssh-ed25519 ' + 'A' * 68, meet='c' * 32, v='2.1.54')
+    now = {'t': 1000.0}
+    monkeypatch.setattr(cloud_groups.time, 'monotonic', lambda: now['t'])
+    group = cloud(tmp_path, client)
+    group.this_station = lambda: dict(own)
+    group.link('g' * 32, (state, hub) if hub_too else None)
+    for _ in range(710):
+        now['t'] += 5
+        group.refresh()
+    return group, now, own
+
+
+@pytest.mark.parametrize('hub_too', [True, False])
+@pytest.mark.parametrize('client', [OldCloud, NewCloud])
+def test_an_older_cloud_is_not_told_the_same_words_at_every_read(tmp_path, monkeypatch, client, hub_too):
+    """The cloud before 2.1.54 keeps no SSH key, mailbox and version of a PC: they were said at every read, 600 writes
+    an hour went in 46 minutes and then the group could not be read at all (measured on that cloud, 2026-12-28)."""
+    client, kind = client(), 'hub' if hub_too else 'station'
+    group, now, own = an_hour_of_reads(tmp_path, monkeypatch, client, hub_too)
+    first = len(client.said(kind))
+    # (the hub says once more: the addresses it gave)
+    assert 1 <= first <= 2 and all(client.said(kind)[0][k] == own[k] for k in ('ssh', 'meet', 'v'))
+    old = type(client) is OldCloud
+    now['t'] += 3600
+    group.refresh()
+    assert len(client.said(kind)) == first + old, 'said again after an hour, only where it is not kept'
+    own['meet'] = 'd' * 32
+    group.refresh()
+    assert client.said(kind)[-1]['meet'] == 'd' * 32, 'a changed word is said at once'
+
+
+def test_words_the_cloud_kept_and_lost_are_said_again_at_once(tmp_path, monkeypatch):
+    client = NewCloud()
+    group, _, _ = an_hour_of_reads(tmp_path, monkeypatch, client, False)
+    assert len(client.said('station')) == 1
+    client.group['members'][1]['stations'][0].pop('meet')  # the owner gave the PC its place back, a restored copy, …
+    group.refresh()
+    assert len(client.said('station')) == 2

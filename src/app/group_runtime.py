@@ -797,7 +797,7 @@ class GroupRuntime(QObject):
         self.changed.emit()
         if cloud_groups.is_cloud_code(server['code']):
             if self.cloud is None or not self.cloud.available:
-                self._status, self._message = 'failed', cloud_groups.TEXT['offline']
+                self._status, self._message = 'failed', cloud_groups.TEXT['cloud off']
                 self._agree_to_setup()
                 self._retry_later()  # no cloud right now: asked again by itself
                 self.changed.emit()
