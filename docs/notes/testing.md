@@ -646,15 +646,41 @@ tunnel with the counters of #1010. The camera meanwhile: 57–58 °C, processor 
 A trial cannot use the tunnel of PC 1: its hub is of the installed 2.1.53. It is not set up again, the installed station needs it.
 
 TRIAL 2.1.54-rc5 (2026-12-28) = main b580fc08 + only the firmware pin (Uhiles 2.1.54-rc2, no flashing; the agent is the same, md5 3d478109); run 52374553575,
-sha256 of the exe 7b4ffd8f…524c, in `trial-2.1.54-rc1\app-rc5` on PC 1. NOT on the drone yet. Without the drone, own empty data, only the DELL touched, rc4 running beside it:
+sha256 of the exe 7b4ffd8f…524c, in `trial-2.1.54-rc1\app-rc5` on PC 1. On the drone: the next block. Without the drone, own empty data, only the DELL touched, rc4 running beside it:
 - Defender: the folder clean, nothing taken away in four runs of at most 2 min (the last left standing a few minutes). One day's answer, no promise.
 - Four starts, the test mode answers in 6–7 s; station, its page «Пульт», OSD, flights, hotkeys, what's new, instructions, account, devices, «Обладнання» open and
   close by `escape`; theme there and back; closes in 0.7–1.2 s, code 0; no stall report.
 - FOUND: closing the window in «Налаштування екрана» asked «Мотори увімкнено…» with no drone: it read that page's sample numbers. Old, not in rc5; repaired in #1029.
 - NOT CHECKED: the wheel in «Обладнання» (#1020: without a drone everything fits, nothing to scroll); everything with a camera, a radio, a second PC.
 
+RC5 ON THE DRONE (2026-12-28, 22:34–23:07; E3822A with the thermal camera, Uhiles 2.1.54-rc2, local network, no propellers, never armed). About half of the plan:
+the owner went to sleep, the rest is «NEXT TIME» below.
+- Measured, PASS: #1020, the camera's power off for 48 s while recording: picture back 57 s after it went, the recording did not stop, files 652.2 and 652.3 s, both
+  readable; the same moment in both within 0.02–0.12 s before and after the cut. The thermal file keeps a hole of 61 s, the main file fills it.
+- Measured, PASS: roll, pitch, yaw, throttle, each alone, on channels 1–4 of the controller, 989–2012; ARM's channel 989 all the time. Commands: age at the station
+  median 32 ms, one maximum 282 ms (over 200 ms is not sent; not looked at why).
+- #1020, the wheel in «Обладнання»: ONLY IN PART. A small window, 9 s, «Камера» FOLDED: down to the end and back, only 31 px to scroll, no jump. The fault was with
+  «Камера» unfolded: still not looked at on the station.
+- Start against end (`collect.py`): every camera check good both times; chip 32 → 63 °C, camera processor 49 → 76 %, agent 1.3 → 3.2 % (at the start no video was
+  asked for). The only camera setting that differs is the video being sent.
+- Not explained: two holes of 1.2 s in the thermal file (at 186 and 200 s; a guess: the thermal camera's own calibration); two screen stops of 304 and 433 ms at opening the
+  flight; 15 fps on «Авто 1» at about 0.3 Mbit/s, not looked at why.
+- J, the DIRECT way, lost packets too, so it is not only the tunnel; and with the controls OFF, so not only the controls. Flight 1 (24 min): 22:41:49 (4.6 %, controls
+  «off» in that second), 22:42:03 (3.3 %), 22:48:28 (1 packet), 23:00:13 (0.9 %, the radio's cable was out). Flight 2, controls off, counters once a second, 4 min of the planned 15:
+  23:03:23 (3 packets in a row, gap 222 ms), 23:04:26 (2, gap 96 ms). In those 4 min the camera's network card sent 42025 packets with 0 errors and 0 drops,
+  `SndbufErrors` 0: no sign of a loss in the camera. Left: the way (PC on Wi-Fi) or the PC (69–70 % busy in both seconds, but 98.7 % at others without a loss). NOT proven.
+- Current sensor, settings only read: source ADC, scale 104, offset −500, voltage source 2; 12.4–14.0 A with the motors off (21 readings). By the controller's own
+  formula that is about 135 mV standing on its input at rest (1 mV is about 0.1 A): the false part comes in there, not from the station. Wire, sensor or the
+  controller's input: not told apart.
+- `tools/test_day/failsafe.py` and any other question to the controller past the station make the station say «Дані польотника втрачено»: not a fault.
+NEXT TIME at the drone, about 40 min:
+- J direct: 15 min controls off, 15 min on, with the counters; the PC on a cable for a part of it would tell Wi-Fi from the PC;
+- one short ARM by the owner's hand against the recorder (I), last; the sensor's wire by the owner's eye;
+- the wheel with «Камера» unfolded, 20 s, small window (the full window first on the home screen: `windowMaximize`; the first-start guide put off before it).
+Not possible at home with this trial: a link that stands over 5 s and then gives everything at once; #1021 and J through the tunnel (PC 1's hub is of the installed station).
+
 ASK THE NEXT DRONE CHECK, new since rc4 (all in the local network first, then the camera through the tunnel):
-- #1020: the wheel in «Обладнання»; REC with the camera's power off for a minute; one same moment in both cameras' files; a link stall over 5 s while recording
+- #1020: the wheel in «Обладнання» with «Камера» unfolded; a link stall over 5 s while recording
   (simulated: those pictures of camera 2 are squeezed into a flash, worse than before; confirmed = repair in 2.1.55). Leftovers: `video-recording.md`.
 - #1021: temperature, processor, Starlink, heading and position after a return through the tunnel; how soon the picture is back; no false «Дрон не слухає пульт».
 - #1024, #1026: frame names, only by tests so far. Camera 2 with a doubled first packet and a stalled thread may be one frame off until its stream restarts.
@@ -683,7 +709,7 @@ CURRENT SENSOR OF E3822A (flight records of 2026-12-22…28, read 2026-12-28): t
 - The zero moves, so one new offset in the controller would not hold. SUPPOSED: a loose or absent sensor wire, or a wrong input; not looked at.
 - What it touches here: the OSD's current and «спожито». «Скільки ще летіти» goes by the voltage on this controller, because MSP brings no percent
   (`flight_time_left.py`); a controller that gives a percent AND such a sensor would get a wrong time: not repaired, no warning about it.
-- NEXT TRIAL, reading only: the current meter's source, scale and offset in the controller; its wiring by the owner's eye. mAh is not to be trusted till then.
+- Its settings are read («RC5 ON THE DRONE» above). Left: its wiring by the owner's eye. mAh is not to be trusted till then.
 
 ARMING FLAG 25: searched 2026-12-28, no public trace of the build «SyneVyr» or of a flag put before ARM_SWITCH. Only the controller can name it: `status` in
 Betaflight's CLI prints the names from the firmware itself. By the owner on USB, no battery; leaving the CLI restarts the controller; nothing is saved.

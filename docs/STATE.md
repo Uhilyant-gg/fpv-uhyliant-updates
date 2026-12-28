@@ -31,7 +31,8 @@ session and by whoever finishes something named here.
    Then: the group opens after the first sign-in, a known camera is not «new», no repeated writes to the older cloud (#1019, #1022); faults 1, 7, 8, 10 of rc1 (#1021); the station
    writes the radio's settings itself (#1023); the flight controller's receiver kept awake is in the firmware's main (fw#98).
    Also the frame named before the decoder has it (#1024, #1026), the wheel in «Обладнання» and camera 2's file (#1020).
-   Step 1 is in main. The trial 2.1.54-rc5 has all of it and passed without the drone (2026-12-28); its list for the drone: end of `testing.md`.
+   Step 1 is in main. The trial 2.1.54-rc5 has all of it; without the drone it passed, on the drone about half is done (2026-12-28, no serious fault):
+   «RC5 ON THE DRONE» in `testing.md`, with the list of what is left.
 2. A new trial 2.1.54-rcN on the drone at home. 3. Two PCs, part 1. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
    taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
    8. Starlink on the ground. 9. New «Авто». 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
@@ -42,7 +43,7 @@ Before any flight, all open:
 - what the unknown arming flag 25 of the owner's custom controller build means (nothing public; `status` in Betaflight's CLI names it), and which flight mode the switch SC gives (in the middle: not ANGLE);
 - ARM off before «Вийти»: after it the ARM switch does not reach the drone;
 - the owner's «Авто» limits back to 6 and 1,2 Мбіт/с;
-- the current sensor's reading is false (2–13 A with the motors off, end of `docs/notes/testing.md`): its settings and wiring to be looked at;
+- the current sensor's reading is false (2–13 A with the motors off, end of `docs/notes/testing.md`): not the station, its wiring to be looked at;
   until then current and mAh are not to be trusted.
 
 ## Open work and its conditions
@@ -68,7 +69,7 @@ Before any flight, all open:
 
 ## Waits for the owner
 
-- The drone check of 2.1.54-rc5 at home: the drone on, propellers off, one station open.
+- The rest of the drone check of 2.1.54-rc5 at home, about 40 min: the drone on, propellers off, one station open, the radio's cable at hand.
 - The days with two PCs (part 1 before the release, part 2 after it; the new Worker comes with the release), the second drone, the Starlink day.
 - The radio, one at a time: always «USB Serial» without asking (recommended no); steering through the plain joystick mode (recommended: keep refusing).
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private
