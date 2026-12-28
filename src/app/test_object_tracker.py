@@ -250,7 +250,7 @@ def test_a_look_alike_beside_a_standing_thing_never_takes_the_mark():
 # anew and it follows the thing's motion again (before, it was dead for the rest of the click, and the look alone held
 # this mark). Where so small a thing's motion is strongest hops a px or two from frame to frame; on the frame the first
 # picture is renewed a false strongest place 3 px ahead takes the mark, the hop is taken for speed, the mark goes on as
-# it moved and its look is found «where it cannot have got to»: 24 px off at frame 199 (frames 85, 139, 145 hold).
+# it moved and its look is found «where it cannot have got to»: 16 px off at frame 199 (frames 85, 139, 145 hold).
 # Two cures tried, none clean (see docs/notes/video-target.md).
 @pytest.mark.xfail(strict=True, reason="a 2-px thing carried by its motion: a false strongest place takes the mark")
 def test_the_frames_own_size_changing_keeps_the_object():

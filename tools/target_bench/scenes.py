@@ -22,15 +22,14 @@ REF_W = 640  # the camera's own motions (sway, jolts, vibration) are given in pi
 HFOV_DEG = 120.0
 
 
-_PLANES: dict = {}
+_PLANES: list = [None, None]  # the picture itself and its planes: an id() alone is given again to a new picture
 
 
 def _bilinear(img, gx, gy):
     h, w = img.shape[:2]
-    planes = _PLANES.get(id(img))
-    if planes is None:  # per colour, flat: gathering one plane at a time is several times faster
-        _PLANES.clear()
-        planes = _PLANES[id(img)] = [np.ascontiguousarray(img[..., c]).ravel() for c in range(img.shape[2])]
+    if _PLANES[0] is not img:  # per colour, flat: gathering one plane at a time is several times faster
+        _PLANES[:] = [img, [np.ascontiguousarray(img[..., c]).ravel() for c in range(img.shape[2])]]
+    planes = _PLANES[1]
     gx = np.clip(gx, 0, w - 2.001)
     gy = np.clip(gy, 0, h - 2.001)
     x0, y0 = gx.astype(np.int32), gy.astype(np.int32)
