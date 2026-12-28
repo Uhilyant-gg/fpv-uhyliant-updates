@@ -93,6 +93,7 @@ BORN_REACH = 1.5  # working px beyond half the object's size: what moves this ne
 BORN_ZONE = (
     3.0  # … up to this many times as far: a stranger (a passer, another car); farther off: nothing to do with it
 )
+BORN_TAIL = 1.5  # … its way is kept this many times as long behind it
 BORN_NEXT = 2.0  # working px: what moves this near where its own (a stranger's) motion was a frame ago goes on being it
 BORN_MANY = 400  # samples of its own (the strangers') motion kept from frame to frame, at most
 BORN_CALM = 2.0  # strangers are told only in a frame laid onto the old ones this well (times MOVES_NOISE; a jolt: none)
@@ -798,8 +799,10 @@ class ObjectTracker:
 
         m = parts(changed)
         floor2 = max(MOVES_FLOOR * float(np.percentile(m, MOVES_AROUND)), MOVES_NOISE)
-        # (a frame where the picture as a whole does not lie on the old one — a jolt, a smear — shows no strangers)
-        calm = floor2 <= BORN_CALM * MOVES_NOISE
+        # (a frame where the picture as a whole does not lie on the old one — a jolt, a smear — shows no strangers.
+        # «As a whole» is its middle value: a stranger that fills a good part of the small picture raises MOVES_AROUND
+        # by itself, and, never told in a calm frame, it rode over the object from behind as the object's own motion)
+        calm = MOVES_FLOOR * float(np.median(m)) <= BORN_CALM * MOVES_NOISE
         m = (m - floor2) / full
         ys, xs = np.nonzero(m >= MOVES_SURE)
         reach = (0.5 * self.size * self.scale + BORN_REACH) * per + e / 2
@@ -816,14 +819,21 @@ class ObjectTracker:
             # (its own motion spreads: what goes on from where its own was is its own, however far that reaches)
             ox_, oy_ = self._owns
             alien &= np.hypot(gxs[:, None] - ox_[None, :], gys[:, None] - oy_[None, :]).min(1) > BORN_NEXT * per
+        known = np.zeros(len(xs), dtype=bool)
         if self._aliens is not None and len(xs):
             # what came in from outside stays a stranger where it goes on, however near the object it gets
             ax_, ay_ = self._aliens
             near = np.hypot(gxs[:, None] - ax_[None, :], gys[:, None] - ay_[None, :]).min(1) <= BORN_NEXT * per
-            alien |= near & (off <= BORN_ZONE * reach)
-        if alien.any() and calm:
-            self._aliens = (gxs[alien][:BORN_MANY], gys[alien][:BORN_MANY])
-        strangers = int(alien.sum()) if calm else 0
+            known = near & (off <= BORN_ZONE * reach)
+            alien |= known
+        # a frame that is not calm tells no NEW stranger, but one already known goes on being followed through it: a
+        # stranger that fills the small picture raises its floor by itself, and, lost there, it came out beside the
+        # object as the object's own motion (a vehicle overtaking the followed one took the mark)
+        told = alien if calm else known
+        if told.any():
+            self._aliens = (gxs[told][:BORN_MANY], gys[told][:BORN_MANY])
+        strangers = int(told.sum())
+        waits = not calm and self._aliens is not None  # (… and the frames it is not seen in do not count it gone)
         ghost = mv.ghost
         gone = (ghost[0] - floor) / full if ghost is not None else -1.0
         peak = None
@@ -854,7 +864,7 @@ class ObjectTracker:
         if strangers:
             self._strangers = BORN_ALONE
             self._empty = 0
-        elif self._strangers > 0:
+        elif self._strangers > 0 and not waits:
             self._strangers -= 1
             if self._strangers == 0:  # alone again: from the picture of where it is now
                 self._aliens = None
@@ -866,8 +876,8 @@ class ObjectTracker:
         if peak is not None:
             self._blob = peak
             far = math.hypot(peak[0] - tx, peak[1] - ty)
-            if far > 3 * reach:  # (its way is long: what comes near its old part is a stranger again)
-                f = (far - 3 * reach) / far
+            if far > BORN_TAIL * reach:  # (its way is long: what comes near its old part is a stranger again)
+                f = (far - BORN_TAIL * reach) / far
                 self._tail = (tx + f * (peak[0] - tx), ty + f * (peak[1] - ty))
         ox, oy = self._origin
         away = math.hypot(self._blob[0] - ox, self._blob[1] - oy) >= max(MOVED_MIN, MOVED_SIZE * self.size) * per
