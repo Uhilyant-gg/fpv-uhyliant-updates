@@ -608,4 +608,16 @@ The radio package, second part (#1008; F, G and more; `control-fc.md`, «A NEW R
   the port that is read is named, the sticks go on evenly;
 - ARM on before «▶» (motors cannot start, by the owner only): the words «вимкніть ARM на пульті».
 
+J, both ways to the camera measured at once (2026-12-28, 15:59–16:19; PC on Wi-Fi 5 GHz, camera on the cable; echo packets of 1200 bytes, about 3 Mbit/s each way,
+no flight, no radio): direct 191 of 378469 not answered within 1 s, tunnel 198 of 378058, nearly all in the same 40 s on both. The tunnel's own counters show that those
+answers did reach the PC: late or lost inside the PC, not on the way (for the direct way there is no such counter). The PC was busy with tests then: likely, not
+proven. So the tunnel lost practically nothing with an EVEN flow; real video goes in bursts, so J stays unexplained. NEXT: a flight on the bench through the
+tunnel with the counters of #1010. The camera meanwhile: 57–58 °C, processor 47 %; signing in after a restart worked.
+A trial cannot use the tunnel of PC 1: its hub is of the installed 2.1.53. It is not set up again, the installed station needs it.
+
+CI, main red on 2026-12-28 (first full Windows run after #1008, #1012, #1014, #1016): only `test_a_stall_just_over_the_limit_…`, a fault of the test, not of the
+station: Windows counts processor time in ticks of 15.6 ms, so 0.31 s of it can pass in 0.298 s. Repaired in #1017.
+FAILED ONCE by timing, cause not looked for; again = a real investigation: `test_the_station_that_quits_in_the_air_switches_the_real_agent_off[False]`,
+`test_closing_the_station_does_not_wait_for_a_long_join_the_next_start_does_it`.
+
 STILL NOT CHECKED: A (after a camera update) only at the next update of the camera; a PC whose memory runs out; two PCs; Starlink and any remote link.

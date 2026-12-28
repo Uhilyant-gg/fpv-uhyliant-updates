@@ -25,7 +25,12 @@ session and by whoever finishes something named here.
    rc3 was taken away by Windows Defender during its drone check (a guess, `Bearfoos.A!ml`). Now the programs carry name, publisher and version, and
    Defender scans every build (#1004). 2.1.54-rc4 with all this passed on the drone
    (2026-12-28): C and B's pictures repaired, a new TX16S MK3 set up, the controls heard at 98 % of the processor. New faults F–K, end of `testing.md`.
-   The first package for the radio: swapped sticks are told (#1007); ARM in words, a new radio, the script (#1008). Left: repair of what is open → ground day with two PCs → full check at home → release on the owner's word.
+   Since rc4, in main, none of it on real hardware yet: the radio's first package (swapped sticks told #1007; ARM in words, a new radio, the script
+   #1008, #1016), short ARM in the journal (#1009), counters of lost video (#1010), what a stopped screen did (#1011), the crash of rc4 on the slow
+   second PC (#1014), the second PC joins the group and says the real reason (#1012), the cloud from 2.1.53 to 2.1.54 and back (#1013).
+   Left: the group change (opens after sign-in, a known camera is not «new», repeated writes to the cloud) and the radio's settings written by the
+   station → the old radio's actions on a new one (H) → fw#98 and the firmware pin → a new trial 2.1.54-rcN → ground day with two PCs, part 1 on the
+   deployed Worker, part 2 (direct tunnels, access taken away) after the new Worker → full check at home → release on the owner's word.
    «Супровід об’єкта» (#987) is merged right after this release, for 2.1.55.
 2. Starlink on the ground, the link recorded (#968). 3. New «Авто» and presets (#966), only if better on that recording.
 4. Full audit, the interface too. 5. Full ground check through Starlink. 6. First short flight.
@@ -42,6 +47,8 @@ Before any flight, all open:
 - Defender may take the release away too: the programs are not signed, the cloud's guess can change any day. Before publishing scan the release on a PC.
   Blocked again = never got round: the file goes to Microsoft as a false detection, only with the owner's «так». A paid signature: later.
   The installer's new version lines (#1004) are first compiled in the release build.
+- Going back from 2.1.54 to 2.1.53 leaves a PC without WireGuard once the newer station has set the tunnel up there (`docs/notes/groups-accounts.md`, first
+  entry). Until it is repaired: «Налаштувати WireGuard» is not pressed in a trial on PC 1.
 - Tunnels: in main, no real camera, second PC or real cloud yet. Groups have no roles: an owner and members; the camera drops a removed
   person by the cloud's list. With the release the Worker is deployed too, and the group's server PC is updated FIRST: a station of 2.1.53 cannot
   read its group from then on. Each PC asks for one Windows «Так».
@@ -56,8 +63,8 @@ Before any flight, all open:
 
 ## Waits for the owner
 
-- The radio: may the station write the settings of the radio itself (backup and undo; 2 steps instead of 5).
-- The day with two PCs, the Starlink day.
+- The day with two PCs (on the project's own cloud; the new Worker only on his word), the Starlink day.
+- The radio, one at a time: always «USB Serial» without asking (recommended no); steering through the plain joystick mode (recommended: keep refusing).
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private
   e-mail. (Done 2026-12-25: nobody can bypass the ruleset of `main`, only `verify` is required, the Copilot review is off.)
 - Optional: the TURN key (a spare way only), the daily encrypted copy of the cloud (#892), both in `tools/meet_worker/README_UA.md`.
@@ -67,6 +74,8 @@ Before any flight, all open:
 - Steering only from the flight screen; no separate control process; «Вийти» stops the commands at once; «Тримати» up to 600 s without
   warnings (2026-12-24/25).
 - A controller that would not notice a lost link = a warning only, never a block.
+- The station may write the radio's settings file itself: a full checked copy first, only the needed lines, one button that puts it back (2026-12-28).
+  It may be built; nothing is written to the owner's radio before the check with him.
 - Licences are off until the Worker secret `LICENCES=on`. The repository stays public until everything works.
 - Later, not now: own server (VPS), the first promotion to stable, Raspberry Pi (`docs/RASPBERRY_RELAY_PLAN_UA.md`), Herelink.
 
