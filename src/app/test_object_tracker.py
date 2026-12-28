@@ -420,6 +420,14 @@ def test_a_changed_place_alone_would_take_the_passer_for_the_object(monkeypatch)
             self.moves.left = True
 
     monkeypatch.setattr(ot.ObjectTracker, "_see_it_leave", changed)
+    # That proof is still fooled: «it left», says the judge. A passer seen COMING is kept off the mark by the wide
+    # look alone now (Strangers: a way begun away from the object, its body is never the object's own motion) …
+    tracker, errors = _passed_over(*PASSERS[3])
+    assert tracker.obj.left, "the old proof takes the covered place for a left one"
+    assert tracker.obj.strangers.bodies(), "the wide look knows the passer for a stranger"
+    assert not tracker.moving and max(errors) <= HELD, (tracker.moving, max(errors))
+    # … and with neither of the two the mark goes away with the passer: both tests above test something
+    monkeypatch.setattr(ot.Strangers, "bodies", lambda self: [])
     tracker, errors = _passed_over(*PASSERS[3])
     assert tracker.obj.left and tracker.moving and errors[-1] > 30, (tracker.obj.left, tracker.moving, errors[-1])
 
@@ -461,19 +469,11 @@ class _BlindOnce(ot.TargetTracker):
             self.obj.update = real
 
 
-# KNOWN WEAKNESS (xfail, strict): a 2-px thing going 0.9 px a frame, when a frame comes without the ground's motion.
-# For the frames the judge sees nothing (the blind frame, the first frames of the pictures begun anew) the end of its
-# way stays where its motion was last seen; it goes on meanwhile, and its own motion comes back beyond its reach of
-# that end: a stranger, not followed (the mark stays behind, 15 px). A frame without the frame's own luma no longer
-# does that. Taking the end of the way along with the mark cost the bench (m-walker 97 → 82 %), so it was taken out.
-SMALL_QUICK = pytest.mark.xfail(strict=True, reason="a 2-px quick thing: its motion comes back beyond its reach")
-
-
 @pytest.mark.parametrize(
     "at,ground,size",
     (
         (5, True, 3.0),
-        pytest.param(5, True, 2.0, marks=SMALL_QUICK),
+        (5, True, 2.0),
         (20, False, 3.0),
         (5, False, 2.0),
     ),

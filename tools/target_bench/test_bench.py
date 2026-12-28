@@ -158,3 +158,29 @@ def test_a_thing_moving_beside_the_followed_one_never_takes_the_mark(case):
     row = movers.track(case)
     assert row["judge"]["before"] < 2.0, row  # (it was followed before the other one came)
     assert row["judge"]["held"], row
+
+
+# KNOWN WEAKNESS (xfail, strict), the one scene of passers.py the judge of motion makes worse. The thing STANDS, the
+# click comes 5 frames before a dark passer (4 px, 0.4 px a frame) is right over it: at the click the passer is 2 px
+# from its middle, half over it already. The wide look (object_tracker.Strangers) needs some 24 frames to know a thing
+# that comes for a stranger; till then the motion at the place of the click looks like the object's own beginning to
+# move, and the mark goes away with the passer (66 px off at the end, nothing says «lost»; 4.8 px with the judge off).
+# Four cures were tried; each broke a small moving object in a shake (m-small-shake 73 → 15 %), see
+# docs/notes/video-target.md. The same passer 1.2 px a frame is held.
+PASSER_AT_THE_CLICK = (3, 3, 4, 60.0, 0.4, 0.0, 5, 0, 0)
+
+
+@pytest.mark.xfail(strict=True, reason="a passer half over the standing thing at the click: taken for its own motion")
+def test_a_passer_half_over_the_thing_at_the_click_never_takes_the_mark():
+    from target_bench import passers
+
+    row = passers.track(PASSER_AT_THE_CLICK)
+    assert row["no judge"]["held"], row  # (the look alone keeps this mark)
+    assert row["judge"]["held"], row
+
+
+def test_the_same_passer_a_little_quicker_is_held():
+    from target_bench import passers
+
+    row = passers.track((3, 3, 4, 60.0, 1.2, 0.0, 5, 0, 0))
+    assert row["judge"]["held"], row
