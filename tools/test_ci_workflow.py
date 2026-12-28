@@ -136,11 +136,19 @@ def test_the_e2e_parts_run_every_step_exactly_once():
         assert sum(check in s for s in steps(block)) == 1, check
 
 
+def same_plan_in_every_shard(block):
+    own = re.findall(r"UH_SHARD_OWN_S:(.*)", block)
+    assert len(own) == 1 and re.fullmatch(
+        r" '\d+,\d+,\d+'", own[0]
+    ), "plain numbers, the same in every shard, or files are lost"
+
+
 def test_the_long_suites_are_sharded_and_say_their_reruns():
     found = jobs(VERIFY)
     for name in ("linux-tests", "windows-full-suite"):
         block = found[name]
         assert "shard: [1, 2, 3]" in block and "-p ci_pytest" in block and "rerun_summary.py" in block, name
+        same_plan_in_every_shard(block)
     assert "pull_request" in found["windows-full-suite"], "not on PRs, as before"
     assert "--reruns" not in VERIFY and "--reruns" not in OTA, "a retry only for tests marked flaky, never for all"
 
@@ -149,6 +157,7 @@ def test_the_release_waits_for_e13_and_shards_its_own_tests():
     found = jobs(OTA)
     assert "tools/release_gate.py gate" in found["verified-source"]
     assert "shard: [1, 2, 3]" in found["source-checks"] and "-p ci_pytest" in found["source-checks"]
+    same_plan_in_every_shard(found["source-checks"])
     assert "needs: [verified-source, source-checks, windows, deploy-cloud]" in found["sign-publish"]
 
 

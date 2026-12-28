@@ -110,6 +110,11 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   each): 6 min 34 s, the longest linux 1/3 and 2/3 334, chaos 329, e2e 325 + 324. The next longest are all alike now: a
   further split would only spend runners. Refresh it when one shard is a minute longer than another. Notes alone or with a release: about 2 min
   (2.1.46's light runs: 2 min 9 s on the PR, 1 min 47 s on main) instead of 9.
+  EVEN SHARDS 2026-12-28 (#1033): `src/app` and `tools` were planned apart though one job runs them one after the other, and
+  shard 1's own steps (the station's list on a camera…; 24 runs: 191-309 s, median 236) were not counted. Now one plan for
+  both folders (`ci_pytest.py`), those steps as `UH_SHARD_OWN_S` (measure again when such a step is added or grows), and
+  `test_durations.json` = the median of several runs (one slow machine does not shift it). Measured, whole jobs: linux 1/3
+  914-1015 s and the others 417-604 (five runs before) → 663 / 616 / 609 (run 52384339342, the only one so far). No job was added.
   Flake fixed with it: test_agent_take «the station with the key gets the controls» (run 51182840981): the test came first
   in its shard, the freshly built agent started cold, 0.3 s after its start the one request went to a port nobody had yet.
   Reproduced with an agent started 0.4 s late (the same line, the same error); that the runner was that slow is the likely
