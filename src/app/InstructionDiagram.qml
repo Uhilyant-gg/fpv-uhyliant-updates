@@ -30,7 +30,7 @@ Item {
   Box { x: 0; y: 18; width: 120; height: 60; label: "Пульт\nTX16S" }
   Wire { x: 120; y: 48; width: 140; label: "USB-кабель" }
   Box { x: 260; y: 18; width: 120; height: 60; label: "ПК\nстанція" }
-  PlainText { x: 0; y: 80; width: 380; text: "на пульті: «USB Serial (VCP)»"; color: theme.textDim; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter }
+  PlainText { x: 0; y: 80; width: 380; text: "на пульті: «USB Storage (SD)»"; color: theme.textDim; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter }
  }
 
  // Camera ↔ flight controller: data wires and ground.

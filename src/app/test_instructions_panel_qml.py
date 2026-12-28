@@ -148,3 +148,11 @@ def test_instructions_write_the_script_onto_the_radio():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ok" in result.stdout
+
+
+def test_the_picture_names_the_same_usb_mode_as_its_step():
+    """Review of #1008: step 1 asks for «USB Storage (SD)», the picture under it said «USB Serial (VCP)»."""
+    here = Path(__file__).resolve().parent
+    picture = (here / "InstructionDiagram.qml").read_text(encoding="utf-8")
+    assert "USB Storage (SD)" in picture and "USB Serial (VCP)" not in picture
+    assert "USB Storage (SD)" in (here / "InstructionsPanel.qml").read_text(encoding="utf-8")

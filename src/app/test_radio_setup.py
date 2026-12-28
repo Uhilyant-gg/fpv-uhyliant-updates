@@ -127,6 +127,39 @@ def test_a_card_that_always_refuses_is_left_alone_until_it_comes_again(tmp_path,
     assert "Скрипт не записано" in setup.message and not setup.installed, "no «пробую ще раз» without a radio"
 
 
+def test_try_again_is_never_said_without_a_radio(app, tmp_path, script, monkeypatch):
+    """Review of #1008: the write fails, the window is closed, the radio unplugged, the window opened again."""
+    card = make_card(tmp_path / "card")
+    monkeypatch.setattr(radio_setup, "install", lambda *_a: (_ for _ in ()).throw(OSError("busy")))
+    found = [card]
+    setup = RadioSetup(find=lambda: list(found), script=script, run_async=False)
+    setup.setWatching(True)
+    assert "пробую ще раз" in setup.message
+    setup.setWatching(False)
+    found.clear()
+    setup.setWatching(True)
+    assert setup.card == "" and "Не відключайте" not in setup.message and "Скрипт не записано" in setup.message
+    setup.setWatching(False)
+
+
+def test_a_failure_never_stands_beside_the_tick(tmp_path, script, monkeypatch):
+    """Review of #1008: one card refuses five times, the next one has the script already."""
+    bad, good = make_card(tmp_path / "bad"), make_card(tmp_path / "good")
+    install(good, script)
+    monkeypatch.setattr(radio_setup, "install", lambda *_a: (_ for _ in ()).throw(OSError("write protected")))
+    for tries in range(1, TRIES + 2):
+        for between in ([], [[]]):  # straight from card to card, or none for a while
+            found = [bad]
+            setup = RadioSetup(find=lambda: list(found), script=script, run_async=False)
+            for _ in range(tries):
+                setup.scan()
+            assert not setup.installed and "Не вдалося" in setup.message
+            for drives in [*between, [good]]:
+                found[:] = drives
+                setup.scan()
+            assert setup.installed and setup.message == "", (tries, between)
+
+
 @pytest.mark.parametrize("broken", ["short", "gone"])
 def test_a_card_that_lies_about_the_write_is_not_believed(tmp_path, script, monkeypatch, broken):
     """The copy returns without an error, the bytes are not on the card."""

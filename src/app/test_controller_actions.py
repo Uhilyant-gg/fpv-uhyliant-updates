@@ -481,6 +481,9 @@ def test_the_reader_knows_while_any_window_about_the_radio_is_open(tmp_path):
     actions.setWatching(False)
     actions.setWatching(False)
     assert source.told == [True, False]
+    actions.setWatching(True)
+    actions.shutdown()  # the station quits with the window open
+    assert source.told == [True, False, True, False]
 
 
 def test_the_open_card_follows_the_radio_s_problem_beside_a_gamepad(tmp_path):

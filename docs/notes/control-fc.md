@@ -18,8 +18,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   * FOREIGN DATA ON A PORT (radio in CLI, a flight controller): looked at again after 8 s only while «Пульт» or «Інструкції» is open
     (`setWatched`), otherwise after 60 s, counted from when the port was let go: a flight controller's port should rarely be opened.
   * A GAMEPAD no longer hides the radio's own problem («лише джойстик» + what to do on the radio); it does not tick step 4 either.
-  * TWO DEVICES: while the radio is read and a window is open, the ports are listed every 5 s in a short thread of their own; the card says
-    which port is read and which one is not used. The other port is never opened. LIMIT: two radios that are both joysticks are not told.
+  * TWO DEVICES: while the radio is read and a window is open, the ports are listed every 5 s in one long-lived thread
+    (`PortLister`: begun by the first such window with `start_new_thread`, which does not wait; the next windows only wake it; the quit ends it); the card says which port is read and which one is not used. The other port is never opened. LIMIT: two radios that are both joysticks are not told.
+  * THE THREAD THAT READS THE STICKS (`poll()`) starts no thread and waits for none: `Thread.start()` waits until the new thread runs, a slow start
+    of 1.5 s was 1.5 s without channels (found by the review of #1008; the second PC, 2026-12-28: `Thread.start()` held
+    the screen 1.45 s and 5.24 s in the first 20 s). The joystick's reader is begun at the station's start for the same reason. Without pyserial the same lister of the open window (`PortLister`) finds the port: never `diagnosis()` (screen).
+  * AFTER A PAUSE of the radio (> 0.3 s) the port that gave our frames last is opened first, then a port that has just come, then the others: a foreign
+    device on an earlier port was held for 2 s instead. LIMIT, as before: a pause over ~2.3 s = the port is left alone for 10 s.
   * THE SCRIPT (`radio_setup.py`): the drives and the copying run in a short «radio-card» thread, Qt is touched by the screen's thread only. A temporary
     file is flushed and read back, then takes the name, and is read again; a refused write is tried 5 times, 2 s apart, then waits for the radio
     to be plugged in again. The tick stays when the radio leaves the storage mode, until the station closes, and speaks of «пульт, який ви підключали як

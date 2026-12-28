@@ -1,6 +1,10 @@
+import _thread
 import struct
+import threading
+import time
 
-from controller_discovery import discover_controllers
+import controller_serial
+from controller_discovery import ThreadedSource, discover_controllers
 from controller_serial import CombinedSource, RadioSerialSource, parse
 
 
@@ -196,11 +200,20 @@ def test_plugging_the_radio_in_again_is_tried_at_once():
 def test_a_station_without_pyserial_still_finds_the_port_and_says_so():
     from controller_serial import MissingSerialModule, diagnosis_text
 
-    combined = CombinedSource(MissingSerialModule(ports=lambda: ["COM19"]))
-    diag = combined.diagnosis()
-    assert diag == {"stage": "no-module", "port": "COM19"}
-    assert "pyserial" in diagnosis_text(diag) and "COM19" in diagnosis_text(diag)
-    assert combined.poll() == []
+    listed = []  # by which thread
+    module = MissingSerialModule(ports=lambda: listed.append(threading.get_ident()) or ["COM19"])
+    combined = CombinedSource(module)
+    combined.setWatched(True)
+    try:
+        until(lambda: combined.diagnosis()["port"])
+        diag = combined.diagnosis()
+        assert diag == {"stage": "no-module", "port": "COM19"}
+        assert "pyserial" in diagnosis_text(diag) and "COM19" in diagnosis_text(diag)
+        for _ in range(100):  # the screen's thread and the one a gamepad flies by
+            assert combined.diagnosis() == diag and combined.poll() == []
+        assert len(listed) == 1 and listed[0] != threading.get_ident()
+    finally:
+        combined.setWatched(False)
 
 
 def test_the_status_line_gives_the_step_instead_of_connect_the_cable():
@@ -212,8 +225,6 @@ def test_the_status_line_gives_the_step_instead_of_connect_the_cable():
 
 
 def test_the_threaded_source_passes_the_diagnosis_without_waiting():
-    from controller_discovery import ThreadedSource
-
     source = ThreadedSource(CombinedSource(_source({}, [0.0])), threaded=False)
     source.poll()
     assert source.diagnosis()["stage"] == "no-port"
@@ -323,13 +334,9 @@ class Bench:
             open_port=self.open,
             clock=lambda: self.now[0],
             users=lambda: [],
-            spawn=self.spawn,
+            spawn=lambda work, args: self.listers.append((work, args)),
         )
-        self.spawned = 0
-
-    def spawn(self, work):
-        self.spawned += 1
-        work()
+        self.listers = []
 
     def open(self, name):
         self.opened.append((round(self.now[0], 1), name))
@@ -401,42 +408,152 @@ def test_a_flight_controller_on_the_first_port_does_not_hide_the_radio():
     bench.data = {"COM3": b"\x01\x02 something else", "COM11": frame([0] * 16)}
     bench.source.setWatched(True)
     assert bench.run(8) and bench.source.diagnosis()["port"] == "COM11"
+    look(bench)
     assert bench.source.diagnosis()["others"] == ["COM3"]
     opened = len(bench.opened)
     bench.run(60)
     assert len(bench.opened) == opened, "the other port is named, never opened, while the radio is read"
 
 
+def look(bench):
+    """One turn of the open window's lister, which has a thread of its own in the station."""
+    bench.source._others.look()
+
+
 def test_two_radios_the_second_is_named_when_it_comes_and_forgotten_when_it_goes():
     bench = Bench("COM3")
     bench.data = {"COM3": frame([0] * 16), "COM11": frame([5] * 16)}
     assert bench.run(3)
-    assert bench.spawned == 0, "nobody looks at «Пульт»: the ports are not listed in flight"
-    assert "others" not in bench.source.diagnosis()
+    assert bench.listers == [], "nobody looks at «Пульт»: the ports are not listed in flight"
     bench.source.setWatched(True)
-    bench.run(3)
+    look(bench)
     assert "others" not in bench.source.diagnosis()
     bench.names.append("COM11")
-    bench.run(6)
+    look(bench)
     assert bench.source.diagnosis() == {"stage": "ok", "port": "COM3", "others": ["COM11"]}
+    bench.source.setWatched(False)
+    bench.source.setWatched(True)
+    assert "others" not in bench.source.diagnosis(), "a new window looks anew"
+    look(bench)
     bench.names.remove("COM11")
-    bench.run(6)
+    look(bench)
     assert "others" not in bench.source.diagnosis()
+    assert len(bench.listers) == 1, "the second window wakes the lister, it starts no other"
 
 
-def test_listing_the_ports_never_holds_the_thread_the_controls_come_through():
-    import threading
-    import time
+def until(what, seconds=10):
+    end = time.monotonic() + seconds
+    while not what() and time.monotonic() < end:
+        time.sleep(0.005)
+    assert what()
 
-    from controller_serial import OTHERS_S
 
-    go, asked, hold = threading.Event(), [], []
-    now = [0.0]
+def test_the_lister_sleeps_without_a_window_and_ends_with_the_station(monkeypatch):
+    monkeypatch.setattr(controller_serial, "OTHERS_S", 0.01)
+    monkeypatch.setattr(controller_serial, "NOT_READ_S", 0.01)
+    ended, listed = [], []
+    source = RadioSerialSource(
+        ports=lambda: listed.append(threading.get_ident()) or ["COM3", "COM11"],
+        open_port=lambda n: Port(),
+        users=lambda: [],
+        spawn=lambda work, args: _thread.start_new_thread(lambda: (work(*args), ended.append(1)), ()),
+    )
+    whole = ThreadedSource(CombinedSource(source))
+    source._note("ok", "COM3")
+    for _ in range(3):
+        whole.setWatched(True)
+        until(lambda: whole.diagnosis().get("others") == ["COM11"])
+        whole.setWatched(False)
+        time.sleep(0.1)
+        count = len(listed)
+        time.sleep(0.1)
+        assert len(listed) == count, "no window: nothing is listed"
+    assert not ended and len(set(listed)) == 1, "one thread for all the windows"
+    whole.setWatched(True)
+    whole.stopListing()
+    until(lambda: ended)
+
+
+def slow_start(monkeypatch, delay):
+    """Windows takes ``delay`` s to begin any new thread (a busy PC); → the threads that asked for one."""
+    asked, start, raw = [], threading.Thread.start, _thread.start_new_thread
+
+    def late(work, args, *more):
+        asked.append(threading.get_ident())
+        return raw(lambda: (time.sleep(delay), work(*args, *more)), ())
+
+    def thread_start(thread):
+        asked.append(threading.get_ident())
+        time.sleep(delay)  # Thread.start() waits until the new thread runs
+        start(thread)
+
+    monkeypatch.setattr(_thread, "start_new_thread", late)
+    monkeypatch.setattr(threading.Thread, "start", thread_start)
+    return asked
+
+
+def test_a_slow_start_of_a_thread_holds_neither_the_sticks_nor_the_screen(monkeypatch):
+    """Review of #1008: ``Thread.start()`` in ``poll()`` waits until the new thread runs; 1.5 s of that = 1.5 s without
+    channels (nothing older than 0.2 s is sent)."""
+    now, held, asked = [0.0], [], []
+
+    class Live(Port):
+        def readAll(self):  # noqa: N802
+            return frame([0] * 16)
+
+    source = RadioSerialSource(
+        ports=lambda: ["COM3", "COM11"], open_port=lambda n: Live(), clock=lambda: now[0], users=lambda: []
+    )
+
+    def sticks():
+        for _ in range(300):  # 30 s of the radio's clock
+            now[0] += 0.1
+            began = time.monotonic()
+            assert source.poll()
+            held.append(time.monotonic() - began)
+            time.sleep(0.002)
+        asked.append(threading.get_ident())
+
+    reader = threading.Thread(target=sticks, daemon=True)
+    reader.start()
+    started = slow_start(monkeypatch, 1.5)
+    began = time.monotonic()
+    source.setWatched(True)
+    screen = time.monotonic() - began
+    reader.join(20)
+    assert asked and asked[0] not in started, "the thread the controls come through never starts another"
+    assert max(held) < 0.2 and screen < 0.2, (max(held), screen)
+    until(lambda: source.diagnosis().get("others") == ["COM11"])
+    before = len(started)
+    source.setWatched(False)
+    source.setWatched(True)
+    assert len(started) == before, "the next window starts no thread"
+    source.stopListing()
+
+
+def test_the_joystick_s_reader_never_holds_the_controls(monkeypatch):
+    """``poll()`` of the joystick is called by the thread the script's channels come through."""
+    from controller_discovery import WinMMJoystickSource
+
+    source = WinMMJoystickSource(object(), present=lambda: frozenset())
+    slow_start(monkeypatch, 1.5)
+    try:
+        began = time.monotonic()
+        assert source.poll() == []
+        assert time.monotonic() - began < 0.2
+        until(lambda: source._snapshot is not None)
+    finally:
+        source.stop()
+
+
+def test_a_slow_list_of_ports_holds_nothing(monkeypatch):
+    go, now = threading.Event(), [0.0]
+    asked = []
 
     def ports():
-        asked.append(threading.current_thread().name)
+        asked.append(threading.get_ident())
         if len(asked) > 1:
-            go.wait(5)
+            go.wait(10)
         return ["COM3", "COM11"]
 
     class Live(Port):
@@ -444,21 +561,21 @@ def test_listing_the_ports_never_holds_the_thread_the_controls_come_through():
             return frame([0] * 16)
 
     source = RadioSerialSource(ports=ports, open_port=lambda n: Live(), clock=lambda: now[0], users=lambda: [])
+    assert source.poll()
     source.setWatched(True)
     try:
-        for _ in range(int(OTHERS_S * 3 / 0.1)):
+        until(lambda: len(asked) == 2)
+        for _ in range(100):
             now[0] += 0.1
-            began = time.monotonic()
             assert source.poll()
-            hold.append(time.monotonic() - began)
-        assert max(hold) < 1, "the list takes 5 s here, the frames go on"
-        assert asked == [threading.current_thread().name, "radio-ports"], "one list at a time"
+        assert len(asked) == 2 and asked[1] != asked[0], "one list at a time, not on this thread"
     finally:
+        source.setWatched(False)
         go.set()
 
 
 def test_no_memory_for_the_list_s_thread_costs_only_the_line():
-    def refused(_work):
+    def refused(_work, _args):
         raise RuntimeError("can't start new thread")
 
     now, port = [0.0], Port()
@@ -468,9 +585,56 @@ def test_no_memory_for_the_list_s_thread_costs_only_the_line():
     assert source.poll() and source.diagnosis() == {"stage": "ok", "port": "COM3"}
 
 
-def test_the_open_window_reaches_the_reader_through_the_whole_source():
-    from controller_discovery import ThreadedSource
+def without_channels(bench, seconds, step=0.01):
+    """How long ``poll()`` gives no channels in ``seconds``."""
+    lost = 0
+    for _ in range(round(seconds / step)):
+        bench.now[0] += step
+        lost += not bench.source.poll()
+    return lost * step
 
+
+def paused(watched, pause, before=20):
+    """A foreign device on the earlier port; our radio is read for ``before`` s, then sends nothing for ``pause`` s."""
+    bench = Bench("COM3", "COM11")
+    bench.data = {"COM3": b"something else", "COM11": frame([0] * 16)}
+    bench.source.setWatched(watched)
+    without_channels(bench, 6)
+    assert without_channels(bench, before) == 0
+    opened = len(bench.opened)
+    bench.data["COM11"] = b""
+    without_channels(bench, pause)
+    bench.data["COM11"] = frame([0] * 16)
+    return without_channels(bench, 20), [name for _at, name in bench.opened[opened:]]
+
+
+def test_a_short_pause_of_our_radio_never_gives_its_turn_to_another_device():
+    """Review of #1008: with the window open the foreign port's 8 s had run out, it was opened first and held for 2 s."""
+    for watched in (True, False):
+        for pause in (0.2, 0.5, 1.0, 2.0):
+            for before in (20, 90):  # 90 s: the whole minute has run out too
+                lost, opened = paused(watched, pause, before)
+                assert lost < 0.05 and "COM3" not in opened, (watched, pause, before, lost, opened)
+
+
+def test_the_radio_plugged_into_another_port_is_found_soon():
+    for watched in (True, False):
+        for gone in (True, False):  # False: another device still stands on the old port, silent
+            bench = Bench("COM3", "COM11")
+            bench.data = {"COM3": b"something else", "COM11": frame([0] * 16)}
+            bench.source.setWatched(watched)
+            without_channels(bench, 90)
+            bench.data["COM11"] = b""
+            if gone:
+                bench.names.remove("COM11")
+            without_channels(bench, 1)
+            bench.names.append("COM20")
+            bench.data["COM20"] = frame([7] * 16)
+            assert without_channels(bench, 20) < 5, (watched, gone)
+            assert bench.source.diagnosis()["port"] == "COM20"
+
+
+def test_the_open_window_reaches_the_reader_through_the_whole_source():
     class Joystick:
         def poll(self):
             return []

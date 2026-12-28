@@ -21,6 +21,7 @@ never opened.
 
 from __future__ import annotations
 
+import _thread
 import logging
 import threading
 import time
@@ -42,6 +43,7 @@ SILENT_SKIP_S = 10.0  # a silent port is tried again this soon: the pilot may be
 WATCHED_SKIP_S = 8.0  # …and only this long while the pilot looks at «Пульт» or the instructions (sets the radio up)
 SCAN_S = 2.0
 OTHERS_S = 5.0  # how often the ports beside the radio in use are listed, only while the pilot looks at «Пульт»
+NOT_READ_S = 1.0  # no radio is read: nothing to list, looked again this soon
 
 # The programs that hold an STM32 radio's or flight controller's USB port (lower-case process names, no ".exe").
 PORT_USERS = {
@@ -229,6 +231,60 @@ class _PySerialPort:
         self._port.close()
 
 
+class PortLister:
+    """Lists the ports while a window about the radio is open, in a thread of its own: Windows may take long, and neither
+    the screen nor the thread the drone's controls come through may wait for it. One thread for the station's life, begun
+    by the first such window and only woken by the next ones."""
+
+    def __init__(self, ports, needed=lambda: True, spawn=None):
+        self._ports, self._needed = ports, needed
+        # start_new_thread, not Thread.start(): that one waits until the new thread runs. Measured on the second PC
+        # (2026-12-28): 1.45 s and 5.24 s soon after the station's start.
+        self._spawn = spawn or _thread.start_new_thread
+        self._begun = self._on = self._ended = False
+        self._wake = threading.Event()
+        self._names: list[str] = []  # what the thread saw last; every window has a list of its own
+
+    def names(self) -> list[str]:
+        return list(self._names)
+
+    def watch(self, on):
+        """The window is open / closed. Called by the screen's thread, never waits."""
+        self._names, self._on = [], bool(on)
+        self._wake.set()
+        if not on or self._begun or self._ended:
+            return
+        try:
+            self._spawn(self._run, ())
+            self._begun = True
+        except NO_THREAD as exc:  # no memory for a thread: this window does without, the next one tries again
+            _log.info("radio usb: the ports are not listed: %s", exc)
+
+    def stop(self):
+        """The station quits: the thread ends by itself, nobody waits for it."""
+        self._ended = True
+        self._wake.set()
+
+    def look(self):
+        """One look → how long until the next (None: when woken)."""
+        names = self._names  # a slow list of a window closed meanwhile changes nothing in the next one
+        if not self._on:
+            return None
+        if not self._needed():
+            return NOT_READ_S
+        try:
+            names[:] = self._ports()
+        except Exception:  # noqa: BLE001 - not known: nothing is said
+            names[:] = []
+        return OTHERS_S
+
+    def _run(self):
+        while not self._ended:
+            self._wake.clear()
+            if not self._ended:  # stop() may have come just before the clear
+                self._wake.wait(self.look())
+
+
 class RadioSerialSource:
     """Reads the script's frames; ``poll()`` gives the same device list as the joystick source."""
 
@@ -251,11 +307,9 @@ class RadioSerialSource:
         self._buffer = bytearray()
         self._skip = {}  # port → (when it was let go, "silent" or "foreign")
         self._next_scan = 0.0
+        self._good = ""  # the port that gave our frames last: tried first after a pause
         self._watched = False  # the pilot looks at «Пульт» or the instructions
-        self._spawn = spawn or self._own_thread
-        self._lister = None  # the thread that lists the ports beside the radio in use
-        self._next_others = 0.0
-        self._listed = ()
+        self._others = PortLister(self._ports, lambda: self._diag["stage"] == "ok", spawn)
 
     @staticmethod
     def _serial_ports():
@@ -279,37 +333,21 @@ class RadioSerialSource:
         the radio is read: "others" = the other ports with the same USB id, if any (not used, not opened)."""
         diag = dict(self._diag)
         if diag["stage"] == "ok" and self._watched:
-            others = [name for name in self._listed if name != diag["port"]]
+            others = [name for name in self._others.names() if name != diag["port"]]
             if others:
                 diag["others"] = others
         return diag
 
     def setWatched(self, on):  # noqa: N802 - beside controllerActions.setWatching, which calls it
-        """«Пульт» or the instructions are open (any thread): a port with other data on it is looked at again soon.
-        Closed: its whole minute counts again, from when it was let go."""
-        self._watched, self._listed, self._next_others = bool(on), (), 0.0
+        """«Пульт» or the instructions are open: a port with other data on it is looked at again soon. Closed (or the
+        station quits): its whole minute counts again, from when it was let go. Called by the screen's thread, never
+        waits. The drone's controls come through ``poll()``: that thread neither starts the lister nor waits for it."""
+        self._watched = bool(on)
+        self._others.watch(on)
 
-    @staticmethod
-    def _own_thread(work):
-        thread = threading.Thread(target=work, name="radio-ports", daemon=True)
-        thread.start()
-        return thread
-
-    def _look_for_others(self, now):
-        """Listing the ports takes long (Windows): never in this thread, the drone's controls come through it."""
-        if not self._watched or now < self._next_others or (self._lister is not None and self._lister.is_alive()):
-            return
-        self._next_others = now + OTHERS_S
-        try:
-            self._lister = self._spawn(self._list_others)
-        except NO_THREAD:  # no memory for a thread: the flight does without this line
-            self._lister = None
-
-    def _list_others(self):
-        try:
-            self._listed = tuple(self._ports())
-        except Exception:  # noqa: BLE001 - not known: nothing is said
-            self._listed = ()
+    def stopListing(self):  # noqa: N802
+        """The station quits (never waits)."""
+        self._others.stop()
 
     def _left_alone(self, name, now):
         at, kind = self._skip.get(name, (None, ""))
@@ -350,8 +388,12 @@ class RadioSerialSource:
             names = list(self._ports())
         except Exception:  # noqa: BLE001
             return
-        for name in set(names) - self._known:
+        fresh = set(names) - self._known
+        for name in fresh:
             self._skip.pop(name, None)  # plugged in (again): tried now, not after the old pause
+        # Our radio pausing for a moment is read again at once: another device, first in the list, would be held for 2 s
+        # meanwhile. Next the port that has just come: the radio plugged into another one.
+        names.sort(key=lambda name: (name != self._good, name not in fresh))
         self._known = set(names)
         if not names:
             self._note("no-port")
@@ -398,7 +440,7 @@ class RadioSerialSource:
                 del self._buffer[:-1024]
             frame, sticks = parse_frames(self._buffer)
             if frame is not None:
-                self._channels, self._last_frame_at = frame, now
+                self._channels, self._last_frame_at, self._good = frame, now, self._name
             if sticks is not None:
                 self._sticks = sticks
         if self._last_frame_at is None:
@@ -416,7 +458,6 @@ class RadioSerialSource:
                 self._close()
             return []
         self._note("ok", self._name)
-        self._look_for_others(now)
         return [
             {
                 "vendorId": VENDOR_ID,
@@ -434,10 +475,11 @@ class RadioSerialSource:
 class MissingSerialModule:
     """This copy of the station has no pyserial (a dev run from a bare Python; 2.1.31: the owner's radio streamed
     on COM19 and the station said «Пульт не видно»): the radio's port is still found (Qt's port list) and named, so
-    the card says what is wrong instead of «підключіть кабель». Reads nothing."""
+    the card says what is wrong instead of «підключіть кабель». Reads nothing. The ports are listed only by the
+    open window's lister: ``diagnosis()`` is the screen's (20 times a second), ``poll()`` the thread a gamepad flies by."""
 
-    def __init__(self, ports=None):
-        self._ports = ports or self._qt_ports
+    def __init__(self, ports=None, spawn=None):
+        self._found = PortLister(ports or self._qt_ports, spawn=spawn)
 
     @staticmethod
     def _qt_ports():
@@ -450,14 +492,17 @@ class MissingSerialModule:
         ]
 
     def diagnosis(self) -> dict[str, Any]:
-        try:
-            names = list(self._ports())
-        except Exception:  # noqa: BLE001
-            names = []
+        names = self._found.names()
         return {"stage": "no-module", "port": names[0] if names else ""}
 
     def recheck(self):
         pass
+
+    def setWatched(self, on):  # noqa: N802
+        self._found.watch(on)
+
+    def stopListing(self):  # noqa: N802
+        self._found.stop()
 
     def poll(self):
         return []
@@ -480,6 +525,12 @@ class CombinedSource:
             tell = getattr(source, "setWatched", None)
             if callable(tell):
                 tell(on)
+
+    def stopListing(self):  # noqa: N802
+        for source in self._sources:
+            stop = getattr(source, "stopListing", None)
+            if callable(stop):
+                stop()
 
     def diagnosis(self) -> dict[str, Any] | None:
         """The first source's that can tell where the radio is lost (the USB serial one)."""

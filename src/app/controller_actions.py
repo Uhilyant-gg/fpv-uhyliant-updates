@@ -736,7 +736,17 @@ class ControllerActions(QObject):
     def setWatching(self, watching):
         """The «Пульт» panel or the instructions are open: the channels are read for them, and the radio's port is looked
         at again sooner (controller_serial.WATCHED_SKIP_S)."""
-        before, self._watching = self._watching, max(0, self._watching + (1 if watching else -1))
+        self._watch(max(0, self._watching + (1 if watching else -1)))
+
+    def shutdown(self):
+        """The station quits, a window may be open still: its look at the other USB ports ends (nothing is waited for)."""
+        self._watch(0)
+        stop = getattr(self._source, "stopListing", None)
+        if callable(stop):
+            stop()
+
+    def _watch(self, windows):
+        before, self._watching = self._watching, windows
         tell = getattr(self._source, "setWatched", None)
         if callable(tell) and bool(before) != bool(self._watching):
             tell(self._watching > 0)

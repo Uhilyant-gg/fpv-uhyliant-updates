@@ -129,7 +129,7 @@ class RadioSetup(QObject):
         self._async = run_async
         self._card = None
         self._installed = False  # on the last card seen; stays when the radio leaves the drive mode
-        self._message = ""
+        self._outcome = ""  # of the last write on the last card seen: "" = none needed, "wrote", "failed", "gave up"
         self._watch = 0
         self._failed = 0  # writes in a row this card refused
         self._worker = None
@@ -153,7 +153,19 @@ class RadioSetup(QObject):
 
     @Property(str, notify=changed)
     def message(self):
-        return self._message
+        """Made from what is known now, never kept: a text about a write must not outlive its card or its failure."""
+        if self._outcome == "wrote" and self._card:
+            return f"Скрипт записано на пульт ({self._card}). Тепер відключіть USB і зробіть кроки 2–5."
+        if self._outcome == "gave up":
+            return (
+                "Не вдалося записати скрипт на пульт. Перевірте, що картка не захищена від запису й на ній є місце, "
+                "і підключіть пульт як флешку ще раз."
+            )
+        if self._outcome == "failed" and self._card:
+            return "Не вдалося записати скрипт на пульт, пробую ще раз. Не відключайте кабель."
+        if self._outcome == "failed":
+            return "Скрипт не записано: пульт відключено раніше. Підключіть його як флешку ще раз."
+        return ""
 
     @Slot(bool)
     def setWatching(self, on):
@@ -217,31 +229,22 @@ class RadioSetup(QObject):
         self._worker = None
         if seen is None:
             return
-        before = (self._card, self._installed, self._message)
-        cut_short = seen.card is None and 0 < self._failed < TRIES
+        before = (self._card, self._installed, self._outcome)
         if seen.card != self._card:
             self._failed = 0
         self._card = seen.card
         if seen.card is not None:
             self._installed = seen.installed
-        if seen.wrote:
-            self._message = f"Скрипт записано на пульт ({seen.card}). Тепер відключіть USB і зробіть кроки 2–5."
-        elif seen.failed:
+        if seen.failed:
             self._failed += 1
-            if self._failed < TRIES:
-                self._message = "Не вдалося записати скрипт на пульт, пробую ще раз. Не відключайте кабель."
-            else:
-                self._message = (
-                    "Не вдалося записати скрипт на пульт. Перевірте, що картка не захищена від запису й на ній є місце, "
-                    "і підключіть пульт як флешку ще раз."
-                )
-        elif cut_short:
-            self._message = "Скрипт не записано: пульт відключено раніше. Підключіть його як флешку ще раз."
-        elif seen.installed and self._failed:
-            self._message = ""
-        if seen.installed:
+            self._outcome = "failed" if self._failed < TRIES else "gave up"
+        elif seen.installed:
             self._failed = 0
-        if (self._card, self._installed, self._message) != before:
+            if seen.wrote:
+                self._outcome = "wrote"
+            elif self._outcome != "wrote" or before[0] != seen.card:
+                self._outcome = ""
+        if (self._card, self._installed, self._outcome) != before:
             self.changed.emit()
 
     def shutdown(self):

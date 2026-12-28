@@ -111,7 +111,7 @@ def test_the_ports_and_the_update_check_are_waited_for_together(monkeypatch):
             for n in (
                 "pc_power dvr_runtime camera_thermal timeline zone_runtime camera_agent group credentials camera_audio "
                 "link_panel broadcast connections camera_features black_box map_tiles fc_link inspector video links "
-                "pairing m msp_serial crsf_serial controller radio_setup u"
+                "pairing m msp_serial crsf_serial controller controller_actions radio_setup u"
             ).split()
         }
     )
