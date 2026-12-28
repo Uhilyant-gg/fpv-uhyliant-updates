@@ -11,11 +11,11 @@ What the controller's channels mean:
 * anything else: not known, nothing is said.
 
 The controller's answer is new only every 3.5 s over MSP (msp_runtime.POLL_LIVE), so each NEW answer is judged by itself:
-1. which channel of the radio a stick drives is seen in the frames sent here (our script names the sticks before mixes,
-   reverse and trims): that stick moved alone and one channel moved with it;
-2. the answer is one of the frames sent in the second before it came (rc_readback's match), and in it that stick stood
-   clearly away from the other three, which were still: the place of its value is the axis it moves.
-Two such answers with none between them that fits nothing are a verdict: one chance match says nothing. The stick seen on its own axis takes it back.
+1. in the second before it came one stick moved alone (our script names the sticks before mixes, reverse and trims) and one
+   channel of the frames sent moved with it: that is the channel this stick drives;
+2. the answer is one of those frames (rc_readback's match), and in it that channel stood clearly away from the other
+   three: the place of its value is the axis the stick moves.
+Two such answers about one stick, with none between them that fits nothing, are a verdict: one chance match says nothing. The stick seen on its own axis takes it back.
 """
 
 from __future__ import annotations
@@ -34,7 +34,8 @@ MOVED_US = 45  # small travel (rates, limits) still counts
 MIXED = 0.34  # a second channel moving this much of the first: a mix, whose channel it is is not known
 APART_US = 60  # the stick's value is this far from the other three: no doubt which one it is
 NEW_S = 0.25  # an answer this much later than the last one is a new one
-SURE_S = 3.0  # the verdict needs a second answer this much later, all between them fitting too
+SURE_S = 3.0  # the verdict needs a second answer about the same stick this much later, all between them fitting too …
+FORGET_S = 60.0  # … and not later than this
 
 
 def axes_of(telemetry) -> dict[int, str]:
@@ -100,22 +101,13 @@ class StickAxes:
 
     def reset(self):
         self.wrong: dict[str, str] = {}
-        self._drives: dict[int, int] = {}  # stick → the radio's channel it was seen to drive
-        self._found: dict[str, int] = {}  # stick → the wrong place it was last seen in
-        self._since = None  # when the first answer that said so came
+        self._found: dict[str, tuple[int, float]] = {}  # stick → (the wrong place it was seen in, when first)
         self._answer_at = None  # when the last answer judged came
 
     def note(self, now: float, trail, frames, read, came, axes: dict[int, str], protocol: str = "") -> bool:
         """One look (twice a second). ``trail``: [(age s, four sticks)], ``frames``: [(when, channels)] sent, ``read``: the
-        controller's channels that came at ``came``. True = the verdict changed."""
-        sticks = [(now - a, s) for a, s in trail or [] if s and len(s) == len(STICKS)]
-        moved = lone_stick(_between(sticks, now - LAG_S, now))
-        if moved is not None:
-            channel = driven_channel([f for t, f in frames if now - LAG_S + EDGE_S <= t <= now])
-            if channel is None:
-                self._drives.pop(moved, None)
-            else:
-                self._drives[moved] = channel
+        controller's channels that came at ``came``. True = the verdict changed. Nothing about the radio is remembered
+        from one answer to the next: another model may be chosen on it at any moment."""
         if not axes or not read or len(read) < PLACES or not isinstance(came, (int, float)):
             return False
         if self._answer_at is not None and came - self._answer_at < NEW_S:
@@ -124,37 +116,31 @@ class StickAxes:
         sent = [f for t, f in frames if came - LAG_S <= t <= came]
         if not any(channels_match(f, read, protocol) for f in sent):
             # A late or a foreign answer. Among such ones some fit by chance: what they said counts for nothing.
-            if not self.wrong:
-                self._found, self._since = {}, None
+            self._found = {n: f for n, f in self._found.items() if n in self.wrong}
             return False
-        near = _between(sticks, came - LAG_S - EDGE_S, came)
-        if not near:
-            return False
-        spans = _spans(near)
-        changed = False
-        for index, channel in self._drives.items():
-            if all(s <= STICK_STILL for i, s in enumerate(spans) if i != index):
-                place = place_of(channel, sent, read, protocol)
-                changed = (place is not None and self._judge(STICKS[index], place, axes, came)) or changed
-        return changed
+        sticks = [(now - a, s) for a, s in trail or [] if s and len(s) == len(STICKS)]
+        moved = lone_stick(_between(sticks, came - LAG_S - EDGE_S, came))
+        channel = driven_channel(sent) if moved is not None else None
+        place = place_of(channel, sent, read, protocol) if channel is not None else None
+        return place is not None and self._judge(STICKS[moved], place, axes, came)
 
     def _judge(self, stick, place, axes, came) -> bool:
         before = dict(self.wrong)
         axis = axes.get(place, "")
-        if axis == stick or (not axis and stick not in axes.values()):
-            # Its own axis; or one of ArduPilot's three whose places are not known, on a channel that is not the yaw.
-            for name in [n for n, p in self._found.items() if n == stick or p == place]:
-                del self._found[name]  # nobody else moves this axis then: the order was put right
-            self.wrong = {n: a for n, a in self.wrong.items() if n in self._found}
-            if not self._found:
-                self._since = None
-        else:
-            for name in [n for n, p in self._found.items() if p == place and n != stick]:
-                del self._found[name]
-            self._found[stick] = place
-            self._since = came if self._since is None else self._since
-            if self.wrong or came - self._since >= SURE_S:
-                self.wrong = {n: axes.get(p, "") for n, p in self._found.items()}
+        own = axis == stick or (not axis and stick not in axes.values())
+        # Its own axis (or one of ArduPilot's three whose places are not known, on a channel that is not the yaw): the
+        # order was put right. And whoever was seen in this place before is not there now.
+        gone = [n for n, (p, _t) in self._found.items() if (own and n == stick) or (p == place and n != stick)]
+        for name in gone:
+            self._found.pop(name)
+            self.wrong.pop(name, None)
+        if not own:
+            first = self._found.get(stick)
+            if first is None or first[0] != place or (stick not in self.wrong and came - first[1] > FORGET_S):
+                self._found[stick] = (place, came)
+                self.wrong.pop(stick, None)
+            elif came - first[1] >= SURE_S:
+                self.wrong[stick] = axis
         return self.wrong != before
 
     def words(self) -> str:
@@ -174,7 +160,7 @@ class StickAxes:
         if not words:
             return {}
         return {
-            "key": "sticks",
+            "key": "sticks: " + words,  # another pair is another message (control_notice)
             "level": "bad",
             "text": "Стіки пульта: " + words,
             "brief": words,

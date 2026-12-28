@@ -1484,7 +1484,8 @@ class CameraAgent(QObject):
         """One look at the flight controller's read-back (twice a second, with the status request)."""
         if not self._enabled or self._boot_agent:
             return  # the camera's own agent after a restart gives the channels to nobody: no fault of the controller's
-        read = (getattr(self._telemetry, "telemetry", None) or {}).get("rcChannels")
+        telemetry = getattr(self._telemetry, "telemetry", None) or {}  # one snapshot: the channels and when they came
+        read = telemetry.get("rcChannels")
         protocol = (rc_of(self._running_link()) or {}).get("protocol", "")
         with self._ctl_lock:
             before = self._judge.verdict
@@ -1492,9 +1493,9 @@ class CameraAgent(QObject):
             frames = self._judge.frames()
         if after is not before:
             self.changed.emit()
-        self._judge_axes(time.monotonic() if now is None else now, read, frames, protocol)
+        self._judge_axes(time.monotonic() if now is None else now, telemetry, frames, protocol)
 
-    def _judge_axes(self, now, read, frames, protocol):
+    def _judge_axes(self, now, telemetry, frames, protocol):
         """Does each stick move its own axis (stick_axes)? Said in «Обладнання», never a reason to hold the controls."""
         source = getattr(self._fc_link, "stream_device", None)
         if source is not None and source != self._device:
@@ -1506,8 +1507,7 @@ class CameraAgent(QObject):
             self._axes_of = self._device
             self._axes.reset()  # another drone, or the radio went: another one may come back
         if trail:
-            telemetry = getattr(self._telemetry, "telemetry", None) or {}
-            came = telemetry.get("rcChannelsAt")
+            read, came = telemetry.get("rcChannels"), telemetry.get("rcChannelsAt")
             self._axes.note(now, trail, frames, read, came, stick_axes.axes_of(telemetry), protocol)
         if self._axes.words() != told:
             self.changed.emit()
@@ -1596,7 +1596,10 @@ class CameraAgent(QObject):
             if self.takes is False:
                 return dict(CONTROL_NOT_TAKEN, todo=self.fixHint)
             sticks = self._axes.line() if armed is False and self._axes_of == self._device else {}
-            return sticks or (self._failsafe_line(telemetry) if armed is False else {})
+            hole = self._failsafe_line(telemetry) if armed is False else {}
+            if sticks and hole.get("level") == "bad":
+                sticks["todo"] += f" І ще: {hole['text']}. {hole['todo']}"  # both are told: one never hides the other
+            return sticks or hole
         if armed is None and self._arm_look and self._arm_ground:
             armed = False  # held after a camera restart: said at once, not only when the controller's data are back
         if armed is False and self._was_reader == self._device and self._session:
@@ -1892,6 +1895,7 @@ class CameraAgent(QObject):
         self._live = live
         with self._ctl_lock:
             self._judge.reset()  # a new route or a new switch-on: the verdict is earned again
+        self._axes.reset()  # maybe with another radio, or this one put right meanwhile
         self._message = ""
         if self._hold_frames:
             self._message = (
@@ -2814,6 +2818,7 @@ class CameraAgent(QObject):
             self._sent = []
             self._judge.reset()
             self._sent_count = 0
+        self._axes.reset()
         self._counts = []
         self._status = {}
         self._rtt_ms = None
@@ -4411,6 +4416,7 @@ class CameraAgent(QObject):
         self._running_fs = None
         with self._ctl_lock:
             self._judge.reset()  # nobody gets the channels now: the verdict is earned again
+        self._axes.reset()
         self._fc_restart()
         self._store_session()
         camera_journal.note(self._host, "агент: камера перезапустилась, її власний агент уже відповідає", "так")

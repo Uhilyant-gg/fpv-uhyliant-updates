@@ -6,6 +6,7 @@ import random
 
 import pytest
 
+import fc_failsafe
 import rc_readback
 import stick_axes as sa
 from stick_order import STICKS
@@ -121,12 +122,13 @@ def test_putting_the_order_right_takes_the_warning_away():
     assert bench.one("крен") == "", "the roll moves the roll: the yaw cannot move it any more"
 
 
+@pytest.mark.parametrize("every", [0.25, 3.5])
 @pytest.mark.parametrize("lag", [0.0, 0.4, 0.9, 1.6, 2.5, 4.0])
-def test_a_right_radio_is_never_blamed_however_it_is_moved(lag):
+def test_a_right_radio_is_never_blamed_however_it_is_moved(lag, every):
     """Sticks one after another without a pause, two together, full flicks, holds; read-backs late by seconds."""
     for seed in range(12):
         pick = random.Random(seed)
-        bench = Bench(lag=lag, noise=2, seed=seed)
+        bench = Bench(lag=lag, noise=2, seed=seed, every=every)
         plan = []
         for _ in range(40):
             which = pick.sample(range(4), pick.choice((1, 1, 1, 2, 3)))
@@ -140,6 +142,50 @@ def test_a_right_radio_is_never_blamed_however_it_is_moved(lag):
 
             bench.play(seconds, move)
         assert set(bench.told) == {""}, (lag, seed)
+
+
+def test_another_model_chosen_with_the_sticks_at_rest_says_nothing():
+    """Flicks on a wrong model, then the right one with nothing touched: nothing of the first is held against the second."""
+    for seed in range(30):
+        bench = Bench(order("рискання", "тангаж", "крен", "газ"), seed=seed)
+        bench.next_ask = 0.1 * seed
+        for name in STICKS:
+            bench.play(0.4, lambda t, k=STICKS.index(name): tuple(1.0 if i == k else REST[i] for i in range(4)))
+        bench.order = AETR
+        bench.play(20, lambda _t: REST)
+        assert bench.judge.words() == "", seed
+
+
+def test_the_verdict_does_not_outlive_the_controls(tmp_path):
+    """«Вийти», another radio, «Почати політ»: the new one is not blamed for the old one."""
+    agent, _sock, _telemetry, actions = flight(tmp_path)
+    actions.channels[4] = 1000
+    agent._ask_status()
+    agent._axes_of, agent._axes.wrong = agent._device, {"крен": "рискання"}
+    assert agent.enabled and agent.controlOff
+    agent.setEnabled(False)
+    agent.setEnabled(True)
+    assert agent.enabled and agent.controlOff == {}
+
+
+def test_the_message_over_the_video_follows_the_verdict():
+    from control_notice import ControlNotice
+
+    axes, noted = sa.StickAxes(), []
+
+    class Agent:
+        def control_health(self):
+            return "ok", ""
+
+        def control_off(self):
+            return axes.line()
+
+    notice = ControlNotice(Agent(), lambda: "", record=lambda _level, text: noted.append(text), timer=False)
+    axes.wrong = {"крен": "рискання"}
+    notice.tick(), notice.tick()
+    axes.wrong = {"крен": "рискання", "рискання": "крен"}
+    notice.tick(), notice.tick()
+    assert "переплутані" in notice.message["text"] and len([t for t in noted if "Стіки" in t]) == 2
 
 
 def test_two_sticks_together_a_mix_and_a_still_stick_say_nothing():
@@ -236,7 +282,11 @@ def test_the_station_warns_and_changes_nothing_in_the_controls(tmp_path):
     agent._judge_read()
     agent._axes.wrong = {"крен": "рискання", "рискання": "крен"}
     off = agent.controlOff
-    assert off["key"] == "sticks" and off["mayFly"] is True and off["brief"] == "крен і рискання переплутані"
+    assert off["key"].startswith("sticks") and off["mayFly"] is True and off["brief"] == "крен і рискання переплутані"
+    telemetry.telemetry["fcFailsafe"] = fc_failsafe.FS_THR
+    both, hole = agent.controlOff, fc_failsafe.line(fc_failsafe.FS_THR)
+    assert both["brief"] == off["brief"] and hole["text"] in both["todo"] and hole["todo"] in both["todo"]
+    telemetry.telemetry["fcFailsafe"] = "ok"
     before = len(sock.sent)
     agent._send()
     assert agent.enabled and len(sock.sent) > before, "the frames go on"
