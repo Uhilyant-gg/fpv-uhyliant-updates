@@ -1263,3 +1263,38 @@ def test_the_relay_names_a_frame_before_the_player_can_have_it():
         camera.close()
     # FFmpeg's names: the first frame by its own time, each later one by the delimiter before it (frame_flush).
     assert player.seen == [0, 1, 3001, 6001]
+
+
+def test_the_relay_names_an_unfinished_frame_before_the_next_one_goes_out():
+    """A frame's last packet is lost: the next frame's first packet hands the unfinished one to the decoder."""
+
+    class FastPlayer:
+        def __init__(self):
+            self.seen = []
+
+        def sendto(self, _packet, _target):
+            self.seen.append(relay.sent_ts)
+            if len(self.seen) == 4:
+                done.set()
+
+        def close(self):
+            pass
+
+    done, player = threading.Event(), FastPlayer()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    relay = RtpRelay(port, 9, smoothing=False, sock=sock)
+    relay._sock, relay._out = sock, player
+    threading.Thread(target=relay._run, daemon=True).start()
+    camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for n, (ts, last) in enumerate(((0, True), (3000, False), (6000, False), (6000, True))):
+            head = struct.pack("!BBHII", 0x80, (0x80 if last else 0) | 97, n, ts, 7)
+            camera.sendto(head + b"\x02\x01\xaa", ("127.0.0.1", port))
+        assert done.wait(5)
+    finally:
+        relay.stop()
+        camera.close()
+    # The first frame and its delimiter, the start of the second (called 1), then the third's first packet.
+    assert player.seen[:4] == [0, 0, 0, 1]
