@@ -876,8 +876,17 @@ class ObjectTracker:
         if peak is not None:
             self._blob = peak
             far = math.hypot(peak[0] - tx, peak[1] - ty)
-            if far > BORN_TAIL * reach:  # (its way is long: what comes near its old part is a stranger again)
-                f = (far - BORN_TAIL * reach) / far
+            # its way is long: what comes near its old part is a stranger again. And a stranger is told only where it
+            # is first seen BESIDE the way — so the way never reaches so near the picture's edge that a thing coming
+            # in there, right along it, is within the object's reach of it at once (a vehicle that overtook the
+            # followed one came in as the object's own motion, and took the mark on with it)
+            long = BORN_TAIL * reach
+            px_, py_ = peak[0] - mv.ax, peak[1] - mv.ay
+            room = min(px_, py_, changed.shape[1] - px_, changed.shape[0] - py_) - e / 2 - reach - BORN_NEXT * per
+            if room > 0:  # (a big object fills its picture: nothing is seen coming in beside it anyway)
+                long = min(long, room)
+            if far > long:
+                f = (far - long) / far
                 self._tail = (tx + f * (peak[0] - tx), ty + f * (peak[1] - ty))
         ox, oy = self._origin
         away = math.hypot(self._blob[0] - ox, self._blob[1] - oy) >= max(MOVED_MIN, MOVED_SIZE * self.size) * per
