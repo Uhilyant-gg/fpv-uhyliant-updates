@@ -608,4 +608,29 @@ The radio package, second part (#1008; F, G and more; `control-fc.md`, «A NEW R
   the port that is read is named, the sticks go on evenly;
 - ARM on before «▶» (motors cannot start, by the owner only): the words «вимкніть ARM на пульті».
 
+J, both ways to the camera measured at once (2026-12-28, 15:59–16:19; PC on Wi-Fi 5 GHz, camera on the cable; echo packets of 1200 bytes, about 3 Mbit/s each way,
+no flight, no radio): direct 191 of 378469 not answered within 1 s, tunnel 198 of 378058, nearly all in the same 40 s on both. The tunnel's own counters show that those
+answers did reach the PC: late or lost inside the PC, not on the way (for the direct way there is no such counter). The PC was busy with tests then: likely, not
+proven. So the tunnel lost practically nothing with an EVEN flow; real video goes in bursts, so J stays unexplained. NEXT: a flight on the bench through the
+tunnel with the counters of #1010. The camera meanwhile: 57–58 °C, processor 47 %; signing in after a restart worked.
+A trial cannot use the tunnel of PC 1: its hub is of the installed 2.1.53. It is not set up again, the installed station needs it.
+
+CI, main red on 2026-12-28 (first full Windows run after #1008, #1012, #1014, #1016): only `test_a_stall_just_over_the_limit_…`, a fault of the test, not of the
+station: Windows counts processor time in ticks of 15.6 ms, so 0.31 s of it can pass in 0.298 s. Repaired in #1017.
+FAILED ONCE by timing, cause not looked for; again = a real investigation: `test_the_station_that_quits_in_the_air_switches_the_real_agent_off[False]`,
+`test_closing_the_station_does_not_wait_for_a_long_join_the_next_start_does_it`.
+
+CURRENT SENSOR OF E3822A (flight records of 2026-12-22…28, read 2026-12-28): the reading is FALSE, on some days grossly. Motors off, medians by day: 2–3 A,
+7–8 A (12-22), 5 A and 12 A (12-23), 1,8–2,5 A (12-23 evening to 12-26), 13 A falling to 6,7 A within one flight (12-28).
+- Not a real load: at 12,3 A the pack lost 0,31 V in 178 min, at 2,3 A 0,35 V in 165 min, much the same place of the curve; 12 A at 49 V would be about 590 W.
+- Not the station: the controller's own mAh, summed by it, agrees with its current in the flights where mAh was not reset.
+- Armed at idle (8 readings of 12-26) 1,7–2,4 A, the same as disarmed: a weak sign that it does not feel the motors at all. Whether 2 A is true: unknown.
+- The zero moves, so one new offset in the controller would not hold. SUPPOSED: a loose or absent sensor wire, or a wrong input; not looked at.
+- What it touches here: the OSD's current and «спожито». «Скільки ще летіти» goes by the voltage on this controller, because MSP brings no percent
+  (`flight_time_left.py`); a controller that gives a percent AND such a sensor would get a wrong time: not repaired, no warning about it.
+- NEXT TRIAL, reading only: the current meter's source, scale and offset in the controller; its wiring by the owner's eye. mAh is not to be trusted till then.
+
+ARMING FLAG 25: searched 2026-12-28, no public trace of the build «SyneVyr» or of a flag put before ARM_SWITCH. Only the controller can name it: `status` in
+Betaflight's CLI prints the names from the firmware itself. By the owner on USB, no battery; leaving the CLI restarts the controller; nothing is saved.
+
 STILL NOT CHECKED: A (after a camera update) only at the next update of the camera; a PC whose memory runs out; two PCs; Starlink and any remote link.
