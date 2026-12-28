@@ -411,7 +411,9 @@ Item {
     }
     }
 
-    PlainText { objectName: "instructionsMessage"; visible: text !== ""; text: root.known ? radioSetup.message : ""; color: theme.warn; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+    PlainText { objectName: "instructionsMessage"; visible: text !== ""
+     // The script answers from the radio: a write that failed or was not confirmed is no news any more.
+     text: root.known && !(root.scriptRuns && radioSetup.card === "") ? radioSetup.message : ""; color: theme.warn; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    }
   }
  }

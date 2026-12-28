@@ -5,13 +5,14 @@
 What the pilot still does on the radio (the station does not change the radio's settings): USB-VCP = LUA,
 a global function «Lua Script → uhpult», and USB as "USB Serial (VCP)". The instructions say how.
 
-Looking for the drive and writing to it may take seconds (a slow card, a sleeping disk): both run in a short «radio-card»
-thread, one at a time. That thread touches no Qt object: it leaves a plain ``Look`` in a queue, the screen's timer takes
-it. The script is said to be there only after it was written, flushed and read back; a failed write is tried again.
+Looking for the drive and writing to it may take seconds (a slow card, a sleeping disk): both run in one long-lived
+thread, begun by the first look and woken by the next ones. That thread touches no Qt object: it leaves a plain ``Look``
+in a queue, the screen's timer takes it. The script is said to be there only after it was written, flushed and read back; a failed write is tried again.
 """
 
 from __future__ import annotations
 
+import _thread
 import os
 import queue
 import threading
@@ -21,7 +22,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-import thread_start
+import job_faults
+from thread_start import NO_THREAD
 
 SCRIPT = Path(__file__).resolve().parent / "radio" / "uhpult.lua"
 TARGET = Path("SCRIPTS") / "FUNCTIONS" / "uhpult.lua"
@@ -29,6 +31,10 @@ LOOK_S = 2.0  # the pause between two looks: a failed write is tried again this 
 TICK_MS = 100  # how often the screen's thread asks whether a look is done, only while one is wanted
 TRIES = 5  # a card that refuses this many writes in a row is left alone until it is plugged in again
 CLOSE_S = 1.0  # the station quits: a write that has begun gets this long to finish
+
+
+class NotConfirmed(OSError):
+    """The script got its name on the card, but reading it back failed: it may be there, whole."""
 
 
 def is_radio_card(root: Path) -> bool:
@@ -69,7 +75,12 @@ def install(root: Path, script: Path = SCRIPT) -> Path:
         _write_through(fresh, data)
         if fresh.read_bytes() != data:
             raise OSError("the script read back is not the one written")
-        os.replace(fresh, target)
+        try:
+            os.replace(fresh, target)
+        except OSError as error:
+            if is_radio_card(root):
+                raise
+            raise NotConfirmed("the card went away during the renaming") from error
     except OSError:
         try:
             fresh.unlink()
@@ -77,7 +88,7 @@ def install(root: Path, script: Path = SCRIPT) -> Path:
             pass
         raise
     if not installed(root, script):
-        raise OSError("the script is not on the card after the write")
+        raise NotConfirmed("the script is not on the card after the write")
     return target
 
 
@@ -90,12 +101,14 @@ def installed(root: Path, script: Path = SCRIPT) -> bool:
 
 @dataclass(frozen=True)
 class Look:
-    """What one look found: the card (None = no radio as a drive), the script on it, and how the write went."""
+    """What one look found: the card (None = no radio as a drive), the script on it, and how the write went.
+    ``unsure``: it failed after the script had got its name (it may be there)."""
 
     card: Path | None = None
     installed: bool = False
     wrote: bool = False
     failed: bool = False
+    unsure: bool = False
 
 
 def look(find, script: Path, may_write) -> Look | None:
@@ -113,9 +126,21 @@ def look(find, script: Path, may_write) -> Look | None:
         return Look(card)
     try:
         install(card, script)
-    except OSError:
-        return Look(card, failed=True)
+    except OSError as error:  # the card may be gone by now: then nobody tries again
+        return Look(card if is_radio_card(card) else None, failed=True, unsure=isinstance(error, NotConfirmed))
     return Look(card, installed=True, wrote=True)
+
+
+def _serve(jobs, found, ended):
+    """The worker's thread: one look after another until None comes."""
+    while (job := jobs.get()) is not None:
+        result = None
+        try:
+            result = job()
+        except Exception as error:  # noqa: BLE001 - the next look has to come
+            job_faults.note("radio-card", error)
+        found.put(result)
+    ended.set()
 
 
 class RadioSetup(QObject):
@@ -132,9 +157,11 @@ class RadioSetup(QObject):
         self._outcome = ""  # of the last write on the last card seen: "" = none needed, "wrote", "failed", "gave up"
         self._watch = 0
         self._failed = 0  # writes in a row this card refused
-        self._worker = None
-        self._closing = threading.Event()
-        self._found = queue.Queue()
+        self._unsure = False  # one of them failed only after the script had got its name
+        self._begun = False  # the worker's thread
+        self._looking = False  # a look is asked for and not taken yet
+        self._closing, self._ended = threading.Event(), threading.Event()
+        self._jobs, self._found = queue.SimpleQueue(), queue.SimpleQueue()
         self._next_look = 0.0
         self._timer = QTimer(self)
         self._timer.setInterval(TICK_MS)
@@ -163,6 +190,8 @@ class RadioSetup(QObject):
             )
         if self._outcome == "failed" and self._card:
             return "Не вдалося записати скрипт на пульт, пробую ще раз. Не відключайте кабель."
+        if self._outcome == "failed" and self._unsure:
+            return "Запис скрипта не підтверджено: пульт відключено раніше. Підключіть його як флешку ще раз для перевірки."
         if self._outcome == "failed":
             return "Скрипт не записано: пульт відключено раніше. Підключіть його як флешку ще раз."
         return ""
@@ -180,35 +209,36 @@ class RadioSetup(QObject):
     @Slot()
     def scan(self):
         """One look now, unless one is still running."""
-        if self._worker is not None or self._closing.is_set():
+        if self._looking or self._closing.is_set():
             return
         self._next_look = self._clock() + LOOK_S
         card, tries_left = self._card, self._failed < TRIES
-        closing, find, script, found = self._closing, self._find, self._script, self._found
+        closing, find, script = self._closing, self._find, self._script
 
         def may_write(seen):
             return not closing.is_set() and (tries_left or seen != card)
 
         def work():
-            result = None
-            try:
-                result = look(find, script, may_write)
-            finally:
-                found.put(result)
+            return look(find, script, may_write)
 
         if not self._async:
-            work()
+            self._found.put(work())
             self._take()
             return
-        self._worker = threading.Thread(target=work, name="radio-card", daemon=True)
-        thread_start.start(self._worker, self._refused)
+        if not self._begun:
+            try:
+                # Not Thread.start(): it waits until the new thread runs, 1.45 s and 5.24 s on the second PC (2026-12-28).
+                _thread.start_new_thread(_serve, (self._jobs, self._found, self._ended))
+            except NO_THREAD as error:  # no memory for a thread now: the next look tries again
+                job_faults.note("radio-card", error)
+                return
+            self._begun = True
+        self._looking = True
+        self._jobs.put(work)
         self._sync_timer()
 
-    def _refused(self):
-        self._worker = None  # no memory for a thread now: the next look tries again
-
     def _sync_timer(self):
-        if not self._closing.is_set() and (self._watch or self._worker is not None):
+        if not self._closing.is_set() and (self._watch or self._looking):
             if not self._timer.isActive():
                 self._timer.start()
         else:
@@ -226,30 +256,35 @@ class RadioSetup(QObject):
             seen = self._found.get_nowait()
         except queue.Empty:
             return
-        self._worker = None
+        self._looking = False
         if seen is None:
             return
-        before = (self._card, self._installed, self._outcome)
+        before = (self._card, self._installed, self._outcome, self._unsure)
         if seen.card != self._card:
             self._failed = 0
+            if seen.card is not None:
+                self._unsure = False
         self._card = seen.card
         if seen.card is not None:
             self._installed = seen.installed
         if seen.failed:
             self._failed += 1
+            self._installed = False  # also when this card is gone already: the tick was another one's
+            self._unsure = self._unsure or seen.unsure
             self._outcome = "failed" if self._failed < TRIES else "gave up"
         elif seen.installed:
-            self._failed = 0
+            self._failed, self._unsure = 0, False
             if seen.wrote:
                 self._outcome = "wrote"
             elif self._outcome != "wrote" or before[0] != seen.card:
                 self._outcome = ""
-        if (self._card, self._installed, self._outcome) != before:
+        if (self._card, self._installed, self._outcome, self._unsure) != before:
             self.changed.emit()
 
     def shutdown(self):
         """The station quits: nothing new begins, a write that has begun gets a moment to finish."""
         self._closing.set()
         self._timer.stop()
-        if self._worker is not None:
-            thread_start.join(self._worker, CLOSE_S)
+        self._jobs.put(None)
+        if self._looking:
+            self._ended.wait(CLOSE_S)

@@ -617,6 +617,85 @@ def test_a_short_pause_of_our_radio_never_gives_its_turn_to_another_device():
                 assert lost < 0.05 and "COM3" not in opened, (watched, pause, before, lost, opened)
 
 
+def test_short_pauses_in_a_row_cost_no_extra_time():
+    """Second review of #1008: the second pause within 2 s of the first waited for the general look (1.45 s more)."""
+    for names in (["COM3", "COM11"], ["COM11"]):
+        for watched in (True, False):
+            for pause, between in ((0.35, 0.15), (0.5, 0.5), (0.4, 1.0)):
+                bench = Bench(*names)
+                bench.data = {"COM3": b"something else", "COM11": frame([0] * 16)}
+                bench.source.setWatched(watched)
+                without_channels(bench, 26)
+                lost, opened = 0, len(bench.opened)
+                for _ in range(4):
+                    bench.data["COM11"] = b""
+                    without_channels(bench, pause)
+                    bench.data["COM11"] = frame([0] * 16)
+                    lost += without_channels(bench, between)
+                assert lost < 0.05, (names, watched, pause, between, lost)
+                assert [name for _at, name in bench.opened[opened:]] == ["COM11"] * 4
+
+
+def test_a_port_that_does_not_open_after_a_pause_is_not_tried_all_the_time():
+    from controller_serial import PortOpenError
+
+    bench = Bench("COM11")
+    bench.data["COM11"] = frame([0] * 16)
+    without_channels(bench, 10)
+    tried = []
+
+    def refuses(name):
+        tried.append(name)
+        raise PortOpenError("error")
+
+    bench.source._open_port = refuses
+    bench.data["COM11"] = b""
+    without_channels(bench, 10)
+    assert 2 <= len(tried) <= 7, "once at once, then every 2 s"
+    assert bench.source.diagnosis() == {"stage": "error", "port": "COM11"}
+
+
+def stages(bench, seconds):
+    """Every change of what the pilot is told, for ``seconds``."""
+    told = []
+    for _ in range(round(seconds / 0.05)):
+        bench.now[0] += 0.05
+        bench.source.poll()
+        diag = bench.source.diagnosis()
+        if not told or told[-1] != (diag["stage"], diag["port"]):
+            told.append((diag["stage"], diag["port"]))
+    return told
+
+
+def test_what_the_pilot_is_told_stays_the_same_and_never_names_a_port_that_is_gone():
+    """Second review of #1008: with the window open it changed every few seconds; an unplugged port was named for a minute."""
+    for watched in (True, False):
+        for names in (["COM3", "COM11"], ["COM11", "COM3"]):
+            bench = Bench(*names)
+            bench.data = {"COM3": b"something else", "COM11": b""}
+            bench.source.setWatched(watched)
+            stages(bench, 6)
+            assert stages(bench, 130) == [("silent", "COM11")], (watched, names)
+            bench.names.remove("COM11")
+            stages(bench, 4.5)
+            assert stages(bench, 130) == [("foreign", "COM3")], (watched, names)
+            bench.names.clear()
+            stages(bench, 4.5)
+            assert stages(bench, 10) == [("no-port", "")]
+
+
+def test_the_radio_read_until_now_is_not_named_when_it_is_gone():
+    for watched in (True, False):
+        bench = Bench("COM3", "COM11")
+        bench.data = {"COM3": b"something else", "COM11": frame([0] * 16)}
+        bench.source.setWatched(watched)
+        without_channels(bench, 20)
+        bench.data["COM11"] = b""
+        bench.names.remove("COM11")
+        stages(bench, 4.5)
+        assert stages(bench, 100) == [("foreign", "COM3")]
+
+
 def test_the_radio_plugged_into_another_port_is_found_soon():
     for watched in (True, False):
         for gone in (True, False):  # False: another device still stands on the old port, silent

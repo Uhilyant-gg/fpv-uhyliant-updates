@@ -24,8 +24,12 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     of 1.5 s was 1.5 s without channels (found by the review of #1008; the second PC, 2026-12-28: `Thread.start()` held
     the screen 1.45 s and 5.24 s in the first 20 s). The joystick's reader is begun at the station's start for the same reason. Without pyserial the same lister of the open window (`PortLister`) finds the port: never `diagnosis()` (screen).
   * AFTER A PAUSE of the radio (> 0.3 s) the port that gave our frames last is opened first, then a port that has just come, then the others: a foreign
-    device on an earlier port was held for 2 s instead. LIMIT, as before: a pause over ~2.3 s = the port is left alone for 10 s.
-  * THE SCRIPT (`radio_setup.py`): the drives and the copying run in a short «radio-card» thread, Qt is touched by the screen's thread only. A temporary
+    device on an earlier port was held for 2 s instead. Our port is opened again once per pause without waiting for the general look (2 s), so
+    several short pauses in a row cost nothing extra. LIMIT, as before: a pause over ~2.3 s = the port is left alone for 10 s.
+  * SEVERAL PORTS WITHOUT OUR FRAMES: what was wrong is kept per port and one is told: the last good one, then `TOLD_FIRST` (busy, error, silent,
+    crsf, foreign), so the words do not change by turns; a port that is gone is forgotten at the next look.
+  * THE SCRIPT (`radio_setup.py`): the drives and the copying run in one long-lived thread (as `PortLister`; the quit ends it), a cable pulled after
+    the renaming = «запис не підтверджено», not «не записано»; Qt is touched by the screen's thread only. A temporary
     file is flushed and read back, then takes the name, and is read again; a refused write is tried 5 times, 2 s apart, then waits for the radio
     to be plugged in again. The tick stays when the radio leaves the storage mode, until the station closes, and speaks of «пульт, який ви підключали як
     флешку»: which radio is plugged in later cannot be known. LIMIT: the reading back may come from Windows' memory, after the flush.

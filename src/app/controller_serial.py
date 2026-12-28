@@ -42,6 +42,9 @@ SKIP_S = 60.0  # a port with other data on it (a flight controller?) is left alo
 SILENT_SKIP_S = 10.0  # a silent port is tried again this soon: the pilot may be turning the script on right now
 WATCHED_SKIP_S = 8.0  # …and only this long while the pilot looks at «Пульт» or the instructions (sets the radio up)
 SCAN_S = 2.0
+# Several USB ports without our frames: the one the pilot is told about, always the same while nothing changes. First what
+# he can repair at once; other data comes last, it is most often a flight controller.
+TOLD_FIRST = ("busy", "error", "silent", "crsf", "foreign")
 OTHERS_S = 5.0  # how often the ports beside the radio in use are listed, only while the pilot looks at «Пульт»
 NOT_READ_S = 1.0  # no radio is read: nothing to list, looked again this soon
 
@@ -308,6 +311,8 @@ class RadioSerialSource:
         self._skip = {}  # port → (when it was let go, "silent" or "foreign")
         self._next_scan = 0.0
         self._good = ""  # the port that gave our frames last: tried first after a pause
+        self._reopen = False  # that port has just been closed by a pause of the radio: opened again at once
+        self._results: dict[str, dict] = {}  # port → what was wrong with it when it was tried last
         self._watched = False  # the pilot looks at «Пульт» or the instructions
         self._others = PortLister(self._ports, lambda: self._diag["stage"] == "ok", spawn)
 
@@ -367,6 +372,20 @@ class RadioSerialSource:
             self._diag = diag
             _log.info("radio usb: %s %s %s", stage, port, extra or "")
 
+    def _wrong(self, stage, name, **extra):
+        self._results[name] = {"stage": stage, "port": name, **extra}
+        self._tell()
+
+    def _tell(self):
+        """Of all the ports that did not work, the one to tell the pilot about (none tried yet: as without a radio)."""
+        if not self._results:
+            self._note("no-port")
+            return
+        self._note(**min(self._results.values(), key=self._rank))
+
+    def _rank(self, result):
+        return result["port"] != self._good, TOLD_FIRST.index(result["stage"]), result["port"]
+
     def _close(self, skip=""):
         """``skip``: why the port is left alone for a while ("silent" / "foreign"), "" = it may be opened again now."""
         if self._port is not None:
@@ -395,28 +414,36 @@ class RadioSerialSource:
         # meanwhile. Next the port that has just come: the radio plugged into another one.
         names.sort(key=lambda name: (name != self._good, name not in fresh))
         self._known = set(names)
-        if not names:
-            self._note("no-port")
-            return
+        self._results = {name: result for name, result in self._results.items() if name in self._known}
+        if self._diag["port"] not in self._known:
+            self._tell()  # never of a port that is gone
         for name in names:
-            if self._left_alone(name, now):
-                continue
-            try:
-                port = self._open_port(name)
-            except PortOpenError as exc:
-                if exc.reason == "busy":
-                    self._note("busy", name, users=self._users())
-                else:
-                    self._note(exc.reason, name)
-                continue
-            if port is not None:
-                self._port, self._name, self._opened_at = port, name, now
+            if not self._left_alone(name, now) and self._open(name, now):
                 return
-            self._note("error", name)
+
+    def _open(self, name, now) -> bool:
+        try:
+            port = self._open_port(name)
+        except PortOpenError as exc:
+            if exc.reason == "busy":
+                self._wrong("busy", name, users=self._users())
+            else:
+                self._wrong(exc.reason, name)
+            return False
+        if port is None:
+            self._wrong("error", name)
+            return False
+        self._port, self._name, self._opened_at = port, name, now
+        return True
 
     def poll(self) -> list[dict[str, Any]]:
         now = self._clock()
         stood, self._polled_at = self._polled_at is not None and now - self._polled_at > GAP_S, now
+        if self._reopen:
+            # Several short pauses in a row: not at the pace of the general look (2 s), and without listing the ports.
+            # Once per pause: a port that does not open waits for that look like any other.
+            self._reopen = False
+            self._open(self._good, now)
         if self._port is None:
             self._scan(now)
         if self._port is None:
@@ -447,16 +474,18 @@ class RadioSerialSource:
             if now - self._opened_at > FIRST_FRAME_S:
                 seen, name = bytes(self._seen_bytes), self._name
                 if not seen:
-                    self._note("silent", name)
+                    self._wrong("silent", name)
                     self._close("silent")  # the radio's USB-VCP is not «LUA» / the script is off: soon again
                 else:
-                    self._note("crsf" if looks_like_crsf(seen) else "foreign", name)
+                    self._wrong("crsf" if looks_like_crsf(seen) else "foreign", name)
                     self._close("foreign")  # not our radio (a flight controller?): leave it alone
             return []
         if now - self._last_frame_at > STALE_S:
             if now - self._resumed_at > STALE_S:
                 self._close()
+                self._reopen = True
             return []
+        self._results.pop(self._name, None)
         self._note("ok", self._name)
         return [
             {

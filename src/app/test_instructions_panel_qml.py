@@ -75,6 +75,10 @@ assert find("instructionsStep4").property("done") is False and find("instruction
 radio.devices = [{"vendorId": 0x483, "productId": 0x5740, "name": "R", "channels": [1500.0] * 16, "sticks": [0, 0, 0, 0], "unit": "us", "via": "script"}]
 until(lambda: actions.poll() or find("instructionsStep5").property("done"))
 assert card_text() == "✓ Скрипт на пульті працює", card_text()
+# A write nobody confirmed, and the script answers from the radio: only the second is said.
+setup._outcome, setup._unsure = "failed", True; setup.changed.emit(); app.processEvents()
+assert "не підтверджено" in setup.message and find("instructionsMessage").property("text") == ""
+setup._outcome, setup._unsure = "", False; setup.changed.emit()
 radio.devices = []
 until(lambda: actions.poll() or not find("instructionsStep5").property("done"))
 assert find("instructionsStep1").property("done") is True

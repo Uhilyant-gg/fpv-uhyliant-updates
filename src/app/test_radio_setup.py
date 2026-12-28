@@ -1,3 +1,4 @@
+import _thread
 import threading
 import time
 
@@ -253,15 +254,14 @@ def test_the_station_quits_while_a_drive_hangs(app, tmp_path, script, monkeypatc
     card, go = make_card(tmp_path / "card"), threading.Event()
     setup = RadioSetup(find=lambda: (go.wait(10), [card])[1], script=script)
     setup.setWatching(True)
-    worker = setup._worker
     began = time.monotonic()
     setup.shutdown()
-    assert time.monotonic() - began < 2 and worker.daemon
+    assert time.monotonic() - began < 2
     go.set()
-    worker.join(5)
+    assert setup._ended.wait(5), "the worker ends by itself"
     assert not (card / TARGET).exists(), "nothing new is written after the quit"
     setup.scan()
-    assert not setup._timer.isActive() and setup._worker is worker, "no new look"
+    assert not setup._timer.isActive() and setup._jobs.empty(), "no new look"
 
 
 def test_a_write_that_has_begun_finishes_before_the_station_ends(app, tmp_path, script, monkeypatch):
@@ -282,21 +282,116 @@ def test_a_write_that_has_begun_finishes_before_the_station_ends(app, tmp_path, 
 
 
 def test_no_memory_for_a_thread_is_tried_again(app, tmp_path, script, monkeypatch):
-    import thread_start
-
     monkeypatch.setattr(radio_setup, "LOOK_S", 0.05)
-    monkeypatch.setattr(thread_start, "RETRY_MS", 10)
-    card, refused, real = make_card(tmp_path / "card"), [], threading.Thread.start
+    card, refused, real = make_card(tmp_path / "card"), [], _thread.start_new_thread
 
-    def start(thread):
-        if thread.name == "radio-card" and not refused:
+    def start(*work):
+        if not refused:
             refused.append(1)
             raise RuntimeError("can't start new thread")
-        real(thread)
+        return real(*work)
 
-    monkeypatch.setattr(threading.Thread, "start", start)
+    monkeypatch.setattr(_thread, "start_new_thread", start)
     setup = RadioSetup(find=lambda: [card], script=script)
     setup.setWatching(True)
     wait_for(app, lambda: setup.installed)
     assert refused
     setup.setWatching(False)
+    setup.shutdown()
+
+
+def test_a_slow_start_of_a_thread_never_holds_the_screen(app, tmp_path, script, monkeypatch):
+    """Second review of #1008: every look started a thread of its own, and ``Thread.start()`` waits until it runs."""
+    monkeypatch.setattr(radio_setup, "LOOK_S", 0.05)
+    start, raw, by, asked = threading.Thread.start, _thread.start_new_thread, set(), []
+
+    def thread_start(thread):
+        asked.append(1)
+        time.sleep(1.5)
+        start(thread)
+
+    def late(work, args, *more):
+        asked.append(1)
+        return raw(lambda: (time.sleep(1.5), work(*args, *more)), ())
+
+    looks = []
+    setup = RadioSetup(find=lambda: (by.add(threading.get_ident()), looks.append(1), [])[2], script=script)
+    monkeypatch.setattr(threading.Thread, "start", thread_start)
+    monkeypatch.setattr(_thread, "start_new_thread", late)
+    held, last = 0, time.monotonic()
+    setup.setWatching(True)
+    while len(looks) < 4 and held < 1:
+        app.processEvents()
+        time.sleep(0.005)
+        held, last = max(held, time.monotonic() - last), time.monotonic()
+    assert held < 0.5, held
+    setup.setWatching(False)
+    setup.setWatching(True)
+    assert len(asked) == 1 and len(by) == 1, "one thread for all the looks and all the windows"
+    setup.setWatching(False)
+    setup.shutdown()
+    assert setup._ended.wait(5), "it ends with the station"
+
+
+def test_a_look_that_breaks_does_not_end_the_looks(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(radio_setup, "LOOK_S", 0.05)
+    monkeypatch.setattr(radio_setup.job_faults, "note", lambda *_a: True)
+    card, real, broken = make_card(tmp_path / "card"), radio_setup.look, []
+
+    def once(*args):
+        if not broken:
+            broken.append(1)
+            raise ValueError("nobody expected this")
+        return real(*args)
+
+    monkeypatch.setattr(radio_setup, "look", once)
+    setup = RadioSetup(find=lambda: [card])
+    setup.setWatching(True)
+    wait_for(app, lambda: setup.installed)
+    setup.setWatching(False)
+    setup.shutdown()
+
+
+@pytest.mark.parametrize("seen_gone", [True, False])  # False: the drive still answered right after the failure
+def test_a_cable_pulled_after_the_renaming_is_not_called_a_failed_write(tmp_path, script, monkeypatch, seen_gone):
+    """Second review of #1008: «Скрипт не записано» although the script was there."""
+    ticked, card, gone = make_card(tmp_path / "ticked"), make_card(tmp_path / "card"), []
+    found, real, real_card = [ticked], radio_setup.installed, radio_setup.is_radio_card
+    setup = RadioSetup(find=lambda: list(found), script=script, run_async=False)
+    setup.scan()
+    assert setup.installed
+    asked = []
+
+    def read_back(root, path=script):
+        asked.append(1)
+        if len(asked) == 2:  # the first is the look before the write
+            gone.append(1)
+            found.clear()
+            return False
+        return real(root, path)
+
+    monkeypatch.setattr(radio_setup, "installed", read_back)
+    monkeypatch.setattr(radio_setup, "is_radio_card", lambda root: not (gone and seen_gone) and real_card(root))
+    found[:] = [card]
+    setup.scan()
+    if seen_gone:
+        assert setup.card == "" and "не підтверджено" in setup.message, "nobody says «пробую ще раз» without a radio"
+    setup.scan()
+    assert real(card, script), "it is there"
+    assert setup.card == "" and "не підтверджено" in setup.message and "не записано" not in setup.message
+    assert not setup.installed, "the tick was the other radio's"
+    gone.clear()
+    found.append(card)
+    setup.scan()
+    assert setup.installed and setup.message == ""
+
+
+def test_a_cable_pulled_before_the_renaming_is_a_failed_write(tmp_path, script, monkeypatch):
+    card, found = make_card(tmp_path / "card"), []
+    monkeypatch.setattr(radio_setup, "_write_through", lambda *_a: (_ for _ in ()).throw(OSError("gone")))
+    setup = RadioSetup(find=lambda: list(found), script=script, run_async=False)
+    found.append(card)
+    setup.scan()
+    found.clear()
+    setup.scan()
+    assert "Скрипт не записано" in setup.message
