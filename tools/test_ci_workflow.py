@@ -141,6 +141,8 @@ def test_the_long_suites_are_sharded_and_say_their_reruns():
     for name in ("linux-tests", "windows-full-suite"):
         block = found[name]
         assert "shard: [1, 2, 3]" in block and "-p ci_pytest" in block and "rerun_summary.py" in block, name
+        own = re.findall(r"UH_SHARD_OWN_S: '([\d,]+)'", block)
+        assert len(own) == 1 and own[0].count(",") == 2, "the same three numbers in every shard, or files are lost"
     assert "pull_request" in found["windows-full-suite"], "not on PRs, as before"
     assert "--reruns" not in VERIFY and "--reruns" not in OTA, "a retry only for tests marked flaky, never for all"
 

@@ -6,17 +6,23 @@ Loaded by the workflows only (``PYTHONPATH=<repo>/tools/ci python -m pytest -p c
   collection, so nothing new is ever missed), splits the FILES longest first over N bins by the seconds recorded in
   ``test_durations.json`` beside this file (this platform's table; a new file counts ``DEFAULT_S``) and runs its own bin. Each file
   lands in exactly one shard: the shards together run every test the unsharded run would.
+  The split is made over ALL files of the table, whichever folder this run is about: src/app and tools run one after the
+  other in the same job, and split apart each looked even while their sums were not.
+* ``UH_SHARD_OWN_S=270,0,0``: the seconds every shard spends beside its tests (one number a shard, the same text in all of
+  them): a shard with steps of its own gets fewer files.
 * ``UH_RERUN_LOG=path``: a test marked ``@pytest.mark.flaky(reruns=1)`` (pytest-rerunfailures) that failed once and was
   run again is written there, one line each; the workflow puts the lines into the job summary and a warning, so a
   rerun never passes unseen. Nothing is rerun without the marker (no global ``--reruns``).
 * ``UH_DURATIONS_OUT=path``: the seconds each file took (setup + call + teardown), to refresh the table:
-  ``python tools/ci/ci_pytest.py merge linux|windows out1.json out2.json ...``.
+  ``python tools/ci/ci_pytest.py merge linux|windows out1.json out2.json ...`` (several runs at once: the median).
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
+import statistics
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -43,9 +49,23 @@ def parse_shard(text: str | None):
     return index, total
 
 
-def plan(files, shards: int, seconds: dict) -> dict:
-    """{file: shard 1..N}: longest file first into the least loaded shard (ties by name, so every shard agrees)."""
-    loads = [0.0] * shards
+def parse_own(text: str | None, shards: int) -> list[float]:
+    """``"270,0,0"`` -> what each shard is loaded with before the first file; empty -> nothing. A wrong text is an error."""
+    if not text:
+        return [0.0] * shards
+    try:
+        own = [float(x) for x in text.split(",")]
+    except ValueError:
+        own = []
+    if len(own) != shards or not all(math.isfinite(x) and x >= 0 for x in own):
+        raise ValueError(f"UH_SHARD_OWN_S must be {shards} numbers of seconds like 270,0,0, not {text!r}")
+    return own
+
+
+def plan(files, shards: int, seconds: dict, own=None) -> dict:
+    """{file: shard 1..N}: longest file first into the least loaded shard (ties by name, so every shard agrees). ``own``:
+    what the shards are loaded with already."""
+    loads = list(own or [0.0] * shards)
     owner = {}
     for name in sorted(set(files), key=lambda f: (-seconds.get(f, DEFAULT_S), f)):
         i = min(range(shards), key=lambda k: (loads[k], k))
@@ -74,7 +94,11 @@ def pytest_collection_modifyitems(config, items):
     if not spec:
         return
     index, total = spec
-    owner = plan({_file_of(item) for item in items}, total, load_table())
+    table = load_table()
+    # The table's files too: this run may be about one folder, the job runs the other one as well. A file that is gone
+    # from the disk does not count.
+    files = {_file_of(item) for item in items} | {name for name in table if (ROOT / name).is_file()}
+    owner = plan(files, total, table, parse_own(os.environ.get("UH_SHARD_OWN_S"), total))
     keep, drop = [], []
     for item in items:
         (keep if owner[_file_of(item)] == index else drop).append(item)
@@ -133,15 +157,17 @@ def pytest_sessionfinish(session):
 
 
 def merge(key: str, paths, target: Path = DURATIONS) -> dict:
-    """The measured seconds of one platform's shards (UH_DURATIONS_OUT files) become that platform's table."""
+    """The measured seconds of one platform's shards (UH_DURATIONS_OUT files) become that platform's table; a file that
+    several runs measured gets the median, so one slow runner does not decide."""
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
-    table = {}
+    seen = defaultdict(list)
     for path in paths:
-        table.update(json.loads(Path(path).read_text(encoding="utf-8")))
-    data[key] = {k: round(v, 2) for k, v in sorted(table.items())}
+        for name, value in json.loads(Path(path).read_text(encoding="utf-8")).items():
+            seen[name].append(value)
+    data[key] = {name: round(statistics.median(values), 2) for name, values in sorted(seen.items())}
     target.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return data[key]
 
