@@ -94,7 +94,11 @@ class FrameFlush:
             return [packet]
         seq, ts = struct.unpack_from("!HI", packet, 2)
         if self._frame_ts is not None and ts != self._frame_ts:
-            self._frame_ts = None  # the last frame's end was lost: this is a new frame, no delimiter came before it
+            # The last frame's end was lost: this is a new frame, no delimiter came before it. This packet lets FFmpeg
+            # decode the unfinished one, so it is named now, before the packet goes out: with only the frame before it
+            # named, a decoder faster than this thread numbered every later frame one too early (TsBase, DisplayHold).
+            self._handed_over(self._called, self._frame_ts)
+            self._frame_ts = None
             self._next_name = None
         if self._frame_ts is None:
             self._frame_ts = ts
@@ -105,7 +109,7 @@ class FrameFlush:
         if not packet[1] & 0x80:
             return [packet]
         # The frame's last packet: the player may decode it now.
-        self.sent_ts, self.sent_real = self._called, ts
+        self._handed_over(self._called, ts)
         self._frame_ts = None
         self._shift += 1
         self.added += 1
@@ -113,6 +117,12 @@ class FrameFlush:
         self._next_name = name
         aud = bytes((0x80, packet[1] & 0x7F)) + struct.pack("!HI", (seq + self._shift) & 0xFFFF, name) + packet[8:12]
         return [packet, aud + self._aud]
+
+    def _handed_over(self, called: int, real: int):
+        """FFmpeg may have this frame now. A late packet of an older frame never moves the name back (it would be the
+        same mistake: older than the frame being decoded); a jump of over a second back is a new stream."""
+        if self.sent_ts is None or not -HZ <= signed(called - self.sent_ts) < 0:
+            self.sent_ts, self.sent_real = called, real
 
     def _note(self, called: int, real: int):
         self._real[called] = real
