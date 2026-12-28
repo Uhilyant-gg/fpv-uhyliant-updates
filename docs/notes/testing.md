@@ -525,7 +525,7 @@ rc4 = main fc8dbfe6 + only the firmware pin (Uhiles 2.1.54-rc2, no flashing need
 - Three starts; windows station, OSD, flights, hotkeys, what's new, instructions, account, devices opened and closed by `escape`; closes in 0.5 s, code 0.
 - One stop of the screen, 1.87 s, 10 s after the FIRST start of the new copy: Windows did not begin a new thread. Not at starts 2 and 3; the cause not proven.
 FOUND in rc3, not repaired, also in the release: every start shows the window on the main screen before it moves to the saved one (`Main.qml` visible before
-`window_memory.restore`); «Інструкції» stopped the screen for 1.2 s once (`radio_setup.scan()` on the screen's thread).
+`window_memory.restore`); «Інструкції» stopped the screen for 1.2 s once (`radio_setup.scan()` on the screen's thread; REPAIRED since: a thread of its own).
 
 Trial 2.1.54-rc4 ON THE DRONE, local network (2026-12-28, 12:57–13:37; E3822A with the thermal camera, Uhiles 2.1.54-rc2, no propellers; radio: a brand-new
 RadioMaster TX16S MK3, EdgeTX 2.12.6). One start of 40 min; Defender took nothing (0 events); closed in 1.5 s, code 0.
@@ -538,8 +538,8 @@ RadioMaster TX16S MK3, EdgeTX 2.12.6). One start of 40 min; Defender took nothin
 - Test mode: with the radio in use it refuses and says why; back at once after «Вийти». E is confirmed as meant.
 - MOTORS RAN TWICE, by the radio's switch, not by a test: 13:28:17 for 0.5 s and 13:35:03 for 1 s (a second flight of 8 s). No fault of the station.
 FOUND:
-- F. «Опустіть тумблер ARM» is the wrong way round on this radio: ARM = switch SF, no reverse, so UP is off and DOWN is on. Better «Вимкніть ARM».
-- G. A new radio is told «можливо, це польотник»; the tick «Скрипт уже на пульті» goes when the radio leaves the storage mode.
+- F. «Опустіть тумблер ARM» is the wrong way round on this radio: ARM = switch SF, no reverse, so UP is off and DOWN is on. Better «Вимкніть ARM». REPAIRED, see below.
+- G. A new radio is told «можливо, це польотник»; the tick «Скрипт уже на пульті» goes when the radio leaves the storage mode. REPAIRED, see below.
 - H. Actions kept from the old radio act on the new one: channel 9 (here switch SE, «MODES») starts the target action.
 - I. An ARM shorter than a second was missing from `events.jsonl` (13:28:17, 0.46 s); `recorder.jsonl.gz` had it. Cause: the journal compared «armed» only once a
   second; a visit under 20 s with only such an ARM was even deleted as «never armed». Repaired (`armed_changes.py`): the thread that reads the controller notes
@@ -571,7 +571,8 @@ FOUND:
   and `inputAgoMs` (`gui_stall.py`). Next trial: open the second flight without closing the station, once touching nothing for 10 s and once clicking as
   usual, then read `gui-stall`: time near the length = drawing or QML, near zero = Windows or the graphics driver; `inputAgoMs` under the length = a click.
 - `tools/test_day/failsafe.py` named an arming flag wrongly: this controller is a custom Betaflight 4.5.4 («SyneVyr», 27 flags instead of 26). Bit 26 is the ARM
-  switch; bit 25 is always set while disarmed, unknown, and does NOT keep the motors from starting. Never count on it.
+  switch; bit 25 is always set while disarmed, unknown, and does NOT keep the motors from starting. Never count on it. REPAIRED: the last flag is the ARM switch, a flag it does not know is
+  «невідомий прапорець 25».
 - SC in the middle = the controller gets 1500 on channel 6 and ANGLE (1700–2100) is off. To be decided before the flight.
 - Windows of the test mode at 13:01 vanished once by themselves; not repeated in three tries, perhaps a person's mouse.
 A separate audit of the radio connection (code only): `radio-audit.md` in the notes folder of the sessions; its worst find: swapped sticks are not noticed,
@@ -580,5 +581,13 @@ because `rc_readback` accepts the four sticks in any order.
 Swapped sticks are told now (`stick_axes.py`, `control-fc.md`); only simulated. ON THE REAL RADIO, disarmed, no propellers, to check: the right order, each stick
 moved for 6 s alone, then two together = no line; roll and yaw swapped on a COPY of the model, each moved for 6–10 s = «крен і рискання переплутані»; the right
 model again, roll moved = the line goes.
+
+The radio package, second part (#1008; F, G and more; `control-fc.md`, «A NEW RADIO»); only simulated. ON THE REAL RADIO, disarmed, no propellers, to check:
+- the radio with USB-VCP not on LUA: «Пульт» says it is connected but not set up yet; set to LUA with the window open = read within about 10 s;
+- the script deleted from the card, the radio as a drive with «Інструкції» open: written by itself; the radio unplugged: the tick stays with the words
+  «на пульті, який ви підключали як флешку»; the file on the card is whole after unplugging without «eject»;
+- a gamepad and the radio without the script together: the radio's problem is shown; the radio and a USB flight controller (or a second radio) together:
+  the port that is read is named, the sticks go on evenly;
+- ARM on before «▶» (motors cannot start, by the owner only): the words «вимкніть ARM на пульті».
 
 STILL NOT CHECKED: A (after a camera update) only at the next update of the camera; a PC whose memory runs out; two PCs; Starlink and any remote link.

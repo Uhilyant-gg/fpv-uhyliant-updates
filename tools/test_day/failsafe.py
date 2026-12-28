@@ -43,12 +43,14 @@ from test_day import camera  # noqa: E402
 
 MSP_RC = 105
 MSP_STATUS_EX = 150
-# Betaflight 4.3–4.5 armingDisableFlags_e (bit numbers); older builds share the first ones.
+# armingDisableFlags_e by bit (Betaflight's runtime_config.h of 4.2.11, 4.3.2, 4.4.3, 4.5.4 and master, 2026-12): bits 0–24 are
+# the same in every list of 26 flags and more, two of them renamed on the way. Betaflight keeps the ARM switch last
+# whatever the length. What a longer (newer or custom) list put between the two, this tool cannot know: it says so.
 ARMING_FLAGS = (
     "NOGYRO",
     "FAILSAFE",
     "RXLOSS",
-    "NOT_DISARMED",
+    "BAD_RX/NOT_DISARMED",
     "BOXFAILSAFE",
     "RUNAWAY",
     "CRASH",
@@ -65,13 +67,15 @@ ARMING_FLAGS = (
     "PARALYZE",
     "GPS",
     "RESCUE_SW",
-    "RPMFILTER",
+    "RPMFILTER/DSHOT_TELEM",
     "REBOOT_REQD",
     "DSHOT_BBANG",
     "ACC_CALIB",
     "MOTOR_PROTO",
-    "ARMSWITCH",
 )
+ARM_SWITCH = "ARMSWITCH"
+FULL_LIST = 26  # shorter lists (4.1 and older) have other names in the middle: only the first ones are common to all
+COMMON_START = 6
 ARM_CHANNEL = 4  # AUX1 = channel 5 (index 4): ARM on the owner's drone (fc_switches reads the real one; this is a log)
 
 
@@ -94,6 +98,15 @@ def remote_command(port: str, seconds: int, gap_us: int = 100000) -> str:
     )
 
 
+def arming_flag(bit: int, count: int) -> str:
+    """The name of an arming-disable bit in a controller's list of ``count`` flags; «невідомий прапорець N» when only
+    that firmware's own source could tell."""
+    if bit == count - 1:
+        return ARM_SWITCH
+    known = len(ARMING_FLAGS) if count >= FULL_LIST else COMMON_START
+    return ARMING_FLAGS[bit] if bit < known else f"невідомий прапорець {bit}"
+
+
 def parse_status_ex(payload: bytes) -> dict | None:
     """ARM and the arming-disable flags out of Betaflight's MSP_STATUS_EX."""
     if len(payload) < 16:
@@ -102,10 +115,10 @@ def parse_status_ex(payload: bytes) -> dict | None:
     extra = payload[15]
     at = 16 + extra
     if len(payload) < at + 5:
-        return {"armed": bool(flags & 1), "disable": None, "names": []}
+        return {"armed": bool(flags & 1), "disable": None, "names": None}  # INAV: the reply has no flags
     count = payload[at]
     disable = struct.unpack_from("<I", payload, at + 1)[0]
-    names = [ARMING_FLAGS[i] if i < len(ARMING_FLAGS) else f"bit{i}" for i in range(min(count, 32)) if disable >> i & 1]
+    names = [arming_flag(i, count) for i in range(min(count, 32)) if disable >> i & 1]
     return {"armed": bool(flags & 1), "disable": disable, "names": names}
 
 
@@ -231,9 +244,11 @@ def watch(host: str, seconds: int, port: str, out: Path, log=print) -> dict:
                     continue
                 with lock:
                     rows.append(row)
-                shown = (row.get("armed"), tuple(row.get("names") or ())) if row["kind"] == "status" else None
+                names = row.get("names")
+                said = "прапорці невідомі" if names is None else (", ".join(names) or "прапорців немає")
+                shown = (row.get("armed"), said) if row["kind"] == "status" else None
                 if shown is not None and shown != last_shown:
-                    log(f"{now:7.2f} с  ARM {'ТАК' if shown[0] else 'ні'} · {' '.join(shown[1]) or 'прапорців немає'}")
+                    log(f"{now:7.2f} с  ARM {'ТАК' if shown[0] else 'ні'} · {shown[1]}")
                     last_shown = shown
     finally:
         stop.set()

@@ -25,7 +25,7 @@ session and by whoever finishes something named here.
    rc3 was taken away by Windows Defender during its drone check (a guess, `Bearfoos.A!ml`). Now the programs carry name, publisher and version, and
    Defender scans every build (#1004). 2.1.54-rc4 with all this passed on the drone
    (2026-12-28): C and B's pictures repaired, a new TX16S MK3 set up, the controls heard at 98 % of the processor. New faults F–K, end of `testing.md`.
-   Left: repair of what is open, with the first package for the radio (see «Waits for the owner») → ground day with two PCs → full check at home → release on the owner's word.
+   The first package for the radio: swapped sticks are told (#1007); ARM in words, a new radio, the script (#1008). Left: repair of what is open → ground day with two PCs → full check at home → release on the owner's word.
    «Супровід об’єкта» (#987) is merged right after this release, for 2.1.55.
 2. Starlink on the ground, the link recorded (#968). 3. New «Авто» and presets (#966), only if better on that recording.
 4. Full audit, the interface too. 5. Full ground check through Starlink. 6. First short flight.
@@ -56,8 +56,7 @@ Before any flight, all open:
 
 ## Waits for the owner
 
-- The radio: the first package of the audit (swapped sticks are told, «Вимкніть ARM», hints for a new radio), and may the station write the settings of
-  the radio itself (backup and undo; 2 steps instead of 5).
+- The radio: may the station write the settings of the radio itself (backup and undo; 2 steps instead of 5).
 - The day with two PCs, the Starlink day.
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private
   e-mail. (Done 2026-12-25: nobody can bypass the ruleset of `main`, only `verify` is required, the Copilot review is off.)

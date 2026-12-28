@@ -4409,25 +4409,25 @@ ARM5 = [{"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1
 
 def test_the_controls_never_switch_on_with_the_arm_switch_up(tmp_path):
     """Audit 2.1.26 A6: switching the controls on sends the radio's ARM as it is; Betaflight usually refuses to arm
-    then, other firmwares may not. The station waits: «опустіть тумблер ARM»."""
+    then, other firmwares may not. The station waits: «вимкніть ARM»."""
     agent, shell, sock, telemetry, actions = make(tmp_path, auto=True)
     agent._ensure()
     agent._status = {"switchable": True}
     telemetry.telemetry = {"armed": False, "fcSwitches": ARM5}
     actions.channels = [1500, 1500, 1000, 1500, 2000]
-    assert "тумблер ARM" in agent.auto_reason()
+    assert "вимкніть ARM тумблером" in agent.auto_reason()
     agent._auto()
     assert not agent.enabled
     agent._held_off = True
     agent.setEnabled(True)
-    assert not agent.enabled and "тумблер ARM" in agent.message
+    assert not agent.enabled and "Вимкніть ARM тумблером" in agent.message
     actions.channels = [1500, 1500, 1000, 1500, 1000]
     assert agent.auto_reason() == ""
     agent.setEnabled(True)
     assert agent.enabled
     telemetry.telemetry = {"armed": False}  # a poll without them: the ones it named before stand (bench 2.1.45, bug 2)
     actions.channels = [1500, 1500, 1000, 1500, 2000]
-    assert "тумблер ARM" in agent.auto_reason()
+    assert "вимкніть ARM тумблером" in agent.auto_reason()
     agent._arm_map = ("", None)  # the controller's switches never known: nothing to compare, as before
     actions.channels = [1500, 1500, 1000, 1500, 2000]
     assert "ARM" not in agent.auto_reason()

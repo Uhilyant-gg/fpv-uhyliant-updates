@@ -64,13 +64,13 @@ NOT_USED = ("пульт не підключено", HOME_OFF)
 NOT_USED_PREFIXES = ("на польотнику свій приймач на зв’язку", "керує ")
 # The flight screen is open, the radio is ready, but the drone does not listen to it (camera_agent.control_off): red or
 # amber in the message line, on «Обладнання» and in its «Пульт» row; ``brief`` ≤ 26 characters (HardwareCheck.shortMax).
-ARM_UP_REASON = "опустіть тумблер ARM на пульті: з увімкненим ARM керування не вмикається"
+ARM_UP_REASON = "вимкніть ARM тумблером на пульті: з увімкненим ARM керування не вмикається"
 CONTROL_ARM_UP = {
     "key": "arm",
     "level": "bad",
-    "text": "Керування вимкнено: опустіть тумблер ARM на пульті",
-    "brief": "опустіть тумблер ARM",
-    "todo": "Поки тумблер ARM угорі, дрон не слухає пульт. Опустіть його — керування ввімкнеться саме.",
+    "text": "Керування вимкнено: вимкніть ARM тумблером на пульті",
+    "brief": "вимкніть ARM на пульті",
+    "todo": "Поки ARM на пульті увімкнено, дрон не слухає пульт. Вимкніть ARM тумблером — керування ввімкнеться саме.",
 }
 # This station only watched the drone when the camera restarted, and the station that steered it did not come back.
 FORMER_READER_REASON = "дроном керувала інша станція: щоб керувати звідси, вийдіть і почніть політ знову"
@@ -104,8 +104,8 @@ CONTROL_ARM_HELD = {
     "key": "held",
     "level": "warn",
     "text": "ARM ще вимкнено станцією: тумблер ARM на пульті лишився увімкненим",
-    "brief": "опустіть тумблер ARM",
-    "todo": "Причина заборони минула. Опустіть тумблер ARM і ввімкніть знову — тоді дрон заармиться.",
+    "brief": "вимкніть ARM на пульті",
+    "todo": "Причина заборони минула. Вимкніть ARM тумблером на пульті й увімкніть знову — тоді дрон заармиться.",
 }
 CONTROL_NOT_TAKEN = {
     "key": "takes",

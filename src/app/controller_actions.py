@@ -153,17 +153,22 @@ def status_line(
 ) -> dict:
     """«Пульт»'s one line at the top (owner 2026-12-10, item 3): {text, level "ok"|"warn"|"bad"}. ``agent``: present and
     state = cameraAgent.state ({text, level}: the controls over IP, on by themselves — no switch). ``diagnosis``: where
-    the radio's USB port is lost (controller_serial.diagnosis_text): the exact step for the pilot."""
-    if not via:
-        from controller_serial import diagnosis_text
+    the radio's USB port is lost (controller_serial.diagnosis_text): the exact step for the pilot, also when a gamepad is
+    read meanwhile. ``note`` (no fault): a second radio or a flight controller is on USB, which one is used."""
+    from controller_serial import diagnosis_text
 
+    diagnosis = diagnosis or {}
+    port, others = diagnosis.get("port") or "", diagnosis.get("others") or []
+    if not via:
         problem = diagnosis_text(diagnosis) or "підключіть його USB-кабелем і виберіть на ньому «USB Serial (VCP)»"
-        return {"text": "✗ Пульт не видно — " + problem, "level": "bad", "problem": problem}
+        return {"text": "✗ Пульт не видно — " + problem, "level": "bad", "problem": problem, "note": ""}
     parts = ["✓ Пульт: наш скрипт" if via == "script" else "✓ Пульт: як джойстик", channels_text(count)]
     agent = agent or {}
     problem, level = "", "ok"
     if via == "joystick":
         problem, level = f"видно лише {channels_text(count)} — поставте наш скрипт («Як поставити скрипт»)", "warn"
+        if port and diagnosis.get("stage") != "ok":
+            problem = "працює лише джойстик, ним дроном не керують; " + diagnosis_text(diagnosis)
     elif agent.get("present"):
         state = agent.get("state") or {}
         text = "керування дроном: " + str(state.get("text") or "—")
@@ -178,7 +183,14 @@ def status_line(
             problem, level = "один тумблер на дві дії — виправте нижче", "warn"
     if level != "ok":
         parts[0] = parts[0].replace("✓ ", "⚠ " if level == "warn" else "✗ ")
-    return {"text": " · ".join(parts) + (" — " + problem if problem else ""), "level": level, "problem": problem}
+    note = ""
+    if via == "script" and others:
+        what = "ще один пристрій" if len(others) == 1 else "ще пристрої"
+        note = f"Пульт читаю з {port}. На {', '.join(others)} {what} (пульт або польотник), станція їх не використовує."
+        if len(others) == 1:
+            note = note.replace("станція їх", "станція його")
+    text = " · ".join(parts) + (" — " + problem if problem else "")
+    return {"text": text, "level": level, "problem": problem, "note": note}
 
 
 def position(value: float, low: float, high: float) -> int:
@@ -635,9 +647,8 @@ class ControllerActions(QObject):
 
     @Slot("QVariantMap", result="QVariantMap")
     def statusLine(self, agent):
-        diagnosis = None if self.via else self._diagnosis()
         return status_line(
-            self.via, len(self._values), self.sticksKnown, dict(agent or {}), len(self.conflicts), diagnosis
+            self.via, len(self._values), self.sticksKnown, dict(agent or {}), len(self.conflicts), self._diagnosis()
         )
 
     @Property("QVariantList", notify=channelsChanged)
@@ -723,8 +734,22 @@ class ControllerActions(QObject):
 
     @Slot(bool)
     def setWatching(self, watching):
-        """The «Пульт» panel is open: the channels are read for it."""
-        self._watching = max(0, self._watching + (1 if watching else -1))
+        """The «Пульт» panel or the instructions are open: the channels are read for them, and the radio's port is looked
+        at again sooner (controller_serial.WATCHED_SKIP_S)."""
+        self._watch(max(0, self._watching + (1 if watching else -1)))
+
+    def shutdown(self):
+        """The station quits, a window may be open still: its look at the other USB ports ends (nothing is waited for)."""
+        self._watch(0)
+        stop = getattr(self._source, "stopListing", None)
+        if callable(stop):
+            stop()
+
+    def _watch(self, windows):
+        before, self._watching = self._watching, windows
+        tell = getattr(self._source, "setWatched", None)
+        if callable(tell) and bool(before) != bool(self._watching):
+            tell(self._watching > 0)
         self._sync_timer()
 
     @Slot(bool)
@@ -811,7 +836,7 @@ class ControllerActions(QObject):
                 self.channelsChanged.emit()
         self._note_sticks(channels is not None)
         self._values = values
-        if self._watching and channels is None:
+        if self._watching:
             self._note_diagnosis()
         if self._watching and values != self._shown:
             # The open «Пульт» panel redraws ≤10×/s, not at every look (20×/s): each redraw re-reads ~10 properties
@@ -845,7 +870,8 @@ class ControllerActions(QObject):
         return [(now - at, sticks) for at, sticks in self._stick_trail]
 
     def _note_diagnosis(self):
-        """No radio: the «Пульт» card redraws when the step where it is lost changes (port found / busy / silent…)."""
+        """The «Пульт» card redraws when the step where the radio is lost changes (port found / busy / silent…), also
+        beside a gamepad, or when a second radio comes or goes."""
         diag = self._diagnosis()
         if diag != self._diag_shown:
             self._diag_shown = diag
