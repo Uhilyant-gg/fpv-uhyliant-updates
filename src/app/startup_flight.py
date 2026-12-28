@@ -2,6 +2,7 @@
 wind, landing zone, link test, reports, preflight check, «Заборона арму»)."""
 
 import camera_only
+import connections_runtime
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA
 from startup_objects import publish
 from version import VERSION, WINDOW_TITLE
@@ -343,6 +344,13 @@ def build(rt):
                 'fecRebuilt': fec.get('recovered'),
                 'fecUnrebuilt': fec.get('unrecovered'),
                 'fecBurst': fec.get('burst'),
+                'videoPackets': fec.get('packets'),
+                'lostRun': fec.get('run'),
+                'lostInFrame': fec.get('runInFrame'),
+                'lostGapMs': fec.get('runGapMs'),
+                'relayRefused': fec.get('refused'),
+                'relayFailed': fec.get('failed'),
+                'videoVia': connections_runtime.video_via(fec.get('sender')),
                 'fec': (video_fec.status or {}).get('state'),
                 'pingMs': status.get('latencyMs'),
                 'verdict': link_doctor.code,

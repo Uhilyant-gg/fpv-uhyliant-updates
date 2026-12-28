@@ -40,6 +40,7 @@ KEEP = 1024  # recent data packets kept for rebuilding (by sequence number)
 # that counts from its start again must never be taken for late packets.
 JUMP = 3000
 JUMP_BACK = 512
+MAX_GAPS = 200  # gaps remembered for one window (nobody may be reading the windows)
 BURST_RUN = 3  # this many packets lost in a row and more = a break (the spares do not cover it)
 
 # --- GF(256), x^8 + x^4 + x^3 + x^2 + 1 (0x11D) --------------------------------------------------------------
@@ -201,6 +202,7 @@ class FecReceiver:
         self._progress_at = None
         self._active_until = -1.0
         self._max_seq = None  # the newest that arrived (for the loss pattern)
+        self._max_ts = self._max_at = None  # its frame's time and when it came
         self._ssrc = None  # the stream (source id) the data packets seen last belong to
         self._reset_window()
 
@@ -215,10 +217,16 @@ class FecReceiver:
             "unrecovered": 0,
             "spares": 0,
         }
+        self._gaps = []  # this window's gaps: [first number, how many, how many never came, in one frame, silence ms]
 
     def window(self) -> dict:
         """The counters since the last call (normally a second)."""
         out = dict(self.counts)
+        # The biggest gap (the flight recorder): the packets of it that never came, 1 = cut out of the inside of one
+        # frame, and the silence before the packet after it.
+        gap = max(self._gaps, key=lambda g: g[2], default=None)
+        run, inside, silence = gap[2:] if gap and gap[2] else (0, None, None)
+        out.update(run=run, runInFrame=inside, runGapMs=silence)
         self._reset_window()
         return out
 
@@ -266,17 +274,17 @@ class FecReceiver:
 
     def _feed(self, packet: bytes, now: float) -> list[tuple[bytes, float]]:
         seq = _seq(packet)
-        self._note_arrival(seq)
+        self._note_arrival(seq, struct.unpack_from("!I", packet, 4)[0], now)
         self._remember(seq, packet)
         out = self._take(seq, packet, now, now)
         out += self._try_groups(seq, now)
         return out + self.poll(now)
 
-    def _note_arrival(self, seq: int):
+    def _note_arrival(self, seq: int, ts: int, now: float):
         c = self.counts
         c["packets"] += 1
         if self._max_seq is None:
-            self._max_seq = seq
+            self._max_seq, self._max_ts, self._max_at = seq, ts, now
             c["expected"] += 1
             return
         d = _after(seq, self._max_seq)
@@ -286,11 +294,17 @@ class FecReceiver:
             if run:
                 c["lost"] += run
                 c["burst" if run >= BURST_RUN else "scattered"] += run
-            self._max_seq = seq
+                silence = (now - self._max_at) * 1000
+                self._gaps.append([(self._max_seq + 1) & 0xFFFF, run, run, int(ts == self._max_ts), silence])
+                del self._gaps[:-MAX_GAPS]
+            self._max_seq, self._max_ts, self._max_at = seq, ts, now
         elif d >= JUMP or d <= -JUMP_BACK:
-            self._max_seq = seq
+            self._max_seq, self._max_ts, self._max_at = seq, ts, now
             c["expected"] += 1
         else:  # late (reordered) or a duplicate: it was counted as lost, it was not
+            for gap in self._gaps:
+                if gap[2] and 0 <= _after(seq, gap[0]) < gap[1]:
+                    gap[2] -= 1
             if d < 0 and c["lost"] > 0:
                 c["lost"] -= 1
                 c["scattered" if c["scattered"] else "burst"] = max(
