@@ -15,7 +15,7 @@ import pytest
 
 import camera_agent as ca
 from test_camera_agent import Fc, Obj, Shell, Vault, status_bytes, wait_until
-from udp_ports import free_udp_port, wait_listening
+from udp_ports import ANSWER_S, assert_silent, free_udp_port, wait_listening
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "agent" / "uhagent.c"
@@ -107,7 +107,7 @@ class Real:
         self.proc = subprocess.Popen([str(binary), str(tmp_path / "conf")])
         self.addr = ("127.0.0.1", port)
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.settimeout(1)
+        self.sock.settimeout(ANSWER_S)
         self.seq = {PILOT_KEY: 0, READER_KEY: 0, STRANGER_KEY: 0}
         wait_listening(port, self.proc)
         time.sleep(0.3)
@@ -117,8 +117,12 @@ class Real:
         return self.seq[key]
 
     def add_reader(self, key=READER_KEY, ident=READER_ID, name="ПК Б"):
-        (self.keys / ident).write_text(f"id={ident}\nkey={key.hex()}\nname={name}\n", encoding="utf-8")
-        deadline = time.monotonic() + 3
+        # Whole at once, as the station does it (join_command): an agent that looks between «made» and «written» would read
+        # half a key and delete it.
+        half = self.keys / f"{ident}.tmp"
+        half.write_text(f"id={ident}\nkey={key.hex()}\nname={name}\n", encoding="utf-8")
+        os.replace(half, self.keys / ident)
+        deadline = time.monotonic() + 15
         while (self.keys / ident).exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         assert self.proc.poll() is None, f"the agent ended by itself with {self.proc.returncode}"
@@ -150,8 +154,7 @@ def test_the_real_agent_hands_the_drone_over_only_when_the_reader_accepts(tmp_pa
             "pilot": "Іван",
         }
         agent.send(ca.build_status_request(1, 0, READER_KEY))
-        with pytest.raises(socket.timeout):
-            agent.sock.recv(4096)  # no key of the reader's yet: nothing answers it
+        assert_silent(agent.sock)  # no key of the reader's yet: nothing answers it
         agent.add_reader()
         st = agent.status(READER_KEY)
         assert st is not None and st["slots"]["pilot"]["id"] == PILOT_ID, "a reader reads the state with its own key"
@@ -425,7 +428,7 @@ def _fc_status(agent, key, want):
 
 
 def _pieces(sock, key, size):
-    got, other, deadline = {}, 0, time.monotonic() + 2
+    got, other, deadline = {}, 0, time.monotonic() + ANSWER_S
     while sum(map(len, got.values())) < size and time.monotonic() < deadline:
         try:
             data = sock.recv(4096)
@@ -461,7 +464,7 @@ def test_a_reader_gets_the_flight_controllers_data_too(tmp_path, agent_binary):
         time.sleep(0.3)
         agent.add_reader()
         reader = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        reader.settimeout(1)
+        reader.settimeout(ANSWER_S)
         reader.sendto(ca.build_status_request(agent.next(READER_KEY), 0, READER_KEY, fc_data=True), agent.addr)
         st = ca.parse_status(reader.recv(4096), READER_KEY)
         assert st["fc"]["reading"], "the reader alone asks: the agent reads the port for it"

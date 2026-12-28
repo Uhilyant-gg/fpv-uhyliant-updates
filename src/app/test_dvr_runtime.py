@@ -942,19 +942,24 @@ def test_closing_the_station_joins_what_waits_when_that_takes_a_moment(make, tmp
     assert not old.exists() and len(list(old.parent.glob("*.mp4"))) == 2
 
 
-def test_closing_the_station_does_not_wait_for_a_long_join_the_next_start_does_it(make, tmp_path):
+def test_closing_the_station_does_not_wait_for_a_long_join_the_next_start_does_it(make, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
     from PySide6.QtCore import QCoreApplication
 
     assert QCoreApplication.instance() or QCoreApplication([])
-    import time
+    import dvr_runtime
 
     jobs = []
     directory = left_in_parts(videos(tmp_path))
     runtime, _ = joining(make, tmp_path, join_worker=jobs.append)
     runtime.joinLeftovers()
-    began = time.monotonic()
+    # The station's own waiting is counted, not the machine's time: only its sleeps move this clock (a CI machine that
+    # stood still for a second failed the real clock's limit: 4.0 s, run 52310451147).
+    slept = []
+    monkeypatch.setattr(dvr_runtime, "time", SimpleNamespace(monotonic=lambda: sum(slept), sleep=slept.append))
     runtime.shutdown(join_s=0.2)
-    assert time.monotonic() - began < 3.5
+    assert 0.2 <= sum(slept) <= 0.2 + 2.0 + 0.05, "the join's time, then 2 s at most for it to let go"
     jobs.pop(0)()  # the worker sees the station closing: the parts stay as they were
     assert runtime.join.calls == [directory] and len(list(directory.glob("0*.mp4"))) == 2
     assert jobs == [], "nothing more is started while closing"

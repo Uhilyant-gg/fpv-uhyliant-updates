@@ -97,7 +97,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   thread connected a signal (has the GIL, wants Qt's lock); on Linux 13 crashes + 1 hang in 143 stress runs, 0 in 138 with the
   fix (the tests join the thread first) and 0 in 276 with one runtime for the whole run, as the station has. A test that lets
   a QObject go must first join the threads that hold it. Seen in logs, not fixed (each once or twice): rtp_relay «held for the smoothing delay»,
-  flight_bar_panels_qml «labelFor is not a function» (12-19/12-21), zone_tracker hang (12-19).
+  flight_bar_panels_qml «labelFor is not a function» (12-19/12-21).
   E2E PARTS (2026-12-22): e2e.py is a PLAN of steps, each in exactly one part, «flight» (video, flight controller,
   controls) or «service» (a minute without SSH logins, power off/on, network change, «Оновити», «Втрачено», passwords); only what both stand on (find,
   flash, prepare, video address, agent) runs in both. A new step without its line in PLAN fails test_ci_workflow.py. By
@@ -129,6 +129,19 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   Linux = 0.2 % of runs; the holder in that CI run is not known. dvr_spare «crashes» / «killed from outside»: faulthandler._read_null
   is gone in Python 3.15; now a real read of address 0. Found on the way: the first
   picture 6 s after a join nobody answered, not 3 (repaired: video.md, «ONE LIMIT»).
+  Flakes fixed 2026-12-28 (tests only). HANGS (zone_tracker, run 51802489368; osd_displayport «blinking», run 52321713683): the same
+  lock as flight_log above, one step earlier: `Thread.run` ends with `del self._target`, and when that is the last reference to a
+  QObject's method, ~QObject runs in the finishing thread. On CI's own versions (3.11.18, PySide6 6.8.3; run 52379530005) a small
+  script stood still 12 times of 12 with the stacks of both logs, 0 of 12 when the main thread lets the target go; with 3.14 / 6.10
+  it does not hang, so do not look for it on this PC. That those two runs were this very lock is concluded from the stacks. conftest
+  now keeps what every thread ran and lets it go on the main thread after the test (test_thread_targets.py).
+  TIMES that were the machine's, not the code's: agent tests (agent_start, agent_take, control_handover, camera_agent) gave a real
+  process 0.5-1 s to answer; an answer now has 5 s (udp_ports.ANSWER_S) and a silence is waited out on purpose (`assert_silent`).
+  control_handover also wrote a reader's key in two steps, so the agent could read half of it and delete it; now whole at once, as
+  the station does. wireguard_hub «scripts parse» had 30 s for two starts of PowerShell; one start now, no limit of its own.
+  dvr_runtime (closing) and agent_start (switching off) count the seconds the code ASKED to wait, not the ones that passed.
+  RULE for a new test: where an answer is right, wait for it generously; where silence is right, wait a fixed time; where a
+  limit is what is tested, give the code a clock of the test's own.
   RELEASE GUARD kept: `source-checks` runs test for test what windows-full-suite ran for the commit (2.1.47: 3412 passed,
   83 skipped, both), plus compileall and the MAVLink self-test on Windows. Taking it out saves nothing: 5 min BESIDE the
   6-min `windows` build. And on the short path it is the only Windows run of the release commit itself.

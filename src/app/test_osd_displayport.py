@@ -1,4 +1,4 @@
-from PySide6.QtCore import QCoreApplication
+from PySide6.QtCore import QCoreApplication, QEventLoop
 
 from msp_runtime import MspRuntime
 from osd_displayport import DRAW, MSP_DISPLAYPORT, MSP_OSD_CANVAS, OPTIONS, RELEASE, WRITE, CLEAR, DisplayPortScreen
@@ -151,17 +151,22 @@ def test_blink_bit_blinks_on_the_picture_only():
 
 
 def test_blinking_redraws_four_times_a_second_and_never_more_than_15():
-    from PySide6.QtCore import QEventLoop, QTimer
+    """Counted against the time that really passed: a busy machine is late, it never blinks faster."""
+    import time
 
     clock = Clock()
     screen = DisplayPortScreen(clock)
+    began = time.monotonic()
     betaflight_frame(screen, [write(0, 0, list(b"LOW BAT"), attr=0x40)])
     start = screen.published
-    loop = QEventLoop()
-    QTimer.singleShot(1000, loop.quit)
-    loop.exec()
-    told = screen.published - start
-    assert 3 <= told <= 15, told
+    assert screen._blink_timer.isActive() and screen._blink_timer.interval() == 250, "four times a second"
+    told = took = 0
+    while told < 6 and took < 30:
+        APP.processEvents(QEventLoop.ProcessEventsFlag.WaitForMoreEvents, 50)
+        told, took = screen.published - start, time.monotonic() - began
+    assert told >= 6, f"{told} redraws in {took:.1f} s"
+    # The frame itself is one redraw, every other one a tick; Qt's timers may be 5 % early.
+    assert told - 1 <= took / 0.25 * 1.06, f"{told} redraws in {took:.2f} s"
     screen.handle(bytes([RELEASE]))
 
 

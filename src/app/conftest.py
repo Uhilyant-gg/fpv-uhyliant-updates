@@ -8,6 +8,7 @@ import faulthandler
 import gc
 import os
 import sys
+import threading
 
 import real_data_guard
 
@@ -80,6 +81,34 @@ def _free_qt_objects_on_the_main_thread():
     # every test it would double the run time.
     yield
     gc.collect()
+
+
+# What the threads of the tests ran: [(thread, target, args, kwargs)].
+_ran_in_threads = []
+_thread_run = threading.Thread.run
+
+
+def _run_and_keep_what_it_ran(self):
+    _ran_in_threads.append((self, self._target, self._args, self._kwargs))
+    _thread_run(self)
+
+
+threading.Thread.run = _run_and_keep_what_it_ran
+
+
+@pytest.fixture(autouse=True)
+def _what_a_thread_ran_is_let_go_on_the_main_thread():
+    # A thread that ends lets go of its target (the last line of Thread.run). When that was the last reference to a Qt
+    # object, the thread destroys it: it has Qt's lock and waits for Python's, while the main thread connects a signal with
+    # Python's lock and waits for Qt's. Both stop for good: test_zone_tracker (run 51802489368) and test_osd_displayport
+    # (180 s) in CI; with Python 3.11 and PySide6 6.8.3 a small copy hung 12 times of 12, with this 0 of 12 (run
+    # 52379530005). So what a thread ran is kept until the test is over and is freed here.
+    yield
+    for _ in range(len(_ran_in_threads)):
+        item = _ran_in_threads.pop(0)
+        if item[0].is_alive():
+            _ran_in_threads.append(item)  # it runs on into the next test
+        del item
 
 
 # Calls known to block (seconds on a bad network, a sleeping disk, a SYSTEM task): never on the screen's thread.
