@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QCoreApplication, QObject, Property, Qt, QTimer, Signal, Slot
 
 import fc_failsafe
+from armed_changes import ArmedChanges
 from fc_switches import msp_switches, parse_mode_ranges
 from ground_height import GroundHeight
 from osd_displayport import MSP_DISPLAYPORT, MSP_OSD_CANVAS, DisplayPortScreen
@@ -198,6 +199,7 @@ class MspRuntime(QObject):
         self._wake_pending = False
         self._wake.connect(self._on_wake, Qt.QueuedConnection)
         self.displayport = DisplayPortScreen(clock)
+        self.armed_changes = ArmedChanges()  # for the flight journal: every ARM, however short
         self._parser = MspParser()
         self._values = {}
         self._updated = {}
@@ -236,6 +238,7 @@ class MspRuntime(QObject):
             self._answered = set()
             self._poll_index = self._first_asked = 0
             if not same_controller:
+                self.armed_changes.forget()
                 self._mode_ranges, self._ranges_raw, self._no_ranges = None, None, False
                 self._baro = self._own_height = False
                 self._ground = GroundHeight()
@@ -285,6 +288,7 @@ class MspRuntime(QObject):
                 'connected': True if fresh else (False if observed else None),
                 'armed': armed,
                 'armedAt': self._updated.get('armed'),
+                'rcChannelsAt': self._updated.get('rcChannels'),
                 'flightMode': None,
                 'health': 'ok' if fresh else ('stale' if observed else None),
                 'ages': {k: round(now - v, 3) for k, v in self._updated.items()},
@@ -406,6 +410,7 @@ class MspRuntime(QObject):
             if not armed or self._values.get('armed') is False:
                 self._sea_start = self._sea  # on the ground: where the flight starts
             self._ground.note_armed(armed)
+            self.armed_changes.note(armed, self._clock())
             self._set({'armed': armed, 'gpsPresent': bool(sensors & 0x08), 'magPresent': bool(sensors & 0x04)})
         elif command == MSP_RC and len(payload) >= 2:
             # What the flight controller takes as its channels: the station checks control over IP with it.

@@ -60,6 +60,7 @@ NORMALIZED_FIELDS = (
     "rssiDbm",
     "linkQuality",
     "rcChannels",
+    "rcChannelsAt",  # when they came (time.monotonic): is it a new answer (stick_axes)
     # The controller's own battery warnings (its configuration, flight_alerts.fc_thresholds).
     "fcWarnCellVoltage",
     "fcLowVolt",
@@ -76,6 +77,8 @@ NORMALIZED_FIELDS = (
     "armingRudder",
     # {channel, reversed} of the stick that arms (ARMING_RUDDER ≥ 1): «Заборона арму» holds it too (fc_switches).
     "rudderArm",
+    # ArduPilot RCMAP_YAW, 0-based: which of rcChannels is the yaw (stick_axes). None = not read.
+    "fcYawChannel",
     "health",
     "ages",
     "freshness",

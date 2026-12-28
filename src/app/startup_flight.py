@@ -449,6 +449,7 @@ def build(rt):
         recorder_sample=recorder_sample,
         after_flight=pull_camera_logs,
         link_tape=link_tape,
+        armed_changes=telemetry.take_armed,
     )
     wireguard_hub.networkChanged.connect(lambda: flight_recorder.event('pc-network', 'мережа ПК змінилась'))
     from video_library import VideoLibrary

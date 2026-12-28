@@ -12,6 +12,7 @@ import job_faults
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 import fc_failsafe  # noqa: E402
+from armed_changes import ArmedChanges  # noqa: E402
 from fc_switches import (  # noqa: E402
     ardupilot_rudder,
     ardupilot_switches,
@@ -129,8 +130,9 @@ class MavlinkWorker(QThread):
     telemetry = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, endpoint, baud, target_system=0, target_component=0):
+    def __init__(self, endpoint, baud, target_system=0, target_component=0, armed_changes=None):
         super().__init__()
+        self._armed_changes = armed_changes or ArmedChanges()
         self.endpoint = endpoint
         self.baud = baud
         self.target_system = target_system
@@ -161,7 +163,14 @@ class MavlinkWorker(QThread):
         self._vehicle = None
         self._vehicle_since = 0.0
         self._switch_params = {}
-        for field in ("fcSwitches", "fcSwitchesKnown", "armingRudder", "rudderArm", *BATTERY_PARAMS.values()):
+        for field in (
+            "fcSwitches",
+            "fcSwitchesKnown",
+            "armingRudder",
+            "rudderArm",
+            "fcYawChannel",
+            *BATTERY_PARAMS.values(),
+        ):
             self._data.pop(field, None)
 
     def stop(self):
@@ -227,6 +236,7 @@ class MavlinkWorker(QThread):
         out["fcFailsafe"] = fc_failsafe.mavlink_failsafe(self._data.get("autopilotType"), self._switch_params)
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")
+        out["rcChannelsAt"] = self._field_seen.get("rcChannels")
         out["connected"] = connected
         out["heartbeat"] = connected
         out["ages"] = ages
@@ -295,6 +305,7 @@ class MavlinkWorker(QThread):
             self._last_heartbeat = time.monotonic()
             armed = bool(msg.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
             self._ground.note_armed(armed)
+            self._armed_changes.note(armed, self._last_heartbeat)
             try:
                 mode = mavutil.mode_string_v10(msg)
             except Exception:
@@ -339,6 +350,8 @@ class MavlinkWorker(QThread):
                 )
                 if name == "ARMING_RUDDER":
                     self._emit(armingRudder=int(value))
+                if name == "RCMAP_YAW":
+                    self._emit(fcYawChannel=int(value) - 1 if 1 <= value <= 16 else None)
                 self._emit(rudderArm=ardupilot_rudder(self._switch_params))
             if name in fc_failsafe.PARAMS and value is not None and math.isfinite(value):
                 self._switch_params[name] = int(value)
@@ -512,6 +525,7 @@ class MavlinkRuntime(QObject):
         self._enabled = str(settings.value("mavlink/enabled", "true")).lower() not in ("0", "false")
         self._target_system = int(settings.value("mavlink/system", 0))
         self._target_component = int(settings.value("mavlink/component", 0))
+        self.armed_changes = ArmedChanges()  # for the flight journal: every ARM, whatever reader heard it
         self._worker = None
         self._stopping = set()  # workers told to stop, kept until they finished
         self._error = ""
@@ -608,7 +622,9 @@ class MavlinkRuntime(QObject):
         generation = self._generation
         self._error = ""
         self._restart_timer.stop()
-        worker = MavlinkWorker(self._endpoint, self._baud, self._target_system, self._target_component)
+        worker = MavlinkWorker(
+            self._endpoint, self._baud, self._target_system, self._target_component, self.armed_changes
+        )
         self._worker = worker
         worker.telemetry.connect(lambda values, g=generation: self._on_telemetry(g, values))
         worker.failed.connect(lambda error, g=generation: self._on_error(g, error))
@@ -618,6 +634,8 @@ class MavlinkRuntime(QObject):
 
     def start_polling(self, same_controller=True):
         """A stream starts through the camera (fc_link)."""
+        if not same_controller:
+            self.armed_changes.forget()
         if self._worker is not None and not same_controller:
             self._worker.forget_controller()
 

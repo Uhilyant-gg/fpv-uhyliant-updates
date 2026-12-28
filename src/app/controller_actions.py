@@ -38,6 +38,7 @@ from json_store import read_json, write_json_atomic
 
 
 POLL_MS = 50
+STICK_TRAIL_S = 2.5  # the sticks remembered for stick_axes (its window and a little more)
 AGE_STEP_S = 5  # one chart point = this many seconds
 AGE_SPAN_S = 900  # 15 minutes
 SHOW_EVERY_S = 0.1  # the open «Пульт» panel follows the channels this often at most
@@ -264,6 +265,7 @@ class ControllerActions(QObject):
         self._config = self._load()
         self._order = StickOrder(self._load_sticks())
         self._raw_sticks = None  # the four sticks from our newer script (None: an older script or a joystick)
+        self._stick_trail = collections.deque()  # (when, the four sticks) of the last seconds (stick_axes)
         self._active = False
         self._watching = 0
         self._feeding = False  # the camera agent passes the channels to the drone: keep reading them
@@ -807,6 +809,7 @@ class ControllerActions(QObject):
             if self._order.feed(values, self._raw_sticks):
                 self._save()
                 self.channelsChanged.emit()
+        self._note_sticks(channels is not None)
         self._values = values
         if self._watching and channels is None:
             self._note_diagnosis()
@@ -825,6 +828,21 @@ class ControllerActions(QObject):
         for key, entry in self._config.items():
             if entry["channel"] < len(values):
                 self._act(key, entry, values[entry["channel"]])
+
+    def _note_sticks(self, seen):
+        now = self._clock()
+        if not seen or self._via != "script" or self._raw_sticks is None:
+            self._stick_trail.clear()  # another radio may come: its sticks are looked at anew
+            return
+        self._stick_trail.append((now, tuple(self._raw_sticks)))
+        while self._stick_trail and not 0 <= now - self._stick_trail[0][0] <= STICK_TRAIL_S:
+            self._stick_trail.popleft()
+
+    def stickTrail(self):
+        """[(age s, крен, тангаж, газ, рискання as our script names them)] of the last seconds: which stick moves alone
+        (stick_axes). Empty: no radio, a joystick, an older script."""
+        now = self._clock()
+        return [(now - at, sticks) for at, sticks in self._stick_trail]
 
     def _note_diagnosis(self):
         """No radio: the «Пульт» card redraws when the step where it is lost changes (port found / busy / silent…)."""

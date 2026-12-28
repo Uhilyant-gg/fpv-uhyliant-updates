@@ -250,6 +250,14 @@ assert find('hardwareTopText').property('text') == 'Летіти небезпе�
 assert find('hardwareSummary').property('text') == hole['todo'], find('hardwareSummary').property('text')
 if os.environ.get('UH_SHOT_FAILSAFE'):
     win.grabWindow().save(os.environ['UH_SHOT_FAILSAFE'])
+# Crossed sticks (stick_axes): the pair by name, a warning only.
+from stick_axes import StickAxes
+crossed = StickAxes()
+crossed.wrong = {'крен': 'рискання', 'рискання': 'крен'}
+emit('cameraAgent', controlOff=crossed.line())
+assert find('hardwareTopText').property('text') == 'Летіти небезпечно · крен і рискання переплутані', find('hardwareTopText').property('text')
+if os.environ.get('UH_SHOT_STICKS'):
+    win.grabWindow().save(os.environ['UH_SHOT_STICKS'])
 emit('cameraAgent', controlOff=fc_failsafe.line(fc_failsafe.UNKNOWN))
 assert find('hardwareTopText').property('text') == 'Летіти можна · перевірте фейлсейв дрона', find('hardwareTopText').property('text')
 # Which switch is ARM is not known yet (bench 2.1.46, bug 1): no green over controls that are off, and no alarm.

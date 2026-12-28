@@ -266,8 +266,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     інтернет працює», quality chart, outages list (12 entries), power chart, sky map + «Скинути», «− N° +» steps 1°
     and «Визначати автоматично» returns to auto. «Обладнання»: yellow (Starlink self-test + radio as «+1»), «ПК: пульт не
     підключено» amber. «Вийти» → «Підсумок польоту» shown (10 хв 38 с, 0 с, 10/8 к/с, 18 мс, «Були збої» = 0.5 s dish).
-  - FC (failsafe.py, read only, 15 s): not armed, flags RXLOSS THROTTLE ARMSWITCH, ARM channel max still 1675 (stuck
-    from the last radio session; the FC itself blocks arming).
+  - FC (failsafe.py, read only, 15 s): not armed, flags RXLOSS THROTTLE ARMSWITCH, ARM channel max still 1675 (no radio
+    frame since the FC started: see «Channel 5» of 2.1.25 below; the FC itself blocks arming).
   - Live remote test NOT done: no wired ISP at the owner's place for now (owner 2026-12-15 «поки немає дротового інтернету»).
 - Audit package 2 (2026-12-15), only on the drone: heat easing thresholds (warm the camera on the ground, see the OSD
   line and the bitrate drop, then cool); SSH still reachable over the cable and the tunnel after DHCP/tunnel changes
@@ -288,8 +288,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     nothing is written, AGENT.new removed. Firmware-side option (not done): S00uhfc drops an overlay uhagent before the
     scanner starts. One-time per camera updated from ≤2.1.24.
   - After the restart: firstframe=15 s (was 33 s after the 2.1.24 update boot).
-  - Channel 5 «stuck at 1675»: NOT a fault. With the radio on, the FC sees ch5 = 989 (off) / 2012 (on); 1675 was
-    Betaflight's held value while no radio frames came (RXLOSS). Nothing for the owner to change.
+  - Channel 5 «stuck at 1675»: NOT a fault. With the radio on, the FC sees ch5 = 989 (off) / 2012 (on); 1675 is
+    Betaflight's own start value for a switch (one step of 25 µs below the ARM range from 1700): no radio frame came since it
+    started. Not a held value, not a stuck switch. Nothing for the owner to change.
   - Control over IP (5-min MSP_RC record, failsafe.py, read-only): all 4 sticks 989…2012; ARM switch 989→2012 at 79.9 s,
     FC armed 0.1 s later, disarmed 1.8 s after; ch6/7/9/10 three positions; no RXLOSS at any time. FC switches read:
     K5 = ARM, K6 = ANGLE. Radio dropped once for ~1 min (station: «Пульт не видно», COM19 present; came back by itself
@@ -512,3 +513,49 @@ Not a fault: full stick moves opened Betaflight's own menu in the OSD (flag CMS,
 
 NOT CHECKED: whether the controller heard every command during the full load (it was deaf in most of that time); the moment of the first command heard after 40 min; a PC
 whose memory runs out; motors; two PCs; Starlink and any remote link.
+
+## Trials 2.1.54-rc3 and rc4 (2026-12-26/27)
+
+rc3 (main 74967390) passed without the drone; on the drone, 23:32, Windows Defender put its exe into quarantine about half a minute after the start
+(`Trojan:Win32/Bearfoos.A!ml`): not a crash of the station. Nothing was restored or allowed. Of the drone only the card, the 3 ms network and 39 °C were seen.
+A likely false guess, not proven: rc1, rc2 and the installed 2.1.53 scan clean; the exe was unsigned and had no name, publisher or version.
+
+rc4 = main fc8dbfe6 + only the firmware pin (Uhiles 2.1.54-rc2, no flashing needed); run 52026287341; sha256 of the exe 486b6d6b…6540. Without the drone:
+- Defender on the owner's PC, cloud on: whole folder clean, nothing taken away in three runs of at most 2 min each. One day's answer, no promise.
+- Three starts; windows station, OSD, flights, hotkeys, what's new, instructions, account, devices opened and closed by `escape`; closes in 0.5 s, code 0.
+- One stop of the screen, 1.87 s, 10 s after the FIRST start of the new copy: Windows did not begin a new thread. Not at starts 2 and 3; the cause not proven.
+FOUND in rc3, not repaired, also in the release: every start shows the window on the main screen before it moves to the saved one (`Main.qml` visible before
+`window_memory.restore`); «Інструкції» stopped the screen for 1.2 s once (`radio_setup.scan()` on the screen's thread).
+
+Trial 2.1.54-rc4 ON THE DRONE, local network (2026-12-28, 12:57–13:37; E3822A with the thermal camera, Uhiles 2.1.54-rc2, no propellers; radio: a brand-new
+RadioMaster TX16S MK3, EdgeTX 2.12.6). One start of 40 min; Defender took nothing (0 events); closed in 1.5 s, code 0.
+- Video, 31 min: 15 fps in the middle, latency 6 ms in the middle and 45 ms at most, never lost, longest freeze 83 ms, thermal 24 fps, chip 59–62 °C.
+- C and the pictures of B confirmed repaired: three pictures and all windows during live video, no stall report (rc2: about 1 s each).
+- Radio set up from nothing by the station's steps: the station wrote the script, USB-VCP and the global function were set by hand; the script works on the MK3.
+- All four sticks reach the controller on the right axes, 989–2012 (yaw up to 1994).
+- Processor at 98 % (36 busy processes): 25 s of the right stick in circles were heard as evenly as without load (looked at about 10 times a second, so a
+  single lost frame would not be seen); the camera got the last frame at most 23 ms ago, lost frames at most 0.4 %. Then the stick was let go.
+- Test mode: with the radio in use it refuses and says why; back at once after «Вийти». E is confirmed as meant.
+- MOTORS RAN TWICE, by the radio's switch, not by a test: 13:28:17 for 0.5 s and 13:35:03 for 1 s (a second flight of 8 s). No fault of the station.
+FOUND:
+- F. «Опустіть тумблер ARM» is the wrong way round on this radio: ARM = switch SF, no reverse, so UP is off and DOWN is on. Better «Вимкніть ARM».
+- G. A new radio is told «можливо, це польотник»; the tick «Скрипт уже на пульті» goes when the radio leaves the storage mode.
+- H. Actions kept from the old radio act on the new one: channel 9 (here switch SE, «MODES») starts the target action.
+- I. An ARM shorter than a second was missing from `events.jsonl` (13:28:17, 0.46 s); `recorder.jsonl.gz` had it. Cause: the journal compared «armed» only once a
+  second; a visit under 20 s with only such an ARM was even deleted as «never armed». Repaired (`armed_changes.py`): the thread that reads the controller notes
+  every change with its time, the journal writes it with the length. Limit: MSP is asked every 0.5 s and a MAVLink heartbeat comes about once a second, so an ARM
+  between two answers is never heard. Proven by tests only; at the next trial compare one short ARM with the recorder.
+- J. Lost video packets for single seconds, 3–14 % (13:11, 13:13, 13:21, 13:24), no visible freeze, the PC not loaded then. Cause open.
+- K. Two stops of 0.3 s in the first 7 s of the second flight. Cause open.
+- `tools/test_day/failsafe.py` named an arming flag wrongly: this controller is a custom Betaflight 4.5.4 («SyneVyr», 27 flags instead of 26). Bit 26 is the ARM
+  switch; bit 25 is always set while disarmed, unknown, and does NOT keep the motors from starting. Never count on it.
+- SC in the middle = the controller gets 1500 on channel 6 and ANGLE (1700–2100) is off. To be decided before the flight.
+- Windows of the test mode at 13:01 vanished once by themselves; not repeated in three tries, perhaps a person's mouse.
+A separate audit of the radio connection (code only): `radio-audit.md` in the notes folder of the sessions; its worst find: swapped sticks are not noticed,
+because `rc_readback` accepts the four sticks in any order.
+
+Swapped sticks are told now (`stick_axes.py`, `control-fc.md`); only simulated. ON THE REAL RADIO, disarmed, no propellers, to check: the right order, each stick
+moved for 6 s alone, then two together = no line; roll and yaw swapped on a COPY of the model, each moved for 6–10 s = «крен і рискання переплутані»; the right
+model again, roll moved = the line goes.
+
+STILL NOT CHECKED: A (after a camera update) only at the next update of the camera; a PC whose memory runs out; two PCs; Starlink and any remote link.
