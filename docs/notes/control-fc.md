@@ -15,7 +15,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     some pilots to arm. `test_control_off.py` looks through every text of the station.
   * A PORT WITHOUT OUR FRAMES: the USB id is the same for a radio and an STM32 flight controller, so the words are «якщо це пульт, він
     підключений, але ще не налаштований: …» with the settings and «Як налаштувати пульт». No guess «це польотник».
-  * FOREIGN DATA ON A PORT (radio in CLI, a flight controller): looked at again after 8 s only while «Пульт» or «Інструкції» is open
+  * FOREIGN DATA ON A PORT (radio in CLI, a flight controller): looked at again after 7 s, for 0.5 s (the first time 2 s), only while «Пульт» or «Інструкції» is open
     (`setWatched`), otherwise after 60 s, counted from when the port was let go: a flight controller's port should rarely be opened.
   * A GAMEPAD no longer hides the radio's own problem («лише джойстик» + what to do on the radio); it does not tick step 4 either.
   * TWO DEVICES: while the radio is read and a window is open, the ports are listed every 5 s in one long-lived thread
@@ -25,7 +25,11 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     the screen 1.45 s and 5.24 s in the first 20 s). The joystick's reader is begun at the station's start for the same reason. Without pyserial the same lister of the open window (`PortLister`) finds the port: never `diagnosis()` (screen).
   * AFTER A PAUSE of the radio (> 0.3 s) the port that gave our frames last is opened first, then a port that has just come, then the others: a foreign
     device on an earlier port was held for 2 s instead. Our port is opened again once per pause without waiting for the general look (2 s), so
-    several short pauses in a row cost nothing extra. LIMIT, as before: a pause over ~2.3 s = the port is left alone for 10 s.
+    several short pauses in a row cost nothing extra. A LONGER PAUSE: our radio's port stays open (opened anew every 10 s) for
+    as long as it is plugged in and silent, and the other ports are tried one at a time BESIDE it; the first that gives our frames is the radio. Before
+    #1008 a pause over ~2.3 s cost up to 10 s more, depending on the phase. Unplugged, or sending other data = a port like any other. PRICE: another
+    program cannot open the port of a radio whose script was switched off, until the radio is plugged in again or the station closes.
+    Frames that waited in that port while the thread stood still are dropped, as during the reading.
   * SEVERAL PORTS WITHOUT OUR FRAMES: what was wrong is kept per port and one is told: the last good one, then `TOLD_FIRST` (busy, error, silent,
     crsf, foreign), so the words do not change by turns; a port that is gone is forgotten at the next look.
   * THE SCRIPT (`radio_setup.py`): the drives and the copying run in one long-lived thread (as `PortLister`; the quit ends it), a cable pulled after

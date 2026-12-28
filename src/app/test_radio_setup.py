@@ -395,3 +395,30 @@ def test_a_cable_pulled_before_the_renaming_is_a_failed_write(tmp_path, script, 
     found.clear()
     setup.scan()
     assert "Скрипт не записано" in setup.message
+
+
+@pytest.mark.parametrize("card_gone", [True, False])
+def test_a_renaming_cut_by_the_cable_is_not_confirmed_a_refused_one_has_failed(
+    tmp_path, script, monkeypatch, card_gone
+):
+    """The renaming reports an error, but the card may have done it before the cable went: nobody can know."""
+    card, found, gone = make_card(tmp_path / "card"), [], []
+    real_card = radio_setup.is_radio_card
+
+    def replace(_fresh, _target):
+        if card_gone:
+            gone.append(1)
+            found.clear()
+        raise OSError("the renaming failed")
+
+    monkeypatch.setattr(radio_setup.os, "replace", replace)
+    monkeypatch.setattr(radio_setup, "is_radio_card", lambda root: not gone and real_card(root))
+    with pytest.raises(OSError) as error:
+        radio_setup.install(card, script)
+    assert isinstance(error.value, radio_setup.NotConfirmed) == card_gone
+    gone.clear()
+    setup = RadioSetup(find=lambda: list(found), script=script, run_async=False)
+    found.append(card)
+    setup.scan()
+    assert ("не підтверджено" in setup.message) == card_gone and not setup.installed
+    assert ("Не вдалося записати" in setup.message) == (not card_gone)

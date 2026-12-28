@@ -35,12 +35,14 @@ VENDOR_ID = 0x0483
 PRODUCT_ID = 0x5740
 NAME = "Пульт EdgeTX (скрипт)"
 MAX_COUNT = 32
+SEEN = 512  # so many first bytes of a port without our frames are kept: what it sends instead
 FIRST_FRAME_S = 2.0
+AGAIN_S = 0.5  # the same, for a port known to send other data, looked at again by an open window
 GAP_S = 0.2  # polled later than this after the last time: the waiting frames are not new
 STALE_S = 0.3  # the radio sends every ~30 ms; older channels must not reach the drone (audit)
 SKIP_S = 60.0  # a port with other data on it (a flight controller?) is left alone this long
 SILENT_SKIP_S = 10.0  # a silent port is tried again this soon: the pilot may be turning the script on right now
-WATCHED_SKIP_S = 8.0  # …and only this long while the pilot looks at «Пульт» or the instructions (sets the radio up)
+WATCHED_SKIP_S = 7.0  # …and only this long while the pilot looks at «Пульт» or the instructions (sets the radio up)
 SCAN_S = 2.0
 # Several USB ports without our frames: the one the pilot is told about, always the same while nothing changes. First what
 # he can repair at once; other data comes last, it is most often a flight controller.
@@ -288,6 +290,26 @@ class PortLister:
                 self._wake.wait(self.look())
 
 
+class _Line:
+    """One open port: what it sent and since when it is listened to."""
+
+    def __init__(self, port, name, opened_at):
+        self.port, self.name, self.opened_at = port, name, opened_at
+        self.buffer = bytearray()
+        self.seen = bytearray()  # its first bytes while it gave no frame yet (what it sends instead)
+        self.seen_at = None  # when the first of them came
+
+    def take(self, data, first, now):
+        """→ (channels, sticks) of the last whole frames, each None without one."""
+        if first and data and len(self.seen) < SEEN:
+            self.seen += data[: SEEN - len(self.seen)]
+            self.seen_at = now if self.seen_at is None else self.seen_at
+        self.buffer += data
+        if len(self.buffer) > 4096:
+            del self.buffer[:-1024]
+        return parse_frames(self.buffer)
+
+
 class RadioSerialSource:
     """Reads the script's frames; ``poll()`` gives the same device list as the joystick source."""
 
@@ -296,22 +318,20 @@ class RadioSerialSource:
         self._users = users or port_users
         self._diag = {"stage": "no-port", "port": ""}
         self._known = set()  # the ports seen at the last scan: a new one (plugged in) is tried at once
-        self._seen_bytes = bytearray()  # the first bytes of a port that gave no frame yet (what it sends instead)
         self._ports = ports or self._serial_ports
         self._open_port = open_port or self._serial_open
-        self._port = None
-        self._name = ""
-        self._opened_at = 0.0
+        self._line: _Line | None = None  # the port that is read
+        self._beside: _Line | None = None  # another one, tried while our radio is quiet; our radio's stays open
+        self._quiet_since = None  # our radio (`_good`) stopped sending then and is still plugged in, else None
         self._polled_at = None
         self._resumed_at = 0.0  # when this thread read the port again after it stood still (GAP_S)
         self._last_frame_at = None
         self._channels = None
         self._sticks = None  # ail, ele, thr, rud −1…1 from a newer script, else None
-        self._buffer = bytearray()
         self._skip = {}  # port → (when it was let go, "silent" or "foreign")
         self._next_scan = 0.0
         self._good = ""  # the port that gave our frames last: tried first after a pause
-        self._reopen = False  # that port has just been closed by a pause of the radio: opened again at once
+        self._reopen = False  # that port has just been closed because it is quiet: opened again at the next look
         self._results: dict[str, dict] = {}  # port → what was wrong with it when it was tried last
         self._watched = False  # the pilot looks at «Пульт» or the instructions
         self._others = PortLister(self._ports, lambda: self._diag["stage"] == "ok", spawn)
@@ -378,6 +398,8 @@ class RadioSerialSource:
 
     def _tell(self):
         """Of all the ports that did not work, the one to tell the pilot about (none tried yet: as without a radio)."""
+        if self._quiet_since is not None and self._good in self._known and self._good not in self._results:
+            return  # our radio may only be pausing: the others are not the news
         if not self._results:
             self._note("no-port")
             return
@@ -386,20 +408,27 @@ class RadioSerialSource:
     def _rank(self, result):
         return result["port"] != self._good, TOLD_FIRST.index(result["stage"]), result["port"]
 
-    def _close(self, skip=""):
+    def _shut(self, line, skip=""):
         """``skip``: why the port is left alone for a while ("silent" / "foreign"), "" = it may be opened again now."""
-        if self._port is not None:
-            try:
-                self._port.close()
-            except Exception:  # noqa: BLE001 - an unplugged port may fail to close
-                pass
+        try:
+            line.port.close()
+        except Exception:  # noqa: BLE001 - an unplugged port may fail to close
+            pass
         if skip:
-            self._skip[self._name] = (self._clock(), skip)
-        self._port, self._channels, self._last_frame_at, self._sticks = None, None, None, None
-        self._buffer.clear()
-        self._seen_bytes.clear()
+            self._skip[line.name] = (self._clock(), skip)
+
+    def _close(self, skip=""):
+        if self._line is not None:
+            self._shut(self._line, skip)
+        self._line, self._channels, self._last_frame_at, self._sticks = None, None, None, None
+
+    def _drop_beside(self):
+        if self._beside is not None:
+            self._shut(self._beside)
+            self._beside = None
 
     def _scan(self, now):
+        """The general look: a port that has a turn is opened, beside our radio's quiet one if that is open."""
         if now < self._next_scan:
             return
         self._next_scan = now + SCAN_S
@@ -410,18 +439,29 @@ class RadioSerialSource:
         fresh = set(names) - self._known
         for name in fresh:
             self._skip.pop(name, None)  # plugged in (again): tried now, not after the old pause
-        # Our radio pausing for a moment is read again at once: another device, first in the list, would be held for 2 s
-        # meanwhile. Next the port that has just come: the radio plugged into another one.
+        # Our radio's port first (its USB failed for a moment): another device would be held for 2 s meanwhile.
+        # Next the port that has just come: the radio plugged into another one.
         names.sort(key=lambda name: (name != self._good, name not in fresh))
         self._known = set(names)
+        if self._good not in self._known:
+            self._quiet_since = None  # unplugged: what comes there next may be another device
         self._results = {name: result for name, result in self._results.items() if name in self._known}
+        if self._line is not None and self._line.name not in self._known:
+            self._close()
         if self._diag["port"] not in self._known:
             self._tell()  # never of a port that is gone
         for name in names:
-            if not self._left_alone(name, now) and self._open(name, now):
+            if self._left_alone(name, now) or (self._line is not None and self._line.name == name):
+                continue
+            line = self._open(name, now)
+            if line is not None:
+                if self._line is None:
+                    self._line = line
+                else:
+                    self._beside = line
                 return
 
-    def _open(self, name, now) -> bool:
+    def _open(self, name, now) -> _Line | None:
         try:
             port = self._open_port(name)
         except PortOpenError as exc:
@@ -429,64 +469,116 @@ class RadioSerialSource:
                 self._wrong("busy", name, users=self._users())
             else:
                 self._wrong(exc.reason, name)
-            return False
+            return None
         if port is None:
             self._wrong("error", name)
-            return False
-        self._port, self._name, self._opened_at = port, name, now
-        return True
+            return None
+        return _Line(port, name, now)
+
+    def _over(self, line, now) -> bool:
+        """Listened to for long enough without a frame. A port that sent other data the last time and sends it now is let
+        go sooner: an open window looks at it often, and another program may need it (a flight controller's)."""
+        if self._quiet_since is not None and line.name == self._good:  # half a frame: our radio starts again right now
+            return now - (line.opened_at if line.seen_at is None else line.seen_at) > FIRST_FRAME_S
+        known = self._results.get(line.name, {}).get("stage") in ("crsf", "foreign")
+        again = self._watched and known and line.seen
+        return now - line.opened_at > (AGAIN_S if again else FIRST_FRAME_S)
+
+    def _no_frames(self, line) -> str:
+        """The port gave none in its time: told, and → the reason to leave it alone."""
+        if not line.seen:
+            self._wrong("silent", line.name)  # the radio's USB-VCP is not «LUA» / the script is off: soon again
+            return "silent"
+        self._wrong("crsf" if looks_like_crsf(line.seen) else "foreign", line.name)
+        return "foreign"  # not our radio (a flight controller?): leave it alone
+
+    def _look_beside(self, now, stood):
+        """Our radio is quiet: is another port the radio now? One at a time, ours is listened to all the while."""
+        line = self._beside
+        if line is None:
+            self._scan(now)
+            return
+        try:
+            data = bytes(line.port.readAll())
+        except Exception:  # noqa: BLE001 - unplugged
+            self._drop_beside()
+            return
+        if stood:  # as in poll(): old by an unknown time
+            data = b""
+            line.buffer.clear()
+        frame, sticks = line.take(data, True, now)
+        if frame is not None:
+            self._close()
+            self._line, self._beside = line, None
+            self._got(frame, sticks, now)
+        elif self._over(line, now):
+            self._beside = None
+            self._shut(line, self._no_frames(line))
+
+    def _got(self, frame, sticks, now):
+        if frame is not None:
+            self._channels, self._last_frame_at, self._good = frame, now, self._line.name
+            self._quiet_since = None
+            self._drop_beside()
+        if sticks is not None:
+            self._sticks = sticks
 
     def poll(self) -> list[dict[str, Any]]:
         now = self._clock()
         stood, self._polled_at = self._polled_at is not None and now - self._polled_at > GAP_S, now
         if self._reopen:
-            # Several short pauses in a row: not at the pace of the general look (2 s), and without listing the ports.
-            # Once per pause: a port that does not open waits for that look like any other.
+            # Not at the pace of the general look (2 s), and without listing the ports: several short pauses in a row
+            # cost nothing. A port that does not open waits for that look like any other.
             self._reopen = False
-            self._open(self._good, now)
-        if self._port is None:
+            self._line = self._open(self._good, now)
+        if self._line is None:
+            self._line, self._beside = self._beside, None
+        if self._line is None:
             self._scan(now)
-        if self._port is None:
+        if self._line is None:
             return []
         try:
-            data = bytes(self._port.readAll())
+            data = bytes(self._line.port.readAll())
         except Exception:  # noqa: BLE001 - unplugged
+            if self._line.name == self._good:
+                self._quiet_since = None
             self._close()
             return []
-        if stood and self._last_frame_at is not None:
+        if stood and (self._last_frame_at is not None or self._quiet_since is not None):
             # This thread stood still: what waited in the USB buffer is old by an unknown time (an ARM since lowered).
             # The next frame comes in ~30 ms; until then the last one keeps its real age (audit 2.1.48 F12).
             data = b""
-            self._buffer.clear()
+            self._line.buffer.clear()
             self._resumed_at = now
         if data:
-            if self._last_frame_at is None and len(self._seen_bytes) < 512:
-                self._seen_bytes += data[: 512 - len(self._seen_bytes)]
-            self._buffer += data
-            if len(self._buffer) > 4096:
-                del self._buffer[:-1024]
-            frame, sticks = parse_frames(self._buffer)
-            if frame is not None:
-                self._channels, self._last_frame_at, self._good = frame, now, self._name
-            if sticks is not None:
-                self._sticks = sticks
+            self._got(*self._line.take(data, self._last_frame_at is None, now), now)
+        if self._quiet_since is not None and now - self._quiet_since > FIRST_FRAME_S:
+            self._look_beside(now, stood)
+            if self._line is None:
+                return []
         if self._last_frame_at is None:
-            if now - self._opened_at > FIRST_FRAME_S:
-                seen, name = bytes(self._seen_bytes), self._name
-                if not seen:
-                    self._wrong("silent", name)
-                    self._close("silent")  # the radio's USB-VCP is not «LUA» / the script is off: soon again
+            if self._over(self._line, now):
+                quiet = self._quiet_since is not None and self._line.name == self._good
+                skip = self._no_frames(self._line)
+                if quiet and len(self._line.seen) < SEEN:  # a stray byte or two is not another device
+                    # Our radio, still plugged in: never left alone, it may send again at any moment. Opened anew now
+                    # and then, the USB line may have died with the port still there (a gamepad is read by this thread
+                    # too: not more often than any silent port).
+                    if now - self._line.opened_at > SILENT_SKIP_S:
+                        self._close()
+                        self._reopen = True
                 else:
-                    self._wrong("crsf" if looks_like_crsf(seen) else "foreign", name)
-                    self._close("foreign")  # not our radio (a flight controller?): leave it alone
+                    if quiet:
+                        self._quiet_since = None  # it sends other data now: a port like any other
+                    self._close(skip)
             return []
         if now - self._last_frame_at > STALE_S:
             if now - self._resumed_at > STALE_S:
                 self._close()
-                self._reopen = True
+                self._reopen, self._quiet_since = True, now
             return []
-        self._results.pop(self._name, None)
-        self._note("ok", self._name)
+        self._results.pop(self._line.name, None)
+        self._note("ok", self._line.name)
         return [
             {
                 "vendorId": VENDOR_ID,
