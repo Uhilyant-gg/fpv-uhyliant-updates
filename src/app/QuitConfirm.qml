@@ -16,7 +16,7 @@ Popup {
         radius: 14
         border.color: theme.lineStrong
     }
-    readonly property bool armed: t.armed === true && t.connected === true
+    readonly property bool armed: telemetryRuntime.fields.armed === true && telemetryRuntime.fields.connected === true
     // This station's radio steers a drone that is not known to be on the ground: leaving ends that (camera_agent).
     readonly property string warning: w.mayBeArmed() && typeof cameraAgent !== "undefined" && cameraAgent !== null ? (cameraAgent.leaveWarning || "") : ""
     ColumnLayout {
