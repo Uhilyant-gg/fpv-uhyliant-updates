@@ -37,19 +37,19 @@ WAYS = ("judge", "no judge")
 _canvas = {}
 
 
-def canvas(seed):
-    """The ground at the frame's own size, softened as a camera's picture is."""
-    if seed not in _canvas:
-        a = np.repeat(np.repeat(_ground(seed=seed)[380:820, 300:900], K, 0), K, 1).astype(np.float32)
+def canvas(seed, k=K):
+    """The ground at the frame's own size (`k` of its pixels a working pixel), softened as a camera's picture is."""
+    if (seed, k) not in _canvas:
+        a = np.repeat(np.repeat(_ground(seed=seed)[380:820, 300:900], k, 0), k, 1).astype(np.float32)
         p = np.pad(a, 1, mode="edge")
-        _canvas[seed] = (p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:] + 4 * a) / 8
-    return _canvas[seed]
+        _canvas[seed, k] = (p[:-2, 1:-1] + p[2:, 1:-1] + p[1:-1, :-2] + p[1:-1, 2:] + 4 * a) / 8
+    return _canvas[seed, k]
 
 
-def paint(frame, x, y, size, tone):
+def paint(frame, x, y, size, tone, k=K):
     """A square thing with a darker middle, `size` working px, at (x, y) working px."""
-    ys = (np.arange(frame.shape[0]) + 0.5) / K
-    xs = (np.arange(frame.shape[1]) + 0.5) / K
+    ys = (np.arange(frame.shape[0]) + 0.5) / k
+    xs = (np.arange(frame.shape[1]) + 0.5) / k
     for part, shade in ((size / 2, tone), (size / 5, tone - 70)):
         iy, ix = np.flatnonzero(abs(ys - y) <= part), np.flatnonzero(abs(xs - x) <= part)
         if not len(iy) or not len(ix):

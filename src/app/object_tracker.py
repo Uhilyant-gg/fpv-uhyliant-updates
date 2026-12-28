@@ -123,12 +123,9 @@ TURN_MOST = 0.15  # … (rad, and the same part of its size: more than that betw
 TURN_SHIFT = 2.0  # … with a shift of the picture's middle of at most this many samples more
 TURN_DONE = 0.1  # … (a step that moves no sample by this much is the last)
 MOVES_FIT_EVERY = 2  # … both fits on every this many-th sample each way (the ground is big: a part of it says the same)
-_SHIFT_COST = np.array(
-    [
-        [1.0 + 0.01 * (abs(x) + abs(y)) for x in range(-MOVES_FIT, MOVES_FIT + 1)]
-        for y in range(-MOVES_FIT, MOVES_FIT + 1)
-    ]
-)  # (of two shifts that fit alike, the smaller)
+_SHIFT_COST = [
+    [1.0 + 0.01 * (abs(x) + abs(y)) for x in range(-MOVES_FIT, MOVES_FIT + 1)] for y in range(-MOVES_FIT, MOVES_FIT + 1)
+]  # (of two shifts that fit alike, the smaller. A plain list: the station starts without numpy too, zone_tracker.np)
 EDGE = 0.2  # part of the frame from its edge: an object last seen there and gone on outwards is «за кадром»
 
 
@@ -408,7 +405,7 @@ class Moves:
         )
         cost = np.abs(tries[1:-1, 1:-1] - part)
         cost *= keep
-        cost = cost.reshape(2 * f + 1, 2 * f + 1, -1).sum(2) * _SHIFT_COST
+        cost = cost.reshape(2 * f + 1, 2 * f + 1, -1).sum(2) * np.asarray(_SHIFT_COST)
         sy, sx = divmod(int(np.argmin(cost)), 2 * f + 1)
         sy, sx = sy - f, sx - f
         cy, cx = (h - 1) / 2, (w - 1) / 2
@@ -685,6 +682,8 @@ class ObjectTracker:
         self.k = float(k)
         self._over = (self._over[0] * ratio, self._over[1] * tall)
         self._way = [(x * ratio, y * tall, m) for x, y, m in self._way]
+        self._put = (self._put[0] * ratio, self._put[1] * tall)
+        self._held_at = (self._held_at[0] * ratio, self._held_at[1] * tall)
         # (the judge's places on the ground are in its samples, which grow with the frame: only the way goes along)
 
     def _search(self, img, cx, cy, radius, step=None, near=True, moved=None):
