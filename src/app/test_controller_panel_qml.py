@@ -19,8 +19,10 @@ from controller_actions import ControllerActions
 
 class Radio:
     frame = [1500, 1500, 1000, 1500]
+    name = None  # which radio it is: a joystick cannot say
     def poll(self):
-        return [{"vendorId": 0x1209, "productId": 0x4F54, "name": "EdgeTX Radio", "channels": list(self.frame)}]
+        return [{"vendorId": 0x1209, "productId": 0x4F54, "name": "EdgeTX Radio", "channels": list(self.frame),
+                 "radio": self.name}]
 
 app = QGuiApplication(sys.argv)
 radio = Radio()
@@ -92,6 +94,11 @@ find("controllerInstructions").clicked.emit()
 assert asked == [1]
 assert panel.findChild(QObject, "configureController").property("visible")
 assert text("swapChannel") == "не призначено"
+find("assignSwap").clicked.emit(); app.processEvents()
+assert text("swapChannel") == "не призначено" and "який це пульт" in text("swapMessage"), "nothing to keep it for"
+radio.name = "tx16s 00000000000000aa"
+actions.poll(); app.processEvents()
+assert not find("swapMessage").property("visible"), text("swapMessage")
 find("assignSwap").clicked.emit()
 app.processEvents()
 assert text("swapChannel") == "слухаю…" and text("controllerActionPos_swap") == "Перемкніть тумблер, яким міняти потоки…"
@@ -202,15 +209,15 @@ class ScriptRadio(ControllerActions):
     frame = [1500, 1500, 1000, 1500, 1000, 1500, 1000, 1000] + [1500] * 8  # K7 up (EdgeTX: up = low)
     def _channels(self):
         self._controller, self._unit, self._via = "radio", "us", "script"
-        self._raw_sticks = [1500, 1500, 1000, 1500]
+        self._raw_sticks, self._said = [1500, 1500, 1000, 1500], "tx16s 00000000000000aa"
         return list(self.frame)
 
 app = QGuiApplication(sys.argv)
 folder = Path(tempfile.mkdtemp())
 (folder / "a.json").write_text(
-    '{"actions": {"rec": {"channel": 6, "low": 1000, "high": 2000}, "pip": {"channel": 6, "low": 1000, "high": 2000},'
+    '{"last": "tx16s 00000000000000aa", "radios": {"tx16s 00000000000000aa": {"actions": {"rec": {"channel": 6, "low": 1000, "high": 2000}, "pip": {"channel": 6, "low": 1000, "high": 2000},'
     ' "swap": {"channel": 4, "low": 1000, "high": 2000}, "zoom": {"channel": 7, "low": 1000, "high": 2000},'
-    ' "target": {"channel": 9, "low": 1000, "high": 2000}}}',
+    ' "target": {"channel": 9, "low": 1000, "high": 2000}}}}}',
     encoding="utf-8",
 )
 runtime = ControllerRuntime(ControllerOnboarding(Nothing(), JsonControllerProfileStore(folder / "c.json")), interval_ms=60000)

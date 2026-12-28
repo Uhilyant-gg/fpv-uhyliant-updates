@@ -21,6 +21,11 @@ Actions (Main.qml does them):
 The flight controller's own ARM and flight-mode switches (fc_switches, read from it) are never taken: «Призначити» refuses
 them and an action already on one is taken off once, with a line saying so (owner 2026-12-10, «Пульт» item 2). One switch
 on two actions is shown with a one-click fix; «Призначити» on a switch another action has offers to move it (item 8).
+
+The actions and the stick order belong to the radio they were made on (bench 2026-12-28: channel 9 of a new radio started the
+action of the old one): the file keeps them by the name our script gives (controller_serial.radio_name). Another radio has its
+own or none; one that does not say who it is (an older script, a joystick) starts nothing, and «Пульт» says why. What was
+saved before that has no radio and is dropped.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import flight_recorder
 from controller_discovery import discover_controllers
+from controller_serial import radio_name
 from json_store import read_json, write_json_atomic
 
 
@@ -50,6 +56,8 @@ ZOOM_SPAN = 7  # the knob's 0…1 is the main video's zoom 1…8× (Main.qml: 1 
 KNOB_WAKE = 0.05
 # «Призначити» listens until a switch moves or the pilot presses «Скасувати» (owner 2026-12-15 on the drone: 10 s were
 # too short when someone else holds the radio; maximum automation).
+NAME_WAIT_S = 0.5  # the script says which radio it is with every frame: not said this long = it does not say it
+MAX_RADIOS = 16  # so many radios' actions are kept; the one not seen for the longest goes first
 STABLE_SAMPLES = 2  # a new position counts after it holds for this many samples
 
 ACTIONS = (
@@ -274,8 +282,11 @@ class ControllerActions(QObject):
         self._path = Path(path)
         self._clock = clock or time.monotonic
         self._sticks = sticks or (lambda controller_id: {})
-        self._config = self._load()
-        self._order = StickOrder(self._load_sticks())
+        self._radios, self._radio, self._dropped = self._load()  # radio → its record; the last one; old actions
+        self._config, self._order = self._record()  # of self._radio, "" = the radio is not known: nothing acts
+        self._said = None  # which radio the last look saw
+        self._mine = False  # the radio read now has said that it is self._radio
+        self._silent_since = None  # a radio gives channels since then and does not say which one it is
         self._raw_sticks = None  # the four sticks from our newer script (None: an older script or a joystick)
         self._stick_trail = collections.deque()  # (when, the four sticks) of the last seconds (stick_axes)
         self._active = False
@@ -313,12 +324,27 @@ class ControllerActions(QObject):
 
     # -- storage ----------------------------------------------------------------
     def _load(self):
+        """→ (radio → {actions, sticks}, the radio used last, actions were saved without a radio)."""
         data = read_json(self._path)
         if not isinstance(data, dict):
-            return {}
-        found = dict(data.get("actions") or {}) if isinstance(data.get("actions"), dict) else {}
-        if "swap" in data:  # the file before the «Пульт» panel had only the swap switch
-            found.setdefault("swap", data["swap"])
+            return {}, "", False
+        found = data.get("radios")
+        if not isinstance(found, dict):
+            return {}, "", bool(data.get("actions") or data.get("swap"))
+        radios = {}
+        for name, record in found.items():
+            if radio_name(name) and isinstance(record, dict):
+                sticks = record.get("sticks")
+                radios[name] = {
+                    "actions": self._load_actions(record.get("actions")),
+                    "sticks": sticks if isinstance(sticks, dict) else {},
+                }
+        last = radio_name(data.get("last"))
+        return radios, last if last in radios else "", False
+
+    @staticmethod
+    def _load_actions(found) -> dict:
+        found = found if isinstance(found, dict) else {}
         out = {}
         for key, entry in found.items():
             try:
@@ -329,13 +355,70 @@ class ControllerActions(QObject):
                 continue
         return out
 
-    def _load_sticks(self) -> dict:
-        data = read_json(self._path)
-        found = data.get("sticks") if isinstance(data, dict) else None
-        return found if isinstance(found, dict) else {}
+    def _record(self):
+        record = self._radios.get(self._radio) or {}
+        return dict(record.get("actions") or {}), StickOrder(record.get("sticks"))
 
     def _save(self):
-        write_json_atomic(self._path, {"actions": self._config, "sticks": self._order.mapping})
+        if not self._radio:
+            return  # nobody's: kept nowhere
+        self._radios.pop(self._radio, None)  # the last one used stands last
+        self._radios[self._radio] = {"actions": self._config, "sticks": self._order.mapping}
+        while len(self._radios) > MAX_RADIOS:
+            del self._radios[next(iter(self._radios))]
+        write_json_atomic(self._path, {"last": self._radio, "radios": self._radios})
+
+    # -- which radio it is ------------------------------------------------------------
+    def _note_radio(self, seen):
+        """After every look: the actions of the radio that is read now, none while it has not said which one it is."""
+        self._mine = False
+        if not seen:
+            self._silent_since = None
+            return
+        if self._said:
+            self._silent_since = None
+            if self._said != self._radio:
+                self._take_radio(self._said)
+            self._mine = True
+            return
+        now = self._clock()
+        if self._silent_since is None:
+            self._silent_since = now
+        if self._radio and (self._via != "script" or now - self._silent_since >= NAME_WAIT_S):
+            self._take_radio("")
+        elif self._unknown() and self._learning is not None:
+            self.learn(self._learning["key"])  # begun before the radio came: refused, with the reason
+
+    def _take_radio(self, name):
+        self._radio = name
+        self._config, self._order = self._record()
+        self._last, self._pending, self._resting, self._offer = {}, {}, {}, None
+        self._set_target_pos(None)
+        self._message = ""
+        if self._learning is not None and (self._learning["lows"] is not None or not name):
+            self._learning = None  # begun on another radio
+            self._sync_timer()
+        if name:
+            self._save()
+            if self._dropped:
+                self._dropped = False
+                self._message = "Дії, призначені раніше, прибрано: станція не записувала, на якому пульті їх призначено. Призначте їх ще раз."
+        self._drop_fc_switches()
+        self.changed.emit()
+        self.channelsChanged.emit()
+
+    def _unknown(self) -> str:
+        """Why nothing acts: the radio that is read now does not say which one it is ("" = it does, or none is read)."""
+        if self._radio or self._silent_since is None:
+            return ""
+        if self._via != "script":
+            return "Дії станції не працюють: пульт підключено як джойстик, і станція не знає, який це пульт. Поставте наш скрипт."
+        if self._clock() - self._silent_since < NAME_WAIT_S:
+            return ""
+        return (
+            "Дії станції не працюють: станція не знає, який це пульт. Відкрийте «Як налаштувати пульт» і підключіть його "
+            "як флешку, станція оновить скрипт сама."
+        )
 
     # -- the radio ----------------------------------------------------------------
     def _channels(self):
@@ -344,9 +427,9 @@ class ControllerActions(QObject):
             if controller.get("connected") and controller.get("channels"):
                 self._controller = controller.get("id")
                 self._unit, self._via = controller.get("unit", "raw"), controller.get("via", "joystick")
-                self._raw_sticks = controller.get("sticks")
+                self._raw_sticks, self._said = controller.get("sticks"), controller.get("radio")
                 return controller["channels"]
-        self._controller = None
+        self._controller = self._said = None
         return None
 
     def throttleChannel(self) -> int | None:
@@ -431,7 +514,13 @@ class ControllerActions(QObject):
         if fc == self._fc:
             return
         self._fc = fc
-        taken = []
+        self._drop_fc_switches()
+        self.changed.emit()
+        self.channelsChanged.emit()
+
+    def _drop_fc_switches(self):
+        """An action of this radio on a switch that is the controller's own ARM / modes is taken off, said once."""
+        fc, taken = self._fc or {}, []
         for key in KEYS:
             entry = self._config.get(key)
             if entry and fc.get(entry["channel"], {}).get("block"):
@@ -446,8 +535,6 @@ class ControllerActions(QObject):
             )
             self._message = said[0].upper() + said[1:] + ". Призначте інший тумблер."
             flight_recorder.event("remote-unassigned", self._message)
-        self.changed.emit()
-        self.channelsChanged.emit()
 
     @Property(str, notify=changed)
     def flightMode(self):
@@ -551,7 +638,7 @@ class ControllerActions(QObject):
     def switchHoldsCapture(self):
         """The radio's capture switch stands in the middle («захват») and the radio is heard: a target the camera still
         holds at flight start / a reconnect is the switch's, kept and shown (camera_zone reconcile)."""
-        if "target" not in self._config or self._target_pos != 1:
+        if not self._mine or "target" not in self._config or self._target_pos != 1:
             return False
         age = self.channelsAge()
         return age is not None and age <= RADIO_GONE_S
@@ -690,8 +777,9 @@ class ControllerActions(QObject):
 
     @Property(bool, notify=channelsChanged)
     def sticksKnown(self):
-        """False while our script is an older one (it sends no sticks): the panel asks to write the new one."""
-        return self._via != "script" or self._raw_sticks is not None
+        """False while our script is an older one (it sends no sticks or not which radio it is): the panel asks to write
+        the new one."""
+        return self._via != "script" or (self._raw_sticks is not None and not self._unknown())
 
     @Property(bool, notify=changed)
     def learning(self):
@@ -699,7 +787,7 @@ class ControllerActions(QObject):
 
     @Property(str, notify=changed)
     def message(self):
-        return self._message
+        return self._message or self._unknown()
 
     @Slot(str, result=str)
     def textFor(self, key):
@@ -796,6 +884,11 @@ class ControllerActions(QObject):
     def learn(self, key):
         if key not in KEYS:
             return
+        if self._unknown():  # no radio to keep it for
+            self._learning, self._offer, self._message = None, None, ""
+            self._sync_timer()
+            self.changed.emit()
+            return
         self._learning = {"key": key, "started": self._clock(), "lows": None, "highs": None, "samples": 0}
         self._offer = None
         self._message = ""
@@ -829,9 +922,10 @@ class ControllerActions(QObject):
         self._note_frame(channels)
         values = [float(v) for v in channels] if channels is not None else []
         self._fresh_at = self._clock() if channels is not None else None
+        self._note_radio(channels is not None)
         self._live = (values, self._fresh_at) if channels is not None and self._via == "script" else None
         if channels is not None and self._via == "script" and self._raw_sticks is not None:
-            if self._order.feed(values, self._raw_sticks):
+            if (self._mine or not self._radio) and self._order.feed(values, self._raw_sticks):
                 self._save()
                 self.channelsChanged.emit()
         self._note_sticks(channels is not None)
@@ -848,7 +942,7 @@ class ControllerActions(QObject):
         if self._learning is not None:
             self._learn(channels)
             return
-        if not self._active or channels is None:
+        if not self._active or not self._mine:
             return
         for key, entry in self._config.items():
             if entry["channel"] < len(values):
@@ -935,7 +1029,7 @@ class ControllerActions(QObject):
     def _learn(self, channels):
         learn = self._learning
         key = learn["key"]
-        if channels is None:
+        if channels is None or not self._mine:
             return
         values = [float(v) for v in channels]
         if learn["lows"] is None or len(learn["lows"]) != len(values):

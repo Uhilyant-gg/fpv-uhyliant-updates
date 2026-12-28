@@ -81,9 +81,10 @@ def test_sticks_frame_from_the_newer_script():
         return tag + body + bytes([sum(body) % 256])
 
     buffer = bytearray(frame(b"UP", [0, 1024, -1024, 0]) + frame(b"US", [512, 0, -1024, 0]))
-    channels, sticks = parse_frames(buffer)
+    channels, sticks, name = parse_frames(buffer)
     assert channels == [1500, 2012, 988, 1500]
     assert sticks == [0.5, 0.0, -1.0, 0.0]
+    assert name is None, "this script does not say which radio it is"
 
 
 # -- where the radio is lost (owner 2.1.31: «пульт підключений, станція його не бачить») ----------------------------

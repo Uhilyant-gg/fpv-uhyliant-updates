@@ -45,7 +45,10 @@ def test_the_script_goes_onto_the_radio_by_itself(tmp_path, script):
     setup.scan()
     assert (card / "SCRIPTS" / "FUNCTIONS" / "uhpult.lua").read_text(encoding="utf-8") == "return {}"
     assert setup.installed and "Скрипт записано" in setup.message
-    assert [p.name for p in (card / TARGET).parent.iterdir()] == ["uhpult.lua"], "nothing else is left there"
+    assert [p.name for p in (card / TARGET).parent.iterdir()] == [
+        "uhpult.id",
+        "uhpult.lua",
+    ], "nothing else is left there"
 
 
 def test_no_radio_no_script(script):
@@ -184,7 +187,7 @@ def test_the_bytes_are_flushed_to_the_card_before_success(tmp_path, script, monk
     monkeypatch.setattr(radio_setup.os, "fsync", lambda fd: (order.append("flush"), real_sync(fd)))
     monkeypatch.setattr(radio_setup.os, "replace", lambda a, b: (order.append("name"), real_replace(a, b)))
     install(card, script)
-    assert order[:2] == ["flush", "name"]
+    assert order[:3] == ["flush", "flush", "name"], "the radio's number, the script, then its name"
 
 
 def test_drives_that_cannot_be_listed_change_nothing(tmp_path, script):
@@ -655,3 +658,29 @@ def test_the_station_quits_while_the_settings_are_copied(app, radio, monkeypatch
 
 def test_a_test_never_sees_a_real_drive():
     assert radio_setup.drives() == []
+
+
+# -- the radio's own number (controller_actions keeps the switches by it) --
+
+
+def test_every_radio_gets_a_number_of_its_own_and_keeps_it(tmp_path, script):
+    from radio_setup import NUMBER, installed
+
+    cards = [make_card(tmp_path / name) for name in ("one", "two")]
+    for card in cards:
+        install(card, script)
+    first, second = [(card / NUMBER).read_text(encoding="ascii") for card in cards]
+    assert first != second and len(first) == 16 and int(first, 16) >= 0
+    script.write_text("return {1}", encoding="utf-8")
+    install(cards[0], script)
+    assert (cards[0] / NUMBER).read_text(encoding="ascii") == first, "a new script, the same radio"
+    (cards[0] / NUMBER).write_text("half", encoding="ascii")
+    assert not installed(cards[0], script), "a broken one is written anew by the next look"
+    install(cards[0], script)
+    assert installed(cards[0], script) and (cards[0] / NUMBER).read_text(encoding="ascii") not in (first, "half")
+
+
+def test_the_script_sends_the_number_from_where_the_station_puts_it():
+    from radio_setup import NUMBER, SCRIPT
+
+    assert f'"/{NUMBER.as_posix()}"' in SCRIPT.read_text(encoding="utf-8")

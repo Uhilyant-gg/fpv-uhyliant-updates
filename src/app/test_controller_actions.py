@@ -1,4 +1,13 @@
+import json
+
 from controller_actions import ControllerActions, pick_moved_channel, position
+
+RADIO = "tx16s 00000000000000aa"  # which radio it is: the actions are kept by it (test_radio_own_actions)
+
+
+def saved(path, **actions):
+    """The station's file with this radio's actions."""
+    path.write_text(json.dumps({"last": RADIO, "radios": {RADIO: {"actions": actions}}}), encoding="utf-8")
 
 
 class Source:
@@ -12,6 +21,7 @@ class Source:
                 "vendorId": 0x1209,
                 "productId": 0x4F54,
                 "serial": "A1",
+                "radio": RADIO,
                 "channels": list(self.channels),
             }
         ]
@@ -101,10 +111,12 @@ def flip(actions, source, channel, values):
         actions.poll()
 
 
-def test_old_file_with_only_the_swap_switch_is_kept(tmp_path):
+def test_old_file_with_only_the_swap_switch_is_dropped(tmp_path):
+    """It does not say on which radio (bench 2026-12-28, fault H)."""
     (tmp_path / "actions.json").write_text('{"swap": {"channel": 2, "low": -1, "high": 1}}', encoding="utf-8")
     actions = ControllerActions(Source(), tmp_path / "actions.json")
-    assert actions.swapText == "канал 3" and actions.textFor("ircut") == "не призначено"
+    actions.poll()
+    assert actions.swapText == "не призначено" and "Призначте" in actions.message
 
 
 def test_a_stick_channel_is_refused(tmp_path):
@@ -179,6 +191,7 @@ def test_a_flight_starts_at_1x_with_the_zoom_knob_resting(tmp_path):
     values = []
     actions.actionValue.connect(lambda key, v: values.append((key, round(v, 2))))
     source.channels = [0.0, 0.0, 0.0, 1500.0, 1500.0]
+    actions.poll()
     actions._config = {
         "zoom": {"channel": 3, "low": 1462.0, "high": 2012.0},
         "rec": {"channel": 4, "low": 988.0, "high": 2012.0},
@@ -281,6 +294,7 @@ def test_script_sticks_teach_the_channel_order(tmp_path):
                     "sticks": [v, 0.0, -1.0, 0.0],
                     "unit": "us",
                     "via": "script",
+                    "radio": RADIO,
                 }
             ]
 
@@ -331,7 +345,7 @@ def test_a_switch_found_to_be_arm_is_taken_off_once(tmp_path, monkeypatch):
 
     noted = []
     monkeypatch.setattr(flight_recorder, "event", lambda kind, text, **kw: noted.append(kind))
-    (tmp_path / "a.json").write_text('{"actions": {"rec": {"channel": 4, "low": -1, "high": 1}}}', encoding="utf-8")
+    saved(tmp_path / "a.json", rec={"channel": 4, "low": -1, "high": 1})
     actions = ControllerActions(five_channel_source(), tmp_path / "a.json", clock=Clock())
     actions.noteFcTelemetry(ARM_ON_5)
     assert actions.textFor("rec") == "не призначено"
@@ -353,10 +367,8 @@ def test_a_non_arm_fc_function_is_allowed_with_a_note(tmp_path):
 
 
 def test_two_actions_on_one_switch_warned_and_fixed(tmp_path):
-    (tmp_path / "a.json").write_text(
-        '{"actions": {"swap": {"channel": 2, "low": -1, "high": 1}, "rec": {"channel": 2, "low": -1, "high": 1}}}',
-        encoding="utf-8",
-    )
+    on_3 = {"channel": 2, "low": -1, "high": 1}
+    saved(tmp_path / "a.json", swap=on_3, rec=on_3)
     actions = ControllerActions(Source(), tmp_path / "a.json", clock=Clock())
     assert actions.conflicts == [{"channel": 2, "keys": ["swap", "rec"], "names": ["Поміняти потоки місцями", "Запис"]}]
     actions.fixConflict(2)
@@ -573,9 +585,7 @@ def test_target_switch_learnt_down_to_middle_still_has_three_positions(tmp_path)
     assert switch_travel("target", -1.0, 0.0) == (-1.0, 1.0)
     assert switch_travel("target", 0, 32767.5) == (0, 65535)
     assert switch_travel("zoom", 1462, 2012) == (1462, 2012), "a knob keeps what it was shown"
-    (tmp_path / "a.json").write_text(
-        '{"actions": {"target": {"channel": 2, "low": 988, "high": 1500}}}', encoding="utf-8"
-    )
+    saved(tmp_path / "a.json", target={"channel": 2, "low": 988, "high": 1500})
     source, clock = Source(), Clock()
     source.channels = [1500.0, 1500.0, 2012.0, 1500.0]
     actions = ControllerActions(source, tmp_path / "a.json", clock=clock)

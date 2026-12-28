@@ -78,6 +78,8 @@ def discover_controllers(source: Any, clock: Callable[[], float] | None = None) 
     The result is ``{"available": bool, "reasonCode": str, "controllers": [...]}``.
     A failing or missing source is ``available: False`` (unknown), never "no controller".
     """
+    from controller_serial import radio_name
+
     clock = clock or time.monotonic
     if source is None:
         return {"available": False, "reasonCode": "controller-source-unavailable", "controllers": []}
@@ -107,6 +109,8 @@ def discover_controllers(source: Any, clock: Callable[[], float] | None = None) 
             "via": "script" if raw.get("via") == "script" else "joystick",
             # Our newer script: the four sticks (ail, ele, thr, rud, −1…1) to learn which channel each drives.
             "sticks": _sticks(raw.get("sticks")),
+            # Which radio it is, said by the script (controller_serial.radio_name); None = not known.
+            "radio": radio_name(raw.get("radio")),
         }
         if key is None:
             unidentified.append({**entry, "id": None, "reasonCode": "controller-identity-unavailable"})

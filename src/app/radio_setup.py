@@ -16,6 +16,8 @@ from __future__ import annotations
 import _thread
 import os
 import queue
+import re
+import secrets
 import threading
 import time
 from dataclasses import dataclass
@@ -32,6 +34,7 @@ from thread_start import NO_THREAD
 
 SCRIPT = Path(__file__).resolve().parent / "radio" / "uhpult.lua"
 TARGET = Path("SCRIPTS") / "FUNCTIONS" / "uhpult.lua"
+NUMBER = TARGET.with_suffix(".id")  # the radio's own number: the switch actions are kept by it (controller_actions)
 LOOK_S = 2.0  # the pause between two looks: a failed write is tried again this soon too
 TICK_MS = 100  # how often the screen's thread asks whether a look is done, only while one is wanted
 TRIES = 5  # a card that refuses this many writes in a row is left alone until it is plugged in again
@@ -71,12 +74,23 @@ def _write_through(path: Path, data: bytes) -> None:
         os.fsync(out.fileno())
 
 
+def number(root: Path) -> str:
+    """The radio's own number on its card, "" = none or a broken one."""
+    try:
+        text = (root / NUMBER).read_bytes()[:64].decode("ascii", "replace")
+    except FileNotFoundError:
+        return ""
+    return text if re.fullmatch(r"[0-9a-f]{16}", text) else ""
+
+
 def install(root: Path, script: Path = SCRIPT) -> Path:
     """Write the script and read it back; OSError when it is not there as it should be. The old script stays whole until
     the new one is: a cable pulled in the middle never leaves half a script on the radio."""
     target = root / TARGET
     data = script.read_bytes()
     target.parent.mkdir(parents=True, exist_ok=True)
+    if not number(root):  # before the script, which reads it; one that is there stays for good
+        _write_through(root / NUMBER, secrets.token_hex(8).encode("ascii"))
     fresh = target.with_suffix(".new")
     try:
         _write_through(fresh, data)
@@ -101,7 +115,7 @@ def install(root: Path, script: Path = SCRIPT) -> Path:
 
 def installed(root: Path, script: Path = SCRIPT) -> bool:
     try:
-        return (root / TARGET).read_bytes() == script.read_bytes()
+        return (root / TARGET).read_bytes() == script.read_bytes() and number(root) != ""
     except OSError:
         return False
 

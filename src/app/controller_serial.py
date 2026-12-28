@@ -3,7 +3,8 @@
 The radio (EdgeTX, e.g. TX16S) runs ``radio/uhpult.lua``: it sends every output channel as the radio itself
 computes it, so the station sees channel N exactly as the radio has it (a three-position switch = three
 values). Frame: b"UP", count, count × int16 LE (−1024…1024 = ±100 %), the sum of the bytes after "UP".
-The value in µs is the radio's own: 1500 + v / 2.
+The value in µs is the radio's own: 1500 + v / 2. A newer script also says which radio it is ("UI", RADIO_NAME): USB cannot
+tell, most EdgeTX radios give the same serial number (00000000001B).
 
 The port is the radio's USB-VCP (STM32 0483:5740). A flight controller on USB has the same id: a port that
 sends no frame in 2 s is closed and left alone for a while. Nothing is ever written to the port.
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import _thread
 import logging
+import re
 import threading
 import time
 from typing import Any
@@ -35,6 +37,8 @@ VENDOR_ID = 0x0483
 PRODUCT_ID = 0x5740
 NAME = "Пульт EdgeTX (скрипт)"
 MAX_COUNT = 32
+MAX_NAME = 48  # bytes of a "UI" frame's text
+RADIO_NAME = re.compile(r"[!-~]{1,24} [0-9a-f]{16}")  # the model and the number radio_setup wrote on its card
 SEEN = 512  # so many first bytes of a port without our frames are kept: what it sends instead
 FIRST_FRAME_S = 2.0
 AGAIN_S = 0.5  # the same, for a port known to send other data, looked at again by an open window
@@ -180,29 +184,39 @@ def us(value: int) -> float:
     return 1500 + value / 2
 
 
-def parse_frames(buffer: bytearray) -> tuple[list[float] | None, list[float] | None]:
-    """Take every whole frame out of ``buffer`` (changed in place): the last good channels in µs ("UP") and the
-    last good sticks −1…1 in the order ail, ele, thr, rud ("US", newer scripts only)."""
-    latest, sticks = None, None
+def radio_name(value) -> str | None:
+    """Which radio it is, as our script says it («pocket 0123456789abcdef»); None = anything else."""
+    return value if isinstance(value, str) and RADIO_NAME.fullmatch(value) else None
+
+
+def parse_frames(buffer: bytearray) -> tuple[list[float] | None, list[float] | None, str | None]:
+    """Take every whole frame out of ``buffer`` (changed in place): the last good channels in µs ("UP"), the last good
+    sticks −1…1 in the order ail, ele, thr, rud ("US", newer scripts only) and which radio it is ("UI", newer still)."""
+    latest, sticks, name = None, None, None
     while True:
-        found = [i for i in (buffer.find(b"UP"), buffer.find(b"US")) if i >= 0]
+        found = [i for i in (buffer.find(b"UP"), buffer.find(b"US"), buffer.find(b"UI")) if i >= 0]
         if not found:
             del buffer[: max(0, len(buffer) - 1)]
-            return latest, sticks
+            return latest, sticks, name
         start = min(found)
         del buffer[:start]
         if len(buffer) < 3:
-            return latest, sticks
+            return latest, sticks, name
         tag, count = bytes(buffer[:2]), buffer[2]
-        if not 0 < count <= MAX_COUNT or (tag == b"US" and count != 4):
+        text = tag == b"UI"
+        if not 0 < count <= (MAX_NAME if text else MAX_COUNT) or (tag == b"US" and count != 4):
             del buffer[:2]
             continue
-        size = 3 + 2 * count + 1
+        size = 3 + (count if text else 2 * count) + 1
         if len(buffer) < size:
-            return latest, sticks
+            return latest, sticks, name
         body = buffer[2 : size - 1]
         if sum(body) % 256 != buffer[size - 1]:
             del buffer[:2]
+            continue
+        if text:
+            name = radio_name(bytes(buffer[3 : size - 1]).decode("ascii", "replace")) or name
+            del buffer[:size]
             continue
         raw = []
         for i in range(count):
@@ -308,7 +322,7 @@ class _Line:
         if not self.stood:
             return data
         self.stood = False
-        frame, _sticks = self.take(data, True, now)
+        frame, _sticks, _name = self.take(data, True, now)
         self.buffer.clear()
         if frame is not None:
             self.__init__(self.port, self.name, now)  # as if it had been opened just now
@@ -316,7 +330,7 @@ class _Line:
         return b""
 
     def take(self, data, first, now):
-        """→ (channels, sticks) of the last whole frames, each None without one."""
+        """→ (channels, sticks, which radio) of the last whole frames, each None without one."""
         if first and data and len(self.seen) < SEEN:
             self.seen += data[: SEEN - len(self.seen)]
             self.seen_at = now if self.seen_at is None else self.seen_at
@@ -344,6 +358,7 @@ class RadioSerialSource:
         self._last_frame_at = None
         self._channels = None
         self._sticks = None  # ail, ele, thr, rud −1…1 from a newer script, else None
+        self._name = None  # which radio is on this open port (radio_name); None = it has not said
         self._skip = {}  # port → (when it was let go, "silent" or "foreign")
         self._next_scan = 0.0
         self._good = ""  # the port that gave our frames last: tried first after a pause
@@ -436,7 +451,7 @@ class RadioSerialSource:
     def _close(self, skip=""):
         if self._line is not None:
             self._shut(self._line, skip)
-        self._line, self._channels, self._last_frame_at, self._sticks = None, None, None, None
+        self._line, self._channels, self._last_frame_at, self._sticks, self._name = None, None, None, None, None
 
     def _drop_beside(self):
         if self._beside is not None:
@@ -521,22 +536,24 @@ class RadioSerialSource:
         except Exception:  # noqa: BLE001 - unplugged
             self._drop_beside()
             return
-        frame, sticks = line.take(data, True, now)
+        frame, sticks, name = line.take(data, True, now)
         if frame is not None:
             self._close()
             self._line, self._beside = line, None
-            self._got(frame, sticks, now)
+            self._got(frame, sticks, name, now)
         elif self._over(line, now):
             self._beside = None
             self._shut(line, self._no_frames(line))
 
-    def _got(self, frame, sticks, now):
+    def _got(self, frame, sticks, name, now):
         if frame is not None:
             self._channels, self._last_frame_at, self._good = frame, now, self._line.name
             self._quiet_since = None
             self._drop_beside()
         if sticks is not None:
             self._sticks = sticks
+        if name is not None:
+            self._name = name
 
     def poll(self) -> list[dict[str, Any]]:
         now = self._clock()
@@ -603,6 +620,7 @@ class RadioSerialSource:
                 "name": NAME,
                 "channels": list(self._channels),
                 "sticks": list(self._sticks) if self._sticks is not None else None,
+                "radio": self._name,
                 "unit": "us",
                 "via": "script",
                 "frameAt": self._last_frame_at,  # the radio's last frame (this source's clock): how old they are

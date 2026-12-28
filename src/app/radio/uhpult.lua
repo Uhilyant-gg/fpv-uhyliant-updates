@@ -4,8 +4,11 @@
 -- Frame: "UP", count, count x int16 little-endian (the channel's output, -1024..1024 = 100%), sum of bytes.
 -- Then "US", 4, the four sticks as they are (ail, ele, thr, rud; same int16 and sum): the station learns from
 -- them which channel each stick drives, whatever the radio's channel order (owner, 2026-12-08: RETA radios).
+-- First of all "UI", its length, text, sum: the radio's model and the number the station wrote beside this script. The
+-- switch actions are kept by it, so they never act on another radio. No number, no "UI".
 local COUNT = 32
 local STICKS = { "ail", "ele", "thr", "rud" }
+local NUMBER = "/SCRIPTS/FUNCTIONS/uhpult.id"
 
 local function frame(tag, values)
   local parts = { tag, string.char(#values) }
@@ -23,6 +26,23 @@ local function frame(tag, values)
   return table.concat(parts)
 end
 
+local function name()
+  local file = io and io.open(NUMBER, "r")
+  if not file then return "" end
+  local number = io.read(file, 16)
+  io.close(file)
+  if type(number) ~= "string" or #number ~= 16 then return "" end
+  local _, model = getVersion()
+  local text = string.lower(string.sub(tostring(model), 1, 24)) .. " " .. number
+  local sum = #text
+  for i = 1, #text do
+    sum = sum + string.byte(text, i)
+  end
+  return "UI" .. string.char(#text) .. text .. string.char(sum % 256)
+end
+
+local NAME = name()
+
 local function run()
   local out = {}
   for i = 0, COUNT - 1 do
@@ -32,7 +52,7 @@ local function run()
   for i = 1, #STICKS do
     sticks[i] = getValue(STICKS[i]) or 0
   end
-  serialWrite(frame("UP", out) .. frame("US", sticks))
+  serialWrite(NAME .. frame("UP", out) .. frame("US", sticks))
 end
 
 return { run = run }
