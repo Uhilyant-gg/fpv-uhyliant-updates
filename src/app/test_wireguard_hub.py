@@ -1638,6 +1638,32 @@ def test_only_a_list_that_was_read_is_made_plain_and_none_is_ever_deleted(tmp_pa
     assert peers.read_text() == text.splitlines(keepends=True)[0]
 
 
+def test_a_list_left_by_a_station_closed_too_early_is_made_plain_at_the_next_start(tmp_path, monkeypatch):
+    backend, peers, task = windows_hub(tmp_path)
+    text = LISTS_2154[0][0]
+    assert backend.apply(text)[0]
+    whole = peers.read_bytes()  # and the station is closed before its minute is over
+    waiting = []
+    env = {"ProgramFiles": str(tmp_path / "pf"), "ProgramData": str(tmp_path / "data")}
+    again = wh.WindowsHub(env=env, later=waiting.append)
+    again.tidy()
+    assert waiting == [], "a hub this station cannot use is never touched"
+    monkeypatch.setattr(again, "installed", lambda: True)
+    station = wh.WireGuardHub(
+        peers_path=tmp_path / "p.json", backend=again, run_async=False, timer=True, platform="win32"
+    )
+    station.deleteLater()
+    assert peers.read_bytes() == whole and len(waiting) == 1, "not at once: a run may be on its way"
+    waiting.pop()()
+    assert peers.read_text() == text.splitlines(keepends=True)[0]
+    # A list the task has not answered for (the PC was switched off meanwhile) may still be read: left whole.
+    peers.write_bytes(whole + b"id 00\n")
+    again.tidy()
+    peers.unlink()
+    again.tidy()
+    assert waiting == [] and not peers.exists()
+
+
 @pytest.mark.parametrize("code, sent", [(0, True), (19, False)])
 def test_a_member_set_up_again_gets_its_place_back_also_while_the_server_is_off(tmp_path, code, sent):
     """The setup starts a bare hub (no list on the disk): the member's own cameras would wait for the server's PC.
