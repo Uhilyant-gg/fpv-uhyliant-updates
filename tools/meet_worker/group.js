@@ -167,7 +167,7 @@ export function newCode() {
 
 export function normCode(code) {
   const plain = String(code || "").toUpperCase().replace(/[^0-9A-Z]/g, "");
-  const body = plain.startsWith("UH") ? plain.slice(2) : plain;
+  const body = plain.length === 14 && plain.startsWith("UH") ? plain.slice(2) : plain; // (a code's own first letters may be UH)
   return /^[2-9A-HJ-NP-Z]{12}$/.test(body) ? "UH-" + body.slice(0, 4) + "-" + body.slice(4, 8) + "-" + body.slice(8) : "";
 }
 

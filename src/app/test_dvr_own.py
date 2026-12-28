@@ -402,28 +402,76 @@ def test_the_composed_flight_screen_is_recorded_too(make, tmp_path):
     assert np.abs(made.astype(int) - (200, 40, 40)).max() <= 12, made
 
 
-def test_the_thermal_file_is_whole_after_a_crash_too(tmp_path):
-    """The camera's own H.265 as it came, through the real writer: the file is read while it is still being written."""
-    from camera_thermal import ThermalRecorder
-
+def feed_thermal(recorder, clock):
+    """75 pictures of a real H.265 stream; ``clock(number)``: (came at, the camera's own time), seconds."""
     encoder = av.CodecContext.create("libx265", "w")
     encoder.width, encoder.height, encoder.pix_fmt = 256, 192, "yuv420p"
     encoder.time_base, encoder.framerate = own_encoder.US, 25
     encoder.options = {"preset": "ultrafast", "x265-params": "bframes=0:keyint=25:repeat-headers=1:log-level=none"}
-    recorder, seq = ThermalRecorder(tmp_path / "a_thermal.mp4"), 0
-    packets = []
+    packets, seq = [], 0
     for number in range(75):
         frame = av.VideoFrame.from_ndarray(np.full((288, 256), 60 + number, np.uint8), format="yuv420p")
         frame.pts = number * 40_000
         packets += encoder.encode(frame)
     packets += encoder.encode(None)
     for number, packet in enumerate(packets):
+        at, own = clock(number)
         nals = [n.strip(b"\0") for n in bytes(packet).replace(b"\0\0\0\1", b"\0\0\1").split(b"\0\0\1") if n]
         for index, nal in enumerate(nals):
             marker = 0x80 if index == len(nals) - 1 else 0
-            head = bytes([0x80, marker | 99]) + seq.to_bytes(2, "big") + (number * 3600).to_bytes(4, "big") + bytes(4)
-            recorder.feed(head + nal)
+            head = (
+                bytes([0x80, marker | 99]) + seq.to_bytes(2, "big") + round(own * 90000).to_bytes(4, "big") + bytes(4)
+            )
+            recorder.feed(head + nal, at)
             seq += 1
+
+
+@pytest.mark.parametrize("away_min", (45, 9 * 60))
+@pytest.mark.parametrize("first", (1, 25), ids=("came late", "was away"))
+def test_a_very_long_gap_does_not_ruin_the_rest_of_the_thermal_file(tmp_path, first, away_min):
+    """Review of PR 1020: a picture's length must fit in 31 bits of the track's clock. Longer, and every later picture
+    stood one tick after the one before: the rest of the file was a flash."""
+    from camera_thermal import GAP_MAX_S, ThermalRecorder
+
+    recorder = ThermalRecorder(tmp_path / "c_thermal.mp4", zero=lambda: 50.0)
+    away = away_min * 60
+    feed_thermal(recorder, lambda n: (50 + n * 0.04 + (away if n >= first else 0), 20 + n * 0.04))
+    assert until(lambda: recorder.frames == 75)
+    time.sleep(0.3)
+    cut = tmp_path / "cut.mp4"
+    cut.write_bytes((tmp_path / "c_thermal.mp4").read_bytes())
+    recorder.stop(wait_s=5)
+    shown = min(away, GAP_MAX_S)  # longer than the file can say: the gap is shorter, the pictures go on evenly
+    assert dvr_join.join(cut).ok
+    for path, least in ((tmp_path / "c_thermal.mp4", 75), (cut, 55)):
+        _, times = numbers(path)
+        assert recorder.error == "" and len(times) >= least
+        for number, us in enumerate(times):
+            assert abs(us / 1e6 - number * 0.04 - (shown if number >= first else 0)) < 0.05, (path.name, number, us)
+
+
+def test_the_thermal_file_keeps_the_time_the_camera_was_away(tmp_path):
+    """Trial 2.1.54-rc1: 126 s without the camera were missing from its file. Through the real writer."""
+    from camera_thermal import ThermalRecorder
+
+    recorder = ThermalRecorder(tmp_path / "b_thermal.mp4", zero=lambda: 49.0)
+    away = 126  # after 25 pictures the camera starts again, its clock with it
+    feed_thermal(
+        recorder, lambda n: (50 + n * 0.04, 900 + n * 0.04) if n < 25 else (50 + away + n * 0.04, 20 + n * 0.04)
+    )
+    recorder.stop(wait_s=5)
+    _, times = numbers(tmp_path / "b_thermal.mp4")
+    assert recorder.error == "" and len(times) == 75
+    for number, us in enumerate(times[1:], 1):
+        assert abs(us / 1e6 - (1 + number * 0.04 + (away if number >= 25 else 0))) < 0.01, (number, us)
+
+
+def test_the_thermal_file_is_whole_after_a_crash_too(tmp_path):
+    """The camera's own H.265 as it came, through the real writer: the file is read while it is still being written."""
+    from camera_thermal import ThermalRecorder
+
+    recorder = ThermalRecorder(tmp_path / "a_thermal.mp4")
+    feed_thermal(recorder, lambda n: (50 + n * 0.04, n * 0.04))
     path = tmp_path / "a_thermal.mp4"
     assert until(lambda: path.exists() and path.stat().st_size > 0 and recorder.frames == 75)
     time.sleep(0.3)

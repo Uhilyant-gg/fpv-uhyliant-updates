@@ -106,3 +106,73 @@ print('ok')
         timeout=90,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+WHEEL = r"""
+hw.setProperty('height', 500); hw.setProperty('cameraOpen', True)
+import time
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QWheelEvent
+scroll = find('hardwareScroll'); flick = scroll.property('contentItem')
+def spin(seconds):
+    until = time.time() + seconds
+    while time.time() < until: app.processEvents(); time.sleep(0.005)
+def wheel(notch):
+    at = QPointF(150, 300)
+    event = QWheelEvent(at, QPointF(win.mapToGlobal(QPoint(150, 300))), QPoint(0, 0), QPoint(0, notch), Qt.NoButton,
+                        Qt.NoModifier, Qt.NoScrollPhase, False)
+    event.setTimestamp(int(time.monotonic() * 1000))  # without it Qt takes every notch but the first for a repeated one
+    app.sendEvent(win, event)
+def refresh(n):  # a hot camera has one line more: the height of the content changes
+    hw.setProperty('telemetry', dict(tele, batteryVoltage=48.2 - n * 0.01, cellVoltage=4.02 - n * 0.001))
+    emit('cameraFeatures', features={'health': {'videoService': True, 'tempC': 70 + n % 2 * 20, 'cpuBusy': 50 + n}, 'usb': {}}, healthText='чип %d' % n)
+spin(0.5)
+track, heights = [], {scroll.property('maxY')}
+flick.contentYChanged.connect(lambda: track.append(flick.property('contentY')))
+scroll.maxYChanged.connect(lambda: heights.add(scroll.property('maxY')))
+n = whole = 0
+for notch in (-120, 120):
+    for _ in range(5 if notch < 0 else 4):
+        start = flick.property('contentY'); track.clear()
+        wheel(notch); spin(0.06); n += 1; refresh(n); spin(0.5)
+        end = scroll.property('maxY')
+        steps = [b - a for a, b in zip(track, track[1:])]
+        back = [s for s in steps if s * notch > 0.5]
+        # At the end of the content a shorter content moves the window with it: no jump.
+        assert track and (not back or notch < 0 and abs(track[-1] - end) < 1), ('jumped back', n, notch, track, end)
+        assert max(track) <= max(heights | {end}) + 0.5, ('past the end', track, heights)
+        # …and the notch is not lost: every one goes the same way, unless the end is nearer.
+        far = max(abs(y - start) for y in track)
+        whole = whole or far
+        assert far > whole - 2 or notch < 0 and any(abs(track[-1] - h) < 1 for h in heights), ('cut short', n, notch, start, track, whole)
+assert len(heights) > 1, 'the height never changed: this test proves nothing'
+# To the very end, and it stays there.
+for _ in range(8): wheel(-120); spin(0.05)
+spin(0.5)
+assert abs(flick.property('contentY') - scroll.property('maxY')) < 1
+assert abs(scroll.property('keptY') - scroll.property('maxY')) < 1, scroll.property('keptY')
+print('ok')
+"""
+
+
+def test_the_mouse_wheel_is_not_put_back_by_a_refresh():
+    """Trial 2.1.54-rc1: with «Камера» unfolded the wheel jumped back (the scroll bar did not): a refresh in the middle
+    of the wheel's glide restored the position of a moment before."""
+    script = (
+        base.SCRIPT[: base.SCRIPT.index("bar = load(")]
+        + panel.SCRIPT_TAIL[: panel.SCRIPT_TAIL.index("# The verdict")]
+        + WHEEL
+    )
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", PYTHONIOENCODING="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-"],
+        input=script,
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=90,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout
