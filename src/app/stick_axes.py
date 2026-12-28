@@ -15,7 +15,7 @@ The controller's answer is new only every 3.5 s over MSP (msp_runtime.POLL_LIVE)
    channel of the frames sent moved with it: that is the channel this stick drives;
 2. the answer is one of those frames (rc_readback's match), and in it that channel stood clearly away from the other
    three: the place of its value is the axis the stick moves.
-Two such answers about one stick, with different values and none between them that fits nothing, are a
+Two such answers about one stick, between which the controller's channel moved and none between them that fits nothing, are a
 verdict: one chance match says nothing. The stick seen on its own axis takes it back.
 """
 
@@ -118,9 +118,8 @@ class StickAxes:
 
     def reset(self):
         self.wrong: dict[str, str] = {}
-        self._found: dict[
-            str, tuple[int, float, int]
-        ] = {}  # stick → (the wrong place, when first seen there, its value)
+        # stick → (the wrong place, when first seen there, its value then, has the controller's channel moved since)
+        self._found: dict[str, tuple[int, float, int, bool]] = {}
         self._answer_at = None  # when the last answer judged came
 
     def note(self, now: float, trail, frames, read, came, axes: dict[int, str], protocol: str = "") -> bool:
@@ -138,6 +137,12 @@ class StickAxes:
             # A late or a foreign answer. Among such ones some fit by chance: what they said counts for nothing.
             self._found = {n: f for n, f in self._found.items() if n in self.wrong}
             return False
+        # A controller that holds its last channels answers too, and one swept stick passes any value: only a channel that
+        # moved there since the first proof makes a second one. A stick back in its middle is enough.
+        self._found = {
+            n: (p, t, v, moved or abs(int(read[p]) - v) > 2 * TOLERANCE_US)
+            for n, (p, t, v, moved) in self._found.items()
+        }
         sticks = [(now - a, s) for a, s in trail or [] if s and len(s) == len(STICKS)]
         moved = lone_stick(_between(sticks, came - LAG_S - EDGE_S, came))
         channel = driven_channel(sent) if moved is not None else None
@@ -152,17 +157,16 @@ class StickAxes:
         own = axis == stick or (not axis and stick not in axes.values())
         # Its own axis (or one of ArduPilot's three whose places are not known, on a channel that is not the yaw): the
         # order was put right. And whoever was seen in this place before is not there now.
-        gone = [n for n, (p, _t, _v) in self._found.items() if (own and n == stick) or (p == place and n != stick)]
+        gone = [n for n, (p, *_rest) in self._found.items() if (own and n == stick) or (p == place and n != stick)]
         for name in gone:
             self._found.pop(name)
             self.wrong.pop(name, None)
         if not own:
             first = self._found.get(stick)
             if first is None or first[0] != place or (stick not in self.wrong and came - first[1] > FORGET_S):
-                self._found[stick] = (place, came, value)
+                self._found[stick] = (place, came, value, False)
                 self.wrong.pop(stick, None)
-            elif came - first[1] >= SURE_S and abs(value - first[2]) > 2 * TOLERANCE_US:
-                # The channel itself moved between the two: a controller that holds its last channels proves nothing.
+            elif came - first[1] >= SURE_S and first[3]:
                 self.wrong[stick] = axis
         return self.wrong != before
 

@@ -114,6 +114,46 @@ def test_reverse_small_travel_and_crsf_change_nothing(protocol, scale, noise):
     assert bad.judge.words() == "крен і тангаж переплутані"
 
 
+def steps(k, levels, hold=1.0):
+    """The stick goes to each level, there in 0.15 s, and stays; the throttle low, the others at rest."""
+
+    def move(t):
+        n, part = int(t / hold), (t % hold) / 0.15
+        a, b = levels[(n - 1) % len(levels)], levels[n % len(levels)]
+        return tuple((a + (b - a) * min(1.0, part)) if i == k else REST[i] for i in range(4))
+
+    return move
+
+
+@pytest.mark.parametrize("scale, protocol", [(500, "MSP"), (500, "CRSF"), (-500, "MSP")])
+@pytest.mark.parametrize("levels", [(1.0, -1.0), (0.0, 1.0), (0.0, 1.0, 0.0, -1.0)])
+def test_a_swap_is_named_when_the_sticks_are_pushed_to_their_stops(levels, scale, protocol):
+    """The natural way to check a radio: the same value every time, answers only every 3.5 s."""
+    named = 0
+    for seed in range(20):
+        right = Bench(scale=scale, protocol=protocol, seed=seed)
+        bad = Bench(order("рискання", "тангаж", "газ", "крен"), scale=scale, protocol=protocol, seed=seed)
+        for bench in (right, bad):
+            bench.next_ask = 0.17 * seed
+            for k in (0, 3) * 5:
+                bench.play(6, steps(k, levels))
+        assert set(right.told) == {""}
+        assert all(w in ("", "крен і рискання переплутані") or w.startswith("стік «") for w in bad.told)
+        named += any(bad.told)
+    assert named >= 16
+
+
+def test_a_swap_with_very_small_travel_is_named():
+    named = 0
+    for seed in range(20):
+        bench = Bench(order("рискання", "тангаж", "газ", "крен"), scale=100, protocol="CRSF", seed=seed)
+        bench.next_ask = 0.17 * seed
+        for name in ("крен", "рискання") * 5:
+            bench.one(name, seconds=6)
+        named += any(bench.told)
+    assert named >= 14
+
+
 def test_putting_the_order_right_takes_the_warning_away():
     bench = Bench(order("рискання", "тангаж", "газ", "крен"))
     bench.one("крен"), bench.one("рискання")

@@ -8,7 +8,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   on its own axis takes it back. Betaflight / INAV: MSP_RC is always roll, pitch, yaw, throttle. ArduPilot: only the yaw (RCMAP_YAW); roll, pitch and
   throttle need three more parameters in the agent's list (`MAV_PARAMS`, firmware). Anything else, CRSF alone, a joystick or an old script: nothing is said.
   LIMITS: over MSP the station gets new channels only every 3.5 s, so it is found surely only when each stick is moved for about 6 s with the others
-  still (simulated: half of the time in 18 s, at most 54 s); quick checks of 1.5 s per stick may miss it. «Nothing said» is not «checked and right».
+  still (simulated: half of the time in 18 s, at most 54 s; quick flicks or a «slow» set on the radio may stay unnamed); quick checks of 1.5 s per stick may miss it. «Nothing said» is not «checked and right».
 - THE DEAF CRSF RECEIVER (trial 2.1.54-rc1, 2026-12-26, 10:04:38–10:26:56: no command heard, healed by itself). CAUSE, in Betaflight itself:
   `crsfDataReceive()` (`rx/crsf.c`; read in 4.2.11, 4.3.2, 4.4.3, 4.5.1, 4.5.2, 4.5.4, 2025.12.5; fixed in its `master`) knows a new frame by the time
   since the last one's first byte, in SIGNED 32-bit µs. Noise whose length byte is 0 or 1, then a line silent for over 35.8 min (2^31 µs): the time
