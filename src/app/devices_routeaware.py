@@ -37,9 +37,10 @@ def _safe_private_host(value):
 
 
 def _seen(identity, found):
-    """The MAC the search saw for this camera goes with its record (devices keeps the camera's own list)."""
-    mac = (found or {}).get("mac", "")
-    return dict(identity, seenMac=mac) if mac else identity
+    """The MAC the search saw for this camera goes with its record (devices keeps the camera's own list), and its chip:
+    a hint only, for whose camera it is (camera_home)."""
+    seen = {"seenMac": (found or {}).get("mac", ""), "seenChip": (found or {}).get("chip", "")}
+    return dict(identity, **{k: v for k, v in seen.items() if v})
 
 
 class DiscoveryWorker(QThread):
@@ -293,7 +294,10 @@ class RouteAwareDevices(LegacyDevices):
         existing = self._saved_for(item)
         self._follow(existing, item)
         if existing and item.get("ours") and item.get("cameraId") == existing.get("id"):
-            return ""  # our camera, known by its id: only its address follows (its record is the station's)
+            # Our camera, known by its id: only its address follows (its record is the station's), and the hint a record
+            # of an earlier version does not have yet.
+            self.note_seen_chip(existing["id"], item.get("chip", ""))
+            return ""
         # An archived camera (a lost one too) is never changed by a search: it stays as the archive says.
         if (
             readiness["stageable"]
@@ -496,7 +500,7 @@ class RouteAwareDevices(LegacyDevices):
         self._manual_result = candidate
         if not self._added(did):
             # «Додавання камери» (owner, 2026-12-05): the window takes it from here (QML opens it for this id).
-            self._set_manual("found", "Знайдено нову камеру")
+            self._set_manual("found", "Камеру знайдено")
             return did
         if assessed["state"] == "ready":
             self._set_manual("added", "✓ Камеру додано на головний екран")

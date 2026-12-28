@@ -1001,6 +1001,19 @@ class WindowsHub:
         except OSError:
             pass  # held by an antivirus for a moment: the next list goes the same way
 
+    def tidy(self):
+        """At the station's start: the list a station closed within that minute (or of a version before it) left there.
+        Only one the task has answered for, so has read; any other is left alone."""
+        try:
+            if not self.installed():
+                return
+            data = (self._request / "peers.txt").read_bytes()
+            answer = (self._answers / "state.txt").read_text(encoding="ascii", errors="ignore")
+        except OSError:
+            return  # no list, or closed for a moment: the next start or list does it
+        if answer.strip().endswith(" " + hashlib.sha256(data).hexdigest()):
+            self._later(lambda: self._make_plain(data))
+
     def setup(self, msi, run=None, renew=False) -> int:
         """One elevated step (Windows asks once): installs WireGuard (msi, may be None) and the hub. ``renew``: a key
         that cannot be relied on (result 18) may be made anew."""
@@ -1293,6 +1306,8 @@ class WireGuardHub(QObject):
         self._direct_timer.setInterval(LOST_LOOK_MS)
         self._direct_timer.timeout.connect(self.directTick)
         if timer:
+            if hasattr(self._backend, "tidy"):
+                self._backend.tidy()
             self._timer.start()
             QTimer.singleShot(5000, self.checkReach)
             self._beat_timer.start()

@@ -41,6 +41,19 @@ class Devices(QObject):
     def onboardingReadiness(self, host):
         return {"ready": host != "192.168.1.50", "stageable": False, "reason": ""}
 
+class Home(QObject):
+    # camera_home.CameraHome: the found camera is the group's, the one behind a password is this account's.
+    changed = Signal()
+    revision = Property(int, lambda self: 1, notify=changed)
+    @Slot("QVariant", result="QVariantMap")
+    def place(self, camera):
+        camera = camera.toVariant() if hasattr(camera, "toVariant") else camera
+        if camera["host"] == FOUND["host"]:
+            return {"mine": False, "title": "Знайдено камеру групи", "why": "…",
+                    "text": "Камера пілота Грім вже у вашій групі «Альфа». Перепрошивати її не треба."}
+        return {"mine": True, "title": "Знайдено вашу камеру", "why": "…",
+                "text": "Ця камера вже у вашій групі «Бета». Перепрошивати її не треба."}
+
 app = QGuiApplication(sys.argv)
 devices = Devices()
 v = QQuickView(); v.setResizeMode(QQuickView.SizeRootObjectToView)
@@ -79,6 +92,21 @@ assert "Вказати IP вручну" in shown and "Прошити через 
 shot = os.environ.get("DEVICES_PANEL_SHOT")
 if shot:
     v.grabWindow().save(shot)
+# A camera that is already somebody's (owner's two PCs, 2026-12-28): where it belongs, never «нова» or a reflash.
+home = Home()
+v2 = QQuickView(); v2.setResizeMode(QQuickView.SizeRootObjectToView)
+v2.rootContext().setContextProperty("devicesModel", devices)
+v2.rootContext().setContextProperty("cameraHome", home)
+v2.setSource(QUrl.fromLocalFile(str(Path("DevicesPanel.qml").resolve())))
+v2.setColor("#121a23"); v2.resize(900, 640); v2.show()
+for _ in range(8): app.processEvents()
+shown = texts(v2.rootObject())
+assert "Знайдено камеру групи · Камера · 852560" in shown and "Знайдено вашу камеру" in shown, shown
+assert any("«Альфа»" in t for t in shown) and any("«Бета»" in t for t in shown), shown
+assert not any("нову камеру" in t or "Нова камера OpenIPC" in t or "перепрошиє" in t for t in shown), shown
+assert len(find(v2.rootObject(), "foundCameraAdd")) == 1, "the same one button"
+if shot:
+    v2.grabWindow().save(shot.replace(".png", "-home.png"))
 print("ok")
 """
 
