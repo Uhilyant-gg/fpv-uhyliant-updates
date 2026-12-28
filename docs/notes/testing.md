@@ -266,8 +266,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     інтернет працює», quality chart, outages list (12 entries), power chart, sky map + «Скинути», «− N° +» steps 1°
     and «Визначати автоматично» returns to auto. «Обладнання»: yellow (Starlink self-test + radio as «+1»), «ПК: пульт не
     підключено» amber. «Вийти» → «Підсумок польоту» shown (10 хв 38 с, 0 с, 10/8 к/с, 18 мс, «Були збої» = 0.5 s dish).
-  - FC (failsafe.py, read only, 15 s): not armed, flags RXLOSS THROTTLE ARMSWITCH, ARM channel max still 1675 (stuck
-    from the last radio session; the FC itself blocks arming).
+  - FC (failsafe.py, read only, 15 s): not armed, flags RXLOSS THROTTLE ARMSWITCH, ARM channel max still 1675 (no radio
+    frame since the FC started: see «Channel 5» of 2.1.25 below; the FC itself blocks arming).
   - Live remote test NOT done: no wired ISP at the owner's place for now (owner 2026-12-15 «поки немає дротового інтернету»).
 - Audit package 2 (2026-12-15), only on the drone: heat easing thresholds (warm the camera on the ground, see the OSD
   line and the bitrate drop, then cool); SSH still reachable over the cable and the tunnel after DHCP/tunnel changes
@@ -288,8 +288,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     nothing is written, AGENT.new removed. Firmware-side option (not done): S00uhfc drops an overlay uhagent before the
     scanner starts. One-time per camera updated from ≤2.1.24.
   - After the restart: firstframe=15 s (was 33 s after the 2.1.24 update boot).
-  - Channel 5 «stuck at 1675»: NOT a fault. With the radio on, the FC sees ch5 = 989 (off) / 2012 (on); 1675 was
-    Betaflight's held value while no radio frames came (RXLOSS). Nothing for the owner to change.
+  - Channel 5 «stuck at 1675»: NOT a fault. With the radio on, the FC sees ch5 = 989 (off) / 2012 (on); 1675 is
+    Betaflight's own start value for a switch (one step of 25 µs below the ARM range from 1700): no radio frame came since it
+    started. Not a held value, not a stuck switch. Nothing for the owner to change.
   - Control over IP (5-min MSP_RC record, failsafe.py, read-only): all 4 sticks 989…2012; ARM switch 989→2012 at 79.9 s,
     FC armed 0.1 s later, disarmed 1.8 s after; ch6/7/9/10 three positions; no RXLOSS at any time. FC switches read:
     K5 = ARM, K6 = ANGLE. Radio dropped once for ~1 min (station: «Пульт не видно», COM19 present; came back by itself
@@ -549,5 +550,9 @@ FOUND:
 - Windows of the test mode at 13:01 vanished once by themselves; not repeated in three tries, perhaps a person's mouse.
 A separate audit of the radio connection (code only): `radio-audit.md` in the notes folder of the sessions; its worst find: swapped sticks are not noticed,
 because `rc_readback` accepts the four sticks in any order.
+
+Swapped sticks are told now (`stick_axes.py`, `control-fc.md`); only simulated. ON THE REAL RADIO, disarmed, no propellers, to check: the right order, each stick
+moved for 6 s alone, then two together = no line; roll and yaw swapped on a COPY of the model, each moved for 6–10 s = «крен і рискання переплутані»; the right
+model again, roll moved = the line goes.
 
 STILL NOT CHECKED: A (after a camera update) only at the next update of the camera; a PC whose memory runs out; two PCs; Starlink and any remote link.

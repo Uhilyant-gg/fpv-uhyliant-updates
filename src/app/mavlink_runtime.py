@@ -161,7 +161,14 @@ class MavlinkWorker(QThread):
         self._vehicle = None
         self._vehicle_since = 0.0
         self._switch_params = {}
-        for field in ("fcSwitches", "fcSwitchesKnown", "armingRudder", "rudderArm", *BATTERY_PARAMS.values()):
+        for field in (
+            "fcSwitches",
+            "fcSwitchesKnown",
+            "armingRudder",
+            "rudderArm",
+            "fcYawChannel",
+            *BATTERY_PARAMS.values(),
+        ):
             self._data.pop(field, None)
 
     def stop(self):
@@ -227,6 +234,7 @@ class MavlinkWorker(QThread):
         out["fcFailsafe"] = fc_failsafe.mavlink_failsafe(self._data.get("autopilotType"), self._switch_params)
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")
+        out["rcChannelsAt"] = self._field_seen.get("rcChannels")
         out["connected"] = connected
         out["heartbeat"] = connected
         out["ages"] = ages
@@ -339,6 +347,8 @@ class MavlinkWorker(QThread):
                 )
                 if name == "ARMING_RUDDER":
                     self._emit(armingRudder=int(value))
+                if name == "RCMAP_YAW":
+                    self._emit(fcYawChannel=int(value) - 1 if 1 <= value <= 16 else None)
                 self._emit(rudderArm=ardupilot_rudder(self._switch_params))
             if name in fc_failsafe.PARAMS and value is not None and math.isfinite(value):
                 self._switch_params[name] = int(value)

@@ -29,6 +29,7 @@ WINDOW_S = 1.0  # a read-back is compared with what was sent this long before it
 MOVE_US = 60  # a channel moved this much between two matched read-backs: proof it is followed
 SURE_S = 2.0  # matched this long with the sticks still: taken
 FAIL_S = 4.0  # not one match for this long while sending: not taken
+KEEP_S = 2.5  # the frames remembered: WINDOW_S for the verdict here, the rest for stick_axes
 LOST_MATCH_S = 1.0  # no match this long: the matched state to move from is forgotten
 
 
@@ -81,8 +82,12 @@ class TakesJudge:
 
     def note_sent(self, now: float, channels) -> None:
         self._sent.append((now, list(channels)))
-        while self._sent and now - self._sent[0][0] > WINDOW_S:
+        while self._sent and now - self._sent[0][0] > KEEP_S:
             self._sent.popleft()
+
+    def frames(self) -> list:
+        """[(when, channels)] sent in the last KEEP_S seconds (stick_axes looks at them)."""
+        return list(self._sent)
 
     def note_read(self, now: float, read, protocol: str = "") -> bool | None:
         """One look at the flight controller's channels; returns the verdict."""

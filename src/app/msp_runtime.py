@@ -285,6 +285,7 @@ class MspRuntime(QObject):
                 'connected': True if fresh else (False if observed else None),
                 'armed': armed,
                 'armedAt': self._updated.get('armed'),
+                'rcChannelsAt': self._updated.get('rcChannels'),
                 'flightMode': None,
                 'health': 'ok' if fresh else ('stale' if observed else None),
                 'ages': {k: round(now - v, 3) for k, v in self._updated.items()},

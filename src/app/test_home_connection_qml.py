@@ -146,6 +146,10 @@ def single_shot(delay, callback):
         assert not one(window, 'cameraPrepareState').property('visible')
         assert fly.property('enabled')
         # Audit 2.1.48, A1: an added camera that refuses the station: the card offers a place for its password.
+        # Needing preparation, it is due for the station's own check, whose timer clears the answer set here when the
+        # runner is slow (windows run 52295046513): held back for this step.
+        assert not prep._busy
+        prep._busy = 'the test'
         prep._updates['c1'] = {'label': 'Uhiles'}; prep._driven.add('c1')  # it has to be prepared again…
         prep._states['c1'] = 'no-access'; prep.changed.emit()  # …and no password the station knows lets it in
         app.processEvents()
@@ -154,7 +158,7 @@ def single_shot(delay, callback):
         assert not line.property('truncated'), 'read whole on the card'
         assert line.property('asksPassword') is True and not fly.property('enabled')
         prep._updates.pop('c1'); prep._driven.discard('c1')
-        prep._states.pop('c1'); prep._settle('c1'); prep.changed.emit()
+        prep._states.pop('c1'); prep._settle('c1'); prep._busy = ''; prep.changed.emit()
         app.processEvents()
         assert not line.property('visible')
         assert one(window, 'connection-static').property('visible'), 'every kind is always shown'
