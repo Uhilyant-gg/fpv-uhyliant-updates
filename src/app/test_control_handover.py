@@ -3,6 +3,7 @@ is alive. The real agent (Linux, compiled here) and two real station objects aro
 
 import os
 import re
+import select
 import shlex
 import socket
 import struct
@@ -130,7 +131,10 @@ class Real:
 
     def status(self, key, control=False, hold_ms=None):
         self.sock.sendto(ca.build_status_request(self.next(key), 0, key, control=control, hold_ms=hold_ms), self.addr)
-        return ca.parse_status(self.sock.recv(4096), key)
+        end = time.monotonic() + ANSWER_S
+        while (st := ca.parse_status(self.sock.recv(4096), key)) is None:
+            assert time.monotonic() < end, "no answer signed with this key"  # another key's late answer is not it
+        return st
 
     def frame(self, key):
         self.sock.sendto(ca.build_frame(self.next(key), [1500] * 8, key), self.addr)
@@ -485,6 +489,7 @@ def test_a_reader_gets_the_flight_controllers_data_too(tmp_path, agent_binary):
         assert list(mine.values()) == [b"both"] and mine == theirs, "one piece, one number, to both stations"
         # The pilot's questions still go to the flight controller.
         agent.sock.sendto(ca.build_msp_ask(agent.next(PILOT_KEY), [110], PILOT_KEY), agent.addr)
+        select.select([master], [], [], ANSWER_S)  # the question may be late; what comes is read whole below
         assert read_all(master) == b"$M<\x00\x6e\x6e"
     finally:
         agent.close()
