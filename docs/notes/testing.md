@@ -642,6 +642,14 @@ CI, main red on 2026-12-28 (first full Windows run after #1008, #1012, #1014, #1
 station: Windows counts processor time in ticks of 15.6 ms, so 0.31 s of it can pass in 0.298 s. Repaired in #1017.
 FAILED ONCE by timing, cause not looked for; again = a real investigation: `test_the_station_that_quits_in_the_air_switches_the_real_agent_off[False]`,
 `test_closing_the_station_does_not_wait_for_a_long_join_the_next_start_does_it`.
+Main red at 8426d210 (run 52363643743): two `test_wireguard_hub.py::test_powershell_scripts_parse`, each PowerShell start over its 60 s; here the same call takes
+0.3 s, that whole shard was twice as slow as usual, and the next run was green with the same code. A slow runner, not the station.
+`test_group_worker.mjs:108` (403 for 200, run 52366419359): a real fault of the cloud, one group code in 1024 (its own first letters «UH», typed without the
+prefix); the station always sends the prefix. Repaired in #1028, works in the cloud from its next deployment.
+NOT EXPLAINED, FAILED ONCE (#1028, linux 2/3, run job 161982196401): 10 of the 17 tests of `test_agent_take.py`, mostly the first ones: the real agent, alive, gave no
+status answer within 0.5 s, for about 70 s of the run; #1028 does not touch the agent, five other runs of that hour were green. Tried here in Linux: 10 runs of 8
+of these tests on one processor with 0, 1, 4 and 10 busy loops beside: all passed, so a busy processor alone is not it. Nothing in the agent's main loop was found
+that waits so long (read once, not proven). Again = a real investigation, first with the agent's stderr and the time of its answer in the failure text.
 
 CURRENT SENSOR OF E3822A (flight records of 2026-12-22…28, read 2026-12-28): the reading is FALSE, on some days grossly. Motors off, medians by day: 2–3 A,
 7–8 A (12-22), 5 A and 12 A (12-23), 1,8–2,5 A (12-23 evening to 12-26), 13 A falling to 6,7 A within one flight (12-28).
