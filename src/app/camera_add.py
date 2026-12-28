@@ -196,7 +196,9 @@ class CameraAdd(QObject):
         log_path=None,
         times_path=None,
     ):
-        self.belongs = None  # main: a camera's record -> why it is not flashed here, '' = it may be (camera_home)
+        self.belongs = (
+            None  # main: a camera's record -> where it already is ({}: nowhere), camera_home.CameraHome.place
+        )
         super().__init__()
         # How long each step took before (DATA/camera-update-times.json): the bar's estimate (update_timing).
         self._times = update_timing.StepTimes(times_path)
@@ -226,6 +228,7 @@ class CameraAdd(QObject):
         self._failed_time = 0.0
         self._login_error = ""
         self._knows_not = False  # «Не знаю пароль»: the reset / adapter advice instead of the field
+        self._access = ""  # where a camera that refuses the password already is (camera_home)
         self._looked_at = -1e9
         self._flashed_at = 0.0
         self._refound = False
@@ -321,7 +324,7 @@ class CameraAdd(QObject):
             return TEXT["claim"]
         if self._phase == "reset":
             if not self._knows_not:
-                return TEXT["login"]
+                return f"{self._access} Або введіть її пароль." if self._access else TEXT["login"]
             return TEXT[self._claim_why if self._claim_why in ("reset", "reset-claim") else "reset"]
         after = self._after()
         if after:
@@ -583,6 +586,7 @@ class CameraAdd(QObject):
         self._claimed = self._copied = self._refound = self._relogin = False
         self._claim_host, self._claim_why = "", "claim"
         self._knows_not, self._login_error = False, ""
+        self._access = ""
         self._backup_folder = ""
         self._failed_at = self._reason = self._action = ""
         self._step_key = ""
@@ -639,13 +643,15 @@ class CameraAdd(QObject):
         self._set("confirm")
 
     def _theirs(self, item, state) -> str:
-        """The camera is the group's or in another server of the account, only this station has no access to it: where
-        it belongs is said, and neither flashing nor a reset is offered. A camera with no mark or other firmware works
-        with no station: flashing it stays possible."""
+        """The camera is the group's or in the account already and another station prepared it: where it belongs is said
+        and no flashing is offered. A camera with no mark or other firmware works with no station: flashing it stays
+        possible. One that refuses the password is asked for it (it may have been reset), with the same words."""
         code = (self._prepare.flashFor(self._id) or {}).get("code") if state == "needs-flash" else state
-        if code not in ("no-access", "foreign", "forged", "unsafe") or self._relogin or not callable(self.belongs):
+        if self._relogin or not callable(self.belongs):
             return ""
-        return str(self.belongs(item) or "")
+        place = self.belongs(item) or {}
+        self._access = str(place.get("access") or "") if code == "no-access" else ""
+        return str(place.get("why") or "") if code in ("foreign", "forged", "unsafe") else ""
 
     def _armed(self) -> bool:
         armed_now = getattr(self._prepare, "armed_now", None)

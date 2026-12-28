@@ -785,18 +785,35 @@ def test_camera_silent_at_the_first_look_is_looked_at_again_by_itself():
     assert prepare2.driven == ["c1"]
 
 
-@pytest.mark.parametrize("state,code", [("needs-flash", "foreign"), ("needs-flash", "no-access"), ("no-access", "")])
+@pytest.mark.parametrize(
+    "state,code", [("needs-flash", "foreign"), ("needs-flash", "forged"), ("needs-flash", "unsafe")]
+)
 def test_a_camera_of_the_group_is_never_offered_a_reflash(state, code):
     """2026-12-28: the second PC, with no access to the group's camera yet, offered to flash it."""
     add, devices, prepare, reflash, now = make()
-    add.belongs = lambda item: "Ця камера вже у вашій групі «Альфа»." if item["id"] == "c1" else ""
+    add.belongs = lambda item: {"why": "Ця камера вже у вашій групі «Альфа».", "access": "…"}
     prepare.code = code
     add.start("c1")
     prepare.say("c1", state)
     assert add.phase == "failed" and "«Альфа»" in add.text and reflash.started == []
 
 
-@pytest.mark.parametrize("code,where", [("none", "Ця камера вже у вашій групі."), ("foreign", "")])
+@pytest.mark.parametrize("state,code", [("no-access", ""), ("needs-flash", "no-access")])
+def test_a_group_camera_that_refuses_the_password_says_whose_it_is_and_still_takes_one(state, code):
+    """It may be the group's (access comes by itself) or have been reset by hand: never a dead end."""
+    add, devices, prepare, reflash, now = make()
+    add.belongs = lambda item: {"why": "…", "access": "Ця камера вже у вашій групі «Альфа»."}
+    prepare.code = code
+    add.start("c1")
+    prepare.say("c1", state)
+    assert add.phase == "reset" and add.asksLogin and "«Альфа»" in add.text and reflash.started == []
+    add.belongs = lambda item: {}
+    add.start("c1")
+    prepare.say("c1", state)
+    assert add.text == camera_add.TEXT["login"], "nobody's camera: as before"
+
+
+@pytest.mark.parametrize("code,where", [("none", {"why": "Ця камера вже у вашій групі."}), ("foreign", {})])
 def test_a_wiped_camera_or_one_of_nobody_can_still_be_flashed(code, where):
     add, devices, prepare, reflash, now = make()
     add.belongs = lambda item: where

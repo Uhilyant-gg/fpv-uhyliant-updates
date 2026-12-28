@@ -541,6 +541,13 @@ class CloudAccount(QObject):
             self._homes = None
             self.homesChanged.emit()
 
+    def keep_group(self, view):
+        """The open group as the cloud shows it to this station (the new cloud's list names only the own cameras)."""
+        homes = self.homes()
+        now = camera_home.learnt(homes, view or {}, self._account.activeId)
+        if now != homes:
+            self._keep_homes(now, False)
+
     def homes(self) -> dict:
         """``camera_home.summary`` of this account (asked for every found camera: the file is read once)."""
         person = self._account.personId

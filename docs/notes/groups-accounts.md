@@ -10,9 +10,12 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   `group/mine` of the new Worker names the account's own cameras by group and `cameras` = all keys of them; the old one says
   neither, there the station reads every group. A Worker that is not deployed yet therefore only costs one more request a group.
   WHERE A CAMERA BELONGS: `CameraHome.place` (context property `cameraHome`): «Пристрої» says «Знайдено камеру групи» or
-  «Знайдено вашу камеру» with the group's name, never «нова». `CameraAdd.belongs`: such a camera with no access, a foreign or a
-  forged mark is refused with the reason, no reflash is offered. Way out: delete the camera from the group. A camera with no
-  mark or another firmware may still be flashed, otherwise a reset camera could never return.
+  «Знайдено вашу камеру» with the group's name, never «нова». `CameraAdd.belongs`: such a camera with a foreign, forged or changed
+  mark is refused with the reason, no reflash is offered. Way out: delete it from the group, or the adapter. One that refuses the
+  password is asked for it (it may have been reset), with the same words. A camera with no mark or another firmware may still be
+  flashed. A group lists a camera by its CHIP: what the search heard is kept in the record as `seenChip`, a hint for this only
+  (`chip` stays what the camera itself told preparation). Other pilots' cameras of a group that is not open are known only
+  after this PC has opened that group once (`CloudRuntime.keep_group`): the new `mine` names the own ones only, on purpose.
 
 - JOIN OF A SECOND PC HUNG 15 MINUTES (2026-12-28, second PC with rc4; the repair is NOT checked on two real PCs): the trial
   station was started from a .cmd with a `ProgramData` of its own; the elevated setup and the SYSTEM task write to the folder

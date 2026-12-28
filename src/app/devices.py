@@ -440,6 +440,7 @@ class Devices(QObject):
             chip = normalize_chip(chip)
             if chip:
                 identity['chip'] = chip
+                identity.pop('seenChip', None)
             if prepared and isinstance(identity.get('prepared'), dict):
                 identity['prepared'] = dict(identity['prepared'], **prepared)
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
@@ -711,6 +712,10 @@ class Devices(QObject):
         did = ''
         identity = dict(identity)
         seen = normalize_mac(identity.pop('seenMac', ''))
+        # What a search heard proves nothing (no licence, no recognition by it): it only says whose camera it may be.
+        chip = normalize_chip(identity.pop('seenChip', ''))
+        if chip:
+            identity['seenChip'] = chip
         identity.pop('mac', None)
         identity.pop('macs', None)
         identity.pop('chip', None)  # only what the camera itself told preparation (note_camera_identity)
@@ -724,6 +729,10 @@ class Devices(QObject):
                 for key in self.STATION_KEYS:
                     if key in old:
                         identity[key] = old[key]
+                if old.get('chip'):
+                    identity.pop('seenChip', None)
+                elif not chip and old.get('seenChip') and (not seen or seen in (old.get('macs') or ())):
+                    identity['seenChip'] = old['seenChip']
                 # The MAC a search saw counts only until the camera itself told its own (camera_prepare).
                 if seen and not old.get('macs'):
                     identity['macs'] = [seen]

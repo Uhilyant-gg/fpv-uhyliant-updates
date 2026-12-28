@@ -37,9 +37,10 @@ def _safe_private_host(value):
 
 
 def _seen(identity, found):
-    """The MAC the search saw for this camera goes with its record (devices keeps the camera's own list)."""
-    mac = (found or {}).get("mac", "")
-    return dict(identity, seenMac=mac) if mac else identity
+    """The MAC the search saw for this camera goes with its record (devices keeps the camera's own list), and its chip:
+    a hint only, for whose camera it is (camera_home)."""
+    seen = {"seenMac": (found or {}).get("mac", ""), "seenChip": (found or {}).get("chip", "")}
+    return dict(identity, **{k: v for k, v in seen.items() if v})
 
 
 class DiscoveryWorker(QThread):

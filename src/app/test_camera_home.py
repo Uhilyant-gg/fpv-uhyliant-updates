@@ -3,10 +3,13 @@
 
 import cloud_api
 import pytest
-from camera_home import CameraHome, choose_server, match_groups, summary
+from camera_add import CameraAdd
+from camera_home import CameraHome, choose_server, group_cameras, learnt, match_groups, summary
 from cloud_groups import GroupClient
 from group_server import wg_node
 from licences import camera_hashes
+from test_camera_add import Prepare, Reflash
+from test_camera_identity import found, station  # noqa: F401 - fixture
 from test_cloud_runtime import EMAIL, PASSWORD, app, first_pc, pcs  # noqa: F401 - fixtures
 
 KEY = 'A' * 43 + '='
@@ -147,7 +150,7 @@ def test_which_server_is_opened():
     assert choose_server({}, None) == ''
 
 
-def test_a_server_and_its_group_are_matched_by_code_name_and_what_is_left():
+def test_a_server_and_its_group_are_matched_by_code_or_name_never_by_guess():
     servers = {
         'a': {'mode': 'member', 'name': 'Одна', 'code': CODES[0]},
         'b': {'mode': 'owner', 'name': 'Одна', 'code': CODES[1]},
@@ -155,8 +158,7 @@ def test_a_server_and_its_group_are_matched_by_code_name_and_what_is_left():
     by_code = match_groups(servers, [group('1', 'Одна', 0, CODES[1]), group('2', 'Одна', 0, CODES[0])])
     assert {k: g['id'] for k, g in by_code.items()} == {'a': '2', 'b': '1'}
     assert match_groups(servers, [group('1', 'Одна', 0), group('2', 'Одна', 0)]) == {}, 'nothing is guessed'
-    renamed = match_groups({'a': servers['a']}, [group('1', 'Інша назва', 0)])
-    assert renamed['a']['id'] == '1'
+    assert match_groups({'a': servers['a']}, [group('1', 'Інша', 0)]) == {}, 'maybe of a group the account has left'
 
 
 class Account:
@@ -184,7 +186,12 @@ def test_where_a_found_camera_belongs():
     account.activeId = 'a'
     view.update(me='1', name='Альфа', members=[{'id': '2', 'callsign': 'Грім'}], cameras=[{'id': chip, 'owner': '2'}])
     place = home.place(seen)
-    assert not place['mine'] and 'пілота Грім' in place['text'] and 'Доступ до неї' in place['why']
+    assert (
+        not place['mine']
+        and 'пілота Грім' in place['text']
+        and 'Доступ до неї' in place['access']
+        and 'через адаптер' in place['why']
+    )
     view['cameras'] = []
     assert home.place(seen) == {}, 'taken out of the group: it may be flashed'
     # on another local server of the account, never the open one
@@ -192,9 +199,33 @@ def test_where_a_found_camera_belongs():
     assert '«Поле»' in home.place(seen)['text']
     account.activeId = 's2'
     assert home.place(seen) == {}
-    # only the account is known to have it: said, but nothing is refused
     homes = {'owned': [mac]}
-    assert home.place(seen)['why'] == '' and 'у вашому акаунті' in home.place(seen)['text']
+    assert 'у вашому акаунті' in home.place(seen)['text'] and 'через адаптер' in home.place(seen)['why']
+
+
+@pytest.mark.parametrize('here', [True, False], ids=['the open group', 'another group'])
+def test_a_group_camera_added_from_the_search_is_never_flashed_over(station, here):  # noqa: F811
+    """The whole way with the real parts: the group knows a camera by its chip, and the saved record must too."""
+    account, homes = Account(), {}
+    view = {'id': 'g1', 'name': 'Альфа', 'me': '1', 'members': [], 'cameras': [{'id': camera_hashes(IN_GROUP)[0]}]}
+    homes['groups'] = [{'id': 'g1', 'name': 'Альфа', 'server': 'a', 'cameras': group_cameras(view)}]
+    account.activeId = 'a' if here else 'main'
+    home = CameraHome(account, lambda: homes, lambda: view if here else {})
+    prepare, reflash = Prepare(), Reflash()
+    add = CameraAdd(station, prepare, reflash, clock=lambda: 0.0, timer=False)
+    add.belongs = home.place
+    station._on_done([dict(found('192.168.1.10', MAC), chip=CHIP)], False, '')
+    item = station.items[0]
+    assert 'chip' not in item['openipcIdentity'], 'the search is no proof of the chip'
+    assert home.place(item)['title'] == 'Знайдено камеру групи', 'its card, once it is saved'
+    station._on_done([found('192.168.1.10', MAC)], False, '')  # a search that did not hear the chip
+    prepare.code = 'foreign'
+    add.start(item['id'])
+    prepare.say(item['id'], 'needs-flash')
+    assert add.phase == 'failed' and '«Альфа»' in add.text and reflash.started == []
+    station.note_camera_identity(item['id'], MAC, [MAC], chip=CHIP)
+    identity = station.items[0]['openipcIdentity']
+    assert identity['chip'] == CHIP and 'seenChip' not in identity
 
 
 def test_what_is_kept_follows_the_document_and_the_groups():
@@ -206,6 +237,26 @@ def test_what_is_kept_follows_the_document_and_the_groups():
     later = summary({}, None, kept)
     assert later['groups'] == kept['groups'] and later['devices'] == {}, 'the camera was deleted on another PC'
     assert summary({}, answer, kept, whole=False)['devices'] == kept['devices']
+    # the link broke at one group (the old cloud): what was known of it stays
+    silent = {'groups': [group('1', 'Альфа', None)], 'owned': []}
+    assert summary(items, silent, kept)['groups'] == kept['groups']
+
+
+def test_the_other_pilots_cameras_stay_known_when_another_server_is_open():
+    """The new cloud's list names the account's own cameras only; the others are known from the group itself."""
+    items, answer = document(1, a=('Альфа', CODES[0])), {'groups': [group('1', 'Альфа', 1)], 'owned': []}
+    view = {'id': '1', 'name': 'Альфа', 'me': 'x', 'members': [{'id': 'y', 'callsign': 'Грім'}]}
+    view['cameras'] = [{'id': '0', 'owner': 'x'}, {'id': 'theirs', 'owner': 'y'}]
+    homes = learnt(summary(items, answer), view, 'a')
+    assert [(c['id'], c['by']) for c in summary(items, answer, homes)['groups'][0]['cameras']] == [
+        ('0', ''),
+        ('theirs', 'Грім'),
+    ]
+    assert learnt(homes, dict(view, cameras=[]), 'a')['groups'] == [], 'taken out of the group'
+    assert summary(items, {'groups': [], 'owned': []}, homes)['groups'] == [], 'the account left it'
+    whole = {'groups': [dict(group('1', 'Альфа', 1), whole=True)], 'owned': []}
+    assert len(summary(items, whole, homes)['groups'][0]['cameras']) == 1, 'the old cloud tells all of them'
+    assert learnt({}, view, 'a') == {}, 'nothing is known yet: the first sync brings all of it'
 
 
 def test_a_station_from_before_learns_it_at_its_next_sync(pcs):  # noqa: F811
@@ -224,3 +275,9 @@ def test_a_station_from_before_learns_it_at_its_next_sync(pcs):  # noqa: F811
     told.clear()
     one.cloud.syncNow()
     assert not told, 'nothing changed: nothing is written'
+    gid = homes['groups'][0]['id']
+    view = {'id': gid, 'name': 'Альфа', 'me': 'x', 'members': [], 'cameras': [{'id': 'theirs', 'owner': 'y'}]}
+    one.cloud.keep_group(view)
+    one.cloud._homes_at = None
+    one.sync()
+    assert 'theirs' in [c['id'] for c in one.cloud.homes()['groups'][0]['cameras']] and told, 'kept through a sync'
