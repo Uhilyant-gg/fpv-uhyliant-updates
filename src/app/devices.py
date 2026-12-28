@@ -426,6 +426,18 @@ class Devices(QObject):
         self.changed.emit()
         return True
 
+    def note_seen_chip(self, did, chip):
+        """The chip a search heard from a camera already saved: only a hint whose camera it may be (camera_home)."""
+        chip = normalize_chip(chip)
+        old = next((x.get('openipcIdentity') or {} for x in self._items if x['id'] == did), None)
+        if not chip or old is None or old.get('chip') or old.get('seenChip') == chip:
+            return
+        with self._connect() as d:
+            identity = dict(self._identity(d, did), seenChip=chip)
+            d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
+        self._load()
+        self.changed.emit()
+
     def note_camera_identity(self, did, mac='', macs=(), prepared=None, chip=''):
         """What the camera itself said (camera_prepare): its MAC addresses, its chip serial, and that its id is on
         it."""

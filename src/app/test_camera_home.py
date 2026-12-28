@@ -155,6 +155,10 @@ def test_which_server_is_opened():
     gone['device:main:c0']['v']['archived'] = True
     gone['device:main:c9'] = {'v': None}
     assert choose_server(gone, None) == 'a'
+    # nor does one a search only heard there, and it is not the account's own either
+    heard = document(1, a=('Альфа', CODES[0]))
+    heard['device:main:c0']['v']['identity']['onboardingState'] = 'found'
+    assert choose_server(heard, None) == 'a' and summary(heard, None)['devices'] == {}
     # a group the account is not in any more is not opened; one from before the cloud's groups may be
     assert choose_server(document(0, a=('Альфа', CODES[0])), {'groups': []}) == 'main'
     assert choose_server(document(0, a=('Альфа', 'a long code of the station')), {'groups': []}) == 'a'
@@ -250,6 +254,19 @@ def test_a_group_camera_added_from_the_search_is_never_flashed_over(station, her
     assert identity['chip'] == CHIP and 'seenChip' not in identity
 
 
+def test_a_group_camera_saved_by_an_earlier_version_is_recognised_at_the_next_search(station):  # noqa: F811
+    """2.1.53 kept no chip of a search, and preparation gave the record the camera's own id."""
+    account, chip = Account(), camera_hashes(IN_GROUP)[0]
+    homes = {'groups': [{'id': 'g1', 'name': 'Альфа', 'server': 'a', 'cameras': [{'id': chip, 'by': '', 'me': True}]}]}
+    home = CameraHome(account, lambda: homes, lambda: {})
+    station._on_done([found('192.168.1.10', MAC)], False, '')
+    assert station.adopt_id(station.items[0]['id'], 'abcdef123456')
+    item = station.items[0]
+    assert home.place(item) == {}
+    station._on_done([dict(found('192.168.1.10', MAC), chip=CHIP, ours=True, cameraId=item['id'])], False, '')
+    assert home.place(station.items[0])['mine'] and 'chip' not in station.items[0]['openipcIdentity']
+
+
 def test_what_is_kept_follows_the_document_and_the_groups():
     items = document(1, a=('Альфа', CODES[0]))
     answer = {'groups': [group('1', 'Альфа', 1), group('2', 'Пусто', 0)], 'owned': ['x']}
@@ -274,6 +291,9 @@ def test_the_other_pilots_cameras_stay_known_when_another_server_is_open():
         ('0', ''),
         ('theirs', 'Грім'),
     ]
+    # whatever the group's own order, the same cameras are not a change
+    turned = learnt(homes, dict(view, cameras=view['cameras'][::-1]), 'a')
+    assert turned == homes and summary(items, answer, homes)['groups'] == homes['groups']
     assert learnt(homes, dict(view, cameras=[]), 'a')['groups'] == [], 'taken out of the group'
     assert summary(items, {'groups': [], 'owned': []}, homes)['groups'] == [], 'the account left it'
     whole = {'groups': [dict(group('1', 'Альфа', 1), whole=True)], 'owned': []}

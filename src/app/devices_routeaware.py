@@ -294,7 +294,10 @@ class RouteAwareDevices(LegacyDevices):
         existing = self._saved_for(item)
         self._follow(existing, item)
         if existing and item.get("ours") and item.get("cameraId") == existing.get("id"):
-            return ""  # our camera, known by its id: only its address follows (its record is the station's)
+            # Our camera, known by its id: only its address follows (its record is the station's), and the hint a record
+            # of an earlier version does not have yet.
+            self.note_seen_chip(existing["id"], item.get("chip", ""))
+            return ""
         # An archived camera (a lost one too) is never changed by a search: it stays as the archive says.
         if (
             readiness["stageable"]

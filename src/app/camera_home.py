@@ -51,7 +51,7 @@ def group_cameras(view) -> list:
     me, names = view.get("me") or "", {m.get("id"): str(m.get("callsign") or "") for m in view.get("members") or []}
     return [
         {"id": str(c.get("id") or ""), "by": names.get(c.get("owner"), ""), "me": bool(me) and c.get("owner") == me}
-        for c in view.get("cameras") or []
+        for c in sorted(view.get("cameras") or [], key=lambda c: str(c.get("id") or ""))
     ]
 
 
@@ -60,11 +60,18 @@ def _values(items, kind) -> dict:
     return {k[len(kind) :]: i["v"] for k, i in (items or {}).items() if k.startswith(kind) and (i or {}).get("v")}
 
 
+def _added_here(value) -> bool:
+    """A camera somebody added: not a deleted or archived one, nor one a search only heard («found»), which the
+    document holds too (as Account.has_own_cameras)."""
+    state = (value.get("identity") or {}).get("onboardingState") or "ready"
+    return not value.get("archived") and state in ("ready", "adding")
+
+
 def document_cameras(items) -> dict:
-    """{a camera's key: [the local servers that have it]}; deleted and archived cameras belong nowhere."""
+    """{a camera's key: [the local servers it was added on]}."""
     out = {}
     for place, value in _values(items, "device:").items():
-        if value.get("archived"):
+        if not _added_here(value):
             continue
         for key in camera_hashes({"openipcIdentity": value.get("identity") or {}}):
             homes = out.setdefault(key, [])
@@ -117,7 +124,7 @@ def choose_server(items, answer) -> str:
     # Not told: a group is the better guess only when no local server has a camera to show.
     local = {sid: 0 for sid, v in servers.items() if v.get("mode") == "local"}
     for place, value in _values(items, "device:").items():
-        if place.partition(":")[0] in local and not value.get("archived"):
+        if place.partition(":")[0] in local and _added_here(value):
             local[place.partition(":")[0]] += 1
     # (of equal ones the oldest)
     home = max(local, key=lambda sid: (local[sid], -int(servers[sid].get("created") or 0)), default="")
@@ -153,6 +160,9 @@ def summary(items, answer, before=None, whole=True) -> dict:
         elif not g.get("whole"):
             own = {c["id"] for c in cameras}
             cameras = cameras + [c for c in old if not c["me"] and c["id"] not in own]
+        cameras = sorted(
+            cameras, key=lambda c: c["id"]
+        )  # one order (group_cameras): what is the same is not saved again
         if cameras:
             out["groups"].append(
                 {"id": g["id"], "name": g["name"], "server": sids.get(g["id"], ""), "cameras": cameras}
