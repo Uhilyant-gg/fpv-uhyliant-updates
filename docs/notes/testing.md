@@ -576,4 +576,22 @@ Swapped sticks are told now (`stick_axes.py`, `control-fc.md`); only simulated. 
 moved for 6 s alone, then two together = no line; roll and yaw swapped on a COPY of the model, each moved for 6–10 s = «крен і рискання переплутані»; the right
 model again, roll moved = the line goes.
 
+CRASH of rc4 on the second PC (2026-12-28, 15:33, about 32 s after its first start there, no drone): `python311.dll+0x311ca`, access violation. CAUSE FOUND:
+- `decode_probe` (once per version and PC, 20 s after the start, no video playing) gives up after 12 s and drops its `LowLatencyPlayer`. On a slow PC the
+  decoder's thread was still busy and held the last reference, so the Python side of the player died in that thread while the screen's thread was just
+  delivering its last signal (`_ended`): PySide asks an object that is not there (NULL), `PyObject_GetAttrString` reads address 8.
+- Reproduced here with the real player and the real probe, with the trial's own python311.dll at exactly that address (2 of 2 runs), 3.11.18 4 of 4, the probe 3 of 3;
+  after the repair 0 crashes in all of them. That it was the probe in the crashed run itself is concluded from the times and the address: there is no dump.
+- IN EVERY RELEASE SINCE 2.0.44, not only in the trial: a slow PC, the first starts of a new version, no camera video at that moment. The players of the
+  screens are made by QML and end another way.
+- Repaired: `main_thread_gc.freed_on_screen` (the player dies on the screen's thread only). A new QObject that Python makes and its own threads hold needs it too.
+- Beside it, the same kind: a camera search whose result came before its QThread had ended was destroyed running («QThread: Destroyed while thread is still
+  running», the station ends). Reproduced only with a loaded lock, never seen at the owner's; held now until it has ended.
+- A crash report has a `trail` now: the threads that came and went and the messages of the last seconds (`crash-reports/trail.log`). Threads made by
+  `gui_offload.spawn` have no name in it.
+- The screen stood 5.2 s and 1.4 s in `Thread.start()` (licences, the trial's driver): `gui_offload.spawn` now.
+- The station's own errors never reached the flight recorder and its chart (`write` passed `kind` twice, the error was swallowed): no «Помилка станції» in
+  a flight before this says nothing. Repaired.
+- NOT CHECKED: the repaired station on that slow PC itself.
+
 STILL NOT CHECKED: A (after a camera update) only at the next update of the camera; a PC whose memory runs out; two PCs; Starlink and any remote link.

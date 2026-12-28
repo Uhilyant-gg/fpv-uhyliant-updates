@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 import traceback
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime
 from pathlib import Path
 
@@ -33,6 +33,9 @@ BEAT_MS = 500
 QML_REPORTS_MAX = 30  # distinct screen errors written per run (the same error is written once)
 RUNNING = 'running.json'
 FATAL = 'fatal.log'
+TRAIL = 'trail.log'  # which threads ran and the newest messages, second by second: what a hard crash cannot tell
+TRAIL_BYTES = 200_000  # then it starts anew
+TRAIL_LINES = 80  # its end goes into the crash report
 
 
 class CrashReporter:
@@ -51,6 +54,10 @@ class CrashReporter:
         self._lock = threading.Lock()
         self._fatal = None
         self._stop = threading.Event()
+        self._trail = None
+        self._trail_lock = threading.Lock()
+        self._unwritten = deque(maxlen=200)
+        self._threads = Counter()
         self.written = []  # paths of the reports of this run (tests)
 
     # --- reports ------------------------------------------------------------------------------------------
@@ -59,7 +66,12 @@ class CrashReporter:
         try:
             import flight_recorder
 
-            flight_recorder.event("error", str(text or "")[:400], kind=kind)
+            if kind != 'stall':  # gui_stall has told the recorder itself
+                whole = str(text or '').strip()
+                # The chart shows the first 200 characters: of a traceback the error is its LAST line.
+                first = whole[whole.rfind('\n') + 1 :] if 'Traceback (most recent' in whole else whole[:400]
+                # «report», not «kind»: that is event()'s own argument, and the call failed in silence until 2.1.54.
+                flight_recorder.event('error', first[:400], report=kind, detail=whole[-400:])
         except Exception:  # noqa: BLE001
             pass
         try:
@@ -93,7 +105,39 @@ class CrashReporter:
                 pass
 
     def note(self, line):
-        self._log.append(f'{time.strftime("%H:%M:%S", time.localtime(self._wall()))} {line}')
+        line = f'{time.strftime("%H:%M:%S", time.localtime(self._wall()))} {line}'
+        self._log.append(line)
+        self._unwritten.append(line)
+
+    # --- the trail ----------------------------------------------------------------------------------------
+    def follow(self):
+        """Every second from the watching thread, never the screen's: the threads that came and went, the new messages.
+
+        A hard crash leaves only the stack of the thread that died; in 2.1.54-rc4 that was the event loop alone, and
+        that a decoder was just ending had to be worked out from file times (2026-12-28)."""
+        now = Counter(t.name for t in threading.enumerate())
+        came, went = now - self._threads, self._threads - now
+        self._threads = now
+        if came or went:
+            names = [f'+{n}' if k == 1 else f'+{n}×{k}' for n, k in sorted(came.items())]
+            names += [f'-{n}' if k == 1 else f'-{n}×{k}' for n, k in sorted(went.items())]
+            self._unwritten.append(
+                f'{time.strftime("%H:%M:%S", time.localtime(self._wall()))} потоки: {" ".join(names)}'
+            )
+        lines = []
+        while self._unwritten:
+            lines.append(_sanitize(self._unwritten.popleft()))
+        with self._trail_lock:
+            if not lines or self._trail is None:
+                return
+            try:
+                if self._trail.tell() > TRAIL_BYTES:
+                    self._trail.seek(0)
+                    self._trail.truncate()
+                self._trail.write('\n'.join(lines) + '\n')
+                self._trail.flush()  # to Windows: it survives the station's crash
+            except (OSError, ValueError):
+                self._trail = None  # a full disk: the station goes on without it
 
     # --- start and exit -----------------------------------------------------------------------------------
     def start(self):
@@ -110,6 +154,11 @@ class CrashReporter:
                 stacks = fatal.read_text(encoding='utf-8', errors='replace')[-20000:]
             except OSError:
                 pass
+        trail = []
+        try:
+            trail = (self.folder / TRAIL).read_text(encoding='utf-8', errors='replace').splitlines()[-TRAIL_LINES:]
+        except OSError:
+            pass
         ran = running.exists()
         before = (read_json(running, {}) or {}) if ran else {}
         windows = self._windows_crash(before) if ran else ''
@@ -128,8 +177,12 @@ class CrashReporter:
             self.write(
                 'crash' if real or windows else 'abnormal-exit',
                 '\n\n'.join(p for p in parts if p.strip()),
-                {'previousRun': before},
+                {'previousRun': before, 'trail': trail},
             )
+        try:
+            self._trail = open(self.folder / TRAIL, 'w', encoding='utf-8')  # noqa: SIM115 - kept open for follow()
+        except OSError:
+            self._trail = None
         try:
             running.write_text(
                 json.dumps(
@@ -149,6 +202,14 @@ class CrashReporter:
     def finish(self):
         """The normal exit: nothing to report next time."""
         self._stop.set()
+        with self._trail_lock:
+            trail, self._trail = self._trail, None
+            try:
+                if trail is not None:
+                    trail.close()
+                    (self.folder / TRAIL).unlink(missing_ok=True)
+            except OSError:
+                pass
         try:
             if self._fatal is not None:
                 faulthandler.disable()
@@ -243,6 +304,7 @@ class CrashReporter:
         def loop():
             while not self._stop.wait(1.0):
                 self.check_freeze(main_id)
+                self.follow()
 
         threading.Thread(target=loop, name='freeze-watch', daemon=True).start()
         return timer

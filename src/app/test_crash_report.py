@@ -283,3 +283,67 @@ def test_the_station_never_asks_faulthandler_for_all_threads():
             ok = len(flags) == 1 and isinstance(flags[0], ast.Constant) and flags[0].value is False
             assert node.func.attr == 'enable' and ok, f'{name}:{node.lineno}'
     assert seen == 1
+
+
+def test_a_crash_report_says_which_threads_ran_and_what_was_said_last(tmp_path):
+    first = cr.CrashReporter(tmp_path, '2.1.54')
+    first.start()
+    leave = threading.Event()
+    thread = threading.Thread(target=leave.wait, name='video-decoder')
+    thread.start()
+    first.note('login password=12345 to the camera')
+    first.follow()
+    size = (tmp_path / cr.TRAIL).stat().st_size
+    first.follow()
+    assert (tmp_path / cr.TRAIL).stat().st_size == size, 'nothing new, nothing written'
+    leave.set()
+    thread.join()
+    first.follow()
+    import faulthandler
+
+    faulthandler.disable()
+    first._fatal.close()
+    first._trail.close()  # the process died: no finish()
+
+    second = cr.CrashReporter(tmp_path, '2.1.54')
+    second.start()
+    trail = json.loads(reports(tmp_path)[0].read_text(encoding='utf-8'))['trail']
+    assert any('+video-decoder' in line for line in trail) and '-video-decoder' in trail[-1]
+    assert not any('12345' in line for line in trail) and any('login' in line for line in trail)
+    second.finish()
+    second.follow()  # the watching thread's last look after the exit
+    assert not (tmp_path / cr.TRAIL).exists()
+
+
+def test_the_trail_does_not_grow_without_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(cr, 'TRAIL_BYTES', 500)
+    rep = cr.CrashReporter(tmp_path, '2.1.54')
+    rep.start()
+    for number in range(100):
+        rep.note(f'line {number}')
+        rep.follow()
+    text = (tmp_path / cr.TRAIL).read_text(encoding='utf-8')
+    assert len(text) < 700 and 'line 99' in text
+    rep.finish()
+
+
+def test_an_error_during_a_flight_reaches_the_flight_recorder_with_what_went_wrong_first(tmp_path):
+    # «kind» was given twice, the TypeError was swallowed: no station error was ever in a flight's record.
+    import flight_chart
+    import flight_recorder as fr
+
+    rep = cr.CrashReporter(tmp_path / 'reports', '2.1.54')
+    fr.start(tmp_path)
+    try:
+        rep.write(
+            'thread-error',
+            'Потік «x»:\nTraceback (most recent call last):\n' + '  File "a.py"\n' * 40 + 'ValueError: ж',
+        )
+        rep.write('freeze', 'Екран не відповідає 9 с.\nстеки')
+        rep.write('stall', 'Екран стояв')  # gui_stall tells the recorder itself
+    finally:
+        fr.stop()
+    events = [e for e in fr.load(tmp_path / fr.FILE)[2] if e['ev'] == 'error']
+    assert [e['report'] for e in events] == ['thread-error', 'freeze']
+    assert events[0]['text'] == 'ValueError: ж' and events[1]['text'].startswith('Екран не відповідає')
+    assert flight_chart.EVENT_WORDS['error'] == 'Помилка станції'
