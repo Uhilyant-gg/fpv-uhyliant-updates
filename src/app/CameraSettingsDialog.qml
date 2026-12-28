@@ -67,7 +67,7 @@ Popup {
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
  // The pilot's choice, as on the home card's chips (never automatic).
  function choose(kind) {
-  if (kind === "cloud" && hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall) wireguardHub.install()
+  if (kind === "cloud" && hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall) wireguardHub.setUpAlone()
   // «Адреса станції» not known yet: the station finds the PC's public address and opens the router's port itself.
   if (kind === "static" && (links.static || {}).state === "unconfigured") connectionsRuntime.bindThisNetwork(deviceId)
   connectionsRuntime.select(deviceId, kind)

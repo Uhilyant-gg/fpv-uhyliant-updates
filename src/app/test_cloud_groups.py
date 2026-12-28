@@ -985,7 +985,7 @@ def test_a_pc_whose_place_the_owner_has_to_give_waits_for_it():
 def test_a_pc_the_cloud_holds_asks_for_its_place_once():
     client = FakeClient()
     me = station(3)
-    joining(client, [refusal('barred', 'held'), refusal('barred', 'held'), a_group(dict(me, wgAddress='10.47.0.6'))])
+    joining(client, [refusal('barred', 'held'), refusal('barred', 'waiting'), a_group(dict(me, wgAddress='10.47.0.6'))])
     assert [c[0] for c in client.calls].count('station') == 1
 
 
@@ -995,3 +995,32 @@ def test_a_group_whose_server_pc_was_never_on_says_so():
     client = FakeClient()
     client.join = lambda *a, **k: {'id': 'g' * 32, 'state': 'member'}
     assert 'ще жодного разу' in joining(client, [group])[1][-1][1]
+
+
+def test_a_place_the_owner_was_never_asked_for_is_not_awaited():
+    """Review of #1012: the cloud took the PC's word and still holds it, and the owner has nothing to answer."""
+    result, reports = joining(FakeClient(), [refusal('barred', 'held')] * 2)
+    assert result == {'status': 'failed'} and reports[-1][1] == cloud_groups.TEXT['no place']
+    assert not any(r[1] == cloud_groups.TEXT['held'] for r in reports)
+
+
+def test_a_session_that_ended_during_a_join_ends_it_with_the_reason():
+    for before in ([], [refusal('not found', 'pending')]):
+        result, reports = joining(FakeClient(), before + [refusal('session')])
+        assert result == {'status': 'failed'} and reports[-1][:2] == ('failed', cloud_groups.TEXT['session'])
+
+
+def test_a_cloud_that_refuses_for_a_moment_is_said_and_asked_again():
+    me = station(3)
+    for code in ('too many', 'server'):
+        result, reports = joining(FakeClient(), [refusal(code), a_group(dict(me, wgAddress='10.47.0.6'))])
+        assert result['status'] == 'approved'
+        assert cloud_groups.TEXT['cloud busy'] in [r[1] for r in reports]
+
+
+def test_a_full_group_is_said_and_not_blamed_on_its_server_pc():
+    """The Worker before 2.1.54 shows the group to any PC of the account and refuses its place apart."""
+    client = FakeClient()
+    client.act = lambda *a, **k: (_ for _ in ()).throw(refusal('full'))
+    result, reports = joining(client, [a_group()])
+    assert result == {'status': 'failed'} and reports[-1][1] == cloud_groups.TEXT['full']

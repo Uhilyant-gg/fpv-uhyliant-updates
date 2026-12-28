@@ -9,6 +9,12 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   ended with no hub to be seen is said at once (`UNSEEN_TEXT`), every join gives the hub's own reason (`why_not_ready`).
   Report state «place» (`CloudJoin`) = the account is in the group already and only the group's server PC can give this PC an
   address; «чекає схвалення власника» is written only when the owner was really asked (`server.asked`).
+  A join ends with the reason on every answer that asking again does not change (`JOIN_ENDS`); it is then not taken up by itself.
+  ANOTHER VERSION'S HUB (PC 1: 2.1.53 installed beside a trial): no station writes its list to a hub that is not `installed()` for
+  it (`_send`). A trial (`-rc`, development) never sets such a hub up by itself: it says whose it is, and only «Налаштувати
+  WireGuard», or «Спробувати ще» after that text, does it; the other station then has no group network until it sets it up again.
+  A released station updates an older hub as before (one «Так»). NOT guarded: two stations with the SAME script version share one
+  hub and each writes its whole list; do not run both in a flight.
 
 - NAMES, PLACES IN A GROUP, PASSWORD (2026-12-23, for 2.1.49; NOT checked on real Cloudflare or two PCs):
   NAMES: every text in QML is `PlainText {` (a bare `Text {` fails `test_qml_plain_text.py`; own markup is listed there);

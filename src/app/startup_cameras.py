@@ -326,7 +326,7 @@ def build(rt):
         refind=refind_camera,
         open_url=QDesktopServices.openUrl,
         copy_text=lambda text: QGuiApplication.clipboard().setText(text),
-        on_ours=lambda: wireguard_hub.install()
+        on_ours=lambda: wireguard_hub.setUpAlone()
         if wireguard_hub.state == 'absent' and wireguard_hub.canInstall
         else None,
         log_path=DATA / 'camera-updates.log',

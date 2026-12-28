@@ -755,9 +755,16 @@ class GroupRuntime(QObject):
             self.setUp(self._account.activeId, '')
         return error
 
+    def _agree_to_setup(self):
+        """«Спробувати ще» pressed by the person: also the yes the hub may have asked for (wireguard_hub.agree)."""
+        agree = getattr(self.wireguard_hub, 'agree', None)
+        if agree is not None:
+            agree()
+
     @Slot(str)
     def retryCreate(self, password):
         if self._account.mode == 'owner' and not self._state.ready:
+            self._agree_to_setup()
             self.setUp(self._account.activeId, password)
 
     def _start_server(self):
@@ -841,6 +848,9 @@ class GroupRuntime(QObject):
             self._account.update_server_for(account_id, status='declined')
         elif result.get('error') in ERRORS:
             self._status, self._message = 'failed', ERRORS[result['error']]
+        if result.get('status') in (None, 'failed') and result.get('error') != 'offline':
+            # Final: nobody is awaited, and the request is not taken up again by itself (_sync), only by the person.
+            self._account.update_server_for(account_id, requestId='', asked=False)
         if result.get('error') == 'offline' and result.get('status') != 'approved':
             self._retry_later()
         else:
@@ -869,7 +879,8 @@ class GroupRuntime(QObject):
         if self._account.mode == 'member' and self._join is None:
             server = self._account.server_info()
             if server.get('status') != 'approved':
-                self._account.update_server(status='pending', requestId='')
+                self._agree_to_setup()
+                self._account.update_server(status='pending', requestId='', asked=False)
                 self._start_join(
                     self._account.activeId, self._account.server_info(), password or self._account.server_key()
                 )

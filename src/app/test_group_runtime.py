@@ -539,3 +539,25 @@ def test_the_list_says_the_owner_is_awaited_only_when_the_owner_was_asked(tmp_pa
     assert group.status == 'waiting' and label() == 'чекає схвалення власника'
     group._on_report(account.activeId, 'place', 'Чекаємо на ПК-сервер.', 'g' * 32)
     assert group.status == 'waiting' and label() == 'ще не під’єднано на цьому ПК'
+
+
+def test_a_join_that_ended_awaits_nobody_and_does_not_start_again_by_itself(tmp_path):
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    code = invite_code.make_wireguard('ab' * 10, twh.HUB, ['203.0.113.5:51847'])
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', code) == ''
+    group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    started = []
+    group._start_join = lambda *a: started.append(a)
+    for end in ('final', 'retry'):
+        group._join = object()
+        group._on_report(account.activeId, 'waiting', 'Запит надіслано.', 'g' * 32)
+        assert account.server_info()['asked']
+        group._on_report(account.activeId, 'failed', 'Група не знає цього запиту.', '')
+        if end == 'final':
+            group._on_joined(account.activeId, {'status': 'failed'})
+            assert started == [] and group.status == 'failed'
+        else:
+            group._join = None
+            group.retryJoin('')
+            assert len(started) == 1
+        assert not account.server_info()['asked'] and not account.server_info()['requestId']
