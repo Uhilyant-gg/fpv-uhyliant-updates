@@ -126,6 +126,20 @@ MOVES_FIT_EVERY = 2  # … both fits on every this many-th sample each way (the 
 _SHIFT_COST = [
     [1.0 + 0.01 * (abs(x) + abs(y)) for x in range(-MOVES_FIT, MOVES_FIT + 1)] for y in range(-MOVES_FIT, MOVES_FIT + 1)
 ]  # (of two shifts that fit alike, the smaller. A plain list: the station starts without numpy too, zone_tracker.np)
+# Strangers: what else moves over the ground, looked for far around the object, each followed as a way of its own
+FAR = 96  # working px: the side of the picture around the mark they are looked for in (a sample a working pixel)
+FAR_LAG = 10  # frames back that picture is compared with (and twice that)
+FAR_MANY = 6  # moving things told apart in one picture, at most
+FAR_BOX = 5  # working px each way: one thing's samples are gathered this far around its strongest one
+FAR_GATE = 3.0  # working px from where a way should go on: what moves there is that way's next step
+FAR_MISS = 8  # frames a way goes on unseen (behind a tree), then it is forgotten — or, a stranger's: held to have
+# stopped where it was last seen, and remembered there (what begins to move at that place is the stranger again)
+FAR_KEEP = 150  # … for this many frames
+FAR_HITS = 4  # a stranger is a way seen this many frames …
+FAR_WAY = 2.5  # … that has gone this far over the ground (working px) from where it began …
+FAR_SPEED = 0.2  # … at no less than this a frame (what a jolt shows «moves» begins nowhere and goes nowhere)
+FAR_BODY = 1.5  # working px around a stranger's own samples: what moves there is the stranger
+FAR_WAS = 2 * MOVES_LAG_MAX + 1  # frames of a way kept: as far back as the judge's pictures go
 EDGE = 0.2  # part of the frame from its edge: an object last seen there and gone on outwards is «за кадром»
 
 
@@ -226,13 +240,14 @@ class Moves:
         self.left_before, self.left = self.left or self.left_before, False
         self.past = []  # (picture, x, y): its corner in the ground's own coordinates, samples
         self.first = None  # the picture right after the click, and the object's middle in it
+        self.them = []
         self.fresh = True  # the next picture is that one (also after a frame with the ground's motion unknown)
         self.ghost = None  # (how much the click's place has changed, its corner in the last picture: x, y)
         self.two = None  # what moves NOW (differs from both old pictures), every sample of the last picture
         self.now = None  # the last picture
         self.seen = 0
 
-    def see(self, picture, ox, oy, step, moved, hole, core=0, at=None):
+    def see(self, picture, ox, oy, step, moved, hole, core=0, at=None, others=()):
         """`picture` (its corner at (ox, oy) of the frame, `step` pixels a sample) after the ground moved `moved`
         (pixels of the frame) since the last one; `hole`: (first, size) samples of the middle the object's look fills
         (left out when the old picture is fitted); `core`: samples the object itself is wide, `at` (y, x) samples of
@@ -241,6 +256,7 @@ class Moves:
         if step != self.step:
             self.forget()
             self.step = step
+        self.them = []  # the strangers' places that show in this frame's «changed» (x, y, how far around), samples
         self.gx += moved[0]
         self.gy += moved[1]
         ax, ay = (ox - self.gx) / step, (oy - self.gy) / step
@@ -276,7 +292,8 @@ class Moves:
             # (the middles of the two pictures: a wider search makes a wider picture of the same ground)
             off = (side - old.shape[0]) / 2
             if self.seen <= MOVES_CLICK and max(abs(ax - px + off), abs(ay - py + off)) <= (1.0 - MOVES_SAME) * side:
-                got = self._changed(cur, old, ax - px, ay - py, hole)
+                got = self._changed(cur, old, ax - px, ay - py, hole, self._skip(others, self.seen))
+                self.them += self._skip(others, self.seen)
             if got is None:
                 # that ground is out of the picture (or long ago): the next picture is the new first one
                 self.first = None
@@ -301,9 +318,11 @@ class Moves:
                 was[:] = 0.0
         if have >= 2 * MOVES_LAG_MIN:
             two = None
+            # (a stranger that stood and went on: the place it left differs from both old pictures as well)
+            self.them += self._skip(others, 2 * n, True)
             for back in (n, 2 * n):
                 old, px, py = self.past[-back]
-                got = self._changed(cur, old, ax - px, ay - py, hole)
+                got = self._changed(cur, old, ax - px, ay - py, hole, self._skip(others, back))
                 if got is None:
                     two = None
                     break
@@ -319,6 +338,22 @@ class Moves:
         self.ax, self.ay = ax, ay
         self.past.append((cur, ax, ay))
         del self.past[: -2 * MOVES_LAG_MAX]
+        return out
+
+    @staticmethod
+    def _skip(others, back, upto=False):
+        """Where the strangers (their places, the last one first, and how far around: samples of the picture) are
+        now and were `back` frames ago (`upto`: and all the way between): neither is the ground — in the new picture,
+        or in the old one laid onto it."""
+        out = []
+        for was, far in others:
+            b = min(back, len(was) - 1)
+            last = None
+            for i in range(0, b + 1) if upto else (0, b):
+                x, y = was[i]
+                if last is None or i == b or math.hypot(x - last[0], y - last[1]) >= 0.5 * far:
+                    out.append((float(x), float(y), far))
+                    last = (x, y)
         return out
 
     def still_there(self) -> float:
@@ -365,7 +400,7 @@ class Moves:
         return box[w:-w, w:-w] - (ground - corners)
 
     @staticmethod
-    def _changed(cur, old, dx, dy, hole):
+    def _changed(cur, old, dx, dy, hole, skip=()):
         """How much every sample of `cur` differs from the old picture laid onto it (its corner (dx, dy) samples from
         the old one's), and the shift that fitted, samples (x, y); None: too little of the same ground in both. The
         ground also TURNS and grows between the two pictures (a roll, the drone climbing): laid on by a shift alone,
@@ -396,6 +431,13 @@ class Moves:
             max(0, -(-(a - ya) // s)) : max(0, -(-(a + m - ya) // s)),
             max(0, -(-(a - xa) // s)) : max(0, -(-(a + m - xa) // s)),
         ] = 0.0
+        for x, y, far in skip:
+            # (a stranger is no part of the ground: fitted along with it, a big one pulls the ground's way after itself,
+            # and the whole picture then «moves» until the pictures taken meanwhile are forgotten)
+            keep[
+                max(0, int((y - far - ya) // s)) : max(0, int(-(-(y + far - ya) // s)) + 1),
+                max(0, int((x - far - xa) // s)) : max(0, int(-(-(x + far - xa) // s)) + 1),
+            ] = 0.0
         if keep.sum() < 0.3 * keep.size:
             return None
         f = MOVES_FIT
@@ -484,6 +526,190 @@ class Moves:
         else:
             changed *= ok
         return changed, sx, sy
+
+
+class Strangers:
+    """What ELSE moves over the ground, far around the object: every moving thing in a FAR-px picture around the mark
+    is followed from where it first showed as a way of its own (place, speed, age). A way that began away from the
+    object and keeps going is a stranger, long before it reaches the object: what moves where a stranger is never
+    counts as the object's own motion. A jolt of the camera shows «motion» too — but it begins nowhere and goes nowhere:
+    no way of several frames, no stranger."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.gx = self.gy = 0.0  # the ground's way since the first picture, working px
+        self.past = []  # (the least and the most of every sample's 3×3 neighbours, the picture's corner on the ground)
+        self.ways = []  # [x, y, vx, vy, age, hits, missed, x0, y0, size, own, stranger]: on the ground, working px
+
+    def see(self, work, moved, mark, own, level):
+        """The working picture after the ground moved `moved` (working px); `mark`: where the object is held to be,
+        `own`: what begins this near it is its own motion (working px); `level`: a change this much above the
+        picture's own (0..255) is a thing that moves."""
+        h, w = work.shape
+        self.gx += moved[0]
+        self.gy += moved[1]
+        n = min(FAR, h, w)
+        x0 = int(min(max(round(mark[0] - n / 2), 0), w - n))
+        y0 = int(min(max(round(mark[1] - n / 2), 0), h - n))
+        cur = _soft(work[y0 : y0 + n, x0 : x0 + n])
+        ax, ay = x0 - self.gx, y0 - self.gy
+        lag = min(FAR_LAG, len(self.past) // 2)
+        found = []
+        if lag >= 2:
+            two = None
+            for back in (lag, 2 * lag):
+                changed = self._changed(cur, *self.past[-back], ax, ay)
+                two = changed if two is None else np.minimum(two, changed)
+            found = [(x + ax, y + ay, size) for x, y, size in self._things(two, level)]
+        p = np.pad(cur, 1, mode="edge")
+        lo = np.minimum(np.minimum(p[:-2], p[1:-1]), p[2:])
+        hi = np.maximum(np.maximum(p[:-2], p[1:-1]), p[2:])
+        lo = np.minimum(np.minimum(lo[:, :-2], lo[:, 1:-1]), lo[:, 2:])
+        hi = np.maximum(np.maximum(hi[:, :-2], hi[:, 1:-1]), hi[:, 2:])
+        self.past.append((lo, hi, ax, ay))
+        del self.past[: -2 * FAR_LAG]
+        self._follow(found, (mark[0] - self.gx, mark[1] - self.gy), own, (ax, ay, n))
+
+    @staticmethod
+    def _changed(cur, lo, hi, px, py, ax, ay):
+        """How much every sample of `cur` is outside what the old picture had there or right beside (the ground laid
+        onto itself by its known way, then a sample each way: the best of the nine)."""
+        n = cur.shape[0]
+        dx, dy = int(round(ax - px)), int(round(ay - py))
+        out = np.zeros_like(cur)
+        best = None
+        for sy in (0, -1, 1):
+            for sx in (0, -1, 1):
+                x, y = dx + sx, dy + sy
+                xa, xb, ya, yb = max(0, -x), min(n, n - x), max(0, -y), min(n, n - y)
+                if xb - xa < n // 3 or yb - ya < n // 3:
+                    continue
+                c = cur[ya:yb:3, xa:xb:3]
+                cost = float(
+                    np.maximum(np.maximum(c - hi[ya + y : yb + y : 3, xa + x : xb + x : 3], lo[ya + y : yb + y : 3, xa + x : xb + x : 3] - c), 0.0).mean()
+                ) * (1.0 + 0.02 * (abs(sx) + abs(sy)))
+                if best is None or cost < best[0]:
+                    best = (cost, x, y, xa, xb, ya, yb)
+        if best is None:
+            return out
+        _, x, y, xa, xb, ya, yb = best
+        c = cur[ya:yb, xa:xb]
+        out[ya:yb, xa:xb] = np.maximum(
+            np.maximum(c - hi[ya + y : yb + y, xa + x : xb + x], lo[ya + y : yb + y, xa + x : xb + x] - c), 0.0
+        )
+        return out
+
+    @staticmethod
+    def _things(two, level):
+        """The things that move in the picture: (x, y, size) of each, samples."""
+        s = _soft(two)
+        need = max(MOVES_FLOOR * float(np.percentile(s, MOVES_AROUND)), MOVES_NOISE) + level
+        out = []
+        b = FAR_BOX
+        for _ in range(FAR_MANY):
+            y, x = divmod(int(np.argmax(s)), s.shape[1])
+            if s[y, x] < need:
+                break
+            ya, xa = max(0, y - b), max(0, x - b)
+            box = s[ya : y + b + 1, xa : x + b + 1]
+            ys, xs = np.nonzero(box >= need)
+            out.append((xa + float(xs.mean()) + 0.5, ya + float(ys.mean()) + 0.5, math.sqrt(len(xs) / math.pi)))
+            box[:] = 0.0
+        return out
+
+    def _follow(self, found, mark, own, window):
+        ways = self.ways
+        claims = [[] for _ in found]
+        for way in ways:
+            way.age += 1
+            x, y = way.x + way.vx, way.y + way.vy
+            way.near = None
+            gate = max(FAR_GATE, way.size) if way.missed > FAR_MISS else FAR_GATE
+            for i, (fx, fy, _) in enumerate(found):
+                d = math.hypot(fx - x, fy - y)
+                if d <= gate and (way.near is None or d < way.near[0]):
+                    way.near = (d, i)
+            if way.near is not None:
+                claims[way.near[1]].append(way)
+        # a stranger that touches the object: the two are one moving thing in this coarse picture
+        close = [
+            way for way in ways if way.stranger and math.hypot(way.x - mark[0], way.y - mark[1]) <= own + way.size + FAR_GATE
+        ]
+        for way in ways:
+            x, y = way.x + way.vx, way.y + way.vy
+            if way.own and math.hypot(way.x - mark[0], way.y - mark[1]) > 2 * own + way.size:
+                way.own = False  # it went away and the object did not: not the object
+                way.born = (2e9, 2e9)
+            if way.near is None:
+                way.missed += 1
+                if way in close and way.missed <= FAR_KEEP:
+                    # … so unseen it rides on beside the object, where it was
+                    if way.ride is None:
+                        way.ride = (way.x - mark[0], way.y - mark[1])
+                    x, y = mark[0] + way.ride[0], mark[1] + way.ride[1]
+                    way.seen = (x, y)
+                    way.vx = way.vy = 0.0
+                elif way.missed == FAR_MISS + 1 or way.ride is not None:
+                    x, y = way.seen
+                    way.ride = None
+                    way.vx = way.vy = 0.0
+            elif len(claims[way.near[1]]) == 1:
+                fx, fy, size = found[way.near[1]]
+                f = 0.25 if way.hits > 1 else 1.0 / (way.hits + 1)
+                way.vx += f * (fx - way.x - way.vx)
+                way.vy += f * (fy - way.y - way.vy)
+                x, y = fx, fy
+                way.seen = (x, y)
+                way.hits += 1
+                way.missed = 0
+                way.ride = None
+                way.size = max(size, 0.9 * way.size)
+                gone = math.hypot(x - way.born[0], y - way.born[1])
+                if not way.own and way.hits >= FAR_HITS and gone >= max(FAR_WAY, FAR_SPEED * way.age):
+                    way.stranger = True
+            # (one moving thing where two ways should go on: they pass each other, both go on as they went)
+            way.x, way.y = x, y
+            way.was.append((x, y))
+            del way.was[:-FAR_WAS]
+        ax, ay, n = window
+        self.ways = [
+            way
+            for way in ways
+            if way.missed <= (FAR_KEEP if way.stranger else FAR_MISS)
+            and -2 <= way.x - ax <= n + 2
+            and -2 <= way.y - ay <= n + 2
+        ]
+        for (fx, fy, size), claimed in zip(found, claims):
+            if not claimed:
+                self.ways.append(_Way(fx, fy, size, not close and math.hypot(fx - mark[0], fy - mark[1]) <= own))
+
+    def bodies(self):
+        """The strangers: (where each is now and was the frames before — the last one first, working px of the
+        picture —, how far around its middle is the stranger)."""
+        return [
+            (np.asarray(way.was[::-1], dtype=np.float64) + (self.gx, self.gy), way.size + FAR_BODY)
+            for way in self.ways
+            if way.stranger
+        ]
+
+
+class _Way:
+    """One moving thing's way over the ground (Strangers), working px."""
+
+    __slots__ = ("x", "y", "vx", "vy", "age", "hits", "missed", "born", "seen", "size", "own", "stranger", "was", "near", "ride")
+
+    def __init__(self, x, y, size, own):
+        self.x, self.y = x, y
+        self.vx = self.vy = 0.0
+        self.age, self.hits, self.missed = 0, 1, 0
+        self.born = self.seen = (x, y)
+        self.size = size
+        self.own = own  # it began at the object: its own motion, never a stranger
+        self.stranger = False
+        self.was = [(x, y)]
+        self.near = self.ride = None
 
 
 class Look:
@@ -577,12 +803,14 @@ class ObjectTracker:
     def __init__(self):
         self.mask = None  # as ZoneTracker.mask: the camera's own window in the frame, nothing is matched inside it
         self.moves = Moves()
+        self.strangers = Strangers()
         self.reset()
 
     def reset(self):
         self.look = None  # its look now
         self.moves.reset()
         self.moves.fresh = True
+        self.strangers.reset()
         self._way = []  # where the look now was found the last frames, laid onto the ground, and how much it moved there
         self._over = (0.0, 0.0)  # how the ground went since (pixels of the frame)
         self._empty = 0  # frames in a row the place of the click was seen empty of it
@@ -707,7 +935,12 @@ class ObjectTracker:
             self._corner = (cx - n * step / 2, cy - n * step / 2)
             # (the judge's samples are the look's own. Coarser ones were tried for the time they save — half a working
             # pixel a sample: a city and a forest then pass for things that move)
-            changed = self.moves.see(picture, *self._corner, step, moved, (r, self.look.n), core, at)
+            per = self.k / step
+            # the strangers in this picture's samples
+            others = [
+                ((was * self.k - self._corner) / step, far * per) for was, far in self.strangers.bodies()
+            ]
+            changed = self.moves.see(picture, *self._corner, step, moved, (r, self.look.n), core, at, others)
             if changed is not None:
                 # (how much changes under the look's weights at every place it is tried at: the weights are a bell
                 # each way, so rows, then columns)
@@ -715,7 +948,8 @@ class ObjectTracker:
                 e = rows @ changed @ rows.T
                 # what changes over MOST of the picture is the ground not laid onto itself (a roll, a turn, things
                 # standing high): a thing that moves stands out of that, in a small part of the picture
-                floor = max(MOVES_FLOOR * float(np.percentile(e, MOVES_AROUND)), MOVES_NOISE)
+                half = self.look.n / 2
+                floor = max(MOVES_FLOOR * self._around_them(e, self.moves.them, half), MOVES_NOISE)
                 full = MOVES_FULL * max(self.first.contrast, FLAT)
                 m = np.clip((e - floor) / full, 0.0, 1.0)
                 self._changed = (changed, floor, full)
@@ -758,6 +992,19 @@ class ObjectTracker:
             self._see_it_leave()
         return found[0], found[1], maps[0], r
 
+    @staticmethod
+    def _around_them(m, others, half):
+        """What changes «all around» in the map `m` (its sample (0, 0) is `half` samples into the picture): the
+        MOVES_AROUND-th percentile of the ground — the strangers are things that move, not the ground laid badly onto
+        itself (a stranger and the object together fill more than the rest of the percentile: nothing «moved» then)."""
+        if not others:
+            return float(np.percentile(m, MOVES_AROUND))
+        ground = np.ones(m.shape, dtype=bool)
+        for x, y, far in others:
+            far += half
+            ground[max(0, int(y - half - far)) : max(0, int(y - half + far) + 1), max(0, int(x - half - far)) : max(0, int(x - half + far) + 1)] = False
+        return float(np.percentile(m[ground], MOVES_AROUND)) if ground.sum() >= 0.3 * ground.size else float(np.percentile(m, MOVES_AROUND))
+
     def _see_it_leave(self):
         """Whether the object LEFT the place it was clicked at, and where its motion is now (`_born`, pixels of the
         frame; None: not known). The proof is a motion BORN at that place: it begins within the object's reach of it
@@ -774,7 +1021,6 @@ class ObjectTracker:
             # the frames the judge saw nothing — came back beyond its reach: a stranger, never followed again
             mv.forgot = False
             self._anew = True
-            self._aliens = self._owns = None
         if self._anew:
             if mv.first is None:
                 return
@@ -797,7 +1043,7 @@ class ObjectTracker:
             return (c[e:, e:] - c[:-e, e:] - c[e:, :-e] + c[:-e, :-e]) / (e * e)
 
         m = parts(changed)
-        floor2 = max(MOVES_FLOOR * float(np.percentile(m, MOVES_AROUND)), MOVES_NOISE)
+        floor2 = max(MOVES_FLOOR * self._around_them(m, mv.them, e / 2), MOVES_NOISE)
         # (a frame where the picture as a whole does not lie on the old one — a jolt, a smear — shows no strangers)
         calm = floor2 <= BORN_CALM * MOVES_NOISE
         m = (m - floor2) / full
@@ -810,40 +1056,24 @@ class ObjectTracker:
         n2 = bx * bx + by * by
         t = np.clip((dx * bx + dy * by) / n2, 0.0, 1.0) if n2 > 0 else np.zeros(len(dx))
         off = np.hypot(dx - t * bx, dy - t * by)
-        alien = (off > reach) & (off <= BORN_ZONE * reach)
         gxs, gys = xs + e / 2 + mv.ax, ys + e / 2 + mv.ay
-        if self._owns is not None and alien.any():
-            # (its own motion spreads: what goes on from where its own was is its own, however far that reaches)
-            ox_, oy_ = self._owns
-            alien &= np.hypot(gxs[:, None] - ox_[None, :], gys[:, None] - oy_[None, :]).min(1) > BORN_NEXT * per
-        if self._aliens is not None and len(xs):
-            # what came in from outside stays a stranger where it goes on, however near the object it gets
-            ax_, ay_ = self._aliens
-            near = np.hypot(gxs[:, None] - ax_[None, :], gys[:, None] - ay_[None, :]).min(1) <= BORN_NEXT * per
-            alien |= near & (off <= BORN_ZONE * reach)
-        if alien.any() and calm:
-            self._aliens = (gxs[alien][:BORN_MANY], gys[alien][:BORN_MANY])
-        strangers = int(alien.sum()) if calm else 0
+        # what moves where a stranger is (a way of its own, begun away from the object: Strangers) is the stranger
+        alien = np.zeros(len(xs), dtype=bool)
+        if len(xs):
+            for sx, sy, body in mv.them:
+                alien |= np.hypot(xs + e / 2 - sx, ys + e / 2 - sy) <= body
+            alien &= off <= BORN_ZONE * reach
+        strangers = int(alien.sum())
         ghost = mv.ghost
         gone = (ghost[0] - floor) / full if ghost is not None else -1.0
         peak = None
-        mine = ~alien & (off <= BORN_ZONE * reach) if self._owns is not None else ~alien & (off <= reach)
-        if self._origin is None:
-            self._owns = None
-        elif mine.any():
-            self._owns = (gxs[mine][:BORN_MANY], gys[mine][:BORN_MANY])
-            self._owned = 0
-        else:  # (a moment its motion is not seen: where it was last is still its own)
-            self._owned += 1
-            if self._owned > RODE:
-                self._owns = None
+        mine = ~alien & (off <= reach)
         if self.left and self._held > RODE:
             # its look has stood on the ground by itself for a while, sure, and no motion carried it: it stands. Whether
             # it stopped, or never left (a passer covered it and walked on), it is judged anew as at the click: the way
             # it — or that passer — came by is no longer its own, the next one walking the same path is a stranger
             mv.fresh, mv.left, mv.left_before = True, False, False
             self._anew = True
-            self._owns = None
             self._held = 0
             return
         own = mine & (np.hypot(dx, dy) >= math.hypot(bx, by) - per)  # (never back onto where it was)
@@ -857,7 +1087,6 @@ class ObjectTracker:
         elif self._strangers > 0:
             self._strangers -= 1
             if self._strangers == 0:  # alone again: from the picture of where it is now
-                self._aliens = None
                 mv.fresh, mv.left, mv.left_before = True, False, mv.left or mv.left_before
                 self._anew = True
         if self._strangers > 0 or self._origin is None:
@@ -902,7 +1131,7 @@ class ObjectTracker:
             return float(score[iy, ix])
         return -1.0
 
-    def update(self, img, moved=None, ground=None):
+    def update(self, img, moved=None, ground=None, work=None):
         """A new frame. `moved`: how the picture around the object moved since the last frame (working px), None when
         not known; `ground`: a place (pixels of the frame) to say how well the look matches THERE (at_ground). Its
         middle now (pixels of the frame), or None before start()."""
@@ -910,6 +1139,16 @@ class ObjectTracker:
             return None
         h, w = img.shape
         k = self.k
+        if work is None or moved is None or MOVES <= 0:
+            self.strangers.reset()
+        else:
+            self.strangers.see(
+                work,
+                moved,
+                (self.pos[0] / k, self.pos[1] / k),
+                0.5 * self.size * self.scale + BORN_REACH + FAR_BODY,
+                MOVES_SURE * MOVES_FULL * max(self.first.contrast, FLAT),
+            )
         if moved is not None:
             step_x, step_y = moved[0] * k + self.rel[0], moved[1] * k + self.rel[1]
         else:
@@ -1255,7 +1494,7 @@ class TargetTracker:
             self._shown = shown
             return shown
         if self.moving:
-            return self._follow_object(texture, img, w, h, iw, ih, k)
+            return self._follow_object(texture, gray, img, w, h, iw, ih, k)
         self._shown = shown
         if not self.obj.following:
             return shown
@@ -1271,7 +1510,7 @@ class TargetTracker:
             # object's own motion is counted against the ground right around it
             moved = self._around(texture, op[0] / k, op[1] / k) or moved
         try:
-            self.obj.update(img, moved, place)
+            self.obj.update(img, moved, place, gray)
             leads = self._object_leads(tied, place, k)
         except Exception as exc:  # noqa: BLE001 - the object's look only adds to the ground tracker
             self._report(exc)
@@ -1359,10 +1598,10 @@ class TargetTracker:
                     self._from = None
         return self._away >= MOVED_FRAMES
 
-    def _follow_object(self, texture, img, w, h, iw, ih, k):
+    def _follow_object(self, texture, gray, img, w, h, iw, ih, k):
         op = self.obj.pos
         moved = self._around(texture, op[0] / k, op[1] / k)
-        pos = self.obj.update(img, moved)
+        pos = self.obj.update(img, moved, work=gray)
         if pos is not None and not self.obj.lost:
             self._shown = (min(max(pos[0] / iw, 0.0), 1.0), min(max(pos[1] / ih, 0.0), 1.0))
         return self._shown
