@@ -12,7 +12,7 @@ session and by whoever finishes something named here.
 - «Тести 2.1.53»: done, the owner accepted the bench of 2026-12-25 as the result. Two «no» (the words about the controller's failsafe, the circle
   «2»), both fixed in main. Not seen on the drone yet: those two fixes.
 
-## The order (owner, 2026-12-28; all 12 steps: «NOW» in `DELIVERY_ROADMAP.md`). We are at step 1
+## The order (owner, 2026-12-28; all 12 steps: «NOW» in `DELIVERY_ROADMAP.md`). We are at step 2
 
 1. **2.1.54**, all of it checked in the local network first. In main: bench fixes, the spare recorder, two copies of the firmware (#894), direct
    tunnels (#912, holds #904–#911), own limits of «Авто» per camera (#965), the end of «Тримати» does not come back (#958), the password
@@ -30,8 +30,8 @@ session and by whoever finishes something named here.
    second PC (#1014), the second PC joins the group and says the real reason (#1012), the cloud from 2.1.53 to 2.1.54 and back (#1013).
    Then: the group opens after the first sign-in, a known camera is not «new», no repeated writes to the older cloud (#1019, #1022); faults 1, 7, 8, 10 of rc1 (#1021); the station
    writes the radio's settings itself (#1023); the flight controller's receiver kept awake is in the firmware's main (fw#98).
-   Left of step 1: the switches' actions belong to the radio they were given on (H, #1025); the wheel in «Обладнання» and camera 2's file (#1020);
-   the frame named before the decoder has it (#1024, #1026).
+   Also the frame named before the decoder has it (#1024, #1026), the wheel in «Обладнання» and camera 2's file (#1020).
+   Step 1 is in main. The trial 2.1.54-rc5 has all of it and passed without the drone (2026-12-28); its list for the drone: end of `testing.md`.
 2. A new trial 2.1.54-rcN on the drone at home. 3. Two PCs, part 1. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
    taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
    8. Starlink on the ground. 9. New «Авто». 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
@@ -66,19 +66,24 @@ Before any flight, all open:
 
 ## Waits for the owner
 
+- The drone check of 2.1.54-rc5 at home: the drone on, propellers off, one station open.
 - The days with two PCs (part 1 before the release, part 2 after it; the new Worker comes with the release), the second drone, the Starlink day.
 - The radio, one at a time: always «USB Serial» without asking (recommended no); steering through the plain joystick mode (recommended: keep refusing).
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private
   e-mail. (Done 2026-12-25: nobody can bypass the ruleset of `main`, only `verify` is required, the Copilot review is off.)
-- Optional: the TURN key (a spare way only), the daily encrypted copy of the cloud (#892; better on before the release of 2.1.54), both in `tools/meet_worker/README_UA.md`.
+- BEFORE the release of 2.1.54 (agreed 2026-12-28): the daily encrypted copy of the cloud (#892), switched on by the owner alone (`node backup_setup.mjs`,
+  steps in `tools/meet_worker/README_UA.md`). Not done yet; then check that a copy exists and that `try` was run on it.
+- Optional: the TURN key (a spare way only), same file.
 
 ## Decided, not to be asked again
 
+- «Супровід об’єкта» (#987) stays in 2.1.55, not moved behind the first flight (2026-12-28).
 - Steering only from the flight screen; no separate control process; «Вийти» stops the commands at once; «Тримати» up to 600 s without
   warnings (2026-12-24/25).
 - A controller that would not notice a lost link = a warning only, never a block.
 - The station may write the radio's settings file itself: a full checked copy first, only the needed lines, one button that puts it back (2026-12-28).
   It may be built; nothing is written to the owner's radio before the check with him.
+- The switches' actions are one set for every radio: fault H is not a fault, #1025 closed unmerged (2026-12-28).
 - Licences are off until the Worker secret `LICENCES=on`. The repository stays public until everything works.
 - Later, not now: own server (VPS), the first promotion to stable, Raspberry Pi (`docs/RASPBERRY_RELAY_PLAN_UA.md`), Herelink.
 
