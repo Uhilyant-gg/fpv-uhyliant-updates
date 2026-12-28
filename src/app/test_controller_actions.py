@@ -113,7 +113,9 @@ def flip(actions, source, channel, values):
 
 def test_old_file_with_only_the_swap_switch_is_dropped(tmp_path):
     """It does not say on which radio (bench 2026-12-28, fault H)."""
-    (tmp_path / "controller-actions.json").write_text('{"swap": {"channel": 2, "low": -1, "high": 1}}', encoding="utf-8")
+    (tmp_path / "controller-actions.json").write_text(
+        '{"swap": {"channel": 2, "low": -1, "high": 1}}', encoding="utf-8"
+    )
     actions = ControllerActions(Source(), tmp_path / "controller-radios.json")
     actions.poll()
     assert actions.swapText == "не призначено" and "Призначте" in actions.message
