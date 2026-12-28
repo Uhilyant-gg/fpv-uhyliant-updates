@@ -28,7 +28,7 @@ session and by whoever finishes something named here.
    Since rc4, in main, none of it on real hardware yet: the radio's first package (swapped sticks told #1007; ARM in words, a new radio, the script
    #1008, #1016), short ARM in the journal (#1009), counters of lost video (#1010), what a stopped screen did (#1011), the crash of rc4 on the slow
    second PC (#1014), the second PC joins the group and says the real reason (#1012), the cloud from 2.1.53 to 2.1.54 and back (#1013).
-   Then: the group opens after the first sign-in, a known camera is not «new» (#1019, #1022); faults 1, 7, 8, 10 of rc1 (#1021); the station
+   Then: the group opens after the first sign-in, a known camera is not «new», no repeated writes to the older cloud (#1019, #1022); faults 1, 7, 8, 10 of rc1 (#1021); the station
    writes the radio's settings itself (#1023); the flight controller's receiver kept awake is in the firmware's main (fw#98).
    Left of step 1: the switches' actions belong to the radio they were given on (H, #1025); the wheel in «Обладнання» and camera 2's file (#1020);
    the frame named before the decoder has it (#1024, #1026).
