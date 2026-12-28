@@ -134,6 +134,8 @@ FAR_BOX = 5  # working px each way: one thing's samples are gathered this far ar
 FAR_GATE = 3.0  # working px from where a way should go on: what moves there is that way's next step
 FAR_MISS = 8  # frames a way goes on unseen (behind a tree), then it is forgotten — or, a stranger's: held to have
 # stopped where it was last seen, and remembered there (what begins to move at that place is the stranger again)
+FAR_LONG = 20  # frames seen and
+FAR_FAR = 8.0  # working px gone: a stranger followed this long is a thing for sure, it does not just vanish
 FAR_KEEP = 150  # … for this many frames
 FAR_HITS = 4  # a stranger is a way seen this many frames …
 FAR_WAY = 2.5  # … that has gone this far over the ground (working px) from where it began …
@@ -561,11 +563,12 @@ class Strangers:
             # Where the object itself was then is not the ground to lay the new picture against (a thing of its tone
             # that comes up behind it would be seen nowhere on its trail): there the other old picture alone tells.
             ys, xs = np.mgrid[0:n, 0:n]
+            body = max(own - BORN_REACH - FAR_BODY, 1.0) + 1.0  # the object itself, and a sample around
             maps = []
             for back in (lag, 2 * lag):
                 lo, hi, px, py, mx, my = self.past[-back]
                 changed = self._changed(cur, lo, hi, px, py, ax, ay)
-                maps.append((changed, np.hypot(xs + 0.5 + ax - mx, ys + 0.5 + ay - my) <= own))
+                maps.append((changed, np.hypot(xs + 0.5 + ax - mx, ys + 0.5 + ay - my) <= body))
             (c1, m1), (c2, m2) = maps
             two = np.where(m1, np.where(m2, 0.0, c2), np.where(m2, c1, np.minimum(c1, c2)))
             found = [(x + ax, y + ay, size) for x, y, size in self._things(two, level)]
@@ -653,7 +656,7 @@ class Strangers:
         close = [
             way
             for way in ways
-            if way.stranger
+            if way.long
             and (way.ride is not None or math.hypot(way.x - mark[0], way.y - mark[1]) <= own + way.size + FAR_GATE)
         ]
         for way in ways:
@@ -662,7 +665,7 @@ class Strangers:
                 way.own = False  # it went away and the object did not: not the object
                 way.born = (2e9, 2e9)
             host = None
-            if way.near is None and way.stranger and way.missed < FAR_KEEP:
+            if way.near is None and way.long and way.missed < FAR_KEEP:
                 # a stranger gone where another thing moves: two things this near are one in this coarse picture,
                 # it is inside that one
                 for other in ways:
@@ -713,6 +716,7 @@ class Strangers:
                 gone = math.hypot(x - way.born[0], y - way.born[1])
                 if not way.own and way.hits >= FAR_HITS and gone >= max(FAR_WAY, FAR_SPEED * way.age):
                     way.stranger = True
+                    way.long = way.hits >= FAR_LONG and gone >= FAR_FAR
             # (one moving thing where two ways should go on: they pass each other, both go on as they went)
             way.x, way.y = x, y
             way.was.append((x, y))
@@ -721,7 +725,7 @@ class Strangers:
         self.ways = [
             way
             for way in ways
-            if way.missed <= (FAR_KEEP if way.stranger else FAR_MISS)
+            if way.missed <= (FAR_KEEP if way.long else FAR_MISS)
             and -2 <= way.x - ax <= n + 2
             and -2 <= way.y - ay <= n + 2
         ]
@@ -745,7 +749,7 @@ class Strangers:
 class _Way:
     """One moving thing's way over the ground (Strangers), working px."""
 
-    __slots__ = ("x", "y", "vx", "vy", "age", "hits", "missed", "born", "seen", "size", "own", "stranger", "was", "near", "ride", "hid")
+    __slots__ = ("x", "y", "vx", "vy", "age", "hits", "missed", "born", "seen", "size", "own", "stranger", "was", "near", "ride", "hid", "long")
 
     def __init__(self, x, y, size, own):
         self.x, self.y = x, y
@@ -755,6 +759,7 @@ class _Way:
         self.size = size
         self.own = own  # it began at the object: its own motion, never a stranger
         self.stranger = False
+        self.long = False  # … followed a long way: such a thing does not just vanish
         self.was = [(x, y)]
         self.near = self.ride = None
         self.hid = False  # it is inside another moving thing
