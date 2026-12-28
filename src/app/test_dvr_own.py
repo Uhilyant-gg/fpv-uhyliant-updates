@@ -1,6 +1,7 @@
 """The station's own recorder with real encoders: one file that opens after a crash (owner, 2026-12-24)."""
 
 import errno
+import functools
 import os
 import subprocess
 import sys
@@ -199,13 +200,20 @@ def test_a_hard_kill_loses_two_seconds_at_most_and_the_next_start_finishes_the_f
     assert "що обірвався, збережено" in runtime.status and list((tmp_path / "rec").iterdir()) == files
 
 
+def a_working_encoder():
+    """The first that writes right, or ''. Its speed is not looked at: a CI machine that stood still for a second had none
+    that was fast enough (run 52389773927). The recorder's own choice, speed and all, is what `make` runs with."""
+    tester = functools.partial(own_encoder.trial, clock=lambda: 0.0)
+    return own_encoder.Picker(None, tester=tester).warm(320, 180, 30, 1_000_000)
+
+
 @pytest.fixture(scope="module")
 def cut_record(tmp_path_factory):
     """The bytes of a record that was never closed: 100 pictures, 25 ms apart, a fragment every half a second."""
     folder = tmp_path_factory.mktemp("record")
     disk = crash_mp4.DiskFile(folder / "a.mp4")
     out = crash_mp4.open_output(av, disk)
-    name = next(iter(own_encoder.Picker(None).names(320, 180, 30, 1_000_000)))
+    name = a_working_encoder()
     video = out.add_stream(name, rate=40)
     context = own_encoder.prepare(video.codec_context, name, 320, 180, 40, 1_000_000)
     video.time_base = own_encoder.US
@@ -498,7 +506,7 @@ def test_the_first_encoder_that_really_works_is_taken_and_each_is_tried_once():
 
 
 def test_a_trial_refuses_what_does_not_work():
-    works = next(iter(own_encoder.Picker(None).names(320, 180, 30, 1_000_000)), "")
+    works = a_working_encoder()
     assert works, "an encoder works on every machine the tests run on"
     assert own_encoder.trial("no-such-encoder", 320, 180, 30, 1_000_000)
     assert own_encoder.trial(works, 320, 180, 100_000, 1_000_000), "too slow for it, or it says no by itself"

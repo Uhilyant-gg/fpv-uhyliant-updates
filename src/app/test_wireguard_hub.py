@@ -277,21 +277,41 @@ def test_windows_backend_writes_public_keys_and_runs_the_task(tmp_path):
     assert (request / "peers.txt").read_text() != first
 
 
-@pytest.mark.skipif(sys.platform != "win32" or not shutil.which("powershell"), reason="Windows PowerShell")
-@pytest.mark.parametrize("script", [wh.ELEVATED_SCRIPT, wh.APPLY_SCRIPT])
-def test_powershell_scripts_parse(script):
+@pytest.fixture(scope="module")
+def parse_errors():
+    """What Windows PowerShell says about each script. One start for all: the first start on a fresh CI machine once took
+    more than a minute (run 52363643743), so the limit is only for one that hangs (conftest's watchdog does not
+    look at a module's fixture)."""
+    if sys.platform != "win32" or not shutil.which("powershell"):
+        pytest.skip("Windows PowerShell")
+    scripts = {"ELEVATED": wh.ELEVATED_SCRIPT, "APPLY": wh.APPLY_SCRIPT, "BROKEN": wh.APPLY_SCRIPT + "\nif ("}
     check = (
-        "$e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($env:S, [ref]$null, [ref]$e);"
-        " if ($e.Count) { $e | ForEach-Object { $_.Message }; exit 1 }"
+        "foreach ($n in 'ELEVATED', 'APPLY', 'BROKEN') { $e = $null; [void][System.Management.Automation.Language.Parser]"
+        "::ParseInput([Environment]::GetEnvironmentVariable('UH_' + $n), [ref]$null, [ref]$e);"
+        " \"$n $($e.Count)\"; $e | ForEach-Object { \"$n $($_.Message)\" } }"
     )
     done = subprocess.run(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command", check],
         capture_output=True,
         text=True,
-        env={**__import__("os").environ, "S": script},
-        timeout=60,
+        env={**os.environ, **{f"UH_{name}": text for name, text in scripts.items()}},
+        timeout=170,
     )
     assert done.returncode == 0, done.stdout + done.stderr
+    said = {
+        name: [x.split(" ", 1)[1] for x in done.stdout.splitlines() if x.startswith(name + " ")] for name in scripts
+    }
+    assert all(said.values()), f"every script was looked at: {done.stdout}{done.stderr}"
+    return said
+
+
+@pytest.mark.parametrize("script", ["ELEVATED", "APPLY"])
+def test_powershell_scripts_parse(script, parse_errors):
+    assert parse_errors[script] == ["0"]
+
+
+def test_a_broken_powershell_script_is_seen(parse_errors):
+    assert int(parse_errors["BROKEN"][0]) > 0 and len(parse_errors["BROKEN"]) > 1
 
 
 def test_apply_script_takes_only_peer_lines():
