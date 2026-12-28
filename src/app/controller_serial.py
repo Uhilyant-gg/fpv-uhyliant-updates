@@ -295,7 +295,6 @@ class _Line:
 
     def __init__(self, port, name, opened_at):
         self.port, self.name, self.opened_at = port, name, opened_at
-        self.ready_at = opened_at  # when the opening ended (it may take long)
         self.buffer = bytearray()
         self.seen = bytearray()  # its first bytes while it gave no frame yet (what it sends instead)
         self.seen_at = None  # when the first of them came
@@ -490,9 +489,7 @@ class RadioSerialSource:
         if port is None:
             self._wrong("error", name)
             return None
-        line = _Line(port, name, now)
-        line.ready_at = self._clock()
-        return line
+        return _Line(port, name, now)
 
     def _over(self, line, now) -> bool:
         """Listened to for long enough without a frame. A port that sent other data the last time and sends it now is let
@@ -546,7 +543,7 @@ class RadioSerialSource:
         if self._polled_at is not None and now - self._polled_at > GAP_S:
             self._resumed_at = now  # until the next frame comes, the last one keeps its real age
             for line in (self._line, self._beside):
-                if line is not None and now - line.ready_at > GAP_S:  # not one whose slow opening was the whole stall
+                if line is not None:  # also one just opened: the thread may have stood after the opening emptied it
                     line.stood = True
         self._polled_at = now
         if self._reopen:
@@ -575,10 +572,8 @@ class RadioSerialSource:
                 return []
         if self._last_frame_at is None:
             if self._line.ours and (self._quiet_since is None or self._line.name != self._good):
-                self._good, self._quiet_since = (
-                    self._line.name,
-                    now,
-                )  # known now, as if it had paused after a live frame
+                # Known now, as if it had paused after a live frame.
+                self._good, self._quiet_since = self._line.name, now
             if self._over(self._line, now):
                 quiet = self._quiet_since is not None and self._line.name == self._good
                 skip = self._no_frames(self._line)

@@ -904,21 +904,28 @@ def test_the_first_frame_after_a_stall_is_read_also_when_nothing_waited():
         assert found and found[0]["channels"][0] == 988.0, len(parts)
 
 
-def test_a_slow_opening_is_not_a_stall_for_the_port_it_opened():
-    """What comes after the opening is new; a stall after it still makes what waited old."""
-    for stall in (0.01, 1):
+def test_what_came_after_the_opening_emptied_a_port_is_old_when_the_thread_stood_then():
+    """Second review of #1016: the thread stands at the END of the opening, the script stops after ARM up."""
+    for gone in (False, True):  # the quiet radio leaves the list at that look: the new port is the one read at once
         bench = Bench("COM11")
-        quick = bench.source._open_port
+        bench.data["COM11"] = frame([0] * 16)
+        without_channels(bench, 5)
+        usual = bench.source._open_port
 
-        def slow(name, bench=bench, quick=quick):
-            bench.now[0] += 0.4
-            return quick(name)
+        def late(name, bench=bench, usual=usual):
+            port = usual(name)
+            if name == "COM3":
+                bench.now[0] += 2
+                bench.data[name] = list(OLD)
+            return port
 
-        bench.source._open_port = slow
-        bench.source.poll()
-        bench.now[0] += stall
-        bench.data["COM11"] = NEW
-        assert bool(bench.source.poll()) == (stall < 0.2), stall
+        bench.source._open_port = late
+        bench.names[:] = ["COM3"] if gone else ["COM3", "COM11"]
+        bench.data["COM11"] = b""
+        go_until(bench, lambda bench=bench: "COM3" in bench.held)
+        assert without_channels(bench, 1) > 0.98, ("ARM up is never shown", gone)
+        bench.data["COM3"] = NEW
+        assert without_channels(bench, 1) < 0.05
 
 
 def test_other_data_during_a_stall_on_the_port_beside_is_another_device():
