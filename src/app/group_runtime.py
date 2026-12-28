@@ -40,6 +40,7 @@ STATE_TEXT = {
 }
 RETRY_S = (15, 30, 60, 120, 240, 300)  # the waits between the station's own tries of a join nobody answered
 KEYS_AGAIN_MS = 5000  # the group's keys could not be read from Credential Manager: read again after this
+AGAIN = ('offline', 'busy')  # a join that ended so is asked again by itself
 RETRY_NOTE = 'Станція спробує ще раз сама.'
 ERRORS = {
     'password': 'Неправильний пароль для цієї пошти.',
@@ -729,6 +730,7 @@ class GroupRuntime(QObject):
         self._work(work)
 
     def _on_created(self, account_id, error):
+        self._agree_to_setup()
         if error:
             self._status, self._message = 'failed', error
             reports = getattr(self, 'reports', None)  # «Звіти»: the real reason (owner, «Тести 2.0.49»)
@@ -755,17 +757,20 @@ class GroupRuntime(QObject):
             self.setUp(self._account.activeId, '')
         return error
 
-    def _agree_to_setup(self):
-        """«Спробувати ще» pressed by the person: also the yes the hub may have asked for (wireguard_hub.agree)."""
+    def _agree_to_setup(self, shown=''):
+        """«Спробувати ще» pressed under the text ``shown``: also the yes the hub may have asked for there
+        (wireguard_hub.agree); '' = that attempt is over."""
         agree = getattr(self.wireguard_hub, 'agree', None)
         if agree is not None:
-            agree()
+            agree(shown)
 
     @Slot(str)
     def retryCreate(self, password):
         if self._account.mode == 'owner' and not self._state.ready:
-            self._agree_to_setup()
+            self._agree_to_setup(self._message)
             self.setUp(self._account.activeId, password)
+            if self._status != 'creating':
+                self._agree_to_setup()  # it did not even start
 
     def _start_server(self):
         self._update_wg_timer()
@@ -793,6 +798,7 @@ class GroupRuntime(QObject):
         if cloud_groups.is_cloud_code(server['code']):
             if self.cloud is None or not self.cloud.available:
                 self._status, self._message = 'failed', cloud_groups.TEXT['offline']
+                self._agree_to_setup()
                 self._retry_later()  # no cloud right now: asked again by itself
                 self.changed.emit()
                 return
@@ -831,6 +837,7 @@ class GroupRuntime(QObject):
 
     def _on_joined(self, account_id, result):
         self._join = None
+        self._agree_to_setup()
         if result.get('status') == 'approved':
             self._account.update_server_for(
                 account_id,
@@ -848,10 +855,10 @@ class GroupRuntime(QObject):
             self._account.update_server_for(account_id, status='declined')
         elif result.get('error') in ERRORS:
             self._status, self._message = 'failed', ERRORS[result['error']]
-        if result.get('status') in (None, 'failed') and result.get('error') != 'offline':
+        if result.get('status') in (None, 'failed') and result.get('error') not in AGAIN:
             # Final: nobody is awaited, and the request is not taken up again by itself (_sync), only by the person.
             self._account.update_server_for(account_id, requestId='', asked=False)
-        if result.get('error') == 'offline' and result.get('status') != 'approved':
+        if result.get('error') in AGAIN and result.get('status') != 'approved':
             self._retry_later()
         else:
             self._retry_timer.stop()
@@ -879,7 +886,7 @@ class GroupRuntime(QObject):
         if self._account.mode == 'member' and self._join is None:
             server = self._account.server_info()
             if server.get('status') != 'approved':
-                self._agree_to_setup()
+                self._agree_to_setup(self._message)
                 self._account.update_server(status='pending', requestId='', asked=False)
                 self._start_join(
                     self._account.activeId, self._account.server_info(), password or self._account.server_key()

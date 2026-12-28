@@ -1264,6 +1264,8 @@ class ConnectionsRuntime(QObject):
         if state == "joining":
             return "підключаюся до хаба групи"
         if state != "ready":
+            if getattr(self._wireguard, "kept", False) is True:
+                return "на цьому ПК його налаштувала станція іншої версії, пробна станція його не чіпає"
             return "не налаштовано"
         return "камеру ще не підготовлено"
 

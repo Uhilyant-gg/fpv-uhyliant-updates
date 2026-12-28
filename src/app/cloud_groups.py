@@ -46,6 +46,7 @@ TEXT = {
     'asking': 'Питаємо хмару про групу…',
     'asked': 'Запит надіслано. Чекаємо, поки власник групи погодить.',
     'cloud away': 'Немає зв’язку з хмарою. Щойно він буде, станція продовжить сама.',
+    'cloud no': 'Хмара зараз не прийняла запит.',
     'cloud busy': 'Хмара зараз не прийняла запит. Станція питає далі сама.',
     'no place': 'Хмара не дала цьому ПК місця в групі, а власника не спитано. Спробуйте ще раз. Не допоможе — '
     'повідомте розробника.',
@@ -81,8 +82,9 @@ LEAVE_TEXT = {
 }
 
 
-# Answers that asking again does not change: a join ends with them (the others pass by themselves).
-JOIN_ENDS = ('session', 'full', 'taken', 'barred', 'password', 'update', 'role', 'not found')
+# Answers that pass by themselves: a join says them and asks again. Every other refusal ends it with its reason.
+# («server» here = the cloud itself failed, not TEXT['server'], which is about taking a person off.)
+PASSES = {'offline': 'cloud away', 'too many': 'cloud busy', 'server': 'cloud busy'}
 
 
 def no_place_text(group) -> str:
@@ -488,9 +490,13 @@ class CloudJoin:
             try:
                 answer = self.client.join(session, code, str(profile.get('callsign') or ''), station)
             except cloud_api.CloudError as error:
+                # No cloud right now, or a busy one: group_runtime asks again by itself; a refusal stays final.
+                if error.code in PASSES:
+                    away = error.code == 'offline'
+                    report('failed', TEXT['offline' if away else 'cloud no'])
+                    return {'status': 'failed', 'error': 'offline' if away else 'busy'}
                 report('failed', text(error.code))
-                # «offline» (no cloud right now): group_runtime asks again by itself; a refusal stays final.
-                return {'status': 'failed', **({'error': 'offline'} if error.code == 'offline' else {})}
+                return {'status': 'failed'}
             gid = str(answer.get('id') or '')
             # «member»: this account is in the group already (another of its PCs): nobody has to agree
             say(*(('place', TEXT['asking']) if answer.get('state') == 'member' else ('waiting', TEXT['asked'])))
@@ -508,13 +514,11 @@ class CloudJoin:
                     return {'status': 'failed'}
                 if state == 'pending':
                     say('waiting', TEXT['asked'])
-                elif error.code == 'session' or (error.code == 'not found' and not state):
-                    report('failed', text(error.code))  # signed out meanwhile, or no such group: asking on is no use
-                    return {'status': 'failed'}
-                elif error.code == 'offline':
-                    say(last[0], TEXT['cloud away'])
+                elif error.code in PASSES:
+                    say(last[0], TEXT[PASSES[error.code]])
                 elif error.code not in ('barred', 'station', 'update'):
-                    say(last[0], TEXT['cloud busy'])
+                    report('failed', text(error.code))  # signed out meanwhile, no such group: asking on is no use
+                    return {'status': 'failed'}
                 if error.code == 'barred' and state in ('waiting', 'held'):
                     # the owner took off another PC of this account: this one's place is the owner's to give back
                     if state == 'held' and begged:
@@ -525,10 +529,10 @@ class CloudJoin:
                             self.client.act(session, gid, 'station', station)
                             begged = True
                         except cloud_api.CloudError as refusal:
-                            if refusal.code in JOIN_ENDS:
+                            if refusal.code not in PASSES:
                                 report('failed', text(refusal.code))
                                 return {'status': 'failed'}
-                            say(last[0], TEXT['cloud away' if refusal.code == 'offline' else 'cloud busy'])
+                            say(last[0], TEXT[PASSES[refusal.code]])
                     else:
                         say('waiting', TEXT['held'])
                     self.sleep(JOIN_POLL_S)
@@ -548,21 +552,25 @@ class CloudJoin:
                             session, gid, 'station', dict(station, **({'known': True} if state == 'new' else {}))
                         )
                     except cloud_api.CloudError as refusal:
-                        if refusal.code != 'offline':
+                        if refusal.code not in PASSES:
                             report('failed', text(refusal.code))
                             return {'status': 'failed'}
+                        told = False  # it was not heard: said again
+                        say(last[0], TEXT[PASSES[refusal.code]])
                     else:
                         continue
                 group = None  # pending, or offline: asked again
             if group is not None:
+                away = ''
                 if not my_station(group, node):
                     # A member already (this account on another PC): this station joins the same group.
                     try:
                         self.client.act(session, gid, 'station', station)
                     except cloud_api.CloudError as refusal:
-                        if refusal.code in JOIN_ENDS:
+                        if refusal.code not in PASSES:
                             report('failed', text(refusal.code))
                             return {'status': 'failed'}
+                        away = TEXT[PASSES[refusal.code]]
                 wg = member_wg(group, node)
                 if wg is not None:
                     self.hub.connect_group(wg)
@@ -576,7 +584,7 @@ class CloudJoin:
                         'serverOwner': owner_callsign(group),
                         'cloudGroup': gid,
                     }
-                say('place', no_place_text(group))
+                say('place', away or no_place_text(group))
             self.sleep(JOIN_POLL_S)
         return {'status': 'cancelled'}
 

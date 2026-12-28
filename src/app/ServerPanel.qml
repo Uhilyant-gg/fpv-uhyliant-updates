@@ -132,6 +132,7 @@ Item {
     readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
     readonly property var reach: hubKnown ? (wireguardHub.reach || ({})) : ({})
     readonly property bool hubDown: !hubKnown || wireguardHub.state !== "ready"
+    readonly property bool canSetUp: hubKnown && (wireguardHub.state === "absent" || wireguardHub.state === "failed") && wireguardHub.canInstall
     readonly property bool memberDown: groupServer.role === "member" && groupServer.wireguardState === "bad"
     readonly property string level: hubDown || memberDown ? "bad" : (!reach.state ? "checking" : (reach.ok === true ? "ok" : "warn"))
     readonly property var steps: groupServer.role === "owner" ? (reach.steps || []) : []
@@ -176,7 +177,7 @@ Item {
      color: theme.textDim; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
     }
     RowLayout {
-     visible: net.level === "warn" && net.steps.length > 0 || (groupServer.role === "owner" && net.hubKnown && (wireguardHub.state === "absent" || wireguardHub.state === "failed") && wireguardHub.canInstall)
+     visible: net.level === "warn" && net.steps.length > 0 || net.canSetUp
      spacing: 8
      Button {
       objectName: "openRouter"
@@ -193,7 +194,8 @@ Item {
       onClicked: net.howOpen = !net.howOpen
      }
      Button {
-      visible: groupServer.role === "owner" && net.hubKnown && (wireguardHub.state === "absent" || wireguardHub.state === "failed") && wireguardHub.canInstall
+      objectName: "groupNetSetUp"
+      visible: net.canSetUp
       text: "Налаштувати WireGuard"
       onClicked: wireguardHub.install()
      }

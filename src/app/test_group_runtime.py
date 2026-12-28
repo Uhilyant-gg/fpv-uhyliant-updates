@@ -561,3 +561,14 @@ def test_a_join_that_ended_awaits_nobody_and_does_not_start_again_by_itself(tmp_
             group.retryJoin('')
             assert len(started) == 1
         assert not account.server_info()['asked'] and not account.server_info()['requestId']
+
+
+def test_a_join_the_cloud_was_too_busy_for_is_tried_again_by_itself(tmp_path):
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    code = invite_code.make_wireguard('ab' * 10, twh.HUB, ['203.0.113.5:51847'])
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', code) == ''
+    group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    group._start_join = lambda *a: None
+    group._join = object()
+    group._on_joined(account.activeId, {'status': 'failed', 'error': 'busy'})
+    assert group._retry_timer.isActive()

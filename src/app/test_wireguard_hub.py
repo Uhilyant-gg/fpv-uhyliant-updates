@@ -1398,12 +1398,16 @@ def test_a_trial_station_sets_up_anothers_hub_only_after_a_told_yes(tmp_path):
     backend = OthersHub()
     runtime = hub(tmp_path, backend, trial=True)
     runtime.setUpAlone()  # a camera flashed, a way chosen, a member that asks for a place
-    runtime.agree()  # «Спробувати ще» of something else: nothing was told yet
+    runtime.agree("Немає зв’язку з хмарою.")  # «Спробувати ще» of something else: nothing was told there
     assert not runtime.ensure_ready(sleep=lambda s: None) and backend.setups == []
     assert "іншої версії" in runtime.why_not_ready() and "«Спробувати ще»" in runtime.why_not_ready()
     assert "«Налаштувати WireGuard»" in runtime.message
     assert not runtime.ensure_ready(sleep=lambda s: None) and backend.setups == [], "tried again by itself: still no"
-    runtime.agree()
+    runtime.agree(runtime.why_not_ready())
+    runtime.agree("")  # that attempt ended before the hub was needed
+    assert not runtime.ensure_ready(sleep=lambda s: None) and backend.setups == [], "the yes was for that one attempt"
+    assert runtime.kept
+    runtime.agree(runtime.why_not_ready() + " Станція спробує ще раз сама.")
     assert runtime.ensure_ready(sleep=lambda s: None) and len(backend.setups) == 1
 
 
@@ -1430,8 +1434,17 @@ def test_whose_hub_this_pc_has(tmp_path):
         (base / name).mkdir(parents=True)
     (base / "request" / "version.txt").write_text("af9abfb69be3e47e\n")  # as 2.1.53 leaves it
     assert backend.of_another_version() and not backend.installed()
+    wireguard = tmp_path / "WireGuard"
+    wireguard.mkdir()
+    (wireguard / "wireguard.exe").write_text("")
+    (base / "state" / "hub.pub").write_text(HUB)
     (base / "state" / "version.txt").write_text(wh.SCRIPT_VERSION)
-    assert not backend.of_another_version(), "ours now, whatever the older one left"
+    # 2.1.53 set it up again after this one: it writes only «request» and leaves «state»
+    assert backend.of_another_version() and not backend.installed()
+    (base / "request" / "version.txt").unlink()  # this one's setup clears «request»
+    assert backend.installed() and not backend.of_another_version()
+    (base / "state" / "version.txt").write_text("d016cbe16dbb658d")
+    assert backend.of_another_version() and not backend.installed()
 
 
 def test_the_setup_is_given_the_folders_the_station_looks_in(tmp_path):

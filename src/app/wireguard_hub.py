@@ -879,6 +879,7 @@ class WindowsHub:
         return (
             (self._program / "WireGuard" / "wireguard.exe").is_file()
             and (self._answers / "hub.pub").is_file()
+            and not self._set_up_by_older()
             and self.version() in COMPATIBLE_VERSIONS
         )
 
@@ -888,18 +889,22 @@ class WindowsHub:
         except OSError:
             return ""
 
+    def _set_up_by_older(self) -> bool:
+        """The last setup was an older station's: 2.1.53 and before answer in «request» and leave «state» as it was;
+        this one's setup clears «request»."""
+        return os.path.lexists(self._request / "version.txt")
+
     def of_another_version(self) -> bool:
-        """A hub is set up on this PC, by a station of a version this one cannot use (2.1.53 answers in «request»)."""
-        for folder in (self._answers, self._request):
-            try:
-                version = (folder / "version.txt").read_text(encoding="ascii", errors="ignore").strip()
-            except (FileNotFoundError, NotADirectoryError):
-                continue
-            except OSError:
-                return True  # there, and not ours to read
-            if version:
-                return version not in COMPATIBLE_VERSIONS
-        return False
+        """A hub is set up on this PC, by a station of a version this one cannot use."""
+        if self._set_up_by_older():
+            return True
+        try:
+            version = (self._answers / "version.txt").read_text(encoding="ascii", errors="ignore").strip()
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except OSError:
+            return True  # there, and not ours to read
+        return bool(version) and version not in COMPATIBLE_VERSIONS
 
     def wireguard_present(self) -> bool:
         return (self._program / "WireGuard" / "wg.exe").is_file()
@@ -1793,9 +1798,14 @@ class WireGuardHub(QObject):
         the person's own yes (it would take the network from the installed station; coordinator, 2026-12-28)."""
         return self._trial and bool(getattr(self._backend, "of_another_version", lambda: False)())
 
-    def agree(self):
-        """The person pressed «Спробувати ще»: a yes only when the last answer told them whose hub it is."""
-        self._agreed = self._told_kept
+    def agree(self, shown):
+        """«Спробувати ще» pressed under the text ``shown``: a yes only when that text said whose hub it is. It is for
+        that one attempt: ``agree("")`` ends it."""
+        self._agreed = kept_text("Спробувати ще") in str(shown)
+
+    @Property(bool, notify=changed)
+    def kept(self):
+        return self.state != "ready" and self._kept()
 
     @Slot()
     def setUpAlone(self):

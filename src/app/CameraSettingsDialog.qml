@@ -106,7 +106,7 @@ Popup {
  function canChoose(kind) {
   var link = links[kind] || {}
   if (link.state === "unsupported" || link.blocked === true) return false
-  if (kind === "cloud" && link.state === "unconfigured") return hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall
+  if (kind === "cloud" && link.state === "unconfigured") return hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall && wireguardHub.kept !== true
   if (kind === "static") return true  // not known yet: the station determines it on the press
   return link.state !== "unconfigured"
  }

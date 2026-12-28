@@ -1024,3 +1024,22 @@ def test_a_full_group_is_said_and_not_blamed_on_its_server_pc():
     client.act = lambda *a, **k: (_ for _ in ()).throw(refusal('full'))
     result, reports = joining(client, [a_group()])
     assert result == {'status': 'failed'} and reports[-1][1] == cloud_groups.TEXT['full']
+
+
+def test_a_busy_cloud_never_ends_a_join_nor_tells_to_delete_the_group():
+    """Second review of #1012: «server» is also the cloud's own failure; TEXT['server'] speaks of deleting a group."""
+    for code in ('too many', 'server'):
+        client = FakeClient()
+        client.join = lambda *a, c=code, **k: (_ for _ in ()).throw(refusal(c))
+        result, reports = joining(client, [])
+        assert result == {'status': 'failed', 'error': 'busy'} and reports[-1][1] == cloud_groups.TEXT['cloud no']
+        # its place is refused for the moment: that is said, not «switch the server PC on»
+        client = FakeClient()
+        client.act = lambda *a, c=code, **k: (_ for _ in ()).throw(refusal(c))
+        result, reports = joining(client, [a_group()])
+        assert result['status'] == 'cancelled' and reports[-1][1] == cloud_groups.TEXT['cloud busy']
+
+
+def test_an_unknown_refusal_ends_a_join():
+    result, reports = joining(FakeClient(), [refusal('something new')])
+    assert result == {'status': 'failed'} and reports[-1][0] == 'failed'
