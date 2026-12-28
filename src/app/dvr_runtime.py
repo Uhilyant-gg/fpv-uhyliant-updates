@@ -406,6 +406,11 @@ class DvrRuntime(QObject):
         """The file being recorded now (camera_thermal puts its own beside it); None when nothing is."""
         return self._path if self._recording else None
 
+    def first_picture_at(self):
+        """When this recording's first picture came (time.monotonic): the zero of its times; None before it."""
+        first = self._first_frame_us
+        return None if first is None else first / 1_000_000
+
     @Property(bool, notify=changed)
     def canStart(self):
         return self._video_available and not self._recording and not self._finishing and not self._starting

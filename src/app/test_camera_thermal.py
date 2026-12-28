@@ -1,8 +1,10 @@
+import random
 import socket
 import struct
 import time
 from pathlib import Path
 
+import pytest
 from PySide6.QtCore import QObject, Signal
 
 import camera_thermal as ct
@@ -200,10 +202,10 @@ class FakeAv:
 def test_the_recorder_starts_at_a_full_frame_and_keeps_the_cameras_frame_times(tmp_path):
     av = FakeAv()
     rec = ThermalRecorder(tmp_path / "a_thermal.mp4", av_module=av)
-    rec.feed(rtp(1, 0xFFFFF000, TRAIL, marker=True))  # before the first key frame: not written
-    rec.feed(rtp(2, 0xFFFFF100, ap(VPS, SPS, PPS)))
-    rec.feed(rtp(3, 0xFFFFF100, IDR, marker=True))
-    rec.feed(rtp(4, 0x00000100, TRAIL, marker=True))  # the RTP clock wrapped
+    rec.feed(rtp(1, 0xFFFFF000, TRAIL, marker=True), 9.99)  # before the first key frame: not written
+    rec.feed(rtp(2, 0xFFFFF100, ap(VPS, SPS, PPS)), 10.0)
+    rec.feed(rtp(3, 0xFFFFF100, IDR, marker=True), 10.0)
+    rec.feed(rtp(4, 0x00000100, TRAIL, marker=True), 10.0 + 0x1000 / 90000)  # the RTP clock wrapped
     rec.stop(wait_s=2)
     assert av.closed and rec.error == ""
     assert [p.pts for p in av.muxed] == [0, 0x1000]
@@ -212,10 +214,69 @@ def test_the_recorder_starts_at_a_full_frame_and_keeps_the_cameras_frame_times(t
     assert ("w", "mp4", str(tmp_path / "a_thermal.mp4")) in av.opened
 
 
+def _file_times(tmp_path, pictures, zero=None):
+    """The seconds at which the pictures (came at, the camera's own clock in s; it may start anew) stand in the file."""
+    av = FakeAv()
+    rec = ThermalRecorder(tmp_path / "t.mp4", av_module=av, zero=zero)
+    for seq, (at, own) in enumerate(pictures):
+        rec.feed(rtp(seq, round(own * 90000), ap(VPS, SPS, PPS, IDR), marker=True), at)
+        if seq % 500 == 499:
+            while not rec._queue.empty():
+                time.sleep(0.001)
+    rec.stop(wait_s=10)
+    assert rec.error == "" and rec.dropped == 0
+    pts = [p.pts for p in av.muxed]
+    assert all(b > a for a, b in zip(pts, pts[1:]))
+    return [p / 90000 for p in pts]
+
+
+@pytest.mark.parametrize("uptime", (40.0, 3000.0, 30000.0, 47000.0))
+def test_the_second_file_keeps_in_step_over_a_restart_of_the_camera(tmp_path, uptime):
+    """Trial 2.1.54-rc1: 126 s without the camera were missing from its file. Its clock starts anew with it, which reads
+    as a step back or, after hours, as a step of hours ahead."""
+    before = [(100 + n / 25, uptime + n / 25) for n in range(250)]
+    after = [(236 + n / 25, 20 + n / 25) for n in range(250)]
+    times = _file_times(tmp_path, before + after, zero=lambda: 100.0)
+    for (at, _), seconds in zip(before + after, times):
+        assert abs(seconds - (at - 100)) < 0.02, (at, seconds)
+
+
+def test_only_the_usb_camera_was_away(tmp_path):
+    pictures = [(100 + n / 25, 5 + n / 25) for n in (*range(100), *range(3000, 3100))]
+    times = _file_times(tmp_path, pictures, zero=lambda: 100.0)
+    assert abs(times[100] - 120) < 0.02 and abs(times[-1] - 3099 / 25) < 0.02
+
+
+def test_the_second_file_begins_with_the_main_one(tmp_path):
+    """Its first picture stands from the main file's zero until its second one, wherever that is."""
+    pictures = [(107 + n / 25, 5 + n / 25) for n in range(50)]
+    times = _file_times(tmp_path, pictures, zero=lambda: 100.0)
+    assert times[0] == 0 and abs(times[1] - 7.04) < 0.001 and abs(times[-1] - (7 + 49 / 25)) < 0.001
+
+
+def test_the_main_files_zero_may_be_known_later_or_never(tmp_path):
+    pictures = [(100 + n / 25, 5 + n / 25) for n in range(500)]
+    answers = iter([None] * 30)
+    times = _file_times(tmp_path, pictures, zero=lambda: next(answers, 100.6))
+    assert len(times) == 500 and abs(times[-1] - (499 / 25 - 0.6)) < 0.001
+    times = _file_times(tmp_path, pictures, zero=lambda: None)
+    assert len(times) == 500 and abs(times[-1] - 499 / 25) < 0.001
+
+
+def test_uneven_arrival_keeps_even_times_and_clocks_apart_do_not_drift(tmp_path):
+    """80 min on a link with 0–60 ms of delay, the camera's clock 100 ppm slow (0.5 s by the end)."""
+    late = random.Random(1)
+    pictures = [(100 + n / 5 + late.uniform(0, 0.06), 5 + n / 5 * 0.9999) for n in range(24000)]
+    times = _file_times(tmp_path, pictures, zero=lambda: 100.0)
+    assert max(abs(t - n / 5) for n, t in enumerate(times)) < 0.07
+    steps = [b - a for a, b in zip(times[100:], times[101:])]
+    assert sum(abs(s - 0.2) < 0.003 for s in steps) > len(steps) * 0.95
+
+
 def test_no_thermal_frames_no_file(tmp_path):
     av = FakeAv()
     rec = ThermalRecorder(tmp_path / "b_thermal.mp4", av_module=av)
-    rec.feed(rtp(1, 100, TRAIL, marker=True))
+    rec.feed(rtp(1, 100, TRAIL, marker=True), 1.0)
     rec.stop(wait_s=2)
     assert av.muxed == [] and not av.closed and not any(m == "w" for m, _, _ in av.opened)
 
@@ -247,16 +308,19 @@ class Dvr(QObject):
     def current_path(self):
         return self.path if self.recording else None
 
+    def first_picture_at(self):
+        return 99.5
+
 
 class Recorder:
     made = []
 
-    def __init__(self, path):
-        self.path, self.packets, self.stopped = path, [], False
+    def __init__(self, path, zero):
+        self.path, self.packets, self.stopped, self.zero = path, [], False, zero
         Recorder.made.append(self)
 
-    def feed(self, packet):
-        self.packets.append(packet)
+    def feed(self, packet, at):
+        self.packets.append((packet, at))
 
     def stop(self, wait_s=None):
         self.stopped = True
@@ -296,7 +360,8 @@ def test_the_runtime_forwards_to_the_window_and_records_beside_the_main_file(tmp
     rt._look()
     assert rt.live
     rec = Recorder.made[-1]
-    assert rec.path == tmp_path / "f_thermal.mp4" and rec.packets == [packet]
+    assert rec.path == tmp_path / "f_thermal.mp4" and rec.packets == [(packet, 100.0)]
+    assert rec.zero() == 99.5, "timed from the main file's first picture"
     dvr.recording = False
     dvr.recordingChanged.emit()
     assert rec.stopped

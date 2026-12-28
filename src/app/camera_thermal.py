@@ -15,7 +15,7 @@ owner decision A) on every way the video takes (LAN, IPv6, «Адреса ста
   resizes, goes full screen and swaps with the main video like any window; closing it makes the camera stop sending it
   (camera_pip: hold=1) until the pilot opens it again.
 - The recording (dvr_runtime) gets it as its own file beside the main one: ``<main name>_thermal.mp4``, the camera's
-  own H.265 put into MP4 as it came (no re-encoding, the camera's frame times).
+  own H.265 put into MP4 as it came (no re-encoding, the camera's frame times), in step with the main file (FileTimes).
 
 NOT verified with the station on the real drone yet (the firmware's stream was: E3822A 2026-12-16).
 """
@@ -50,6 +50,9 @@ TELL_S = 10.0  # the black box hears of a window that cannot open its stream thi
 LOOK_MS = 1000
 CLOCK = Fraction(1, 90000)
 QUEUE_MAX = 2000  # packets waiting for the recording's disk (≈ 10 s of the thermal stream)
+APART_S = 5.0  # the camera's clock this far from the station's: it was started again
+LAG_S = 10.0  # how long the least delay is looked for
+ZERO_WAIT_S = 10.0  # the main file's first picture is waited for no longer
 KEY_TYPES = (19, 20, 21)  # IDR_W_RADL, IDR_N_LP, CRA
 VPS = 32
 
@@ -156,11 +159,54 @@ def annexb(nals) -> bytes:
     return b"".join(b"\x00\x00\x00\x01" + n for n in nals)
 
 
+class FileTimes:
+    """Where a picture stands in the second file, so that it runs in step with the main one, whichever camera was away.
+
+    The main file's pictures stand where they came, counted from its first one. The second camera's own times are evener,
+    so they are kept while its clock runs, but that clock is the camera's time since its start: after a restart it begins
+    anew and the time away was lost (2.1.54-rc1: 126 s of 77 min). So its times are tied to the station's clock: again
+    after a restart, and to the least delay seen, which also takes out the drift of the two clocks."""
+
+    def __init__(self, zero: float):
+        self._zero = zero
+        self._stamp = None
+        self._camera = 0  # its clock, unwrapped, in 90 kHz ticks
+        self._shift = 0.0  # from it to the file's time
+        self._least = None
+        self._since = 0.0
+        self._last = None
+
+    def place(self, stamp: int, at: float) -> int:
+        came = (at - self._zero) * 90000.0
+        step = 0 if self._stamp is None else (stamp - self._stamp) & 0xFFFFFFFF
+        again = self._stamp is None or step >= 0x80000000  # the first one, or its clock went back
+        self._stamp = stamp
+        self._camera += 0 if again else step
+        late = came - self._camera - self._shift
+        if again or abs(late) > APART_S * 90000:
+            self._shift += late
+            self._least, self._since = None, at
+        elif late < 0:  # it cannot have come before it was taken
+            self._shift += late
+            self._least = 0.0
+        else:
+            self._least = late if self._least is None else min(self._least, late)
+            if at - self._since >= LAG_S:
+                self._shift += self._least
+                self._least, self._since = None, at
+        # The file begins with the main one: its first picture stands from there on, as the last one does over a gap.
+        pts = 0 if self._last is None else max(self._last + 1, round(self._camera + self._shift))
+        self._last = pts
+        return pts
+
+
 class ThermalRecorder:
     """The thermal stream into its own MP4 file, on a thread of its own (the relay never waits for the disk)."""
 
-    def __init__(self, path, av_module=None):
+    def __init__(self, path, av_module=None, zero=None):
+        """``zero()``: when the main file's first picture came (None: not yet)."""
         self.path = Path(path)
+        self._zero = zero
         self._av = av_module
         self._queue: queue.Queue = queue.Queue(maxsize=QUEUE_MAX)
         self.frames = 0
@@ -169,9 +215,9 @@ class ThermalRecorder:
         self._thread = threading.Thread(target=self._work, name="thermal-recording", daemon=True)
         self._thread.start()
 
-    def feed(self, packet: bytes):
+    def feed(self, packet: bytes, at: float):
         try:
-            self._queue.put_nowait(packet)
+            self._queue.put_nowait((packet, at))
         except queue.Full:
             self.dropped += 1
 
@@ -194,16 +240,27 @@ class ThermalRecorder:
         if av is None:
             import av  # noqa: PLC0415 - PyAV only when a recording runs
         depack = Depacketizer()
-        out = stream = disk = None
-        last_pts = None
-        unwrapped = 0
-        prev_ts = None
+        out = stream = disk = times = None
+        held = []  # until the main file's zero is known
+        going = True
         try:
-            while True:
-                packet = self._queue.get()
-                if packet is None:
-                    break
-                for ts, nals, key in depack.feed(packet):
+            while going:
+                item = self._queue.get()
+                going = item is not None
+                if going:
+                    packet, at = item
+                    held += [(at, *unit) for unit in depack.feed(packet)]
+                if not held:
+                    continue
+                if times is None:
+                    zero = self._zero() if self._zero is not None and going else None
+                    if zero is None:
+                        if self._zero is not None and going and held[-1][0] - held[0][0] < ZERO_WAIT_S:
+                            continue
+                        zero = held[0][0]
+                    times = FileTimes(zero)
+                ready, held = held, []
+                for at, ts, nals, key in ready:
                     if out is None:
                         if not key or not any(((n[0] >> 1) & 0x3F) == VPS for n in nals):
                             continue  # the file starts at a full frame with its parameter sets
@@ -215,18 +272,10 @@ class ThermalRecorder:
                             stream = out.add_stream_from_template(template.streams.video[0])
                         finally:
                             template.close()
-                        prev_ts = ts
-                    delta = (ts - prev_ts) & 0xFFFFFFFF
-                    unwrapped += delta if delta < 0x80000000 else 0
-                    prev_ts = ts
-                    pts = unwrapped
-                    if last_pts is not None and pts <= last_pts:
-                        pts = last_pts + 1
-                    last_pts = pts
                     frame = av.Packet(annexb(nals))
                     frame.stream = stream
                     frame.time_base = CLOCK
-                    frame.pts = frame.dts = pts
+                    frame.pts = frame.dts = times.place(ts, at)
                     frame.is_keyframe = key
                     out.mux(frame)
                     self.frames += 1
@@ -496,12 +545,12 @@ class ThermalRuntime(QObject):
 
     def _see(self, packet: bytes, now: float):
         """In the relay's thread: never waits."""
-        self._last_at = self._clock()
+        came = self._last_at = self._clock()
         self._packets += 1
         self._bytes += len(packet) + 28  # with its IP/UDP header, as the link carries it
         if len(packet) > 1 and packet[1] & 0x80:
             self._frames += 1  # a picture's last packet
-        self._count(packet, self._clock())
+        self._count(packet, came)
         dest, sock = self._dest, self._sock
         if dest is not None and sock is not None:
             for piece in self._flush.out(for_player(packet)):
@@ -511,7 +560,7 @@ class ThermalRuntime(QObject):
                     pass
         rec = self._rec
         if rec is not None:
-            rec.feed(packet)
+            rec.feed(packet, came)
 
     def _count(self, packet: bytes, at: float):
         """Its loss (the RTP numbers' gaps) and jitter (RFC 3550) from one packet, by the main video's rules
@@ -552,7 +601,7 @@ class ThermalRuntime(QObject):
         path = dvr.current_path() if dvr is not None and dvr.recording and wanted else None
         if path and self._rec is None:
             label = str(getattr(self.pip, "deviceName", "") or "") if self.pip is not None else ""
-            self._rec = self._recorder_factory(recording_path(path, label))
+            self._rec = self._recorder_factory(recording_path(path, label), zero=dvr.first_picture_at)
         elif not path and self._rec is not None:
             rec, self._rec = self._rec, None
             rec.stop()

@@ -136,6 +136,14 @@ in a process of its own (first entry of this file), no longer Qt's recorder in p
 - **Frame times:** `time.monotonic()` steps 15.6 ms on Windows with Python 3.11, so 2.1.50 and older rounded the pictures' times
   to that. Now a fine clock on the same base (`FineClock`): 16.4–17.0 ms between pictures at 60 fps.
 - The thermal file uses the same writer (its H.265 as it comes).
+- **The second file in step** (2.1.55, `camera_thermal.FileTimes`; tests only, NOT seen on the drone). Its times were the camera's clock
+  alone; that is the time since the camera's start, so after a restart the time away was lost (126 s of 77 min on the trial of
+  2.1.54-rc1), after 6.6 h of work it would have added hours, and the file's zero was its own first picture. Now: the zero is
+  the main file's first picture (`DvrRuntime.first_picture_at`), the camera's times stay but are tied to the station's clock
+  (again after a restart, and to the least delay of 10 s, which takes out the drift). While a camera is away its last picture stands;
+  before the second camera's first picture, that one. The main file has always been timed by arrival: its gaps stay by themselves.
+  NOT covered: the main record going on in a second file (spare recorder or folder): the thermal one stays whole, counted from the
+  first; the thermal file ends at its last picture, so it is shorter when that camera was away at the end.
 
 **Measured** (owner's PC, 2026-12-24, release libraries: Python 3.11, PySide6 6.8.3, PyAV 18.1.1; the method of «Record in parts»;
 1080p with sound, 40 s each, the installed 2.1.50 station open beside it):
