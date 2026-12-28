@@ -976,13 +976,17 @@ class RtpRelay:
         def send(data):
             if data[1] & 0x7F != payload:
                 data = bytes((data[0], (data[1] & 0x80) | payload)) + data[2:]
-            for piece in flush.out(data):
+            pieces = flush.out(data)
+            if data[1] & 0x80:
+                # A frame's last packet. Said BEFORE it goes out: the player may decode the frame before this thread
+                # runs again, and with the frame before it still named here DisplayHold counted one frame too early
+                # for the rest of the stream (main red 2026-12-28, test_video_rejoin).
+                self.sent_ts = flush.sent_ts
+            for piece in pieces:
                 try:
                     out.sendto(piece, target)
                 except OSError:
                     pass
-            if data[1] & 0x80:  # a frame's last packet: the player can have this frame now (DisplayHold)
-                self.sent_ts = flush.sent_ts
 
         pacer = _PacedSender(send, self._clock)
         last_at = 0.0
