@@ -340,11 +340,11 @@ def test_one_bad_frame_never_stops_the_tracker(qapp, monkeypatch):
     real = runtime._tracker.update
     bad = {"left": 3}
 
-    def update(frame):
+    def update(frame, luma=None):
         if bad["left"]:
             bad["left"] -= 1
             raise ValueError("a bad frame")
-        return real(frame)
+        return real(frame, luma)
 
     runtime._tracker.update = update
     try:
@@ -627,3 +627,25 @@ def test_the_zoom_window_gets_each_frame_on_the_screen_with_that_frames_own_cut(
         assert not runtime.zoomSteady and not runtime.zoomPose["valid"]
     finally:
         runtime.shutdown()
+
+
+def test_lost_target_is_found_again_bigger_and_turned():
+    """Owner's audit 2026-12-25: a lost target was looked for only at the size and turn it was lost at. Now each search
+    also tries it bigger, smaller or turned (FIND_TRIES), and follows it from there as it looks now."""
+    ground = _ground()
+    for scale, angle in ((0.8, 0.0), (1.0, 0.22)):  # the drone came down / rolled while the target was out of sight
+        tracker = zt.ZoneTracker()
+        tracker.aim(0.5, 0.5)
+        tracker.update(_view(ground, 600, 600))
+        for _ in range(6):
+            tracker.update(_view(ground, 300, 300))
+        assert tracker.lost
+        back = zt._warped(_view(ground, 606, 598).astype(np.float32), scale, angle)
+        for _ in range(zt.FIND_EVERY * (len(zt.FIND_TRIES) + 1)):
+            pos = tracker.update(back)
+        assert not tracker.lost, (scale, angle)
+        assert abs(pos[0] * W - (W / 2 - 6 / scale)) < 4 and abs(pos[1] * 180 - (90 + 2 / scale)) < 4, (
+            scale,
+            angle,
+            pos,
+        )

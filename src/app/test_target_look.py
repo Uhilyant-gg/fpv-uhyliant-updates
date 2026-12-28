@@ -10,9 +10,9 @@ from target_look import TargetLook
 def test_defaults_are_the_owner_s_corners_one_metre_sixty_percent(tmp_path):
     look = TargetLook(tmp_path / "target-look.json")
     assert look.enabled and look.shape == "corners" and look.metres == 1.0 and look.opacity == 60
-    assert look.mode == "track", "«Стежити за ціллю» by default"
+    assert look.mode == "track", "«Вести об'єкт» by default"
     assert [m["key"] for m in look.modeChoices] == ["track", "point"]
-    assert [m["name"] for m in look.modeChoices] == ["Стежити за ціллю", "Точка на екрані"]
+    assert [m["name"] for m in look.modeChoices] == ["Вести об’єкт", "Точка на екрані"]
     assert look.colour == "green" and look.colourHex == "#9cf0b4", "the mark's colour as before"
     assert [c["key"] for c in look.colourChoices] == ["green", "white", "yellow", "cyan", "red"]
     # 1 m at 40 m through 120°: 0.0125 / tan(60°) ≈ 0.72 % of the width, ≈14 px of 1920

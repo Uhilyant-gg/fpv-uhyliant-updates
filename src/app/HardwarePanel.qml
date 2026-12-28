@@ -161,7 +161,7 @@ Item {
   if (check.setup) return "дрона немає · налаштування екрана"
   if (check.restartShown) return "перезапускається…"
   if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.lost) return "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю"
-  var parts = [facts.version || "", fpsNote ? (presetsKnown && videoPresets.fpsBrief ? videoPresets.fpsBrief : fpsNote) : fpsWord(), hasTarget ? "ціль" : ""]
+  var parts = [facts.version || "", fpsNote ? (presetsKnown && videoPresets.fpsBrief ? videoPresets.fpsBrief : fpsNote) : fpsWord(), hasTarget ? "супровід" : ""]
   return parts.filter(function(p) { return p !== "" }).join(" · ")
  }
  function videoValue() {

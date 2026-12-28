@@ -2,6 +2,118 @@
 
 Out of `video.md` verbatim (2026-12-25). Newest first; where two entries disagree, the newer one counts.
 
+- «СУПРОВІД»: A WALKER AND A SMALL OBJECT — WHAT MOVES OVER THE GROUND IS THE JUDGE (2026-12-26/27, same PR as the
+  entry below, #987, for 2.1.54; NOT released, NOT verified on the drone or the station's live video). WHY: a small
+  object's look is mostly the ground around it, and ground looks like other ground: the look stayed behind or jumped
+  to a neighbour (bench at the camera's own 1280 px, judge off: walker 58 %, 9-px car 51 %).
+  HOW (object_tracker.Moves; no setting, no button): the picture around the object now against the same ground some
+  frames ago and twice as many, and against the picture right after the click (laid on by the ground's known motion,
+  fitted ±2 samples — three fits a frame; a sample «changed» only outside what its 3×3 neighbours were). Never added to
+  the look's scores. `MOVES = 0` = the first part's behaviour exactly.
+  THE RULE (rewritten 2026-12-27 after three reviews; the earlier «a passer is seen COMING» rule `_passing` is gone —
+  it held only for the timing of its own tests): «THE OBJECT LEFT» IS PROVEN ONLY BY A MOTION BORN AT THE PLACE IT WAS
+  CLICKED (ObjectTracker._see_it_leave). Such a motion begins within the object's reach of that place and is followed
+  over the ground frame after frame: a way from its tail to where it is strongest. What moves beside that way came
+  from somewhere else: a stranger (a passer, another car). While a stranger is near, and BORN_ALONE 12 frames after,
+  nothing is proven and the mark is not carried — a passer crossing a standing object changes its place exactly as
+  the object's own leaving would. A motion that came from outside never takes the mark. When the born motion is
+  followed alone, the mark is CARRIED by it (`_born`), whatever the look says (carried only when the look was in
+  doubt, a slow walker and a small car stayed on look-alike ground: walker 97 → 72 %, small 88 → 76 %). A look that
+  has stood on the ground by itself, sure, for a while = it stands: judged anew as at the click. After the judge's
+  pictures begin anew (a frame without the ground's motion or the luma, another frame size) the way begins anew too,
+  at the place the new first picture has the object (before: the way stayed in the old coordinates and the object's
+  own motion was a stranger for the rest of the click); a frame with no picture of what moves carries nothing.
+  PASSER GRID (tools/target_bench/passers.py, 324 scenes, a 640-px frame: a standing thing 2–6 px or a bare point, a
+  passer 3–8 px, light/dark, 0.4/1.2/4 px a frame, over the place at frame 5/12/20/70, panning, one after another).
+  Held / says «lost» / taken: object (216) 204 / 1 / 11, bare point (108) 78 / 1 / 29; judge off: object 203 / 2 / 11;
+  «worse with the judge» (held without it, taken with it): 0 — this number has to stay 0. What IS taken is taken
+  by the LOOK (a passer as bright as the object and bigger): the first part's weakness, the same with the judge off.
+  «MOVES» ONLY ABOVE WHAT CHANGES OVER 85 % OF THE PICTURE (MOVES_AROUND): with the median a roll over a city (ground
+  not laid onto itself) passed for motion on a STILL scene (65 → 11 %) and mid objects lost (91 → 81 %).
+  BENCH 2026-12-27 (on the object / lost / silently elsewhere, %; before = MOVES 0). 1280 (`--width 1280`, 68 moving
+  scenes): moving 57/8/35 → 66/9/25; walker 58 → 97, small (9 px) 51 → 88, small-shake → 74/6/20, person-near
+  → 55/20/25, person 31 → 31, person-vibe 34 → 34, turn 77/18/4 the same, hide 68/30/2 the same, camo 9 the same;
+  1280 still (28) 91/3/6 the same, roll 69/21/10, dark 93/0/7. 640: moving 58/8/35 → 60/8/33 (walker 26 → 49), still
+  89/6/6 the same. 9 real segments 91/1/8 the same.
+  COST: 6,1–6,4 ms a frame at 1280 on one thread of a free Ryzen 5 5600H (judge off 3,3–3,7; 640: 4,3–4,4 (без судді 2,2)), the owner's choice
+  2026-12-27: FULL QUALITY, three fits of the ground a frame. A weak laptop is NOT measured; estimate (one core
+  2.5–3× slower) 13–17 ms at 1280 — near the 16.7 ms of 60 fps. The «light mode» (one fit a frame, the other two
+  pictures laid on by the kept fit: ≈ 1.75 ms for the judge, walker 100 %, small 87 %, but a worse passer grid and
+  shake) is kept on branch `claude/suprovid-light-mode`: NOT merged, the base of a separate future task (automatic
+  choice by the PC's speed), do not develop it inside this function's fixes.
+  READY-MADE TRACKERS MEASURED AND NOT BUILT IN (2026-12-26, OpenCV TrackerNano / TrackerVit, the same bench):
+  NanoTrack equals ours on moving objects overall (1280: 64 vs 62 %), is better on mid and big ones (camo 76–80 vs
+  9–11 %, real clips 96–100 vs 91 %), worse on small ones at 1280 (walker 36 %, small car 27 %), in the dark (48–52 vs
+  93 %), NEVER says «lost» (score 0.99 on and off the object) and gives the mark to a passer more often (17–23 of 216
+  vs our 11); a click is a point, and no one box size fits all. VitTrack is worse than all (34–60 %). Same time a
+  frame (3–6 ms), +17…48 MB to the installer. Possible later only as a helper for objects from 2–3 % of the width.
+  KNOWN WEAKNESSES (each has an `xfail(strict)` test or a bench kind):
+  (a) `m-grow` 1280 (the object comes 2× nearer): 71/20/10 with the judge, 77/20/4 without: size and look are measured
+  once, at the click; the mark holds until ×1.37, then lags. Two cures tried 2026-12-27, none better.
+  (b) a click at the very moment a passer of ANOTHER brightness is half over the object (3-px thing, 4-px dark passer,
+  0.4 px a frame, over it at frame 5): 29 px with the judge, 3 px without (the first picture has both; `still_there`
+  threshold did not cure it: the signal passes through «bare ground» in honest cases too).
+  (c) a 2-working-px quick thing (0.9 px a frame) after a blind frame: for the frames the judge sees nothing the end
+  of its way stays behind and its own motion returns beyond its reach: a stranger, the mark stays behind (15 px);
+  3-px things are fine. Taking the end of the way along with the mark cured it and cost walker 97 → 82 %, grow 71 →
+  30 % (a mark going on by a guess drags the end off): taken out.
+  (d) a 2-working-px thing carried by its motion after the frame size changed (test_the_frames_own_size_changing…):
+  where so small a thing's motion is strongest hops 1–2 px; on the frame the first picture is renewed a false
+  strongest place 3 px ahead takes the mark, the hop is taken for speed, the mark goes on as it moved: 16 px off 60
+  frames later (before the fix above the judge was simply dead after a size change and the look alone held this
+  mark). Two cures tried (the end of the way not moved while the mark is a guess; a hop adds no speed): the first
+  broke (c)-like cases, the second did not cure it alone, both together broke look-alike tests: not taken.
+  (e) first part's, the same with MOVES 0: a passer as bright as the object and bigger takes the mark by its look; a
+  click exactly on a distinct middle of a big object (roof, hatch) measures that middle as the size (9 of 24 such
+  clicks end > 30 px off); `rescale()` takes the ratio of widths only (a 4:3 preset change loses the object).
+  PHYSICAL LIMIT (not a tuning matter): under ~6 px of the frame's OWN pixels (640 m-small, 4.5 px: 12 %) the look
+  is ground and its motion is not above noise and misfit. A figure 9×2.5 px walking 0.26 px a frame (40 m away in a
+  1280-px frame): 31 %, «left» cannot be proven in time; a looser threshold broke the real clips. A 1920-px camera
+  stream gives 1.5× the pixels: expect the limit farther.
+  WEAK STILL: m-person far, small + yaw (42 %), camo (9 %), mid object with the camera following + vibration (40 %).
+  TEST DAY adds: click a walking person from ~20 m and from ~40 m, and a small far car: the frame goes with them and
+  does not stay on the ground or jump to a look-alike; a parked car with people walking past it: the mark stays on
+  the car; roll the drone over still ground with a mark on it: it holds.
+- «СУПРОВІД ОБ’ЄКТА» = THE TARGET FUNCTION FOLLOWS MOVING OBJECTS (owner 2026-12-25: new name for «Захват цілі», «має
+  вести рухомі об’єкти»; for 2.1.54; NOT released, NOT verified on the drone or on the station's live video). RENAME: every
+  user-visible «Захват цілі» / «захват» / «ціль» of the function → «Супровід об’єкта» / «супровід» / «об’єкт» (tile and
+  ⚙ in StreamsSidebar.qml, HotkeyList.qml «Відео і супровід», Main.qml, TargetZoom.qml, controller_actions.py, target_look.py
+  mode «Вести об’єкт», camera_zone.py info, HardwarePanel.qml); identifiers and the changelog history are as they were;
+  «карта захоплення» (capture card) untouched. Line for the release's changelog.json: «„Захват цілі“ тепер „Супровід
+  об’єкта“: станція веде об’єкт, на який ви клікнули, також коли він сам рухається (машина, людина), а не лише місце на
+  землі. Загублений об’єкт шукає вздовж його руху, у кількох розмірах і поворотах.»
+  HOW (option «В», no new setting or button): object_tracker.TargetTracker inside ZoneTrackerRuntime (same thread rules:
+  only the tracker's thread touches it; offer() now hands the frame's own luma — a no-copy view of the Y plane — with
+  every frame). It runs the ground tracker (zone_tracker.ZoneTracker, unchanged for still ground) and beside it an
+  object-sized look taken on the frame's own pixels (thing_size: the smallest blob under the click; Gaussian-weighted
+  NCC; prediction = the ground's motion + the object's own; the look renewed in sure frames and anchored to the look at
+  the click; hidden = goes on as it moved up to COAST frames, then «шукаю…» and a search along its way at several
+  sizes). The station takes the object's place once its look is surely away from the ground point (or the ground
+  tracker lost it while the object's look held). ZoneTracker._find_again: each search that does not find the target as
+  it was lost also tries one of FIND_TRIES (bigger, smaller, turned ±0.22 rad) and then retakes the look.
+  BENCH (tools/target_bench, README_UA.md; before = `was`, origin/main's tracker; after = `obj`): real footage with a
+  moving car and a moving drone (two CC BY 3.0 Commons clips, 9 hand-marked segments, `real_clips.json`, found on the
+  owner's word «відео знайди в інтернеті, там має рухатися дрон і рухатися об’єкт»): on the object 73 → 91 %, lost
+  31 → 1 % (one segment worse: rally/forest 91 → 73 %; 9 short segments are a rough measure, the total moved between
+  84 and 95 % while tuning). Made-up moving scenes (14 kinds × 4 stills, known truth): on the object 9 → 58 %, lost
+  9 → 7 %. Still ground (56 scenes = 7 kinds × 8 stills): on target 85 → 89 %, lost 9 → 6 %, no scene worse (roll
+  56 → 67 %, vibration 88 → 95 %, approach 74 → 82 %). Cost a frame, median on the dev PC: real 2.7 → 3.4 ms, moving
+  2.6 → 3.0, still 2.8 → 3.8, p95 up to 6.1 ms; in the tracker's own thread, the newest frame only. NOT measured on a
+  weak laptop.
+  REVIEW (three looks, PR 975): a standing clicked thing with the same thing beside it — the mark must not go over to
+  the neighbour. So the object's look takes the mark only when it WENT away from the ground's place (sure in every
+  frame), or, found again elsewhere, when it keeps travelling over the ground right around it (TRAVEL; a jump is not
+  travel; also under yaw); a look standing away from a ground place that holds is put back (STOOD). Price: an object
+  that set off exactly while it was hidden may stay with the ground tracker. A change of the frame's own size rescales
+  the object's state; an error in the object's part never stops the ground tracker.
+  WEAK: an object under ~6 px of the frame (7 %), one that looks like its ground (10 %), a walker (27 %), the camera
+  following it with vibration (37 %). Its size is measured once at the click (re-measuring crept by itself). A fast
+  object hidden in mid-frame can still be reported «за кадром» while it coasts (first 40 frames).
+  NOT MEASURED: VitTrack (option «Б») — no onnxruntime wheel for the dev PC's Python 3.15 and no model file; its
+  2026-12-17 numbers on still scenes were worse than the template, so it is not shipped.
+  TEST DAY (owner, drone on the ground or in the air): click a walking person and a driving car — the frame and the
+  zoom window go with them; a car passing behind a tree is taken up again; a click on plain ground or a roof holds as
+  before; the tile and ⚙ read «Супровід об’єкта».
 - ZOOM WINDOW HELD STILL (owner 2026-12-17, 2.1.35 «проблема змазування це тремтіння картинки в вікні зуму, потрібна
   стабілізація»; NOT released, NOT verified on the drone). zoom_steady.py on the tracker thread (≈2–4 ms a frame): the
   ground's motion around the cut from the frame's full-res luma (phase correlation, then Lucas–Kanade similarity: shift +

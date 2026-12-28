@@ -78,7 +78,7 @@ def controller():
         },
         {
             "key": "target",
-            "name": "Захват цілі",
+            "name": "Супровід об’єкта",
             "kind": "switch",
             "hint": "",
             "text": "канал 9",
@@ -112,7 +112,7 @@ def controller():
                     "channelFc": [""] * 16,
                     "sticks": {"крен": 0, "тангаж": 1, "газ": 2, "рискання": 3},
                     "sticksKnown": True,
-                    "live": {"target": "посередині · захват", "zoom": "1,0×"},
+                    "live": {"target": "посередині · супровід", "zoom": "1,0×"},
                     "livePos": {"target": 1},
                     "actions": actions,
                     "conflicts": [],

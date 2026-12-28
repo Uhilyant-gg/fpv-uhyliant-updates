@@ -1,4 +1,4 @@
-"""«Захват цілі» with the camera (owner 2026-12-16; `cameraZone` in QML, the camera's API is /api/v1/zone).
+"""«Супровід об'єкта» (till 2026-12-25 «Захват цілі») with the camera (owner 2026-12-16; `cameraZone` in QML, the camera's API is /api/v1/zone).
 
 The pilot captures with the RIGHT mouse button on the main video (a click with a target held releases it; the left
 button does nothing) or with the radio's «Захват цілі» switch (middle = capture at the screen's centre, up = release,
@@ -9,8 +9,9 @@ switch up stays until a right click releases it or the switch moves.
 
 What a capture does is the pilot's choice (target_look.mode, «Що робить захват»):
 
-- «Стежити за ціллю» (``track``, default): the STATION follows the target (zone_tracker) on every decoded frame of the
-  big view, and the frame on the video and the zoom window take its place in the very frame on the screen (owner
+- «Вести об'єкт» (``track``, default; till 2026-12-25 «Стежити за ціллю»): the STATION follows the target on every
+  decoded frame of the big view — the ground clicked, or the object itself once it moves against the ground
+  (object_tracker.TargetTracker inside zone_tracker's runtime, owner 2026-12-25) — and the frame on the video and the zoom window take its place in the very frame on the screen (owner
   2026-12-17, «Б»: the camera's place came ≤5×/s, ahead of the picture by the video's delay, the zoom window jerked; its
   tracker kept the camera's processor busy, ~50 % of it while armed at 84–87 °C). The camera is then neither armed nor
   asked to track. Only where the station gets no frames of the big view (``can_track``: no numpy, its decoder stopped)
@@ -171,10 +172,10 @@ class CameraZone(QObject):
         parts = []
         trk = self._s("trk") or {}
         if self._station_leads() and self._has_target and self._kind == "track":
-            parts.append("ціль веде станція")
+            parts.append("об’єкт веде станція")
         elif self._cam_live():
             cpu = trk.get("cpu") if isinstance(trk, dict) else None
-            text = "ціль веде камера"
+            text = "об’єкт веде камера"
             if isinstance(cpu, (int, float)) and cpu > 0:
                 text += f" (процесор {cpu:.0f} %)"
             parts.append(text)

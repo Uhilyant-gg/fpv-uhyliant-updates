@@ -35,8 +35,7 @@ sys.path.insert(0, str(APP))
 import scenes  # noqa: E402
 
 # the station's own size of picture: 1280×720
-scenes.W, scenes.H = 1280, 720
-scenes._GRID = np.mgrid[0 : scenes.H, 0 : scenes.W].astype(np.float32)
+scenes.set_view(1280)
 
 QML = b"""
 import QtQuick

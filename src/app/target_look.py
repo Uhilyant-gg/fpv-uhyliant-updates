@@ -1,11 +1,11 @@
 """Target capture on/off, what a capture does and the look of the held target's frame (owner 2026-12-11: «додай кнопку
-для вмикання функції, налаштування форми захвату та розміру»; ONE tile «Захват цілі» and its ⚙).
+для вмикання функції, налаштування форми захвату та розміру»; ONE tile «Захват цілі» and its ⚙; the tile's name since 2026-12-25: «Супровід об'єкта»).
 
 One station-wide setting, kept in ACCOUNT_DATA/target-look.json (it is the pilot's, not a camera's):
 
 - ``enabled``: a right click on the main video (or the radio's switch) captures a target (default on). Off = nothing is
   captured and a held target is released at once (``released`` → camera_zone.clearTarget). The tile and the T key.
-- ``mode``: «Що робить захват» (owner 2026-12-16), for the mouse and the radio alike: ``track`` «Стежити за ціллю»
+- ``mode``: «Що робить захват» (owner 2026-12-16), for the mouse and the radio alike: ``track`` «Вести об'єкт»
   (default: the camera's tracker follows the object, the frame goes with it, the encoder gives it more quality) or
   ``point`` «Точка на екрані» (the frame stays where it was put, nothing is tracked, the encoder gives that place more
   quality). Changeable on the ground and in flight (camera_zone.setMode).
@@ -49,11 +49,10 @@ DISTANCE_M = 40.0
 LENS_HFOV_DEG = 120.0
 MIN_PX = 12.0
 MODES = ("track", "point")
-MODE_NAMES = {"track": "Стежити за ціллю", "point": "Точка на екрані"}
+MODE_NAMES = {"track": "Вести об’єкт", "point": "Точка на екрані"}
 MODE_HINTS = {
-    "track": "Камера тримає об’єкт, рамка рухається за ним, у рамці краща якість відео.",
-    "point": "Рамка стоїть там, де ви клікнули (тумблер — центр екрана). Камера нічого не відстежує, "
-    "у цьому місці краща якість відео.",
+    "track": "Станція веде об’єкт, на який ви клікнули: рамка й вікно зуму йдуть за ним, також коли він сам рухається.",
+    "point": "Рамка стоїть там, де ви клікнули (тумблер — центр екрана). Нічого не відстежується.",
 }
 ZOOM_MIN, ZOOM_MAX = 2.0, 8.0
 ZOOM_CORNERS = ("auto", "tl", "tr", "bl", "br", "place")

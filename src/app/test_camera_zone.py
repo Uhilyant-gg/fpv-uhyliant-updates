@@ -1,5 +1,5 @@
 """«Захват цілі» with the camera (camera_zone.py, owner 2026-12-16): right click toggles, the radio's switch has
-priority, «Стежити за ціллю» / «Точка на екрані», the ROI place for the camera's encoder; no «Зона» window."""
+priority, «Вести об'єкт» / «Точка на екрані», the ROI place for the camera's encoder; no «Зона» window."""
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QObject, Signal
@@ -200,7 +200,7 @@ def test_the_mouse_works_in_any_switch_position_and_every_move_wins(qapp):
     assert not zone.hasTarget and agent.calls[-1] == "/api/v1/zone?off=1"
 
 
-# --- «Стежити за ціллю» ------------------------------------------------------------------------------------------------
+# --- «Вести об'єкт» ------------------------------------------------------------------------------------------------
 def test_track_mode_the_camera_follows_the_target_itself(qapp):
     """The click only says where; the camera follows the target on its own frames, the station
     shows the frame and its state; the station's own tracker does not move it meanwhile."""
@@ -215,7 +215,7 @@ def test_track_mode_the_camera_follows_the_target_itself(qapp):
     tracker.move(0.9, 0.1)  # the station's own tracker drifted off: it does not lead now
     assert middle(tracker) == (0.45, 0.6)
     assert points(agent) == [], "no place sent: no ROI (it made the picture worse)"
-    assert "ціль веде камера" in zone.info
+    assert "об’єкт веде камера" in zone.info
     agent.cameraTarget.emit(camera_line(2, 0.45, 0.6))
     assert zone.searching and not zone.outside, "«шукаю…»: lost inside the frame"
     clock.t += 30
@@ -486,7 +486,7 @@ def test_the_station_follows_the_target_and_the_camera_is_neither_armed_nor_aske
     assert locks(agent) == [] and not zone._cam, "the camera is not asked to track"
     tracker.move(0.45, 0.62)
     assert middle(tracker) == (0.45, 0.62), "the frame follows the station's tracker"
-    assert zone.info == "ціль веде станція"
+    assert zone.info == "об’єкт веде станція"
     clock.t += 5
     zone._arm()
     assert arms(agent) == [] and locks(agent) == []

@@ -252,7 +252,7 @@ ApplicationWindow {
     onBigWindowChanged: {
         // Another camera is big: a held target is let go (its place belongs to the other picture), said in a line.
         if (typeof cameraZone !== "undefined" && cameraZone !== null && cameraZone.setOnSecond(bigWindow !== null))
-            flightMessages.showCaptureHint("Ціль відпущено: захват тепер на камері " + (bigWindow !== null ? "«" + ((extraWindows.windows[mainSource] || {}).name || "2") + "»" : "1") + ", права кнопка — захопити");
+            flightMessages.showCaptureHint("Об’єкт відпущено: супровід тепер на камері " + (bigWindow !== null ? "«" + ((extraWindows.windows[mainSource] || {}).name || "2") + "»" : "1") + ", права кнопка — взяти на супровід");
     }
     // U: «Камера 2 · USB» shown or closed (closed = the camera does not send it).
     function toggleUsbCamera() {

@@ -49,3 +49,89 @@ def test_the_held_still_window_shakes_far_less_than_the_one_on_the_newest_place(
         out[way] = bench.shake(shown, views)
     assert out["steady"]["shake"] < out["tmpl"]["shake"] / 2, out
     assert out["steady"]["roll"] < out["tmpl"]["roll"] / 2, out
+
+
+def test_a_moving_scene_paints_the_object_where_the_truth_says():
+    # «Супровід об'єкта» (owner 2026-12-25): the truth of a MOVING scene is the object's middle, and it moves over
+    # the ground while the ground's own point stays behind
+    still = _still()
+    target = (320.0, 180.0)
+    motion, mover, centre = scenes.moving_scene(still, "m-mid", target, seed=3)
+    x0, y0, _ = mover.at(0.0)
+    x1, y1, _ = mover.at(3.0)
+    assert np.hypot(x1 - x0, y1 - y0) > 20, "it drives"
+    with_it, view = scenes.render(still, centre(3.0), motion, 3.0, np.random.default_rng(1), mover=mover)
+    bare, _ = scenes.render(still, centre(3.0), motion, 3.0, np.random.default_rng(1))
+    changed = np.abs(with_it.astype(float) - bare.astype(float)).max(2) > 25
+    assert changed.any(), "the object is in the picture"
+    ys, xs = np.nonzero(changed)
+    px, py = scenes.project((x1, y1), view)
+    assert abs(xs.mean() - px) < 6 and abs(ys.mean() - py) < 6, (xs.mean(), ys.mean(), px, py)
+
+
+def test_every_moving_kind_makes_a_scene_and_hidden_ones_hide():
+    still = _still()
+    for kind in bench.MOVING_KINDS:
+        motion, mover, centre = scenes.moving_scene(still, kind, (320.0, 180.0), seed=1)
+        assert len(centre(1.0)) == 2 and len(mover.at(1.0)) == 3, kind
+    _, mover, _ = scenes.moving_scene(still, "m-hide", (320.0, 180.0), seed=1)
+    seen = [mover.seen(t / 10) for t in range(60)]
+    assert any(seen) and not all(seen)
+
+
+def test_the_view_at_the_cameras_own_width_shows_the_same_scene_with_more_pixels():
+    # --width 1280: a pedestrian and a small object are measured as the camera shows them (owner 2026-12-25)
+    still = np.ascontiguousarray(np.kron(_still(), np.ones((2, 2, 1))), dtype=np.float32)
+    target = (640.0, 360.0)
+    try:
+        pictures = {}
+        for width in (640, 1280):
+            scenes.set_view(width)
+            assert (scenes.W, scenes.H) == (width, width * 9 // 16)
+            motion, mover, centre = scenes.moving_scene(still, "m-mid", target, seed=3)
+            frame, view = scenes.render(still, centre(2.0), motion, 2.0, np.random.default_rng(1), mover=mover)
+            assert frame.shape[:2] == (scenes.H, scenes.W)
+            x, y = scenes.project(mover.at(2.0)[:2], view)
+            pictures[width] = (frame.astype(float).mean(2), x / width, y / scenes.H)
+        (small, sx, sy), (big, bx, by) = pictures[640], pictures[1280]
+        assert abs(sx - bx) < 0.01 and abs(sy - by) < 0.01, "the object is at the same place of the picture"
+        halved = big.reshape(360, 2, 640, 2).mean((1, 3))
+        assert np.abs(halved - small).mean() < 6, "the same picture, twice the pixels"
+    finally:
+        scenes.set_view(640)
+
+
+def test_a_person_is_an_upright_figure_whose_picture_changes_with_every_step():
+    still = _still()
+    motion, mover, centre = scenes.moving_scene(still, "m-person-near", (320.0, 180.0), seed=1)
+    assert mover.person
+    x0, y0, _ = mover.at(0.0)
+    x1, y1, _ = mover.at(4.0)
+    assert 0.5 < np.hypot(x1 - x0, y1 - y0) / mover.length / 4 < 1.5, "it walks about its own height a second"
+    one, two = mover._person(0.5, 1.0), mover._person(0.5 + np.pi / 2, 1.0)
+    assert any(
+        np.abs(np.asarray(a, float) - np.asarray(b, float)).max() > 0 for a, b in zip(one, two)
+    ), "its legs swing"
+
+
+def test_hit_counts_the_mark_on_the_object_itself():
+    # a big object: the mark 4 % of the width off its middle is still on it (size 10 %), on a small one it is not
+    truth = [(scenes.W / 2, scenes.H / 2)] * 20
+    shown = [(k, (0.54, 0.5), False) for k in range(20)]
+    assert bench.metrics(shown, truth, 0.10)["hit"] == 100.0
+    assert bench.metrics(shown, truth, 0.01)["hit"] == 0.0
+
+
+def test_the_real_clips_list_is_whole():
+    # every clip names its author, licence and page (CC BY needs them), every segment starts with the click
+    import json
+
+    spec = json.loads((bench.HERE / "real_clips.json").read_text(encoding="utf-8"))
+    assert spec["clips"]
+    for clip in spec["clips"]:
+        for key in ("file", "title", "author", "licence", "page", "url"):
+            assert clip.get(key), (clip.get("file"), key)
+        for seg in clip["segments"]:
+            times = [p[0] for p in seg["points"]]
+            assert times[0] == 0.0 and times == sorted(times) and len(times) >= 4, seg["name"]
+            assert 0 < seg["size"] < 0.5 and all(0 <= p[1] <= 100 and 0 <= p[2] <= 100 for p in seg["points"])

@@ -247,9 +247,9 @@ assert text("controllerActionPos_rec") == "вгору · пише" and text("con
 # «Захват цілі» on one three-position switch: its row, its live position (the radio is at 1500 = the middle).
 assert find("controllerAction_target") is not None
 assert text("controllerActionChannel_target") == "Канал 10 · тумблер", text("controllerActionChannel_target")
-assert text("controllerActionPos_target") == "посередині · захват", text("controllerActionPos_target")
+assert text("controllerActionPos_target") == "посередині · супровід", text("controllerActionPos_target")
 actions.learn("target"); app.processEvents()
-assert text("controllerActionPos_target") == "Натисніть/перемкніть тумблер захвату…"
+assert text("controllerActionPos_target") == "Натисніть/перемкніть тумблер супроводу…"
 actions.cancelLearning(); app.processEvents()
 # The flight controller says K5 is its ARM: «Поміняти потоки» comes off it, said once.
 actions.noteFcTelemetry({"fcSwitches": [{"channel": 4, "name": "ARM", "kind": "arm", "block": True},
