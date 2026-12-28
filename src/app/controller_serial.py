@@ -575,7 +575,10 @@ class RadioSerialSource:
                 return []
         if self._last_frame_at is None:
             if self._line.ours and (self._quiet_since is None or self._line.name != self._good):
-                self._good, self._quiet_since = self._line.name, now  # known now, as if it had paused after a live frame
+                self._good, self._quiet_since = (
+                    self._line.name,
+                    now,
+                )  # known now, as if it had paused after a live frame
             if self._over(self._line, now):
                 quiet = self._quiet_since is not None and self._line.name == self._good
                 skip = self._no_frames(self._line)
