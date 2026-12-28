@@ -563,7 +563,8 @@ RadioMaster TX16S MK3, EdgeTX 2.12.6). One start of 40 min; Defender took nothin
 FOUND:
 - F. «Опустіть тумблер ARM» is the wrong way round on this radio: ARM = switch SF, no reverse, so UP is off and DOWN is on. Better «Вимкніть ARM». REPAIRED, see below.
 - G. A new radio is told «можливо, це польотник»; the tick «Скрипт уже на пульті» goes when the radio leaves the storage mode. REPAIRED, see below.
-- H. Actions kept from the old radio act on the new one: channel 9 (here switch SE, «MODES») starts the target action.
+- H. Actions kept from the old radio act on the new one: channel 9 (here switch SE, «MODES») starts the target action. The owner, 2026-12-28: stays so, one set for all
+  radios (#1025 closed unmerged; its branch `claude/radio-own-actions-2` is kept).
 - I. An ARM shorter than a second was missing from `events.jsonl` (13:28:17, 0.46 s); `recorder.jsonl.gz` had it. Cause: the journal compared «armed» only once a
   second; a visit under 20 s with only such an ARM was even deleted as «never armed». Repaired (`armed_changes.py`): the thread that reads the controller notes
   every change with its time, the journal writes it with the length. Limit: MSP is asked every 0.5 s and a MAVLink heartbeat comes about once a second, so an ARM

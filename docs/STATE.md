@@ -30,8 +30,7 @@ session and by whoever finishes something named here.
    second PC (#1014), the second PC joins the group and says the real reason (#1012), the cloud from 2.1.53 to 2.1.54 and back (#1013).
    Then: the group opens after the first sign-in, a known camera is not «new», no repeated writes to the older cloud (#1019, #1022); faults 1, 7, 8, 10 of rc1 (#1021); the station
    writes the radio's settings itself (#1023); the flight controller's receiver kept awake is in the firmware's main (fw#98).
-   Left of step 1: the switches' actions belong to the radio they were given on (H, #1025); the wheel in «Обладнання» and camera 2's file (#1020);
-   the frame named before the decoder has it (#1024, #1026).
+   Also the frame named before the decoder has it (#1024, #1026), the wheel in «Обладнання» and camera 2's file (#1020). Next: the trial rc5.
 2. A new trial 2.1.54-rcN on the drone at home. 3. Two PCs, part 1. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
    taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
    8. Starlink on the ground. 9. New «Авто». 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
@@ -79,6 +78,7 @@ Before any flight, all open:
 - A controller that would not notice a lost link = a warning only, never a block.
 - The station may write the radio's settings file itself: a full checked copy first, only the needed lines, one button that puts it back (2026-12-28).
   It may be built; nothing is written to the owner's radio before the check with him.
+- The switches' actions are one set for every radio: fault H is not a fault, #1025 closed unmerged (2026-12-28).
 - Licences are off until the Worker secret `LICENCES=on`. The repository stays public until everything works.
 - Later, not now: own server (VPS), the first promotion to stable, Raspberry Pi (`docs/RASPBERRY_RELAY_PLAN_UA.md`), Herelink.
 
