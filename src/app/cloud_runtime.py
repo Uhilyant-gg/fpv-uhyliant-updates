@@ -513,7 +513,7 @@ class CloudAccount(QObject):
         items = (document or {}).get("items") or {}
         servers = {k: i["v"] for k, i in items.items() if k.startswith("server:") and i.get("v")}
         callsign = ((items.get("account") or {}).get("v") or {}).get("callsign", "")
-        keep = self._account.deviceCount > 0 or not servers
+        keep = self._account.has_own_cameras() or not servers
         if not self._account.createSyncedPerson(callsign, session.email, password, keep):
             return self._say("Не вдалося зберегти акаунт на цьому ПК.")
         self.data.apply(servers)
@@ -821,7 +821,7 @@ class CloudAccount(QObject):
                     if groups is None:
                         return None
                     said = {key: {"v": value} for key, value in local.items()}
-                    return camera_home.summary(said, groups, link.get("homes"), whole=False)
+                    return lambda before: camera_home.summary(said, groups, before, whole=False)
                 items = (document or {}).get("items") or {}
                 result = cloud_doc.merge(local, state, items, observable)
                 if not result.push:
@@ -833,14 +833,14 @@ class CloudAccount(QObject):
                     if error.code != "conflict" or attempt == 2:
                         raise
                     since = -1
-            return version, state, local, result, camera_home.summary(result.items, groups, link.get("homes"))
+            return version, state, local, result, lambda before: camera_home.summary(result.items, groups, before)
 
         def finish(outcome):
             self._synced_at = int(time.time())
             if outcome is None or self._account.personId != ui["person"]:
                 return
-            if isinstance(outcome, dict):  # nothing new in the account; its groups were asked
-                return self._keep_homes(outcome, False)
+            if callable(outcome):  # nothing new in the account; its groups were asked
+                return self._keep_homes(outcome(self.homes()), False)
             version, state, local, result, homes = outcome
             applied, restart = set(), False
             if result.apply and self._idle():
@@ -853,7 +853,7 @@ class CloudAccount(QObject):
             arrived = any(key.startswith("device:") for key in applied)
             # A change that waits is asked for again: the next pull takes the whole document.
             self._save_link(dict(self._link(), version=-1 if waiting or arrived else version, state=state))
-            self._keep_homes(homes, False)
+            self._keep_homes(homes(self.homes()), False)  # with what the open group told meanwhile
             data.settled(ui)
             if restart:
                 self._restart()

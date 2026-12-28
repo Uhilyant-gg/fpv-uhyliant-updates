@@ -31,7 +31,7 @@ def ask_groups(client, session) -> dict:
     groups = []
     for entry in plain_texts(list(answer.get("groups") or [])):
         group = {"id": str(entry.get("id") or ""), "name": str(entry.get("name") or ""), "code": "", "cameras": None}
-        group["whole"] = False
+        group.update(whole=False, role=str(entry.get("role") or ""))
         if isinstance(entry.get("cameras"), list):
             group["cameras"] = [{"id": str(c), "by": "", "me": True} for c in entry["cameras"]]
         else:
@@ -73,15 +73,22 @@ def document_cameras(items) -> dict:
     return out
 
 
+def _same_side(server, group) -> bool:
+    return not group.get("role") or (server.get("mode") == "owner") == (group["role"] == "owner")
+
+
 def match_groups(servers, groups) -> dict:
-    """{server id: the cloud's group}. By the invitation code where the cloud tells it, then by the name; never by
+    """{server id: the cloud's group}. By the invitation code where the cloud tells it, then by the name (of two with
+    one name by whose group it is), then a server with no name yet with the only group left; otherwise never by
     guess: a server that is left over may be of a group the account has left."""
     norm = cloud_groups.norm_code
     left = {k: v for k, v in servers.items() if v.get("mode") in ("owner", "member") and norm(v.get("code"))}
     free, out = list(groups or []), {}
     for same in (
         lambda v, g: bool(norm(g["code"])) and norm(v.get("code")) == norm(g["code"]),
-        lambda v, g: bool(g["name"]) and str(v.get("name") or "") == g["name"],
+        lambda v, g: bool(g["name"]) and v.get("name") == g["name"] and _same_side(v, g),
+        lambda v, g: bool(g["name"]) and v.get("name") == g["name"],
+        lambda v, g: not v.get("name") and len(free) == 1 and _same_side(v, g),
     ):
         for sid in list(left):
             found = [g for g in free if same(left[sid], g)]
@@ -102,6 +109,11 @@ def choose_server(items, answer) -> str:
     best = max(counts, key=counts.get, default="")
     if best and counts[best]:
         return best
+    # Cameras in a group that cannot be told from another one of the same name: the newest of those servers.
+    named = {g["name"] for g in groups if g not in matched.values() and any(c["me"] for c in g["cameras"] or ())}
+    twins = [sid for sid, v in servers.items() if sid not in matched and v.get("name") and v["name"] in named]
+    if twins:
+        return max(twins, key=lambda sid: int(servers[sid].get("created") or 0))
     # Not told: a group is the better guess only when no local server has a camera to show.
     local = {sid: 0 for sid, v in servers.items() if v.get("mode") == "local"}
     for place, value in _values(items, "device:").items():
@@ -163,8 +175,8 @@ def learnt(homes, view, server) -> dict:
 
 # --- what the pilot reads ---------------------------------------------------------------------------------------
 class CameraHome(QObject):
-    """``place(camera)`` → {} (nobody's: a new camera) or {'mine', 'title', 'text', 'why', 'access'}. ``why``: said
-    instead of the question about flashing; ``access``: said where the station asks for the camera's password."""
+    """``place(camera)`` → {} (nobody's: a new camera) or {'mine', 'title', 'where', 'text', 'why', 'access'}. ``why``:
+    said instead of the question about flashing ('' = it may be flashed); ``access``: said where the station asks for the camera's password."""
 
     changed = Signal()
 
@@ -215,7 +227,10 @@ class CameraHome(QObject):
                         "видаліть її на тому сервері",
                     )
         if keys & set(homes.get("owned") or ()):
-            return self._made(True, "Ця камера вже у вашому акаунті.", "Її додано на іншому вашому ПК.", "")
+            # In no group and on no server any more (deleted, or taken out of the group): it is free to be flashed.
+            where = "Ця камера вже була у вашому акаунті."
+            out = self._made(True, where, "", "")
+            return dict(out, text=where + " Після «Додати» станція перевірить її.", why="", access=where)
         return {}
 
     def _said(self, camera, name, here):
@@ -229,10 +244,11 @@ class CameraHome(QObject):
 
     @staticmethod
     def _made(mine, text, how, free):
-        again = "Прошити її наново: %s«Прошити через адаптер»." % (free + " або " if free else "")
+        again = "Прошити її наново: %s або «Прошити через адаптер»." % free
         return {
             "mine": mine,
             "title": "Знайдено вашу камеру" if mine else "Знайдено камеру групи",
+            "where": text,
             "text": text + " Перепрошивати її не треба.",
             "why": "%s Станція її не перепрошиває. %s %s" % (text, how, again),
             "access": "%s %s" % (text, how),

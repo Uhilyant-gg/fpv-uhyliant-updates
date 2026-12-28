@@ -228,7 +228,7 @@ class CameraAdd(QObject):
         self._failed_time = 0.0
         self._login_error = ""
         self._knows_not = False  # «Не знаю пароль»: the reset / adapter advice instead of the field
-        self._access = ""  # where a camera that refuses the password already is (camera_home)
+        self._access = self._where = ""  # where the camera already is (camera_home), said beside the question
         self._looked_at = -1e9
         self._flashed_at = 0.0
         self._refound = False
@@ -315,7 +315,8 @@ class CameraAdd(QObject):
         if self._phase == "confirm":
             if self._updating and not self._adapter_way:
                 return UPDATE_TEXT
-            return TEXT["confirm-adapter" if self._adapter_way else "confirm"]
+            text = TEXT["confirm-adapter" if self._adapter_way else "confirm"]
+            return f"{self._where} {text}" if self._where else text
         if self._phase in ("reboot", "prepare", "video", "trial") and self._copies_text:
             return self._copies_text
         if self._phase in ("check", "flash", "prepare", "video", "trial"):
@@ -586,7 +587,7 @@ class CameraAdd(QObject):
         self._claimed = self._copied = self._refound = self._relogin = False
         self._claim_host, self._claim_why = "", "claim"
         self._knows_not, self._login_error = False, ""
-        self._access = ""
+        self._access = self._where = ""
         self._backup_folder = ""
         self._failed_at = self._reason = self._action = ""
         self._step_key = ""
@@ -650,7 +651,7 @@ class CameraAdd(QObject):
         if self._relogin or not callable(self.belongs):
             return ""
         place = self.belongs(item) or {}
-        self._access = str(place.get("access") or "") if code == "no-access" else ""
+        self._access, self._where = (str(place.get(k) or "") for k in ("access", "where"))
         return str(place.get("why") or "") if code in ("foreign", "forged", "unsafe") else ""
 
     def _armed(self) -> bool:

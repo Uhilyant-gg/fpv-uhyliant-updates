@@ -5,13 +5,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 - FIRST SIGN-IN ON A PC AND THE CAMERAS OF THE GROUP (2026-12-28, for 2.1.54; checked against the local Worker, the new one and
   that of 2.1.53, NOT on two real PCs): the station opened the first server by its id, so «Локально» as a rule.
   `camera_home.choose_server`: the group with the most cameras of this account; the cloud does not say = the local server
-  with cameras, else the newest group; a PC that has cameras of its own keeps its local server. Chosen only at the first
+  with cameras, else the newest group; a PC with cameras ADDED on it keeps its local server (one the search only heard counts not). Chosen only at the first
   sign-in (`CloudRuntime._arrive`), so the person's later choice stays. The network of the group is still joined as before.
   `group/mine` of the new Worker names the account's own cameras by group and `cameras` = all keys of them; the old one says
   neither, there the station reads every group. A Worker that is not deployed yet therefore only costs one more request a group.
   WHERE A CAMERA BELONGS: `CameraHome.place` (context property `cameraHome`): «Пристрої» says «Знайдено камеру групи» or
   «Знайдено вашу камеру» with the group's name, never «нова». `CameraAdd.belongs`: such a camera with a foreign, forged or changed
-  mark is refused with the reason, no reflash is offered. Way out: delete it from the group, or the adapter. One that refuses the
+  mark is refused with the reason, no reflash is offered. Way out: delete it from the group (then only the account knows it, and it may be flashed), or the adapter. One that refuses the
   password is asked for it (it may have been reset), with the same words. A camera with no mark or another firmware may still be
   flashed. A group lists a camera by its CHIP: what the search heard is kept in the record as `seenChip`, a hint for this only
   (`chip` stays what the camera itself told preparation). Other pilots' cameras of a group that is not open are known only

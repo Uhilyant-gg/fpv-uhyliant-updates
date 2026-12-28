@@ -820,4 +820,14 @@ def test_a_wiped_camera_or_one_of_nobody_can_still_be_flashed(code, where):
     prepare.code = code
     add.start("c1")
     prepare.say("c1", "needs-flash")
-    assert add.phase == "confirm"
+    assert add.phase == "confirm" and add.text == camera_add.TEXT["confirm"]
+
+
+@pytest.mark.parametrize("code", ["foreign", "unsafe"])
+def test_an_own_camera_taken_out_of_the_group_can_be_flashed_over_the_network(code):
+    add, devices, prepare, reflash, now = make()
+    add.belongs = lambda item: {"why": "", "where": "Ця камера вже була у вашому акаунті."}
+    prepare.code = code
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    assert add.phase == "confirm" and add.text.startswith("Ця камера вже була у вашому акаунті.")

@@ -118,6 +118,18 @@ def test_a_pc_with_cameras_of_its_own_stays_on_them(pcs):  # noqa: F811
     assert opened(two) == 'main' and two.names() == ['Крило']
 
 
+def test_a_camera_the_search_only_heard_does_not_hold_the_pc_on_its_local_server(pcs):  # noqa: F811
+    """The owner's second PC stands beside the camera: the search hears it before anybody signs in."""
+    _, sid = with_group(pcs)
+    two = pcs.make('two')
+    two.use()
+    seen = {'verified': True, 'seenMac': MAC}
+    assert two.devices.saveDiscoveredCamera('', '192.168.1.10', seen, [], 'found')
+    assert two.account.deviceCount == 1
+    two.cloud.signIn(EMAIL, PASSWORD)
+    assert opened(two) == sid
+
+
 def group(gid, name, cameras, code=''):
     cams = None if cameras is None else [{'id': str(n), 'by': '', 'me': True} for n in range(cameras)]
     return {'id': gid, 'name': name, 'code': code, 'cameras': cams}
@@ -148,6 +160,14 @@ def test_which_server_is_opened():
     assert choose_server(document(0, a=('Альфа', 'a long code of the station')), {'groups': []}) == 'a'
     assert choose_server(document(0, a=('Альфа', '')), None) == 'main', 'no code: it could not join by itself'
     assert choose_server({}, None) == ''
+    # two groups of one name (an unnamed one is always «Моя група»): by whose it is, else the newest of the two
+    same = document(1, a=('Моя група', CODES[0]), b=('Моя група', CODES[1]))
+    mine, friends = group('1', 'Моя група', 1), group('2', 'Моя група', 0)
+    assert choose_server(same, {'groups': [mine, friends]}) == 'b'
+    same['server:a']['v']['mode'] = 'owner'
+    assert choose_server(same, {'groups': [dict(mine, role='owner'), dict(friends, role='pilot')]}) == 'a'
+    unnamed = document(1, a=('', CODES[0]))
+    assert choose_server(unnamed, {'groups': [dict(mine, role='pilot')]}) == 'a', 'its name is not there yet'
 
 
 def test_a_server_and_its_group_are_matched_by_code_or_name_never_by_guess():
@@ -200,7 +220,9 @@ def test_where_a_found_camera_belongs():
     account.activeId = 's2'
     assert home.place(seen) == {}
     homes = {'owned': [mac]}
-    assert 'у вашому акаунті' in home.place(seen)['text'] and 'через адаптер' in home.place(seen)['why']
+    place = home.place(seen)
+    assert 'у вашому акаунті' in place['text'] and place['title'] == 'Знайдено вашу камеру'
+    assert place['why'] == '', 'deleted everywhere or taken out of the group, as the words advise: it may be flashed'
 
 
 @pytest.mark.parametrize('here', [True, False], ids=['the open group', 'another group'])
@@ -277,7 +299,9 @@ def test_a_station_from_before_learns_it_at_its_next_sync(pcs):  # noqa: F811
     assert not told, 'nothing changed: nothing is written'
     gid = homes['groups'][0]['id']
     view = {'id': gid, 'name': 'Альфа', 'me': 'x', 'members': [], 'cameras': [{'id': 'theirs', 'owner': 'y'}]}
-    one.cloud.keep_group(view)
+    # the group is read while a sync is on its way
+    ask = one.cloud._groups
+    one.cloud._groups = lambda session: (one.cloud.keep_group(view), ask(session))[1]
     one.cloud._homes_at = None
     one.sync()
     assert 'theirs' in [c['id'] for c in one.cloud.homes()['groups'][0]['cameras']] and told, 'kept through a sync'
