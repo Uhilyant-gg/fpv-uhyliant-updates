@@ -326,7 +326,7 @@ def _pump(source, now, seconds, step=0.1, feed=None):
 
 class Bench:
     """Ports that count how often they were opened; ``data[name]`` is what the device there sends at every look (an
-    exception: the USB line fails); ``held`` = the ports open now."""
+    exception: the USB line fails; a list: what waited in the port, read once); ``held`` = the ports open now."""
 
     def __init__(self, *names):
         self.names, self.data, self.opened, self.now = list(names), {}, [], [100.0]
@@ -349,6 +349,9 @@ class Bench:
                 if isinstance(data, Exception):
                     bench.data[name] = frame([0] * 16)  # it failed once
                     raise data
+                if isinstance(data, list):
+                    bench.data[name] = b""
+                    return b"".join(data)
                 return data
 
             def close(self):
@@ -712,6 +715,294 @@ def test_the_first_bytes_after_a_pause_are_not_another_device():
             assert without_channels(bench, 20) < 0.05, (silence, first)
 
 
+OLD, NEW = [frame([1024] * 16) * 30], frame([-1024] * 16)  # ARM up, waited in the port; ARM lowered since
+
+
+def go_until(bench, what, seconds=80):
+    for _ in range(round(seconds / 0.01)):
+        if what():
+            return
+        without_channels(bench, 0.01)
+    raise AssertionError("it never happened")
+
+
+def quiet_radio(watched=False, other=b""):
+    """Our radio on COM11 has been quiet for a while; COM3 is open beside it."""
+    bench = Bench("COM3", "COM11")
+    bench.source.setWatched(watched)
+    bench.data = {"COM3": other, "COM11": frame([0] * 16)}
+    without_channels(bench, 20)
+    bench.data["COM11"] = b""
+    go_until(bench, lambda: len(bench.held) == 2)
+    return bench
+
+
+def stand(bench, name, waited, seconds=3):
+    """The thread stands; ``waited`` came to ``name`` meanwhile, nothing after it."""
+    bench.now[0] += seconds
+    bench.data[name] = list(waited)
+    assert bench.source.poll() == [], "an old frame is never new"
+
+
+def only_new_channels(bench, name, after=0.0):
+    """The thread stood for 3 s and ``name`` has old frames waiting: none of them is given, the next live one is (it
+    comes ``after`` s)."""
+    opened = len(bench.opened)
+    bench.now[0] += 3
+    bench.data[name] = list(OLD)
+    for _ in range(5):
+        assert bench.source.poll() == [], "an old frame is never new"
+        bench.now[0] += 0.01
+    assert without_channels(bench, after) >= after - 0.02
+    bench.data[name] = NEW
+    assert without_channels(bench, 1) < 0.05, "listened to anew after the stall, not left alone"
+    assert bench.source.poll()[0]["channels"][0] == 988.0
+    assert len(bench.opened) == opened and bench.held == [name]
+
+
+def test_what_waited_in_a_port_that_gave_no_frame_yet_is_old():
+    """Fourth review of #1008: a frame 1.93 s old was new when the thread stood right after the port was opened."""
+    for listened in (0.5, 1.99):
+        for after in (0, 1.5):
+            first = Bench("COM11")
+            without_channels(first, listened)
+            only_new_channels(first, "COM11", after)
+
+    again = Bench("COM11")
+    again.data["COM11"] = frame([0] * 16)
+    without_channels(again, 5)
+    again.names.clear()
+    again.data["COM11"] = [b""]
+    without_channels(again, 5)
+    again.names.append("COM11")
+    go_until(again, lambda: again.held)
+    only_new_channels(again, "COM11")
+
+
+def test_what_waited_in_the_port_beside_a_quiet_radio_is_old():
+    """And its two seconds do not run while nobody reads it: it was left alone for 10 s right after the stall."""
+    for listened in (0.5, 1.9):
+        bench = quiet_radio()
+        without_channels(bench, listened)
+        only_new_channels(bench, "COM3", 1.0)
+
+
+def test_half_a_frame_from_before_a_stall_is_never_finished_with_new_bytes():
+    old = next(f for f in (frame([1024] * 15 + [v]) for v in range(256)) if f[-1:] == b"U")  # its last byte: a new «U»
+    for during in (True, False):  # it came while the thread stood, or just before
+        bench = Bench("COM11")
+        bench.data["COM11"] = frame([0] * 16)
+        without_channels(bench, 5)
+        bench.data["COM11"] = [old[:-1]]
+        if not during:
+            bench.source.poll()
+        bench.now[0] += 0.25
+        bench.source.poll()
+        bench.now[0] += 0.01
+        bench.data["COM11"] = [b"U"]
+        assert all(d["channels"][0] == 1500.0 for d in bench.source.poll()), during
+
+
+def test_a_radio_that_stops_after_a_stall_is_called_silent_not_another_device():
+    bench = Bench("COM11")
+    without_channels(bench, 1)
+    bench.now[0] += 3
+    bench.data["COM11"] = list(OLD)
+    without_channels(bench, 3)
+    assert bench.source.diagnosis() == {"stage": "silent", "port": "COM11"}
+
+
+def test_a_radio_whose_first_frames_came_during_a_stall_is_known_and_never_left_alone():
+    """Review of #1016: it paused for more than 2 s after them and was left alone for 10 s, found up to 9.5 s later."""
+    for pause in (0.05, 1, 2.5, 5, 9, 15, 40):
+        for others in ((), ("COM3",)):
+            bench = Bench("COM11")
+            without_channels(bench, 0.5)
+            bench.names += others  # another device beside it
+            stand(bench, "COM11", OLD)
+            without_channels(bench, pause)
+            assert bench.source.diagnosis()["stage"] == ("no-port" if pause < 2 else "silent"), pause
+            assert pause < 3 or bench.source.diagnosis()["port"] == "COM11", "our radio is told, not the other port"
+            bench.data["COM11"] = NEW
+            assert without_channels(bench, 1) < 0.05, (pause, others)
+
+
+def test_a_radio_beside_a_quiet_one_whose_first_frames_came_during_a_stall_is_listened_to_longer():
+    for pause in (2.5, 5, 9):
+        for back in ("COM3", "COM11"):  # the one that is quiet since before may come back too
+            bench = quiet_radio()
+            stand(bench, "COM3", OLD)
+            without_channels(bench, pause)
+            bench.data[back] = NEW
+            assert without_channels(bench, 1) < 0.05, (pause, back)
+    bench = quiet_radio()
+    stand(bench, "COM3", OLD)
+    without_channels(bench, 10.5)
+    assert bench.held == ["COM11"], "but not for ever: a third port gets its turn"
+
+
+def test_a_radio_beside_whose_port_becomes_the_only_one_is_known_too():
+    bench = quiet_radio()
+    stand(bench, "COM3", OLD)
+    without_channels(bench, 0.5)
+    bench.names.remove("COM11")
+    bench.data["COM11"] = OSError("gone")
+    without_channels(bench, 15)
+    bench.data["COM3"] = NEW
+    assert without_channels(bench, 1) < 0.05
+
+
+def test_a_radio_known_from_a_stall_does_not_hide_the_one_on_another_port():
+    bench = Bench("COM3", "COM11")
+    without_channels(bench, 0.5)
+    stand(bench, "COM3", OLD)
+    without_channels(bench, 1)
+    bench.data["COM11"] = NEW
+    assert without_channels(bench, 10) < 4, "tried beside the quiet one"
+
+
+def test_a_radio_known_from_a_stall_takes_over_from_one_whose_port_is_busy():
+    bench = Bench("COM11")
+    bench.data["COM11"] = frame([0] * 16)
+    without_channels(bench, 5)
+    usual = bench.source._open_port
+
+    def taken(name):
+        if name == "COM11":
+            raise controller_serial.PortOpenError("busy")
+        return usual(name)
+
+    bench.source._open_port = taken
+    bench.names.append("COM3")
+    bench.data["COM11"] = b""
+    go_until(bench, lambda: bench.held == ["COM3"])
+    stand(bench, "COM3", OLD)
+    without_channels(bench, 15)
+    bench.data["COM3"] = NEW
+    assert without_channels(bench, 1) < 0.05
+
+
+def test_a_foreign_device_is_still_let_go_after_a_stall():
+    for waited in ([b"something else"], [b""]):
+        bench = Bench("COM11")
+        without_channels(bench, 0.5)
+        stand(bench, "COM11", waited, 1)
+        without_channels(bench, 0.6)
+        assert bench.held == [], waited
+
+
+def test_the_first_frame_after_a_stall_is_read_also_when_nothing_waited():
+    whole = frame([-1024] * 16)
+    for parts in ([whole], [whole[:9], whole[9:]]):
+        bench = Bench("COM11")
+        without_channels(bench, 0.5)
+        stand(bench, "COM11", [], 1)
+        for part in parts:
+            bench.now[0] += 0.01
+            bench.data["COM11"] = [part]
+            found = bench.source.poll()
+        assert found and found[0]["channels"][0] == 988.0, len(parts)
+
+
+def test_what_came_after_the_opening_emptied_a_port_is_old_when_the_thread_stood_then():
+    """Second review of #1016: the thread stands at the END of the opening, the script stops after ARM up."""
+    for gone in (False, True):  # the quiet radio leaves the list at that look: the new port is the one read at once
+        bench = Bench("COM11")
+        bench.data["COM11"] = frame([0] * 16)
+        without_channels(bench, 5)
+        usual = bench.source._open_port
+
+        def late(name, bench=bench, usual=usual):
+            port = usual(name)
+            if name == "COM3":
+                bench.now[0] += 2
+                bench.data[name] = list(OLD)
+            return port
+
+        bench.source._open_port = late
+        bench.names[:] = ["COM3"] if gone else ["COM3", "COM11"]
+        bench.data["COM11"] = b""
+        go_until(bench, lambda bench=bench: "COM3" in bench.held)
+        assert without_channels(bench, 1) > 0.98, ("ARM up is never shown", gone)
+        bench.data["COM3"] = NEW
+        assert without_channels(bench, 1) < 0.05
+
+
+def test_other_data_during_a_stall_on_the_port_beside_is_another_device():
+    bench = quiet_radio()
+    stand(bench, "COM3", [b"something else"])
+    without_channels(bench, 0.05)
+    assert bench.held == ["COM11"]
+    opened = len(bench.opened)
+    without_channels(bench, 30)
+    assert "COM3" not in {name for _at, name in bench.opened[opened:]}, "a minute alone, a silent port only 10 s"
+
+
+def test_the_port_beside_goes_on_when_the_quiet_radio_is_unplugged():
+    bench = quiet_radio()
+    without_channels(bench, 0.5)
+    bench.names.remove("COM11")
+    bench.data["COM11"] = OSError("gone")  # found out at the first look after the stall
+    only_new_channels(bench, "COM3")
+
+
+def test_a_foreign_port_gets_no_more_time_when_the_thread_stands_again_and_again():
+    bench = Bench("COM3", "COM11")
+    bench.data = {"COM3": b"something else", "COM11": b"other"}
+    for _ in range(12):
+        without_channels(bench, 1)
+        bench.now[0] += 0.5
+    assert {name for _at, name in bench.opened} == {"COM3", "COM11"}
+
+
+def test_only_one_port_stays_open_when_a_radio_is_read():
+    for name, left in (("COM3", "COM11"), ("COM11", "COM3")):
+        bench = quiet_radio()
+        bench.data[name] = frame([0] * 16)
+        without_channels(bench, 0.05)
+        assert bench.source.poll() and bench.held == [name], f"{left} is closed"
+
+
+def test_a_radio_gone_from_the_list_is_forgotten_although_its_port_never_failed():
+    bench = Bench("COM11")
+    bench.data["COM11"] = frame([0] * 16)
+    without_channels(bench, 10)
+    bench.data["COM11"] = b""
+    without_channels(bench, 10.4)  # its port was opened anew a moment ago
+    bench.names.clear()
+    go_until(bench, lambda: not bench.held or bench.source.diagnosis()["port"] != "COM11")
+    assert bench.held == [], "its port is closed at once"
+    assert stages(bench, 1.5) == [("no-port", "")], "the port that is gone is not named again"
+    bench.names.append("COM11")  # another device took the name
+    assert held(bench, 60) < 14
+
+
+def test_a_port_that_sent_other_data_is_a_port_like_any_other_when_it_goes_quiet():
+    bench = Bench("COM11")
+    bench.data["COM11"] = frame([0] * 16)
+    without_channels(bench, 10)
+    bench.data["COM11"] = b""
+    without_channels(bench, 5)
+    bench.data["COM11"] = b"something else"
+    without_channels(bench, 5)
+    bench.data["COM11"] = b""
+    without_channels(bench, 60)
+    assert held(bench, 60) < 14
+
+
+def test_a_port_that_sent_other_data_and_is_silent_now_gets_its_two_seconds():
+    """The pilot has just chosen LUA: the script may start in a second."""
+    bench = Bench("COM7")
+    bench.data["COM7"] = b"> "
+    bench.source.setWatched(True)
+    without_channels(bench, 3)
+    bench.data["COM7"] = b""
+    go_until(bench, lambda: bench.held)
+    without_channels(bench, 1.5)
+    bench.data["COM7"] = frame([0] * 16)
+    assert without_channels(bench, 5) < 0.05
+
+
 def test_only_the_radio_itself_keeps_its_port_while_quiet():
     """Unplugged, or sending other data (a flight controller took its port's name): a port like any other again."""
     for watched in (True, False):
@@ -723,7 +1014,9 @@ def test_only_the_radio_itself_keeps_its_port_while_quiet():
             bench.data["COM11"] = b""
             opened = len(bench.opened)
             without_channels(bench, 100)
-            assert len(bench.opened) - opened <= 11, "a gamepad is read by the same thread: no opening all the time"
+            assert (
+                8 <= len(bench.opened) - opened <= 11
+            ), "its USB line may have died; a gamepad is read by the same thread: no opening all the time"
             assert bench.held == ["COM11"], "its script may start again at any moment"
             if change == "unplugged":
                 bench.names.clear()

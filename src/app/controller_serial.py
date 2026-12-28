@@ -298,6 +298,22 @@ class _Line:
         self.buffer = bytearray()
         self.seen = bytearray()  # its first bytes while it gave no frame yet (what it sends instead)
         self.seen_at = None  # when the first of them came
+        self.stood = False  # this thread stood still since the last look: what waits in the port is old
+        self.ours = False  # our frames came while it stood: too old to use, but this is a radio with our script
+
+    def read(self, now) -> bytes:
+        """What came since the last look. After a stall nothing: it is old by an unknown time (an ARM since lowered), the
+        next frame comes in ~30 ms (audit 2.1.48 F12). Were they our frames, the port gets its time to send one anew."""
+        data = bytes(self.port.readAll())
+        if not self.stood:
+            return data
+        self.stood = False
+        frame, _sticks = self.take(data, True, now)
+        self.buffer.clear()
+        if frame is not None:
+            self.__init__(self.port, self.name, now)  # as if it had been opened just now
+            self.ours = True
+        return b""
 
     def take(self, data, first, now):
         """→ (channels, sticks) of the last whole frames, each None without one."""
@@ -480,6 +496,8 @@ class RadioSerialSource:
         go sooner: an open window looks at it often, and another program may need it (a flight controller's)."""
         if self._quiet_since is not None and line.name == self._good:  # half a frame: our radio starts again right now
             return now - (line.opened_at if line.seen_at is None else line.seen_at) > FIRST_FRAME_S
+        if line.ours:  # beside our quiet radio: another radio, it may only be pausing
+            return now - line.opened_at > SILENT_SKIP_S
         known = self._results.get(line.name, {}).get("stage") in ("crsf", "foreign")
         again = self._watched and known and line.seen
         return now - line.opened_at > (AGAIN_S if again else FIRST_FRAME_S)
@@ -492,20 +510,17 @@ class RadioSerialSource:
         self._wrong("crsf" if looks_like_crsf(line.seen) else "foreign", line.name)
         return "foreign"  # not our radio (a flight controller?): leave it alone
 
-    def _look_beside(self, now, stood):
+    def _look_beside(self, now):
         """Our radio is quiet: is another port the radio now? One at a time, ours is listened to all the while."""
         line = self._beside
         if line is None:
             self._scan(now)
             return
         try:
-            data = bytes(line.port.readAll())
+            data = line.read(now)
         except Exception:  # noqa: BLE001 - unplugged
             self._drop_beside()
             return
-        if stood:  # as in poll(): old by an unknown time
-            data = b""
-            line.buffer.clear()
         frame, sticks = line.take(data, True, now)
         if frame is not None:
             self._close()
@@ -525,7 +540,12 @@ class RadioSerialSource:
 
     def poll(self) -> list[dict[str, Any]]:
         now = self._clock()
-        stood, self._polled_at = self._polled_at is not None and now - self._polled_at > GAP_S, now
+        if self._polled_at is not None and now - self._polled_at > GAP_S:
+            self._resumed_at = now  # until the next frame comes, the last one keeps its real age
+            for line in (self._line, self._beside):
+                if line is not None:  # also one just opened: the thread may have stood after the opening emptied it
+                    line.stood = True
+        self._polled_at = now
         if self._reopen:
             # Not at the pace of the general look (2 s), and without listing the ports: several short pauses in a row
             # cost nothing. A port that does not open waits for that look like any other.
@@ -538,25 +558,22 @@ class RadioSerialSource:
         if self._line is None:
             return []
         try:
-            data = bytes(self._line.port.readAll())
+            data = self._line.read(now)
         except Exception:  # noqa: BLE001 - unplugged
             if self._line.name == self._good:
                 self._quiet_since = None
             self._close()
             return []
-        if stood and (self._last_frame_at is not None or self._quiet_since is not None):
-            # This thread stood still: what waited in the USB buffer is old by an unknown time (an ARM since lowered).
-            # The next frame comes in ~30 ms; until then the last one keeps its real age (audit 2.1.48 F12).
-            data = b""
-            self._line.buffer.clear()
-            self._resumed_at = now
         if data:
             self._got(*self._line.take(data, self._last_frame_at is None, now), now)
         if self._quiet_since is not None and now - self._quiet_since > FIRST_FRAME_S:
-            self._look_beside(now, stood)
+            self._look_beside(now)
             if self._line is None:
                 return []
         if self._last_frame_at is None:
+            if self._line.ours and (self._quiet_since is None or self._line.name != self._good):
+                # Known now, as if it had paused after a live frame.
+                self._good, self._quiet_since = self._line.name, now
             if self._over(self._line, now):
                 quiet = self._quiet_since is not None and self._line.name == self._good
                 skip = self._no_frames(self._line)
