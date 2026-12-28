@@ -329,7 +329,9 @@ class RouteAwareDevices(LegacyDevices):
         firmware_device = ""
         # The same camera answers in the LAN and in the tunnel: the record keeps the LAN one, and a search that was cut
         # short did not look everywhere.
-        near = {x.get("cameraId") for x in items if not in_tunnel(x.get("host"))}
+        lan = [x for x in items if not in_tunnel(x.get("host"))]
+        answered = {x.get("host") for x in lan}  # its LAN address answers, only the login there did not go through
+        near = {x.get("cameraId") for x in lan} | {x.get("id") for x in self._items if x.get("host") in answered}
         for item in items:
             did = self._take(item, tunnel=not cancelled and not error and item.get("cameraId") not in near)
             firmware_device = firmware_device or did

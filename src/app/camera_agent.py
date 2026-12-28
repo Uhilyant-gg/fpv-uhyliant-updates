@@ -282,6 +282,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     SSH_IDR_GAP_S,
     SSH_IDR_TRIES,
     IDR_SSH_AFTER_S,
+    JUDGE_CUT_S,
     agent_step,
     config_text,
     foreign_text,
@@ -565,6 +566,7 @@ class CameraAgent(QObject):
         self._probe_at = 0.0
         self._moved_at = 0.0  # the last move to a quicker path
         self._sent: list = []
+        self._judge_heard = 0.0  # the camera's last answer at the last look of the judge
         self._judge = rc_readback.TakesJudge()  # does the flight controller take them (its read-back, over time)
         self._axes = stick_axes.StickAxes()  # does each stick move its own axis (a warning only)
         self._axes_of = None  # whose verdict it is (the camera)
@@ -1489,6 +1491,10 @@ class CameraAgent(QObject):
         protocol = (rc_of(self._running_link()) or {}).get("protocol", "")
         with self._ctl_lock:
             before = self._judge.verdict
+            heard = max(self._status_at, self._started_at)
+            if time.monotonic() - heard > JUDGE_CUT_S or heard - self._judge_heard > JUDGE_CUT_S:
+                self._judge.cut()  # the camera is, or just was, silent: the channels did not reach it
+            self._judge_heard = heard
             after = self._judge.note_read(
                 time.monotonic() if now is None else now, read, protocol, telemetry.get("rcChannelsAt")
             )

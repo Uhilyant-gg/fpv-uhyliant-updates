@@ -5294,3 +5294,24 @@ def test_the_controllers_old_channels_are_no_fault_of_the_drone(tmp_path):
         agent._judge.note_sent(now, [1500, 1500, 1000, 1500, 2000])
         agent._judge_read(now)
     assert agent.takes is None and agent.fixHint == ""
+
+
+def test_a_cut_is_told_to_the_judge_during_it_and_once_after_it(tmp_path):
+    agent, _shell, _sock, _telemetry, _actions = make(tmp_path)
+    agent._enabled = True
+    cuts = []
+    agent._judge.cut = lambda: cuts.append(1)
+    agent._status_at = agent._judge_heard = time.monotonic()
+    agent._judge_read()
+    assert cuts == []
+    agent._status_at -= 1.0  # one status answer lost
+    agent._judge_heard = agent._status_at
+    agent._judge_read()
+    assert cuts == [], "one lost answer is no cut"
+    agent._status_at -= 1.0
+    agent._judge_read()
+    assert len(cuts) == 1, "silent now"
+    agent._status_at = time.monotonic()
+    agent._judge_read()
+    agent._judge_read()
+    assert len(cuts) == 2, "just back: once"

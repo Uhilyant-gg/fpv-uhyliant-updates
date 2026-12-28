@@ -274,3 +274,11 @@ def test_a_camera_found_only_in_the_tunnel_is_reached_there(station):
     assert station.items[0]["host"] == "192.168.1.10", "a cancelled search did not look everywhere"
     station._on_done([ours_at("10.47.1.1", did)], False, "")
     assert station.items[0]["host"] == "10.47.1.1"
+
+
+def test_a_lan_address_that_answered_without_a_login_keeps_the_record(station):
+    """The search logs in to one small camera at both addresses at once; the LAN login may fail."""
+    did = saved_uhiles(station)
+    lan = {"host": "192.168.1.10", "camera": False, "openipc": False}
+    station._on_done([lan, ours_at("10.47.1.1", did)], False, "")
+    assert station.items[0]["host"] == "192.168.1.10"

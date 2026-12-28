@@ -547,9 +547,12 @@ class ConnectionsRuntime(QObject):
         heard = [(at, d) for d, (at_host, at) in list(self._agent_path.items()) if at_host == host and d in saved]
         if heard and now - max(heard)[0] <= AGENT_HOST_KEPT_S:
             return max(heard)[1]
-        for ways in (lambda d: [self._host(d, "local")], self._other_hosts):
+        # A tunnel address left in a record (a camera once found only there) may be another camera's by now: the
+        # tunnels' own books are asked before it.
+        ways = [lambda d: [self._host(d, "local")], self._other_hosts]
+        for hosts in reversed(ways) if in_tunnel(host) else ways:
             for device_id in saved:
-                if host in ways(device_id):
+                if host in hosts(device_id):
                     return device_id
         return ""
 

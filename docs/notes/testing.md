@@ -480,8 +480,9 @@ FAULTS of the hand steps (6, 7, 8 and 10 repaired afterwards, 9 and 11 not):
   now asks its agent on the path in use. Not changed: the path itself may still go to and fro within a second after a return (`_heard_hello`
   moves again at once).
 - 8: as suspected. Now each answer of the controller counts once, against the frames sent in the second before it came, and answers that
-  stop say nothing. A controller that really does not take the channels is told after the same 4 s; right after switching on, with MSP's slow
-  round, up to 5 s.
+  stop say nothing. A controller that followed and stopped taking the channels is told as fast as before (about 5 s after the switch moved; a lost
+  answer waits for the next one). After a switch-on or a cut (the camera silent over 1.3 s) two wrong answers are needed, as the first may still
+  show the failsafe: with MSP's 3.5 s round that is up to 7.5 s instead of about 4.5 s.
 - Look at in the next trial: temperature, processor and Starlink within 20 s of a flight begun right after the station's start; the same 1 min
   after a return over the tunnel (block the LAN); no «вхід не прийнято» in the black box; after a two-way cut of 15 s with motors on, the line
   «агент → повний кадр (напряму)» and the picture within 1.5 s of the controls; no «Дрон не слухає пульт» after it, also with a free switch (not ARM)

@@ -704,3 +704,15 @@ def test_the_dish_shell_logs_in_with_the_key_over_the_tunnel(tmp_path, monkeypat
     with pytest.raises(camera_setup.SetupError) as refused:
         shell(TUNNEL)
     assert refused.value.args[0] == "no-access" and len(opened) == 2, "no key: the camera is not even asked"
+
+
+def test_a_tunnel_address_left_in_a_record_yields_to_the_hubs_book(tmp_path):
+    """Camera c1 was once found only in the tunnel; the address is camera c2's now: c2's logins and host key."""
+    book = {"c2": TUNNEL}
+    hub = SimpleNamespace(state="ready", address_of=lambda d: book.get(d, ""), own_address=lambda: "10.47.0.1")
+    passwords, _connections, devices = key_station(tmp_path, wireguard=hub)
+    devices.items[0]["host"] = TUNNEL
+    devices.items.append({"id": "c2", "name": "C", "host": "192.168.1.12"})
+    assert passwords.device_for(TUNNEL) == "c2"
+    book.clear()
+    assert passwords.device_for(TUNNEL) == "c1", "nobody else's: the record is all there is"

@@ -1078,6 +1078,8 @@ SSH_IDR_TRIES = 6
 # A full frame goes to the agent straight from the asking thread (owner's bench 2026-12-16: the first picture after
 # «▶ Політ» came at 2.5–2.8 s; the video was there at 1.1 s, but the ask waited for the station's own thread, busy
 # opening the flight screen, and then went over SSH, ≈1.3 s more). SSH only when the agent said nothing this long.
+# No status answer for so long (two lost in a row) = a cut for rc_readback: longer than its window of sent frames.
+JUDGE_CUT_S = 1.3
 IDR_SSH_AFTER_S = 3.0
 
 
