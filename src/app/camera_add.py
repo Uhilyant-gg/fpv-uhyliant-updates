@@ -196,6 +196,7 @@ class CameraAdd(QObject):
         log_path=None,
         times_path=None,
     ):
+        self.belongs = None  # main: a camera's record -> why it is not flashed here, '' = it may be (camera_home)
         super().__init__()
         # How long each step took before (DATA/camera-update-times.json): the bar's estimate (update_timing).
         self._times = update_timing.StepTimes(times_path)
@@ -637,6 +638,15 @@ class CameraAdd(QObject):
             return
         self._set("confirm")
 
+    def _theirs(self, item, state) -> str:
+        """The camera is the group's or in another server of the account, only this station has no access to it: where
+        it belongs is said, and neither flashing nor a reset is offered. A camera with no mark or other firmware works
+        with no station: flashing it stays possible."""
+        code = (self._prepare.flashFor(self._id) or {}).get("code") if state == "needs-flash" else state
+        if code not in ("no-access", "foreign", "forged", "unsafe") or self._relogin or not callable(self.belongs):
+            return ""
+        return str(self.belongs(item) or "")
+
     def _armed(self) -> bool:
         armed_now = getattr(self._prepare, "armed_now", None)
         return bool(armed_now()) if callable(armed_now) else False
@@ -1011,7 +1021,10 @@ class CameraAdd(QObject):
             self._claim(str(item.get("host") or self._host))
             return
         if self._phase == "check":
-            if state == "no-access":
+            theirs = self._theirs(item, state)
+            if theirs:
+                self._fail("check", theirs, "close")
+            elif state == "no-access":
                 self._claim_why = "reset"
                 self._looked_at = self._clock()
                 self._set("reset")

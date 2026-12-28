@@ -1,0 +1,215 @@
+"""Where a camera already belongs: another server of this account, its cloud group or the account itself.
+
+Two uses. The first sign-in on a PC opens the group that has the account's cameras (``choose_server``): before it the
+station opened «Локально», saw the group's camera in the network and offered to flash it. And a camera the search found
+that is already somebody's is said so (``CameraHome.place``), never «нова» and never flashed over.
+
+What is known comes from the account's own document (the cameras of its local servers) and from the cloud's groups.
+``GET /v1/group/mine`` names the account's cameras in every group; a cloud from before that (2.1.53) says only the
+groups' names, but gives each group to a plain read, so there the cameras are counted from those.
+Only hashes of the cameras' keys are kept (licences.camera_hashes), in ``people/<account>/cloud.json``.
+"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import Property, QObject, Signal, Slot
+
+import cloud_api
+import cloud_groups
+from licences import camera_hashes
+from plain_names import plain_texts
+
+GROUPS_EVERY_S = 600  # the account's groups are asked again so often (CloudAccount.syncNow)
+
+
+# --- what the cloud knows (worker thread) ------------------------------------------------------------------------
+def ask_groups(client, session) -> dict:
+    """{'groups': [{'id', 'name', 'code', 'cameras': [{'id', 'by', 'me'}] or None (not told)}], 'owned': [keys]}.
+    Raises CloudError only when the list itself cannot be had."""
+    answer = client._call("GET", "/v1/group/mine", token=session.token)
+    groups = []
+    for entry in plain_texts(list(answer.get("groups") or [])):
+        group = {"id": str(entry.get("id") or ""), "name": str(entry.get("name") or ""), "code": "", "cameras": None}
+        if isinstance(entry.get("cameras"), list):
+            group["cameras"] = [{"id": str(c), "by": "", "me": True} for c in entry["cameras"]]
+        else:
+            try:
+                view = client._call("GET", "/v1/group/%s?since=-1" % group["id"], token=session.token).get("group")
+            except cloud_api.CloudError:
+                view = None
+            if isinstance(view, dict):
+                view = plain_texts(view)
+                group.update(code=str(view.get("code") or ""), cameras=group_cameras(view))
+        groups.append(group)
+    return {"groups": groups, "owned": [str(c) for c in answer.get("cameras") or []]}
+
+
+def group_cameras(view) -> list:
+    """The cameras of a group's view: [{'id', 'by': the owner's call sign, 'me': this account's own}]."""
+    me, names = view.get("me") or "", {m.get("id"): str(m.get("callsign") or "") for m in view.get("members") or []}
+    return [
+        {"id": str(c.get("id") or ""), "by": names.get(c.get("owner"), ""), "me": bool(me) and c.get("owner") == me}
+        for c in view.get("cameras") or []
+    ]
+
+
+# --- the account's document ---------------------------------------------------------------------------------------
+def _values(items, kind) -> dict:
+    return {k[len(kind) :]: i["v"] for k, i in (items or {}).items() if k.startswith(kind) and (i or {}).get("v")}
+
+
+def document_cameras(items) -> dict:
+    """{a camera's key: [the local servers that have it]}; deleted and archived cameras belong nowhere."""
+    out = {}
+    for place, value in _values(items, "device:").items():
+        if value.get("archived"):
+            continue
+        for key in camera_hashes({"openipcIdentity": value.get("identity") or {}}):
+            homes = out.setdefault(key, [])
+            if place.partition(":")[0] not in homes:
+                homes.append(place.partition(":")[0])
+    return out
+
+
+def match_groups(servers, groups) -> dict:
+    """{server id: the cloud's group}. By the invitation code where the cloud tells it, then by the name; the last
+    server and the last group left over are each other's (the group was renamed on another PC)."""
+    norm = cloud_groups.norm_code
+    left = {k: v for k, v in servers.items() if v.get("mode") in ("owner", "member") and norm(v.get("code"))}
+    free, out = list(groups or []), {}
+    for same in (
+        lambda v, g: bool(norm(g["code"])) and norm(v.get("code")) == norm(g["code"]),
+        lambda v, g: bool(g["name"]) and str(v.get("name") or "") == g["name"],
+    ):
+        for sid in list(left):
+            found = [g for g in free if same(left[sid], g)]
+            if len(found) == 1:
+                out[sid] = found[0]
+                free.remove(found[0])
+                del left[sid]
+    if len(left) == 1 and len(free) == 1:
+        out[next(iter(left))] = free[0]
+    return out
+
+
+def choose_server(items, answer) -> str:
+    """The server a PC opens after its first sign-in, '' only when the account has none to open. answer:
+    ``ask_groups`` or None. (Left alone it would be the first one by its id, which means nothing.)"""
+    servers = _values(items, "server:")
+    groups = (answer or {}).get("groups") or []
+    matched = match_groups(servers, groups)
+    counts = {sid: sum(c["me"] for c in g["cameras"]) for sid, g in matched.items() if g["cameras"] is not None}
+    best = max(counts, key=counts.get, default="")
+    if best and counts[best]:
+        return best
+    # Not told: a group is the better guess only when no local server has a camera to show.
+    local = {sid: 0 for sid, v in servers.items() if v.get("mode") == "local"}
+    for place, value in _values(items, "device:").items():
+        if place.partition(":")[0] in local and not value.get("archived"):
+            local[place.partition(":")[0]] += 1
+    # (of equal ones the oldest)
+    home = max(local, key=lambda sid: (local[sid], -int(servers[sid].get("created") or 0)), default="")
+    if home and local[home]:
+        return home
+    gone = answer is not None and len(matched) == len(groups)  # every group is known: a server left over has none
+    unknown = [
+        sid
+        for sid, v in servers.items()
+        if v.get("mode") in ("owner", "member")
+        and v.get("code")
+        and sid not in counts
+        and not (gone and sid not in matched and cloud_groups.is_cloud_code(v["code"]))
+    ]
+    return max(unknown, key=lambda sid: int(servers[sid].get("created") or 0), default=home)
+
+
+def summary(items, answer, before=None, whole=True) -> dict:
+    """What this PC keeps to say where a camera belongs. answer None: the groups stay as they were known; whole False:
+    ``items`` are not the account's whole document, so its cameras stay as they were known."""
+    out = {"devices": document_cameras(items) if whole else (before or {}).get("devices") or {}}
+    if answer is None:
+        out.update({k: (before or {}).get(k) or [] for k in ("groups", "owned")})
+        return out
+    sids = {g["id"]: sid for sid, g in match_groups(_values(items, "server:"), answer["groups"]).items()}
+    out["groups"] = [
+        {"name": g["name"], "server": sids.get(g["id"], ""), "cameras": g["cameras"]}
+        for g in answer["groups"]
+        if g["cameras"]
+    ]
+    out["owned"] = answer["owned"]
+    return out
+
+
+# --- what the pilot reads ---------------------------------------------------------------------------------------
+class CameraHome(QObject):
+    """``place(camera)`` → {} (nobody's: a new camera) or {'mine', 'title', 'text', 'why'}. ``why``: said instead of the
+    question about flashing; '' when only the account is known to have it (it may be free to be flashed)."""
+
+    changed = Signal()
+
+    def __init__(self, account, homes, group):
+        """homes: () -> ``summary`` kept on this PC; group: () -> the cloud group's view of the active server or {}."""
+        super().__init__()
+        self._account, self._homes, self._group, self._revision = account, homes, group, 0
+
+    @Slot()
+    def refresh(self):
+        self._revision += 1
+        self.changed.emit()
+
+    @Property(int, notify=changed)
+    def revision(self):
+        """Read by a QML binding next to ``place``: asked again when what is known has changed."""
+        return self._revision
+
+    @Slot("QVariant", result="QVariantMap")
+    def place(self, camera) -> dict:
+        """camera: a found one (discovered) or a saved record."""
+        if hasattr(camera, "toVariant"):
+            camera = camera.toVariant()
+        camera = dict(camera or {})
+        keys = set(camera_hashes(camera, [camera.get("mac")], camera.get("chip") or ""))
+        if not keys:
+            return {}
+        active, view, homes = self._account.activeId, self._group() or {}, self._homes() or {}
+        found = next((c for c in group_cameras(view) if c["id"] in keys), None)
+        if found:
+            return self._said(found, str(view.get("name") or ""), True)
+        for group in homes.get("groups") or []:
+            here = bool(group.get("server")) and group["server"] == active
+            if here and view:
+                continue  # the group itself, read just now, does not have it any more
+            found = next((c for c in group.get("cameras") or [] if c["id"] in keys), None)
+            if found:
+                return self._said(found, group["name"], here)
+        names = {s["id"]: s["name"] for s in self._account.servers}
+        for key in keys:
+            for sid in (homes.get("devices") or {}).get(key) or []:
+                if sid != active and sid in names:
+                    return self._made(
+                        True,
+                        "Ця камера вже у вашому акаунті: «%s»." % names[sid],
+                        "Відкрийте цей сервер у «Сервери» — камера там.",
+                    )
+        if keys & set(homes.get("owned") or ()):
+            return self._made(True, "Ця камера вже у вашому акаунті.", "")
+        return {}
+
+    def _said(self, camera, name, here):
+        whose = "Ця камера вже" if camera["me"] or not camera["by"] else "Камера пілота %s вже" % camera["by"]
+        how = (
+            "Доступ до неї з’явиться сам, коли станція під’єднається до групи."
+            if here
+            else "Відкрийте цю групу в «Сервери» — камера там."
+        )
+        again = " Щоб прошити її наново, спершу приберіть її з групи."
+        return self._made(camera["me"], "%s у вашій групі «%s»." % (whose, name), how + again)
+
+    @staticmethod
+    def _made(mine, text, how):
+        return {
+            "mine": mine,
+            "title": "Знайдено вашу камеру" if mine else "Знайдено камеру групи",
+            "text": text + " Перепрошивати її не треба.",
+            "why": "%s Станція її не перепрошиває. %s" % (text, how) if how else "",
+        }

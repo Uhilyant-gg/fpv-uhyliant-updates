@@ -399,6 +399,13 @@ def build(rt):
         ACCOUNT_DATA / 'cloud-group.json',
         idle=station_idle,
     )
+    # A found camera that is already the account's or the group's is said so, never «нова» and never flashed over.
+    from camera_home import CameraHome
+
+    rt.camera_home = CameraHome(account, cloud.homes, lambda: group.cloud.group)
+    cloud.homesChanged.connect(rt.camera_home.refresh)
+    group.cloud.changed.connect(rt.camera_home.refresh)
+    camera_add.belongs = lambda item: rt.camera_home.place(item).get('why', '')
     cloud.changed.connect(group._cloud_follow)  # signed in later (or again): the group follows at once
     cloud.signedIn.connect(group.cloud.signed_in)
     key_rotation.follow(group.cloud.settled, lambda: account.inFlight, lambda: account.personId)

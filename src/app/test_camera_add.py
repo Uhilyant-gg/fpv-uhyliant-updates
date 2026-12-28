@@ -783,3 +783,24 @@ def test_camera_silent_at_the_first_look_is_looked_at_again_by_itself():
     now2[0] += 10 * camera_add.LOOK_AGAIN_S
     add2.tick()
     assert prepare2.driven == ["c1"]
+
+
+@pytest.mark.parametrize("state,code", [("needs-flash", "foreign"), ("needs-flash", "no-access"), ("no-access", "")])
+def test_a_camera_of_the_group_is_never_offered_a_reflash(state, code):
+    """2026-12-28: the second PC, with no access to the group's camera yet, offered to flash it."""
+    add, devices, prepare, reflash, now = make()
+    add.belongs = lambda item: "Ця камера вже у вашій групі «Альфа»." if item["id"] == "c1" else ""
+    prepare.code = code
+    add.start("c1")
+    prepare.say("c1", state)
+    assert add.phase == "failed" and "«Альфа»" in add.text and reflash.started == []
+
+
+@pytest.mark.parametrize("code,where", [("none", "Ця камера вже у вашій групі."), ("foreign", "")])
+def test_a_wiped_camera_or_one_of_nobody_can_still_be_flashed(code, where):
+    add, devices, prepare, reflash, now = make()
+    add.belongs = lambda item: where
+    prepare.code = code
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    assert add.phase == "confirm"

@@ -496,7 +496,7 @@ class RouteAwareDevices(LegacyDevices):
         self._manual_result = candidate
         if not self._added(did):
             # «Додавання камери» (owner, 2026-12-05): the window takes it from here (QML opens it for this id).
-            self._set_manual("found", "Знайдено нову камеру")
+            self._set_manual("found", "Камеру знайдено")
             return did
         if assessed["state"] == "ready":
             self._set_manual("added", "✓ Камеру додано на головний екран")

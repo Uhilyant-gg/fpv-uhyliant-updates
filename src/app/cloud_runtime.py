@@ -25,6 +25,7 @@ import uuid
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 import app_paths
+import camera_home
 import cloud_api
 import cloud_doc
 from gui_offload import Worker
@@ -77,6 +78,7 @@ class CloudAccount(QObject):
     restartRequested = Signal()
     signedIn = Signal()  # the password was typed on this PC and the cloud took it (cloud_groups.signed_in)
     passwordSet = Signal()  # «Забули пароль?» gave a new one (the encrypted copy is made again with it)
+    homesChanged = Signal()  # where the account's cameras are (homes)
     _done = Signal(object)
 
     def __init__(self, account, data, vault, url, pc_id_path, idle=lambda: True, folder=None, run_async=True):
@@ -90,6 +92,8 @@ class CloudAccount(QObject):
         self._busy, self._offline, self._session_over, self._waiting = False, False, False, False
         self._message, self._synced_at, self._code_sent = "", 0, False
         self._restart_waits = False
+        self._homes = None  # (account, homes) as kept in its cloud.json
+        self._homes_at = None  # when the account's groups were last asked (time.monotonic)
         self._gone, self._confirm = False, None  # _confirm: (e-mail, password) while a new account waits for its code
         self._forgotten = None  # (letter's kind, e-mail, when) while «Забули пароль?» waits for the code
         self._stuck = False  # the account's own way to the cloud stopped (another password there): asked in «Акаунт»
@@ -502,9 +506,10 @@ class CloudAccount(QObject):
         self._run(lambda: client.signup(email, invite), finish)
 
     # --- signing in on a station without an account ------------------------------------------------------
-    def _arrive(self, session, password, document):
+    def _arrive(self, session, password, document, groups=None):
         """Signed in on a PC with no account: the account and its servers are made here, the rest follows the
-        restart (the first sync takes everything the cloud holds)."""
+        restart (the first sync takes everything the cloud holds). A PC with cameras of its own stays on them; on
+        any other the group with the account's cameras opens. groups: ``_groups``."""
         items = (document or {}).get("items") or {}
         servers = {k: i["v"] for k, i in items.items() if k.startswith("server:") and i.get("v")}
         callsign = ((items.get("account") or {}).get("v") or {}).get("callsign", "")
@@ -512,8 +517,36 @@ class CloudAccount(QObject):
         if not self._account.createSyncedPerson(callsign, session.email, password, keep):
             return self._say("Не вдалося зберегти акаунт на цьому ПК.")
         self.data.apply(servers)
+        first = "" if keep else camera_home.choose_server(items, groups)
+        if first:
+            self._account.open_first(first)
         self._new_link(session)
+        self._keep_homes(camera_home.summary(items, groups), groups is not None)
         self._restart()
+
+    # --- where the account's cameras are (camera_home) ----------------------------------------------------
+    def _groups(self, session):
+        """The account's groups and its cameras in them, None when not told (worker thread): never in the way of the
+        sign-in or of a sync."""
+        try:
+            return camera_home.ask_groups(self._client, session)
+        except Exception:  # noqa: BLE001 - no answer, or one this station does not understand
+            return None
+
+    def _keep_homes(self, homes, told):
+        if told:
+            self._homes_at = time.monotonic()
+        if homes != self._link().get("homes"):
+            self._save_link(dict(self._link(), homes=homes))
+            self._homes = None
+            self.homesChanged.emit()
+
+    def homes(self) -> dict:
+        """``camera_home.summary`` of this account (asked for every found camera: the file is read once)."""
+        person = self._account.personId
+        if self._homes is None or self._homes[0] != person:
+            self._homes = (person, self._link().get("homes") or {})
+        return self._homes[1]
 
     def _sign_in(self, password, session_job):
         client = self._client
@@ -521,13 +554,15 @@ class CloudAccount(QObject):
 
         def job():
             session = session_job()
-            return session, client.pull(session)[1] if new_station else None
+            if not new_station:
+                return session, None, None
+            return session, client.pull(session)[1], self._groups(session)
 
         def finish(result):
-            session, document = result
+            session, document, groups = result
             self._code_sent = False
             if new_station:
-                self._arrive(session, password, document)
+                self._arrive(session, password, document, groups)
             elif self._account.email == session.email:
                 self._account.adopt_password(password)
                 self._new_link(session)
@@ -759,6 +794,9 @@ class CloudAccount(QObject):
             return self._auto_join()
         link, data, client = self._link(), self.data, self._client
         ui = data.ui()
+        ask = self._homes_at is None or time.monotonic() - self._homes_at >= camera_home.GROUPS_EVERY_S
+        if ask:
+            self._homes_at = time.monotonic()  # an answer that does not come is not asked for at every sync either
 
         def job():
             local, observable = data.gather(ui), data.observable(ui)
@@ -766,11 +804,17 @@ class CloudAccount(QObject):
             known = link.get("state") or {}
             seen = data.trusted_state(ui, local, known, observable)
             state = cloud_doc.observe(local, seen, observable, int(time.time()))
-            since = -1 if seen is not known or cloud_doc.changed_here(state) else int(link.get("version", -1))
+            # (a station from before «homes» needs the whole document once)
+            whole = seen is not known or cloud_doc.changed_here(state) or "homes" not in link
+            since = -1 if whole else int(link.get("version", -1))
+            groups = self._groups(session) if ask else None
             for attempt in range(3):
                 version, document = client.pull(session, since)
                 if document is None and version == since:
-                    return None
+                    if groups is None:
+                        return None
+                    said = {key: {"v": value} for key, value in local.items()}
+                    return camera_home.summary(said, groups, link.get("homes"), whole=False)
                 items = (document or {}).get("items") or {}
                 result = cloud_doc.merge(local, state, items, observable)
                 if not result.push:
@@ -782,13 +826,15 @@ class CloudAccount(QObject):
                     if error.code != "conflict" or attempt == 2:
                         raise
                     since = -1
-            return version, state, local, result
+            return version, state, local, result, camera_home.summary(result.items, groups, link.get("homes"))
 
         def finish(outcome):
             self._synced_at = int(time.time())
             if outcome is None or self._account.personId != ui["person"]:
                 return
-            version, state, local, result = outcome
+            if isinstance(outcome, dict):  # nothing new in the account; its groups were asked
+                return self._keep_homes(outcome, False)
+            version, state, local, result, homes = outcome
             applied, restart = set(), False
             if result.apply and self._idle():
                 applied, restart = data.apply(result.apply)
@@ -800,6 +846,7 @@ class CloudAccount(QObject):
             arrived = any(key.startswith("device:") for key in applied)
             # A change that waits is asked for again: the next pull takes the whole document.
             self._save_link(dict(self._link(), version=-1 if waiting or arrived else version, state=state))
+            self._keep_homes(homes, False)
             data.settled(ui)
             if restart:
                 self._restart()

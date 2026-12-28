@@ -857,6 +857,15 @@ class AccountRuntime(QObject):
         self.changed.emit()
         return ok
 
+    def open_first(self, server_id):
+        """The server a PC opens after its first sign-in (camera_home.choose_server); the caller restarts. Any later
+        choice is the pilot's (switchTo)."""
+        person = self._person()
+        if person is None or not any(s['id'] == server_id for s in person['servers']):
+            return False
+        person['activeServer'] = server_id
+        return self._save()
+
     def cloud_remove(self, server_id):
         """A server removed on another PC (its data here is put aside, not deleted)."""
         person = self._person()
