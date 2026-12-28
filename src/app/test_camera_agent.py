@@ -5142,7 +5142,7 @@ def test_the_real_agent_writes_nothing_after_the_control_bit_goes_off(tmp_path, 
         for seq in range(2, 12):
             sock.sendto(ca.build_frame(seq, [1600, 1700, 1300, 1450, 2000], KEY), addr)
             time.sleep(0.02)
-        assert out.stat().st_size > 0
+        assert wait_until(lambda: out.stat().st_size > 0)
         sock.sendto(ca.build_status_request(20, 0, KEY, control=False, hold_ms=10000), addr)
         answer = ca.parse_status(sock.recv(4096), KEY)
         assert answer["seq"] == 20 and not answer["control"] and answer["state"] == "idle"
