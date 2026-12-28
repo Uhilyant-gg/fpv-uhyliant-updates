@@ -7,14 +7,14 @@ import json
 import pytest
 from PySide6.QtCore import QCoreApplication
 
-import controller_actions
 import extra_windows
 import fc_link
 import json_store
 import map_marks
+import radio_records
 
 APP = QCoreApplication.instance() or QCoreApplication([])
-MODULES = (fc_link, controller_actions, map_marks, extra_windows)
+MODULES = (fc_link, radio_records, map_marks, extra_windows)
 
 
 def cut_power(monkeypatch):

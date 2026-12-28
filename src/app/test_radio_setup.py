@@ -45,7 +45,7 @@ def test_the_script_goes_onto_the_radio_by_itself(tmp_path, script):
     setup.scan()
     assert (card / "SCRIPTS" / "FUNCTIONS" / "uhpult.lua").read_text(encoding="utf-8") == "return {}"
     assert setup.installed and "Скрипт записано" in setup.message
-    assert [p.name for p in (card / TARGET).parent.iterdir()] == [
+    assert sorted(p.name for p in (card / TARGET).parent.iterdir()) == [
         "uhpult.id",
         "uhpult.lua",
     ], "nothing else is left there"

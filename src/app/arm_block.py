@@ -360,9 +360,7 @@ def drone_throttle(protocol, mine) -> int:
 MATCH_US = 100  # «the same»: within ~10 % of the 1000…2000 µs travel
 
 
-def handover_why(
-    mine, flying, switches, armed, take=False, throttle=THROTTLE, drone_throttle=None, unknown=""
-) -> str:
+def handover_why(mine, flying, switches, armed, take=False, throttle=THROTTLE, drone_throttle=None, unknown="") -> str:
     """Why this station's radio must not take the drone now ("" = it may). Audit 2.1.26 A1: the new pilot's ARM switch,
     flight-mode switches and throttle must be where the drone flies on, else the first frame disarms it in the air (ARM
     off), changes its mode or jumps the throttle. ``flying``: the channels the flight controller takes now (its RC

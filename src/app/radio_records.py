@@ -28,7 +28,7 @@ generation = 0  # grows with every record the cloud put here
 
 
 def valid(record) -> bool:
-    return isinstance(record, dict) and all(isinstance(record.get(part), dict) for part in ("actions", "sticks"))
+    return isinstance(record, dict) and all(isinstance(record.get(part, {}), dict) for part in ("actions", "sticks"))
 
 
 def load(path) -> tuple[dict, str]:
