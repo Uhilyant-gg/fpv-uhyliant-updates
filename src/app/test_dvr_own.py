@@ -299,7 +299,8 @@ def dies():
 def test_an_encoder_that_fails_in_flight_hands_the_record_to_the_spare_one_without_a_lost_picture(
     make, tmp_path, monkeypatch, why
 ):
-    assert dvr_own.picker().warm(320, 180, 120, 12_000_000), "found before REC, as the station does"
+    found = on_its_own_thread(lambda: dvr_own.picker().warm(320, 180, 120, 12_000_000))
+    assert found, "found before REC, as the station does"
     monkeypatch.setattr(dvr_own, "WAIT_FRAMES", 30)
     monkeypatch.setattr(dvr_own, "STUCK_S", 0.4)
     how = {"dies": dies, "slow": lambda: time.sleep(0.12), "hangs": lambda: time.sleep(6)}[why]
