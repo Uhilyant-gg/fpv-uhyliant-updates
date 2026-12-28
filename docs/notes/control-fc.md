@@ -9,7 +9,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   throttle need three more parameters in the agent's list (`MAV_PARAMS`, firmware). Anything else, CRSF alone, a joystick or an old script: nothing is said.
   LIMITS: over MSP the station gets new channels only every 3.5 s, so it is found surely only when each stick is moved for about 6 s with the others
   still (simulated: half of the time in 18 s, at most 54 s; quick flicks or a «slow» set on the radio may stay unnamed; answers over 2 s old may rarely name a wrong pair: 5 of 120 simulated runs); quick checks of 1.5 s per stick may miss it. «Nothing said» is not «checked and right».
-- A NEW RADIO, WORDS AND LOOKS (radio package, second part, 2026-12-28; only simulated; `controller_serial.py`, `controller_actions.py`,
+- A NEW RADIO, WORDS AND LOOKS (radio package, second part, #1008, 2026-12-28; only simulated; `controller_serial.py`, `controller_actions.py`,
   `radio_setup.py`, both windows' QML). Nothing about when the controls come on, what is sent, or ARM has changed.
   * ARM IN WORDS: never «опустіть / вгору», always «вимкніть ARM тумблером на пульті». EdgeTX: a switch up is −100 %, so a direction told
     some pilots to arm. `test_control_off.py` looks through every text of the station.

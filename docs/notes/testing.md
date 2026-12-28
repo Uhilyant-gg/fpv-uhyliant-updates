@@ -556,7 +556,7 @@ Swapped sticks are told now (`stick_axes.py`, `control-fc.md`); only simulated. 
 moved for 6 s alone, then two together = no line; roll and yaw swapped on a COPY of the model, each moved for 6–10 s = «крен і рискання переплутані»; the right
 model again, roll moved = the line goes.
 
-The radio package, second part (F, G and more; `control-fc.md`, «A NEW RADIO»); only simulated. ON THE REAL RADIO, disarmed, no propellers, to check:
+The radio package, second part (#1008; F, G and more; `control-fc.md`, «A NEW RADIO»); only simulated. ON THE REAL RADIO, disarmed, no propellers, to check:
 - the radio with USB-VCP not on LUA: «Пульт» says it is connected but not set up yet; set to LUA with the window open = read within about 10 s;
 - the script deleted from the card, the radio as a drive with «Інструкції» open: written by itself; the radio unplugged: the tick stays with the words
   «на пульті, який ви підключали як флешку»; the file on the card is whole after unplugging without «eject»;
