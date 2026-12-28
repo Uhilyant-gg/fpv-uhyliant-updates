@@ -483,6 +483,9 @@ FAULTS of the hand steps (6, 7, 8 and 10 repaired afterwards, 9 and 11 not):
   stop say nothing. A controller that followed and stopped taking the channels is told as fast as before (about 5 s after the switch moved; a lost
   answer waits for the next one). After a switch-on or a cut (the camera silent over 1.3 s) two wrong answers are needed, as the first may still
   show the failsafe: with MSP's 3.5 s round that is up to 7.5 s instead of about 4.5 s.
+- Left as it is: a search whose login at the LAN address fails while the one in the tunnel goes through still moves the record to the tunnel
+  address until the next search (the key goes first there now). With 20–30 % of status answers lost, a true «не слухає» with MSP's slow round may take
+  20–40 s (simulated); a cut under 1.3 s with moving sticks may still, rarely, give a false one.
 - Look at in the next trial: temperature, processor and Starlink within 20 s of a flight begun right after the station's start; the same 1 min
   after a return over the tunnel (block the LAN); no «вхід не прийнято» in the black box; after a two-way cut of 15 s with motors on, the line
   «агент → повний кадр (напряму)» and the picture within 1.5 s of the controls; no «Дрон не слухає пульт» after it, also with a free switch (not ARM)

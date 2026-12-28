@@ -276,9 +276,8 @@ def test_a_camera_found_only_in_the_tunnel_is_reached_there(station):
     assert station.items[0]["host"] == "10.47.1.1"
 
 
-def test_a_lan_address_that_answered_without_a_login_keeps_the_record(station):
-    """The search logs in to one small camera at both addresses at once; the LAN login may fail."""
+def test_another_camera_at_the_old_lan_address_does_not_hold_the_record(station):
+    """Our camera is reached only through the tunnel and the router gave its old LAN address to another one."""
     did = saved_uhiles(station)
-    lan = {"host": "192.168.1.10", "camera": False, "openipc": False}
-    station._on_done([lan, ours_at("10.47.1.1", did)], False, "")
-    assert station.items[0]["host"] == "192.168.1.10"
+    station._on_done([dict(found("192.168.1.10", B), cameraId="other"), ours_at("10.47.1.1", did)], False, "")
+    assert {x["id"]: x["host"] for x in station.items}[did] == "10.47.1.1"
