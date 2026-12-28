@@ -1,5 +1,7 @@
 """DvrRuntime logic with a fake encoder; the real encoders are in test_dvr_recording_qt."""
 
+import shutil
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -950,16 +952,24 @@ def test_closing_the_station_does_not_wait_for_a_long_join_the_next_start_does_i
     assert QCoreApplication.instance() or QCoreApplication([])
     import dvr_runtime
 
-    jobs = []
-    directory = left_in_parts(videos(tmp_path))
-    runtime, _ = joining(make, tmp_path, join_worker=jobs.append)
-    runtime.joinLeftovers()
     # The station's own waiting is counted, not the machine's time: only its sleeps move this clock (a CI machine that
-    # stood still for a second failed the real clock's limit: 4.0 s, run 52310451147).
-    slept = []
-    monkeypatch.setattr(dvr_runtime, "time", SimpleNamespace(monotonic=lambda: sum(slept), sleep=slept.append))
-    runtime.shutdown(join_s=0.2)
-    assert 0.2 <= sum(slept) <= 0.2 + 2.0 + 0.05, "the join's time, then 2 s at most for it to let go"
+    # stood still for a second failed the real clock's limit: 4.0 s, run 52310451147). A wait of another kind is seen by
+    # the real clock: next to nothing without the sleeps, in the best of three.
+    took = []
+    while not took or (took[-1] >= 1.0 and len(took) < 3):
+        shutil.rmtree(videos(tmp_path), ignore_errors=True)
+        jobs, slept = [], []
+        directory = left_in_parts(videos(tmp_path))
+        runtime, _ = joining(make, tmp_path, join_worker=jobs.append)
+        runtime.joinLeftovers()
+        with monkeypatch.context() as patch:
+            clock = SimpleNamespace(monotonic=lambda slept=slept: sum(slept), sleep=slept.append)
+            patch.setattr(dvr_runtime, "time", clock)
+            began = time.monotonic()
+            runtime.shutdown(join_s=0.2)
+            took.append(time.monotonic() - began)
+        assert 0.2 <= sum(slept) <= 0.2 + 2.0 + 0.05, "the join's time, then 2 s at most for it to let go"
+    assert min(took) < 1.0, f"it waited for something else too: {took}"
     jobs.pop(0)()  # the worker sees the station closing: the parts stay as they were
     assert runtime.join.calls == [directory] and len(list(directory.glob("0*.mp4"))) == 2
     assert jobs == [], "nothing more is started while closing"

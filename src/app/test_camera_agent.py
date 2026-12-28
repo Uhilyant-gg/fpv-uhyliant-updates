@@ -3315,15 +3315,23 @@ def test_crsf_channels_go_to_the_receiver_port_then_stop_at_failsafe(tmp_path, a
         assert st["fc"]["rcCrsf"] and not st["rcBad"]
         assert receiver.read_bytes() == b"", "nothing on the wire before the station sends"
         channels = [1500, 1600, 1000, 1400, 1000, 1500, 1500, 1500]
-        for seq in range(2, 22):
-            sock.sendto(ca.build_frame(seq, channels, KEY), addr)
-            time.sleep(0.02)
-        assert status(sock, addr, 22)["state"] == "active"
-        frames = wait_until(lambda: (lambda got: got if len(got) >= 15 else None)(crsf_channels(receiver.read_bytes())))
-        assert frames, "≈50 a second"
+        seq, rate = Numbers(2), 0
+        # Counted against the time that really passed; a machine that stood still meanwhile gets another look, an agent
+        # that is slow is slow in every one.
+        for _ in range(8):
+            before, began = len(crsf_channels(receiver.read_bytes())), time.monotonic()
+            for _ in range(20):
+                sock.sendto(ca.build_frame(seq(), channels, KEY), addr)
+                time.sleep(0.02)
+            assert status(sock, addr, seq())["state"] == "active"
+            frames = crsf_channels(receiver.read_bytes())
+            rate = max(rate, (len(frames) - before) / (time.monotonic() - began))
+            if rate >= 35:
+                break
+        assert rate >= 35, f"≈50 a second, not {rate:.0f}"
         assert all(abs(betaflight_us(v) - us) <= 1.5 for v, us in zip(frames[-1], channels)), frames[-1]
         time.sleep(0.8)
-        assert status(sock, addr, 23)["state"] == "failsafe"
+        assert status(sock, addr, seq())["state"] == "failsafe"
         size = len(receiver.read_bytes())
         time.sleep(0.3)
         assert len(receiver.read_bytes()) == size, "«Без сигналу»: nothing is sent, the receiver's failsafe on the FC"
@@ -3335,11 +3343,22 @@ def test_crsf_channels_go_to_the_receiver_port_then_stop_at_failsafe(tmp_path, a
 def test_crsf_hold_keeps_the_last_frame_then_stops(tmp_path, agent_binary):
     proc, sock, addr, _telemetry, receiver = start_crsf(tmp_path, agent_binary, failsafe="hold")
     try:
+        seq, sent, held = Numbers(2), time.monotonic(), None
         sock.sendto(ca.build_frame(1, [1600] * 4, KEY), addr)
-        seq = Numbers(2)
-        assert state_becomes(sock, addr, seq, "hold") == "hold"
+        status(sock, addr, seq())
+        got = time.monotonic()  # the agent has the sticks since some moment between these two
+        while time.monotonic() < got + 10:
+            asked = time.monotonic()
+            state = status(sock, addr, seq())["state"]
+            if state == "failsafe":
+                break
+            held = asked if state == "hold" else held
+            time.sleep(0.03)
+        ended = time.monotonic()
+        # 0.5 s of its own + hold_ms: an answer asked for later than that never says «hold», one before it never «failsafe».
+        assert state == "failsafe" and ended - sent >= 1.4, f"held only {ended - sent:.2f} s"
+        assert held and held - got <= 1.6, "held longer than hold_ms, or never"
         assert wait_until(lambda: (crsf_channels(receiver.read_bytes()) or [[]])[-1][:4] == [1152] * 4)
-        assert state_becomes(sock, addr, seq, "failsafe") == "failsafe"
         size = len(receiver.read_bytes())
         time.sleep(0.2)
         assert len(receiver.read_bytes()) == size
@@ -5137,7 +5156,8 @@ def test_the_real_agent_writes_nothing_after_the_control_bit_goes_off(tmp_path, 
         time.sleep(0.3)
         assert out.stat().st_size == size, "on again: nothing until new sticks come"
         sock.sendto(ca.build_frame(31, [1200, 1200, 1200, 1200, 1000], KEY), addr)
-        assert wait_until(lambda: out.stat().st_size > size)
+        # The agent repeats them for its 0.5 s: ten in a row are looked at, not the first alone.
+        wait_until(lambda: len(msp_frames(out.read_bytes()[size:])) >= 10)
         frames = msp_frames(out.read_bytes()[size:])
         assert frames and all(list(f)[:1] == [1200] for f in frames), frames[:1]
     finally:

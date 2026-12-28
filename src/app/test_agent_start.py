@@ -695,7 +695,8 @@ class ToCamera(Answers):
 class AnswerClock:
     """The station's ``time`` while it quits: a sleep lasts until the agent's answer is there (5 s at most) and counts as
     long as the station asked for. So the number of tries is measured, not the machine's speed (0.6013 s of 0.6, run
-    52307056572); an agent that does not confirm still uses the whole limit up."""
+    52307056572); an agent that does not confirm still uses the whole limit up. One that confirms late does not: the test
+    asks for that itself (off_takes)."""
 
     def __init__(self, sock):
         self._sock, self._began, self.waited = sock, time.monotonic(), 0.0
@@ -711,6 +712,20 @@ class AnswerClock:
 
     def __getattr__(self, name):
         return getattr(time, name)
+
+
+def off_takes(cam, key):
+    """The seconds until the agent confirms «off»: the best of a few, as one can meet a machine that stands still."""
+    took = []
+    for _ in range(5):
+        assert cam.ask(key, control=True)["control"]
+        cam.sock.settimeout(0.01)  # ask() first empties the socket for this long: not the agent's time
+        began = time.monotonic()
+        assert not cam.ask(key, control=False)["control"]
+        took.append(time.monotonic() - began)
+        if took[-1] < ca.OFF_CLOSE_S / 2:
+            break
+    return min(took)
 
 
 def written(cam, seconds):
@@ -766,3 +781,4 @@ def test_the_station_that_quits_in_the_air_switches_the_real_agent_off(tmp_path,
     assert 0 < clock.waited < ca.OFF_CLOSE_S, "the agent confirmed, nobody waited in vain"
     cam.seq = 100000
     assert not cam.ask(wire)["control"]
+    assert off_takes(cam, wire) < ca.OFF_CLOSE_S / 2, "the station that quits waits OFF_CLOSE_S and no longer"

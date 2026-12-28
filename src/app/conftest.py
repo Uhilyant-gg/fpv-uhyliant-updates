@@ -83,17 +83,17 @@ def _free_qt_objects_on_the_main_thread():
     gc.collect()
 
 
-# What the threads of the tests ran: [(thread, target, args, kwargs)].
+# What the threads of the tests ran, a Timer and a class with its own run() too: [(thread, target, args, kwargs)].
 _ran_in_threads = []
-_thread_run = threading.Thread.run
+_thread_start = threading.Thread.start
 
 
-def _run_and_keep_what_it_ran(self):
+def _keep_what_it_runs_and_start(self):
     _ran_in_threads.append((self, self._target, self._args, self._kwargs))
-    _thread_run(self)
+    _thread_start(self)
 
 
-threading.Thread.run = _run_and_keep_what_it_ran
+threading.Thread.start = _keep_what_it_runs_and_start
 
 
 @pytest.fixture(autouse=True)
@@ -114,7 +114,7 @@ def _what_a_thread_ran_is_let_go_on_the_main_thread():
 @pytest.fixture
 def threads_let_go_themselves(monkeypatch):
     """Without the guard above: for a test whose subject is in which thread the station's own object dies."""
-    monkeypatch.setattr(threading.Thread, "run", _thread_run)
+    monkeypatch.setattr(threading.Thread, "start", _thread_start)
 
 
 # Calls known to block (seconds on a bad network, a sleeping disk, a SYSTEM task): never on the screen's thread.

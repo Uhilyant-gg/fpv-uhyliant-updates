@@ -28,9 +28,12 @@ gate = threading.Event()
 
 def test_the_thread_that_ends_does_not_destroy_the_object():
     destroyed_in.clear()
-    for how in ({"target": Worker().work}, {"target": lambda worker: worker.work(), "args": (Worker(),)}):
-        thread = threading.Thread(**how)
-        how.clear()
+    for make in (
+        lambda: threading.Thread(target=Worker().work),
+        lambda: threading.Thread(target=lambda worker: worker.work(), args=(Worker(),)),
+        lambda: threading.Timer(0, Worker().work),
+    ):
+        thread = make()
         thread.start()
         thread.join(30)
         assert not thread.is_alive()
@@ -38,7 +41,7 @@ def test_the_thread_that_ends_does_not_destroy_the_object():
 
 
 def test_after_the_test_the_main_thread_destroyed_them():
-    assert destroyed_in == [threading.main_thread()] * 2
+    assert destroyed_in == [threading.main_thread()] * 3
 
 
 def test_a_thread_that_runs_on_keeps_its_object():

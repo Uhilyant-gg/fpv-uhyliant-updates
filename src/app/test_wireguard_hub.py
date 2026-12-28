@@ -280,7 +280,8 @@ def test_windows_backend_writes_public_keys_and_runs_the_task(tmp_path):
 @pytest.fixture(scope="module")
 def parse_errors():
     """What Windows PowerShell says about each script. One start for all: the first start on a fresh CI machine once took
-    more than a minute (run 52363643743), so it has no limit of its own; a hang is conftest's watchdog's to end."""
+    more than a minute (run 52363643743), so the limit is only for one that hangs (conftest's watchdog does not
+    look at a module's fixture)."""
     if sys.platform != "win32" or not shutil.which("powershell"):
         pytest.skip("Windows PowerShell")
     scripts = {"ELEVATED": wh.ELEVATED_SCRIPT, "APPLY": wh.APPLY_SCRIPT, "BROKEN": wh.APPLY_SCRIPT + "\nif ("}
@@ -294,6 +295,7 @@ def parse_errors():
         capture_output=True,
         text=True,
         env={**os.environ, **{f"UH_{name}": text for name, text in scripts.items()}},
+        timeout=170,
     )
     assert done.returncode == 0, done.stdout + done.stderr
     said = {

@@ -139,10 +139,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   TIMES that were the machine's, not the code's: agent tests (agent_start, agent_take, control_handover, camera_agent) gave a real
   process 0.5-1 s to answer; an answer now has 5 s (udp_ports.ANSWER_S) and a silence is waited out on purpose (`assert_silent`).
   control_handover also wrote a reader's key in two steps, so the agent could read half of it and delete it; now whole at once, as
-  the station does. wireguard_hub «scripts parse» had 30 s for two starts of PowerShell; one start now, no limit of its own.
-  dvr_runtime (closing) and agent_start (switching off) count the seconds the code ASKED to wait, not the ones that passed.
+  the station does. wireguard_hub «scripts parse» had 30 s for two starts of PowerShell; one start now, 170 s for a hang
+  only (the watchdog does not look at a module's fixture).
+  dvr_runtime (closing) and agent_start (switching off) count the seconds the code ASKED to wait, not the ones that passed; what
+  such a clock cannot see (another kind of wait, an agent that confirms late) is measured for real, the best of a few.
   RULE for a new test: where an answer is right, wait for it generously; where silence is right, wait a fixed time; where a
-  limit is what is tested, give the code a clock of the test's own.
+  limit is what is tested, give the code a clock of the test's own, or bound it by the moments the test itself knows
+  (asked before, answered after). Then break the code on purpose: the review found five tests that had become too kind.
   RELEASE GUARD kept: `source-checks` runs test for test what windows-full-suite ran for the commit (2.1.47: 3412 passed,
   83 skipped, both), plus compileall and the MAVLink self-test on Windows. Taking it out saves nothing: 5 min BESIDE the
   6-min `windows` build. And on the short path it is the only Windows run of the release commit itself.
