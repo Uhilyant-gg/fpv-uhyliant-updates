@@ -313,7 +313,7 @@ Item {
       }
       WindowButton {
        objectName: "controllerHowTo"
-       visible: root.scriptStepBad || !root.portFound
+       visible: root.scriptStepBad || !root.portFound || controllerActions.radioNameless === true
        text: "Як налаштувати пульт"
        onClicked: root.instructionsRequested()
       }

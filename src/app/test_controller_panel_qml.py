@@ -283,6 +283,15 @@ assert find("controllerFcMode").property("value") == "Канал 6 · HORIZON", 
 agent._state_look(); app.processEvents()
 assert text("agentState") == "польотник не знайдено на порту камери", text("agentState")
 assert text("controllerStepText_drone") == "польотник не знайдено на порту камери", text("controllerStepText_drone")
+# A radio that does not say which one it is: the reason names «Як налаштувати пульт», so the button is there.
+assert not find("controllerHowTo").property("visible")
+said, ScriptRadio._channels = ScriptRadio._channels, lambda self: (said(self), setattr(self, "_said", None))[0]
+import time as _time
+actions.poll(); _time.sleep(0.6); actions.poll(); app.processEvents()
+assert "який це пульт" in text("swapMessage") and find("controllerHowTo").property("visible"), text("swapMessage")
+ScriptRadio._channels = said
+actions.poll(); app.processEvents()
+assert "який це пульт" not in text("swapMessage") and not find("controllerHowTo").property("visible")
 # A second radio or a flight controller on USB: which one is read is said, beside whatever else is wrong.
 actions._source.diagnosis = lambda: {"stage": "ok", "port": "COM3", "others": ["COM11"]}
 actions.setWatching(True); actions.poll(); app.processEvents()

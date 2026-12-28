@@ -38,6 +38,21 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
        USB-VCP and the function as on the photos, the volume stays changed.
     9. Storage again: nothing written, manual steps «повернуто, як було».
     10. Only after all that, on the test card: the cable pulled during «Не відключайте кабель», the radio must start with its calibration.
+- SWITCH ACTIONS BELONG TO ONE RADIO (fault H of 2026-12-28: channel 9 of a new radio started the action of the old one; `controller_actions.py`,
+  `radio/uhpult.lua`, `radio_setup.py`; NOT ONE REAL RADIO YET). A radio = its model + a number of 16 hex digits the station writes once beside the script
+  (`SCRIPTS/FUNCTIONS/uhpult.id`; a good one is never replaced). The script reads it at its start and says it before every set of channels (frame
+  "UI"). Kept by that name: the actions and the learned stick order (`controller-actions.json`: `last`, `radios`; 16 radios at most).
+  * Another radio has its own or none, the old one gets its own back. Nothing acts before the radio has said its name. When it comes, its actions are
+    compared again with the controller's ARM and mode switches. ARM, throttle and sticks of the flight do not go through this.
+  * NO NAME (an older script, a joystick): nothing acts, «Призначити» refuses, «Пульт» says why. An older script: one connection as a drive.
+  * JOYSTICK, why it cannot be helped: read in EdgeTX 2.11.4 and 2.12.6, `usbd_desc.c`: every radio but the few QSPI boards gives the same serial
+    00000000001B; the model alone would let a second radio of that model act, and the axes are not the script's channels.
+  * RECORDS WITHOUT A RADIO (before 2.1.54) are dropped, one line asks to assign again.
+  * THE HANDOVER: until this radio's throttle has moved, its channel is only guessed (the usual AETR), so «Прийняти» asks to move it
+    (`throttleGuessed`). Not for «Забрати керування»: there the throttle is not compared.
+  * CHECKED: the script in LuaJIT with EdgeTX's functions imitated (no file, an empty or cut one, no `io`) through the station's own reader. ONLY READ:
+    EdgeTX lists scripts by their extension, so the `.id` file is not offered; `io.read(file, n)`.
+  * LIMITS: a card copied whole to a second radio of the same model carries the same number; another model chosen on the same radio is not told apart.
 - CROSSED STICKS ARE TOLD (radio audit 2026-12-28, fault 1; `stick_axes.py`). `rc_readback` accepts the four sticks in any order, so a radio with another
   channel order flew with every line green. Now one stick moved alone is looked for in the controller's own channels; two answers at least 3 s apart = a red
   line «Летіти небезпечно · крен і рискання переплутані» in «Обладнання». A warning only, on the ground only: it never touches the controls. The stick seen

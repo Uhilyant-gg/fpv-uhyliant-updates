@@ -796,6 +796,11 @@ class ControllerActions(QObject):
         return self._via != "script" or (self._raw_sticks is not None and not self._unknown())
 
     @Property(bool, notify=changed)
+    def radioNameless(self):
+        """The radio that is read now does not say which one it is (message says why): the way to the script is offered."""
+        return self._unknown() != ""
+
+    @Property(bool, notify=changed)
     def learning(self):
         return self._learning is not None
 
