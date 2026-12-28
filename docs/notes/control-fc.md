@@ -31,7 +31,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     program cannot open the port of a radio whose script was switched off, until the radio is plugged in again or the station closes.
   * THE THREAD STOOD STILL (> 0.2 s): what waited in ANY port open since before is dropped (`_Line.read`), also one that gave no frame yet, one tried
     beside a quiet radio, one just plugged in: frames 1.9-3.1 s old came as new, an ARM lowered since could show as raised for up to 0.3 s. A port
-    opened in the same poll is not affected (pyserial empties it at the opening). If our frames were dropped, the port gets its 2 s anew.
+    just opened is not affected, however slow the opening was (pyserial empties it). If our frames were dropped (`_Line.ours`), the port is known as
+    our radio's from then on: a script that pauses after them is read at once when it sends again, not left alone for 10 s. Beside a quiet radio
+    such a port is listened to for 10 s, not 2. OPEN until a real radio shows it: whether one read empties all that the driver and the radio hold.
   * SEVERAL PORTS WITHOUT OUR FRAMES: what was wrong is kept per port and one is told: the last good one, then `TOLD_FIRST` (busy, error, silent,
     crsf, foreign), so the words do not change by turns; a port that is gone is forgotten at the next look.
   * THE SCRIPT (`radio_setup.py`): the drives and the copying run in one long-lived thread (as `PortLister`; the quit ends it), a cable pulled after

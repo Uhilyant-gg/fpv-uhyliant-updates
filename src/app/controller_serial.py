@@ -295,22 +295,25 @@ class _Line:
 
     def __init__(self, port, name, opened_at):
         self.port, self.name, self.opened_at = port, name, opened_at
+        self.ready_at = opened_at  # when the opening ended (it may take long)
         self.buffer = bytearray()
         self.seen = bytearray()  # its first bytes while it gave no frame yet (what it sends instead)
         self.seen_at = None  # when the first of them came
         self.stood = False  # this thread stood still since the last look: what waits in the port is old
+        self.ours = False  # our frames came while it stood: too old to use, but this is a radio with our script
 
-    def read(self, first, now) -> bytes:
+    def read(self, now) -> bytes:
         """What came since the last look. After a stall nothing: it is old by an unknown time (an ARM since lowered), the
         next frame comes in ~30 ms (audit 2.1.48 F12). Were they our frames, the port gets its time to send one anew."""
         data = bytes(self.port.readAll())
         if not self.stood:
             return data
         self.stood = False
-        frame, _sticks = self.take(data, first, now)
+        frame, _sticks = self.take(data, True, now)
         self.buffer.clear()
         if frame is not None:
             self.__init__(self.port, self.name, now)  # as if it had been opened just now
+            self.ours = True
         return b""
 
     def take(self, data, first, now):
@@ -487,13 +490,17 @@ class RadioSerialSource:
         if port is None:
             self._wrong("error", name)
             return None
-        return _Line(port, name, now)
+        line = _Line(port, name, now)
+        line.ready_at = self._clock()
+        return line
 
     def _over(self, line, now) -> bool:
         """Listened to for long enough without a frame. A port that sent other data the last time and sends it now is let
         go sooner: an open window looks at it often, and another program may need it (a flight controller's)."""
         if self._quiet_since is not None and line.name == self._good:  # half a frame: our radio starts again right now
             return now - (line.opened_at if line.seen_at is None else line.seen_at) > FIRST_FRAME_S
+        if line.ours:  # beside our quiet radio: another radio, it may only be pausing
+            return now - line.opened_at > SILENT_SKIP_S
         known = self._results.get(line.name, {}).get("stage") in ("crsf", "foreign")
         again = self._watched and known and line.seen
         return now - line.opened_at > (AGAIN_S if again else FIRST_FRAME_S)
@@ -513,7 +520,7 @@ class RadioSerialSource:
             self._scan(now)
             return
         try:
-            data = line.read(True, now)
+            data = line.read(now)
         except Exception:  # noqa: BLE001 - unplugged
             self._drop_beside()
             return
@@ -536,12 +543,12 @@ class RadioSerialSource:
 
     def poll(self) -> list[dict[str, Any]]:
         now = self._clock()
-        stood, self._polled_at = self._polled_at is not None and now - self._polled_at > GAP_S, now
-        if stood:  # the ports open since before; one opened below is new
+        if self._polled_at is not None and now - self._polled_at > GAP_S:
             self._resumed_at = now  # until the next frame comes, the last one keeps its real age
             for line in (self._line, self._beside):
-                if line is not None:
+                if line is not None and now - line.ready_at > GAP_S:  # not one whose slow opening was the whole stall
                     line.stood = True
+        self._polled_at = now
         if self._reopen:
             # Not at the pace of the general look (2 s), and without listing the ports: several short pauses in a row
             # cost nothing. A port that does not open waits for that look like any other.
@@ -554,7 +561,7 @@ class RadioSerialSource:
         if self._line is None:
             return []
         try:
-            data = self._line.read(self._last_frame_at is None, now)
+            data = self._line.read(now)
         except Exception:  # noqa: BLE001 - unplugged
             if self._line.name == self._good:
                 self._quiet_since = None
@@ -567,6 +574,8 @@ class RadioSerialSource:
             if self._line is None:
                 return []
         if self._last_frame_at is None:
+            if self._line.ours and (self._quiet_since is None or self._line.name != self._good):
+                self._good, self._quiet_since = self._line.name, now  # known now, as if it had paused after a live frame
             if self._over(self._line, now):
                 quiet = self._quiet_since is not None and self._line.name == self._good
                 skip = self._no_frames(self._line)
