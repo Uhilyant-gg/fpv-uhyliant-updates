@@ -326,7 +326,8 @@ def test_settings_taken_away_on_the_radio_are_not_written_again(card, store):
     rs.visit(card, store, Card())
     settings_of(card).write_bytes(old)
     seen = rs.visit(card, store, Card())
-    assert seen.state == "manual" and not seen.wrote and seen.undo == "" and settings_of(card).read_bytes() == old
+    assert seen == rs.Settings("manual", "налаштувань від станції на пульті вже немає")
+    assert settings_of(card).read_bytes() == old
 
 
 # ── The cable, the card, other programs ──

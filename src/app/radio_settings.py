@@ -492,7 +492,9 @@ def visit(card: Path, store: Store, drive, may_write=True, stopping=lambda: Fals
             return Settings("manual", "пульт не прийняв налаштування від станції", undo=undo)
         if record is not None and record["state"] in ("undone", "undoing"):
             return Settings("manual", RETURNED)
-        if live and record["state"] == "done":  # the very file of before too: taken away on the radio
+        if live and record["state"] == "done":
+            if data == record["before"]:  # taken away on the radio, or the card lost them: not written again unasked
+                return Settings("manual", "налаштувань від станції на пульті вже немає")
             return Settings("manual", "після станції ці налаштування змінили на пульті", undo=undo)
         _room(card, len(edit.data), drive)
         if not may_write or stopping():
