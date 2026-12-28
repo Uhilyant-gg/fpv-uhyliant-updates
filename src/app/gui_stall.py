@@ -12,6 +12,10 @@ Reading it: a stack ending in ``threading.py … wait`` under ``Thread.start`` =
 a stack that is only ``main()`` = the screen was busy inside Qt (drawing, QML) and not in our Python code;
 ``heldMs`` close to the stall = no Python thread could run (garbage collection, a C call holding the GIL, or the PC gave
 the station no processor: then ``pcCpuPct`` is near 100 and the threads' own time small; ``pcMemPct`` near 100 = paging).
+``screenCpuMs`` = processor time of the screen's thread over the WHOLE stall: close to its length = it worked (drawing,
+QML), far less = it waited (Windows, the graphics driver, a lock). ``busy`` is counted only from STALL_MS on, so an empty
+one says nothing about a stall just over that (fault K of trial 2.1.54-rc4). ``inputAgoMs`` = the last key, click or mouse
+move on this PC before the stall ended: less than its length = a person was doing something in it.
 """
 
 from __future__ import annotations
@@ -107,6 +111,22 @@ def _pc_load():
     }
 
 
+def _input_ago_ms():
+    """How long ago the last key, click or mouse move on this PC was; None when Windows does not say."""
+    try:
+        import ctypes
+
+        class LastInput(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+
+        last = LastInput(ctypes.sizeof(LastInput), 0)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(last)):
+            return None
+        return (ctypes.windll.kernel32.GetTickCount() - last.dwTime) & 0xFFFFFFFF
+    except Exception:  # noqa: BLE001 - the watch never fails for this
+        return None
+
+
 def _names():
     return {t.native_id: t.name for t in threading.enumerate() if getattr(t, "native_id", None)}
 
@@ -126,6 +146,8 @@ class StallWatch:
         small_ms=SMALL_MS,
         on_small=None,
         small_every_s=SMALL_EVERY_S,
+        screen_cpu=time.thread_time,
+        input_ago=_input_ago_ms,
     ):
         self.main_ident = main_ident if main_ident is not None else threading.main_thread().ident
         self._on_stall = on_stall or (lambda info: None)
@@ -140,6 +162,9 @@ class StallWatch:
         self._small_every = small_every_s
         self._small = {"n": 0, "ms": 0.0, "at": [], "places": Counter(), "since": None}
         self._beat = None
+        self._screen_cpu = screen_cpu  # called only by beat(): the processor time of the thread that beats
+        self._input_ago = input_ago
+        self._cpu_at_beat = 0.0
         self._lock = threading.Lock()
         self._stall = None  # the stall being watched: samples, cpu at its start, …
         self._last_check = None
@@ -147,7 +172,8 @@ class StallWatch:
         self.stalls = 0
 
     def beat(self):
-        now = self._clock()
+        now, cpu = self._clock(), self._screen_cpu()
+        worked, self._cpu_at_beat = cpu - self._cpu_at_beat, cpu
         with self._lock:
             stall, self._stall = self._stall, None
             began = self._beat
@@ -155,7 +181,7 @@ class StallWatch:
         if stall is not None and began is not None:
             ms = (now - began) * 1000.0
             if ms >= self._stall_s * 1000.0:
-                self._finish(stall, ms)
+                self._finish(stall, ms, worked * 1000.0)
             else:
                 self._tally_small(stall, ms, now)
         self._tell_small(now)
@@ -242,7 +268,7 @@ class StallWatch:
             out["pcCpuPct"] = round(min(max(100 * (now["busy"] - before["busy"]) / passed, 0), 100))
         return out
 
-    def _finish(self, stall, ms):
+    def _finish(self, stall, ms, worked_ms):
         self.stalls += 1
         samples = stall["samples"]
         stack, seen = samples.most_common(1)[0] if samples else ((), 0)
@@ -259,6 +285,8 @@ class StallWatch:
         others = [{"at": _line(s), "looks": n} for s, n in samples.most_common(4)[1:]]
         info = {
             "ms": round(ms),
+            "screenCpuMs": round(worked_ms),
+            "inputAgoMs": self._input_ago(),
             "at": _line(stack) if stack else "Qt (не наш код Python)",
             "stack": [f"{name}:{line} {func}" for name, line, func in stack],
             "looks": stall["looks"],
@@ -280,6 +308,8 @@ class StallWatch:
 def summary(info: dict) -> str:
     """One line for the recorder's event list."""
     parts = [f"Екран стояв {info['ms']} мс: {info['at']}"]
+    if info.get("screenCpuMs") is not None:
+        parts.append(f"сам працював {info['screenCpuMs']} мс")
     if info.get("heldMs", 0) >= 100:
         parts.append(f"увесь Python стояв {info['heldMs']} мс")
     if info.get("gcMs", 0) >= 20:
