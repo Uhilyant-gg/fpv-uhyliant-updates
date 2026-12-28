@@ -176,7 +176,9 @@ def calibration_of(data: bytes) -> str:
 def _mark(lines: list[bytes]) -> bytes:
     """The changed file: the mark is set, the old checksum line stays."""
     lines[1] = b"manuallyEdited: 1"
-    if int(lines[0].split(b":")[1]) == _checksum(lines):  # one in 65536: the mark and a right checksum are a fault there
+    if int(lines[0].split(b":")[1]) == _checksum(
+        lines
+    ):  # one in 65536: the mark and a right checksum are a fault there
         raise Unknown("контрольна сума випадково збіглася")
     return b"\r\n".join(lines)
 
@@ -375,7 +377,13 @@ class Store:
                 raise Stopped("the settings changed meanwhile")
             _write_through(folder / "before.yml", before)
             _write_through(folder / "after.yml", edit.data)
-            record = {"serial": serial, "slot": edit.slot, "mode": edit.mode, "calib": calibration_of(before), "folder": folder}
+            record = {
+                "serial": serial,
+                "slot": edit.slot,
+                "mode": edit.mode,
+                "calib": calibration_of(before),
+                "folder": folder,
+            }
             self.set_state(record, "prepared")
         except (OSError, Unknown):
             shutil.rmtree(folder, ignore_errors=True)

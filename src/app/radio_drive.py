@@ -35,8 +35,26 @@ def _kernel32():
     k.FlushFileBuffers.argtypes = [w.HANDLE]
     k.GetDriveTypeW.argtypes = [w.LPCWSTR]
     k.ReadFile.argtypes = [w.HANDLE, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD), w.LPVOID]
-    k.DeviceIoControl.argtypes = [w.HANDLE, w.DWORD, w.LPVOID, w.DWORD, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD), w.LPVOID]
-    k.GetVolumeInformationW.argtypes = [w.LPCWSTR, w.LPWSTR, w.DWORD, ctypes.POINTER(w.DWORD), w.LPVOID, w.LPVOID, w.LPWSTR, w.DWORD]
+    k.DeviceIoControl.argtypes = [
+        w.HANDLE,
+        w.DWORD,
+        w.LPVOID,
+        w.DWORD,
+        w.LPVOID,
+        w.DWORD,
+        ctypes.POINTER(w.DWORD),
+        w.LPVOID,
+    ]
+    k.GetVolumeInformationW.argtypes = [
+        w.LPCWSTR,
+        w.LPWSTR,
+        w.DWORD,
+        ctypes.POINTER(w.DWORD),
+        w.LPVOID,
+        w.LPVOID,
+        w.LPWSTR,
+        w.DWORD,
+    ]
     return k
 
 

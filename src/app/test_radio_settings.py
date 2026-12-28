@@ -391,7 +391,9 @@ def test_the_cable_pulled_at_every_point_of_the_undo(tmp_path):
     raise AssertionError("the undo never came to its end")
 
 
-@pytest.mark.parametrize("error", [PermissionError(13, "read only"), OSError(28, "no room"), PermissionError(32, "held")])
+@pytest.mark.parametrize(
+    "error", [PermissionError(13, "read only"), OSError(28, "no room"), PermissionError(32, "held")]
+)
 @pytest.mark.parametrize("where", ["write", "name"])
 def test_a_card_that_refuses_keeps_the_pilots_file(card, store, monkeypatch, error, where):
     old, real_write, real_replace = settings_of(card).read_bytes(), rs._write_through, os.replace

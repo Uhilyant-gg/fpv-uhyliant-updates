@@ -468,7 +468,10 @@ def test_one_visit_sets_the_radio_up_and_the_button_puts_it_back(radio):
     assert setup.canUndo and setup.message == "" and setup.settingsReady
     setup.undoSettings()
     assert radio.file.read_bytes() == old and not setup.canUndo and not setup.settingsReady
-    assert setup.message == "Налаштування пульта повернуто, як було. Відключіть USB." and "повернуто" in setup.settingsReason
+    assert (
+        setup.message == "Налаштування пульта повернуто, як було. Відключіть USB."
+        and "повернуто" in setup.settingsReason
+    )
     radio.found.append(radio.card)
     for _ in range(3):
         setup.scan()
