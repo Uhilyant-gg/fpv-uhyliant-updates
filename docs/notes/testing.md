@@ -702,7 +702,27 @@ the owner went to sleep, the rest is «NEXT TIME» below.
 NEXT TIME at the drone, about 40 min:
 - J direct: 15 min controls off, 15 min on, with the counters; the PC on a cable for a part of it would tell Wi-Fi from the PC;
 - one short ARM by the owner's hand against the recorder (I), last; the sensor's wire by the owner's eye;
-- the wheel with «Камера» unfolded, 20 s, small window (the full window first on the home screen: `windowMaximize`; the first-start guide put off before it).
+- the wheel with «Камера» unfolded: a quick look only, it passed with the virtual camera (next block).
+
+WITH THE VIRTUAL CAMERA, NO DRONE (2026-12-28, night). The station from the SOURCE of main, not the built rc5; the camera in this PC's Linux, so no Wi-Fi and no real
+camera: it judges the station and the PC, nothing else.
+- The wheel in «Обладнання», «Камера» unfolded, PASS: 108 notches over 0–772 px without a step back; the same with the list's height changed on purpose under the wheel.
+  FOUND, small: standing at the very END, when a refresh leaves the list a few px shorter, it stays about 270 px higher until the next notch (`HardwarePanel.qml`,
+  `lookY`: the kept place is given back only when the list is at least as long as before; it should go to the nearer of the two). Seen only with the made-up height.
+- The screen stops of 0.3–0.4 s, EXPLAINED: the station's own work on the screen's thread when a flight opens or closes. Opening 225–266 ms, leaving 219–427 ms (6 of 8
+  over 300 ms, the PC busy), in `devices.setActive` / `clearActive` → `changed` + `streamsChanged`; the 304 ms on the drone stood in the same `setActive`. A quiet flight:
+  no gap over 48 ms in 5 s. Not repaired; the work is to be spread.
+- The link stands and then gives everything at once (three recordings: 7.8, 7.7 and 4.2 s): the main file is whole and as long as the real time, 0 broken pictures, times
+  never go back, the stop is one hole in it. Picture back within 2–4 s. Camera 2's file, 7.7 s: in step after it (28.78 against 28.79 s), a hole of 7.7 s, then about 175
+  pictures squeezed into 0.6 s; 4.2 s: no hole at all. For camera 2's two files the test first put its packets in order, see the next line.
+- FOUND: camera 2's FILE cannot take packets out of order (`camera_thermal.Depacketizer`): one of them throws away everything up to the next key frame. The virtual camera
+  swaps them all the time (a known thing of it, `video.md`) and the file got 2 pictures in 30 s, none in 12 s; put in order first: 706 and 620 pictures, about 25 a second.
+  The main video has such an ordering (`video_fec.FecReceiver`), camera 2 has not. A lost packet does the same, up to 1 s. On the drone the file was nearly whole; its two
+  holes of 1.2 s may be this, not proven. To repair: the same short ordering before the recorder.
+- Does the PC lose packets by itself: NO in 26 s quiet and 26 s with 9 busy processes: about 11 700 and 11 600 packets sent, 0 % lost, Windows' own UDP errors 0. So the losses
+  of J point to the way (Wi-Fi) more than to the PC; not proven, the PC's cable at the drone would tell.
+- FOUND, small: when another program holds the video's port (5600; here another test station), the station still shows video but without its receiver: the loss counters
+  stand at 0 and broken pictures are not hidden, and it says nothing. `push_video.free_port` asks only the station's own list.
 Not possible at home with this trial: a link that stands over 5 s and then gives everything at once; #1021 and J through the tunnel (PC 1's hub is of the installed station).
 
 ASK THE NEXT DRONE CHECK, new since rc4 (all in the local network first, then the camera through the tunnel):
