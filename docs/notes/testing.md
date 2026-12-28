@@ -526,5 +526,28 @@ rc4 = main fc8dbfe6 + only the firmware pin (Uhiles 2.1.54-rc2, no flashing need
 FOUND in rc3, not repaired, also in the release: every start shows the window on the main screen before it moves to the saved one (`Main.qml` visible before
 `window_memory.restore`); «Інструкції» stopped the screen for 1.2 s once (`radio_setup.scan()` on the screen's thread).
 
-LEFT FOR THE DRONE (disarmed): live video and pictures during it; screen stops; every command heard at 100 % of the processor; the test mode's refusal with the
-radio and its return. A (after a camera update) only at the next update of the camera.
+Trial 2.1.54-rc4 ON THE DRONE, local network (2026-12-28, 12:57–13:37; E3822A with the thermal camera, Uhiles 2.1.54-rc2, no propellers; radio: a brand-new
+RadioMaster TX16S MK3, EdgeTX 2.12.6). One start of 40 min; Defender took nothing (0 events); closed in 1.5 s, code 0.
+- Video, 31 min: 15 fps in the middle, latency 6 ms in the middle and 45 ms at most, never lost, longest freeze 83 ms, thermal 24 fps, chip 59–62 °C.
+- C and the pictures of B confirmed repaired: three pictures and all windows during live video, no stall report (rc2: about 1 s each).
+- Radio set up from nothing by the station's steps: the station wrote the script, USB-VCP and the global function were set by hand; the script works on the MK3.
+- All four sticks reach the controller on the right axes, 989–2012 (yaw up to 1994).
+- Processor at 98 % (36 busy processes): 25 s of the right stick in circles were heard as evenly as without load (looked at about 10 times a second, so a
+  single lost frame would not be seen); the camera got the last frame at most 23 ms ago, lost frames at most 0.4 %. Then the stick was let go.
+- Test mode: with the radio in use it refuses and says why; back at once after «Вийти». E is confirmed as meant.
+- MOTORS RAN TWICE, by the radio's switch, not by a test: 13:28:17 for 0.5 s and 13:35:03 for 1 s (a second flight of 8 s). No fault of the station.
+FOUND:
+- F. «Опустіть тумблер ARM» is the wrong way round on this radio: ARM = switch SF, no reverse, so UP is off and DOWN is on. Better «Вимкніть ARM».
+- G. A new radio is told «можливо, це польотник»; the tick «Скрипт уже на пульті» goes when the radio leaves the storage mode.
+- H. Actions kept from the old radio act on the new one: channel 9 (here switch SE, «MODES») starts the target action.
+- I. An ARM shorter than a second can be missing from `events.jsonl` (13:28:17); `recorder.jsonl.gz` has it.
+- J. Lost video packets for single seconds, 3–14 % (13:11, 13:13, 13:21, 13:24), no visible freeze, the PC not loaded then. Cause open.
+- K. Two stops of 0.3 s in the first 7 s of the second flight. Cause open.
+- `tools/test_day/failsafe.py` named an arming flag wrongly: this controller is a custom Betaflight 4.5.4 («SyneVyr», 27 flags instead of 26). Bit 26 is the ARM
+  switch; bit 25 is always set while disarmed, unknown, and does NOT keep the motors from starting. Never count on it.
+- SC in the middle = the controller gets 1500 on channel 6 and ANGLE (1700–2100) is off. To be decided before the flight.
+- Windows of the test mode at 13:01 vanished once by themselves; not repeated in three tries, perhaps a person's mouse.
+A separate audit of the radio connection (code only): `radio-audit.md` in the notes folder of the sessions; its worst find: swapped sticks are not noticed,
+because `rc_readback` accepts the four sticks in any order.
+
+STILL NOT CHECKED: A (after a camera update) only at the next update of the camera; a PC whose memory runs out; two PCs; Starlink and any remote link.

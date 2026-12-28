@@ -1,4 +1,4 @@
-# Current state (2026-12-27)
+# Current state (2026-12-28)
 
 One page: what is out, what is in work, what waits for whom. Finished things leave it; details are in the notes. Changed by the coordinator
 session and by whoever finishes something named here.
@@ -23,8 +23,9 @@ session and by whoever finishes something named here.
    #999), the new picture in the settings (#998); E stays shut on purpose; B explained, the test mode's own pictures, not the station (#1002). The PC
    without memory: the station keeps its pages (#1001) and «Почати політ» goes on when Windows gives no thread (#1003).
    rc3 was taken away by Windows Defender during its drone check (a guess, `Bearfoos.A!ml`). Now the programs carry name, publisher and version, and
-   Defender scans every build (#1004). 2.1.54-rc4 with all this is built, passed Defender on the owner's PC and the check without the drone.
-   Left: short check of rc4 on the drone → repair of what is still open → ground day with two PCs → full check at home → release on the owner's word.
+   Defender scans every build (#1004). 2.1.54-rc4 with all this passed on the drone
+   (2026-12-28): C and B's pictures repaired, a new TX16S MK3 set up, the controls heard at 98 % of the processor. New faults F–K, end of `testing.md`.
+   Left: repair of what is open, with the first package for the radio (see «Waits for the owner») → ground day with two PCs → full check at home → release on the owner's word.
    «Супровід об’єкта» (#987) is merged right after this release, for 2.1.55.
 2. Starlink on the ground, the link recorded (#968). 3. New «Авто» and presets (#966), only if better on that recording.
 4. Full audit, the interface too. 5. Full ground check through Starlink. 6. First short flight.
@@ -32,6 +33,7 @@ session and by whoever finishes something named here.
 Before any flight, all open:
 - a PC whose MEMORY runs out: repaired (`pc_memory`, `thread_start`), not proven on a real shortage; the one-minute test on a PC nobody uses is left
   («THE PC'S MEMORY RUNS OUT» in `docs/notes/control-fc.md`);
+- what the unknown arming flag 25 of the owner's custom controller build means, and which flight mode the switch SC gives (in the middle: not ANGLE);
 - ARM off before «Вийти»: after it the ARM switch does not reach the drone;
 - the owner's «Авто» limits back to 6 and 1,2 Мбіт/с.
 
@@ -54,6 +56,8 @@ Before any flight, all open:
 
 ## Waits for the owner
 
+- The radio: the first package of the audit (swapped sticks are told, «Вимкніть ARM», hints for a new radio), and may the station write the settings of
+  the radio itself (backup and undo; 2 steps instead of 5).
 - The day with two PCs, the Starlink day.
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private
   e-mail. (Done 2026-12-25: nobody can bypass the ruleset of `main`, only `verify` is required, the Copilot review is off.)
