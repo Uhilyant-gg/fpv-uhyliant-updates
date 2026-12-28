@@ -59,7 +59,7 @@ def test_broadcast_panel_is_configuration_only_and_locked_while_on_air():
 def test_the_interface_uses_only_what_the_real_runtime_has():
     """A fake runtime once hid a missing toggle(): the LIVE button did nothing in the real app."""
     used = set()
-    for path in ROOT.glob("*.qml"):
+    for path in ROOT.glob("[!_]*.qml"):
         used |= set(re.findall(r"broadcastRuntime\.([A-Za-z_]\w*)", path.read_text(encoding="utf-8")))
     assert {"toggle", "active", "streaming", "destinationSet"} <= used
     script = (

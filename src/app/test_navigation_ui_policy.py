@@ -211,7 +211,7 @@ class NavigationUiPolicyTests(unittest.TestCase):
     def test_one_station_name_and_a_server_pill_that_fits(self):
         # Audit E12 / E10.
         app_dir = Path(__file__).parent
-        for path in app_dir.glob('*.qml'):
+        for path in app_dir.glob('[!_]*.qml'):
             self.assertNotIn('ФПВ УХИЛЯНТ', path.read_text(encoding='utf-8'), path.name)
         self.assertIn('objectName: "homeStationName"; text: "FPV Uhyliant"', self.home)
         self.assertIn('current.mode === "local" ? "Локально"', self.home)

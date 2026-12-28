@@ -195,7 +195,7 @@ def test_one_name_for_one_thing_in_what_the_pilot_reads():
         "джитер ",
     )
     here, found = Path(__file__).parent, []
-    for path in [*here.glob("*.py"), *here.glob("*.qml")]:
+    for path in [*here.glob("*.py"), *here.glob("[!_]*.qml")]:
         if path.name.startswith("test_"):
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):

@@ -4,7 +4,8 @@
     python tools/check_touched.py --list     # only says which tests it would run
 
 * ``ruff format`` and ``ruff check`` of src and tools, as CI does.
-* The tests that changed, and those that name a changed module, screen or script. Several processes side by side.
+* The tests that changed, and those that name a changed module, screen or script. Several processes side by side;
+  the files of ``ALONE_AFTER`` (they measure time) after the others, one at a time.
 * The camera agent changed (src/agent): all the tests of the real agent run in this PC's Linux (WSL), because Windows skips
   them; any other change: those of them that were chosen. A skipped one counts as failed there. The files are copied into Linux first: over /mnt/c they take minutes.
   Every process has a network and a /tmp of its own there: the agent's tests share fixed ports and /tmp/uh_* files.
@@ -43,6 +44,9 @@ ALONE = (
 )
 OWN_TESTS = {"tools/meet_worker/": "tools/test_meet_worker.py"}  # a folder whose test names no file of it
 NEEDS_AGENT = re.compile(r"\bagent_cc\b")
+# Tests that measure the tracker's own time: beside the other packs they measure the PC (3 ms alone, 6-8 ms beside
+# five packs, the process's own time too). They run when the others are done, one file at a time.
+ALONE_AFTER = ("src/app/test_zone_tracker.py",)
 COMMON = 40  # a module named by more test files than this is everybody's: only its own tests here, the rest in CI
 
 
@@ -117,6 +121,11 @@ def jobs(tests: list[str], platform: str, split: bool) -> list[tuple[str, list[s
         owner = ci_pytest.plan(mine, packs, seconds)
         out += [(where, [t for t in mine if owner[t] == i], "") for i in range(1, packs + 1) if i in owner.values()]
     return out
+
+
+def apart(tests: list[str]) -> tuple[list[str], list[str]]:
+    """(the tests that run side by side, those of ALONE_AFTER among them)."""
+    return [t for t in tests if t not in ALONE_AFTER], [t for t in tests if t in ALONE_AFTER]
 
 
 def windows(job) -> tuple[int, str]:
@@ -216,7 +225,10 @@ def main() -> int:
         return 0
     good = ruff()
     key = ci_pytest.platform_key()
-    good = run("tests", jobs(chosen, key, False), windows) and good
+    beside, after = apart(chosen)
+    good = run("tests", jobs(beside, key, False), windows) and good
+    for test in after:
+        good = run("tests (alone)", [(folder(test), [test], "")], windows) and good
     if agent and os.name == "nt":
         target = f"/tmp/uh-check-{os.getpid()}"
         try:

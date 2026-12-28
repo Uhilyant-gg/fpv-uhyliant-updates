@@ -65,3 +65,10 @@ def test_the_real_agents_tests_are_known_and_a_skip_there_is_a_failure():
     assert "-p no_skip" in (ROOT / "tools/check_touched.py").read_text(encoding="utf-8")
     text = (ROOT / "src/app/test_camera_agent.py").read_text(encoding="utf-8")
     assert c.NEEDS_AGENT.search(text), "the fixture that builds the agent was renamed"
+
+
+def test_the_tests_that_measure_time_run_after_the_others_and_none_is_lost():
+    chosen = ["src/app/test_fc_link.py", *c.ALONE_AFTER, "tools/test_release_gate.py"]
+    beside, after = c.apart(chosen)
+    assert after == list(c.ALONE_AFTER) and sorted(beside + after) == sorted(chosen)
+    assert all((ROOT / t).is_file() for t in c.ALONE_AFTER), "a renamed file would run beside the others again"

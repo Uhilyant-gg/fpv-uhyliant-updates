@@ -7,7 +7,8 @@ from source_text import SourceText, main_qml_text, startup_text
 
 class QmlUiPolicyAuditTests(unittest.TestCase):
     def setUp(self):
-        self.qml = {path.name: path.read_text(encoding="utf-8") for path in Path(__file__).parent.glob("*.qml")}
+        # "_…_scene.qml" is the scene another test writes here for a moment while it runs beside this one
+        self.qml = {path.name: path.read_text(encoding="utf-8") for path in Path(__file__).parent.glob("[!_]*.qml")}
         self.main = main_qml_text()
 
     def visible_literals(self, source):
@@ -217,7 +218,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
 
 def test_no_dialog_shows_english_buttons():
     """Audit E13 / item 26: a Dialog's standard buttons read «Yes», «No», «Cancel»: every question has its own."""
-    for path in Path(__file__).parent.glob("*.qml"):
+    for path in Path(__file__).parent.glob("[!_]*.qml"):
         text = path.read_text(encoding="utf-8")
         assert "standardButtons" not in text, path.name
         assert "Dialog.Yes" not in text and "Dialog.Cancel" not in text, path.name

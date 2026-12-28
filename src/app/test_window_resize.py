@@ -138,11 +138,11 @@ def test_only_the_video_map_and_zoom_windows_can_be_resized():
     here = Path(__file__).resolve().parent
     users = {
         p.name
-        for p in here.glob("*.qml")
+        for p in here.glob("[!_]*.qml")
         if p.name != "ResizeHandles.qml" and "ResizeHandles {" in p.read_text(encoding="utf-8")
     }
     assert users == {"ExtraVideoWindow.qml", "TargetZoom.qml"}
-    for p in here.glob("*.qml"):
+    for p in here.glob("[!_]*.qml"):
         if p.name != "ResizeHandles.qml":
             text = p.read_text(encoding="utf-8")
             assert not any(c in text for c in ("SizeHorCursor", "SizeVerCursor", "SizeFDiagCursor")), p.name

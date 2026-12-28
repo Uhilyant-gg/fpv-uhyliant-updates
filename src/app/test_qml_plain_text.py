@@ -18,7 +18,7 @@ NAME = re.compile(r'\.(name|callsign|email|stationName|serverName|serverOwner|ss
 
 
 def sources():
-    return {p.name: p.read_text(encoding='utf-8') for p in sorted(HERE.glob('*.qml'))}
+    return {p.name: p.read_text(encoding='utf-8') for p in sorted(HERE.glob('[!_]*.qml'))}
 
 
 def block(text, start):

@@ -36,7 +36,7 @@ def instances(source):
 
 def test_handlers_do_not_call_shadowed_window_functions():
     problems = []
-    for qml in sorted(HERE.glob("*.qml")):
+    for qml in sorted(HERE.glob("[!_]*.qml")):
         source = qml.read_text(encoding="utf-8")
         functions = window_functions(source)
         for component, body in instances(source):

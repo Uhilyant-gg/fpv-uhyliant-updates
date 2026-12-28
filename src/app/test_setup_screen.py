@@ -26,7 +26,7 @@ def test_no_simulation_is_left_in_the_station():
             continue
         text = path.read_text(encoding='utf-8')
         assert 'Simulated' not in text and 'self.simulating' not in text, path.name
-    for path in HERE.glob('*.qml'):
+    for path in HERE.glob('[!_]*.qml'):
         text = path.read_text(encoding='utf-8')
         assert 'setupSim' not in text, path.name
         assert 'симуляц' not in text.lower(), path.name

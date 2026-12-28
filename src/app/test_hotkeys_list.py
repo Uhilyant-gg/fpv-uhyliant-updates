@@ -15,7 +15,7 @@ STANDARD = {"StandardKey.Undo": "Ctrl+Z"}
 
 def handled_sequences():
     found = {}
-    for qml in sorted(HERE.glob("*.qml")):
+    for qml in sorted(HERE.glob("[!_]*.qml")):
         if qml.name == "HotkeyList.qml":
             continue
         text = qml.read_text(encoding="utf-8")

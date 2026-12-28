@@ -60,7 +60,7 @@ def test_a_narrow_chart_and_the_one_close_button():
 
 
 def test_no_window_draws_a_close_button_of_its_own():
-    for path in HERE.glob("*.qml"):
+    for path in HERE.glob("[!_]*.qml"):
         for line in path.read_text(encoding="utf-8").splitlines():
             if "closeRequested()" in line and "onClicked" in line:
                 assert not re.search(r'text: "✕"', line), f"{path.name}: use CloseButton"

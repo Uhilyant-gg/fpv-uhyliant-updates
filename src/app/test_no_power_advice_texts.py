@@ -61,7 +61,7 @@ ALLOWED = {
 
 def test_no_new_order_to_cut_power_or_restart_anywhere():
     here, found = Path(__file__).resolve().parent, []
-    for path in sorted([*here.glob("*.py"), *here.glob("*.qml")]):
+    for path in sorted([*here.glob("*.py"), *here.glob("[!_]*.qml")]):
         allowed = ALLOWED.get(path.name, [])
         if path.name.startswith("test_") or allowed is None:
             continue
