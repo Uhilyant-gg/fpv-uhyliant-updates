@@ -21,7 +21,7 @@ import re
 import shutil
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
@@ -32,6 +32,7 @@ import flight_recorder
 import flight_verdict
 import job_faults
 import thread_start
+from armed_changes import FRESH_S, ArmedChange
 from json_store import read_json_dict, write_json_atomic
 from local_path import local_path
 
@@ -82,6 +83,16 @@ def format_duration(seconds: float) -> str:
         return f"{minutes} хв {rest:02d} с"
     hours, minutes = divmod(minutes, 60)
     return f"{hours} год {minutes:02d} хв"
+
+
+def armed_length(seconds: float, at_least: bool, at_most: bool) -> str:
+    """How long the motors were on, no more exact than the station knows it."""
+    if at_least and at_most:
+        return ""
+    how = "щонайменше" if at_least else "не довше" if at_most else "близько"
+    exact = round(seconds, 1)
+    said = f"{exact:.1f} с".replace(".", ",") if exact < 10 else format_duration(seconds)
+    return f" (були увімкнені {how} {said})"
 
 
 def summarize(samples: list[dict], events: list[dict], started: str, ended: str, duration: float) -> dict:
@@ -288,6 +299,11 @@ class FlightLog:
         self._clock = clock
         self._start = clock()
         self._last: dict = {}
+        self._armed: bool | None = None  # what the journal last wrote of the motors (write_armed)
+        self._armed_at = self._start
+        self._armed_at_least = False  # they were on before the station heard of it
+        self.was_armed = False
+        self.armed_told = False  # write_armed tells the motors: the once-a-second look does not tell them again
         self.samples: list[dict] = []
         self.events: list[dict] = []
         self.header = dict(header)
@@ -305,7 +321,7 @@ class FlightLog:
         self._seconds.write(json.dumps(line, ensure_ascii=False) + "\n")
         self._seconds.flush()
         for key, tell in WATCHED.items():
-            if key not in sample:
+            if key not in sample or (key == "armed" and self.armed_told):
                 continue
             old, new = self._last.get(key), sample[key]
             if key in self._last and old != new:
@@ -322,8 +338,42 @@ class FlightLog:
                     self.event(str(alert.get("text", "")), "alert", dict(alert, code=code))
             self._last["alerts"] = alerts
 
-    def event(self, text: str, kind: str = "note", data: dict | None = None):
-        entry = {"t": round(self.elapsed(), 1), "time": datetime.now().strftime("%H:%M:%S"), "kind": kind, "text": text}
+    def write_armed(self, changes: list[ArmedChange], last: bool | None, seen: float | None):
+        """Every ARM and disarm the controller told since the last look, at its own time (armed_changes)."""
+        self.armed_told = True
+        for change in changes:
+            self._write_armed(change)
+        # On before the flight opened, or another protocol was chosen: known now, with no change of its own.
+        now = self._clock()
+        if last is not None and last != self._armed and now - seen <= FRESH_S:
+            self._write_armed(ArmedChange(now, last, None))
+
+    def _write_armed(self, change: ArmedChange):
+        at, armed, before = change
+        was, self._armed = self._armed, armed
+        if armed is None or armed == was:
+            return
+        unsure = before is None or at - before > FRESH_S  # nobody saw the moment itself
+        if armed:
+            self.was_armed = True
+            self._armed_at, self._armed_at_least = at, unsure
+            first = was is None and before is None
+            self.event("Мотори вже були увімкнені" if first else "Мотори увімкнено", "armed", at=at)
+        elif was:
+            seconds = max(0.0, at - self._armed_at)
+            text = "Мотори вимкнено" + armed_length(seconds, self._armed_at_least, unsure)
+            exact = not (self._armed_at_least or unsure)
+            self.event(text, "armed", {"seconds": round(seconds, 1)} if exact else None, at=at)
+
+    def event(self, text: str, kind: str = "note", data: dict | None = None, at: float | None = None):
+        """at: when it happened by the journal's clock (None = now)."""
+        ago = max(0.0, self._clock() - at) if at is not None else 0.0
+        entry = {
+            "t": round(max(0.0, self.elapsed() - ago), 1),
+            "time": (datetime.now() - timedelta(seconds=ago)).strftime("%H:%M:%S"),
+            "kind": kind,
+            "text": text,
+        }
         if data:
             entry["data"] = dict(data)
         self.events.append(entry)
@@ -429,8 +479,10 @@ class BlackBoxRuntime(QObject):
         after_flight=None,
         run_async=True,
         show_file=None,
+        armed_changes=None,
     ):
         super().__init__()
+        self._armed_changes = armed_changes  # () -> armed_changes.take(): every ARM, however short; None = the samples
         # The full flight recorder (flight_recorder): recorder_sample(slow) -> dict, 10×/s; after_flight(folder,
         # header) runs in a thread once the flight is written (the camera's own logs).
         self._recorder_sample = recorder_sample
@@ -729,6 +781,7 @@ class BlackBoxRuntime(QObject):
         self.changed.emit()
         if self._log is not None:
             self._timer.start()
+            self._take_armed()  # what happened before the flight is not its event
             self.tick()
             self._no_recorder = {}
             if self._recorder_sample is not None:
@@ -781,13 +834,15 @@ class BlackBoxRuntime(QObject):
         recorded = flight_recorder.stop() if flight_recorder.recording() else {}
         log, self._log = self._log, None
         try:
+            if self._armed_changes is not None:
+                log.write_armed(*self._take_armed())  # an ARM of the last second
             summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"))
         except OSError:
             summary = {}
         short = (
             bool(summary)
             and summary.get("durationS", 0) < SHORT_FLIGHT_S
-            and not any(x.get("armed") for x in log.samples)
+            and not (log.was_armed or any(x.get("armed") for x in log.samples))
         )
         if short:
             # A short look at the flight screen without arming is not a flight: nothing for the journal. The summary
@@ -838,6 +893,15 @@ class BlackBoxRuntime(QObject):
         else:
             work()
 
+    def _take_armed(self):
+        if self._armed_changes is None:
+            return [], None, None
+        try:
+            return self._armed_changes()
+        except Exception as error:  # noqa: BLE001 - the flight is written on without it
+            job_faults.note("flight-armed", error)
+            return [], None, None
+
     @Slot()
     def tick(self):
         if self._log is None:
@@ -850,6 +914,8 @@ class BlackBoxRuntime(QObject):
             sample["guiLagMs"] = round(self._lag_max)
         self._lag_max = 0.0
         try:
+            if self._armed_changes is not None:
+                self._log.write_armed(*self._take_armed())
             self._log.write(sample)
         except OSError:
             self._timer.stop()
