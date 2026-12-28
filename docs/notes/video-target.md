@@ -70,6 +70,12 @@ Out of `video.md` verbatim (2026-12-25). Newest first; where two entries disagre
   earlier measurement of this work: every third frame up to ~20 ms (over the 16.7 ms of 60 fps). Under the load of
   2026-12-28 (city m-small-shake and m-grow at 1280, 281 lost frames each): median 5–7 ms, 95th percentile 9–12 ms,
   the longest 15–17 ms. Not measured clean either.
+  THE GROUND TRACKER ALONE («Зона», zone_tracker) costs more than on main since the first part of this PR: 3.1 ms a
+  frame against 2.5 in test_zone_tracker.test_fast_enough_for_every_frame (its target leaves the frame: 20 of the 59
+  frames look for it, and each such search now tries it a second time at another size or turn, FIND_TRIES). The limit
+  of that test stays 4 ms; it now takes the process's own time, the best of three passes — beside the other packs of
+  tools/check_touched.py the clock on the wall showed 6.5–7.9 ms. THE TESTS of the object tracker are two files
+  (test_object_tracker.py, test_object_passers.py: 63 + 1 xfail, as before the split), 100 s and 145 s on this PC.
   NOT MEASURED: a weak laptop; the judge off at 1280 on this construction (the «judge off» numbers above are of
   2026-12-27); anything on the drone or on the station's live video.
   TEST DAY adds to the list of the entry below: a car driving with another one overtaking it and one coming towards
