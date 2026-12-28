@@ -12,8 +12,10 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   A join asks again by itself only for what passes (`PASSES`: no internet, a busy cloud); every other refusal ends it with its reason.
   ANOTHER VERSION'S HUB (PC 1: 2.1.53 installed beside a trial): no station writes its list to a hub that is not `installed()` for
   it (`_send`). A trial (`-rc`, development) never sets such a hub up by itself: it says whose it is, and only «Налаштувати
-  WireGuard», or «Спробувати ще» after that text, does it; the other station then has no group network until it sets it up again.
-  `request\version.txt` = a station of 2.1.53 or older set the hub up LAST (ours clears «request»), whatever «state» says.
+  WireGuard», or «Спробувати ще» after that text, does it; the other station then loses the group network for good.
+  `request\hub.pub`, `state.txt` or `version.txt` = a station of 2.1.53 or older set the hub up LAST (ours clears «request»).
+  WAY BACK to 2.1.53 is broken on such a PC: its setup stops (exit 12) on the `id` line of the `peers.txt` this version left.
+  Idea: delete `peers.txt` once the task has answered; try it on a spare PC first.
   A released station updates an older hub as before (one «Так»). NOT guarded: two stations with the SAME script version share one
   hub and each writes its whole list; do not run both in a flight.
 

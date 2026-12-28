@@ -1443,6 +1443,13 @@ def test_whose_hub_this_pc_has(tmp_path):
     assert backend.of_another_version() and not backend.installed()
     (base / "request" / "version.txt").unlink()  # this one's setup clears «request»
     assert backend.installed() and not backend.of_another_version()
+    # its setup stopped on this one's list («bad line», exit 12): no version.txt, but its task is in place already
+    for name in ("hub.pub", "state.txt"):
+        (base / "request" / name).write_text(HUB)
+        assert backend.of_another_version() and not backend.installed(), name
+        (base / "request" / name).unlink()
+    (base / "request" / "peers.txt").write_text("")  # the only file of this station's there
+    assert backend.installed()
     (base / "state" / "version.txt").write_text("d016cbe16dbb658d")
     assert backend.of_another_version() and not backend.installed()
 
@@ -1456,3 +1463,14 @@ def test_the_setup_is_given_the_folders_the_station_looks_in(tmp_path):
 
     wh.WindowsHub(env={"ProgramData": str(tmp_path / "d"), "ProgramFiles": str(tmp_path / "p")}).setup(None, run=run)
     assert (seen["PROGRAMDATA"], seen["PROGRAMFILES"]) == (str(tmp_path / "d"), str(tmp_path / "p"))
+
+
+def test_a_hub_folder_closed_to_this_windows_account_is_anothers(tmp_path, monkeypatch):
+    """2.1.53 opens «request» only to the Windows account that set the hub up."""
+
+    def closed(path, **kw):
+        raise PermissionError(13, "denied", str(path))
+
+    backend = wh.WindowsHub(env={"ProgramData": str(tmp_path), "ProgramFiles": str(tmp_path)})
+    monkeypatch.setattr(wh.os, "lstat", closed)
+    assert backend.of_another_version() and not backend.installed()

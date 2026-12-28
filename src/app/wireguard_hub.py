@@ -832,7 +832,7 @@ UNSEEN_TEXT = (
 def kept_text(button) -> str:
     return (
         "WireGuard на цьому ПК налаштувала станція іншої версії, тому пробна станція його не чіпає. Якщо натиснути"
-        f" «{button}», вона налаштує його для себе, а інша станція втратить мережу групи, доки не налаштує його знову."
+        f" «{button}», вона налаштує його для себе, а інша станція втратить мережу групи й сама її вже не відновить."
     )
 
 
@@ -891,8 +891,17 @@ class WindowsHub:
 
     def _set_up_by_older(self) -> bool:
         """The last setup was an older station's: 2.1.53 and before answer in «request» and leave «state» as it was;
-        this one's setup clears «request»."""
-        return os.path.lexists(self._request / "version.txt")
+        this one's setup clears «request», and only «state» gets answers after it. ``hub.pub`` is there also when the
+        older setup stopped half-way: it chokes on this one's list, with its own task in place already."""
+        for name in ("hub.pub", "state.txt", "version.txt"):
+            try:
+                os.lstat(self._request / name)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError:
+                pass  # closed to this Windows account: another one's station set it up
+            return True
+        return False
 
     def of_another_version(self) -> bool:
         """A hub is set up on this PC, by a station of a version this one cannot use."""

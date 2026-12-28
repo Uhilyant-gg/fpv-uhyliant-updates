@@ -46,6 +46,7 @@ TEXT = {
     'asking': 'Питаємо хмару про групу…',
     'asked': 'Запит надіслано. Чекаємо, поки власник групи погодить.',
     'cloud away': 'Немає зв’язку з хмарою. Щойно він буде, станція продовжить сама.',
+    'cloud off': 'Немає зв’язку з хмарою.',
     'cloud no': 'Хмара зараз не прийняла запит.',
     'cloud busy': 'Хмара зараз не прийняла запит. Станція питає далі сама.',
     'no place': 'Хмара не дала цьому ПК місця в групі, а власника не спитано. Спробуйте ще раз. Не допоможе — '
@@ -493,7 +494,7 @@ class CloudJoin:
                 # No cloud right now, or a busy one: group_runtime asks again by itself; a refusal stays final.
                 if error.code in PASSES:
                     away = error.code == 'offline'
-                    report('failed', TEXT['offline' if away else 'cloud no'])
+                    report('failed', TEXT['cloud off' if away else 'cloud no'])
                     return {'status': 'failed', 'error': 'offline' if away else 'busy'}
                 report('failed', text(error.code))
                 return {'status': 'failed'}
