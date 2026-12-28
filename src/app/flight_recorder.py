@@ -72,6 +72,13 @@ FIELDS = {
     "fecRebuilt": "packets rebuilt from the spares (last second)",
     "fecUnrebuilt": "lost packets the spares could not rebuild (last second)",
     "fecBurst": "packets lost in runs of 3 and more (last second)",
+    "videoPackets": "video packets that came (last second, before the spares)",
+    "lostRun": "the biggest gap of the last second: its packets that never came",
+    "lostInFrame": "1 = that gap was inside one frame, 0 = it touched a frame's edge (may still be one frame)",
+    "lostGapMs": "the silence before the packet after that gap, ms, as the relay read them (its own thread late = wrong: guiLagMs, pcCpuPct)",
+    "relayRefused": "packets on the video port the relay did not take: not from the camera (last second)",
+    "relayFailed": "packets or network calls that failed in the relay, both streams (last second)",
+    "videoVia": "the way the video itself came: tunnel (WireGuard) / direct",
     "fec": "«Захист від втрат» state",
     "pingMs": "the connection's own probe round trip, ms",
     "verdict": "the link doctor's verdict code",
@@ -142,11 +149,12 @@ _current: Recorder | None = None
 _MISSING = object()
 
 
-def event(kind: str, text: str = "", **data):
-    """An event of the flight being recorded, from any thread; nothing while no flight is recorded."""
+def event(kind: str, text: str = "", ago: float = 0.0, **data):
+    """An event of the flight being recorded, from any thread; nothing while no flight is recorded. ago: it happened
+    this many seconds before now."""
     recorder = _current
     if recorder is not None:
-        recorder.event(kind, text, **data)
+        recorder.event(kind, text, ago, **data)
 
 
 def current():
@@ -296,8 +304,8 @@ class Recorder:
     def sample(self, values: dict):
         self._put(("s", round(self.elapsed(), 2), values))
 
-    def event(self, kind: str, text: str = "", **data):
-        self._put(("e", round(self.elapsed(), 2), (str(kind), str(text or ""), data)))
+    def event(self, kind: str, text: str = "", ago: float = 0.0, **data):
+        self._put(("e", round(max(0.0, self.elapsed() - ago), 2), (str(kind), str(text or ""), data)))
 
     def close(self, timeout: float = 5.0) -> dict:
         self._queue.put(None)

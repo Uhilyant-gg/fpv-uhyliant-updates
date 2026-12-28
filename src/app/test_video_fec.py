@@ -212,6 +212,38 @@ def test_a_new_stream_close_to_the_old_numbers_forgets_the_old_one():
     assert r.feed(nxt, 0.02) == [(nxt, 0.02)]
 
 
+def test_the_window_says_what_the_longest_loss_looked_like():
+    # Trial 2.1.54-rc4, fault J: the record said how many packets were lost, not how, so the place stayed unknown.
+    r = vf.FecReceiver()
+    r.feed(rtp(10, 100), 1.000)
+    r.feed(rtp(11, 200), 1.100)
+    r.feed(rtp(24, 200), 1.104)  # 12 packets out of the middle of one frame, nearly no silence
+    r.feed(rtp(26, 300), 1.300)  # a shorter loss later never replaces the longest
+    w = r.window()
+    assert (w["lost"], w["run"], w["runInFrame"]) == (13, 12, 1)
+    assert w["runGapMs"] == pytest.approx(4)
+    r.feed(rtp(30, 600), 1.900)  # whole frames gone, with a silence: the link itself was away
+    w = r.window()
+    assert (w["run"], w["runInFrame"]) == (3, 0) and w["runGapMs"] == pytest.approx(600)
+    r.feed(rtp(31, 700), 2.0)
+    w = r.window()
+    assert (w["run"], w["runInFrame"], w["runGapMs"]) == (0, None, None), "a clean second says nothing"
+    r.feed(rtp(33, 800), 2.1)
+    r.feed(rtp(32, 800), 2.101)
+    w = r.window()
+    assert (w["lost"], w["run"], w["runInFrame"], w["runGapMs"]) == (0, 0, None, None), "only late: no loss"
+    r.feed(rtp(40, 900), 2.2)  # six packets overtaken by this one…
+    for seq in range(34, 40):
+        r.feed(rtp(seq, 900), 2.201)
+    r.feed(rtp(42, 900), 2.21)  # …and one really lost
+    w = r.window()
+    assert (w["lost"], w["run"], w["runInFrame"]) == (1, 1, 1), "packets that came late are no part of a loss"
+    for seq in range(100, 2100, 2):
+        r.feed(rtp(seq, 900), 3.0)
+    assert len(r._gaps) <= vf.MAX_GAPS, "a window nobody reads never grows"
+    assert w["runGapMs"] == pytest.approx(10)
+
+
 def window(expected=1000, scattered=0, burst=0):
     return {"expected": expected, "lost": scattered + burst, "scattered": scattered, "burst": burst}
 
