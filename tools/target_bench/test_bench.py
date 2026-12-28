@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from target_bench import bench, scenes
 
@@ -135,3 +136,25 @@ def test_the_real_clips_list_is_whole():
             times = [p[0] for p in seg["points"]]
             assert times[0] == 0.0 and times == sorted(times) and len(times) >= 4, seg["name"]
             assert 0 < seg["size"] < 0.5 and all(0 <= p[1] <= 100 and 0 <= p[2] <= 100 for p in seg["points"])
+
+
+# The clicked thing GOES and another thing moves beside it (movers.py; the review of PR #987, 2026-12-28): a vehicle
+# overtaking the followed one took the mark away, only with the judge of motion on, and nothing said «lost» (the first
+# four ended 46–146 px off). The judge may help, never give away a mark that holds without it.
+@pytest.mark.parametrize(
+    "case",
+    [
+        (2, 3.0, 235.0, 5.0, 60.0, 0.6, 0),  # overtaken right along its own way (a 640-px frame)
+        (2, 3.0, 235.0, 4.0, 235.0, 0.6, 3),  # … by a thing as bright as itself, the camera panning
+        (2, 3.0, 235.0, 5.0, 60.0, 0.6, 5),  # another comes towards it and passes beside
+        (4, 2.25, 235.0, 4.5, 60.0, 0.3, 0),  # a 9-px thing of a 1280-px frame, overtaken
+        (2, 2.0, 235.0, 4.0, 60.0, 0.3, 6),  # its way crossed (without the judge of motion this one is lost)
+        (2, 3.0, 235.0, 5.0, 60.0, 0.6, 7),  # another rides beside it for a while
+    ],
+)
+def test_a_thing_moving_beside_the_followed_one_never_takes_the_mark(case):
+    from target_bench import movers
+
+    row = movers.track(case)
+    assert row["judge"]["before"] < 2.0, row  # (it was followed before the other one came)
+    assert row["judge"]["held"], row

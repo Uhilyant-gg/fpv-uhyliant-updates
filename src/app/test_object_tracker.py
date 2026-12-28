@@ -18,7 +18,8 @@ K = 2  # the frame's own pixels a working pixel (a 640-px frame: quick to make)
 
 def _full(ground, cx, cy, thing=None, noise=0.0, rng=None):
     """The camera's frame at its own size (K·W × K·H) over the ground around (cx, cy) (ground px = working px), a
-    thing painted in: (x, y on the ground, its size in ground px, its brightness)."""
+    thing painted in: (x, y on the ground, its size in ground px, its brightness), or several of them (the last one
+    on top)."""
     ys, xs = np.mgrid[0 : H * K, 0 : W * K].astype(np.float32)
     gx = np.clip(cx + (xs + 0.5) / K - W / 2, 0, ground.shape[1] - 2)
     gy = np.clip(cy + (ys + 0.5) / K - H / 2, 0, ground.shape[0] - 2)
@@ -30,12 +31,11 @@ def _full(ground, cx, cy, thing=None, noise=0.0, rng=None):
         + ground[y0 + 1, x0] * (1 - fx) * fy
         + ground[y0 + 1, x0 + 1] * fx * fy
     )
-    if thing is not None:
-        tx, ty, size, tone = thing
+    for tx, ty, size, tone in (thing,) if thing is not None and np.ndim(thing[0]) == 0 else thing or ():
         inside = (np.abs(gx - tx) <= size / 2) & (np.abs(gy - ty) <= size / 2)
         roof = (np.abs(gx - tx) <= size / 5) & (np.abs(gy - ty) <= size / 5)
         out = np.where(inside, tone, out)
-        out = np.where(roof, tone - 70, out)
+        out = np.where(roof, tone - 70 if tone > 128 else tone + 70, out)
     if noise and rng is not None:
         out = out + rng.normal(0, noise, out.shape)
     return np.clip(out, 0, 255).astype(np.float32)
@@ -391,14 +391,10 @@ CROSSINGS = tuple(
 )
 
 
-# KNOWN WEAKNESS, kept in sight: the click comes while a passer of the OTHER brightness is already half over the object
-# (2 px from its middle). The click's own picture is the two of them as one thing, its motion is born at that very
-# place, and what the place had is gone as the passer covers the rest: the mark goes with the passer (29 px off at the
-# end; 3 px without the judge of motion). A passer of the object's own brightness there, or one that comes a few
-# frames later, never takes it (the cases above).
-OVER_THE_CLICK = pytest.param(
-    (3, 4, 60.0, 0.4, 5, 0.0), marks=pytest.mark.xfail(strict=True, reason="a passer half over it at the click")
-)
+# The click comes while a passer of the OTHER brightness is already half over the object (2 px from its middle). With
+# the old judge its own motion "spread" onto the passer and the mark went with it (29 px off); now only what goes on
+# unbroken from the click's place is its own, and the passer's motion beyond the object's reach is a stranger's.
+OVER_THE_CLICK = (3, 4, 60.0, 0.4, 5, 0.0)
 
 
 @pytest.mark.parametrize("case", CROSSINGS + (OVER_THE_CLICK,))
@@ -458,18 +454,18 @@ class _BlindOnce(ot.TargetTracker):
         if not self.blind_ground:
             return super().update(frame, None)
         real = self.obj.update
-        self.obj.update = lambda img, moved=None, ground=None: real(img, None, ground)
+        self.obj.update = lambda img, moved=None, ground=None, work=None: real(img, None, ground, work)
         try:
             return super().update(frame, luma)
         finally:
             self.obj.update = real
 
 
-# KNOWN WEAKNESS (xfail, strict): a 2-px thing going 0.9 px a frame. For the frames the judge sees nothing (the blind
-# frame, the first frames of the pictures begun anew) the end of its way stays where its motion was last seen; it goes
-# on meanwhile, and its own motion comes back beyond its reach of that end: a stranger, not followed (the mark stays
-# behind, 15 px). Taking the end of the way along with the mark cured these two and cost the bench: m-walker 97 → 82 %,
-# m-grow 71 → 30 % (a mark that goes on by a guess took the end of the way off with it), so it was taken out.
+# KNOWN WEAKNESS (xfail, strict): a 2-px thing going 0.9 px a frame, when a frame comes without the ground's motion.
+# For the frames the judge sees nothing (the blind frame, the first frames of the pictures begun anew) the end of its
+# way stays where its motion was last seen; it goes on meanwhile, and its own motion comes back beyond its reach of
+# that end: a stranger, not followed (the mark stays behind, 15 px). A frame without the frame's own luma no longer
+# does that. Taking the end of the way along with the mark cost the bench (m-walker 97 → 82 %), so it was taken out.
 SMALL_QUICK = pytest.mark.xfail(strict=True, reason="a 2-px quick thing: its motion comes back beyond its reach")
 
 
@@ -479,7 +475,7 @@ SMALL_QUICK = pytest.mark.xfail(strict=True, reason="a 2-px quick thing: its mot
         (5, True, 3.0),
         pytest.param(5, True, 2.0, marks=SMALL_QUICK),
         (20, False, 3.0),
-        pytest.param(5, False, 2.0, marks=SMALL_QUICK),
+        (5, False, 2.0),
     ),
 )
 def test_what_moves_is_told_again_after_a_frame_without_it(at, ground, size):
@@ -508,7 +504,7 @@ def test_an_error_in_the_objects_part_is_reported_once_and_the_ground_goes_on(mo
     seen = []
     monkeypatch.setattr(ot.sys, "excepthook", lambda kind, exc, trace: seen.append((kind, str(exc))))
 
-    def broken(self, img, moved=None, ground=None):
+    def broken(self, img, moved=None, ground=None, work=None):
         raise ValueError("no look")
 
     ground = _ground(seed=3)
@@ -643,3 +639,68 @@ def test_a_thing_that_grows_as_the_drone_comes_nearer_is_followed():
     assert tracker.moving and not any(lost)
     on_it = [e <= 0.5 * 5.0 * grown(i) + 1.0 for i, e in enumerate(errors)]
     assert all(on_it[30:]), [i for i, on in enumerate(on_it) if not on]
+
+
+# THE WIDE LOOK (Strangers): what moves far from the object is seen long before it comes near, each on a way of its own.
+
+
+def _two(steps, other, size=3.0, speed=(0.3, 0.12), shake=0.0, person=False):
+    """The clicked thing drives, `other(i)` → another thing (x, y from the clicked one's start, size, tone) or None;
+    the camera shakes by `shake` working px a frame. → (tracker, errors, the frames a stranger was known in, how
+    far the other was from the clicked one when it first was)."""
+    ground = _ground(seed=3)
+    rng = np.random.default_rng(4)
+    tracker = ot.TargetTracker()
+    tx, ty = 606.0, 596.0
+    tracker.aim((tx - 600.0 + W / 2) / W, (ty - 600.0 + H / 2) / H)
+    errors, known, first = [], [], None
+    for i in range(steps + 1):
+        cx, cy = 600.0 + shake * rng.uniform(-1, 1), 600.0 + shake * rng.uniform(-1, 1)
+        x, y = tx + speed[0] * i, ty + speed[1] * i
+        things = [(x, y, size, 235.0)]
+        if person:  # (two legs that swing: its picture changes with every step)
+            swing = 0.8 * np.sin(i / 3.0)
+            things = [(x, y - 1.0, 2.0, 235.0), (x - swing, y + 1.0, 1.0, 235.0), (x + swing, y + 1.0, 1.0, 235.0)]
+        there = other(i) if other else None
+        if there is not None:
+            things.insert(0, (tx + there[0], ty + there[1], there[2], there[3]))
+        full = _full(ground, cx, cy, things, 1.5, rng)
+        pos = tracker.update(_small(full), full)
+        errors.append(float(np.hypot(pos[0] * W - (x - cx + W / 2), pos[1] * H - (y - cy + H / 2))))
+        if any(way.stranger for way in tracker.obj.strangers.ways):
+            known.append(i)
+            if first is None and there is not None:
+                first = float(np.hypot(tx + there[0] - x, ty + there[1] - y))
+    return tracker, errors, known, first
+
+
+# (how the other one goes, from the clicked thing's start: x0, y0, its speed x, y, its size, its brightness)
+BESIDE = (
+    ("overtakes it along its own way", (-60.0, -24.0, 1.0, 0.4, 5.0, 60.0)),
+    ("overtakes it, as bright as itself", (-60.0, -24.0, 1.0, 0.4, 4.0, 235.0)),
+    ("comes towards it and passes beside", (95.0, 42.0, -0.7, -0.28, 5.0, 60.0)),
+    ("rides the same way beside it", (-50.0, -15.0, 0.8, 0.32, 5.0, 60.0)),
+    ("crosses its way", (30.0, -48.0, 0.0, 0.6, 5.0, 60.0)),
+)
+
+
+@pytest.mark.parametrize("name,way", BESIDE, ids=[b[0] for b in BESIDE])
+def test_another_thing_that_moves_is_known_for_a_stranger_long_before_it_comes_near(name, way):
+    x0, y0, vx, vy, size, tone = way
+    tracker, errors, known, first = _two(200, lambda i: (x0 + vx * i, y0 + vy * i, size, tone))
+    assert first is not None and first > 12.0, (name, first)  # (the object's own reach is under 4 px)
+    assert not tracker.lost and errors[-1] < 2.0, (name, errors[-1])
+
+
+def test_a_shaking_camera_alone_makes_no_stranger():
+    # (a shake moves everything at once: nothing in it begins somewhere and goes on from there)
+    tracker, errors, known, _ = _two(200, None, shake=1.5)
+    assert not known, known
+    assert tracker.moving and errors[-1] < 2.0, errors[-1]
+
+
+def test_a_small_thing_and_a_walking_person_are_followed_with_no_stranger_made_of_them():
+    for kw in ({"size": 2.0}, {"person": True, "speed": (0.15, 0.06)}):
+        tracker, errors, known, _ = _two(200, None, **kw)
+        assert not known, (kw, known)
+        assert tracker.moving and max(errors[60:]) < 2.5, (kw, max(errors[60:]))

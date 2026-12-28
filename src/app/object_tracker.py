@@ -27,6 +27,16 @@ places that look alike the one that moves is the object; a look in doubt is put 
 should be; a look standing on ground that no more looks like the click goes to the moving place that does. A sure,
 distinct look that itself travels is never overruled (the edge of a big object moves too).
 
+The object's OWN motion is only what began at the click's place and goes on from it unbroken. What else moves — a car
+that overtakes it, one that comes towards it, rides beside it or crosses its way, a passer — is known long before it
+reaches the object: Strangers looks at a wide picture around the mark and follows every moving thing there as a way
+of its own (place, speed, age). A way that began away from the object is a stranger, and what moves where a stranger
+is never counts as the object's motion, nor as the ground when the old pictures are laid onto the new one. A shake of
+the camera is told from an overtaking by its cause, not by a threshold: the ground's motion is fitted and taken out,
+and what a jolt leaves «moving» begins nowhere and goes nowhere — no way, no stranger. A stranger that can no more be
+told from the object (it merged with it in the wide picture, or went out of sight right at it) silences the judge
+around the object until it shows apart again: the mark then goes as it would with no judge at all.
+
 No Qt, no threads: zone_tracker.ZoneTrackerRuntime's own thread drives it, as it drove ZoneTracker.
 """
 
@@ -89,13 +99,9 @@ EMPTY_RING = 2  # … and the ground this many samples wide around all that (at 
 # «It LEFT its place» is proven by a motion that was BORN at that place and went away from it, never by what moves
 # near it or over it (a passer changes the place the same way). The motion is followed over the ground as a way: from
 # its tail to where it is strongest now.
+# What ELSE moves is known from farther off and earlier (Strangers): motion where a stranger is, is never its own.
 BORN_REACH = 1.5  # working px beyond half the object's size: what moves this near its way is its own motion …
-BORN_ZONE = (
-    3.0  # … up to this many times as far: a stranger (a passer, another car); farther off: nothing to do with it
-)
-BORN_NEXT = 2.0  # working px: what moves this near where its own (a stranger's) motion was a frame ago goes on being it
-BORN_MANY = 400  # samples of its own (the strangers') motion kept from frame to frame, at most
-BORN_CALM = 2.0  # strangers are told only in a frame laid onto the old ones this well (times MOVES_NOISE; a jolt: none)
+BORN_ZONE = 3.0  # … up to this many times as far a stranger counts (farther off: nothing to do with it)
 BORN_ALONE = 12  # frames after the last stranger near it the motion is not followed (then judged anew, as at the click)
 BORN_GONE = 1.0  # the click's place has changed this much (of MOVES_FULL) and the motion is clear of it …
 BORN_FRAMES = 2  # … this many frames in a row: the object left its place …
@@ -542,14 +548,21 @@ class Strangers:
 
     def reset(self):
         self.gx = self.gy = 0.0  # the ground's way since the first picture, working px
+        self.frames = 0  # frames seen since then
         self.past = []  # (the least and the most of every sample's 3×3 neighbours, the picture's corner on the ground)
-        self.ways = []  # [x, y, vx, vy, age, hits, missed, x0, y0, size, own, stranger]: on the ground, working px
+        self.ways = []  # (_Way: on the ground, working px)
+
+    @property
+    def blind(self) -> bool:
+        """It has not looked long enough to have seen a stranger come."""
+        return self.frames < 2 * FAR_LAG + FAR_HITS
 
     def see(self, work, moved, mark, own, level):
         """The working picture after the ground moved `moved` (working px); `mark`: where the object is held to be,
         `own`: what begins this near it is its own motion (working px); `level`: a change this much above the
         picture's own (0..255) is a thing that moves."""
         h, w = work.shape
+        self.frames += 1
         self.gx += moved[0]
         self.gy += moved[1]
         n = min(FAR, h, w)
@@ -597,7 +610,13 @@ class Strangers:
                     continue
                 c = cur[ya:yb:3, xa:xb:3]
                 cost = float(
-                    np.maximum(np.maximum(c - hi[ya + y : yb + y : 3, xa + x : xb + x : 3], lo[ya + y : yb + y : 3, xa + x : xb + x : 3] - c), 0.0).mean()
+                    np.maximum(
+                        np.maximum(
+                            c - hi[ya + y : yb + y : 3, xa + x : xb + x : 3],
+                            lo[ya + y : yb + y : 3, xa + x : xb + x : 3] - c,
+                        ),
+                        0.0,
+                    ).mean()
                 ) * (1.0 + 0.02 * (abs(sx) + abs(sy)))
                 if best is None or cost < best[0]:
                     best = (cost, x, y, xa, xb, ya, yb)
@@ -749,7 +768,25 @@ class Strangers:
 class _Way:
     """One moving thing's way over the ground (Strangers), working px."""
 
-    __slots__ = ("x", "y", "vx", "vy", "age", "hits", "missed", "born", "seen", "size", "own", "stranger", "was", "near", "ride", "hid", "long")
+    __slots__ = (
+        "x",
+        "y",
+        "vx",
+        "vy",
+        "age",
+        "hits",
+        "missed",
+        "born",
+        "seen",
+        "size",
+        "own",
+        "stranger",
+        "was",
+        "near",
+        "ride",
+        "hid",
+        "long",
+    )
 
     def __init__(self, x, y, size, own):
         self.x, self.y = x, y
@@ -871,10 +908,8 @@ class ObjectTracker:
         self._held = 0  # sure frames its look has stood on the ground by itself, not put where its motion is
         self._held_at = (0.0, 0.0)
         self._put = (0.0, 0.0)  # where its motion last put it, taken along with the ground since
-        self._owned = 0  # frames since its own motion was last seen
         self._blob = self._origin = self._tail = None
         self._anew = True
-        self._aliens = self._owns = None
         self._strangers = 0
         self.carried = False
         self._born = None
@@ -990,9 +1025,7 @@ class ObjectTracker:
             # pixel a sample: a city and a forest then pass for things that move)
             per = self.k / step
             # the strangers in this picture's samples
-            others = [
-                ((was * self.k - self._corner) / step, far * per) for was, far in self.strangers.bodies()
-            ]
+            others = [((was * self.k - self._corner) / step, far * per) for was, far in self.strangers.bodies()]
             changed = self.moves.see(picture, *self._corner, step, moved, (r, self.look.n), core, at, others)
             if changed is not None:
                 # (how much changes under the look's weights at every place it is tried at: the weights are a bell
@@ -1055,8 +1088,15 @@ class ObjectTracker:
         ground = np.ones(m.shape, dtype=bool)
         for x, y, far in others:
             far += half
-            ground[max(0, int(y - half - far)) : max(0, int(y - half + far) + 1), max(0, int(x - half - far)) : max(0, int(x - half + far) + 1)] = False
-        return float(np.percentile(m[ground], MOVES_AROUND)) if ground.sum() >= 0.3 * ground.size else float(np.percentile(m, MOVES_AROUND))
+            ground[
+                max(0, int(y - half - far)) : max(0, int(y - half + far) + 1),
+                max(0, int(x - half - far)) : max(0, int(x - half + far) + 1),
+            ] = False
+        return (
+            float(np.percentile(m[ground], MOVES_AROUND))
+            if ground.sum() >= 0.3 * ground.size
+            else float(np.percentile(m, MOVES_AROUND))
+        )
 
     def _see_it_leave(self):
         """Whether the object LEFT the place it was clicked at, and where its motion is now (`_born`, pixels of the
@@ -1098,7 +1138,6 @@ class ObjectTracker:
         m = parts(changed)
         floor2 = max(MOVES_FLOOR * self._around_them(m, mv.them, e / 2), MOVES_NOISE)
         # (a frame where the picture as a whole does not lie on the old one — a jolt, a smear — shows no strangers)
-        calm = floor2 <= BORN_CALM * MOVES_NOISE
         m = (m - floor2) / full
         ys, xs = np.nonzero(m >= MOVES_SURE)
         reach = (0.5 * self.size * self.scale + BORN_REACH) * per + e / 2
@@ -1109,13 +1148,16 @@ class ObjectTracker:
         n2 = bx * bx + by * by
         t = np.clip((dx * bx + dy * by) / n2, 0.0, 1.0) if n2 > 0 else np.zeros(len(dx))
         off = np.hypot(dx - t * bx, dy - t * by)
-        gxs, gys = xs + e / 2 + mv.ax, ys + e / 2 + mv.ay
         # what moves where a stranger is (a way of its own, begun away from the object: Strangers) is the stranger
         alien = np.zeros(len(xs), dtype=bool)
         if len(xs):
             for sx, sy, body in mv.them:
                 alien |= np.hypot(xs + e / 2 - sx, ys + e / 2 - sy) <= body
             alien &= off <= BORN_ZONE * reach
+        if self.strangers.blind:
+            # (the wide look has not seen long enough to know a stranger that comes: till then what moves beyond the
+            # object's reach is held to be one)
+            alien |= (off > reach) & (off <= BORN_ZONE * reach)
         strangers = int(alien.sum())
         ghost = mv.ghost
         gone = (ghost[0] - floor) / full if ghost is not None else -1.0
