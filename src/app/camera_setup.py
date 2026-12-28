@@ -412,7 +412,9 @@ class CameraShell:
                 camera_journal.note(self.host, self._login_text(), "чужий ключ камери", answered=True)
                 raise SetupError("unsafe") from None
             if name in ("AuthenticationException", "BadAuthenticationType"):
-                camera_journal.note(self.host, self._login_text(), "вхід не прийнято", answered=True)
+                # Its thread says which of the station's tools asked (trial 2.1.54-rc1: 19 refusals nobody could name).
+                who = threading.current_thread().name
+                camera_journal.note(self.host, self._login_text(), "вхід не прийнято · " + who, answered=True)
                 if not self.client_factory:
                     _note_refused(mark)
                 raise SetupError("no-access") from None

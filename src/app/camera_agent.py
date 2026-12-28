@@ -1489,7 +1489,9 @@ class CameraAgent(QObject):
         protocol = (rc_of(self._running_link()) or {}).get("protocol", "")
         with self._ctl_lock:
             before = self._judge.verdict
-            after = self._judge.note_read(time.monotonic() if now is None else now, read, protocol)
+            after = self._judge.note_read(
+                time.monotonic() if now is None else now, read, protocol, telemetry.get("rcChannelsAt")
+            )
             frames = self._judge.frames()
         if after is not before:
             self.changed.emit()
@@ -3215,7 +3217,7 @@ class CameraAgent(QObject):
                 hosts = [str(h) for h in listed(self._device) if h]
             except Exception:  # noqa: BLE001 - only the path in use then
                 hosts = []
-        hosts += [h for h in self._paths if h not in hosts and self._path_allowed(h)]
+        hosts += [h for h in list(self._paths) if h not in hosts and self._path_allowed(h)]  # (worker threads ask too)
         return [h for h in hosts if h != self._host and (":" in h) == (":" in self._host)]
 
     def _path_allowed(self, host) -> bool:
@@ -3530,6 +3532,8 @@ class CameraAgent(QObject):
         (Waybeam listens on 127.0.0.1 only), only through the agent."""
         if not host:
             return False
+        if self._session and self._at_session(host) and self._runs_ours(self._device):
+            return True
         for item in list(getattr(self._devices, "items", []) or []):
             device = item.get("id", "")
             if not device or item.get("archived") or not self._runs_ours(device):
@@ -3541,6 +3545,24 @@ class CameraAgent(QObject):
                 continue
         return False
 
+    def _at_session(self, host) -> bool:
+        """This address belongs to the camera of the session: the path in use, or another way to the same camera. The
+        path moves by itself, so who asks may still name the one before (trial 2.1.54-rc1: no full frame after a cut)."""
+        if not host or not self._device:
+            return False
+        if host == self._host:
+            return True
+        items = list(getattr(self._devices, "items", None) or [])
+        if any(x.get("host") == host and x.get("id") != self._device and not x.get("archived") for x in items):
+            return False  # another camera has this address now
+        if host in self._path_candidates():
+            return True
+        item = next((x for x in items if x.get("id") == self._device), {})
+        try:
+            return host in (str(item.get("host") or ""), self._control_host(self._device))
+        except Exception:  # noqa: BLE001 - no address now
+            return False
+
     NO_AGENT = {"state": "failed", "message": "Прошивка камери ще не відповідає. Спробуйте за хвилину"}
 
     # A camera without Uhiles (only to be flashed): nothing on it takes the station's video settings.
@@ -3550,12 +3572,15 @@ class CameraAgent(QObject):
         """KeyFrameRequester / CameraNight on our firmware (Waybeam through the agent): {"state": ...}. A full frame
         asked while the agent does not answer yet goes over SSH (SSH_IDR), from a worker thread only. Another station
         flies this camera: nothing is sent (its agent takes no request from here), never an SSH login either."""
+        asked = host  # SSH goes where it was asked: the agent's own path may be the one that is silent
+        if self._session and self._at_session(host):
+            host = self._host  # the agent is asked on the path it answers on
         if self._reader and host and host == self._host:
             return {"state": "failed", "message": self.readOnlyWhy}
         idr = (
             path == "/request/idr"
             and threading.current_thread() is not threading.main_thread()
-            and self.ours_host(host)
+            and self.ours_host(asked)
         )
         if idr and self._idr_direct(host):
             # Sent to the agent at once, never waiting for its answer (the relay asks again until a whole full frame
@@ -3563,30 +3588,30 @@ class CameraAgent(QObject):
             # still stood 20 s): over SSH too, in a thread of its own, so the quick asks go on meanwhile.
             if time.monotonic() - max(self._status_at, self._started_at) >= IDR_SSH_AFTER_S:
                 thread_start.start(
-                    threading.Thread(target=self._idr_over_ssh, args=(host,), name="key-frame-ssh", daemon=True),
+                    threading.Thread(target=self._idr_over_ssh, args=(asked,), name="key-frame-ssh", daemon=True),
                     lambda: None,  # asked again until a full frame comes
                 )
             return {"state": "applied"}
         if idr and not self._answering(host):
-            return self._idr_over_ssh(host)  # no agent session yet (it is being started): SSH is the only way
+            return self._idr_over_ssh(asked)  # no agent session yet (it is being started): SSH is the only way
         status = self.encoder(host, path)
         if status is None and not self.runs_ours_at(host):
             if idr:
-                return self._idr_over_ssh(host)
-            return dict(self.NO_AGENT if self.ours_host(host) else self.NOT_OURS)
+                return self._idr_over_ssh(asked)
+            return dict(self.NO_AGENT if self.ours_host(asked) else self.NOT_OURS)
         if idr and status == 0:
-            return self._idr_over_ssh(host)  # the agent did not pass it on: over SSH too
+            return self._idr_over_ssh(asked)  # the agent did not pass it on: over SSH too
         self._idr_ssh_left = SSH_IDR_TRIES  # the agent carries the asks again
         if status is None or 200 <= status < 300:
             return {"state": "applied"}
         return {"state": "failed", "message": "Камера не відповіла. Спробуйте ще раз"}
 
     def _idr_direct(self, host) -> bool:
-        """A full frame asked from the agent at this address straight from this (worker) thread: no queue on the
+        """A full frame asked from the agent of the camera at this address straight from this (worker) thread: no queue on the
         station's own thread, no wait for the answer (it is read and dropped there). False when no agent session of
-        ours runs at this address (then the usual way)."""
+        ours has that camera (then the usual way)."""
         sock, key, at = self._sock, self._wire(), self._host
-        if not (self._session and not self._reader and sock is not None and key and host and host == at):
+        if not (self._session and not self._reader and sock is not None and key and at and self._at_session(host)):
             return False
         if not self._runs_ours(self._device):
             return False
@@ -3595,7 +3620,7 @@ class CameraAgent(QObject):
         except (OSError, ValueError, AttributeError):
             return False
         self.idr_direct += 1
-        camera_journal.note(host, "агент → повний кадр (напряму)", "надіслано")
+        camera_journal.note(at, "агент → повний кадр (напряму)", "надіслано")
         return True
 
     def _idr_over_ssh(self, host) -> dict:

@@ -102,3 +102,74 @@ def test_nothing_sent_lately_keeps_the_verdict():
     judge = rb.TakesJudge()
     judge.note_sent(0.0, [1500] * 4)
     assert judge.note_read(5.0, [1000] * 4) is None
+
+
+# --- trial 2.1.54-rc1, fault 8: a cut stops the controller's answers and the old one stayed the evidence ------------
+SAFE = [1500, 1500, 1000, 1500, 1000]
+ARM_UP = [1500, 1500, 1000, 1500, 2000]
+
+
+def looks(judge, until, sent_at, answer_at, start=0.0, protocol=""):
+    """50 frames a second and a look every 0.5 s, as the station does. ``sent_at(t)`` = the frame sent then,
+    ``answer_at(t)`` = (channels, when they came): the last answer the station holds. When the verdict became False."""
+    false_at = None
+    for k in range(int(round((until - start) / 0.02))):
+        t = start + k * 0.02
+        judge.note_sent(t, sent_at(t))
+        if k % 25 == 24:
+            read, came = answer_at(t)
+            if judge.note_read(t, read, protocol, came) is False and false_at is None:
+                false_at = t
+    return false_at
+
+
+def polled(read_at, period, first=0.2, silent=lambda t: False):
+    """The controller asked every ``period`` seconds from ``first`` on; the last answer that came is kept."""
+
+    def answer(t):
+        came = [first + n * period for n in range(int(max(0.0, t - first) / period) + 1)]
+        came = [c for c in came if c <= t and not silent(c)]
+        return (read_at(came[-1]), came[-1]) if came else (None, None)
+
+    return answer
+
+
+def test_an_old_answer_is_no_evidence_when_the_answers_stop():
+    judge = rb.TakesJudge()
+    sent = lambda t: SAFE if t < 10 else ARM_UP  # noqa: E731 - ARM goes up while no answer comes
+    answers = polled(lambda c: sent(c - 0.1), 3.5, silent=lambda c: 9 < c < 17)
+    assert looks(judge, 25, sent, answers) is None, "the drone obeys: never «Дрон не слухає пульт»"
+    assert judge.verdict is True
+
+
+def test_the_failsafe_values_read_right_at_the_return_are_no_fault_yet():
+    judge = rb.TakesJudge()
+    failsafe = [1500, 1500, 885, 1500, 1000]
+    read = lambda c: failsafe if 10 <= c < 21 else SAFE  # noqa: E731
+    assert looks(judge, 30, lambda t: SAFE, polled(read, 3.5, silent=lambda c: 10 < c < 20)) is None
+    assert judge.verdict is True
+
+
+def test_a_controller_that_stops_taking_the_channels_is_told_as_fast_as_before():
+    for period in (0.2, 1.0, 3.5):  # MAVLink's stream, a quick poll, MSP's slow round
+        judge = rb.TakesJudge()
+        sent = lambda t: SAFE if t < 10 else ARM_UP  # noqa: E731
+        answers = polled(lambda c: SAFE, period)  # it goes on answering with the old channels
+        false_at = looks(judge, 25, sent, answers)
+        first_wrong = next(0.2 + n * period for n in range(1000) if 0.2 + n * period >= 11)
+        assert false_at is not None and false_at <= first_wrong + rb.FAIL_S + 0.55, period
+
+
+def test_a_controller_that_never_took_them_is_told_within_five_seconds():
+    for period in (0.2, 1.0, 3.5):
+        for first in (0.1, 1.2, 3.4):
+            false_at = looks(rb.TakesJudge(), 12, lambda t: ARM_UP, polled(lambda c: SAFE, period, first))
+            assert false_at is not None and 4 <= false_at <= 5.05, (period, first)
+
+
+def test_a_repaired_controller_clears_the_warning():
+    judge = rb.TakesJudge()
+    read = lambda c: SAFE if c < 12 else ARM_UP  # noqa: E731
+    assert looks(judge, 12, lambda t: ARM_UP, polled(read, 3.5)) is not None
+    looks(judge, 18, lambda t: ARM_UP, polled(read, 3.5), start=12)
+    assert judge.verdict is True

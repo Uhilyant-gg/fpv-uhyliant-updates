@@ -590,3 +590,117 @@ def test_the_cameras_cloud_pass_is_kept_with_its_password_and_goes_to_every_pc_o
     one.cloud_apply("secret:camera-on:c1", two.cloud_items(["c1"])["secret:camera-on:c1"])
     assert one.cloud_pass("c1") == two.cloud_pass("c1")
     assert two.cloud_pass("c1")["previous"][-2:] == [first["current"], second["current"]]
+
+
+# --- trial 2.1.54-rc1, faults 1 and 10: the tools that open one shell (Starlink, temperature…) offered a password to a
+# camera that takes the station's key only, for as long as its address belonged to no record ---------------------------
+LAN, TUNNEL = "192.168.1.10", "10.47.1.1"
+
+
+def key_station(tmp_path, wireguard=None, ours=True, pins=False):
+    """The station's real connections and passwords for one camera (and an archived one)."""
+    import connection_profiles
+    import station_ssh_key
+    from connections_runtime import ConnectionsRuntime
+    from test_connections import FakeDevices, Prober
+
+    class KeyStore:
+        available = True
+
+        def __init__(self):
+            self.data = {}
+
+        def get(self, key):
+            return self.data.get(key)
+
+        def put(self, key, value):
+            self.data[key] = bytes(value)
+
+    devices = FakeDevices()
+    devices.items = [
+        {"id": "c1", "name": "A", "host": LAN, "openipcIdentity": {"prepared": {"ours": True}} if ours else {}},
+        {"id": "gone", "name": "B", "host": "192.168.1.99", "archived": True},
+    ]
+    connections = ConnectionsRuntime(
+        devices,
+        connection_profiles.ConnectionStore(tmp_path / "c.json"),
+        prober=Prober(),
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        wireguard=wireguard,
+    )
+    passwords = CameraPasswords(Vault(), devices, connections, Camera().shell)
+    passwords.ssh_key = station_ssh_key.StationSshKey(KeyStore())
+    return passwords, connections, devices
+
+
+def kinds(logins):
+    return ["key" if hasattr(secret, "pkey") else "password" for _user, secret in logins]
+
+
+def test_the_shell_at_the_tunnel_address_the_agent_answers_on_uses_the_key(tmp_path):
+    """The tunnel address is known only from the agent's answers (the hub is another station's, or this PC's hub is not
+    ready): 11 min 40 s without Starlink, one refused password every 16 s."""
+    passwords, connections, _devices = key_station(tmp_path)
+    assert kinds(passwords.shell_logins(LAN)) == ["key"]
+    connections.note_agent_path("c1", TUNNEL)
+    assert passwords.device_for(TUNNEL) == "c1"
+    assert kinds(passwords.shell_logins(TUNNEL)) == ["key"]
+    assert kinds(passwords.shell_logins(LAN)) == ["key"], "the LAN address stays the camera's too"
+
+
+def test_an_agents_address_is_believed_only_for_a_while_and_never_for_an_archived_camera(tmp_path):
+    import connections_runtime
+
+    passwords, connections, devices = key_station(tmp_path)
+    connections.note_agent_path("c1", TUNNEL)
+    host, at = connections._agent_path["c1"]
+    connections._agent_path["c1"] = (host, at - connections_runtime.AGENT_HOST_KEPT_S - 1)
+    assert passwords.device_for(TUNNEL) == "", "an address given to another camera since"
+    connections.note_agent_path("gone", TUNNEL)
+    assert passwords.device_for(TUNNEL) == ""
+
+
+def test_both_tunnel_addresses_belong_to_the_camera_whichever_is_in_use(tmp_path):
+    hub = SimpleNamespace(
+        state="ready",
+        camera_host=lambda d: "10.64.0.9" if d == "c1" else "",
+        address_of=lambda d: TUNNEL if d == "c1" else "",
+        direct_of=lambda d: "10.64.0.9" if d == "c1" else "",
+        own_address=lambda: "10.47.0.1",
+    )
+    passwords, _connections, _devices = key_station(tmp_path, wireguard=hub)
+    assert passwords.device_for(TUNNEL) == passwords.device_for("10.64.0.9") == "c1"
+
+
+def test_an_address_of_no_record_still_gets_the_key(tmp_path):
+    """The station does not know whose the address is (a search just moved the record): never a password alone."""
+    passwords, _connections, _devices = key_station(tmp_path)
+    for unknown in ("10.47.1.7", "192.168.1.77"):
+        assert kinds(passwords.shell_logins(unknown)) == ["key", "password"], "the key first, wherever it is"
+
+
+def test_another_firmware_keeps_its_one_login(tmp_path):
+    passwords, _connections, _devices = key_station(tmp_path, ours=False)
+    assert kinds(passwords.shell_logins(LAN)) == ["password"]
+
+
+def test_the_dish_shell_logs_in_with_the_key_over_the_tunnel(tmp_path, monkeypatch):
+    passwords, connections, _devices = key_station(tmp_path)
+    opened = []
+    monkeypatch.setattr(
+        camera_setup,
+        "CameraShell",
+        lambda host, user, secret, known, other_logins=(): opened.append((host, user, secret, known, other_logins)),
+    )
+    shell = passwords.shell_opener(tmp_path / "known")
+    connections.note_agent_path("c1", TUNNEL)
+    for host in (LAN, TUNNEL):
+        shell(host)
+    assert [(h, u, k, o) for h, u, s, k, o in opened] == [(h, "root", tmp_path / "known", []) for h in (LAN, TUNNEL)]
+    assert kinds([(u, s) for _h, u, s, _k, _o in opened]) == ["key", "key"]
+    passwords.ssh_key = None
+    with pytest.raises(camera_setup.SetupError) as refused:
+        shell(TUNNEL)
+    assert refused.value.args[0] == "no-access" and len(opened) == 2, "no key: the camera is not even asked"
