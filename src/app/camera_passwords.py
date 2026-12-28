@@ -366,11 +366,14 @@ class CameraPasswords(QObject):
 
     # --- logins ---------------------------------------------------------------------------------------
     def device_for(self, host) -> str:
-        """The saved camera this address belongs to (its own LAN address or its tunnel address); a camera
-        still being prepared counts too, an archived one never."""
+        """The saved camera this address belongs to (its LAN address, a tunnel one, or where its agent answers now); a
+        camera still being prepared counts too, an archived one never."""
         host = str(host or "").strip()
         if not host:
             return ""
+        device_at = getattr(self._connections, "device_at", None)
+        if callable(device_at):
+            return device_at(host)
         for item in self._devices.items:
             if item.get("archived"):
                 continue
@@ -463,12 +466,26 @@ class CameraPasswords(QObject):
 
     def shell_logins(self, host) -> list:
         """The logins of the tools that open one shell (the controls, the flight controller's link, the dish): our
-        firmware: every key of the station's, the likeliest first ([] without any); other cameras: one login."""
+        firmware: every key of the station's, the likeliest first ([] without any); other cameras: one login. An
+        address of no saved camera: it may be ours at a new address, so the keys go before that one login."""
         device_id = self.device_for(host)
         if self._runs_ours(device_id):
             return camera_setup.key_taken_first(host, self.key_logins(device_id))
         out = self.own(device_id) or [tuple(x) for x in self._fallback() if x and x[1]] or [(USER, "")]
-        return out[:1]
+        keys = [] if device_id else camera_setup.key_taken_first(host, self.key_logins())
+        return keys + out[:1]
+
+    def shell_opener(self, known_hosts):
+        """``open(host)`` -> one SSH session, for Starlink, the camera's features, the agent, the photo, the logs."""
+
+        def open_shell(host):
+            logins = self.shell_logins(host)
+            if not logins:  # our firmware without the station's key: no password is ever tried there
+                raise camera_setup.SetupError("no-access")
+            (username, password), *others = logins
+            return camera_setup.CameraShell(host, username, password, known_hosts, other_logins=others)
+
+        return open_shell
 
     def first_login(self, host):
         """The first of them, or None (our firmware without the station's key)."""

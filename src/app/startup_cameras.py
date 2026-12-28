@@ -461,14 +461,7 @@ def build(rt):
     cloud.on_delete = group.leave_all_job
     from starlink_runtime import StarlinkRuntime
 
-    def dish_shell(host):
-        logins = camera_passwords.shell_logins(host)
-        if not logins:  # our firmware without the station's key: no password is ever tried there
-            raise camera_setup.SetupError('no-access')
-        (username, password), *others = logins
-        known = ACCOUNT_DATA / 'camera_known_hosts'
-        return camera_setup.CameraShell(host, username, password, known, other_logins=others)
-
+    dish_shell = camera_passwords.shell_opener(ACCOUNT_DATA / 'camera_known_hosts')
     from starlink_runtime import open_direct
 
     # The dish next to the PC and the Starlink router are read straight from this PC (owner 2026-12-11, p5, M10).
