@@ -522,3 +522,20 @@ def test_no_text_asks_for_a_password_where_there_is_no_field(tmp_path):
 
     source = open(group_runtime.__file__, encoding='utf-8').read()
     assert 'Введіть пароль і спробуйте ще раз' not in source
+
+
+def test_the_list_says_the_owner_is_awaited_only_when_the_owner_was_asked(tmp_path):
+    """Second PC, 2026-12-28: «чекає схвалення власника» over the account's own group, where nobody has to agree."""
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    code = invite_code.make_wireguard('ab' * 10, twh.HUB, ['203.0.113.5:51847'])
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', code) == ''
+    group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    group._start_join = lambda *a: None  # the join that reports here is the one that runs
+
+    def label():
+        return next(s for s in account.servers if s['mode'] == 'member')['statusLabel']
+
+    group._on_report(account.activeId, 'waiting', 'Запит надіслано.', 'g' * 32)
+    assert group.status == 'waiting' and label() == 'чекає схвалення власника'
+    group._on_report(account.activeId, 'place', 'Чекаємо на ПК-сервер.', 'g' * 32)
+    assert group.status == 'waiting' and label() == 'ще не під’єднано на цьому ПК'

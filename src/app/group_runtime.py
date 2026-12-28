@@ -18,7 +18,7 @@ import app_paths
 import gui_offload
 import job_faults
 import cloud_groups
-from group_client import WireGuardJoin, http_json
+from group_client import WireGuardJoin, http_json, no_wireguard_text
 from group_server import MIN_PASSWORD, PORT, WIREGUARD, GroupServerState, start_http, wg_node
 from group_sync import ASK, GONE, MINE, GroupSync, RemovedCameras
 from plain_names import plain_texts
@@ -721,10 +721,7 @@ class GroupRuntime(QObject):
         def work():
             # The hub on this PC first (Windows asks once, «Так»).
             if hub is None or not hub.ensure_ready():
-                self._created.emit(
-                    account_id,
-                    'WireGuard на цьому ПК не налаштовано. Натисніть «Спробувати ще» і погодьтеся («Так») у вікні Windows.',
-                )
+                self._created.emit(account_id, no_wireguard_text(hub))
                 return
             self._created.emit(account_id, state.create(name, owner, password))
 
@@ -818,9 +815,11 @@ class GroupRuntime(QObject):
         self._work(work)
 
     def _on_report(self, account_id, state, message, request_id):
-        self._status, self._message = state, message
+        # «place»: the account is in the group already, nobody has to agree: only this PC has no address yet
+        asked = state == 'waiting'
+        self._status, self._message = ('waiting' if state == 'place' else state), message
         if request_id:
-            self._account.update_server_for(account_id, requestId=request_id, status='pending')
+            self._account.update_server_for(account_id, requestId=request_id, status='pending', asked=asked)
         self.changed.emit()
 
     def _on_joined(self, account_id, result):

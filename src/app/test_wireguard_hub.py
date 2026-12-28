@@ -1314,3 +1314,71 @@ def test_a_change_of_the_installed_scripts_is_decided_on_purpose():
     """Changed scripts? If the installed hub still works as before (only the installer's own checks changed), add the
     previous version to COMPATIBLE_VERSIONS; then put the new one here."""
     assert wh.SCRIPT_VERSION == "fdb8fd92600c83cf"
+
+
+class UnseenBackend(FakeBackend):
+    """The setup ends well, and the hub is not where the station looks (second PC, 2026-12-28)."""
+
+    def setup(self, msi, run=None):
+        self.setups.append(msi)
+        return 0
+
+
+def test_a_setup_that_ended_with_no_hub_to_be_seen_is_said_at_once_and_tried_again(tmp_path):
+    backend = UnseenBackend(installed=False)
+    runtime = hub(tmp_path, backend, download=lambda u, t: t.write_bytes(b"x"), verify=lambda p: True)
+    waited = []
+    assert not runtime.ensure_ready(sleep=waited.append, clock=lambda: sum(waited))
+    assert sum(waited) < 15, "not the whole quarter of an hour"
+    assert runtime.state == "failed" and runtime.why_not_ready() == runtime.message == wh.UNSEEN_TEXT
+    backend.setup = lambda msi, run=None: FakeBackend.setup(backend, msi)
+    assert runtime.ensure_ready(sleep=waited.append, clock=lambda: sum(waited)), "the next try is a whole one"
+
+
+def test_a_setup_of_the_installer_thread_that_ended_unseen_does_not_keep_the_join_waiting(tmp_path):
+    """The same with the setup in its own thread: seen running, then ended, whatever state it left."""
+    runtime = hub(tmp_path, UnseenBackend(installed=False))
+    runtime._busy = True
+    waited = []
+
+    def sleep(seconds):
+        waited.append(seconds)
+        if len(waited) == 4:
+            runtime._busy, runtime._state = False, ""  # «ready» said, and no hub
+
+    assert not runtime.ensure_ready(sleep=sleep, clock=lambda: sum(waited))
+    assert len(waited) == 4
+
+
+def test_the_hub_that_appears_just_as_the_setup_ends_is_ready(tmp_path):
+    backend = FakeBackend(installed=False)
+    runtime = hub(tmp_path, backend)
+    runtime._busy = True
+    looks = []
+
+    def installed():
+        looks.append(1)
+        if len(looks) == 3:  # looked at while it still ran; it ends right after this look
+            runtime._busy, backend._installed = False, True
+            return False
+        return backend._installed
+
+    backend.installed = installed
+    assert runtime.ensure_ready(sleep=lambda s: None, clock=lambda: 0)
+
+
+def test_why_there_is_no_wireguard_is_the_true_reason(tmp_path):
+    runtime = hub(tmp_path, FakeBackend(installed=False))
+    runtime._busy = True
+    assert "ще триває" in runtime.why_not_ready()
+    runtime._busy, runtime._message = False, "Не вдалося завантажити WireGuard. Перевірте інтернет."
+    assert runtime.why_not_ready() == "Не вдалося завантажити WireGuard. Перевірте інтернет."
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the known folders of Windows")
+def test_the_hub_is_looked_for_where_windows_keeps_it_whatever_this_process_was_told(monkeypatch, tmp_path):
+    """The elevated setup and the SYSTEM task never see this process's environment."""
+    monkeypatch.setenv("ProgramData", str(tmp_path))
+    assert wh.program_data() != tmp_path and wh.program_data().is_dir()
+    assert wh.program_data({"ProgramData": str(tmp_path)}) == tmp_path
+    assert tmp_path not in wh.WindowsHub()._answers.parents

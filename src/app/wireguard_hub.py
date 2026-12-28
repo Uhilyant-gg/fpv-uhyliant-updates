@@ -823,15 +823,32 @@ SETUP_RESULTS = {
     19: ("ready", KEY_NEW_TEXT),
     None: ("failed", "Не вдалося налаштувати WireGuard. Спробуйте ще раз."),
 }
+UNSEEN_TEXT = (
+    "Windows завершила налаштування WireGuard, але станція не бачить його на цьому ПК. Спробуйте ще раз. Не допоможе —"
+    " повідомте розробника."
+)
+
+
+def program_data(env=None) -> Path:
+    """The folder of Windows for the data of all users, where the elevated setup and the SYSTEM task keep the hub.
+    Windows itself is asked: the environment of this process may name another folder than theirs (a station started
+    from a .cmd that sets its own ProgramData never saw the hub that was set up, 2026-12-28)."""
+    if env is None and sys.platform == "win32":
+        import ctypes
+
+        found = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x23, None, 0, found) == 0 and found.value:
+            return Path(found.value)
+    return Path((os.environ if env is None else env).get("ProgramData") or r"C:\ProgramData")
 
 
 class WindowsHub:
     """WireGuard for Windows as the hub (see the module's text)."""
 
     def __init__(self, env=None, run=subprocess.run, sleep=time.sleep, clock=time.monotonic):
+        base = program_data(env) / "FPV-Uhyliant" / "wireguard"
         env = os.environ if env is None else env
         self._program = Path(env.get("ProgramFiles") or r"C:\Program Files")
-        base = Path(env.get("ProgramData") or r"C:\ProgramData") / "FPV-Uhyliant" / "wireguard"
         # «request»: the only folder the pilot writes; «state»: what the SYSTEM task says, read only here.
         self._request, self._answers = base / "request", base / "state"
         self._run, self._sleep, self._clock = run, sleep, clock
@@ -1714,8 +1731,19 @@ class WireGuardHub(QObject):
             # a failure of this setup (not of an earlier one that the queued install has not replaced yet)
             if self._state == "failed" and not self._busy and (started or clock() - start > 10):
                 return False
+            # it ran and ended, and there is still no hub to be seen: said, never waited for to the end of the time
+            if started and not self._busy:
+                return self._backend.installed()  # (it may have ended between the look above and this one)
             sleep(0.5)
         return False
+
+    def why_not_ready(self) -> str:
+        """After ``ensure_ready`` said no: the true reason, for the person."""
+        if self._backend is None:
+            return "WireGuard для груп працює лише на Windows."
+        if self._busy:
+            return "Налаштування WireGuard ще триває. Якщо Windows питає дозволу, натисніть «Так» і спробуйте ще раз."
+        return self._message or SETUP_RESULTS[None][1]
 
     @Property("QVariantMap", notify=changed)
     def groupReach(self):
@@ -1954,7 +1982,11 @@ class WireGuardHub(QObject):
                     self._client_text = ""  # the setup started the tunnel from the list on disk: told again
                 if code in (0, 19) and (self._book.items() or self._direct.book.items()) and not self._member():
                     self._apply()
-                self._done.emit(*SETUP_RESULTS.get(code, SETUP_RESULTS[None]))
+                state, message = SETUP_RESULTS.get(code, SETUP_RESULTS[None])
+                if state == "ready" and not self._backend.installed():
+                    job_faults.note("wireguard-setup", RuntimeError(f"code {code}, but no hub here"))
+                    state, message = "failed", UNSEEN_TEXT
+                self._done.emit(state, message)
             except Exception as error:  # noqa: BLE001 - never left on «installing» for good (audit 2.1.48, S5)
                 job_faults.note("wireguard-setup", error)
                 self._done.emit(*SETUP_RESULTS[None])

@@ -2,6 +2,14 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- JOIN OF A SECOND PC HUNG 15 MINUTES (2026-12-28, second PC with rc4; the repair is NOT checked on two real PCs): the trial
+  station was started from a .cmd with a `ProgramData` of its own; the elevated setup and the SYSTEM task write to the folder
+  Windows itself names, so the station never saw the hub that was set up and working. `wireguard_hub.program_data()` asks
+  Windows, never the environment: a trial station with its own `ProgramData` therefore uses the PC's REAL tunnel. A setup that
+  ended with no hub to be seen is said at once (`UNSEEN_TEXT`), every join gives the hub's own reason (`why_not_ready`).
+  Report state «place» (`CloudJoin`) = the account is in the group already and only the group's server PC can give this PC an
+  address; «чекає схвалення власника» is written only when the owner was really asked (`server.asked`).
+
 - NAMES, PLACES IN A GROUP, PASSWORD (2026-12-23, for 2.1.49; NOT checked on real Cloudflare or two PCs):
   NAMES: every text in QML is `PlainText {` (a bare `Text {` fails `test_qml_plain_text.py`; own markup is listed there);
   a name on a button, a list row or a hint has a `PlainText` / `HoverHint` of its own. `plain_names.py`, the group's server
