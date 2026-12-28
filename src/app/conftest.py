@@ -111,6 +111,12 @@ def _what_a_thread_ran_is_let_go_on_the_main_thread():
         del item
 
 
+@pytest.fixture
+def threads_let_go_themselves(monkeypatch):
+    """Without the guard above: for a test whose subject is in which thread the station's own object dies."""
+    monkeypatch.setattr(threading.Thread, "run", _thread_run)
+
+
 # Calls known to block (seconds on a bad network, a sleeping disk, a SYSTEM task): never on the screen's thread.
 BLOCKING_CALLS = (
     ("subprocess", "run"),

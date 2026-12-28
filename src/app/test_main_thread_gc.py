@@ -103,7 +103,7 @@ def test_install_refuses_a_worker_thread(app):
     assert errors
 
 
-def test_a_player_dropped_while_its_decoder_opens_dies_on_the_main_thread(app):
+def test_a_player_dropped_while_its_decoder_opens_dies_on_the_main_thread(app, threads_let_go_themselves):
     """Trial 2.1.54-rc4 on a slow PC, 2026-12-28: decode_probe gave up while the decoder was still opening, the player
     died in the decoder's thread, its queued last signal found no Python object: python311.dll+0x311ca."""
     import low_latency_player
