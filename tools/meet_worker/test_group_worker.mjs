@@ -102,6 +102,12 @@ assert.equal((await post(`/v1/group/${gid}/leave`, {}, stranger)).status, 404);
 assert.equal((await post("/v1/group/join", { code: "UH-2222-2222-2222" }, stranger)).status, 403);
 assert.equal((await post("/v1/group/join", { code: "nonsense" }, stranger)).status, 403);
 
+// A code whose own first letters are «UH» (one in 1024) is read without the prefix too.
+const { normCode } = await loadWorker("group");
+for (const typed of ["UH-UH23-4567-89AB", "uh23 4567 89ab", "UHUH23456789AB"]) assert.equal(normCode(typed), "UH-UH23-4567-89AB");
+assert.equal(normCode("UH-ABCD-EFGH-JK"), "UH-UHAB-CDEF-GHJK"); // two signs short: twelve signs, and no such group
+assert.equal(normCode("UH-ABCD-EFGH-JKL"), "");
+
 // A pilot asks with the code (any case, spaces, no «UH-»), with his station; it waits for approval.
 const loose = made.code.slice(3).toLowerCase().replace(/-/g, " ");
 let asked = await post("/v1/group/join", { code: loose, callsign: "Грім", station: { node: node(3), wgKey: key(3), name: "Ноут" } }, pilot);

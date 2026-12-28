@@ -17,6 +17,7 @@ def test_a_cloud_code_is_read_however_it_was_typed():
     assert norm_code(' ABCD EFGH JKLM ') == CODE
     assert norm_code('UHABCDEFGHJKLM') == CODE
     assert norm_code('UH-ABCD-EFGH-JKL') == ''
+    assert norm_code('uh23 4567 89ab') == norm_code('UH-UH23-4567-89AB') == 'UH-UH23-4567-89AB', 'its own first letters'
     assert norm_code('UH-ABCD-EFGH-JKL1') == '', '1 is not in the alphabet'
     assert not cloud_groups.is_cloud_code('W' + 'A' * 40)
 
