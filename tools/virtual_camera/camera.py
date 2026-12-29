@@ -22,7 +22,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from . import fakefc, firmware, impair, majestic, rootfs, rtsp, scenarios, sshd, video, waybeam
+from . import fakefc, firmware, impair, majestic, rootfs, rtsp, scenarios, sshd, starlink, video, waybeam
 
 AGENT_UDP = 5770
 
@@ -231,6 +231,7 @@ class VirtualCamera:
         self.clip = video.Clip(clip)
         self.video_link = impair.Link("відео")
         self.control_link = impair.Link("керування")
+        self.link_profile = starlink.Player(self.video_link)  # a recorded Starlink flight on the video link
         self.fc = fakefc.FakeFc()
         self.betaflight = fakefc.FakeBetaflight()
         self.crsf = fakefc.FakeCrsfRx()
@@ -488,6 +489,7 @@ class VirtualCamera:
                 "delayMs": self.video_link.delay_ms,
                 "jitterMs": self.video_link.jitter_ms,
                 "dropped": self.video_link.dropped,
+                "profile": self.link_profile.describe(),
             },
             "control": {
                 "framesIn": self.control.frames_in if self.control else 0,

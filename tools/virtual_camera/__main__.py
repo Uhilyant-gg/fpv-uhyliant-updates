@@ -40,6 +40,8 @@ HELP = """Команди:
   прошити наша | офіційна      перепрошити з нуля (наша: без пароля, вхід лише ключем з U-Boot uh_keys)
   відео втрати 5 затримка 50 тремтіння 10      погіршити відео (%, мс, ±мс; 0 = без погіршення)
   керування втрати 5 затримка 50 тремтіння 10  погіршити канал керування (агент)
+  профіль                      записані польоти через Starlink (обриви, втрати, затримка посекундно)
+  профіль starlink-a | вимк    відео живе цей політ один раз, секунда за секундою; «вимк» — чисте відео
   температура 85               температура чипа, яку бачить станція
   ніч                          перемкнути нічний режим
   usb yuyv | h264 | вимк       USB-камера в роз’ємі камери (камера 2); h264 — непідходяща
@@ -141,6 +143,10 @@ def command(camera, line: str) -> str:
         top = words[1] if len(words) > 1 else ""
         camera.sensor_fps = int(top) if top.isdigit() and 1 <= int(top) <= 240 else 0
         return "Сенсор: " + (f"щонайбільше {camera.sensor_fps} к/с" if camera.sensor_fps else "без обмеження")
+    if head in ("профіль", "profile"):
+        from . import starlink
+
+        return starlink.command(camera.link_profile, words[1:])
     if head in ("сценарій", "scenario"):
         from . import scenarios
 
