@@ -7,6 +7,7 @@ import pytest
 
 import flight_recorder
 import push_video as pv
+import rtp_relay
 from test_connections import FakeRelay, push_runtime  # noqa: F401
 
 REAL_PORTS = True
@@ -81,6 +82,31 @@ def test_a_held_port_is_told_once_a_flight(push_runtime, monkeypatch, journal): 
     with _hold("0.0.0.0", port):
         rt.push_url_for({"id": "c1"})
     assert len(journal) == 3, "held again after it was free"
+
+
+def test_only_camera_2s_port_held_does_not_blame_the_video(push_runtime, monkeypatch, journal):  # noqa: F811
+    _quiet_base(monkeypatch)
+    port = _static(push_runtime)
+    with _hold("0.0.0.0", port + 1):
+        push_runtime.push_url_for({"id": "c1"})
+    assert len(journal) == 1 and "камери 2" in journal[0][1] and str(port + 1) in journal[0][1]
+
+
+def test_the_stations_own_receivers_are_not_another_program(push_runtime, monkeypatch, journal):  # noqa: F811
+    """Opened again: the relay of before and the pre-flight listener hold the port until a moment before."""
+    rt = push_runtime
+    _quiet_base(monkeypatch)
+    rt._listen = True
+    _static(rt, rtp_relay.RtpRelay)
+    rt._sync_listeners()
+    assert rt._sockets, "the pre-flight listener stands on the port"
+    try:
+        for _ in range(3):
+            rt.push_url_for({"id": "c1"})
+            assert rt.relay_for("c1").alive()
+        assert journal == []
+    finally:
+        rt._stop_relays()
 
 
 def test_a_relay_that_does_not_start_is_told(push_runtime, monkeypatch, journal):  # noqa: F811

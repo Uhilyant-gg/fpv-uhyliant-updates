@@ -117,15 +117,18 @@ def is_public_ipv4(value: str) -> bool:
 
 
 def video_port_free(port: int) -> bool:
-    """Nobody on this PC holds this UDP port or the next one (camera 2's), over IPv4 or IPv6.
+    """A camera can have this port and the next one (its camera 2's)."""
+    return port_free(port) and port_free(port + 1)
+
+
+def port_free(port: int) -> bool:
+    """Nobody on this PC holds this UDP port, over IPv4 or IPv6.
 
     The relay's own bind cannot tell: Windows lets a plain bind of «::» pass beside another program's 0.0.0.0 or
     127.0.0.1, and that program then gets the packets. Asked exclusively it refuses in each of those cases."""
     try:
-        for each in (port, port + 1):
-            with _dual_stack(each):
-                pass
-        return True
+        with _dual_stack(port):
+            return True
     except (OSError, OverflowError):
         return False
 

@@ -60,7 +60,7 @@ def _the_video_port_is_free(request, monkeypatch):
     import push_video
 
     if not getattr(request.module, "REAL_PORTS", False):
-        monkeypatch.setattr(push_video, "video_port_free", lambda port: True, raising=False)
+        monkeypatch.setattr(push_video, "port_free", lambda port: True)
 
 
 @pytest.fixture(autouse=True, scope="session")

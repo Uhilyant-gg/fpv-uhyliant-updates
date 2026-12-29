@@ -1206,7 +1206,7 @@ class ConnectionsRuntime(QObject):
             relay = self._relays.pop(device_id, None)
             if relay is not None:
                 relay.stop()
-            held = not pv.video_port_free(port)  # asked while the station itself has let it go
+            held = [p for p in (port, port + 1) if not pv.port_free(p)]  # asked while the station itself has let it go
             forward = pv.free_loopback_port()
             relay = self._relay_factory(port, forward, codec=addresses.get("pushCodec", "h265")) if forward else None
             if relay is not None and hasattr(relay, "senders"):
@@ -1227,18 +1227,20 @@ class ConnectionsRuntime(QObject):
         return path.as_uri()
 
     def _tell_video_port(self, device_id, port, held, relayed):
-        """The flight's journal: the video's port is another program's, or the relay did not start. Once a flight until
-        it is right again: the video is opened anew every second or two while there is no picture."""
-        if held:
-            text = f"Порт відео {port} або {port + 1} зайняла інша програма на цьому ПК: відео може не дійти до станції"
+        """The flight's journal: at the opening of the video its port was another program's, or the relay did not start.
+        The same is told once a flight, however often the video is opened. A port taken later is not seen here."""
+        if port in held:
+            text = f"Порт відео {port} зайняла інша програма на цьому ПК: відео може не дійти до станції"
         elif not relayed:
             text = f"Відео з порту {port} йде без перевірки: втрати не рахуються, зіпсовані кадри не ховаються"
+        elif held:
+            text = f"Порт камери 2 {port + 1} зайняла інша програма на цьому ПК: її картинка може не дійти до станції"
         else:
             text = ""
         if text and self._port_told.get(device_id) != text:
             import flight_recorder
 
-            flight_recorder.event("video-port", text, port=port, held=held, relay=relayed)
+            flight_recorder.event("video-port", text, port=port, held=bool(held), relay=relayed)
         self._port_told[device_id] = text
 
     # --- «Адреса станції» by itself (station_reach) -------------------------------------
