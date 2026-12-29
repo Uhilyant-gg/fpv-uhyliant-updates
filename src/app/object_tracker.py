@@ -166,6 +166,7 @@ CLICK_ON = 0.9  # this part of the object's own place changed against the pictur
 CLICK_SLOW = 0.5  # … or this part, of a slow one (Strangers.before)
 CLICK_THING = 4.0  # … and that place did not stand out of the ground around it before (this many `level`s): a thing
 # that stood there and a passer now over it look the same at the click — the thing that stood is the one clicked
+CLICK_LONG = 12  # … a way seen this many frames with its middle on the mark: half of the place new is enough
 CLICK_RING = (5, 8, 11, 14)  # … nor of the ground's own places these far around it (working px) …
 CLICK_GROUND = 1.5  # … than this many times what nine in ten of those do
 CLICK_NEAR = 0.5  # … and the moving thing's middle is within the object's own half size of the click (a slow one's:
@@ -674,7 +675,12 @@ class Strangers:
             # at a place where nothing stood — is the clicked thing's all the same
             for way in self.ways:
                 d = math.hypot(way.x - mark[0], way.y - mark[1])
-                seen = came >= CLICK_ON if way.missed == 0 else way.missed <= FAR_MISS and way.hits >= FAR_HITS
+                if way.missed == 0:
+                    # (… or half of it, by a way seen for long: a shaking camera lays the pictures a part of a pixel
+                    # aside, and the thing's rim is then not «new»)
+                    seen = came >= CLICK_ON or (came >= CLICK_SLOW and way.hits >= CLICK_LONG)
+                else:
+                    seen = way.missed <= FAR_MISS and way.hits >= FAR_HITS
                 if seen and d <= near and (mine is None or d < mine[0]):
                     mine = (d, way)
         if mine is not None:
@@ -741,6 +747,15 @@ class Strangers:
         d = np.hypot(xs + x + 0.5 - place[0], ys + y + 0.5 - place[1])
         inside, around = box[d <= r], box[(d > r + 1.0) & (d <= r + 3.0)]
         return float(np.abs(inside - np.median(around)).mean())
+
+    def mine(self, x, y, far):
+        """The object's own way, seen just now, is within `far` of (x, y), working px of the picture: the wide look
+        itself sees the clicked thing there."""
+        x, y = x - self.gx, y - self.gy
+        return any(
+            way.own and way.missed <= FAR_MISS and math.hypot(way.x - x, way.y - y) <= far + way.size
+            for way in self.ways
+        )
 
     def goes(self, x, y, far):
         """A motion of the object's own (begun at it) that is a thing going over the ground — seen FAR_HITS frames,
@@ -1823,7 +1838,20 @@ class TargetTracker:
         Too few of them (the video's first second, a pause, another camera or frame size): no judge until enough have
         come — the mark goes by the object's look alone meanwhile, as with no judge at all. `moved`: how the picture
         around the object moved since the last frame (working px), None when not known."""
-        self._warm_up(gray, moved, self._mark(gray))
+        obj = self.obj
+        mark = self._mark(gray)
+        if mark is None and self._own:
+            # the wide look saw the object's own way under its look a frame ago, and lost its ground in this one (a
+            # frame without the ground's motion): the object is where its look is, no guess — the last frames kept
+            # are watched anew from there (waiting for the ground tracker's word, a small quick thing is far away
+            # before the judge works again, and its motion is then a stranger's)
+            mark = (obj.pos[0] / obj.k, obj.pos[1] / obj.k)
+        self._warm_up(gray, moved, mark)
+        self._own = bool(
+            obj.judges
+            and obj.pos is not None
+            and obj.strangers.mine(obj.pos[0] / obj.k, obj.pos[1] / obj.k, max(1.0, 0.5 * obj.size * obj.scale))
+        )
         # (the two frames the wide look is shown them in, the judge's own pictures go on from the click: it says
         # nothing yet, but what it then says is what it would have said watching all at the click)
         self.obj.learns = self._warm is not None
@@ -1908,7 +1936,7 @@ class TargetTracker:
             self._aim = None
             try:
                 started = self.obj.start(img, fx, fy, self.ground.size * w, k)
-                self._warm, self._wait = None, 0
+                self._warm, self._wait, self._own = None, 0, False
                 self._judge(gray, None)
             except Exception as exc:  # noqa: BLE001 - the object's look only adds to the ground tracker
                 started = False

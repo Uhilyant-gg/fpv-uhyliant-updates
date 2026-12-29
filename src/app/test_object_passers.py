@@ -6,29 +6,34 @@ import numpy as np
 import pytest
 
 import object_tracker as ot
-from test_object_tracker import H, W, _drive, _full, _ground, _small
+from test_object_tracker import HISTORY, H, W, _drive, _full, _ground, _small
 
 
-def _passed_over(size, passer, tone, speed, steps=200, start=70, leaves=None, pan=0.0):
+def _passed_over(size, passer, tone, speed, steps=200, start=70, leaves=None, pan=0.0, history=HISTORY):
     """A clicked thing STANDS and another one (`passer` px, brightness `tone`, `speed` px a frame) passes right over
     it, over it at frame `start`; from frame `leaves` on the clicked one drives off; the camera pans `pan` px a
-    frame. The tracker and the mark's error against the clicked thing, working px, every frame."""
+    frame. The tracker and the mark's error against the clicked thing, working px, every frame. `history`: the frames
+    the station saw before the click (the same scene, earlier); 0: a click in the video's first moment."""
     ground = _ground(seed=3)
-    rng = np.random.default_rng(4)
-    empty = _full(ground, 600.0, 600.0)
-    tracker = ot.TargetTracker()
-    tracker.aim((W / 2 + 6) / W, (H / 2 - 4) / H)
-    errors = []
-    for i in range(steps):
+    rng, earlier = np.random.default_rng(4), np.random.default_rng(5)
+    still = _full(ground, 600.0, 600.0)
+
+    def frame(i, noise):
         x = 606.0 + (0.6 * (i - leaves) if leaves is not None and i > leaves else 0.0)
         cx = 600.0 + pan * i
-        if pan:
-            empty = _full(ground, cx, 600.0)
+        empty = _full(ground, cx, 600.0) if pan else still
         full = _full(ground, cx, 600.0, (x, 596.0, size, 235.0))
         over = _full(ground, cx, 600.0, (606.0 + speed * (i - start), 596.0, passer, tone))
-        full = np.where(over != empty, over, full) + rng.normal(0, 1.5, empty.shape)
-        full = np.clip(full, 0, 255).astype(np.float32)
-        pos = tracker.update(_small(full), full)
+        full = np.where(over != empty, over, full) + noise.normal(0, 1.5, empty.shape)
+        return x, cx, np.clip(full, 0, 255).astype(np.float32)
+
+    tracker = ot.TargetTracker()
+    tracker.aim((W / 2 + 6) / W, (H / 2 - 4) / H)
+    before = [_small(frame(i, earlier)[2]) for i in range(-history, 0)]
+    errors = []
+    for i in range(steps):
+        x, cx, full = frame(i, rng)
+        pos = tracker.update(_small(full), full, before if i == 0 else None)
         errors.append(float(np.hypot(pos[0] * W - (x - cx + W / 2), pos[1] * H - (H / 2 - 4))))
     return tracker, errors
 
@@ -97,6 +102,20 @@ def test_a_passer_never_takes_a_mark_that_holds_without_the_judge_of_motion(case
     assert errors[-1] <= without[-1] + 1.0, (case, errors[-1], without[-1])
 
 
+@pytest.mark.parametrize("case", CROSSINGS[::4] + (OVER_THE_CLICK,))
+def test_a_click_with_no_frames_before_it_gives_no_mark_away_either(case, monkeypatch):
+    # the video's first moment, or right after a pause: nobody saw who came to the click's place. The judge of motion
+    # is silent then until the wide look has seen enough frames (ot.WATCHED) — the mark goes by the look alone
+    # meanwhile, so a passer takes nothing the look alone keeps
+    size, passer, tone, speed, start, pan = case
+    tracker, errors = _passed_over(size, passer, tone, speed, steps=start + 70, start=start, pan=pan, history=0)
+    monkeypatch.setattr(ot, "MOVES", 0.0)
+    alone, without = _passed_over(size, passer, tone, speed, steps=start + 70, start=start, pan=pan, history=0)
+    if without[-1] <= HELD and not alone.lost:
+        assert errors[-1] <= HELD and not tracker.lost, (case, errors[-1], without[-1])
+    assert errors[-1] <= without[-1] + 1.0, (case, errors[-1], without[-1])
+
+
 def test_a_changed_place_alone_would_take_the_passer_for_the_object(monkeypatch):
     # the proof as it was before the reviews: «the place of the click changed, so the object left it»
     def changed(self, *args):
@@ -137,17 +156,19 @@ def test_a_thing_that_drives_off_after_another_passed_over_it_is_followed():
 # THE WIDE LOOK (Strangers): what moves far from the object is seen long before it comes near, each on a way of its own.
 
 
-def _two(steps, other, size=3.0, speed=(0.3, 0.12), shake=0.0, person=False):
+def _two(steps, other, size=3.0, speed=(0.3, 0.12), shake=0.0, person=False, history=HISTORY):
     """The clicked thing drives, `other(i)` → another thing (x, y from the clicked one's start, size, tone) or None;
     the camera shakes by `shake` working px a frame. → (tracker, errors, the frames a stranger was known in, how
-    far the other was from the clicked one when it first was)."""
+    far the other was from the clicked one when it first was). `history`: the frames the station saw before the click
+    (the same scene, earlier); 0: a click in the video's first moment."""
     ground = _ground(seed=3)
-    rng = np.random.default_rng(4)
+    noise, earlier = np.random.default_rng(4), np.random.default_rng(5)
     tracker = ot.TargetTracker()
     tx, ty = 606.0, 596.0
     tracker.aim((tx - 600.0 + W / 2) / W, (ty - 600.0 + H / 2) / H)
-    errors, known, first = [], [], None
-    for i in range(steps + 1):
+    errors, known, first, before = [], [], None, []
+    for i in range(-history, steps + 1):
+        rng = earlier if i < 0 else noise
         cx, cy = 600.0 + shake * rng.uniform(-1, 1), 600.0 + shake * rng.uniform(-1, 1)
         x, y = tx + speed[0] * i, ty + speed[1] * i
         things = [(x, y, size, 235.0)]
@@ -158,9 +179,14 @@ def _two(steps, other, size=3.0, speed=(0.3, 0.12), shake=0.0, person=False):
         if there is not None:
             things.insert(0, (tx + there[0], ty + there[1], there[2], there[3]))
         full = _full(ground, cx, cy, things, 1.5, rng)
-        pos = tracker.update(_small(full), full)
+        if i < 0:
+            before.append(_small(full))
+            continue
+        pos = tracker.update(_small(full), full, before if i == 0 else None)
         errors.append(float(np.hypot(pos[0] * W - (x - cx + W / 2), pos[1] * H - (y - cy + H / 2))))
-        if any(way.stranger for way in tracker.obj.strangers.ways):
+        # (while the frames from before the click are shown to the wide look nobody is the object yet: the click's
+        # own frame, the last of them, tells who is — and only then the judge listens to the wide look)
+        if tracker.obj.judges and any(way.stranger for way in tracker.obj.strangers.ways):
             known.append(i)
             if first is None and there is not None:
                 first = float(np.hypot(tx + there[0] - x, ty + there[1] - y))

@@ -651,8 +651,9 @@ class LowLatencyPlayer(QObject):
         if decoder != self._decoder:
             self._decoder = decoder
             self.decoderChanged.emit()
-        if self._get_tracked():  # the zone follows the ground in the big view (zone_tracker, its own thread)
-            zone_tracker.offer(frame, self)
+        # The zone follows the ground in the big view (zone_tracker, its own thread). Every player's last moments are
+        # kept there, each one's apart, followed or not: a click reads what moved around it just before.
+        zone_tracker.offer(frame, self, self._get_tracked())
         qt_frame = frame_to_qt(frame)
         if qt_frame is None:
             return False

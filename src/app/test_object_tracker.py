@@ -90,21 +90,49 @@ def _small(full):
     return full.reshape(h // K, K, w // K, K).mean((1, 3))
 
 
-def _drive(steps, size=3.0, speed=(0.6, 0.25), pan=(0.0, 0.0), hidden=(), tracker=None, noise=1.5, ground=None):
-    """A thing drives over the ground while the camera pans: the tracker's error against the thing, working px."""
+HISTORY = 30  # frames the station has seen before a click: the video runs for a while before anybody clicks on it
+
+
+def _drive(
+    steps,
+    size=3.0,
+    speed=(0.6, 0.25),
+    pan=(0.0, 0.0),
+    hidden=(),
+    tracker=None,
+    noise=1.5,
+    ground=None,
+    history=HISTORY,
+):
+    """A thing drives over the ground while the camera pans: the tracker's error against the thing, working px.
+    `history`: the frames the station saw before the click (the thing drove and the camera panned then too); 0: a click
+    in the video's first moment, or right after a pause."""
     ground = _ground(seed=3) if ground is None else ground
-    rng = np.random.default_rng(4)
+    rng, earlier = np.random.default_rng(4), np.random.default_rng(5)
     tracker = tracker or ot.TargetTracker()
     cx, cy = 600.0, 600.0
     tx, ty = cx + 6.0, cy - 4.0
     tracker.aim((tx - cx + W / 2) / W, (ty - cy + H / 2) / H)
+    before = [
+        _small(
+            _full(
+                ground,
+                600.0 + pan[0] * i,
+                600.0 + pan[1] * i,
+                (tx + speed[0] * i, ty + speed[1] * i, size, 235.0),
+                noise,
+                earlier,
+            )
+        )
+        for i in range(-history, 0)
+    ]
     errors, lost = [], []
     for i in range(steps + 1):
         cx, cy = 600.0 + pan[0] * i, 600.0 + pan[1] * i
         x, y = tx + speed[0] * i, ty + speed[1] * i
         seen = not any(a <= i < b for a, b in hidden)
         full = _full(ground, cx, cy, (x, y, size, 235.0) if seen else None, noise, rng)
-        pos = tracker.update(_small(full), full)
+        pos = tracker.update(_small(full), full, before if i == 0 else None)
         errors.append(float(np.hypot(pos[0] * W - (x - cx + W / 2), pos[1] * H - (y - cy + H / 2))))
         lost.append(bool(tracker.lost))
     return tracker, errors, lost
@@ -263,7 +291,7 @@ def test_still_ground_shows_no_motion_and_a_thing_driving_over_it_does():
 class _GroundOnly(zt.ZoneTracker):
     """The ground tracker with TargetTracker's face (update takes the luma too)."""
 
-    def update(self, frame, luma=None):
+    def update(self, frame, luma=None, before=None):
         return super().update(frame)
 
 
@@ -290,23 +318,17 @@ def test_a_look_alike_beside_a_standing_thing_never_takes_the_mark():
         assert abs(pos[0] * W - (W / 2 + 6)) < 1.5 and abs(pos[1] * H - (H / 2 - 4)) < 1.5, (hidden, twin, pos)
 
 
-# KNOWN WEAKNESS (xfail, strict): the thing here is 2 working px. After the size changed the judge's pictures begin
-# anew and it follows the thing's motion again (before, it was dead for the rest of the click, and the look alone held
-# this mark). Where so small a thing's motion is strongest hops a px or two from frame to frame; on the frame the first
-# picture is renewed a false strongest place 3 px ahead takes the mark, the hop is taken for speed, the mark goes on as
-# it moved and its look is found «where it cannot have got to»: 16 px off at frame 199 (frames 85, 139, 145 hold).
-# Two cures tried, none clean (see docs/notes/video-target.md).
-@pytest.mark.xfail(strict=True, reason="a 2-px thing carried by its motion: a false strongest place takes the mark")
 def test_the_frames_own_size_changing_keeps_the_object():
     # another preset in flight (or a frame without its luma): the object's place and motion are in the frame's pixels
     ground = _ground(seed=3)
     tracker = ot.TargetTracker()
     tracker.aim((W / 2 + 6) / W, (H / 2 - 4) / H)
+    before = [_small(_full(ground, 600.0, 600.0, (606.0 + 0.5 * i, 596.0 + 0.2 * i, 5.0, 235.0))) for i in range(-HISTORY, 0)]
     for i in range(200):
         x, y = 606.0 + 0.5 * i, 596.0 + 0.2 * i
         full = _full(ground, 600.0, 600.0, (x, y, 5.0, 235.0))
         luma = full if i < 80 else full.reshape(H, 2, W, 2).mean((1, 3)) if i < 140 else None
-        pos = tracker.update(_small(full), luma)
+        pos = tracker.update(_small(full), luma, before if i == 0 else None)
         if i in (79, 85, 139, 145, 199):
             assert tracker.moving and not tracker.lost, i
             assert abs(pos[0] * W - (x - 600 + W / 2)) < 2.5 and abs(pos[1] * H - (y - 600 + H / 2)) < 2.5, (i, pos)
@@ -367,16 +389,16 @@ class _BlindOnce(ot.TargetTracker):
         super().__init__()
         self.at, self.blind_ground, self.count = at, ground, 0
 
-    def update(self, frame, luma=None):
+    def update(self, frame, luma=None, before=None):
         self.count += 1
         if self.count != self.at:
-            return super().update(frame, luma)
+            return super().update(frame, luma, before)
         if not self.blind_ground:
-            return super().update(frame, None)
+            return super().update(frame, None, before)
         real = self.obj.update
         self.obj.update = lambda img, moved=None, ground=None, work=None: real(img, None, ground, work)
         try:
-            return super().update(frame, luma)
+            return super().update(frame, luma, before)
         finally:
             self.obj.update = real
 
@@ -401,6 +423,35 @@ def test_what_moves_is_told_again_after_a_frame_without_it(at, ground, size):
     # (the mark is carried where its motion is strongest: within its body, not to the pixel of its middle)
     assert max(errors[60:]) < 0.5 * size + 0.5, max(errors[60:])
     assert tracker.obj.left, "it was seen to leave its place after that frame too"
+
+
+class _Judged(ot.TargetTracker):
+    """Notes in which frames (0: the click's own) the judge of motion worked."""
+
+    def __init__(self):
+        super().__init__()
+        self.judged = []
+
+    def update(self, frame, luma=None, before=None):
+        pos = super().update(frame, luma, before)
+        self.judged.append(self.obj.judges)
+        return pos
+
+
+def test_with_the_frames_before_the_click_the_judge_of_motion_works_at_once():
+    tracker, errors, _ = _drive(120, tracker=_Judged())
+    assert all(tracker.judged[3:]), tracker.judged.index(False, 3)
+    assert tracker.moving and tracker.obj.left and max(errors[60:]) < 2.0, max(errors[60:])
+
+
+def test_a_click_with_no_frames_before_it_has_no_judge_of_motion_until_enough_were_seen():
+    # the video's first moment, or right after a pause (zone_tracker.Before forgets what came before one): a judge
+    # that has not seen who came to the click's place would take a passer's motion for the clicked thing's own. It
+    # is silent for ot.WATCHED frames (0.8 s) — the look alone holds the mark meanwhile — and works after them
+    tracker, errors, _ = _drive(120, tracker=_Judged(), history=0)
+    assert not any(tracker.judged[: ot.WATCHED - 1]), tracker.judged.index(True)
+    assert all(tracker.judged[ot.WATCHED + 4 :]), tracker.judged
+    assert tracker.moving and tracker.obj.left and max(errors[60:]) < 2.0, max(errors[60:])
 
 
 def test_what_moves_is_told_again_after_it_was_lost_and_found():

@@ -657,25 +657,56 @@ def test_lost_target_is_found_again_bigger_and_turned():
 
 def test_frames_before_a_click_are_one_pictures_history_only():
     # what the station saw before the click is read at the click (who moved around it). It must be THIS picture's
-    # last moments: after a pause, another frame size or source, or time going back, the older frames are not
+    # last moments: after a pause, time going back or jumping, or a working picture of another shape, the older
+    # frames are not
     b = zt.Before(keep=5)
     frames = [np.full((4, 6), i, dtype=np.float32) for i in range(12)]
     for i, f in enumerate(frames[:8]):
-        b.add(f, (1280, 720), i * 0.033, i * 33_000)
+        b.add(f, i * 0.033, i * 33_000)
     assert [int(f[0, 0]) for f in b.until(frames[7])] == [3, 4, 5, 6], "the last ones, the oldest first, not itself"
     assert b.until(frames[0]) == [] and b.until(np.zeros((4, 6), dtype=np.float32)) == []
-    b.add(frames[8], (1280, 720), 7 * 0.033 + zt.BEFORE_GAP_S + 0.1, 8 * 33_000)  # the video stood for a while
+    b.add(frames[8], 7 * 0.033 + zt.BEFORE_GAP_S + 0.1, 8 * 33_000)  # the video stood for a while
     assert len(b) == 1 and b.until(frames[8]) == []
-    b.add(frames[9], (1920, 1080), 1.0, 9 * 33_000)  # another frame size (another preset)
+    b.add(frames[9], 1.0, 9 * 33_000)
+    assert len(b) == 2
+    b.add(frames[10], 1.03, 5 * 33_000)  # the frames' own time went back (another stream)
     assert len(b) == 1
-    b.add(frames[10], (1920, 1080), 1.03, 5 * 33_000)  # the frames' own time went back (another stream)
+    b.add(frames[11], 1.06, 5 * 33_000 + int(1e6))  # … or jumped ahead
     assert len(b) == 1
-    b.add(frames[11], (1920, 1080), 1.06, 5 * 33_000 + int(1e6))  # … or jumped ahead
-    assert len(b) == 1
-    b.add(np.zeros((8, 6), dtype=np.float32), (1920, 1080), 1.09, 5 * 33_000 + int(1e6) + 33_000)
-    assert len(b) == 1, "a working picture of another shape"
+    b.add(np.zeros((8, 6), dtype=np.float32), 1.09, 5 * 33_000 + int(1e6) + 33_000)
+    assert len(b) == 1, "a working picture of another shape (another aspect)"
+    b.add(np.zeros((8, 6), dtype=np.float32), 1.0, 5 * 33_000 + int(1e6) + 66_000)
+    assert len(b) == 1, "the clock went back"
     b.clear()
     assert len(b) == 0
+
+
+def test_every_source_has_its_own_history_and_a_silent_one_is_forgotten():
+    # two cameras on the screen: each one's last moments are kept apart, whichever is followed; the one that stopped
+    # giving frames is dropped (its history would not be the picture's last moments any more)
+    h = zt.Histories(keep=5)
+
+    class Player:
+        pass
+
+    one, other = Player(), Player()
+    a = [np.full((4, 6), i, dtype=np.float32) for i in range(6)]
+    b = [np.full((4, 6), 100 + i, dtype=np.float32) for i in range(6)]
+    for i in range(4):
+        h.add(one, a[i], i * 0.033, i * 33_000)
+        h.add(other, b[i], i * 0.033 + 0.01, 9_000_000 + i * 40_000)
+    assert [int(f[0, 0]) for f in h.until(a[3])] == [0, 1, 2]
+    assert [int(f[0, 0]) for f in h.until(b[3])] == [100, 101, 102], "the other camera's own, untouched by the first"
+    assert [int(f[0, 0]) for f in h.of(other)] == [100, 101, 102, 103] and h.of(object()) == []
+    h.add(one, a[4], 0.2 + zt.BEFORE_GAP_S, 4 * 33_000)  # the first one stood, the other gave nothing meanwhile
+    assert len(h) == 1 and h.until(b[3]) == [] and h.until(a[4]) == []
+    del one  # a player that is gone is not held by its history
+    import gc
+
+    gc.collect()
+    assert h._rings and all(ref() is None for ref, _ in h._rings.values())
+    h.add("a name", a[5], 5.0, None)  # (what cannot be held weakly is held as it is)
+    assert h.of("a name") and len(h) == 1
 
 
 def test_the_first_frame_after_a_click_gets_the_frames_before_it(qapp, monkeypatch):
@@ -711,7 +742,8 @@ def test_the_first_frame_after_a_click_gets_the_frames_before_it(qapp, monkeypat
 
 def test_another_sources_frames_are_not_this_pictures_history(qapp, monkeypatch):
     # two cameras can give frames of the same size: after the big view changed to the other one, what the first one
-    # showed before the click is not what stood around the click's place
+    # showed before the click is not what stood around the click's place — and the first one's own last moments are
+    # still there when the pilot goes back to it (each camera on the screen keeps its own, followed or not)
     runtime = zt.ZoneTrackerRuntime()
     ground = _ground()
     got = []
@@ -724,14 +756,53 @@ def test_another_sources_frames_are_not_this_pictures_history(qapp, monkeypatch)
     monkeypatch.setattr(runtime._tracker, "update", update)
     one, other = object(), object()
     try:
-        views = [_view(ground, 600 + i, 600) for i in range(8)]
+        views = [_view(ground, 600 + i, 600) for i in range(12)]
+        far = [_view(ground, 300 + i, 900) for i in range(12)]
         for i, view in enumerate(views[:5]):
             runtime.offer_gray(view, i * 33_000, source=one)
-        runtime.offer_gray(views[5], 5 * 33_000, source=other)
-        runtime.offer_gray(views[6], 6 * 33_000, source=other)
+            runtime.offer_gray(far[i], 7_000_000 + i * 33_000, source=other, tracked=False)
         runtime.set_active(True, 0.5, 0.5)
-        runtime.offer_gray(views[7], 7 * 33_000, source=other)
+        runtime.offer_gray(far[5], 7_000_000 + 5 * 33_000, source=other, tracked=False)
+        time.sleep(0.05)
+        qapp.processEvents()
+        assert not got, "a camera that is not the followed one is never followed"
+        runtime.offer_gray(views[5], 5 * 33_000, source=one, tracked=False)  # the big view is the other camera now
+        runtime.offer_gray(far[6], 7_000_000 + 6 * 33_000, source=other)
         _wait(qapp, lambda: len(got) == 1)
-        assert len(got[0]) == 2 and all((a == b).all() for a, b in zip(got[0], views[5:7])), "only its own frames"
+        assert len(got[0]) == 6 and all((a == b).all() for a, b in zip(got[0], far[:6])), "only its own frames"
+        runtime.set_active(False)
+        runtime.offer_gray(far[7], 7_000_000 + 7 * 33_000, source=other, tracked=False)  # … and back to the first
+        runtime.set_active(True, 0.5, 0.5)
+        runtime.offer_gray(views[6], 6 * 33_000, source=one)
+        _wait(qapp, lambda: len(got) == 2)
+        assert len(got[1]) == 6 and all((a == b).all() for a, b in zip(got[1], views[:6])), "its own were kept"
+    finally:
+        runtime.shutdown()
+
+
+def test_another_frame_size_keeps_the_history(qapp, monkeypatch):
+    # another preset («Авто» changes it in flight): the frame's own size changes, the working picture is the same
+    # WORK_WIDTH wide — what the station saw before the change is still this picture's last moments
+    runtime = zt.ZoneTrackerRuntime()
+    ground = _ground()
+    got = []
+    real = runtime._tracker.update
+
+    def update(frame, luma=None, before=None):
+        got.append(before)
+        return real(frame, luma, before)
+
+    monkeypatch.setattr(runtime._tracker, "update", update)
+    big, small = np.zeros((4 * H, 4 * W), dtype=np.uint8), np.zeros((2 * H, 2 * W), dtype=np.uint8)
+    try:
+        views = [_view(ground, 600 + i, 600) for i in range(8)]
+        for i, view in enumerate(views[:5]):
+            runtime.offer_gray(view, i * 33_000, luma=big)
+        runtime.offer_gray(views[5], 5 * 33_000, luma=small)
+        runtime.offer_gray(views[6], 6 * 33_000, luma=small)
+        runtime.set_active(True, 0.5, 0.5)
+        runtime.offer_gray(views[7], 7 * 33_000, luma=small)
+        _wait(qapp, lambda: len(got) == 1)
+        assert len(got[0]) == 7 and all((a == b).all() for a, b in zip(got[0], views[:7]))
     finally:
         runtime.shutdown()

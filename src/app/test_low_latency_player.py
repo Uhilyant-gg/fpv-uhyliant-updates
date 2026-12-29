@@ -379,6 +379,20 @@ def test_the_big_view_feeds_the_station_tracker(app):
     assert other.tracked is True and other.primary is False
 
 
+def test_every_player_gives_its_frames_for_the_last_moments_before_a_click(app, monkeypatch):
+    """«Супровід об'єкта» reads what moved around the click in the moments BEFORE it: every player on the screen gives
+    its frames (zone_tracker keeps each one's apart), the followed one says so — only its frames are followed."""
+    got = []
+    monkeypatch.setattr(llp.zone_tracker, "offer", lambda frame, source=None, tracked=True: got.append((source, tracked)))
+    monkeypatch.setattr(llp, "frame_to_qt", lambda frame: None)
+    player, other = llp.LowLatencyPlayer(), llp.LowLatencyPlayer()
+    player.primary = True
+    frame = av.VideoFrame(64, 48, "yuv420p")
+    player._put(player._generation, frame)
+    other._put(other._generation, frame)
+    assert got == [(player, True), (other, False)]
+
+
 def test_the_frame_going_on_the_screen_tells_the_tracker_which_it_is(app, monkeypatch):
     """Owner 2026-12-17 «картинка в області зуму ривчата»: the zoom window takes the target's place of the very frame
     going on the screen (zone_tracker.displayed), told just before the frame goes into the video output; a player

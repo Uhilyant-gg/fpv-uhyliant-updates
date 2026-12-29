@@ -30,6 +30,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+import weakref
 from collections import OrderedDict
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
@@ -862,8 +863,10 @@ class Places:
 class Before:
     """The working frames of the last moments of one video, the newest last: what the station saw BEFORE the pilot
     clicked (object_tracker: who moved around the click's place is known at the click, not two dozen frames after).
-    It holds only frames that follow each other in the same picture: a frame of another size or source, a pause, time
-    going back — and what was seen before is forgotten, it is not this picture's history."""
+    It holds only frames that follow each other in the same picture: after a pause, time going back or jumping, a
+    working picture of another shape (another aspect) what was seen before is forgotten — it is not this picture's
+    history. The frame's own SIZE is not in it: the working picture is WORK_WIDTH wide whatever the stream's size, so
+    another preset (and «Авто» changing it in flight) leaves the history as it is."""
 
     def __init__(self, keep: int = BEFORE_KEEP):
         self._keep = keep
@@ -871,20 +874,23 @@ class Before:
 
     def clear(self):
         self._frames = []
-        self._key = self._at = self._when = None
+        self._at = self._when = None
 
     def __len__(self):
         return len(self._frames)
 
-    def add(self, gray, key=None, at=None, when=None):
-        """`key`: what must stay the same from frame to frame (the frame's size, its source); `at`: when it came
-        (s, monotonic); `when`: the frame's own time in the video (µs), if it has one."""
-        gap = self._at is not None and at is not None and not 0 <= at - self._at <= BEFORE_GAP_S
+    def stale(self, at) -> bool:
+        """Its last frame came so long before `at` (s, monotonic) that the next one would begin it anew."""
+        return self._at is not None and at is not None and not 0 <= at - self._at <= BEFORE_GAP_S
+
+    def add(self, gray, at=None, when=None):
+        """`at`: when the frame came (s, monotonic); `when`: its own time in the video (µs), if it has one."""
+        gap = self.stale(at)
         if when is not None and self._when is not None and not 0 < when - self._when <= BEFORE_GAP_S * 1e6:
             gap = True
-        if gap or key != self._key or (self._frames and self._frames[-1].shape != gray.shape):
+        if gap or (self._frames and self._frames[-1].shape != gray.shape):
             self._frames = []
-        self._key, self._at, self._when = key, at, when
+        self._at, self._when = at, when
         self._frames.append(gray)
         del self._frames[: -self._keep]
 
@@ -893,6 +899,54 @@ class Before:
         for i in range(len(self._frames) - 1, -1, -1):
             if self._frames[i] is gray:
                 return self._frames[:i]
+        return []
+
+
+class Histories:
+    """A Before for every source of frames (a player: the main camera, «Камера 2»): each one's own last moments, kept
+    while its frames go to the screen whether or not anything is followed on it. Changing the camera that is followed
+    does not touch the other one's; a source that gave no frame for BEFORE_GAP_S is forgotten (its history would
+    begin anew with its next frame anyway)."""
+
+    def __init__(self, keep: int = BEFORE_KEEP):
+        self._keep = keep
+        self._rings = {}  # id(source) → (the source itself, weakly where it can be; its Before)
+
+    def __len__(self):
+        return len(self._rings)
+
+    def clear(self):
+        self._rings = {}
+
+    def _ring(self, source):
+        got = self._rings.get(id(source))
+        if got is not None and (got[0]() if isinstance(got[0], weakref.ref) else got[0]) is source:
+            return got[1]
+        try:
+            held = None if source is None else weakref.ref(source)
+        except TypeError:
+            held = source
+        ring = Before(self._keep)
+        self._rings[id(source)] = (held, ring)
+        return ring
+
+    def add(self, source, gray, at=None, when=None):
+        self._ring(source).add(gray, at, when)
+        if len(self._rings) > 1:
+            for key in [k for k, (_, ring) in self._rings.items() if k != id(source) and ring.stale(at)]:
+                del self._rings[key]
+
+    def of(self, source):
+        """The frames kept of this source, the oldest first."""
+        got = self._rings.get(id(source))
+        return list(got[1]._frames) if got is not None else []
+
+    def until(self, gray):
+        """Before.until, in the history the frame is in."""
+        for _, ring in self._rings.values():
+            got = ring.until(gray)
+            if got:
+                return got
         return []
 
 
@@ -943,7 +997,8 @@ class ZoneTrackerRuntime(QObject):
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._frame = None  # the newest gray frame waiting for the tracker
-        self._before = Before()  # the last working frames, also while nothing is followed: read at a click
+        # the last working frames of every source, also while nothing is followed: read at a click
+        self._before = Histories()
         self._active = False
         self._aim = None
         self._state = {"x": 0.5, "y": 0.5, "following": False, "lost": False, "outside": False, "size": 0.0}
@@ -981,12 +1036,14 @@ class ZoneTrackerRuntime(QObject):
         self._displayed.connect(self.showFrame)
 
     # --- from the decoder thread -----------------------------------------------------------------------
-    def offer(self, frame, source=None):
-        """A decoded frame of the main video (any thread): followed only while the zone is open; its small gray
-        picture is kept for a moment either way (Before: the click reads what moved around it just before).
-        `source`: whose frame it is (the player) — another one's frames are another picture, never this one's history,
-        whatever their size."""
-        now = self._seen_at = time.monotonic()
+    def offer(self, frame, source=None, tracked=True):
+        """A decoded frame going to the screen (any thread). Its small gray picture is kept for a moment either way
+        (Histories: a click reads what moved around it just before), each source's apart: `source` is whose frame it
+        is (the player). `tracked`: it is the followed camera's — only those are followed, and only while a target
+        is held."""
+        now = time.monotonic()
+        if tracked:
+            self._seen_at = now
         if not AVAILABLE:
             return
         try:
@@ -996,9 +1053,9 @@ class ZoneTrackerRuntime(QObject):
         if gray is None:
             return
         when = int(frame.time * 1_000_000) if frame.time is not None else None  # as the shown QVideoFrame's startTime
-        if not self._active:
+        if not (tracked and self._active):
             with self._lock:
-                self._before.add(gray, (source, frame.width, frame.height), now, when)
+                self._before.add(source, gray, now, when)
             return
         # the frame's own pixels: a small object is followed there (a 9-px person is 2 px of the working picture), and
         # the zoom window is held still on them. Free for the usual formats (the Y plane as it is); another format
@@ -1010,7 +1067,7 @@ class ZoneTrackerRuntime(QObject):
             except Exception:  # noqa: BLE001 - the working picture alone; the zoom window then cuts the video itself
                 luma = None
         with self._lock:
-            self._before.add(gray, (source, frame.width, frame.height), now, when)
+            self._before.add(source, gray, now, when)
             self._frame = (gray, when, luma)
         self._wake.set()
 
@@ -1019,18 +1076,20 @@ class ZoneTrackerRuntime(QObject):
         «Б»: the station leads, the camera's own tracker only where it cannot)."""
         return AVAILABLE and time.monotonic() - self._seen_at < FRAMES_STALE_S
 
-    def offer_gray(self, gray, when=None, luma=None, source=None):
+    def offer_gray(self, gray, when=None, luma=None, source=None, tracked=True):
         """The tests: a gray frame straight in (its time in µs, as the shown frame's startTime; `luma`: the frame's own
-        full-size luma for the zoom window; `source`: whose frame it is, as in offer)."""
-        now = self._seen_at = time.monotonic()
+        full-size luma for the zoom window; `source`, `tracked`: as in offer)."""
+        now = time.monotonic()
+        if tracked:
+            self._seen_at = now
         if not AVAILABLE:
             return
         gray = gray.astype(np.float32)
         with self._lock:
-            self._before.add(gray, (source, None if luma is None else luma.shape), now, when)
-            if self._active:
+            self._before.add(source, gray, now, when)
+            if self._active and tracked:
                 self._frame = (gray, when, luma)
-        if self._active:
+        if self._active and tracked:
             self._wake.set()
 
     # --- the tracker's own thread --------------------------------------------------------------------
@@ -1409,10 +1468,10 @@ def install(runtime: ZoneTrackerRuntime | None):
     _runtime = runtime
 
 
-def offer(frame, source=None):
+def offer(frame, source=None, tracked=True):
     runtime = _runtime
     if runtime is not None:
-        runtime.offer(frame, source)
+        runtime.offer(frame, source, tracked)
 
 
 def displayed(when, frame=None):
