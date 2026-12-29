@@ -291,12 +291,14 @@ class CrashReporter:
         if idle < FREEZE_S or self._frozen:
             return False
         self._frozen = True
-        frames = sys._current_frames()
+        import main_thread_gc  # here: the launcher's checks read this module without Qt
+
         parts = []
-        for tid, frame in frames.items():
+        for tid, stack in main_thread_gc.stacks().items():
             name = next((t.name for t in threading.enumerate() if t.ident == tid), str(tid))
             mark = ' (екран)' if tid == main_thread_id else ''
-            parts.append(f'--- {name}{mark}\n' + ''.join(traceback.format_stack(frame)))
+            lines = [traceback.FrameSummary(*line) for line in stack]
+            parts.append(f'--- {name}{mark}\n' + ''.join(traceback.format_list(lines)))
         self.write('freeze', f'Екран не відповідає {idle:.1f} с.\n' + '\n'.join(parts), {'idleS': round(idle, 1)})
         return True
 

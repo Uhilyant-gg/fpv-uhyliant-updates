@@ -22,11 +22,12 @@ from __future__ import annotations
 
 import gc
 import os
-import sys
 import threading
 import time
 import traceback
 from collections import Counter
+
+import main_thread_gc
 
 STALL_MS = 300  # a stall from this long is named
 # Bench 2.1.44 bug 5 (owner's drone, 2026-12-22, clean LAN): the main video showed 18–24 frames instead of 30 every 3 s,
@@ -49,14 +50,10 @@ PC_EVERY_S = 0.5  # between stalls the PC's figures are read this often: what a 
 OUR_CODE_DEPTH = 6  # frames of the summary line
 
 
-def _frames(frame, depth=STACK_DEPTH):
-    """(file, line, function) of the innermost `depth` frames, outermost first."""
-    out = []
-    while frame is not None and len(out) < depth:
-        code = frame.f_code
-        out.append((os.path.basename(code.co_filename), frame.f_lineno, code.co_name))
-        frame = frame.f_back
-    return tuple(reversed(out))
+def _where(ident, depth=STACK_DEPTH):
+    """(file, line, function) of the innermost `depth` calls of a thread, outermost first; () when it does not run."""
+    stack = main_thread_gc.stacks(ident, depth).get(ident, ())
+    return tuple((os.path.basename(path), line, name) for path, line, name in stack)
 
 
 def _line(stack) -> str:
@@ -139,7 +136,6 @@ class StallWatch:
         main_ident=None,
         on_stall=None,
         clock=time.perf_counter,
-        frames=sys._current_frames,
         thread_cpu=_thread_cpu,
         pc=_pc_load,
         stall_ms=STALL_MS,
@@ -152,7 +148,6 @@ class StallWatch:
         self.main_ident = main_ident if main_ident is not None else threading.main_thread().ident
         self._on_stall = on_stall or (lambda info: None)
         self._clock = clock
-        self._frames = frames
         self._thread_cpu = thread_cpu
         self._pc_load = pc
         self._pc_before = None  # (when, the PC's figures) of the last quiet look
@@ -244,8 +239,7 @@ class StallWatch:
                 }
                 self.gc.longest = (0.0, -1)  # the longest collection from here on
             stall["heldS"] += held
-        frame = self._frames().get(self.main_ident)
-        stack = _frames(frame) if frame is not None else ()
+        stack = _where(self.main_ident)
         stall["samples"][stack] += 1
         stall["looks"] += 1
         if stall["cpu"] is None and now - began >= self._stall_s:

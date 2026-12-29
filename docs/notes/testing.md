@@ -656,6 +656,16 @@ CRASH of rc4 on the second PC (2026-12-28, 15:33, about 32 s after its first sta
   a flight before this says nothing. Repaired.
 - NOT CHECKED: the repaired station on that slow PC itself.
 
+THE STATION COULD STOP FOR GOOD (2026-12-29, found while the hanging tests were studied; never seen in a flight). A Qt object with a child of its own connected
+to its own method (`QTimer(self)`) that ends in a worker while the screen's thread is in `connect`: each waits for the other's lock, all Python stands, the control too.
+- The station's own objects of this shape are guarded or live as long as the station. The hole was the watching threads: the frame of the screen they looked at
+  kept its variables alive, and those ended in the watching thread. Repaired: `main_thread_gc.stacks`, the only way to ask where another thread stands.
+- Windows, Python 3.11.9, the watcher in a tight loop, an object of this shape made again and again: `gui_stall` before 2 of 2 stopped, after 0 of 2;
+  `gui_offload` before 2 of 2, after 0 of 2; no object ended in a worker after. `crash_report` did not stop before either, by luck: it also held its own frame, a cycle
+  that only the screen's collector ends (without its own frame 2 of 2 stopped).
+- With the station's real pace (a look every 50 ms, only while the screen is late) it never stopped in the trial: a rare thing, not measured how rare.
+- A new class of this shape used outside the start of the station fails `test_main_thread_gc.py`; the test says what to do.
+
 The radio package, second part (#1008; F, G and more; `control-fc.md`, «A NEW RADIO»); only simulated. ON THE REAL RADIO, disarmed, no propellers, to check:
 - the radio with USB-VCP not on LUA: «Пульт» says it is connected but not set up yet; set to LUA with the window open = read within about 10 s;
 - the script deleted from the card, the radio as a drive with «Інструкції» open: written by itself; the radio unplugged: the tick stays with the words
