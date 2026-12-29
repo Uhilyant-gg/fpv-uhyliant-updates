@@ -746,6 +746,23 @@ camera: it judges the station and the PC, nothing else.
   runs: a killed station stays its pilot.
 Not possible at home with this trial: a link that stands over 5 s and then gives everything at once; #1021 and J through the tunnel (PC 1's hub is of the installed station).
 
+TRIAL 2.1.54-rc6 (2026-12-29) = main 5c1fad8b + only the firmware pin (Uhiles 2.1.54-rc2, as on the drone, no flashing); run 52516194087; branch trial/2.1.54-rc6 is never
+merged. The full Windows run of that main, 52516149364: green. NOT ON THE DRONE YET: «NEXT TIME» below is still open, and none of the four repairs was seen on a real camera.
+- Without a drone, own empty data, only the DELL touched, PASS: Defender on the build machine and here; four starts, the three timed ones 4.2–4.4 s to the first answer;
+  13 windows open and close by `escape`; theme there and back; closing in the screen setup no longer asks about motors (#1029); closes in 0.8–0.9 s, code 0; no stall report.
+  Seen, not looked into: with empty data and no devices the home page says «Нові паролі камер ще не в копії даних».
+- The four repairs TOGETHER, the station from the SOURCE of the same code (not the built rc6), the virtual camera, the PC busy with another session's tests:
+  - #1041, four rounds: opening 91–117 ms, leaving 106–145 ms, but the FIRST leaving 453 ms (a stop of 480 ms; one time, not looked at why). So leaving was slower than the
+    65–95 ms measured for the repair alone. The double click on «Політ» was not tried.
+  - #1039, PASS: 5600 held by another program: the camera got 5602, the other program 0 packets, the receiver works (its counters go).
+  - #1040, #1044, PASS: «Камера» unfolded, 0–781 and 0–652 px, no step back; standing at the very end for 8 s, the list does not move.
+  - #1037, PASS: a file of 491 pictures in 20.1 s, the longest hole 0.6 s; the main file beside it 606 pictures, 20.2 s.
+    In a 12 s capture the packets came out of their order at 678 places and left the queue in order at all of them.
+- A TRAP OF THE VIRTUAL CAMERA, not a fault of the station: in some starts camera 2 has no file at all, with 25 pictures a second in the window's figures and no word why. The virtual
+  camera makes 25 out of its clip's 30 by leaving out every sixth picture (`Camera._second_outgoing`), and the clip has a key frame every 30: in one phase of six ALL key
+  frames are left out, and a file begins only at one. Measured, its USB taken out and put back 9 times:
+  4 times no key picture came in 5 s and there was no file, 5 times 5 came and there was one. No file = start the station again before looking for a fault; to repair in the virtual camera.
+
 ASK THE NEXT DRONE CHECK, new since rc4 (all in the local network first, then the camera through the tunnel):
 - #1020: the wheel in «Обладнання» with «Камера» unfolded; a link stall over 5 s while recording
   (simulated: those pictures of camera 2 are squeezed into a flash, worse than before; confirmed = repair in 2.1.55). Leftovers: `video-recording.md`.
