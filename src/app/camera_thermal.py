@@ -53,9 +53,6 @@ QUEUE_MAX = 2000  # packets waiting for the recording's disk (≈ 10 s of the th
 APART_S = 5.0  # the camera's clock this far from the station's: it was started again
 LAG_S = 10.0  # how long the least delay is looked for
 GAP_MAX_S = 6 * 3600.0  # a picture's length must fit in 31 bits of CLOCK (6.6 h)
-NEW_STREAM_S = (
-    0.5  # numbers that step back after a silence this long: the camera's stream began again, not a late packet
-)
 ZERO_WAIT_S = 10.0  # the main file's first picture is waited for no longer
 KEY_TYPES = (19, 20, 21)  # IDR_W_RADL, IDR_N_LP, CRA
 VPS = 32
@@ -350,9 +347,8 @@ class ThermalRuntime(QObject):
         self._fps = 0.0
         # Its own losses and unevenness (owner 2026-12-16: each stream's row and chart lines): RTP numbers and times.
         self._order = FecReceiver()  # its packets back in their order for the window and the file (_see)
-        self._ordered_at = None  # when the last packet came to it (the relay's clock)
-        self._ordered_seq = None  # the newest packet's number and its picture's time
-        self._ordered_ts = 0
+        self._ordered_seq = None  # the newest packet's number
+        self._ordered = {}  # the last JUMP_BACK of them: number and hash (_began_again)
         self._seq_last = None  # the newest sequence number seen (16 bits); None = counted afresh from the next one
         self._ssrc = None  # the stream those numbers are of
         self._seq_expected = 0  # packets the numbers say were sent since the last look
@@ -468,7 +464,7 @@ class ThermalRuntime(QObject):
             self._hooked_at = self._clock() if relay is not None else None
             self._last_at = None
             self._seq_last = None  # another way or another drone: the step between their numbers is no loss
-            self._order, self._ordered_at, self._ordered_seq = FecReceiver(), None, None
+            self._order, self._ordered_seq, self._ordered = FecReceiver(), None, {}
             if relay is not None:
                 self._open_output(device)
                 relay.on_thermal = self._see
@@ -578,7 +574,7 @@ class ThermalRuntime(QObject):
             if len(packet) < 12:
                 return None
             ready = []
-            if self._began_again(packet, now):
+            if self._began_again(packet):
                 ready = order.poll(float("inf"))
                 order = self._order = FecReceiver()
             ready += order.feed(packet, now)
@@ -595,19 +591,21 @@ class ThermalRuntime(QObject):
         deadline = order.next_deadline(now)
         return None if deadline is None else max(0.0, deadline - now)
 
-    def _began_again(self, packet: bytes, now: float) -> bool:
+    def _began_again(self, packet: bytes) -> bool:
         """The camera's program starts with the same SSRC and numbers each time: begun again within JUMP_BACK packets, its
-        new ones look late and would all be dropped. A really late packet never comes after such a silence, and its
-        picture's time is the newest one's or a little before it."""
-        seq, ts = int.from_bytes(packet[2:4], "big"), int.from_bytes(packet[4:8], "big")
-        at, last = self._ordered_at, self._ordered_seq
-        self._ordered_at = now
-        back = last is not None and 0x8000 <= (seq - last) & 0xFFFF
-        if back and (seq - last) & 0xFFFF > 0x10000 - JUMP_BACK and now - at < NEW_STREAM_S:
-            if (self._ordered_ts - ts) & 0xFFFFFFFF <= NEW_STREAM_S / CLOCK:
-                return False
-        self._ordered_seq, self._ordered_ts = seq, ts
-        return back  # from farther back FecReceiver itself starts anew, whatever the time
+        new ones look late and would all be dropped, and the old numbers would then go on without a break over a lost key
+        frame. A doubled packet is the same to the last byte; another packet under a number that has come: a new stream."""
+        seq, mark = int.from_bytes(packet[2:4], "big"), hash(packet)
+        newest, known = self._ordered_seq, self._ordered.get(seq % JUMP_BACK)
+        # From farther back FecReceiver itself starts anew.
+        late = newest is not None and (newest - seq) & 0xFFFF < JUMP_BACK
+        again = late and known is not None and known[0] == seq and known[1] != mark
+        if again:
+            self._ordered.clear()
+        if again or not late:
+            self._ordered_seq = seq
+        self._ordered[seq % JUMP_BACK] = (seq, mark)
+        return again
 
     def _count(self, packet: bytes, at: float):
         """Its loss (the RTP numbers' gaps) and jitter (RFC 3550) from one packet, by the main video's rules

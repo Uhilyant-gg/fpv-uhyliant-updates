@@ -447,15 +447,31 @@ def test_a_really_lost_packet_still_leaves_no_broken_picture(tmp_path):
     assert [p.is_keyframe for p in av.muxed].index(True, 21) == 25
 
 
-@pytest.mark.parametrize("silence", [0.1, 3.0])
-def test_the_camera_begun_again_soon_after_its_start_is_not_taken_for_late_packets(tmp_path, silence):
-    rt, _window, rec, av = _ordering(tmp_path)
-    for n, packet in enumerate(_pictures(30, key_every=10)):
+@pytest.mark.parametrize("silence", [0.05, 3.0])
+@pytest.mark.parametrize("old", [3, 13, 30])
+def test_the_camera_begun_again_soon_after_its_start_is_not_taken_for_late_packets(tmp_path, silence, old):
+    rt, window, rec, av = _ordering(tmp_path)
+    for n, packet in enumerate(_pictures(old, key_every=10)):
         rt._see(packet, n * 0.002)
-    for n, packet in enumerate(_pictures(30, key_every=10)):  # the same numbers again
-        rt._see(packet, 90 * 0.002 + silence + n * 0.002)
+    window.got.clear()
+    again = [p[:-1] + b"\x07" for p in _pictures(40, key_every=10)]  # the same numbers and times, another picture
+    for n, packet in enumerate(again):
+        rt._see(packet, old * 3 * 0.002 + silence + n * 0.002)
     rec.stop(wait_s=5)
-    assert len(av.muxed) == 30 + 20, "from its second full frame on: the first one stands at the break itself"
+    assert len(window.got) == len(again)
+    assert len(av.muxed) == old + 30, "from its second full frame on: the first one stands at the break itself"
+    assert av.muxed[old].is_keyframe
+
+
+def test_a_doubled_packet_after_a_silence_is_no_new_stream(tmp_path):
+    rt, _window, rec, av = _ordering(tmp_path)
+    packets = _pictures(40, key_every=20)
+    for n, packet in enumerate(packets):
+        if n == 31:
+            rt._see(packets[29], 0.7)  # a second copy of an older one, first after the stop
+        rt._see(packet, n * 0.002 + (0.7 if n >= 31 else 0.0))
+    rec.stop(wait_s=5)
+    assert len(av.muxed) == 40
 
 
 def test_another_drone_with_the_same_numbers_is_not_taken_for_late_packets(tmp_path):
