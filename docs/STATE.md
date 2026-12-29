@@ -1,4 +1,4 @@
-# Current state (2026-12-28)
+# Current state (2026-12-29)
 
 One page: what is out, what is in work, what waits for whom. Finished things leave it; details are in the notes. Changed by the coordinator
 session and by whoever finishes something named here.
@@ -33,8 +33,8 @@ session and by whoever finishes something named here.
    Also the frame named before the decoder has it (#1024, #1026), the wheel in «Обладнання» and camera 2's file (#1020).
    Step 1 is in main. The trial 2.1.54-rc5 has all of it; without the drone it passed, on the drone about half is done (2026-12-28, no serious fault):
    «RC5 ON THE DRONE» in `testing.md`, with the list of what is left.
-   A night with the virtual camera (next block there): nothing serious; four small faults to repair: camera 2's file against packets out of order, the 0.2–0.4 s stop at
-   opening and leaving a flight, the busy video port, the end of the list in «Обладнання».
+   A night with the virtual camera (next block there): nothing serious; its four small faults are repaired in main (2026-12-29): camera 2's file against packets out of
+   order (#1037), the stop at opening and leaving a flight (#1041), the busy video port (#1039), the end of the list in «Обладнання» (#1040). Not on a real camera yet.
 2. A new trial 2.1.54-rcN on the drone at home. 3. Two PCs, part 1. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
    taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
    8. Starlink on the ground. 9. New «Авто». 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
@@ -50,8 +50,8 @@ Before any flight, all open:
 
 ## Open work and its conditions
 
-- The daily encrypted copy of the cloud (#892) is on since 2026-12-28, with the Worker of 2.1.53; the owner's `try` matched 10 of 10. BEFORE the release of 2.1.54
-  look once that a run by schedule (02:17 UTC, first on 2026-12-29) was green. Not checked: a restore into a real cloud; where the owner keeps the key file.
+- The daily encrypted copy of the cloud (#892) is on since 2026-12-28, with the Worker of 2.1.53; the owner's `try` matched 10 of 10. The first run by
+  schedule was green (2026-12-29, run 52491278840), but GitHub started it at 09:28 UTC instead of 02:17. Not checked: a restore into a real cloud; where the owner keeps the key file.
 - Defender may take the release away too: the programs are not signed, the cloud's guess can change any day. Before publishing scan the release on a PC.
   Blocked again = never got round: the file goes to Microsoft as a false detection, only with the owner's «так». A paid signature: later.
   The installer's new version lines (#1004) are first compiled in the release build.
