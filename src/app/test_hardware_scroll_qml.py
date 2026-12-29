@@ -176,3 +176,56 @@ def test_the_mouse_wheel_is_not_put_back_by_a_refresh():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ok" in result.stdout
+
+
+SHORTER = r"""
+hw.setProperty('height', 500); hw.setProperty('cameraOpen', True)
+import time
+scroll = find('hardwareScroll'); flick = scroll.property('contentItem')
+def spin(seconds):
+    until = time.time() + seconds
+    while time.time() < until: app.processEvents(); time.sleep(0.005)
+def heat(hot):  # a hot camera has one line more
+    emit('cameraFeatures', features={'health': {'videoService': True, 'tempC': 90 if hot else 70, 'cpuBusy': 50}, 'usb': {}}, healthText='чип')
+def refresh(hot):  # the rows are built anew: shorter than the window for a moment, then with the line or without it
+    hw.setProperty('cameraOpen', False); app.processEvents()
+    heat(hot); hw.setProperty('cameraOpen', True); spin(0.6)
+heat(True); spin(0.5)
+long = scroll.property('maxY')
+flick.setProperty('contentY', long); spin(0.3)
+assert abs(scroll.property('keptY') - long) < 1
+refresh(False)
+short = scroll.property('maxY')
+assert long - 60 < short < long - 4, ('the line is the difference', long, short)
+assert abs(flick.property('contentY') - short) < 1, ('left the end', flick.property('contentY'), short)
+refresh(True)
+assert abs(flick.property('contentY') - long) < 1, 'as long as before: his own place'
+# From that end the pilot goes up: the place is his, nothing brings him back down.
+refresh(False)
+flick.setProperty('contentY', short - 60); spin(0.3)
+refresh(True)
+assert abs(flick.property('contentY') - (short - 60)) < 1, flick.property('contentY')
+print('ok')
+"""
+
+
+def test_the_end_stays_the_end_when_a_refresh_leaves_the_list_shorter():
+    """Virtual camera, 2026-12-28: a few px shorter after a refresh, and the window stood about 270 px too high."""
+    script = (
+        base.SCRIPT[: base.SCRIPT.index("bar = load(")]
+        + panel.SCRIPT_TAIL[: panel.SCRIPT_TAIL.index("# The verdict")]
+        + SHORTER
+    )
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", PYTHONIOENCODING="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-"],
+        input=script,
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=90,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout
