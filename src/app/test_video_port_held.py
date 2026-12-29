@@ -1,6 +1,7 @@
 """The video's port held by another program: another one is taken for a new camera, and the journal says it in flight
 (virtual camera, 2026-12-28: the station went on without a word, no loss counters, broken pictures not hidden)."""
 
+import os
 import socket
 
 import pytest
@@ -24,8 +25,9 @@ def _hold(where, port):
 
 
 def _quiet_base(monkeypatch):
-    """Ports nobody uses here, whatever stands on 5600 of this PC."""
-    base = next(p for p in range(23600, 24600, 10) if all(pv.video_port_free(p + n) for n in (0, 2, 4)))
+    """Ports nobody uses here, whatever stands on 5600 of this PC; another run of this file at the same time has its own."""
+    first = 23600 + os.getpid() % 200 * 20
+    base = next(p for p in range(first, first + 1000, 10) if all(pv.video_port_free(p + n) for n in (0, 2, 4)))
     monkeypatch.setattr(pv, "BASE_PORT", base)
     return base
 
