@@ -721,7 +721,7 @@ camera: it judges the station and the PC, nothing else.
 - The wheel in «Обладнання», «Камера» unfolded, PASS: 108 notches over 0–772 px without a step back; the same with the list's height changed on purpose under the wheel.
   FOUND, small: standing at the very END, when a refresh leaves the list a few px shorter, it stays about 270 px higher until the next notch (`HardwarePanel.qml`,
   `lookY`: the kept place is given back only when the list is at least as long as before; it should go to the nearer of the two). Seen only with the made-up height.
-  REPAIRED in #1040.
+  REPAIRED in #1040 and #1044 (the list's own pull to the end is no longer taken for the pilot's place).
 - The screen stops of 0.3–0.4 s, EXPLAINED: the station's own work on the screen's thread when a flight opens or closes. Opening 225–266 ms, leaving 219–427 ms (6 of 8
   over 300 ms, the PC busy), in `devices.setActive` / `clearActive` → `changed` + `streamsChanged`; the 304 ms on the drone stood in the same `setActive`. A quiet flight:
   no gap over 48 ms in 5 s. REPAIRED in #1041 (the same work was done twice): opening 153–255 → 99–127 ms, leaving 168–197 → 65–95 ms, the PC partly busy.

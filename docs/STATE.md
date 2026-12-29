@@ -34,7 +34,7 @@ session and by whoever finishes something named here.
    Step 1 is in main. The trial 2.1.54-rc5 has all of it; without the drone it passed, on the drone about half is done (2026-12-28, no serious fault):
    «RC5 ON THE DRONE» in `testing.md`, with the list of what is left.
    A night with the virtual camera (next block there): nothing serious; its four small faults are repaired in main (2026-12-29): camera 2's file against packets out of
-   order (#1037), the stop at opening and leaving a flight (#1041), the busy video port (#1039), the end of the list in «Обладнання» (#1040). Not on a real camera yet.
+   order (#1037), the stop at opening and leaving a flight (#1041), the busy video port (#1039), the end of the list in «Обладнання» (#1040, #1044). Not on a real camera yet.
 2. A new trial 2.1.54-rcN on the drone at home. 3. Two PCs, part 1. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
    taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
    8. Starlink on the ground. 9. New «Авто». 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
