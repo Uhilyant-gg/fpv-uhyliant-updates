@@ -15,7 +15,8 @@ _JS_MEMBERS = {"length", "toString", "valueOf", "connect", "disconnect"}
 
 def _qml_members(model_name):
     names = set()
-    for path in HERE.glob("*.qml"):
+    # «_….qml» is a scene another test writes for itself, gone a moment later.
+    for path in HERE.glob("[!_]*.qml"):
         for match in re.finditer(r"(?<![\w.])" + model_name + r"\.([A-Za-z_]\w*)", path.read_text(encoding="utf-8")):
             names.add(match.group(1))
     return names - _JS_MEMBERS
@@ -111,7 +112,7 @@ class ExposedObjectsTests(unittest.TestCase):
     def test_qml_is_given_only_what_it_uses(self):
         # Audit S14: an object no screen reads is not put into QML.
         exposed = re.findall(r"\('(\w+)', rt\.", (HERE / "startup_context.py").read_text(encoding="utf-8"))
-        qml = "\n".join(path.read_text(encoding="utf-8") for path in HERE.glob("*.qml"))
+        qml = "\n".join(path.read_text(encoding="utf-8") for path in HERE.glob("[!_]*.qml"))
         for name in (
             "cameraCredentials",
             "cameraPresets",

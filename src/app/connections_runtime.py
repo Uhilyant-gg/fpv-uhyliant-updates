@@ -273,10 +273,11 @@ class ConnectionsRuntime(QObject):
         self._auto_timer = QTimer(self)
         self._auto_timer.setInterval(link_auto.AUTO_TICK_MS)
         self._auto_timer.timeout.connect(self.auto_tick)
-        for name in ("changed", "streamsChanged"):
+        self._built_from = None  # the list of cameras the statuses were last made from (_streams_changed)
+        for name, take in (("changed", self._devices_changed), ("streamsChanged", self._streams_changed)):
             signal = getattr(devices, name, None)
             if signal is not None:
-                signal.connect(self._devices_changed)
+                signal.connect(take)
         self._rebuild()
 
     # --- properties used by QML ------------------------------------------------
@@ -1284,7 +1285,14 @@ class ConnectionsRuntime(QObject):
 
     # --- internals -------------------------------------------------------------
     def _devices_changed(self):
+        self._built_from = getattr(self._devices, "items", None)
         self._rebuild()
+
+    def _streams_changed(self):
+        """A change of the cameras comes as «changed» and «streamsChanged» in a row, from one reading of the list (every
+        reading makes a new one, devices._load): the second time there is nothing new here."""
+        if self._built_from is None or self._built_from is not getattr(self._devices, "items", None):
+            self._devices_changed()
 
     def _port(self, device_id):
         return OURS_PROBE_PORT  # no RTSP on Uhiles: the camera is reachable when its SSH answers
