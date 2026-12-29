@@ -806,7 +806,8 @@ class RtpRelay:
         self.on_packet = None
         # Optional: the camera's microphone (Opus, RTP type 98 on the video's port; camera_audio).
         self.on_audio = None
-        # Optional: the USB camera's own stream (H.265, RTP type 99 on the next port; camera_thermal).
+        # Optional: the USB camera's own stream (H.265, RTP type 99 on the next port; camera_thermal). It answers in how
+        # many seconds it wants to be called with None if nothing came till then (a packet kept for a late one).
         self.on_thermal = None
         self._side = None  # the socket on the next port (the second stream)
         self._side_thread = None
@@ -940,9 +941,14 @@ class RtpRelay:
     def _run_side(self, sock):
         """The next port: the camera's second stream only (from the address its video comes from, or one of its own)."""
         senders = self.senders
+        due = None  # when on_thermal wants its word again, packet or not
         while True:
+            data = None
             try:
+                sock.settimeout(None if due is None else max(0.001, due - self._clock()))
                 data, sender = sock.recvfrom(65536)
+            except TimeoutError:
+                pass
             except ConnectionResetError:
                 continue  # Windows: an ICMP «port unreachable» answer to our own punch, not a closed socket
             except OSError:
@@ -951,17 +957,22 @@ class RtpRelay:
                 self.errors += 1
                 time.sleep(ERROR_PAUSE_S)
                 continue
-            if sender is None:
-                return  # Linux: the socket was shut down under us (stop)
-            ip = plain_ip(sender[0])
-            if not is_thermal(data) or not (ip == senders.ip or ip in senders.expected):
-                self.side_refused += 1
-                continue
-            see = self.on_thermal
+            if data is not None:
+                if sender is None:
+                    return  # Linux: the socket was shut down under us (stop)
+                ip = plain_ip(sender[0])
+                if not is_thermal(data) or not (ip == senders.ip or ip in senders.expected):
+                    self.side_refused += 1
+                    if due is None or self._clock() < due:
+                        continue
+                    data = None  # refused packets never put off what is due
+            see, due = self.on_thermal, None
             if see is None:
                 continue
             try:
-                see(data, self._clock())
+                now = self._clock()
+                wait = see(data, now)
+                due = None if wait is None else now + wait
             except Exception:  # noqa: BLE001 - the second stream never breaks the video
                 self.on_thermal = None
 

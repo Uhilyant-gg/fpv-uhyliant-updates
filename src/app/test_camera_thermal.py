@@ -371,6 +371,114 @@ def test_the_runtime_forwards_to_the_window_and_records_beside_the_main_file(tmp
     listen.close()
 
 
+class Window:
+    """Stands for the socket to the window's player: what goes out, without the delimiters (frame_flush)."""
+
+    def __init__(self):
+        self.got = []
+
+    def sendto(self, data, dest):
+        if data[12:] != frame_flush.AUD["h265"]:
+            self.got.append(data)
+
+
+def _ordering(tmp_path):
+    """A runtime with a real recorder over a stand-in PyAV: (runtime, the window, the recorder, PyAV)."""
+    rt = ThermalRuntime(Devices(), Connections(), None, clock=lambda: 100.0, look_ms=0)
+    rt._look()
+    rt._sock, rt._dest = Window(), ("127.0.0.1", 9)
+    av = FakeAv()
+    rt._rec = ThermalRecorder(tmp_path / "o_thermal.mp4", av_module=av)
+    return rt, rt._sock, rt._rec, av
+
+
+def _pictures(count, first=1, key_every=1000):
+    """Pictures of three packets each: (number, packet)."""
+    out, seq = [], first
+    for n in range(count):
+        unit = ap(VPS, SPS, PPS) if n % key_every == 0 else nal(39)
+        parts = [unit, *fu(IDR if n % key_every == 0 else TRAIL, 2)]
+        for i, part in enumerate(parts):
+            out.append(rtp(seq, (n + 1) * 3600, part, marker=i == len(parts) - 1))
+            seq += 1
+    return out
+
+
+def test_packets_out_of_order_lose_no_picture_in_the_file_or_the_window(tmp_path):
+    """Virtual camera, 2026-12-28: one swapped packet threw away everything up to the next key frame (2 pictures in 30 s)."""
+    rt, window, rec, av = _ordering(tmp_path)
+    packets = _pictures(100)
+    swapped = packets[:]
+    for at in range(4, 290, 3):  # inside each picture its last packet overtakes the one before it
+        swapped[at], swapped[at + 1] = swapped[at + 1], swapped[at]
+    for n, packet in enumerate(swapped):
+        rt._see(packet, n * 0.002)
+    rec.stop(wait_s=5)
+    assert len(av.muxed) == 100 and rec.error == ""
+    numbers = [struct.unpack_from("!HI", p, 2) for p in window.got]
+    assert [ts for _, ts in numbers] == [struct.unpack_from("!I", p, 4)[0] for p in packets], "the window: in order too"
+    assert [p[12:] for p in window.got] == [p[12:] for p in packets]
+
+
+def test_a_doubled_packet_is_no_break(tmp_path):
+    rt, _window, rec, av = _ordering(tmp_path)
+    packets = _pictures(20)
+    for n, packet in enumerate(packets):
+        rt._see(packet, n * 0.002)
+        if n == 25:
+            rt._see(packet, n * 0.002)
+    rec.stop(wait_s=5)
+    assert len(av.muxed) == 20
+
+
+def test_a_really_lost_packet_still_leaves_no_broken_picture(tmp_path):
+    rt, _window, rec, av = _ordering(tmp_path)
+    packets = _pictures(60, key_every=20)
+    gone = 3 * 25 + 1  # inside picture 25: it and all up to the key frame 40 go
+    for n, packet in enumerate(packets):
+        if n != gone:
+            rt._see(packet, n * 0.002)
+    rt._see(packets[gone], 1.0)  # far too late: never put back
+    rec.stop(wait_s=5)
+    assert len(av.muxed) == 25 + 20
+    assert [p.is_keyframe for p in av.muxed].index(True, 21) == 25
+
+
+def test_the_camera_begun_again_soon_after_its_start_is_not_taken_for_late_packets(tmp_path):
+    rt, _window, rec, av = _ordering(tmp_path)
+    for n, packet in enumerate(_pictures(30, key_every=10)):
+        rt._see(packet, n * 0.002)
+    for n, packet in enumerate(_pictures(30, key_every=10)):  # the same numbers again
+        rt._see(packet, 3.0 + n * 0.002)
+    rec.stop(wait_s=5)
+    assert len(av.muxed) == 30 + 20, "from its second full frame on: the first one stands at the break itself"
+
+
+def test_the_relay_gives_its_word_when_a_kept_packet_has_waited_enough():
+    """The last packet before a silence, behind a lost one, goes on by itself, also while strangers' packets come."""
+    port = _free_pair()
+    relay = rtp_relay.RtpRelay(port, 0)
+    relay.senders.ip = "127.0.0.1"
+    rt = ThermalRuntime(Devices(), Connections(), None, look_ms=0)
+    rt._look()
+    rt._sock, rt._dest = Window(), ("127.0.0.1", 9)
+    relay.on_thermal = rt._see
+    assert relay.start()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as cam:
+            cam.sendto(rtp(1, 1, TRAIL), ("127.0.0.1", port + 1))
+            cam.sendto(rtp(3, 2, TRAIL), ("127.0.0.1", port + 1))
+
+            def both():
+                cam.sendto(b"junk", ("127.0.0.1", port + 1))
+                return len(rt._sock.got) == 2
+
+            assert _wait(both)
+    finally:
+        relay.stop()
+    assert relay.side_refused > 0 and relay.on_thermal == rt._see
+
+
 def test_it_tells_how_many_packets_its_loss_is_of():
     """For the camera's «Авто»: its loss weighs by its packets (video_presets.link_loss)."""
     clock = [100.0]
