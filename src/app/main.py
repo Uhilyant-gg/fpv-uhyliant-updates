@@ -540,7 +540,9 @@ def main():
     crsf_serial = CrsfSerialTransport(crsf)
     harness.mark('protocol-runtimes-complete')
     if x.mavlink_self_test:
-        return run_mavlink_self_test(app, crashes, m, msp_serial, crsf_serial)
+        code = run_mavlink_self_test(app, crashes, m, msp_serial, crsf_serial)
+        main_thread_gc.close()
+        return code
     set_window_icon(app, here)
     harness.mark('application-objects-begin')
     QQuickStyle.setStyle('Basic')
@@ -582,6 +584,7 @@ def main():
     harness.mark('event-loop-begin')
     code = app.exec()
     crashes.finish()
+    main_thread_gc.close()  # what the watching threads looked at ends here, before the Qt application does
     destroy_qml(app, e)
     # The window is gone and everything is saved: a new start must not be turned away by what still ends here.
     one_station.release()

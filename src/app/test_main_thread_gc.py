@@ -255,6 +255,42 @@ def test_stacks_names_the_place_and_keeps_nothing_without_a_collector():
     assert not main_thread_gc._looked
 
 
+def test_nobody_else_asks_for_other_threads_frames():
+    """crash_report did it for years without harm, by luck: it held its own frame too, a cycle only the screen ends."""
+    folder = Path(main_thread_gc.__file__).parent
+    asks = [p.name for p in folder.glob("*.py") if "_current_frames" in p.read_text(encoding="utf-8")]
+    assert [name for name in asks if not name.startswith("test_")] == ["main_thread_gc.py"], "use main_thread_gc.stacks"
+
+
+def test_after_the_event_loop_the_last_looks_hold_nothing(app):
+    """The watching thread goes on while the station closes: what main() holds must still end with main(), before Qt does."""
+    seen = []
+
+    def main():
+        held = Witness(seen)  # noqa: F841 - its end is the test
+        main_thread_gc.stacks(screen)  # as the watching thread would
+        assert main_thread_gc._looked
+        main_thread_gc.close()
+        assert main_thread_gc.stacks(screen) == {} == main_thread_gc.stacks() and not main_thread_gc._looked
+
+    screen = threading.get_ident()
+    collector = main_thread_gc.install(app)
+    collector._timer.stop()
+    try:
+        main()
+        assert seen == ["MainThread"]
+    finally:
+        collector.stop()
+        collector.deleteLater()
+    again = main_thread_gc.install(app)  # a new one looks again
+    try:
+        assert main_thread_gc.stacks(screen)
+        again.tick()
+    finally:
+        again.stop()
+        again.deleteLater()
+
+
 # --- the shape of a Qt object that can stop the station --------------------------------------------------------------
 
 # Made once, by an object that lives as long as the station: they never end in a worker.
@@ -263,6 +299,7 @@ LIVES_WITH_THE_STATION = {
     "MainThreadGc": "install(), once",
     "Previewer": "VideoLibrary makes it in its constructor",
     "Throttle": "TelemetryRouter makes it in its constructor",
+    "WindowMemory": "main.py makes it once, a child of the main window",
 }
 
 
@@ -270,35 +307,47 @@ def made_while_running(sources):
     """{class: [where]}: Qt classes with a child Qt object of their own («QTimer(self)»), named outside the start of the station
     (main.py, startup_*.py), so perhaps made and dropped while it runs. The recorders have their own guard."""
     trees = {name: ast.parse(text) for name, text in sources.items()}
-    classes = {node.name: node for tree in trees.values() for node in ast.walk(tree) if isinstance(node, ast.ClassDef)}
+    classes = {}  # {name: every class of that name}
+    for tree in trees.values():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                classes.setdefault(node.name, []).append(node)
     last = lambda node: ast.unparse(node).rsplit(".", 1)[-1]  # noqa: E731
 
     def is_a(name, wanted, seen=()):
-        if name not in classes:
-            return wanted(name)
-        return (
-            wanted(name) or name not in seen and any(is_a(last(b), wanted, (*seen, name)) for b in classes[name].bases)
-        )
+        if wanted(name):
+            return True
+        bases = [last(b) for node in classes.get(name, ()) for b in node.bases]
+        return name not in seen and any(is_a(b, wanted, (*seen, name)) for b in bases)
 
     def qt(name):
         return is_a(name, lambda n: re.match(r"Q[A-Z]", n) is not None)
 
     def has_child(node):
         for call in ast.walk(node):
-            if isinstance(call, ast.Call) and qt(last(call.func)):
+            if isinstance(call, ast.Call) and (last(call.func) == "setParent" or qt(last(call.func))):
                 given = [*call.args, *(k.value for k in call.keywords if k.arg == "parent")]
                 if any(isinstance(a, ast.Name) and a.id == "self" for a in given):
                     return True
         return False
 
-    own_child = {name for name, node in classes.items() if qt(name) and has_child(node)}
+    own_child = {name for name, nodes in classes.items() if qt(name) and any(map(has_child, nodes))}
     risky = {name for name in classes if is_a(name, lambda n: n in own_child)}
     risky = {name for name in risky if not is_a(name, lambda n: n == "ThreadedRecorder")}
     found = {}
     for file, tree in trees.items():
-        if file == "main.py" or file.startswith("startup_"):
-            continue
         skip = set()  # a base class or an annotation makes nothing
+        if file == "main.py" or file.startswith("startup_"):
+            functions = (ast.FunctionDef, ast.Lambda)  # one inside another runs later, not at the start
+            outer = [n for n in ast.walk(tree) if isinstance(n, functions)]
+            later = {
+                id(x)
+                for n in outer
+                for f in ast.walk(n)
+                if f is not n and isinstance(f, functions)
+                for x in ast.walk(f)
+            }
+            skip.update(id(n) for n in ast.walk(tree) if id(n) not in later)
         for node in ast.walk(tree):
             parts = list(node.bases) if isinstance(node, ast.ClassDef) else []
             parts += [getattr(node, "annotation", None), getattr(node, "returns", None)]
@@ -336,7 +385,10 @@ def test_the_dangerous_shape_is_recognised():
             "class Rec(ThreadedRecorder):\n def __init__(self):\n  self.t = QTimer(parent=self)\n"
             "class ThreadedRecorder(QObject): pass\n",
             "b.py": "def go(x: Bad) -> Bad:\n return Worse(), Plain(), Rec()\nfactory = a.Bad\n",
+            "c.py": "class Late(QObject):\n def __init__(self):\n  self.t = QTimer()\n  self.t.setParent(self)\nLate()\n"
+            "class Bad: pass\n",  # a harmless namesake hides nothing
             "main.py": "Bad()",
+            "startup_x.py": "def build():\n Bad()\n def later():\n  Bad()\n",
         }
     )
-    assert made == {"Worse": ["b.py:2"], "Bad": ["b.py:3"]}
+    assert made == {"Worse": ["b.py:2"], "Bad": ["b.py:3", "startup_x.py:4"], "Late": ["c.py:5"]}

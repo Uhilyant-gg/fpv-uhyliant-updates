@@ -664,6 +664,8 @@ to its own method (`QTimer(self)`) that ends in a worker while the screen's thre
   `gui_offload` before 2 of 2, after 0 of 2; no object ended in a worker after. `crash_report` did not stop before either, by luck: it also held its own frame, a cycle
   that only the screen's collector ends (without its own frame 2 of 2 stopped).
 - With the station's real pace (a look every 50 ms, only while the screen is late) it never stopped in the trial: a rare thing, not measured how rare.
+- The frames looked at are held until the screen goes on: a long stall is read ever more rarely (`LOOKS_EACH`), and at the end `main_thread_gc.close()` lets
+  them go before the Qt application ends.
 - A new class of this shape used outside the start of the station fails `test_main_thread_gc.py`; the test says what to do.
 
 The radio package, second part (#1008; F, G and more; `control-fc.md`, «A NEW RADIO»); only simulated. ON THE REAL RADIO, disarmed, no propellers, to check:

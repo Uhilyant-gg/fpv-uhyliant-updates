@@ -40,6 +40,9 @@ REPORT_MS = 1000  # … and from this long also written as a crash report
 REPORTS_MAX = 20
 BEAT_MS = 50
 SAMPLE_MS = 50
+# What the functions seen in a stall held stays until the screen goes on (main_thread_gc.stacks). So after LOOKS_EACH looks
+# the stack is read ever more rarely (each time a tenth more looks have passed), and each reading counts for those left out.
+LOOKS_EACH = 40
 HELD_S = 0.05  # the watching thread woke this much later than asked: it was held
 STACK_DEPTH = 14
 # Who held all Python is named by the threads' processor time («процесор: …»), never by faulthandler's
@@ -232,6 +235,7 @@ class StallWatch:
                 stall = self._stall = {
                     "samples": Counter(),
                     "looks": 0,
+                    "read": 0,  # the look the stack was read at last
                     "heldS": 0.0,
                     "gcS": self.gc.total_s,
                     "cpu": None,
@@ -239,9 +243,10 @@ class StallWatch:
                 }
                 self.gc.longest = (0.0, -1)  # the longest collection from here on
             stall["heldS"] += held
-        stack = _where(self.main_ident)
-        stall["samples"][stack] += 1
         stall["looks"] += 1
+        if stall["looks"] <= LOOKS_EACH or stall["looks"] >= stall["read"] * 1.1:
+            stall["samples"][_where(self.main_ident)] += stall["looks"] - stall["read"]
+            stall["read"] = stall["looks"]
         if stall["cpu"] is None and now - began >= self._stall_s:
             stall["cpu"] = self._thread_cpu()  # only for a real stall (a small one is only tallied)
 
