@@ -49,6 +49,12 @@ def test_no_free_port_at_all_still_gives_one(monkeypatch):
 
 
 @pytest.fixture
+def quiet_base(monkeypatch):
+    """Asked for before push_runtime: its camera gets its port already there."""
+    return _quiet_base(monkeypatch)
+
+
+@pytest.fixture
 def journal(monkeypatch):
     told = []
     monkeypatch.setattr(
@@ -64,9 +70,8 @@ def _static(rt, relay=FakeRelay):
     return rt.pushPortFor("c1")
 
 
-def test_a_held_port_is_told_once_a_flight(push_runtime, monkeypatch, journal):  # noqa: F811
+def test_a_held_port_is_told_once_a_flight(quiet_base, push_runtime, monkeypatch, journal):  # noqa: F811
     rt = push_runtime
-    _quiet_base(monkeypatch)
     port = _static(rt)
     rt.push_url_for({"id": "c1"})
     assert journal == [], "a free port is not news"
@@ -86,18 +91,16 @@ def test_a_held_port_is_told_once_a_flight(push_runtime, monkeypatch, journal): 
     assert len(journal) == 3, "held again after it was free"
 
 
-def test_only_camera_2s_port_held_does_not_blame_the_video(push_runtime, monkeypatch, journal):  # noqa: F811
-    _quiet_base(monkeypatch)
+def test_only_camera_2s_port_held_does_not_blame_the_video(quiet_base, push_runtime, monkeypatch, journal):  # noqa: F811
     port = _static(push_runtime)
     with _hold("0.0.0.0", port + 1):
         push_runtime.push_url_for({"id": "c1"})
     assert len(journal) == 1 and "камери 2" in journal[0][1] and str(port + 1) in journal[0][1]
 
 
-def test_the_stations_own_receivers_are_not_another_program(push_runtime, monkeypatch, journal):  # noqa: F811
+def test_the_stations_own_receivers_are_not_another_program(quiet_base, push_runtime, monkeypatch, journal):  # noqa: F811
     """Opened again: the relay of before and the pre-flight listener hold the port until a moment before."""
     rt = push_runtime
-    _quiet_base(monkeypatch)
     rt._listen = True
     _static(rt, rtp_relay.RtpRelay)
     rt._sync_listeners()
@@ -111,16 +114,14 @@ def test_the_stations_own_receivers_are_not_another_program(push_runtime, monkey
         rt._stop_relays()
 
 
-def test_a_relay_that_does_not_start_is_told(push_runtime, monkeypatch, journal):  # noqa: F811
-    _quiet_base(monkeypatch)
+def test_a_relay_that_does_not_start_is_told(quiet_base, push_runtime, monkeypatch, journal):  # noqa: F811
     _static(push_runtime, lambda listen, forward, codec: FakeRelay(listen, forward, codec, starts=False))
     push_runtime.push_url_for({"id": "c1"})
     push_runtime.push_url_for({"id": "c1"})
     assert [j[0] for j in journal] == ["video-port"]
 
 
-def test_no_port_for_the_player_is_told(push_runtime, monkeypatch, journal):  # noqa: F811
-    _quiet_base(monkeypatch)
+def test_no_port_for_the_player_is_told(quiet_base, push_runtime, monkeypatch, journal):  # noqa: F811
     _static(push_runtime)
     monkeypatch.setattr(pv, "free_loopback_port", lambda: 0)
     assert push_runtime.push_url_for({"id": "c1"})
