@@ -1,11 +1,11 @@
 """«Авто» of the camera on a real Starlink flight (tools/auto_replay.py, profiles in tools/virtual_camera/profiles):
 the agent's own loop gets the outages, losses and delays of a recorded flight second by second.
 
-What is held here: a Starlink outage alone (a few seconds of nothing, then a clean link) never leaves the video low,
-WHEN the second the video returns in comes to «Авто» clean.
+What is held here: the outages of a real Starlink flight alone (a few seconds of nothing, then a clean link) do not
+leave the video low, WHEN the way up lives through them and the second the video returns in comes to «Авто» clean.
 What is NOT held, because «Авто» does not do it yet (docs/notes/video.md, «Авто on a recorded Starlink flight»): the
-same outages with their packets counted as loss in the return second, as the station's counter does, and the losses of
-the real flight. The new «Авто» has to change both, and then this file gets their numbers."""
+same outages with their packets counted as loss in the return second, or with the way up dead too, and the losses of
+the real flight. The new «Авто» has to change these, and then this file gets their numbers."""
 
 import sys
 from pathlib import Path
@@ -35,7 +35,8 @@ def test_auto_answers_every_second_of_the_flight_within_its_limits(run, name):
 
 @pytest.mark.parametrize("name", ["starlink-a", "starlink-b"])
 def test_outages_alone_do_not_keep_the_video_low_when_the_return_is_clean(run, name):
-    """The outages of the real flight (up to 9 s, 6-12 % of the time) on a link that is clean between them."""
+    """The outages of the real flight (up to 9 s, 6-12 % of the time) on a link that is clean between them, the
+    station heard all through them."""
     rows = [[lost, 10000 if lost else 0, 30, 0] for lost, *_ in starlink.load(name)]
     seconds = auto_replay.replay(run, rows, 100, 6144, gap_as_loss=False)
     about = auto_replay.judge(rows, seconds, 100, 6144)
@@ -59,6 +60,18 @@ def test_the_station_and_the_loop_stand_between_the_link_and_auto(run):
     clean = auto_replay.replay(run, rows, 100, 6144, gap_as_loss=False)
     lossy = auto_replay.replay(run, rows, 100, 6144, gap_as_loss=True)
     assert lossy[-1]["kbps"] < clean[-1]["kbps"]
+    # ...unless the camera sent 3000 packets and more meanwhile: the station takes that for a new stream, not loss.
+    rows = [calm] * 400 + [[1, 10000, 30, 0]] * 9 + [calm] * 6
+    clean = auto_replay.replay(run, rows, 100, 6144, gap_as_loss=False)
+    assert clean[399]["kbps"] * 125 // 1200 * 9 >= 3000
+    assert auto_replay.replay(run, rows, 100, 6144, gap_as_loss=True) == clean
+    # The way up dead too: after 2.2 s the camera hears no station and is at its lowest at once.
+    rows = [calm] * 40 + [[1, 10000, 30, 0]] * 4 + [calm] * 6
+    alive = auto_replay.replay(run, rows, 100, 6144, gap_as_loss=False)
+    dead = auto_replay.replay(run, rows, 100, 6144, gap_as_loss=False, both_ways=True)
+    assert dead[41] == alive[41] and dead[42]["kbps"] == 100 and alive[42]["kbps"] > 100
+    assert auto_replay.REASONS[dead[42]["reason"]] == "не чути станції"
+    assert dead[-1]["kbps"] > 100  # heard again: it climbs
     # After a pause «Авто» is not asked for 4 s: its answer stands still, whatever the link says.
     rows = [[0, 3000, 30, 0]] * 400
     seconds = auto_replay.replay(run, rows, 100, 6144)

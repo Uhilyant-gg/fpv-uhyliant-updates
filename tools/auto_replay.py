@@ -6,7 +6,7 @@
 The camera agent's own «Авто» (src/agent/auto_replay.c includes uhagent.c whole) gets, for every second of a profile
 (tools/virtual_camera/starlink.py), the figures the station would have reported. Windows builds and runs it in this PC's
 Linux, as tools/check_touched.py does. What it cannot show: a recorded second is as bad at any bitrate, so the answer of
-the link to a lower bitrate is not here; only what «Авто» makes of the outages, losses and delays of a real flight.
+the link to a lower bitrate is not here, and a profile knows only the way from the drone; only what «Авто» makes of the outages, losses and delays of a real flight.
 """
 
 from __future__ import annotations
@@ -70,16 +70,13 @@ def build(folder: Path) -> list[str]:
     return [*wsl, out]
 
 
-def replay(run: list[str], rows, low: int, high: int, ping_limit=150, react=1, gap_as_loss=True) -> list[dict]:
+def replay(run: list[str], rows, low, high, ping_limit=150, react=1, gap_as_loss=True, both_ways=False) -> list[dict]:
     """One dict a second: kbps, fps, reason, why, pause. gap_as_loss: the second the video returns in carries the
-    outage's packets as loss, as the station's counter does (auto_replay.c says why both ways exist)."""
+    outage's packets as loss, as the station's counter does. both_ways: the way up dies with the video, so the camera
+    stops hearing the station (auto_replay.c says why each of the two has both ways)."""
     text = "".join(f"{a} {b} {c} {d}\n" for a, b, c, d in rows)
-    done = subprocess.run(
-        [*run, str(low), str(high), str(ping_limit), str(react), str(int(gap_as_loss))],
-        input=text.encode(),
-        capture_output=True,
-        check=True,
-    )
+    args = [low, high, ping_limit, react, int(gap_as_loss), int(both_ways)]
+    done = subprocess.run([*run, *map(str, args)], input=text.encode(), capture_output=True, check=True)
     keys = ("kbps", "fps", "reason", "why", "pause")
     seconds = [dict(zip(keys, map(int, line.split()))) for line in done.stdout.decode().splitlines()]
     if len(seconds) != len(rows):
@@ -95,8 +92,9 @@ def judge(rows, seconds, low: int, high: int) -> dict:
         (row, s) for row, s in heard if row[1] < 50 and row[2] <= 120 and row[3] < 30
     ]  # a second nothing was wrong in
     down = sum(1 for a, b in zip(seconds, seconds[1:]) if b["kbps"] < a["kbps"])
-    # After each outage that began above the lowest: seconds from its end until the bitrate of before it is back
-    # (later outages on the way count as waiting too); None = it never came back in this flight.
+    # After each outage that began above the lowest: seconds from its end until the bitrate of just before THAT outage
+    # is back (later outages on the way count as waiting too); None = it never came back in this flight. An outage
+    # that began at an already lowered bitrate is measured against the lowered one: read it together with "top".
     backs, i = [], 1
     while i < n:
         if not (rows[i][0] and not rows[i - 1][0]):
@@ -132,7 +130,7 @@ def judge(rows, seconds, low: int, high: int) -> dict:
 def said(j: dict) -> str:
     back = "жодного обриву вище дна" if not j["back_counted"] else "не повернулось жодного разу"
     if j["back_median"] is not None:
-        back = f"назад за {j['back_median']} с (найдовше {j['back_worst']} с)"
+        back = f"до бітрейту перед обривом за {j['back_median']} с (найдовше {j['back_worst']} с)"
         back += f", не повернулось {j['back_never']} з {j['back_counted']}" if j["back_never"] else ""
     return (
         f"у середньому {j['mean']} кбіт/с; біля верхньої межі {j['top']} % часу, нижче чверті {j['under_quarter']} %, "
@@ -157,9 +155,10 @@ def main(argv=None) -> int:
             for label, low, high in LIMITS:
                 seconds = replay(run, rows, low, high, react=args.react)
                 print(f"  {label} ({low}…{high}): {said(judge(rows, seconds, low, high))}")
-                for gap, word in ((False, "чиста"), (True, "з пакетами обриву як втратами")):
-                    only = replay(run, alone, low, high, react=args.react, gap_as_loss=gap)
-                    print(f"    лише обриви, секунда повернення {word}: {said(judge(alone, only, low, high))}")
+                for both, way in ((False, "станцію чути"), (True, "станцію теж не чути")):
+                    for gap, word in ((False, "повернення чисте"), (True, "пакети обриву як втрати")):
+                        only = replay(run, alone, low, high, react=args.react, gap_as_loss=gap, both_ways=both)
+                        print(f"    лише обриви, {way}, {word}: {said(judge(alone, only, low, high))}")
                 if args.seconds:
                     for i, (row, s) in enumerate(zip(rows, seconds)):
                         why = "+".join(word for bit, word in WHY.items() if s["why"] & bit)

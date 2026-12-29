@@ -191,7 +191,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   34 in 24 min and 14 in 6.5 min, 6–12 % of the time, longest 7–9 s, also on the ground; the dish said «connected, signal 100,
   drop 0» all through them, so the dish's own figures do not warn. No tie to the dish's tilt or to speed, no clear 15 s
   rhythm. Between the outages: loss 11.5–14.3 % on average, in bursts (54–66 % of the seconds lose nothing), delay 25–36 ms
-  usual, p90 ≈200, peaks 0.4–0.7 s, jitter (RFC 3550) 13–14 ms usual, p99 56–69. The way up (control) had no repeats and no
+  usual, p90 of the seconds 196 ms (24 min flight) and 74 ms (the short one), a second's average up to 0.45 s (single packets
+  up to 0.7 s in the raw log), jitter (RFC 3550) 13–14 ms usual, p99 56–69. The way up (control) had no repeats and no
   failsafe. Its video got through whole only by repeating a tenth to a fifth of the bytes. Not in the logs: glass-to-glass
   delay, picture quality, how much the link could carry. Field meanings are read from their names.
   PROFILES: `tools/virtual_camera/profiles/starlink-a.json`, `-b.json`: four numbers a second (outage, loss, delay, jitter),

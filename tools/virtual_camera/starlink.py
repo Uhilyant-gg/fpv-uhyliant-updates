@@ -105,14 +105,18 @@ def summary(rows: list[list[int]]) -> dict:
     }
 
 
+def _files() -> dict:
+    return {path.stem: path for path in PROFILES.glob("starlink-*.json")}
+
+
 def names() -> list[str]:
-    return sorted(path.stem for path in PROFILES.glob("starlink-*.json"))
+    return sorted(_files())
 
 
 def load(name: str) -> list[list[int]]:
     """The seconds of a profile by its name (see names())."""
-    path = PROFILES / f"{name}.json"
-    if name not in names():
+    path = _files().get(name)  # one of the folder's own files, never a path made of the name
+    if path is None:
         raise ValueError(f"немає такого профілю: {name} (є: {', '.join(names())})")
     rows = json.loads(path.read_text(encoding="utf-8"))["seconds"]
     if not rows or any(len(row) != 4 for row in rows):
