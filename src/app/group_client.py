@@ -16,6 +16,11 @@ import invite_code
 from group_server import PORT
 
 
+def no_wireguard_text(hub) -> str:
+    """Why this PC has no WireGuard for a group: the hub's own reason, never a guess."""
+    return hub.why_not_ready() if hub is not None else 'WireGuard для груп працює лише на Windows.'
+
+
 def http_json(method, url, body=None, timeout=5):
     data = json.dumps(body).encode('utf-8') if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers={'Content-Type': 'application/json'})
@@ -81,9 +86,7 @@ class WireGuardJoin:
             return {'status': 'failed'}
         report('joining', 'Налаштовую WireGuard на цьому ПК (Windows може попросити дозвіл — натисніть «Так»)…')
         if self.hub is None or not self.hub.ensure_ready():
-            report(
-                'failed', 'WireGuard на цьому ПК не налаштовано. Спробуйте ще раз і погодьтеся («Так») у вікні Windows.'
-            )
+            report('failed', no_wireguard_text(self.hub))
             return {'status': 'failed'}
         own_key = self.hub.own_key()
         report('joining', 'Підключаюся до сервера групи…')

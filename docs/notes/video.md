@@ -68,6 +68,13 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
     2 s (every 10 frames) where the encoder counts on one in 25: up to 2,5 times the whole pictures, not taken off the rate. To
     prove: `kbpsReal` of `/api/v1/pip` at the floor beside a build with `UH_USB_KEY_US` 5 s. At 0,1–0,2 the asked rate is no longer the floor.
   - Kept: a lower limit («Авто 2» 1,2) does not forget the main video's rate proven before; a raised one climbs ×1,25 a second.
+  - A RAISED LIMIT TAKES CAMERA 2'S SHARE (trial 2.1.54-rc1, fault 4; NOT repaired, needs the agent). `th_split` divides by the limits
+    alone: camera 1's new highest takes the whole total at once and camera 2 stays at its lowest until the total has climbed. Host build,
+    clean link, 1229 → 6144 beside 2048: camera 2 goes 2048 → 100 for 4 s, 256 for 2 s, whole after 9 s. Camera 2 on the full screen: no fall.
+    Proposal, tried on a copy (all C tests pass): while `au_raise` lasts, `th_two` gives camera 2 no less than it had when the limit was raised
+    (never more than its highest, nor under camera 1's lowest); the growth goes to camera 1. The total is the same second for second, the first
+    bad second ends it (today's division again). The price: camera 1 climbs 2048, 3072, 4352… instead of 3996 at once. Needs C tests for
+    a swap, heat and an outage during the raise, and an independent review.
 - PRESET FAULTS OF THE 2.1.51 BENCH (2026-12-24; NOTHING of it verified on the drone). «Захист від втрат» of «Авто 2» is its own
   (was «Авто 1»'s). Camera 2's choice made while another request is on its way goes with that one's answer (the last one wins); one
   without an answer goes again after 2 s; a refused one does not. «Відеопотоки»: typed numbers stay while the station's data

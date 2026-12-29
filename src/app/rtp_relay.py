@@ -806,7 +806,8 @@ class RtpRelay:
         self.on_packet = None
         # Optional: the camera's microphone (Opus, RTP type 98 on the video's port; camera_audio).
         self.on_audio = None
-        # Optional: the USB camera's own stream (H.265, RTP type 99 on the next port; camera_thermal).
+        # Optional: the USB camera's own stream (H.265, RTP type 99 on the next port; camera_thermal). It answers in how
+        # many seconds it wants to be called with None if nothing came till then (a packet kept for a late one).
         self.on_thermal = None
         # Optional: every packet from the camera as it came, with its arrival (link_recorder, a test day's tool): never waits.
         self.tape = None
@@ -821,6 +822,7 @@ class RtpRelay:
         self._gate = FrameGate(codec, clock=clock)
         self.errors = 0  # packets whose handling failed (skipped; the video goes on)
         self.resets = 0  # Windows «connection reset» answers on the video socket (ignored; the video goes on)
+        self._told = (0, 0)  # refused and failed packets already said by fec_window
         self.sent_ts = None  # FFmpeg's RTP time of the last frame handed to the player whole (frame_flush)
         self._codec = codec if codec in CODEC_NAMES else "h265"
         # Each frame to the player's decoder at its last packet, not one frame later (frame_flush, 2026-12-17).
@@ -941,9 +943,14 @@ class RtpRelay:
     def _run_side(self, sock):
         """The next port: the camera's second stream only (from the address its video comes from, or one of its own)."""
         senders = self.senders
+        due = None  # when on_thermal wants its word again, packet or not
         while True:
+            data = None
             try:
+                sock.settimeout(None if due is None else max(0.001, due - self._clock()))
                 data, sender = sock.recvfrom(65536)
+            except TimeoutError:
+                pass
             except ConnectionResetError:
                 continue  # Windows: an ICMP «port unreachable» answer to our own punch, not a closed socket
             except OSError:
@@ -952,18 +959,24 @@ class RtpRelay:
                 self.errors += 1
                 time.sleep(ERROR_PAUSE_S)
                 continue
-            if sender is None:
-                return  # Linux: the socket was shut down under us (stop)
-            ip = plain_ip(sender[0])
-            if not is_thermal(data) or not (ip == senders.ip or ip in senders.expected):
-                self.side_refused += 1
-                continue
-            self._tape(data, self._clock())
-            see = self.on_thermal
+            if data is not None:
+                if sender is None:
+                    return  # Linux: the socket was shut down under us (stop)
+                ip = plain_ip(sender[0])
+                if not is_thermal(data) or not (ip == senders.ip or ip in senders.expected):
+                    self.side_refused += 1
+                    if due is None or self._clock() < due:
+                        continue
+                    data = None  # refused packets never put off what is due
+                else:
+                    self._tape(data, self._clock())
+            see, due = self.on_thermal, None
             if see is None:
                 continue
             try:
-                see(data, self._clock())
+                now = self._clock()
+                wait = see(data, now)
+                due = None if wait is None else now + wait
             except Exception:  # noqa: BLE001 - the second stream never breaks the video
                 self.on_thermal = None
 
@@ -978,13 +991,17 @@ class RtpRelay:
         def send(data):
             if data[1] & 0x7F != payload:
                 data = bytes((data[0], (data[1] & 0x80) | payload)) + data[2:]
-            for piece in flush.out(data):
+            pieces = flush.out(data)
+            # Said BEFORE the packet goes out: the player may decode the frame before this thread runs again, and with
+            # the frame before it still named here DisplayHold counted one frame too early for the rest of the stream
+            # (main red 2026-12-28, test_video_rejoin). With every packet: a frame whose last one was lost is handed
+            # over by the first packet of the next frame (frame_flush).
+            self.sent_ts = flush.sent_ts
+            for piece in pieces:
                 try:
                     out.sendto(piece, target)
                 except OSError:
                     pass
-            if data[1] & 0x80:  # a frame's last packet: the player can have this frame now (DisplayHold)
-                self.sent_ts = flush.sent_ts
 
         pacer = _PacedSender(send, self._clock)
         last_at = 0.0
@@ -1220,9 +1237,17 @@ class RtpRelay:
         return held, held or recent
 
     def fec_window(self) -> dict:
-        """The spares' counters since the last call: what came, what was lost on the way, what was rebuilt."""
+        """The spares' counters since the last call: what came, what was lost on the way, what was rebuilt.
+        «refused» (another sender) and «failed»: packets that did reach this socket and the relay itself dropped; «sender»: whose video it is."""
         with self._lock:
-            return self._fec.window()
+            now, before = (self.senders.refused, self.errors), self._told
+            self._told = now
+            return {
+                **self._fec.window(),
+                "refused": now[0] - before[0],
+                "failed": now[1] - before[1],
+                "sender": self.senders.ip,
+            }
 
     def window(self) -> dict:
         with self._lock:

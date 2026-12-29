@@ -212,7 +212,7 @@ assert.equal(again.status, 200, "the old password signs in");
 const data = await get("/v1/data?since=1", again.session, there);
 assert.deepEqual(data.data, document, "the account's data, camera passwords included");
 assert.equal(data.version, 1000001, "a version no station has seen");
-assert.deepEqual((await get("/v1/group/mine", again.session, there)).groups, [{ id: gid, name: "Альфа", role: "owner" }]);
+assert.deepEqual((await get("/v1/group/mine", again.session, there)).groups, [{ id: gid, name: "Альфа", role: "owner", cameras: [mine] }]);
 const group = (await target.GROUPS.get(target.GROUPS.idFromName("g:" + gid)).read(again.session.split(".")[0], -1)).body.group;
 assert.deepEqual(group.members.map((m) => m.role).sort(), ["owner", "pilot", "pilot"]);
 assert.equal(group.cameras.length, 2);

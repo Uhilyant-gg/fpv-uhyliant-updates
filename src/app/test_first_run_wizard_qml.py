@@ -110,9 +110,16 @@ for state in ('joining',):
 group.setProperty('status', 'failed')
 app.processEvents()
 assert nxt.property('enabled') and not child('wizardGroupWait').property('visible'), 'an error ends the step too'
+retry = child('wizardGroupRetry')
+assert retry.property('visible') and '«Сервери»' in retry.property('text'), 'where the button of the message is'
+if len(sys.argv) > 2:
+    group.setProperty('message', 'Немає зв’язку з хмарою.')
+    for _ in range(20):
+        app.processEvents()
+    window.grabWindow().save(sys.argv[2])
 group.setProperty('status', 'ready')
 app.processEvents()
-assert nxt.property('enabled')
+assert nxt.property('enabled') and not retry.property('visible')
 nxt.clicked.emit()
 app.processEvents()
 assert wizard.property('page') == 'done'

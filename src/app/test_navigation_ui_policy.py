@@ -335,7 +335,10 @@ def test_closing_the_window_in_flight_asks_first():
     handler = main[main.index('onClosing: function (close)') :]
     handler = handler[: handler.index('closingDown = true;')]
     # … and with an armed drone left at home with «Вийти» (audit 2.1.48 F14)
-    assert 'if (!closingDown && (connected || (t.connected === true && t.armed === true)))' in handler
+    assert 'if (!closingDown && (connected || (real.connected === true && real.armed === true)))' in handler
+    # … by the real data: the sample numbers of «Налаштування екрана» are of an armed drone (trial 2.1.54-rc5)
+    assert 'var real = telemetryRuntime.fields;' in handler
+    assert 'readonly property bool armed: telemetryRuntime.fields.armed === true' in quit_confirm
     assert 'close.accepted = false;' in handler and 'quitConfirm.open();' in handler
     assert 'w.closingDown = true;' in quit_confirm and quit_confirm.index('w.closingDown = true;') < quit_confirm.index(
         'w.close();'

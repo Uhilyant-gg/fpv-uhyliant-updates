@@ -1,5 +1,6 @@
 import socket
 import struct
+import threading
 import time
 
 import pytest
@@ -991,6 +992,11 @@ def test_the_relay_never_plays_a_second_sender():
         except TimeoutError:
             pass
         assert got and set(got) == {0x1234}, "only the camera's packets reach the player"
+        relay.errors += 2
+        first, second = relay.fec_window(), relay.fec_window()
+        assert first["refused"] == relay.senders.refused > 0 and first["failed"] == 2, "the flight's record says it"
+        assert second["refused"] == second["failed"] == 0, "each second its own"
+        assert second["sender"] == "127.0.0.1"
     finally:
         relay.stop()
         for s in (player, camera, rogue):
@@ -1218,3 +1224,77 @@ def test_a_network_error_never_ends_the_video(monkeypatch):
         relay.stop()
         player.close()
     assert not relay.alive(), "…and stop() still ends it"
+
+
+def test_the_relay_names_a_frame_before_the_player_can_have_it():
+    """The decoder may be faster than the relay's thread (a busy PC): a name written after the sending let it number every
+    later frame one too early, so the last broken picture of a pause was shown."""
+
+    class FastPlayer:
+        """Asks which frame came last at the very moment its last packet arrives."""
+
+        def __init__(self):
+            self.seen = []
+
+        def sendto(self, packet, _target):
+            if packet[1] & 0x80 and len(self.seen) < 4:
+                self.seen.append(relay.sent_ts)
+                if len(self.seen) == 4:
+                    done.set()
+
+        def close(self):
+            pass
+
+    done, player = threading.Event(), FastPlayer()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    relay = RtpRelay(port, 9, smoothing=False, sock=sock)
+    relay._sock, relay._out = sock, player
+    thread = threading.Thread(target=relay._run, daemon=True)
+    thread.start()
+    camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for n in range(4):
+            camera.sendto(struct.pack("!BBHII", 0x80, 0x80 | 97, n, n * 3000, 7) + b"\x02\x01\xaa", ("127.0.0.1", port))
+        assert done.wait(5)
+    finally:
+        relay.stop()
+        camera.close()
+    # FFmpeg's names: the first frame by its own time, each later one by the delimiter before it (frame_flush).
+    assert player.seen == [0, 1, 3001, 6001]
+
+
+def test_the_relay_names_an_unfinished_frame_before_the_next_one_goes_out():
+    """A frame's last packet is lost: the next frame's first packet hands the unfinished one to the decoder."""
+
+    class FastPlayer:
+        def __init__(self):
+            self.seen = []
+
+        def sendto(self, _packet, _target):
+            self.seen.append(relay.sent_ts)
+            if len(self.seen) == 4:
+                done.set()
+
+        def close(self):
+            pass
+
+    done, player = threading.Event(), FastPlayer()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    relay = RtpRelay(port, 9, smoothing=False, sock=sock)
+    relay._sock, relay._out = sock, player
+    threading.Thread(target=relay._run, daemon=True).start()
+    camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for n, (ts, last) in enumerate(((0, True), (3000, False), (6000, False), (6000, True))):
+            head = struct.pack("!BBHII", 0x80, (0x80 if last else 0) | 97, n, ts, 7)
+            camera.sendto(head + b"\x02\x01\xaa", ("127.0.0.1", port))
+        assert done.wait(5)
+    finally:
+        relay.stop()
+        camera.close()
+    # The first frame and its delimiter, the start of the second (called 1), then the third's first packet.
+    assert player.seen[:4] == [0, 0, 0, 1]

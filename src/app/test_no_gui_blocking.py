@@ -279,7 +279,7 @@ def test_the_station_quit_runs_every_step_even_after_a_failure():
     names = (
         "pc_power dvr_runtime timeline station_reach wireguard_hub zone_runtime camera_agent group credentials camera_audio camera_thermal link_panel "
         "broadcast connections camera_features black_box map_tiles fc_link inspector video links pairing m msp_serial "
-        "crsf_serial controller u d"
+        "crsf_serial controller controller_actions radio_setup u d"
     ).split()
     rt = type("Rt", (), {n: Step(n, fail=n in ("pc_power", "camera_agent")) for n in names})()
     failed = []

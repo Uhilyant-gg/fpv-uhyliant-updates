@@ -121,7 +121,8 @@ ApplicationWindow {
     // Alt+F4 / «Закрити» on the taskbar in flight must not drop the control: ask first (the «Вийти» button of
     // QuitConfirm sets closingDown itself and then closes for real). The same with an armed drone left at home (F14).
     onClosing: function (close) {
-        if (!closingDown && (connected || (t.connected === true && t.armed === true))) {
+        var real = telemetryRuntime.fields;  // not «t»: its sample numbers in «Налаштування екрана» are of an armed drone
+        if (!closingDown && (connected || (real.connected === true && real.armed === true))) {
             close.accepted = false;
             quitConfirm.open();
             return;
@@ -1880,7 +1881,7 @@ ApplicationWindow {
     // «Інструкції», with one of them opened (from «Пульт»: the radio one).
     property string instructionsGuide: ""
     property int instructionsStep: 0
-    // openInstructions("radio", 5): opens that instruction and jumps to its step (the verdict that sent you there).
+    // openInstructions("radio", 1): opens that instruction and jumps to its step (the verdict that sent you there).
     function openInstructions(key, step) {
         instructionsGuide = key;
         instructionsStep = step || 0;

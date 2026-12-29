@@ -564,3 +564,12 @@ def test_a_late_frame_does_not_take_the_station_down_and_the_size_is_the_display
     }
     done = subprocess.run([sys.executable, "-c", REAL_WINDOW], env=env, capture_output=True, text=True, timeout=90)
     assert done.stdout.split() == ["2400", "1350", "True", "0", "121"], (done.returncode, done.stderr[-2000:])
+
+
+def test_a_slow_answer_is_made_without_waiting_for_its_thread_to_start(server, monkeypatch):
+    # Thread.start() waits until Windows runs the thread: the station's screen stood 1.4 s (2026-12-28).
+    began = []
+    monkeypatch.setattr(trial_server.gui_offload, "spawn", began.append)
+    monkeypatch.setattr(threading.Thread, "start", lambda _self: pytest.fail("the screen would wait here"))
+    server._make(None, trial_driver.Later(), lambda: {})
+    assert len(began) == 1

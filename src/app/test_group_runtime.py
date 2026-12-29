@@ -522,3 +522,64 @@ def test_no_text_asks_for_a_password_where_there_is_no_field(tmp_path):
 
     source = open(group_runtime.__file__, encoding='utf-8').read()
     assert 'Введіть пароль і спробуйте ще раз' not in source
+
+
+def test_the_list_says_the_owner_is_awaited_only_when_the_owner_was_asked(tmp_path):
+    """Second PC, 2026-12-28: «чекає схвалення власника» over the account's own group, where nobody has to agree."""
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    code = invite_code.make_wireguard('ab' * 10, twh.HUB, ['203.0.113.5:51847'])
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', code) == ''
+    group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    group._start_join = lambda *a: None  # the join that reports here is the one that runs
+
+    def label():
+        return next(s for s in account.servers if s['mode'] == 'member')['statusLabel']
+
+    group._on_report(account.activeId, 'waiting', 'Запит надіслано.', 'g' * 32)
+    assert group.status == 'waiting' and label() == 'чекає схвалення власника'
+    group._on_report(account.activeId, 'place', 'Чекаємо на ПК-сервер.', 'g' * 32)
+    assert group.status == 'waiting' and label() == 'ще не під’єднано на цьому ПК'
+
+
+def test_a_join_that_ended_awaits_nobody_and_does_not_start_again_by_itself(tmp_path):
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    code = invite_code.make_wireguard('ab' * 10, twh.HUB, ['203.0.113.5:51847'])
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', code) == ''
+    group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    started = []
+    group._start_join = lambda *a: started.append(a)
+    for end in ('final', 'retry'):
+        group._join = object()
+        group._on_report(account.activeId, 'waiting', 'Запит надіслано.', 'g' * 32)
+        assert account.server_info()['asked']
+        group._on_report(account.activeId, 'failed', 'Група не знає цього запиту.', '')
+        if end == 'final':
+            group._on_joined(account.activeId, {'status': 'failed'})
+            assert started == [] and group.status == 'failed'
+        else:
+            group._join = None
+            group.retryJoin('')
+            assert len(started) == 1
+        assert not account.server_info()['asked'] and not account.server_info()['requestId']
+
+
+def test_a_join_the_cloud_was_too_busy_for_is_tried_again_by_itself(tmp_path):
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    code = invite_code.make_wireguard('ab' * 10, twh.HUB, ['203.0.113.5:51847'])
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', code) == ''
+    group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    group._start_join = lambda *a: None
+    group._join = object()
+    group._on_joined(account.activeId, {'status': 'failed', 'error': 'busy'})
+    assert group._retry_timer.isActive()
+
+
+def test_a_join_without_the_cloud_says_only_that(tmp_path):
+    """It said «група працює з копією на цьому ПК» to a PC that is in no group yet."""
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    assert account.createAccount('member', 'Орел', 'o@x.com', '', 'UH-ABCD-EFGH-JKLM') == ''
+    group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    group.cloud = None
+    group._start_join(account.activeId, account.server_info(), '')
+    assert group.status == 'failed' and group.message.startswith('Немає зв’язку з хмарою.')
+    assert 'копією' not in group.message

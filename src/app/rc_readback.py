@@ -12,8 +12,13 @@ the controller's channel: the plain «channel i = channel i, ±15 µs, right now
 * time: the read-back is a poll that comes up to a second late; a moving stick never matched «right now».
 
 So a read-back is compared with every frame sent in the second before it, and the verdict needs clear evidence:
-taken = the read-back matched while a stick moved (or matched for TAKES_SURE_S); not taken = no match at all for
-TAKES_FAIL_S while the station kept sending. Until then: unknown (no line).
+taken = the read-back matched while a stick moved (or matched for SURE_S); not taken = no match at all for
+FAIL_S while the station kept sending. Until then: unknown (no line).
+
+Only an ANSWER is evidence, once, against the frames sent in the second before it came (trial 2.1.54-rc1): the
+telemetry keeps the last channels for 8 s, so in a cut they were compared with ever newer frames and an obeying drone
+was called deaf. Answers that stop say nothing. A controller seen following needs one wrong answer; after a switch-on or
+a cut (``cut``) two, as the first may still show what the controller did without the station.
 """
 
 from __future__ import annotations
@@ -78,9 +83,23 @@ class TakesJudge:
         self._sent = deque()  # (time, channels)
         self._matched = None  # (time, the sent frame it matched) since the last proof
         self._last_match = None
+        self._miss_since = None  # nothing matched since
+        self._wrong = 0  # answers of that time that matched nothing sent in the second before them
+        self._followed = False  # an answer matched since the switch-on or the last cut
+        self._start = None  # the first frame sent after a switch-on (None after a cut)
+        self._answer = None  # when the last answer judged came
+        self._answer_hit = False  # and it matched
+
+    def cut(self) -> None:
+        """The camera or the controller was silent: what was sent then reached nobody. The verdict stays."""
         self._miss_since = None
+        self._wrong = 0
+        self._followed = False
+        self._start = None
 
     def note_sent(self, now: float, channels) -> None:
+        if not self._sent and self._answer is None:
+            self._start = now
         self._sent.append((now, list(channels)))
         while self._sent and now - self._sent[0][0] > KEEP_S:
             self._sent.popleft()
@@ -89,21 +108,41 @@ class TakesJudge:
         """[(when, channels)] sent in the last KEEP_S seconds (stick_axes looks at them)."""
         return list(self._sent)
 
-    def note_read(self, now: float, read, protocol: str = "") -> bool | None:
-        """One look at the flight controller's channels; returns the verdict."""
-        recent = [c for t, c in self._sent if now - WINDOW_S <= t <= now]
-        if not recent or not read:
-            return self.verdict  # nothing sent lately or no read-back: no evidence either way
-        hit = next((c for c in reversed(recent) if channels_match(c, read, protocol)), None)
-        if hit is None:
-            if self._miss_since is None:
-                self._miss_since = now
-            if self._last_match is None or now - self._last_match >= LOST_MATCH_S:
-                self._matched = None
-            if now - self._miss_since >= FAIL_S:
-                self.verdict = False
+    def note_read(self, now: float, read, protocol: str = "", came=None) -> bool | None:
+        """One look at the flight controller's channels, which came at ``came`` (not known: now); returns the verdict."""
+        if not read:
+            self.cut()  # the telemetry dropped them: the controller has been silent for seconds
             return self.verdict
+        came = now if came is None else min(came, now)
+        new = came != self._answer
+        # The same answer looked at again: does it still match what is sent now? Alone it never proves «not taken».
+        end = came if new else now
+        recent = [c for t, c in self._sent if end - WINDOW_S <= t <= end]
+        if not recent or now - end > KEEP_S - WINDOW_S:
+            return self.verdict  # nothing sent then, or those frames are no longer all here: no evidence either way
+        if new or self._answer_hit:
+            hit = next((c for c in reversed(recent) if channels_match(c, read, protocol)), None)
+        else:
+            hit = None  # it was wrong when it came
+        if new:
+            self._answer, self._answer_hit = came, hit is not None
+        if hit is not None:
+            return self._follows(now, hit)
+        if new:
+            self._wrong += 1
+        if self._miss_since is None and (new or self._followed):
+            self._miss_since = end if self._followed or self._start is None else self._start
+        if self._last_match is None or now - self._last_match >= LOST_MATCH_S:
+            self._matched = None
+        if self._miss_since is not None and now - self._miss_since >= FAIL_S:
+            if self._wrong >= (1 if self._followed else 2):
+                self.verdict = False
+        return self.verdict
+
+    def _follows(self, now, hit) -> bool | None:
         self._miss_since = None
+        self._wrong = 0
+        self._followed = True
         self._last_match = now
         if self._matched is None:
             self._matched = (now, hit)

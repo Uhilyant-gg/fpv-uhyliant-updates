@@ -1,5 +1,7 @@
 import time
 
+import pytest
+
 import cloud_api
 import cloud_groups
 import test_wireguard_hub as twh
@@ -15,6 +17,7 @@ def test_a_cloud_code_is_read_however_it_was_typed():
     assert norm_code(' ABCD EFGH JKLM ') == CODE
     assert norm_code('UHABCDEFGHJKLM') == CODE
     assert norm_code('UH-ABCD-EFGH-JKL') == ''
+    assert norm_code('uh23 4567 89ab') == norm_code('UH-UH23-4567-89AB') == 'UH-UH23-4567-89AB', 'its own first letters'
     assert norm_code('UH-ABCD-EFGH-JKL1') == '', '1 is not in the alphabet'
     assert not cloud_groups.is_cloud_code('W' + 'A' * 40)
 
@@ -902,3 +905,216 @@ def test_a_pc_whose_key_store_was_cleared_says_its_new_mailbox_only_after_the_pa
     group.signed_in()
     told = [c[1] for c in client.calls if c[0] == 'station']
     assert told and told[0]['meet'] == 'b' * 32 and told[0]['known'] is True
+
+
+class NoHub(FakeHub):
+    def ensure_ready(self):
+        return False
+
+    def why_not_ready(self):
+        return 'Інсталятор WireGuard не має підпису WireGuard — його не запущено.'
+
+
+def joining(client, answers, hub=None):
+    """A join whose reads get these answers one after another: a CloudError or a group. → (its result, its reports)."""
+    left, reports, waits = list(answers), [], []
+
+    def read(session, gid, since=-1):
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return 7, answer
+
+    client.read = read
+
+    def sleep(seconds):
+        waits.append(seconds)
+        join.cancelled = not left
+
+    join = CloudJoin(hub or FakeHub(), client, lambda: cloud_api.Session('p@x.com', 't'), sleep=sleep)
+    return join.run(CODE, {}, lambda *a: reports.append(a)), reports
+
+
+def refusal(code, state=''):
+    error = cloud_api.CloudError(code)
+    error.answer = {'state': state}
+    return error
+
+
+def test_the_true_reason_is_said_when_wireguard_is_not_set_up():
+    result, reports = joining(FakeClient(), [], hub=NoHub())
+    assert result == {'status': 'failed'}
+    assert reports[-1] == ('failed', NoHub().why_not_ready())
+
+
+def test_a_new_pc_of_a_member_waits_for_the_groups_pc_and_not_for_the_owner():
+    client = FakeClient()
+    client.join = lambda *a, **k: {'id': 'g' * 32, 'state': 'member'}
+    me = station(3)
+    result, reports = joining(client, [a_group(me), a_group(me), a_group(dict(me, wgAddress='10.47.0.6'))])
+    assert result['status'] == 'approved'
+    waited = [r for r in reports if r[0] in ('waiting', 'place')]
+    assert all(r[0] == 'place' for r in waited) and not any('погодить' in r[1] for r in waited)
+    assert 'ПК-сервер' in waited[-1][1] and len(waited) == 2, 'the same words are not said again at every look'
+
+
+def test_the_cloud_away_during_a_join_is_said_and_the_join_goes_on():
+    client = FakeClient()
+    me = station(3)
+    result, reports = joining(
+        client, [refusal('not found', 'pending'), refusal('offline'), a_group(dict(me, wgAddress='10.47.0.6'))]
+    )
+    assert result['status'] == 'approved'
+    assert [r[1] for r in reports if r[0] == 'waiting'] == [
+        cloud_groups.TEXT['asked'],
+        cloud_groups.TEXT['cloud away'],
+    ]
+
+
+def test_a_pc_whose_place_the_owner_has_to_give_waits_for_it():
+    """The owner took off another PC of this account: this one is not «taken away», it waits for a yes."""
+    client = FakeClient()
+    client.join = lambda *a, **k: {'id': 'g' * 32, 'state': 'member'}
+    me = station(3)
+    result, reports = joining(
+        client,
+        [refusal('barred', 'waiting'), refusal('barred', 'waiting'), a_group(dict(me, wgAddress='10.47.0.6'))],
+    )
+    assert result['status'] == 'approved' and ('waiting', cloud_groups.TEXT['held'], 'g' * 32) in reports
+    result, reports = joining(client, [refusal('barred', 'barred')])
+    assert result['status'] == 'failed' and reports[-1][1] == cloud_groups.TEXT['barred']
+
+
+def test_a_pc_the_cloud_holds_asks_for_its_place_once():
+    client = FakeClient()
+    me = station(3)
+    joining(client, [refusal('barred', 'held'), refusal('barred', 'waiting'), a_group(dict(me, wgAddress='10.47.0.6'))])
+    assert [c[0] for c in client.calls].count('station') == 1
+
+
+def test_a_group_whose_server_pc_was_never_on_says_so():
+    group = a_group(station(3))
+    group['hub'] = None
+    client = FakeClient()
+    client.join = lambda *a, **k: {'id': 'g' * 32, 'state': 'member'}
+    assert 'ще жодного разу' in joining(client, [group])[1][-1][1]
+
+
+def test_a_place_the_owner_was_never_asked_for_is_not_awaited():
+    """Review of #1012: the cloud took the PC's word and still holds it, and the owner has nothing to answer."""
+    result, reports = joining(FakeClient(), [refusal('barred', 'held')] * 2)
+    assert result == {'status': 'failed'} and reports[-1][1] == cloud_groups.TEXT['no place']
+    assert not any(r[1] == cloud_groups.TEXT['held'] for r in reports)
+
+
+def test_a_session_that_ended_during_a_join_ends_it_with_the_reason():
+    for before in ([], [refusal('not found', 'pending')]):
+        result, reports = joining(FakeClient(), before + [refusal('session')])
+        assert result == {'status': 'failed'} and reports[-1][:2] == ('failed', cloud_groups.TEXT['session'])
+
+
+def test_a_cloud_that_refuses_for_a_moment_is_said_and_asked_again():
+    me = station(3)
+    for code in ('too many', 'server'):
+        result, reports = joining(FakeClient(), [refusal(code), a_group(dict(me, wgAddress='10.47.0.6'))])
+        assert result['status'] == 'approved'
+        assert cloud_groups.TEXT['cloud busy'] in [r[1] for r in reports]
+
+
+def test_a_full_group_is_said_and_not_blamed_on_its_server_pc():
+    """The Worker before 2.1.54 shows the group to any PC of the account and refuses its place apart."""
+    client = FakeClient()
+    client.act = lambda *a, **k: (_ for _ in ()).throw(refusal('full'))
+    result, reports = joining(client, [a_group()])
+    assert result == {'status': 'failed'} and reports[-1][1] == cloud_groups.TEXT['full']
+
+
+def test_a_busy_cloud_never_ends_a_join_nor_tells_to_delete_the_group():
+    """Second review of #1012: «server» is also the cloud's own failure; TEXT['server'] speaks of deleting a group."""
+    for code in ('too many', 'server'):
+        client = FakeClient()
+        client.join = lambda *a, c=code, **k: (_ for _ in ()).throw(refusal(c))
+        result, reports = joining(client, [])
+        assert result == {'status': 'failed', 'error': 'busy'} and reports[-1][1] == cloud_groups.TEXT['cloud no']
+        # its place is refused for the moment: that is said, not «switch the server PC on»
+        client = FakeClient()
+        client.act = lambda *a, c=code, **k: (_ for _ in ()).throw(refusal(c))
+        result, reports = joining(client, [a_group()])
+        assert result['status'] == 'cancelled' and reports[-1][1] == cloud_groups.TEXT['cloud busy']
+
+
+def test_an_unknown_refusal_ends_a_join():
+    result, reports = joining(FakeClient(), [refusal('something new')])
+    assert result == {'status': 'failed'} and reports[-1][0] == 'failed'
+
+
+class OldCloud(FakeClient):
+    """The cloud of 2.1.53: takes every word and keeps only those it knows (its group.js, «station» and «hub»)."""
+
+    keeps = {'station': ('node', 'wgKey', 'name'), 'hub': ('node', 'key', 'endpoints', 'applied')}
+
+    def act(self, session, gid, action, body=None):
+        answer = super().act(session, gid, action, body)
+        kept = {k: v for k, v in (body or {}).items() if k in self.keeps.get(action, ())}
+        if action == 'hub':
+            self.group['hub'] = {**self.group['hub'], **kept, 'account': 'o' * 32}
+        for member in self.group['members']:
+            for mine in member['stations']:
+                if action == 'hub':
+                    mine['wgAddress'] = body['addresses'].get(mine['node'], mine['wgAddress'])
+                elif action == 'station' and mine['node'] == body['node']:
+                    mine.update(kept)
+        return answer
+
+    def said(self, action):
+        return [body for a, body in (c for c in self.calls if len(c) == 2) if a == action]
+
+
+class NewCloud(OldCloud):
+    keeps = {k: v + ('ssh', 'meet', 'v') for k, v in OldCloud.keeps.items()}
+
+
+def an_hour_of_reads(tmp_path, monkeypatch, client, hub_too):
+    """(the group, its clock, the PC's words) after 720 reads, 5 s apart."""
+    state, hub, _ = wg_group(tmp_path, monkeypatch)
+    one = station(1, '10.47.0.4')
+    client.group = a_group(one, hub_node=state.node_id)
+    own = {'node': state.node_id, 'wgKey': hub.hub_key()} if hub_too else {k: one[k] for k in ('node', 'wgKey')}
+    own.update(name=one['name'], ssh='ssh-ed25519 ' + 'A' * 68, meet='c' * 32, v='2.1.54')
+    now = {'t': 1000.0}
+    monkeypatch.setattr(cloud_groups.time, 'monotonic', lambda: now['t'])
+    group = cloud(tmp_path, client)
+    group.this_station = lambda: dict(own)
+    group.link('g' * 32, (state, hub) if hub_too else None)
+    for _ in range(710):
+        now['t'] += 5
+        group.refresh()
+    return group, now, own
+
+
+@pytest.mark.parametrize('hub_too', [True, False])
+@pytest.mark.parametrize('client', [OldCloud, NewCloud])
+def test_an_older_cloud_is_not_told_the_same_words_at_every_read(tmp_path, monkeypatch, client, hub_too):
+    """The cloud before 2.1.54 keeps no SSH key, mailbox and version of a PC: they were said at every read, 600 writes
+    an hour went in 46 minutes and then the group could not be read at all (measured on that cloud, 2026-12-28)."""
+    client, kind = client(), 'hub' if hub_too else 'station'
+    group, now, own = an_hour_of_reads(tmp_path, monkeypatch, client, hub_too)
+    first = len(client.said(kind))
+    # (the hub says once more: the addresses it gave)
+    assert 1 <= first <= 2 and all(client.said(kind)[0][k] == own[k] for k in ('ssh', 'meet', 'v'))
+    old = type(client) is OldCloud
+    now['t'] += 3600
+    group.refresh()
+    assert len(client.said(kind)) == first + old, 'said again after an hour, only where it is not kept'
+    own['meet'] = 'd' * 32
+    group.refresh()
+    assert client.said(kind)[-1]['meet'] == 'd' * 32, 'a changed word is said at once'
+
+
+def test_words_the_cloud_kept_and_lost_are_said_again_at_once(tmp_path, monkeypatch):
+    client = NewCloud()
+    group, _, _ = an_hour_of_reads(tmp_path, monkeypatch, client, False)
+    assert len(client.said('station')) == 1
+    client.group['members'][1]['stations'][0].pop('meet')  # the owner gave the PC its place back, a restored copy, …
+    group.refresh()
+    assert len(client.said('station')) == 2

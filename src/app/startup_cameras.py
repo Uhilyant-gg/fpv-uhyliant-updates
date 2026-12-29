@@ -326,7 +326,7 @@ def build(rt):
         refind=refind_camera,
         open_url=QDesktopServices.openUrl,
         copy_text=lambda text: QGuiApplication.clipboard().setText(text),
-        on_ours=lambda: wireguard_hub.install()
+        on_ours=lambda: wireguard_hub.setUpAlone()
         if wireguard_hub.state == 'absent' and wireguard_hub.canInstall
         else None,
         log_path=DATA / 'camera-updates.log',
@@ -399,6 +399,14 @@ def build(rt):
         ACCOUNT_DATA / 'cloud-group.json',
         idle=station_idle,
     )
+    # A found camera that is already the account's or the group's is said so, never «нова» and never flashed over.
+    from camera_home import CameraHome
+
+    rt.camera_home = CameraHome(account, cloud.homes, lambda: group.cloud.group)
+    cloud.homesChanged.connect(rt.camera_home.refresh)
+    group.cloud.changed.connect(lambda: cloud.keep_group(group.cloud.group))
+    group.cloud.changed.connect(rt.camera_home.refresh)
+    camera_add.belongs = rt.camera_home.place
     cloud.changed.connect(group._cloud_follow)  # signed in later (or again): the group follows at once
     cloud.signedIn.connect(group.cloud.signed_in)
     key_rotation.follow(group.cloud.settled, lambda: account.inFlight, lambda: account.personId)
@@ -453,14 +461,7 @@ def build(rt):
     cloud.on_delete = group.leave_all_job
     from starlink_runtime import StarlinkRuntime
 
-    def dish_shell(host):
-        logins = camera_passwords.shell_logins(host)
-        if not logins:  # our firmware without the station's key: no password is ever tried there
-            raise camera_setup.SetupError('no-access')
-        (username, password), *others = logins
-        known = ACCOUNT_DATA / 'camera_known_hosts'
-        return camera_setup.CameraShell(host, username, password, known, other_logins=others)
-
+    dish_shell = camera_passwords.shell_opener(ACCOUNT_DATA / 'camera_known_hosts')
     from starlink_runtime import open_direct
 
     # The dish next to the PC and the Starlink router are read straight from this PC (owner 2026-12-11, p5, M10).

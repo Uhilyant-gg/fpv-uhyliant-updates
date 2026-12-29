@@ -1,8 +1,10 @@
+import random
 import socket
 import struct
 import time
 from pathlib import Path
 
+import pytest
 from PySide6.QtCore import QObject, Signal
 
 import camera_thermal as ct
@@ -180,7 +182,7 @@ class FakeAv:
             streams = type("S", (), {"video": ["tmpl"]})()
 
             def add_stream_from_template(self, template):
-                return "out-stream"
+                return type("Stream", (), {})()
 
             def mux(self, packet):
                 av.muxed.append(packet)
@@ -200,10 +202,10 @@ class FakeAv:
 def test_the_recorder_starts_at_a_full_frame_and_keeps_the_cameras_frame_times(tmp_path):
     av = FakeAv()
     rec = ThermalRecorder(tmp_path / "a_thermal.mp4", av_module=av)
-    rec.feed(rtp(1, 0xFFFFF000, TRAIL, marker=True))  # before the first key frame: not written
-    rec.feed(rtp(2, 0xFFFFF100, ap(VPS, SPS, PPS)))
-    rec.feed(rtp(3, 0xFFFFF100, IDR, marker=True))
-    rec.feed(rtp(4, 0x00000100, TRAIL, marker=True))  # the RTP clock wrapped
+    rec.feed(rtp(1, 0xFFFFF000, TRAIL, marker=True), 9.99)  # before the first key frame: not written
+    rec.feed(rtp(2, 0xFFFFF100, ap(VPS, SPS, PPS)), 10.0)
+    rec.feed(rtp(3, 0xFFFFF100, IDR, marker=True), 10.0)
+    rec.feed(rtp(4, 0x00000100, TRAIL, marker=True), 10.0 + 0x1000 / 90000)  # the RTP clock wrapped
     rec.stop(wait_s=2)
     assert av.closed and rec.error == ""
     assert [p.pts for p in av.muxed] == [0, 0x1000]
@@ -212,10 +214,69 @@ def test_the_recorder_starts_at_a_full_frame_and_keeps_the_cameras_frame_times(t
     assert ("w", "mp4", str(tmp_path / "a_thermal.mp4")) in av.opened
 
 
+def _file_times(tmp_path, pictures, zero=None):
+    """The seconds at which the pictures (came at, the camera's own clock in s; it may start anew) stand in the file."""
+    av = FakeAv()
+    rec = ThermalRecorder(tmp_path / "t.mp4", av_module=av, zero=zero)
+    for seq, (at, own) in enumerate(pictures):
+        rec.feed(rtp(seq, round(own * 90000), ap(VPS, SPS, PPS, IDR), marker=True), at)
+        if seq % 500 == 499:
+            while rec._thread.is_alive() and not rec._queue.empty():
+                time.sleep(0.001)
+    rec.stop(wait_s=10)
+    assert rec.error == "" and rec.dropped == 0
+    pts = [p.pts for p in av.muxed]
+    assert all(b > a for a, b in zip(pts, pts[1:]))
+    return [p / 90000 for p in pts]
+
+
+@pytest.mark.parametrize("uptime", (40.0, 3000.0, 30000.0, 47000.0))
+def test_the_second_file_keeps_in_step_over_a_restart_of_the_camera(tmp_path, uptime):
+    """Trial 2.1.54-rc1: 126 s without the camera were missing from its file. Its clock starts anew with it, which reads
+    as a step back or, after hours, as a step of hours ahead."""
+    before = [(100 + n / 25, uptime + n / 25) for n in range(250)]
+    after = [(236 + n / 25, 20 + n / 25) for n in range(250)]
+    times = _file_times(tmp_path, before + after, zero=lambda: 100.0)
+    for (at, _), seconds in zip(before + after, times):
+        assert abs(seconds - (at - 100)) < 0.02, (at, seconds)
+
+
+def test_only_the_usb_camera_was_away(tmp_path):
+    pictures = [(100 + n / 25, 5 + n / 25) for n in (*range(100), *range(3000, 3100))]
+    times = _file_times(tmp_path, pictures, zero=lambda: 100.0)
+    assert abs(times[100] - 120) < 0.02 and abs(times[-1] - 3099 / 25) < 0.02
+
+
+def test_the_second_file_begins_with_the_main_one(tmp_path):
+    """Its first picture stands from the main file's zero until its second one, wherever that is."""
+    pictures = [(107 + n / 25, 5 + n / 25) for n in range(50)]
+    times = _file_times(tmp_path, pictures, zero=lambda: 100.0)
+    assert times[0] == 0 and abs(times[1] - 7.04) < 0.001 and abs(times[-1] - (7 + 49 / 25)) < 0.001
+
+
+def test_the_main_files_zero_may_be_known_later_or_never(tmp_path):
+    pictures = [(100 + n / 25, 5 + n / 25) for n in range(500)]
+    answers = iter([None] * 30)
+    times = _file_times(tmp_path, pictures, zero=lambda: next(answers, 100.6))
+    assert len(times) == 500 and abs(times[-1] - (499 / 25 - 0.6)) < 0.001
+    times = _file_times(tmp_path, pictures, zero=lambda: None)
+    assert len(times) == 500 and abs(times[-1] - 499 / 25) < 0.001
+
+
+def test_uneven_arrival_keeps_even_times_and_clocks_apart_do_not_drift(tmp_path):
+    """80 min on a link with 0–60 ms of delay, the camera's clock 100 ppm slow (0.5 s by the end)."""
+    late = random.Random(1)
+    pictures = [(100 + n / 5 + late.uniform(0, 0.06), 5 + n / 5 * 0.9999) for n in range(24000)]
+    times = _file_times(tmp_path, pictures, zero=lambda: 100.0)
+    assert max(abs(t - n / 5) for n, t in enumerate(times)) < 0.07
+    steps = [b - a for a, b in zip(times[100:], times[101:])]
+    assert sum(abs(s - 0.2) < 0.003 for s in steps) > len(steps) * 0.95
+
+
 def test_no_thermal_frames_no_file(tmp_path):
     av = FakeAv()
     rec = ThermalRecorder(tmp_path / "b_thermal.mp4", av_module=av)
-    rec.feed(rtp(1, 100, TRAIL, marker=True))
+    rec.feed(rtp(1, 100, TRAIL, marker=True), 1.0)
     rec.stop(wait_s=2)
     assert av.muxed == [] and not av.closed and not any(m == "w" for m, _, _ in av.opened)
 
@@ -247,16 +308,19 @@ class Dvr(QObject):
     def current_path(self):
         return self.path if self.recording else None
 
+    def first_picture_at(self):
+        return 99.5
+
 
 class Recorder:
     made = []
 
-    def __init__(self, path):
-        self.path, self.packets, self.stopped = path, [], False
+    def __init__(self, path, zero):
+        self.path, self.packets, self.stopped, self.zero = path, [], False, zero
         Recorder.made.append(self)
 
-    def feed(self, packet):
-        self.packets.append(packet)
+    def feed(self, packet, at):
+        self.packets.append((packet, at))
 
     def stop(self, wait_s=None):
         self.stopped = True
@@ -296,7 +360,8 @@ def test_the_runtime_forwards_to_the_window_and_records_beside_the_main_file(tmp
     rt._look()
     assert rt.live
     rec = Recorder.made[-1]
-    assert rec.path == tmp_path / "f_thermal.mp4" and rec.packets == [packet]
+    assert rec.path == tmp_path / "f_thermal.mp4" and rec.packets == [(packet, 100.0)]
+    assert rec.zero() == 99.5, "timed from the main file's first picture"
     dvr.recording = False
     dvr.recordingChanged.emit()
     assert rec.stopped
@@ -304,6 +369,186 @@ def test_the_runtime_forwards_to_the_window_and_records_beside_the_main_file(tmp
     rt._look()
     assert not rt.live and rt.silent_for() > ct.LIVE_S
     listen.close()
+
+
+class Window:
+    """Stands for the socket to the window's player: what goes out, without the delimiters (frame_flush)."""
+
+    def __init__(self):
+        self.got = []
+
+    def sendto(self, data, dest):
+        if data[12:] != frame_flush.AUD["h265"]:
+            self.got.append(data)
+
+
+def _ordering(tmp_path):
+    """A runtime with a real recorder over a stand-in PyAV: (runtime, the window, the recorder, PyAV)."""
+    rt = ThermalRuntime(Devices(), Connections(), None, clock=lambda: 100.0, look_ms=0)
+    rt._look()
+    rt._sock, rt._dest = Window(), ("127.0.0.1", 9)
+    av = FakeAv()
+    rt._rec = ThermalRecorder(tmp_path / "o_thermal.mp4", av_module=av)
+    return rt, rt._sock, rt._rec, av
+
+
+def _pictures(count, first=1, key_every=1000):
+    """Pictures of three packets each: (number, packet)."""
+    out, seq = [], first
+    for n in range(count):
+        unit = ap(VPS, SPS, PPS) if n % key_every == 0 else nal(39)
+        parts = [unit, *fu(IDR if n % key_every == 0 else TRAIL, 2)]
+        for i, part in enumerate(parts):
+            out.append(rtp(seq, (n + 1) * 3600, part, marker=i == len(parts) - 1))
+            seq += 1
+    return out
+
+
+@pytest.mark.parametrize("first", [4, 5])
+def test_packets_out_of_order_lose_no_picture_in_the_file_or_the_window(tmp_path, first):
+    """Virtual camera, 2026-12-28: one swapped packet threw away everything up to the next key frame (2 pictures in 30 s)."""
+    rt, window, rec, av = _ordering(tmp_path)
+    packets = _pictures(100)
+    swapped = packets[:]
+    for at in range(
+        first, 290, 3
+    ):  # a picture's last packet overtakes the one before it, or the next picture's first it
+        swapped[at], swapped[at + 1] = swapped[at + 1], swapped[at]
+    for n, packet in enumerate(swapped):
+        rt._see(packet, n * 0.002)
+    rec.stop(wait_s=5)
+    assert len(av.muxed) == 100 and rec.error == ""
+    numbers = [struct.unpack_from("!HI", p, 2) for p in window.got]
+    assert [ts for _, ts in numbers] == [struct.unpack_from("!I", p, 4)[0] for p in packets], "the window: in order too"
+    assert [p[12:] for p in window.got] == [p[12:] for p in packets]
+
+
+def test_a_doubled_packet_is_no_break(tmp_path):
+    rt, _window, rec, av = _ordering(tmp_path)
+    packets = _pictures(20)
+    for n, packet in enumerate(packets):
+        rt._see(packet, n * 0.002)
+        if n == 25:
+            rt._see(packet, n * 0.002)
+    rec.stop(wait_s=5)
+    assert len(av.muxed) == 20
+
+
+def test_a_really_lost_packet_still_leaves_no_broken_picture(tmp_path):
+    rt, _window, rec, av = _ordering(tmp_path)
+    packets = _pictures(60, key_every=20)
+    gone = 3 * 25 + 1  # inside picture 25: it and all up to the key frame 40 go
+    for n, packet in enumerate(packets):
+        if n != gone:
+            rt._see(packet, n * 0.002)
+    rt._see(packets[gone], 1.0)  # far too late: never put back
+    rec.stop(wait_s=5)
+    assert len(av.muxed) == 25 + 20
+    assert [p.is_keyframe for p in av.muxed].index(True, 21) == 25
+
+
+@pytest.mark.parametrize("silence", [0.05, 3.0])
+@pytest.mark.parametrize("old", [3, 13, 30])
+def test_the_camera_begun_again_soon_after_its_start_is_not_taken_for_late_packets(tmp_path, silence, old):
+    rt, window, rec, av = _ordering(tmp_path)
+    for n, packet in enumerate(_pictures(old, key_every=10)):
+        rt._see(packet, n * 0.002)
+    window.got.clear()
+    again = [p[:-1] + b"\x07" for p in _pictures(40, key_every=10)]  # the same numbers and times, another picture
+    for n, packet in enumerate(again):
+        rt._see(packet, old * 3 * 0.002 + silence + n * 0.002)
+    rec.stop(wait_s=5)
+    assert len(window.got) == len(again)
+    assert len(av.muxed) == old + 30, "from its second full frame on: the first one stands at the break itself"
+    assert av.muxed[old].is_keyframe
+
+
+def test_the_camera_begun_again_at_numbers_never_received_is_seen_at_once(tmp_path):
+    """The station joined in the middle: the new stream's first numbers are late and it has never had them."""
+    rt, window, rec, av = _ordering(tmp_path)
+    packets = _pictures(200, key_every=10)
+    for n, packet in enumerate(packets[360:420]):
+        rt._see(packet, n * 0.002)
+    window.got.clear()
+    for n, packet in enumerate(p[:-1] + b"\x07" for p in packets):
+        rt._see(packet, 0.2 + n * 0.002)
+    rec.stop(wait_s=5)
+    assert len(window.got) == len(packets)
+    assert len(av.muxed) == 20 + 190, "from its second full frame on"
+
+
+def test_the_old_streams_packets_are_forgotten_when_the_numbers_start_anew(tmp_path):
+    rt, _window, rec, av = _ordering(tmp_path)
+    old = _pictures(200, key_every=10)  # more than FecReceiver's JUMP_BACK: it starts anew by itself
+    new = [p[:-1] + b"\x07" for p in _pictures(200, key_every=10)]
+    new[301], new[302] = new[302], new[301]  # an ordinary swapped pair, under numbers the old stream had too
+    for n, packet in enumerate(old + new):
+        rt._see(packet, n * 0.002)
+    rec.stop(wait_s=5)
+    assert len(av.muxed) == 200 + 190
+
+
+def test_a_doubled_packet_after_a_silence_is_no_new_stream(tmp_path):
+    rt, _window, rec, av = _ordering(tmp_path)
+    packets = _pictures(40, key_every=20)
+    for n, packet in enumerate(packets):
+        if n == 31:
+            rt._see(packets[29], 0.7)  # a second copy of an older one, first after the stop
+        rt._see(packet, n * 0.002 + (0.7 if n >= 31 else 0.0))
+    rec.stop(wait_s=5)
+    assert len(av.muxed) == 40
+
+
+def test_another_drone_with_the_same_numbers_is_not_taken_for_late_packets(tmp_path):
+    """Two cameras of one firmware begin with the same SSRC and numbers; the flight goes over to the other one."""
+    rt, window, rec, _av = _ordering(tmp_path)
+    packets = _pictures(5)
+    for n, packet in enumerate(packets):
+        rt._see(packet, n * 0.002)
+    rt._relay = object()  # what _look sees when another relay stands in the old one's place
+    rt._look()
+    rt._sock, rt._dest = window, ("127.0.0.1", 9)
+    window.got.clear()
+    for n, packet in enumerate(packets):
+        rt._see(packet, 0.05 + n * 0.002)
+    rec.stop(wait_s=5)
+    assert len(window.got) == len(packets)
+
+
+def test_the_file_gets_the_time_a_kept_packet_came_at(tmp_path):
+    rt, _window, rec, _av = _ordering(tmp_path)
+    rec.stop(wait_s=5)
+    fed = []
+    rt._rec = type("Rec", (), {"feed": lambda self, packet, came: fed.append(round(came, 3))})()
+    first, second, third = _pictures(1)
+    for packet, now in ((first, 0.0), (third, 0.010), (second, 0.014)):
+        rt._see(packet, now)
+    assert fed == [100.0, 100.0, 99.996], "the clock stands at 100: the third packet had waited 4 ms"
+
+
+def test_the_relay_gives_its_word_when_a_kept_packet_has_waited_enough():
+    """The last packet before a silence, behind a lost one, goes on by itself, also while strangers' packets come."""
+    port = _free_pair()
+    relay = rtp_relay.RtpRelay(port, 0)
+    relay.senders.ip = "127.0.0.1"
+    rt = ThermalRuntime(Devices(), Connections(), None, look_ms=0)
+    rt._look()
+    rt._sock, rt._dest = Window(), ("127.0.0.1", 9)
+    relay.on_thermal = rt._see
+    assert relay.start()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as cam:
+            cam.sendto(rtp(1, 1, TRAIL), ("127.0.0.1", port + 1))
+            cam.sendto(rtp(3, 2, TRAIL), ("127.0.0.1", port + 1))
+
+            def both():
+                cam.sendto(b"junk", ("127.0.0.1", port + 1))
+                return len(rt._sock.got) == 2
+
+            assert _wait(both)
+    finally:
+        relay.stop()
+    assert relay.side_refused > 0 and relay.on_thermal == rt._see
 
 
 def test_it_tells_how_many_packets_its_loss_is_of():

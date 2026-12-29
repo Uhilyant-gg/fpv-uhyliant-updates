@@ -15,10 +15,8 @@ from __future__ import annotations
 
 import _thread
 import queue
-import sys
 import threading
 import time
-import traceback
 import weakref
 from typing import Callable
 
@@ -95,11 +93,14 @@ class Worker:
             if self._replaced < REPLACED_MAX:
                 self._replaced += 1
                 self._start()
-        frame = sys._current_frames().get(stuck.ident)
-        where = traceback.extract_stack(frame)[-1] if frame is not None else None
-        place = (
-            f" ({where.filename.replace(chr(92), '/').rsplit('/', 1)[-1]}:{where.lineno} {where.name})" if where else ""
-        )
+        place = ""
+        try:
+            from main_thread_gc import stacks
+
+            for path, line, name in stacks(stuck.ident, 1).get(stuck.ident, ()):
+                place = f" ({path.replace(chr(92), '/').rsplit('/', 1)[-1]}:{line} {name})"
+        except ImportError:
+            pass  # a tool without Qt: the job is named, not the place
         job_faults.note(self._name, JobStuck(f"stuck for {round(time.monotonic() - since)} s{place}"))
         if gave_up is not None:
             try:

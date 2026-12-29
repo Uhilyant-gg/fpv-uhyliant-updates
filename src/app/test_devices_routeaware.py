@@ -1,7 +1,7 @@
-import tempfile, unittest
+import tempfile, threading, time, unittest
 from pathlib import Path
 from unittest.mock import patch
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QCoreApplication, QObject, Signal
 import devices as devices_module
 import devices_routeaware as module
 
@@ -28,6 +28,9 @@ class ErrorState(QObject):
         self._manual_message = ""
         self._manual_worker = object()
         self._manual_requested_host = "192.168.1.50"
+
+    def _let_go(self, worker):
+        pass
 
     def _remember_host(self, *args):
         pass
@@ -158,6 +161,45 @@ class Tests(unittest.TestCase):
         self.assertIn('Перевірте мережу', d.scanStatus)
         self.assertNotIn('Unknown exception', d.scanStatus)
         self.assertNotIn('timeout', d.scanStatus)
+
+    def test_a_search_is_held_until_its_thread_has_really_ended(self):
+        # Its result came while the thread was still leaving: Python destroyed a running QThread and the whole station
+        # ended («QThread: Destroyed while thread is still running», reproduced 2026-12-28).
+        app = QCoreApplication.instance() or QCoreApplication([])
+        made = []  # held by the test too: without the repair the lost search would take the test run down
+
+        def until(ready):
+            end = time.monotonic() + 10
+            while not ready() and time.monotonic() < end:
+                app.processEvents()
+                time.sleep(0.002)
+            self.assertTrue(ready())
+
+        for name, field, ask, result in (
+            ("DiscoveryWorker", "_worker", lambda d: d.discoverOpenIPC(), ([], False, "")),
+            ("ManualWorker", "_manual_worker", lambda d: d.inspectManualIp("192.168.1.50"), ({}, "x")),
+        ):
+            leave = threading.Event()
+
+            def run(self, leave=leave, result=result):
+                self.done.emit(*result)
+                leave.wait(10)
+
+            slow = type("Slow", (getattr(module, name),), {"run": run})
+            d = module.Devices()
+
+            def make(*args, slow=slow, **kwargs):
+                made.append(slow(*args, **kwargs))
+                return made[-1]
+
+            with patch.object(module, name, make):
+                ask(d)
+            until(lambda d=d, field=field: getattr(d, field) is None)
+            self.assertFalse(d.searchesStopped())
+            leave.set()
+            until(lambda d=d: not d._leaving)
+            self.assertTrue(d.searchesStopped())
+            made[-1].wait(5000)
 
     def test_a_large_network_is_searched_in_two_parts_and_says_what_it_covered(self):
         # Audit 2.1.48, U5: this PC's /24 in full, then only the live addresses of the rest; what was left is said.

@@ -2,6 +2,42 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- THE STATION SETS THE RADIO ITSELF (owner 2026-12-28; `radio_settings.py`, `radio_drive.py`, `radio_setup.py`, guide «Пульт» in `InstructionsPanel.qml`).
+  NOT ONE REAL RADIO YET. While an EdgeTX radio is connected as «USB Storage (SD)» the station, after the script, writes USB-VCP = LUA and one
+  global function (ON · Lua Script · uhpult) into `RADIO/radio.yml`: 2 steps instead of 5. The 3 others appear only with a reason.
+  * ALLOWED: EdgeTX 2.11.4-2.11.9 and 2.12.1-2.12.6 (the same lines, order, checksum and spare file in the source of each; x.y.0 is out, a
+    test build says the same number), boards whose firmware has a USB serial port (`BOARDS`; X7, X9, X-Lite, T8, T12, TX12, Commando 8 have none).
+    A new version: read its source, add it to `VERSIONS`.
+  * ANYTHING ELSE = nothing written, the reason and the manual steps: a wrong checksum, an unknown line, VCP used for something else, LUA on another
+    port, no free slot, a uhpult function that is off, Global Functions off, little room, two radios, a card Windows gives no number for.
+  * THE WAY: RADIO and MODELS copied to `%LOCALAPPDATA%/FPV-Uhyliant/radio-backups/<number>` and compared; the pilot's file put as the radio's own
+    spare (`radio_new.yml`); the new file written under a temporary name, read back past Windows' memory, renamed, read again; the card ejected.
+    The old checksum stays and `manuallyEdited: 1` tells the radio to take the file. A cut file WITH that mark is accepted with settings lost:
+    never write straight into `radio.yml`. The spare never has the mark: EdgeTX before 2.11.9 / 2.12.6 saves such a spare with a wrong checksum
+    and loses everything at the start after next (read in the source).
+  * THE UNDO (one button, only while the radio is there as a drive): the very same file if the radio has not read ours yet, otherwise only our lines are
+    taken out of the file as it is NOW, so later changes stay. It works for the change it was offered for, never for another radio. The script file
+    stays on the card, and the station does not set that radio up again by itself, also when the pilot took the settings away on the radio.
+    `radio_error.yml` = the radio refused our file: the whole old file is offered only while the sticks have EdgeTX's empty calibration
+    (1023 / 1008 / 1008), never over a new one; then `before.yml` in the copies is the only way back.
+  * LIMITS: a second radio with a copied card has the same volume number and looks like the first one calibrated anew: manual steps with the words
+    «після станції ці налаштування змінили». An older file named `radio_new.yml` on the card is replaced.
+  * PROVEN with EdgeTX's own reader and writer (POCKET, 2.11.4 and 2.12.6, built on the PC): our file and the undo file are accepted, calibration and
+    switches the same; missing, empty, cut or refused `radio.yml` = the spare is taken, byte for byte. ONLY READ: every other version and board,
+    the colour radios (TX16S) too. NOT TRIED: a real card, the eject, Windows' calls on a removable drive.
+  * THE CHECK ON A REAL RADIO, in this order, propellers off, the drone without power; stop at the first difference:
+    1. Write down the EdgeTX version; photos of SYS → Hardware (calibration, USB-VCP) and Global Functions.
+    2. «USB Storage», the station CLOSED: copy the whole card to the PC by hand, compare it. This copy, not the station's, is the way back.
+    3. A radio nobody flies, or an SD card copied for the test, goes first; the owner's own radio last.
+    4. The station open, «Інструкції» → «Пульт»: connect as storage. Expected: «Пульт налаштовано», the drive gone from Windows by itself.
+    5. Before unplugging: the station's copy in `radio-backups` is the same as the one of point 2 (RADIO, MODELS).
+    6. Unplug, switch the radio off and on: no warning, no «calibrate»; compare with the photos: only USB-VCP and one function are new;
+       the sticks and every switch in the channel monitor. No `radio_error.yml` on the card.
+    7. «USB Serial»: all channels in «Пульт».
+    8. Storage again: nothing is written («✓», the button is there). Change the volume on the radio, storage again, press the button, off and on:
+       USB-VCP and the function as on the photos, the volume stays changed.
+    9. Storage again: nothing written, manual steps «повернуто, як було».
+    10. Only after all that, on the test card: the cable pulled during «Не відключайте кабель», the radio must start with its calibration.
 - CROSSED STICKS ARE TOLD (radio audit 2026-12-28, fault 1; `stick_axes.py`). `rc_readback` accepts the four sticks in any order, so a radio with another
   channel order flew with every line green. Now one stick moved alone is looked for in the controller's own channels; two answers at least 3 s apart = a red
   line «Летіти небезпечно · крен і рискання переплутані» in «Обладнання». A warning only, on the ground only: it never touches the controls. The stick seen
@@ -9,6 +45,39 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   throttle need three more parameters in the agent's list (`MAV_PARAMS`, firmware). Anything else, CRSF alone, a joystick or an old script: nothing is said.
   LIMITS: over MSP the station gets new channels only every 3.5 s, so it is found surely only when each stick is moved for about 6 s with the others
   still (simulated: half of the time in 18 s, at most 54 s; quick flicks or a «slow» set on the radio may stay unnamed; answers over 2 s old may rarely name a wrong pair: 5 of 120 simulated runs); quick checks of 1.5 s per stick may miss it. «Nothing said» is not «checked and right».
+- A NEW RADIO, WORDS AND LOOKS (radio package, second part, #1008, 2026-12-28; only simulated; `controller_serial.py`, `controller_actions.py`,
+  `radio_setup.py`, both windows' QML). Nothing about when the controls come on, what is sent, or ARM has changed.
+  * ARM IN WORDS: never «опустіть / вгору», always «вимкніть ARM тумблером на пульті». EdgeTX: a switch up is −100 %, so a direction told
+    some pilots to arm. `test_control_off.py` looks through every text of the station.
+  * A PORT WITHOUT OUR FRAMES: the USB id is the same for a radio and an STM32 flight controller, so the words are «якщо це пульт, він
+    підключений, але ще не налаштований: …» with the settings and «Як налаштувати пульт». No guess «це польотник».
+  * FOREIGN DATA ON A PORT (radio in CLI, a flight controller): looked at again after 7 s, for 0.5 s (the first time 2 s), only while «Пульт» or «Інструкції» is open
+    (`setWatched`), otherwise after 60 s, counted from when the port was let go: a flight controller's port should rarely be opened.
+  * A GAMEPAD no longer hides the radio's own problem («лише джойстик» + what to do on the radio); it does not tick step 4 either.
+  * TWO DEVICES: while the radio is read and a window is open, the ports are listed every 5 s in one long-lived thread
+    (`PortLister`: begun by the first such window with `start_new_thread`, which does not wait; the next windows only wake it; the quit ends it); the card says which port is read and which one is not used. The other port is never opened. LIMIT: two radios that are both joysticks are not told.
+  * THE THREAD THAT READS THE STICKS (`poll()`) starts no thread and waits for none: `Thread.start()` waits until the new thread runs, a slow start
+    of 1.5 s was 1.5 s without channels (found by the review of #1008; the second PC, 2026-12-28: `Thread.start()` held
+    the screen 1.45 s and 5.24 s in the first 20 s). The joystick's reader is begun at the station's start for the same reason. Without pyserial the same lister of the open window (`PortLister`) finds the port: never `diagnosis()` (screen).
+  * AFTER A PAUSE of the radio (> 0.3 s) the port that gave our frames last is opened first, then a port that has just come, then the others: a foreign
+    device on an earlier port was held for 2 s instead. Our port is opened again once per pause without waiting for the general look (2 s), so
+    several short pauses in a row cost nothing extra. A LONGER PAUSE: our radio's port stays open (opened anew every 10 s) for
+    as long as it is plugged in and silent, and the other ports are tried one at a time BESIDE it; the first that gives our frames is the radio. Before
+    #1008 a pause over ~2.3 s cost up to 10 s more, depending on the phase. Unplugged, or sending other data = a port like any other. PRICE: another
+    program cannot open the port of a radio whose script was switched off, until the radio is plugged in again or the station closes.
+  * THE THREAD STOOD STILL (> 0.2 s): what waited in ANY port open since before is dropped (`_Line.read`), also one that gave no frame yet, one
+    tried beside a quiet radio, one just plugged in: frames 1.9-3.1 s old came as new, an ARM lowered since could show as raised for up to 0.3 s. A
+    port just opened counts too: the thread may stand after pyserial emptied it (price: about one frame after a slow opening). If our frames were
+    dropped (`_Line.ours`), the port is known as our radio's from then on: a script that pauses after them is read at once when it sends again, not
+    left alone for 10 s. Beside a quiet radio such a port is listened to for 10 s, not 2 (price, needs three ports: a third one that really sends
+    waits up to 10 s instead of 1-2). OPEN until a real radio shows it: whether one read empties all that the driver and the radio hold.
+  * SEVERAL PORTS WITHOUT OUR FRAMES: what was wrong is kept per port and one is told: the last good one, then `TOLD_FIRST` (busy, error, silent,
+    crsf, foreign), so the words do not change by turns; a port that is gone is forgotten at the next look.
+  * THE SCRIPT (`radio_setup.py`): the drives and the copying run in one long-lived thread (as `PortLister`; the quit ends it), a cable pulled after
+    the renaming = «запис не підтверджено», not «не записано»; Qt is touched by the screen's thread only. A temporary
+    file is flushed and read back, then takes the name, and is read again; a refused write is tried 5 times, 2 s apart, then waits for the radio
+    to be plugged in again. The tick stays when the radio leaves the storage mode, until the station closes, and speaks of «пульт, який ви підключали як
+    флешку»: which radio is plugged in later cannot be known. LIMIT: the reading back may come from Windows' memory, after the flush.
 - THE DEAF CRSF RECEIVER (trial 2.1.54-rc1, 2026-12-26, 10:04:38–10:26:56: no command heard, healed by itself). CAUSE, in Betaflight itself:
   `crsfDataReceive()` (`rx/crsf.c`; read in 4.2.11, 4.3.2, 4.4.3, 4.5.1, 4.5.2, 4.5.4, 2025.12.5; fixed in its `master`) knows a new frame by the time
   since the last one's first byte, in SIGNED 32-bit µs. Noise whose length byte is 0 or 1, then a line silent for over 35.8 min (2^31 µs): the time
@@ -143,16 +212,16 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   * ARM RAISED WHILE THE CAMERA RESTARTS (bug 2, safety). `camera_agent._arm_guard`, one look for every way the controls come
     back (signed request, the station's own agent, SSH repair, after a hang, the new pilot after a handover, a station opened
     again). The station remembers the controller's last word on ARM (`_arm_word`) and since when frames with ARM up went out:
-    (a) known disarmed before, ARM up now → no frame goes, red «опустіть тумблер ARM» at once (also while the camera is still
+    (a) known disarmed before, ARM up now → no frame goes, red «вимкніть ARM на пульті» at once (also while the camera is still
         away, before any controller data), the switch down → the controls go on by themselves. No time limit;
     (b) known armed → the first frame goes at once with ARM;
     (c) not known (controller data gone > 5 s before the restart, station just started, ARM raised in the last seconds before
         the camera went silent) → at once with ARM, nothing said. Why: a held frame leaves a flying drone in its failsafe
-        and «опустіть ARM» would make the pilot stop the motors in the air; on the ground the pilot raised the switch
+        and «вимкніть ARM» would make the pilot stop the motors in the air; on the ground the pilot raised the switch
         himself and the controller's own protection is still there.
     The controller says «armed» → any hold ends at that moment. ARM raised while the camera is silent ≥ `ARM_QUIET_S` (1 s) is
     held from the first frame on, also when only the link was gone. The journal says which case it was («агент: керування
-    повертається, тумблер ARM угорі: …»).
+    повертається, ARM на пульті увімкнено: …»).
     LIMITS: ARM raised in the first second of the silence counts as (c) (the frame may have been taken); a controller that
     does not name its ARM switch (PX4, CRSF telemetry only) cannot be held.
     That evening ARM was most probably held low by «Заборона арму» (`ArmHold`: the picture was gone before the arm state
@@ -209,7 +278,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   `test_control_notice.py`, `test_flight_verdict.py`):
   * CONTROLS OFF ARE NEVER GREEN: `camera_agent.controlOff` {key, level, text, brief, todo} = the radio is fine, but the
     drone does not listen to it and the pilot can change that. ARM switch up before «▶» = red in the message line,
-    «Обладнання» («Летіти не можна · опустіть тумблер ARM») and the flight bar until the switch is lowered; then the
+    «Обладнання» («Летіти не можна · вимкніть ARM на пульті») and the flight bar until the switch is lowered; then the
     controls come by themselves. The guard is stricter, not weaker: the last known switch map of the camera is kept, and the
     first frame waits for the map (≤ `ARM_MAP_WAIT_S`, MSP/MAVLink only) or for the ARM state (≤ `ARM_LOOK_S`); a drone
     known armed gets its controls at once.

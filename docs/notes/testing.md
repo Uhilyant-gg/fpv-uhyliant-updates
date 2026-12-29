@@ -97,7 +97,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   thread connected a signal (has the GIL, wants Qt's lock); on Linux 13 crashes + 1 hang in 143 stress runs, 0 in 138 with the
   fix (the tests join the thread first) and 0 in 276 with one runtime for the whole run, as the station has. A test that lets
   a QObject go must first join the threads that hold it. Seen in logs, not fixed (each once or twice): rtp_relay «held for the smoothing delay»,
-  flight_bar_panels_qml «labelFor is not a function» (12-19/12-21), zone_tracker hang (12-19).
+  flight_bar_panels_qml «labelFor is not a function» (12-19/12-21).
   E2E PARTS (2026-12-22): e2e.py is a PLAN of steps, each in exactly one part, «flight» (video, flight controller,
   controls) or «service» (a minute without SSH logins, power off/on, network change, «Оновити», «Втрачено», passwords); only what both stand on (find,
   flash, prepare, video address, agent) runs in both. A new step without its line in PLAN fails test_ci_workflow.py. By
@@ -110,6 +110,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   each): 6 min 34 s, the longest linux 1/3 and 2/3 334, chaos 329, e2e 325 + 324. The next longest are all alike now: a
   further split would only spend runners. Refresh it when one shard is a minute longer than another. Notes alone or with a release: about 2 min
   (2.1.46's light runs: 2 min 9 s on the PR, 1 min 47 s on main) instead of 9.
+  EVEN SHARDS 2026-12-28 (#1033): `src/app` and `tools` were planned apart though one job runs them one after the other, and
+  shard 1's own steps (the station's list on a camera…; 24 runs: 191-309 s, median 236) were not counted. Now one plan for
+  both folders (`ci_pytest.py`), those steps as `UH_SHARD_OWN_S` (measure again when such a step is added or grows), and
+  `test_durations.json` = the median of several runs (one slow machine does not shift it). Measured, whole jobs: linux 1/3
+  914-1015 s and the others 417-604 (five runs before) → 663 / 616 / 609 (run 52384339342, the only one so far). No job was added.
+  The new grouping showed an order fault at once (main red, run 52389773927): test_dvr_own.py encoded on the main thread, and
+  after any QGuiApplication there Windows' encoder refuses it («COM must not be in STA mode»). The tests encode on a thread of
+  their own now, as the station does. A new grouping = run the Windows suite on the branch by hand (`gh workflow run verify.yml
+  --ref BRANCH`) before the merge: pull requests do not run it.
   Flake fixed with it: test_agent_take «the station with the key gets the controls» (run 51182840981): the test came first
   in its shard, the freshly built agent started cold, 0.3 s after its start the one request went to a port nobody had yet.
   Reproduced with an agent started 0.4 s late (the same line, the same error); that the runner was that slow is the likely
@@ -129,6 +138,23 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   Linux = 0.2 % of runs; the holder in that CI run is not known. dvr_spare «crashes» / «killed from outside»: faulthandler._read_null
   is gone in Python 3.15; now a real read of address 0. Found on the way: the first
   picture 6 s after a join nobody answered, not 3 (repaired: video.md, «ONE LIMIT»).
+  Flakes fixed 2026-12-28 (tests only). HANGS (zone_tracker, run 51802489368; osd_displayport «blinking», run 52321713683): the same
+  lock as flight_log above, one step earlier: `Thread.run` ends with `del self._target`, and when that is the last reference to a
+  QObject's method, ~QObject runs in the finishing thread. On CI's own versions (3.11.18, PySide6 6.8.3; run 52379530005) a small
+  script stood still 12 times of 12 with the stacks of both logs, 0 of 12 when the main thread lets the target go; with 3.14 / 6.10
+  it does not hang, so do not look for it on this PC. That those two runs were this very lock is concluded from the stacks. conftest
+  now keeps what every `threading.Thread` ran (not `_thread.start_new_thread`) and lets it go on the main thread after the test (test_thread_targets.py). It hides such a fault of the station too: a test about
+  where the station's own object dies takes the fixture `threads_let_go_themselves`.
+  TIMES that were the machine's, not the code's: agent tests (agent_start, agent_take, control_handover, camera_agent) gave a real
+  process 0.5-1 s to answer; an answer now has 5 s (udp_ports.ANSWER_S) and a silence is waited out on purpose (`assert_silent`).
+  control_handover also wrote a reader's key in two steps, so the agent could read half of it and delete it; now whole at once, as
+  the station does. wireguard_hub «scripts parse» had 30 s for two starts of PowerShell; one start now, 170 s for a hang
+  only (the watchdog does not look at a module's fixture).
+  dvr_runtime (closing) and agent_start (switching off) count the seconds the code ASKED to wait, not the ones that passed; what
+  such a clock cannot see (another kind of wait, an agent that confirms late) is measured for real, the best of a few.
+  RULE for a new test: where an answer is right, wait for it generously; where silence is right, wait a fixed time; where a
+  limit is what is tested, give the code a clock of the test's own, or bound it by the moments the test itself knows
+  (asked before, answered after). Then break the code on purpose: the review found five tests that had become too kind.
   RELEASE GUARD kept: `source-checks` runs test for test what windows-full-suite ran for the commit (2.1.47: 3412 passed,
   83 skipped, both), plus compileall and the MAVLink self-test on Windows. Taking it out saves nothing: 5 min BESIDE the
   6-min `windows` build. And on the short path it is the only Windows run of the release commit itself.
@@ -432,14 +458,20 @@ records of 28–170 s and short REC presses; a 77 min record with the map (main 
 thermal 3 s, controls 1 s).
 PASS, seen: minimise and back on the same display, map and zoom window open, colours at every entry, no stale notes in «Пульт».
 
-FAULTS, none fixed:
+FAULTS (1, 2, 3, 7, 8 and 10 repaired since, not yet seen on the drone: in place or «Repaired after rc1» below):
 1. After one start (11:35) the whole first flight, 3 min 15 s, had no camera temperature, processor, Starlink, heading or position, and
    «Обладнання» said «Перевіряю обладнання…»; video, controls and the controller's data were fine. The camera refused 19 logins of the station, one
    try each, every 15–20 s; the next flight had everything at once. Cause not found; #988 was in the build. Suspect, unproven: `dish_shell` got one login only
    (`camera_passwords.shell_logins`, the branch for a camera not known as ours). `dish_shell` has no test.
-2. The wheel in «Обладнання» with «Камера» unfolded still jumps back; the scroll bar works. `test_hardware_scroll_qml.py` never turns a wheel.
+2. The wheel in «Обладнання» with «Камера» unfolded still jumps back; the scroll bar works. REPAIRED for 2.1.54, not looked at on the station.
+   Any refresh that changed the content's height in the middle of the wheel's glide put the window back to the place of a moment before
+   (`restoreY`), and Qt itself ends the glide at such a change. Now the place comes back only after a collapse really took it, and the height
+   waits for the end of the glide. The test turns a real wheel. LOOK: «Камера» unfolded, wheel down and up for 20 s with the camera on.
 3. The thermal camera's file is shorter than the main one by the time the camera was away (126 s of 77 min): out of step after it.
-4. Camera 2 falls to 100 kbit/s for up to 10 s while camera 1 climbs after its limit was raised.
+   REPAIRED for 2.1.54, not seen on the drone: `video-recording.md`, «The second file in step».
+   LOOK: REC, the camera's power off for a minute and on, a minute more, stop: the same moment at the same time in both files.
+4. Camera 2 falls to 100 kbit/s for up to 10 s while camera 1 climbs after its limit was raised. Cause proven in the real agent's code
+   (host build), NOT repaired, it needs the agent: `video.md`, «A raised limit takes camera 2's share».
 5. Small: the preset button's hint covers two rows of its open list; «1 разів»; «Втрачається 91,5 % пакетів» for 5 s after a cut; single battery readings of
    47.4–50.9 V at 46.9 V; the black box has the start of «Дрон не слухає пульт», not its end.
 Also: that 77 min record has 138 picture gaps over 0.5 s (max 1.6 s) and «Вийти» once stood the screen for 1.1 s, both with the PC's processor full.
@@ -455,7 +487,7 @@ WITH THE OWNER'S HANDS (12:09–13:16, a free PC for all but the thermal step; A
   help and the station rightly asked for power off and on. After the second plug-in a picture in 6 s, steady. Bad contact or a hung module: not told apart.
 - Afterwards: «Тримати» back to 3 s, no blocked routes and none of the bench's files on the camera, chip 68–69 °C.
 
-FAULTS of the hand steps (6 repaired afterwards, the others not):
+FAULTS of the hand steps (6, 7, 8 and 10 repaired afterwards, 9 and 11 not):
 6. **Before any flight.** With the PC's processor at 100 % (another program's 8 workers) the main video fell to 1–4 fps, the screen stood up to 2.0 s, and the
    station had no answer from the camera for up to 2.9 s; ping stayed at 3 ms with no loss. The station already runs above normal priority. Whether the drone missed
    commands then was not measured. Repaired after this check (`pc_adapters`), not yet seen on the drone: `control-fc.md`, «BUSY PC», with what is left (memory).
@@ -467,6 +499,29 @@ FAULTS of the hand steps (6 repaired afterwards, the others not):
 10. The Starlink icon was grey for 11 min 40 s while the dish answered. After a return over the tunnel the station asked for a login at the tunnel address with a password
     every ~16 s and was refused; the key worked at the LAN address. Gone after leaving and entering the flight. A remote flight always uses the tunnel address: not checked.
 11. Small: «Камера перезапустилась сама» after the battery was unplugged.
+
+**Repaired after rc1 (2026-12-28): faults 1, 7, 8, 10.** Each has a test that failed before; none is checked on the drone yet.
+- 1 and 10, one cause: the station did not know whose the address was, so the tools with one shell (`shell_opener`, was `dish_shell`) offered a
+  password to a camera that takes only the key. Two ways into it. The tunnel address was known only from the agent's answers (10, and the
+  second part of 1); now `ConnectionsRuntime.device_at` believes them for 30 s and knows both tunnel addresses. And the search that runs at
+  every start finds one camera twice, LAN and tunnel, and each answer moved the record's address (`_follow`), so the LAN address belonged to
+  nobody until the search ended; now a tunnel answer never takes the record from the LAN one. That the search caused the first minute of
+  flight 1 is inferred: it began 35 s after the start, but the record's address of that moment is not logged. An address of no record now
+  gets the key first, and a refused login's line in the journal names the thread that asked.
+- 7: as suspected. The asker named the LAN address, the session was at the tunnel one, `_idr_direct` refused. Any address of the same camera
+  now asks its agent on the path in use. Not changed: the path itself may still go to and fro within a second after a return (`_heard_hello`
+  moves again at once).
+- 8: as suspected. Now each answer of the controller counts once, against the frames sent in the second before it came, and answers that
+  stop say nothing. A controller that followed and stopped taking the channels is told as fast as before (about 5 s after the switch moved; a lost
+  answer waits for the next one). After a switch-on or a cut (the camera silent over 1.3 s) two wrong answers are needed, as the first may still
+  show the failsafe: with MSP's 3.5 s round that is up to 7.5 s instead of about 4.5 s.
+- Left as it is: a search whose login at the LAN address fails while the one in the tunnel goes through still moves the record to the tunnel
+  address until the next search (the key goes first there now). With 20–30 % of status answers lost, a true «не слухає» with MSP's slow round may take
+  20–40 s (simulated); a cut under 1.3 s with moving sticks may still, rarely, give a false one.
+- Look at in the next trial: temperature, processor and Starlink within 20 s of a flight begun right after the station's start; the same 1 min
+  after a return over the tunnel (block the LAN); no «вхід не прийнято» in the black box; after a two-way cut of 15 s with motors on, the line
+  «агент → повний кадр (напряму)» and the picture within 1.5 s of the controls; no «Дрон не слухає пульт» after it, also with a free switch (not ARM)
+  moved during the cut.
 
 KNOW BEFORE FLYING: without commands this controller stayed armed at about half throttle for at least 13 s. That is no fault: its фейлсейв дрона is long and climbs by the
 owner's own setting. But after «Вийти» the ARM switch no longer reaches the drone and cannot stop the motors: ARM off first, then «Вийти».
@@ -525,7 +580,7 @@ rc4 = main fc8dbfe6 + only the firmware pin (Uhiles 2.1.54-rc2, no flashing need
 - Three starts; windows station, OSD, flights, hotkeys, what's new, instructions, account, devices opened and closed by `escape`; closes in 0.5 s, code 0.
 - One stop of the screen, 1.87 s, 10 s after the FIRST start of the new copy: Windows did not begin a new thread. Not at starts 2 and 3; the cause not proven.
 FOUND in rc3, not repaired, also in the release: every start shows the window on the main screen before it moves to the saved one (`Main.qml` visible before
-`window_memory.restore`); «Інструкції» stopped the screen for 1.2 s once (`radio_setup.scan()` on the screen's thread).
+`window_memory.restore`); «Інструкції» stopped the screen for 1.2 s once (`radio_setup.scan()` on the screen's thread; REPAIRED since: a thread of its own).
 
 Trial 2.1.54-rc4 ON THE DRONE, local network (2026-12-28, 12:57–13:37; E3822A with the thermal camera, Uhiles 2.1.54-rc2, no propellers; radio: a brand-new
 RadioMaster TX16S MK3, EdgeTX 2.12.6). One start of 40 min; Defender took nothing (0 events); closed in 1.5 s, code 0.
@@ -538,17 +593,42 @@ RadioMaster TX16S MK3, EdgeTX 2.12.6). One start of 40 min; Defender took nothin
 - Test mode: with the radio in use it refuses and says why; back at once after «Вийти». E is confirmed as meant.
 - MOTORS RAN TWICE, by the radio's switch, not by a test: 13:28:17 for 0.5 s and 13:35:03 for 1 s (a second flight of 8 s). No fault of the station.
 FOUND:
-- F. «Опустіть тумблер ARM» is the wrong way round on this radio: ARM = switch SF, no reverse, so UP is off and DOWN is on. Better «Вимкніть ARM».
-- G. A new radio is told «можливо, це польотник»; the tick «Скрипт уже на пульті» goes when the radio leaves the storage mode.
-- H. Actions kept from the old radio act on the new one: channel 9 (here switch SE, «MODES») starts the target action.
+- F. «Опустіть тумблер ARM» is the wrong way round on this radio: ARM = switch SF, no reverse, so UP is off and DOWN is on. Better «Вимкніть ARM». REPAIRED, see below.
+- G. A new radio is told «можливо, це польотник»; the tick «Скрипт уже на пульті» goes when the radio leaves the storage mode. REPAIRED, see below.
+- H. Actions kept from the old radio act on the new one: channel 9 (here switch SE, «MODES») starts the target action. The owner, 2026-12-28: stays so, one set for all
+  radios (#1025 closed unmerged; its branch `claude/radio-own-actions-2` is kept).
 - I. An ARM shorter than a second was missing from `events.jsonl` (13:28:17, 0.46 s); `recorder.jsonl.gz` had it. Cause: the journal compared «armed» only once a
   second; a visit under 20 s with only such an ARM was even deleted as «never armed». Repaired (`armed_changes.py`): the thread that reads the controller notes
   every change with its time, the journal writes it with the length. Limit: MSP is asked every 0.5 s and a MAVLink heartbeat comes about once a second, so an ARM
   between two answers is never heard. Proven by tests only; at the next trial compare one short ARM with the recorder.
-- J. Lost video packets for single seconds, 3–14 % (13:11, 13:13, 13:21, 13:24), no visible freeze, the PC not loaded then. Cause open.
-- K. Two stops of 0.3 s in the first 7 s of the second flight. Cause open.
+- J. Lost video packets for single seconds, 1.4–14 %: 8 seconds of 31 min (13:11 twice, 13:13 twice, 13:21, 13:23, 13:24 twice). CAUSE NOT PROVEN; what the record says:
+  - Real, not a counting fault: both counters of the relay agree every time, frames were hidden and full frames asked for. They are FEW packets, 1–4 and once 12: the
+    stream was only about 0.3 Mbit/s (70–130 packets a second), so one packet is about 1 %.
+  - All while the station reached the camera through the WireGuard tunnel (both ends in one LAN, the PC on Wi-Fi): 9 such seconds in 33 min (one of them on
+    2026-12-26), 0 in 5 h of the direct path; the direct path had 8 real outages (117–399 packets) instead. The video's own way was NOT recorded, only the
+    station's address of the camera (`pcNetText`), and the day and scene differ: a sign, not proof.
+  - At 13:24:05 the main video lost 12 packets and the thermal one none (worked out from `linkLossPct`): perhaps a burst cut, not a link that was away. Whether
+    they went in a row is not recorded. At 13:11:43 the thermal video lost packets too.
+  - Not it: the PC's load (7–35 %), the screen, pictures and windows, the chip's heat (58–62 °C), a full receive buffer (the relay's socket keeps about 3000 unread
+    packets, some 20 s), WireGuard's own queues on the camera (128 and 1024 packets), its new key every 2 min. The higher bitrate in those seconds is mostly the
+    full frame asked for after the loss. All 8 fell into the time with control on (0 in the first 10 min without): could be chance (5–14 %).
+  - Open: the camera before its tunnel, the way between (Wi-Fi), or the PC's tunnel. The record had no counter of any of them. New in the record: `videoPackets`,
+    `lostRun`, `lostInFrame`, `lostGapMs`, `relayRefused`, `relayFailed`, `videoVia` (the way the video itself came).
+  - NEXT TRIAL, by Claude, only reading: (1) one preset and scene, 30 min through the tunnel and 30 min direct, control on and off in each; (2) once a second with
+    the time: on the camera `/proc/net/dev` (packets, drops, errors sent by the tunnel and by the network card) and `Udp:` of `/proc/net/snmp` (`SndbufErrors`), on
+    the PC `Get-NetAdapterStatistics` (unicast packets received by the tunnel). Tunnel sent by the camera minus tunnel received by the PC grows at a loss = lost on
+    the way or in the PC's tunnel; it does not grow = lost in the camera before the tunnel OR in the PC after it (firewall, the station: `relayRefused` and
+    `relayFailed` show a part of that). Windows does not count what a full UDP buffer drops (tried: 195 of 200 dropped, its counters stayed 0), so its zeros
+    prove nothing.
+- K. Two stops (0.31 and 0.30 s, 2 s apart) in the first 7 s of the second flight. What stood: the screen's thread, inside Qt or Windows, not in our Python;
+  decoding and the controls went on. Cause NOT proven: not repeated by two flights in one run with the virtual camera and camera 2, nor in the other recorded
+  flights. No sign of: Python held, garbage collection, a full PC, paging. Excluded: a press on a native window's title buttons (it does stop the thread while held, but no
+  separate window was open). The recording could not say whether the thread worked or waited (`busy` starts only at 300 ms). Now each stop has `screenCpuMs`
+  and `inputAgoMs` (`gui_stall.py`). Next trial: open the second flight without closing the station, once touching nothing for 10 s and once clicking as
+  usual, then read `gui-stall`: time near the length = drawing or QML, near zero = Windows or the graphics driver; `inputAgoMs` under the length = a click.
 - `tools/test_day/failsafe.py` named an arming flag wrongly: this controller is a custom Betaflight 4.5.4 («SyneVyr», 27 flags instead of 26). Bit 26 is the ARM
-  switch; bit 25 is always set while disarmed, unknown, and does NOT keep the motors from starting. Never count on it.
+  switch; bit 25 is always set while disarmed, unknown, and does NOT keep the motors from starting. Never count on it. REPAIRED: the last flag is the ARM switch, a flag it does not know is
+  «невідомий прапорець 25».
 - SC in the middle = the controller gets 1500 on channel 6 and ANGLE (1700–2100) is off. To be decided before the flight.
 - Windows of the test mode at 13:01 vanished once by themselves; not repeated in three tries, perhaps a person's mouse.
 A separate audit of the radio connection (code only): `radio-audit.md` in the notes folder of the sessions; its worst find: swapped sticks are not noticed,
@@ -557,5 +637,139 @@ because `rc_readback` accepts the four sticks in any order.
 Swapped sticks are told now (`stick_axes.py`, `control-fc.md`); only simulated. ON THE REAL RADIO, disarmed, no propellers, to check: the right order, each stick
 moved for 6 s alone, then two together = no line; roll and yaw swapped on a COPY of the model, each moved for 6–10 s = «крен і рискання переплутані»; the right
 model again, roll moved = the line goes.
+
+CRASH of rc4 on the second PC (2026-12-28, 15:33, about 32 s after its first start there, no drone): `python311.dll+0x311ca`, access violation. CAUSE FOUND:
+- `decode_probe` (once per version and PC, 20 s after the start, no video playing) gives up after 12 s and drops its `LowLatencyPlayer`. On a slow PC the
+  decoder's thread was still busy and held the last reference, so the Python side of the player died in that thread while the screen's thread was just
+  delivering its last signal (`_ended`): PySide asks an object that is not there (NULL), `PyObject_GetAttrString` reads address 8.
+- Reproduced here with the real player and the real probe, with the trial's own python311.dll at exactly that address (2 of 2 runs), 3.11.18 4 of 4, the probe 3 of 3;
+  after the repair 0 crashes in all of them. That it was the probe in the crashed run itself is concluded from the times and the address: there is no dump.
+- IN EVERY RELEASE SINCE 2.0.44, not only in the trial: a slow PC, the first starts of a new version, no camera video at that moment. The players of the
+  screens are made by QML and end another way.
+- Repaired: `main_thread_gc.freed_on_screen` (the player dies on the screen's thread only). A new QObject that Python makes and its own threads hold needs it too.
+- Beside it, the same kind: a camera search whose result came before its QThread had ended was destroyed running («QThread: Destroyed while thread is still
+  running», the station ends). Reproduced only with a loaded lock, never seen at the owner's; held now until it has ended.
+- A crash report has a `trail` now: the threads that came and went and the messages of the last seconds (`crash-reports/trail.log`). Threads made by
+  `gui_offload.spawn` have no name in it.
+- The screen stood 5.2 s and 1.4 s in `Thread.start()` (licences, the trial's driver): `gui_offload.spawn` now.
+- The station's own errors never reached the flight recorder and its chart (`write` passed `kind` twice, the error was swallowed): no «Помилка станції» in
+  a flight before this says nothing. Repaired.
+- NOT CHECKED: the repaired station on that slow PC itself.
+
+THE STATION COULD STOP FOR GOOD (2026-12-29, found while the hanging tests were studied; never seen in a flight). A Qt object with a child of its own connected
+to its own method (`QTimer(self)`) that ends in a worker while the screen's thread is in `connect`: each waits for the other's lock, all Python stands, the control too.
+- The station's own objects of this shape are guarded or live as long as the station. The hole was the watching threads: the frame of the screen they looked at
+  kept its variables alive, and those ended in the watching thread. Repaired: `main_thread_gc.stacks`, the only way to ask where another thread stands.
+- Windows, Python 3.11.9, the watcher in a tight loop, an object of this shape made again and again: `gui_stall` before 2 of 2 stopped, after 0 of 2;
+  `gui_offload` before 2 of 2, after 0 of 2; no object ended in a worker after. `crash_report` did not stop before either, by luck: it also held its own frame, a cycle
+  that only the screen's collector ends (without its own frame 2 of 2 stopped).
+- With the station's real pace (a look every 50 ms, only while the screen is late) it never stopped in the trial: a rare thing, not measured how rare.
+- The frames looked at are held until the screen goes on: a long stall is read ever more rarely (`LOOKS_EACH`), and at the end `main_thread_gc.close()` lets
+  them go before the Qt application ends.
+- A new class of this shape used outside the start of the station fails `test_main_thread_gc.py`; the test says what to do.
+
+The radio package, second part (#1008; F, G and more; `control-fc.md`, «A NEW RADIO»); only simulated. ON THE REAL RADIO, disarmed, no propellers, to check:
+- the radio with USB-VCP not on LUA: «Пульт» says it is connected but not set up yet; set to LUA with the window open = read within about 10 s;
+- the script deleted from the card, the radio as a drive with «Інструкції» open: written by itself; the radio unplugged: the tick stays with the words
+  «на пульті, який ви підключали як флешку»; the file on the card is whole after unplugging without «eject»;
+- a gamepad and the radio without the script together: the radio's problem is shown; the radio and a USB flight controller (or a second radio) together:
+  the port that is read is named, the sticks go on evenly;
+- ARM on before «▶» (motors cannot start, by the owner only): the words «вимкніть ARM на пульті».
+
+J, both ways to the camera measured at once (2026-12-28, 15:59–16:19; PC on Wi-Fi 5 GHz, camera on the cable; echo packets of 1200 bytes, about 3 Mbit/s each way,
+no flight, no radio): direct 191 of 378469 not answered within 1 s, tunnel 198 of 378058, nearly all in the same 40 s on both. The tunnel's own counters show that those
+answers did reach the PC: late or lost inside the PC, not on the way (for the direct way there is no such counter). The PC was busy with tests then: likely, not
+proven. So the tunnel lost practically nothing with an EVEN flow; real video goes in bursts, so J stays unexplained. NEXT: a flight on the bench through the
+tunnel with the counters of #1010. The camera meanwhile: 57–58 °C, processor 47 %; signing in after a restart worked.
+A trial cannot use the tunnel of PC 1: its hub is of the installed 2.1.53. It is not set up again, the installed station needs it.
+
+TRIAL 2.1.54-rc5 (2026-12-28) = main b580fc08 + only the firmware pin (Uhiles 2.1.54-rc2, no flashing; the agent is the same, md5 3d478109); run 52374553575,
+sha256 of the exe 7b4ffd8f…524c, in `trial-2.1.54-rc1\app-rc5` on PC 1. On the drone: the next block. Without the drone, own empty data, only the DELL touched, rc4 running beside it:
+- Defender: the folder clean, nothing taken away in four runs of at most 2 min (the last left standing a few minutes). One day's answer, no promise.
+- Four starts, the test mode answers in 6–7 s; station, its page «Пульт», OSD, flights, hotkeys, what's new, instructions, account, devices, «Обладнання» open and
+  close by `escape`; theme there and back; closes in 0.7–1.2 s, code 0; no stall report.
+- FOUND: closing the window in «Налаштування екрана» asked «Мотори увімкнено…» with no drone: it read that page's sample numbers. Old, not in rc5; repaired in #1029.
+- NOT CHECKED: the wheel in «Обладнання» (#1020: without a drone everything fits, nothing to scroll); everything with a camera, a radio, a second PC.
+
+RC5 ON THE DRONE (2026-12-28, 22:34–23:07; E3822A with the thermal camera, Uhiles 2.1.54-rc2, local network, no propellers, never armed). About half of the plan:
+the owner went to sleep, the rest is «NEXT TIME» below.
+- Measured, PASS: #1020, the camera's power off for 48 s while recording: picture back 57 s after it went, the recording did not stop, files 652.2 and 652.3 s, both
+  readable; the same moment in both within 0.02–0.12 s before and after the cut. The thermal file keeps a hole of 61 s, the main file fills it.
+- Measured, PASS: roll, pitch, yaw, throttle, each alone, on channels 1–4 of the controller, 989–2012; ARM's channel 989 all the time. Commands: age at the station
+  median 32 ms, one maximum 282 ms (over 200 ms is not sent; not looked at why).
+- #1020, the wheel in «Обладнання»: ONLY IN PART. A small window, 9 s, «Камера» FOLDED: down to the end and back, only 31 px to scroll, no jump. The fault was with
+  «Камера» unfolded: still not looked at on the station.
+- Start against end (`collect.py`): every camera check good both times; chip 32 → 63 °C, camera processor 49 → 76 %, agent 1.3 → 3.2 % (at the start no video was
+  asked for). The only camera setting that differs is the video being sent.
+- Not explained: two holes of 1.2 s in the thermal file (at 186 and 200 s; a guess: the thermal camera's own calibration); two screen stops of 304 and 433 ms at opening the
+  flight; 15 fps on «Авто 1» at about 0.3 Mbit/s, not looked at why.
+- J, the DIRECT way, lost packets too, so it is not only the tunnel; and with the controls OFF, so not only the controls. Flight 1 (24 min): 22:41:49 (4.6 %, controls
+  «off» in that second), 22:42:03 (3.3 %), 22:48:28 (1 packet), 23:00:13 (0.9 %, the radio's cable was out). Flight 2, controls off, counters once a second, 4 min of the planned 15:
+  23:03:23 (3 packets in a row, gap 222 ms), 23:04:26 (2, gap 96 ms). In those 4 min the camera's network card sent 42025 packets with 0 errors and 0 drops,
+  `SndbufErrors` 0: no sign of a loss in the camera. Left: the way (PC on Wi-Fi) or the PC (69–70 % busy in both seconds, but 98.7 % at others without a loss). NOT proven.
+- Current sensor, settings only read: source ADC, scale 104, offset −500, voltage source 2; 12.4–14.0 A with the motors off (21 readings). By the controller's own
+  formula that is about 135 mV standing on its input at rest (1 mV is about 0.1 A): the false part comes in there, not from the station. Wire, sensor or the
+  controller's input: not told apart.
+- `tools/test_day/failsafe.py` and any other question to the controller past the station make the station say «Дані польотника втрачено»: not a fault.
+NEXT TIME at the drone, about 40 min:
+- J direct: 15 min controls off, 15 min on, with the counters; the PC on a cable for a part of it would tell Wi-Fi from the PC;
+- one short ARM by the owner's hand against the recorder (I), last; the sensor's wire by the owner's eye;
+- the wheel with «Камера» unfolded: a quick look only, it passed with the virtual camera (next block).
+
+WITH THE VIRTUAL CAMERA, NO DRONE (2026-12-28, night). The station from the SOURCE of main, not the built rc5; the camera in this PC's Linux, so no Wi-Fi and no real
+camera: it judges the station and the PC, nothing else.
+- The wheel in «Обладнання», «Камера» unfolded, PASS: 108 notches over 0–772 px without a step back; the same with the list's height changed on purpose under the wheel.
+  FOUND, small: standing at the very END, when a refresh leaves the list a few px shorter, it stays about 270 px higher until the next notch (`HardwarePanel.qml`,
+  `lookY`: the kept place is given back only when the list is at least as long as before; it should go to the nearer of the two). Seen only with the made-up height.
+- The screen stops of 0.3–0.4 s, EXPLAINED: the station's own work on the screen's thread when a flight opens or closes. Opening 225–266 ms, leaving 219–427 ms (6 of 8
+  over 300 ms, the PC busy), in `devices.setActive` / `clearActive` → `changed` + `streamsChanged`; the 304 ms on the drone stood in the same `setActive`. A quiet flight:
+  no gap over 48 ms in 5 s. Not repaired; the work is to be spread.
+- The link stands and then gives everything at once (three recordings: 7.8, 7.7 and 4.2 s): the main file is whole and as long as the real time, 0 broken pictures, times
+  never go back, the stop is one hole in it. Picture back within 2–4 s. Camera 2's file, 7.7 s: in step after it (28.78 against 28.79 s), a hole of 7.7 s, then about 175
+  pictures squeezed into 0.6 s; 4.2 s: no hole at all. For camera 2's two files the test first put its packets in order, see the next line.
+- FOUND: camera 2's FILE cannot take packets out of order (`camera_thermal.Depacketizer`): one of them throws away everything up to the next key frame. The virtual camera
+  swaps them all the time (a known thing of it, `video.md`) and the file got 2 pictures in 30 s, none in 12 s; put in order first: 706 and 620 pictures, about 25 a second.
+  The main video has such an ordering (`video_fec.FecReceiver`), camera 2 has not. A lost packet does the same, up to 1 s. On the drone the file was nearly whole; its two
+  holes of 1.2 s may be this, not proven. To repair: the same short ordering before the recorder.
+- Does the PC lose packets by itself: NO in 26 s quiet and 26 s with 9 busy processes: about 11 700 and 11 600 packets sent, 0 % lost, Windows' own UDP errors 0. So the losses
+  of J point to the way (Wi-Fi) more than to the PC; not proven, the PC's cable at the drone would tell.
+- FOUND, small: when another program holds the video's port (5600; here another test station), the station still shows video but without its receiver: the loss counters
+  stand at 0 and broken pictures are not hidden, and it says nothing. `push_video.free_port` asks only the station's own list.
+Not possible at home with this trial: a link that stands over 5 s and then gives everything at once; #1021 and J through the tunnel (PC 1's hub is of the installed station).
+
+ASK THE NEXT DRONE CHECK, new since rc4 (all in the local network first, then the camera through the tunnel):
+- #1020: the wheel in «Обладнання» with «Камера» unfolded; a link stall over 5 s while recording
+  (simulated: those pictures of camera 2 are squeezed into a flash, worse than before; confirmed = repair in 2.1.55). Leftovers: `video-recording.md`.
+- #1021: temperature, processor, Starlink, heading and position after a return through the tunnel; how soon the picture is back; no false «Дрон не слухає пульт».
+- #1024, #1026: frame names, only by tests so far. Camera 2 with a doubled first packet and a stalled thread may be one frame off until its stream restarts.
+- #1010: the counters of lost video on a flight on the bench through the tunnel (J). The current sensor: below.
+- NOT in this check (owner, 2026-12-28): arming flag 25 over USB and the mode of the switch SC; both stay before the first flight, as in the roadmap.
+- #1008, #1016, #1023, the radio: the ten points in `control-fc.md`, first on a radio that is not flown or on a test card.
+
+CI, main red on 2026-12-28 (first full Windows run after #1008, #1012, #1014, #1016): only `test_a_stall_just_over_the_limit_…`, a fault of the test, not of the
+station: Windows counts processor time in ticks of 15.6 ms, so 0.31 s of it can pass in 0.298 s. Repaired in #1017.
+FAILED ONCE by timing, cause not looked for; again = a real investigation: `test_the_station_that_quits_in_the_air_switches_the_real_agent_off[False]`,
+`test_closing_the_station_does_not_wait_for_a_long_join_the_next_start_does_it`.
+Main red at 8426d210 (run 52363643743): two `test_wireguard_hub.py::test_powershell_scripts_parse`, each PowerShell start over its 60 s; here the same call takes
+0.3 s, that whole shard was twice as slow as usual, and the next run was green with the same code. A slow runner, not the station.
+`test_group_worker.mjs:108` (403 for 200, run 52366419359): a real fault of the cloud, one group code in 1024 (its own first letters «UH», typed without the
+prefix); the station always sends the prefix. Repaired in #1028, works in the cloud from its next deployment.
+NOT EXPLAINED, FAILED ONCE (#1028, linux 2/3, run job 161982196401): 10 of the 17 tests of `test_agent_take.py`, mostly the first ones: the real agent, alive, gave no
+status answer within 0.5 s, for about 70 s of the run; #1028 does not touch the agent, five other runs of that hour were green. Tried here in Linux: 10 runs of 8
+of these tests on one processor with 0, 1, 4 and 10 busy loops beside: all passed, so a busy processor alone is not it. Nothing in the agent's main loop was found
+that waits so long (read once, not proven). Again = a real investigation, first with the agent's stderr and the time of its answer in the failure text.
+
+CURRENT SENSOR OF E3822A (flight records of 2026-12-22…28, read 2026-12-28): the reading is FALSE, on some days grossly. Motors off, medians by day: 2–3 A,
+7–8 A (12-22), 5 A and 12 A (12-23), 1,8–2,5 A (12-23 evening to 12-26), 13 A falling to 6,7 A within one flight (12-28).
+- Not a real load: at 12,3 A the pack lost 0,31 V in 178 min, at 2,3 A 0,35 V in 165 min, much the same place of the curve; 12 A at 49 V would be about 590 W.
+- Not the station: the controller's own mAh, summed by it, agrees with its current in the flights where mAh was not reset.
+- Armed at idle (8 readings of 12-26) 1,7–2,4 A, the same as disarmed: a weak sign that it does not feel the motors at all. Whether 2 A is true: unknown.
+- The zero moves, so one new offset in the controller would not hold. SUPPOSED: a loose or absent sensor wire, or a wrong input; not looked at.
+- What it touches here: the OSD's current and «спожито». «Скільки ще летіти» goes by the voltage on this controller, because MSP brings no percent
+  (`flight_time_left.py`); a controller that gives a percent AND such a sensor would get a wrong time: not repaired, no warning about it.
+- Its settings are read («RC5 ON THE DRONE» above). Left: its wiring by the owner's eye. mAh is not to be trusted till then.
+
+ARMING FLAG 25: searched 2026-12-28, no public trace of the build «SyneVyr» or of a flag put before ARM_SWITCH. Only the controller can name it: `status` in
+Betaflight's CLI prints the names from the firmware itself. By the owner on USB, no battery; leaving the CLI restarts the controller; nothing is saved.
 
 STILL NOT CHECKED: A (after a camera update) only at the next update of the camera; a PC whose memory runs out; two PCs; Starlink and any remote link.

@@ -262,6 +262,8 @@ def make_shutdown(rt, log=None):
         ('crsf serial', lambda: rt.crsf_serial.stop()),
         ('controller watch', lambda: rt.controller.stopIdleObservation()),
         ('controller', lambda: rt.controller.deactivate()),
+        ('radio ports', lambda: rt.controller_actions.shutdown()),
+        ('radio card', lambda: rt.radio_setup.shutdown()),  # the script being written onto the radio (≤ 1 s)
         ('updater', lambda: rt.u.shutdown(3000)),
         ('ports given back', ports_given_back),
         ('settings copies', lambda: json_store.settle()),
@@ -538,7 +540,9 @@ def main():
     crsf_serial = CrsfSerialTransport(crsf)
     harness.mark('protocol-runtimes-complete')
     if x.mavlink_self_test:
-        return run_mavlink_self_test(app, crashes, m, msp_serial, crsf_serial)
+        code = run_mavlink_self_test(app, crashes, m, msp_serial, crsf_serial)
+        main_thread_gc.close()
+        return code
     set_window_icon(app, here)
     harness.mark('application-objects-begin')
     QQuickStyle.setStyle('Basic')
@@ -580,6 +584,7 @@ def main():
     harness.mark('event-loop-begin')
     code = app.exec()
     crashes.finish()
+    main_thread_gc.close()  # what the watching threads looked at ends here, before the Qt application does
     destroy_qml(app, e)
     # The window is gone and everything is saved: a new start must not be turned away by what still ends here.
     one_station.release()

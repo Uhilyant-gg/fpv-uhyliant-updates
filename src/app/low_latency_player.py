@@ -27,6 +27,7 @@ from PySide6.QtMultimedia import QVideoFrame, QVideoFrameFormat, QVideoSink
 from PySide6.QtQml import QmlElement
 
 import frame_flush
+import main_thread_gc
 import stream_sync
 from frame_pacing import FramePacer, Presenter
 from frame_tap import LatestFrame
@@ -243,6 +244,7 @@ def frame_to_qt(frame) -> QVideoFrame | None:
 
 
 @QmlElement
+@main_thread_gc.freed_on_screen  # its decoder may outlive its owner (a slow open)
 class LowLatencyPlayer(QObject):
     sourceChanged = Signal()
     videoOutputChanged = Signal()

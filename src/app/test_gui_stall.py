@@ -1,4 +1,5 @@
 import threading
+import time
 
 import gui_stall
 
@@ -194,3 +195,62 @@ def test_a_stall_without_the_pcs_figures_is_still_told():
 def test_the_pcs_figures_are_real():
     pc = gui_stall._pc_load()
     assert 0 <= pc["busy"] <= pc["total"] and pc["freeMb"] > 0 and 0 < pc["memPct"] <= 100
+
+
+def _one_stall(do):
+    """A stall of the real clocks: what the screen's thread did between two beats, looked at from another thread."""
+    seen = []
+    watch = gui_stall.StallWatch(on_stall=seen.append, thread_cpu=dict, pc=dict, input_ago=lambda: 40)
+    stop = threading.Event()
+
+    def look():
+        while not stop.wait(0.02):
+            watch.check()
+
+    looker = threading.Thread(target=look, daemon=True)
+    time.sleep(0.1)
+    watch.beat()
+    looker.start()
+    do()
+    watch.beat()
+    stop.set()
+    looker.join(2)
+    return seen[0]
+
+
+def test_a_stall_just_over_the_limit_says_whether_the_screen_worked_or_waited():
+    """Fault K of trial 2.1.54-rc4: 0.30 and 0.31 s, `busy` empty, and nobody could say which of the two it was."""
+
+    def work():
+        # Windows counts processor time in ticks of 15.6 ms: 0.31 s of it can pass in 0.297 s, under the limit (main red, 2026-12-28)
+        end, wall = time.thread_time() + 0.31, time.perf_counter() + 0.35
+        while time.thread_time() < end or time.perf_counter() < wall:
+            pass
+
+    worked, waited = _one_stall(work), _one_stall(lambda: time.sleep(0.35))
+    assert worked["screenCpuMs"] >= 280
+    assert waited["screenCpuMs"] <= 100
+    assert worked["inputAgoMs"] == 40
+    assert "сам працював" in gui_stall.summary(waited)
+
+
+def test_a_long_stall_is_read_ever_more_rarely_and_still_counted_whole(monkeypatch):
+    """What the functions seen held stays until the screen goes on: a minute's stall must not gather a thousand of them."""
+    clock, seen, reads = Clock(), [], []
+
+    def where(_ident):
+        reads.append(clock.t)
+        return (("a.py" if clock.t < 10 else "b.py", 1, "work"),)
+
+    monkeypatch.setattr(gui_stall, "_where", where)
+    watch = gui_stall.StallWatch(main_ident=-1, on_stall=seen.append, clock=clock, thread_cpu=dict, pc=dict)
+    watch.beat()
+    for look in range(1200):  # 60 s
+        clock.t = 0.1 + look * 0.05
+        watch.check()
+    watch.beat()
+    assert len(reads) < 90
+    assert seen[0]["looks"] == 1200 and seen[0]["at"].startswith(
+        "b.py"
+    ), "where it stood longest, not where it was read most"
+    assert 900 < seen[0]["seen"] < 1100

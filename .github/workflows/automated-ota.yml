@@ -56,6 +56,7 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}\tools\ci
       UH_SHARD: ${{ matrix.shard }}/3
       UH_SHARD_LABEL: release ${{ matrix.shard }}/3
+      UH_SHARD_OWN_S: '10,0,0'
       UH_RERUN_LOG: ${{ github.workspace }}\.ci-reruns.txt
     steps:
       - uses: actions/checkout@v4

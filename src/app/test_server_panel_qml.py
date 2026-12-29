@@ -153,6 +153,13 @@ def text(name):
     return find(name).property('text')
 account.set(mode='member')
 group.set(role='member', leaveView=leave_view('member', given('b')))
+# a member's PC without a hub of its own version: the text names this button, so it is there too
+hub.set(state='absent', canInstall=True)
+app.processEvents()
+assert find('groupNetSetUp').property('visible') is True
+hub.set(state='ready', canInstall=False)
+app.processEvents()
+assert find('groupNetSetUp').property('visible') is False
 assert text('accountLeaveStart') == 'Вийти з сервера…' and find('groupDeleteStart').property('visible') is True
 QMetaObject.invokeMethod(find('accountLeaveStart'), 'clicked')
 assert 'її власником стане Ухилянт. ' in text('accountLeaveText'), text('accountLeaveText')

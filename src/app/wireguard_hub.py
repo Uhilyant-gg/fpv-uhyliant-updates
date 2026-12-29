@@ -823,32 +823,106 @@ SETUP_RESULTS = {
     19: ("ready", KEY_NEW_TEXT),
     None: ("failed", "Не вдалося налаштувати WireGuard. Спробуйте ще раз."),
 }
+UNSEEN_TEXT = (
+    "Windows завершила налаштування WireGuard, але станція не бачить його на цьому ПК. Спробуйте ще раз. Не допоможе —"
+    " повідомте розробника."
+)
+
+
+def kept_text(button) -> str:
+    return (
+        "WireGuard на цьому ПК налаштувала станція іншої версії, тому пробна станція його не чіпає. Якщо натиснути"
+        f" «{button}», вона налаштує його для себе, а інша станція втратить мережу групи й сама її вже не відновить."
+    )
+
+
+def is_trial() -> bool:
+    """A trial build (X.Y.Z-rcN) or «Станція (розробка)»: it lives beside the PC's installed station."""
+    import version
+
+    return bool(version.DEV_STATION) or "-rc" in version.VERSION
+
+
+def _known_folder(csidl, name, default, env) -> Path:
+    if env is None and sys.platform == "win32":
+        import ctypes
+
+        found = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, found) == 0 and found.value:
+            return Path(found.value)
+    return Path((os.environ if env is None else env).get(name) or default)
+
+
+def program_files(env=None) -> Path:
+    return _known_folder(0x26, "ProgramFiles", r"C:\Program Files", env)
+
+
+def program_data(env=None) -> Path:
+    """The folder of Windows for the data of all users, where the elevated setup and the SYSTEM task keep the hub.
+    Windows itself is asked: the environment of this process may name another folder than theirs (a station started
+    from a .cmd that sets its own ProgramData never saw the hub that was set up, 2026-12-28)."""
+    return _known_folder(0x23, "ProgramData", r"C:\ProgramData", env)
+
+
+PLAIN_AFTER_S = 60  # a run of the SYSTEM task asked for by now has long read its list (WindowsHub._make_plain)
+
+
+def _later(work):
+    timer = threading.Timer(PLAIN_AFTER_S, work)
+    timer.daemon = True
+    timer.start()
 
 
 class WindowsHub:
     """WireGuard for Windows as the hub (see the module's text)."""
 
-    def __init__(self, env=None, run=subprocess.run, sleep=time.sleep, clock=time.monotonic):
-        env = os.environ if env is None else env
-        self._program = Path(env.get("ProgramFiles") or r"C:\Program Files")
-        base = Path(env.get("ProgramData") or r"C:\ProgramData") / "FPV-Uhyliant" / "wireguard"
+    def __init__(self, env=None, run=subprocess.run, sleep=time.sleep, clock=time.monotonic, later=_later):
+        self._data, self._program = program_data(env), program_files(env)
+        self._later, self._list_lock = later, threading.Lock()
+        base = self._data / "FPV-Uhyliant" / "wireguard"
         # «request»: the only folder the pilot writes; «state»: what the SYSTEM task says, read only here.
         self._request, self._answers = base / "request", base / "state"
         self._run, self._sleep, self._clock = run, sleep, clock
         self._key = ""
 
     def installed(self) -> bool:
-        return (
-            (self._program / "WireGuard" / "wireguard.exe").is_file()
-            and (self._answers / "hub.pub").is_file()
-            and self.version() in COMPATIBLE_VERSIONS
-        )
+        try:
+            there = (self._program / "WireGuard" / "wireguard.exe").is_file() and (self._answers / "hub.pub").is_file()
+        except OSError:
+            return False  # closed to this Windows account (is_file() raises then): not a hub this station can use
+        return there and not self._set_up_by_older() and self.version() in COMPATIBLE_VERSIONS
 
     def version(self) -> str:
         try:
             return (self._answers / "version.txt").read_text(encoding="ascii", errors="ignore").strip()
         except OSError:
             return ""
+
+    def _set_up_by_older(self) -> bool:
+        """The last setup was an older station's: 2.1.53 and before answer in «request» and leave «state» as it was;
+        this one's setup clears «request», and only «state» gets answers after it. ``hub.pub`` is there also when the
+        older setup stopped half-way: it chokes on this one's list, with its own task in place already."""
+        for name in ("hub.pub", "state.txt", "version.txt"):
+            try:
+                os.lstat(self._request / name)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError:
+                pass  # closed to this Windows account: another one's station set it up
+            return True
+        return False
+
+    def of_another_version(self) -> bool:
+        """A hub is set up on this PC, by a station of a version this one cannot use."""
+        if self._set_up_by_older():
+            return True
+        try:
+            version = (self._answers / "version.txt").read_text(encoding="ascii", errors="ignore").strip()
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except OSError:
+            return True  # there, and not ours to read
+        return bool(version) and version not in COMPATIBLE_VERSIONS
 
     def wireguard_present(self) -> bool:
         return (self._program / "WireGuard" / "wg.exe").is_file()
@@ -880,9 +954,10 @@ class WindowsHub:
         data = (request_text + f"id {os.urandom(8).hex()}\n").encode("ascii", "ignore")
         mark = " " + hashlib.sha256(data).hexdigest()
         try:
-            tmp = self._request / "peers.tmp"
-            tmp.write_bytes(data)
-            os.replace(tmp, self._request / "peers.txt")
+            with self._list_lock:
+                tmp = self._request / "peers.tmp"
+                tmp.write_bytes(data)
+                os.replace(tmp, self._request / "peers.txt")
         except OSError as exc:
             return False, f"request: {exc}"
         try:
@@ -904,9 +979,40 @@ class WindowsHub:
             except OSError:
                 text = ""
             if text.endswith(mark):
+                self._later(lambda: self._make_plain(data))
                 return text.startswith("ok"), text[: -len(mark)]
             self._sleep(0.3)
         return False, "no answer"
+
+    def _make_plain(self, data):
+        """The list ``data`` that the task has read, left in the words of 2.1.53: its setup reads whatever list lies
+        there and stops (12) at a line it does not know («self», «cam», «id»), so a PC that went back to such a station
+        had no WireGuard. Never deleted: a setup, or a late run of the task, starts the tunnel from what lies here, and
+        with nothing there it would be a bare hub, without the peers, the lobby and a member's place. A newer list (of
+        another station too) is left alone; done a while after the answer, when no run can be on its way to this one."""
+        path = self._request / "peers.txt"
+        plain = b"".join(x for x in data.splitlines(keepends=True) if not x.startswith((b"self ", b"cam ", b"id ")))
+        try:
+            with self._list_lock:
+                if plain != data and path.read_bytes() == data:
+                    tmp = self._request / "peers-plain.tmp"
+                    tmp.write_bytes(plain)
+                    os.replace(tmp, path)
+        except OSError:
+            pass  # held by an antivirus for a moment: the next list goes the same way
+
+    def tidy(self):
+        """At the station's start: the list a station closed within that minute (or of a version before it) left there.
+        Only one the task has answered for, so has read; any other is left alone."""
+        try:
+            if not self.installed():
+                return
+            data = (self._request / "peers.txt").read_bytes()
+            answer = (self._answers / "state.txt").read_text(encoding="ascii", errors="ignore")
+        except OSError:
+            return  # no list, or closed for a moment: the next start or list does it
+        if answer.strip().endswith(" " + hashlib.sha256(data).hexdigest()):
+            self._later(lambda: self._make_plain(data))
 
     def setup(self, msi, run=None, renew=False) -> int:
         """One elevated step (Windows asks once): installs WireGuard (msi, may be None) and the hub. ``renew``: a key
@@ -931,7 +1037,13 @@ class WindowsHub:
                 capture_output=True,
                 text=True,
                 timeout=900,
-                env=dict(os.environ, FPV_WG_ARGS=json.dumps(quoted)),
+                # the setup keeps to the real folders too, when it inherits this environment (a station run as administrator)
+                env=dict(
+                    os.environ,
+                    PROGRAMDATA=str(self._data),
+                    PROGRAMFILES=str(self._program),
+                    FPV_WG_ARGS=json.dumps(quoted),
+                ),
                 creationflags=_no_window(),
             )
             code = result.returncode
@@ -1062,9 +1174,12 @@ class WireGuardHub(QObject):
         net_look=None,
         heartbeat_send=None,
         direct=None,
+        trial=None,
     ):
         super().__init__()
         self._server = server
+        self._trial = is_trial() if trial is None else trial
+        self._told_kept = self._agreed = False
         # The rendezvous (meet.py): where this hub and its cameras are now, so a PC that changed network is found.
         import meet as _meet
 
@@ -1191,6 +1306,8 @@ class WireGuardHub(QObject):
         self._direct_timer.setInterval(LOST_LOOK_MS)
         self._direct_timer.timeout.connect(self.directTick)
         if timer:
+            if hasattr(self._backend, "tidy"):
+                self._backend.tidy()
             self._timer.start()
             QTimer.singleShot(5000, self.checkReach)
             self._beat_timer.start()
@@ -1223,7 +1340,9 @@ class WireGuardHub(QObject):
             return self._key_note or self._net_note
         return {
             "joining": "Підключаюся до хаба WireGuard на ПК сервера групи…",
-            "absent": "WireGuard ще не налаштовано: дрони з прошивкою Uhiles літають лише в локальній мережі.",
+            "absent": kept_text("Налаштувати WireGuard")
+            if self._kept()
+            else "WireGuard ще не налаштовано: дрони з прошивкою Uhiles літають лише в локальній мережі.",
             "unsupported": "Хаб WireGuard працює лише на Windows.",
         }.get(self.state, "")
 
@@ -1400,6 +1519,8 @@ class WireGuardHub(QObject):
         """Every list goes to the tunnel through here (the caller holds the lock). One that would change the tunnel's
         own addresses makes Windows build the tunnel anew, seconds without any link: never while a drone is flown;
         it is sent after the landing (directTick)."""
+        if not self._backend.installed():
+            return False, "not set up"  # none, or the hub of a station of another version: its list is not ours
         now = getattr(self._backend, "mark", lambda: "")()
         if now and request_mark(text) != now and self.flying():
             self._held = True
@@ -1609,7 +1730,7 @@ class WireGuardHub(QObject):
             return None
         if not self.ready():
             if self.state == "absent" and self.canInstall:  # a member needs the hub: one «Так» on this PC
-                QMetaObject.invokeMethod(self, "install", Qt.QueuedConnection)
+                QMetaObject.invokeMethod(self, "setUpAlone", Qt.QueuedConnection)
             return None
         try:
             address = self._book.put(STATION_PREFIX + str(node), key, station=True)
@@ -1698,10 +1819,14 @@ class WireGuardHub(QObject):
 
     def ensure_ready(self, timeout=900, sleep=time.sleep, clock=time.monotonic) -> bool:
         """For a worker thread: the hub set up on this PC (one «Так» from Windows the first time). True when ready."""
+        agreed, self._told_kept, self._agreed = self._agreed, False, False
         if self._backend is None:
             return False
         if self._backend.installed() and self._state != "installing":
             return True
+        if self._kept() and not agreed and not self._busy:
+            self._told_kept = True
+            return False
         if not self._busy:
             QMetaObject.invokeMethod(self, "install", Qt.QueuedConnection) if self._run_async else self.install()
         start = clock()
@@ -1714,8 +1839,41 @@ class WireGuardHub(QObject):
             # a failure of this setup (not of an earlier one that the queued install has not replaced yet)
             if self._state == "failed" and not self._busy and (started or clock() - start > 10):
                 return False
+            # it ran and ended, and there is still no hub to be seen: said, never waited for to the end of the time
+            if started and not self._busy:
+                return self._backend.installed()  # (it may have ended between the look above and this one)
             sleep(0.5)
         return False
+
+    def _kept(self) -> bool:
+        """The hub here belongs to a station of another version and this one is a trial: never set up anew without
+        the person's own yes (it would take the network from the installed station; coordinator, 2026-12-28)."""
+        return self._trial and bool(getattr(self._backend, "of_another_version", lambda: False)())
+
+    def agree(self, shown):
+        """«Спробувати ще» pressed under the text ``shown``: a yes only when that text said whose hub it is. It is for
+        that one attempt: ``agree("")`` ends it."""
+        self._agreed = kept_text("Спробувати ще") in str(shown)
+
+    @Property(bool, notify=changed)
+    def kept(self):
+        return self.state != "ready" and self._kept()
+
+    @Slot()
+    def setUpAlone(self):
+        """``install`` started by the station and not by a press on «Налаштувати WireGuard»."""
+        if not self._kept():
+            self.install()
+
+    def why_not_ready(self) -> str:
+        """After ``ensure_ready`` said no: the true reason, for the person."""
+        if self._backend is None:
+            return "WireGuard для груп працює лише на Windows."
+        if self._told_kept:
+            return kept_text("Спробувати ще")
+        if self._busy:
+            return "Налаштування WireGuard ще триває. Якщо Windows питає дозволу, натисніть «Так» і спробуйте ще раз."
+        return self._message or SETUP_RESULTS[None][1]
 
     @Property("QVariantMap", notify=changed)
     def groupReach(self):
@@ -1951,10 +2109,23 @@ class WireGuardHub(QObject):
                 if code == 19:
                     self._key_note = KEY_NEW_TEXT
                 with self._apply_lock:
-                    self._client_text = ""  # the setup started the tunnel from the list on disk: told again
-                if code in (0, 19) and (self._book.items() or self._direct.book.items()) and not self._member():
+                    self._client_text = ""  # the setup started the tunnel anew: told again
+                # The list on the disk has no direct tunnels (WindowsHub._make_plain). A member's place on its group's hub
+                # is told too: its own cameras need the tunnel also while that PC is off (not with a new key: the hub
+                # knows the old one, so the member joins anew first).
+                if code == 0 and self._member():
                     self._apply()
-                self._done.emit(*SETUP_RESULTS.get(code, SETUP_RESULTS[None]))
+                elif (
+                    code in (0, 19)
+                    and not self._member()
+                    and (self._book.items() or self._direct.book.items() or self._lobby)
+                ):
+                    self._apply()
+                state, message = SETUP_RESULTS.get(code, SETUP_RESULTS[None])
+                if state == "ready" and not self._backend.installed():
+                    job_faults.note("wireguard-setup", RuntimeError(f"code {code}, but no hub here"))
+                    state, message = "failed", UNSEEN_TEXT
+                self._done.emit(state, message)
             except Exception as error:  # noqa: BLE001 - never left on «installing» for good (audit 2.1.48, S5)
                 job_faults.note("wireguard-setup", error)
                 self._done.emit(*SETUP_RESULTS[None])

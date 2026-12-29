@@ -12,7 +12,7 @@ session and by whoever finishes something named here.
 - «Тести 2.1.53»: done, the owner accepted the bench of 2026-12-25 as the result. Two «no» (the words about the controller's failsafe, the circle
   «2»), both fixed in main. Not seen on the drone yet: those two fixes.
 
-## The order (owner, 2026-12-25; full text at the top of `DELIVERY_ROADMAP.md`)
+## The order (owner, 2026-12-28; all 12 steps: «NOW» in `DELIVERY_ROADMAP.md`). We are at step 2
 
 1. **2.1.54**, all of it checked in the local network first. In main: bench fixes, the spare recorder, two copies of the firmware (#894), direct
    tunnels (#912, holds #904–#911), own limits of «Авто» per camera (#965), the end of «Тримати» does not come back (#958), the password
@@ -25,23 +25,38 @@ session and by whoever finishes something named here.
    rc3 was taken away by Windows Defender during its drone check (a guess, `Bearfoos.A!ml`). Now the programs carry name, publisher and version, and
    Defender scans every build (#1004). 2.1.54-rc4 with all this passed on the drone
    (2026-12-28): C and B's pictures repaired, a new TX16S MK3 set up, the controls heard at 98 % of the processor. New faults F–K, end of `testing.md`.
-   Left: repair of what is open, with the first package for the radio (see «Waits for the owner») → ground day with two PCs → full check at home → release on the owner's word.
-   «Супровід об’єкта» (#987) is merged right after this release, for 2.1.55.
-2. Starlink on the ground, the link recorded (#968). 3. New «Авто» and presets (#966), only if better on that recording.
-4. Full audit, the interface too. 5. Full ground check through Starlink. 6. First short flight.
+   Since rc4, in main, none of it on real hardware yet: the radio's first package (swapped sticks told #1007; ARM in words, a new radio, the script
+   #1008, #1016), short ARM in the journal (#1009), counters of lost video (#1010), what a stopped screen did (#1011), the crash of rc4 on the slow
+   second PC (#1014), the second PC joins the group and says the real reason (#1012), the cloud from 2.1.53 to 2.1.54 and back (#1013).
+   Then: the group opens after the first sign-in, a known camera is not «new», no repeated writes to the older cloud (#1019, #1022); faults 1, 7, 8, 10 of rc1 (#1021); the station
+   writes the radio's settings itself (#1023); the flight controller's receiver kept awake is in the firmware's main (fw#98).
+   Also the frame named before the decoder has it (#1024, #1026), the wheel in «Обладнання» and camera 2's file (#1020).
+   Step 1 is in main. The trial 2.1.54-rc5 has all of it; without the drone it passed, on the drone about half is done (2026-12-28, no serious fault):
+   «RC5 ON THE DRONE» in `testing.md`, with the list of what is left.
+   A night with the virtual camera (next block there): nothing serious; four small faults to repair: camera 2's file against packets out of order, the 0.2–0.4 s stop at
+   opening and leaving a flight, the busy video port, the end of the list in «Обладнання».
+2. A new trial 2.1.54-rcN on the drone at home. 3. Two PCs, part 1. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
+   taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
+   8. Starlink on the ground. 9. New «Авто». 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
 
 Before any flight, all open:
 - a PC whose MEMORY runs out: repaired (`pc_memory`, `thread_start`), not proven on a real shortage; the one-minute test on a PC nobody uses is left
   («THE PC'S MEMORY RUNS OUT» in `docs/notes/control-fc.md`);
-- what the unknown arming flag 25 of the owner's custom controller build means, and which flight mode the switch SC gives (in the middle: not ANGLE);
+- what the unknown arming flag 25 of the owner's custom controller build means (nothing public; `status` in Betaflight's CLI names it), and which flight mode the switch SC gives (in the middle: not ANGLE);
 - ARM off before «Вийти»: after it the ARM switch does not reach the drone;
-- the owner's «Авто» limits back to 6 and 1,2 Мбіт/с.
+- the owner's «Авто» limits back to 6 and 1,2 Мбіт/с;
+- the current sensor's reading is false (2–13 A with the motors off, end of `docs/notes/testing.md`): not the station, its wiring to be looked at;
+  until then current and mAh are not to be trusted.
 
 ## Open work and its conditions
 
+- The daily encrypted copy of the cloud (#892) is on since 2026-12-28, with the Worker of 2.1.53; the owner's `try` matched 10 of 10. BEFORE the release of 2.1.54
+  look once that a run by schedule (02:17 UTC, first on 2026-12-29) was green. Not checked: a restore into a real cloud; where the owner keeps the key file.
 - Defender may take the release away too: the programs are not signed, the cloud's guess can change any day. Before publishing scan the release on a PC.
   Blocked again = never got round: the file goes to Microsoft as a false detection, only with the owner's «так». A paid signature: later.
   The installer's new version lines (#1004) are first compiled in the release build.
+- The way back from 2.1.54 to 2.1.53 keeps WireGuard (#1019): run 2.1.54 over a minute after connecting first. Not tried with 2.1.53's real setup
+  yet. In a trial on PC 1 «Налаштувати WireGuard» is still not pressed: the installed station would lose the group network.
 - Tunnels: in main, no real camera, second PC or real cloud yet. Groups have no roles: an owner and members; the camera drops a removed
   person by the cloud's list. With the release the Worker is deployed too, and the group's server PC is updated FIRST: a station of 2.1.53 cannot
   read its group from then on. Each PC asks for one Windows «Так».
@@ -56,18 +71,22 @@ Before any flight, all open:
 
 ## Waits for the owner
 
-- The radio: the first package of the audit (swapped sticks are told, «Вимкніть ARM», hints for a new radio), and may the station write the settings of
-  the radio itself (backup and undo; 2 steps instead of 5).
-- The day with two PCs, the Starlink day.
+- The rest of the drone check of 2.1.54-rc5 at home, about 40 min: the drone on, propellers off, one station open, the radio's cable at hand.
+- The days with two PCs (part 1 before the release, part 2 after it; the new Worker comes with the release), the second drone, the Starlink day.
+- The radio, one at a time: always «USB Serial» without asking (recommended no); steering through the plain joystick mode (recommended: keep refusing).
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private
   e-mail. (Done 2026-12-25: nobody can bypass the ruleset of `main`, only `verify` is required, the Copilot review is off.)
-- Optional: the TURN key (a spare way only), the daily encrypted copy of the cloud (#892), both in `tools/meet_worker/README_UA.md`.
+- Optional: the TURN key (a spare way only), `tools/meet_worker/README_UA.md`.
 
 ## Decided, not to be asked again
 
+- «Супровід об’єкта» (#987) stays in 2.1.55, not moved behind the first flight (2026-12-28).
 - Steering only from the flight screen; no separate control process; «Вийти» stops the commands at once; «Тримати» up to 600 s without
   warnings (2026-12-24/25).
 - A controller that would not notice a lost link = a warning only, never a block.
+- The station may write the radio's settings file itself: a full checked copy first, only the needed lines, one button that puts it back (2026-12-28).
+  It may be built; nothing is written to the owner's radio before the check with him.
+- The switches' actions are one set for every radio: fault H is not a fault, #1025 closed unmerged (2026-12-28).
 - Licences are off until the Worker secret `LICENCES=on`. The repository stays public until everything works.
 - Later, not now: own server (VPS), the first promotion to stable, Raspberry Pi (`docs/RASPBERRY_RELAY_PLAN_UA.md`), Herelink.
 

@@ -28,8 +28,31 @@ LOCAL_DETAIL_S = 10.0  # the camera ⚙ «Локальна мережа»: this 
 # The path the camera's agent answered on last (camera_agent, owner 2026-12-11 «завжди відновлюватись»): the station's
 # other work (settings, SSH) goes that way while it is this fresh.
 AGENT_PATH_FRESH_S = 3.0
+# That address is still known as this camera's for so long after the answer (its logins, its host key). Not for ever: the
+# address may be another camera's later (DHCP, another group's hub).
+AGENT_HOST_KEPT_S = 30.0
 # wireguard_hub.NETWORK and DIRECT_NET: the group's tunnel addresses and the direct ones (one connection, two hosts)
 WG_NETWORKS = (ipaddress.ip_network("10.47.0.0/16"), ipaddress.ip_network("10.64.0.0/12"))
+
+
+def in_tunnel(host) -> bool:
+    """An address of the station's WireGuard networks: a second way to a camera, never its place in the LAN."""
+    try:
+        address = ipaddress.ip_address(str(host or "").split("%", 1)[0])
+    except ValueError:
+        return False
+    return any(address in network for network in WG_NETWORKS)
+
+
+def video_via(sender):
+    """The flight's record: the way the video itself comes, by its sender's address (None: no video yet)."""
+    try:
+        address = ipaddress.ip_address(str(sender or "").split("%", 1)[0])
+    except ValueError:
+        return None
+    return "tunnel" if any(address in network for network in WG_NETWORKS) else "direct"
+
+
 # Read the camera on every periodic check (5 s); it never happens in flight, and the
 # SSH session stays open between reads. After a failed login wait a minute.
 INSPECT_EVERY_S = 5.0
@@ -180,6 +203,7 @@ class ConnectionsRuntime(QObject):
         # Pushed video passes through the station on its way to the player (see rtp_relay).
         self._relay_factory = relay
         self._relays: dict[str, object] = {}
+        self._port_told: dict[str, str] = {}  # what the journal of this flight knows of the video's port
         self._camera_inspect = camera_inspect
         self._camera_inspect_close = camera_inspect_close
         self._inspect_busy: set[str] = set()
@@ -451,6 +475,7 @@ class ConnectionsRuntime(QObject):
     @Slot()
     def resumeListening(self):
         self._listening_paused = False
+        self._port_told = {}
         self._stop_relays()
         self._sync_listeners()
 
@@ -511,6 +536,36 @@ class ConnectionsRuntime(QObject):
         """camera_agent: its agent answered (or was moved) on this path."""
         if device_id and host:
             self._agent_path[device_id] = (str(host), time.monotonic())
+
+    def device_at(self, host) -> str:
+        """The saved camera at this address, by every way the station knows to it, else "" (an archived one never). What
+        its agent answered just now is proven (signed with the camera's key) and wins over the records: the station may
+        reach a camera at a tunnel address no hub of its own ever gave out (trial 2.1.54-rc1, faults 1 and 10)."""
+        host = str(host or "").strip()
+        if not host:
+            return ""
+        saved = [str(x.get("id") or "") for x in list(self._devices.items) if x.get("id") and not x.get("archived")]
+        now = time.monotonic()
+        heard = [(at, d) for d, (at_host, at) in list(self._agent_path.items()) if at_host == host and d in saved]
+        if heard and now - max(heard)[0] <= AGENT_HOST_KEPT_S:
+            return max(heard)[1]
+        # A tunnel address left in a record (a camera once found only there) may be another camera's by now: the
+        # tunnels' own books are asked before it.
+        ways = [lambda d: [self._host(d, "local")], self._other_hosts]
+        for hosts in reversed(ways) if in_tunnel(host) else ways:
+            for device_id in saved:
+                if host in hosts(device_id):
+                    return device_id
+        return ""
+
+    def _other_hosts(self, device_id) -> list:
+        """The camera's addresses besides the LAN: both tunnel ones (the way in use changes by itself) and its IPv6."""
+        hosts = [self._host(device_id, "cloud"), self._host(device_id, "starlink")]
+        for name in ("address_of", "direct_of"):
+            look = getattr(self._wireguard, name, None)
+            if callable(look):
+                hosts.append(look(device_id))
+        return hosts
 
     def agent_path_allowed(self, device_id, host) -> bool:
         """A path the station may talk to the camera's agent on: its own networks (private IPv4: the LAN, WireGuard),
@@ -1151,6 +1206,7 @@ class ConnectionsRuntime(QObject):
             relay = self._relays.pop(device_id, None)
             if relay is not None:
                 relay.stop()
+            held = [p for p in (port, port + 1) if not pv.port_free(p)]  # asked while the station itself has let it go
             forward = pv.free_loopback_port()
             relay = self._relay_factory(port, forward, codec=addresses.get("pushCodec", "h265")) if forward else None
             if relay is not None and hasattr(relay, "senders"):
@@ -1166,8 +1222,26 @@ class ConnectionsRuntime(QObject):
                 player_port = forward
                 # The relay hands the video on with its own fixed type: the SDP names that one, never a learnt type.
                 payload = getattr(relay, "forward_payload", payload)
+            self._tell_video_port(device_id, port, held, device_id in self._relays)
         path = pv.write_sdp(self._sdp_folder, device_id, player_port, addresses.get("pushCodec", "h265"), payload)
         return path.as_uri()
+
+    def _tell_video_port(self, device_id, port, held, relayed):
+        """The flight's journal: at the opening of the video its port was another program's, or the relay did not start.
+        The same is told once a flight, however often the video is opened. A port taken later is not seen here."""
+        if port in held:
+            text = f"Порт відео {port} зайняла інша програма на цьому ПК: відео може не дійти до станції"
+        elif not relayed:
+            text = f"Відео з порту {port} йде без перевірки: втрати не рахуються, зіпсовані кадри не ховаються"
+        elif held:
+            text = f"Порт камери 2 {port + 1} зайняла інша програма на цьому ПК: її картинка може не дійти до станції"
+        else:
+            text = ""
+        if text and self._port_told.get(device_id) != text:
+            import flight_recorder
+
+            flight_recorder.event("video-port", text, port=port, held=bool(held), relay=relayed)
+        self._port_told[device_id] = text
 
     # --- «Адреса станції» by itself (station_reach) -------------------------------------
     def set_reach(self, reach):
@@ -1253,6 +1327,8 @@ class ConnectionsRuntime(QObject):
         if state == "joining":
             return "підключаюся до хаба групи"
         if state != "ready":
+            if getattr(self._wireguard, "kept", False) is True:
+                return "на цьому ПК його налаштувала станція іншої версії, пробна станція його не чіпає"
             return "не налаштовано"
         return "камеру ще не підготовлено"
 

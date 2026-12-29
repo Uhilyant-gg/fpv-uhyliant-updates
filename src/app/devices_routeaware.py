@@ -3,6 +3,7 @@ import threading
 from PySide6.QtCore import Property, QThread, Signal, Slot
 from devices import Devices as LegacyDevices, interfaces
 from camera_onboarding import camera_onboarding
+from connections_runtime import in_tunnel
 from camera_identity import chip_of, match_saved, normalize_chip
 from openipc_device import normalize_openipc_identity
 from route_discovery import (
@@ -37,9 +38,10 @@ def _safe_private_host(value):
 
 
 def _seen(identity, found):
-    """The MAC the search saw for this camera goes with its record (devices keeps the camera's own list)."""
-    mac = (found or {}).get("mac", "")
-    return dict(identity, seenMac=mac) if mac else identity
+    """The MAC the search saw for this camera goes with its record (devices keeps the camera's own list), and its chip:
+    a hint only, for whose camera it is (camera_home)."""
+    seen = {"seenMac": (found or {}).get("mac", ""), "seenChip": (found or {}).get("chip", "")}
+    return dict(identity, **{k: v for k, v in seen.items() if v})
 
 
 class DiscoveryWorker(QThread):
@@ -127,6 +129,7 @@ class RouteAwareDevices(LegacyDevices):
         self._manual_status = "idle"
         self._manual_message = ""
         self._manual_worker = None
+        self._leaving = []  # searches that gave their result; their threads may still be ending
         self._manual_requested_host = ""
         self.discoveryChanged.connect(self.scanStateChanged)
         self._init_discovery_history()
@@ -173,10 +176,13 @@ class RouteAwareDevices(LegacyDevices):
                 return None
         return match
 
-    def _follow(self, existing, item):
+    def _follow(self, existing, item, tunnel=True):
         """The camera said its id (our firmware, after the station's key login) at a new address: its record goes
-        there, whatever the record says otherwise (owner, 2026-12-08: the search showed the old address)."""
+        there, whatever the record says otherwise (owner, 2026-12-08: the search showed the old address).
+        ``tunnel`` False: a tunnel address is its second way, not where it moved (a search finds one camera at both)."""
         host = str(item.get("host") or "")
+        if not tunnel and in_tunnel(host):
+            return False
         if (
             existing
             and not existing.get("archived")
@@ -253,6 +259,7 @@ class RouteAwareDevices(LegacyDevices):
         worker.live.connect(self._on_live)
         worker.found_one.connect(self._on_found_one)
         worker.done.connect(self._on_done)
+        worker.finished.connect(self._search_ended)
         worker.start()
 
     def _on_progress(self, stage, done, total, found):
@@ -277,9 +284,9 @@ class RouteAwareDevices(LegacyDevices):
             self._found = len(self._discovered)
             self.discoveryChanged.emit()
 
-    def _take(self, item):
+    def _take(self, item, tunnel=False):
         """Saves one found camera (a «found» record, or the saved one updated); its id when the firmware must be
-        prepared, else ''."""
+        prepared, else ''. ``tunnel``: found nowhere else, so its record may take a tunnel address (_follow)."""
         self._remember_host(item.get("host", ""), item.get("openipc", False))
         if item.get("camera") is True:
             self.markObserved(item.get("host", ""))
@@ -289,9 +296,12 @@ class RouteAwareDevices(LegacyDevices):
         item["identity"] = identity
         readiness = camera_onboarding({**item, "identity": identity})
         existing = self._saved_for(item)
-        self._follow(existing, item)
+        self._follow(existing, item, tunnel)
         if existing and item.get("ours") and item.get("cameraId") == existing.get("id"):
-            return ""  # our camera, known by its id: only its address follows (its record is the station's)
+            # Our camera, known by its id: only its address follows (its record is the station's), and the hint a record
+            # of an earlier version does not have yet.
+            self.note_seen_chip(existing["id"], item.get("chip", ""))
+            return ""
         # An archived camera (a lost one too) is never changed by a search: it stays as the archive says.
         if (
             readiness["stageable"]
@@ -310,14 +320,27 @@ class RouteAwareDevices(LegacyDevices):
                 return did
         return ""
 
+    def _let_go(self, worker):
+        """The result is here, the thread may still be ending: a running QThread that Python destroys ends the whole
+        station («QThread: Destroyed while thread is still running»), so it is held until it has finished."""
+        if worker is not None and worker.isRunning():
+            self._leaving.append(worker)
+
+    def _search_ended(self):
+        self._leaving = [w for w in self._leaving if w.isRunning()]
+
     def _on_done(self, items, cancelled, error):
         firmware_device = ""
+        # The same camera answers in the LAN and in the tunnel: the record keeps the LAN one, and a search that was cut
+        # short did not look everywhere.
+        near = {x.get("cameraId") for x in items if not in_tunnel(x.get("host"))}
         for item in items:
-            did = self._take(item)
+            did = self._take(item, tunnel=not cancelled and not error and item.get("cameraId") not in near)
             firmware_device = firmware_device or did
         note = getattr(self._worker, "note", "")
         self._discovered = items
         self._scanning = False
+        self._let_go(self._worker)
         self._worker = None
         self._stage = "Скасовано" if cancelled else ("Помилка" if error else "Готово")
         self._status = DISCOVERY_ERROR_MESSAGE if error else ("Пошук скасовано" if cancelled else "Пошук завершено")
@@ -349,7 +372,7 @@ class RouteAwareDevices(LegacyDevices):
 
     def searchesStopped(self):
         """False while a search still runs: Python must not destroy its running QThread (as with updater.stopped)."""
-        return not any(w is not None and w.isRunning() for w in (self._worker, self._manual_worker))
+        return not any(w is not None and w.isRunning() for w in (self._worker, self._manual_worker, *self._leaving))
 
     @Slot(str)
     def inspectManualIp(self, value):
@@ -370,11 +393,13 @@ class RouteAwareDevices(LegacyDevices):
         worker = ManualWorker(address)
         self._manual_worker = worker
         worker.done.connect(self._on_manual_done)
+        worker.finished.connect(self._search_ended)
         worker.start()
 
     def _on_manual_done(self, result, error):
         requested = self._manual_requested_host
         self._manual_busy = False
+        self._let_go(self._manual_worker)
         self._manual_worker = None
         if error:
             self._manual_result = {}
@@ -482,7 +507,7 @@ class RouteAwareDevices(LegacyDevices):
         self._manual_result = candidate
         if not self._added(did):
             # «Додавання камери» (owner, 2026-12-05): the window takes it from here (QML opens it for this id).
-            self._set_manual("found", "Знайдено нову камеру")
+            self._set_manual("found", "Камеру знайдено")
             return did
         if assessed["state"] == "ready":
             self._set_manual("added", "✓ Камеру додано на головний екран")

@@ -39,6 +39,7 @@ EVENT_WORDS = {
     "camera-action": "Дія станції на камері",
     "error": "Помилка станції",
     "video-target": "Куди камера шле відео",
+    "video-port": "Порт відео на цьому ПК",
     "pc-network": "Мережа ПК змінилась",
     "meet": "uh-meet",
     "camera-lost": "Камера зникла",

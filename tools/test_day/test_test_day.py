@@ -289,6 +289,30 @@ def test_failsafe_reads_arm_flags_and_channels_from_betaflight_answers():
     assert failsafe.parse_rc(frames[1].payload)[failsafe.ARM_CHANNEL] == 1000
 
 
+def _status_ex(count: int, disable: int) -> bytes:
+    import struct
+
+    head = struct.pack("<HHHIBHBBB", 125, 0, 0x23, 0, 0, 5, 3, 0, 0)
+    return head + bytes([count]) + struct.pack("<I", disable)
+
+
+def test_failsafe_names_the_arm_switch_by_its_place_and_never_guesses_a_flag():
+    """The custom controller of 2026-12-28 has 27 flags: bit 25 was called the ARM switch, which is bit 26 there."""
+    from test_day import failsafe
+
+    def names(count, *bits):
+        return failsafe.parse_status_ex(_status_ex(count, sum(1 << b for b in bits)))["names"]
+
+    assert names(26, 2, 25) == ["RXLOSS", "ARMSWITCH"], "Betaflight 4.2 – 4.5"
+    assert names(27, 2, 24, 25, 26) == ["RXLOSS", "MOTOR_PROTO", "невідомий прапорець 25", "ARMSWITCH"]
+    assert names(30, 1, 25, 28, 29) == ["FAILSAFE", "невідомий прапорець 25", "невідомий прапорець 28", "ARMSWITCH"]
+    # Betaflight 4.0 (21 flags): bit 6 is THROTTLE there, not CRASH.
+    assert names(21, 1, 2, 6, 20) == ["FAILSAFE", "RXLOSS", "невідомий прапорець 6", "ARMSWITCH"]
+    assert names(0) == []
+    # INAV answers in 16 bytes, without the list: not known is not «none».
+    assert failsafe.parse_status_ex(_status_ex(26, 6)[:16])["names"] is None
+
+
 def test_failsafe_summary_times_the_reaction_to_the_station_gone_and_back():
     from test_day import failsafe
 

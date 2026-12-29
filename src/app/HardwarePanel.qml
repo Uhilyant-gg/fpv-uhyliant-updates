@@ -347,26 +347,57 @@ Item {
   // The position the pilot scrolled to. A refresh rebuilds the unfolded rows; for a moment the content can be shorter
   // than the window, the Flickable clamps to the top and never comes back (owner 2026-12-18: the window jumped to the
   // top, the bottom rows could not be reached). A change that only follows such a clamp is not the pilot's: ignored, and
-  // the position comes back as soon as the content is tall enough again.
+  // the position comes back as soon as the content is tall enough again. Only then: a change of the height that took
+  // nothing away put the window back in the middle of the mouse wheel's glide, which Qt reports neither as a flick nor
+  // as moving (trial 2.1.54-rc1; the scroll bar has no glide).
   property real keptY: 0
+  property bool clamped: false
+  // Any change of the height also ends the wheel's glide where it stands, so it waits for the end of the movement
+  // (not when it gives back what a collapse took).
+  contentHeight: 0
+  function takeHeight() { if (clamped || !glide.running) contentHeight = content.implicitHeight }
+  Timer { id: glide; interval: 150; onTriggered: scroll.takeHeight() }
+  // The rebuilt rows may stay a few px shorter than before (virtual camera 2026-12-28: at the very end the window stood
+  // about 270 px too high, where the clamp had left it): once the height stands, as near to the pilot's place as it goes.
+  // keptY stays: the rows grow back = his place again.
+  // putY: where it put the window. More rows may come before takeY looks, and that place would pass for the pilot's.
+  property real putY: -1
+  Timer {
+   id: settle
+   interval: 200
+   onTriggered: {
+    var f = scroll.contentItem
+    if (!scroll.clamped || f.dragging || f.flicking) return
+    scroll.putY = Math.min(scroll.keptY, scroll.maxY)
+    f.contentY = scroll.putY
+   }
+  }
   readonly property real maxY: Math.max(0, contentItem.contentHeight - contentItem.height)
-  function restoreY() {
+  function lookY() {
    var f = contentItem
-   if (keptY > 0.5 && keptY <= maxY + 0.5 && Math.abs(f.contentY - keptY) > 0.5 && !f.dragging && !f.flicking) f.contentY = keptY
+   if (maxY < keptY - 0.5) { clamped = true; settle.restart(); return }
+   if (!clamped || f.dragging || f.flicking) return
+   clamped = false
+   f.contentY = keptY
   }
   function takeY() {
    var f = contentItem
    if (f.contentY >= maxY - 0.5 && maxY < keptY - 0.5) return
-   keptY = f.contentY
+   if (clamped && Math.abs(f.contentY - putY) < 0.5) return
+   keptY = Math.max(0, Math.min(f.contentY, maxY))
+   clamped = false
   }
-  onMaxYChanged: restoreY()
+  // The end stands still: a spring past it was taken for the pilot's place.
+  Component.onCompleted: { contentItem.boundsBehavior = Flickable.StopAtBounds; takeHeight() }
+  onMaxYChanged: lookY()
   Connections {
    target: scroll.contentItem
    // Judged one step later: by then the content's new height is known (the clamp may come before it).
-   function onContentYChanged() { Qt.callLater(scroll.takeY) }
+   function onContentYChanged() { glide.restart(); Qt.callLater(scroll.takeY) }
   }
   ColumnLayout {
    id: content
+   onImplicitHeightChanged: scroll.takeHeight()
    width: scroll.width - theme.scrollGutter // scroll.width, never availableWidth: the bar showing must not change the width
    spacing: 8
    // The verdict: the most important hardware issue.

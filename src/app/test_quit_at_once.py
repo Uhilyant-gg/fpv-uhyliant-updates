@@ -33,7 +33,7 @@ def station(**parts):
     names = (
         "pc_power dvr_runtime camera_thermal timeline zone_runtime camera_agent group credentials camera_audio link_panel "
         "broadcast connections camera_features black_box map_tiles fc_link inspector video links pairing m msp_serial "
-        "crsf_serial controller u d station_reach wireguard_hub"
+        "crsf_serial controller controller_actions radio_setup u d station_reach wireguard_hub"
     ).split()
     return types.SimpleNamespace(**{**{n: Anything() for n in names}, **parts})
 
@@ -93,7 +93,7 @@ def test_the_camera_search_stops_when_the_station_quits(app, monkeypatch):
 
     monkeypatch.setattr(route_discovery.socket, "create_connection", nobody)
     worker = devices_routeaware.DiscoveryWorker([f"192.168.77.{n}" for n in range(1, 255)])
-    devices = types.SimpleNamespace(_worker=worker, _manual_worker=None)
+    devices = types.SimpleNamespace(_worker=worker, _manual_worker=None, _leaving=[])
     quit_ = devices_routeaware.RouteAwareDevices
     worker.start()
     deadline = time.monotonic() + 5

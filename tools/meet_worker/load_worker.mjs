@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 
-export async function loadWorker() {
+// entry: another module of the Worker, for a check of one plain function of it
+export async function loadWorker(entry = "worker") {
   const dir = mkdtempSync(join(tmpdir(), "uh-meet-"));
   for (const name of ["worker", "account", "licence", "payments", "group", "camera", "limits", "backup", "box", "address"]) {
     const source = readFileSync(new URL(`./${name}.js`, import.meta.url), "utf8")
@@ -16,7 +17,7 @@ export async function loadWorker() {
       .replace(/"\.\/(\w+)\.js"/g, '"./$1.mjs"');
     writeFileSync(join(dir, name + ".mjs"), source);
   }
-  return import("file://" + join(dir, "worker.mjs").replace(/\\/g, "/"));
+  return import("file://" + join(dir, entry + ".mjs").replace(/\\/g, "/"));
 }
 
 function storage() {

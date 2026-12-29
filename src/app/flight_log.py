@@ -412,7 +412,8 @@ class FlightLog:
 _SLOW_KEYS = frozenset(
     (
         "lossPct linkLossPct jitterMs kbps smoothingMs hiddenFrames frozenMs frameSize decoder fecLost fecRebuilt "
-        "fecUnrebuilt fecBurst fec pingMs verdict verdictText internet link preset armBlock camTempC camLoad camCpu camUptimeS "
+        "fecUnrebuilt fecBurst videoPackets lostRun lostInFrame lostGapMs relayRefused relayFailed videoVia "
+        "fec pingMs verdict verdictText internet link preset armBlock camTempC camLoad camCpu camUptimeS "
         "camKbps pcNet pcNetText dishMs dishDropPct dishBlocked dishState cpuPct ramMb threads pcCpuPct pcFreeMb pageFaults gpsFix sats lat "
         "lon alt speed heading homeM mah cells fcProto mode"
     ).split()
