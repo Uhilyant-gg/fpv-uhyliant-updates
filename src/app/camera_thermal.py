@@ -48,6 +48,7 @@ RATE_S = 4.0  # its rate shown is an average this long: a whole picture every 2 
 LIVE_S = 2.0  # a packet within this long: the stream comes
 TELL_S = 10.0  # the black box hears of a window that cannot open its stream this often at most
 LOOK_MS = 1000
+OVERTAKEN = 64  # packets of one stream overtake each other by less than this many numbers
 CLOCK = Fraction(1, 90000)
 QUEUE_MAX = 2000  # packets waiting for the recording's disk (≈ 10 s of the thermal stream)
 APART_S = 5.0  # the camera's clock this far from the station's: it was started again
@@ -594,13 +595,18 @@ class ThermalRuntime(QObject):
     def _began_again(self, packet: bytes) -> bool:
         """The camera's program starts with the same SSRC and numbers each time: begun again within JUMP_BACK packets, its
         new ones look late and would all be dropped, and the old numbers would then go on without a break over a lost key
-        frame. A doubled packet is the same to the last byte; another packet under a number that has come: a new stream."""
+        frame. A doubled packet is the same to the last byte; another packet under a number that has come is a new stream,
+        and so is one under a number that never came, farther back than packets overtake each other."""
         seq, mark = int.from_bytes(packet[2:4], "big"), hash(packet)
         newest, known = self._ordered_seq, self._ordered.get(seq % JUMP_BACK)
-        # From farther back FecReceiver itself starts anew.
-        late = newest is not None and (newest - seq) & 0xFFFF < JUMP_BACK
-        again = late and known is not None and known[0] == seq and known[1] != mark
-        if again:
+        back = 0 if newest is None else (newest - seq) & 0xFFFF
+        late = newest is not None and back < JUMP_BACK
+        if known is not None and known[0] == seq:
+            again = late and known[1] != mark
+        else:
+            again = late and back > OVERTAKEN
+        # From farther back, or far ahead, FecReceiver itself starts anew: the old stream's packets are forgotten too.
+        if again or JUMP_BACK <= back <= 0x10000 - SEQ_JUMP:
             self._ordered.clear()
         if again or not late:
             self._ordered_seq = seq

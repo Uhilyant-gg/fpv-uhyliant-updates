@@ -463,6 +463,31 @@ def test_the_camera_begun_again_soon_after_its_start_is_not_taken_for_late_packe
     assert av.muxed[old].is_keyframe
 
 
+def test_the_camera_begun_again_at_numbers_never_received_is_seen_at_once(tmp_path):
+    """The station joined in the middle: the new stream's first numbers are late and it has never had them."""
+    rt, window, rec, av = _ordering(tmp_path)
+    packets = _pictures(200, key_every=10)
+    for n, packet in enumerate(packets[360:420]):
+        rt._see(packet, n * 0.002)
+    window.got.clear()
+    for n, packet in enumerate(p[:-1] + b"\x07" for p in packets):
+        rt._see(packet, 0.2 + n * 0.002)
+    rec.stop(wait_s=5)
+    assert len(window.got) == len(packets)
+    assert len(av.muxed) == 20 + 190, "from its second full frame on"
+
+
+def test_the_old_streams_packets_are_forgotten_when_the_numbers_start_anew(tmp_path):
+    rt, _window, rec, av = _ordering(tmp_path)
+    old = _pictures(200, key_every=10)  # more than FecReceiver's JUMP_BACK: it starts anew by itself
+    new = [p[:-1] + b"\x07" for p in _pictures(200, key_every=10)]
+    new[301], new[302] = new[302], new[301]  # an ordinary swapped pair, under numbers the old stream had too
+    for n, packet in enumerate(old + new):
+        rt._see(packet, n * 0.002)
+    rec.stop(wait_s=5)
+    assert len(av.muxed) == 200 + 190
+
+
 def test_a_doubled_packet_after_a_silence_is_no_new_stream(tmp_path):
     rt, _window, rec, av = _ordering(tmp_path)
     packets = _pictures(40, key_every=20)
