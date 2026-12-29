@@ -721,20 +721,29 @@ camera: it judges the station and the PC, nothing else.
 - The wheel in «Обладнання», «Камера» unfolded, PASS: 108 notches over 0–772 px without a step back; the same with the list's height changed on purpose under the wheel.
   FOUND, small: standing at the very END, when a refresh leaves the list a few px shorter, it stays about 270 px higher until the next notch (`HardwarePanel.qml`,
   `lookY`: the kept place is given back only when the list is at least as long as before; it should go to the nearer of the two). Seen only with the made-up height.
+  REPAIRED in #1040 and #1044 (the list's own pull to the end is no longer taken for the pilot's place).
 - The screen stops of 0.3–0.4 s, EXPLAINED: the station's own work on the screen's thread when a flight opens or closes. Opening 225–266 ms, leaving 219–427 ms (6 of 8
   over 300 ms, the PC busy), in `devices.setActive` / `clearActive` → `changed` + `streamsChanged`; the 304 ms on the drone stood in the same `setActive`. A quiet flight:
-  no gap over 48 ms in 5 s. Not repaired; the work is to be spread.
+  no gap over 48 ms in 5 s. REPAIRED in #1041 (the same work was done twice): opening 153–255 → 99–127 ms, leaving 168–197 → 65–95 ms, the PC partly busy.
+  Left: single stops after the opening (Qt draws the page; the flight controller's first data in `telemetry_fields.update`, up to 0.5 s).
 - The link stands and then gives everything at once (three recordings: 7.8, 7.7 and 4.2 s): the main file is whole and as long as the real time, 0 broken pictures, times
   never go back, the stop is one hole in it. Picture back within 2–4 s. Camera 2's file, 7.7 s: in step after it (28.78 against 28.79 s), a hole of 7.7 s, then about 175
   pictures squeezed into 0.6 s; 4.2 s: no hole at all. For camera 2's two files the test first put its packets in order, see the next line.
 - FOUND: camera 2's FILE cannot take packets out of order (`camera_thermal.Depacketizer`): one of them throws away everything up to the next key frame. The virtual camera
   swaps them all the time (a known thing of it, `video.md`) and the file got 2 pictures in 30 s, none in 12 s; put in order first: 706 and 620 pictures, about 25 a second.
   The main video has such an ordering (`video_fec.FecReceiver`), camera 2 has not. A lost packet does the same, up to 1 s. On the drone the file was nearly whole; its two
-  holes of 1.2 s may be this, not proven. To repair: the same short ordering before the recorder.
+  holes of 1.2 s may be this, not proven. REPAIRED in #1037, the same virtual camera, 15 s of recording with over 350 packets out of order: before 0 pictures and no file, after 369 (15.0 s).
 - Does the PC lose packets by itself: NO in 26 s quiet and 26 s with 9 busy processes: about 11 700 and 11 600 packets sent, 0 % lost, Windows' own UDP errors 0. So the losses
   of J point to the way (Wi-Fi) more than to the PC; not proven, the PC's cable at the drone would tell.
 - FOUND, small: when another program holds the video's port (5600; here another test station), the station still shows video but without its receiver: the loss counters
   stand at 0 and broken pictures are not hidden, and it says nothing. `push_video.free_port` asks only the station's own list.
+  REPAIRED in #1039: a new camera gets the next free pair (5602 held: 5604, nothing to the other program; before: 5602 and the video went there). A port already kept
+  for a camera stays, and the flight's journal says so (`video-port`). A program that takes the port during a flight still takes the picture without a word.
+  None of the four repairs was seen on a real camera yet.
+- To repeat it with camera 2, three traps: a second station on this PC may hold 5600 (give the camera its own port in `connections.json`); the recording of camera 2 is off by
+  default (`dvr/second`); the virtual camera passes the control frames on from 127.0.0.1, so the agent «follows» the video to the camera itself and
+  every picture ends after a second: `CameraAgent._follow_port` was made to give 0 in the test. A flight under `SHORT_FLIGHT_S` keeps no journal. Power-cycle the camera between
+  runs: a killed station stays its pilot.
 Not possible at home with this trial: a link that stands over 5 s and then gives everything at once; #1021 and J through the tunnel (PC 1's hub is of the installed station).
 
 ASK THE NEXT DRONE CHECK, new since rc4 (all in the local network first, then the camera through the tunnel):
