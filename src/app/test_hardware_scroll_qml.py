@@ -190,16 +190,43 @@ def heat(hot):  # a hot camera has one line more
 def refresh(hot):  # the rows are built anew: shorter than the window for a moment, then with the line or without it
     hw.setProperty('cameraOpen', False); app.processEvents()
     heat(hot); hw.setProperty('cameraOpen', True); spin(0.6)
+def comes(y, what):  # a slow PC takes longer to build the rows, and the place is given back 0.2 s after that
+    until = time.time() + 15
+    while abs(flick.property('contentY') - y()) >= 1 and time.time() < until: spin(0.05)
+    assert abs(flick.property('contentY') - y()) < 1, (what, y(), [flick.property('contentY')] + [scroll.property(p) for p in ('maxY', 'keptY', 'clamped')])
 heat(True); spin(0.5)
 long = scroll.property('maxY')
 flick.setProperty('contentY', long); spin(0.3)
 assert abs(scroll.property('keptY') - long) < 1
 refresh(False)
+until = time.time() + 15
+while not long - 60 < scroll.property('maxY') and time.time() < until: spin(0.05)
 short = scroll.property('maxY')
 assert long - 60 < short < long - 4, ('the line is the difference', long, short)
-assert abs(flick.property('contentY') - short) < 1, ('left the end', flick.property('contentY'), short)
+comes(lambda: scroll.property('maxY'), 'left the end')
 refresh(True)
-assert abs(flick.property('contentY') - long) < 1, 'as long as before: his own place'
+comes(lambda: long, 'as long as before: his own place')
+# The rows come in two parts, the second at the very moment the window is put to the end of the first, and the list
+# stays one line shorter: the end of the first part is not the pilot's place (CI, a slow PC, 2026-12-29).
+hw.setProperty('fcOpen', True); spin(0.5)
+both = scroll.property('maxY'); flick.setProperty('contentY', both); spin(0.3)
+hw.setProperty('fcOpen', False); hw.setProperty('cameraOpen', False); heat(False); spin(0.05)
+grown = []
+def grow():
+    if not grown and scroll.property('clamped') and scroll.property('maxY') > 50:
+        grown.append(flick.property('contentY')); hw.setProperty('fcOpen', True); win.grabWindow()  # laid out before anything else runs
+hw.setProperty('cameraOpen', True)
+flick.contentYChanged.connect(grow)
+until = time.time() + 15
+while not grown and time.time() < until: spin(0.05)
+assert grown and grown[0] < both - 20, ('put to the end of the first part', grown, both)
+until = time.time() + 15
+while scroll.property('maxY') < both - 60 and time.time() < until: spin(0.05)
+assert scroll.property('maxY') < both - 4, ('one line shorter', scroll.property('maxY'), both)
+comes(lambda: scroll.property('maxY'), 'the end of the first part was taken for his place')
+assert abs(scroll.property('keptY') - both) < 1, scroll.property('keptY')
+hw.setProperty('fcOpen', False); spin(0.5)
+flick.setProperty('contentY', scroll.property('maxY')); spin(0.3)
 # From that end the pilot goes up: the place is his, nothing brings him back down.
 refresh(False)
 flick.setProperty('contentY', short - 60); spin(0.3)
