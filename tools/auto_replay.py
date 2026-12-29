@@ -70,11 +70,12 @@ def build(folder: Path) -> list[str]:
     return [*wsl, out]
 
 
-def replay(run: list[str], rows, low: int, high: int, ping_limit=150, react=1) -> list[dict]:
-    """One dict a second: kbps, fps, reason, why, pause."""
+def replay(run: list[str], rows, low: int, high: int, ping_limit=150, react=1, gap_as_loss=True) -> list[dict]:
+    """One dict a second: kbps, fps, reason, why, pause. gap_as_loss: the second the video returns in carries the
+    outage's packets as loss, as the station's counter does (auto_replay.c says why both ways exist)."""
     text = "".join(f"{a} {b} {c} {d}\n" for a, b, c, d in rows)
     done = subprocess.run(
-        [*run, str(low), str(high), str(ping_limit), str(react)], input=text.encode(), capture_output=True, check=True
+        [*run, str(low), str(high), str(ping_limit), str(react), str(int(gap_as_loss))], input=text.encode(), capture_output=True, check=True
     )
     keys = ("kbps", "fps", "reason", "why", "pause")
     seconds = [dict(zip(keys, map(int, line.split()))) for line in done.stdout.decode().splitlines()]
@@ -91,21 +92,22 @@ def judge(rows, seconds, low: int, high: int) -> dict:
         (row, s) for row, s in heard if row[1] < 50 and row[2] <= 120 and row[3] < 30
     ]  # a second nothing was wrong in
     down = sum(1 for a, b in zip(seconds, seconds[1:]) if b["kbps"] < a["kbps"])
-    backs, i = [], 0  # after each outage: seconds until the bitrate of before it is back
+    # After each outage that began above the lowest: seconds from its end until the bitrate of before it is back
+    # (later outages on the way count as waiting too); None = it never came back in this flight.
+    backs, i = [], 1
     while i < n:
-        if not rows[i][0]:
+        if not (rows[i][0] and not rows[i - 1][0]):
             i += 1
             continue
-        before = seconds[i - 1]["kbps"] if i else seconds[0]["kbps"]
-        j = i
-        while j < n and rows[j][0]:
-            j += 1
-        k = j
-        while k < n and seconds[k]["kbps"] < before and not rows[k][0]:
-            k += 1
-        if k < n and not rows[k][0]:
-            backs.append(k - j)
-        i = max(j, k)
+        before = seconds[i - 1]["kbps"]
+        end = i
+        while end < n and rows[end][0]:
+            end += 1
+        if before > low and end < n:
+            back = next((k for k in range(end, n) if not rows[k][0] and seconds[k]["kbps"] >= before), None)
+            backs.append(None if back is None else back - end)
+        i = end
+    came = sorted(b for b in backs if b is not None)
     return {
         "seconds": n,
         "mean": round(sum(s["kbps"] for _, s in heard) / max(1, len(heard))),
@@ -117,18 +119,23 @@ def judge(rows, seconds, low: int, high: int) -> dict:
         "under_30fps": round(100 * sum(s["fps"] < 30 for _, s in heard) / max(1, len(heard))),
         "steps_down": down,
         "pauses": sum(s["pause"] for s in seconds),
-        "back_median": sorted(backs)[len(backs) // 2] if backs else None,
-        "back_worst": max(backs, default=None),
+        "back_counted": len(backs),
+        "back_never": len(backs) - len(came),
+        "back_median": came[len(came) // 2] if came else None,
+        "back_worst": max(came, default=None),
     }
 
 
 def said(j: dict) -> str:
-    back = "—" if j["back_median"] is None else f"{j['back_median']} с (найдовше {j['back_worst']} с)"
+    back = "жодного обриву вище дна" if not j["back_counted"] else "не повернулось жодного разу"
+    if j["back_median"] is not None:
+        back = f"назад за {j['back_median']} с (найдовше {j['back_worst']} с)"
+        back += f", не повернулось {j['back_never']} з {j['back_counted']}" if j["back_never"] else ""
     return (
         f"у середньому {j['mean']} кбіт/с; біля верхньої межі {j['top']} % часу, нижче чверті {j['under_quarter']} %, "
         f"на дні {j['lowest']} %; у спокійні секунди ({j['calm']}) нижче чверті {j['calm_low']} %; "
         f"менше 30 к/с {j['under_30fps']} %; кроків униз {j['steps_down']}, пауз відео {j['pauses']}; "
-        f"після обриву назад за {back}"
+        f"після обриву: {back}"
     )
 
 
@@ -143,9 +150,13 @@ def main(argv=None) -> int:
         for name in args.profiles or starlink.names():
             rows = starlink.load(name)
             print(f"\n{name}: {starlink.summary(rows)}")
+            alone = [[lost, 10000 if lost else 0, 30, 0] for lost, *_ in rows]
             for label, low, high in LIMITS:
                 seconds = replay(run, rows, low, high, react=args.react)
                 print(f"  {label} ({low}…{high}): {said(judge(rows, seconds, low, high))}")
+                for gap, word in ((False, "чиста"), (True, "з пакетами обриву як втратами")):
+                    only = replay(run, alone, low, high, react=args.react, gap_as_loss=gap)
+                    print(f"    лише обриви, секунда повернення {word}: {said(judge(alone, only, low, high))}")
                 if args.seconds:
                     for i, (row, s) in enumerate(zip(rows, seconds)):
                         why = "+".join(word for bit, word in WHY.items() if s["why"] & bit)

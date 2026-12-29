@@ -1311,13 +1311,22 @@ def test_starlink_profile_from_a_flight_log():
     assert [row[0] for row in rows] == [0, 0, 0, 0, 0, 1, 1, 0, 0, 0]
     assert rows[0][1] == rows[1][1] == rows[8][1] == 0  # nothing lost
     assert 2000 <= rows[3][1] <= 3000  # every fourth datagram
-    assert rows[7][1] <= 5000  # the outage is an outage, not the loss of the second after it
+    assert rows[7][1] == 0  # the outage is an outage, not the loss of the second after it
     assert [row[2] for row in rows[:4]] == [30, 31, 32, 33]  # the main camera's delay, not the second camera's
     assert rows[1][3] == rows[7][3] == 0 and 10 <= rows[8][3] <= 20  # an even flow has no jitter, a late one has
     about = starlink.summary(rows)
     assert (about["outages"], about["outageSeconds"], about["longestOutage"]) == (1, 2, 2)
     with pytest.raises(ValueError):
         starlink.from_log({"1": {"PT": "IF.TM"}})
+    # An outage from 3.5 s to 5.4 s: seconds 3 and 5 heard a part, and only their own empty part is their loss.
+    records, sent = {}, 0.0
+    for i in range(248):
+        sent += 40.3
+        if not 3500 <= i * 40.3 < 5400:
+            records[str(i * 40_300)] = {"PT": "net.tm2.event", "time": sent}
+    rows = starlink.from_log(records)
+    assert [row[0] for row in rows] == [0, 0, 0, 0, 1, 0, 0, 0, 0, 0]
+    assert 3500 <= rows[5][1] <= 4500  # 0.4 s of that second was empty, not the whole outage
 
 
 def test_starlink_profiles_hold_four_numbers_a_second_and_nothing_of_the_flight():
@@ -1348,6 +1357,7 @@ def test_starlink_profile_plays_on_the_video_link(monkeypatch):
 
     assert starlink.link_settings([1, 10000, 40, 0]) == (100.0, 20.0, 0.0)
     assert starlink.link_settings([0, 250, 60, 10]) == (2.5, 30.0, 15.0)
+    assert starlink.link_settings([0, 0, 30, 14]) == (0.0, 21.0, 21.0)  # the delay never under the spread
 
     rows = [[0, 500, 40, 10], [1, 10000, 40, 0], [0, 0, 30, 4]]
     monkeypatch.setattr(starlink, "load", lambda name: rows)
@@ -1358,20 +1368,55 @@ def test_starlink_profile_plays_on_the_video_link(monkeypatch):
         control_link = impair.Link("керування")
 
     camera = Camera()
-    seen = []
-    set_link = camera.video_link.set
-    monkeypatch.setattr(camera.video_link, "set", lambda *values: (seen.append(values), set_link(*values))[1])
-    camera.link_profile = starlink.Player(camera.video_link, second_s=0.02)
+    link = camera.video_link
+    seen = []  # every second the player puts on the link
+
+    class Link(impair.Link):
+        def __setattr__(self, key, value):
+            if key == "played" and "played" in self.__dict__:
+                seen.append(tuple(value))
+            super().__setattr__(key, value)
+
+    link.__class__ = Link
+    camera.link_profile = starlink.Player(link, second_s=0.02)
+    command(camera, "відео втрати 7")  # set by hand: stays its own under the profile
     assert "обривів 1" in command(camera, "профіль starlink-a")
     deadline = time.monotonic() + 3
     while camera.link_profile.name and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert seen == [(5.0, 20.0, 15.0), (100.0, 20.0, 0.0), (0.0, 15.0, 6.0), (0, 0, 0)]  # the flight, then clean
-    assert camera.control_link.loss == 0
+    assert seen == [(5.0, 20.0, 15.0), (100.0, 20.0, 0.0), (0.0, 15.0, 6.0), (0.0, 0.0, 0.0)]  # the flight, then nothing
+    assert (link.loss, link.delay_ms, camera.control_link.loss) == (7, 0, 0)
+    command(camera, "відео втрати 0")
 
     camera.link_profile.second_s = 5
     command(camera, "профіль starlink-a")
     assert camera.link_profile.describe()["name"] == "starlink-a"
     assert "вимкнено" in command(camera, "профіль вимк")
-    assert camera.video_link.loss == 0 and not camera.link_profile.name
+    assert link.played == (0.0, 0.0, 0.0) and not camera.link_profile.name
     assert "starlink-a" in command(camera, "профіль")
+
+
+def test_a_played_link_goes_on_top_of_the_set_one():
+    """A profile and a cut, a scenario or «відео втрати 5» at once: the worse loss counts, the delays add up, and
+    neither wipes the other (a cut during a profile let the video through again; review of #1042)."""
+    link = impair.Link("test", rng=random.Random(2))
+    got = []
+    link.played = (100.0, 0.0, 0.0)  # an outage of the profile
+    for i in range(50):
+        link.send(got.append, i)
+    assert not got and link.loss == 0
+    link.played = (0.0, 0.0, 0.0)
+    link.set(100)  # a cut, while the profile says «clean»
+    for i in range(50):
+        link.send(got.append, i)
+    assert not got
+    link.set(0, 30)
+    link.played = (0.0, 40.0, 0.0)
+    import time
+
+    start = time.monotonic()
+    link.send(lambda: got.append(time.monotonic() - start))
+    deadline = time.monotonic() + 2
+    while not got and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert got and got[0] >= 0.065, got

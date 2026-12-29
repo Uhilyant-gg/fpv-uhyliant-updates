@@ -11,10 +11,12 @@ second the very figures our station reports to «Авто»:
     jitter    RFC 3550 interarrival jitter of the datagrams at the end of the second, ms
 
 What a profile does NOT know: how much the link could carry. The other system sent about 1 Mbit/s, so nothing here says
-what 6 Mbit/s would have lost. A profile holds no place, no name and nothing of the log but these four numbers.
+what 6 Mbit/s would have lost. And these are the link's figures: what the station makes of them on the way to «Авто»
+(the gap of an outage counted as loss when the video returns, no ping for a while after it) is tools/auto_replay.py's. A profile holds no place, no name and nothing of the log but these four numbers.
 
 In the camera's window: `профіль` (the list), `профіль starlink-a` (the video link lives that flight once, second by
-second, then is clean again), `профіль вимк`. The control link stays as it is: the way up was clean in those flights.
+second, then is as before), `профіль вимк`. It is played on top of the link (impair.Link.played): a cut, a scenario or
+`відео втрати 5` set meanwhile keep working. The control link stays as it is: the way up was clean in those flights.
 
     python -m virtual_camera.starlink <flight log.json> <profile.json> [name]     make a profile from a log
 """
@@ -73,8 +75,11 @@ def from_log(records: dict) -> list[list[int]]:
         if not got[second]:
             rows.append([1, 10000, ping, 0])
             continue
-        # The datagrams of an outage are counted as the outage, not as loss of the second the link came back in.
-        lost_here = min(missed[second], round(1000 / PERIOD_MS)) if second and not got[second - 1] else missed[second]
+        # The datagrams of an outage are the outage, not loss of the second the link came back in: of that second only
+        # the part that was empty counts.
+        full = round(1000 / PERIOD_MS)
+        after_outage = second and not got[second - 1]
+        lost_here = min(missed[second], max(0, full - got[second])) if after_outage else missed[second]
         held = jitter_at[second] if jitter_at[second] is not None else held
         rows.append([0, round(10000 * lost_here / (lost_here + got[second])), ping, round(held)])
     return rows
@@ -118,9 +123,11 @@ def load(name: str) -> list[list[int]]:
 def link_settings(row: list[int]) -> tuple[float, float, float]:
     """One second of a profile as impair.Link's loss %, delay ms and ± jitter ms.
 
-    The delay is one way (half of the ping). Link's jitter is even over ±j, which RFC 3550 reads as about 2j/3."""
+    The delay is one way (half of the ping) and never less than the jitter, or Link would cut the early half of the
+    spread off. Link's jitter is even over ±j, which RFC 3550 reads as about 2j/3."""
     lost, loss100, ping, jitter = row
-    return (100.0 if lost else loss100 / 100.0, ping / 2.0, jitter * 1.5)
+    spread = jitter * 1.5
+    return (100.0 if lost else loss100 / 100.0, max(ping / 2.0, spread), spread)
 
 
 class Player:
@@ -150,9 +157,8 @@ class Player:
         with self._lock:
             was, self.name = self.name, ""
             self._run += 1
-            if was:
-                self.link.set(0, 0, 0)
-        return "Профіль каналу вимкнено: відео чисте." if was else "Профіль каналу не був увімкнений."
+            self.link.played = (0.0, 0.0, 0.0)
+        return "Профіль каналу вимкнено." if was else "Профіль каналу не був увімкнений."
 
     def describe(self) -> dict:
         return {"name": self.name, "second": self.at}
@@ -164,12 +170,12 @@ class Player:
                 if run != self._run:
                     return
                 self.at = at
-                self.link.set(*link_settings(row))
+                self.link.played = link_settings(row)
             time.sleep(max(0.0, began + (at + 1) * self.second_s - time.monotonic()))
         with self._lock:
             if run == self._run:
                 self.name = ""
-                self.link.set(0, 0, 0)
+                self.link.played = (0.0, 0.0, 0.0)
 
 
 def command(player: Player, words: list[str]) -> str:

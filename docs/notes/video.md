@@ -473,19 +473,28 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
   status only, pauses the video and writes /etc/uhagent.boot. Firmware unchanged: «paused from boot» would break other
   stations and the first picture. Two cameras streaming at once: only one is paused (one agent at a time).
 
-- «АВТО» ON A RECORDED STARLINK FLIGHT (2026-12-29, no drone): `python tools/auto_replay.py [starlink-a] [--seconds]` gives the
-  agent's own «Авто» (`src/agent/auto_replay.c` includes uhagent.c) the figures of a real flight second by second (profiles:
-  `starlink-network.md`). Result, «Авто 1» 100…6144: flight a (24 min) 97 % of the time at the lowest 100 kbit/s, mean 134,
-  28 video pauses; flight b (6.5 min) 73 % at the lowest, mean 621, 8 pauses. Under 30 fps 98 % / 88 %. «Авто 2» the same.
-  WHY, by switching the figures off one at a time: outages alone (up to 9 s, 6–12 % of the time) = 99 % / 95 % of the time
-  at the top, back within 3–4 s, no pause: the quiet path and the quick climb work. Loss is what holds it down: 34 % / 46 % of
-  the seconds with a signal have ≥2 % loss, in bursts, at a sender's 1 Mbit/s, so not from the width of the channel; every such
-  second is «bad», a step down, and the hold after a failed climb only grows. Halving the loss changes nothing. Delay and
-  jitter come second (flight a without loss: mean 351; without loss and jitter: 1145).
+- «АВТО» ON A RECORDED STARLINK FLIGHT (2026-12-29, no drone, #1042): `python tools/auto_replay.py [starlink-a] [--seconds]` gives
+  the agent's own «Авто» (`src/agent/auto_replay.c` includes uhagent.c) a real flight second by second (profiles:
+  `starlink-network.md`), with what stands between the link and «Авто» modelled: no ping for 6 s after an outage, no figures
+  for 4 s after a video pause, the outage's packets as loss in the return second (below). «Авто» itself is unchanged.
+  RESULT, «Авто 1» 100…6144: flight a (24 min) 97 % of the time at the lowest 100 kbit/s, mean 134, 19 video pauses, under
+  30 fps 98 %; flight b (6.5 min) 73 % at the lowest, mean 621, 6 pauses, under 30 fps 88 %. «Авто 2» the same.
+  WHY 1, LOSS: 34 % / 46 % of the seconds with a signal lose ≥2 % (mean 11.5 % / 14.3 %, in bursts, at a sender's 1 Mbit/s,
+  so not from the channel's width); every such second is «bad», a step down, and the hold after a failed climb only grows.
+  Halving the loss changes nothing. Without the loss: 56 % / 44 % at the lowest; without loss and jitter: 40 % / 0 %.
+  WHY 2, THE RETURN AFTER AN OUTAGE (found by the reviewer, by reading and by feeding `RtpStats`; NOT yet seen on a running
+  station): `RtpStats.feed` counts the whole sequence gap of an outage as loss in the second the video returns (2/5/9 s gap →
+  80/91/95 %; only a jump ≥3000 packets is forgiven); `au_quiet_end` starts the quick climb and the same `au_second` cancels it
+  for that loss (`if (why && !back) au_fast = au_raise = 0`). Outages alone, clean link between them: return second clean =
+  99 % / 95 % of the time at the top, back in ≤3 s; return second with the gap as loss = 67 % / 9 % at the top, 5 of 34 /
+  5 of 14 outages never recovered from before the flight ended. Unknown: whether the station still says «lost» in that second
+  (then «Авто» never sees the loss). TO CHECK FIRST, no drone needed: the virtual camera, `обрив увімк` 5 s in a flight with
+  «Авто», read the camera's bitrate after it (or `профіль starlink-b`).
   LIMIT OF THE REPLAY: a recorded second is as bad at 100 kbit/s as at 6 Mbit/s, so what a lower bitrate would have won is
   not in it; the other system's own «Авто» sat low in the same way and its delay did not get better (7.0 % of seconds over
   200 ms with it, 7.6 % without), which says the same: on this link lowering does not buy anything.
-  FOR THE NEW «АВТО» (step 9, not decided, not built): (1) judge a step down by its result: loss the same after it = not the
-  channel's width, stop lowering and go back; (2) loss of this kind is answered by repeating or spare packets, not by
-  bitrate (the other system resent 10–19 % of its bytes and lost nothing in the end); (3) no video pause for loss alone.
-  Guard: `test_agent_auto_replay.py` holds «outages alone never keep the video low»; the figures above are not held.
+  FOR THE NEW «АВТО» (step 9, not decided, not built): (1) the gap of an outage is not loss: neither the station's figure nor
+  the quick climb may take it for one; (2) judge a step down by its result: loss the same after it = not the channel's width,
+  stop lowering and go back; (3) loss of this kind is answered by repeating or spare packets, not by bitrate; (4) no video
+  pause for loss alone.
+  Guard: `test_agent_auto_replay.py` holds only «outages alone, clean return, never keep the video low»; the rest is not held.

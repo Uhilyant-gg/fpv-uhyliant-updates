@@ -17,6 +17,9 @@ class Link:
     def __init__(self, name: str, loss=0.0, delay_ms=0.0, jitter_ms=0.0, rng=None):
         self.name = name
         self.loss, self.delay_ms, self.jitter_ms = float(loss), float(delay_ms), float(jitter_ms)
+        # A recorded link played on top (starlink.Player): (loss %, delay ms, ± jitter ms). What is set by hand, by a
+        # scenario or by a cut stays its own: the worse loss of the two counts, the delays add up.
+        self.played = (0.0, 0.0, 0.0)
         self.passed = self.dropped = 0
         self._rng = rng or random.Random()
         self._queue: list = []
@@ -37,11 +40,13 @@ class Link:
 
     def send(self, send, *args):
         """Calls send(*args) now, later or never, as the link says. Never raises."""
-        if self.loss and self._rng.random() * 100 < self.loss:
+        more_loss, more_delay, more_jitter = self.played
+        loss, jitter = max(self.loss, more_loss), max(self.jitter_ms, more_jitter)
+        if loss and self._rng.random() * 100 < loss:
             self.dropped += 1
             return
         self.passed += 1
-        wait = self.delay_ms + (self._rng.uniform(-self.jitter_ms, self.jitter_ms) if self.jitter_ms else 0.0)
+        wait = self.delay_ms + more_delay + (self._rng.uniform(-jitter, jitter) if jitter else 0.0)
         if wait <= 0:
             _call(send, args)
             return

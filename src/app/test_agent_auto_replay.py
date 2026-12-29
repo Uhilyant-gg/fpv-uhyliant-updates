@@ -1,9 +1,11 @@
 """«Авто» of the camera on a real Starlink flight (tools/auto_replay.py, profiles in tools/virtual_camera/profiles):
 the agent's own loop gets the outages, losses and delays of a recorded flight second by second.
 
-What is held here: a Starlink outage alone (a few seconds of nothing, then a clean link) never leaves the video low.
-What is NOT held yet: with the losses of that flight «Авто» goes to its lowest and stays (docs/notes/video.md,
-«Авто на записаному Starlink»); the new «Авто» has to change that, and then this file gets its numbers."""
+What is held here: a Starlink outage alone (a few seconds of nothing, then a clean link) never leaves the video low,
+WHEN the second the video returns in comes to «Авто» clean.
+What is NOT held, because «Авто» does not do it yet (docs/notes/video.md, «Авто on a recorded Starlink flight»): the
+same outages with their packets counted as loss in the return second, as the station's counter does, and the losses of
+the real flight. The new «Авто» has to change both, and then this file gets their numbers."""
 
 import sys
 from pathlib import Path
@@ -32,11 +34,47 @@ def test_auto_answers_every_second_of_the_flight_within_its_limits(run, name):
 
 
 @pytest.mark.parametrize("name", ["starlink-a", "starlink-b"])
-def test_outages_alone_do_not_keep_the_video_low(run, name):
+def test_outages_alone_do_not_keep_the_video_low_when_the_return_is_clean(run, name):
     """The outages of the real flight (up to 9 s, 6-12 % of the time) on a link that is clean between them."""
     rows = [[lost, 10000 if lost else 0, 30, 0] for lost, *_ in starlink.load(name)]
-    seconds = auto_replay.replay(run, rows, 100, 6144)
+    seconds = auto_replay.replay(run, rows, 100, 6144, gap_as_loss=False)
     about = auto_replay.judge(rows, seconds, 100, 6144)
     assert about["top"] >= 90, about
     assert about["under_quarter"] <= 2 and about["pauses"] == 0, about
-    assert about["back_worst"] is not None and about["back_worst"] <= 5, about
+    assert about["back_counted"] >= 10 and about["back_never"] == 0 and about["back_median"] <= 3, about
+
+
+def test_the_station_and_the_loop_stand_between_the_link_and_auto(run):
+    """auto_replay.c: no ping for 6 s after an outage, the outage's packets as loss on the return (asked for), and no
+    figures for 4 s after «Авто» asked for a video pause."""
+    calm = [0, 0, 30, 0]
+    late = [0, 0, 400, 0]  # a ping far over the limit of 150
+    # A late ping right after an outage is the outage's, not the link's: «Авто» does not step down for it.
+    rows = [calm] * 40 + [[1, 10000, 30, 0]] + [late] * 4 + [calm] * 10
+    seconds = auto_replay.replay(run, rows, 100, 6144, gap_as_loss=False)
+    assert seconds[45]["kbps"] >= seconds[39]["kbps"]
+    assert auto_replay.replay(run, [calm] * 40 + [late] * 5, 100, 6144)[-1]["kbps"] < seconds[39]["kbps"]
+    # The packets of a 4 s outage as loss in the return second: the bitrate is lower than with a clean return.
+    rows = [calm] * 40 + [[1, 10000, 30, 0]] * 4 + [calm] * 6
+    clean = auto_replay.replay(run, rows, 100, 6144, gap_as_loss=False)
+    lossy = auto_replay.replay(run, rows, 100, 6144, gap_as_loss=True)
+    assert lossy[-1]["kbps"] < clean[-1]["kbps"]
+    # After a pause «Авто» is not asked for 4 s: its answer stands still, whatever the link says.
+    rows = [[0, 3000, 30, 0]] * 400
+    seconds = auto_replay.replay(run, rows, 100, 6144)
+    at = next(i for i, s in enumerate(seconds) if s["pause"])
+    assert [s["pause"] for s in seconds[at + 1 : at + 5]] == [0, 0, 0, 0]
+    assert len({(s["kbps"], s["fps"], s["reason"]) for s in seconds[at : at + 5]}) == 1
+
+
+def test_back_after_an_outage_is_not_counted_at_the_lowest():
+    """«Назад за 0 с» while the video sat at the lowest all along said nothing: such outages are not counted, and
+    one the bitrate never came back from is said so."""
+    rows = [[0, 0, 30, 0]] * 3 + [[1, 10000, 30, 0]] + [[0, 0, 30, 0]] * 4
+    at = lambda *kbps: [{"kbps": k, "fps": 30, "reason": 0, "why": 0, "pause": 0} for k in kbps]  # noqa: E731
+    about = auto_replay.judge(rows, at(100, 100, 100, 100, 100, 100, 100, 100), 100, 6144)
+    assert about["back_counted"] == 0 and about["back_median"] is None
+    about = auto_replay.judge(rows, at(800, 800, 800, 800, 400, 400, 800, 800), 100, 6144)
+    assert (about["back_counted"], about["back_never"], about["back_median"]) == (1, 0, 2)
+    about = auto_replay.judge(rows, at(800, 800, 800, 800, 400, 400, 400, 400), 100, 6144)
+    assert (about["back_counted"], about["back_never"], about["back_median"]) == (1, 1, None)
