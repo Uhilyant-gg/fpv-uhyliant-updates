@@ -758,6 +758,11 @@ merged. The full Windows run of that main, 52516149364: green. NOT ON THE DRONE 
   - #1040, #1044, PASS: «Камера» unfolded, 0–781 and 0–652 px, no step back; standing at the very end for 8 s, the list does not move.
   - #1037, PASS: a file of 491 pictures in 20.1 s, the longest hole 0.6 s; the main file beside it 606 pictures, 20.2 s.
     In a 12 s capture the packets came out of their order at 678 places and left the queue in order at all of them.
+- The BUILT rc6, own empty data, on the main monitor (moved by its own `windowScreen`), the virtual camera running and 5600 held by another program:
+  - the four repairs are NOT CHECKED on the built program. The trial refuses every step on the way, and rightly: an address by hand (`devicesManual`), adding a camera, starting a
+    flight, recording; «Обладнання» opens only in a flight. The search does not find the virtual camera: the station leaves WSL's adapter out of it.
+  - What was measured instead, by a question to the window every 2 ms: the screen setup, which is not a flight (no camera, no video), opens with a stop of 48–59 ms
+    and is left with 51–59 ms (3 and 4 times); 15 windows open and close, the longest stop 195 ms («Станція» on the page of OSD), 153 ms (its page of streams), the rest up to 103 ms.
 - A TRAP OF THE VIRTUAL CAMERA, not a fault of the station: in some starts camera 2 has no file at all, with 25 pictures a second in the window's figures and no word why. The virtual
   camera makes 25 out of its clip's 30 by leaving out every sixth picture (`Camera._second_outgoing`), and the clip has a key frame every 30: in one phase of six ALL key
   frames are left out, and a file begins only at one. Measured, its USB taken out and put back 9 times:
