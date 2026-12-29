@@ -25,12 +25,15 @@ c.execute('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,?,?)', ('c1', 'Квадр�
 c.execute('INSERT INTO streams VALUES(?,?,?,?,?,?,?,?)', ('s1', 'c1', 'Основний', 'main', 554, '/stream=0', 'rtsp', 1))
 c.commit(); c.close()
 
-import backend, updater_engine, connections_runtime, station_backup, traceback
+import backend, camera_prepare, updater_engine, connections_runtime, station_backup, traceback
 # Changing a camera first makes an automatic backup, which needs the Windows secret store.
 station_backup.StationBackup._protect_change = lambda self: True
 original_station = backend.Station
 backend.Station = lambda: original_station(QSettings(str(root / 'settings.ini'), QSettings.IniFormat))
 updater_engine.Updater.check = lambda self: None
+# The station's own look at the camera (3 s after the start, half a second after a change) took the camera over in the middle
+# of the test when the runner was slow (windows runs 52295046513 and later): here the test itself plays its answers.
+camera_prepare.CameraPreparation.check = lambda self: None
 reachable = {'192.168.1.10': 7, '2001:db8::10': 55}
 runtimes = []
 original_init = connections_runtime.ConnectionsRuntime.__init__
@@ -146,10 +149,6 @@ def single_shot(delay, callback):
         assert not one(window, 'cameraPrepareState').property('visible')
         assert fly.property('enabled')
         # Audit 2.1.48, A1: an added camera that refuses the station: the card offers a place for its password.
-        # Needing preparation, it is due for the station's own check, whose timer clears the answer set here when the
-        # runner is slow (windows run 52295046513): held back for this step.
-        assert not prep._busy
-        prep._busy = 'the test'
         prep._updates['c1'] = {'label': 'Uhiles'}; prep._driven.add('c1')  # it has to be prepared again…
         prep._states['c1'] = 'no-access'; prep.changed.emit()  # …and no password the station knows lets it in
         app.processEvents()
@@ -158,7 +157,7 @@ def single_shot(delay, callback):
         assert not line.property('truncated'), 'read whole on the card'
         assert line.property('asksPassword') is True and not fly.property('enabled')
         prep._updates.pop('c1'); prep._driven.discard('c1')
-        prep._states.pop('c1'); prep._settle('c1'); prep._busy = ''; prep.changed.emit()
+        prep._states.pop('c1'); prep._settle('c1'); prep.changed.emit()
         app.processEvents()
         assert not line.property('visible')
         assert one(window, 'connection-static').property('visible'), 'every kind is always shown'
