@@ -11,6 +11,7 @@ router to forward the port (UPnP).
 from __future__ import annotations
 
 import base64
+import errno
 import ipaddress
 import re
 import socket
@@ -22,6 +23,7 @@ from typing import Callable
 from xml.etree import ElementTree
 
 BASE_PORT = 5600
+PORTS_LOOKED_AT = 50
 CODECS = {"h265": (97, "H265"), "h264": (96, "H264")}
 # FFmpeg inside Qt opens only these protocols; RTP/UDP is needed for pushed video.
 PROTOCOL_WHITELIST = "file,crypto,data,rtsp,rtp,udp,tcp"
@@ -114,12 +116,44 @@ def is_public_ipv4(value: str) -> bool:
     return address.is_global and address not in CGNAT
 
 
+def video_port_free(port: int) -> bool:
+    """Nobody on this PC holds this UDP port or the next one (camera 2's), over IPv4 or IPv6.
+
+    The relay's own bind cannot tell: Windows lets a plain bind of «::» pass beside another program's 0.0.0.0 or
+    127.0.0.1, and that program then gets the packets. Asked exclusively it refuses in each of those cases."""
+    try:
+        for each in (port, port + 1):
+            with _dual_stack(each):
+                pass
+        return True
+    except (OSError, OverflowError):
+        return False
+
+
+def _dual_stack(port: int) -> socket.socket:
+    try:
+        sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+    except OSError:
+        return _whole_port(port)  # no IPv6 on this PC
+    try:
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        sock.bind(("::", port))
+    except OSError as error:
+        sock.close()
+        if error.errno in (errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT, 10049, 10047):
+            return _whole_port(port)  # IPv6 switched off
+        raise
+    return sock
+
+
 def free_port(used: set[int]) -> int:
-    """Even ports from 5600 up; RTP traditionally uses even numbers."""
-    port = BASE_PORT
-    while port in used:
-        port += 2
-    return port
+    """Even ports from 5600 up; RTP traditionally uses even numbers. One that another program of this PC holds now is
+    passed over; when every one looked at is held, the first that no camera of the station has."""
+    ports = [p for p in range(BASE_PORT, BASE_PORT + 2 * (len(used) + PORTS_LOOKED_AT), 2) if p not in used]
+    return next((p for p in ports if video_port_free(p)), ports[0])
 
 
 def _whole_port(port: int) -> socket.socket:
