@@ -333,8 +333,11 @@ class VideoRuntime(QObject):
 
     @Slot()
     def stop(self):
-        self._clear_selection()
-        self._set('stopped')
+        stopped = self._state == 'stopped' and not self._stream_id and not self._url
+        self._clear_selection()  # also a check of the camera's port still under way
+        # Opening and leaving a flight stop it two or three times in a row: the screen hears of it once.
+        if not stopped:
+            self._set('stopped')
 
 
 class VideoWorkspaceRuntime(QObject):

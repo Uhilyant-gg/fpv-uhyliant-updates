@@ -173,10 +173,11 @@ class ExtraWindowsRuntime(QObject):
         self._last_used = -1
         self._restoring = False  # opening the last session's windows: nothing is written meanwhile
         self._aspect = 1366 / 724  # width / height of the flight area; QML keeps it current
-        for signal_name in ("changed", "streamsChanged"):
-            signal = getattr(devices, signal_name, None)
+        self._told_streams = None  # the list of streams the screen was last told about (_streams_changed)
+        for name, take in (("changed", self._camera_changed), ("streamsChanged", self._streams_changed)):
+            signal = getattr(devices, name, None)
             if signal is not None:
-                signal.connect(self._camera_changed)
+                signal.connect(take)
         if hasattr(workspace, "changed"):
             workspace.changed.connect(self.changed)
         self._camera = getattr(devices, "activeId", "")
@@ -645,6 +646,7 @@ class ExtraWindowsRuntime(QObject):
     def suspend(self):
         """The windows close for a while (the drone disconnected, another camera, setting up the flight screen):
         the session stays as it was, restoreSession() opens it again."""
+        shown = self.live or self.openCount > 0
         self.live = False
         for index in range(MAX_WINDOWS):
             if self._slots[index]["open"]:
@@ -652,7 +654,9 @@ class ExtraWindowsRuntime(QObject):
                 self._slots[index] = self._empty()
         self._last_used = -1
         self._tell_shown()  # «Камера 2 · USB» not shown: the camera holds it
-        self.changed.emit()
+        if shown:  # suspended already (leaving a flight asks twice, opening one from the home screen): nothing new
+            self.changed.emit()
+        return shown
 
     # --- the last session (owner, 2026-12-08: «станція має пам'ятати, як вікна були розташовані в останній сесії») ---
     def _remember(self):
@@ -1018,15 +1022,23 @@ class ExtraWindowsRuntime(QObject):
             if s["open"]
         ]
 
+    def _streams_changed(self):
+        """«changed» and «streamsChanged» come in a row from one reading of the list (devices._load makes a new one every
+        time): the second time the screen has it already."""
+        if self._told_streams is None or self._told_streams is not getattr(self._devices, "streams", None):
+            self._camera_changed()
+
     def _camera_changed(self):
         if self._demo:
             return
+        self._told_streams = getattr(self._devices, "streams", None)
         camera = getattr(self._devices, "activeId", "")
         if camera != self._camera:
             self._camera = camera
-            self.suspend()
-            if camera:
-                self.restoreSession()  # this camera's windows as the pilot left them
+            told = self.suspend()
+            opened = self.restoreSession() if camera else 0  # this camera's windows as the pilot left them
+            if not told and not opened:
+                self.changed.emit()  # another camera all the same
         else:
             known = {s.get("id") for s in self._streams()} | set(OWN_IDS)
             for index, slot in enumerate(self._slots):
