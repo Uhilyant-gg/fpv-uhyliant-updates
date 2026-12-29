@@ -232,3 +232,25 @@ def test_a_stall_just_over_the_limit_says_whether_the_screen_worked_or_waited():
     assert waited["screenCpuMs"] <= 100
     assert worked["inputAgoMs"] == 40
     assert "сам працював" in gui_stall.summary(waited)
+
+
+def test_a_long_stall_is_read_ever_more_rarely_and_still_counted_whole(monkeypatch):
+    """What the functions seen held stays until the screen goes on: a minute's stall must not gather a thousand of them."""
+    clock, seen, reads = Clock(), [], []
+
+    def where(_ident):
+        reads.append(clock.t)
+        return (("a.py" if clock.t < 10 else "b.py", 1, "work"),)
+
+    monkeypatch.setattr(gui_stall, "_where", where)
+    watch = gui_stall.StallWatch(main_ident=-1, on_stall=seen.append, clock=clock, thread_cpu=dict, pc=dict)
+    watch.beat()
+    for look in range(1200):  # 60 s
+        clock.t = 0.1 + look * 0.05
+        watch.check()
+    watch.beat()
+    assert len(reads) < 90
+    assert seen[0]["looks"] == 1200 and seen[0]["at"].startswith(
+        "b.py"
+    ), "where it stood longest, not where it was read most"
+    assert 900 < seen[0]["seen"] < 1100

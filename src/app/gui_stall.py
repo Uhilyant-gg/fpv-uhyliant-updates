@@ -22,11 +22,12 @@ from __future__ import annotations
 
 import gc
 import os
-import sys
 import threading
 import time
 import traceback
 from collections import Counter
+
+import main_thread_gc
 
 STALL_MS = 300  # a stall from this long is named
 # Bench 2.1.44 bug 5 (owner's drone, 2026-12-22, clean LAN): the main video showed 18–24 frames instead of 30 every 3 s,
@@ -39,6 +40,9 @@ REPORT_MS = 1000  # … and from this long also written as a crash report
 REPORTS_MAX = 20
 BEAT_MS = 50
 SAMPLE_MS = 50
+# What the functions seen in a stall held stays until the screen goes on (main_thread_gc.stacks). So after LOOKS_EACH looks
+# the stack is read ever more rarely (each time a tenth more looks have passed), and each reading counts for those left out.
+LOOKS_EACH = 40
 HELD_S = 0.05  # the watching thread woke this much later than asked: it was held
 STACK_DEPTH = 14
 # Who held all Python is named by the threads' processor time («процесор: …»), never by faulthandler's
@@ -49,14 +53,10 @@ PC_EVERY_S = 0.5  # between stalls the PC's figures are read this often: what a 
 OUR_CODE_DEPTH = 6  # frames of the summary line
 
 
-def _frames(frame, depth=STACK_DEPTH):
-    """(file, line, function) of the innermost `depth` frames, outermost first."""
-    out = []
-    while frame is not None and len(out) < depth:
-        code = frame.f_code
-        out.append((os.path.basename(code.co_filename), frame.f_lineno, code.co_name))
-        frame = frame.f_back
-    return tuple(reversed(out))
+def _where(ident, depth=STACK_DEPTH):
+    """(file, line, function) of the innermost `depth` calls of a thread, outermost first; () when it does not run."""
+    stack = main_thread_gc.stacks(ident, depth).get(ident, ())
+    return tuple((os.path.basename(path), line, name) for path, line, name in stack)
 
 
 def _line(stack) -> str:
@@ -139,7 +139,6 @@ class StallWatch:
         main_ident=None,
         on_stall=None,
         clock=time.perf_counter,
-        frames=sys._current_frames,
         thread_cpu=_thread_cpu,
         pc=_pc_load,
         stall_ms=STALL_MS,
@@ -152,7 +151,6 @@ class StallWatch:
         self.main_ident = main_ident if main_ident is not None else threading.main_thread().ident
         self._on_stall = on_stall or (lambda info: None)
         self._clock = clock
-        self._frames = frames
         self._thread_cpu = thread_cpu
         self._pc_load = pc
         self._pc_before = None  # (when, the PC's figures) of the last quiet look
@@ -237,6 +235,7 @@ class StallWatch:
                 stall = self._stall = {
                     "samples": Counter(),
                     "looks": 0,
+                    "read": 0,  # the look the stack was read at last
                     "heldS": 0.0,
                     "gcS": self.gc.total_s,
                     "cpu": None,
@@ -244,10 +243,10 @@ class StallWatch:
                 }
                 self.gc.longest = (0.0, -1)  # the longest collection from here on
             stall["heldS"] += held
-        frame = self._frames().get(self.main_ident)
-        stack = _frames(frame) if frame is not None else ()
-        stall["samples"][stack] += 1
         stall["looks"] += 1
+        if stall["looks"] <= LOOKS_EACH or stall["looks"] >= stall["read"] * 1.1:
+            stall["samples"][_where(self.main_ident)] += stall["looks"] - stall["read"]
+            stall["read"] = stall["looks"]
         if stall["cpu"] is None and now - began >= self._stall_s:
             stall["cpu"] = self._thread_cpu()  # only for a real stall (a small one is only tallied)
 
