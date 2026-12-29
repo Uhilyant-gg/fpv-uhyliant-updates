@@ -351,7 +351,8 @@ class ThermalRuntime(QObject):
         # Its own losses and unevenness (owner 2026-12-16: each stream's row and chart lines): RTP numbers and times.
         self._order = FecReceiver()  # its packets back in their order for the window and the file (_see)
         self._ordered_at = None  # when the last packet came to it (the relay's clock)
-        self._ordered_seq = None
+        self._ordered_seq = None  # the newest packet's number and its picture's time
+        self._ordered_ts = 0
         self._seq_last = None  # the newest sequence number seen (16 bits); None = counted afresh from the next one
         self._ssrc = None  # the stream those numbers are of
         self._seq_expected = 0  # packets the numbers say were sent since the last look
@@ -596,14 +597,16 @@ class ThermalRuntime(QObject):
 
     def _began_again(self, packet: bytes, now: float) -> bool:
         """The camera's program starts with the same SSRC and numbers each time: begun again within JUMP_BACK packets, its
-        new ones look late and would all be dropped. A really late packet never comes after such a silence."""
-        seq = int.from_bytes(packet[2:4], "big")
+        new ones look late and would all be dropped. A really late packet never comes after such a silence, and its
+        picture's time is the newest one's or a little before it."""
+        seq, ts = int.from_bytes(packet[2:4], "big"), int.from_bytes(packet[4:8], "big")
         at, last = self._ordered_at, self._ordered_seq
         self._ordered_at = now
         back = last is not None and 0x8000 <= (seq - last) & 0xFFFF
         if back and (seq - last) & 0xFFFF > 0x10000 - JUMP_BACK and now - at < NEW_STREAM_S:
-            return False
-        self._ordered_seq = seq
+            if (self._ordered_ts - ts) & 0xFFFFFFFF <= NEW_STREAM_S / CLOCK:
+                return False
+        self._ordered_seq, self._ordered_ts = seq, ts
         return back  # from farther back FecReceiver itself starts anew, whatever the time
 
     def _count(self, packet: bytes, at: float):

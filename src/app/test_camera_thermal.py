@@ -404,12 +404,15 @@ def _pictures(count, first=1, key_every=1000):
     return out
 
 
-def test_packets_out_of_order_lose_no_picture_in_the_file_or_the_window(tmp_path):
+@pytest.mark.parametrize("first", [4, 5])
+def test_packets_out_of_order_lose_no_picture_in_the_file_or_the_window(tmp_path, first):
     """Virtual camera, 2026-12-28: one swapped packet threw away everything up to the next key frame (2 pictures in 30 s)."""
     rt, window, rec, av = _ordering(tmp_path)
     packets = _pictures(100)
     swapped = packets[:]
-    for at in range(4, 290, 3):  # inside each picture its last packet overtakes the one before it
+    for at in range(
+        first, 290, 3
+    ):  # a picture's last packet overtakes the one before it, or the next picture's first it
         swapped[at], swapped[at + 1] = swapped[at + 1], swapped[at]
     for n, packet in enumerate(swapped):
         rt._see(packet, n * 0.002)
@@ -444,14 +447,42 @@ def test_a_really_lost_packet_still_leaves_no_broken_picture(tmp_path):
     assert [p.is_keyframe for p in av.muxed].index(True, 21) == 25
 
 
-def test_the_camera_begun_again_soon_after_its_start_is_not_taken_for_late_packets(tmp_path):
+@pytest.mark.parametrize("silence", [0.1, 3.0])
+def test_the_camera_begun_again_soon_after_its_start_is_not_taken_for_late_packets(tmp_path, silence):
     rt, _window, rec, av = _ordering(tmp_path)
     for n, packet in enumerate(_pictures(30, key_every=10)):
         rt._see(packet, n * 0.002)
     for n, packet in enumerate(_pictures(30, key_every=10)):  # the same numbers again
-        rt._see(packet, 3.0 + n * 0.002)
+        rt._see(packet, 90 * 0.002 + silence + n * 0.002)
     rec.stop(wait_s=5)
     assert len(av.muxed) == 30 + 20, "from its second full frame on: the first one stands at the break itself"
+
+
+def test_another_drone_with_the_same_numbers_is_not_taken_for_late_packets(tmp_path):
+    """Two cameras of one firmware begin with the same SSRC and numbers; the flight goes over to the other one."""
+    rt, window, rec, _av = _ordering(tmp_path)
+    packets = _pictures(5)
+    for n, packet in enumerate(packets):
+        rt._see(packet, n * 0.002)
+    rt._relay = object()  # what _look sees when another relay stands in the old one's place
+    rt._look()
+    rt._sock, rt._dest = window, ("127.0.0.1", 9)
+    window.got.clear()
+    for n, packet in enumerate(packets):
+        rt._see(packet, 0.05 + n * 0.002)
+    rec.stop(wait_s=5)
+    assert len(window.got) == len(packets)
+
+
+def test_the_file_gets_the_time_a_kept_packet_came_at(tmp_path):
+    rt, _window, rec, _av = _ordering(tmp_path)
+    rec.stop(wait_s=5)
+    fed = []
+    rt._rec = type("Rec", (), {"feed": lambda self, packet, came: fed.append(round(came, 3))})()
+    first, second, third = _pictures(1)
+    for packet, now in ((first, 0.0), (third, 0.010), (second, 0.014)):
+        rt._see(packet, now)
+    assert fed == [100.0, 100.0, 99.996], "the clock stands at 100: the third packet had waited 4 ms"
 
 
 def test_the_relay_gives_its_word_when_a_kept_packet_has_waited_enough():
