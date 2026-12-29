@@ -163,8 +163,9 @@ def test_a_thing_moving_beside_the_followed_one_never_takes_the_mark(case):
 # The scene the judge of motion once made worse (the review of PR #987). The thing STANDS, the click comes 5 frames
 # before a dark passer (4 px, 0.4 px a frame) is right over it: at the click the passer is 2 px from its middle, half
 # over it already, and its motion looked like the clicked thing's own beginning to move — the mark went away with it
-# (66 px off, nothing said «lost»). The look alone ends 4.8 px off here: «held» by 0.2 px only, so the test does not
-# lean on that limit — the judge must end no farther off than the look alone does.
+# (66 px off, nothing said «lost»). Now the mark ends 4.8 px off, with the judge (the frames before the click given
+# or not) exactly as with the look alone. That is «held» by 0.2 px only (the limit is 5), so the test does not lean
+# on that limit: the judge must end no farther off than the look alone does.
 PASSER_AT_THE_CLICK = (3, 3, 4, 60.0, 0.4, 0.0, 5, 0, 0)
 
 # A short guard of the reviewer's grid (early.py has all 394 scenes; the whole grid is the bench's, not the tests'):

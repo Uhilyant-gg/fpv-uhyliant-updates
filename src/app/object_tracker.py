@@ -36,21 +36,25 @@ the camera is told from an overtaking by its cause, not by a threshold: the grou
 and what a jolt leaves «moving» begins nowhere and goes nowhere — no way, no stranger. A stranger that can no more be
 told from the object (it merged with it in the wide picture, or went out of sight right at it) silences the judge
 around the object until it shows apart again: the mark then goes as it would with no judge at all.
-The wide look must have SEEN a thing come to know it for a stranger, some 24 frames (Strangers.blind). So the station
-keeps the last second and a half of working pictures also while nothing is followed (zone_tracker.Before), and the
-click's own frame brings them along: the wide look reads them first (Strangers.before) and knows who moves around the
-click before the object is ever judged. The clicked thing may itself be one of those (a car clicked while it drives):
-the moving thing the click fell ON is the object — its place was not so in the pictures before —, one whose edge only
-reaches the click is a passer walking onto a thing that stands. And «the object left its place» is proven only by a
-motion the wide look follows too as a thing going from the object over the ground: a passer too slow to be known for
-a stranger changes the object's place exactly as its leaving would, and what cannot be told from a stranger is no proof.
-KNOWN WEAKNESSES. With no pictures before the click (the first second and a half of a video, after a pause, another
-camera or frame size — the history is then dropped, never guessed) it is as it was: for some 24 frames what moves
-beyond the object's reach is held for a stranger unless the object's own motion began first, and a passer already half
-over a standing object at the click passes for that beginning — the mark may go with it (tools/target_bench/early.py:
-34 of its 394 scenes are then worse than with no judge; with the pictures none). A passer that covers ALL of the click's
-place at the click is, to the station, what was clicked. And while a stranger is hidden right at the object, an object
-that drives off just then is not told from it: the judge keeps silent, the mark goes as with no judge at all.
+The wide look must have SEEN a thing come to know it for a stranger, some 24 frames (WATCHED). So the station keeps
+the last second and a half of working pictures of every frame source — also while nothing is followed, whatever the
+frame's own size (zone_tracker.Histories: another preset or «Авто» changes the frame, the working picture is the same)
+— and the click's own frame brings them along: the wide look is shown them first (TargetTracker._warm_up) and knows
+who moves around the click before the object is ever judged. The clicked thing may itself be one of those (a car
+clicked while it drives): the moving thing the click fell ON is the object — its place was not so in the pictures
+before —, one whose edge only reaches the click is a passer walking onto a thing that stands. And «the object left its
+place» is proven only by a motion the wide look follows too as a thing going from the object over the ground: a passer
+too slow to be known for a stranger changes the object's place exactly as its leaving would, and what cannot be told
+from a stranger is no proof. THE JUDGE OF MOTION WORKS ONLY WHILE THE WIDE LOOK KNOWS (ObjectTracker.judges): a judge
+that has not seen who came would take a passer's motion for the object's own and give the mark away, silently.
+KNOWN WEAKNESSES (numbers: docs/notes/video-target.md). With too few pictures before the click (the video's first
+second, right after a pause or a time jump: the history is then dropped, never guessed) there is NO judge for the
+first 24 frames — the mark goes by the object's look alone, exactly as with the judge off, and a small quick thing
+clicked while it drives may be 10 px away by then and not be found again. (A judge that works at once and brings the
+mark back when the clicked thing is seen standing was tried on 2026-12-29: no measure tells «a thing stands there»
+from textured ground — see the note.) A passer that covers ALL of the click's place at the click is, to the station,
+what was clicked. And while a stranger is hidden right at the object (up to FAR_KEEP frames), an object that drives
+off just then is not told from it: the judge keeps silent, the mark goes as with no judge at all.
 
 No Qt, no threads: zone_tracker.ZoneTrackerRuntime's own thread drives it, as it drove ZoneTracker.
 """
@@ -163,7 +167,7 @@ FAR_WAY = 2.5  # … that has gone this far over the ground (working px) from wh
 FAR_SPEED = 0.2  # … at no less than this a frame (what a jolt shows «moves» begins nowhere and goes nowhere)
 FAR_BODY = 1.5  # working px around a stranger's own samples: what moves there is the stranger
 CLICK_ON = 0.9  # this part of the object's own place changed against the pictures before the click: it came there
-CLICK_SLOW = 0.5  # … or this part, of a slow one (Strangers.before)
+CLICK_SLOW = 0.5  # … or this part, of a slow one (Strangers.click)
 CLICK_THING = 4.0  # … and that place did not stand out of the ground around it before (this many `level`s): a thing
 # that stood there and a passer now over it look the same at the click — the thing that stood is the one clicked
 CLICK_LONG = 12  # … a way seen this many frames with its middle on the mark: half of the place new is enough

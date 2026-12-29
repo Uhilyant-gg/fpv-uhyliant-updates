@@ -9,8 +9,8 @@ as the station does it, and with the judge of motion off (`object_tracker.MOVES 
 
 Held: at the end the mark is within 5 working px of the clicked thing and not «lost». Taken: neither held nor lost —
 the mark went away with the passer (or stayed aside). «Worse with the judge»: held without it, taken with it; the
-judge of motion is allowed to help, not to give the mark away. One scene is known to be worse (the passer is half over
-the thing at the click: test_bench.PASSER_AT_THE_CLICK, an `xfail` with its cause); a second one is a regression.
+judge of motion is allowed to help, not to give the mark away: no scene is worse, the first one is a regression (the
+scene that once was — the passer half over the thing at the click — is guarded by test_bench.PASSER_AT_THE_CLICK).
 """
 
 from __future__ import annotations

@@ -82,9 +82,9 @@ CROSSINGS = tuple(
 )
 
 
-# The click comes while a passer of the OTHER brightness is already half over the object (2 px from its middle). With
-# the old judge its own motion "spread" onto the passer and the mark went with it (29 px off); now only what goes on
-# unbroken from the click's place is its own, and the passer's motion beyond the object's reach is a stranger's.
+# The click comes while a passer of the OTHER brightness is already half over the object (2 px from its middle). The
+# object's LOOK itself gives this mark to the passer: 29.5 px off at the end with the judge of motion and without it,
+# the frames before the click given or not. The judge does not save it — it must not make it worse.
 OVER_THE_CLICK = (3, 4, 60.0, 0.4, 5, 0.0)
 
 
