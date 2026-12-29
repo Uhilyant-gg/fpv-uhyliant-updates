@@ -1384,7 +1384,12 @@ def test_starlink_profile_plays_on_the_video_link(monkeypatch):
     deadline = time.monotonic() + 3
     while camera.link_profile.name and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert seen == [(5.0, 20.0, 15.0), (100.0, 20.0, 0.0), (0.0, 15.0, 6.0), (0.0, 0.0, 0.0)]  # the flight, then nothing
+    assert seen == [
+        (5.0, 20.0, 15.0),
+        (100.0, 20.0, 0.0),
+        (0.0, 15.0, 6.0),
+        (0.0, 0.0, 0.0),
+    ]  # the flight, then nothing
     assert (link.loss, link.delay_ms, camera.control_link.loss) == (7, 0, 0)
     command(camera, "відео втрати 0")
 

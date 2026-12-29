@@ -75,7 +75,10 @@ def replay(run: list[str], rows, low: int, high: int, ping_limit=150, react=1, g
     outage's packets as loss, as the station's counter does (auto_replay.c says why both ways exist)."""
     text = "".join(f"{a} {b} {c} {d}\n" for a, b, c, d in rows)
     done = subprocess.run(
-        [*run, str(low), str(high), str(ping_limit), str(react), str(int(gap_as_loss))], input=text.encode(), capture_output=True, check=True
+        [*run, str(low), str(high), str(ping_limit), str(react), str(int(gap_as_loss))],
+        input=text.encode(),
+        capture_output=True,
+        check=True,
     )
     keys = ("kbps", "fps", "reason", "why", "pause")
     seconds = [dict(zip(keys, map(int, line.split()))) for line in done.stdout.decode().splitlines()]
