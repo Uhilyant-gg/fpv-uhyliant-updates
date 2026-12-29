@@ -33,7 +33,9 @@ from test_zone_tracker import _ground  # noqa: E402
 
 W, H, K = zt.WORK_WIDTH, 180, 2  # working px; the frame's own pixels a working pixel
 FRAMES = 170
-BEFORE = 40  # frames of the same scene before the click: the station has watched the video till then (zone_tracker.Before)
+BEFORE = (
+    40  # frames of the same scene before the click: the station has watched the video till then (zone_tracker.Before)
+)
 HELD = 5.0  # working px
 WAYS = ("judge", "no judge")
 THING = 235.0  # the clicked thing's brightness

@@ -323,7 +323,9 @@ def test_the_frames_own_size_changing_keeps_the_object():
     ground = _ground(seed=3)
     tracker = ot.TargetTracker()
     tracker.aim((W / 2 + 6) / W, (H / 2 - 4) / H)
-    before = [_small(_full(ground, 600.0, 600.0, (606.0 + 0.5 * i, 596.0 + 0.2 * i, 5.0, 235.0))) for i in range(-HISTORY, 0)]
+    before = [
+        _small(_full(ground, 600.0, 600.0, (606.0 + 0.5 * i, 596.0 + 0.2 * i, 5.0, 235.0))) for i in range(-HISTORY, 0)
+    ]
     for i in range(200):
         x, y = 606.0 + 0.5 * i, 596.0 + 0.2 * i
         full = _full(ground, 600.0, 600.0, (x, y, 5.0, 235.0))

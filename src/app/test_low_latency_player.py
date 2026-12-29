@@ -383,7 +383,9 @@ def test_every_player_gives_its_frames_for_the_last_moments_before_a_click(app, 
     """«Супровід об'єкта» reads what moved around the click in the moments BEFORE it: every player on the screen gives
     its frames (zone_tracker keeps each one's apart), the followed one says so — only its frames are followed."""
     got = []
-    monkeypatch.setattr(llp.zone_tracker, "offer", lambda frame, source=None, tracked=True: got.append((source, tracked)))
+    monkeypatch.setattr(
+        llp.zone_tracker, "offer", lambda frame, source=None, tracked=True: got.append((source, tracked))
+    )
     monkeypatch.setattr(llp, "frame_to_qt", lambda frame: None)
     player, other = llp.LowLatencyPlayer(), llp.LowLatencyPlayer()
     player.primary = True

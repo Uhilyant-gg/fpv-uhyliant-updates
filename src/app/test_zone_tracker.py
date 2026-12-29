@@ -344,11 +344,11 @@ def test_one_bad_frame_never_stops_the_tracker(qapp, monkeypatch):
     real = runtime._tracker.update
     bad = {"left": 3}
 
-    def update(frame, luma=None):
+    def update(frame, luma=None, before=None):
         if bad["left"]:
             bad["left"] -= 1
             raise ValueError("a bad frame")
-        return real(frame, luma)
+        return real(frame, luma, before)
 
     runtime._tracker.update = update
     try:

@@ -343,7 +343,11 @@ def test_the_frame_follows_the_tracked_ground_and_says_when_it_lost_it():
         "x, y = _clamp(float(tr.x), 0.0, 1.0), _clamp(float(tr.y), 0.0, 1.0)" in zone
     ), "the frame follows the tracker"
     player = (Path(__file__).parent / "low_latency_player.py").read_text(encoding="utf-8")
-    assert "if self._primary:" in player and "zone_tracker.offer(frame)" in player, "fed by the main video only"
+    # Every player keeps its own last moments for a click (2026-12-29); the tracker itself gets the followed view only.
+    assert "if self._primary:" in player, "the main video's own work"
+    assert "zone_tracker.offer(frame, self, self._get_tracked())" in player, "the tracker is fed by the followed view"
+    tracker = (Path(__file__).parent / "zone_tracker.py").read_text(encoding="utf-8")
+    assert "if not (tracked and self._active):" in tracker, "a view that is not followed only keeps its last moments"
 
 
 def test_the_main_video_marks_the_held_target():
