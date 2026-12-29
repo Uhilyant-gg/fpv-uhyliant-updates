@@ -203,6 +203,7 @@ class ConnectionsRuntime(QObject):
         # Pushed video passes through the station on its way to the player (see rtp_relay).
         self._relay_factory = relay
         self._relays: dict[str, object] = {}
+        self._port_told: dict[str, str] = {}  # what the journal of this flight knows of the video's port
         self._camera_inspect = camera_inspect
         self._camera_inspect_close = camera_inspect_close
         self._inspect_busy: set[str] = set()
@@ -474,6 +475,7 @@ class ConnectionsRuntime(QObject):
     @Slot()
     def resumeListening(self):
         self._listening_paused = False
+        self._port_told = {}
         self._stop_relays()
         self._sync_listeners()
 
@@ -1204,6 +1206,7 @@ class ConnectionsRuntime(QObject):
             relay = self._relays.pop(device_id, None)
             if relay is not None:
                 relay.stop()
+            held = [p for p in (port, port + 1) if not pv.port_free(p)]  # asked while the station itself has let it go
             forward = pv.free_loopback_port()
             relay = self._relay_factory(port, forward, codec=addresses.get("pushCodec", "h265")) if forward else None
             if relay is not None and hasattr(relay, "senders"):
@@ -1219,8 +1222,26 @@ class ConnectionsRuntime(QObject):
                 player_port = forward
                 # The relay hands the video on with its own fixed type: the SDP names that one, never a learnt type.
                 payload = getattr(relay, "forward_payload", payload)
+            self._tell_video_port(device_id, port, held, device_id in self._relays)
         path = pv.write_sdp(self._sdp_folder, device_id, player_port, addresses.get("pushCodec", "h265"), payload)
         return path.as_uri()
+
+    def _tell_video_port(self, device_id, port, held, relayed):
+        """The flight's journal: at the opening of the video its port was another program's, or the relay did not start.
+        The same is told once a flight, however often the video is opened. A port taken later is not seen here."""
+        if port in held:
+            text = f"Порт відео {port} зайняла інша програма на цьому ПК: відео може не дійти до станції"
+        elif not relayed:
+            text = f"Відео з порту {port} йде без перевірки: втрати не рахуються, зіпсовані кадри не ховаються"
+        elif held:
+            text = f"Порт камери 2 {port + 1} зайняла інша програма на цьому ПК: її картинка може не дійти до станції"
+        else:
+            text = ""
+        if text and self._port_told.get(device_id) != text:
+            import flight_recorder
+
+            flight_recorder.event("video-port", text, port=port, held=bool(held), relay=relayed)
+        self._port_told[device_id] = text
 
     # --- «Адреса станції» by itself (station_reach) -------------------------------------
     def set_reach(self, reach):

@@ -53,6 +53,16 @@ def _settings_copies_only_where_asked(request, monkeypatch):
     json_store.forget_session()  # a damaged file of this test is never told in the next one (CI: test_station_db)
 
 
+@pytest.fixture(autouse=True)
+def _the_video_port_is_free(request, monkeypatch):
+    # A station or a virtual camera of another session may hold 5600 on this PC: a camera's first port must not depend
+    # on it. Only a test file with REAL_PORTS = True asks Windows.
+    import push_video
+
+    if not getattr(request.module, "REAL_PORTS", False):
+        monkeypatch.setattr(push_video, "port_free", lambda port: True)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _no_automatic_gc_in_worker_threads():
     # Automatic collection runs in whichever thread allocates next; a Qt object freed there (a timer of a past test in a
