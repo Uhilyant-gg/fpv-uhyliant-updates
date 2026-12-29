@@ -981,9 +981,11 @@ class ZoneTrackerRuntime(QObject):
         self._displayed.connect(self.showFrame)
 
     # --- from the decoder thread -----------------------------------------------------------------------
-    def offer(self, frame):
+    def offer(self, frame, source=None):
         """A decoded frame of the main video (any thread): followed only while the zone is open; its small gray
-        picture is kept for a moment either way (Before: the click reads what moved around it just before)."""
+        picture is kept for a moment either way (Before: the click reads what moved around it just before).
+        `source`: whose frame it is (the player) — another one's frames are another picture, never this one's history,
+        whatever their size."""
         now = self._seen_at = time.monotonic()
         if not AVAILABLE:
             return
@@ -996,7 +998,7 @@ class ZoneTrackerRuntime(QObject):
         when = int(frame.time * 1_000_000) if frame.time is not None else None  # as the shown QVideoFrame's startTime
         if not self._active:
             with self._lock:
-                self._before.add(gray, (frame.width, frame.height), now, when)
+                self._before.add(gray, (source, frame.width, frame.height), now, when)
             return
         # the frame's own pixels: a small object is followed there (a 9-px person is 2 px of the working picture), and
         # the zoom window is held still on them. Free for the usual formats (the Y plane as it is); another format
@@ -1008,7 +1010,7 @@ class ZoneTrackerRuntime(QObject):
             except Exception:  # noqa: BLE001 - the working picture alone; the zoom window then cuts the video itself
                 luma = None
         with self._lock:
-            self._before.add(gray, (frame.width, frame.height), now, when)
+            self._before.add(gray, (source, frame.width, frame.height), now, when)
             self._frame = (gray, when, luma)
         self._wake.set()
 
@@ -1017,15 +1019,15 @@ class ZoneTrackerRuntime(QObject):
         «Б»: the station leads, the camera's own tracker only where it cannot)."""
         return AVAILABLE and time.monotonic() - self._seen_at < FRAMES_STALE_S
 
-    def offer_gray(self, gray, when=None, luma=None):
+    def offer_gray(self, gray, when=None, luma=None, source=None):
         """The tests: a gray frame straight in (its time in µs, as the shown frame's startTime; `luma`: the frame's own
-        full-size luma for the zoom window)."""
+        full-size luma for the zoom window; `source`: whose frame it is, as in offer)."""
         now = self._seen_at = time.monotonic()
         if not AVAILABLE:
             return
         gray = gray.astype(np.float32)
         with self._lock:
-            self._before.add(gray, None if luma is None else luma.shape, now, when)
+            self._before.add(gray, (source, None if luma is None else luma.shape), now, when)
             if self._active:
                 self._frame = (gray, when, luma)
         if self._active:
@@ -1407,10 +1409,10 @@ def install(runtime: ZoneTrackerRuntime | None):
     _runtime = runtime
 
 
-def offer(frame):
+def offer(frame, source=None):
     runtime = _runtime
     if runtime is not None:
-        runtime.offer(frame)
+        runtime.offer(frame, source)
 
 
 def displayed(when, frame=None):

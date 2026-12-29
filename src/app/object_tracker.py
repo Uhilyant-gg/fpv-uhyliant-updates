@@ -157,7 +157,6 @@ FAR_MISS = 8  # frames a way goes on unseen (behind a tree), then it is forgotte
 # stopped where it was last seen, and remembered there (what begins to move at that place is the stranger again)
 FAR_LONG = 20  # frames seen and
 FAR_FAR = 8.0  # working px gone: a stranger followed this long is a thing for sure, it does not just vanish
-BEFORE = 40  # frames before the click read at the click (Strangers.before): what the wide look needs, and some more
 FAR_KEEP = 150  # … for this many frames
 FAR_HITS = 4  # a stranger is a way seen this many frames …
 FAR_WAY = 2.5  # … that has gone this far over the ground (working px) from where it began …
@@ -167,8 +166,15 @@ CLICK_ON = 0.9  # this part of the object's own place changed against the pictur
 CLICK_SLOW = 0.5  # … or this part, of a slow one (Strangers.before)
 CLICK_THING = 4.0  # … and that place did not stand out of the ground around it before (this many `level`s): a thing
 # that stood there and a passer now over it look the same at the click — the thing that stood is the one clicked
+CLICK_RING = (5, 8, 11, 14)  # … nor of the ground's own places these far around it (working px) …
+CLICK_GROUND = 1.5  # … than this many times what nine in ten of those do
 CLICK_NEAR = 0.5  # … and the moving thing's middle is within the object's own half size of the click (a slow one's:
 # this many px more)
+BEFORE = 40  # frames before the click the wide look is shown (TargetTracker._judge): what it needs, and some more
+WATCHED = 2 * FAR_LAG + FAR_HITS  # … and the fewest that will do (Strangers.blind with fewer)
+SOMEONE = 3.0  # object's reaches: a moving thing this near that did not begin at the object makes its leaving doubtful
+WARM_STEP = 22  # … this many of them a frame (two frames for all: some 25 ms each on the station's PC)
+KEPT = BEFORE + 8  # working frames kept for that
 FAR_WAS = 2 * MOVES_LAG_MAX + 1  # frames of a way kept: as far back as the judge's pictures go
 EDGE = 0.2  # part of the frame from its edge: an object last seen there and gone on outwards is «за кадром»
 
@@ -574,12 +580,15 @@ class Strangers:
         self.past = []  # (the least and the most of every sample's 3×3 neighbours, the picture's corner on the ground)
         self.ways = []  # (_Way: on the ground, working px)
         self.last = None  # the last picture's changes: (how much every sample changed, its corner on the ground)
+        self.stood = True  # a thing stood at the click's place in the oldest picture watched (click())
         self.lurks = None  # [a stranger last seen at the object and not seen since, frames it is still thought there]
+        self.old = None  # watch(): the oldest picture watched and the place followed in it
+        self._was = None  # … and that place in the last one
 
     @property
     def blind(self) -> bool:
         """It has not looked long enough to have seen a stranger come."""
-        return self.frames < 2 * FAR_LAG + FAR_HITS
+        return self.frames < WATCHED
 
     def see(self, work, moved, mark, own, level, known=True):
         """The working picture after the ground moved `moved` (working px); `mark`: where the object is held to be,
@@ -623,53 +632,77 @@ class Strangers:
         del self.past[: -2 * FAR_LAG]
         self._follow(found, (mark[0] - self.gx, mark[1] - self.gy), own if known else -1.0, (ax, ay, n))
 
-    def before(self, works, places, own, size, level):
-        """The click: the working pictures right before it and its own (the oldest first), and where the click's
-        place on the ground is in each (working px). The wide look has then SEEN who moves around the click before the
-        object is ever judged: a passer that walks up to it is a stranger from the first frame on, not after the two
-        dozen frames the look needs to tell (`blind`; fewer pictures than that: blind for the rest of them, as with
-        none). The clicked thing itself may be one of those that move (a car clicked while it drives): the moving thing
-        the click fell ON — the place clicked did not look so in the pictures before — is the object, and never a
-        stranger. `own`: as in see(); `size`: the object's (working px)."""
-        self.reset()
-        last = stood = None
-        for work, place in zip(works, places):
-            moved = (0.0, 0.0) if last is None else (place[0] - last[0], place[1] - last[1])
-            self.see(work, moved, place, own, level, known=False)
-            if last is None:
-                stood = self._stands_out(work, place, size)
-            last = place
-        if last is None:
-            return
-        mark = (last[0] - self.gx, last[1] - self.gy)
+    def watch(self, work, place, own, level):
+        """A working picture from BEFORE the object is judged (the oldest first), and where one place of the ground —
+        the one the object stands on, or drives over, when the last of them is taken — is in it (working px). The
+        wide look SEES who moves around that place before the object is ever judged: a passer that walks up to it is
+        a stranger from the judge's first frame on. Nothing that moves in these pictures is anybody's yet (see(),
+        `known`); who of them is the object says click(). `own`, `level`: as in see()."""
+        moved = (0.0, 0.0) if self._was is None else (place[0] - self._was[0], place[1] - self._was[1])
+        if self.old is None:
+            self.old = (work, place)
+        self._was = place
+        self.see(work, moved, place, own, level, known=False)
+
+    def click(self, work, mark, size, level):
+        """After the last watch(): `work` is that picture, the object's middle is at `mark` in it (working px; the
+        place watched, unless the object went on meanwhile), `size`: the object's (working px). The object itself may
+        be one of the things that move (a car clicked while it drives): the moving thing the mark is ON — that place
+        did not look so in the oldest picture — is the object, and never a stranger."""
+        old, was = self.old
+        # (the oldest picture's place of the ground the mark is on now)
+        was = (was[0] + mark[0] - self._was[0], was[1] + mark[1] - self._was[1])
+        stood = self._stands_out(old, was, size)
+        last, mark = mark, (mark[0] - self.gx, mark[1] - self.gy)
         mine = None
-        if self.last is not None and stood is not None and stood < CLICK_THING * level:
+        self.stood = stood is None or stood >= self._a_thing(old, was, size, level)
+        if self.last is not None and not self.stood:
             two, ax, ay = self.last
             n = two.shape[0]
             ys, xs = np.mgrid[0:n, 0:n]
             core = np.hypot(xs + 0.5 + ax - mark[0], ys + 0.5 + ay - mark[1]) <= max(0.5 * size, 1.0)
             came = float((two[core] >= level).mean()) if core.any() else 0.0
             near = max(0.5 * size, 1.0)
-            if CLICK_SLOW <= came < CLICK_ON and self._came(works[0], places[0], works[-1], last, near, level):
+            if CLICK_SLOW <= came < CLICK_ON and self._came(old, was, work, last, near, level):
                 # a slow one: only its front half is new against the pictures of half a second ago (its back was there
                 # then too), all of it against the oldest one — and the «middle» of what is seen to move is ahead of
                 # its real one. (A passer half onto a thing that stands: the thing's bare half is as it ever was.)
                 came, near = 1.0, near + CLICK_NEAR
-            if came >= CLICK_ON:
-                # what was clicked came to this place just now: the thing that moves and has its middle there (one
-                # whose edge only reaches the click is a passer walking onto a thing that stands)
-                for way in self.ways:
-                    d = math.hypot(way.x - mark[0], way.y - mark[1])
-                    if way.missed == 0 and d <= near and (mine is None or d < mine[0]):
-                        mine = (d, way)
+            # what the mark is on came to this place just now: the thing that moves and has its middle there (one
+            # whose edge only reaches the mark is a passer walking onto a thing that stands). A small one the wide look
+            # has lost for some frames (2 px on a forest) shows no change there now: the way that ENDS on the mark —
+            # at a place where nothing stood — is the clicked thing's all the same
+            for way in self.ways:
+                d = math.hypot(way.x - mark[0], way.y - mark[1])
+                seen = came >= CLICK_ON if way.missed == 0 else way.missed <= FAR_MISS and way.hits >= FAR_HITS
+                if seen and d <= near and (mine is None or d < mine[0]):
+                    mine = (d, way)
         if mine is not None:
             way = mine[1]
             way.own, way.stranger, way.long, way.hid, way.ride = True, False, False, False, None
-        # where the object was in the pictures kept: its own way there, or — it stood — the place clicked
+            if self.lurks is not None and self.lurks[0] is way:
+                self.lurks = None  # (it was held for a stranger hidden at the click's place: it is the object)
+        # where the object was in the pictures kept: its own way there, or — it stood — the place the mark is on
         was = mine[1].was if mine is not None else []
         for i in range(1, len(self.past) + 1):
             at = was[-i] if i <= len(was) else mark if mine is None else (2e9, 2e9)
             self.past[-i] = (*self.past[-i][:4], *at)
+        self.old = self._was = None
+
+    @classmethod
+    def _a_thing(cls, old, was, size, level):
+        """How much a place must stand out of the ground around it to be a THING that stands there (0..255): more than
+        the picture's own noise — and more than the ground's own places around it do (a city's roofs, a forest: every
+        place of such ground «stands out», a thing is what does so more than they)."""
+        ground = []
+        for r in CLICK_RING:
+            for a in range(12):
+                at = (was[0] + r * math.cos(a * math.pi / 6 + r), was[1] + r * math.sin(a * math.pi / 6 + r))
+                v = cls._stands_out(old, at, size)
+                if v is not None:
+                    ground.append(v)
+        most = float(np.percentile(ground, 90)) if len(ground) >= 12 else 0.0
+        return max(CLICK_THING * level, CLICK_GROUND * most)
 
     @staticmethod
     def _came(old, was, now, at, r, level):
@@ -879,8 +912,10 @@ class Strangers:
         # A stranger that stopped being seen right at the object (the two are one thing in this coarse picture, and no
         # long one — those ride on, above): what comes out of the object's place while it is not seen again may be it.
         for way in ways:
-            if way.stranger and way.missed == 1 and math.hypot(way.x - mark[0], way.y - mark[1]) <= (
-                own + way.size + FAR_GATE
+            if (
+                way.stranger
+                and way.missed == 1
+                and math.hypot(way.x - mark[0], way.y - mark[1]) <= (own + way.size + FAR_GATE)
             ):
                 self.lurks = [way, FAR_KEEP]
         if self.lurks is not None:
@@ -892,11 +927,12 @@ class Strangers:
             if not claimed:
                 self.ways.append(_Way(fx, fy, size, mine and math.hypot(fx - mark[0], fy - mark[1]) <= own))
 
-    def maybe(self, mark, far):
-        """A thing that moves within `far` of the mark and did not begin at the object: not yet known for a stranger."""
+    def someone(self, mark, far):
+        """A thing that moves within `far` of the mark (working px) and did not begin at the object: a stranger, or one
+        not yet known for a stranger."""
         x, y = mark[0] - self.gx, mark[1] - self.gy
         return any(
-            not way.own and way.hits >= 2 and way.missed == 0 and math.hypot(way.x - x, way.y - y) <= far
+            not way.own and way.hits >= 2 and way.missed <= FAR_MISS and math.hypot(way.x - x, way.y - y) <= far
             for way in self.ways
         )
 
@@ -1061,8 +1097,8 @@ class ObjectTracker:
         self._put = (0.0, 0.0)  # where its motion last put it, taken along with the ground since
         self._blob = self._origin = self._tail = None
         self._anew = True
-        self._maybe = False  # (while the wide look is young) something not begun at the object moves near it
-        self._began = False  # its own motion began at its place before anything else moved near it
+        self.learns = False  # the judge's own pictures are kept up while the wide look is shown the last frames
+        self.judges = False  # the judge of motion is at work: the wide look has seen enough around the object (judge())
         self._strangers = 0
         self.carried = False
         self._born = None
@@ -1166,7 +1202,7 @@ class ObjectTracker:
         maps = plain = self.look.scores(picture, (self.first,))
         self._moves = went = None
         self._r = r
-        if moved is not None and MOVES > 0:
+        if moved is not None and MOVES > 0 and (self.judges or self.learns):
             # where it is in this picture, should it be the one «at the click» (the first the judge gets: a frame
             # after the click, and a quick thing is not in its middle any more), and how many samples it fills
             core = max(2, int(round(self.size * self.scale * self.k / step)))
@@ -1180,7 +1216,7 @@ class ObjectTracker:
             # the strangers in this picture's samples
             others = [((was * self.k - self._corner) / step, far * per) for was, far in self.strangers.bodies()]
             changed = self.moves.see(picture, *self._corner, step, moved, (r, self.look.n), core, at, others)
-            if changed is not None:
+            if changed is not None and self.judges:
                 # (how much changes under the look's weights at every place it is tried at: the weights are a bell
                 # each way, so rows, then columns)
                 rows = self.look.rows(r)
@@ -1201,7 +1237,7 @@ class ObjectTracker:
                 # its rivals are the other places that move: a still one that looks alike is not it (the object
                 # crossing onto other ground looks less like its first picture than some still place does)
                 went = np.where(m >= MOVES_SURE, went, -1.0)
-        elif moved is None:
+        elif moved is None or MOVES > 0:
             self.moves.forget()
         found = []
         self._at = []
@@ -1273,7 +1309,6 @@ class ObjectTracker:
             _, px, py, _, (qy, qx, e, _, _) = mv.first
             self._tail = self._origin = self._blob = (px + qx + e / 2, py + qy + e / 2)
             self._anew = False
-            self._began = False
             self._empty = 0
         if self._changed is None:
             return
@@ -1310,19 +1345,6 @@ class ObjectTracker:
             alien &= off <= BORN_ZONE * reach
         ghost = mv.ghost
         gone = (ghost[0] - floor) / full if ghost is not None else -1.0
-        if self.strangers.blind and (not self._began or self._maybe):
-            # The wide look has not seen long enough to know a stranger that comes. Till then: what moves beyond the
-            # object's reach while the object itself has not begun to move is held to be one (a passer walking up to a
-            # standing thing). Once its own motion began at its place first, what else «moves» out there does not
-            # silence the judge (a shake leaves such motion: silenced, a small thing drove out from under the mark
-            # and its own motion, begun elsewhere then, was the stranger for good).
-            far = (off > reach) & (off <= BORN_ZONE * reach)
-            if self._maybe:
-                alien |= far
-            elif self._strangers == 0 and gone >= BORN_GONE and (off <= reach).any():
-                self._began = True
-            else:
-                alien |= far
         strangers = int(alien.sum())
         peak = None
         mine = ~alien & (off <= reach)
@@ -1382,30 +1404,52 @@ class ObjectTracker:
                 self._corner[1] + (self._blob[1] - mv.ay) * mv.step,
             )
 
-    def before(self, works, places):
-        """Right after start(): the working pictures before the click and the click's own (the oldest first), and
-        where the click's place on the ground is in each (working px) — Strangers.before."""
-        if MOVES <= 0 or self.look is None:
-            return
-        self.strangers.before(
-            works,
-            places,
-            0.5 * self.size * self.scale + BORN_REACH + FAR_BODY,
-            self.size * self.scale,
-            MOVES_SURE * MOVES_FULL * max(self.first.contrast, FLAT),
-        )
+    def _reach(self) -> float:
+        """What begins this near the object's middle is its own motion (working px)."""
+        return 0.5 * self.size * self.scale + BORN_REACH + FAR_BODY
+
+    def _level(self) -> float:
+        """A change this much above the picture's own (0..255) is a thing that moves."""
+        return MOVES_SURE * MOVES_FULL * max(self.first.contrast, FLAT)
+
+    def watch(self, work, place):
+        """A working picture from before the judge of motion begins, the oldest first, and where the ground the object
+        is on (when the last of them is taken) is in it, working px: Strangers.watch. The first one begins the wide
+        look anew."""
+        if self.strangers.old is None:
+            self.strangers.reset()
+        self.strangers.watch(work, place, self._reach(), self._level())
+
+    def judge(self, work, mark):
+        """After the last watch() — `work`, the frame the object was just looked for in, `mark`: where the object is in
+        it (working px): the wide look has seen who moves around the object, the judge of motion begins (from its next
+        frame on, as after a click). Not when the pictures watched were too few to have seen a stranger come: the
+        judge stays off."""
+        self.strangers.click(work, mark, self.size * self.scale, self._level())
+        self.judges = not self.strangers.blind
+
+    def seen(self, work, moved, mark):
+        """A frame that came between the last watch() and the judge's first one: the wide look sees it as it would
+        have in update() (`moved`: the ground's motion to it, `mark`: where the object was found in it, working px)."""
+        if self.judges:
+            self.strangers.see(work, moved, mark, self._reach(), self._level())
 
     def _goes(self) -> bool:
         """The motion that left the object's place is a thing the wide look follows too — begun at the object, going
         on over the ground. The judge's own pictures show a change of any kind and speed (a passer too slow for the
         wide look to know as a stranger changes the object's place exactly as its leaving would): what the wide look
-        cannot tell from a stranger is no proof. (While it is blind: as before, nothing to ask yet.)"""
-        if self.strangers.blind:
+        cannot tell from a stranger is no proof. Asked only while the wide look sees somebody near who did not begin at
+        the object (Strangers.someone), or the click fell on a thing that had STOOD there (Strangers.stood: a passer of
+        2 px, too slow and small for the wide look, crossing it is all that «leaves»). A thing clicked while it went,
+        with nobody around — a walker of 2 px the wide look does not see at all — leaves its place by the judge's own
+        pictures alone."""
+        near = (self.pos[0] / self.k, self.pos[1] / self.k), SOMEONE * self._reach()
+        if not self.strangers.stood and not self.strangers.someone(*near):
             return True
         mv = self.moves
         x = (self._corner[0] + (self._blob[0] - mv.ax) * mv.step) / self.k
         y = (self._corner[1] + (self._blob[1] - mv.ay) * mv.step) / self.k
-        return self.strangers.goes(x, y, 0.5 * self.size * self.scale + BORN_REACH + FAR_BODY)
+        return self.strangers.goes(x, y, self._reach())
 
     def _value(self, score, r, step, cx, cy, x, y) -> float:
         """The score map's value at the frame's place (x, y) (the map is centred on (cx, cy)); -1 outside it."""
@@ -1423,18 +1467,12 @@ class ObjectTracker:
         h, w = img.shape
         k = self.k
         if work is None or moved is None or MOVES <= 0:
+            # the wide look loses the ground it has been watching: what it knew of who moves there is gone, and the
+            # judge of motion with it (TargetTracker brings both back from the frames kept)
             self.strangers.reset()
-            self._maybe = False
-        else:
-            self.strangers.see(
-                work,
-                moved,
-                (self.pos[0] / k, self.pos[1] / k),
-                0.5 * self.size * self.scale + BORN_REACH + FAR_BODY,
-                MOVES_SURE * MOVES_FULL * max(self.first.contrast, FLAT),
-            )
-            own = 0.5 * self.size * self.scale + BORN_REACH
-            self._maybe = self.strangers.blind and self.strangers.maybe((self.pos[0] / k, self.pos[1] / k), 3 * own)
+            self.judges = False
+        elif self.judges:
+            self.strangers.see(work, moved, (self.pos[0] / k, self.pos[1] / k), self._reach(), self._level())
         if moved is not None:
             step_x, step_y = moved[0] * k + self.rel[0], moved[1] * k + self.rel[1]
         else:
@@ -1690,6 +1728,9 @@ class TargetTracker:
         self._img_shape = None
         self._shown = None
         self._moved = (0.0, 0.0)
+        self._kept = []  # the last working frames, the oldest first (those before the click too, when given)
+        self._warm = None  # the wide look is being shown them: [frames, the object's ground in each, how many shown]
+        self._wait = 0  # frames until they may be enough to try again
 
     def aim(self, fx: float, fy: float):
         self.reset()
@@ -1732,32 +1773,37 @@ class TargetTracker:
     def update(self, frame, luma=None, before=None):
         """A new gray frame (float, 0..255, WORK_WIDTH wide) and, when there is one, the same frame's own luma (any
         size): the target's middle now, fractions of the frame (None before any aim). `before`: the working frames
-        right before this one, the oldest first (read only by the first frame after an aim)."""
+        of the same video right before this one, the oldest first (read by the first frame after an aim: what the
+        station saw before the click)."""
         gray = np.asarray(frame, dtype=np.float32)
         texture = zt._bandpass(gray)
+        if before is not None:
+            self._kept = list(before[-KEPT:])
         try:
-            return self._update(gray, texture, luma, before)
+            return self._update(gray, texture, luma)
         finally:
             self._prev = texture
+            self._kept.append(gray)
+            del self._kept[:-KEPT]
 
-    def _before(self, before, gray, x, y):
-        """The click at (x, y) (working px) in this frame: what the frames right before it show of who moves around
-        (ObjectTracker.before). The click's place on the ground is followed back through them by the picture's
-        motion around it; where that motion cannot be told (another scene, a smear) the frames before are not used —
-        a history that may not be this ground's is no history."""
+    def _trace(self, gray, x, y):
+        """Where the ground at (x, y) (working px) of this frame is in the frames kept before it: (frames, places),
+        the oldest first, this one last. It is followed back by the picture's motion around it; where that motion
+        cannot be told (another scene, a smear) the frames before are not used — a history that may not be this
+        ground's is no history."""
         works, places = [gray], [(x, y)]
         # (the pictures as they are, at half the size: from one frame to the next the light does not change, and taking
-        # it out of forty frames is most of what a click would cost)
-        # Every frame is laid against the click's own (looked for around where the one after it was found), not
-        # against its neighbour: forty steps one after another would add their small errors up to a working pixel.
-        click, gone, step = zt._half(gray), (0.0, 0.0), (0.0, 0.0)
+        # it out of forty frames is most of what this costs)
+        # Every frame is laid against this one (looked for around where the one after it was found), not against its
+        # neighbour: forty steps one after another would add their small errors up to a working pixel.
+        now, gone, step = zt._half(gray), (0.0, 0.0), (0.0, 0.0)
         h, w = gray.shape
-        for work in reversed(before[-BEFORE:]):
+        for work in reversed(self._kept[-BEFORE:]):
             work = np.asarray(work, dtype=np.float32)
             if work.shape != gray.shape:
                 break
             found = self._probe._surroundings(
-                gray, x, y, gone[0] + step[0], gone[1] + step[1], halves=(click, zt._half(work))
+                gray, x, y, gone[0] + step[0], gone[1] + step[1], halves=(now, zt._half(work))
             )
             if found is None:
                 break
@@ -1766,8 +1812,73 @@ class TargetTracker:
                 break
             works.append(work)
             places.append((x + gone[0], y + gone[1]))
-        if len(works) > 1:
-            self.obj.before(works[::-1], places[::-1])
+        return works[::-1], places[::-1]
+
+    def _judge(self, gray, moved):
+        """The judge of motion works only while the wide look knows who moves around the object (ObjectTracker.judges):
+        a judge that has not SEEN a passer come takes its motion for the clicked thing's own, and the mark goes away
+        with it — worse than no judge, and nothing says so. Right after a click, and whenever the wide look lost its
+        ground, it is shown the last frames kept (also those from before the click), a part of them a frame: the ground
+        the object is on is followed back through them (_trace), then the wide look watches them, the oldest first.
+        Too few of them (the video's first second, a pause, another camera or frame size): no judge until enough have
+        come — the mark goes by the object's look alone meanwhile, as with no judge at all. `moved`: how the picture
+        around the object moved since the last frame (working px), None when not known."""
+        self._warm_up(gray, moved, self._mark(gray))
+        # (the two frames the wide look is shown them in, the judge's own pictures go on from the click: it says
+        # nothing yet, but what it then says is what it would have said watching all at the click)
+        self.obj.learns = self._warm is not None
+
+    def _mark(self, gray):
+        """Where the object is in this frame (working px) — None while the station itself does not know: the ground
+        tracker still shows the mark and the object's own look is somewhere else (the object may have begun to move,
+        or its look went to a thing passing by: _object_leads will tell, the judge must not be told a guess)."""
+        obj = self.obj
+        if obj.pos is None:
+            return None
+        own = (obj.pos[0] / obj.k, obj.pos[1] / obj.k)
+        if self.moving or self._shown is None or self.ground.lost:
+            return own
+        h, w = gray.shape
+        shown = (self._shown[0] * w, self._shown[1] * h)
+        near = max(1.0, 0.5 * obj.size * obj.scale)
+        return shown if math.hypot(own[0] - shown[0], own[1] - shown[1]) <= near else None
+
+    def _warm_up(self, gray, moved, mark):
+        obj = self.obj
+        if obj.judges or not obj.following or MOVES <= 0:
+            self._warm = None
+            return
+        warm = self._warm
+        if warm is not None:
+            if moved is None or obj.lost or warm[0][-1].shape != gray.shape:
+                warm = self._warm = None  # (the ground watched cannot be laid onto this frame: anew, from this one)
+            else:
+                # a frame that came while the last ones are shown: seen after them, as any frame after the click
+                warm[4].append((gray, moved, (obj.pos[0] / obj.k, obj.pos[1] / obj.k)))
+        if warm is None:
+            if self._wait > 0:
+                self._wait -= 1
+                return
+            if obj.lost or mark is None:
+                return
+            works, places = self._trace(gray, *mark)
+            if len(works) < WATCHED:
+                self._wait = WATCHED - len(works) - 1
+                return
+            warm = self._warm = [works, places, 0, mark, []]
+            if WARM_STEP < len(works):
+                return  # (this frame's part was the way back)
+        works, places, shown, mark, later = warm
+        upto = min(len(works), shown + WARM_STEP)
+        for work, place in zip(works[shown:upto], places[shown:upto]):
+            obj.watch(work, place)
+        warm[2] = upto
+        if upto == len(works):
+            # who of them is the object is told by the frame the way back began in (the click's own, after a click)
+            obj.judge(works[-1], mark)
+            for work, went, at in later:
+                obj.seen(work, went, at)
+            self._warm = None
 
     def _around(self, texture, x, y):
         """How the picture around (x, y) (working px) moved since the last frame, or None."""
@@ -1779,7 +1890,7 @@ class TargetTracker:
             self._moved = got
         return got
 
-    def _update(self, gray, texture, luma, before=None):
+    def _update(self, gray, texture, luma):
         h, w = gray.shape
         img = gray if luma is None else luma
         ih, iw = img.shape
@@ -1797,8 +1908,8 @@ class TargetTracker:
             self._aim = None
             try:
                 started = self.obj.start(img, fx, fy, self.ground.size * w, k)
-                if started and before:
-                    self._before(before, gray, fx * w, fy * h)
+                self._warm, self._wait = None, 0
+                self._judge(gray, None)
             except Exception as exc:  # noqa: BLE001 - the object's look only adds to the ground tracker
                 started = False
                 self._report(exc)
@@ -1829,6 +1940,7 @@ class TargetTracker:
             moved = self._around(texture, op[0] / k, op[1] / k) or moved
         try:
             self.obj.update(img, moved, place, gray)
+            self._judge(gray, moved)
             leads = self._object_leads(tied, place, k)
         except Exception as exc:  # noqa: BLE001 - the object's look only adds to the ground tracker
             self._report(exc)
@@ -1920,6 +2032,7 @@ class TargetTracker:
         op = self.obj.pos
         moved = self._around(texture, op[0] / k, op[1] / k)
         pos = self.obj.update(img, moved, work=gray)
+        self._judge(gray, moved)
         if pos is not None and not self.obj.lost:
             self._shown = (min(max(pos[0] / iw, 0.0), 1.0), min(max(pos[1] / ih, 0.0), 1.0))
         return self._shown

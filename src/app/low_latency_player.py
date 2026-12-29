@@ -652,7 +652,7 @@ class LowLatencyPlayer(QObject):
             self._decoder = decoder
             self.decoderChanged.emit()
         if self._get_tracked():  # the zone follows the ground in the big view (zone_tracker, its own thread)
-            zone_tracker.offer(frame)
+            zone_tracker.offer(frame, self)
         qt_frame = frame_to_qt(frame)
         if qt_frame is None:
             return False

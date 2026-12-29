@@ -707,3 +707,31 @@ def test_the_first_frame_after_a_click_gets_the_frames_before_it(qapp, monkeypat
         assert len(got[2][1]) == 7
     finally:
         runtime.shutdown()
+
+
+def test_another_sources_frames_are_not_this_pictures_history(qapp, monkeypatch):
+    # two cameras can give frames of the same size: after the big view changed to the other one, what the first one
+    # showed before the click is not what stood around the click's place
+    runtime = zt.ZoneTrackerRuntime()
+    ground = _ground()
+    got = []
+    real = runtime._tracker.update
+
+    def update(frame, luma=None, before=None):
+        got.append(before)
+        return real(frame, luma, before)
+
+    monkeypatch.setattr(runtime._tracker, "update", update)
+    one, other = object(), object()
+    try:
+        views = [_view(ground, 600 + i, 600) for i in range(8)]
+        for i, view in enumerate(views[:5]):
+            runtime.offer_gray(view, i * 33_000, source=one)
+        runtime.offer_gray(views[5], 5 * 33_000, source=other)
+        runtime.offer_gray(views[6], 6 * 33_000, source=other)
+        runtime.set_active(True, 0.5, 0.5)
+        runtime.offer_gray(views[7], 7 * 33_000, source=other)
+        _wait(qapp, lambda: len(got) == 1)
+        assert len(got[0]) == 2 and all((a == b).all() for a, b in zip(got[0], views[5:7])), "only its own frames"
+    finally:
+        runtime.shutdown()
