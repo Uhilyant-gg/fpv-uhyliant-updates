@@ -234,6 +234,7 @@ class Mover:
     "person" (an upright walking figure, `size` its height: its picture changes with every step)."""
 
     def __init__(self, still, start, size, speed, seed=0, radius=0.13, look="car", hide=(), stops=(), **_):
+        self.early = False  # before t = 0 (the frames before the click) it is already driving, not standing
         rng = np.random.default_rng(seed + 77)
         sw = still.shape[1]
         self.start = (float(start[0]), float(start[1]))
@@ -367,7 +368,7 @@ class Mover:
 
     def at(self, t: float):
         """(x, y, heading rad) on the still at time t."""
-        th = self.speed * self._driven(max(0.0, t)) / self.radius
+        th = self.speed * self._driven(t if self.early else max(0.0, t)) / self.radius
         h = self.h0 + th
         x = self.start[0] + self.radius * (math.sin(h) - math.sin(self.h0))
         y = self.start[1] - self.radius * (math.cos(h) - math.cos(self.h0))

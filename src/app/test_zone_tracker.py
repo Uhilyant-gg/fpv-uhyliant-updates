@@ -653,3 +653,57 @@ def test_lost_target_is_found_again_bigger_and_turned():
             angle,
             pos,
         )
+
+
+def test_frames_before_a_click_are_one_pictures_history_only():
+    # what the station saw before the click is read at the click (who moved around it). It must be THIS picture's
+    # last moments: after a pause, another frame size or source, or time going back, the older frames are not
+    b = zt.Before(keep=5)
+    frames = [np.full((4, 6), i, dtype=np.float32) for i in range(12)]
+    for i, f in enumerate(frames[:8]):
+        b.add(f, (1280, 720), i * 0.033, i * 33_000)
+    assert [int(f[0, 0]) for f in b.until(frames[7])] == [3, 4, 5, 6], "the last ones, the oldest first, not itself"
+    assert b.until(frames[0]) == [] and b.until(np.zeros((4, 6), dtype=np.float32)) == []
+    b.add(frames[8], (1280, 720), 7 * 0.033 + zt.BEFORE_GAP_S + 0.1, 8 * 33_000)  # the video stood for a while
+    assert len(b) == 1 and b.until(frames[8]) == []
+    b.add(frames[9], (1920, 1080), 1.0, 9 * 33_000)  # another frame size (another preset)
+    assert len(b) == 1
+    b.add(frames[10], (1920, 1080), 1.03, 5 * 33_000)  # the frames' own time went back (another stream)
+    assert len(b) == 1
+    b.add(frames[11], (1920, 1080), 1.06, 5 * 33_000 + int(1e6))  # … or jumped ahead
+    assert len(b) == 1
+    b.add(np.zeros((8, 6), dtype=np.float32), (1920, 1080), 1.09, 5 * 33_000 + int(1e6) + 33_000)
+    assert len(b) == 1, "a working picture of another shape"
+    b.clear()
+    assert len(b) == 0
+
+
+def test_the_first_frame_after_a_click_gets_the_frames_before_it(qapp, monkeypatch):
+    runtime = zt.ZoneTrackerRuntime()
+    ground = _ground()
+    got = []
+    real = runtime._tracker.update
+
+    def update(frame, luma=None, before=None):
+        got.append((frame, before))
+        return real(frame, luma, before)
+
+    monkeypatch.setattr(runtime._tracker, "update", update)
+    try:
+        views = [_view(ground, 600 + i, 600) for i in range(8)]
+        for i, view in enumerate(views[:5]):  # the zone is closed: nothing is followed, the frames are kept
+            runtime.offer_gray(view, i * 33_000)
+        assert not got
+        runtime.set_active(True, 0.5, 0.5)
+        runtime.offer_gray(views[5], 5 * 33_000)
+        _wait(qapp, lambda: runtime.following)
+        runtime.offer_gray(views[6], 6 * 33_000)
+        _wait(qapp, lambda: len(got) == 2)
+        assert len(got[0][1]) == 5 and all((a == b).all() for a, b in zip(got[0][1], views[:5]))
+        assert got[1][1] is None, "only the click reads them"
+        runtime.aim(0.4, 0.5)  # a new click while it follows: the frames it followed through are its history
+        runtime.offer_gray(views[7], 7 * 33_000)
+        _wait(qapp, lambda: len(got) == 3)
+        assert len(got[2][1]) == 7
+    finally:
+        runtime.shutdown()

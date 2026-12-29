@@ -83,6 +83,8 @@ RESTART_AFTER = 5  # frames in a row the tracker failed on: it starts anew where
 KEEP = 32  # places of the newest frames kept for the zone window's frame
 FRAMES_STALE_S = 1.0  # no frame of the big view this long: the station cannot follow a target itself (the camera may)
 ZOOM_KEEP = 6  # frames on the screen kept for the zoom window while their cut is worked out
+BEFORE_KEEP = 48  # working frames before a click kept (object_tracker.BEFORE, and those that came while it was taken)
+BEFORE_GAP_S = 0.5  # frames this far apart (a pause, another stream) are not one picture's history
 ZOOM_STALE_S = 0.5  # no held-still frame this long: the zoom window cuts the main video itself again (as before)
 # How big the clicked target is (owner 2026-12-10: the zone zooms so the target takes about a third of the window):
 # the scale at which the ground around the click stands out most from its surroundings (a scale-normalised
@@ -529,19 +531,22 @@ class ZoneTracker:
             return None
         return x0, y0, x1, y1
 
-    def _surroundings(self, frame, cx, cy, vx, vy):
+    def _surroundings(self, frame, cx, cy, vx, vy, halves=None):
         """How the picture around the target moved since the last frame (dx, dy, working px), or None when it cannot
         be told (no texture there, or nothing matches sure enough). Looked for around the motion so far (vx, vy), at
-        half the working size (the patch then finds the exact place close by)."""
+        half the working size (the patch then finds the exact place close by). `halves`: the two pictures to tell it
+        from, the older first, already at half the size of `frame` (the frames before a click: object_tracker)."""
         prev = self._prev
-        if prev is None or prev.shape != frame.shape:
-            return None
+        if halves is None:
+            if prev is None or prev.shape != frame.shape:
+                return None
+            halves = (_half(prev), _half(frame))
         h, w = frame.shape
         box = self._context_box(cx, cy, w, h)
         if box is None:
             return None
         x0, y0, x1, y1 = (v // 2 for v in box)
-        small_prev, small = _half(prev), _half(frame)
+        small_prev, small = halves
         templ = small_prev[y0:y1, x0:x1]
         if float(templ.std()) < FLAT_TEXTURE / 2:
             return None
@@ -854,6 +859,43 @@ class Places:
         return (p1[0] + (p1[0] - p0[0]) * k, p1[1] + (p1[1] - p0[1]) * k), l1
 
 
+class Before:
+    """The working frames of the last moments of one video, the newest last: what the station saw BEFORE the pilot
+    clicked (object_tracker: who moved around the click's place is known at the click, not two dozen frames after).
+    It holds only frames that follow each other in the same picture: a frame of another size or source, a pause, time
+    going back — and what was seen before is forgotten, it is not this picture's history."""
+
+    def __init__(self, keep: int = BEFORE_KEEP):
+        self._keep = keep
+        self.clear()
+
+    def clear(self):
+        self._frames = []
+        self._key = self._at = self._when = None
+
+    def __len__(self):
+        return len(self._frames)
+
+    def add(self, gray, key=None, at=None, when=None):
+        """`key`: what must stay the same from frame to frame (the frame's size, its source); `at`: when it came
+        (s, monotonic); `when`: the frame's own time in the video (µs), if it has one."""
+        gap = self._at is not None and at is not None and not 0 <= at - self._at <= BEFORE_GAP_S
+        if when is not None and self._when is not None and not 0 < when - self._when <= BEFORE_GAP_S * 1e6:
+            gap = True
+        if gap or key != self._key or (self._frames and self._frames[-1].shape != gray.shape):
+            self._frames = []
+        self._key, self._at, self._when = key, at, when
+        self._frames.append(gray)
+        del self._frames[: -self._keep]
+
+    def until(self, gray):
+        """The frames right before `gray` (the very array given to add), the oldest first; none when it is not here."""
+        for i in range(len(self._frames) - 1, -1, -1):
+            if self._frames[i] is gray:
+                return self._frames[:i]
+        return []
+
+
 LUMA_FORMATS = ("yuv420p", "yuvj420p", "nv12", "yuv422p", "yuvj422p", "yuv444p", "yuvj444p", "gray", "nv21")
 
 
@@ -901,6 +943,7 @@ class ZoneTrackerRuntime(QObject):
         self._lock = threading.Lock()
         self._wake = threading.Event()
         self._frame = None  # the newest gray frame waiting for the tracker
+        self._before = Before()  # the last working frames, also while nothing is followed: read at a click
         self._active = False
         self._aim = None
         self._state = {"x": 0.5, "y": 0.5, "following": False, "lost": False, "outside": False, "size": 0.0}
@@ -939,9 +982,10 @@ class ZoneTrackerRuntime(QObject):
 
     # --- from the decoder thread -----------------------------------------------------------------------
     def offer(self, frame):
-        """A decoded frame of the main video (any thread): taken only while the zone is open."""
-        self._seen_at = time.monotonic()
-        if not self._active or not AVAILABLE:
+        """A decoded frame of the main video (any thread): followed only while the zone is open; its small gray
+        picture is kept for a moment either way (Before: the click reads what moved around it just before)."""
+        now = self._seen_at = time.monotonic()
+        if not AVAILABLE:
             return
         try:
             gray = gray_of(frame)
@@ -950,6 +994,10 @@ class ZoneTrackerRuntime(QObject):
         if gray is None:
             return
         when = int(frame.time * 1_000_000) if frame.time is not None else None  # as the shown QVideoFrame's startTime
+        if not self._active:
+            with self._lock:
+                self._before.add(gray, (frame.width, frame.height), now, when)
+            return
         # the frame's own pixels: a small object is followed there (a 9-px person is 2 px of the working picture), and
         # the zoom window is held still on them. Free for the usual formats (the Y plane as it is); another format
         # would be converted here, on the decoder's thread: only for the open zoom window, as before
@@ -960,6 +1008,7 @@ class ZoneTrackerRuntime(QObject):
             except Exception:  # noqa: BLE001 - the working picture alone; the zoom window then cuts the video itself
                 luma = None
         with self._lock:
+            self._before.add(gray, (frame.width, frame.height), now, when)
             self._frame = (gray, when, luma)
         self._wake.set()
 
@@ -971,15 +1020,21 @@ class ZoneTrackerRuntime(QObject):
     def offer_gray(self, gray, when=None, luma=None):
         """The tests: a gray frame straight in (its time in µs, as the shown frame's startTime; `luma`: the frame's own
         full-size luma for the zoom window)."""
-        self._seen_at = time.monotonic()
-        if self._active and AVAILABLE:
-            with self._lock:
-                self._frame = (gray.astype(np.float32), when, luma)
+        now = self._seen_at = time.monotonic()
+        if not AVAILABLE:
+            return
+        gray = gray.astype(np.float32)
+        with self._lock:
+            self._before.add(gray, None if luma is None else luma.shape, now, when)
+            if self._active:
+                self._frame = (gray, when, luma)
+        if self._active:
             self._wake.set()
 
     # --- the tracker's own thread --------------------------------------------------------------------
     def _run(self):
         last_when = None
+        aimed = False  # the next frame is the first one after an aim: it reads the frames before it
         while not self._stop:
             self._wake.wait(0.5)
             self._wake.clear()
@@ -988,6 +1043,8 @@ class ZoneTrackerRuntime(QObject):
                 aim, self._aim = self._aim, None
                 reset, self._reset = self._reset, False
                 generation = self._generation
+                aimed = aimed or aim is not None
+                before = self._before.until(frame[0]) if aimed and frame is not None else None
             if reset:
                 self._tracker.reset()
                 self._steady.reset()
@@ -998,7 +1055,8 @@ class ZoneTrackerRuntime(QObject):
             if frame is None or self._stop:
                 continue
             frame, when, luma = frame
-            pos = self._take(frame, luma)
+            aimed = False
+            pos = self._take(frame, luma, before)
             if pos is None:
                 continue
             pose = None
@@ -1046,11 +1104,11 @@ class ZoneTrackerRuntime(QObject):
             self._steady.reset()
             return None
 
-    def _take(self, frame, luma=None):
+    def _take(self, frame, luma=None, before=None):
         """One frame into the tracker (with its own full-size luma, when there is one): a frame it cannot take is skipped (written to the crash reports once per kind
         of error), the thread and the zone go on; after several in a row it starts anew where the zone stands."""
         try:
-            pos = self._tracker.update(frame, luma)
+            pos = self._tracker.update(frame, luma, before)
         except Exception as exc:  # noqa: BLE001 - one bad frame must never stop the zone for the whole session
             key = (type(exc).__name__, str(exc))
             if key not in self._errors:

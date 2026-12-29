@@ -33,8 +33,10 @@ from test_zone_tracker import _ground  # noqa: E402
 
 W, H, K = zt.WORK_WIDTH, 180, 2  # working px; the frame's own pixels a working pixel
 FRAMES = 170
+BEFORE = 40  # frames of the same scene before the click: the station has watched the video till then (zone_tracker.Before)
 HELD = 5.0  # working px
 WAYS = ("judge", "no judge")
+THING = 235.0  # the clicked thing's brightness
 _canvas = {}
 
 
@@ -58,25 +60,36 @@ def paint(frame, x, y, size, tone, k=K):
         frame[iy[0] : iy[-1] + 1, ix[0] : ix[-1] + 1] = shade
 
 
-def scene(case):
-    """The frames and where the clicked thing is in each (working px)."""
+def _frame(case, i, k, thing, rng):
+    """Frame `i` of the scene (0: the click; the frames before it have negative numbers) and where the clicked thing
+    is in it (working px)."""
     seed, size, passer, tone, speed, angle, start, pan, every = case
-    ground, rng = canvas(seed), np.random.default_rng(4)
+    ground = canvas(seed, k)
     ox, oy = W / 2 + 6, H / 2 - 4
-    frames, truth = [], []
-    for i in range(FRAMES):
-        px = int(round(pan * i * K)) / K
-        x0, y0 = int((140 + px) * K), 130 * K
-        frame = ground[y0 : y0 + H * K, x0 : x0 + W * K].copy()
-        tx = ox - px
-        if size:
-            paint(frame, tx, oy, size, 235.0)
-        for over in [start] if not every else range(start, FRAMES + 60, every):
-            way = speed * (i - over)
-            paint(frame, tx + way * np.cos(angle), oy + way * np.sin(angle), passer, tone)
-        frames.append(np.clip(frame + rng.normal(0, 1.5, frame.shape), 0, 255).astype(np.float32))
-        truth.append((tx, oy))
-    return frames, truth
+    px = int(round(pan * i * k)) / k
+    x0, y0 = int((140 + px) * k), 130 * k
+    frame = ground[y0 : y0 + H * k, x0 : x0 + W * k].copy()
+    tx = ox - px
+    if size:
+        paint(frame, tx, oy, size, thing, k)
+    for over in [start] if not every else range(start, FRAMES + 60, every):
+        way = speed * (i - over)
+        paint(frame, tx + way * np.cos(angle), oy + way * np.sin(angle), passer, tone, k)
+    return np.clip(frame + rng.normal(0, 1.5, frame.shape), 0, 255).astype(np.float32), (tx, oy)
+
+
+def scene(case, k=K, thing=THING):
+    """The frames from the click on and where the clicked thing is in each (working px)."""
+    rng = np.random.default_rng(4)
+    frames, truth = zip(*(_frame(case, i, k, thing, rng) for i in range(FRAMES)))
+    return list(frames), list(truth)
+
+
+def before(case, k=K, thing=THING, n=BEFORE):
+    """The `n` frames of the same scene right before the click, the oldest first (the passer is on its way, the
+    camera pans as after it): what the station saw before the pilot clicked."""
+    rng = np.random.default_rng(5)  # (its own noise: the frames from the click on stay what they were)
+    return [_frame(case, i, k, thing, rng)[0] for i in range(-n, 0)]
 
 
 def cases():
@@ -100,20 +113,28 @@ def low_priority():
         kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x40)  # idle
 
 
-def track(case):
-    frames, truth = scene(case)
-    small = [f.reshape(H, K, W, K).mean((1, 3)) for f in frames]
+def track(case, k=K, thing=THING, ways=WAYS, seen=BEFORE):
+    """The scene tracked every way of `ways`: "judge" (as the station does it: it has seen the `seen` frames before
+    the click), "no judge" (the judge of motion off) and, when asked, "blind" (the judge with no frame before the
+    click: a click in the video's first moment)."""
+    frames, truth = scene(case, k, thing)
+
+    def work(f):
+        return f.reshape(H, k, W, k).mean((1, 3))
+
+    small = [work(f) for f in frames]
+    old = [work(f) for f in before(case, k, thing, seen)] if seen else []
     row = {"case": list(case)}
     shipped = ot.MOVES
     try:
-        for way in WAYS:
-            ot.MOVES = shipped if way == "judge" else 0.0
+        for way in ways:
+            ot.MOVES = 0.0 if way == "no judge" else shipped
             tracker = ot.TargetTracker()
             tracker.aim(truth[0][0] / W, truth[0][1] / H)
             spent = []
-            for full, work in zip(frames, small):
+            for i, (full, picture) in enumerate(zip(frames, small)):
                 began = time.perf_counter()
-                pos = tracker.update(work, full)
+                pos = tracker.update(picture, full, before=old if i == 0 and way == "judge" else None)
                 spent.append(time.perf_counter() - began)
             end = float(np.hypot(pos[0] * W - truth[-1][0], pos[1] * H - truth[-1][1]))
             lost = bool(tracker.lost)
@@ -122,6 +143,7 @@ def track(case):
                 "lost": lost,
                 "held": end <= HELD and not lost,
                 "ms": float(np.median(spent[1:]) * 1000),
+                "click ms": float(spent[0] * 1000),
             }
     finally:
         ot.MOVES = shipped

@@ -81,28 +81,38 @@ def where(case, i):
     return (x, y), (x + along, y + aside + across * t)
 
 
-def scene(case):
-    """The frames and where the clicked thing is in each (working px)."""
+def _frame(case, i, rng):
     k, size, tone, osize, otone, _, kind = case
     pan = KINDS[kind][4]
-    ground, rng = passers.canvas(3, k), np.random.default_rng(4)
-    frames, truth = [], []
-    for i in range(FRAMES):
-        px = int(round(pan * i * k)) / k
-        x0, y0 = int((140 + px) * k), 130 * k
-        frame = ground[y0 : y0 + H * k, x0 : x0 + W * k].copy()
-        (x, y), (ox, oy) = where(case, i)
-        passers.paint(frame, x - px, y, size, tone, k)
-        passers.paint(frame, ox - px, oy, osize, otone, k)
-        frames.append(np.clip(frame + rng.normal(0, 1.5, frame.shape), 0, 255).astype(np.float32))
-        truth.append((x - px, y))
-    return frames, truth
+    ground = passers.canvas(3, k)
+    px = int(round(pan * i * k)) / k
+    x0, y0 = int((140 + px) * k), 130 * k
+    frame = ground[y0 : y0 + H * k, x0 : x0 + W * k].copy()
+    (x, y), (ox, oy) = where(case, i)
+    passers.paint(frame, x - px, y, size, tone, k)
+    passers.paint(frame, ox - px, oy, osize, otone, k)
+    return np.clip(frame + rng.normal(0, 1.5, frame.shape), 0, 255).astype(np.float32), (x - px, y)
+
+
+def scene(case):
+    """The frames from the click on and where the clicked thing is in each (working px)."""
+    rng = np.random.default_rng(4)
+    frames, truth = zip(*(_frame(case, i, rng) for i in range(FRAMES)))
+    return list(frames), list(truth)
+
+
+def before(case, n=passers.BEFORE):
+    """The `n` frames right before the click, the oldest first: both things already drive as they do after it (the
+    pilot clicks a thing that moves)."""
+    rng = np.random.default_rng(5)  # (its own noise: the frames from the click on stay what they were)
+    return [_frame(case, i, rng)[0] for i in range(-n, 0)]
 
 
 def track(case):
     k = case[0]
     frames, truth = scene(case)
     small = [f.reshape(H, k, W, k).mean((1, 3)) for f in frames]
+    old = [f.reshape(H, k, W, k).mean((1, 3)) for f in before(case)]
     row = {"case": list(case)}
     shipped = ot.MOVES
     try:
@@ -111,9 +121,9 @@ def track(case):
             tracker = ot.TargetTracker()
             tracker.aim(truth[0][0] / W, truth[0][1] / H)
             spent, far = [], []
-            for full, work, (tx, ty) in zip(frames, small, truth):
+            for i, (full, work, (tx, ty)) in enumerate(zip(frames, small, truth)):
                 began = time.perf_counter()
-                pos = tracker.update(work, full)
+                pos = tracker.update(work, full, before=old if i == 0 and way == "judge" else None)
                 spent.append(time.perf_counter() - began)
                 far.append(float(np.hypot(pos[0] * W - tx, pos[1] * H - ty)))
             lost = bool(tracker.lost)

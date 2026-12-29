@@ -114,10 +114,13 @@ def make_tracker(way, probe):
     return zt.ZoneTracker()
 
 
-def run_tracker(way, frames, aim, probe, slow=1.0, fps=scenes.FPS):
+def run_tracker(way, frames, aim, probe, slow=1.0, fps=scenes.FPS, before=None):
     """The tracker's thread over the frames (only the newest waits): per frame, its place (fractions) or None when it
     was never looked at, the time its place was ready, and lost. `steady`: the zoom window's held-still cut too, worked
-    out in the same thread (its time counts): `places[i]` is then (place, pose)."""
+    out in the same thread (its time counts): `places[i]` is then (place, pose). `before`: the frames right before the
+    click, the oldest first — the station keeps them and gives them to «Супровід об'єкта» with the click's frame (its
+    one-off time counts as that frame's)."""
+    old = [gray_small(f) for f in before] if before is not None and way == "obj" else None
     steady = zoom_steady.ZoomSteady() if way == "steady" else None
     tracker = make_tracker("tmpl" if way == "steady" else way, probe)
     tracker.aim(*aim)
@@ -139,7 +142,7 @@ def run_tracker(way, frames, aim, probe, slow=1.0, fps=scenes.FPS):
         if way == "obj":  # the station gives it the frame's own luma too (zone_tracker.luma_of)
             own = luma(f)
             t0 = time.perf_counter()
-            pos = tracker.update(inp, own)
+            pos = tracker.update(inp, own, old if i == 0 else None)
         else:
             t0 = time.perf_counter()
             pos = tracker.update(inp)
@@ -352,6 +355,37 @@ def _render_scene(job):
     return name, kind, frames, truth, views
 
 
+BEFORE = 40  # frames before the click given to the tracker (the station keeps about 1.5 s of them)
+
+
+def _render_before(job, count=BEFORE):
+    """The `count` frames right before the click of the same made-up flight (_render_scene's job): the camera moves
+    as it will, an object that drives is driving already. Their noise is drawn apart, so the flight's own frames are
+    the same with and without them."""
+    name, still, kind, seconds, seed, *more = job
+    width = more[0] if more else 0
+    if width:
+        scenes.set_view(width)
+    target = scenes.pick_target(still, np.random.default_rng(seed))
+    rng = np.random.default_rng(seed + 1_000_003)
+    mover = None
+    if kind in scenes.MOVING:
+        motion, mover, centre = scenes.moving_scene(still, kind, target, seed)
+    else:
+        motion = scenes.Motion(kind, still.shape[1], still.shape[0], seed=seed)
+    frames = []
+    for k in range(-count, 0):
+        t = k / scenes.FPS
+        at = target if mover is None else centre(t)
+        if mover is not None:
+            mover.early = True
+        frame, _ = scenes.render(still, at, motion, t, rng, prev_t=t - 0.5 / scenes.FPS, mover=mover)
+        if mover is not None:
+            mover.early = False
+        frames.append(np.rint(frame.mean(2)).astype(np.uint8) if width else frame)
+    return frames
+
+
 def synthetic(stills, ways, seconds, probe, slow, kinds=ALL_KINDS, seed=1, workers=0, width=0):
     """The flights are made in worker processes; the trackers run here one after another (their timing counts)."""
     import multiprocessing as mp
@@ -364,10 +398,11 @@ def synthetic(stills, ways, seconds, probe, slow, kinds=ALL_KINDS, seed=1, worke
         # made a batch at a time, then tracked with the processor free: the trackers' own time decides which frames
         # they skip and when their places are ready, so no rendering may run beside them
         for i in range(0, len(jobs), workers):
-            yield from pool.map(_render_scene, jobs[i : i + workers])
+            part = jobs[i : i + workers]
+            yield from zip(pool.map(_render_scene, part), pool.map(_render_before, part))
 
     with mp.get_context("spawn").Pool(workers) as pool:
-        for name, kind, frames, truth, views in scenes_made(pool):
+        for (name, kind, frames, truth, views), before in scenes_made(pool):
             n = len(frames)
             aim = (truth[0][0] / scenes.W, truth[0][1] / scenes.H)
             row = {"still": name, "kind": kind}
@@ -380,7 +415,7 @@ def synthetic(stills, ways, seconds, probe, slow, kinds=ALL_KINDS, seed=1, worke
                     continue
                 kind_of = way
                 if kind_of not in runs:
-                    runs[kind_of] = run_tracker(kind_of, frames, aim, probe, slow)
+                    runs[kind_of] = run_tracker(kind_of, frames, aim, probe, slow, before=before)
                 places, ready, lost, times = runs[kind_of]
                 shown = display(way, places, ready, lost, n)
                 row[way] = {**metrics(shown, truth, size), **shake(shown, views)}
@@ -415,7 +450,8 @@ def _shift(a, b):
 CLIP_BOX = None  # (x, y, w, h): only this part of the clip's picture (a screen recording's main video)
 
 
-def clip_frames(path, start_frac, count):
+def clip_frames(path, start_frac, count, before=None):
+    """`before` (a list): filled with the frames right before the first one, up to BEFORE, the oldest first."""
     import av
 
     frames = []
@@ -428,13 +464,13 @@ def clip_frames(path, start_frac, count):
         first = int(total * start_frac)
         fps = float(s.average_rate or 30)
         for k, f in enumerate(c.decode(video=0)):
-            if k < first:
+            if k < first - (BEFORE if before is not None else 0):
                 continue
             if CLIP_BOX is not None:
                 x, y, w, h = CLIP_BOX
                 part = np.ascontiguousarray(f.to_ndarray(format="rgb24")[y : y + h, x : x + w])
                 f = av.VideoFrame.from_ndarray(part, format="rgb24")
-            frames.append(f.to_ndarray(format="rgb24", width=scenes.W, height=scenes.H))
+            (before if k < first else frames).append(f.to_ndarray(format="rgb24", width=scenes.W, height=scenes.H))
             if len(frames) >= count:
                 break
     return frames, fps
@@ -483,7 +519,8 @@ def real(clips, ways, probe, slow, seconds=8.0, starts=(0.2, 0.5, 0.8)):
     rows = []
     for path in clips:
         for start in starts:
-            frames, fps = clip_frames(path, start, int(seconds * 60))
+            before = []
+            frames, fps = clip_frames(path, start, int(seconds * 60), before)
             if len(frames) < 30:
                 continue
             frames = frames[: int(seconds * fps)]
@@ -497,7 +534,7 @@ def real(clips, ways, probe, slow, seconds=8.0, starts=(0.2, 0.5, 0.8)):
                     continue
                 kind_of = way
                 if kind_of not in runs:
-                    runs[kind_of] = run_tracker(kind_of, frames, aim, probe, slow, fps)
+                    runs[kind_of] = run_tracker(kind_of, frames, aim, probe, slow, fps, before=before)
                 places, ready, lost, times = runs[kind_of]
                 shown = display(way, places, ready, lost, len(frames), fps)
                 jit, jit95, roll = zoom_jitter(frames, shown)
@@ -527,17 +564,19 @@ def annotated(folder, ways, probe, only=""):
             if only and only not in name:
                 continue
             points = seg["points"]
-            frames, times = segment_frames(path, seg["start"], points[-1][0])
+            before = []
+            frames, times = segment_frames(path, seg["start"], points[-1][0], before)
+            old = [gray_small(f) for f in before]
             row = {"clip": name}
             for way in ways:
                 tracker = make_tracker(way, probe)
                 tracker.aim(points[0][1] / 100, points[0][2] / 100)
                 places, spent = [], []
-                for f in frames:
+                for i, f in enumerate(frames):
                     inp = gray_small(f)
                     own = f.mean(2, dtype=np.float32) if way == "obj" else None  # the station: the Y plane, for free
                     t0 = time.perf_counter()
-                    pos = tracker.update(inp, own) if way == "obj" else tracker.update(inp)
+                    pos = tracker.update(inp, own, old if i == 0 else None) if way == "obj" else tracker.update(inp)
                     spent.append(time.perf_counter() - t0)
                     places.append((pos, bool(tracker.lost)))
                 hits, lost, far = [], [], []
@@ -560,15 +599,21 @@ def annotated(folder, ways, probe, only=""):
     return rows
 
 
-def segment_frames(path, start, seconds):
-    """A clip's frames from `start` for `seconds` (RGB, scenes.W×scenes.H) and their times from the start (s)."""
+def segment_frames(path, start, seconds, before=None):
+    """A clip's frames from `start` for `seconds` (RGB, scenes.W×scenes.H) and their times from the start (s).
+    `before` (a list): filled with the frames right before `start`, up to BEFORE, the oldest first."""
     import av
 
     frames, times = [], []
     with av.open(str(path)) as c:
-        c.seek(int(max(0.0, start - 1.0) * 1e6))
+        c.seek(int(max(0.0, start - 3.0) * 1e6))
         for f in c.decode(video=0):
-            if f.time is None or f.time < start - 1e-3:
+            if f.time is None:
+                continue
+            if f.time < start - 1e-3:
+                if before is not None:
+                    before.append(f.to_ndarray(format="rgb24", width=scenes.W, height=scenes.H))
+                    del before[:-BEFORE]
                 continue
             if f.time > start + seconds + 0.05:
                 break
