@@ -473,3 +473,19 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
   status only, pauses the video and writes /etc/uhagent.boot. Firmware unchanged: «paused from boot» would break other
   stations and the first picture. Two cameras streaming at once: only one is paused (one agent at a time).
 
+- «АВТО» ON A RECORDED STARLINK FLIGHT (2026-12-29, no drone): `python tools/auto_replay.py [starlink-a] [--seconds]` gives the
+  agent's own «Авто» (`src/agent/auto_replay.c` includes uhagent.c) the figures of a real flight second by second (profiles:
+  `starlink-network.md`). Result, «Авто 1» 100…6144: flight a (24 min) 97 % of the time at the lowest 100 kbit/s, mean 134,
+  28 video pauses; flight b (6.5 min) 73 % at the lowest, mean 621, 8 pauses. Under 30 fps 98 % / 88 %. «Авто 2» the same.
+  WHY, by switching the figures off one at a time: outages alone (up to 9 s, 6–12 % of the time) = 99 % / 95 % of the time
+  at the top, back within 3–4 s, no pause: the quiet path and the quick climb work. Loss is what holds it down: 34 % / 46 % of
+  the seconds with a signal have ≥2 % loss, in bursts, at a sender's 1 Mbit/s, so not from the width of the channel; every such
+  second is «bad», a step down, and the hold after a failed climb only grows. Halving the loss changes nothing. Delay and
+  jitter come second (flight a without loss: mean 351; without loss and jitter: 1145).
+  LIMIT OF THE REPLAY: a recorded second is as bad at 100 kbit/s as at 6 Mbit/s, so what a lower bitrate would have won is
+  not in it; the other system's own «Авто» sat low in the same way and its delay did not get better (7.0 % of seconds over
+  200 ms with it, 7.6 % without), which says the same: on this link lowering does not buy anything.
+  FOR THE NEW «АВТО» (step 9, not decided, not built): (1) judge a step down by its result: loss the same after it = not the
+  channel's width, stop lowering and go back; (2) loss of this kind is answered by repeating or spare packets, not by
+  bitrate (the other system resent 10–19 % of its bytes and lost nothing in the end); (3) no video pause for loss alone.
+  Guard: `test_agent_auto_replay.py` holds «outages alone never keep the video low»; the figures above are not held.

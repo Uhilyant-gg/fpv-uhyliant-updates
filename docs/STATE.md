@@ -37,7 +37,7 @@ session and by whoever finishes something named here.
    opening and leaving a flight, the busy video port, the end of the list in «Обладнання».
 2. A new trial 2.1.54-rcN on the drone at home. 3. Two PCs, part 1. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
    taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
-   8. Starlink on the ground. 9. New «Авто». 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
+   8. Starlink on the ground. 9. New «Авто» (input: `video.md`, «Авто on a recorded Starlink flight»). 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
 
 Before any flight, all open:
 - a PC whose MEMORY runs out: repaired (`pc_memory`, `thread_start`), not proven on a real shortage; the one-minute test on a PC nobody uses is left

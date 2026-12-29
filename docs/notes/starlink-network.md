@@ -186,3 +186,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   Це локальна готовність станції; фізичний ARM з пульта не блокується. Окремий майбутній епік:
   пульт у режимі джойстика → канали → камера (потребує заліза й safety-контракту). Аудит UART: «Обладнання» → «Перевірити UART» (read-only: що на кожному порту камери, чи видно RC-вхід CRSF).
 - «Мапа неба» (2026-12-16): the map stands still, drone nose-up; the arrow = «Кут до носа» (dish heading − drone heading, plus = right of the nose), words under the map.
+- A REAL FLIGHT THROUGH STARLINK, SOMEBODY ELSE'S SYSTEM (logs from the owner, 2026-12-29; three flights, 24 min, 6.5 min, 35 s;
+  speed to 27 m/s, height to 330 m, dish tilt to 43°). Measured from its 25 Hz datagrams drone → pilot (never repeated):
+  outages (a second with nothing) 34 in 24 min and 14 in 6.5 min, 6–12 % of the time, longest 7–9 s, also on the ground;
+  the dish said «connected, signal 100, drop 0» all through them, so the dish's own figures do not warn. No tie to tilt or
+  speed, no clear 15 s rhythm. Between the outages: loss 12–15 % on average in bursts (half of the seconds lose nothing),
+  delay 25–36 ms usual, p90 ≈200, peaks 0.4–0.7 s, jitter (RFC 3550) 13–14 ms usual, p99 56–69. The way up (control,
+  ≈1 kB/s) had no repeats and no failsafe in all three flights. Its video: two HEVC cameras, ≈1 Mbit/s together, delivered whole
+  by repeating 10–19 % of the bytes. Not in the logs: glass-to-glass delay, picture quality, how much the link could carry.
+  Field meanings are read from their names. PROFILES: `tools/virtual_camera/profiles/starlink-a.json`, `-b.json`: four
+  numbers a second (outage, loss, delay, jitter), nothing of the place or the terminal; made by `tools/virtual_camera/starlink.py`
+  from a log (a new log: `python -m virtual_camera.starlink <log> <profile>` in `tools/`). Virtual camera: `профіль starlink-a`
+  plays it on the video link. Our «Авто» on them: `video.md`.
