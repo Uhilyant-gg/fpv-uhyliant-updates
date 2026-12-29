@@ -136,13 +136,13 @@ OWN = {
         "sensor": "imx335",
         "variant": "uhyliant",
         "channel": "pinned",
-        "build": "v2.1.53",
-        "version": "2.1.53",
-        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.53/"
+        "build": "v2.1.54-rc2",
+        "version": "2.1.54-rc2",
+        "url": "https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/v2.1.54-rc2/"
         "uhiles.ssc30kq-nor-split.tgz",
-        "sha256": "a7de1834fa81ee96c4267eae57590d3049883e29e5a3349a720ca07608e02e7d",
-        "size": 7138707,
-        "agent_md5": "6bc55d33cc849e2c943a6fb1a899da25",
+        "sha256": "f7e9412c49fc8b087138e7521b9c17c221a652cfe3f1332d77d5339c61f9cbc5",
+        "size": 7192588,
+        "agent_md5": "3d478109fbea69f18c36b4a1dc89e93e",
     },
 }
 OWN_RELEASES = "/Uhilyant-gg/fpv-uhyliant-firmware/releases/download/"
