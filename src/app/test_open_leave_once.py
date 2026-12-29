@@ -106,3 +106,45 @@ def test_the_other_page_is_laid_out_after_the_call():
         r"^\s+currentIndex:", stack, re.M
     ), "no binding: it would be laid out inside devicesModel.setActive"
     assert "onTriggered: pageStack.currentIndex = pages.currentIndex" in main
+
+
+def test_a_double_click_on_fly_opens_the_flight_once():
+    """The home page is drawn a moment longer than the call lasts: the second click still falls on «▶ Політ»."""
+    from PySide6.QtCore import QCoreApplication, QUrl
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+    app = QCoreApplication.instance() or QCoreApplication([])  # noqa: F841
+    main = Path(__file__).with_name("Main.qml").read_text(encoding="utf-8")
+    start = re.search(r"^    function startFlight\(deviceId\) \{.*?^    \}", main, re.S | re.M).group(0)
+    scene = (
+        """
+import QtQml
+QtObject {
+    id: w
+    property bool connected: false
+    property int opened: 0
+    property QtObject groupServer: QtObject { property var flights: ({}) }
+    property QtObject updater: QtObject { property bool updateRequired: false }
+    property QtObject homePanel: QtObject { function canFly(id) { return true; } }
+    property QtObject setupScreen: QtObject { function stop() {} }
+    property QtObject preflightCheck: QtObject { property int started: 0; function start() { started++; } }
+    function sayLowSpaceOnce() {}
+    function connectDevice(id) { opened++; connected = true; }
+    function leave() { connected = false; }
+%s
+    function click() { startFlight("one"); }
+}
+"""
+        % start
+    )
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(scene.encode("utf-8"), QUrl())
+    window = component.create()
+    assert window is not None, component.errorString()
+    window.click()
+    window.click()
+    assert window.property("opened") == 1
+    window.leave()
+    window.click()
+    assert window.property("opened") == 2, "the next flight opens as before"

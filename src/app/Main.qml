@@ -306,6 +306,9 @@ ApplicationWindow {
     }
     // «▶ Політ» on the home screen and «Підключитися знову» in «Підсумок польоту»: the same start, the same rules.
     function startFlight(deviceId) {
+        // The second click of a double click: the home page is still drawn for a moment (pageStack), the flight is open.
+        if (connected)
+            return;
         if (groupServer.flights[deviceId] || updater.updateRequired || !homePanel.canFly(deviceId))
             return;
         setupScreen.stop();
