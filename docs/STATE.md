@@ -32,12 +32,12 @@ session and by whoever finishes something named here.
    writes the radio's settings itself (#1023); the flight controller's receiver kept awake is in the firmware's main (fw#98).
    Also the frame named before the decoder has it (#1024, #1026), the wheel in «Обладнання» and camera 2's file (#1020).
    Step 1 is in main. On the drone about half was checked with 2.1.54-rc5 (2026-12-28, no serious fault): «RC5 ON THE DRONE» in
-   `testing.md`, with the list of what is left. The trial for the rest is 2.1.54-rc6 (2026-12-29): without the drone it passed
-   («TRIAL 2.1.54-rc6»), on the drone not yet.
+   `testing.md`, with the list of what is left. The rest was done with 2.1.54-rc6 (2026-12-30), no serious
+   fault: «RC6 ON THE DRONE». Short ARM is in the journal, no packet lost in 2 × 15 min. Left of it: the PC on a cable, the tunnel.
    A night with the virtual camera (next block there): nothing serious; its four small faults are repaired in main (2026-12-29): camera 2's file against packets out of
    order (#1037), the stop at opening and leaving a flight (#1041), the busy video port (#1039), the end of the list in «Обладнання» (#1040, #1044).
-   All four are in rc6 and hold together with the virtual camera; not on a real camera yet.
-2. A new trial 2.1.54-rcN on the drone at home. 3. Two PCs, part 1. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
+   On the real drone too, except the busy port (not tried there); leaving a flight is not clearly faster (0.23–0.27 s).
+2. A new trial 2.1.54-rcN on the drone at home: done (rc6). 3. Two PCs, part 1. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
    taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
    8. Starlink on the ground. 9. New «Авто» (input: `video.md`, «Авто on a recorded Starlink flight»). 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
 
@@ -47,8 +47,7 @@ Before any flight, all open:
 - what the unknown arming flag 25 of the owner's custom controller build means (nothing public; `status` in Betaflight's CLI names it), and which flight mode the switch SC gives (in the middle: not ANGLE);
 - ARM off before «Вийти»: after it the ARM switch does not reach the drone;
 - the owner's «Авто» limits back to 6 and 1,2 Мбіт/с;
-- the current sensor's reading is false (2–13 A with the motors off, end of `docs/notes/testing.md`): not the station, its wiring to be looked at;
-  until then current and mAh are not to be trusted.
+- (not a condition, owner 2026-12-30: leave it alone) the current sensor's reading is false: current and mAh are not to be trusted.
 
 ## Open work and its conditions
 
@@ -73,7 +72,6 @@ Before any flight, all open:
 
 ## Waits for the owner
 
-- The rest of the drone check at home, with 2.1.54-rc6, about 40 min: the drone on, propellers off, one station open, the radio's cable at hand.
 - The days with two PCs (part 1 before the release, part 2 after it; the new Worker comes with the release), the second drone, the Starlink day.
 - The radio, one at a time: always «USB Serial» without asking (recommended no); steering through the plain joystick mode (recommended: keep refusing).
 - Security, he does it himself: 2FA on the mail, GitHub, Cloudflare and Brevo; the `release` environment for the secrets; GitHub private

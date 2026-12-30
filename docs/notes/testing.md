@@ -711,10 +711,7 @@ the owner went to sleep, the rest is «NEXT TIME» below.
   formula that is about 135 mV standing on its input at rest (1 mV is about 0.1 A): the false part comes in there, not from the station. Wire, sensor or the
   controller's input: not told apart.
 - `tools/test_day/failsafe.py` and any other question to the controller past the station make the station say «Дані польотника втрачено»: not a fault.
-NEXT TIME at the drone, about 40 min:
-- J direct: 15 min controls off, 15 min on, with the counters; the PC on a cable for a part of it would tell Wi-Fi from the PC;
-- one short ARM by the owner's hand against the recorder (I), last; the sensor's wire by the owner's eye;
-- the wheel with «Камера» unfolded: a quick look only, it passed with the virtual camera (next block).
+What was left here was done on 2026-12-30: «RC6 ON THE DRONE».
 
 WITH THE VIRTUAL CAMERA, NO DRONE (2026-12-28, night). The station from the SOURCE of main, not the built rc5; the camera in this PC's Linux, so no Wi-Fi and no real
 camera: it judges the station and the PC, nothing else.
@@ -739,7 +736,7 @@ camera: it judges the station and the PC, nothing else.
   stand at 0 and broken pictures are not hidden, and it says nothing. `push_video.free_port` asks only the station's own list.
   REPAIRED in #1039: a new camera gets the next free pair (5602 held: 5604, nothing to the other program; before: 5602 and the video went there). A port already kept
   for a camera stays, and the flight's journal says so (`video-port`). A program that takes the port during a flight still takes the picture without a word.
-  None of the four repairs was seen on a real camera yet.
+  On the real camera: «RC6 ON THE DRONE»; #1039 is still not seen there.
 - To repeat it with camera 2, three traps: a second station on this PC may hold 5600 (give the camera its own port in `connections.json`); the recording of camera 2 is off by
   default (`dvr/second`); the virtual camera passes the control frames on from 127.0.0.1, so the agent «follows» the video to the camera itself and
   every picture ends after a second: `CameraAgent._follow_port` was made to give 0 in the test. A flight under `SHORT_FLIGHT_S` keeps no journal. Power-cycle the camera between
@@ -747,7 +744,7 @@ camera: it judges the station and the PC, nothing else.
 Not possible at home with this trial: a link that stands over 5 s and then gives everything at once; #1021 and J through the tunnel (PC 1's hub is of the installed station).
 
 TRIAL 2.1.54-rc6 (2026-12-29) = main 5c1fad8b + only the firmware pin (Uhiles 2.1.54-rc2, as on the drone, no flashing); run 52516194087; branch trial/2.1.54-rc6 is never
-merged. The full Windows run of that main, 52516149364: green. NOT ON THE DRONE YET: «NEXT TIME» below is still open, and none of the four repairs was seen on a real camera.
+merged. The full Windows run of that main, 52516149364: green. On the drone on 2026-12-30: «RC6 ON THE DRONE» below.
 - Without a drone, own empty data, only the DELL touched, PASS: Defender on the build machine and here; four starts, the three timed ones 4.2–4.4 s to the first answer;
   13 windows open and close by `escape`; theme there and back; closing in the screen setup no longer asks about motors (#1029); closes in 0.8–0.9 s, code 0; no stall report.
   Seen, not looked into: with empty data and no devices the home page says «Нові паролі камер ще не в копії даних».
@@ -768,12 +765,29 @@ merged. The full Windows run of that main, 52516149364: green. NOT ON THE DRONE 
   frames are left out, and a file begins only at one. Measured, its USB taken out and put back 9 times:
   4 times no key picture came in 5 s and there was no file, 5 times 5 came and there was one. No file = start the station again before looking for a fault; to repair in the virtual camera.
 
-ASK THE NEXT DRONE CHECK, new since rc4 (all in the local network first, then the camera through the tunnel):
-- #1020: the wheel in «Обладнання» with «Камера» unfolded; a link stall over 5 s while recording
+RC6 ON THE DRONE (2026-12-30, 09:59–11:21; E3822A with the thermal camera, Uhiles 2.1.54-rc2, the drone's own Wi-Fi, no propellers, no fan). The journals and the black
+box of three flights, a question to the window for its stops, the counters of the camera and of the PC once a second. No serious fault.
+- I (#1009), PASS: one ARM by the owner's hand. The recorder: on for 0.44 s; the journal has both lines, on and off («близько 0,5 с»). One time only.
+- J direct, controls OFF, 10:03:42–10:20:19: about 34 600 video packets, 0 lost; to the end of that flight (47 min) no loss either. Controls ON, 10:52:27–11:08:32: about
+  34 500, 0 lost; age of the controls median 13, p99 20, longest 22 ms. Network and UDP errors 0 on both sides. The losses of 2026-12-28 did not come back, so their
+  cause stays UNKNOWN: the PC was on Wi-Fi both times and was never tried on a cable.
+- #1037, PASS as far as seen: recording of both cameras, 72.43 and 72.37 s, both decode whole, no holes, times never go back. Whether packets came out of order here was not counted.
+- The double click on «Політ», PASS: one flight.
+- #1040, #1044, PASS: «Камера» unfolded, 0–359 px, no step back, stands at the end for 8 s. FOUND, small: 6 of 55 notches sent by command did not move the list, 4 of
+  them the first after turning round at an end; not looked at why, not tried with a real wheel.
+- #1041, NOT clearly better on the real drone: opening 111–163 ms (two or three stops in a row), leaving 231 and 268 ms (219–427 before the repair, with another camera and
+  load). Nothing reached 300 ms.
+- FOUND, small: with a flight open the screen stands 70–206 ms about every 5 minutes, always at second 55 (10:05:55, 10:10:55 … 11:10:55); no video lost. Cause not found.
+- `collect.py` start against end: every camera check good both times, chip 42 → 62 °C (66 at most), camera processor 44.5 → 56.1 %, agent 1.2 → 1.4 %. The only camera
+  setting that differs is where the video goes. Still 15 fps on «Авто 1» at about 0.31 Mbit/s.
+- NOT CHECKED: #1039 on a real camera (it needs the camera removed from the station and added again); the PC on a cable; anything through the tunnel; the sensor's wire (hidden).
+
+ASK THE NEXT DRONE CHECK, new since rc4 (the local network part: done, above; left is the camera through the tunnel):
+- #1020: a link stall over 5 s while recording
   (simulated: those pictures of camera 2 are squeezed into a flash, worse than before; confirmed = repair in 2.1.55). Leftovers: `video-recording.md`.
 - #1021: temperature, processor, Starlink, heading and position after a return through the tunnel; how soon the picture is back; no false «Дрон не слухає пульт».
 - #1024, #1026: frame names, only by tests so far. Camera 2 with a doubled first packet and a stalled thread may be one frame off until its stream restarts.
-- #1010: the counters of lost video on a flight on the bench through the tunnel (J). The current sensor: below.
+- #1010: the counters of lost video on a flight on the bench through the tunnel (J).
 - NOT in this check (owner, 2026-12-28): arming flag 25 over USB and the mode of the switch SC; both stay before the first flight, as in the roadmap.
 - #1008, #1016, #1023, the radio: the ten points in `control-fc.md`, first on a radio that is not flown or on a test card.
 
@@ -798,7 +812,8 @@ CURRENT SENSOR OF E3822A (flight records of 2026-12-22…28, read 2026-12-28): t
 - The zero moves, so one new offset in the controller would not hold. SUPPOSED: a loose or absent sensor wire, or a wrong input; not looked at.
 - What it touches here: the OSD's current and «спожито». «Скільки ще летіти» goes by the voltage on this controller, because MSP brings no percent
   (`flight_time_left.py`); a controller that gives a percent AND such a sensor would get a wrong time: not repaired, no warning about it.
-- Its settings are read («RC5 ON THE DRONE» above). Left: its wiring by the owner's eye. mAh is not to be trusted till then.
+- Its settings are read («RC5 ON THE DRONE» above). The wire is hidden. OWNER, 2026-12-30: leave it alone, do not look further, do not ask; not a condition of the first
+  flight. Current and mAh are not to be trusted.
 
 ARMING FLAG 25: searched 2026-12-28, no public trace of the build «SyneVyr» or of a flag put before ARM_SWITCH. Only the controller can name it: `status` in
 Betaflight's CLI prints the names from the firmware itself. By the owner on USB, no battery; leaving the CLI restarts the controller; nothing is saved.
