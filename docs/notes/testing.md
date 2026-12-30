@@ -775,9 +775,15 @@ box of three flights, a question to the window for its stops, the counters of th
 - The double click on «Політ», PASS: one flight.
 - #1040, #1044, PASS: «Камера» unfolded, 0–359 px, no step back, stands at the end for 8 s. FOUND, small: 6 of 55 notches sent by command did not move the list, 4 of
   them the first after turning round at an end; not looked at why, not tried with a real wheel.
+  Later, virtual camera: Windows' own wheel messages 49 of 49 moved it, commands alone 49 of 49; only a notch right after switching between the two was lost, probably
+  because a command's time runs ahead of the clock and Qt drops an event that is not later than the last. The 6 of the drone are not explained; no sign of it with a real wheel.
 - #1041, NOT clearly better on the real drone: opening 111–163 ms (two or three stops in a row), leaving 231 and 268 ms (219–427 before the repair, with another camera and
   load). Nothing reached 300 ms.
-- FOUND, small: with a flight open the screen stands 70–206 ms about every 5 minutes, always at second 55 (10:05:55, 10:10:55 … 11:10:55); no video lost. Cause not found.
+- FOUND, small: with a flight open the screen stands 70–206 ms about every 5 minutes, always at second 55 (10:05:55, 10:10:55 … 11:10:55); no video lost.
+  CAUSE: the look at the camera every 5 minutes (`camera_prepare._wg_done`; repeated while the pass is not in the cloud) wrote the same record twice and each time told
+  the whole screen. Virtual camera, the look made every 5 s, 6 looks each: the window stood 43–61 ms at every look before, 0 after, also when only
+  the time of the look (`peers.at`, a station with its own tunnel) changes. A real change still costs one stop (102 ms). Not checked on the drone yet. LEFT, in a group of
+  several PCs: `group_sync.fingerprint` counts `peers.at`, so another PC still hears of every look (about every 30 minutes, every 5 while the cloud is not ready).
 - `collect.py` start against end: every camera check good both times, chip 42 → 62 °C (66 at most), camera processor 44.5 → 56.1 %, agent 1.2 → 1.4 %. The only camera
   setting that differs is where the video goes. Still 15 fps on «Авто 1» at about 0.31 Mbit/s.
 - NOT CHECKED: #1039 on a real camera (it needs the camera removed from the station and added again); the PC on a cable; anything through the tunnel; the sensor's wire (hidden).

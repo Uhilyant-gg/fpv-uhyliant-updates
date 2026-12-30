@@ -148,3 +148,31 @@ QtObject {
     window.leave()
     window.click()
     assert window.property("opened") == 2, "the next flight opens as before"
+
+
+def test_the_same_record_of_a_camera_is_not_told_again(station):
+    """The look at a camera every 5 minutes found the same and told it twice: the picture of an open flight stood for
+    0.07-0.2 s each time (the owner's drone, 2026-12-30)."""
+    devices, (one, _) = station
+    record = {"v": 3, "ours": True, "cloudPass": {"state": "ok", "cloud": False}}
+    told, streams = _count(devices.changed), _count(devices.streamsChanged)
+    assert devices.mark_prepared(one, record)
+    assert (len(told), len(streams)) == (1, 1)
+    assert devices.mark_prepared(one, dict(record))
+    assert (len(told), len(streams)) == (1, 1), "nothing new: nobody is told"
+    assert devices.mark_prepared(one, dict(record, cloudPass={"state": "ok", "cloud": True}))
+    assert (len(told), len(streams)) == (2, 2), "a real change is told"
+    kept = next(x for x in devices.items if x["id"] == one)["openipcIdentity"]["prepared"]
+    assert kept["cloudPass"]["cloud"] is True
+
+
+def test_the_same_record_still_brings_a_missing_stream_and_a_camera_being_added_home(station):
+    devices, (one, _) = station
+    devices.mark_prepared(one, {"v": 3})
+    devices.set_onboarding(one, "adding")
+    devices.mark_prepared(one, {"v": 3})
+    assert next(x for x in devices.items if x["id"] == one)["onboardingState"] == "ready"
+    bare = devices.addDevice("Camera 3", "Camera", "192.168.1.43", 80, "Network", "")
+    for _ in range(2):
+        devices.mark_prepared(bare, {"v": 3})
+        assert len([s for s in devices.streams if s["device_id"] == bare]) == 1
