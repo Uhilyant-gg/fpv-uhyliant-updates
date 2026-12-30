@@ -1395,6 +1395,15 @@ class ObjectTracker:
         strangers = int(alien.sum())
         peak = None
         mine = ~alien & (off <= reach)
+        if self.left and self.pos is not None and len(xs):
+            # It has left and is followed: its motion is also what moves where the OBJECT is by now (the mark, gone on
+            # by its look and its speed), not only beside where that motion was seen last. A quick object is beyond
+            # that reach after the few frames its motion is not seen — every time the judge's pictures begin anew
+            # (it rides out of the first one) — and its motion, never found again, held the mark's look to nothing
+            # (640, fox, a 4-px car at 2 px a frame: 27 % held, 67 % with no judge at all).
+            mx = mv.ax + (self.pos[0] + self.vel[0] - self._corner[0]) / mv.step - tx
+            my = mv.ay + (self.pos[1] + self.vel[1] - self._corner[1]) / mv.step - ty
+            mine |= ~alien & (np.hypot(dx - mx, dy - my) <= reach)
         if self.left and self._held > RODE:
             # its look has stood on the ground by itself for a while, sure, and no motion carried it: it stands. Whether
             # it stopped, or never left (a passer covered it and walked on), it is judged anew as at the click: the way
