@@ -364,11 +364,16 @@ class Devices(QObject):
 
     def mark_prepared(self, did, info):
         """«Підготовка камери» done (camera_prepare): the camera goes to the home screen, with OpenIPC's main
-        video stream when no stream was confirmed yet."""
+        video stream when no stream was confirmed yet. The same record again writes and tells nothing: everything on
+        the screen hears of a camera's change, and an open flight stood still for it every 5 minutes."""
         with self._connect() as d:
-            identity = dict(self._identity(d, did), prepared=dict(info), onboardingState='ready')
+            before = self._identity(d, did)
+            identity = dict(before, prepared=dict(info), onboardingState='ready')
+            streams = d.execute('SELECT 1 FROM streams WHERE device_id=?', (did,)).fetchone()
+            if streams and identity == before:
+                return True
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
-            if not d.execute('SELECT 1 FROM streams WHERE device_id=?', (did,)).fetchone():
+            if not streams:
                 d.execute(
                     'INSERT INTO streams(id,device_id,name,kind,port,path,protocol,enabled) VALUES(?,?,?,?,?,?,?,1)',
                     (uuid.uuid4().hex, did, 'Відео', 'main', 554, '/stream=0', 'rtsp'),

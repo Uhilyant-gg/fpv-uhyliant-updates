@@ -392,6 +392,30 @@ def test_a_look_that_left_something_owed_waits_five_minutes():
         assert bool(devices.items[0]['openipcIdentity']['prepared'].get('keysLater')) == (more['keys'] == 'later')
 
 
+def test_a_look_writes_what_it_found_once_and_nothing_when_it_found_the_same():
+    """Every writing makes the whole screen think again: an open flight stood still for it every 5 minutes (2026-12-30)."""
+    prep, devices, _looked = _at_home()
+    marked = []
+    devices.mark_prepared = lambda device_id, value: (
+        marked.append(dict(value)),
+        devices.items[0].update(openipcIdentity={'prepared': dict(value)}),
+    )
+    found = {
+        'state': 'done',
+        'keys': 'no-group',
+        'peers': {'state': 'no-hub'},
+        'cloudPass': {'state': 'ok', 'hash': 'h', 'cloud': False},
+        'wireguard': {'state': 'ok', 'sig': 'sig'},
+    }
+    prep._wg_done('c1', found)
+    assert len(marked) == 1, 'the list, the pass and the tunnel together'
+    assert all(marked[0][k] == found[k] for k in ('peers', 'cloudPass', 'wireguard'))
+    prep._wg_done('c1', found)
+    assert len(marked) == 1, 'the same again: nothing is written'
+    prep._wg_done('c1', dict(found, cloudPass=dict(found['cloudPass'], cloud=True)))
+    assert len(marked) == 2 and marked[1]['cloudPass']['cloud'] is True
+
+
 def test_a_busy_camera_s_pass_is_not_written_down_as_an_answer():
     """An update runs on it: what is known about its pass stays, and it is asked again after the update."""
     prep, devices, _looked = _at_home(cloudPass={'state': 'ok', 'hash': 'h', 'cloud': True})
