@@ -635,7 +635,9 @@ class Strangers:
         at = (mark[0] - self.gx, mark[1] - self.gy) if known else (2e9, 2e9)
         self.past.append((lo, hi, ax, ay, *at))
         del self.past[: -2 * FAR_LAG]
-        self._follow(found, (mark[0] - self.gx, mark[1] - self.gy), own if known else -1.0, (ax, ay, n))
+        # where the object is, and was in the pictures this one is compared with: its trail on the ground
+        trail = [p[4:6] for p in self.past if p[4] < 1e9] if known else []
+        self._follow(found, (mark[0] - self.gx, mark[1] - self.gy), own if known else -1.0, (ax, ay, n), trail)
 
     def watch(self, work, place, own, level):
         """A working picture from BEFORE the object is judged (the oldest first), and where one place of the ground —
@@ -824,8 +826,19 @@ class Strangers:
             box[:] = 0.0
         return out
 
-    def _follow(self, found, mark, own, window):
+    def _follow(self, found, mark, own, window, trail=()):
         ways = self.ways
+
+        def off(x, y):
+            """How far (x, y) is from the object — from where it is, or was in the pictures compared with (`trail`).
+            A thing longer than the part of it that was clicked (a car clicked on its roof) leaves a change behind it
+            where two of those pictures both had it: that «thing», born on its trail and trailing it, is the object's
+            own doing, not a stranger that came from somewhere."""
+            d = math.hypot(x - mark[0], y - mark[1])
+            for tx, ty in trail:
+                d = min(d, math.hypot(x - tx, y - ty))
+            return d
+
         claims = [[] for _ in found]
         for way in ways:
             way.age += 1
@@ -857,7 +870,7 @@ class Strangers:
         ]
         for way in ways:
             x, y = way.x + way.vx, way.y + way.vy
-            if way.own and math.hypot(way.x - mark[0], way.y - mark[1]) > 2 * own + way.size:
+            if way.own and off(way.x, way.y) > 2 * own + way.size:
                 way.own = False  # it went away and the object did not: not the object
                 way.born = (2e9, 2e9)
             host = None
@@ -944,7 +957,7 @@ class Strangers:
         mine = not close and self.lurks is None
         for (fx, fy, size), claimed in zip(found, claims):
             if not claimed:
-                self.ways.append(_Way(fx, fy, size, mine and math.hypot(fx - mark[0], fy - mark[1]) <= own))
+                self.ways.append(_Way(fx, fy, size, mine and off(fx, fy) <= own))
 
     def someone(self, mark, far):
         """A thing that moves within `far` of the mark (working px) and did not begin at the object: a stranger, or one
@@ -1115,6 +1128,7 @@ class ObjectTracker:
         self._held_at = (0.0, 0.0)
         self._put = (0.0, 0.0)  # where its motion last put it, taken along with the ground since
         self._blob = self._origin = self._tail = None
+        self._front = 0.0  # the farthest its motion has been from the tail of its way, samples
         self._anew = True
         self.learns = False  # the judge's own pictures are kept up while the wide look is shown the last frames
         self.judges = False  # the judge of motion is at work: the wide look has seen enough around the object (judge())
@@ -1327,6 +1341,7 @@ class ObjectTracker:
                 return
             _, px, py, _, (qy, qx, e, _, _) = mv.first
             self._tail = self._origin = self._blob = (px + qx + e / 2, py + qy + e / 2)
+            self._front = 0.0
             self._anew = False
             self._empty = 0
         if self._changed is None:
@@ -1334,6 +1349,7 @@ class ObjectTracker:
         changed, floor, full = self._changed
         if self._origin is None:  # (not alone: whatever moves is measured from where its look is)
             self._tail = self._blob = (mv.ax + changed.shape[1] / 2, mv.ay + changed.shape[0] / 2)
+            self._front = 0.0
         per = self.k / mv.step  # samples a working pixel
         e = max(2, int(round(self.size * self.scale * per)))
         e = min(e, changed.shape[0] // 4)
@@ -1375,7 +1391,11 @@ class ObjectTracker:
             self._anew = True
             self._held = 0
             return
-        own = mine & (np.hypot(dx, dy) >= math.hypot(bx, by) - per)  # (never back onto where it was)
+        # Never back onto where it was — a working pixel behind the FARTHEST its motion has been, not behind where it
+        # was found last: the place it left differs from the click's picture for good (all of it that is wider than
+        # the part clicked: a car clicked on its roof), and a motion allowed a pixel back every frame walked back
+        # onto that place and stayed, the object gone on (1280, forest, a 4-px car from standing: 11 % held).
+        own = mine & (np.hypot(dx, dy) >= self._front - per)
         if own.any():
             v = m[ys[own], xs[own]]
             i = int(np.argmax(v))
@@ -1394,9 +1414,11 @@ class ObjectTracker:
         if peak is not None:
             self._blob = peak
             far = math.hypot(peak[0] - tx, peak[1] - ty)
+            self._front = max(self._front, far)
             if far > 3 * reach:  # (its way is long: what comes near its old part is a stranger again)
                 f = (far - 3 * reach) / far
                 self._tail = (tx + f * (peak[0] - tx), ty + f * (peak[1] - ty))
+                self._front = 3 * reach
         ox, oy = self._origin
         away = math.hypot(self._blob[0] - ox, self._blob[1] - oy) >= max(MOVED_MIN, MOVED_SIZE * self.size) * per
         stays = away and peak is not None and gone >= BORN_GONE and not self.left and mv.still_there() >= BORN_STAYS
