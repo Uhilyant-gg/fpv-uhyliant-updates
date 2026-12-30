@@ -204,3 +204,25 @@ def test_the_same_passer_a_little_quicker_is_held():
 
     row = passers.track((3, 3, 4, 60.0, 1.2, 0.0, 5, 0, 0))
     assert row["judge"]["held"], row
+
+
+# «It stood at the click and then drove off» (stood.py; the review of PR #987). The class itself shows on real
+# grounds only (stood.py --stills …: the bench's, not the tests'); the made-up grounds guard what they can.
+def test_the_stood_grid_keeps_the_54_scenes_the_class_was_found_on():
+    from target_bench import stood
+
+    grid = list(stood.cases(("fox", "forest", "city")))
+    found = [case for case in grid if stood.first(case)]
+    assert len(grid) == 162 and len(set(grid)) == 162 and len(found) == 54
+    assert {case[3] for case in found} == {0.08, 0.2, 0.5} and {case[2] for case in found} == {2, 4, 6}
+    for scene in ((1280, "city", 4, 0.5, 0.5, "hover"), (640, "forest", 6, 0.5, 0.5, "hover")):
+        assert scene in found  # (two of the three the mark stayed behind in)
+    assert (1280, "forest", 4, 0.5, 0.5, "hover") in found  # (the one worse than with no judge of motion)
+
+
+def test_a_vehicle_that_stood_at_the_click_and_drove_off_is_followed():
+    from target_bench import stood
+
+    row = stood.track((640, "field", 4, 0.5, 0.5, "hover"), ("judge", "no judge"))
+    assert row["judge"]["held"] and row["judge"]["hit"] >= 95.0, row
+    assert not stood.worse(row), row

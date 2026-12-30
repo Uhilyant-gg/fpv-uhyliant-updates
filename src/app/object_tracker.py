@@ -47,6 +47,12 @@ place» is proven only by a motion the wide look follows too as a thing going fr
 too slow to be known for a stranger changes the object's place exactly as its leaving would, and what cannot be told
 from a stranger is no proof. THE JUDGE OF MOTION WORKS ONLY WHILE THE WIDE LOOK KNOWS (ObjectTracker.judges): a judge
 that has not seen who came would take a passer's motion for the object's own and give the mark away, silently.
+The pilot often clicks a PART of the object (a car's roof): its measured size is that part's, the object is longer.
+Two things follow, and neither may count against the object. In the wide look the rest of it makes a change BEHIND
+the mark, where the pictures compared both had the object: what is born on the object's own trail (where the mark was
+in those pictures) is the object's doing, not a stranger (Strangers._follow). And where the object stood, its part
+outside the click's place leaves a change against the first picture that never goes away: the motion that left the
+click's place is followed only forward from where it has been (ObjectTracker._front), never back onto that remnant.
 KNOWN WEAKNESSES (numbers: docs/notes/video-target.md). With too few pictures before the click (the video's first
 second, right after a pause or a time jump: the history is then dropped, never guessed) there is NO judge for the
 first 24 frames — the mark goes by the object's look alone, exactly as with the judge off, and a small quick thing
@@ -849,6 +855,12 @@ class Strangers:
             gate = max(FAR_GATE, way.size) if way.missed > FAR_MISS else FAR_GATE
             for i, (fx, fy, _) in enumerate(found):
                 d = math.hypot(fx - x, fy - y)
+                if way.own and way.missed:
+                    # The object's own motion, unseen for some frames (ground of its tone), shows again where the
+                    # OBJECT is by now — the mark has followed it by its look meanwhile —, not only where this way's
+                    # old speed would have brought it: a quick thing is past that gate in a few frames, and its
+                    # motion, born anew beside the mark, would be a stranger sitting on the object.
+                    d = min(d, math.hypot(fx - mark[0], fy - mark[1]))
                 if d <= gate and (way.near is None or d < way.near[0]):
                     way.near = (d, i)
             if way.near is not None:

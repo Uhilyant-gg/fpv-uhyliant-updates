@@ -597,3 +597,38 @@ def test_a_thing_that_grows_as_the_drone_comes_nearer_is_followed():
     assert tracker.moving and not any(lost)
     on_it = [e <= 0.5 * 5.0 * grown(i) + 1.0 for i, e in enumerate(errors)]
     assert all(on_it[30:]), [i for i, on in enumerate(on_it) if not on]
+
+
+# «It stood at the click and then drove off» (the review of PR #987): the pilot clicks a PART of a vehicle (its roof),
+# the object's size is that part's. In the wide look the rest of the vehicle makes a change BEHIND the mark, where the
+# pictures compared (10 and 20 frames back) both had the vehicle. That change was taken for a stranger at the object,
+# the judge stopped carrying the mark and it stayed where the vehicle had stood (1280 px, a 4-px vehicle at 0.5 px a
+# frame: the last second 0 % on it, 100 % now — target_bench/stood.py --stills … --first).
+def _trailed(aside, trail=True, frames=60):
+    """The wide look's ways when, once the object drives, a change follows it 6 px behind (`aside`: 6 px beside it)."""
+    look = ot.Strangers()
+    own = 2.0
+    marks = [(20.0 + 0.5 * i, 40.0) for i in range(frames)]
+    for i, (x, y) in enumerate(marks):
+        other = (x, y + 6.0) if aside else (x - 6.0, y)
+        back = [marks[max(0, i - 10)], marks[max(0, i - 20)]] if trail else []
+        found = [(x, y, 3.0)] + ([(other[0], other[1], 3.0)] if i >= 20 else [])
+        look._follow(found, (x, y), own, (0.0, 0.0, 96), back)
+    return look.ways
+
+
+def test_a_change_trailing_the_object_where_it_just_was_is_its_own_doing():
+    ways = _trailed(aside=False)
+    assert len(ways) == 2 and all(way.own and not way.stranger for way in ways), [(w.own, w.stranger) for w in ways]
+
+
+def test_a_thing_going_beside_the_object_is_still_a_stranger():
+    # (the same 6 px from the mark, but not where the object was: it came from somewhere else)
+    ways = _trailed(aside=True)
+    assert sorted(way.stranger for way in ways) == [False, True], [(w.own, w.stranger) for w in ways]
+
+
+def test_without_the_objects_trail_the_change_behind_it_is_a_stranger():
+    # (what the rule is for: this is how the look read it before)
+    ways = _trailed(aside=False, trail=False)
+    assert any(way.stranger for way in ways)
