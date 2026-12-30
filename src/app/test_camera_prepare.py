@@ -534,7 +534,7 @@ def test_a_group_list_the_camera_has_not_finished_with_is_asked_again():
     )
     answer = {"state": "done", "wireguard": {"state": "ok"}, "keys": "later"}
     step._wg_done(prep, "c1", answer)
-    assert prep._wg_next == {"c1": 1} and not kept, "asked again in 5 minutes, its record still says «later»"
+    assert prep._wg_next == {"c1": 1} and kept[-1]["keysLater"], "asked again in 5 minutes"
     step._wg_done(prep, "c1", dict(answer, keys="same"))
     assert "keysLater" not in kept[-1] and prep._wg_next == {}
 

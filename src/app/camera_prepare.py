@@ -1441,7 +1441,7 @@ class CameraPreparation(QObject):
             calm = not self._pass_due(device_id, prepared) and not self._peers_due(device_id, prepared)
             if calm and not prepared.get("keysLater") and (prepared.get("cloudPass") or {}).get("state") != "other":
                 self._wg_next.pop(device_id, None)  # else tried again in 5 minutes (offline: the cloud later)
-        if prepared != noted:  # all of it at once, and nothing when the look found what is written already
+        if prepared is not noted:  # all of it at once; the same as before is told to nobody (Devices.mark_prepared)
             self._devices.mark_prepared(device_id, prepared)
         self.changed.emit()
         self._soon()

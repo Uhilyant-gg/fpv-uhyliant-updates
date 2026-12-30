@@ -3,6 +3,7 @@ ground, confirmed in the same session; a camera or a group that is not ready kee
 
 import camera_peers
 import camera_prepare
+import pytest
 import station_ssh_key
 import wireguard_hub
 from group_server import wg_node
@@ -392,28 +393,71 @@ def test_a_look_that_left_something_owed_waits_five_minutes():
         assert bool(devices.items[0]['openipcIdentity']['prepared'].get('keysLater')) == (more['keys'] == 'later')
 
 
-def test_a_look_writes_what_it_found_once_and_nothing_when_it_found_the_same():
-    """Every writing makes the whole screen think again: an open flight stood still for it every 5 minutes (2026-12-30)."""
-    prep, devices, _looked = _at_home()
-    marked = []
-    devices.mark_prepared = lambda device_id, value: (
-        marked.append(dict(value)),
-        devices.items[0].update(openipcIdentity={'prepared': dict(value)}),
-    )
-    found = {
-        'state': 'done',
-        'keys': 'no-group',
-        'peers': {'state': 'no-hub'},
-        'cloudPass': {'state': 'ok', 'hash': 'h', 'cloud': False},
-        'wireguard': {'state': 'ok', 'sig': 'sig'},
-    }
-    prep._wg_done('c1', found)
-    assert len(marked) == 1, 'the list, the pass and the tunnel together'
-    assert all(marked[0][k] == found[k] for k in ('peers', 'cloudPass', 'wireguard'))
-    prep._wg_done('c1', found)
-    assert len(marked) == 1, 'the same again: nothing is written'
-    prep._wg_done('c1', dict(found, cloudPass=dict(found['cloudPass'], cloud=True)))
-    assert len(marked) == 2 and marked[1]['cloudPass']['cloud'] is True
+def _real_devices(tmp_path, monkeypatch, prepared):
+    import devices as devices_module
+    from devices_routeaware import Devices
+
+    monkeypatch.setattr(devices_module, 'DATA', tmp_path)
+    monkeypatch.setattr(devices_module, 'DB', tmp_path / 'station.db')
+    devices = Devices()
+    did = devices.addDevice('Camera', 'Camera', '192.168.1.41', 80, 'Network', '')
+    devices.mark_prepared(did, prepared)
+    told = []
+    devices.changed.connect(lambda: told.append('changed'))
+    devices.streamsChanged.connect(lambda: told.append('streams'))
+    return devices, did, told
+
+
+def _record(devices, did):
+    return next(x for x in devices.items if x['id'] == did)['openipcIdentity']['prepared']
+
+
+@pytest.mark.parametrize('state', ['hub', 'same', 'no-hub'])
+def test_looks_that_find_the_same_tell_the_screen_nothing(tmp_path, monkeypatch, state):
+    """The whole screen thinks again when a camera's record is told: an open flight stood still for it every 5 minutes
+    (2026-12-30). With the station's own tunnel each answer also says when it was looked at."""
+    prep, _fake, _looked = _at_home()
+    tunnel = state != 'no-hub'
+    if tunnel:
+        prep._peers_work = lambda *_: {'state': state}
+    else:
+        prep._wireguard = None
+    devices, did, told = _real_devices(tmp_path, monkeypatch, {'v': 3, 'ours': True})
+    prep._devices = devices
+    clock = [1_800_000_000]
+    monkeypatch.setattr(camera_prepare.time, 'time', lambda: clock[0])
+
+    def look():
+        peers = prep._peers_step(None, did)
+        cloud = {'state': 'ok', 'hash': 'h', 'cloud': False}
+        prep._wg_done(did, {'state': 'done', 'keys': 'no-group', 'peers': peers, 'cloudPass': cloud})
+
+    look()
+    assert told == ['changed', 'streams'], 'the list and the pass together'
+    assert ('at' in _record(devices, did)['peers']) == tunnel
+    told.clear()
+    for _ in range(3):
+        clock[0] += 300
+        look()
+        assert _record(devices, did)['peers'].get('at', clock[0]) == clock[0], 'when it was looked at is kept'
+    assert told == []
+    kept = _record(devices, did)
+    devices._load()
+    assert _record(devices, did) == kept, 'and written down'
+
+
+def test_the_same_answer_still_brings_a_camera_home_with_its_stream(tmp_path, monkeypatch):
+    record = {'v': 3, 'ours': True, 'cloudPass': {'state': 'ok', 'hash': 'h', 'cloud': False}}
+    prep, _fake, _looked = _at_home()
+    devices, did, _told = _real_devices(tmp_path, monkeypatch, record)
+    prep._devices = devices
+    devices.set_onboarding(did, 'adding')
+    with devices._connect() as d:
+        d.execute('DELETE FROM streams')
+    prep._wg_done(did, {'state': 'done', 'cloudPass': record['cloudPass']})
+    item = next(x for x in devices.items if x['id'] == did)
+    assert item['onboardingState'] == 'ready'
+    assert [s['device_id'] for s in devices.streams] == [did]
 
 
 def test_a_busy_camera_s_pass_is_not_written_down_as_an_answer():
