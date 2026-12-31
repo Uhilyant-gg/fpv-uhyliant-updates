@@ -1532,6 +1532,34 @@ def test_an_opened_flight_whose_answers_were_lost_is_this_stations_all_the_same(
     assert b.controlRole == "pilot" and b.enabled and b._former is None
 
 
+def test_an_old_answer_under_the_former_key_makes_nobody_the_pilot(tmp_path):
+    """Fifth review of 1070: a status recorded while this station was the pilot, played back after it joined anew."""
+    world, (a, *_), (b, _sb, link_b) = pilot_and_reader(tmp_path)
+    home(a)
+    b._open_at = -1e9
+    b._ask_status()
+    recorded = [x for x in link_b.answers if ca.parse_status(x, b._wire())["slots"]["pilot"]["id"] == b._me()]
+    turn(b)
+    turn(b)
+    recorded += [x for x in link_b.answers]
+    assert b.controlRole == "pilot" and recorded
+    a._devices.activeId = "cam"  # A opens the flight too: a reader, then handed the drone
+    turn(a)
+    a._ready_to_steer = lambda kind=None: ""
+    b.offerTo(a._me())
+    turn(a)
+    a.acceptOffer()
+    turn(a)
+    turn(b)
+    assert world.agent.pilot == a._me() and b.controlRole == "reader"
+    silent_and_joined_again(b)
+    link_b.answers[:] = recorded
+    b._read_answers()
+    assert b.controlRole == "reader" and not b.enabled and not b._status
+    turn(b)
+    assert b.controlRole == "reader" and b._status, "its new key is answered as ever"
+
+
 def test_a_reader_joined_anew_goes_on_with_its_new_key(tmp_path):
     _world, (a, *_), (b, _sb, _link) = pilot_and_reader(tmp_path)
     before = b._key

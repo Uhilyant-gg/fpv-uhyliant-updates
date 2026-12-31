@@ -123,7 +123,11 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   A reader that joins anew after a silence asks with its former key too (`_former_ask`): the agent may have made it the
   pilot, and takes no other key for its pilot. LIMITS: a station before 2.1.54 never says «my flight is open», so while it flies
   on the image's agent without the controls through it (the drone's own radio) its video is not put back, and in the first
-  120 s its change of path does not move the video; arm state not known with a controller there (CRSF only) = no opening over a pilot at home, today's
+  120 s its change of path does not move the video;
+  a station whose program restarts before it heard that it became the pilot gets no answer until another station gets the
+  drone or the camera restarts (the former key is not kept on disk); a pilot who opened the flight but did not prepare the
+  camera waits ~20 s for its controls after a camera restart in the air, as after any handover (the image's agent knows
+  only the key of who prepared it); arm state not known with a controller there (CRSF only) = no opening over a pilot at home, today's
   rules; «Адреса станції» (port 0) is not put back by the agent; an agent before 2.1.54 knows none of it.
   A restart that the group or the cloud asks for says why on the screen, any page, 4 s before (`main.RESTART_WHY`, `RestartNotice.qml`).
   Thermal and sound do not reach a reader either (the notice says all three). The camera-features questions over SSH every

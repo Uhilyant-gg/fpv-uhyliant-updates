@@ -2668,13 +2668,16 @@ class CameraAgent(QObject):
 
     def _former_status(self, data):
         """The answer to _former_ask that names this station the pilot: its key is in use again. Any other answer is
-        the last one before the agent reads the new key: that one goes on."""
+        the last one before the agent reads the new key: that one goes on. Only an answer to a question asked since: an
+        old one, recorded, may be from the time when this station was the pilot."""
         former = self._former
         if not former or not self._reader or self._status or former["device"] != self._device:
             return None
         wire = former["start"][2] if former["start"] and former["start"][0] == former["key"] else former["key"]
         status = parse_status(data, wire)
-        if status is None or ((status.get("slots") or {}).get("pilot") or {}).get("id") != self._me():
+        if status is None or not former["from"] < status["seq"] <= former["seq"]:
+            return None
+        if ((status.get("slots") or {}).get("pilot") or {}).get("id") != self._me():
             return None
         self._former = None
         self._new_key(former["key"], former["seq"])
@@ -4217,6 +4220,7 @@ class CameraAgent(QObject):
                 "key": self._key,
                 "start": self._start,
                 "seq": self._seq,
+                "from": self._seq,
                 "control": self._enabled and self._live,
                 "epoch": (self._joined_epoch, self._joined_mono),
             }
