@@ -278,9 +278,11 @@ def test_a_held_arm_switch_is_said_before_the_failsafe(tmp_path):
     agent, _, telemetry = ground(tmp_path, ff.UNKNOWN)
     agent._ask_status()
     assert agent.enabled
-    agent.arm_hold = SimpleNamespace(stuck=True)
+    agent.arm_hold = SimpleNamespace(stuck=True, only_prearm=False)
     for verdict in (ff.UNKNOWN, ff.MSP_OVERRIDE):
         telemetry.telemetry["fcFailsafe"] = verdict
-        assert agent.controlOff["key"] == "held"
+        assert agent.controlOff["key"] == "held" and "PREARM" not in agent.controlOff["text"]
+    agent.arm_hold.only_prearm = True
+    assert agent.controlOff["key"] == "held" and "PREARM" in agent.controlOff["todo"]
     agent.arm_hold.stuck = False
     assert agent.controlOff["key"] == "failsafe-msp-override"
