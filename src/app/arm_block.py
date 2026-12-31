@@ -24,6 +24,8 @@ from preflight_check import problems as _preflight_problems
 ARM_LOW = 1000  # where a held switch goes when that is outside its arming range (the usual case)
 EVERY_MS = 500
 RESTARTING = "камера перезапускається"
+ARRIVING = "відео ще відкривається"  # a station that has just taken the drone over: no frame yet
+ELSEWHERE = "йде станції, що керує"
 # ArduPilot's rudder arming (ARMING_RUDDER ≥ 1) needs the yaw stick over 4000 of 4500 (≈1945 µs on 1000…2000 with its
 # dead zone) for 2 s. While «Заборона арму» holds a drone KNOWN disarmed, the yaw goes out no further than this: 60 % of
 # its travel, far from the gesture whatever the radio's end points; a disarmed drone does nothing with its yaw.
@@ -71,13 +73,20 @@ def hold_value(ranges) -> int | None:
 
 
 def checklist(
-    problems, prepare_block=None, video_lost=False, telemetry=None, camera_temp=None, gps=None, restarting=False
+    problems,
+    prepare_block=None,
+    video_lost=False,
+    telemetry=None,
+    camera_temp=None,
+    gps=None,
+    restarting=False,
+    video_wait="",
 ) -> list[dict]:
     """«Готовність до зльоту» (owner 2026-12-10, point 5): video, control, the flight controller, the battery, GPS and
     the camera's temperature, each {key, label, level, text}; level "ok" / "warn" / "bad" / "unknown". The SAME facts as
     ``critical`` (one truth): an item is "bad" exactly when ``critical`` names a reason (test_hardware_overview), so the
     ticks never disagree with «ARM заборонено»; the one exception is the camera the station itself restarts (grey: it is
-    back by itself). The rest is only amber or grey, never blocking."""
+    back by itself) and a new pilot's first picture. The rest is only amber or grey, never blocking."""
     problems = [dict(p or {}) for p in problems or []]
     block = dict(prepare_block or {})
     t = dict(telemetry or {})
@@ -92,6 +101,8 @@ def checklist(
         items.append(("video", "Відео", "unknown", RESTARTING))
     elif video_lost:
         items.append(("video", "Відео", "bad", "відео втрачено"))
+    elif video_wait:
+        items.append(("video", "Відео", "unknown", ELSEWHERE if video_wait == "elsewhere" else ARRIVING))
     else:
         items.append(("video", "Відео", "ok", "є"))
     link = next(
@@ -167,11 +178,11 @@ def with_starlink(problems, starlink) -> list[dict]:
     return out + _preflight_problems({}, {}, dict(starlink or {}))
 
 
-def critical_zone(problems, prepare_block=None, video_lost=False, restarting=False) -> tuple[str, str]:
+def critical_zone(problems, prepare_block=None, video_lost=False, restarting=False, video_wait="") -> tuple[str, str]:
     """(the first critical reason, its zone): zone "starlink" when ONLY the dish's update ban blocks (the flight bar then
     leaves «Зв’язок» and «Обладнання» as they are: the ban is told in the message line and the «Starlink» window),
     "restart" when the video is gone because the station itself restarts the camera (``restarting``: held as before, but
-    told calmly, bench 2.1.44), else "other"; ("", "") when nothing blocks. The dish's reason comes last, any other one is named first."""
+    told calmly, bench 2.1.44), "arriving" while a new pilot waits for the first picture, else "other"; ("", "") when nothing blocks. The dish's reason comes last, any other one is named first."""
     dish = ""
     for p in problems or []:
         if (p or {}).get("level") == "problem":
@@ -185,6 +196,8 @@ def critical_zone(problems, prepare_block=None, video_lost=False, restarting=Fal
         return "камера: " + str(block.get("text") or "ще не готова"), "other"
     if video_lost:
         return (RESTARTING, "restart") if restarting else ("відео втрачено", "other")
+    if video_wait == "arriving":
+        return ARRIVING, "arriving"
     return (dish, "starlink") if dish else ("", "")
 
 
@@ -206,6 +219,7 @@ class ArmBlock(QObject):
         gps=lambda: (False, "", ""),
         starlink=None,
         restarting=lambda: False,
+        video_wait=lambda: "",
     ):
         super().__init__()
         self._starlink = starlink  # the drone dish's update ban (starlink_runtime.safety); None: only the preflight's
@@ -213,6 +227,8 @@ class ArmBlock(QObject):
         self._telemetry, self._camera_temp = telemetry, camera_temp
         self._gps = gps
         self._restarting = restarting  # the station itself restarts the flown camera (camera_journal)
+        self._video_wait = video_wait  # link_monitor.video_wait: "elsewhere" / "arriving" / ""
+        self._wait = ""
         self._active = False
         self._reason = ""
         self._zone = ""
@@ -227,7 +243,8 @@ class ArmBlock(QObject):
 
     @Property(str, notify=changed)
     def zone(self):
-        """ "starlink": only the dish's update ban blocks; "restart": the camera the station restarts; "other":
+        """ "starlink": only the dish's update ban blocks; "restart": the camera the station restarts;
+        "arriving": a new pilot's first picture; "other":
         anything else; "" when nothing blocks."""
         return self._zone
 
@@ -249,19 +266,28 @@ class ArmBlock(QObject):
     def current(self) -> str:
         return self._reason
 
+    def hold_reason(self) -> str:
+        """For ArmHold. A station that only looks is told no «ARM заборонено» (it sends nothing), but the hold is ready:
+        from its first frame as the pilot the switch is held until a picture came."""
+        return self._reason or (ELSEWHERE if self._wait else "")
+
     @Slot()
     def update(self):
-        reason, zone, items = "", "", []
+        reason, zone, items, wait = "", "", [], ""
         if self._active:
             try:
                 problems, block, lost = self._problems(), self._prepare_block(), bool(self._video_lost())
                 if self._starlink is not None:
                     problems = with_starlink(problems, self._starlink())
                 restart = lost and bool(self._restarting())
-                reason, zone = critical_zone(problems, block, lost, restart)
-                items = checklist(problems, block, lost, self._telemetry(), self._camera_temp(), self._gps(), restart)
+                wait = self._video_wait()
+                reason, zone = critical_zone(problems, block, lost, restart, wait)
+                items = checklist(
+                    problems, block, lost, self._telemetry(), self._camera_temp(), self._gps(), restart, wait
+                )
             except Exception:  # noqa: BLE001 - nothing known = nothing blocked
-                reason, zone, items = "", "", []
+                reason, zone, items, wait = "", "", [], ""
+        self._wait = wait
         if reason != self._reason or zone != self._zone or items != self._checklist:
             self._reason, self._zone, self._checklist = reason, zone, items
             self.changed.emit()

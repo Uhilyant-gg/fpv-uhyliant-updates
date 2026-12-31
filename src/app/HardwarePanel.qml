@@ -89,6 +89,10 @@ Item {
   if (root.armByRestart || (root.armReason === "" && check.level === "busy"))
    return {level: "busy", text: "Камера перезапускається",
            hint: "Відео й дані польотника повернуться самі, приблизно за хвилину. " + (root.armHeld ? "Доти станція тримає тумблер ARM вимкненим." : "Доти не вмикайте ARM.")}
+  // This station has just taken the drone over: the first picture is on its way.
+  if (root.armReason !== "" && armBlock.zone === "arriving")
+   return {level: "busy", text: "Відео ще відкривається",
+           hint: root.armHeld ? "Доти станція тримає тумблер ARM вимкненим." : "Доти не вмикайте ARM."}
   if (root.armReason !== "" && !root.armByDishOnly) {
    var act = check.armAction(root.armReason)
    return {level: "problem", text: "Летіти не можна · " + root.armReason,
@@ -161,6 +165,7 @@ Item {
   if (check.setup) return "дрона немає · налаштування екрана"
   if (check.restartShown) return "перезапускається…"
   if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.lost) return "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю"
+  if (check.videoElsewhere) return check.camera.level === "ok" ? "лише перегляд" : check.camera.reason
   var parts = [facts.version || "", fpsNote ? (presetsKnown && videoPresets.fpsBrief ? videoPresets.fpsBrief : fpsNote) : fpsWord(), hasTarget ? "ціль" : ""]
   return parts.filter(function(p) { return p !== "" }).join(" · ")
  }
@@ -173,6 +178,7 @@ Item {
   else if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.frameSize) parts.push(linkMonitor.frameSize)
   if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.fps) parts.push(linkMonitor.fps + " к/с")
   if (d.hasStream) parts.push(num(d.kbps / 1000, 1) + " Мбіт/с")
+  if (check.videoElsewhere) return "йде станції, що керує"
   var how = root.decodeText()
   if (how && parts.length) parts.push(how)
   return parts.length ? parts.join(" · ") : "немає даних"

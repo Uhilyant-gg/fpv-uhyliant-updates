@@ -90,6 +90,7 @@ Item {
   return /^Відео немає/.test(t) ? t : "Проблема: " + root.lowerFirst(t)
  }
  readonly property string verdictLine: {
+  if (headLevel === "ok" && check.videoElsewhere) return "Лише перегляд: відео з камери йде станції, що керує"
   if (headLevel === "ok") return "Відео йде через " + root.throughName + (root.delayNow >= 0 ? " · затримка " + root.delayNow + " мс" : "")
   return root.headParts.length > 1 ? check.cap(root.headParts.slice(1).join(" → ")) : ""
  }

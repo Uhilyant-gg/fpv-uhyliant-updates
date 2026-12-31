@@ -14,6 +14,9 @@ class Monitor:
     def frame_age(self):
         return self.age, True
 
+    def video_expected(self):
+        return True
+
 
 class Doctor:
     details = {"lossPct": 0, "frozenMs": 0}
@@ -103,6 +106,9 @@ def test_what_the_camera_agent_says_about_the_commands():
 
         def control_health(self):
             return self.health
+
+        def reader_watch(self):
+            return {}
 
     agent = Agent()
     got = agent.command_watch()

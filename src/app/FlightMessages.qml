@@ -25,7 +25,7 @@ Item {
     // The flight bar's judgement of the link (link_panel.py): red is only its own two causes (owner 2026-12-23).
     readonly property var panel: typeof linkPanel !== "undefined" && linkPanel !== null ? linkPanel.state : ({})
     readonly property bool judged: panel.line !== undefined
-    readonly property bool linkRed: panel.videoRed === true || panel.controlsRed === true
+    readonly property bool linkRed: panel.videoRed === true || panel.controlsRed === true || panel.cameraRed === true
     // Every alert but the red message's own cause; the data of the controller gone over a live picture are a warning,
     // not a third red.
     readonly property var alertOrder: ({"failsafe": 1, "return-home": 1, "disarmed-air": 1, "disarmed": 1,
