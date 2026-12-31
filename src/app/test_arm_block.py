@@ -189,6 +189,59 @@ def test_handover_compares_the_new_radio_with_the_drone():
     assert "AUX" in ab.handover_why(aux, flying, None, True), "switches unknown: every AUX compared"
 
 
+ANGLE6 = ARM5 + [{"channel": 5, "name": "ANGLE", "kind": "mode", "block": True}]
+# What a controller reads back when nobody gives it channels: Betaflight / INAV start every AUX at 1500 with ARM off,
+# ArduPilot says 0; after a lost link Betaflight keeps the last pilot's switches (ARM up too).
+NOBODY = {
+    "Betaflight / INAV": [1500, 1500, 1500, 885, 1675, 1500, 1500, 1500],
+    "ArduPilot": [0] * 8,
+    "Betaflight after a lost link": [1500, 1500, 1500, 1000, 1900, 1900, 1500, 1500],
+}
+
+
+def test_modes_are_not_compared_on_a_drone_known_disarmed():
+    """Two PCs, 2026-12-31: the pilot's station had no radio, the controller's channel 6 stood at its own 1500, which a
+    two-position switch never meets: the drone could not be handed over on the ground."""
+    for who, flying in NOBODY.items():
+        for mode in (988, 1500, 2012):
+            for take in (False, True):
+                mine = [1500, 1500, 988, 1500, 988, mode, 1500, 1500]
+                assert ab.handover_why(mine, flying, ANGLE6, False, take) == "", (who, mode)
+                up = mine[:4] + [2012] + mine[5:]
+                why = ab.handover_why(up, flying, ANGLE6, False, take)
+                assert "вимкніть його" in why, (who, "ARM up with the motors off: always refused")
+
+
+def test_in_the_air_or_unknown_the_modes_are_compared_as_before():
+    flying = [1500, 1500, 1500, 1500, 1900, 1900, 1500, 1500]
+    other = flying[:5] + [988] + flying[6:]
+    for armed in (True, None):
+        for take in (False, True):
+            why = ab.handover_why(other, flying, ANGLE6, armed, take)
+            assert "«ANGLE» (канал 6): у дрона 1900, у вас 988" in why and "пілот" not in why
+
+
+def test_every_wrong_switch_is_named_at_once():
+    """An offer lives 15 s: no time to learn of the switches one by one."""
+    modes = [{"channel": c, "name": f"M{c}", "kind": "mode", "block": True} for c in (5, 6, 7, 8, 9)]
+    flying = [1500] * 4 + [1900] + [1000] * 5
+    why = ab.handover_why([1500] * 4 + [1900] + [2000] * 5, flying, ARM5 + modes, True)
+    assert "«M5» (канал 6)" in why and "«M7» (канал 8)" in why and "ще 2" in why
+
+
+def test_on_the_ground_an_arm_switch_not_known_yet_is_not_guessed():
+    """Any AUX may be the ARM switch: they are compared until the controller has named it."""
+    flying = [1500] * 8
+    mine = [1500, 1500, 988, 1500, 2012, 1500, 1500, 1500]
+    part = [{"channel": 7, "name": "режими польоту", "kind": "mode", "block": True}]
+    for switches, whole in ((None, False), (None, True), (part, False)):
+        why = ab.handover_why(mine, flying, switches, False, whole=whole)
+        assert "ARM" in why and "канал 5" in why, (switches, whole)
+        assert ab.handover_why(flying, flying, switches, False, whole=whole) == ""
+    assert ab.handover_why(mine, flying, part, False, whole=True) == "", "all switches named, none of them arms"
+    assert ab.handover_why(mine[:4] + [988, 2012, 988, 2012], flying, ARM5, False, whole=False) == "", "ARM is known"
+
+
 def test_the_readiness_list_warns_when_ardupilot_arms_by_the_rudder_stick():
     """Audit 2.1.37: ARMING_RUDDER 1/2 arms with the stick; «Заборона арму» holds only the switch, so it is named."""
     live = {"connected": True, "health": "ok", "fcSwitches": ARM5}

@@ -119,6 +119,16 @@ agent.set(handoverHint=hint)
 pump(0.3)
 assert find("offerMatch").property("visible") and find("offerMatch").property("text") == hint
 assert not find("acceptOffer").property("enabled")
+# The longest hint (an ARM switch not known yet, three switches named) stays inside the window, buttons too.
+import arm_block
+
+radio, drone = [1500] * 4 + [988] * 12, [1500] * 16
+agent.set(handoverHint=arm_block.handover_why(radio, drone, None, False, whole=False))
+pump(0.3)
+button, body = find("acceptOffer"), popup.property("contentItem")
+bottom = button.mapToItem(body, 0, button.height()).y()
+assert find("offerMatch").height() >= find("offerMatch").property("implicitHeight") and bottom <= body.height() + 1, (
+    bottom, body.height())
 shot = os.environ.get("SHOT")
 if shot:
     pump(0.3)
@@ -140,7 +150,7 @@ assert find("controlSilent").property("text") == "мовчить 12 с"
 assert find("takeOverButton").property("visible")
 find("takeOverButton").clicked.emit(); pump(0.4)
 assert find("takeOverText").property("text") == "Станція «ПК А» (Іван) мовчить 12 с. Забрати керування?"
-agent.set(handoverHint="Тумблер «ANGLE» (канал 6) стоїть не так, як у дрона: поставте його як у пілота.")
+agent.set(handoverHint="Тумблери стоять не так, як у дрона: «ANGLE» (канал 6): у дрона 1900, у вас 988. Перемикайте, доки цей напис не зникне.")
 pump(0.2)
 assert find("takeOverMatch").property("visible") and not find("confirmTakeOver").property("enabled")
 agent.set(handoverHint="")
@@ -199,6 +209,8 @@ del w, engine
 
 def test_the_strip_and_its_windows():
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", PYTHONIOENCODING="utf-8")
+    if sys.platform == "win32":
+        env.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")  # else no text has any size there
     result = subprocess.run(
         [sys.executable, "-"],
         input=SCRIPT,

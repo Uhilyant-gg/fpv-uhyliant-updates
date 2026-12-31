@@ -4155,7 +4155,8 @@ class CameraAgent(QObject):
 
     def _ready_to_steer(self, kind=ACCEPT_KIND) -> str:
         """Why this station cannot take the drone now ("" = it can): its radio must give the channels already, and its
-        ARM / mode switches and throttle must be where the drone flies on (arm_block.handover_why, audit 2.1.26 A1)."""
+        ARM / mode switches and throttle must be where the drone flies on (arm_block.handover_why, audit 2.1.26 A1); on
+        a drone known disarmed only ARM must be off."""
         if getattr(self._actions, "via", "") != "script":
             return "Спершу підключіть пульт через наш скрипт (усі канали): без нього дрон піде у failsafe."
         channels = self._channels_now()
@@ -4169,10 +4170,11 @@ class CameraAgent(QObject):
             channels,
             telemetry.get("rcChannels"),
             telemetry.get("fcSwitches"),
-            telemetry.get("armed"),
+            arm_block.armed_now(telemetry.get("armed"), telemetry.get("armedAt"), telemetry.get("rcChannelsAt")),
             take=kind == TAKE_KIND,
             throttle=throttle,
             drone_throttle=arm_block.drone_throttle(telemetry.get("provider"), throttle),
+            whole=telemetry.get("fcSwitchesKnown") is not False,
         )
 
     def _match_look(self):

@@ -947,6 +947,67 @@ def test_the_handover_compares_throttle_with_throttle(tmp_path, order, read):
     assert hint(1400) == "" and "менше" in hint(1000) and "більше" in hint(1600)
 
 
+MODE6 = {"channel": 5, "name": "ANGLE", "kind": "mode", "block": True}
+
+
+@pytest.mark.parametrize("take", [False, True])
+@pytest.mark.parametrize(
+    "provider, idle", [("MSP", [1500, 1500, 1500, 885, 1675, 1500, 1500, 1500]), ("MAVLink", [0] * 8)]
+)
+def test_a_disarmed_drone_whose_pilot_has_no_radio_changes_hands(tmp_path, provider, idle, take):
+    """Two PCs, 2026-12-31: nobody gave channels, so the controller read back its own start values and B's ANGLE switch
+    could match them in no position. An ARM switch left on is refused still."""
+    world, (a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
+    b._telemetry.telemetry = {
+        "armed": False,
+        "rcChannels": idle,
+        "fcSwitches": ARM5 + [MODE6],
+        "fcSwitchesKnown": True,
+        "provider": provider,
+    }
+    if take:
+        world.cut[id(link_a)] = True
+        world.now += 12
+    else:
+        a.offerTo(ca.owner_of(b"b" * 32))
+    go = b.takeOver if take else b.acceptOffer
+
+    def look(arm, mode):
+        b._actions.channels = [1500, 1500, 988, 1500, arm, mode, 1500, 1500]
+        b._ask_status()
+        b._read_answers()
+        return b.handoverHint
+
+    assert "вимкніть його" in look(2012, 988)
+    go()
+    b._read_answers()
+    assert b.controlRole == "reader" and not b.enabled
+    assert look(988, 2012) == "" and look(988, 988) == ""
+    go()
+    b._read_answers()
+    assert b.controlRole == "pilot" and b.enabled
+
+
+def test_an_old_disarmed_is_not_the_ground(tmp_path):
+    """The read-back goes on, the arm state stopped coming: the drone may have taken off since."""
+    world, _a, (b, *_) = pilot_and_reader(tmp_path)
+    telemetry = {
+        "armed": False,
+        "rcChannels": [1500, 1500, 1500, 1400, 1900, 1900],
+        "fcSwitches": ARM5 + [MODE6],
+        "provider": "MSP",
+        "armedAt": 100.0,
+        "rcChannelsAt": 100.5,
+    }
+    b._actions.channels = [1500, 1500, 988, 1500, 988, 988]
+    b._telemetry.telemetry = telemetry
+    assert b._ready_to_steer() == ""
+    b._telemetry.telemetry = {**telemetry, "rcChannelsAt": 102.0}
+    assert "ARM" in b._ready_to_steer()
+    b._actions.channels = [1500, 1500, 1400, 1500, 1900, 988]
+    assert "ANGLE" in b._ready_to_steer()
+
+
 def test_take_is_refused_with_the_arm_switch_off_but_not_for_the_failsafe_throttle(tmp_path):
     world, (a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
     world.cut[id(link_a)] = True
