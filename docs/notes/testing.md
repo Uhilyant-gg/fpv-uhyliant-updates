@@ -842,8 +842,8 @@ The same two PCs, the installed station of PC 1 as the group's server. The drone
 TWO PCS, 2.1.54-rc11, WITHOUT A DRONE (2027-01-01, night; rc11 = main 6be77ec7 (#1070, #1076 in it) + the firmware pin (Uhiles 2.1.54-rc2, as on E3822A, no flashing), run 53041278372, branch never
 merged; sha256 of the exe 7eb2ae52…724f). Only a start and a look: no drone, no flight, no radio.
 - PC 2: 2424 files compared, started on a copy of rc10's data, signed in, no crash. Its real screen: 1536 points of 1920, so the scale is 1.25 as planned (#1064), the home screen is whole.
-- PC 1: the first start failed, «QML root object failed to load»: Windows could not load `qtquickcontrols2basicstyleimplplugin.dll`, «The filename or extension is too long». The folder's fault (a path of over 260
-  characters in the notes folder), not the program's: the same files in `Desktop\FPV-Uhyliant\trial-2.1.54-rc11` start well. Keep a trial in a short folder.
+- PC 1: the first start failed, «QML root object failed to load»: Windows could not load `qtquickcontrols2basicstyleimplplugin.dll`, «The filename or extension is too long». The folder's fault (its path was 252
+  characters long, in the notes folder), not the program's: the same files in `Desktop\FPV-Uhyliant\trial-2.1.54-rc11` start well. Keep a trial in a short folder.
 - PC 1 is to have rc11 too (owner, 2027-01-01). Beside the installed 2.1.53 a trial has no group network, and no MAVLink while the installed one is open (it holds UDP 127.0.0.1:14550). Never «Спробувати ще» or
   «Налаштувати WireGuard» in it. The mixed pair 2.1.53 + 2.1.54 on the real drone is therefore NOT planned: tests and the virtual camera only.
 - Seen on PC 1: «Камера проходить перевірку» on the home screen when the camera is simply not reached, or the group network is missing: the words do not name the real reason. Not repaired.
