@@ -77,6 +77,7 @@ def load(file, **props):
     assert item is not None, [e.toString() for e in component.errors()]
     return component, item
 
+# --- the windows ---
 def find(root, name):
     found = root.findChild(QObject, name)
     assert found is not None, name
@@ -430,10 +431,50 @@ print('ok')
 """
 
 
-def test_cloud_ui():
+# In a process of its own: windows closed earlier in the long script leave dead objects behind.
+SIGN_IN_INSTEAD = (
+    SCRIPT[: SCRIPT.index("# --- the windows ---")]
+    + r"""
+window = QQuickWindow()
+window.resize(900, 800)
+_c, wizard = load('FirstRunWizard.qml', parent=window.contentItem())
+
+def child(name):
+    found = wizard.findChild(QObject, name) or wizard.property('contentItem').findChild(QObject, name)
+    assert found is not None, name
+    return found
+
+# «＋ Додати акаунт» on a station with no account (the first window was closed): signing in is there too, and «Назад»
+# returns to the form. With an account on the station it is not: the cloud's sign-in brings the first one only.
+account.set(personId='')
+wizard.begin(True)
+app.processEvents()
+child('wizardPassword').setProperty('text', 'half typed')
+assert child('wizardSignInInstead').property('visible') is True
+child('wizardSignInInstead').clicked.emit()
+app.processEvents()
+assert wizard.property('page') == 'signin' and child('wizardPassword').property('text') == ''
+form = child('wizardCloudSignIn')
+form.findChild(QObject, 'cloudEmail').setProperty('text', 'pilot@example.com')
+form.findChild(QObject, 'cloudPassword').setProperty('text', 'very secret words')
+calls.clear()
+form.findChild(QObject, 'cloudSubmit').clicked.emit()
+assert calls == [('signIn', 'pilot@example.com', 'very secret words')], calls
+child('wizardBack').clicked.emit()
+app.processEvents()
+assert wizard.property('page') == 'account' and wizard.property('addMode') is True
+account.set(personId='p1')
+app.processEvents()
+assert child('wizardSignInInstead').property('visible') is False
+print('ok')
+"""
+)
+
+
+def run(script):
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     result = subprocess.run(
-        [sys.executable, "-c", SCRIPT],
+        [sys.executable, "-c", script],
         cwd=Path(__file__).resolve().parent,
         env=env,
         capture_output=True,
@@ -442,3 +483,11 @@ def test_cloud_ui():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ok" in result.stdout
+
+
+def test_cloud_ui():
+    run(SCRIPT)
+
+
+def test_signing_in_from_add_account_on_a_station_with_none():
+    run(SIGN_IN_INSTEAD)
