@@ -185,7 +185,10 @@ def test_handover_compares_the_new_radio_with_the_drone():
     assert ab.handover_why(ground[:4] + [2000], None, ARM5, False).startswith("Тумблер ARM"), "would arm on the ground"
     assert ab.handover_why(ground, None, ARM5, False) == ""
     for up in (988, 2012):
-        assert "Зачекайте" in ab.handover_why(ground[:4] + [up], None, None, False), "ARM not known, nothing read: wait"
+        why = ab.handover_why(ground[:4] + [up], None, None, False, whole=False)
+        assert "Зачекайте" in why, "ARM not known yet, nothing read: wait"
+    assert ab.handover_why(ground[:4] + [988], None, None, False) == "", "never named, never read: every AUX low"
+    assert "каналів: 5." in ab.handover_why(ground[:4] + [2012], None, None, False), "it may be ARM"
     aux = flying[:6] + [1900] + flying[7:]
     assert "AUX" in ab.handover_why(aux, flying, None, True), "switches unknown: every AUX compared"
 

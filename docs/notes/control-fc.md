@@ -197,7 +197,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     when the pilot gives no channels»: the reader cannot see that. A «disarmed» > 1.5 s older than the channels = not known. Read-back
     and arm state disagree on ARM = wait for an arm state 1.1 s newer (`_arm_unsettled`, INAV stops the motors up to 1 s after the switch: the pilot may be arming or disarming this moment). ARM switch
     not named yet (`fcSwitchesKnown`, ArduPilot: up to a minute on a reader) or never (MODE_RANGES refused, PX4): every AUX not named is compared,
-    nothing read back = wait (a PX4 with no receiver: for ever, so far). Motors ON or not known: the hint never says «switch ARM off»,
+    nothing read back = wait; never named AND never read back (a PX4 with no receiver) = every AUX must be low (< 1200). Motors ON or not known: the hint never says «switch ARM off»,
     whatever the read-back shows (failsafe may show ARM low). TAKE-OVER: the pilot silent, nobody asked a Betaflight / INAV, its state was gone (3 s arm, 8 s channels) before
     the 10 s: «Забрати» was always refused. Now a reader asks itself after 3.5 s (`_may_ask`), the agent takes its read-only questions after
     TAKEOVER_MS / 3: needs the new agent on the camera, an older one drops them. In the air nothing else

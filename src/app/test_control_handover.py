@@ -1068,6 +1068,34 @@ def test_an_ardupilot_whose_switches_are_not_read_yet_says_wait(tmp_path):
         assert words in b._ready_to_steer()
 
 
+def test_a_drone_that_names_nothing_and_reads_nothing_back_is_taken_with_every_switch_low(tmp_path):
+    """Only «disarmed» is known (a PX4 with no receiver; tools/virtual_camera/e2e.py plays it): «wait» would be for ever."""
+    _world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    b._telemetry.telemetry = {"armed": False}
+    b._actions.channels = [1500, 1500, 1000, 1500, 1000, 1900, 1000, 1500]
+    a.offerTo(ca.owner_of(b"b" * 32))
+    b._ask_status()
+    b._read_answers()
+    assert "каналів: 6, 8." in b.handoverHint
+    b.acceptOffer()
+    b._read_answers()
+    assert b.controlRole == "reader", "a raised switch may be ARM"
+    b._actions.channels = [1500, 1500, 1000, 1500, 1000, 1000, 1000, 1000]
+    for still_read in (
+        {"fcSwitchesKnown": False},  # ArduPilot, Betaflight: its switches come yet
+        {"provider": "MSP", "fcSwitchesKnown": True},  # refused to name them, its channels come yet
+    ):
+        b._telemetry.telemetry = {"armed": False, **still_read}
+        assert "Зачекайте" in b._ready_to_steer()
+    for state in (None, True):
+        b._telemetry.telemetry = {"armed": state}
+        assert "наосліп" in b._ready_to_steer(), "in the air or not known: never without the channels"
+    b._telemetry.telemetry = {"armed": False}
+    b.acceptOffer()
+    b._read_answers()
+    assert b.controlRole == "pilot"
+
+
 def test_a_drone_that_may_have_disarmed_this_moment_is_not_the_air(tmp_path):
     """A landed and switched ARM off; B's ARM is up, as the hint told it in the air: taking the drone now would arm it."""
     _world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
