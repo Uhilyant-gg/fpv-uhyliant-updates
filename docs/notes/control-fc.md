@@ -205,9 +205,10 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
     | Controller, how ARM is known | Motors | What this station saw | Answer |
     |---|---|---|---|
-    | any, ARM named | off (≤ 1.5 s older than the channels) | - | ARM low: yes, modes not compared. ARM up: no |
+    | any, ARM named | off (≤ 1.5 s older than the channels) | - | ARM (PREARM too) low: yes, modes not compared. ARM up: no |
     | ArduPilot, all 16 RCn_OPTION read, none is ARM | off | - | yes (the stick arms it) |
-    | ArduPilot, options still coming | off | - | raised AUX not named = as the drone's, else no |
+    | ArduPilot, options still coming | off | - | raised AUX not named = as the drone's, else no (none came yet: every AUX) |
+    | ArduPilot, any other RCn_OPTION on a switch | off | - | low, or in the drone's place; `ARDU_ENGINE` (ICE, turbine, generator) that the drone shows raised: only in its place |
     | Betaflight / INAV, the list has no ARM switch, or Betaflight's ARM may also follow a linked mode | off | - | every AUX but the ARM switch as the drone's |
     | list refused, PX4 | off | channels shown | every AUX as the drone's; no channels = no |
     | ARM named | on | ARM read up | ARM up, modes and throttle as the drone's |
@@ -216,11 +217,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     | ArduPilot | on, ARM read low | «disarmed» → «armed» with ARM low all the time, no gap > 2.5 s (`rcSinceArmed`) | armed by the stick: ARM low, the rest as the drone's; ARM up: no |
     | ArduPilot | on, ARM read low or 0 | anything else: joined later, a gap, old channels, ARM was up | no to both, and never «switch ARM off» |
     | any | not known | ARM read low | no, «Зачекайте» |
+    | any | not known, the last word was «off» | - | ARM up: no, «Зачекайте» |
+    | any | not known, no word yet | ARM read up | as with the motors on |
 
-    The last but one row is stricter than main (it asked for ARM up): a low value may be the receiver's failsafe (ARM low = motors stop
+    Other functions act without ARM (ICE starter, turtle arms by the throttle, parachute, relay) and the new radio's first frame flips them.
+    ArduPilot's «no to both» is stricter than main (it asked for ARM up): a low value may be the receiver's failsafe (ARM low = motors stop
     in the air) or option 165's emergency stop, where ARM up STARTS motors. Betaflight's linked ARM is an empty slot of MSP_MODE_RANGES with
     id 0, the same bytes as an unused slot; `msp_arm_named` takes one standing before a used slot for a link.
-    OPEN: a link in the very last slot (CLI) beside an ARM switch looks unused (MSP_MODE_RANGES_EXTRA, 238, is not read); an
+    OPEN: turtle as one of FLTMODEn (not read, the mode switch is not compared on the ground; its motors need the throttle raised); a function
+    whose LOW acts (gripper release) still fires at the handover; a link in the very last slot (CLI) beside an ARM switch looks unused (MSP_MODE_RANGES_EXTRA, 238, is not read); an
     ArduPilot without a receiver sends chancount 0 = `[]`, with the motors on it can be neither accepted nor taken (as on main); INAV fixed
     wing with MOTORSTOP and `fixed_wing_auto_arm` arms by the throttle, not compared on the ground; an ArduPilot that never answers
     all RCn_OPTION and shows no channels is told «Зачекайте» for ever; a reversed ArduPilot ARM switch (RCn_REVERSED + RC_OPTIONS
@@ -230,8 +235,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     whatever the read-back shows (failsafe may show ARM low). TAKE-OVER: the pilot silent, nobody asked a Betaflight / INAV, its state was gone (3 s arm, 8 s channels) before
     the 10 s: «Забрати» was always refused. Now a reader asks itself after 3.5 s (`_may_ask`), the agent takes its read-only questions after
     TAKEOVER_MS / 3: needs the new agent on the camera, an older one drops them. In the air nothing else
-    changed but the words: up to 3 switches at once with both values. ArduPilot: a switch that does something on the ground too (relay,
-    gripper) takes the new radio's position at the handover.
+    changed but the words: up to 3 switches at once with both values.
   * F3, «ЗАБОРОНА АРМУ» starts no hold after a frame that may have armed the drone until a «disarmed» ≥ 2 s newer
     (`_still_disarmed`, telemetry `armedAt`; `test_arm_hold_start.py`).
   * F4 + F5 + F9 + F11, «MAY THIS CAMERA BE TOUCHED?» = `camera_touch.CameraTouch` (own arm state, the group's flights, the notes

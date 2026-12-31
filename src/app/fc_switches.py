@@ -181,6 +181,8 @@ def msp_arm_named(payload: bytes, variant: str) -> bool:
     return not any(box == 0 and start >= end for box, _aux, start, end in slots[: used[-1]])
 
 
+# Switches that run an engine of their own, ARM or not: generator, Loweheiser starter, turbine start, ICE start / stop.
+ARDU_ENGINE = {85, 111, 161, 179}
 ARDU_ARM_US = (1200, 2201)  # ArduPilot's switch is «low» below 1200 µs: the rest may arm
 
 
@@ -207,6 +209,8 @@ def _finish(found: dict[int, dict]) -> list[dict]:
         }
         if entry["kind"] == "arm":
             item["armUs"] = sorted(entry["arm_us"])
+        if "ground" in entry:
+            item["ground"] = entry["ground"]
         out.append(item)
     return out
 
@@ -232,7 +236,7 @@ def msp_switches(ranges, variant: str) -> list[dict]:
 def ardupilot_switches(params: dict) -> list[dict] | None:
     """ArduPilot: FLTMODE_CH and RCn_OPTION as seen. None while neither was seen."""
     found: dict[int, dict] = {}
-    seen = False
+    seen = False  # "ground": a function that may act with the motors off too (arm_block._ground_switch)
     mode_ch = params.get("FLTMODE_CH")
     if mode_ch is not None:
         seen = True
@@ -250,6 +254,8 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
         name = ARDU_NAMES.get(option, f"функція {option}")
         arm = option in ARDU_ARM
         _merge(found, n - 1, name, "arm" if arm else "mode", ARDU_ARM_US if arm else None)
+        if not arm:
+            found[n - 1]["ground"] = "engine" if option in ARDU_ENGINE else "option"
     return _finish(found) if seen else None
 
 

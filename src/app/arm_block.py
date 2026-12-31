@@ -467,6 +467,28 @@ def _unnamed_arm(mine, flying, switches, whole, take) -> str:
     )
 
 
+def _place(value) -> int:
+    """An ArduPilot switch: 0 low, 1 middle, 2 high; -1 = no such channel (RC_Channel::read_3pos_switch)."""
+    return -1 if value < REAL_US else 0 if value < ARDU_ARM_US[0] else 1 if value <= 1800 else 2
+
+
+def _ground_switch(mine, flying, switches) -> str:
+    """ArduPilot, motors off: a function on a switch may act without ARM (ICE start, turtle, parachute, relay), and the new
+    radio's first frame flips it. So a raised one must stand as the drone's; low = off, every switch has it, so it may always
+    be low, but for an engine's own switch the drone shows raised: low would stop that engine."""
+    for item in switches or []:
+        ch, ground = int(item.get("channel", -1)), item.get("ground")
+        if not ground or item.get("kind") == "arm" or not 0 <= ch < len(mine):
+            continue
+        new, old = _place(mine[ch]), _place(flying[ch]) if ch < len(flying or []) else -1
+        name = f"Тумблер «{item.get('name')}» (канал {ch + 1})"
+        if ground == "engine" and old > 0 and new != old:
+            return f"{name} може запустити або зупинити двигун: поставте його, як у дрона ({flying[ch]:.0f}, у вас {mine[ch]:.0f})."
+        if new > 0 and new != old:
+            return f"{name} спрацює, щойно ви візьмете дрон: вимкніть його (менше {ARDU_ARM_US[0]}, у вас {mine[ch]:.0f})."
+    return ""
+
+
 def _low_since_armed(since, targets) -> bool:
     """This station saw the motors start and all the ``targets`` (ARM switches) low from before that until now."""
     low, high = (list((since or {}).get(k) or []) for k in ("low", "high"))
@@ -547,7 +569,10 @@ def handover_why(
         if should and not on:
             return ARM_IS_OFF.format(ch + 1)
     if not maybe_flying:
-        return "" if arm_named else _unnamed_arm(mine, flying, switches, whole, take)
+        why = _ground_switch(mine, flying, switches)
+        if why or arm_named:
+            return why
+        return _unnamed_arm(mine, flying, switches, whole, take)
     aux = [(ch, "AUX") for ch in range(4, min(len(mine), len(flying)))]
     if whole and switches and not arm_named:
         # ARM may follow any mode, also one that is no flight mode: every AUX but the ARM switch looked at above.

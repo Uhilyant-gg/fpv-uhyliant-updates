@@ -734,6 +734,7 @@ class CameraAgent(QObject):
         if device == self._seen_active:
             return
         self._seen_active = device
+        self._arm_apart_at = None  # another drone's switch and arm state
         if device != self._device:
             self._leave_control()  # at once, not at the next status request
         elif device:
@@ -4284,14 +4285,18 @@ class CameraAgent(QObject):
         telemetry = getattr(self._telemetry, "telemetry", None) or {}
         if self._arm_unsettled(telemetry):
             return "Станція перевіряє, чи працюють мотори. Зачекайте секунду."
+        armed, switches = telemetry.get("armed"), telemetry.get("fcSwitches")
+        now = arm_block.armed_now(armed, telemetry.get("armedAt"), telemetry.get("rcChannelsAt"))
+        if armed is False and now is None and arm_block.arm_on(channels, arm_block.main_entries(switches)):
+            return "Немає свіжих даних польотника: не видно, чи увімкнені мотори. Зачекайте даних."  # a lost heartbeat
         learned = getattr(self._actions, "throttleChannel", None)
         throttle = learned() if callable(learned) else None
         throttle = arm_block.THROTTLE if throttle is None else throttle
         return arm_block.handover_why(
             channels,
             telemetry.get("rcChannels"),
-            telemetry.get("fcSwitches"),
-            arm_block.armed_now(telemetry.get("armed"), telemetry.get("armedAt"), telemetry.get("rcChannelsAt")),
+            switches,
+            now,
             take=kind == TAKE_KIND,
             throttle=throttle,
             drone_throttle=arm_block.drone_throttle(telemetry.get("provider"), throttle),

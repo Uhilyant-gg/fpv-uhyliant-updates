@@ -1026,7 +1026,7 @@ def test_an_old_disarmed_is_not_the_ground(tmp_path):
     b._telemetry.telemetry = {**telemetry, "rcChannelsAt": 102.0}
     assert "ARM" in b._ready_to_steer()
     b._actions.channels = [1500, 1500, 1400, 1500, 1900, 988]
-    assert "ANGLE" in b._ready_to_steer()
+    assert "Зачекайте" in b._ready_to_steer(), "the last word was «off»: a raised ARM waits for a new one"
 
 
 def test_a_drone_that_may_have_armed_this_moment_is_not_the_ground(tmp_path):

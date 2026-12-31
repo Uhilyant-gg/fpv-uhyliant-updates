@@ -130,7 +130,7 @@ OFF, ON = "motors off", "motors on"
 NEITHER = "не бачила"
 
 
-def mavlink(story, clock, options=16, arm=5, autopilot=3):
+def mavlink(story, clock, options=16, arm=5, autopilot=3, more=None):
     """``story``: (seconds after the one before, OFF / ON = a heartbeat, a list = the AUX channels, None = only time)."""
     worker, sender, reader = MavlinkWorker("udpin:127.0.0.1:0", 115200), mav.MAVLink(None, 1, 1), mav.MAVLink(None)
 
@@ -143,7 +143,7 @@ def mavlink(story, clock, options=16, arm=5, autopilot=3):
 
     def names():
         for n in range(1, options + 1):
-            feed(sender.param_value_encode(b"RC%d_OPTION" % n, 153.0 if n == arm else 0.0, 9, 1, 1))
+            feed(sender.param_value_encode(b"RC%d_OPTION" % n, float({arm: 153, **(more or {})}.get(n, 0)), 9, 1, 1))
         if options == 16:
             feed(sender.param_value_encode(b"FLTMODE_CH", 6.0, 9, 1, 1))
 
@@ -187,6 +187,8 @@ MAV_ROWS = [
     ("air, the channels are old", [*BY_STICK, (1, ON), (1, ON), (0.6, ON)], {}, NEITHER, NEITHER),
     ("air, no channels since the start", BY_STICK[:4], {}, NEITHER, NEITHER),
     ("another drone, its own start not seen", [*BY_STICK, (0.1, "other drone"), *BY_STICK[3:]], {}, NEITHER, NEITHER),
+    ("not known, ARM read up", [(1, OFF), (0.2, A_UP), (1.6, A_UP)], {}, "увімкніть", "Зачекайте"),
+    ("not known, first word, ARM read up", [(0.2, A_UP)], {"options": 0}, "канал 5", ""),
     ("arm state not known", [(1, ON), (3, A_LOW)], {}, "Зачекайте", "Зачекайте"),
 ]
 
@@ -197,6 +199,44 @@ def test_ardupilot(clock, story, more, low, up, kind):
     read = mavlink(story, clock, **more)
     check(answer(read, "MAVLink", A_LOW, kind), low)
     check(answer(read, "MAVLink", A_UP, kind), up)
+
+
+RELAY, TURTLE, ICE = 28, 151, 179
+# the function on channel 6, what the drone reads back there, the new radio's channel 6, the answer (motors off, ARM low)
+GROUND_SWITCHES = [
+    (ICE, 0, UP, "спрацює"),
+    (ICE, 0, 1500, "спрацює"),
+    (ICE, 0, LOW, ""),
+    (ICE, LOW, UP, "спрацює"),
+    (ICE, 1900, UP, ""),  # another radio's «high»
+    (ICE, 1900, LOW, "зупинити двигун"),
+    (ICE, 1500, UP, "зупинити двигун"),
+    (TURTLE, 0, UP, "спрацює"),
+    (TURTLE, 1900, LOW, ""),
+    (RELAY, 0, UP, "спрацює"),
+    (RELAY, 0, LOW, ""),
+]
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+@pytest.mark.parametrize("options", [16, 6])
+@pytest.mark.parametrize("function, read, mine, expected", GROUND_SWITCHES)
+def test_on_the_ground_no_switch_acts_by_the_handover_itself(clock, function, read, mine, expected, options, kind):
+    story = [(1, OFF), (0.2, [0, read, 0, 0])]
+    drone = mavlink(story, clock, options=options, more={6: function})
+    check(answer(drone, "MAVLink", [LOW, mine, LOW, LOW], kind), expected)
+
+
+def test_an_engine_switch_without_a_channel_read_back(clock):
+    drone = mavlink([(1, OFF)], clock, more={6: ICE})
+    check(answer(drone, "MAVLink", [LOW, UP, LOW, LOW], ACCEPT), "спрацює")
+    check(answer(drone, "MAVLink", A_LOW[:1] + [LOW, LOW, LOW], ACCEPT), "")
+
+
+def test_the_last_drones_channels_are_forgotten(clock):
+    """The new ArduPilot shows none: it is not compared with the one before."""
+    drone = mavlink([(1, OFF), (0.2, A_UP), (0.2, "other drone"), (0.2, OFF)], clock)
+    assert not drone.get("rcChannels") and drone["rcChannelsAt"] is None and drone["rcSinceArmed"] is None
 
 
 def test_armed_by_the_stick_the_modes_and_the_throttle_still_count(clock):
