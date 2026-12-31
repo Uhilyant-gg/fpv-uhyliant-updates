@@ -112,23 +112,23 @@ Rectangle {
     id: numberBadge
     visible: tile.number > 0
     anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 3
-    width: 15; height: 15; radius: 5
+    width: 17; height: 17; radius: 5
     color: tile.on ? root.green : theme.hover
-    PlainText { anchors.centerIn: parent; text: tile.number; color: tile.on ? theme.surface : root.fg; font.pixelSize: 10; font.bold: true }
+    PlainText { anchors.centerIn: parent; text: tile.number; color: tile.on ? theme.surface : root.fg; font.pixelSize: 12; font.bold: true }
    }
    Rectangle {
     objectName: "tileMark"
     visible: tile.mark !== ""
     anchors.right: numberBadge.left; anchors.rightMargin: 2; anchors.verticalCenter: numberBadge.verticalCenter
-    width: markText.implicitWidth + 6; height: 13; radius: 4
+    width: markText.implicitWidth + 4; height: 15; radius: 4
     color: theme.cam2Line
-    PlainText { id: markText; anchors.centerIn: parent; text: tile.mark; color: "#ffffff"; font.pixelSize: 8; font.bold: true }
+    PlainText { id: markText; anchors.centerIn: parent; text: tile.mark; color: "#ffffff"; font.pixelSize: 11; font.bold: true }
    }
    PlainText {
     objectName: "tileBadge"
     visible: tile.badge !== ""
     anchors.horizontalCenter: parent.horizontalCenter; anchors.bottom: parent.bottom; anchors.bottomMargin: 2
-    text: tile.badge; color: theme.accent; font.pixelSize: 9; font.bold: true
+    text: tile.badge; color: theme.accent; font.pixelSize: 11; font.bold: true
    }
    Rectangle { // state dot
     visible: tile.dot.a > 0
