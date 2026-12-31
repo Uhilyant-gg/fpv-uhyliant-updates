@@ -9,6 +9,7 @@ Every call blocks (network, scrypt): the runtime (cloud_runtime) makes them in a
 
 from __future__ import annotations
 
+import http.client as http_client
 import json
 import secrets
 import urllib.error
@@ -80,7 +81,7 @@ def http(method, url, body=None, token="", timeout=TIMEOUT_S, headers=None):
                 status, raw = response.status, response.read(MAX_ANSWER)
         except urllib.error.HTTPError as error:
             status, raw = error.code, error.read(MAX_ANSWER)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, http_client.HTTPException) as error:
         # urllib wraps only what failed before the whole request was out (URLError); a lost answer comes as it is.
         raise Offline(sent=not isinstance(error, urllib.error.URLError)) from error
     try:

@@ -314,7 +314,7 @@ class Direct:
         """One look. True when a camera's endpoint changed: the tunnel is told again (the caller applies)."""
         cameras = self.book.items()
         key = self._own_key()
-        if not cameras or not KEY.fullmatch(str(key or "")) or not self.box_id():
+        if not cameras or not KEY.fullmatch(str(key or "")):
             return False
         now = self._clock()
         was_calm, fast = self._calm, now - self._since < FAST_S
@@ -324,10 +324,16 @@ class Direct:
         self.silent, self._calm = silent, not silent
         self._looked = now
         self._ever = True
+        box = self.box_id()
+        if not box:  # the secret could not be read now: the knocks count, the cloud is asked at the next look
+            self.state = "unreachable"
+            for camera_id in silent:
+                self.notes[camera_id] = "unreachable"
+            return False
         lan, v6 = self._gather()
         want = sorted({one["box"] for one in cameras.values() if one["box"]})
         rec = meet.hub_record(self._port(), [v6] if v6 else [], [lan] if lan else [], inside=LISTEN_PORT)
-        status, answer = self._client.look(self.box_id(), self._token.get(), {"key": key, "rec": rec, "want": want})
+        status, answer = self._client.look(box, self._token.get(), {"key": key, "rec": rec, "want": want})
         if status != 200 or not isinstance(answer, dict):
             self.state = "refused" if status in (401, 403) else "unreachable"
             for camera_id in silent:

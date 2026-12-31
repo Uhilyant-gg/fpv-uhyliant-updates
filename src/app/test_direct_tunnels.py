@@ -448,8 +448,10 @@ def test_without_its_secret_a_station_has_no_mailbox_and_does_not_look():
         def look(self, *a):
             raise AssertionError("no look without the secret")
 
-    tunnels = dt.Direct.__new__(dt.Direct)
-    tunnels._token, tunnels._client, tunnels._own_key = Unread(), Never(), lambda: OWN
-    tunnels.book = type("Book", (), {"items": lambda self: {"cam": {"ip": "10.64.0.3", "box": BOX1}}})()
+    book = type("Book", (), {"items": lambda self: {n: {"ip": n, "box": BOX1} for n in ("near", "away")}})()
+    tunnels = dt.Direct(
+        book, Never(), Unread(), lambda: OWN, None, lambda cam, ip: False, lambda ip: ip == "near", lambda: 1
+    )
     assert tunnels.box_id() == "" and tunnels.secret() == ""
     assert tunnels.tick() is False
+    assert tunnels.looked() and tunnels.silent == {"away"}, "a camera that answers directly is still found"

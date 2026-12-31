@@ -4367,9 +4367,9 @@ class CameraAgent(QObject):
         except Exception:  # noqa: BLE001 - nothing stored, or broken: a new key is made
             return {}
 
-    def _boot_record(self, device) -> dict | None:
+    def _boot_record(self, device, strict=False) -> dict | None:
         """This camera's boot key {key, made, fc}, or None (never written there, no Credential Manager)."""
-        record = self._boot_records().get(str(device or ""))
+        record = self._boot_records(strict).get(str(device or ""))
         try:
             if len(bytes.fromhex(record["key"])) == 16 and float(record["made"]) > 0:
                 return record
@@ -4391,7 +4391,10 @@ class CameraAgent(QObject):
         secret = self._resume_secret()
         if self._vault is None or not secret or not device:
             return None
-        record = self._boot_record(device)
+        try:
+            record = self._boot_record(device, strict=True)
+        except Exception:  # noqa: BLE001 - not known: a new key would go to the camera and not be kept here
+            return None
         now = self._wall()
         if not record or not 0 <= now - float(record["made"]) < BOOT_KEY_DAYS * 86400:
             record = {"key": self._random(16).hex(), "made": now}

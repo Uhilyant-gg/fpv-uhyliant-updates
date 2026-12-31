@@ -964,3 +964,20 @@ def test_the_other_cameras_boot_keys_stay_when_the_key_store_could_not_be_read(t
     assert list(json.loads(bytes(read(ca.BOOT_VAULT)).decode())) == ["cam"]
     agent._boot_keep("other", {"key": "00" * 16, "made": 2.0})
     assert sorted(json.loads(bytes(read(ca.BOOT_VAULT)).decode())) == ["cam", "other"]
+
+
+def test_a_boot_key_that_could_not_be_read_is_not_replaced_on_the_camera(tmp_path):
+    vault = _boot_vault(time.time() - 60)
+    agent = make(tmp_path)[0]
+    agent._vault = vault
+    agent._resume_secret = lambda: b"s" * 32
+    known = agent._boot_for("cam", agent._fc_link_now())
+    read = vault.get
+
+    def broken(_key):
+        raise OSError("the key store did not answer")
+
+    vault.get = broken
+    assert agent._boot_for("cam", agent._fc_link_now()) is None, "no new key the station would not keep"
+    vault.get = read
+    assert agent._boot_for("cam", agent._fc_link_now())[2]["key"] == known[2]["key"]

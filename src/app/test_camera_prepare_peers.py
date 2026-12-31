@@ -617,3 +617,28 @@ def test_the_address_the_group_gave_after_a_clash_is_used():
     prep, devices = make(camera, passwords=KeyStore(1), wireguard=hub, access=access, access_sig=lambda d: 's')
     prep.check()
     assert devices.prepared['c1']['peers']['state'] == 'wait' and camera.applied == []
+
+
+def test_a_station_whose_secret_could_not_be_read_leaves_the_camera_s_lists_alone():
+    """Review of PR 1058: it was taken for «no tunnel», and the older way wrote two unnamed keys over the named list."""
+    camera, hub = Uhwg(), Hub(1)
+    camera.keys = ''.join(f'{ssh(n)} uh-{wg_node(key(n))}\n' for n in (1, 2, 3))
+    held, box = camera.keys, hub.direct_box
+    hub.direct_box = lambda: ''
+    prep, devices = make(
+        camera, passwords=KeyStore(1), wireguard=hub, access=group_access(1, 2, 3), access_sig=lambda d: 's'
+    )
+    prep.check()
+    noted = devices.prepared['c1']
+    assert noted['peers']['state'] == 'wait'
+    assert camera.keys == held and camera.applied == [] and noted['cloudPass'] == {'state': 'direct'}
+    hub.direct_box = box
+    prepared(devices)
+    prep._wg_next.clear()
+    prep.check()
+    assert devices.prepared['c1']['peers']['state'] == 'ok' and len(camera.applied) == 1, 'by itself, once it is read'
+    old = Uhwg(api=0)
+    hub.direct_box = lambda: ''
+    prep, devices = make(old, passwords=KeyStore(1), wireguard=hub, access_sig=lambda d: 's')
+    prep.check()
+    assert devices.prepared['c1']['peers']['state'] == 'old', 'a firmware without lists: as ever'

@@ -143,10 +143,11 @@ jobs:
             exit 1
           fi
           # One harmless read with the token: an expired or withdrawn one is refused even for a public repository.
+          # (Whether it may write there is not seen by this.)
           code=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $RELEASES_REPO_TOKEN" \
             "https://api.github.com/repos/Uhilyant-gg/fpv-uhyliant-releases")
           if [ "$code" != "200" ]; then
-            echo "::error title=Releases token refused::GitHub answered $code to RELEASES_REPO_TOKEN for fpv-uhyliant-releases: an expired token or one without this repository."
+            echo "::error title=Releases token refused::GitHub answered $code to RELEASES_REPO_TOKEN for fpv-uhyliant-releases: a wrong, expired or withdrawn token."
             exit 1
           fi
       - name: The build knows the cloud's address (repository variable MEET_URL)
