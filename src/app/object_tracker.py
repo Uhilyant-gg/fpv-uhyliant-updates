@@ -53,6 +53,15 @@ the mark, where the pictures compared both had the object: what is born on the o
 in those pictures) is the object's doing, not a stranger (Strangers._follow). And where the object stood, its part
 outside the click's place leaves a change against the first picture that never goes away: the motion that left the
 click's place is followed only forward from where it has been (ObjectTracker._front), never back onto that remnant.
+Its FRONT end moves ahead of the mark, beyond the reach of the part clicked and not on its trail: what keeps its place
+ahead of the mark, on the line the mark goes along, while the mark goes, is a part of the object, never a stranger
+(what goes beside that line is another thing, however well it keeps up).
+The object's own motion is not seen in every frame (ground of its tone, the judge's pictures begun anew), and a quick
+object is far from where it was seen last by the time it shows again. Three things keep it the object's own: the way
+of its motion, unseen for some frames, takes up what moves near the MARK (the mark has followed the object by its
+look meanwhile), not only where its old speed would have brought it; that way becomes a stranger's only when it is
+SEEN away from the object, never because it is thought to have gone straight on while the object turned; and once the
+object has left its place, what moves where the mark is by now is its motion too (ObjectTracker._see_it_leave).
 KNOWN WEAKNESSES (numbers: docs/notes/video-target.md). With too few pictures before the click (the video's first
 second, right after a pause or a time jump: the history is then dropped, never guessed) there is NO judge for the
 first 24 frames — the mark goes by the object's look alone, exactly as with the judge off, and a small quick thing
@@ -339,10 +348,15 @@ class Moves:
             # (the middles of the two pictures: a wider search makes a wider picture of the same ground)
             off = (side - old.shape[0]) / 2
             if self.seen <= MOVES_CLICK and max(abs(ax - px + off), abs(ay - py + off)) <= (1.0 - MOVES_SAME) * side:
-                got = self._changed(cur, old, ax - px, ay - py, hole, self._skip(others, self.seen))
+                got = self._changed(cur, old, ax - px, ay - py, hole, self._skip(others, self.seen), True)
                 self.them += self._skip(others, self.seen)
             if got is None:
-                # that ground is out of the picture (or long ago): the next picture is the new first one
+                # that ground is out of the picture (or long ago), or the camera has come so much closer, gone so far
+                # away or rolled so far since then that the old picture can not be laid onto the new one: the next
+                # picture is the new first one. Compared all the same, shifted only, the ground all around «changed»
+                # and so did the click's place — the look of a thing that left it, the camera's doing alone (640, the
+                # drone flying up to a standing thing: «left» after 2.5 s, the mark carried off it for 2 s and then
+                # «lost» for the rest, 22 % held; 100 % with no judge)
                 self.first = None
                 self.fresh = True
                 if self.seen > MOVES_CLICK:
@@ -447,13 +461,15 @@ class Moves:
         return box[w:-w, w:-w] - (ground - corners)
 
     @staticmethod
-    def _changed(cur, old, dx, dy, hole, skip=()):
+    def _changed(cur, old, dx, dy, hole, skip=(), whole=False):
         """How much every sample of `cur` differs from the old picture laid onto it (its corner (dx, dy) samples from
         the old one's), and the shift that fitted, samples (x, y); None: too little of the same ground in both. The
         ground also TURNS and grows between the two pictures (a roll, the drone climbing): laid on by a shift alone,
         its far parts miss by more than a sample and pass for things that move (a hover over a city, ±1.7° of roll:
         2–4 samples at the picture's edge) — so after the shift its turn and growth are worked out and the old picture
-        is taken turned."""
+        is taken turned. A turn or a growth beyond TURN_MOST is not worked out: the old picture is then laid on by the
+        shift alone — or, `whole`, it is said not to lie on the new one at all (None): what differs then is the
+        camera's doing everywhere, and says nothing about a place."""
         h, w = cur.shape
         H, W = old.shape
         r = MOVES_FIT + 1
@@ -538,6 +554,8 @@ class Moves:
             if max(abs(d[0]), abs(d[1])) + far * math.hypot(d[2], d[3]) < TURN_DONE:
                 break
         if p is None:
+            if whole:
+                return None
             p = np.zeros(4)
         if max(abs(p[0]), abs(p[1])) + far * math.hypot(p[2], p[3]) < 0.5:
             rows = big[r + sy - 1 : r + sy + h + 1, r + sx - 1 : r + sx + w + 1]

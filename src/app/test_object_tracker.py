@@ -718,3 +718,45 @@ def test_having_left_its_motion_is_also_what_moves_where_the_object_is_by_now():
     assert t._born is not None and abs(t._born[0] - 42.0) <= 1.5 and abs(t._born[1] - 20.0) <= 1.5, t._born
     # (… and not whatever moves that far from where its motion was: the same block with the object not there)
     assert _leaving([(42.0, 20.0)], pos=(40.0, 40.0), vel=(0.0, 2.0))._born is None
+
+
+# The drone flies up to a STANDING thing (the review of PR #987, the last find). With the frames before the click the
+# judge of motion works from the click on, and its first picture is the click's own: as the picture grew or rolled
+# beyond what one picture is laid onto another by, the old one was compared all the same — the click's place
+# «changed», the look of a thing that left it, and the mark was carried off a thing that stood (640, real ground: 22 %
+# held, then «lost»; 100 % with no judge). A picture that does not lie on the new one is taken anew.
+def _place_changes(camera, leave=0.0, frames=60, side=40, size=6.0):
+    """What Moves reads at the click's place, every frame (None: nothing to read): a thing of `size` px stands in the
+    middle of the picture (or drives off, `leave` px a frame) while the camera does `camera(i)`: (its roll, rad; how
+    many times nearer than at the click)."""
+    ground, moves, read = _ground(seed=5), ot.Moves(), []
+    u = np.arange(side, dtype=np.float32) - (side - 1) / 2
+    for i in range(frames):
+        angle, zoom = camera(i)
+        c, s = np.cos(angle), np.sin(angle)
+        ux, vy = u[None, :] / zoom, u[:, None] / zoom
+        gx, gy = 520 + c * ux - s * vy, 520 + s * ux + c * vy
+        x = 520 + leave * i
+        picture = _between(ground, gx, gy)
+        picture = np.where((np.abs(gx - x) <= size / 2) & (np.abs(gy - 520) <= size / 2), 240.0, picture)
+        picture = np.where((np.abs(gx - x - 1) <= size / 5) & (np.abs(gy - 519.5) <= size / 5), 150.0, picture)
+        moves.see(picture.astype(np.float32), 100.0, 100.0, 1.0, (0.0, 0.0), (16, 8), core=6)
+        read.append(None if moves.ghost is None else moves.ghost[0])
+    return read
+
+
+@pytest.mark.parametrize(
+    "camera",
+    [
+        lambda i: (0.0, 1.0 + 0.01 * i),  # the drone comes nearer: 1.6 times in two seconds
+        lambda i: (0.0, 1.0 / (1.0 + 0.01 * i)),  # … flies away
+        lambda i: (0.012 * i, 1.0),  # … rolls (41° in two seconds)
+    ],
+    ids=["nearer", "away", "roll"],
+)
+def test_the_camera_coming_nearer_going_away_or_rolling_is_not_the_thing_leaving_its_place(camera):
+    left = _place_changes(lambda i: (0.0, 1.0), leave=0.3)[-1]  # (what a thing that really drove off reads there)
+    assert left > 20.0, left
+    stood = [value for value in _place_changes(camera) if value is not None]
+    assert len(stood) > 40, "the place is still read most of the time"
+    assert max(stood) < 0.25 * left, (max(stood), left)

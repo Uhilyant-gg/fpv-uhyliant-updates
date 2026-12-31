@@ -2,6 +2,40 @@
 
 Out of `video.md` verbatim (2026-12-25). Newest first; where two entries disagree, the newer one counts.
 
+- «СУПРОВІД»: THE FRAMES BEFORE THE CLICK, AND «IT STOOD AT THE CLICK AND THEN DROVE OFF» (2026-12-29…31, the same
+  PR #987, for 2.1.54; NOT released, NOT verified on the drone or the station's live video; where this entry and the
+  two below disagree, this one counts). TWO CLASSES the review of the rebuilt judge found, both «worse than with no
+  judge, and nothing says so».
+  1. A PASSER AT A STANDING THING RIGHT AFTER THE CLICK (the reviewer's grid, tools/target_bench/early.py, 394 scenes):
+  the wide look, blind for its first 24 frames, took a passer's motion for the clicked thing's own — 33 scenes of 334.
+  CURE: THE STATION WATCHES BEFORE THE PILOT CLICKS. zone_tracker.Histories keeps the last second and a half of
+  working pictures of every frame source (`offer(frame, source, tracked)`: also while nothing is followed, whatever
+  the frame's own size); the click's frame brings them along and the wide look is shown them first
+  (TargetTracker._warm_up), so it knows who moves around the click before the object is judged. The moving thing the
+  click fell ON is the object; one whose edge only reaches the click is a passer. THE JUDGE OF MOTION WORKS ONLY WHILE
+  THE WIDE LOOK KNOWS (ObjectTracker.judges): with too few pictures before the click (the video's first second, after
+  a pause, a time jump, another camera: the history is dropped, never guessed) there is NO judge for the first 24
+  frames — the mark goes by the look alone, exactly as with the judge off. `_began` and `Strangers.maybe` are gone.
+  The one passer scene that was worse (PASSER_AT_THE_CLICK, (a) of the entry below) now ends 4.8 px off, with the
+  judge exactly as without it; its `xfail` is gone, the test asks «never farther off than the look alone».
+  2. THE CLICKED THING STOOD AND THEN DROVE OFF (tools/target_bench/stood.py; shows on REAL grounds only: `--stills`
+  fox, forest, city — 162 scenes, 54 of them the ones the class was found on; four made-up grounds, 216 scenes, guard
+  what they can). CAUSE: `thing_size` measures the smallest blob under the click — a PART of the vehicle (its roof);
+  the rest of the vehicle, once it drove, was a stranger at the object: the judge stopped carrying the mark and it
+  stayed where the vehicle had stood, or went back there. THE RULES (all in object_tracker.py, each has a unit test
+  that fails without it):
+  (1) a way born on the object's own trail (where the mark was 10 and 20 frames ago) is the object's doing
+  (Strangers._follow); (2) the motion that left the click's place is followed only forward from the farthest it has
+  been (`_front`), never back onto what the vehicle left there (ObjectTracker._see_it_leave); (3) the object's own
+  way, unseen for some frames, takes up what moves near the MARK, not only where its old speed would have brought it;
+  (4) once the object has left, what moves within its reach of where the mark is by now is its motion too; (5) an own
+  way becomes a stranger's only when it is SEEN away from the object, not when it is thought to have gone straight on
+  while unseen; (6) what keeps its place AHEAD of the mark, on the line the mark goes along, while the mark goes, is a
+  part of the object (the vehicle's nose, beyond the reach of the part clicked), never a stranger. Without (6) the
+  nose «came» to the object and hid on it, the judge was silent for the rest of the scene, and the look alone took a
+  look-alike place of the ground 13–14 px behind (640, forest, a 6-px car that stood 5 s: the last half second 37 %
+  held; 80 % now, 100 % with no judge).
+@@NUMBERS@@
 - «СУПРОВІД»: THE JUDGE OF MOTION REBUILT — STRANGERS, A WIDE LOOK AROUND THE MARK (2026-12-28, the same PR #987, for
   2.1.54; NOT released, NOT verified on the drone or the station's live video; the owner chose this construction after
   the review found the old one giving the mark away). WHY: the review's new grid (tools/target_bench/movers.py, 216
