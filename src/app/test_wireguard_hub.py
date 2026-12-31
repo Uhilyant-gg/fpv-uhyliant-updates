@@ -51,6 +51,7 @@ class FakeBackend:
 
 def hub(tmp_path, backend=None, member=False, reach=None, **kw):
     reach = reach or (lambda: {"state": "upnp", "ok": True, "endpoints": ["203.0.113.5:51847", "192.168.1.10:51847"]})
+    kw.setdefault("trial", False)  # (the tests' own data folder is not Windows' one: a trial by itself)
     return wh.WireGuardHub(
         peers_path=tmp_path / "wg-peers.json",
         backend=backend if backend is not None else FakeBackend(),
@@ -1897,9 +1898,102 @@ def test_the_installed_stations_hub_is_set_up_used_after_a_restart_and_taken_bac
     assert key(1) in pc.tunnel.requests[-1] and key(2) in pc.tunnel.requests[-1]
     trial = pc.station("T")
     trial.install()  # pressed under the text that says whose hub it is
-    assert trial.state == "ready" and second.state == "absent" and not second.kept
-    second.setUpAlone()
+    assert trial.state == "ready" and second.state == "absent" and second.kept
+    second.install()
     assert second.state == "ready" and trial.state == "absent" and key(1) in pc.tunnel.requests[-1]
+
+
+def test_the_installed_station_takes_a_trials_hub_back_only_by_a_press(pc):
+    trial = pc.station("T")
+    trial.install()
+    flying(trial)
+    installed = pc.station()
+    setups = len(pc.tunnel.setups)
+    installed.setUpAlone()  # a camera flashed, a way chosen
+    assert installed.station_join("node", key(8)) is None  # a member asks for a place
+    QCoreApplication.processEvents()
+    assert not installed.ensure_ready(sleep=lambda s: None)
+    assert "інша станція" in installed.why_not_ready() and "«Налаштувати WireGuard»" in installed.message
+    assert len(pc.tunnel.setups) == setups
+    trial.flying = lambda: False
+    installed.agree(installed.why_not_ready())
+    assert installed.ensure_ready(sleep=lambda s: None) and pc.tunnel.setups[-1] == wh.SCRIPT_VERSION
+
+
+@pytest.mark.parametrize("flown, pressed", [("", "T"), ("T", ""), ("", "")])
+def test_a_setup_waits_while_another_station_of_the_pc_flies_over_the_hub(pc, monkeypatch, flown, pressed):
+    """The last pair: the installed station and «Станція (розробка)», two programs with one data folder."""
+    flies = pc.station(flown)
+    flies.install()
+    flying(flies)
+    flies.heartbeat()
+    other = pc.station(pressed)
+    setups, sent = len(pc.tunnel.setups), list(pc.tunnel.requests)
+    other.install()
+    assert "іншої станції цього ПК" in other.message
+    other.directTick()
+    assert "іншої станції цього ПК" in other.message, "said until the landing"
+    assert len(pc.tunnel.setups) == setups and pc.tunnel.requests == sent and flies.state == "ready"
+    flies.flying = lambda: False
+    flies.heartbeat()
+    other.directTick()
+    assert "іншої станції цього ПК" not in other.message
+    other.install()
+    assert len(pc.tunnel.setups) == setups + 1 and other.state == "ready"
+
+
+def test_the_sign_of_a_flight_ends_with_its_station_and_is_only_for_a_flight_over_the_hub(pc, monkeypatch):
+    installed, trial = pc.station(), pc.station("T")
+    installed.install()
+    trial.flying = installed.flying = lambda: True
+    trial.heartbeat()  # flown some other way: this hub is not its own
+    assert not installed._flown_by_another()
+    installed.heartbeat()
+    assert trial._flown_by_another() and not installed._flown_by_another(), "its own flight is known without the file"
+    now = wh.time.time()
+    monkeypatch.setattr(wh.time, "time", lambda: now + wh.FLIGHT_FRESH_S + 2)  # closed or crashed in the flight
+    assert not trial._flown_by_another() and installed._backend._sign.exists()
+    monkeypatch.setattr(wh.time, "time", lambda: now + wh.FLIGHT_OLD_S + 60)
+    assert not trial._flown_by_another() and not installed._backend._sign.exists()
+    installed.flying = lambda: False
+    installed.others_fly = lambda: "?"  # nothing heard yet is not a flight
+    installed.heartbeat()
+    assert not installed._backend._sign.exists()
+    installed.others_fly = lambda: "Сокіл"  # a member's drone goes over this hub too
+    monkeypatch.undo()
+    installed.heartbeat()
+    assert installed._backend.installed() and trial._flown_by_another()
+
+
+def test_a_station_never_gives_back_the_routers_port_of_anothers_hub(pc):
+    installed = pc.station()
+    installed.install()
+    trial = pc.station("T")
+    opened = []
+
+    class Closing:
+        def close(self, *a):
+            opened.append(a)
+            return True
+
+    for station in (trial, installed):
+        station._mapped, station._opener = {"externalPort": wh.PORT, "method": "upnp"}, Closing()
+    assert not trial.close_port() and opened == []
+    assert installed.close_port() and opened == [(wh.PORT, "upnp")]
+
+
+def test_a_camera_is_not_talked_to_over_the_tunnel_of_another_station(pc):
+    trial = pc.station("T")
+    trial.install()
+    assert trial.camera_config("cam", key(1), ["203.0.113.5:51847"])
+    host = trial.camera_host("cam")
+    assert host.startswith("10.47.")
+    installed = pc.station()
+    installed.install()
+    assert trial.camera_host("cam") == "", "that address may be the installed station's drone now"
+    assert installed.camera_config("cam-2", key(2), ["203.0.113.5:51847"]) and installed.camera_host("cam-2")
+    trial.install()
+    assert trial.camera_host("cam") == host and installed.camera_host("cam-2") == ""
 
 
 def test_whose_mark_a_station_has(tmp_path, monkeypatch):
@@ -1907,14 +2001,21 @@ def test_whose_mark_a_station_has(tmp_path, monkeypatch):
 
     monkeypatch.setattr(version, "DEV_STATION", "")
     monkeypatch.setattr(version, "VERSION", "2.1.54")
-    installed = tmp_path / "Local" / "FPV-Uhyliant"
-    trial = tmp_path / "Local" / wh.TRIAL_FOLDER / "FPV-Uhyliant"
-    assert wh.trial_mark(installed) == "", "«Станція (розробка)» too: it works in the same folder, with the same book"
-    mark = wh.trial_mark(trial)
-    assert re.fullmatch(r"-trial-[0-9a-f]{16}", mark) and mark == wh.trial_mark(trial)
-    assert wh.trial_mark(tmp_path / "Other" / wh.TRIAL_FOLDER / "FPV-Uhyliant") not in ("", mark)
+    local = tmp_path / "Local"
+    env = {"LOCALAPPDATA": str(local)}
+    installed = local / "FPV-Uhyliant"
+    trial = local / wh.TRIAL_FOLDER / "FPV-Uhyliant"
+    installed.mkdir(parents=True)
+    assert wh.trial_mark(installed, env) == "", "«Станція (розробка)» too: the same folder, with the same book"
+    assert wh.trial_mark(local / "x" / ".." / "FPV-Uhyliant", env) == ""
+    mark = wh.trial_mark(trial, env)
+    assert re.fullmatch(r"-trial-[0-9a-f]{16}", mark) and mark == wh.trial_mark(trial, env)
+    others = {wh.trial_mark(tmp_path / name / "FPV-Uhyliant", env) for name in ("Mine", f"Other/{wh.TRIAL_FOLDER}")}
+    assert len(others | {"", mark}) == 4, "started by hand with its data elsewhere: a station of its own"
     import app_paths
 
+    real = wh._known_folder
+    monkeypatch.setattr(wh, "_known_folder", lambda csidl, name, default, _env: real(csidl, name, default, env))
     for base, expected in ((installed, False), (trial, True)):  # a trial from the source has a release's number
         monkeypatch.setattr(app_paths, "BASE", base)
         assert wh.is_trial() is expected
