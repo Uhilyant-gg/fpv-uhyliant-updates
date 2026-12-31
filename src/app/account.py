@@ -411,12 +411,8 @@ class AccountRuntime(QObject):
         self._people().append(person)
         return person
 
-    @Slot(str, str, str, result=str)
-    def createPerson(self, callsign, email, password):
-        """A new account (no server yet); returns '' or a plain reason. lastCreatedId is its id.
-
-        The very first account of a station takes the data the station already had as its local
-        server, so a station that worked before keeps its cameras."""
+    def person_problem(self, callsign, email, password):
+        """Why such an account cannot be made on this station, '' when it can (nothing is made)."""
         callsign, email = _clean(callsign), norm_email(email)
         if not callsign:
             return 'Вкажіть позивний.'
@@ -426,6 +422,18 @@ class AccountRuntime(QObject):
             return 'Пароль має бути щонайменше з 8 символів.'
         if any(p.get('callsign', '').casefold() == callsign.casefold() for p in self._people()):
             return 'Акаунт з таким позивним уже є на цій станції.'
+        return ''
+
+    @Slot(str, str, str, result=str)
+    def createPerson(self, callsign, email, password):
+        """A new account (no server yet); returns '' or a plain reason. lastCreatedId is its id.
+
+        The very first account of a station takes the data the station already had as its local
+        server, so a station that worked before keeps its cameras."""
+        reason = self.person_problem(callsign, email, password)
+        if reason:
+            return reason
+        callsign, email = _clean(callsign), norm_email(email)
         first = not self._people()
         person = self._new_person(callsign, email)
         person['password'] = hash_password(password)

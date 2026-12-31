@@ -36,6 +36,7 @@ SOON_MS = 3_000
 MIN_PASSWORD = 8
 # The station's own tries stop on these (the pilot is asked in «Акаунт»); the rest is tried again at the next sync.
 STUCK = ("auth", "exists", "closed", "update", "no mail")
+ASK_MS = 40_000  # «Створити акаунт» waits so long for the cloud (four requests), then goes on without it
 CODE_S = 30 * 60  # a letter's code lives this long (tools/meet_worker/account.js CODE_S): not sent again before
 
 TEXT = {
@@ -46,7 +47,7 @@ TEXT = {
     "not station": "Це не пароль акаунта на цьому ПК, і хмара його не прийняла. Введіть пароль, яким входите в "
     "станцію.",
     "exists": "У хмарі вже є акаунт з цією поштою, але з іншим паролем. Введіть той пароль.",
-    "closed": "Ця пошта не дозволена в хмарі.",
+    "closed": "Хмара не приймає нового акаунта на цю пошту. Якщо акаунт на ній уже є, введіть його пароль.",
     "invite": "Код запрошення неправильний або вже не діє (код живе 14 днів). Попросіть у власника групи новий. "
     "Станція працює й без хмари.",
     "code": "Код із листа неправильний або вже не діє.",
@@ -65,6 +66,15 @@ TEXT = {
     "recent": "Пароль акаунта нещодавно змінено зі станції старої версії, тому видалити акаунт можна через добу після "
     "цього.",
 }
+# «Створити акаунт» with the e-mail of an account that has another password: {a station with no account: …}.
+TAKEN = {
+    True: "На цій пошті вже є акаунт, але пароль у нього інший. Новий не потрібен: натисніть «У мене вже є акаунт» і "
+    "ввійдіть.",
+    False: "На цій пошті вже є акаунт, але пароль у нього інший. Введіть пароль того акаунта або іншу пошту.",
+}
+TOO_MANY = (
+    "Забагато спроб, тому хмара не каже, чи є на цій пошті акаунт. Спробуйте пізніше. Станція працює й без акаунта."
+)
 # «Забули пароль?» in «Акаунт»: what else differs there.
 FORGOTTEN_TEXT = {
     "offline": "Немає зв’язку з хмарою, тому пароль не змінено. Спробуйте, коли буде інтернет.",
@@ -78,6 +88,7 @@ class CloudAccount(QObject):
     restartRequested = Signal()
     signedIn = Signal()  # the password was typed on this PC and the cloud took it (cloud_groups.signed_in)
     passwordSet = Signal()  # «Забули пароль?» gave a new one (the encrypted copy is made again with it)
+    created = Signal(str, str)  # ``create`` is over: made | taken | arrived | error, and what to say
     homesChanged = Signal()  # where the account's cameras are (homes)
     _done = Signal(object)
 
@@ -311,10 +322,10 @@ class CloudAccount(QObject):
         self.changed.emit()
 
     # --- running ---------------------------------------------------------------------------------------
-    def _run(self, job, finish, quiet=False, texts=None):
+    def _run(self, job, finish, quiet=False, texts=None, gave_up=None):
         """``job()`` in the thread, then ``finish(result)`` on the screen's thread; an error becomes a message.
         quiet: the station's own try (an account waiting for the cloud): no internet is said only by ``status``.
-        texts: what this job says of an error in its own words."""
+        texts: what this job says of an error in its own words. gave_up(): the thread hangs, ``finish`` will not come."""
         self._busy, self._message = True, ""
         self.changed.emit()
 
@@ -328,20 +339,8 @@ class CloudAccount(QObject):
 
             def done():
                 self._busy = False
-                self._offline = error == "offline"
-                if error in ("session", "gone"):
-                    self._session_over, self._gone = True, error == "gone"
-                if quiet and error in STUCK and not self._link():
-                    self._stuck = True  # another password in the cloud, a closed address…: said once, not retried
-                if error == "offline" and quiet:
-                    pass
-                elif error in (texts or {}):
-                    self._message = texts[error]
-                elif error == "closed" and self._invite_code():
-                    self._message = TEXT["invite"]
-                elif error:
-                    self._message = TEXT.get(error, "Хмара відповіла помилкою. Спробуйте пізніше.")
-                else:
+                self._refused(error, quiet, texts)
+                if not error:
                     finish(result)
                 self.changed.emit()
 
@@ -350,6 +349,8 @@ class CloudAccount(QObject):
         def stuck():
             self._busy = False
             self._message = "" if quiet else TEXT.get("offline", "")
+            if gave_up is not None:
+                gave_up()
             self.changed.emit()
 
         if self._run_async:
@@ -357,19 +358,129 @@ class CloudAccount(QObject):
         else:
             work()
 
+    def _refused(self, error, quiet, texts=None):
+        """What the cloud's answer means for the station ('' = it took the request)."""
+        self._offline = error == "offline"
+        if error in ("session", "gone"):
+            self._session_over, self._gone = True, error == "gone"
+        if quiet and error in STUCK and not self._link():
+            self._stuck = True  # another password in the cloud, a closed address…: said once, not retried
+        if error == "offline" and quiet:
+            pass
+        elif error in (texts or {}):
+            self._message = texts[error]
+        elif error == "closed" and self._invite_code():
+            self._message = TEXT["invite"]
+        elif error:
+            self._message = TEXT.get(error, "Хмара відповіла помилкою. Спробуйте пізніше.")
+
     def _ready(self) -> bool:
         return self.available and not self._busy
 
+    # --- a new account (the wizard) -----------------------------------------------------------------------
+    @Slot(str, str, str)
+    def create(self, callsign, email, password):
+        """«Створити акаунт»: the cloud is asked first whether the e-mail has an account (owner 2026-12-31: with another
+        password a second account without the cloud was made here, and that was said only later). It has: nothing is
+        made on this PC. The same password: that account comes here. Too many tries: it is not known, so nothing is made
+        either. No internet, or a cloud that refuses for another reason: the account is made here and goes to the cloud
+        later by itself, as before. ``created`` always tells the end: the window waits for it."""
+        email = str(email).strip().lower()
+        reason = self._account.person_problem(callsign, email, password)
+        if reason:
+            return self.created.emit("error", reason)
+        if not self.available:
+            return self._make(callsign, email, password)
+        if self._busy:
+            return self.created.emit("error", "Хмара ще зайнята. Спробуйте за кілька секунд.")
+        client, first = self._client, not self._account.personId
+        invite = self._invite if first else ""  # a code typed in this wizard, never the open account's own
+        waits = [True]  # the answer of a thread that was given up comes too late: the account is made already
+
+        def ask():
+            try:
+                session = client.login(email, password)
+            except cloud_api.CloudError as error:
+                if error.code != "auth":
+                    raise
+                if not waits:  # given up meanwhile: the account is made, its own letter comes with the next sync
+                    return "later", "offline"
+                client.signup(email, invite)  # a letter goes only when the address is free
+                return "letter", None
+            return "mine", (session, client.pull(session)[1], self._groups(session)) if first else None
+
+        def job():
+            try:
+                return ask()
+            except cloud_api.CloudError as error:
+                return {"exists": "taken", "too many": "too many"}.get(error.code, "later"), error.code
+            except Exception:  # noqa: BLE001 - nothing of the request is logged: it may hold secrets
+                return "later", "server"
+
+        def finish(result):
+            if not waits:
+                return
+            waits.clear()
+            verdict, more = result
+            try:
+                if verdict == "taken":
+                    end = "taken", TAKEN[first]
+                elif verdict == "too many":
+                    end = "error", TOO_MANY
+                elif verdict == "mine" and first:
+                    self._arrive(more[0], password, *more[1:])
+                    end = ("arrived", "") if self._account.personId else ("error", self._message)
+                else:
+                    sent = int(time.time()) if verdict == "letter" else 0
+                    return self._make(callsign, email, password, sent, more if verdict == "later" else "")
+            except Exception:  # noqa: BLE001 - a full disk, a key store that refuses: the window must not wait for ever
+                end = "error", "Не вдалося зберегти акаунт на цьому ПК."
+                if first and self._account.personId:  # it is here, only not signed in: «Акаунт» asks the password
+                    end = "arrived", ""
+                    self._restart()
+            self.created.emit(*end)
+
+        def too_long():
+            if waits:
+                self._busy = False
+                finish(("later", "offline"))
+                self.changed.emit()
+
+        if self._run_async:
+            QTimer.singleShot(ASK_MS, self, too_long)
+        self._run(job, finish, quiet=True, gave_up=lambda: finish(("later", "offline")))
+
+    def _make(self, callsign, email, password, sent=0, refused=""):
+        """The account on this PC. sent: when the letter with its code went (no second one is sent), 0 = not yet.
+        refused: what the cloud has just answered, so it is not asked the same again at once."""
+        first = not self._account.personId
+        reason = self._account.createPerson(callsign, email, password)
+        if reason:
+            return self.created.emit("error", reason)
+        if first:
+            self.join(password, sent, refused)
+        else:
+            self.joinLater(self._account.lastCreatedId, password, sent)
+        self.created.emit("made", "")
+
     # --- turning it on ---------------------------------------------------------------------------------
     @Slot(str)
-    def join(self, password):
+    def join(self, password, sent=0, refused=""):
         """The account just made on this PC goes to the cloud by itself: now, or once the PC is online (the password
         waits in the key store until then). Nothing is asked here: the letter's code comes as a quiet note."""
         if not self.available or not self._account.personId or not self._account.email:
             return
         self._stuck = False
-        self._put_pending({"p": str(password), **({"i": self._invite} if self._invite else {})})
-        self._enable(password)
+        waits = {
+            "p": str(password),
+            **({"sent": sent} if sent else {}),
+            **({"i": self._invite} if self._invite else {}),
+        }
+        self._put_pending(waits)
+        if refused:  # the next sync tries again
+            self._refused(refused, True)
+        else:
+            self._enable(password)
 
     @Slot(str, result=str)
     def setInvite(self, code):
@@ -392,10 +503,10 @@ class CloudAccount(QObject):
         return self._invite or str(self._pending().get("i") or "")
 
     @Slot(str, str)
-    def joinLater(self, person_id, password):
+    def joinLater(self, person_id, password, sent=0):
         """«＋ Додати акаунт»: that account goes to the cloud once the station runs it (after its restart)."""
         if self.available and person_id:
-            self._put_pending({"p": str(password)}, person_id)
+            self._put_pending({"p": str(password), **({"sent": sent} if sent else {})}, person_id)
 
     def _auto_join(self):
         """The account still waits for the cloud: tried again quietly (every sync, so soon after the PC is online)."""

@@ -504,11 +504,11 @@ def test_mavlink_override_parses(tmp_path, agent_binary):
     proc, sock, addr, out = start(tmp_path, agent_binary, protocol="MAVLink")
     try:
         sock.sendto(ca.build_frame(1, [1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000], KEY), addr)
-        time.sleep(0.1)
+        # a busy machine wrote its first frame later than the 0.1 s waited here (CI 2026-12-31)
+        wait_until(lambda: b"\xfd" in out.read_bytes() and mav.MAVLink(None).parse_buffer(out.read_bytes()))
     finally:
         proc.kill()
-    parser = mav.MAVLink(None)
-    msgs = [m for m in parser.parse_buffer(out.read_bytes()) or []]
+    msgs = mav.MAVLink(None).parse_buffer(out.read_bytes()) or []
     assert msgs, "valid MAVLink 2 frames (CRC with CRC_EXTRA)"
     m = msgs[-1]
     assert m.get_type() == "RC_CHANNELS_OVERRIDE" and m.target_system == 1
