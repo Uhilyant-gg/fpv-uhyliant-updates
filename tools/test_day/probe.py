@@ -504,7 +504,9 @@ def try_windows(trial: Trial) -> dict:
         return {"skipped": hide((state or {}).get("why") or "пробна станція не відповідає"), "rows": []}
     if "firstRunWizard" in state["windows"]:
         # pressed again while it is there: its button is not on the screen yet while it opens
-        trial.until(lambda s: "firstRunWizard" not in s.get("windows", ()) or trial.ask("press", "wizardLater") is None, 5)
+        trial.until(
+            lambda s: "firstRunWizard" not in s.get("windows", ()) or trial.ask("press", "wizardLater") is None, 5
+        )
         state = trial.state() or state
     page, before, rows = state["page"], state.get("windows", []), []
     if page == trial_rules.SETUP:
@@ -686,7 +688,9 @@ def _one_start(job, exe, data) -> dict:
         if first and job.get("signed"):
             row["cameraMs"] = _camera_shown(trial, began, job.get("cameraWithin") or 120)
         if first and job.get("windows"):
-            if not job.get("signed"):  # empty data: the first-run wizard comes a moment after the first answer and covers the rest
+            if not job.get(
+                "signed"
+            ):  # empty data: the first-run wizard comes a moment after the first answer and covers the rest
                 trial.until(lambda s: "firstRunWizard" in s.get("windows", ()), WIZARD_S)
             row["windows"] = try_windows(trial)
     finally:

@@ -227,7 +227,9 @@ def test_the_first_run_wizard_is_put_off_also_when_its_button_comes_late():
 def test_on_empty_data_the_wizard_is_waited_for_before_the_windows(monkeypatch):
     trial, waited = FakeTrial(), []
     monkeypatch.setattr(probe, "Trial", lambda _mark: trial)
-    monkeypatch.setattr(trial, "until", lambda ready, seconds: waited.append(ready({"windows": ["firstRunWizard"]})) or (1, 1))
+    monkeypatch.setattr(
+        trial, "until", lambda ready, seconds: waited.append(ready({"windows": ["firstRunWizard"]})) or (1, 1)
+    )
     monkeypatch.setattr(probe, "try_windows", lambda _trial: {"rows": len(waited)})
     monkeypatch.setattr(probe, "close_station", lambda _stations: {})
     monkeypatch.setattr(probe, "reports", lambda *_: [])
