@@ -42,7 +42,7 @@ session and by whoever finishes something named here.
    8. Starlink on the ground. 9. New «Авто» (input: `video.md`, «Авто on a recorded Starlink flight»). 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
 
 Step 3, 2.1.54-rc7 on the second PC (2026-12-31; «TWO PCS, PART 1» in `testing.md`): joining the group, one camera on two PCs and one of them closing: good. Two faults:
-the station crashes while closing at the second restart of a join (5 of 7; the new one is already there), not repaired; after «Пізніше» the home screen had no way to sign in (#1050).
+the station crashes while closing at the second restart of a join (5 of 7; the new one is already there), repaired in #1052 (rc8 = rc7 + it: 0 of 5); after «Пізніше» the home screen had no way to sign in (#1050).
 Left, all by the owner's hand, disarmed: the first sign-in on a clean PC, a flight on both PCs, the handover and back, the takeover after 10 s.
 
 Before any flight, all open:
