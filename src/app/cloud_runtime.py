@@ -73,7 +73,7 @@ TAKEN = {
     False: "На цій пошті вже є акаунт, але пароль у нього інший. Введіть пароль того акаунта або іншу пошту.",
 }
 TOO_MANY = (
-    "Забагато спроб, тому хмара не каже, чи є на цій пошті акаунт. Спробуйте за годину. Станція працює й без акаунта."
+    "Забагато спроб, тому хмара не каже, чи є на цій пошті акаунт. Спробуйте пізніше. Станція працює й без акаунта."
 )
 # «Забули пароль?» in «Акаунт»: what else differs there.
 FORGOTTEN_TEXT = {
@@ -403,6 +403,8 @@ class CloudAccount(QObject):
             except cloud_api.CloudError as error:
                 if error.code != "auth":
                     raise
+                if not waits:  # given up meanwhile: the account is made, its own letter comes with the next sync
+                    return "later", "offline"
                 client.signup(email, invite)  # a letter goes only when the address is free
                 return "letter", None
             return "mine", (session, client.pull(session)[1], self._groups(session)) if first else None

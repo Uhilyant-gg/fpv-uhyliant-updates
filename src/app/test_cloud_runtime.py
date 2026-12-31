@@ -662,7 +662,7 @@ def test_too_many_tries_make_no_account(pcs, monkeypatch, action):
     one = pcs.make("one")
     refuse_with(monkeypatch, one, action, "too many")
     result, why = create(one, "Сокіл", EMAIL, PASSWORD)
-    assert result == "error" and "за годину" in why and one.account.personId == ""
+    assert result == "error" and "пізніше" in why and one.account.personId == ""
 
 
 def test_a_pc_that_cannot_save_still_answers_the_window(pcs, monkeypatch):
@@ -698,7 +698,9 @@ def test_a_cloud_that_hangs_lets_the_window_go_and_a_late_answer_changes_nothing
         QCoreApplication.processEvents()
     assert said == [("made", "")] and not one.cloud.busy and one.account.callsign == "Сокіл"
     person = one.account.personId
+    sent = letters(pcs.cloud)
     jobs[0]()  # the thread comes back
+    assert letters(pcs.cloud) == sent, "no letter whose code would soon be replaced"
     QCoreApplication.processEvents()
     assert said == [("made", "")] and one.account.personId == person and not one.cloud.busy
 
