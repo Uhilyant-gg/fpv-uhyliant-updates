@@ -1215,6 +1215,31 @@ def test_a_refused_sign_out_leaves_no_mark(pcs, monkeypatch):
         assert one.rotation.state["waits"] == ""
 
 
+@pytest.mark.parametrize("letter_here", (True, False))
+def test_the_old_password_set_anew_does_not_hide_a_done_sign_out(pcs, monkeypatch, letter_here):
+    """The cloud signed the others out, its answer was lost, and the person sets the old password again by a letter."""
+    import cloud_api
+
+    one = first_pc(pcs)
+    old_key = one.vault.get("station/ssh-key")
+    back = lose(monkeypatch, "change_password")
+    one.cloud.logoutOthers(PASSWORD, "brand new words")
+    back()
+    one.cloud.syncNow()
+    assert one.cloud.state == "password"
+    if letter_here:
+        one.cloud.forgotPassword()
+        one.cloud.newPassword(pcs.cloud.mail_code(), PASSWORD)
+    else:
+        client = cloud_api.CloudClient(pcs.cloud.url)
+        client.forgot(EMAIL)
+        client.reset(EMAIL, pcs.cloud.mail_code(), PASSWORD, "")
+        one.cloud.enable(PASSWORD)
+    QCoreApplication.processEvents()
+    assert one.cloud.state == "on" and one.vault.get("station/ssh-key") != old_key
+    assert one.rotation.state["waits"] == ""
+
+
 def test_a_lost_answer_to_a_password_by_letter_is_finished_too(pcs, monkeypatch):
     one = first_pc(pcs)
     old_key = one.vault.get("station/ssh-key")

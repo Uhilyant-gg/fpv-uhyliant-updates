@@ -310,6 +310,78 @@ def test_an_unconfirmed_sign_out_belongs_to_its_account_and_waits_for_the_ground
     assert r.state["waits"] == "" and not r._timer.isActive()
 
 
+def test_a_file_that_cannot_be_written_never_makes_the_keys_change_over_and_over(tmp_path, monkeypatch):
+    import key_rotation
+
+    write = key_rotation.write_json_atomic
+    fails = [True]
+
+    def writing(path, data):
+        if fails[0]:
+            raise OSError
+        write(path, data)
+
+    s, w = waiting(tmp_path, [ONE])
+    r, old = s["rotation"], s["vault"].get(SSH_KEY)
+    r.follow(r._ask, lambda: False, lambda: "me", lambda done: done([], False))
+    r.expect()
+    r.signed_in(False)
+    monkeypatch.setattr(key_rotation, "write_json_atomic", writing)
+    for _ in range(5):
+        r._look()
+    assert s["vault"].get(SSH_KEY) == old and r._timer.isActive(), "nothing changes before it is noted"
+    fails[0] = False
+    r._look()
+    first = s["vault"].get(SSH_KEY)
+    assert first != old and r.state["waits"] == ""
+    # … and when only the last word of the change does not get written
+    r.expect()
+    r.signed_in(False)
+    rotate_own = s["passwords"].rotate_own
+
+    def then_full(cameras=None):
+        fails[0] = True
+        return rotate_own(cameras)
+
+    monkeypatch.setattr(s["passwords"], "rotate_own", then_full)
+    r._look()
+    second = s["vault"].get(SSH_KEY)
+    assert second != first
+    for _ in range(5):
+        r._look()
+    assert s["vault"].get(SSH_KEY) == second and r._timer.isActive()
+    fails[0] = False
+    r._look()
+    assert not r._timer.isActive() and "again" not in key_rotation.read_json_dict(tmp_path / "key-rotation.json")
+
+
+def test_what_is_left_to_change_waits_for_its_own_account(tmp_path):
+    s, w = waiting(tmp_path, [ONE])
+    r = s["rotation"]
+    r._put("again", {"keys": [], "cameras": ["c1"]})
+    password, ssh = s["passwords"].target("c1"), s["vault"].get(SSH_KEY)
+    w["who"] = "somebody else"
+    r._look()
+    r.expect()
+    assert s["passwords"].target("c1") == password
+    w["who"] = "me"
+    assert "спробує ще раз сама" in r.state["waits"]
+    r._look()
+    assert s["passwords"].target("c1") != password and s["vault"].get(SSH_KEY) == ssh and r.state["waits"] == ""
+
+
+def test_an_answer_that_comes_in_flight_changes_the_keys_after_it(tmp_path):
+    s, w = waiting(tmp_path, [ONE])
+    r, old = s["rotation"], s["vault"].get(SSH_KEY)
+    w["flying"] = True
+    assert "після польоту" in r.start([])
+    r._look()
+    assert s["vault"].get(SSH_KEY) == old
+    w["flying"] = False
+    r._look()
+    assert s["vault"].get(SSH_KEY) != old and r.state["waits"] == ""
+
+
 def test_what_the_key_store_refused_is_tried_again_by_itself(tmp_path):
     """… also when it was the change after the groups' servers; what did change is not made anew."""
     s, w = waiting(tmp_path, [ONE])

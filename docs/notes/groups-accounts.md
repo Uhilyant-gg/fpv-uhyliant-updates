@@ -202,7 +202,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   hand, real Cloudflare/Brevo, a real camera.
 - A SIGN-OUT WHOSE ANSWER WAS LOST (audit M2, for 2.1.54; checked on the local Worker only): `key_rotation.expect` notes it
   (`unsure`: account, time, never a password) before the request. The old session or old password still works = nothing was
-  done; the new password works = the station reads its groups (`cloud_groups.unfinished`) and changes the keys after their
+  done (unless the cloud ended that session, or the password was set anew by a letter: then it was); the new password works = the station reads its groups (`cloud_groups.unfinished`) and changes the keys after their
   servers, once, on the ground. What the key store refuses (`again`) is tried again by itself, only that part: a second change
   of what did change would push the older keys out of the 8 kept. Worker: `dropOthers` names a group again while its server
   is behind; `release` stops at any refusal; a new group is made before the account's list names it; wrong keys at a password

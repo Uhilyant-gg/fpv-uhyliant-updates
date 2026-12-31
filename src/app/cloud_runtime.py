@@ -90,7 +90,7 @@ LOGOUT_TEXT = {
     "lost": UNSURE + "станція з’ясує це сама. Якщо попросить увійти, введіть новий пароль (не підійде — старий): ключі "
     "станції й паролі камер вона змінить сама.",
 }
-NOT_OUT = "Пароль акаунта не змінився, інші ПК не вийшли: хмара не отримала запит. Спробуйте ще раз."
+NOT_OUT = "Пароль акаунта не змінився: хмара не завершила вихід на інших ПК. Натисніть «Вийти на всіх інших ПК» ще раз."
 FORGOTTEN_TEXT = {
     "offline": NOT_CHANGED,
     "e-mail": "Пошту змінено вже після того, як задали пароль, тому лист не підтвердить, що акаунт ваш. Поверніть "
@@ -388,6 +388,8 @@ class CloudAccount(QObject):
         self._offline = error == "offline"
         if error in ("session", "gone"):
             self._session_over, self._gone = True, error == "gone"
+            if self.sign_out is not None:
+                self.sign_out.ended()
         if quiet and error in STUCK and not self._link():
             self._stuck = True  # another password in the cloud, a closed address…: said once, not retried
         if error == "offline" and quiet:
@@ -600,11 +602,12 @@ class CloudAccount(QObject):
             return lambda: None
         return self.sign_out.nothing
 
-    def _signed_up(self, password, session):
+    def _signed_up(self, password, session, reset=False):
         self._confirm = self._forgotten = None
         invite = self._invite_code()
         if self.sign_out is not None:
-            self.sign_out.signed_in(self._account.password_ok(password))
+            # (a password just set by a letter tells nothing of an earlier sign-out, also when it is the old one)
+            self.sign_out.signed_in(not reset and self._account.password_ok(password))
         if self._account.password_ok(password):
             self._account.rememberPassword(password)
         else:
@@ -821,9 +824,7 @@ class CloudAccount(QObject):
         if reason:
             return self._say(reason)
         client, invite, code = self._client, self._invite_code(), str(code).strip()
-        # (the password this station knows already, set anew: signing in with it later would tell nothing)
-        out = kind == "reset" and not self._account.password_ok(password)
-        nothing = self._expect_out() if out else lambda: None
+        nothing = self._expect_out() if kind == "reset" else lambda: None
 
         def job():
             if kind == "signup":
@@ -836,7 +837,7 @@ class CloudAccount(QObject):
                 said += " Інші ваші ПК вийшли з груп. " + self.on_logout_others(session.groups)
             else:
                 nothing()
-            self._signed_up(password, session)
+            self._signed_up(password, session, reset=kind == "reset")
             self._message = said
             self.passwordSet.emit()
 
