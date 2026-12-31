@@ -454,7 +454,8 @@ def build(rt):
         link_tape = link_recorder.FlightTape(
             camera_agent,
             relay=lambda: connections.relay_for(d.activeId),
-            host=lambda: connections.control_host(d.activeId),
+            # A station that only watches sends the flying camera nothing: its clock is asked by the pilot's alone.
+            host=lambda: "" if camera_agent.video_elsewhere(d.activeId) else connections.control_host(d.activeId),
             dish=lambda: starlink_dish.status if starlink_dish.available else {},
         )
     black_box = BlackBoxRuntime(

@@ -48,6 +48,7 @@ FLUSH_S = 2.0
 PROBE_S = 0.02  # as often as the control frames (camera_agent.SEND_MS)
 QUIET_PROBE_S = 1.0  # no answer at all for QUIET_AFTER_S: asked this seldom
 QUIET_AFTER_S = 5.0
+CLOSE_S = 0.5  # the screen (and the sticks with it) waits for the disk no longer than this at the flight's end
 LOST_S = 5.0  # an answer later than this counts as lost
 SIDECAR_PORT = 5602
 SIDECAR_MAGIC = 0x52545053
@@ -192,13 +193,22 @@ class LinkRecorder:
         self.lines += 1
 
     def _run(self, stop):
-        while not stop.wait(WRITE_S):
+        while not self.ended and not stop.wait(WRITE_S):
             try:
                 self.write(nap=0.001)
             except Exception as error:  # noqa: BLE001 - a full disk ends the recording, never the flight
                 self.ended = self.ended or type(error).__name__
-            if self.ended:
-                return
+        self._finish(nap=0.001)
+
+    def _finish(self, nap=0.0):
+        """The last lines and the end of the file: by the writer, so a disk that stands holds only it."""
+        try:
+            if not self.ended:
+                self.write(nap)
+            self._line({"k": "end", "why": self.ended or "closed", "dropped": self.dropped})
+            self._file.close()
+        except Exception as error:  # noqa: BLE001 - the disk is gone: what was flushed can still be read
+            self.ended = self.ended or type(error).__name__
 
     def write(self, nap=0.0):
         """Everything put so far into the file, SLICE items at a time."""
@@ -287,21 +297,17 @@ class LinkRecorder:
         except OSError:
             return 0
 
-    def close(self, timeout=2.0) -> dict:
+    def close(self, timeout=CLOSE_S) -> dict:
+        """``timeout``: for both threads together."""
         self.follow(None, "")
         self._stop.set()
+        until = time.monotonic() + timeout
         for thread in self._threads:
-            thread.join(timeout)
-        if any(thread.is_alive() for thread in self._threads):  # the disk stands: the file stays with its writer
+            thread.join(max(0.0, until - time.monotonic()))
+        if not self._threads:
+            self._finish()
+        elif any(thread.is_alive() for thread in self._threads):  # the disk stands: the file stays with its writer
             self.ended = self.ended or "stuck"
-            return {"file": FILE, "bytes": self.size(), "dropped": self.dropped, "ended": self.ended}
-        try:
-            if not self.ended:
-                self.write()
-            self._line({"k": "end", "why": self.ended or "closed", "dropped": self.dropped})
-            self._file.close()
-        except Exception as error:  # noqa: BLE001 - the disk is gone: what was flushed can still be read
-            self.ended = self.ended or type(error).__name__
         return {"file": FILE, "bytes": self.size(), "dropped": self.dropped, "ended": self.ended}
 
 
@@ -334,17 +340,21 @@ class FlightTape:
         self._agent, self._relay, self._host, self._dish = agent, relay, host, dish
         self._make = make
         self.recorder = None
+        self._told = False  # that it ended by itself
 
     def start(self, folder):
         self.stop()
+        self._told = False
         try:
             self.recorder = self._agent.tape = self._make(folder)
+            self.recorder.follow(self._relay(), self._host() or "")  # from the first packet, not from the first second
         except Exception as error:  # noqa: BLE001 - no room or no folder: no recording, the flight goes on
             log.warning("the link is not recorded: %s", type(error).__name__)
 
     def slow(self, values):
         if self.recorder is None:
             return
+        self._tell(self.recorder.ended)
         try:
             host = self._host() or ""
             self.recorder.follow(self._relay(), host)
@@ -361,10 +371,17 @@ class FlightTape:
             return {}
         self._agent.tape = None
         try:
-            return recorder.close()
+            done = recorder.close()
         except Exception as error:  # noqa: BLE001
             log.warning("the link recording did not close: %s", type(error).__name__)
             return {}
+        self._tell(done["ended"])
+        return done
+
+    def _tell(self, ended):
+        if ended and not self._told:
+            self._told = True
+            log.warning("the link recording ended by itself: %s", ended)
 
 
 class Prober:

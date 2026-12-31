@@ -112,6 +112,38 @@ def clock(probes):
     return lambda t: mo + slope * (t - mt)
 
 
+def _shifted(rec, first, last):
+    """The recording from ``first`` to ``last`` (µs), its time counted from ``first``."""
+    out = {**rec}
+    for kind in ("v", "w", "a", "s", "c", "f"):
+        out[kind] = [(row[0] - first, *row[1:]) for row in rec[kind] if first <= row[0] <= last]
+    out["p"] = [
+        (p[0] - first, p[1], p[2], None if p[3] is None else p[3] - first) for p in rec["p"] if first <= p[0] <= last
+    ]
+    out["q"] = [(q[0] - first, q[1] - first, *q[2:]) for q in rec["q"] if first <= q[0] <= last]
+    out["x"] = [{**x, "t": x["t"] - first} for x in rec["x"] if first <= x["t"] <= last]
+    return out
+
+
+def parts(rec) -> list:
+    """[(begins at µs, the recording of it)]: a camera that began anew (or another one) counts its clock, frames and
+    packets from another place, so nothing is measured across that. The silence between the two is in neither."""
+    good = [p for p in rec["p"] if p[3] is not None]
+    cuts = []
+    for a, b in zip(good, good[1:]):
+        (off_a, half_a), (off_b, half_b) = (((p[1] - p[0] + p[2] - p[3]) / 2, (p[3] - p[0]) / 2) for p in (a, b))
+        # The true difference of the clocks is within half the exchange, whatever stood in the queue.
+        if abs(off_b - off_a) <= half_a + half_b + 3e-4 * (b[0] - a[0]) + 50_000:
+            continue
+        times = [a[3], *(row[0] for row in rec["v"] if a[3] < row[0] < b[3]), b[3]]
+        ended, began = max(zip(times, times[1:]), key=lambda pair: pair[1] - pair[0])
+        cuts.append((ended, min(began, b[0])))
+    if not cuts:
+        return [(0, rec)]
+    begins = [0, *(began for _, began in cuts)]
+    return [(first, _shifted(rec, first, last)) for first, last in zip(begins, [*(c[0] for c in cuts), 1 << 62])]
+
+
 def around(samples, n, reach, pick=min):
     """pick() of the samples (row, value) within ``reach`` rows of each row; only min and max."""
     best: list = [None] * n
@@ -521,6 +553,23 @@ def text(link: Link) -> str:
     return "\n".join(lines)
 
 
+def about(rec, spells) -> str:
+    """What is to be known before the figures: '' = nothing."""
+    lines = []
+    why = rec["end"].get("why")
+    if why is None:
+        lines.append("Файл обірваний: станція не встигла його закінчити, прочитано до останнього цілого рядка.")
+    elif why != "closed":
+        said = {"size": "файл доріс до межі", "time": "минув дозволений час", "disk": "мало місця на диску"}
+        lines.append(f"Запис закінчився раніше за політ: {said.get(why, f'збій диска ({why})')}.")
+    if len(spells) > 1:
+        lines.append(
+            f"УВАГА: годинник камери починався наново, разів: {len(spells) - 1} (перезапуск камери або інша камера). "
+            "Кожен відрізок пораховано окремо, тиша між ними не врахована."
+        )
+    return "\n".join(lines)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("recording", type=Path)
@@ -531,16 +580,27 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    link = Link(load(a.recording))
-    print(json.dumps(link.figures()) if a.json else text(link))
-    if a.out and not link.known:
+    rec = load(a.recording)
+    spells = [(begins, Link(part)) for begins, part in parts(rec)]
+    if not a.json and (said := about(rec, spells)):
+        print(said)
+    for begins, link in spells:
+        if a.json:  # a line for each part
+            print(
+                json.dumps({"fromS": round(begins / 1e6, 1), **link.figures()} if len(spells) > 1 else link.figures())
+            )
+        else:
+            print((f"\n--- з {begins / 1e6:.0f} с ---\n" if len(spells) > 1 else "") + text(link))
+    if a.out and not any(link.known for _, link in spells):
         print("Для стенда запис не годиться: без часу кадрів не видно ні затримки, ні черги.")
         return 1
     if a.out:
         step = a.cut * 50
-        for first in range(0, link.n, step):
-            if link.n - first >= 500 or first == 0:
-                print(link.save(a.out.with_name(f"{a.out.name}-{first // 50:03d}.csv"), first, first + step, a.oldest))
+        for begins, link in spells:
+            for first in range(0, link.n if link.known else 0, step):
+                if link.n - first >= 500 or first == 0:
+                    second = int(begins // 1_000_000) + first // 50
+                    print(link.save(a.out.with_name(f"{a.out.name}-{second:03d}.csv"), first, first + step, a.oldest))
     return 0
 
 

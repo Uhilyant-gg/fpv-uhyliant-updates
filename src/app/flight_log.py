@@ -813,9 +813,9 @@ class BlackBoxRuntime(QObject):
                 else:
                     self._fast_n, self._fast_at, self._slow = 0, None, {}
                     self._fast.start()
-                    self.record()
             if self._link_tape is not None:
                 self._link_tape.start(self._log.folder)  # never raises: no memory for its threads = no recording
+            self.record()
 
     @Slot()
     def record(self):
@@ -935,6 +935,8 @@ class BlackBoxRuntime(QObject):
         if self._lag_max >= 20:
             sample["guiLagMs"] = round(self._lag_max)
         self._lag_max = 0.0
+        if self._link_tape is not None and self._link_tape.recorder is not None and not flight_recorder.recording():
+            self._link_tape.slow(sample)  # the flight recorder did not start: record() feeds it no more
         try:
             if self._armed_changes is not None:
                 self._log.write_armed(*self._take_armed())

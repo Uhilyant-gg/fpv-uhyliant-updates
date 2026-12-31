@@ -83,6 +83,34 @@ def test_a_camera_that_tells_no_frame_times(tmp_path, capsys):
     assert "Камера не сказала часу кадрів" in capsys.readouterr().out and not list(tmp_path.glob("road*"))
 
 
+def test_a_camera_that_began_anew_is_counted_in_parts(tmp_path, capsys):
+    """Its clock, frame times and packet numbers begin again: one line through both made delays of many minutes."""
+    path = link_synth.record(tmp_path, {}, link(45, [(0, 9000)]), restart=(15, 24))
+    rec = link_trace.load(path)
+    (_, one), (begins, two) = link_trace.parts(rec)
+    assert 23.9e6 < begins < 24.2e6
+    for part, seconds in ((one, 15), (two, 21)):
+        figures = link_trace.Link(part).figures()
+        assert abs(figures["seconds"] - seconds) < 0.5
+        assert figures["control95"] < 100 and 20 < figures["video50"] < 80 and figures["lostPct"] < 1
+    assert link_trace.main([str(path), "--out", str(tmp_path / "road")]) == 0
+    assert "починався наново, разів: 1" in capsys.readouterr().out
+    assert sorted(p.name for p in tmp_path.glob("road*")) == ["road-000.csv", f"road-{begins // 10**6:03d}.csv"]
+
+
+def test_a_queue_or_a_break_is_not_taken_for_a_new_clock(tmp_path):
+    rows = link(44, SLOW)
+    for row in rows[1800:1900]:
+        row["up_loss"] = row["down_loss"] = 100.0
+    rec = link_trace.load(link_synth.record(tmp_path, {"half": 1, "buffer_kb": 300}, rows))
+    assert link_trace.parts(rec) == [(0, rec)]
+
+
+def test_why_the_recording_ended_is_said():
+    said = [link_trace.about({"end": end}, [0]) for end in ({"why": "closed"}, {"why": "size"}, {"why": "OSError"}, {})]
+    assert said[0] == "" and "доріс до межі" in said[1] and "збій диска" in said[2] and "обірваний" in said[3]
+
+
 def test_a_file_cut_short_is_read_as_far_as_it_goes(tmp_path):
     path = link_synth.record(tmp_path, {}, link(20, [(0, 9000)]))
     whole = path.read_bytes()

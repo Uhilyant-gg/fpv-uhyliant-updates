@@ -99,7 +99,9 @@ def test_a_standing_disk_never_holds_the_video(tmp_path, monkeypatch):
         longest = max(longest, time.perf_counter() - began)
     assert rec.dropped >= 1500 and len(rec._in) <= 500
     assert longest < 0.2, "never the disk's wait"
-    assert rec.close(timeout=0.1)["ended"] == "stuck"
+    began = time.perf_counter()
+    assert rec.close()["ended"] == "stuck"
+    assert time.perf_counter() - began < lr.CLOSE_S + 0.4, "the sticks do not wait for the disk"
     rec._file = file
     go.set()
     for thread in rec._threads:
@@ -302,8 +304,6 @@ def test_a_flight_is_recorded_into_its_own_folder(tmp_path):
     box = black_box(tmp_path, tape)
     box.setActive(True)
     assert agent.tape is tape.recorder is not None
-    box._fast_n = 0
-    box.record()
     assert relay.tape == agent.tape.packet
     folder = box._log.folder
     copy = folder / lr.FILE
@@ -313,7 +313,7 @@ def test_a_flight_is_recorded_into_its_own_folder(tmp_path):
     tape.stop = lambda: kept.update(stop(), rows=lines(path)) if tape.recorder else {}  # a short flight's folder goes
     box.setActive(False)
     assert path == copy and agent.tape is None and relay.tape is None
-    (second,) = of(kept["rows"], "x")
+    (second,) = of(kept["rows"], "x")  # of the flight's very first moment
     assert second["path"] == "tunnel" and second["pingMs"] == 31 and second["dishUpMbps"] == 12.5
     assert "50.45" not in json.dumps(kept["rows"])
 
@@ -337,6 +337,71 @@ def test_no_memory_for_its_threads_leaves_nothing_running(tmp_path, monkeypatch,
     assert tape.recorder is None and agent.tape is None
     assert set(threading.enumerate()) <= before
     assert lines(tmp_path / lr.FILE)[-1]["k"] == "end"
+
+
+def test_the_link_is_recorded_without_the_flight_recorder(tmp_path, monkeypatch):
+    """It could not start (no memory for its thread): the link's packets and seconds are kept all the same."""
+
+    def refuse(*_args, **_more):
+        raise OSError("no")
+
+    monkeypatch.setattr(fl.flight_recorder, "start", refuse)
+    agent, relay = Agent(), RtpRelay(1, 2)
+    tape = lr.FlightTape(
+        agent, lambda: relay, lambda: "", dict, make=lambda folder: lr.LinkRecorder(folder, threaded=False, free=ROOM)
+    )
+    box = black_box(tmp_path, tape)
+    box.setActive(True)
+    assert relay.tape == tape.recorder.packet
+    box.tick()
+    tape.recorder.write()
+    assert tape.recorder.lines == 2, "its head and the second"
+    box.setActive(False)
+    assert relay.tape is None
+
+
+def test_a_recording_that_ended_by_itself_is_told_once(tmp_path, caplog):
+    tape = lr.FlightTape(Agent(), lambda: None, lambda: "", dict, make=lambda folder: quiet(folder))
+    tape.start(tmp_path)
+    tape.recorder.ended = "size"
+    tape.slow({})
+    tape.slow({})
+    assert tape.stop()["ended"] == "size"
+    assert [r.getMessage() for r in caplog.records].count("the link recording ended by itself: size") == 1
+
+
+def test_without_an_address_the_camera_is_asked_nothing(tmp_path):
+    """A station that only watches gives none (startup_flight)."""
+    sent, stop = [], threading.Event()
+
+    class Sock:
+        def settimeout(self, _s):
+            pass
+
+        def recvfrom(self, _n):
+            if stop.wait(0.005):
+                raise OSError
+            raise TimeoutError
+
+        def sendto(self, *what):
+            sent.append(what)
+
+        def close(self):
+            pass
+
+    rec = quiet(tmp_path, time.perf_counter, sock_factory=Sock)
+    thread = threading.Thread(target=rec._prober.run, args=(stop,), daemon=True)
+    thread.start()
+    time.sleep(0.2)
+    assert not sent
+    rec.follow(None, "10.47.1.5")
+    until = time.monotonic() + 5
+    while not sent and time.monotonic() < until:
+        time.sleep(0.01)
+    stop.set()
+    thread.join(5)
+    rec.close()
+    assert sent
 
 
 def test_a_recording_that_cannot_begin_never_stops_the_flight(tmp_path):

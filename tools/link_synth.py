@@ -41,8 +41,11 @@ class _Asks:
         self.sent.append(data)
 
 
-def record(folder, head, rows, kbps=1500, fps=30, seed=1, sidecar=True, drift=40e-6, camera2=0, head_drop=False):
-    """The recording's file. Times inside are whole ms; ``sidecar`` False: a camera that says no frame times."""
+def record(
+    folder, head, rows, kbps=1500, fps=30, seed=1, sidecar=True, drift=40e-6, camera2=0, head_drop=False, restart=None
+):
+    """The recording's file. Times inside are whole ms; ``sidecar`` False: a camera that says no frame times;
+    ``restart`` (at, back): between these seconds the camera is off, then its clock and numbers begin anew."""
     rng, now = random.Random(seed), [0]
     recorder = link_recorder.LinkRecorder(
         folder, clock=lambda: 1000 + now[0] / 1e6, wall=lambda: 1.8e9, threaded=False, free=lambda _: 1 << 40
@@ -50,7 +53,8 @@ def record(folder, head, rows, kbps=1500, fps=30, seed=1, sidecar=True, drift=40
     prober, asks = recorder._prober, _Asks()
     prober.host = "camera"
     half, buffer = bool(head.get("half")), head.get("buffer_kb", 128) * 1000
-    cam = lambda t: int(7_000_000_000 + t * (1 + drift))  # noqa: E731
+    off, back = (round(s * 1e6) for s in restart or (1e9, 1e9))
+    cam = lambda t: int((7_000_000_000 if t < back else 9_000_000 - back) + t * (1 + drift))  # noqa: E731
     queue, waiting, free, last_up, last_down = deque(), 0, 0.0, 0, 0
     air, downs = deque(), deque()  # (arrives, what, data)
     seq, seq2, frame, at_row, next_frame = 65_000, 100, 0, 0, 0
@@ -65,7 +69,9 @@ def record(folder, head, rows, kbps=1500, fps=30, seed=1, sidecar=True, drift=40
         while at_row + 1 < len(rows) and rows[at_row + 1]["t"] <= ms:
             at_row += 1
         row = rows[at_row]
-        if t >= next_frame:
+        if t == back:
+            seq, frame, next_frame = 30_000, 0, t
+        if t >= next_frame and not off <= t < back:
             next_frame += 1_000_000 // fps
             size = int(kbps * 125 / fps * rng.lognormvariate(-0.016, 0.18) * (4 if frame == 0 else 1))
             count, ts = size // MTU + 1, frame * 3000 & 0xFFFFFFFF
@@ -109,7 +115,7 @@ def record(folder, head, rows, kbps=1500, fps=30, seed=1, sidecar=True, drift=40
                 air.append((last_up, what, data))
         while downs and downs[0][0] <= t + 999:
             at, data = downs.popleft()
-            if sidecar:
+            if sidecar and not off <= at < back:
                 magic, version, _, number = struct.unpack(">IBBxxQ", data)
                 push("side", struct.pack(">IBBxxQQQ", magic, version, 4, number, cam(at), cam(at + 100)))
         while air and air[0][0] <= t + 999:
