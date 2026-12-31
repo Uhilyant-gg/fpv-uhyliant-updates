@@ -1011,6 +1011,15 @@ class WindowsHub:
         except OSError:
             pass  # held for a moment, or a setup is clearing the folder: the next second says it again
 
+    def own_flight(self) -> float | None:
+        """Since when this station flew over the hub before it crashed a moment ago: its fresh sign is there still."""
+        try:
+            since, way = self._sign.read_text(encoding="ascii").split()
+            fresh = abs(time.time() - self._sign.stat().st_mtime) < FLIGHT_FRESH_S
+            return float(since) if fresh and way == "tunnel" else None
+        except (OSError, ValueError):
+            return None
+
     def flights(self) -> list[tuple[float, bool]]:
         """The PC's other running stations that fly now: (since when, over this hub?)."""
         found = []
@@ -1682,8 +1691,10 @@ class WireGuardHub(QObject):
         else:
             way = True if member else self.over_tunnel()
             self._over_tunnel = self._over_tunnel if way is None else bool(way)
-            if self._over_tunnel and self._flight_since is None:
-                self._flight_since = time.time()
+            if not self._over_tunnel:
+                self._flight_since = None  # on another way now: first over the hub is who flies over it
+            elif self._flight_since is None:
+                self._flight_since = getattr(self._backend, "own_flight", lambda: None)() or time.time()
         since, tunnel = self._flight_since or 0.0, self._over_tunnel
         self._sign_up, self._sign_busy = flown, True
 

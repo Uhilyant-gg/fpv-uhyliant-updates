@@ -49,7 +49,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   account (same mark, other book), said in `message`; who flew first over the hub is never held, and a list held only for the other
   station goes as soon as that one landed. A station whose hub was taken shows it within about 3 s, does not close the port and does not talk to its cameras at their
   tunnel addresses (10.47/16, 10.64/12: maybe another's drone). KNOWN LIMITS: 2.1.54 and older write no sign (the text says to land
-  first); a flight opened while Windows already asks «Так» for another station's setup is cut (the scripts would have to change).
+  first); a camera opened but silent from the start counts as a flight over the tunnel, so it holds the
+  other account's lists until its view is closed; a flight opened while Windows already asks «Так» for another station's setup is cut (the scripts would have to change).
 - «ПОЗИЦІЯ» AND «ПОЛОЖЕННЯ АНТЕНИ» (owner 2.1.31; NOT released): header = starlink_dish.position_state (coordinates and
   their PositionSource: 4/8 GPS, 5 Starlink satellites; σ>30 m «приблизна»), never the dish's GPS fix. The dish says its
   azimuth in −180…180° (now 0…360: negative read «—» while the heading came from it) and roll ≈±180° facing up (now its

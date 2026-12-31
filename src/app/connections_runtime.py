@@ -538,6 +538,15 @@ class ConnectionsRuntime(QObject):
                     return host
         return ""
 
+    def over_tunnel(self, device_id) -> bool | None:
+        """Does the video or the control of this camera go over the WireGuard tunnel now? None = not known. The control
+        may be on a quicker LAN path while the video stays where the pilot put it."""
+        from wireguard_hub import in_tunnel
+
+        if self._selected.get(device_id) == "cloud":
+            return True
+        return in_tunnel(self.control_host(device_id))
+
     # --- the camera's agent finds its way (owner 2026-12-11, «камера сама знаходить станцію») ---------------------
     def note_agent_path(self, device_id, host):
         """camera_agent: its agent answered (or was moved) on this path."""

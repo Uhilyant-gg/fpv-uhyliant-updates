@@ -815,6 +815,17 @@ def test_without_the_relay_the_player_gets_the_push_port(push_runtime, tmp_path)
     assert rt.relay_window("c1") is None
 
 
+def test_a_flight_is_over_the_tunnel_by_its_video_or_its_control(runtime, monkeypatch):
+    assert runtime.over_tunnel("c1") is None, "nothing checked yet"
+    runtime.refresh()
+    assert runtime.over_tunnel("c1") is False
+    monkeypatch.setitem(runtime._selected, "c1", "cloud")  # the agent went over to the quicker LAN, the video did not
+    assert runtime.control_host("c1") == "192.168.1.10" and runtime.over_tunnel("c1") is True
+    monkeypatch.setitem(runtime._selected, "c1", "local")
+    monkeypatch.setattr(runtime, "control_host", lambda device_id: "10.64.3.4")
+    assert runtime.over_tunnel("c1") is True
+
+
 def test_control_host_reaches_the_camera_by_any_working_way(runtime):
     assert runtime.control_host("c1") == "", "nothing checked yet"
     runtime.refresh()

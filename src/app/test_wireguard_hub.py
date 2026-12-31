@@ -2025,6 +2025,38 @@ def test_a_flight_over_the_local_network_holds_a_setup_but_no_list(pc):
     assert first.camera_config("cam-5", key(5)) and not second.camera_config("cam-3", key(3), ["203.0.113.5:51847"])
 
 
+@pytest.mark.parametrize("way", [None, True])
+def test_a_station_that_left_the_tunnel_is_not_the_first_over_it(pc, way):
+    """The address is not known in the first second, or the camera came home to the LAN."""
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    first.flying, first.over_tunnel = lambda: True, lambda: way
+    first.heartbeat()
+    first.over_tunnel = lambda: False
+    first.heartbeat()
+    flying(second)
+    second.heartbeat()
+    sent = list(pc.tunnel.requests)
+    assert not first.camera_config("cam-2", key(2), ["203.0.113.5:51847"]) and pc.tunnel.requests == sent
+    first.over_tunnel = lambda: True  # back: the later one now
+    first.heartbeat()
+    assert not first.camera_config("cam-2", key(2), ["203.0.113.5:51847"]) and second.camera_config("cam-3", key(3))
+
+
+def test_a_crash_in_a_flight_does_not_lose_the_first_place(pc):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    flying(first)
+    first.heartbeat()
+    second.flying = lambda: True
+    second.heartbeat()
+    again = pc.station()
+    again.flying = lambda: True
+    again.heartbeat()
+    assert again.camera_config("cam-2", key(2))
+    assert not second.camera_config("cam-3", key(3), ["203.0.113.5:51847"])
+
+
 def test_a_station_that_crashed_in_a_flight_does_not_wait_for_its_own_sign(pc):
     first = pc.station()
     first.install()
