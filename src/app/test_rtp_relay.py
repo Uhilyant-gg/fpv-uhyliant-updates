@@ -775,6 +775,47 @@ def test_received_bitrate_counts_neither_spares_nor_duplicates():
     assert window["kbps"] == round(per_frame * frames * 1220 * 8 / 1000), "≈ 4,1 Mbit/s, not ×2 or with the spares"
 
 
+def _seconds(stats, numbers, start=0.0, step=0.01):
+    """The loss of each second: `numbers` = (sequence number or None, ...), one every `step` seconds."""
+    out, per = [], round(1 / step)
+    for i, seq in enumerate(numbers):
+        if seq is not None:
+            stats.feed(packet(seq & 0xFFFF, i * 900), start + i * step)
+        if i % per == per - 1:
+            window = stats.window(start + (i + 1) * step)
+            out.append((window["lossPct"], window["cutPackets"]))
+    return out
+
+
+@pytest.mark.parametrize("cut", [60, 200, 900])
+def test_the_hole_of_an_outage_is_not_loss(cut):
+    """Starlink flights 2026-12-29: 0.5-9 s of nothing, then a good link. Counted as 60-90 % loss in the second the video
+    came back, it ended the quick way back of «Авто» on the camera."""
+    sent = [None if 200 <= n < 200 + cut else n for n in range(1500)]
+    seconds = _seconds(RtpStats(), sent)
+    assert max(loss for loss, _ in seconds) == 0.0
+    assert sum(gone for _, gone in seconds) == cut, "told apart, not forgotten"
+
+
+def test_real_loss_right_after_an_outage_is_seen():
+    sent = [None if 200 <= n < 400 or (n > 400 and n % 5 == 0) else n for n in range(1000)]
+    seconds = _seconds(RtpStats(), sent)
+    assert min(loss for loss, _ in seconds[4:]) >= 19
+
+
+def test_a_hole_shorter_than_an_outage_is_loss():
+    sent = [None if 200 <= n < 240 else n for n in range(400)]
+    assert _seconds(RtpStats(), sent)[2] == (40.0, 0)
+
+
+def test_a_link_full_of_holes_is_loss_not_outages():
+    """Ten packets a second and nine of ten lost: silences of a second and more, and not one of them an outage."""
+    sent = [n if n % 10 == 0 else None for n in range(400)]
+    seconds = _seconds(RtpStats(), sent, step=0.1)
+    assert all(gone == 0 for _, gone in seconds)
+    assert min(loss for loss, _ in seconds[1:]) == 90.0
+
+
 def test_the_camera_switching_its_path_is_not_counted_as_loss():
     """Owner's camera, 2026-12-08: right after an update it pushed through WireGuard, then the station moved it to the
     LAN; the preflight said «втрачається до 15 % пакетів» on a plain LAN. The packets lost at the switch (and a
@@ -791,7 +832,7 @@ def test_the_camera_switching_its_path_is_not_counted_as_loss():
         stats.feed(packet(seq, seq * 1500), 11.1)
     assert stats.window(12.0)["lossPct"] == 0.0
     for seq in range(9050, 9150):  # an ordinary loss is still counted
-        if seq % 10:
+        if seq % 10 != 5:  # not the first one: after a second of nothing that would be an outage's (rtp_relay.Outages)
             stats.feed(packet(seq, seq * 1500), 12.1)
     assert stats.window(13.0)["lossPct"] == 10.0
 

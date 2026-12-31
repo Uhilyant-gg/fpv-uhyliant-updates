@@ -164,6 +164,34 @@ CLOCK_RATE_SPAN_S = 5.0
 CLOCK_RATE_SNAP = 0.1
 
 
+# The hole of an outage is not loss (Starlink flights of 2026-12-29: a handover cuts the video for 0.5–9 s, then the link is
+# as good as before). Counted as loss it read 60–90 % in the second the video came back, and «Авто» on the camera gave up
+# its quick way back for it. Not shorter: one lost frame at 10 a second is 0.2 s of silence already.
+OUTAGE_GAP_S = 0.5
+# Only after packets came this long without such a hole: a link that loses nine packets of ten is full of holes too,
+# and that is loss.
+OUTAGE_AFTER_S = 1.0
+
+
+class Outages:
+    """Tells the hole of an outage from the holes of a lossy link, packet by packet (both cameras' counters)."""
+
+    def __init__(self):
+        self._last = self._since = None
+
+    def back_from(self, arrival: float) -> bool:
+        """This packet is the first after an outage: what is missing right before it was cut off, not lost."""
+        last, self._last = self._last, arrival
+        if last is None:
+            self._since = arrival
+            return False
+        if arrival - last < OUTAGE_GAP_S:
+            return False
+        steady = last - self._since >= OUTAGE_AFTER_S
+        self._since = arrival
+        return steady
+
+
 class RtpStats:
     """Counts one window (normally a second) at a time; jitter follows RFC 3550."""
 
@@ -175,6 +203,7 @@ class RtpStats:
         self._jitter = 0.0
         self._transit = None
         self._last_at = None
+        self._outages = Outages()
         # Frame sizes (payload bytes by RTP timestamp): a key frame much smaller than the ordinary ones is the
         # encoder starving it (Waybeam's qpDelta -12): the picture blurs once per key frame.
         self._frame_ts = None
@@ -222,6 +251,7 @@ class RtpStats:
         self._packets = 0
         self._bytes = 0
         self._expected = 0
+        self._cut = 0  # packets missing in the hole of an outage: told apart, not loss
         self._restarted = False
 
     def feed(self, data: bytes, arrival: float):
@@ -230,6 +260,7 @@ class RtpStats:
             return
         seq, ts, ssrc, _ = header
         self._last_at = arrival
+        back = self._outages.back_from(arrival)
         key = starts_keyframe(data[12 + 4 * (data[0] & 0x0F) :], self._codec)
         if key:
             self._keyframes = (self._keyframes + [arrival])[-6:]
@@ -251,7 +282,8 @@ class RtpStats:
             return
         delta = (seq - self._max_seq) & 0xFFFF
         if 0 < delta < 0x8000:  # newer packet; a late duplicate or reordering adds nothing
-            self._expected += delta
+            self._expected += 1 if back else delta
+            self._cut += delta - 1 if back else 0
             self._max_seq = seq
         self._follow_clock(ts, arrival)
         transit = arrival * CLOCK_HZ - ts * self._scale
@@ -286,6 +318,7 @@ class RtpStats:
         result = {
             "packets": self._packets,
             "lossPct": round(100.0 * lost / self._expected, 1) if self._expected else 0.0,
+            "cutPackets": self._cut,
             "jitterMs": round(self._jitter * 1000 / CLOCK_HZ, 1),
             # Per second of the window really counted: a late reader (the screen busy for a few seconds) must not
             # show several seconds' bytes as one (2.0.62 on our firmware: «26,1 Мбіт/с» at 4 Mbit/s).

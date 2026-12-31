@@ -122,7 +122,8 @@ def build(rt):
         )
         # Packets come but no picture (a new decoder waits for a full frame): ask the camera for one, every time.
         key_frame.observe(
-            0 if link_monitor.lost else details.get('lossPct', 0),
+            # After an outage too: its missing packets are no loss, but the picture needs a full frame all the same.
+            0 if link_monitor.lost else 100 if details.get('cutPackets') else details.get('lossPct', 0),
             waiting=bool(link_monitor.lost and link_doctor.code == 'no-picture'),
         )
 

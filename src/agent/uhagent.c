@@ -2368,6 +2368,12 @@ static int au_ep_steps = 0;  /* steps down in this bad episode: only its first n
  * after that a link that never carried the video is stepped down as usual; and any quiet step, the second stream's
  * too, starts the quick climb back once usable figures come. */
 #define AU_START_GRACE 15
+/* The first figures after such seconds, or after no station at all, may carry the outage's own missing packets as loss: a
+ * station up to 2.1.54 counts them (60-90 % after 2-9 s, seen 2026-12-29), and that one figure ended the quick climb in the
+ * very second it began. So its loss is neither bad nor clean (au_gap); real loss is in the next figure too. Once in
+ * AU_GAP_EVERY figures: a link that comes and goes every other second is a bad link. */
+#define AU_GAP_EVERY 4
+static int au_gap = 0, au_gap_wait = 0;
 static int au_quiet = 0, au_figs_seen = 0, au_quiet_stepped = 0, au_video_seen = 0, au_unseen = 0;
 /* The very last step (owner 2026-12-16: the second stream first, then the main video's bitrate and frames, then the
  * main video pauses; the telemetry and the controls go last). At the lowest limits, AU_PAUSE_AFTER steps in a row that
@@ -2801,6 +2807,7 @@ static void au_start(int kbps, int fps, int w, int h) {
     au_target = au_good_k;
     au_quiet = au_figs_seen = au_quiet_stepped = 0;
     au_video_seen = au_unseen = 0;
+    au_gap = au_gap_wait = 0;
     au_on = 1;  /* a second kept since the last tick is judged at once (the preset by hand clears them each tick) */
 }
 
@@ -2844,6 +2851,7 @@ static int au_step_down(int w, int h) {
  * clean the link was before (au_clean_run) is kept until a step is really taken: a short outage is no reason. */
 static void au_quiet_second(int kind, int w, int h) {
     au_bad = au_good = au_row = au_row_steps = 0;
+    au_gap = 1;
     if (!au_video_seen && au_unseen < AU_START_GRACE) {
         au_unseen++;  /* starting: the station waits for its first picture (see AU_START_GRACE) */
         return;
@@ -2883,8 +2891,15 @@ static void au_second(int w, int h) {
     /* The station's video is lost: «Авто» cannot see the link and steps down by itself (see AU_QUIET_WAIT). */
     if (rep_lost) { au_quiet_second(AR_NO_VIDEO, w, h); return; }
     au_quiet_end();
-    int why = (rep_ping >= 0 && rep_ping > lim_delay ? 1 : 0) | (rep_loss100 >= 200 ? 2 : 0) | (rep_jitter >= 30 ? 4 : 0);
-    int good = !why && rep_loss100 < 50 && rep_jitter < 15 && (rep_ping < 0 || rep_ping * 10 < lim_delay * 8);
+    int loss = rep_loss100;
+    if (au_gap_wait > 0) au_gap_wait--;
+    if (au_gap && !au_gap_wait && loss >= 200) {
+        loss = 199;  /* the outage's own packets (see au_gap): the middle band, neither bad nor clean */
+        au_gap_wait = AU_GAP_EVERY;
+    }
+    au_gap = 0;
+    int why = (rep_ping >= 0 && rep_ping > lim_delay ? 1 : 0) | (loss >= 200 ? 2 : 0) | (rep_jitter >= 30 ? 4 : 0);
+    int good = !why && loss < 50 && rep_jitter < 15 && (rep_ping < 0 || rep_ping * 10 < lim_delay * 8);
     if (au_since_fail < AU_FAIL_MEMORY) au_since_fail++;
     au_row = why ? au_row + 1 : 0;
     if (!why) au_row_steps = 0;
@@ -3245,6 +3260,7 @@ static void *vp_loop(void *unused) {
                     th_level = 0;  /* the second stream at its least at once: whatever gets through is the main video */
                     au_clean_run = au_episode_short = 0;  /* a real outage: the link proves itself again */
                 }
+                au_gap = 1;
                 au_quiet = au_figs_seen = 0;  /* figures expected again only once they come */
             } else if (au_reason == AR_NO_STATION) {
                 au_reason = AR_NONE;  /* heard again: climbs back quickly to the last proven rate while the link is clean */

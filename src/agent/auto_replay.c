@@ -7,9 +7,9 @@
  * stdin: one second of the link a line, "lost loss100 ping jitter". stdout: one second a line, "kbps fps reason why
  * pause". Between the link and «Авто» stands what the station and the agent's own loop do with the figures:
  *   - the ping goes as unknown for 6 s after the video was lost or paused (video_presets.py, PING_AFTER_PAUSE_S);
- *   - with <gap as loss> 1 the second the video returns in carries the packets of the outage as loss, as RtpStats
- *     counts them (rtp_relay.py; a jump of 3000 packets and more is a new stream, not loss: video_fec.JUMP). Whether
- *     the station still says «lost» in that second is not known without a real outage, so both ways can be run;
+ *   - with <gap as loss> 1 the second the video returns in carries the packets of the outage as loss, as a station up
+ *     to 2.1.54-rc10 counted them (a jump of 3000 packets and more is a new stream, not loss: video_fec.JUMP); a newer
+ *     one tells them apart (rtp_relay.Outages): 0;
  *   - after «Авто» asked for a pause the loop takes no figures for AU_PAUSE_MS + AU_PAUSE_SKIP_MS (vp_loop);
  *   - a profile knows only the way drone -> pilot. With <both ways> 0 the way up lives through every outage (the camera
  *     hears the station say «no video»: the quiet path, au_quiet_second). With 1 it dies with the video: after
@@ -36,6 +36,7 @@ static void no_station(void) {
         th_level = 0;
         au_clean_run = au_episode_short = 0;
     }
+    au_gap = 1;
     au_quiet = au_figs_seen = 0;
 }
 

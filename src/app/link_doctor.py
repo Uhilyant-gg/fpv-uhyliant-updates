@@ -241,6 +241,7 @@ class LinkDoctor(QObject):
             "hasStream": self._stream is not None,
             "lossPct": stream.get("lossPct", 0.0),
             "packets": stream.get("packets", 0),
+            "cutPackets": stream.get("cutPackets", 0),  # missing in the hole of an outage (rtp_relay.Outages)
             "jitterMs": stream.get("jitterMs", 0.0),
             "kbps": stream.get("kbps", 0),
             "codec": stream.get("codec", ""),

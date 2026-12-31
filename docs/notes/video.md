@@ -522,5 +522,14 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
   the quick climb may take it for one; (2) judge a step down by its result: loss the same after it = not the channel's width,
   stop lowering and go back; (3) loss of this kind is answered by repeating or spare packets, not by bitrate; (4) no video
   pause for loss alone.
-  Guard: `test_agent_auto_replay.py` holds only «outages alone, way up alive, clean return: the video stays high»; the rest
-  is what «Авто» does today and is not held.
+  (1) IS BUILT (2026-12-31, no drone): `rtp_relay.Outages`: a silence of 0.5 s and more after at least 1 s of packets coming =
+  an outage, what is missing in it goes to `cutPackets`, not to the loss (camera 2 the same; a silence under 0.5 s and a link
+  full of holes stay loss; a full frame is still asked). In the agent the first figure after quiet seconds or no station does
+  not count its loss (`au_gap`, once in 4 figures), for an older station. Old and new go together both ways.
+  Near the top of the time, a / b, outages alone (mean kbit/s):
+      way up alive   both old 67 % / 9 % (5330 / 2190)   only the agent new 88 % / 66 % (5917 / 5343)   station new 99 % / 95 % (6132 / 6029)
+      way up dead    both old 16 % / 9 % (1766 / 916)    only the agent new 45 % / 30 % (3069 / 2251)   station new 88 % / 82 % (5606 / 5285)
+  THE WHOLE FLIGHTS DO NOT CHANGE BY IT (a: 97 % at the lowest before and after, b: 73 → 72 %): there the ordinary loss holds
+  «Авто» down, which is points (2)–(4).
+  Guard: `test_agent_auto_replay.py` holds the outages alone, with a new and with an older station; the whole flights are what
+  «Авто» does today and are not held.
