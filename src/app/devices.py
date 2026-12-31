@@ -860,6 +860,15 @@ class Devices(QObject):
             )
         return records
 
+    def _only_looked_at(self, did, record, identity):
+        """The group's record says of this camera what is known here, only looked at later (peers.at) by another PC: it
+        is kept, so that this PC does not ask the camera again, and told to nobody (as in mark_prepared)."""
+        own = next((x for x in self.group_records() if x['id'] == did), None)
+        if own is None or any(record.get(k) != own[k] for k in own if k != 'identity'):
+            return False
+        here = next(x for x in self._items if x['id'] == did)['openipcIdentity']
+        return _but_when_looked(identity) == _but_when_looked(here)
+
     def apply_group_record(self, record):
         """Add or update a camera of the group as another pilot left it. Returns True if stored."""
         try:
@@ -873,6 +882,13 @@ class Devices(QObject):
         archived = bool(record.get('archived'))
         if archived and self._in_flight(did):
             return False
+        if self._only_looked_at(did, record, identity):
+            with self._connect() as d:
+                d.execute(
+                    'UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did)
+                )
+            next(x for x in self._items if x['id'] == did)['openipcIdentity'] = identity
+            return True
         with self._connect() as d:
             row = d.execute('SELECT archived_at FROM devices WHERE id=?', (did,)).fetchone()
             values = (

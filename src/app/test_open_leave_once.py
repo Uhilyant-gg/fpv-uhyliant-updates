@@ -1,6 +1,7 @@
 """Opening and leaving a flight: the screen stood for 0.15-0.25 s, a good part of it because everything heard the same news two
 or three times (virtual camera, 2026-12-28). Each is told once, and a real change is still told."""
 
+import json
 import re
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import devices as devices_module
 from connections_runtime import ConnectionsRuntime
 from devices_routeaware import Devices
 from extra_windows import ExtraWindowsRuntime
+from group_sync import GroupSync
 from stream_workspace import StreamWorkspace
 from test_extra_windows import Runtime
 from video import VideoRuntime
@@ -176,3 +178,61 @@ def test_the_same_record_still_brings_a_missing_stream_and_a_camera_being_added_
     for _ in range(2):
         devices.mark_prepared(bare, {"v": 3})
         assert len([s for s in devices.streams if s["device_id"] == bare]) == 1
+
+
+def _from_the_group(devices, did, **more):
+    record = next(x for x in devices.group_records() if x["id"] == did)
+    return dict(json.loads(json.dumps(record)), addedBy="Орел", links={}, **more)
+
+
+def test_another_pc_s_look_at_a_camera_does_not_rebuild_the_screen(station):
+    """In a group each look of one PC (every 30 minutes, every 5 while the cloud is not ready) came to the others as a
+    changed camera, and their whole screen was rebuilt for the time of the look alone."""
+    devices, (one, _) = station
+    devices.mark_prepared(one, {"v": 3, "peers": {"state": "same", "sig": "s", "at": 1000}})
+    sync = GroupSync(devices, lambda _did: {}, lambda *_: False)
+    devices.apply_group_record(_from_the_group(devices, one))  # who added it: news, told once
+    sync.apply([_from_the_group(devices, one)])
+    told, streams = _count(devices.changed), _count(devices.streamsChanged)
+
+    def kept():
+        return next(x for x in devices.items if x["id"] == one)["openipcIdentity"]["prepared"]["peers"]
+
+    for at in (1300, 1600):
+        record = _from_the_group(devices, one)
+        record["identity"]["prepared"]["peers"]["at"] = at
+        sync.apply([record])
+        assert kept()["at"] == at, "this PC knows the camera was looked at"
+        assert one not in [c["id"] for c in sync.changes()], "and does not send it back"
+    assert (len(told), len(streams)) == (0, 0)
+    devices._load()
+    assert kept()["at"] == 1600, "written down"
+
+
+@pytest.mark.parametrize("what", ["name", "host", "archived", "streams", "stations", "adder", "found"])
+def test_a_real_change_from_the_group_is_still_told(station, what):
+    devices, (one, _) = station
+    devices.mark_prepared(one, {"v": 3, "peers": {"state": "same", "sig": "s", "at": 1000}})
+    devices.apply_group_record(_from_the_group(devices, one))
+    told = _count(devices.changed)
+    record = _from_the_group(devices, one)
+    peers = record["identity"]["prepared"]["peers"]
+    peers["at"] = 1300
+    if what == "name":
+        record["name"] = "Сокіл"
+    elif what == "host":
+        record["host"] = "192.168.1.77"
+    elif what == "archived":
+        record["archived"] = True
+    elif what == "streams":
+        record["streams"][0]["path"] = "/stream=1"
+    elif what == "stations":
+        peers["sig"] = "s2"
+    elif what == "adder":
+        record["addedBy"] = "Беркут"
+    else:
+        record["identity"]["onboardingState"] = "found"
+    assert devices.apply_group_record(record)
+    assert len(told) == 1
+    if what == "name":
+        assert next(x for x in devices.items if x["id"] == one)["name"] == "Сокіл"

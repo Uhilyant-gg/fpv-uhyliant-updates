@@ -209,13 +209,14 @@ def make_station(args):
         # Control frames this station sent before the flight screen (reopened in flight: must be 0, the drone's
         # failsafe goes on until then). Taken right before the camera is flown: the frames are let go only after it.
         flown["sentBefore"] = agent._sent_count if agent._session else 0
+        flown["at"] = time.monotonic()  # one clock for every process of this PC: chaos.py compares its looks with it
         devices.activeId = DEVICE_ID
         devices.changed.emit()
         connections.select(DEVICE_ID, "local")
         connections.push_url_for(devices.items[0])
         fc.setActive(True)
 
-    flown = {"sentBefore": None}
+    flown = {"sentBefore": None, "at": None}
 
     def resume(_device):
         # Main.qml: cameraAgent.resumeFlight → connectDevice (the drone armed, the station reopened on the home screen).
@@ -251,6 +252,7 @@ def make_station(args):
             "flying": bool(devices.activeId),
             "holding": agent.holding(),
             "sentBeforeFlight": flown["sentBefore"],
+            "flownAt": flown["at"],
             "agentReport": bool(agent.report),
             "fcState": getattr(fc, "_state", ""),
             # why the flight controller's data do not come (CI 2026-12-11: none in 150 s)
