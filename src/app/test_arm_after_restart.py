@@ -434,6 +434,18 @@ def test_a_radio_away_for_less_than_a_second_is_no_gap(tmp_path, monkeypatch):
     assert fly.frame() is True
 
 
+def test_prearm_left_up_is_not_arm_after_a_gap(tmp_path, monkeypatch):
+    fly = Radio(tmp_path, monkeypatch)
+    prearm = {"channel": 5, "name": "PREARM", "kind": "arm", "block": True, "armUs": [(1700, 2100)]}
+    fly.switches = fly.switches + [prearm]
+    fly.actions.channels[5] = 1900
+    fly.go(1)
+    fly.gap()
+    assert fly.frame() is not None and fly.agent.controlOff == {}
+    fly.gap(before=lambda: fly.switch(True))
+    assert fly.frame() is None, "ARM itself is still looked at"
+
+
 def test_a_gap_does_not_outlive_the_controls_it_was_in(tmp_path, monkeypatch):
     fly = Radio(tmp_path, monkeypatch)
     fly.gap()

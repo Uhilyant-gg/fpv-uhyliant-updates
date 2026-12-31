@@ -945,6 +945,24 @@ def test_accept_is_refused_until_the_radio_matches_the_drone(tmp_path):
     assert b.controlRole == "pilot" and b.enabled
 
 
+def test_an_old_disarmed_does_not_hold_the_drone_just_taken(tmp_path):
+    """The pilot took off and the arm state stopped coming, the channels did not: B's last word is «disarmed», which was
+    never about A's flight. Its ARM is up as the drone's: held «until ARM is off» the drone would get no frame at all."""
+    world, (a, *_), (b, _sb, link_b) = pilot_and_reader(tmp_path)
+    flying = [1500, 1500, 1500, 1400, 1900, 1300, 1500, 1500]
+    known = {"rcChannels": flying, "fcSwitches": ARM5, "provider": "MSP"}
+    b._telemetry.telemetry = {**known, "armed": False}
+    b._word_look()
+    b._telemetry.telemetry = {**known, "armed": None}
+    b._actions.channels = [1500, 1500, 1400, 1500, 1900, 1300, 1500, 1500]
+    a.offerTo(ca.owner_of(b"b" * 32))
+    b._ask_status()
+    b._read_answers()
+    assert b.handoverHint == "" and b._sure_ground()
+    b.acceptOffer()
+    assert not b._arm_look and [d for d in link_b.sent if d[3] == 1], "the channels go out at once, ARM up"
+
+
 @pytest.mark.parametrize(
     "order, read",
     [

@@ -314,7 +314,7 @@ def test_a_part_of_the_list_in_the_air_compares_every_aux_not_named():
                 assert (
                     ab.handover_why(flying, flying, part, armed, take, whole=False) == ""
                 ), "never whole: it may be set"
-        assert ab.handover_why(off, flying, [ARDU_MODE], armed, whole=True) == "", "all named: that AUX does nothing"
+        assert ab.handover_why(off, flying, [ARDU_MODE], armed, arm_named=True) == "", "all named: that AUX does nothing"
     mode = ab.handover_why(flying[:4] + [1900] + flying[5:], flying, [ARDU_MODE], True, whole=False)
     assert "режими польоту" in mode
 

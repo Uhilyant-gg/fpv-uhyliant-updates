@@ -985,7 +985,7 @@ class CameraAgent(QObject):
         since, self._radio_gap_at = self._radio_gap_at, 0.0
         if not since or time.monotonic() - since < RADIO_GAP_S:
             return False
-        if armed is True or not arm_block.arm_on(channels, switches):
+        if armed is True or not arm_block.arm_on(channels, arm_block.main_entries(switches)):  # not PREARM alone
             return False
         if not (self._sure_ground() and self._arm_clean and self._still_disarmed()):
             return False
@@ -1019,14 +1019,15 @@ class CameraAgent(QObject):
 
     def _note_risk(self, sent, switches):
         """Control thread: a frame went out that may arm the drone (its ARM switch up or not known, the yaw stick where
-        ArduPilot arms). ``_risk_from``: since when without a break the KNOWN switch or stick has been there."""
-        up = arm_block.arm_on(sent, switches)
-        if up is False and not arm_block.rudder_arms(sent, self._rudder_seen):
+        ArduPilot arms). ``_risk_from``: since when without a break the KNOWN switch or stick has been there. The stick with
+        the switch already up is a new try of its own: a switch the controller refused says nothing about it."""
+        up, stick = arm_block.arm_on(sent, switches), arm_block.rudder_arms(sent, self._rudder_seen)
+        if up is False and not stick:
             self._risk_from = 0.0
             return
         now = time.monotonic()
         self._risk_at = now
-        self._risk_from = now if up is None else self._risk_from or now
+        self._risk_from = now if up is None or (up and stick) else self._risk_from or now
 
     def _still_disarmed(self) -> bool:
         """The controller's «disarmed» is newer than anything of ours that may have armed it: it came ARM_ANSWER_S after
@@ -4362,6 +4363,9 @@ class CameraAgent(QObject):
         # The channels go out first (the agent drops a reader's), so the agent takes them from the very next frame: no
         # gap the flight controller would see.
         self._claim = {"kind": kind, "until": time.monotonic() + ACCEPT_WAIT_S}
+        if (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is None:
+            # «disarmed» of before says nothing: the station that flew it may have armed it since.
+            self._arm_word = ("", None, 0.0)
         self._control_on(live=True)
         self._send_frame()
         try:
