@@ -153,6 +153,18 @@ in a process of its own (first entry of this file), no longer Qt's recorder in p
   (`crash_mp4.mend` takes the last picture's length, the whole gap, for an error; the file still opens). Repair of the second: compare with
   the last picture's time plus its length.
 
+- **A long break in the video** (audit 2026-12-31, finding 1; repaired). The silence of the whole break went into the encoder's line at once: from
+  about 5 min on a healthy encoder looked «slow», the record split and lost pictures. Now `dvr_runtime` only names a hole over 2 s (`send_audio(b"", at)` =
+  silence up to there) and `record_writer` fills it little by little: 3 ms with each picture, and whenever the line is empty, with copies of the encoder's own packet of
+  silence. An hour takes about 8 s. Stopped sooner: 0.5 s more, then the sound's time steps over the rest (a hole in the sound's track).
+  The pictures' clock is 1/90000 here too: at 1/1000000 a break over 35 min put every later picture at one place. Over 6 h (MPEG-4 of the spare recorder: 50 min)
+  the record's clock steps, pictures and sound together. Measured (720p60, NVENC, the break made by moving the clock): 180, 300, 900, 3600, 7200 s: one
+  file, every picture, screen's thread held 0–13 ms. The last picture before a break may stand up to one frame's length off (FFmpeg closes its fragment before it).
+  NOT checked: a real PC sleep or real loss that long; the hole in the sound by ear in Windows' player; a crash within the seconds the silence is being written
+  may cost up to 10 s of pictures (FFmpeg holds them until the sound catches up; read, not measured).
+- **Two stations, one Videos folder** (finding 5; repaired). `crash_mp4.mend` leaves a file alone (`busy`) that somebody has open (Windows refuses to rename it to its own
+  name) or whose size, time or end changed while it was copied. The next start looks again. Off Windows only the second half works.
+
 **Measured** (owner's PC, 2026-12-24, release libraries: Python 3.11, PySide6 6.8.3, PyAV 18.1.1; the method of «Record in parts»;
 1080p with sound, 40 s each, the installed 2.1.50 station open beside it):
 
