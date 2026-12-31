@@ -1146,8 +1146,10 @@ class GroupServerState:
         return ', '.join(sorted(set(names)))
 
     def has_stations(self) -> bool:
-        """Somebody besides this PC is in the group (no lock, as above)."""
-        return any(m.get('role') != 'owner' for m in dict(self.data.get('members') or {}).values())
+        """Somebody besides this PC is in the group (no lock, as above); a deleted group has nobody."""
+        return bool(self.data.get('created')) and any(
+            m.get('role') != 'owner' for m in dict(self.data.get('members') or {}).values()
+        )
 
     def rotate_cameras(self):
         with self.lock:

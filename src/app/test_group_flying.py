@@ -74,6 +74,9 @@ def test_the_hub_knows_who_of_the_group_flies_and_when_it_cannot_know_yet(tmp_pa
     assert group.others_fly() == ''
     group._serve = True  # its server did not open: nobody could have said anything
     assert group.others_fly() == '?'
+    created = state.data.pop('created')
+    assert group.others_fly() == '', 'deleted here: its server is closed on purpose, the account can go'
+    state.data['created'] = created
     now[0] += SERVER_LATE_S
     assert group.others_fly() == '', 'and never for ever'
     state.flight(state.node_id, 'cam', True)
