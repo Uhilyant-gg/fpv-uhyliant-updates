@@ -1240,6 +1240,24 @@ def test_the_old_password_set_anew_does_not_hide_a_done_sign_out(pcs, monkeypatc
     assert one.rotation.state["waits"] == ""
 
 
+def test_a_lost_letter_answer_with_the_known_password_is_finished_when_the_session_was_over(pcs, monkeypatch):
+    import cloud_api
+
+    one = first_pc(pcs)
+    old_key = one.vault.get("station/ssh-key")
+    client = cloud_api.CloudClient(pcs.cloud.url)
+    client.change_password(client.login(EMAIL, PASSWORD), PASSWORD, "set on another pc")
+    one.cloud.syncNow()
+    assert one.cloud.state == "password"
+    one.cloud.forgotPassword()
+    back = lose(monkeypatch, "reset")
+    one.cloud.newPassword(pcs.cloud.mail_code(), PASSWORD)
+    back()
+    one.cloud.enable(PASSWORD)
+    QCoreApplication.processEvents()
+    assert one.cloud.state == "on" and one.vault.get("station/ssh-key") != old_key
+
+
 def test_a_lost_answer_to_a_password_by_letter_is_finished_too(pcs, monkeypatch):
     one = first_pc(pcs)
     old_key = one.vault.get("station/ssh-key")

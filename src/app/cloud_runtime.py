@@ -825,6 +825,8 @@ class CloudAccount(QObject):
             return self._say(reason)
         client, invite, code = self._client, self._invite_code(), str(code).strip()
         nothing = self._expect_out() if kind == "reset" else lambda: None
+        if kind == "reset" and self._session_over and self.sign_out is not None:
+            self.sign_out.ended()  # no session is left to tell later whether the cloud did it
 
         def job():
             if kind == "signup":

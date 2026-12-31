@@ -286,7 +286,7 @@ class KeyRotation(QObject):
                 return self._found([])
             return self._read(self._found)
         again = self._mine("again")
-        if again and not data.get("until"):  # (while waiting everything is about to change anyway)
+        if again and not (groups and data.get("until")):  # (while waiting everything is about to change anyway)
             self._change(list(again.get("keys") or []), again.get("cameras"))
             self.changed.emit()
         if groups:

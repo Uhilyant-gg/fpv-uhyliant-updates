@@ -361,6 +361,7 @@ def test_what_is_left_to_change_waits_for_its_own_account(tmp_path):
     r._put("again", {"keys": [], "cameras": ["c1"]})
     password, ssh = s["passwords"].target("c1"), s["vault"].get(SSH_KEY)
     w["who"] = "somebody else"
+    r.start([ONE])  # that account waits for a server: it does not hold back this one's
     r._look()
     r.expect()
     assert s["passwords"].target("c1") == password
