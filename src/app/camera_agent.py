@@ -4094,9 +4094,11 @@ class CameraAgent(QObject):
         return awaited or fell_silent or device_id in self._foreign
 
     def pilot_here(self, device_id) -> bool:
-        """The agent of this camera answered, and it takes its controls from this station (an older agent names no pilot:
-        it has only the station that started it)."""
+        """The agent of this camera answered just now, and it takes its controls from this station (an older agent names
+        no pilot: it has only the station that started it). An old answer says nothing: another one may fly since."""
         if not device_id or device_id != self._device or not self._session or self._reader or not self._status:
+            return False
+        if time.monotonic() - self._status_at > ANSWER_MAX_AGE:
             return False
         pilot = self._pilot()
         return (not pilot or pilot.get("id") == self._me()) and not self.video_elsewhere(device_id)

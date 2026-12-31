@@ -71,7 +71,7 @@ def _lines(path):
                     times = _times(line)
                 except (KeyError, IndexError, TypeError, ValueError):
                     return
-                if text in said or not times or min(times) < newest - BACK_US or max(times) > LONGEST_US:
+                if text in said or not times or max(times) < newest - BACK_US or max(times) > LONGEST_US:
                     return
                 said.add(text)
                 leap = newest and max(times) > newest + GAP_US

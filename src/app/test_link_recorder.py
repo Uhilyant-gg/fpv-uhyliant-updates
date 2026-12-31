@@ -454,6 +454,11 @@ def test_only_the_station_its_agent_names_as_the_pilot_asks_the_camera(tmp_path)
     a._status = {}
     assert lr.PilotsHost(a, lambda: "cam", host)() == "", "its agent has not answered yet"
     assert one() == "10.47.1.5", "known once: a break of the link is just what is recorded"
+    a._status, at = status, a._status_at
+    a._status_at = at - 600
+    assert lr.PilotsHost(a, lambda: "cam", host)() == "", "an old answer: another station may fly since"
+    assert one() == "10.47.1.5"
+    a._status_at = time.monotonic()
     a._status = {k: v for k, v in status.items() if k != "slots"}
     assert lr.PilotsHost(a, lambda: "cam", host)() == "10.47.1.5", "an older agent has one station only"
     a._status = status

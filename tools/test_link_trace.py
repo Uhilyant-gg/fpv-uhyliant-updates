@@ -202,6 +202,16 @@ def test_a_pause_of_the_pc_does_not_end_the_reading(tmp_path):
     assert file(1, 2, 102, 103) == [1, 2, 102, 103] and file(1, 2, 102) == [1, 2, 102]
     assert file(1, 2, 102, 3) == [1, 2], "one line far ahead of the rest is rubbish"
     assert file(1, 2, 102, end="") == [1, 2]
+    # What stood in the queue and what came after are one batch: its video's line ends after the hole, the next kind's
+    # begins before it.
+    path = tmp_path / "link.jsonl.gz"
+    video = {"k": "v", "t": 3 * 10**6, "n": 1, "dt": [0, 10**8], "b": [9, 9], "dn": [0, 1], "ts": 0, "dts": [0, 9]}
+    commands = {"k": "c", "t": 3 * 10**6, "n": 1, "dt": [0, 10**8, 9], "dn": [0, 1, 1]}
+    later = {"k": "c", "t": 104 * 10**6, "n": 4, "dt": [0], "dn": [0]}
+    with gzip.open(path, "wt") as out:
+        out.write("\n".join(['{"format":"uh-link","version":1}', *map(json.dumps, (video, commands, later))]) + "\n")
+    got = link_trace.load(path)
+    assert len(got["v"]) == 2 and [n for _, n in got["c"]] == [1, 2, 3, 4]
 
 
 def test_a_file_whose_end_is_rubbish_is_read_up_to_it(tmp_path):
