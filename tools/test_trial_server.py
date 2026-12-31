@@ -416,7 +416,7 @@ def test_no_door_in_the_first_run_check(app, monkeypatch, tmp_path, smoke):
             return False
 
     monkeypatch.setattr(trial_server, "Server", Server)
-    monkeypatch.setattr(trial_driver, "Driver", lambda root: None)
+    monkeypatch.setattr(trial_driver, "Driver", lambda root, rt: None)
     monkeypatch.setattr(trial_main.station, "DATA", tmp_path)
     began = []
     started = trial_main.with_test_mode(lambda *a: began.append(a))
@@ -432,7 +432,7 @@ def test_a_fault_at_its_start_leaves_the_station_running(app, monkeypatch, tmp_p
         raise OSError("no space")
 
     monkeypatch.setattr(trial_server, "write_json_atomic", full)
-    monkeypatch.setattr(trial_driver, "Driver", lambda root: None)
+    monkeypatch.setattr(trial_driver, "Driver", lambda root, rt: None)
     monkeypatch.setattr(trial_main.station, "DATA", tmp_path)
     trial_main.with_test_mode(lambda *a: None)(1, SimpleNamespace(first_run_acceptance_smoke=False), 3, app, 5)
     assert "no space" in (tmp_path / "startup.log").read_text(encoding="utf-8")
@@ -489,6 +489,27 @@ def test_what_was_not_known_goes_over_to_a_restarted_station(app, monkeypatch):
     second._drone_since -= trial_driver.OTHERS_DATA_S + 1
     assert second.may_be_armed() is False  # that drone says «off»: enough
     assert json.loads(os.environ[trial_driver.NOT_OFF]) == []
+
+
+def test_a_radio_that_is_there_or_may_be_there_is_noticed():
+    from types import SimpleNamespace as Space
+
+    def driver(absent=True, port="", via="", enabled=False, **more):
+        looks = []
+        source = Space(diagnosis=lambda: {"stage": "x", "port": port})
+        controller = Space(absent=absent, onboarding=Space(source=source), observe=lambda: looks.append(1))
+        rt = Space(controller=controller, controller_actions=Space(via=via), camera_agent=Space(enabled=enabled))
+        return Space(rt=Space(**(vars(rt) | more)), looks=looks)
+
+    radio = trial_driver.Driver._radio
+    none = driver()
+    assert radio(none) is False and none.looks == [1]
+    assert radio(none, look=False) is False and none.looks == [1]
+    # Seen; a port of its kind that is silent or busy; its channels are read; the controls are on.
+    for there in (driver(absent=False), driver(port="COM5"), driver(via="script"), driver(enabled=True)):
+        assert radio(there) is True
+    assert radio(driver(controller=None)) is True, "not known"
+    assert radio(Space(rt=None)) is True
 
 
 @pytest.mark.parametrize("names, expected", [(["A", "B"], ("max", "B")), (["A"], ("window", ""))])

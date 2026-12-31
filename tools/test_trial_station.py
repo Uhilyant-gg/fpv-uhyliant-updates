@@ -35,7 +35,7 @@ def home(station):
         station.do("press", "flightBarLeave")
 
 
-def landed(station):
+def says_off(station):
     """The flight controller says «motors off»: what is needed after a test that left it not known. Not believed in the
     first seconds of a drone: they may still be the words of the one before."""
     off = "{**rt.telemetry.telemetry, 'connected': True, 'health': 'ok', 'armed': False}"
@@ -45,6 +45,10 @@ def landed(station):
         return station.ask("state")["mayBeArmed"] is False
 
     station.until(believed, "believed", 8)
+
+
+def landed(station):
+    says_off(station)
     station.person("rt.telemetry._fields.update(rt.telemetry.telemetry)")
     assert station.ask("state")["mayBeArmed"] is False
 
@@ -79,8 +83,8 @@ def test_what_is_not_on_the_list_is_refused_and_does_not_happen(station):
     shown = station.items()
     assert shown["homeThemeToggle"]["allowed"] is True
     assert shown["windowQuit"]["allowed"] is False
-    for name in ("windowQuit", "cameraFly"):
-        assert "не в переліку" in station.refused("press", name)
+    assert "не в переліку" in station.refused("press", "windowQuit")
+    assert station.ask("press", name="cameraFly")["ok"] is False, "its camera is not there"
     assert station.windows() == [] and station.ask("state")["page"] == "home"
     assert "не показано" in station.refused("press", "takeOverButton")
     for name in ("flash", "cameraAdd", "updatePopup.open()", "w.close()", ""):
@@ -253,6 +257,135 @@ def test_escape_leaves_the_windows_of_a_person_alone(station, name):
     finally:
         station.person(find + "QMetaObject.invokeMethod(p, 'close')")
         station.until(lambda: station.windows() == [], "closed", 10)
+
+
+# cam1 answers and may fly; its flight controller (asked by fc_link.peek) and the radio are what the test says. What the
+# press itself does is the station's own: Main.qml's startFlight().
+READY_TO_FLY = """
+import types
+import trial_driver as td
+c = rt.connections
+bench.kept = [rt.fc_link.peek, rt.camera_agent.watchFor, rt.telemetry._fields._values.copy(), td.Driver._radio, dict(c._statuses), dict(c._selected)]
+bench.looks, bench.radio, bench.says = [], False, {'connected': True, 'health': 'ok', 'armed': False}
+ANSWERS = {'cam1': {'lan': {'state': 'available'}}}
+def tell():  # again and again: the runtimes write their own values too
+    if c._selected != {'cam1': 'lan'} or c._statuses != ANSWERS:
+        c._statuses, c._selected = {k: dict(v) for k, v in ANSWERS.items()}, {'cam1': 'lan'}
+        c.changed.emit()
+    if bench.looks and bench.looks[-1] and bench.says:
+        rt.telemetry._fields.update({**rt.telemetry.telemetry, **bench.says})
+bench.timer = td.QTimer()
+bench.timer.timeout.connect(tell)
+bench.timer.start(100)
+rt.fc_link.peek = bench.looks.append
+rt.camera_agent.watchFor = lambda camera: None
+td.Driver._radio = lambda self, look=True: bench.radio
+c._answers = lambda device: True
+tell()
+p = rt.camera_prepare  # prepared, unless the test gives it an update
+p._timer.stop()
+p.needs = lambda item: item.get('id') in p._updates
+p.changed.emit()
+"""
+AS_BEFORE = """
+import trial_driver as td
+bench.timer.stop()
+root.disconnectDevice()
+rt.fc_link.peek, rt.camera_agent.watchFor = bench.kept[:2]
+rt.telemetry._fields.update(bench.kept[2])
+td.Driver._radio = bench.kept[3]
+c = rt.connections
+del c._answers
+c._statuses, c._selected = bench.kept[4:]
+c.changed.emit()
+p = rt.camera_prepare
+del p.needs
+p._timer.start()
+p.changed.emit()
+"""
+CONNECTED = "bench.said = root.property('connected')"
+
+
+@pytest.fixture
+def ready(station):
+    station.person(READY_TO_FLY)
+    station.until(lambda: station.items().get("cameraFly", {}).get("enabled"), "«Політ» is live", 10)
+    yield station
+    station.person("bench.says = None\nroot.connectDevice('cam1')")
+    says_off(station)  # in a flight of its own: only this drone's «off» clears what it said at home
+    station.person(AS_BEFORE)
+    for _ in range(2):  # «Підсумок польоту»
+        station.ask("escape")
+        time.sleep(0.3)
+    landed(station)
+    station.until(lambda: station.items().get("homeOfflineToggle", {}).get("allowed"), "the camera is away again", 10)
+
+
+def test_a_flight_is_opened_and_left_with_the_motors_off(ready):
+    assert ready.items()["cameraFly"]["allowed"] is True
+    began = time.monotonic()
+    assert ready.do("press", "cameraFly")["camera"] == "cam1"
+    assert time.monotonic() - began > 4, "what stood on the screen before the look is not believed"
+    assert ready.person("bench.said = bench.looks") == ["cam1", ""]
+    assert ready.ask("state")["page"] == "flight" and ready.person(CONNECTED) is True
+    off = "bench.looks.append('cam1')"  # the flight's own data now
+    ready.person(off)
+    ready.until(lambda: ready.ask("state")["mayBeArmed"] is False, "its own «off»", 10)
+    # A radio plugged in meanwhile: a person leaves.
+    ready.person("bench.radio = True")
+    assert "пульт" in ready.refused("press", "flightBarLeave")
+    ready.person("bench.radio = False")
+    ready.do("press", "flightBarLeave")
+    assert ready.ask("state")["page"] == "home" and ready.person(CONNECTED) is False
+
+
+@pytest.mark.parametrize(
+    "says, why",
+    [
+        ("bench.radio = True", "пульт"),
+        ("bench.says['armed'] = True", "мотори"),
+        ("bench.says['armed'] = None", "не сказав"),
+        ("bench.says['health'] = 'stale'", "не сказав"),
+        ("bench.says = None", "не сказав"),
+        ("rt.camera_agent._resume = 'cam1'", "зачекайте"),
+    ],
+)
+def test_no_flight_is_opened_when_something_is_not_known(ready, says, why):
+    ready.person(says)
+    try:
+        assert why in ready.refused("press", "cameraFly")
+        assert ready.person(CONNECTED) is False
+        assert ready.person("bench.said = bench.looks[-1:]") in ([], [""]), "the look is over"
+    finally:
+        ready.person("rt.camera_agent._resume = ''")
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        "p = rt.camera_prepare\np._updates['cam1'] = {'to': '9.9.9'}\np._states['cam1'] = 'needs-flash'\np.changed.emit()",
+        "a = rt.camera_add\na._id, a._updating, a._phase, a._action = 'cam1', True, 'failed', 'retry'\na.changed.emit()",
+    ],
+    ids=["a newer firmware waits", "a failed update may be repeated"],
+)
+def test_the_button_is_not_pressed_when_it_leads_to_an_update(ready, update):
+    ready.person(
+        "p, a = rt.camera_prepare, rt.camera_add\n"
+        "bench.was = [dict(p._updates), dict(p._states), a._id, a._updating, a._phase, a._action]\n"
+        "bench.acts, a.act = [], lambda: bench.acts.append(1)"
+    )
+    try:
+        ready.person(update)
+        ready.until(lambda: ready.items().get("cameraFly", {}).get("allowed") is False, "not allowed", 5)
+        assert ready.items()["cameraFly"]["enabled"] is True, "a person's click would lead to the update"
+        assert "оновлення" in ready.refused("press", "cameraFly")
+        assert ready.windows() == [] and ready.person("bench.said = [bench.acts, bench.looks]") == [[], []]
+    finally:
+        ready.person(
+            "p, a = rt.camera_prepare, rt.camera_add\ndel a.act\n"
+            "p._updates, p._states, a._id, a._updating, a._phase, a._action = bench.was\n"
+            "p.changed.emit()\na.changed.emit()"
+        )
 
 
 def test_its_settings_are_not_the_installed_stations(station):

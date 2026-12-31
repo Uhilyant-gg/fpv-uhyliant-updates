@@ -61,6 +61,9 @@ RADIO_STEERS = """(function(f) {
     return (cameraAgent.leaveWarning || "") !== "" && f.connected === true && f.health !== "stale" && f.armed === false;
 })(telemetryRuntime.fields)"""
 WATCH_MS = 250
+FLY_LOOK_MS = 500  # before «Політ» the flight controller and the radio are asked so often,
+FLY_LOOK_S = 15.0  # and so long at most (the client waits 25 s)
+RADIO_LOOK_S = 3.0  # the radio's thread needs about that to open a port and hear it (controller_runtime.FIRST_LOOK_S)
 LOOK_MS = 50  # a window that closes is looked at so often,
 LOOKS = 30  # so many times before «it did not close»,
 GONE = 2  # and is closed when it was gone twice in a row: one whose typing could not be saved opens again at once
@@ -75,6 +78,8 @@ STEERED = (
     "дроном керує пульт через цю станцію: мотори зараз вимкнено, але пульт може увімкнути їх будь-якої миті. "
     "Тестовий режим повернеться, коли керування буде вимкнено або після виходу з польоту"
 )
+
+RADIO_HERE = "до цього комп’ютера підключено пульт (або порт, схожий на нього): політ відкриває й залишає лише людина"
 
 
 class Refused(Exception):
@@ -179,8 +184,10 @@ def _in_paint_order(items):
 
 
 class Driver:
-    def __init__(self, root):
+    def __init__(self, root, rt=None):
         self.root = root
+        self.rt = rt  # the station's runtimes: without them no flight is opened or left
+        self._looked_at, self._looked_since = "", 0.0  # the camera whose flight controller is asked before «Політ»
         self.context = QQmlEngine.contextForObject(root)
         self._presser, self._roller = _mouse(1, root), _mouse(2, root)
         self._clock = 0
@@ -205,12 +212,24 @@ class Driver:
             self._drone, self._drone_since = flight, time.monotonic()
             if "" in self._not_off:  # heard before any flight: whose it was is not known, so this one must say «off»
                 self._not_off = self._not_off - {""} | {flight}
+        if self._looked_at and not flight:  # at home the data are of the camera that is asked, not of the last flight's
+            if fresh and armed:
+                self._not_off.add(self._looked_at)
+            elif self._off_said(flight, fresh, armed):
+                self._not_off.discard(self._looked_at)
+            os.environ[NOT_OFF] = json.dumps(sorted(self._not_off))
+            return
         own = time.monotonic() - self._drone_since > OTHERS_DATA_S
         if fresh and armed is False and own:
             self._not_off.discard(self._drone)
         elif flight or (fresh and armed):
             self._not_off.add(self._drone)
         os.environ[NOT_OFF] = json.dumps(sorted(self._not_off))
+
+    def _off_said(self, flight, fresh, armed) -> bool:
+        """The camera asked at home says «motors off» itself: what stood on the screen before is older by now."""
+        own = time.monotonic() - self._looked_since > OTHERS_DATA_S
+        return flight == "" and own and fresh is True and armed is False
 
     def _tick(self) -> int:
         """A second after the step before at the earliest: two presses are never one double click."""
@@ -343,6 +362,28 @@ class Driver:
         if QGuiApplication.mouseButtons() != Qt.MouseButton.NoButton:
             raise Refused("натиснуто кнопку миші: спробуйте ще раз")
 
+    def _radio(self, look=True) -> bool:
+        """A radio is on this computer, or may be: seen, a port like its own with whatever on it, the controls on.
+        Without one no flight sends sticks; with one the station switches the controls on by itself in a flight."""
+        try:
+            if look:
+                self.rt.controller.observe()
+            port = (self.rt.controller.onboarding.source.diagnosis() or {}).get("port")
+            seen = self.rt.controller.absent is not True or self.rt.controller_actions.via != ""
+            return bool(port) or seen or self.rt.camera_agent.enabled is not False
+        except Exception:  # noqa: BLE001 - not known = may be there
+            return True
+
+    def _why_not(self, item, name, look=False) -> str:
+        """What the list does not tell about the two buttons that open and leave a flight ("" = may be pressed)."""
+        if name == rules.FLY:
+            # The same button also repeats a failed update of the camera, or leads to one.
+            if item.property("mode") != "fly" or item.property("waitsUpdate") is not False:
+                return "ця кнопка зараз веде до оновлення камери: його робить лише людина"
+        elif name != rules.LEAVE or self.page() == rules.SETUP:
+            return ""
+        return RADIO_HERE if self._radio(look) else ""
+
     def _press_point(self, target, clip) -> QPointF:
         """The middle of the part that takes the press: the control itself, or the line of a row that unfolds."""
         taker = None
@@ -388,8 +429,101 @@ class Driver:
             raise Refused(f"«{name}» зараз неактивний")
         self._reachable(target, popups)
         point = self._press_point(target, clip)
+        # «Політ» looks for the radio itself, for longer: the first look finds none while its thread sleeps.
+        if why := self._why_not(target, name, look=name == rules.LEAVE):
+            raise Refused(why)
+        if name == rules.FLY:
+            return self._fly(self._camera_of(target))
         self._click(point)
         return {"pressed": name}
+
+    def _camera_of(self, button) -> str:
+        value = QQmlExpression(QQmlEngine.contextForObject(button), button, "cameraCell.cameraId").evaluate()
+        value = value[0] if isinstance(value, tuple) else value
+        if not isinstance(value, str) or not value:
+            raise Refused("не видно, чия це кнопка")
+        return value
+
+    def _fly(self, camera) -> Later:
+        """Presses «Політ» of this camera once its flight controller has said «motors off» here, on the home screen, and
+        the radio was looked for long enough. Only its data are read, as a station reopened in flight reads them
+        (fc_link.peek); its agent is started for that, as the camera's ⚙ does. The press itself is a person's click."""
+        if self._looked_at:
+            raise Refused("політ уже відкривається: зачекайте")
+        if self.rt is None:
+            raise Refused("політ відкриває лише людина")
+        if getattr(self.rt.camera_agent, "_resume", ""):  # reopened after a crash: it reads that drone itself now
+            raise Refused("станція ще з’ясовує, чи летить дрон, яким вона керувала: зачекайте")
+        later, timer = Later(self.root), QTimer(self.root)
+        self._looked_at, self._looked_since = camera, time.monotonic()
+
+        def end(work):
+            timer.stop()
+            timer.deleteLater()
+            self._looked_at = ""
+            try:  # both only while no flight is open: its own data and agent go on
+                self.rt.fc_link.peek("")
+                self.rt.camera_agent.watchFor("")
+            finally:
+                later.ready.emit(work)
+
+        def refused(why):
+            def work():
+                raise Refused(why)
+
+            return work
+
+        def look():
+            try:
+                if self._radio():
+                    raise Refused(RADIO_HERE)
+                self.watch()
+                if self._not_off:  # it says «on»
+                    raise Refused(UNKNOWN)
+                waited = time.monotonic() - self._looked_since
+                if waited < RADIO_LOOK_S or not self._off_said(*json.loads(self.qml(FLIGHT_NOW))):
+                    if waited > FLY_LOOK_S:
+                        raise Refused(
+                            "польотник цієї камери не сказав «мотори вимкнено», політ не відкрито. "
+                            "Якщо станція щойно побачила камеру, спробуйте ще раз; інакше політ відкриває людина"
+                        )
+                    return
+                self._free()
+                self._click(self._fly_button(camera))
+                if self.qml("w.connected") is not True:
+                    raise Refused("кнопку натиснуто, але політ не відкрився")
+            except Refused as why:
+                end(refused(str(why)))
+            except Exception as error:  # noqa: BLE001 - a fault of the test mode must never stop the station
+                end(refused(f"{type(error).__name__}: {error}"))
+            else:
+                end(lambda: {"pressed": rules.FLY, "camera": camera})
+
+        timer.timeout.connect(look)
+        try:
+            self.rt.camera_agent.watchFor(camera)
+            self.rt.fc_link.peek(camera)
+        except Exception as error:  # noqa: BLE001
+            QTimer.singleShot(0, later, lambda why=f"{type(error).__name__}: {error}": end(refused(why)))
+            return later
+        timer.start(FLY_LOOK_MS)
+        return later
+
+    def _fly_button(self, camera) -> QPointF:
+        """Where to press now: the list may have moved, a window opened, an update come while it was waited."""
+        popups = self.popups()
+        for item, clip in self.visible():
+            if item.objectName() != rules.FLY or self._camera_of(item) != camera:
+                continue
+            if not rules.may_press(self.where(item, popups), rules.FLY):
+                raise Refused(f"«{rules.FLY}» не в переліку дозволених")
+            if not item.isEnabled():
+                raise Refused(f"«{rules.FLY}» зараз неактивний")
+            if why := self._why_not(item, rules.FLY):
+                raise Refused(why)
+            self._reachable(item, popups)
+            return self._press_point(item, clip)
+        raise Refused(f"«{rules.FLY}» цієї камери зараз не показано")
 
     def open(self, name):
         self._free()
@@ -578,7 +712,7 @@ class Driver:
             text = item.property(prop) if _has(item, prop) else ""
             text = text if isinstance(text, str) else ""
             where = self.where(item, popups) if name else ""
-            allowed = bool(name) and rules.may_press(where, name)
+            allowed = bool(name) and rules.may_press(where, name) and not self._why_not(item, name)
             button = _own_button(item)
             if not text and not allowed and not (name and button):
                 continue
