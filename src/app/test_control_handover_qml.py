@@ -125,7 +125,7 @@ import arm_block
 radio, drone = [1500] * 4 + [988] * 12, [1500] * 16
 raised = [1500] * 4 + [2012] * 12
 # In the air: a part of the list only, and the ARM switch to be left on.
-flying = dict(flying=[1500] * 4 + [1000] * 11 + [2012], switches=None, armed=None, whole=False)
+flying = dict(flying=[1500] * 4 + [1000] * 11 + [2012], switches=None, armed=None, whole=False, kept=True)
 air = arm_block.handover_why(raised, **flying)
 assert "лишіть увімкненим" in air and "ще раз" in air
 unseen = arm_block.handover_why(raised, [1500] * 4 + [1000] * 12, None, None, whole=False)

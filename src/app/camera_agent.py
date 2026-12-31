@@ -996,7 +996,7 @@ class CameraAgent(QObject):
     def _raised_unheard(self, channels, switches) -> bool:
         """Control thread: the ARM switch goes up while nothing reaches a drone surely on the ground: that frame would be
         the first one its camera takes when it is back, so it does not go (nor any other until the switch is down)."""
-        if self._arm_out_at or not arm_block.arm_on(channels, switches):
+        if self._arm_out_at or not arm_block.arm_on(channels, arm_block.main_entries(switches)):
             return False
         if not self._unheard() or not self._sure_ground():
             return False
@@ -1005,7 +1005,7 @@ class CameraAgent(QObject):
 
     def _note_arm_out(self, sent, switches):
         """Control thread: since when the frames that go out have the ARM switch up (the switch not known: any of them may)."""
-        up = arm_block.arm_on(sent, switches)
+        up = arm_block.arm_on(sent, arm_block.main_entries(switches))  # PREARM left up arms nothing
         # ArduPilot arms by the yaw stick too, with the switch down (its setting not read yet: any frame may have).
         unread = not self._rudder_known and (self._fc_conf or {}).get("protocol") == "MAVLink"
         if up is not False or unread or arm_block.rudder_arms(sent, self._rudder_seen):
@@ -1022,7 +1022,8 @@ class CameraAgent(QObject):
         """Control thread: a frame went out that may arm the drone (its ARM switch up or not known, the yaw stick where
         ArduPilot arms). ``_risk_from``: since when without a break the KNOWN switch or stick has been there. The stick with
         the switch already up is a new try of its own: a switch the controller refused says nothing about it."""
-        up, stick = arm_block.arm_on(sent, switches), arm_block.rudder_arms(sent, self._rudder_seen)
+        up = arm_block.arm_on(sent, arm_block.main_entries(switches))
+        stick = arm_block.rudder_arms(sent, self._rudder_seen)
         if up is False and not stick:
             self._risk_from = 0.0
             return

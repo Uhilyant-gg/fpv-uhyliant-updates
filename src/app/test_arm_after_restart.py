@@ -436,8 +436,7 @@ def test_a_radio_away_for_less_than_a_second_is_no_gap(tmp_path, monkeypatch):
 
 def test_prearm_left_up_is_not_arm_after_a_gap(tmp_path, monkeypatch):
     fly = Radio(tmp_path, monkeypatch)
-    prearm = {"channel": 5, "name": "PREARM", "kind": "arm", "block": True, "armUs": [(1700, 2100)]}
-    fly.switches = fly.switches + [prearm]
+    fly.switches = fly.switches + [PREARM]
     fly.actions.channels[5] = 1900
     fly.go(1)
     fly.gap()
@@ -446,6 +445,37 @@ def test_prearm_left_up_is_not_arm_after_a_gap(tmp_path, monkeypatch):
     assert fly.frame() is None, "ARM itself is still looked at"
     fly.switch(False)
     assert fly.frame() is not None and fly.agent.controlOff == {}, "ARM is down: PREARM left up holds nothing"
+
+
+PREARM = {"channel": 5, "name": "PREARM", "kind": "arm", "block": True, "armUs": [(1700, 2100)]}
+
+
+@pytest.mark.parametrize("prearm", (False, True))
+def test_arm_raised_while_nothing_is_heard_is_held_with_prearm_left_up_too(tmp_path, monkeypatch, prearm):
+    fly = Radio(tmp_path, monkeypatch)
+    if prearm:
+        fly.switches = fly.switches + [PREARM]
+        fly.actions.channels[5] = 1900
+    fly.go(10)
+    fly.answers = False
+    for _ in range(4):  # the link is gone for 2 s
+        fly.now += 0.5
+        fly.frame()
+    fly.switch(True)
+    assert fly.frame() is None
+
+
+def test_armed_with_prearm_long_up_just_before_the_radio_went_is_not_the_ground(tmp_path, monkeypatch):
+    """PREARM up for long says nothing about when ARM went up: the drone may have taken off since its last word."""
+    fly = Radio(tmp_path, monkeypatch)
+    fly.switches = fly.switches + [PREARM]
+    fly.actions.channels[5] = 1900
+    fly.go(10)
+    fly.switch(True)
+    assert fly.frame() is True
+    fly.answers = False
+    fly.gap(1.5)
+    assert fly.frame() is True
 
 
 def test_a_gap_does_not_outlive_the_controls_it_was_in(tmp_path, monkeypatch):
