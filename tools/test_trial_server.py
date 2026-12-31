@@ -505,18 +505,47 @@ def test_what_was_not_known_goes_over_to_a_restarted_station(app, monkeypatch):
     assert json.loads(os.environ[trial_driver.NOT_OFF]) == []
 
 
-def test_another_program_on_the_mavlink_port_is_noticed(monkeypatch):
+def test_another_station_of_this_computer_is_noticed(monkeypatch):
     from types import SimpleNamespace
 
     import psutil
+    import single_instance
+
+    names = []
+    monkeypatch.setattr(single_instance, "server_name", lambda: "station-x-trial")
+    monkeypatch.setattr(trial_driver.os, "listdir", lambda folder: names)
 
     def held(*pids, port=trial_driver.MAVLINK_PORT):
         rows = [SimpleNamespace(laddr=SimpleNamespace(port=port), pid=pid) for pid in pids]
         monkeypatch.setattr(psutil, "net_connections", lambda kind: rows + [SimpleNamespace(laddr=(), pid=1)])
-        return trial_driver._port_taken()
+        return trial_driver._other_station()
 
     assert held() is False and held(os.getpid()) is False and held(os.getpid() + 1, port=5760) is False
     assert held(os.getpid(), os.getpid() + 1) is True and held(None) is True
+    names.append("station-x-trial")  # its own
+    assert held() is False
+    names.append("station-x")
+    assert held() is True
+
+
+def test_the_installed_stations_name_is_seen_without_calling_it(monkeypatch):
+    import single_instance
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtNetwork import QLocalServer
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    name = f"uh-test-station-{os.getpid()}"
+    monkeypatch.setattr(single_instance, "server_name", lambda: name + "-trial")
+    monkeypatch.setattr(trial_driver, "MAVLINK_PORT", 1)
+    assert trial_driver._other_station() is False
+    server = QLocalServer()
+    assert server.listen(name)
+    try:
+        assert trial_driver._other_station() is True
+        app.processEvents()
+        assert not server.hasPendingConnections(), "its window would come to the front"
+    finally:
+        server.close()
 
 
 def test_a_radio_that_is_there_or_may_be_there_is_noticed():

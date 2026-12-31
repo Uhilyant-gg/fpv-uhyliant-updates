@@ -16,6 +16,7 @@ import trial_rules as rules
 from PySide6.QtCore import (
     QBuffer,
     QCoreApplication,
+    QDir,
     QEvent,
     QIODevice,
     QObject,
@@ -74,6 +75,7 @@ NOT_OFF = "UH_TRIAL_NOT_OFF"  # the station may restart itself: the new one inhe
 OTHERS_DATA_S = 4.0
 AGENT_FRESH_S = 3.0  # an older answer of the camera's agent is no answer
 MSP_STATUS = 101  # «armed» of Betaflight and INAV: they say it only when asked
+PIPES = r"\\.\pipe"  # Windows' list of the named pipes
 MAVLINK_PORT = 14550  # where every station of this computer hears its drone's MAVLink (fc_link)
 UNKNOWN = (
     "мотори увімкнено або стан невідомий: тестовий режим не діє, доки польотник не скаже «вимкнено» "
@@ -84,17 +86,25 @@ STEERED = (
     "Тестовий режим повернеться, коли керування буде вимкнено або після виходу з польоту"
 )
 
-PORT_TAKEN = (
-    "дані польотника MAVLink на цьому комп’ютері слухає інша програма (може, встановлена станція): їхні дані змішалися б. "
-    "Політ відкриває людина"
+OTHER_STATION = (
+    "на цьому комп’ютері працює ще одна станція (або програма, що слухає MAVLink): для камери вони одна й та сама станція, "
+    "і керування могло б перерватися. Закрийте її або відкрийте політ самі"
 )
 RADIO_HERE = "до цього комп’ютера підключено пульт (або порт, схожий на нього): політ відкриває й залишає лише людина"
 
 
-def _port_taken() -> bool:
-    """Another program of this computer hears MAVLink where this station would send its drone's."""
+def _other_station() -> bool:
+    """Another station of this computer runs. To the camera both are the same one (one secret in Windows' store): asking
+    its agent from here takes the session, and with it the controls, from the station that may be flying. Seen by the
+    name it is brought to the front with, which is only looked for (a connection would show its window), and by the port
+    where every station hears its drone's MAVLink."""
     import psutil
+    import single_instance
 
+    name = single_instance.server_name().removesuffix("-trial")
+    folder = PIPES if os.name == "nt" else QDir.tempPath()
+    if name in os.listdir(folder):
+        return True
     held = [c for c in psutil.net_connections("udp") if c.laddr and c.laddr.port == MAVLINK_PORT]
     return any(c.pid != os.getpid() for c in held)
 
@@ -477,11 +487,11 @@ class Driver:
             raise Refused("політ уже відкривається: зачекайте")
         if self.rt is None:
             raise Refused("політ відкриває лише людина")
-        agent, link = self.rt.camera_agent, self.rt.fc_link._link(camera)
+        agent = self.rt.camera_agent
         if getattr(agent, "_resume", ""):  # reopened after a crash: it reads that drone itself now
             raise Refused("станція ще з’ясовує, чи летить дрон, яким вона керувала: зачекайте")
-        if link.get("protocol") == "MAVLink" and _port_taken():
-            raise Refused(PORT_TAKEN)
+        if _other_station():
+            raise Refused(OTHER_STATION)
         later, timer = Later(self.root), QTimer(self.root)
         self._looked_at, since = camera, time.monotonic()
 
@@ -514,6 +524,8 @@ class Driver:
             try:
                 if later.unwanted:
                     raise Refused("той, хто просив відкрити політ, уже не чекає")
+                if _other_station():
+                    raise Refused(OTHER_STATION)
                 if agent.watched() != camera:
                     raise Refused("тим часом відкривали налаштування іншої камери: політ не відкрито")
                 if self._radio():
@@ -529,7 +541,7 @@ class Driver:
                             "польотник цієї камери не сказав «мотори вимкнено», політ не відкрито. "
                             "Якщо станція щойно побачила камеру, спробуйте ще раз; інакше політ відкриває людина"
                         )
-                    if link.get("protocol") == "MSP":
+                    if self.rt.fc_link._link(camera).get("protocol") == "MSP":
                         agent.fc_ask(MSP_STATUS)
                     return
                 self._free()

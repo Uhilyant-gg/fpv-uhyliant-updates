@@ -44,8 +44,9 @@ never the owner's mouse or main screen. Build: `gh workflow run trial-build.yml 
    `tools/trial_station/trial_rules.py` in passing.
 4. A flight (owner, 2026-12-31): `press cameraFly` opens it, `press flightBarLeave` leaves it. Opening takes up to 15 s: that camera's
    agent is asked first, and it goes on only when its flight controller says «off». Refused with a radio on that PC, when the button leads
-   to an update of the camera, when the controller tells nothing (a CRSF-only one never does), and for a MAVLink drone while another
-   program of that PC, such as the installed station, holds UDP 14550: the owner opens these flights.
+   to an update of the camera, when the controller tells nothing (a CRSF-only one never does), and while another station runs on that
+   PC. **Never use the trial on a PC whose installed station is flying:** to the camera both are one station, so also opening the camera's ⚙
+   in the trial may take the controls away from it.
    **No radio may be plugged into that PC while the flight is open:** the station would switch its controls on by itself.
 5. Put back what you switched (theme, folded rows, the flight bar) and close what you opened.
 6. `items` and pictures may show addresses, mail, coordinates and names: keep them on this PC, never in the public repository.

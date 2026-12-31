@@ -269,8 +269,9 @@ import trial_driver as td
 c, a = rt.connections, rt.camera_agent
 bench.kept = [a.fc_start, a.watchFor, rt.telemetry._fields._values.copy(), td.Driver._radio, dict(c._statuses), dict(c._selected)]
 bench.agent = [a._device, a._session, a._status, a._status_at, rt.fc_link._link]
-bench.motors, bench.late, bench.port = {'cam1': False}, 0, 'MSP'
-rt.fc_link._link = lambda device=None: {'port': '/dev/ttyS1', 'baud': 115200, 'protocol': bench.port}
+bench.motors, bench.late, bench.other = {'cam1': False}, 0, False
+bench.other_station, td._other_station = td._other_station, lambda: bench.other
+rt.fc_link._link = lambda device=None: {'port': '/dev/ttyS1', 'baud': 115200, 'protocol': 'MSP'}
 bench.looks, bench.radio, bench.says = [], False, {'connected': True, 'health': 'ok', 'armed': False}
 ANSWERS = {'cam1': {'lan': {'state': 'available'}}}
 def tell():  # again and again: the runtimes write their own values too
@@ -318,6 +319,7 @@ a._fc_sink = None
 a._device, a._session, a._status, a._status_at = bench.agent[:4]
 rt.telemetry._fields.update(bench.kept[2])
 td.Driver._radio = bench.kept[3]
+td._other_station = bench.other_station
 c = rt.connections
 del c._answers
 c._statuses, c._selected = bench.kept[4:]
@@ -378,7 +380,8 @@ def test_a_flight_is_opened_and_left_with_the_motors_off(ready):
         ("bench.motors['cam1'] = True", "мотори"),
         ("bench.motors['cam1'] = None", "не сказав"),
         ("bench.late = 10", "не сказав"),
-        ("bench.port = 'MAVLink'\nimport trial_driver\ntrial_driver._port_taken = lambda: True", "інша програма"),
+        ("bench.other = True", "ще одна станція"),
+        (LATER + "lambda: setattr(bench, 'other', True))", "ще одна станція"),
         # The agent in use is another camera's, whose motors are off.
         (
             "bench.motors = {'cam2': False}\nrt.camera_agent.watchFor = lambda c: setattr(bench, 'watched', c)\n"
@@ -413,6 +416,12 @@ def test_no_flight_is_opened_when_something_is_not_known(ready, says, why):
         ), "a person's ⚙ stays"
     finally:
         ready.person("rt.camera_agent._resume = ''\np = rt.camera_prepare\np._updates, p._states = {}, {}")
+
+
+def test_the_camera_is_not_even_asked_while_another_station_runs_here(ready):
+    ready.person("bench.other, bench.follows = True, []\nrt.camera_agent.watchFor = bench.follows.append")
+    assert "ще одна станція" in ready.refused("press", "cameraFly")
+    assert ready.person("bench.said = [bench.follows, bench.looks]") == [[], []]
 
 
 def test_a_window_opened_meanwhile_does_not_leave_the_camera_watched(ready):
