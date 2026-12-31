@@ -128,6 +128,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     ARM_ANSWER_S,
     ARM_WORD_S,
     ARM_WORD_ASKS,
+    RADIO_GAP_S,
     ADOPT_S,
     PARK_ADOPT_S,
     UNPARK_WAIT_S,
@@ -651,6 +652,7 @@ class CameraAgent(QObject):
         self._arm_low_at = 0.0  # when the camera last took a frame with the switch down
         self._arm_out_at = 0.0
         self._arm_ground = False
+        self._radio_gap_at = 0.0  # since when the radio gives no channels while the controls are on (0 = it does)
         self._switches_part = False  # the switches read last (_switches_seen) are only a part of the controller's
         self._armed_at_seen = None  # when the controller said «armed» / «disarmed» last (its reader's own time)
         self._risk_at = self._risk_from = 0.0  # the last frame that may have armed the drone (_note_risk)
@@ -967,7 +969,28 @@ class CameraAgent(QObject):
     def _arm_forget(self):
         """The controls end here: what was known about ARM was about them (another station may fly the drone now)."""
         self._arm_look, self._arm_ground, self._arm_out_at = 0.0, False, 0.0
-        self._risk_at = self._risk_from = 0.0
+        self._risk_at = self._risk_from = self._radio_gap_at = 0.0
+        self._ban_forget()
+
+    def _ban_forget(self):
+        """«Заборона арму» begins anew with the controls: an old hold would take the ARM of a drone taken over in the air."""
+        if self.arm_hold is not None:
+            self.arm_hold.forget()
+
+    def _raised_in_gap(self, channels, switches, armed) -> bool:
+        """Control thread: the radio is back (its cable, its power) with the ARM switch up over a drone surely on the
+        ground. The controller may not have seen the gap (the agent holds the last channels) and would arm: nothing goes
+        until the switch is seen down. Known armed, or not known = at once: a cable that falls out in flight gives the
+        drone back with the first frame. A drone that a stick may have armed since its last word is not known either."""
+        since, self._radio_gap_at = self._radio_gap_at, 0.0
+        if not since or time.monotonic() - since < RADIO_GAP_S:
+            return False
+        if armed is True or not arm_block.arm_on(channels, switches):
+            return False
+        if not (self._sure_ground() and self._arm_clean and self._still_disarmed()):
+            return False
+        self._hold_for_arm()
+        return True
 
     def _raised_unheard(self, channels, switches) -> bool:
         """Control thread: the ARM switch goes up while nothing reaches a drone surely on the ground: that frame would be
@@ -1926,6 +1949,8 @@ class CameraAgent(QObject):
 
     def _control_on(self, live=False):
         self._note_steering(True)
+        if not self._enabled:
+            self._ban_forget()  # again: a control tick begun before the switch-off may have ended after it
         self._arm_guard()
         self._note_guard()
         self._enabled = True
@@ -2968,10 +2993,11 @@ class CameraAgent(QObject):
             return
         channels = self._channels_now()
         if channels is None:
+            self._radio_gap_at = self._radio_gap_at or time.monotonic()
             return
         armed, switches = self._armed_for_hold()
         known = self._switches_or_last(switches)
-        if self._raised_unheard(channels, known):
+        if self._raised_in_gap(channels, known, armed) or self._raised_unheard(channels, known):
             return
         hold = self.arm_hold
         if hold is not None:
@@ -4306,6 +4332,8 @@ class CameraAgent(QObject):
             kept=telemetry.get("provider") == "MAVLink",  # there only an ArduPilot names its switches
             arm_named=telemetry.get("fcArmNamed"),
             since=telemetry.get("rcSinceArmed"),
+            # «Тримати» longer than the pilot's silence: the drone still flies on the old pilot's throttle.
+            held=self._status.get("state") in ("active", "hold"),
         )
 
     def _match_look(self):

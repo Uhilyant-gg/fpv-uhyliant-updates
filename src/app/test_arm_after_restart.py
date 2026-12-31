@@ -306,6 +306,195 @@ def test_with_the_arm_ban_of_a_lost_picture_the_same(tmp_path, armed):
     assert (fly.agent.controlOff.get("key") == "arm") is not armed
 
 
+# --- the radio goes away and comes back (audit of the controls, S1) --------------------------------------------------
+class Radio(Flight):
+    """A clock moved by hand; the controller's «armed» with the time of its answer, as the real readers give it."""
+
+    def __init__(self, tmp_path, monkeypatch, name="Betaflight, MSP", armed=False):
+        self.now = 1000.0
+        self.word, self.answers = False, True
+        monkeypatch.setattr(ca.time, "monotonic", lambda: self.now)
+        super().__init__(tmp_path, name)
+        self.telemetry.telemetry["armingRudder"] = 0
+        self.go(10)
+        if armed is not False:
+            self.switch(True)
+            self.frame()
+            self.word = True
+            self.go(15)
+            if armed is None:
+                self.data_gone()
+                self.go(20)
+
+    def says(self, armed):
+        super().says(armed)
+        self.telemetry.telemetry |= {"armedAt": self.now} if armed is not None else {}
+
+    def data_gone(self):
+        self.answers = False
+        self.says(None)
+
+    def go(self, seconds):
+        """The camera answers twice a second and so does the controller; what went out."""
+        out = set()
+        for _ in range(int(seconds * 2)):
+            self.now += 0.5
+            self.hears()
+            if self.answers:
+                self.says(self.word)
+            self.agent._word_look()
+            out.add(self.frame())
+        return out
+
+    def gap(self, seconds=5.0, before=lambda: None):
+        """The cable is out for that long; ``before``: what happens meanwhile."""
+        self.actions.age = 5.0
+        assert self.frame() is None
+        before()
+        self.go(seconds)
+        self.actions.age = 0.02
+
+
+@every_controller
+def test_arm_raised_while_the_radio_was_away_waits_for_the_switch(tmp_path, monkeypatch, name):
+    fly = Radio(tmp_path, monkeypatch, name)
+    fly.gap(before=lambda: fly.switch(True))
+    assert fly.frame() is None, "ARM must not come with the radio's return"
+    assert fly.go(30) == {None}, "however long"
+    off = fly.agent.controlOff
+    assert off.get("key") == "arm" and "вимкніть ARM" in off["text"], "and the pilot is told what to do"
+    fly.switch(False)
+    assert fly.frame() is False and fly.agent.controlOff == {}
+    fly.switch(True)
+    assert fly.frame() is True, "the switch works as always"
+
+
+@every_controller
+def test_landed_and_disarmed_while_the_radio_was_away_is_the_ground(tmp_path, monkeypatch, name):
+    fly = Radio(tmp_path, monkeypatch, name, armed=True)
+    fly.gap(before=lambda: setattr(fly, "word", False))
+    assert fly.frame() is None and fly.go(10) == {None}
+    assert fly.agent.controlOff.get("key") == "arm"
+    fly.switch(False)
+    assert fly.frame() is False
+
+
+@pytest.mark.parametrize("seconds", (0.5, 1.0, 5.0, 60.0))
+@every_controller
+def test_a_cable_that_falls_out_in_flight_gives_the_drone_back_at_once(tmp_path, monkeypatch, name, seconds):
+    for case, armed, meanwhile in (
+        ("known armed", True, lambda: None),
+        ("its data long gone", None, lambda: None),
+        ("its data gone in the gap", True, lambda: fly.data_gone()),
+    ):
+        (tmp_path / case).mkdir()
+        fly = Radio(tmp_path / case, monkeypatch, name, armed=armed)
+        fly.gap(seconds, meanwhile)
+        assert fly.frame() is True, case
+        assert fly.agent.controlOff == {}, "«вимкніть ARM» is never said to a drone that may fly"
+
+
+@every_controller
+def test_armed_just_before_the_radio_went_is_not_the_ground(tmp_path, monkeypatch, name):
+    """The last «disarmed» is older than the ARM that went out: the drone may have taken off."""
+    fly = Radio(tmp_path, monkeypatch, name)
+    fly.switch(True)
+    assert fly.frame() is True
+    fly.answers = False  # no newer word; the old one is still shown for a while
+    fly.gap(1.5)
+    assert fly.telemetry.telemetry["armed"] is False and fly.frame() is True
+    fly.data_gone()
+    fly.gap(5)
+    assert fly.frame() is True
+
+
+@every_controller
+def test_the_radio_back_with_arm_down_steers_at_once(tmp_path, monkeypatch, name):
+    fly = Radio(tmp_path, monkeypatch, name)
+    fly.gap()
+    assert fly.frame() is False
+    fly.switch(True)
+    assert fly.frame() is True, "the gap is over: the usual arming"
+
+
+@every_controller
+def test_the_ground_whose_data_went_in_the_gap_is_held_until_armed_is_said(tmp_path, monkeypatch, name):
+    fly = Radio(tmp_path, monkeypatch, name)
+    fly.agent._rudder_known = True  # no stick arms it
+    fly.go(1)
+    fly.gap(before=lambda: (fly.data_gone(), fly.switch(True)))
+    assert fly.frame() is None and fly.go(10) == {None}
+    fly.says(True)
+    assert fly.frame() is True and fly.agent.controlOff == {}, "the controller's own word ends it"
+
+
+def test_a_radio_away_for_less_than_a_second_is_no_gap(tmp_path, monkeypatch):
+    fly = Radio(tmp_path, monkeypatch)
+    fly.gap(0.5, lambda: fly.switch(True))
+    assert fly.frame() is True
+
+
+def test_a_gap_does_not_outlive_the_controls_it_was_in(tmp_path, monkeypatch):
+    fly = Radio(tmp_path, monkeypatch)
+    fly.gap()
+    fly.agent._stop_claim()
+    assert not fly.agent._radio_gap_at
+
+
+def test_an_ardupilot_armed_by_the_stick_before_the_radio_went_may_fly(tmp_path, monkeypatch):
+    """ARM down, armed by the yaw stick, its data lost right after: its last word is «disarmed», yet it may fly."""
+    fly = Radio(tmp_path, monkeypatch, "ArduPilot, reversed on channel 12")
+    fly.telemetry.telemetry |= {"rudderArm": {"channel": 3, "reversed": False}}
+    fly.actions.channels[3] = 2000
+    assert fly.frame() is False
+    fly.answers = False
+    fly.now += 2.0  # the gesture
+    assert fly.frame() is False
+    fly.actions.channels[3] = 1500
+    fly.frame()
+    fly.gap(1.5, lambda: fly.switch(True))
+    assert fly.frame() is True
+    fly.data_gone()
+    fly.gap(5)
+    assert fly.frame() is True
+
+
+# --- «Заборона арму» and the controls' end (audit of the controls, M1) -----------------------------------------------
+@every_controller
+def test_an_old_ban_does_not_take_the_arm_of_a_drone_taken_back_in_the_air(tmp_path, name):
+    fly = Flight(tmp_path, name)
+    agent, reason = fly.agent, ["відео втрачено"]
+    hold = agent.arm_hold = arm_block.ArmHold(lambda: reason[0])
+    fly.switch(True)
+    assert fly.frame() is False and hold.holding, "held on the ground"
+    agent._stop_claim()  # handed over
+    assert not hold.holding
+    fly.says(True)
+    agent._ask_status()
+    fly.says(None)  # its arm state is not known at the first frame
+    hold.holding = True  # a control tick that ended after the switch-off
+    agent._control_on(live=True)
+    assert fly.frame() is True, "ARM as it is: low here stops the motors in the air"
+
+
+@every_controller
+def test_a_ban_on_the_known_ground_goes_on_when_the_controls_are_back(tmp_path, name):
+    fly = Flight(tmp_path, name)
+    agent, reason = fly.agent, ["відео втрачено"]
+    hold = agent.arm_hold = arm_block.ArmHold(lambda: reason[0])
+    fly.switch(True)
+    assert fly.frame() is False and hold.holding
+    for armed in (False, None):
+        fly.says(armed)
+        agent._stop_claim()
+        agent._control_on(live=True)
+        fly.long()
+        assert fly.frame() is not True, "no ARM to a drone on the ground"
+        reason[0] = ""
+        assert fly.frame() is not True, "nor when the ban is over: the switch goes down first"
+        reason[0] = "відео втрачено"
+
+
 # --- a handover, then the restart -----------------------------------------------------------------------------------
 def _taken_over(tmp_path, armed, up):
     """This station read the camera as a second one and took the drone over from its pilot."""

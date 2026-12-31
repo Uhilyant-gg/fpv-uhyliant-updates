@@ -123,12 +123,18 @@ assert not find("acceptOffer").property("enabled")
 import arm_block
 
 radio, drone = [1500] * 4 + [988] * 12, [1500] * 16
-agent.set(handoverHint=arm_block.handover_why(radio, drone, None, False, whole=False))
-pump(0.3)
-button, body = find("acceptOffer"), popup.property("contentItem")
-bottom = button.mapToItem(body, 0, button.height()).y()
-assert find("offerMatch").height() >= find("offerMatch").property("implicitHeight") and bottom <= body.height() + 1, (
-    bottom, body.height())
+raised = [1500] * 4 + [2012] * 12
+# In the air: a part of the list only, and the ARM switch to be left on.
+flying = dict(flying=[1500] * 4 + [1000] * 12, switches=None, armed=None, whole=False)
+air = arm_block.handover_why(raised, **flying)
+assert "лишіть увімкненим" in air and "ще раз" in air
+for longest in (air, arm_block.handover_why(radio, drone, None, False, whole=False)):
+    agent.set(handoverHint=longest)
+    pump(0.3)
+    button, body = find("acceptOffer"), popup.property("contentItem")
+    bottom = button.mapToItem(body, 0, button.height()).y()
+    assert find("offerMatch").height() >= find("offerMatch").property("implicitHeight") and bottom <= body.height() + 1, (
+        bottom, body.height())
 shot = os.environ.get("SHOT")
 if shot:
     pump(0.3)
@@ -155,7 +161,8 @@ assert "прив’язаний" in linked
 starter = [{"channel": 5, "name": "функція 179", "kind": "mode", "ground": True}]
 starter = arm_block.handover_why(radio, [1500] * 4 + [1900] * 12, starter, False, arm_named=True)
 assert "як у дрона" in starter
-for hint in (arm_block.handover_why(radio, drone, None, False, take=True, whole=False), linked, arm_block.ARM_NOT_SEEN, starter):
+for hint in (arm_block.handover_why(radio, drone, None, False, take=True, whole=False), linked, arm_block.ARM_NOT_SEEN, starter,
+             arm_block.handover_why(raised, take=True, **flying)):
     agent.set(handoverHint=hint)
     pump(0.3)
     button, body = find("confirmTakeOver"), find("takeOverPopup").property("contentItem")

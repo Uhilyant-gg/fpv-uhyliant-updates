@@ -134,6 +134,9 @@ ARM_ANSWER_S = 2.0  # a «disarmed» this long after a frame with ARM up: made a
 ARM_WORD_S = (
     4.0  # «disarmed» may be this old when it is read (MSP / MAVLink keep it 3 s): an ARM sent since may be newer
 )
+RADIO_GAP_S = (
+    1.0  # no channels from the radio this long: an ARM switch up in the first ones may have been raised meanwhile
+)
 ARM_WORD_ASKS = 10  # the camera answers this many status requests (5 s) without the arm state: it is not known any more
 ADOPT_S = 3.0  # a station started again: the agent left steering has this long to answer with the stored key
 # A station closed on the ground leaves its agent parked (status only, owner 2026-12-16 «Автоперевірка 2.1.31»: the first

@@ -536,6 +536,7 @@ class FakeAgent:
         self.started = clock()
         self.heard = None  # /tmp/uhagent.heard: any station's last status request
         self.frames = {}  # id -> channels frames taken
+        self.hold_s = 3.0  # «Тримати»: the silent pilot's last channels go on to the drone this long
 
     def add(self, ident, key, name):
         self.slots[ident] = {"key": key, "seq": 0, "heard": self.clock(), "name": name}
@@ -561,7 +562,11 @@ class FakeAgent:
             self.frames[who] = self.frames.get(who, 0) + 1
         elif kind == 2:
             self.heard = now
-            return status_bytes(seq, metrics=self._lines(now).encode(), key=slot["key"], fec=(0, 16, 0, 0, 0, 0))
+            silent = now - self.slots[self.pilot]["heard"]
+            state = 1 if silent <= 0.5 else 2 if silent <= 0.5 + self.hold_s else 3
+            return status_bytes(
+                seq, metrics=self._lines(now).encode(), key=slot["key"], fec=(0, 16, 0, 0, 0, 0), state=state
+            )
         return None
 
     def _to(self, who):
@@ -1222,6 +1227,37 @@ def test_take_is_refused_with_the_arm_switch_off_but_not_for_the_failsafe_thrott
     b._ask_status()
     b._read_answers()
     assert b.handoverHint == "", "throttle not compared: the drone holds its failsafe throttle"
+    b.takeOver()
+    b._read_answers()
+    assert b.controlRole == "pilot" and b.enabled
+
+
+def test_a_takeover_while_the_drone_still_holds_compares_the_throttle(tmp_path):
+    """Audit of the controls, S2: «Тримати» longer than the 10 s of silence: the drone flies on the old pilot's throttle,
+    the new one's must not jump. Once the hold is over the throttle there is the failsafe's: as before."""
+    world, (_a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
+    world.agent.hold_s = 60.0
+    world.cut[id(link_a)] = True
+    world.now += 12
+    flying = [1500, 1500, 1500, 1500, 1900, 1300]  # MSP: the throttle is the fourth
+    b._telemetry.telemetry = {"armed": True, "rcChannels": flying, "fcSwitches": ARM5, "provider": "MSP"}
+
+    def look(throttle):
+        b._actions.channels = [1500, 1500, throttle, 1500, 1900, 1300]
+        b._ask_status()
+        b._read_answers()
+        return b.handoverHint
+
+    hint = look(1000)
+    assert b._status["state"] == "hold" and b.canTakeOver
+    assert "Газ" in hint and "менше" in hint and "забирайте керування" in hint and "Прийняти" not in hint
+    b.takeOver()
+    b._read_answers()
+    assert b.controlRole == "reader" and not b.enabled and "Газ" in b.message
+    world.now += 60
+    assert look(1000) == "" and b._status["state"] == "failsafe"
+    world.agent.hold_s = 600.0
+    assert "більше" in look(1800) and look(1480) == ""
     b.takeOver()
     b._read_answers()
     assert b.controlRole == "pilot" and b.enabled
