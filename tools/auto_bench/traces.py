@@ -270,7 +270,16 @@ def moved(text: str, step: float, rng) -> str:
 
 
 def flight(
-    seed, name="a", link="wide", up="dead", only_outages=False, mbit=4.0, buffer_kb=128, sky=0.5, bad_k=900.0, shift=False
+    seed,
+    name="a",
+    link="wide",
+    up="dead",
+    only_outages=False,
+    mbit=4.0,
+    buffer_kb=128,
+    sky=0.5,
+    bad_k=900.0,
+    shift=False,
 ):
     """A recorded flight: its losses, 40 ms at a time, and its delays. What the link would do with ANOTHER bitrate is not in
     a recording, so it is one of these guesses:
@@ -398,8 +407,16 @@ for n in "ab":
     MORE |= {
         f"flight_{n}_by_rate25": (_more(n, "by_rate", sky=0.75), of + "чверть втрат від бітрейту", {}),
         f"flight_{n}_by_rate75": (_more(n, "by_rate", sky=0.25), of + "три чверті втрат від бітрейту", {}),
-        f"flight_{n}_by_rate_slow": (_more(n, "by_rate", bad_k=450.0), of + "половина, у погану секунду 450 кбіт/с", {}),
-        f"flight_{n}_by_rate_quick": (_more(n, "by_rate", bad_k=2000.0), of + "половина, у погану секунду 2 Мбіт/с", {}),
+        f"flight_{n}_by_rate_slow": (
+            _more(n, "by_rate", bad_k=450.0),
+            of + "половина, у погану секунду 450 кбіт/с",
+            {},
+        ),
+        f"flight_{n}_by_rate_quick": (
+            _more(n, "by_rate", bad_k=2000.0),
+            of + "половина, у погану секунду 2 Мбіт/с",
+            {},
+        ),
         f"flight_{n}_by_rate_shift": (_more(n, "by_rate", shift=True), of + "половина, обриви в інший час", {}),
         f"flight_{n}_shared2": (_more(n, "shared", mbit=2.0), of + "спільна черга, 2 Мбіт/с", {}),
         f"flight_{n}_shared8": (_more(n, "shared", mbit=8.0), of + "спільна черга, 8 Мбіт/с", {}),

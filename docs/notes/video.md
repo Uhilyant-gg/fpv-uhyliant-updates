@@ -546,18 +546,20 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
   «Авто» down, which is points (2)–(4).
   Guard: `test_agent_auto_replay.py` holds the outages alone, with a new and with an older station; the whole flights are what
   «Авто» does today and are not held.
-  (2)–(4) ARE BUILT ON THE BENCH ONLY (2026-12-31, third round; no drone, no camera, wired nowhere, off by default): the new
+  (2)–(4) ARE BUILT ON THE BENCH ONLY (2026-12-31, fourth round; no drone, no camera, wired nowhere, off by default): the new
   controller `src/agent/auto_core.c` on `tools/auto_bench`, with both flights as links (losses and delays only). The table, the
   limits and what wiring it needs: `tools/auto_bench/REPORT_UA.md`. In short, medians on seeds not used for tuning, today → new:
-      whole flight a, losses the sky's      lowest bitrate 95 → 13 % of the time   67 → 3414 kbit/s   8 → 39 fps
-      whole flight b, the same              87 → 15 %                               394 → 2994         9 → 33
-      half of the losses made by our own bitrate (the bad case for it)   frozen 13.6 → 19.1 s/min (a), 20.1 → 24.6 (b): WORSE
-      LTE, commands and video on one medium   age of a command p95 1129 → 269 ms, 1112 → 1434 kbit/s, 29 → 27 fps
-  THE SMALLER ALTERNATIVE (today's + (1) + lost packets repeated) does not save the whole flights: 64–99 % at the lowest there.
-  The bench follows the station's stricter rule of (1) (`outage_back` in sim.c, a test holds it to `rtp_relay.Outages`): today's and the
-  new one did not change by it, (1) alone did: outages alone of flight a 4550 → 1897 kbit/s, of flight b 4144 → 4114.
-  COMMANDS OLDER ANYWHERE? Not on most links; on two, yes: flight a with commands in the video's own queue +20 ms (one step of the
-  measure) in 15 runs of 24, and LTE with a queue that drops the oldest: better in the middle, worse in 11 runs of 40, at most +440 ms.
+      whole flight a, losses the sky's      lowest bitrate 93 → 12 % of the time   68 → 3397 kbit/s   8 → 40 fps
+      whole flight b, the same              87 → 15 %                               396 → 2870         9 → 33
+      half of the losses made by our own bitrate (the bad case for it)   frozen 13.7 → 14.4 s/min (a), 20.1 → 21.7 (b): STILL WORSE
+      (19.2 and 24.9 before the learned ceiling); with other shares and speeds than it was made on: 4–19 % more frozen
+      LTE, commands and video on one medium   age of a command p95 1089 → 69 ms, 1144 → 1434 kbit/s, 29 → 28 fps
+  THE SMALLER ALTERNATIVE (today's + (1) + lost packets repeated) does not save the whole flights: 58–99 % at the lowest there.
+  The bench follows the station's stricter rule of (1) (`outage_back` in sim.c, a test holds it to `rtp_relay.Outages`).
+  COMMANDS OLDER ANYWHERE? 33 links, 24 runs each: on 32 never by more than 20 ms (one step of the measure). One is left: a link that
+  breaks every second with the commands in the video's own queue, 2 runs of 24 older by 60 ms, 20 fresher by hundreds.
+  A LINK THAT KEEPS BREAKING: leaving out the losses of every report with a silence does no measurable harm; the look at the losses now waits
+  over a break instead of starting anew, which gained 2–3 % on the working seeds and nothing on the held-out ones.
   So it is NOT to be switched on by the bench alone: first let it reckon in the shadow of today's on the ground through Starlink.
   THE GROUND TEST MUST SAY: do the losses depend on our bitrate (500 against 4000 kbit/s at one place); is the speed read from the
-  spread of a frame true with the dish's bursts (without it flight b falls 2994 → 884); is the way up alive in an outage.
+  spread of a frame true with the dish's bursts (without it flight b falls 2870 → 802); is the way up alive in an outage.

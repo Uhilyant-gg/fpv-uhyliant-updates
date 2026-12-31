@@ -167,8 +167,8 @@ def main(argv=None) -> int:
     p.add_argument(
         "--first",
         type=int,
-        default=6000,
-        help="the first seed; those under 4000 set the new one's numbers, those from 5000 were seen before its last change",
+        default=7000,
+        help="the first seed; those under 4000 set the new one's numbers, those from 5000 on are in the reports: after a change take new ones",
     )
     p.add_argument("--set", nargs="*", default=[], metavar="key=value")
     p.add_argument("--agent", type=Path, default=AGENT)
