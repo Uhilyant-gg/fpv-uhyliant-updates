@@ -117,7 +117,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   only with a drone KNOWN disarmed. A Betaflight / INAV only answers questions and a pilot at home asks none: the station whose flight
   is open asks itself (`_may_ask`), or the drone is never known as disarmed. The video: before a push the station reads «pilot=» in /tmp/uhagent.armed
   (`camera_outgoing.guard`, code 6 = «foreign»; asked again every 5 s for 40 s, then every minute), and the agent puts the pilot's address back within 1–2 s when an older station
-  moved it (`follow_kept`). LIMITS: arm state not known with a controller there (CRSF only) = no opening over a pilot at home, today's
+  moved it (`follow_kept`). The status-only agent of the image (`boot_only`: after a camera restart, before its controls are
+  taken) names no pilot and puts nothing back: its config says who prepared the camera, not who flies. LIMITS: arm state not known with a controller there (CRSF only) = no opening over a pilot at home, today's
   rules; «Адреса станції» (port 0) is not put back by the agent; an agent before 2.1.54 knows none of it.
   A restart that the group or the cloud asks for says why on the screen, any page, 4 s before (`main.RESTART_WHY`, `RestartNotice.qml`).
   Thermal and sound do not reach a reader either (the notice says all three). The camera-features questions over SSH every

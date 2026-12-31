@@ -848,7 +848,7 @@ class CameraAgent(QObject):
             return False
         if self._reader or self._enabled or not self._session or self._device != self._home_known():
             return False
-        if self._left == self._device:
+        if self._left == self._device and self._armed():
             return False  # left with the drone maybe in the air: the picture is there the moment the pilot is back
         return (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is not True
 
@@ -4226,7 +4226,8 @@ class CameraAgent(QObject):
         return f"{self._label(pilot)} " + ("знову керує." if steers else "знову на зв’язку.")
 
     def _become_pilot(self):
-        opened = self._claim is None and time.monotonic() - self._open_at < ACCEPT_WAIT_S
+        # No claim of its own: nobody pressed «Прийняти» / «Забрати» here, however late the answer to the opened flight is.
+        opened = self._claim is None and self._open_at > 0
         kind = OPEN_KIND if opened else (self._claim or {}).get("kind", TAKE_KIND)
         self._was_reader = ""
         self._claim = None
@@ -4277,7 +4278,9 @@ class CameraAgent(QObject):
     def _become_reader(self, pilot):
         offered = bool(self._offer and self._offer["id"] == pilot["id"])
         # Nobody flew here: no alarm, no report. Left with the drone maybe in the air is not that.
-        in_air = self._left == self._device or (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is True
+        in_air = (self._left == self._device and self._armed()) or (
+            getattr(self._telemetry, "telemetry", None) or {}
+        ).get("armed") is True
         home = not offered and not self._enabled and not self._flown() and not in_air
         self._offer = None
         self._joined_epoch = self._epoch or self._wall()  # this key's numbers count from its own start

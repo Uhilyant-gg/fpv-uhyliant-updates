@@ -309,6 +309,37 @@ def test_the_real_agent_gives_the_drone_to_who_opened_the_flight(tmp_path, agent
         agent.close()
 
 
+@pytest.mark.parametrize("boot", (True, False))
+def test_the_real_agent_names_a_pilot_only_when_it_knows_one(tmp_path, agent_binary, boot):
+    """Second review of 1070: a camera restarted in flight starts the agent of its image, whose config names who prepared
+    the camera. That name kept the flying station's own video address away, for 20 s or as long as the other one talked."""
+    note = tmp_path / "note"
+    port = _free_port()
+    conf = ca.config_text(
+        {"port": "", "baud": 115200, "protocol": "MSP"}, PILOT_KEY, "stop", [], control=False, owner_id=PILOT_ID
+    )
+    conf = conf.replace(f"udp={ca.UDP_PORT}", f"udp={port}") + f"keys={tmp_path / 'keys'}\narmed={note}\n"
+    (tmp_path / "conf").write_text(conf + ("take=1\n" if boot else ""), encoding="utf-8")
+    proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    def named():
+        return re.search(r"^pilot=(.*)$", note.read_text(encoding="utf-8"), re.M)[1]
+
+    try:
+        wait_listening(port, proc)
+        assert wait_until(note.exists, 5)
+        assert named() == "", "a start alone is no word of that station's"
+        for seq in range(1, 16):
+            sock.sendto(ca.build_status_request(seq, 0, PILOT_KEY), ("127.0.0.1", port))
+            time.sleep(0.2)
+        assert named() == ("" if boot else PILOT_ID)
+    finally:
+        sock.close()
+        proc.kill()
+        proc.wait(10)
+
+
 def test_the_real_agent_keeps_a_drone_that_may_be_armed_whoever_opens(tmp_path, agent_binary):
     agent = Real(tmp_path, agent_binary, switchable=True)  # a controller that says nothing: armed is not known
     try:
@@ -1300,6 +1331,39 @@ def test_who_opens_the_flight_asks_the_flight_controller_itself(tmp_path):
         turn(b)
         b.fc_ask(101)
     assert world.agent.pilot == b._me() and b.controlRole == "pilot"
+
+
+def test_an_opened_flight_answered_late_is_no_takeover(tmp_path):
+    """Second review of 1070: an answer read more than 3 s after the opening switched the controls on past every check
+    and wrote a «takeover»."""
+    world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    home(a)
+    b._open_at = -1e9
+    b._ask_status()
+    assert world.agent.pilot == b._me()
+    b._open_at = 0.001  # long ago
+    switched = []
+    b._control_on = lambda *x, **k: switched.append(k)
+    b._auto = lambda: None  # the usual switch-on, with all its checks, is allowed: not looked at here
+    b._read_answers()
+    assert b.controlRole == "pilot" and not switched and b.message == "" and b.reports.written == []
+
+
+def test_a_drone_left_in_the_air_is_given_once_it_landed(tmp_path):
+    world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    a._send_frame()
+    a._telemetry.telemetry = {"armed": True}
+    home(a)
+    assert a._left == a._device and not a.pause_video(), "in the air: not «at home»"
+    a._telemetry.telemetry = {"armed": False}
+    turn(a)
+    assert a.pause_video() and world.agent.home, "landed and disarmed"
+    b._open_at = -1e9
+    turn(b)
+    turn(b)
+    assert world.agent.pilot == b._me() and b.controlRole == "pilot"
+    turn(a)
+    assert a.controlRole == "reader" and a.reports.written == [], "nobody flew it: no takeover"
 
 
 @pytest.mark.parametrize("armed", (True, None))

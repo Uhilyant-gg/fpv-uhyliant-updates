@@ -107,7 +107,9 @@ def test_a_helper_that_crashes_leaves_the_station_the_video_and_the_controls_alo
     assert len(shown) >= 175, "the video went on, every picture was looked at"
     assert until(lambda: broken.done) and broken.exit_code == (0xC0000005 if sys.platform == "win32" else -11)
     assert max(b - a for a, b in zip(beats, beats[1:])) < 0.25, "the controls never waited"
-    assert runtime.recording and runtime._pipeline is not broken and runtime._pipeline.encoder in rest
+    # The new helper says its encoder once its process is up: on a busy PC later than the old one is found dead.
+    assert until(lambda: runtime._pipeline is not broken and runtime._pipeline.encoder)
+    assert runtime.recording and runtime._pipeline.encoder in rest
     assert runtime.status == "Запис продовжується в новому файлі."
     second = runtime.current_path()
     assert until(lambda: caught_up(runtime._pipeline))

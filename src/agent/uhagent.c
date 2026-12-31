@@ -278,6 +278,7 @@ static struct slot slots[SLOT_MAX];
 static volatile int pilot = 0;
 static int64_t steer_ms = 0;       /* the pilot's last channels taken (dropped ones, with the controls off, do not count) */
 static int steered = 0;            /* this pilot has steered through this agent, or took the drone to do so (pilot_left) */
+static int64_t agent_start_ms = 0; /* this agent's start: a time given at the start is no word of the pilot's */
 static int64_t pilot_asked_ms = 0; /* the pilot's last question to the flight controller */
 static char keys_dir[128] = "/tmp/uhagent.keys";
 static int offer_to = -1;
@@ -293,6 +294,9 @@ static int control_cap = 0;
 /* take=1: this start's own number (hex), told in every status answer («uh_take»); "" = the controls cannot be taken. */
 #define TAKE_NONCE 16
 static int take_ok = 0;
+/* The status-only agent the image starts at boot, its controls not taken yet: slot 0 is who prepared the camera, and who
+ * flies the drone is not known here (a camera restarted in flight). */
+static int boot_only(void) { return take_ok && !control && !control_cap; }
 static int start_cfg = 0;  /* start=1 in the config: slot 0 is fresh */
 static char start_nonce[2 * TAKE_NONCE + 1] = "";  /* this start's own number («uh_start»), always made */
 static uint32_t hellos = 0, hello_window = 0;
@@ -1065,9 +1069,13 @@ static void armed_note(int64_t now) {
      * be flying (the very rule that keeps the pilot's slot, slot_forget). It stays while his link is silent. */
     int fly = a < 0 && control && last_frame_ms >= 0;
     /* «pilot»: whose the camera's video is; empty once that station was silent long enough to lose the drone. Another
-     * station looks here before it writes its own address into Waybeam (the station's camera_outgoing.py). */
+     * station looks here before it writes its own address into Waybeam (the station's camera_outgoing.py). Nobody is
+     * named by a start alone, nor by the status-only agent of the image: after a camera restart in flight its config
+     * names who prepared the camera, not who flies, and the flying one must get its video back at once. */
     static char said_pilot[SLOT_ID + 1] = "-";
-    const char *who = slots[pilot].used && now - slots[pilot].heard_ms < takeover_ms ? slots[pilot].id : "";
+    int64_t spoke = slots[pilot].heard_ms;
+    const char *who = slots[pilot].used && !boot_only() && spoke > agent_start_ms && now - spoke < takeover_ms
+                          ? slots[pilot].id : "";
     if (!armed_path[0] || (a == said && fly == said_fly && !strcmp(who, said_pilot) && now - last < ARMED_EVERY_MS))
         return;
     /* It could not be written (no room, no folder): tried again in a second, not in every pass of the loop. */
@@ -3624,9 +3632,10 @@ static void follow_drop(void) {
     pthread_mutex_unlock(&follow_lock);
 }
 
-/* The station pushes the video itself now (a path the agent does not follow), or the pilot changed: not put back. */
+/* The station pushes the video itself now (a path the agent does not follow), or the pilot changed: not put back. Nor by
+ * the boot's status-only agent: the one that flies may be another station (boot_only). */
 static int follow_kept(int64_t now) {
-    return follow_done[0] && follow_keep_ms >= 0 && now - follow_keep_ms <= FOLLOW_KEEP_MS;
+    return !boot_only() && follow_done[0] && follow_keep_ms >= 0 && now - follow_keep_ms <= FOLLOW_KEEP_MS;
 }
 
 static int enc_get_buf(const char *key, char *out, size_t cap, char *buf, size_t bufcap);
@@ -5130,7 +5139,7 @@ int main(int argc, char **argv) {
     if (fec_start() < 0) { perror("uhagent: fec"); return 3; }
     if (control) rc_open(now_ms());
     int64_t next = now_ms(), keys_next = 0;
-    slots[0].heard_ms = steer_ms = pilot_asked_ms = next;  /* the pilot's silence counts from the agent's start */
+    slots[0].heard_ms = steer_ms = pilot_asked_ms = agent_start_ms = next;  /* the pilot's silence counts from the agent's start */
     mkdir(keys_dir, 0700);
     struct stat conf_st;
     if (conf_arg && slots[0].id[0] && stat(conf_arg, &conf_st) == 0)
