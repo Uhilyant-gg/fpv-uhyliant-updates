@@ -1560,6 +1560,40 @@ def test_an_old_answer_under_the_former_key_makes_nobody_the_pilot(tmp_path):
     assert b.controlRole == "reader" and b._status, "its new key is answered as ever"
 
 
+def test_an_answer_from_before_the_second_rejoin_makes_nobody_the_pilot(tmp_path):
+    """Sixth review of 1070: B was the pilot unheard, A took the drone over, B joins once more: what the agent said to B's
+    former key in between is old."""
+    world, (a, *_), (b, _sb, link_b) = pilot_and_reader(tmp_path)
+    home(a)
+    b._open_at = -1e9
+
+    def nothing(_n):
+        raise BlockingIOError
+
+    link_b.recv = nothing
+    b._ask_status()
+    assert world.agent.pilot == b._me()
+    silent_and_joined_again(b)
+    link_b.answers.clear()
+    b._ask_status()
+    late = list(link_b.answers)  # to the former key, after the first rejoin
+    assert late
+    a._devices.activeId = "cam"
+    a._ready_to_steer = lambda kind=None: ""
+    world.now += 25
+    turn(a)
+    a.takeOver()
+    turn(a)
+    assert world.agent.pilot == a._me()
+    silent_and_joined_again(b)
+    del link_b.recv
+    link_b.answers[:] = late
+    b._read_answers()
+    assert b.controlRole == "reader" and not b.enabled and not b._status
+    turn(b)
+    assert b.controlRole == "reader" and b._status and world.said("owner") == a._me()
+
+
 def test_a_reader_joined_anew_goes_on_with_its_new_key(tmp_path):
     _world, (a, *_), (b, _sb, _link) = pilot_and_reader(tmp_path)
     before = b._key

@@ -4224,6 +4224,10 @@ class CameraAgent(QObject):
                 "control": self._enabled and self._live,
                 "epoch": (self._joined_epoch, self._joined_mono),
             }
+        elif self._former:
+            # Joined once more with nothing heard: another station may have taken the drone since, so an answer to what
+            # was asked before this counts no more either.
+            self._former["from"] = self._former["seq"]
         if self._claim or self._enabled:
             self._stop_claim()
         self._stop_sending()
