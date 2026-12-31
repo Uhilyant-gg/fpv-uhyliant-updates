@@ -485,7 +485,9 @@ def _ground_switch(mine, flying, switches) -> str:
         if ground == "engine" and old > 0 and new != old:
             return f"{name} може запустити або зупинити двигун: поставте його, як у дрона ({flying[ch]:.0f}, у вас {mine[ch]:.0f})."
         if new > 0 and new != old:
-            return f"{name} спрацює, щойно ви візьмете дрон: вимкніть його (менше {ARDU_ARM_US[0]}, у вас {mine[ch]:.0f})."
+            return (
+                f"{name} спрацює, щойно ви візьмете дрон: вимкніть його (менше {ARDU_ARM_US[0]}, у вас {mine[ch]:.0f})."
+            )
     return ""
 
 
