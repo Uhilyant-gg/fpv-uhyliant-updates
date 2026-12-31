@@ -416,6 +416,22 @@ def test_the_images_own_agent_keeps_the_video_of_a_station_whose_flight_is_open(
             agent.seq += 1
             agent.sock.sendto(ca.build_claim(agent.seq, ca.OPEN_KIND, key), agent.addr)
         assert agent.ask(6, key, lambda: agent.server == agent.HERE and agent.named() == ident, flight=True)
+        if how == "opened":  # it joins anew: the pilot's key stays, its numbers go on (CameraAgent._former_ask)
+            half.write_text(f"id={ident}\nkey={'5a' * 16}\nname=B\n", encoding="utf-8")
+            os.replace(half, agent.keys / ident)
+            assert wait_until(lambda: not (agent.keys / ident).exists(), 5)
+            agent.sock.settimeout(0.05)
+
+            def answered(key):
+                agent.ask(0.5, key)
+                got = []
+                try:
+                    while True:
+                        got.append(agent.sock.recv(4096))
+                except OSError:
+                    return any(ca.parse_status(data, key) for data in got)
+
+            assert not answered(bytes.fromhex("5a" * 16)) and answered(key)
         agent.server = "udp://192.0.2.9:5600"  # another station wrote its own address
         assert agent.ask(6, key, lambda: agent.server == agent.HERE, flight=True), "put back"
     finally:
@@ -980,6 +996,8 @@ class FakeAgent:
         self.hold_s = 3.0  # «Тримати»: the silent pilot's last channels go on to the drone this long
 
     def add(self, ident, key, name):
+        if ident == self.pilot and ident in self.slots:
+            return  # keys_take: no other key for the station that is the pilot
         self.slots[ident] = {"key": key, "seq": 0, "heard": self.clock(), "name": name}
 
     def handle(self, data):
@@ -1159,6 +1177,7 @@ def station(tmp_path, world, name, secret, fill):
     actions.setFeeding = lambda on: setattr(actions, "feeding", on)
     vault = Vault()
     vault.put(ca.RESUME_SECRET, secret)
+    made = iter(range(256))  # another key at every start and every join, as the real station's
     agent = ca.CameraAgent(
         Obj(activeId="cam"),
         Obj(control_host=lambda d: "10.1.1.2"),
@@ -1170,7 +1189,7 @@ def station(tmp_path, world, name, secret, fill):
         binary=exe,
         run_async=False,
         socket_factory=lambda h: link,
-        random=lambda n: bytes([fill]) * n,
+        random=lambda n: bytes([fill]) * (n - 1) + bytes([(fill + next(made)) % 256]),
         vault=vault,
     )
     agent._map_wait_s = 0  # the wait for the switches has its own tests (test_control_off)
@@ -1481,6 +1500,45 @@ def test_a_drone_really_taken_gets_its_controls_though_the_answers_were_lost(tmp
         turn(b)
     assert b.controlRole == "pilot" and b.enabled
     assert [w[2]["control"]["why"] for w in b.reports.written] == ["handover-in" if how == "accept" else "takeover-in"]
+    b._send()
+    assert world.agent.frames.get(b._me()), "its channels are taken"
+
+
+def silent_and_joined_again(b, times=1):
+    for _ in range(times):
+        b._status_at -= 21
+        b._started_at -= 21
+        b._next_try = 0
+        b._ensure()  # ends the reading
+        b._next_try = 0
+        b._ensure()  # joins with another key
+    assert b.controlRole == "reader" and not b._status
+
+
+@pytest.mark.parametrize("times", (1, 3))
+def test_an_opened_flight_whose_answers_were_lost_is_this_stations_all_the_same(tmp_path, times):
+    """Fourth review of 1070: the agent takes no other key for its pilot, so every new one was refused."""
+    world, (a, *_), (b, _sb, link_b) = pilot_and_reader(tmp_path)
+    home(a)
+    b._open_at = -1e9
+    link_b.recv = lambda _n: (_ for _ in ()).throw(BlockingIOError())
+    b._ask_status()
+    assert world.agent.pilot == b._me()
+    silent_and_joined_again(b, times)
+    del link_b.recv
+    link_b.answers.clear()
+    for _ in range(4):
+        turn(b)
+    assert b.controlRole == "pilot" and b.enabled and b._former is None
+
+
+def test_a_reader_joined_anew_goes_on_with_its_new_key(tmp_path):
+    _world, (a, *_), (b, _sb, _link) = pilot_and_reader(tmp_path)
+    before = b._key
+    silent_and_joined_again(b)
+    turn(b)
+    assert b.controlRole == "reader" and b._status and b._key != before and b._former is None
+    assert a.controlRole == "pilot"
 
 
 def test_a_former_reader_says_no_flight_of_its_own_while_the_pilot_is_awaited(tmp_path, monkeypatch):

@@ -119,7 +119,11 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   (`camera_outgoing.guard`, code 6 = «foreign»; asked again every 5 s for 40 s, then every minute), and the agent puts the pilot's address back within 1–2 s when an older station
   moved it (`follow_kept`). The status-only agent of the image (after a camera restart, before its controls are
   taken) knows who flies only from the station's word «my flight is open» (status request, bit 3) or a pilot change
-  (`boot_unknown`): until then it names no pilot, and for 120 s neither moves nor pauses the video. LIMITS: arm state not known with a controller there (CRSF only) = no opening over a pilot at home, today's
+  (`boot_unknown`): until then it names no pilot, and for 120 s neither moves nor pauses the video.
+  A reader that joins anew after a silence asks with its former key too (`_former_ask`): the agent may have made it the
+  pilot, and takes no other key for its pilot. LIMITS: a station before 2.1.54 never says «my flight is open», so while it flies
+  on the image's agent without the controls through it (the drone's own radio) its video is not put back, and in the first
+  120 s its change of path does not move the video; arm state not known with a controller there (CRSF only) = no opening over a pilot at home, today's
   rules; «Адреса станції» (port 0) is not put back by the agent; an agent before 2.1.54 knows none of it.
   A restart that the group or the cloud asks for says why on the screen, any page, 4 s before (`main.RESTART_WHY`, `RestartNotice.qml`).
   Thermal and sound do not reach a reader either (the notice says all three). The camera-features questions over SSH every

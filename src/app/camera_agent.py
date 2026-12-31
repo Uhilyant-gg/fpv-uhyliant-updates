@@ -569,6 +569,7 @@ class CameraAgent(QObject):
         self._key = b""
         # A key of its own per start of the agent (start_key): (the key it was made from, the agent's number, the key).
         self._start = None
+        self._former = None  # the key read with before this one (_end_reader): the agent may have made it the pilot's
         self._hello_seqs = []  # requests tagged with the key itself, whose answer may name a new start
         self._host = ""
         self._device = ""  # the camera the agent runs on: its address is followed, not another camera's
@@ -2648,6 +2649,39 @@ class CameraAgent(QObject):
         start, key = getattr(self, "_start", None), self._key
         return start[2] if start and start[0] == key else key
 
+    def _former_ask(self):
+        """Joined anew after a silence, no answer yet. The agent may have made this station the pilot meanwhile (its claim
+        or «opened» came through, the answers were lost), and it takes no other key for its pilot: asked with the
+        former key too, its numbers going on. The controls' bit stays as it was last said."""
+        former = self._former
+        if not former or not self._reader or self._status or former["device"] != self._device:
+            return
+        former["seq"] += 1
+        wire = former["start"][2] if former["start"] and former["start"][0] == former["key"] else former["key"]
+        try:
+            self._sock.sendto(
+                build_status_request(former["seq"], 0, wire, fc_data=self._fc_on, control=former["control"]),
+                (self._host, UDP_PORT),
+            )
+        except OSError:
+            pass
+
+    def _former_status(self, data):
+        """The answer to _former_ask that names this station the pilot: its key is in use again. Any other answer is
+        the last one before the agent reads the new key: that one goes on."""
+        former = self._former
+        if not former or not self._reader or self._status or former["device"] != self._device:
+            return None
+        wire = former["start"][2] if former["start"] and former["start"][0] == former["key"] else former["key"]
+        status = parse_status(data, wire)
+        if status is None or ((status.get("slots") or {}).get("pilot") or {}).get("id") != self._me():
+            return None
+        self._former = None
+        self._new_key(former["key"], former["seq"])
+        self._start = former["start"]
+        self._joined_epoch, self._joined_mono = former["epoch"]
+        return status
+
     def _start_from(self, status, seq, asked):
         """An answer tagged with the key itself names the agent's start: from here its own key is used. Only the answer
         to a request of ours (an old answer, recorded, names an old start)."""
@@ -3160,6 +3194,7 @@ class CameraAgent(QObject):
         except OSError:
             pass
         self._hello(video)
+        self._former_ask()
         self._boot_probe = self._boot_probe_key()
         if self._boot_probe:
             # The camera may have restarted: its own boot agent is asked too (numbers from the boot key's own clock).
@@ -3241,6 +3276,9 @@ class CameraAgent(QObject):
                 if status is not None and status["seq"] not in getattr(self, "_hello_seqs", ()):
                     continue
             if status is None:
+                status = self._former_status(data)
+                signed = self._wire()
+            if status is None:
                 probe = self._boot_probe
                 status = parse_status(data, probe[0]) if probe else None
                 if status is None:
@@ -3270,6 +3308,7 @@ class CameraAgent(QObject):
                 self._slots_seq = (signed, status["seq"])
             self._status = status
             self._status_at = time.monotonic()
+            self._former = None  # the key in use is answered
             if self._quiet and self._quiet[0] == self._device:
                 self._quiet = None
             if self._off_seq and status["seq"] >= self._off_seq and not status.get("control"):
@@ -4172,6 +4211,15 @@ class CameraAgent(QObject):
         self._ask_status()
 
     def _end_reader(self):
+        if self._status:  # this key was answered: the agent knows it (one it never answered replaces nothing)
+            self._former = {
+                "device": self._device,
+                "key": self._key,
+                "start": self._start,
+                "seq": self._seq,
+                "control": self._enabled and self._live,
+                "epoch": (self._joined_epoch, self._joined_mono),
+            }
         if self._claim or self._enabled:
             self._stop_claim()
         self._stop_sending()
