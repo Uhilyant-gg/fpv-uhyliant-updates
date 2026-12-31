@@ -1059,6 +1059,14 @@ def test_a_drone_that_may_have_armed_this_moment_is_not_the_ground(tmp_path):
     assert look(1000, 101.0, 101.4) == "" and look(1900, 101.0, 101.6) != "", "switched on anew: looked at anew"
 
 
+def test_an_ardupilot_whose_switches_are_not_read_yet_says_wait(tmp_path):
+    world, _a, (b, *_) = pilot_and_reader(tmp_path)
+    b._actions.channels = [1500, 1500, 988, 1500, 988, 988]
+    for known, words in ((False, "ще читає"), (None, "не каже")):  # ArduPilot; PX4
+        b._telemetry.telemetry = {"armed": False, "rcChannels": [0] * 8, "fcSwitches": None, "fcSwitchesKnown": known}
+        assert words in b._ready_to_steer()
+
+
 def test_a_reader_asks_the_flight_controller_itself_once_the_pilot_is_silent(tmp_path):
     """Nobody else asks a Betaflight / INAV then: with no arm state and no channels nobody could ever take the drone."""
     world, (_a, _sa, link_a), (b, _sb, link_b) = pilot_and_reader(tmp_path)

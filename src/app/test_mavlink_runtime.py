@@ -122,6 +122,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(look(False, 38.0), (38.0, 38.0))
         self.assertEqual(look(False, 1.2), (0, 0))
 
+    def test_an_ardupilot_names_its_switches_a_px4_never_does(self):
+        """Before the first RCn_OPTION: False = «still being read», so a handover says to wait; PX4: not known."""
+        for autopilot, known in ((3, False), (12, None)):
+            worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+            heartbeat = SimpleNamespace(
+                get_type=lambda: 'HEARTBEAT', base_mode=0, custom_mode=0, type=2, autopilot=autopilot,
+                system_status=3, mavlink_version=3, get_srcSystem=lambda: 1, get_srcComponent=lambda: 1,
+            )  # fmt: skip
+            with patch.object(worker, '_account', return_value=True):
+                worker._handle(heartbeat)
+            snapshot = worker._snapshot()
+            self.assertIs(snapshot.get('fcSwitchesKnown'), known)
+            self.assertIsNone(snapshot.get('fcSwitches'))
+
     def test_one_height_over_the_take_off_point_not_the_one_over_the_sea(self):
         hud = SimpleNamespace(get_type=lambda: 'VFR_HUD', groundspeed=3.0, heading=90, alt=195.0, climb=0.0)
         position = SimpleNamespace(

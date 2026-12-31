@@ -395,6 +395,8 @@ def _unnamed_arm(mine, flying, switches, whole, take) -> str:
         return aux and "Немає даних польотника про канали дрона. Зачекайте даних." or ""
     apart = _switches_apart(mine, flying, [(ch, "AUX") for ch in aux])
     if not apart:
+        if not whole and any(ch >= len(flying) and mine[ch] >= ARDU_ARM_US[0] for ch in aux):
+            return "Станція ще читає з дрона, який тумблер вмикає мотори (ARM). Зачекайте."  # a channel not read back
         return ""
     if whole:
         return f"Дрон не каже, який тумблер вмикає мотори (ARM). Поставте тумблери, як у дрона: {apart}."
@@ -432,12 +434,12 @@ def handover_why(mine, flying, switches, armed, take=False, throttle=THROTTLE, d
             should = (
                 False  # whatever is read back: after a lost link Betaflight keeps the last pilot's ARM switch there
             )
-        elif flying is not None and ch < len(flying):
-            should = _in(flying[ch], ranges)
-        elif armed is None:
-            return "Немає даних польотника: не видно, чи увімкнені мотори. Зачекайте даних."
-        else:
+        elif armed:
+            should = True  # whatever is read back: in its failsafe a controller may show ARM low with the motors on
+        elif flying is not None and ch < len(flying) and _in(flying[ch], ranges):
             should = True
+        else:  # the arm state not known and ARM not seen on: never «switch ARM off» to a drone that may fly
+            return "Немає даних польотника: не видно, чи увімкнені мотори. Зачекайте даних."
         if on and not should:
             return f"Тумблер ARM (канал {ch + 1}) на вашому пульті увімкнено, а мотори вимкнені: вимкніть його."
         if should and not on:

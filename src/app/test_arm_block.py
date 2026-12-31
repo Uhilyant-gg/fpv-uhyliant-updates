@@ -222,6 +222,17 @@ def test_in_the_air_or_unknown_the_modes_are_compared_as_before():
             assert "«ANGLE» (канал 6): у дрона 1900, у вас 988" in why and "пілот" not in why
 
 
+def test_a_drone_that_may_fly_is_never_told_to_switch_arm_off():
+    """The pilot lost in flight: the motors run on, the read-back may show the failsafe's own low ARM channel."""
+    flying = [1500, 1500, 1000, 1500, 988, 1900, 1500, 1500]
+    up, down = [1500, 1500, 1000, 1500, 2012, 1900, 1500, 1500], [1500, 1500, 1000, 1500, 988, 1900, 1500, 1500]
+    for take in (False, True):
+        assert ab.handover_why(up, flying, ANGLE6, True, take) == ""
+        assert "увімкніть ARM" in ab.handover_why(down, flying, ANGLE6, True, take)
+        for mine in (up, down):
+            assert "Зачекайте" in ab.handover_why(mine, flying, ANGLE6, None, take), "not known: wait"
+
+
 def test_every_wrong_switch_is_named_at_once():
     """An offer lives 15 s: no time to learn of the switches one by one."""
     modes = [{"channel": c, "name": f"M{c}", "kind": "mode", "block": True} for c in (5, 6, 7, 8, 9)]
@@ -244,6 +255,13 @@ def test_on_the_ground_an_arm_switch_not_known_yet_is_not_guessed():
     assert "ще раз" in late and "ще раз" not in ab.handover_why(mine, flying, None, False, take=True, whole=False)
     never = ab.handover_why(mine, flying, None, False, whole=True)
     assert "не каже" in never and "зачекайте" not in never.lower(), "a controller that never names them: no waiting"
+
+
+def test_a_raised_switch_the_drone_does_not_read_back_waits():
+    mine = [1500, 1500, 988, 1500] + [988] * 5 + [2012]
+    for switches in (None, []):
+        assert "Зачекайте" in ab.handover_why(mine, [988] * 8, switches, False, whole=False)
+        assert ab.handover_why(mine[:9] + [988], [988] * 8, switches, False, whole=False) == ""
 
 
 def test_a_part_of_ardupilots_list_may_miss_a_second_arm_switch():
