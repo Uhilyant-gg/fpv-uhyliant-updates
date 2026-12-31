@@ -23,6 +23,7 @@ static const ac_limits TWO = {.low_k = 100, .high_k = 6144, .low_f = 10, .high_f
 static void fresh(const ac_limits *lim, int proven) {
     t = 1000000;
     ac_start(&c, lim, t, proven);
+    ac_switch(&c, 1);
     ac_tick(&c, t);
 }
 
@@ -324,6 +325,103 @@ static void test_silence(void) {
     CHECK("…such reports count as usable", ac_usable(&c, t));
 }
 
+static void test_switch(void) {
+    fresh(&ONE, 0);
+    ac_start(&c, &ONE, t, 0);
+    go(6, 9000);
+    CHECK("off by itself: it reckons, today's «Авто» drives", !ac_usable(&c, t) && c.out.main_k > 5000);
+    ac_switch(&c, 1);
+    CHECK("…switched on: this one, from where it is", ac_usable(&c, t));
+    ac_switch(&c, 0);
+    CHECK("…and off again", !ac_usable(&c, t));
+}
+
+/* Telemetry is the first to come after an outage; the video's hole is told by the report after that. */
+static void test_outage_told_late(void) {
+    fresh(&ONE, 0);
+    go(8, 9000);
+    for (int i = 0; i < 30; i++) ac_tick(&c, t += 100);
+    ac_report none = {.span_ms = 200, .up_ms = -1, .down_ms = -1, .gap_ms = 200};
+    send(&none);
+    for (int i = 0; i < 3; i++) {
+        ac_report r = calm(9000);
+        r.expected = 400;
+        r.lost = i ? 0 : 350;
+        send(&r);
+    }
+    go(5, 9000);
+    CHECK("an outage's hole told a report later is no loss: the rate is back", c.out.main_k > 5000 && !c.ceil && !c.trial);
+}
+
+static void commands(int n, int late_ms) {  /* 20 ms apart, reports as ever */
+    for (int i = 0; i < n; i++) {
+        t += 20;
+        ac_control(&c, t, late_ms);
+        if (i % 10 == 9) {
+            ac_report r = calm(10000);
+            ac_feed(&c, t, &r);
+        }
+        if (i % 5 == 4) ac_tick(&c, t);
+    }
+}
+
+static void test_commands(void) {
+    fresh(&ONE, 0);
+    go(8, 10000);
+    commands(50, 5);
+    double was = c.est;
+    for (int i = 0; i < 10; i++) ac_tick(&c, t += 100);
+    CHECK("the commands just stop (a break): nothing is given up", c.est == was && !c.ctl_late);
+
+    commands(50, 5);
+    was = c.est;
+    for (int late = 20; late <= 120; late += 20) {
+        t += 40;
+        ac_control(&c, t, late);
+        ac_tick(&c, t);
+    }
+    CHECK("later and later, not late yet: nothing yet", c.est == was);
+    for (int i = 0; i < 3; i++) ac_tick(&c, t += 100);
+    CHECK("…and then none: they stand in our queue, nearly nothing is sent", c.ctl_late && c.est < was * 0.1);
+    commands(25, 5);
+    CHECK("…on time again: back within half a second", !c.ctl_late && c.est > was * 0.7);
+
+    fresh(&ONE, 0);
+    go(8, 10000);
+    commands(50, 5);
+    was = c.est;
+    commands(20, 250);
+    CHECK("late steadily: our queue is emptied first", c.est < was * 0.1);
+    commands(70, 250);
+    CHECK("…they are late without it too: somebody else's, the picture is back", c.est >= was);
+    commands(500, 250);
+    CHECK("…and it is not tried again and again", c.est >= was);
+}
+
+static void test_repeats(void) {
+    ac_asker a = {0};
+    uint32_t want[AC_ASK_MAX];
+    int64_t us = 1000000;
+    ac_ask_packet(&a, us, 65530);
+    ac_ask_packet(&a, us, 65533);
+    CHECK("two packets missing: maybe only changed over, not asked yet", ac_ask_take(&a, us + 1000, 40, 120, want) == 0);
+    int n = ac_ask_take(&a, us + 6000, 40, 120, want);
+    CHECK("…then both are asked for", n == 2 && want[0] + want[1] == 65531 + 65532);
+    CHECK("…once in a round trip", ac_ask_take(&a, us + 30000, 40, 120, want) == 0);
+    CHECK("the frame waits for them", ac_ask_waits(&a, us + 30000, 120, 65530, 65534));
+    ac_ask_packet(&a, us + 40000, 65531);
+    n = ac_ask_take(&a, us + 70000, 40, 120, want);
+    CHECK("one came: only the other again", n == 1 && want[0] == 65532);
+    ac_ask_done(&a, 65530, 65534);
+    CHECK("the spares mended the frame: nothing is asked", ac_ask_take(&a, us + 200000, 40, 120, want) == 0 && a.n == 0);
+    ac_ask_packet(&a, us + 210000, 65540);
+    CHECK("not come in time: given up", ac_ask_take(&a, us + 400000, 40, 120, want) == 0 && a.n == 0);
+    ac_ask_packet(&a, us + 900000, 65560);
+    CHECK("a long hole is an outage: a full frame, not its packets", a.n == 0);
+    ac_ask_packet(&a, us + 901000, 65700);
+    CHECK("too many at once: the same", a.n == 0);
+}
+
 static void test_old_station(void) {
     fresh(&ONE, 2000);
     CHECK("no report yet: today's «Авто» goes on", !ac_usable(&c, t));
@@ -412,6 +510,10 @@ int main(void) {
     test_jump_with_room();
     test_long_way();
     test_silence();
+    test_switch();
+    test_outage_told_late();
+    test_commands();
+    test_repeats();
     test_old_station();
     test_frames();
     test_anything();

@@ -12,7 +12,7 @@
  *    same, but weaker: needed only where the speed is not known;
  *  - losses at the frames' very ends = a rate limit or a short queue: lowered at once, no spares; any other losses
  *    without a queue get spare packets; whether a lower bitrate helps is tried once.
- * An old station sends no such reports: ac_usable() stays 0 and the agent goes on with au_second as today. */
+ * It is off until ac_switch(). An old station sends no such reports: ac_usable() stays 0 all the same and the agent goes on with au_second as today. */
 #ifndef AUTO_CORE_H
 #define AUTO_CORE_H
 
@@ -121,6 +121,7 @@ typedef struct {
     ac_limits lim;
     ac_out out;
     int64_t now, heard, wrote, calm_since, settle_until, cut_at, freeze_since, spare_ms, dead_since;
+    int on;             /* ac_switch */
     int have;           /* reports usable for this controller came */
     double est;         /* what the link carries, all of the camera's together, kbit/s */
     double link;        /* the measured speed, smoothed; 0 = not yet */
@@ -169,7 +170,10 @@ void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r);
 void ac_control(ac_ctl *c, int64_t now_ms, int late_ms);
 /* Every 100 ms or so; what to send now. */
 const ac_out *ac_tick(ac_ctl *c, int64_t now_ms);
-int ac_usable(const ac_ctl *c, int64_t now_ms);
+/* The switch: OFF after every ac_start. Off, it reckons all the same (its figures can be logged beside today's «Авто» and
+ * compared on a real link), but ac_usable() stays 0, so today's goes on driving the encoder. */
+void ac_switch(ac_ctl *c, int on);
+int ac_usable(const ac_ctl *c, int64_t now_ms); /* 1 = the encoder follows ac_tick, 0 = today's «Авто» */
 int ac_may_repeat(const ac_ctl *c); /* 0 while our own queue is being emptied: the controls come first */
 
 /* The room for both cameras → each one's: the small one gives first down to its own lowest, then the big one to its own,

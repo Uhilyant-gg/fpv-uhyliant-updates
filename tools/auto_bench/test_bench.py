@@ -36,6 +36,20 @@ def test_the_table_shows_the_middle_and_the_spread():
     assert "| відео, кбіт/с | 2 (1–9) |" in bench.table({"x": {"new": runs}}, {})
 
 
+def test_the_short_table_is_a_line_for_each_controller():
+    runs = [dict.fromkeys((k for k, _ in bench.FIGURES), v) for v in (1, 2, 9)]
+    lines = bench.short_table({"x": {"today": runs, "new": runs}}, {"x": "канал"}).splitlines()
+    assert len(lines) == 4 and lines[2].startswith("| канал (`x`) | today | 2") and lines[3].startswith("|  | new | 2")
+    assert {line.count("|") for line in lines} == {len(bench.SHORT) + 3}
+
+
+def test_a_flight_holds_nothing_that_tells_where_it_was():
+    for name in "ab":
+        text = (bench.ROOT / "tools" / "auto_bench" / f"starlink-{name}.slots").read_text(encoding="utf-8")
+        head = " ".join(line for line in text.splitlines() if line.startswith("#")).lower()
+        assert not any(word in head for word in ("lat=", "lon=", "terminal=", "address="))
+
+
 def middle(result, name, who, key):
     values = sorted(r[key] for r in result[name][who])
     return values[len(values) // 2]
@@ -49,6 +63,17 @@ def test_the_new_one_against_todays_on_the_same_links(sim, tmp_path):
         assert middle(got, name, "new", "kbps") > middle(got, name, "old", "kbps"), name
         assert middle(got, name, "new", "lostPct") < middle(got, name, "old", "lostPct"), name
     assert min(r["two"] for r in got["two_cameras"]["new"]) > 200  # never a pause of camera 2
+
+
+def test_recorded_flights_breaks_and_a_shared_medium(sim, tmp_path):
+    """What the second part was made for; the commands may not be older than with today's «Авто»."""
+    names = ["flight_b_outages", "outages", "lte"]
+    got = bench.compare(sim, tmp_path, names, 2, {}, ("today", "small", "new"))
+    for name in names:
+        assert middle(got, name, "new", "kbps") > middle(got, name, "today", "kbps"), name
+        assert middle(got, name, "new", "control95") <= middle(got, name, "today", "control95"), name
+    assert middle(got, "flight_b_outages", "new", "lowPct") < 20 < middle(got, "flight_b_outages", "today", "lowPct")
+    assert middle(got, "outages", "new", "writes") < 8
 
 
 def test_a_run_repeats_itself_and_a_recording_is_played(sim, tmp_path):

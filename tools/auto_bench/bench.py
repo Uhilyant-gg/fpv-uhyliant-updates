@@ -27,8 +27,15 @@ from auto_bench.traces import TRACES  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 AGENT = ROOT / "src" / "agent" / "uhagent.c"
 # "today" is «Авто» of 2.1.54-rc10; "part1" is it with an outage's packets not counted as loss (rtp_relay.Outages, au_gap).
-WHO = ("today", "part1", "new")
-SAME = {"today": ("old", {"gap": 1}), "part1": ("old", {})}
+# "small" is the smaller alternative: part1 with lost packets asked for again; "small_quick": and a full frame asked for
+# again every 200 ms instead of 500, as the new one does.
+WHO = ("today", "part1", "small", "small_quick", "new")
+SAME = {
+    "today": ("old", {"gap": 1}),
+    "part1": ("old", {}),
+    "small": ("old", {"rtx": 120}),
+    "small_quick": ("old", {"rtx": 120, "ask": 200}),
+}
 FIGURES = (
     ("kbps", "відео, кбіт/с"),
     ("fps", "к/с"),
@@ -118,6 +125,37 @@ def table(result: dict, titles: dict) -> str:
     return "\n".join(lines)
 
 
+SHORT = (
+    ("lowPct", "найнижчий, %"),
+    ("kbps", "кбіт/с"),
+    ("fps", "к/с"),
+    ("pauses", "пауз"),
+    ("freezes", "завмирань/хв"),
+    ("freezeMs", "завмерло, мс/хв"),
+    ("lostPct", "не показано, %"),
+    ("back", "до 1 Мбіт/с, с"),
+    ("picture", "до картинки, с"),
+    ("delay50", "затримка p50"),
+    ("delay95", "p95"),
+    ("again", "повтори, %"),
+    ("spare", "запасні, %"),
+    ("control95", "вік команди p95"),
+    ("controlLate", "старша 0,2 с, %"),
+)
+
+
+def short_table(result: dict, titles: dict) -> str:
+    """One line for a controller on a link, the medians only."""
+    lines = ["| Лінія | «Авто» | " + " | ".join(label for _, label in SHORT) + " |", "|---" * (len(SHORT) + 2) + "|"]
+    for name, by in result.items():
+        title = f"{titles.get(name, name)} (`{name}`)"
+        for who, runs in by.items():
+            cells = " | ".join(cell(runs, key).split(" ")[0] for key, _ in SHORT)
+            lines.append(f"| {title} | {who} | {cells} |")
+            title = ""
+    return "\n".join(lines) + "\n"
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--only", nargs="*", choices=list(TRACES), default=[n for n in TRACES if n != "starlink_even"])
@@ -134,6 +172,7 @@ def main(argv=None) -> int:
     p.add_argument("--trace", type=Path)
     p.add_argument("--workers", type=int, default=4)
     p.add_argument("--json", type=Path)
+    p.add_argument("--short", action="store_true", help="medians only, one line for a controller on a link")
     a = p.parse_args(argv)
     extra = dict(item.split("=", 1) for item in a.set)
     if hasattr(os, "nice"):
@@ -147,7 +186,8 @@ def main(argv=None) -> int:
             result = compare(sim, work, a.only, a.seeds, extra, a.who, a.workers, a.first)
     if a.json:
         a.json.write_text(json.dumps(result), encoding="utf-8")
-    print(table(result, {name: item[1] for name, item in TRACES.items()}))
+    show = short_table if a.short else table
+    print(show(result, {name: item[1] for name, item in TRACES.items()}))
     return 0
 
 

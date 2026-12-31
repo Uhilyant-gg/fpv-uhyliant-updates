@@ -245,7 +245,9 @@ void ac_set_limits(ac_ctl *c, const ac_limits *lim) {
     set_est(c, c->est);
 }
 
-int ac_usable(const ac_ctl *c, int64_t now_ms) { return c->have && now_ms - c->heard <= AC_REPORT_OLD; }
+void ac_switch(ac_ctl *c, int on) { c->on = on; }
+
+int ac_usable(const ac_ctl *c, int64_t now_ms) { return c->on && c->have && now_ms - c->heard <= AC_REPORT_OLD; }
 
 /* The measured speed: the middle one of the last three, up slowly, down quickly. */
 static void link_note(ac_ctl *c, int k) {
