@@ -178,6 +178,8 @@ def test_handover_compares_the_new_radio_with_the_drone():
     throttle = same[:2] + [1000] + same[3:]
     assert "Газ" in ab.handover_why(throttle, flying, switches, True)
     assert ab.handover_why(throttle, flying, switches, True, take=True) == "", "take: the failsafe's throttle differs"
+    held = ab.handover_why(throttle, flying, switches, True, take=True, held=True)
+    assert "Газ" in held, "the agent still gives the drone the old pilot's throttle"
     assert ab.handover_why(same[:2] + [1480] + same[3:], flying, switches, True) == "", "within 10 %"
     assert "даних" in ab.handover_why(same, None, switches, None), "nothing known: not blind"
     assert "даних" in ab.handover_why(same, None, switches, True)
@@ -292,6 +294,60 @@ def test_a_part_of_ardupilots_list_may_miss_a_second_arm_switch():
         assert ab.handover_why(low, flying, ARM5, False, whole=False) == ""
         assert ab.handover_why(low[:7] + [2012], flying, ARM5, False, whole=False) != ""
         assert ab.handover_why(low[:7] + [2012], flying, ARM5, False, whole=True) == "", "all named: only ARM counts"
+
+
+ARDU_MODE = {"channel": 4, "name": "режими польоту", "kind": "mode", "block": True}
+
+
+def test_a_part_of_the_list_in_the_air_compares_every_aux_not_named():
+    """Audit of the controls, S3: the mode channel is named, the ARM switch not yet: this radio's is off, and its first
+    frames would stop the motors in the air."""
+    flying = [1500, 1500, 1500, 1500, 1300, 1500, 1500, 1900]
+    off = flying[:7] + [1000]
+    for armed in (True, None):
+        for take in (False, True):
+            for part in ([ARDU_MODE], [], None):
+                why = ab.handover_why(off, flying, part, armed, take, whole=False, kept=True)
+                assert "канал 8" in why and "у дрона 1900, у вас 1000" in why, "the channel and the value to set"
+                assert "ачекайте" in why and "вимкніть" not in why
+                assert ("ще раз" in why) is not take
+                assert (
+                    ab.handover_why(flying, flying, part, armed, take, whole=False, kept=True) == ""
+                ), "never whole: it may be set"
+        assert (
+            ab.handover_why(off, flying, [ARDU_MODE], armed, arm_named=True) == ""
+        ), "all named: that AUX does nothing"
+    mode = ab.handover_why(flying[:4] + [1900] + flying[5:], flying, [ARDU_MODE], True, whole=False, kept=True)
+    assert "режими польоту" in mode
+
+
+def test_a_part_of_the_list_in_the_air_never_says_switch_arm_off():
+    """Armed by the stick: the drone's ARM channel is low. The new pilot's raised switch may be ARM: it is not told off."""
+    flying = [1500, 1500, 1500, 1500, 1300, 1500, 1500, 1000]
+    for armed in (True, None):
+        why = ab.handover_why(flying[:7] + [1900], flying, [ARDU_MODE], armed, whole=False, kept=True)
+        assert "ARM лишіть увімкненим" in why and "вимкніть" not in why
+    named = [ARDU_MODE, {"channel": 7, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1200, 2201]]}]
+    assert "увімкніть ARM" in ab.handover_why(flying, flying, named, True, whole=False), "named: as with a whole list"
+
+
+def test_a_channel_the_drone_was_never_given_does_not_refuse_for_ever():
+    """The last pilot's radio gave fewer channels: ArduPilot says 0 there, which no switch can be set to."""
+    mine = [1500, 1500, 1500, 1500, 1300, 1500, 1500, 1900, 1000, 2000]
+    for flying in (mine[:8] + [0, 0], mine[:8]):
+        assert ab.handover_why(mine, flying, [ARDU_MODE], True, whole=False, kept=True) == ""
+
+
+def test_a_hold_is_forgotten_with_the_controls():
+    """Audit of the controls, M1: held on the ground, the drone handed over, taken back in the air with no arm state."""
+    up, reason = [1500, 1500, 1000, 1500, 1900], ["відео втрачено"]
+    hold = ab.ArmHold(lambda: reason[0])
+    assert hold.apply(up, False, ARM5)[4] == ab.ARM_LOW
+    assert hold.apply(up, None, ARM5)[4] == ab.ARM_LOW, "the controls go on: so does the hold"
+    hold.forget()
+    assert not hold.holding and not hold.stuck
+    assert hold.apply(up, None, ARM5)[4] == 1900
+    assert hold.apply(up, False, ARM5)[4] == ab.ARM_LOW, "known on the ground: held anew"
 
 
 def test_the_readiness_list_warns_when_ardupilot_arms_by_the_rudder_stick():

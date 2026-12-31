@@ -128,6 +128,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     ARM_ANSWER_S,
     ARM_WORD_S,
     ARM_WORD_ASKS,
+    RADIO_GAP_S,
     ADOPT_S,
     PARK_ADOPT_S,
     UNPARK_WAIT_S,
@@ -651,6 +652,7 @@ class CameraAgent(QObject):
         self._arm_low_at = 0.0  # when the camera last took a frame with the switch down
         self._arm_out_at = 0.0
         self._arm_ground = False
+        self._radio_gap_at = 0.0  # since when the radio gives no channels while the controls are on (0 = it does)
         self._switches_part = False  # the switches read last (_switches_seen) are only a part of the controller's
         self._armed_at_seen = None  # when the controller said «armed» / «disarmed» last (its reader's own time)
         self._risk_at = self._risk_from = 0.0  # the last frame that may have armed the drone (_note_risk)
@@ -870,7 +872,8 @@ class CameraAgent(QObject):
         channels = self._channels_now()
         if armed is not True and channels is None:
             return True  # no radio now: no frame could go anyway, and its ARM switch is not seen
-        up = arm_block.arm_on(channels or [], self._switches_or_last(switches))
+        named = arm_block.main_entries(self._switches_or_last(switches))  # PREARM left up arms nothing
+        up = arm_block.arm_on(channels or [], named)
         if armed is True or up is False or (time.monotonic() >= self._arm_look and not (self._arm_ground and up)):
             self._arm_look, self._arm_ground = 0.0, False
             return False
@@ -967,12 +970,33 @@ class CameraAgent(QObject):
     def _arm_forget(self):
         """The controls end here: what was known about ARM was about them (another station may fly the drone now)."""
         self._arm_look, self._arm_ground, self._arm_out_at = 0.0, False, 0.0
-        self._risk_at = self._risk_from = 0.0
+        self._risk_at = self._risk_from = self._radio_gap_at = 0.0
+        self._ban_forget()
+
+    def _ban_forget(self):
+        """«Заборона арму» begins anew with the controls: an old hold would take the ARM of a drone taken over in the air."""
+        if self.arm_hold is not None:
+            self.arm_hold.forget()
+
+    def _raised_in_gap(self, channels, switches, armed) -> bool:
+        """Control thread: the radio is back (its cable, its power) with the ARM switch up over a drone surely on the
+        ground. The controller may not have seen the gap (the agent holds the last channels) and would arm: nothing goes
+        until the switch is seen down. Known armed, or not known = at once: a cable that falls out in flight gives the
+        drone back with the first frame. A drone that a stick may have armed since its last word is not known either."""
+        since, self._radio_gap_at = self._radio_gap_at, 0.0
+        if not since or time.monotonic() - since < RADIO_GAP_S:
+            return False
+        if armed is True or not arm_block.arm_on(channels, arm_block.main_entries(switches)):  # not PREARM alone
+            return False
+        if not (self._sure_ground() and self._arm_clean and self._still_disarmed()):
+            return False
+        self._hold_for_arm()
+        return True
 
     def _raised_unheard(self, channels, switches) -> bool:
         """Control thread: the ARM switch goes up while nothing reaches a drone surely on the ground: that frame would be
         the first one its camera takes when it is back, so it does not go (nor any other until the switch is down)."""
-        if self._arm_out_at or not arm_block.arm_on(channels, switches):
+        if self._arm_out_at or not arm_block.arm_on(channels, arm_block.main_entries(switches)):
             return False
         if not self._unheard() or not self._sure_ground():
             return False
@@ -981,7 +1005,7 @@ class CameraAgent(QObject):
 
     def _note_arm_out(self, sent, switches):
         """Control thread: since when the frames that go out have the ARM switch up (the switch not known: any of them may)."""
-        up = arm_block.arm_on(sent, switches)
+        up = arm_block.arm_on(sent, arm_block.main_entries(switches))  # PREARM left up arms nothing
         # ArduPilot arms by the yaw stick too, with the switch down (its setting not read yet: any frame may have).
         unread = not self._rudder_known and (self._fc_conf or {}).get("protocol") == "MAVLink"
         if up is not False or unread or arm_block.rudder_arms(sent, self._rudder_seen):
@@ -996,14 +1020,16 @@ class CameraAgent(QObject):
 
     def _note_risk(self, sent, switches):
         """Control thread: a frame went out that may arm the drone (its ARM switch up or not known, the yaw stick where
-        ArduPilot arms). ``_risk_from``: since when without a break the KNOWN switch or stick has been there."""
-        up = arm_block.arm_on(sent, switches)
-        if up is False and not arm_block.rudder_arms(sent, self._rudder_seen):
+        ArduPilot arms). ``_risk_from``: since when without a break the KNOWN switch or stick has been there. The stick with
+        the switch already up is a new try of its own: a switch the controller refused says nothing about it."""
+        up = arm_block.arm_on(sent, arm_block.main_entries(switches))
+        stick = arm_block.rudder_arms(sent, self._rudder_seen)
+        if up is False and not stick:
             self._risk_from = 0.0
             return
         now = time.monotonic()
         self._risk_at = now
-        self._risk_from = now if up is None else self._risk_from or now
+        self._risk_from = now if up is None or (up and stick) else self._risk_from or now
 
     def _still_disarmed(self) -> bool:
         """The controller's «disarmed» is newer than anything of ours that may have armed it: it came ARM_ANSWER_S after
@@ -1786,9 +1812,10 @@ class CameraAgent(QObject):
 
     def _arm_switch_on(self) -> bool:
         """The radio's ARM switch (the controller's own, fc_switches) is on now: switching the controls on would send it
-        (audit 2.1.26 A6: Betaflight / ArduPilot usually refuse to arm then, other firmwares may not). Not known = False."""
+        (audit 2.1.26 A6: Betaflight / ArduPilot usually refuse to arm then, other firmwares may not). Not known, or only
+        PREARM = False."""
         channels = self._channels_now()
-        return bool(channels) and arm_block.arm_on(channels, self._switch_map()) is True
+        return bool(channels) and arm_block.arm_on(channels, arm_block.main_entries(self._switch_map())) is True
 
     def _switch_map(self):
         """The controller's switches (fc_switches); while its data come without them, the ones it named last."""
@@ -1926,6 +1953,8 @@ class CameraAgent(QObject):
 
     def _control_on(self, live=False):
         self._note_steering(True)
+        if not self._enabled:
+            self._ban_forget()  # again: a control tick begun before the switch-off may have ended after it
         self._arm_guard()
         self._note_guard()
         self._enabled = True
@@ -2968,10 +2997,11 @@ class CameraAgent(QObject):
             return
         channels = self._channels_now()
         if channels is None:
+            self._radio_gap_at = self._radio_gap_at or time.monotonic()
             return
         armed, switches = self._armed_for_hold()
         known = self._switches_or_last(switches)
-        if self._raised_unheard(channels, known):
+        if self._raised_in_gap(channels, known, armed) or self._raised_unheard(channels, known):
             return
         hold = self.arm_hold
         if hold is not None:
@@ -4306,6 +4336,8 @@ class CameraAgent(QObject):
             kept=telemetry.get("provider") == "MAVLink",  # there only an ArduPilot names its switches
             arm_named=telemetry.get("fcArmNamed"),
             since=telemetry.get("rcSinceArmed"),
+            # «Тримати» longer than the pilot's silence: the drone still flies on the old pilot's throttle.
+            held=self._status.get("state") in ("active", "hold"),
         )
 
     def _match_look(self):
@@ -4334,6 +4366,9 @@ class CameraAgent(QObject):
         # The channels go out first (the agent drops a reader's), so the agent takes them from the very next frame: no
         # gap the flight controller would see.
         self._claim = {"kind": kind, "until": time.monotonic() + ACCEPT_WAIT_S}
+        if (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is None:
+            # «disarmed» of before says nothing: the station that flew it may have armed it since.
+            self._arm_word = ("", None, 0.0)
         self._control_on(live=True)
         self._send_frame()
         try:

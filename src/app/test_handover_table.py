@@ -1,10 +1,12 @@
 """Who may take the drone: every row of the table in docs/notes/control-fc.md («WHO MAY TAKE THE DRONE»), played from the
-controller's own bytes through the real readers and the provider's list of fields to «Прийняти» / «Забрати»."""
+controller's own bytes through the real readers and the provider's list of fields to «Прийняти» / «Забрати», and to the
+pilot's own frames when his radio comes back."""
 
 import struct
 import time
 from types import SimpleNamespace as N
 
+import arm_block
 import camera_agent as ca
 import pytest
 from armed_changes import SinceArmed
@@ -12,7 +14,9 @@ from fc_switches import msp_arm_named
 from mavlink_runtime import MavlinkWorker
 from msp_runtime import MspRuntime
 from pymavlink.dialects.v20 import ardupilotmega as mav
-from telemetry_provider import NORMALIZED_FIELDS
+from PySide6.QtCore import QObject, Signal
+from telemetry_provider import NORMALIZED_FIELDS, MavlinkProvider
+from test_arm_after_restart import CONTROLLERS, Radio
 
 ACCEPT, TAKE = ca.ACCEPT_KIND, ca.TAKE_KIND
 LOW, UP = 988, 2012
@@ -25,11 +29,12 @@ def clock(monkeypatch):
     return now
 
 
-def answer(raw, provider, aux, kind, throttle=1000, stream="cam"):
-    """The station's word to a pilot whose radio gives ``aux`` from channel 5 on."""
+def answer(raw, provider, aux, kind, throttle=1000, stream="cam", state="failsafe"):
+    """The station's word to a pilot whose radio gives ``aux`` from channel 5 on; ``state``: the agent's."""
     telemetry = {**{key: raw.get(key) for key in NORMALIZED_FIELDS}, "provider": provider}
     station = N(
         _device="cam",
+        _status={"state": state},
         _fc_link=N(stream_device=stream),
         _actions=N(via="script"),
         _telemetry=N(telemetry=telemetry),
@@ -96,6 +101,20 @@ MSP_ROWS = [
     ("air, linked to BEEPER", [LINK, BEEPER], True, [1500, 1500, UP, 1500], [1500, 1500, LOW, 1500], "канал 7"),
     ("air, linked, as the drone", [LINK, BEEPER], True, [1500, 1500, UP, 1500], [1500, 1500, UP, 1500], ""),
     ("air, list refused", REFUSED, True, [UP, LOW, LOW, LOW], [LOW, LOW, LOW, LOW], "канал 5"),
+    ("air, list not here yet", NO_ANSWER, True, [UP, LOW, LOW, LOW], [LOW, LOW, LOW, LOW], "зачекайте"),
+    ("air, list not here yet, as the drone", NO_ANSWER, True, [UP, LOW, LOW, LOW], [UP, LOW, LOW, LOW], "зачекайте"),
+    (
+        "air, list not here yet, an unused AUX in the middle",
+        NO_ANSWER,
+        True,
+        [LOW, 1500, LOW, LOW],
+        [LOW, 1500, LOW, LOW],
+        "зачекайте",
+    ),
+    ("air, list not here yet, failsafe reads all low", NO_ANSWER, True, [LOW] * 4, [LOW] * 4, "після посадки"),
+    ("air, the same, ARM up", NO_ANSWER, True, [LOW] * 4, [UP, LOW, LOW, LOW], "після посадки"),
+    ("not known, list not here yet, all low", NO_ANSWER, None, [LOW] * 4, [LOW] * 4, "зачекайте"),
+    ("air, list refused, all low", REFUSED, True, [LOW] * 4, [LOW] * 4, ""),  # no name will ever come
     ("not known, ARM low", [ARM, ANGLE], None, [LOW, LOW, 1500, 1500], [LOW, LOW, LOW, LOW], "Зачекайте"),
 ]
 
@@ -130,6 +149,7 @@ def test_the_ranges_name_arm(ranges, variant, named):
 # --- ArduPilot / PX4 ----------------------------------------------------------------------------------------------------
 OFF, ON = "motors off", "motors on"
 NEITHER = "не бачила"
+WAIT = "що вмикають ваші тумблери: зачекайте"
 
 
 def mavlink(story, clock, options=16, arm=5, autopilot=3, more=None):
@@ -189,6 +209,13 @@ MAV_ROWS = [
     ("air, the channels are old", [*BY_STICK, (1, ON), (1, ON), (0.6, ON)], {}, NEITHER, NEITHER),
     ("air, no channels since the start", BY_STICK[:4], {}, NEITHER, NEITHER),
     ("another drone, its own start not seen", [*BY_STICK, (0.1, "other drone"), *BY_STICK[3:]], {}, NEITHER, NEITHER),
+    ("air, options still coming, ARM read up", BY_SWITCH, {"options": 3}, "у дрона 2012, у вас 988", ""),
+    ("air, options still coming, by the stick", BY_STICK, {"options": 3}, "", "лишіть увімкненим"),
+    ("air, options still coming, joined later", BY_STICK[3:], {"options": 3}, "", "лишіть увімкненим"),
+    ("air, options still coming, zeros", [(1, ON), (0.2, ZERO)], {"options": 3}, WAIT, WAIT),
+    ("air, options still coming, ARM came", BY_SWITCH, {"options": 5}, "увімкніть ARM", ""),
+    ("not known, options still coming, ARM read up", [(1, ON), (3, A_UP)], {"options": 3}, "канал 5", ""),
+    ("not known, options still coming, ARM read low", [(1, ON), (3, A_LOW)], {"options": 3}, "", "лишіть увімкненим"),
     ("not known, ARM read up", [(1, OFF), (0.2, A_UP), (1.6, A_UP)], {}, "увімкніть", "Зачекайте"),
     ("not known, first word, ARM read up", [(0.2, A_UP)], {"options": 0}, "канал 5", ""),
     ("arm state not known", [(1, ON), (3, A_LOW)], {}, "Зачекайте", "Зачекайте"),
@@ -201,6 +228,23 @@ def test_ardupilot(clock, story, more, low, up, kind):
     read = mavlink(story, clock, **more)
     check(answer(read, "MAVLink", A_LOW, kind), low)
     check(answer(read, "MAVLink", A_UP, kind), up)
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+@pytest.mark.parametrize(
+    "story, low",
+    [
+        ([(1, ON), (0.2, [LOW] * 4)], WAIT),  # joined later: why ARM reads low was not seen
+        ([(1, OFF), (0.3, [UP, LOW, LOW, LOW]), (0.5, ON), (0.2, [LOW] * 4)], WAIT),  # a receiver's own low value
+        ([(1, ON), (3, [LOW] * 4)], WAIT),  # the arm state is gone
+        ([(1, [LOW] * 4), (0.5, OFF), (0.5, [LOW] * 4), (0.5, ON), (0.2, [LOW] * 4)], ""),  # by the stick, seen
+    ],
+)
+def test_no_name_yet_and_no_switch_up_is_an_arm_read_low(clock, story, low, kind):
+    """Whichever AUX is ARM, it reads low: the row «anything else» of the named one, until the names are here."""
+    drone = mavlink(story, clock, options=3)
+    check(answer(drone, "MAVLink", [LOW] * 4, kind), low)
+    check(answer(drone, "MAVLink", [UP, LOW, LOW, LOW], kind), WAIT)
 
 
 RELAY, TURTLE, ICE = 28, 151, 179
@@ -276,6 +320,25 @@ def test_a_hint_never_says_switch_arm_off_when_the_reason_is_not_seen(clock):
     for story in (BY_STICK[3:], [*BY_SWITCH, (0.2, A_LOW), (0.6, ON), (0.2, A_LOW)]):
         for aux in (A_LOW, A_UP):
             assert "вимкніть" not in answer(mavlink(story, clock), "MAVLink", aux, ACCEPT)
+    for story in (BY_STICK, BY_STICK[3:], BY_SWITCH, [(1, ON), (0.2, ZERO)]):
+        for aux in (A_LOW, A_UP):
+            assert "вимкніть" not in answer(mavlink(story, clock, options=3), "MAVLink", aux, ACCEPT)
+
+
+@pytest.mark.parametrize("state, expected", [("active", "Газ"), ("hold", "Газ"), ("failsafe", "")])
+def test_a_takeover_while_the_agent_still_holds_compares_the_throttle(clock, state, expected):
+    """«Тримати» longer than the pilot's silence: the drone flies on his throttle until the new one's first frame."""
+    drones = (mavlink(BY_SWITCH, clock), "MAVLink", A_UP), (msp([ARM, ANGLE], True, A_UP, clock), "MSP", A_UP)
+    for drone in drones:
+        check(answer(*drone, TAKE, throttle=1400, state=state), expected)
+        check(answer(*drone, TAKE, throttle=1000, state=state), "")
+
+
+def test_old_channels_do_not_lock_a_named_drone_on_the_ground(clock):
+    drone = mavlink([(1, OFF), (0.2, A_UP), (60, OFF)], clock)
+    check(answer(drone, "MAVLink", A_LOW, ACCEPT), "")
+    check(answer(drone, "MAVLink", A_UP, ACCEPT), "вимкніть")
+    check(answer(mavlink([*BY_SWITCH, (9, ON)], clock, options=3), "MAVLink", A_UP, TAKE), "Зачекайте даних")
 
 
 def test_the_next_flight_starts_a_new_history():
@@ -290,3 +353,130 @@ def test_the_next_flight_starts_a_new_history():
     seen.note_armed(True, 3.0)
     seen.note_channels([1500, 1000], 3.1)
     assert seen.get(3.2) == {"low": [1500, 1000], "high": [1500, 1000]}
+
+
+# --- The pilot's own station: his radio comes back, his controls end ---------------------------------------------------
+PILOT = "ArduPilot, reversed on channel 12"
+
+
+class Runtime(QObject):
+    changed = Signal()
+    error = ""
+    telemetry = None
+
+
+class Ardu:
+    """The drone's side: packs the messages, the station's own reader and provider take them."""
+
+    def __init__(self):
+        self.worker = MavlinkWorker("udpin:127.0.0.1:0", 115200)
+        self.runtime = Runtime()
+        self.provider = MavlinkProvider(self.runtime)
+        self.out = mav.MAVLink(None, srcSystem=1, srcComponent=1)
+        self.into = mav.MAVLink(None)
+
+    def send(self, message):
+        self.out.seq = (self.out.seq + 1) % 256
+        for got in self.into.parse_buffer(message.pack(self.out)) or []:
+            self.worker._handle(got)
+
+    def names(self, options, count=16, mode=6):
+        """RCn_OPTION, the first ``count`` of the 16; the rest have not come yet."""
+        values = {"FLTMODE_CH": mode, "ARMING_RUDDER": 0}
+        values |= {f"RC{n}_OPTION": options.get(n, 0) for n in range(1, count + 1)}
+        for name, value in values.items():
+            self.send(self.out.param_value_encode(name.encode(), value, mav.MAV_PARAM_TYPE_INT16, 900, 1))
+
+    def heartbeat(self, armed):
+        self.send(self.out.heartbeat_encode(2, 3, 128 if armed else 0, 0, 4 if armed else 3))
+
+    def channels(self, values):
+        values = [int(v) for v in values] + [0] * (18 - len(values))
+        self.send(self.out.rc_channels_encode(0, 16, *values, 255))
+
+    def telemetry(self):
+        self.runtime.telemetry = self.worker._snapshot()
+        return self.provider.telemetry
+
+
+class ArduRadio(Radio):
+    """The flight of test_arm_after_restart with an ArduPilot that really speaks (the ARM option on channel 12)."""
+
+    drone = None
+
+    def says(self, armed):
+        if self.drone is None:
+            self.drone = Ardu()
+            self.drone.names({12: 153})
+        if armed is not None:
+            self.drone.heartbeat(armed)
+            self.drone.channels(self.actions.channels)
+        self.telemetry.telemetry = self.drone.telemetry()
+
+
+@pytest.fixture
+def ardu(monkeypatch):
+    # ArduPilot's own range; the reversed one of the table cannot come from RCn_OPTION.
+    arm = [{"channel": 11, "name": "ARM", "kind": "arm", "block": True, "armUs": [arm_block.ARDU_ARM_US]}]
+    monkeypatch.setitem(CONTROLLERS, PILOT, ("MAVLink", None, arm, 2000, 1000))
+
+
+def test_arm_raised_while_the_radio_was_away_waits(ardu, tmp_path, monkeypatch):
+    fly = ArduRadio(tmp_path, monkeypatch, PILOT)
+    seen = fly.telemetry.telemetry
+    assert seen["armed"] is False and seen["armedAt"] == fly.now and seen["fcSwitchesKnown"] is True
+    assert fly.frame() is False
+    fly.gap(before=lambda: fly.switch(True))
+    assert fly.frame() is None and fly.go(10) == {None}
+    fly.switch(False)
+    assert fly.frame() is False
+    fly.switch(True)
+    assert fly.frame() is True
+
+
+def test_in_flight_the_radio_gives_the_drone_back_at_once(ardu, tmp_path, monkeypatch):
+    fly = ArduRadio(tmp_path, monkeypatch, PILOT, armed=True)
+    fly.gap(5)
+    assert fly.frame() is True
+    fly.gap(20, lambda: setattr(fly, "answers", False))  # its heartbeats went with the radio
+    fly.telemetry.telemetry = fly.drone.telemetry()
+    assert fly.telemetry.telemetry["armed"] is None and fly.frame() is True
+
+
+def test_armed_after_its_last_heartbeat_is_not_the_ground(ardu, tmp_path, monkeypatch):
+    """The word «disarmed» is still shown (3 s), the ARM that went out is newer: ``armedAt`` must say so."""
+    fly = ArduRadio(tmp_path, monkeypatch, PILOT)
+    fly.switch(True)
+    assert fly.frame() is True
+    fly.answers = False
+    fly.gap(1.5)
+    assert fly.telemetry.telemetry["armed"] is False and fly.frame() is True
+
+
+def test_armed_by_the_stick_with_a_refused_switch_up_may_fly(ardu, tmp_path, monkeypatch):
+    """ARM up and refused for long, then armed by the yaw stick; its last heartbeat is older than that."""
+    fly = ArduRadio(tmp_path, monkeypatch, PILOT)
+    out = fly.drone.out
+    fly.drone.send(out.param_value_encode(b"ARMING_RUDDER", 2, mav.MAV_PARAM_TYPE_INT16, 900, 1))
+    fly.switch(True)
+    assert fly.go(10) == {True}
+    assert fly.telemetry.telemetry["rudderArm"] and fly.telemetry.telemetry["armed"] is False
+    fly.actions.channels[3] = 2000
+    fly.go(2)
+    fly.answers = False
+    fly.actions.channels[3] = 1500
+    fly.gap(1.5)
+    assert fly.telemetry.telemetry["armed"] is False and fly.frame() is True
+
+
+def test_an_old_ban_does_not_outlive_the_controls(ardu, tmp_path, monkeypatch):
+    fly = ArduRadio(tmp_path, monkeypatch, PILOT)
+    hold = fly.agent.arm_hold = arm_block.ArmHold(lambda: "відео втрачено")
+    fly.switch(True)
+    assert fly.frame() is False and hold.holding
+    fly.agent._stop_claim()
+    assert not hold.holding
+    fly.says(True)
+    fly.agent._ask_status()
+    fly.agent._control_on(live=True)
+    assert fly.frame() is True, "ARM as it is: low here stops the motors in the air"
