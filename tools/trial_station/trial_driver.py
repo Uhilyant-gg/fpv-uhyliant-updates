@@ -63,13 +63,14 @@ RADIO_STEERS = """(function(f) {
 WATCH_MS = 250
 FLY_LOOK_MS = 500  # before «Політ» the flight controller and the radio are asked so often,
 FLY_LOOK_S = 15.0  # and so long at most (the client waits 25 s)
-RADIO_LOOK_S = 3.0  # the radio's thread needs about that to open a port and hear it (controller_runtime.FIRST_LOOK_S)
 LOOK_MS = 50  # a window that closes is looked at so often,
 LOOKS = 30  # so many times before «it did not close»,
 GONE = 2  # and is closed when it was gone twice in a row: one whose typing could not be saved opens again at once
 FRAME_MS = 3000  # a picture waits so long for the screen's next frame
 NOT_OFF = "UH_TRIAL_NOT_OFF"  # the station may restart itself: the new one inherits what was not known, a person's start does not
-OTHERS_DATA_S = 4.0  # after a change of the drone the last one's data still look fresh (3 s)
+# After a change of the drone the last one's data still look fresh (3 s). The radio's thread needs as long to open a port
+# and hear it (controller_runtime.FIRST_LOOK_S): «Політ» is never pressed sooner after the first look for a radio.
+OTHERS_DATA_S = 4.0
 UNKNOWN = (
     "мотори увімкнено або стан невідомий: тестовий режим не діє, доки польотник не скаже «вимкнено» "
     "(або до перезапуску пробної станції)"
@@ -188,6 +189,7 @@ class Driver:
         self.root = root
         self.rt = rt  # the station's runtimes: without them no flight is opened or left
         self._looked_at, self._looked_since = "", 0.0  # the camera whose flight controller is asked before «Політ»
+        self._heard_on = False  # in this look: motors on, from whomever
         self.context = QQmlEngine.contextForObject(root)
         self._presser, self._roller = _mouse(1, root), _mouse(2, root)
         self._clock = 0
@@ -214,6 +216,7 @@ class Driver:
                 self._not_off = self._not_off - {""} | {flight}
         if self._looked_at and not flight:  # at home the data are of the camera that is asked, not of the last flight's
             if fresh and armed:
+                self._heard_on = True
                 self._not_off.add(self._looked_at)
             elif self._off_said(flight, fresh, armed):
                 self._not_off.discard(self._looked_at)
@@ -227,8 +230,11 @@ class Driver:
         os.environ[NOT_OFF] = json.dumps(sorted(self._not_off))
 
     def _off_said(self, flight, fresh, armed) -> bool:
-        """The camera asked at home says «motors off» itself: what stood on the screen before is older by now."""
-        own = time.monotonic() - self._looked_since > OTHERS_DATA_S
+        """The camera asked at home says «motors off» itself: what stood on the screen before is older by now, and its
+        own controller is heard through it, not a program of this computer that sends MAVLink here."""
+        fc = self.rt.fc_link
+        own = time.monotonic() - self._looked_since > OTHERS_DATA_S and not self._heard_on
+        own = own and fc.stream_device == self._looked_at and fc.alive() is True
         return flight == "" and own and fresh is True and armed is False
 
     def _tick(self) -> int:
@@ -455,7 +461,7 @@ class Driver:
         if getattr(self.rt.camera_agent, "_resume", ""):  # reopened after a crash: it reads that drone itself now
             raise Refused("станція ще з’ясовує, чи летить дрон, яким вона керувала: зачекайте")
         later, timer = Later(self.root), QTimer(self.root)
-        self._looked_at, self._looked_since = camera, time.monotonic()
+        self._looked_at, self._looked_since, self._heard_on = camera, time.monotonic(), False
 
         def end(work):
             timer.stop()
@@ -463,7 +469,8 @@ class Driver:
             self._looked_at = ""
             try:  # both only while no flight is open: its own data and agent go on
                 self.rt.fc_link.peek("")
-                self.rt.camera_agent.watchFor("")
+                if not self.popups():  # a person opened the camera's ⚙ meanwhile: it watches, and ends that itself
+                    self.rt.camera_agent.watchFor("")
             finally:
                 later.ready.emit(work)
 
@@ -478,11 +485,10 @@ class Driver:
                 if self._radio():
                     raise Refused(RADIO_HERE)
                 self.watch()
-                if self._not_off:  # it says «on»
+                if self._not_off or self._heard_on:
                     raise Refused(UNKNOWN)
-                waited = time.monotonic() - self._looked_since
-                if waited < RADIO_LOOK_S or not self._off_said(*json.loads(self.qml(FLIGHT_NOW))):
-                    if waited > FLY_LOOK_S:
+                if not self._off_said(*json.loads(self.qml(FLIGHT_NOW))):
+                    if time.monotonic() - self._looked_since > FLY_LOOK_S:
                         raise Refused(
                             "польотник цієї камери не сказав «мотори вимкнено», політ не відкрито. "
                             "Якщо станція щойно побачила камеру, спробуйте ще раз; інакше політ відкриває людина"

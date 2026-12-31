@@ -266,6 +266,9 @@ import types
 import trial_driver as td
 c = rt.connections
 bench.kept = [rt.fc_link.peek, rt.camera_agent.watchFor, rt.telemetry._fields._values.copy(), td.Driver._radio, dict(c._statuses), dict(c._selected)]
+fc = rt.fc_link
+bench.fc = [fc.stream_device, 'alive' in vars(fc)]
+fc.stream_device, fc.alive = 'cam1', lambda: True
 bench.looks, bench.radio, bench.says = [], False, {'connected': True, 'health': 'ok', 'armed': False}
 ANSWERS = {'cam1': {'lan': {'state': 'available'}}}
 def tell():  # again and again: the runtimes write their own values too
@@ -292,6 +295,8 @@ import trial_driver as td
 bench.timer.stop()
 root.disconnectDevice()
 rt.fc_link.peek, rt.camera_agent.watchFor = bench.kept[:2]
+rt.fc_link.stream_device = bench.fc[0]
+del rt.fc_link.alive
 rt.telemetry._fields.update(bench.kept[2])
 td.Driver._radio = bench.kept[3]
 c = rt.connections
@@ -303,6 +308,7 @@ del p.needs
 p._timer.start()
 p.changed.emit()
 """
+LATER = "from PySide6.QtCore import QTimer\nQTimer.singleShot(2500, "
 CONNECTED = "bench.said = root.property('connected')"
 
 
@@ -347,6 +353,17 @@ def test_a_flight_is_opened_and_left_with_the_motors_off(ready):
         ("bench.says['armed'] = None", "не сказав"),
         ("bench.says['health'] = 'stale'", "не сказав"),
         ("bench.says = None", "не сказав"),
+        # «Off» of another drone, or from a program of this computer (MAVLink on 14550), not through this camera.
+        ("rt.fc_link.stream_device = 'other'", "не сказав"),
+        ("rt.fc_link.alive = lambda: False", "не сказав"),
+        # Something comes while the controller is asked.
+        (LATER + "lambda: setattr(bench, 'radio', True))", "пульт"),
+        (LATER + "lambda: bench.says.update(armed=True))", "мотори"),
+        (
+            LATER + "lambda: (rt.camera_prepare._updates.update(cam1={'to': '9.9.9'}), "
+            "rt.camera_prepare._states.update(cam1='needs-flash'), rt.camera_prepare.changed.emit()))",
+            "оновлення",
+        ),
         ("rt.camera_agent._resume = 'cam1'", "зачекайте"),
     ],
 )
@@ -357,7 +374,7 @@ def test_no_flight_is_opened_when_something_is_not_known(ready, says, why):
         assert ready.person(CONNECTED) is False
         assert ready.person("bench.said = bench.looks[-1:]") in ([], [""]), "the look is over"
     finally:
-        ready.person("rt.camera_agent._resume = ''")
+        ready.person("rt.camera_agent._resume = ''\np = rt.camera_prepare\np._updates, p._states = {}, {}")
 
 
 @pytest.mark.parametrize(

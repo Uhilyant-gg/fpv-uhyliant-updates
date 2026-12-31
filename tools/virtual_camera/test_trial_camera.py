@@ -52,6 +52,14 @@ def test_the_test_mode_with_a_camera(tmp_path):
         in_flight(t, station)
         assert {key: t.admin.state()[key] for key in KEPT} == before, "the camera is as it was"
     except AssertionError:
+        fc = (
+            "(lambda f, a: [f._state, f.route, f.stream_device, f._link(), a._status.get('fc'), a.fc_ready(f._link())])"
+        )
+        print(
+            "the flight controller's data:",
+            station.ask("state"),
+            station.person(f"bench.said = str({fc}(rt.fc_link, rt.camera_agent))"),
+        )
         print(station.tail())
         raise
     finally:

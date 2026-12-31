@@ -1667,6 +1667,13 @@ def test_the_flight_controller_data_through_the_agent(tmp_path):
     agent._ask_status()
     agent._read_answers()
     assert agent.fc_ready(link) and not agent.fc_ready({**link, "port": "/dev/ttyS3"})
+    flown, agent._devices.activeId = agent._devices.activeId, ""
+    assert not agent.fc_ready(link), "the home screen: nobody asks"
+    agent._watch = "another"
+    assert not agent.fc_ready(link)
+    agent._watch = flown
+    assert agent.fc_ready(link), "asked there before its flight (fc_link.peek)"
+    agent._watch, agent._devices.activeId = "", flown
     got = []
     agent.fc_start(got.append)
     assert sock.wanted[-1] is True, "asked at once, not at the next half second"
