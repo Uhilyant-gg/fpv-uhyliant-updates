@@ -8,7 +8,7 @@
     python tools/test_day/scenario.py virtual --host VCAM         the same checks on a virtual camera, no drone
 
 Every PC of the settings file (pcs.py) is measured over the same time. A check ends as good, a fault, or not checked with
-the reason. Nothing here sends ARM, sticks or a setting to anything, and a flight is opened by a person only.
+the reason. Nothing here sends ARM, sticks or a setting to anything, and no flight is opened here.
 Exit code: 0 good, 1 a fault, 2 no fault but a PC or the camera could not be checked at all.
 """
 
@@ -54,7 +54,7 @@ LIMITS = {
 SECONDS = {"watch": 40, "windows": 40, "handover": 240, "virtual": 25, "start": 0}
 HANDS = (
     "увійти в акаунт, пароль, пошта (пароль вводиться лише в станції)",
-    "«Політ»: відкрити й залишити політ на кожному ПК",
+    "«Політ» на ПК з пультом: відкрити й залишити (без пульта це робить пробна станція за командою)",
     "передати керування й забрати його назад (на обох ПК має працювати свій пульт)",
     "перехопити (з підключеним пультом): через 20 с, коли станція пілота мовчить або вона на зв’язку без команд",
     "ARM, мотори, пульт, живлення, кабелі",
