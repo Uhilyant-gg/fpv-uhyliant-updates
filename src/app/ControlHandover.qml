@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 // One pilot among the group's stations (owner 2026-12-11, «А»), the viewer's side: a small strip under the flight bar says
 // who steers the drone; the pilot hands it over from the eye on its flight bar (ViewersButton.qml, owner 2026-12-25) and this
-// station accepts; a station whose pilot has been silent ≥10 s may take it («Забрати керування», confirmed). The camera's agent
+// station accepts; a station whose pilot has not steered for ≥10 s may take it («Забрати керування», confirmed). The camera's agent
 // decides every change itself.
 // A station that only reads says so here first («Лише перегляд», owner 2026-12-11): this strip is its way to the drone.
 Item {
@@ -13,6 +13,9 @@ Item {
     readonly property string role: agent ? agent.controlRole : ""
     readonly property bool shown: role === "reader"
     property bool allowed: true
+    // On the line but not steering (audit 2026-12-31, M2) is said as such: «мовчить» only when nothing comes from it.
+    readonly property bool pilotSilent: agent !== null && agent.pilotSilentS >= 3
+    readonly property string pilotState: !agent ? "" : pilotSilent ? "мовчить " + agent.pilotSilentS + " с" : "не керує " + (agent.pilotIdleS || 0) + " с"
     visible: shown && allowed
     implicitWidth: strip.implicitWidth
     implicitHeight: strip.implicitHeight
@@ -39,10 +42,10 @@ Item {
             }
             PlainText {
                 objectName: "controlSilent"
-                visible: root.role === "reader" && root.agent && root.agent.pilotSilentS >= 3
+                visible: root.role === "reader" && root.agent && (root.pilotSilent || root.agent.pilotIdleS >= 3)
                 color: theme.overlayWarn
                 font.pixelSize: 13
-                text: root.agent ? "мовчить " + root.agent.pilotSilentS + " с" : ""
+                text: root.pilotState
             }
             Button {
                 objectName: "takeOverButton"
@@ -95,24 +98,24 @@ Item {
         }
     }
 
-    // «Забрати керування»: only after the pilot station has been silent ≥10 s, confirmed.
+    // «Забрати керування»: only after the pilot station has not steered for ≥10 s, confirmed.
     CenterPopup {
         id: takePopup
         objectName: "takeOverPopup"
         maxWidth: 480
         maxHeight: 250
-        // The pilot is back (or the drone is ours already): nothing to take, the question goes by itself.
+        // The pilot steers again (or the drone is ours already): nothing to take, the question goes by itself.
         readonly property bool possible: root.role === "reader" && root.agent !== null && root.agent.canTakeOver === true
         onPossibleChanged: if (!possible) close()
         contentItem: ColumnLayout {
             spacing: 12
             PlainText {
                 objectName: "takeOverText"
-                text: root.agent ? (root.agent.pilotLabel.charAt(0).toUpperCase() + root.agent.pilotLabel.slice(1)) + " мовчить " + root.agent.pilotSilentS + " с. Забрати керування?" : ""
+                text: root.agent ? (root.agent.pilotLabel.charAt(0).toUpperCase() + root.agent.pilotLabel.slice(1)) + " " + root.pilotState + ". Забрати керування?" : ""
                 color: theme.text; font.pixelSize: 17; font.bold: true; wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
             PlainText {
-                text: "Дрон слухатиме ваш пульт. Та станція, коли повернеться, лише бачитиме: «Керування забрала …»."
+                text: "Дрон слухатиме ваш пульт. Та станція далі лише бачитиме: «Керування забрала …»."
                 color: theme.textDim; font.pixelSize: 13; wrapMode: Text.WordWrap; Layout.fillWidth: true
             }
             PlainText {

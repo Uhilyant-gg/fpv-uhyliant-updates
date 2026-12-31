@@ -73,7 +73,10 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   per station (slot 0 = the starting station, config id=/name=; others = files in /tmp/uhagent.keys written by each
   station over its own SSH, read once and deleted); a reader gets the status only (its 1/3/4/5/6 and status settings
   ignored, answers tagged with its own key); type 7 offer (pilot) → type 10 accept (that reader, ≤15 s) or type 8 take
-  (only after the pilot said nothing 10 s — the AGENT counts); status lines uh_pilot/uh_reader/uh_offer/uh_changes (no
+  (only after the pilot sent no channels for 10 s — the AGENT counts; before 2.1.54 any packet of the pilot's counted, so
+  a station on the line whose radio was off kept the drone for ever; new line «uh_steer <ms>», an old agent does not
+  say it and an old station does not read it: then as before; a drone with its own receiver: only whole silence);
+  status lines uh_pilot/uh_reader/uh_offer/uh_changes (no
   VERSION bump). Station: camera_agent reader mode (_join, _role_from, offerTo/acceptOffer/takeOver), never STOP/kill
   another's agent, connections_runtime.video_owner keeps the pilot's video, takeVideo on becoming pilot, session file
   re-owned; ControlHandover.qml strip + 3 windows; «Звіти» kind «control». Video for readers NOT done (goes to the

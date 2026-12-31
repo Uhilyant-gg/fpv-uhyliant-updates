@@ -26,7 +26,7 @@ class Agent(QObject):
     def __init__(self):
         super().__init__()
         self.v = {"controlRole": "reader", "pilotLabel": "станція «ПК А» (Іван)", "stations": [], "offer": {},
-                  "offerFrom": "", "pilotSilentS": 0, "canTakeOver": False, "message": "", "roleNote": "",
+                  "offerFrom": "", "pilotSilentS": 0, "pilotIdleS": 0, "canTakeOver": False, "message": "", "roleNote": "",
                   "handoverHint": ""}
         self.calls = []
 
@@ -40,6 +40,7 @@ class Agent(QObject):
     offer = Property("QVariantMap", lambda s: s.v["offer"], notify=changed)
     offerFrom = Property(str, lambda s: s.v["offerFrom"], notify=changed)
     pilotSilentS = Property(int, lambda s: s.v["pilotSilentS"], notify=changed)
+    pilotIdleS = Property(int, lambda s: s.v["pilotIdleS"], notify=changed)
     canTakeOver = Property(bool, lambda s: s.v["canTakeOver"], notify=changed)
     message = Property(str, lambda s: s.v["message"], notify=changed)
     roleNote = Property(str, lambda s: s.v["roleNote"], notify=changed)
@@ -183,6 +184,14 @@ agent.set(pilotSilentS=12, canTakeOver=True); pump()
 find("takeOverButton").clicked.emit(); pump(0.4)
 find("confirmTakeOver").clicked.emit(); pump(0.4)
 assert agent.calls[-1] == ("takeOver",) and not find("takeOverPopup").property("opened")
+
+# On the line but not steering (audit 2026-12-31, M2): said as such, never «мовчить».
+agent.set(pilotSilentS=0, pilotIdleS=14, canTakeOver=True); pump()
+assert find("controlSilent").property("visible") and find("controlSilent").property("text") == "не керує 14 с"
+find("takeOverButton").clicked.emit(); pump(0.4)
+assert find("takeOverText").property("text") == "Станція «ПК А» (Іван) не керує 14 с. Забрати керування?"
+agent.set(pilotIdleS=0, canTakeOver=False); pump(0.4)
+assert not find("controlSilent").property("visible") and not find("takeOverPopup").property("opened")
 
 # The pilot: nothing over the video; an eye on the bar only while another station watches.
 agent.set(controlRole="pilot", stations=[], canTakeOver=False)

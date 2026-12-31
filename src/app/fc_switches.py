@@ -80,7 +80,7 @@ BTFL_BOXES = {
 }
 # What the station never shares a switch with on Betaflight: arming, the flight modes, anything that stops or flips.
 BTFL_ARM = {0, 36}
-BTFL_MODES = {1, 2, 3, 5, 6, 11, 12, 27, 28, 29, 35, 45, 46, 47, 49, 50}
+BTFL_MODES = {1, 2, 3, 5, 6, 11, 12, 27, 28, 29, 30, 35, 45, 46, 47, 49, 50}
 
 # INAV's permanent box ids (src/main/fc/fc_msp_box.c).
 INAV_BOXES = {
@@ -138,7 +138,37 @@ INAV_BOXES = {
     64: "ANGLE HOLD",
 }
 INAV_ARM = {0, 51}
-INAV_MODES = {1, 2, 3, 5, 6, 10, 11, 12, 21, 27, 28, 29, 31, 33, 36, 38, 45, 46, 50, 52, 53, 54, 56, 62, 63, 64}
+INAV_MODES = {
+    1,
+    2,
+    3,
+    5,
+    6,
+    10,
+    11,
+    12,
+    21,
+    27,
+    28,
+    29,
+    31,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    45,
+    46,
+    50,
+    52,
+    53,
+    54,
+    56,
+    62,
+    63,
+    64,
+}
 
 # ArduPilot RCn_OPTION: arming and what stops the motors; every other function on a switch is shown and kept off too.
 ARDU_ARM = {41, 153, 154, 165}
@@ -226,7 +256,8 @@ def msp_switches(ranges, variant: str) -> list[dict]:
             _merge(found, channel, "ARM" if arm else f"режим {box}", "arm" if arm else "mode", us if arm else None)
             continue
         names, arm, modes = table
-        kind = "arm" if box in arm else ("mode" if box in modes else "other")
+        # An id the table does not have (a newer firmware) may be a mode: as in a firmware that is not known at all.
+        kind = "arm" if box in arm else ("mode" if box in modes or box not in names else "other")
         _merge(found, channel, names.get(box, f"функція {box}"), kind, us if kind == "arm" else None)
     return _finish(found)
 
