@@ -785,6 +785,9 @@ box of three flights, a question to the window for its stops, the counters of th
   the time of the look (`peers.at`, a station with its own tunnel) changes. A real change still costs one stop (102 ms). Not checked on the drone yet. In a group of
   several PCs the other PC heard of every look too (about every 30 minutes, every 5 while the cloud is not ready): since 2026-12-31 it keeps the time of the look and
   tells nobody (`devices._only_looked_at`). Checked by tests only, not on two PCs yet.
+- CI 2026-12-31 (PR 1049), chaos a1 red once: «3 control frames before the flight screen», while the station itself had counted 0. The check took the moment of the flight screen
+  from the status file with 0.5 s of slack; now the station writes the moment itself (`flownAt`) and there is no slack. That it was only late to say so is likely, not proven
+  for that run: a1 and a3 now print how late.
 - `collect.py` start against end: every camera check good both times, chip 42 → 62 °C (66 at most), camera processor 44.5 → 56.1 %, agent 1.2 → 1.4 %. The only camera
   setting that differs is where the video goes. Still 15 fps on «Авто 1» at about 0.31 Mbit/s.
 - NOT CHECKED: #1039 on a real camera (it needs the camera removed from the station and added again); the PC on a cable; anything through the tunnel; the sensor's wire (hidden).
