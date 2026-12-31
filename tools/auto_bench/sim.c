@@ -646,9 +646,9 @@ int main(int argc, char **argv) {
         }
         if (ms >= pause_until) sent_sum += enc_k; fps_sum += fps; sums++;
         if (log_f && ms % 100 == 0)
-            fprintf(log_f, "%lld,%.0f,%.0f,%.0f,%d,%d,%.0f,%d,%.0f,%.0f,%.1f,%d,%d\n", (long long)ms, r->kbps, enc_k, two_k, fps,
+            fprintf(log_f, "%lld,%.0f,%.0f,%.0f,%d,%d,%.0f,%d,%.0f,%.0f,%.1f,%d,%d,%.0f\n", (long long)ms, r->kbps, enc_k, two_k, fps,
                     kind == C_NEW ? spares : st_pct, q_wait, kind == C_NEW ? ctl.out.why : au_reason, ctl.est, ctl.link,
-                    ctl.loss, ctl.up_last, down_ms_seen);
+                    ctl.loss, ctl.up_last, down_ms_seen, (double)(now - newest_ctl) / 1000);
     }
     if (out_end >= 0) back_ms += (double)(end / 1000 - out_end);
     if (pic_end >= 0) pic_ms += (double)(end / 1000 - pic_end);

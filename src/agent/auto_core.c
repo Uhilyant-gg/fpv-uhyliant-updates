@@ -25,6 +25,11 @@
 #define AC_CTL_OLD 3000      /* ms: longer than this it is no queue; the silence of the station answers it */
 #define AC_CTL_TRY 1200      /* ms: late still, with nothing of ours on the way: it was not our queue… */
 #define AC_CTL_NOT 60000     /* …and it is not tried again this long */
+#define AC_FILL 0.5          /* the commands wait behind our frames: only so much of the link is filled… */
+#define AC_FILL_WAIT 8       /* ms: a command that waits… */
+#define AC_FILL_MANY 0.25    /* …this share of them… */
+#define AC_FILL_MS 3000      /* …this long; the same time tells whether they wait less now */
+#define AC_FILL_KEEP 120000  /* …and then it stays so this long */
 #define AC_HUSH_LINK 0.75    /* …nearly full: this much of the measured speed */
 #define AC_DEEP_MS 250       /* ms: so deep a queue is emptied first of all… */
 #define AC_DEEP 0.02         /* …with this much of what arrives */
@@ -249,6 +254,9 @@ void ac_switch(ac_ctl *c, int on) { c->on = on; }
 
 int ac_usable(const ac_ctl *c, int64_t now_ms) { return c->on && c->have && now_ms - c->heard <= AC_REPORT_OLD; }
 
+/* How much of the measured speed is filled. */
+static double fill(const ac_ctl *c) { return c->shares ? AC_FILL : AC_TARGET; }
+
 /* The measured speed: the middle one of the last three, up slowly, down quickly. */
 static void link_note(ac_ctl *c, int k) {
     if (k <= 0) {
@@ -471,12 +479,12 @@ void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r) {
         c->gone = 0;
         c->trial = 0;  /* what was measured before the silence says nothing of now */
         /* after a silence: what the link carried before, if the first frames say it still does */
-        set_est(c, c->link > 0 ? lower(c->before, c->link * AC_TARGET) : c->before * 0.5);
-        if (c->link <= 0 && c->link_was[0] > 0) set_est(c, higher(c->est, lower(c->before, c->link_was[0] * AC_TARGET)));
+        set_est(c, c->link > 0 ? lower(c->before, c->link * fill(c)) : c->before * 0.5);
+        if (c->link <= 0 && c->link_was[0] > 0) set_est(c, higher(c->est, lower(c->before, c->link_was[0] * fill(c))));
         c->out.why = AC_BACK;
     }
 
-    double goal = c->link > 0 ? c->link * AC_TARGET - c->lim.reserve_k : 0;
+    double goal = c->link > 0 ? c->link * fill(c) - c->lim.reserve_k : 0;
     if (up >= queue_ms) {
         c->calm_since = now_ms;
         int waits = now_ms < c->settle_until && up < c->cut_up + 50;
@@ -511,7 +519,7 @@ void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r) {
     c->cut_open = 0;
     if (c->deep && r->link_k > 0) {  /* empty again: at once to what the link carries now, not by doubling */
         c->deep = 0;
-        double now = lower(r->link_k, c->link > 0 ? c->link : r->link_k) * AC_TARGET * AC_LINK_CUT - c->lim.reserve_k;
+        double now = lower(r->link_k, c->link > 0 ? c->link : r->link_k) * fill(c) * AC_LINK_CUT - c->lim.reserve_k;
         if (c->ceil > 0) now = lower(now, c->ceil);
         if (now > c->est) set_est(c, now);
     }
@@ -587,6 +595,7 @@ int ac_may_repeat(const ac_ctl *c) { return !c->cut_open && !c->deep; }
 void ac_control(ac_ctl *c, int64_t now_ms, int late_ms) {
     c->ctl_any = now_ms;
     c->ctl_ms = late_ms;
+    c->ctl_slow += ((late_ms >= AC_FILL_WAIT) - c->ctl_slow) * 0.01;  /* 50 a second: the last two seconds */
     if (late_ms < AC_CTL_MS || !c->ctl_heard) c->ctl_heard = now_ms;
 }
 
@@ -617,9 +626,27 @@ static void ctl_watch(ac_ctl *c, int64_t now_ms) {
     }
 }
 
+/* On a medium both ways share each command waits behind the frame that is going out: the fuller the link, the more of them.
+ * The commands come before the picture, so half of the link stays free, if that is what helps them. */
+static void fill_watch(ac_ctl *c, int64_t now_ms) {
+    if (c->shares == 1 && now_ms - c->shares_at >= 2 * AC_FILL_MS) {
+        c->shares = c->ctl_slow < c->shares_was * 0.6 ? 2 : 0;
+        if (!c->shares) c->shares_not_until = now_ms + AC_CTL_NOT;
+    }
+    if (c->shares == 2 && now_ms - c->shares_at >= AC_FILL_KEEP) c->shares = 0;  /* another network by now? */
+    if (c->shares || c->ctl_slow < AC_FILL_MANY || c->link <= 0 || c->est < c->link * AC_FILL || now_ms < c->shares_not_until) {
+        c->slow_since = now_ms;
+    } else if (now_ms - c->slow_since >= AC_FILL_MS) {
+        c->shares = 1;
+        c->shares_was = c->ctl_slow;
+        c->shares_at = now_ms;
+    }
+}
+
 const ac_out *ac_tick(ac_ctl *c, int64_t now_ms) {
     c->now = now_ms;
     ctl_watch(c, now_ms);
+    fill_watch(c, now_ms);
     if (c->have && now_ms - c->heard >= AC_SILENT) {
         c->est = least(c);
         c->out.why = AC_NO_STATION;

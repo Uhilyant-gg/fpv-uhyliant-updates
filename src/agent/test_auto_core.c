@@ -398,6 +398,35 @@ static void test_commands(void) {
     CHECK("…and it is not tried again and again", c.est >= was);
 }
 
+/* A medium both ways share, 3000 kbit/s: a command waits a little behind our frames, if so (or whatever we send). */
+static void crowded(int seconds, int ours) {
+    for (int i = 0; i < seconds * 50; i++) {
+        t += 20;
+        ac_control(&c, t, !ours || c.out.main_k > 1800 ? 15 : 1);
+        if (i % 10 == 9) {
+            ac_report r = calm(3000);
+            ac_feed(&c, t, &r);
+        }
+        if (i % 5 == 4) ac_tick(&c, t);
+    }
+}
+
+static void test_half_free(void) {
+    fresh(&ONE, 0);
+    go(20, 3000);
+    double was = c.est;
+    CHECK("no command waits: the link is filled", was > 3000 * 0.6);
+    crowded(15, 1);
+    CHECK("they wait behind our frames: half of the link stays free", c.est < 3000 * 0.55 && c.est > 3000 * 0.3);
+    crowded(60, 1);
+    CHECK("…and it stays so, since it helps", c.shares == 2 && c.est < 3000 * 0.55);
+
+    fresh(&ONE, 0);
+    go(20, 3000);
+    crowded(40, 0);
+    CHECK("they wait as much without it: the link is filled again", !c.shares && c.est > was * 0.9);
+}
+
 static void test_repeats(void) {
     ac_asker a = {0};
     uint32_t want[AC_ASK_MAX];
@@ -513,6 +542,7 @@ int main(void) {
     test_switch();
     test_outage_told_late();
     test_commands();
+    test_half_free();
     test_repeats();
     test_old_station();
     test_frames();

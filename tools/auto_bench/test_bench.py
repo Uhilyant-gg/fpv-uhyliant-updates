@@ -43,11 +43,14 @@ def test_the_short_table_is_a_line_for_each_controller():
     assert {line.count("|") for line in lines} == {len(bench.SHORT) + 3}
 
 
-def test_a_flight_holds_nothing_that_tells_where_it_was():
+def test_a_flight_file_holds_only_losses_and_delays():
+    """This repository is public: no place, time of day, address or name may come in with a recording."""
     for name in "ab":
         text = (bench.ROOT / "tools" / "auto_bench" / f"starlink-{name}.slots").read_text(encoding="utf-8")
-        head = " ".join(line for line in text.splitlines() if line.startswith("#")).lower()
-        assert not any(word in head for word in ("lat=", "lon=", "terminal=", "address="))
+        rows = [line for line in text.splitlines() if not line.startswith("#")]
+        assert all(ch == "." or 48 <= ord(ch) < 127 for line in rows for ch in line)
+        settings = [line for line in text.splitlines() if line.startswith("#") and "=" in line and "10 ms" not in line]
+        assert [line.split("=")[0] for line in settings] == ["# step_ms"]
 
 
 def middle(result, name, who, key):

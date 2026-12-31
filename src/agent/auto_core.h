@@ -157,6 +157,12 @@ typedef struct {
     double ctl_from;    /* …instead of this… */
     int64_t ctl_since;  /* …since then */
     int64_t ctl_not_until; /* it was not our queue: not tried until then */
+    double ctl_slow;    /* the share of the commands that wait a little, of late */
+    int64_t slow_since;
+    int shares;         /* 1 = tried: do they wait less with half of the link free? 2 = they do, so it stays free */
+    double shares_was;  /* …their share before it */
+    int64_t shares_at;
+    int64_t shares_not_until; /* it did not help: not tried until then */
     int hushed;         /* lowered because no report came… */
     double hush_from;   /* …from this */
 } ac_ctl;
