@@ -551,17 +551,15 @@ def handover_why(
     read-back, rcChannels), ``armed``: its arm state (None = not known: treated as maybe flying). ``take``: «Забрати
     керування» after the pilot fell silent — the drone is in its failsafe then (throttle there is the failsafe's), so
     the throttle is not compared, unless the agent still gives the drone the old pilot's channels (``held``: «Тримати»
-    may be longer than the silence): then it would jump. On a drone KNOWN disarmed only the ARM switch counts, and it must be off: a flight mode
-    does nothing while the motors are off, and with no pilot's radio the read-back is nobody's switch but the
+    may be longer than the silence): then it would jump. On a drone KNOWN disarmed only the ARM switch counts, and it
+    must be off: a flight mode does nothing while the motors are off, and with no pilot's radio the read-back is nobody's switch but the
     controller's own value (Betaflight / INAV: 1500 on every AUX, ArduPilot: 0), which a two-position switch never meets
     (two PCs, 2026-12-31). ``whole``: the controller named all its switches (fcSwitchesKnown); until then, or when it
-    never names them, any AUX not named may be ARM: _unnamed_arm, in the air
-    _unnamed_apart. ``arm_named`` (fcArmNamed): every switch that arms is in the list; a whole list alone does not say so
+    never names them, any AUX not named may be ARM: _unnamed_arm, in the
+    air _unnamed_apart. ``arm_named`` (fcArmNamed): every switch that arms is in the list; a whole list alone does not say so
     (Betaflight's linked ARM). ``throttle`` / ``drone_throttle``: the throttle's channel on this radio and in the
-    controller's read-back (drone_throttle()). ``kept``: an ArduPilot, ``since``: its rcSinceArmed. ``held``: a takeover
-    while the agent still gives the drone the old pilot's channels («Тримати» longer than his silence): his throttle too
-    is compared. The answers as one table: docs/notes/control-fc.md, «WHO MAY TAKE THE
-    DRONE», every row is played in test_handover_table.py."""
+    controller's read-back (drone_throttle()). ``kept``: an ArduPilot, ``since``: its rcSinceArmed. The answers
+    as one table: docs/notes/control-fc.md, «WHO MAY TAKE THE DRONE», every row is played in test_handover_table.py."""
     drone_throttle = throttle if drone_throttle is None else drone_throttle
     mine = [float(v) for v in list(mine or [])]
     flying = [float(v) for v in list(flying or [])] or None
