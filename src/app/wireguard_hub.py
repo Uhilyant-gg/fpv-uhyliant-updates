@@ -1367,7 +1367,12 @@ class WireGuardHub(QObject):
         reach check (before it only the LAN address: cameras are not told that provisional list)."""
         if self._member():
             return bool(self._joined.get("endpoints"))
-        return bool(self._reach) and self._reach.get("state") != "checking"
+        return bool(self._reach) and self._reach.get("state") != "checking" and not self._id_unread()
+
+    def _id_unread(self) -> bool:
+        """This hub's id in the rendezvous is not known now (the key store could not be read): no camera is told a
+        config without it, the next look asks again."""
+        return bool(self._meet_url and not self._member() and self.hub_key() and not self.meet_id())
 
     def member_now(self) -> bool:
         """This PC is a member's station (the group's hub is another PC), not the group's server."""
@@ -1405,6 +1410,8 @@ class WireGuardHub(QObject):
         """What a camera's config depends on (the hub's key and addresses): a change = cameras told again."""
         if self._member():
             return self._joined.get("sig", "") if self.ready() else ""
+        if self._id_unread():
+            return ""
         text = self.hub_key() + "|" + ",".join(self.endpoints())
         if self._meet_url:
             text += "|" + self._meet_url + "|" + self.meet_id() + "|" + CAMERA_ALLOWED
@@ -1444,7 +1451,7 @@ class WireGuardHub(QObject):
             return self._member_camera(camera_id, camera_key, has)
         hub = self.hub_key()
         points = list(endpoints if endpoints is not None else self.endpoints())
-        if not hub or not points:
+        if not hub or not points or self._id_unread():
             return ""
         try:
             address = self._book.put(camera_id, camera_key, meet=has)
@@ -2038,6 +2045,8 @@ class WireGuardHub(QObject):
             self._client_text, self._client_base = (full, text) if ok else ("", "")
         if not ok:
             return dict(unreachable, message="Хаб WireGuard групи не вдалося підключити на цьому ПК. Спробую ще раз.")
+        if not info["meetHub"] and self._joined.get("hubKey") == info["hubKey"]:
+            info["meetHub"] = str(self._joined.get("meetHub") or "")  # the hub cannot say it now: the one it said
         self._joined = {k: info[k] for k in ("address", "hubKey", "endpoints", "sig", "meetHub")}
         self._joined["endpoint"] = endpoint
         self._save_joined()
@@ -2229,6 +2238,8 @@ class WireGuardHub(QObject):
         if now - at < (TURN_REUSE_S if ice else NO_TURN_AGAIN_S):
             return ice
         token = self._publisher._token.get()
+        if not token:
+            return None  # the key store could not be read: asked again at the next check
         status, ice = self._meet_client.turn(self.meet_id(), token)
         if status in (403, 404):  # the hub's record is not there yet: publish it, then ask once more
             self._publisher.tick(hub_key, self.outside_port(), inside=PORT)

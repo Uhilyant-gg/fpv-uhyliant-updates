@@ -1,5 +1,6 @@
 """«Вийти»: the sticks stop at once, and the process does not stay behind its closed window (trial 2.1.54-rc1)."""
 
+import re
 import subprocess
 import sys
 import threading
@@ -108,7 +109,9 @@ def test_the_camera_search_stops_when_the_station_quits(app, monkeypatch):
 
 def test_the_process_ends_itself_while_something_still_asks_the_network():
     rt = types.SimpleNamespace(
-        u=types.SimpleNamespace(stopped=lambda: True), d=types.SimpleNamespace(searchesStopped=lambda: True)
+        u=types.SimpleNamespace(stopped=lambda: True),
+        d=types.SimpleNamespace(searchesStopped=lambda: True),
+        m=types.SimpleNamespace(stopped=lambda: True),
     )
     before = main.still_working(rt)
     release = threading.Event()
@@ -132,3 +135,76 @@ def test_the_packaged_station_without_a_console_ends_too():
     )
     here = str(Path(main.__file__).parent)
     assert subprocess.run([sys.executable, "-c", code], cwd=here, timeout=40).returncode == 7
+
+
+# The station's end with a thread that outlives its bounded wait: main() returns, Python destroys what is left.
+THE_END = """
+import sys, time, types
+from PySide6.QtCore import QCoreApplication
+import camera_audio, main, mavlink_runtime
+
+def slow(*_a, **_k):
+    time.sleep(6)
+    raise OSError("no port")
+
+def station():
+    app = QCoreApplication([])
+    mavlink_runtime.mavutil.mavlink_connection = slow
+    m = mavlink_runtime.MavlinkRuntime(auto_start=False)
+    if sys.argv[1] == "telemetry":
+        m.start()
+    else:
+        sink = camera_audio.ThreadedSink(slow, 1.0, lambda *_: None)
+    time.sleep(0.3)
+    m.shutdown()
+    if sys.argv[1] == "sound":
+        sink.stop(wait=True)
+    rt = types.SimpleNamespace(
+        u=types.SimpleNamespace(stopped=lambda: True), d=types.SimpleNamespace(searchesStopped=lambda: True), m=m
+    )
+    print("still working:", main.still_working(rt), flush=True)
+    if main.still_working(rt):
+        main.end_process(7)
+    return 7
+
+raise SystemExit(station())
+"""
+
+
+def the_end(what):
+    here = str(Path(main.__file__).parent)
+    return subprocess.run([sys.executable, "-c", THE_END, what], cwd=here, timeout=60, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("what", ["telemetry", "sound"])
+def test_a_thread_that_does_not_end_in_time_never_aborts_the_station(what):
+    """2.1.54-rc7 on the second PC: a restart 3 s after the start, and Qt aborted the old process (0xc0000409)."""
+    done = the_end(what)
+    assert done.returncode == 7 and "still working: True" in done.stdout, done.stderr
+
+
+def test_a_sound_output_just_opening_does_not_keep_the_old_process():
+    """The real sound output (silent: nothing is written), ended while Windows opens it. By os._exit the process stayed
+    for ever in 3 of 4 tries (review of the repair, 2026-12-31). A PC without sound has nothing to open: it just ends."""
+    code = (
+        "import time, camera_audio, main\n"
+        "from PySide6.QtCore import QCoreApplication\n"
+        "app = QCoreApplication([])\n"
+        "sink = camera_audio.ThreadedSink(camera_audio.qt_sink, 0.0, lambda *_: None)\n"
+        "time.sleep(0.05)\n"
+        "main.end_process(7)\n"
+    )
+    here = str(Path(main.__file__).parent)
+    for _ in range(4):
+        assert subprocess.run([sys.executable, "-c", code], cwd=here, timeout=20).returncode == 7
+
+
+def test_every_thread_of_qt_is_asked_at_the_end():
+    """A new QThread in the station: main.still_working must ask about it too, then count it here."""
+    folder = Path(main.__file__).parent
+    found = {}
+    for file in folder.glob("*.py"):
+        threads = re.findall(r"\(QThread\)|= QThread\(", file.read_text(encoding="utf-8"))
+        if threads and not file.name.startswith("test_"):
+            found[file.name] = len(threads)
+    assert found == {"camera_audio.py": 1, "devices_routeaware.py": 2, "mavlink_runtime.py": 1, "updater_engine.py": 1}

@@ -107,7 +107,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   rendezvous «uh-meet» = the owner's Cloudflare Worker (tools/meet_worker/worker.js, KV binding MEET; deployed at
   uh-meet.uhyliant.workers.dev — subdomain renamed from the owner's name 2026-12-08; kept out of the source anyway: release writes src/app/agent/meet.url from the repo variable MEET_URL,
   FPV_MEET_URL overrides; none = off). meet.py: the hub publishes id = sha256(hub WG pubkey)[:32] → {v, port 51847,
-  v6, lan} (worker adds the public IP) on a change, else every 6 h (token in Credential Manager station/meet-hub-token);
+  v6, lan} (worker adds the public IP) on a change, else every 6 h (token in Credential Manager station/meet-hub-token; a failed read is never answered with a new token: no id, no record and no camera config until a read succeeds, audit 2026-12-31);
   every minute a camera peer that does not answer (TCP knock :22 over the tunnel) gets its record read (≤30 s) and
   its public IP:51848 written as the hub peer's Endpoint (+ keepalive) → both sides send at once. APPLY_SCRIPT takes
   «peer <key> <ip> [endpoint]» → SCRIPT_VERSION changed: the hub PC is set up again once (one «Так»). Camera
@@ -186,3 +186,16 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   Це локальна готовність станції; фізичний ARM з пульта не блокується. Окремий майбутній епік:
   пульт у режимі джойстика → канали → камера (потребує заліза й safety-контракту). Аудит UART: «Обладнання» → «Перевірити UART» (read-only: що на кожному порту камери, чи видно RC-вхід CRSF).
 - «Мапа неба» (2026-12-16): the map stands still, drone nose-up; the arrow = «Кут до носа» (dish heading − drone heading, plus = right of the nose), words under the map.
+- A REAL FLIGHT THROUGH STARLINK, SOMEBODY ELSE'S SYSTEM (logs from the owner, 2026-12-29; flights of 24 and 6.5 min, fast and
+  high, on the ground too). Measured from its 25 Hz datagrams drone → pilot (never repeated): outages (a second with nothing)
+  34 in 24 min and 14 in 6.5 min, 6–12 % of the time, longest 7–9 s, also on the ground; the dish said «connected, signal 100,
+  drop 0» all through them, so the dish's own figures do not warn. No tie to the dish's tilt or to speed, no clear 15 s
+  rhythm. Between the outages: loss 11.5–14.3 % on average, in bursts (54–66 % of the seconds lose nothing), delay 25–36 ms
+  usual, p90 of the seconds 196 ms (24 min flight) and 74 ms (the short one), a second's average up to 0.45 s (single packets
+  up to 0.7 s in the raw log), jitter (RFC 3550) 13–14 ms usual, p99 56–69. The way up (control) had no repeats and no
+  failsafe. Its video got through whole only by repeating a tenth to a fifth of the bytes. Not in the logs: glass-to-glass
+  delay, picture quality, how much the link could carry. Field meanings are read from their names.
+  PROFILES: `tools/virtual_camera/profiles/starlink-a.json`, `-b.json`: four numbers a second (outage, loss, delay, jitter),
+  nothing of the place or the terminal; made by `tools/virtual_camera/starlink.py` from a log (a new log:
+  `python -m virtual_camera.starlink <log> <profile>` in `tools/`). Virtual camera: `профіль starlink-a` plays it on top of the
+  video link (a cut, a scenario, `відео втрати 5` keep working beside it). Our «Авто» on them: `video.md`.

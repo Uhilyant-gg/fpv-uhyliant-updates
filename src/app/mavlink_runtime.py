@@ -702,3 +702,8 @@ class MavlinkRuntime(QObject):
         # The station quits: its event loop is over (no finished signal comes), so the threads are waited here, bounded.
         for worker in list(self._stopping):
             worker.wait(1500)
+
+    def stopped(self):
+        """False while a reader still runs after the bounded wait above (its port is still opening, a slow PC): Python
+        must not destroy its running QThread (as with updater.stopped)."""
+        return not any(w is not None and w.isRunning() for w in (self._worker, *self._stopping))

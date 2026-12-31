@@ -80,7 +80,9 @@ def build(rt):
         # The broadcast never opens its own connection to the camera: it encodes the main player's
         # frames (or the composed flight screen) and keeps going through a lost signal.
         # A frozen frame is never sent as live: with lost packets the viewers get «Немає сигналу з дрона».
-        broadcast.setVideoAvailable(broadcast_video_available(v.state, link_monitor.lost))
+        broadcast.setVideoAvailable(
+            broadcast_video_available(v.state, link_monitor.lost or link_monitor.videoElsewhere)
+        )
 
     v.changed.connect(sync_broadcast_video)
     link_monitor.changed.connect(sync_broadcast_video)
@@ -106,7 +108,7 @@ def build(rt):
         video_preset_runtime.observe(
             {
                 'linkLossPct': auto_fed['linkLossPct'],
-                'lost': link_monitor.lost,
+                'lost': link_monitor.lost or link_monitor.videoElsewhere,  # no figures of a link the video does not use
                 'held': link_monitor.held,  # the picture paused (a short outage): see VideoPresetsRuntime.agent_report
                 'lossPct': details.get('lossPct', 0),
                 'jitterMs': details.get('jitterMs', 0),
@@ -434,6 +436,10 @@ def build(rt):
         return photo_login.fetch(host)
 
     link_monitor.photo = camera_photo_now
+    # Another station of the group flies the camera: its video goes there, no frames here is no loss. A handover either
+    # way is looked at once, not at the monitor's next look.
+    link_monitor.expected = lambda: not camera_agent.video_elsewhere(d.activeId)
+    camera_agent.changed.connect(link_monitor.pilotChanged)
 
     def flown_camera_restart():
         """Only the flown camera's own restart explains its silence, never another camera's update."""
@@ -597,8 +603,9 @@ def build(rt):
         gps=lambda: gps_source.state,
         starlink=lambda: starlink_dish.safety,
         restarting=lambda: link_monitor.rebooting,
+        video_wait=link_monitor.video_wait,
     )
-    camera_agent.arm_hold = ArmHold(arm_block.current)
+    camera_agent.arm_hold = ArmHold(arm_block.hold_reason)
     # The message line says when the radio's control starts, stops or is lost (owner 2026-12-16, «5Б»).
     from control_notice import ControlNotice
 

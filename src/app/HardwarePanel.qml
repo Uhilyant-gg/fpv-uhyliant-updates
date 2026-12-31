@@ -89,6 +89,10 @@ Item {
   if (root.armByRestart || (root.armReason === "" && check.level === "busy"))
    return {level: "busy", text: "Камера перезапускається",
            hint: "Відео й дані польотника повернуться самі, приблизно за хвилину. " + (root.armHeld ? "Доти станція тримає тумблер ARM вимкненим." : "Доти не вмикайте ARM.")}
+  // This station has just taken the drone over: the first picture is on its way.
+  if (root.armReason !== "" && armBlock.zone === "arriving")
+   return {level: "busy", text: "Відео ще відкривається",
+           hint: root.armHeld ? "Доти станція тримає тумблер ARM вимкненим." : "Доти не вмикайте ARM."}
   if (root.armReason !== "" && !root.armByDishOnly) {
    var act = check.armAction(root.armReason)
    return {level: "problem", text: "Летіти не можна · " + root.armReason,
@@ -161,6 +165,7 @@ Item {
   if (check.setup) return "дрона немає · налаштування екрана"
   if (check.restartShown) return "перезапускається…"
   if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.lost) return "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю"
+  if (check.videoElsewhere) return check.camera.level === "ok" ? "лише перегляд" : check.camera.reason
   var parts = [facts.version || "", fpsNote ? (presetsKnown && videoPresets.fpsBrief ? videoPresets.fpsBrief : fpsNote) : fpsWord(), hasTarget ? "ціль" : ""]
   return parts.filter(function(p) { return p !== "" }).join(" · ")
  }
@@ -173,6 +178,7 @@ Item {
   else if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.frameSize) parts.push(linkMonitor.frameSize)
   if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.fps) parts.push(linkMonitor.fps + " к/с")
   if (d.hasStream) parts.push(num(d.kbps / 1000, 1) + " Мбіт/с")
+  if (check.videoElsewhere) return "йде станції, що керує"
   var how = root.decodeText()
   if (how && parts.length) parts.push(how)
   return parts.length ? parts.join(" · ") : "немає даних"
@@ -360,7 +366,8 @@ Item {
   // The rebuilt rows may stay a few px shorter than before (virtual camera 2026-12-28: at the very end the window stood
   // about 270 px too high, where the clamp had left it): once the height stands, as near to the pilot's place as it goes.
   // keptY stays: the rows grow back = his place again.
-  // putY: where it put the window. More rows may come before takeY looks, and that place would pass for the pilot's.
+  // putY: where it, or the clamp, put the window. More rows may come before takeY looks, and that place would pass for
+  // the pilot's.
   property real putY: -1
   Timer {
    id: settle
@@ -375,7 +382,12 @@ Item {
   readonly property real maxY: Math.max(0, contentItem.contentHeight - contentItem.height)
   function lookY() {
    var f = contentItem
-   if (maxY < keptY - 0.5) { clamped = true; settle.restart(); return }
+   if (maxY < keptY - 0.5) {
+    clamped = true
+    if (f.contentY >= maxY - 0.5) putY = maxY
+    settle.restart()
+    return
+   }
    if (!clamped || f.dragging || f.flicking) return
    clamped = false
    f.contentY = keptY

@@ -29,6 +29,7 @@ Rectangle {
         }
         PlainText {
             objectName: "readOnlyPilot"
+            visible: text !== ""
             width: parent.width
             text: root.pilot !== "" ? "Дроном керує " + root.pilot + "." : ""
             color: theme.overlayText
@@ -40,7 +41,7 @@ Rectangle {
         PlainText {
             objectName: "readOnlyVideo"
             width: parent.width
-            text: "Відео з камери йде лише станції, що керує. Тут видно стан польоту: OSD, батарею, зв’язок, стан камери."
+            text: "Відео, тепловізор і звук із камери йдуть лише станції, що керує. Тут видно стан польоту: OSD, батарею, зв’язок, стан камери."
             color: theme.overlayDim
             font.pixelSize: 14
             wrapMode: Text.WordWrap

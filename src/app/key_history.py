@@ -23,7 +23,8 @@ def old_keys(vault, name) -> list:
 
 
 def keep_old(vault, name, keys) -> None:
-    every = old_keys(vault, name)
+    """A failed read raises: the kept keys are not written over by the new one alone."""
+    every = split(vault.get(name + "-old"))
     fresh = [bytes(k) for k in keys if len(k) == SIZE and bytes(k) not in every]
     if fresh:
         vault.put(name + "-old", b"".join((every + fresh)[-KEEP:]))

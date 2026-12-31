@@ -711,38 +711,125 @@ the owner went to sleep, the rest is «NEXT TIME» below.
   formula that is about 135 mV standing on its input at rest (1 mV is about 0.1 A): the false part comes in there, not from the station. Wire, sensor or the
   controller's input: not told apart.
 - `tools/test_day/failsafe.py` and any other question to the controller past the station make the station say «Дані польотника втрачено»: not a fault.
-NEXT TIME at the drone, about 40 min:
-- J direct: 15 min controls off, 15 min on, with the counters; the PC on a cable for a part of it would tell Wi-Fi from the PC;
-- one short ARM by the owner's hand against the recorder (I), last; the sensor's wire by the owner's eye;
-- the wheel with «Камера» unfolded: a quick look only, it passed with the virtual camera (next block).
+What was left here was done on 2026-12-30: «RC6 ON THE DRONE».
 
 WITH THE VIRTUAL CAMERA, NO DRONE (2026-12-28, night). The station from the SOURCE of main, not the built rc5; the camera in this PC's Linux, so no Wi-Fi and no real
 camera: it judges the station and the PC, nothing else.
 - The wheel in «Обладнання», «Камера» unfolded, PASS: 108 notches over 0–772 px without a step back; the same with the list's height changed on purpose under the wheel.
   FOUND, small: standing at the very END, when a refresh leaves the list a few px shorter, it stays about 270 px higher until the next notch (`HardwarePanel.qml`,
   `lookY`: the kept place is given back only when the list is at least as long as before; it should go to the nearer of the two). Seen only with the made-up height.
+  REPAIRED in #1040 and #1044 (the list's own pull to the end is no longer taken for the pilot's place).
 - The screen stops of 0.3–0.4 s, EXPLAINED: the station's own work on the screen's thread when a flight opens or closes. Opening 225–266 ms, leaving 219–427 ms (6 of 8
   over 300 ms, the PC busy), in `devices.setActive` / `clearActive` → `changed` + `streamsChanged`; the 304 ms on the drone stood in the same `setActive`. A quiet flight:
-  no gap over 48 ms in 5 s. Not repaired; the work is to be spread.
+  no gap over 48 ms in 5 s. REPAIRED in #1041 (the same work was done twice): opening 153–255 → 99–127 ms, leaving 168–197 → 65–95 ms, the PC partly busy.
+  Left: single stops after the opening (Qt draws the page; the flight controller's first data in `telemetry_fields.update`, up to 0.5 s).
 - The link stands and then gives everything at once (three recordings: 7.8, 7.7 and 4.2 s): the main file is whole and as long as the real time, 0 broken pictures, times
   never go back, the stop is one hole in it. Picture back within 2–4 s. Camera 2's file, 7.7 s: in step after it (28.78 against 28.79 s), a hole of 7.7 s, then about 175
   pictures squeezed into 0.6 s; 4.2 s: no hole at all. For camera 2's two files the test first put its packets in order, see the next line.
 - FOUND: camera 2's FILE cannot take packets out of order (`camera_thermal.Depacketizer`): one of them throws away everything up to the next key frame. The virtual camera
   swaps them all the time (a known thing of it, `video.md`) and the file got 2 pictures in 30 s, none in 12 s; put in order first: 706 and 620 pictures, about 25 a second.
   The main video has such an ordering (`video_fec.FecReceiver`), camera 2 has not. A lost packet does the same, up to 1 s. On the drone the file was nearly whole; its two
-  holes of 1.2 s may be this, not proven. To repair: the same short ordering before the recorder.
+  holes of 1.2 s may be this, not proven. REPAIRED in #1037, the same virtual camera, 15 s of recording with over 350 packets out of order: before 0 pictures and no file, after 369 (15.0 s).
 - Does the PC lose packets by itself: NO in 26 s quiet and 26 s with 9 busy processes: about 11 700 and 11 600 packets sent, 0 % lost, Windows' own UDP errors 0. So the losses
   of J point to the way (Wi-Fi) more than to the PC; not proven, the PC's cable at the drone would tell.
 - FOUND, small: when another program holds the video's port (5600; here another test station), the station still shows video but without its receiver: the loss counters
   stand at 0 and broken pictures are not hidden, and it says nothing. `push_video.free_port` asks only the station's own list.
+  REPAIRED in #1039: a new camera gets the next free pair (5602 held: 5604, nothing to the other program; before: 5602 and the video went there). A port already kept
+  for a camera stays, and the flight's journal says so (`video-port`). A program that takes the port during a flight still takes the picture without a word.
+  On the real camera: «RC6 ON THE DRONE»; #1039 is still not seen there.
+- To repeat it with camera 2, three traps: a second station on this PC may hold 5600 (give the camera its own port in `connections.json`); the recording of camera 2 is off by
+  default (`dvr/second`); the virtual camera passes the control frames on from 127.0.0.1, so the agent «follows» the video to the camera itself and
+  every picture ends after a second: `CameraAgent._follow_port` was made to give 0 in the test. A flight under `SHORT_FLIGHT_S` keeps no journal. Power-cycle the camera between
+  runs: a killed station stays its pilot.
 Not possible at home with this trial: a link that stands over 5 s and then gives everything at once; #1021 and J through the tunnel (PC 1's hub is of the installed station).
 
-ASK THE NEXT DRONE CHECK, new since rc4 (all in the local network first, then the camera through the tunnel):
-- #1020: the wheel in «Обладнання» with «Камера» unfolded; a link stall over 5 s while recording
+TRIAL 2.1.54-rc6 (2026-12-29) = main 5c1fad8b + only the firmware pin (Uhiles 2.1.54-rc2, as on the drone, no flashing); run 52516194087; branch trial/2.1.54-rc6 is never
+merged. The full Windows run of that main, 52516149364: green. On the drone on 2026-12-30: «RC6 ON THE DRONE» below.
+- Without a drone, own empty data, only the DELL touched, PASS: Defender on the build machine and here; four starts, the three timed ones 4.2–4.4 s to the first answer;
+  13 windows open and close by `escape`; theme there and back; closing in the screen setup no longer asks about motors (#1029); closes in 0.8–0.9 s, code 0; no stall report.
+  Seen, not looked into: with empty data and no devices the home page says «Нові паролі камер ще не в копії даних».
+- The four repairs TOGETHER, the station from the SOURCE of the same code (not the built rc6), the virtual camera, the PC busy with another session's tests:
+  - #1041, four rounds: opening 91–117 ms, leaving 106–145 ms, but the FIRST leaving 453 ms (a stop of 480 ms; one time, not looked at why). So leaving was slower than the
+    65–95 ms measured for the repair alone. The double click on «Політ» was not tried.
+  - #1039, PASS: 5600 held by another program: the camera got 5602, the other program 0 packets, the receiver works (its counters go).
+  - #1040, #1044, PASS: «Камера» unfolded, 0–781 and 0–652 px, no step back; standing at the very end for 8 s, the list does not move.
+  - #1037, PASS: a file of 491 pictures in 20.1 s, the longest hole 0.6 s; the main file beside it 606 pictures, 20.2 s.
+    In a 12 s capture the packets came out of their order at 678 places and left the queue in order at all of them.
+- The BUILT rc6, own empty data, on the main monitor (moved by its own `windowScreen`), the virtual camera running and 5600 held by another program:
+  - the four repairs are NOT CHECKED on the built program. The trial refuses every step on the way, and rightly: an address by hand (`devicesManual`), adding a camera, starting a
+    flight, recording; «Обладнання» opens only in a flight. The search does not find the virtual camera: the station leaves WSL's adapter out of it.
+  - What was measured instead, by a question to the window every 2 ms: the screen setup, which is not a flight (no camera, no video), opens with a stop of 48–59 ms
+    and is left with 51–59 ms (3 and 4 times); 15 windows open and close, the longest stop 195 ms («Станція» on the page of OSD), 153 ms (its page of streams), the rest up to 103 ms.
+- A TRAP OF THE VIRTUAL CAMERA, not a fault of the station: in some starts camera 2 has no file at all, with 25 pictures a second in the window's figures and no word why. The virtual
+  camera makes 25 out of its clip's 30 by leaving out every sixth picture (`Camera._second_outgoing`), and the clip has a key frame every 30: in one phase of six ALL key
+  frames are left out, and a file begins only at one. Measured, its USB taken out and put back 9 times:
+  4 times no key picture came in 5 s and there was no file, 5 times 5 came and there was one. No file = start the station again before looking for a fault; to repair in the virtual camera.
+
+RC6 ON THE DRONE (2026-12-30, 09:59–11:21; E3822A with the thermal camera, Uhiles 2.1.54-rc2, the drone's own Wi-Fi, no propellers, no fan). The journals and the black
+box of three flights, a question to the window for its stops, the counters of the camera and of the PC once a second. No serious fault.
+- I (#1009), PASS: one ARM by the owner's hand. The recorder: on for 0.44 s; the journal has both lines, on and off («близько 0,5 с»). One time only.
+- J direct, controls OFF, 10:03:42–10:20:19: about 34 600 video packets, 0 lost; to the end of that flight (47 min) no loss either. Controls ON, 10:52:27–11:08:32: about
+  34 500, 0 lost; age of the controls median 13, p99 20, longest 22 ms. Network and UDP errors 0 on both sides. The losses of 2026-12-28 did not come back, so their
+  cause stays UNKNOWN: the PC was on Wi-Fi both times and was never tried on a cable.
+- #1037, PASS as far as seen: recording of both cameras, 72.43 and 72.37 s, both decode whole, no holes, times never go back. Whether packets came out of order here was not counted.
+- The double click on «Політ», PASS: one flight.
+- #1040, #1044, PASS: «Камера» unfolded, 0–359 px, no step back, stands at the end for 8 s. FOUND, small: 6 of 55 notches sent by command did not move the list, 4 of
+  them the first after turning round at an end; not looked at why, not tried with a real wheel.
+  Later, virtual camera: Windows' own wheel messages 49 of 49 moved it, commands alone 49 of 49; only a notch right after switching between the two was lost, probably
+  because a command's time runs ahead of the clock and Qt drops an event that is not later than the last. The 6 of the drone are not explained; no sign of it with a real wheel.
+- #1041, NOT clearly better on the real drone: opening 111–163 ms (two or three stops in a row), leaving 231 and 268 ms (219–427 before the repair, with another camera and
+  load). Nothing reached 300 ms.
+- FOUND, small: with a flight open the screen stands 70–206 ms about every 5 minutes, always at second 55 (10:05:55, 10:10:55 … 11:10:55); no video lost.
+  CAUSE: the look at the camera every 5 minutes (`camera_prepare._wg_done`; repeated while the pass is not in the cloud) wrote the same record twice and each time told
+  the whole screen. Virtual camera, the look made every 5 s, 6 looks each: the window stood 43–61 ms at every look before, 0 after, also when only
+  the time of the look (`peers.at`, a station with its own tunnel) changes. A real change still costs one stop (102 ms). Not checked on the drone yet. In a group of
+  several PCs the other PC heard of every look too (about every 30 minutes, every 5 while the cloud is not ready): since 2026-12-31 it keeps the time of the look and
+  tells nobody (`devices._only_looked_at`). Checked by tests only, not on two PCs yet.
+- CI 2026-12-31 (PR 1049), chaos a1 red once: «3 control frames before the flight screen», while the station itself had counted 0. The check took the moment of the flight screen
+  from the status file with 0.5 s of slack; now the station writes the moment itself (`flownAt`) and there is no slack. That it was only late to say so is likely, not proven
+  for that run: a1 and a3 now print how late.
+- `collect.py` start against end: every camera check good both times, chip 42 → 62 °C (66 at most), camera processor 44.5 → 56.1 %, agent 1.2 → 1.4 %. The only camera
+  setting that differs is where the video goes. Still 15 fps on «Авто 1» at about 0.31 Mbit/s.
+- NOT CHECKED: #1039 on a real camera (it needs the camera removed from the station and added again); the PC on a cable; anything through the tunnel; the sensor's wire (hidden).
+
+TWO PCS, PART 1, 2.1.54-rc7 (2026-12-31, 09:46–10:16; rc7 = main d5c4336e + the firmware pin, run 52924461897, never merged). The second PC (slow, Windows 11) with rc7, over SSH;
+the group's server = the INSTALLED 2.1.53 on PC 1; the cloud as deployed (2.1.53's Worker); E3822A, Uhiles 2.1.54-rc2, home Wi-Fi. No flight, no radio, no ARM. No fault in the controls seen, but they were not tried.
+- The same 2424 files on both PCs, Defender on. Joining the group with a COPY of data signed in on 2026-12-28: 7 of 7 came to the second restart, no password, nothing pressed.
+  The group's camera on the home screen was looked at in 2 of them and was there; four were ended by force just after the restart, one was not looked at. The PC had its tunnel address already, so the FIRST getting of an address was seen only with rc6 the same morning (26 s after the server's station was started).
+  Server's station off for the first 35 s: the second PC waits and joins by itself (once; the words «Чекаємо на її ПК-сервер» were seen with rc6 only).
+- FAULT, repaired in #1052: the station crashes while it closes at the SECOND of the two restarts of a join: 5 of 7 (the first restart 0 of 7). Qt6Core.dll 6.8.3, 0xc0000409, offset 0x267a8, data 7
+  (what Qt's abort gives). The new process was there each time (watched further in 2 of the 5: it goes on), so the pilot hardly sees it; the crash reports of the station do not show it, only Windows' own log.
+  The process that crashes was told to restart 1–2 s after its window was there and lived 13–15 s. Cause: a running QThread destroyed at the end
+  (`main.still_working` did not ask `MavlinkWorker` and `camera_audio`; which of the two it was here, nobody saw). rc8 = rc7 + the first commit of #1052, 2026-12-31 10:24–10:33, the same joins: 0 of 5,
+  10 restarts without a crash. Its second commit (the process ends by `TerminateProcess`: `os._exit` could hang while a sound output opens) was made after rc8; in a built program with rc9, below. Not the crash of rc4 (#1014: python311.dll, 0xc0000005).
+- The camera's window open on both PCs, live data on both; PC 1's station (rc7, no account) closed: the same agent (its pid), the second PC goes on. Once. `collect.py` «two-pcs-rc7»: all good, 65–68 °C,
+  camera processor 59 %, agent 1.5 %. No station for 15 min: the camera restarts by itself (`uhguard`), as designed.
+- Screen stops of 1 s and more on the second PC while joining: no report in the 3 joins that ran on after the restart; rc6 had two, 1.76 s (`group_runtime._start_join`) and 1.94 s (`connections_runtime._auto_setup`), both in a
+  thread's start. Shorter ones were not looked at.
+- FAULT, repaired in #1050 after rc7 was built, not seen on a PC yet: after «Пізніше», Esc or a click beside the welcome window nothing on the home screen leads to «У мене вже є акаунт»: the list of accounts has only
+  «＋ Додати акаунт», which makes a NEW one (`FirstRunWizard.qml`, `addMode`). Starting the station again brings the window back. The owner met it.
+- On the virtual camera, from the SOURCE of the same main (e2e step 12п, CI run 52922967159, green), not on the drone: a second station only reads; the handover within a tick, the controls never stop;
+  no taking while the pilot talks; after 10 s of silence the first one takes them back; the same agent all along.
+- NOT CHECKED: the clean first sign-in on a PC without an account (nobody typed the password); a flight on two PCs, the reader's data, the handover, back, and the takeover on the drone
+  (the trial refuses these buttons by command, rightly); #1048 (no stop every 5 minutes) and #1049 (the other PC's look) in a flight; the repair #1014: with rc6 the decoder's check was quick
+  (17 ms), so the slow way that crashed rc4 was not taken; a PC that is new to the group; PC 1's own station as a rc7 server.
+- To repeat: a station cannot be closed over SSH, so it is ended by force and the next start says «abnormal exit»: not a fault. A trial's welcome window is only there with empty data.
+
+TWO PCS, PART 1, 2.1.54-rc9 (2026-12-31, 10:50–11:40; rc9 = main 817faa95 (#1050, #1051, #1052 in it) + the firmware pin, run 52934780446, never merged). The same two PCs, server and camera; no flight, no ARM.
+- The full Windows suite of 817faa95 is green. The second PC: 2424 files the same. PC 1, clean data: Defender finds nothing, 13 windows open and close, closed at 0, 0.3, 1.2 and 2.5 s after its window: code 0 each time.
+- #1052 in a built program: 3 joins with the signed-in copy, 6 restarts, 0 crashes in Windows' log, the old process gone within 0.5 s.
+- #1050 on a PC: the owner signed in by «У мене вже є акаунт» on clean data. The station restarted by itself, 0 crashes; the group came with the account. «Сервер групи не відповідає» at first, because the server's station on PC 1
+  was not running; started again, and the camera was on the home screen within about a minute. Why PC 1's station had ended is not known: no crash in Windows' log, no report. The camera's window on the second PC: live data.
+- PC 1's installed 2.1.53 restarted by itself 13 s after its start and the old process stayed in memory (no window, about 1 GB, no ports): 2.1.53 has none of #1052. Whether it is the same hang nobody proved.
+- NOT CHECKED: a used e-mail and a free one in the built program (#1051, only tests); a flight on two PCs, the handover, back and the takeover on the drone (the trial refuses them by command; the owner's hand);
+  #1048 and #1049 in a flight; the slow way of #1014; a PC new to the group; PC 1's own station as a server with the new version.
+
+ASK THE NEXT DRONE CHECK, new since rc4 (the local network part: done, above; left is the camera through the tunnel):
+- #1020: a link stall over 5 s while recording
   (simulated: those pictures of camera 2 are squeezed into a flash, worse than before; confirmed = repair in 2.1.55). Leftovers: `video-recording.md`.
 - #1021: temperature, processor, Starlink, heading and position after a return through the tunnel; how soon the picture is back; no false «Дрон не слухає пульт».
 - #1024, #1026: frame names, only by tests so far. Camera 2 with a doubled first packet and a stalled thread may be one frame off until its stream restarts.
-- #1010: the counters of lost video on a flight on the bench through the tunnel (J). The current sensor: below.
+- #1010: the counters of lost video on a flight on the bench through the tunnel (J).
 - NOT in this check (owner, 2026-12-28): arming flag 25 over USB and the mode of the switch SC; both stay before the first flight, as in the roadmap.
 - #1008, #1016, #1023, the radio: the ten points in `control-fc.md`, first on a radio that is not flown or on a test card.
 
@@ -767,9 +854,10 @@ CURRENT SENSOR OF E3822A (flight records of 2026-12-22…28, read 2026-12-28): t
 - The zero moves, so one new offset in the controller would not hold. SUPPOSED: a loose or absent sensor wire, or a wrong input; not looked at.
 - What it touches here: the OSD's current and «спожито». «Скільки ще летіти» goes by the voltage on this controller, because MSP brings no percent
   (`flight_time_left.py`); a controller that gives a percent AND such a sensor would get a wrong time: not repaired, no warning about it.
-- Its settings are read («RC5 ON THE DRONE» above). Left: its wiring by the owner's eye. mAh is not to be trusted till then.
+- Its settings are read («RC5 ON THE DRONE» above). The wire is hidden. OWNER, 2026-12-30: leave it alone, do not look further, do not ask; not a condition of the first
+  flight. Current and mAh are not to be trusted.
 
 ARMING FLAG 25: searched 2026-12-28, no public trace of the build «SyneVyr» or of a flag put before ARM_SWITCH. Only the controller can name it: `status` in
 Betaflight's CLI prints the names from the firmware itself. By the owner on USB, no battery; leaving the CLI restarts the controller; nothing is saved.
 
-STILL NOT CHECKED: A (after a camera update) only at the next update of the camera; a PC whose memory runs out; two PCs; Starlink and any remote link.
+STILL NOT CHECKED: A (after a camera update) only at the next update of the camera; a PC whose memory runs out; what is left of two PCs (above); Starlink and any remote link.

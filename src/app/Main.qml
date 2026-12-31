@@ -306,6 +306,9 @@ ApplicationWindow {
     }
     // «▶ Політ» on the home screen and «Підключитися знову» in «Підсумок польоту»: the same start, the same rules.
     function startFlight(deviceId) {
+        // The second click of a double click: the home page is still drawn for a moment (pageStack), the flight is open.
+        if (connected)
+            return;
         if (groupServer.flights[deviceId] || updater.updateRequired || !homePanel.canFly(deviceId))
             return;
         setupScreen.stop();
@@ -1109,10 +1112,22 @@ ApplicationWindow {
         enabled: pages.currentIndex === 1 && w.canFillVideo && !w.osdMoving
         onActivated: w.setVideoFill(!w.videoFill)
     }
-    StackLayout {
+    // Which page it is, for everything that asks: at once. Drawn a moment later (pageStack): laying the other page out takes
+    // 30-40 ms, beside the 0.1 s everything connected to the camera needs in the same call, and the screen stood for both.
+    QtObject {
         id: pages
+        readonly property int currentIndex: !connected && !setupMode ? 0 : 1
+        onCurrentIndexChanged: pageTimer.restart()
+    }
+    Timer {
+        id: pageTimer
+        interval: 16
+        onTriggered: pageStack.currentIndex = pages.currentIndex
+    }
+    StackLayout {
+        id: pageStack
         objectName: "mainPages"
-        currentIndex: !connected && !setupMode ? 0 : 1
+        Component.onCompleted: currentIndex = pages.currentIndex
         anchors.fill: parent
         HomePanel {
             id: homePanel
@@ -1463,6 +1478,14 @@ ApplicationWindow {
                         asynchronous: true
                         // Not darkened (owner, 2026-12-05): the last frame as the camera saw it.
                     }
+                    // The video goes to the station that flies the camera: the frame that stood here when this one gave
+                    // the drone over is no live video and is not shown as one (two PCs, 2026-12-31).
+                    Rectangle {
+                        objectName: "videoElsewhereCover"
+                        anchors.fill: parent
+                        visible: linkMonitor.videoElsewhere
+                        color: "black"
+                    }
                 }
                 // The held target's frame over the main video, never inside its layer.
                 TargetFrame {
@@ -1534,7 +1557,8 @@ ApplicationWindow {
                 ReadOnlyNotice {
                     id: readOnlyNotice
                     objectName: "readOnlyNotice"
-                    visible: w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached
+                    // By the frames, not by the player: over UDP it says «playing» while it only waits for packets.
+                    visible: linkMonitor.videoElsewhere && !primaryDetached
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 48, 560)
                     pilot: w.readOnly ? cameraAgent.pilotLabel : ""
@@ -1542,7 +1566,7 @@ ApplicationWindow {
                 // Only the state: the station starts and restarts the video by itself; no key for it (owner 2026-12-25).
                 Column {
                     objectName: "videoStartOverlay"
-                    visible: !w.setupMode && !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state !== "error"
+                    visible: !w.setupMode && !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.videoElsewhere && !linkMonitor.lost && videoRuntime.state !== "error"
                     anchors.centerIn: parent
                     spacing: 8
                     PlainText {
@@ -1558,7 +1582,7 @@ ApplicationWindow {
                 ProblemCard {
                     id: videoProblemCard
                     objectName: "videoProblemCard"
-                    visible: !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state === "error"
+                    visible: !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.videoElsewhere && !linkMonitor.lost && videoRuntime.state === "error"
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 48, 560)
                     what: "Не вдалося підключитися до камери."

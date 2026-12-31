@@ -67,7 +67,9 @@ Rectangle {
  property var panel: typeof linkPanel !== "undefined" && linkPanel !== null ? linkPanel.state : ({})
  readonly property bool judged: panel.line !== undefined
  readonly property bool videoRed: panel.videoRed === true
- readonly property bool linkRed: videoRed || panel.controlsRed === true
+ readonly property bool linkRed: videoRed || panel.controlsRed === true || panel.cameraRed === true
+ // Another station flies the camera and gets its video: no picture here is no fault (link_monitor.videoElsewhere).
+ readonly property bool videoElsewhere: typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.videoElsewhere === true
  // The cause decides the place (owner 2026-12-23, bench 2.1.50: his radio off was red on «Зв’язок»): the PC's radio, the
  // flight controller and the camera itself are «Обладнання», the path between the PC and the camera is «Зв’язок».
  readonly property var places: panel.places || ({link: panel.line, hardware: "off"})
@@ -108,8 +110,9 @@ Rectangle {
  // Only the dish's update ban blocks (arm_block.zone «starlink»): «Обладнання» and «Зв’язок» stay as they are, the ban
  // is told once in the message line and in the «Starlink» window (audit 2026-12-19: one event, one place).
  readonly property bool armByDishOnly: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "starlink"
- // The camera the station itself restarts (zone «restart»): ARM is held, but it is a process, not a fault (blue).
- readonly property bool armByRestart: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "restart"
+ // The camera the station itself restarts (zone «restart»), or a new pilot's first picture («arriving»): ARM is held,
+ // but it is a process, not a fault (blue).
+ readonly property bool armByRestart: typeof armBlock !== "undefined" && armBlock !== null && (armBlock.zone === "restart" || armBlock.zone === "arriving")
  readonly property bool armShownOnHardware: armBlocked !== "" && !armByDishOnly
  // The ban's cause is the very event the red message tells (no picture, a dead link): nothing more is said and
  // nothing else turns red for it.
@@ -146,6 +149,7 @@ Rectangle {
   if (root.restarting) return ""
   var videoOk = !linkLost && video.state === "playing"
   var fcOk = root.fcLive
+  if (root.videoElsewhere) return !fcOk && fcSeen ? "Даних польотника немає" : ""
   if (!videoOk && fcOk) return "Відео немає, дані польотника є · чекаю відео"
   if (!videoOk && !fcOk) return fcSeen ? "Немає ні відео, ні даних польотника · відновлюю зв’язок" : "Відео немає · відновлюю зв’язок"
   if (videoOk && !fcOk && fcSeen) return "Відео є, даних польотника немає"
@@ -208,7 +212,7 @@ Rectangle {
  }
  // While the video is lost or the camera restarts nothing is counted; after it camera 2 gets longer: it comes a moment
  // after the main video (bench 2.1.51: «не шле відео» for a second after every restart).
- readonly property bool secondHeld: restarting || linkLost
+ readonly property bool secondHeld: restarting || linkLost || videoElsewhere
  property bool secondAfter: false
  onSecondHeldChanged: if (secondHeld) { secondSilent = false; secondAfter = true }
  onSecondDryChanged: if (!secondDry) { secondSilent = false; secondAfter = false }
@@ -487,7 +491,7 @@ Rectangle {
       PlainText { objectName: "flightBarStreamKbps" + modelData.number; text: modelData.kbps > 0 && !row.lostNow ? root.rate(modelData.kbps) : "— Мбіт/с"; color: row.lostNow ? root.sub : (row.kbpsOff || row.kbpsLost || row.secondLagging ? theme.warn : root.fg); font.pixelSize: root.rowFont; font.bold: true; font.features: { "tnum": 1 }
        HoverHint {
         delay: 400
-        text: (modelData.kbps > 0 ? "До станції доходить " + root.rate(modelData.kbps) : "Відео зараз не доходить")
+        text: (modelData.kbps > 0 ? "До станції доходить " + root.rate(modelData.kbps) : (root.videoElsewhere ? "Відео йде станції, що керує" : "Відео зараз не доходить"))
             + (row.sentKbps > 0 ? "; камера шле " + root.rate(row.sentKbps) + (row.kbpsLost ? " — втрачається " + Math.round(100 - 100 * modelData.kbps / row.sentKbps) + "%, дивіться «Зв’язок»." : " — втрат немає.")
             : (row.camera && modelData.channel === 0 ? "; скільки шле камера, станція ще не прочитала (стара прошивка або камера не відповідає)." : "."))
        }

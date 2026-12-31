@@ -227,6 +227,23 @@ comes(lambda: scroll.property('maxY'), 'the end of the first part was taken for 
 assert abs(scroll.property('keptY') - both) < 1, scroll.property('keptY')
 hw.setProperty('fcOpen', False); spin(0.5)
 flick.setProperty('contentY', scroll.property('maxY')); spin(0.3)
+# The same with the clamp itself: one section closes and, before anything else runs, a lower one opens.
+heat(True); spin(0.5)
+flick.setProperty('contentY', 0); spin(0.3)
+flick.setProperty('contentY', scroll.property('maxY')); spin(0.3)
+assert abs(scroll.property('keptY') - long) < 1 and not scroll.property('clamped')
+clamp = []
+def again():
+    if not clamp and scroll.property('maxY') < long - 60:
+        clamp.append(flick.property('contentY')); hw.setProperty('fcOpen', True)
+scroll.maxYChanged.connect(again)
+hw.setProperty('cameraOpen', False)
+spin(0.3)
+assert clamp and clamp[0] + 5 < scroll.property('maxY') < long - 4, ('a little shorter', clamp, scroll.property('maxY'), long)
+assert abs(scroll.property('keptY') - long) < 1, ('the clamp was taken for his place', scroll.property('keptY'), long)
+comes(lambda: scroll.property('maxY'), 'the clamp was taken for his place')
+refresh(True)
+comes(lambda: long, 'as long as before again')
 # From that end the pilot goes up: the place is his, nothing brings him back down.
 refresh(False)
 flick.setProperty('contentY', short - 60); spin(0.3)

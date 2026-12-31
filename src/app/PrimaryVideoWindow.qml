@@ -53,6 +53,18 @@ Window {
         area: detachedPrimaryVideoOut
         pictureSettings: extraWindows.mainDisplay
     }
+    // The video goes to the station that flies the camera: the last frame of before is no live video here either.
+    Rectangle {
+        objectName: "detachedVideoElsewhereCover"
+        anchors.fill: parent
+        visible: linkMonitor.videoElsewhere
+        color: "black"
+        ReadOnlyNotice {
+            anchors.centerIn: parent
+            width: Math.min(parent.width - 48, 560)
+            pilot: w.readOnly ? cameraAgent.pilotLabel : ""
+        }
+    }
     OsdOverlay {
         anchors.fill: parent
         anchors.margins: 12

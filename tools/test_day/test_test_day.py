@@ -75,9 +75,9 @@ def test_judge_reads_the_camera_facts():
         name: ok
         for name, ok, _value in camera.judge(facts, {"cpu_busy_pct": 40.0, "process_cpu_pct": {"uhagent": 0.5}})
     }
-    assert checks["Чип SSC30KQ"] and checks["Сенсор IMX335"] and checks["Прошивка OpenIPC"]
+    assert checks["Чип"] and checks["Сенсор"] and checks["Прошивка OpenIPC"]
     assert checks["ipcinfo --temp дає число"] and checks["/metrics має бітрейт venc"]
-    assert checks["AF_PACKET у ядрі (/proc/net/packet)"] and checks["Флеш 16 МБ (для «lite»)"]
+    assert checks["AF_PACKET у ядрі (/proc/net/packet)"] and checks["Флеш-пам’ять"]
     assert checks["majestic.yaml лише в RAM"] and checks["Місце в /tmp ≥ 12 МБ (прошивка по мережі)"]
     assert checks["Мітка «прошито нами»"] is False and checks["Агент працює"]
     assert checks["MAC eth0 = ethaddr з U-Boot"] and checks["Агент бере < 10 % процесора"]
@@ -229,7 +229,7 @@ def test_uhiles_judge_skips_majestic_rows():
         "waybeam_json": '{"outgoing": {"server": "udp://10.47.0.1:5600"}}',
     }
     checks = {name: (ok, value) for name, ok, value in camera.judge(facts, {})}
-    assert checks["Чип SSC30KQ"] == (True, "ssc30kq")
+    assert checks["Чип"] == (True, "ssc30kq")
     assert "/metrics має бітрейт venc" not in checks and "majestic.yaml лише в RAM" not in checks
     assert checks["Куди камера шле відео (Waybeam)"] == (True, "udp://10.47.0.1:5600")
 

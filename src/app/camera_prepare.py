@@ -1008,7 +1008,8 @@ class CameraPreparation(QObject):
         return wg_node(key) if key else ""
 
     def _own_station(self) -> dict:
-        """This station as a camera knows it: {node, key, ssh, box, address}, {} without a tunnel end of its own."""
+        """This station as a camera knows it: {node, key, ssh, box, address}, {} without a tunnel end of its own.
+        box "": its secret could not be read now (meet.HubToken): no camera is told this station then."""
         from group_server import wg_node
 
         hub = self._wireguard
@@ -1069,6 +1070,8 @@ class CameraPreparation(QObject):
         if status["pending"]:
             # what this station wrote before and could not confirm then (the link it was written over went away)
             session.run(camera_peers.kept_command(own["node"]))
+        if not own["box"]:
+            return {"state": "wait"}  # the camera keeps its lists: never «no-hub», which writes the way before
         code, out = session.run(wireguard_hub.PUBKEY_COMMAND)
         camera_key = ((out or "").strip().splitlines() or [""])[-1]
         if code != 0 or not wireguard_hub.valid_key(camera_key):
@@ -1411,7 +1414,7 @@ class CameraPreparation(QObject):
         self._busy = ""
         wireguard = answer.get("wireguard") if answer.get("state") == "done" else None
         item = next((x for x in self._devices.items if x.get("id") == device_id), None)
-        prepared = ((item or {}).get("openipcIdentity") or {}).get("prepared") or {}
+        noted = prepared = ((item or {}).get("openipcIdentity") or {}).get("prepared") or {}
         cloud = answer.get("cloudPass") if answer.get("state") == "done" else None
         peers = answer.get("peers") if answer.get("state") == "done" else None
         if answer.get("state") == "done":
@@ -1420,11 +1423,9 @@ class CameraPreparation(QObject):
             if prepared and later != bool(prepared.get("keysLater")):
                 prepared = {k: v for k, v in prepared.items() if k != "keysLater"}
                 prepared.update({"keysLater": True} if later else {})
-                self._devices.mark_prepared(device_id, prepared)
         if isinstance(peers, dict) and prepared:
             self._note_access(device_id, peers)
             prepared = dict(prepared, peers={k: v for k, v in peers.items() if k != "added"})
-            self._devices.mark_prepared(device_id, prepared)
             if peers.get("state") == "unkept":
                 # its writer says «it is me» at the next look (the camera waits 120 s for it); after a few writes
                 # nobody could confirm, only now and then
@@ -1435,16 +1436,16 @@ class CameraPreparation(QObject):
                 self._wg_next[device_id] = self._clock() + RECHECK_S * 6
         if isinstance(cloud, dict) and prepared and cloud.get("state") not in ("armed", "full", "busy", "failed"):
             prepared = dict(prepared, cloudPass=cloud)
-            self._devices.mark_prepared(device_id, prepared)
             if cloud.get("state") == "other":
                 # someone else's camera (in a group): looked at again now and then, not every 5 minutes
                 self._wg_next[device_id] = self._clock() + RECHECK_S * 6
         if isinstance(wireguard, dict) and prepared and wireguard.get("state") == "ok":
             prepared = dict(prepared, wireguard=wireguard)
-            self._devices.mark_prepared(device_id, prepared)
             calm = not self._pass_due(device_id, prepared) and not self._peers_due(device_id, prepared)
             if calm and not prepared.get("keysLater") and (prepared.get("cloudPass") or {}).get("state") != "other":
                 self._wg_next.pop(device_id, None)  # else tried again in 5 minutes (offline: the cloud later)
+        if prepared is not noted:  # all of it at once; the same as before is told to nobody (Devices.mark_prepared)
+            self._devices.mark_prepared(device_id, prepared)
         self.changed.emit()
         self._soon()
 

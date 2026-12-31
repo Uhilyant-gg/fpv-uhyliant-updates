@@ -7,6 +7,7 @@ ColumnLayout {
  id: root
  Theme { id: theme }
  property bool forgotten: false
+ property alias mail: email.text
  spacing: 10
  PlainText { text: root.forgotten ? "Новий пароль" : "Вхід в акаунт"; color: theme.text; font.pixelSize: 22; font.bold: true }
  PlainText {

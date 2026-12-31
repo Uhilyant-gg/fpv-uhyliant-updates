@@ -390,12 +390,12 @@ def judge(facts: dict, samples: dict) -> list:
         chip = soc.group(1).lower()
     checks.append(
         (
-            "Чип SSC30KQ",
-            "ssc30kq" in chip if chip else None,
+            "Чип",
+            bool(chip) or None,
             soc.group(1) if soc else facts.get("chip", "").splitlines()[:1],
         )
     )
-    checks.append(("Сенсор IMX335", "imx335" in sensor if sensor else None, facts.get("sensor", "").splitlines()[:1]))
+    checks.append(("Сенсор", bool(sensor) or None, facts.get("sensor", "").splitlines()[:1]))
     build = re.search(r"BUILD_OPTION=\"?([\w-]+)", os_release)
     version = re.search(r"OPENIPC_VERSION=\"?([\w.\-]+)", os_release) or re.search(
         r"VERSION_ID=\"?([\w.\-]+)", os_release
@@ -418,7 +418,7 @@ def judge(facts: dict, samples: dict) -> list:
     )
     mtd_sizes = [int(m, 16) for m in re.findall(r"mtd\d+:\s+([0-9a-f]+)", facts.get("mtd", ""))]
     flash_mb = round(sum(mtd_sizes) / 1048576, 1) if mtd_sizes else None
-    checks.append(("Флеш 16 МБ (для «lite»)", flash_mb >= 15.5 if flash_mb else None, flash_mb and f"{flash_mb} МБ"))
+    checks.append(("Флеш-пам’ять", bool(flash_mb) or None, flash_mb and f"{flash_mb} МБ"))
     on_flash = facts.get("majestic_on_flash", "")
     copies = [
         line

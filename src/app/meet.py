@@ -288,7 +288,9 @@ class Client:
 
 
 class HubToken:
-    """The hub's write token: random, made once, kept in Windows Credential Manager (memory only without it)."""
+    """The hub's write token: random, made once, kept in Windows Credential Manager (memory only without it). "" while
+    the vault could not be read: a new one would take the kept one's place, and the station's id in the cloud with it
+    (its group knows this PC by that id only). Nothing is written then, the next call reads again."""
 
     def __init__(self, vault=None):
         self._vault = vault
@@ -301,11 +303,11 @@ class HubToken:
             if self._value:
                 return self._value
             stored = None
-            if self._vault is not None:
+            if self._vault is not None and getattr(self._vault, "available", True):  # else: for this run only
                 try:
                     stored = self._vault.get(TOKEN_KEY)
-                except Exception:  # noqa: BLE001 - no vault: a token for this run only
-                    stored = None
+                except Exception:  # noqa: BLE001 - not known whether there is one: never answered with a new one
+                    return ""
             if stored:
                 self._value = bytes(stored).decode("ascii", "ignore")
                 self.kept = True
@@ -331,16 +333,20 @@ class HubPublisher:
 
     def hub_id(self, hub_key: str) -> str:
         """The id this hub publishes under: the secret one (hub_id_for) when its token is kept between starts, else
-        the older public one (a token for this run only would give the cameras a dead id at the next start)."""
+        the older public one (a token for this run only would give the cameras a dead id at the next start). "" while
+        the token could not be read."""
         if not hub_key:
             return ""
         token = self._token.get()
+        if not token:
+            return ""
         return hub_id_for(hub_key, token) if self._token.kept else id_for(hub_key)
 
     def tick(self, hub_key: str, port: int, relay=None, legacy: bool = True, inside: int = 0) -> bool:
         """True when the hub's place changed (or was published for the first time). ``legacy``: a camera may still
         hold the older public id (its config not rewritten yet), so the same record goes there too."""
-        if not hub_key:
+        hub_id, token = self.hub_id(hub_key), self._token.get()
+        if not hub_id or not token:
             return False
         lan, v6 = self._gather()
         record = hub_record(port, [v6] if v6 else [], [lan] if lan else [], relay, inside)
@@ -351,7 +357,7 @@ class HubPublisher:
         self.public_ip = seen
         now = self._clock()
         key = (json.dumps(record, sort_keys=True), seen)
-        ids = [self.hub_id(hub_key)]
+        ids = [hub_id]
         if legacy and id_for(hub_key) not in ids:
             ids.append(id_for(hub_key))
         changed = False
@@ -359,7 +365,7 @@ class HubPublisher:
             sent, at = self._sent.get(record_id, (None, -1e18))
             if key == sent and now - at < REFRESH_S:
                 continue
-            status = self._client.put(record_id, self._token.get(), record)
+            status = self._client.put(record_id, token, record)
             if status == 200:
                 self._sent[record_id] = (key, now)
                 changed = changed or key != sent

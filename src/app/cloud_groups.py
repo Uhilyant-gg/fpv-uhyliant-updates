@@ -65,6 +65,10 @@ TEXT = {
     'pc out': 'Цей ПК прибрано з групи. Щоб повернути його, введіть пароль акаунта («Акаунт»).',
     'password': 'Хмара має впевнитися, що це ви: введіть пароль акаунта ще раз («Акаунт») і повторіть.',
     'first word': 'Після оновлення цей ПК має назватися групі: введіть пароль акаунта ще раз («Акаунт»).',
+    # the group's server lost its mailbox secret (its key store was cleared): the cloud takes another from nobody
+    'server lost': 'Windows загубила ключ, за яким хмара впізнає цей ПК як сервер групи. Введіть пароль акаунта ще раз '
+    '(«Акаунт»), видаліть цю групу («Сервер групи») і створіть нову: усі приєднаються знову. '
+    'Камери в локальній мережі працюють далі.',
     'server': 'Сервер групи працює на ПК цієї людини, тому забрати в неї доступ не вийде. '
     'Видаліть групу і створіть нову на своєму ПК.',
     'server mine': 'Ваш ПК — сервер цієї групи: поки в ній є інші люди, вийти не можна. '
@@ -801,11 +805,13 @@ class CloudGroup(QObject):
                     self._message = TEXT['pc out']
                 elif outcome.code == 'station' and self._asks_password and gid == self._gid:
                     self._message = TEXT['first word']
+                elif outcome.code == 'station' and state == 'other' and hub is not None and gid == self._gid:
+                    self._message = TEXT['server lost']
                 self.changed.emit()
                 return
             version, group, followed = outcome
             self._offline = False
-            if self._message in (TEXT['pc out'], TEXT['first word']):
+            if self._message in (TEXT['pc out'], TEXT['first word'], TEXT['server lost']):
                 self._message = ''  # the group is read again: this PC is in it
             if held_before in ('barred', 'asks') and self._held == held_before:
                 self._held = ''  # the group is read again: the owner gave the access back, nothing was typed here
