@@ -335,6 +335,8 @@ class Recorder:
             result["movedTo"] = self.moved
         if self.error:
             result["error"] = self.error
+        if late and told:
+            result["late"] = True
         return result
 
     def size(self) -> int:

@@ -20,7 +20,7 @@ from pathlib import Path
 
 import job_faults
 import thread_start
-from json_store import write_json_atomic
+from json_store import write_bytes_atomic, write_json_atomic
 
 HEADER = "flight.json"
 NAMES = ("seconds.jsonl", "events.jsonl")
@@ -51,6 +51,7 @@ class _Place:
         self.saved = False  # the whole flight is here
         self.started = False
         self._thread = None
+        self._turn = threading.Lock()  # without a thread of its own two others may write here
         self._wake, self._hurry, self.ended = threading.Event(), threading.Event(), threading.Event()
 
     # --- for the screen's thread ---
@@ -107,6 +108,9 @@ class _Place:
                 self._hurry.wait(self._retry_s)  # new lines do not hurry a disk that refuses
 
     def attempt(self):
+        # Whoever does not get its turn leaves its lines to the next one; only the end of the flight waits a little.
+        if not self._turn.acquire(timeout=0.0 if self._final is None else END_STALL_S):
+            return
         self._since = time.monotonic()
         try:
             if self._final is None:
@@ -121,6 +125,7 @@ class _Place:
             self.failures += 1
         finally:
             self._since = None
+            self._turn.release()
         if self.error and self._final is None:
             self._failed()
 
@@ -170,9 +175,7 @@ class _Place:
     def _put(self, name, text):
         if self.dropped:
             raise OSError("not needed any more")
-        temp = self.folder / (name + ".tmp")
-        temp.write_bytes(text.encode("utf-8"))
-        os.replace(temp, self.folder / name)
+        write_bytes_atomic(self.folder / name, text.encode("utf-8"))  # tries again while another program reads it
 
     def _close(self):
         files, self._files = self._files, {}
@@ -223,12 +226,14 @@ class FlightFiles:
         """Writes the rest and the files of the end; the folder that has all of it, None = no disk took it in time."""
         home, spare, until = self._home, self._spare, time.monotonic() + timeout
         home.finish(files, anew=self.moved)
-        if self.moved:
-            spare.finish(files, anew=False)
+        told = False
         while time.monotonic() < until:
             if home.saved:
                 break
             if self.moved:
+                if not told:  # here and not before: home's thread may move the flight at this very moment
+                    told = True
+                    spare.finish(files, anew=False)
                 if spare.ended.is_set() and (home.ended.is_set() or home.silent(END_STALL_S)):
                     break
             elif home.ended.is_set() or home.silent(END_STALL_S):
@@ -236,7 +241,7 @@ class FlightFiles:
                     break
                 if spare is not None:
                     self._move()
-                    spare.finish(files, anew=False)
+                    continue
             home.ended.wait(0.02)
         if home.saved:
             self._place = home

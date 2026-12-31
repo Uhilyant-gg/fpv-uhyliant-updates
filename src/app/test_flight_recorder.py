@@ -397,7 +397,8 @@ def test_leaving_the_flight_waits_only_so_long_for_a_disk_that_stands_still(tmp_
         rec.sample({"fps": fps})
     began = time.monotonic()
     result = rec.close(timeout=0.3)
-    assert time.monotonic() - began < 5 and result["error"]
+    assert time.monotonic() - began < 5 and result["error"] and result["late"]
+    assert "ще дописується" in fl.recorder_trouble_text(result)
     hold.set()
     rec._thread.join(10)
     assert not rec._thread.is_alive()
