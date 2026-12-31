@@ -81,6 +81,9 @@ Item {
             out.push({ order: 4, key: "held", level: "info", text: "⏸ втрати: на екрані останній чистий кадр", detail: "Частина пакетів загубилась: станція вже попросила в камери повний кадр." });
         if (captureHint.shown && captureHint.text !== "")
             out.push({ key: "capture", level: "info", text: captureHint.text, detail: "" });
+        // The journal of this flight cannot be written, or goes on in the spare folder (flight_files.py).
+        if (typeof blackBox !== "undefined" && blackBox !== null && blackBox.notice)
+            out.push({ key: "blackBox", level: "warn", text: blackBox.notice, detail: "" });
         if (root.displayNotice !== "")
             out.push({ key: "display", level: "info", text: root.displayNotice, detail: "" });
         return out.filter(function (m) { return m.text !== "" });
