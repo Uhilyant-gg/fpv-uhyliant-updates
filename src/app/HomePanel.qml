@@ -1169,7 +1169,13 @@ Item {
   objectName: "serverSwitch"
   property var target: ({})
   property bool forSettings: false
-  function ask(server, settings) { target = server; forSettings = settings; serversPopup.close(); open() }
+  property string error: ""
+  function ask(server, settings) { target = server; forSettings = settings; error = ""; serversPopup.close(); open() }
+  // Somebody may be flying over this PC (the group's server): said here, nothing is changed.
+  function go() {
+   error = typeof account.whyNotSwitch === "function" ? account.whyNotSwitch() : ""
+   if (error === "") { close(); account.switchTo(serverSwitch.target.id) }
+  }
   modal: true
   // A question: only its buttons answer it, never a click outside or Esc (owner 2.1.14).
   closePolicy: Popup.NoAutoClose
@@ -1185,11 +1191,12 @@ Item {
           + "Станція перезапуститься з пристроями й налаштуваннями цього сервера (акаунт «" + (serverSwitch.target.callsign || "") + "»)."
     color: theme.textDim; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
    }
+   PlainText { objectName: "serverSwitchError"; visible: text !== ""; text: serverSwitch.error; color: theme.bad; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
    RowLayout {
     Layout.alignment: Qt.AlignRight
     spacing: 8
     Button { text: "Скасувати"; Accessible.name: text; flat: true; onClicked: serverSwitch.close() }
-    Button { objectName: "serverSwitchConfirm"; text: "Перейти"; Accessible.name: text; onClicked: { serverSwitch.close(); account.switchTo(serverSwitch.target.id) } }
+    Button { objectName: "serverSwitchConfirm"; text: "Перейти"; Accessible.name: text; onClicked: serverSwitch.go() }
    }
   }
  }

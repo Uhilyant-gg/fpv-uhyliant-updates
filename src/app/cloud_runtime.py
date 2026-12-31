@@ -915,6 +915,9 @@ class CloudAccount(QObject):
         why not; nothing changes here unless the cloud really deleted it."""
         if self._account.inFlight:
             return "Під час польоту недоступно."
+        busy = self._account.whyNotSwitch()  # before the cloud deletes anything; also who flies over this PC
+        if busy:
+            return busy
         if not self._idle():
             return "Спершу завершіть запис, трансляцію або прошивку камери."
         session = self._session() if self.available and not self._session_over else None
