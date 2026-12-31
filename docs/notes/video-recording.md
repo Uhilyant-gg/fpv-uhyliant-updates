@@ -3,6 +3,11 @@
 Out of `video.md` verbatim (2026-12-25). Record in parts (nothing writes parts since 2.1.54) is in
 `docs/archive/RECORD_IN_PARTS_2026-12.md`.
 
+- THE FLIGHT'S JOURNAL SURVIVES ITS DISK (audit 2026-12-31, findings 2, 3, 4, 6; for 2.1.54; tests only, not on the station or drone).
+  `flight_files.py`: a thread writes seconds/events; a failed write is tried again every second, after 3 in a row the whole flight goes
+  to `black-box-spare`, at the end its own folder is tried first. Said in flight (`blackBox.notice`) and in the summary, which opens
+  after every flight. `ControlNotice` tells the screen before it writes. `Recorder.close()` never waits longer than its timeout.
+  A recorder file with a damaged end is read up to the damage.
 - THE SPARE RECORDER RUNS IN A PROCESS OF ITS OWN, QT'S RECORDER IS GONE (2026-12-25, for 2.1.54; NOT flown, NOT on the drone).
   Up to 2.1.53 a record whose encoder failed went on in Qt's recorder inside the station, and that one can crash its process
   (CI job 159766229047, exit −11; «The crash» below): the end of the controls. Now (`dvr_spare.py` in the station, `recorder_helper.py` in the helper):

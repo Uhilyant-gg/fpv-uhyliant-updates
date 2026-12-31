@@ -27,6 +27,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
+import flight_files
 import flight_journal
 import flight_recorder
 import flight_verdict
@@ -38,8 +39,11 @@ from local_path import local_path
 
 FOLDER_KEY = "blackbox/folder"
 KEEP_FLIGHTS = 200
+NOTICE_S = 10.0  # the flight screen says that long that the journal goes on in the spare folder
+JOURNAL_WAITS = "Журнал польоту не записується: диск заповнений або недоступний"
+JOURNAL_SPARE = "Журнал польоту пишеться в запасну папку: основна недоступна"
 SHORT_FLIGHT_S = 20  # a shorter visit without arming is not kept in the journal (its summary window still opens)
-HEADER = "flight.json"
+HEADER = flight_files.HEADER
 SUMMARY_VERSION = 4  # an older summary.json is counted again from the flight's own seconds (the breaks, 2026-12-16)
 _NAME = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
 
@@ -296,11 +300,10 @@ def list_flights(root: Path, today) -> list[dict]:
 
 
 class FlightLog:
-    """Writes one flight; the files stay valid line by line even if the PC loses power."""
+    """One flight. Its files (flight_files) stay valid line by line even if the PC loses power; a disk that takes nothing
+    never raises here: the picture, the controls' messages and the flight's numbers do not depend on it."""
 
-    def __init__(self, folder: Path, header: dict, clock=time.monotonic):
-        self.folder = Path(folder)
-        self.folder.mkdir(parents=True, exist_ok=True)
+    def __init__(self, folder: Path, header: dict, clock=time.monotonic, spare: Path | None = None):
         self._clock = clock
         self._start = clock()
         self._last: dict = {}
@@ -313,9 +316,11 @@ class FlightLog:
         self.samples: list[dict] = []
         self.events: list[dict] = []
         self.header = dict(header)
-        write_json_atomic(self.folder / HEADER, self.header, ensure_ascii=False, indent=1)
-        self._seconds = open(self.folder / "seconds.jsonl", "a", encoding="utf-8")
-        self._events = open(self.folder / "events.jsonl", "a", encoding="utf-8")
+        self.files = flight_files.FlightFiles(folder, self.header, spare)
+
+    @property
+    def folder(self) -> Path:
+        return self.files.folder
 
     def elapsed(self) -> float:
         return self._clock() - self._start
@@ -324,8 +329,7 @@ class FlightLog:
         t = round(self.elapsed(), 1)
         line = {"t": t, **sample}
         self.samples.append(line)
-        self._seconds.write(json.dumps(line, ensure_ascii=False) + "\n")
-        self._seconds.flush()
+        self.files.add("seconds.jsonl", json.dumps(line, ensure_ascii=False) + "\n")
         for key, tell in WATCHED.items():
             if key not in sample or (key == "armed" and self.armed_told):
                 continue
@@ -388,24 +392,28 @@ class FlightLog:
             entry["data"] = dict(data)
         self.events.append(entry)
         flight_recorder.event("flight-" + str(kind), text, ago, **({"data": dict(data)} if data else {}))
-        self._events.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        self._events.flush()
+        self.files.add("events.jsonl", json.dumps(entry, ensure_ascii=False) + "\n")
 
     def close(self, ended: str) -> dict:
-        self._seconds.close()
-        self._events.close()
+        """The summary, also when no disk took the flight (then its ``folder`` is "")."""
         summary = summarize(self.samples, self.events, self.header.get("started", ""), ended, self.elapsed())
         summary["camera"] = self.header.get("camera", "")
         summary["cameraId"] = self.header.get("cameraId", "")  # «Втрачено» in the summary (owner, 2026-12-08)
-        summary["folder"] = str(self.folder)
-        write_json_atomic(self.folder / "summary.json", summary, ensure_ascii=False, indent=1)
         text = [f"Політ {self.header.get('started', '')} · {self.header.get('camera', '')}", ""] + summary_lines(
             summary
         )
         if self.events:
             text += ["", "Події:"] + [f"{e['time']}  {e['text']}" for e in in_time(self.events)]
-        (self.folder / "Підсумок.txt").write_text("\n".join(text) + "\n", encoding="utf-8")
-        return summary
+
+        def files(folder):
+            whole = {**summary, "folder": str(folder)}
+            return {
+                "Підсумок.txt": "\n".join(text) + "\n",
+                "summary.json": json.dumps(whole, ensure_ascii=False, indent=1),
+            }
+
+        saved = self.files.finish(files)
+        return {**summary, "folder": str(saved) if saved else ""}
 
 
 # Values the recorder samples once a second (kept between those samples).
@@ -433,6 +441,15 @@ def recorder_trouble_text(recorded: dict) -> str:
     if recorded.get("notStarted"):
         return "Детального запису цього польоту (чорна скринька) немає: диск заповнений або недоступний."
     return "Детальний запис цього польоту (чорна скринька) обірвався: диск заповнений або недоступний."
+
+
+JOURNAL_LOST = (
+    "Журнал цього польоту не збережено: диск заповнений або недоступний. Підсумок пораховано з пам’яті станції."
+)
+
+
+def journal_moved_text(folder) -> str:
+    return f"Журнал цього польоту збережено в запасній папці {folder}: на диску з польотними логами закінчилося місце або диск зник."
 
 
 def flight_log_error(folder: Path, text: str):
@@ -524,6 +541,8 @@ class BlackBoxRuntime(QObject):
         self._summary: dict = {}
         self._flights: list[dict] = []
         self._error = ""
+        self._notice = ""
+        self._notice_until = None
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self.tick)
@@ -584,6 +603,25 @@ class BlackBoxRuntime(QObject):
     @Property(str, notify=changed)
     def error(self):
         return self._error
+
+    @Property(str, notify=changed)
+    def notice(self):
+        """For the flight screen: the journal of this flight cannot be written, or goes on in the spare folder."""
+        return self._notice
+
+    def _look_files(self):
+        files = self._log.files
+        if files.moved and not files.stuck:
+            if self._notice_until is None:
+                self._notice_until = self._clock() + NOTICE_S
+            text = JOURNAL_SPARE if self._clock() < self._notice_until else ""
+        else:
+            text = JOURNAL_WAITS if files.stuck else ""
+        if text != self._notice:
+            if text or self._error == self._notice and not files.moved:
+                self._error = text  # in «Звіти» too, until it is over or the flight ends
+            self._notice = text
+            self.changed.emit()
 
     # --- the folder -----------------------------------------------------------
     @Slot(str, result=bool)
@@ -782,13 +820,10 @@ class BlackBoxRuntime(QObject):
         name = started.strftime("%Y-%m-%d_%H-%M-%S")
         camera = safe_name(header.get("camera", ""))
         folder = Path(self.folder) / (f"{name} {camera}" if camera else name)
-        try:
-            prune(Path(self.folder), KEEP_FLIGHTS - 1)
-            self._log = FlightLog(folder, header, clock=self._clock)
-            self._error = ""
-        except OSError:
-            self._log = None
-            self._error = "Польотні логи не можуть писати в свою папку. Змініть папку тут, у «Польотні логи»."
+        prune(Path(self.folder), KEEP_FLIGHTS - 1)
+        spare = self.spare_root / folder.name if self.spare_root else None
+        self._error, self._notice, self._notice_until = "", "", None
+        self._log = FlightLog(folder, header, clock=self._clock, spare=spare)
         self.changed.emit()
         if self._log is not None:
             self._timer.start()
@@ -798,9 +833,9 @@ class BlackBoxRuntime(QObject):
             if self._recorder_sample is not None:
                 try:
                     flight_recorder.start(
-                        self._log.folder,
+                        folder,
                         {"station": header.get("station", ""), "flight": header},
-                        spare=self.spare_root / self._log.folder.name if self.spare_root else None,
+                        spare=spare,
                     )
                 except (OSError, *thread_start.NO_THREAD) as error:
                     # No disk or no memory for its thread: the flight goes on without it (this slot is one line of
@@ -842,43 +877,45 @@ class BlackBoxRuntime(QObject):
     def _end(self):
         self._timer.stop()
         self._fast.stop()
-        try:
-            if self._armed_changes is not None:
-                self._log.write_armed(*self._take_armed())  # an ARM of the last second, for the recorder too
-        except OSError:
-            pass  # the disk is full: said by the recorder below
+        if self._armed_changes is not None:
+            self._log.write_armed(*self._take_armed())  # an ARM of the last second, for the recorder too
         recorded = flight_recorder.stop() if flight_recorder.recording() else {}
         log, self._log = self._log, None
-        try:
-            summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"))
-        except OSError:
-            summary = {}
-        short = (
-            bool(summary)
-            and summary.get("durationS", 0) < SHORT_FLIGHT_S
-            and not (log.was_armed or any(x.get("armed") for x in log.samples))
+        self._notice = ""
+        summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"))
+        saved = summary["folder"]
+        short = summary.get("durationS", 0) < SHORT_FLIGHT_S and not (
+            log.was_armed or any(x.get("armed") for x in log.samples)
         )
         if short:
             # A short look at the flight screen without arming is not a flight: nothing for the journal. The summary
             # window still opens (owner 2026-12-12: «він має бути завжди»), it only has no files to show.
-            shutil.rmtree(log.folder, ignore_errors=True)
+            log.files.remove()
             summary["folder"] = ""
             summary["short"] = True
-        elif summary and recorded:
+        elif recorded:
             summary["recorder"] = recorded
+        # Said once, in the window that opens after every flight (and in «Польотні логи»), never silently.
+        told = []
+        if not saved:
+            told.append(JOURNAL_LOST)
+        elif log.files.moved:
+            told.append(journal_moved_text(saved))
         trouble = recorded or self._no_recorder
         if trouble.get("movedTo") or trouble.get("error"):
-            # Said once, in the window that opens after every flight (and in «Польотні логи»), never silently.
-            self._error = recorder_trouble_text(trouble)
-            verdict = summary.setdefault("verdict", {}) if summary else {}
-            verdict["causes"] = list(verdict.get("causes") or []) + [{"time": "", "text": self._error, "level": "warn"}]
+            told.append(recorder_trouble_text(trouble))
+        if told:
+            self._error = " ".join(told)
+            verdict = summary.setdefault("verdict", {})
+            verdict["causes"] = list(verdict.get("causes") or []) + [
+                {"time": "", "text": text, "level": "warn"} for text in told
+            ]
         self._summary = summary
         self._read_flights_later()
         self.changed.emit()
-        if summary:
-            self.finished.emit()  # after EVERY exit from the flight screen, whatever its length
-        if summary and recorded and not short:
-            self._after(log.folder, dict(log.header))
+        self.finished.emit()  # after EVERY exit from the flight screen, whatever its length, and whatever the disk did
+        if saved and recorded and not short:
+            self._after(Path(saved), dict(log.header))
 
     def _after(self, folder: Path, header: dict):
         """Once the flight is written: its chart, the camera's own logs, older flights' detail trimmed."""
@@ -927,11 +964,7 @@ class BlackBoxRuntime(QObject):
         if self._lag_max >= 20:
             sample["guiLagMs"] = round(self._lag_max)
         self._lag_max = 0.0
-        try:
-            if self._armed_changes is not None:
-                self._log.write_armed(*self._take_armed())
-            self._log.write(sample)
-        except OSError:
-            self._timer.stop()
-            self._error = "Польотні логи не можуть писати: перевірте вільне місце."
-            self.changed.emit()
+        if self._armed_changes is not None:
+            self._log.write_armed(*self._take_armed())
+        self._log.write(sample)
+        self._look_files()
