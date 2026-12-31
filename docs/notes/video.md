@@ -529,6 +529,14 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
   Near the top of the time, a / b, outages alone (mean kbit/s):
       way up alive   both old 67 % / 9 % (5330 / 2190)   only the agent new 88 % / 66 % (5917 / 5343)   station new 99 % / 95 % (6132 / 6029)
       way up dead    both old 16 % / 9 % (1766 / 916)    only the agent new 45 % / 30 % (3069 / 2251)   station new 88 % / 82 % (5606 / 5285)
+  AFTER THE REVIEW (same day) the station forgives less: only a hole after 5 s without another (1 s when the video begins),
+  the rest is loss. Without it a link of 1.1 s on / 0.6 s off (34 % lost) read 0 % on the screen and passed the link test.
+  Packets out of place at the edge of an outage (0.1 s) or straying through in it (10 s) no longer turn it into loss (one was
+  64-67 %). The pilot sees it apart: «Зв'язок щойно уривався» (link doctor), a warning in the link test, `cutPackets` in the
+  black box. THE PRICE: in the two flights the outages come in rows, so «Авто» gains less than the figures above, which take
+  every outage as told apart. Outages alone of the raw logs through the real counter and agent, way up alive, near the top a / b
+  (mean kbit/s): old 0 % / 37 % (829 / 4136), every hole forgiven 99 % / 95 % (6132 / 6048), as built 33 % / 46 %
+  (4130 / 4583); 3 s instead of 5: 42 % / 46 %, 10 s: 33 % / 46 %.
   THE WHOLE FLIGHTS DO NOT CHANGE BY IT (a: 97 % at the lowest before and after, b: 73 → 72 %): there the ordinary loss holds
   «Авто» down, which is points (2)–(4).
   Guard: `test_agent_auto_replay.py` holds the outages alone, with a new and with an older station; the whole flights are what

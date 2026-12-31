@@ -31,6 +31,12 @@ BITRATE_GET = "/api/v1/get?video0.bitrate"
 BITRATE_SET = "/api/v1/set?video0.bitrate="
 
 
+def damage_pct(details: dict) -> float:
+    """What observe() is told of a second. After an outage too: its missing packets are no loss (rtp_relay.Outages), but the
+    picture needs a full frame all the same."""
+    return 100.0 if details.get("cutPackets") else details.get("lossPct", 0)
+
+
 class KeyFrameRequester(QObject):
     def __init__(self, call, host, clock=time.monotonic, run_async=True, text=None):
         super().__init__()
