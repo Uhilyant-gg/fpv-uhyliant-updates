@@ -21,6 +21,9 @@ import thread_start
 import video_starved
 
 LOSS_WARN_PCT = 3.0
+# Fewer packets missing after a silence are no outage worth a word: the camera paused and one packet was lost. The shortest
+# outage (rtp_relay.OUTAGE_GAP_S) of the thinnest video, ten packets a second, takes this many.
+CUT_WARN_PACKETS = 5
 JITTER_WARN_MS = 30.0
 INTERNET_EVERY_S = 3.0
 PROBE_WHEN_LOST_EVERY_S = 2.0
@@ -136,7 +139,9 @@ def diagnose(kind, lost, stream=None, internet=None, camera_reachable=None) -> d
             "level": "warning",
             "text": f"Втрачається {loss:g}% пакетів · канал перевантажений".replace(".", ","),
         }
-    if stream.get("cutPackets"):  # the hole of an outage is no loss (rtp_relay.Outages), but the pilot must know of it
+    if (
+        stream.get("cutPackets") or 0
+    ) >= CUT_WARN_PACKETS:  # the hole of an outage is no loss (rtp_relay.Outages), but the pilot must know of it
         return {"code": "cut", "level": "warning", "text": "Зв’язок щойно уривався"}
     if float(stream.get("jitterMs") or 0) >= JITTER_WARN_MS:
         return {"code": "jitter", "level": "warning", "text": "Відео приходить нерівно · можливі посмикування"}

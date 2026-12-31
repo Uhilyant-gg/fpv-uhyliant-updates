@@ -175,8 +175,10 @@ OUTAGE_AFTER_S = 1.0
 OUTAGE_APART_S = 5.0
 # The edges of an outage are not clean: a few packets queued before it, or overtaken, may come first when the link returns
 # (what is missing within this time of the return is still the outage's), and one may stray through in the middle (packets
-# for no longer than this end no outage). A stray counts so only this long after the outage began.
+# for no longer than this end no outage). Only so many strays an outage, and only this long after it began: a link that has
+# collapsed into short bursts loses packets, and «Авто» must hear of it at once (second review: 0 % for its first 10 s).
 OUTAGE_EDGE_S = 0.1
+OUTAGE_STRAYS = 2
 OUTAGE_STRAY_S = 10.0
 
 
@@ -187,6 +189,7 @@ class Outages:
         self._last = self._from = None  # the newest packet; the first one since the last silence
         self._needed = OUTAGE_AFTER_S  # packets must have come this long for a silence to be an outage
         self._began = None  # the last packet before the outage that this packet ends, or has just ended
+        self._strays = 0  # bursts that came through in that outage
 
     def back_from(self, arrival: float) -> bool:
         """Packets missing right before this one were cut off by an outage, not lost."""
@@ -197,9 +200,11 @@ class Outages:
         if arrival - last >= OUTAGE_GAP_S:
             came = last - self._from
             if came >= self._needed:
-                self._began = last
-            elif came >= OUTAGE_EDGE_S or self._began is None or arrival - self._began > OUTAGE_STRAY_S:
-                self._began = None
+                self._began, self._strays = last, 0
+            elif self._began is not None:
+                self._strays += 1
+                if came >= OUTAGE_EDGE_S or self._strays > OUTAGE_STRAYS or arrival - self._began > OUTAGE_STRAY_S:
+                    self._began = None
             self._from, self._needed = arrival, OUTAGE_APART_S
         return self._began is not None and arrival - self._from < OUTAGE_EDGE_S
 
