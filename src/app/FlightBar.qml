@@ -330,7 +330,9 @@ Rectangle {
   HoverHint { text: onAir.hint }
  }
  // Fixed widths (owner 2026-12-23): a text never moves anything on the bar.
- readonly property int presetWidth: 240  // «Авто 1» and «Авто 2» both read «Авт…» at 210
+ // «Авто 1» and «Авто 2» both read «Авт…» at 210; «Як у камері» read «Як у кам…» at 240 (small screens audit F8).
+ // Wider only where the message keeps its room.
+ readonly property int presetWidth: width < 1440 ? 240 : 292
  readonly property bool tight: width < 1000  // 1366 px at Windows scaling 150 %
  // The state bars are long (owner 2026-12-24, «розширити полоски стану»): 110 px at 1366, longer on a wider window up to
  // 180; by the window's width only, so a message or one more digit moves nothing.

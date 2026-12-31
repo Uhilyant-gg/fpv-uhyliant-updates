@@ -337,3 +337,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   screen opens, so «Камера 2 · USB» is not restored with the session but later. Every window's last place is now kept
   per stream on each change (extra-windows.json «closed») and a late or reconnected window comes back from it (with
   zoom and full screen). Not run in the real app window.
+- SMALL SCREEN, what was cut or covered (audit 2026-12-31): two side windows only where each gets its `needWidth` (else the newer
+  one); Starlink is one column under 1400 points; a long side window shows its scroll bar while something is below. LEFT: long camera
+  names are still cut on the home cards (F7): the compact 370 px card is the owner's (2026-12-16, a test holds it). LEFT: a new window still opens in the top right corner over the OSD
+  satellites (owner's corner, 2026-12-10).

@@ -67,7 +67,7 @@ Button {
                     required property var modelData
                     Layout.fillWidth: true
                     spacing: 8
-                    PlainText { text: root.named(modelData.label); color: theme.text; font.pixelSize: 14; elide: Text.ElideRight; Layout.fillWidth: true }
+                    PlainText { objectName: "viewerName_" + modelData.id; text: root.named(modelData.label); color: theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; maximumLineCount: 3; elide: Text.ElideRight; Layout.fillWidth: true }
                     Button {
                         objectName: "handOverTo_" + modelData.id
                         text: "Передати"

@@ -303,7 +303,7 @@ for width, height in ((1365, 76), (1367, 50)):
     print('SLOT', width, sorted({w for _, w in seen}))
 # The longest alarms are read whole on every window (audit of small screens 2026-12-31: cut between 1100 and 1350).
 said = part('messageLineText')
-for width in (1024, 1100, 1180, 1241, 1280, 1365, 1366):
+for width in (1024, 1100, 1180, 1241, 1280, 1365, 1366, 1440, 1536):
     win.resize(width, 100); bar.setProperty('width', width)
     for text in ('ФЕЙЛСЕЙВ: дрон без керування, повертається додому',
                  'Пульт не відповідає 12 с · станція тримає останні команди, далі фейлсейв дрона'):
@@ -359,6 +359,13 @@ emit(monitor, cameraRestarting=False); bar.setProperty('linkLost', False); wait(
 assert not silent(), 'still starting after the restart'
 wait(5.0)
 assert silent(), 'a camera 2 that really stays silent is still told'
+# «Як у камері» is read whole beside camera 2's number and a two-digit bitrate (small screens audit F8: «Як у кам…»).
+second(25)
+for width in (1440, 1536, 1920):
+    win.resize(width, 100); bar.setProperty('width', width); settle()
+    name, rate = part('flightBarStreamPreset1'), part('flightBarStreamKbps1')
+    name.setProperty('text', 'Як у камері'); rate.setProperty('text', '12,3 Мбіт/с'); settle()
+    assert not name.property('truncated'), (width, name.property('width'), name.property('implicitWidth'))
 print('ok')
 """
 

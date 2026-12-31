@@ -206,6 +206,14 @@ assert eye.property("visible") and find("viewersCount").property("text") == "2"
 eye.clicked.emit(); pump(0.4)
 assert listed.property("opened") and find("viewersTitle").property("text") == "Дивляться: 2"
 assert find("viewersNote").property("text") == "Кому передати керування?" and not find("cancelOfferButton").property("visible")
+
+# A long station name is read whole, on two lines (small screens audit F9: it was cut with «…»).
+long = "станція «Ноутбук біля майданчика запуску» (Олександр)"
+agent.set(stations=[{"id": "bbbb", "label": long}, {"id": "cccc", "label": "станція «ПК В» (Іван)"}])
+pump()
+name = find("viewerName_bbbb")
+assert name.property("lineCount") >= 2 and not name.property("truncated"), (name.property("lineCount"), name.width())
+assert name.height() >= name.property("implicitHeight") - 1
 find("handOverTo_cccc").clicked.emit(); pump(0.2)
 assert agent.calls[-1] == ("offerTo", "cccc")
 agent.set(offer={"station": "ПК В", "label": "станція «ПК В» (Іван)", "leftS": 12}); pump()

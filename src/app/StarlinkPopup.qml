@@ -6,7 +6,8 @@ SideSheet {
     objectName: "starlinkPopup"
     // The approved window design (owner 2026-12-15): 640 px wide, the window colour, the panel fills the sheet.
     designed: true
-    sheetWidth: 760
+    // One column on a small screen: two would cover most of the video.
+    sheetWidth: w.width < 1400 ? 440 : 760
     fitHeight: starlinkContent.item ? starlinkContent.item.fitHeight + 26 : 0
     // Opened from the message «Starlink: потрібен перезапуск · арм заборонено»: scrolled to «Керування антеною».
     property bool atControls: false
