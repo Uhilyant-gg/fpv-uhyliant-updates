@@ -52,7 +52,9 @@ class ArmedChanges:
             return changes, self.last, self._seen
 
 
-CHANNELS_GAP_S = 2.5  # the read-back came later than this after the one before: what the switches did in between is not known
+CHANNELS_GAP_S = (
+    2.5  # the read-back came later than this after the one before: what the switches did in between is not known
+)
 
 
 class SinceArmed:

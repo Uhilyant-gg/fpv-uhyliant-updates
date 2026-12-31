@@ -268,7 +268,9 @@ def test_on_the_ground_an_arm_switch_not_known_yet_is_not_guessed():
         why = ab.handover_why(mine, flying, switches, False, whole=whole)
         assert "ARM" in why and "канал 5" in why, (switches, whole)
         assert ab.handover_why(flying, flying, switches, False, whole=whole) == ""
-    assert ab.handover_why(mine, flying, part, False, whole=True, arm_named=True) == "", "an ArduPilot armed by the stick"
+    assert (
+        ab.handover_why(mine, flying, part, False, whole=True, arm_named=True) == ""
+    ), "an ArduPilot armed by the stick"
     assert "канал 5" in ab.handover_why(mine, flying, part, False, whole=True), "a whole list is no word on ARM"
     late = ab.handover_why(mine, flying, None, False, whole=False)
     assert "ще раз" in late and "ще раз" not in ab.handover_why(mine, flying, None, False, take=True, whole=False)
