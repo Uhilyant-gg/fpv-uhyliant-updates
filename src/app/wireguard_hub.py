@@ -798,7 +798,7 @@ COMPATIBLE_VERSIONS = frozenset({SCRIPT_VERSION})
 # own (empty) book of cameras, took the peer of a flown drone off the tunnel. So a hub that a trial set up says whose it is
 # after the version, «<version>-trial-<its data folder>», where only the elevated setup writes; one without it is the
 # installed station's (whatever version set it up). Each uses only its own; any other is «of another station».
-TRIAL_FOLDER = "FPV-Uhyliant-Trial"  # tools/trial_station/trial_main.own_folder
+TRIAL_FOLDER = "FPV-Uhyliant-Trial"  # the data folder of a trial build
 TRIAL_MARK = "-trial-"
 # A station that flies over the hub says so to the PC's other stations (a file in «request», written every heartbeat):
 # a setup from any of them would cut its drone off. Older than FLIGHT_FRESH_S = that station is gone (closed, crashed).
@@ -1004,7 +1004,7 @@ class WindowsHub:
         try:
             if flying:
                 tmp = self._request / (self._sign.name.replace(FLIGHT_SIGN, "sign-") + ".tmp")
-                tmp.write_text(f"{since:.3f} {'tunnel' if tunnel else 'other'}", encoding="ascii")
+                tmp.write_text(f"{since!r} {'tunnel' if tunnel else 'other'}", encoding="ascii")
                 os.replace(tmp, self._sign)
             else:
                 self._sign.unlink(missing_ok=True)

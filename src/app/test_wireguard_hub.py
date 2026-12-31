@@ -2043,6 +2043,19 @@ def test_a_station_that_left_the_tunnel_is_not_the_first_over_it(pc, way):
     assert not first.camera_config("cam-2", key(2), ["203.0.113.5:51847"]) and second.camera_config("cam-3", key(3))
 
 
+def test_two_flights_of_one_millisecond_still_have_a_first(pc, monkeypatch):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    start = float(int(wh.time.time()))
+    flying(first)
+    second.flying = lambda: True
+    for station, at in ((first, start + 0.0006), (second, start + 0.0008)):
+        with monkeypatch.context() as clock:
+            clock.setattr(wh.time, "time", lambda at=at: at)
+            station.heartbeat()
+    assert second._must_yield() and not first._must_yield()
+
+
 def test_a_crash_in_a_flight_does_not_lose_the_first_place(pc):
     first, second = pc.station(), pc.station("second-account")
     first.install()
