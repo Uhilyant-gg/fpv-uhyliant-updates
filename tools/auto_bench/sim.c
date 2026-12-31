@@ -56,15 +56,15 @@ static int n_fr;
 
 /* The station's rule, which packets an outage took and which are loss: rtp_relay.Outages line by line, nowhere else in the
  * bench. test_bench.py compares the two, so a change there must come here too. */
-typedef struct { int64_t last, from, began, needed; } outages;  /* µs, -1 = none */
+typedef struct { int64_t last, from, began, needed; int strays; } outages;  /* µs, -1 = none */
 static int outage_back(outages *o, int64_t at) {
     int64_t last = o->last;
     o->last = at;
     if (last < 0) { o->from = at; o->began = -1; o->needed = 1000000; return 0; }
     if (at - last >= 500000) {
         int64_t came = last - o->from;
-        if (came >= o->needed) o->began = last;
-        else if (came >= 100000 || o->began < 0 || at - o->began > 10000000) o->began = -1;
+        if (came >= o->needed) { o->began = last; o->strays = 0; }
+        else if (o->began >= 0 && (++o->strays > 2 || came >= 100000 || at - o->began > 10000000)) o->began = -1;
         o->from = at; o->needed = 5000000;
     }
     return o->began >= 0 && at - o->from < 100000;
@@ -162,7 +162,7 @@ static void push(packet *ring, int *tail, packet p) { ring[*tail] = p; *tail = (
 int main(int argc, char **argv) {
     FILE *log_f = NULL;
     if (argc == 2 && !strcmp(argv[1], "outages")) {  /* the rule alone, for its test: arrivals in µs, one answer each */
-        outages o = {-1, -1, -1, 0};
+        outages o = {-1, -1, -1, 0, 0};
         for (long long at; scanf("%lld", &at) == 1;) putchar('0' + outage_back(&o, at));
         return 0;
     }
@@ -215,7 +215,7 @@ int main(int argc, char **argv) {
     int data_seen = -1;
     uint32_t top_seq = 0;
     int have_top = 0;
-    outages seen = {-1, -1, -1, 0};
+    outages seen = {-1, -1, -1, 0, 0};
     /* the greedy neighbour */
     double cwnd = 14000, inflight = 0, ssthresh = 1e9;
     int64_t cut_until = 0;
