@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import re
 import subprocess
 import sys
@@ -271,6 +272,17 @@ def test_a_pc_that_cannot_be_reached_does_not_stop_the_other(tmp_path, monkeypat
     said = capsys.readouterr().out
     assert "B: Перевірка цього ПК — спить" in said and "A: Журнал збоїв Windows" in said
     assert re.search(r"Лишається для рук власника", said)
+
+
+def test_the_next_trial_number_needs_no_new_settings(tmp_path):
+    for age, name in ((200, "data-rc9"), (100, "data-rc10")):
+        inner = tmp_path / name / "FPV-Uhyliant-Trial" / "FPV-Uhyliant"
+        inner.mkdir(parents=True)
+        os.utime(inner, (time.time() - age,) * 2)
+    pattern = str(tmp_path / "data-*")
+    assert [p.name for p in probe.places([pattern])] == ["data-rc10", "data-rc9"]
+    assert len(probe.data_folders({"data": [pattern], "only": True})) == 2
+    assert probe.places(["", None]) == []
 
 
 def test_a_station_that_is_not_there_is_not_started(tmp_path):

@@ -12,6 +12,7 @@ No address, mail, coordinate, name of a person or of a camera leaves here: state
 from __future__ import annotations
 
 import ctypes
+import glob
 import hashlib
 import json
 import os
@@ -274,11 +275,21 @@ class Load(threading.Thread):
 
 
 # --- what the station and Windows wrote -----------------------------------------------------------------------
+def places(names) -> list[Path]:
+    """The files or folders of the settings, the last used first. A name may hold ``*``: the next trial has another number."""
+
+    def used(path):
+        inner = path / "FPV-Uhyliant-Trial" / "FPV-Uhyliant"
+        return (inner if inner.is_dir() else path).stat().st_mtime
+
+    return sorted({Path(p) for name in names or () if name for p in glob.glob(str(name))}, key=used, reverse=True)
+
+
 def data_folders(job) -> list[Path]:
     """The station's data on this PC: the installed one's, the trial's, and those the job names (or, with ``only``, just
     the latter)."""
     base = Path(os.environ.get("LOCALAPPDATA", Path.home()))
-    roots = [Path(p) for p in job.get("data") or ()] + ([] if job.get("only") else [base])
+    roots = places(job.get("data")) + ([] if job.get("only") else [base])
     out = [r / "FPV-Uhyliant-Trial" / "FPV-Uhyliant" for r in roots] + [r / "FPV-Uhyliant" for r in roots]
     return [p for p in dict.fromkeys(out) if p.is_dir()]
 
@@ -292,7 +303,7 @@ def documents() -> Path:
 
 
 def box_folders(job) -> list[Path]:
-    roots = [Path(p) / "Documents" for p in job.get("data") or ()]
+    roots = [p / "Documents" for p in places(job.get("data"))]
     roots += [] if job.get("only") else [documents(), Path.home() / "Documents"]
     out = [Path(p) for p in job.get("boxes") or ()] + [r / "FPV Uhyliant" / "Чорна скринька" for r in roots]
     return [p for p in dict.fromkeys(out) if p.is_dir()]
@@ -629,10 +640,11 @@ def end_by_force(stations):
 def start(job) -> dict:
     """Starts this tool's own trial station ``cycles`` times, on empty data or on a copy of ``signed`` data, waits for it
     by its state, tries its windows and closes it."""
-    exe, kit = Path(job["exe"]), Path(job["folder"])
-    if not WINDOWS or not exe.is_file():
+    exe, kit = next(iter(places([job["exe"]])), None), Path(job["folder"])
+    if not WINDOWS or not exe or not exe.is_file():
         return {"notRun": "немає пробної станції за шляхом із налаштувань"}
-    if job.get("signed") and not Path(job["signed"]).is_dir():
+    signed = next((p for p in places([job.get("signed")]) if p.is_dir()), None)
+    if job.get("signed") and not signed:
         return {"notRun": "немає папки даних зі входом"}
     stations = Stations(exe=exe)
     if stations.look():
@@ -642,8 +654,8 @@ def start(job) -> dict:
     for number in range(job.get("cycles") or 1):
         data = kit / f"data-{os.getpid()}-{number}"
         try:
-            if job.get("signed"):
-                shutil.copytree(job["signed"], data)
+            if signed:
+                shutil.copytree(signed, data)
             else:
                 data.mkdir()
             runs.append(_one_start(job, exe, data))

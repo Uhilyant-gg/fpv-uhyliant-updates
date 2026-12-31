@@ -30,8 +30,8 @@ python tools\test_day\scenario.py watch --home
   {"name": "ПК 2", "folder": "C:/Users/<ім’я>/uh-trial", "python": "C:/…/python.exe",
    "ssh": {"user": "<ім’я>", "key": "~/.ssh/<ключ>", "knownHosts": "~/.ssh/<файл>", "alias": "<назва в ньому>", "address": ""},
    "task": "<завдання Windows>", "startFile": "C:/Users/<ім’я>/uh-trial/trial.cmd",
-   "data": ["C:/Users/<ім’я>/uh-trial/data"],
-   "trial": {"program": "C:/Users/<ім’я>/uh-trial/app/FPV-Uhyliant.exe", "signed": "C:/Users/<ім’я>/uh-trial/data"}}
+   "data": ["C:/Users/<ім’я>/uh-trial/data*"],
+   "trial": {"program": "C:/Users/<ім’я>/uh-trial/app/FPV-Uhyliant.exe", "signed": "C:/Users/<ім’я>/uh-trial/data*"}}
 ]}
 ```
 
@@ -39,6 +39,7 @@ python tools\test_day\scenario.py watch --home
 - Вікно на іншому ПК відкриває лише його завдання Windows (`task`), яке запускає `startFile`. На час запуску туди лягає
   команда набору, потім файл повертається. Людина має бути увійшла у Windows, ПК не спати (тримати на зарядці).
 - `data`: інші папки `LOCALAPPDATA`, з якими там запускали станцію; `boxes`: чорна скринька, якщо її перенесли.
+- У шляхах `data`, `program` і `signed` можна писати `*` (`data-*`): номер пробної не має значення, береться остання вживана.
 - `signed`: папка даних пробної станції, де людина вже увійшла. Береться копія, після перевірки вона видаляється.
 
 ## Хто що робить
