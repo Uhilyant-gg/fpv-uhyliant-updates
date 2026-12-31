@@ -168,14 +168,11 @@ def test_the_bench_gives_the_same_figures_on_the_recording(bench, tmp_path, olde
     assert abs(replayed / measured - 1) < 0.2, "the age measured in the recording and the one the bench says of it"
 
 
-@pytest.mark.parametrize("told", [True, False])
-@pytest.mark.parametrize("by", [20_000, -20_000])
-def test_an_encoder_that_began_anew_loses_nothing(tmp_path, by, told):
-    """Its packets' numbers go on from a random place, the camera's clock goes on: that was counted as a huge loss.
-    ``told``: by the recorder; else seen from the numbers alone (the same stream id)."""
-    path = link_synth.record(tmp_path, {}, link(30, [(0, 9000)]), encoder=(15, by, told))
-    said = [line for line in link_trace._lines(path) if "new" in line]
-    assert len(said) == told
+@pytest.mark.parametrize("by", [1000, 20_000, -20_000])
+def test_an_encoder_that_began_anew_loses_nothing(tmp_path, by):
+    """Its packets' numbers go on from a random place, the camera's clock goes on: that was counted as a huge loss."""
+    path = link_synth.record(tmp_path, {}, link(30, [(0, 9000)]), encoder=(15, by))
+    assert len([line for line in link_trace._lines(path) if "new" in line]) == 1
     spells = link_trace.parts(link_trace.load(path))
     assert len(spells) == 2 and 14.9e6 < spells[1][0] < 15.3e6
     for _, part in spells:
@@ -183,14 +180,28 @@ def test_an_encoder_that_began_anew_loses_nothing(tmp_path, by, told):
         assert figures["lostPct"] < 1 and abs(figures["seconds"] - 15) < 0.5 and figures["control95"] < 100
 
 
-def test_a_long_break_is_no_new_stream(tmp_path):
-    """12 Mbit/s and 5 s of nothing: over 5000 numbers further, and all of them really lost."""
-    rows = link(30, [(0, 20000)])
-    for row in rows[600:850]:
-        row["up_loss"] = 100.0
-    rec = link_trace.load(link_synth.record(tmp_path, {}, rows, kbps=12000))
-    assert max(b[2] - a[2] for a, b in zip(rec["v"], rec["v"][1:])) > link_trace.LEAP
-    assert rec["new"] == [] and len(link_trace.parts(rec)) == 1
+@pytest.mark.parametrize("stood, kbps, up_loss", [(3, 12000, 0), (8, 6000, 0), (12, 3000, 0), (5, 12000, 100)])
+def test_a_link_that_stood_is_no_new_stream(tmp_path, stood, kbps, up_loss):
+    """Its queue drops the newest: thousands of numbers further within a millisecond, and all of them really lost."""
+    rows = link(40, [(0, 20000)])
+    for row in rows[600 : 600 + stood * 50]:
+        row["up_loss" if up_loss else "up_kbps"] = up_loss
+    rec = link_trace.load(link_synth.record(tmp_path, {}, rows, kbps=kbps))
+    ((_, whole),) = link_trace.parts(rec)
+    assert abs(link_trace.Link(whole).figures()["lostPct"] - 100 * stood / 40) < 3
+
+
+def test_a_pause_of_the_pc_does_not_end_the_reading(tmp_path):
+    def file(*seconds, end='{"k":"end","why":"closed","dropped":0}'):
+        path = tmp_path / "link.jsonl.gz"
+        texts = [json.dumps({"k": "c", "t": s * 10**6, "n": s, "dt": [0], "dn": [0]}) for s in seconds]
+        with gzip.open(path, "wt") as out:
+            out.write("\n".join(['{"format":"uh-link","version":1}', *texts, end]) + "\n")
+        return [n for _, n in link_trace.load(path)["c"]]
+
+    assert file(1, 2, 102, 103) == [1, 2, 102, 103] and file(1, 2, 102) == [1, 2, 102]
+    assert file(1, 2, 102, 3) == [1, 2], "one line far ahead of the rest is rubbish"
+    assert file(1, 2, 102, end="") == [1, 2]
 
 
 def test_a_file_whose_end_is_rubbish_is_read_up_to_it(tmp_path):

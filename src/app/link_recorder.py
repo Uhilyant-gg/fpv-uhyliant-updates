@@ -350,21 +350,26 @@ def path_kind(host: str) -> str:
     return "lan" if address.is_private else "other"
 
 
-def pilots_host(agent, device, host):
+class PilotsHost:
     """() -> where the controls go, only once the camera's agent said that THIS station is its pilot; "" before that and
     for a station that watches. A station that does not know yet who flies would ask the flying camera 50 times a second.
     Known once, it holds through a break of the link: the unanswered questions are what the recording is for."""
-    known = [""]
 
-    def now():
-        flown = device()
-        if agent.pilot_here(flown):
-            known[0] = flown
-        elif agent.video_elsewhere(flown):
-            known[0] = ""
-        return host(flown) if flown and known[0] == flown else ""
+    def __init__(self, agent, device, host):
+        self._agent, self._device, self._host = agent, device, host
+        self._known = ""
 
-    return now
+    def begin(self):
+        """A new flight: somebody else may have taken the drone since the last one."""
+        self._known = ""
+
+    def __call__(self):
+        flown = self._device()
+        if self._agent.pilot_here(flown):
+            self._known = flown
+        elif self._agent.video_elsewhere(flown):
+            self._known = ""
+        return self._host(flown) if flown and self._known == flown else ""
 
 
 class FlightTape:
@@ -379,6 +384,8 @@ class FlightTape:
     def start(self, folder):
         self.stop()
         self._told = False
+        if isinstance(self._host, PilotsHost):
+            self._host.begin()
         try:
             self.recorder = self._agent.tape = self._make(folder)
             self.recorder.follow(self._relay(), self._host() or "")  # from the first packet, not from the first second

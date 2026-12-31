@@ -57,8 +57,7 @@ def record(
 ):
     """The recording's file. Times inside are whole ms; ``sidecar`` False: a camera that says no frame times;
     ``restart`` (at, back): between these seconds the camera is off, then its clock and numbers begin anew;
-    ``encoder`` (at, by, told): only its encoder begins anew, its numbers go on ``by`` further, its stream id is another
-    one if ``told``."""
+    ``encoder`` (at, by): only its encoder begins anew, its numbers go on ``by`` further, under another stream id."""
     rng, now = random.Random(seed), [0]
     recorder = link_recorder.LinkRecorder(
         folder, clock=lambda: 1000 + now[0] / 1e6, wall=lambda: 1.8e9, threaded=False, free=lambda _: 1 << 40
@@ -71,7 +70,7 @@ def record(
     queue, waiting, free, last_up, last_down = deque(), 0, 0.0, 0, 0
     air, downs = deque(), deque()  # (arrives, what, data)
     seq, seq2, frame, at_row, next_frame = 65_000, 100, 0, 0, 0
-    again, by, told_new = encoder or (1e9, 0, False)
+    again, by = encoder or (1e9, 0)
     stream = 1
 
     def push(what, data, sent=None):
@@ -87,7 +86,7 @@ def record(
         if t == back:
             seq, frame, next_frame = 30_000, 0, t
         if t == round(again * 1e6):
-            seq, frame, stream = seq + by, 0, stream + bool(told_new)
+            seq, frame, stream = seq + by, 0, stream + 1
         if t >= next_frame and not off <= t < back:
             next_frame += 1_000_000 // fps
             size = int(kbps * 125 / fps * rng.lognormvariate(-0.016, 0.18) * (4 if frame == 0 else 1))

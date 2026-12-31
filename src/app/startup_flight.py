@@ -455,7 +455,7 @@ def build(rt):
             camera_agent,
             relay=lambda: connections.relay_for(d.activeId),
             # A station that only watches, or does not know yet who flies, sends the camera nothing.
-            host=link_recorder.pilots_host(camera_agent, lambda: d.activeId, connections.control_host),
+            host=link_recorder.PilotsHost(camera_agent, lambda: d.activeId, connections.control_host),
             dish=lambda: starlink_dish.status if starlink_dish.available else {},
         )
     black_box = BlackBoxRuntime(

@@ -448,20 +448,37 @@ def test_only_the_station_its_agent_names_as_the_pilot_asks_the_camera(tmp_path)
     """A station that does not know yet who flies asked the flying camera 50 times a second (review of PR 968)."""
     _world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
     host = lambda _device: "10.47.1.5"  # noqa: E731
-    one, two = (lr.pilots_host(agent, lambda: "cam", host) for agent in (a, b))
+    one, two = (lr.PilotsHost(agent, lambda: "cam", host) for agent in (a, b))
     assert one() == "10.47.1.5" and two() == ""
     status = a._status
     a._status = {}
-    assert lr.pilots_host(a, lambda: "cam", host)() == "", "its agent has not answered yet"
+    assert lr.PilotsHost(a, lambda: "cam", host)() == "", "its agent has not answered yet"
     assert one() == "10.47.1.5", "known once: a break of the link is just what is recorded"
     a._status = {k: v for k, v in status.items() if k != "slots"}
-    assert lr.pilots_host(a, lambda: "cam", host)() == "10.47.1.5", "an older agent has one station only"
+    assert lr.PilotsHost(a, lambda: "cam", host)() == "10.47.1.5", "an older agent has one station only"
     a._status = status
     a._become_reader({"id": "77", "station": "B"})
     assert one() == "", "handed over"
     b._reader, b._foreign = False, {}
     assert not b.video_elsewhere("cam") and two() == "", "nobody said who flies"
-    assert lr.pilots_host(a, lambda: "", host)() == ""
+    assert lr.PilotsHost(a, lambda: "", host)() == ""
+
+
+def test_the_next_flight_does_not_take_this_station_for_the_pilot(tmp_path):
+    """It flew, left, and another station flies now: until the agent says who, the camera is asked nothing."""
+    _world, (a, *_), _b = pilot_and_reader(tmp_path)
+    host = lr.PilotsHost(a, lambda: "cam", lambda _device: "10.47.1.5")
+    tape = lr.FlightTape(a, lambda: None, host, dict, make=lambda folder: quiet(folder))
+    tape.start(tmp_path)
+    assert tape.recorder._prober.host == "10.47.1.5"
+    tape.stop()
+    a._session, a._enabled = False, False
+    a._foreign, a._quiet = {}, None
+    assert not a.video_elsewhere("cam")
+    tape.start(tmp_path)
+    tape.slow({})
+    assert tape.recorder._prober.host == ""
+    tape.stop()
 
 
 def test_a_new_stream_of_the_encoder_is_marked_and_its_id_is_not_written(tmp_path):

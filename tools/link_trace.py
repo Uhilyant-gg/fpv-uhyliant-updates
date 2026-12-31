@@ -29,10 +29,9 @@ CUT_S = 120  # the bench holds 200 s at most
 WIRE = 60  # IP, UDP and WireGuard on every packet, as the bench counts them
 FAST_KBPS = 95_000.0
 QUEUE_US = 30_000  # a queue worth the name
-LEAP = 3000  # packets: the station itself takes such a leap for a new stream (rtp_relay.SEQ_JUMP)
 LONGEST_US = 3 * 3600 * 1_000_000  # a recording is 2 h at most
 BACK_US = 40_000_000  # lines are not in order of time: 30 s wait for a disk, 5 s for an answer
-GAP_US = 60_000_000  # the station writes a line every second: a longer leap is rubbish
+GAP_US = 60_000_000  # the station writes a line every second: a longer leap must be borne out by what follows
 FULL = 0.8  # the camera sends at least this part of the link's speed: a queue can stand
 
 
@@ -57,7 +56,7 @@ def _unpacked(path):
 def _lines(path):
     """The recording's lines up to the first that cannot be one of its own. After a power cut a file ends in zeros or
     rubbish, and these unpack into pieces of real lines or real lines said again."""
-    rest, said, newest = b"", set(), 0
+    rest, said, newest, waits = b"", set(), 0, None
     for data in _unpacked(path):
         *whole, rest = (rest + data).split(b"\n")
         for text in whole:
@@ -74,11 +73,16 @@ def _lines(path):
                     return
                 if text in said or not times or min(times) < newest - BACK_US or max(times) > LONGEST_US:
                     return
-                if max(times) > newest + GAP_US and newest:
-                    return
-                newest = max(newest, *times)
                 said.add(text)
-            yield line
+                leap = newest and max(times) > newest + GAP_US
+                newest = max(newest, *times)
+            else:
+                leap = False
+            if waits:  # the line after it goes on from there: the PC slept, or the disk stood
+                yield waits
+            waits = line if leap else None
+            if not leap:
+                yield line
 
 
 def _whole(*values):
@@ -151,7 +155,8 @@ def load(path) -> dict:
             n = line["n"] if was is None else was + _near(line["n"] - was, 16)
             for dt, size, dn, dts in zip(line["dt"], line["b"], line["dn"], line["dts"]):
                 t, n, ts = t + dt, n + dn, (ts + dts) & 0xFFFFFFFF
-                if kind == "v" and out["v"] and _anew(out["v"][-1], (t, size, n, ts), line.pop("new", 0)):
+                # Only the recorder's word: a leap of the numbers may as well be the losses of a link that stood.
+                if out["v"] and line.pop("new", 0):
                     out["new"].append((out["v"][-1][0], t))
                 out[kind].append((t, size, n, ts))
             top[kind] = n
@@ -159,14 +164,6 @@ def load(path) -> dict:
         raise ValueError("не запис каналу uh-link 1")
     out["p"].sort()
     return out
-
-
-def _anew(a, b, told) -> bool:
-    """Another stream begins with the packet b. Told by the recorder (another stream id); else a leap of the numbers which
-    the frames' times (90 kHz) do not follow: after a break of the link both have gone on by as long as it lasted."""
-    if told:
-        return True
-    return abs(b[2] - a[2]) >= LEAP and abs(_near(b[3] - a[3], 32) / 0.09 - (b[0] - a[0])) > 1_000_000
 
 
 def _near(step, bits):
