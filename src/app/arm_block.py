@@ -35,6 +35,22 @@ RUDDER_HOLD_US = 300  # from the centre (1500 µs)
 RUDDER_CENTRE = 1500
 
 
+# What the pilot reads during a ban when the station may not hold the ARM switch (never «станція тримає ARM» then).
+HOLDS_NOTHING = "Польотник не сказав, який тумблер вмикає ARM: станція його не втримає. Не вмикайте ARM."
+HOLDS_PREARM = (
+    "Польотник назвав лише тумблер PREARM: станція тримає його вимкненим, тільки якщо він був вимкнений до заборони. "
+    "Не вмикайте ARM."
+)
+
+
+def hold_note(telemetry) -> str:
+    """ "" = «Заборона арму» holds the controller's ARM switch (or no controller answers: other words say that)."""
+    t = dict(telemetry or {})
+    if t.get("connected") is not True or t.get("health") == "stale" or arm_switches(main_entries(t.get("fcSwitches"))):
+        return ""
+    return HOLDS_PREARM if arm_switches(t.get("fcSwitches")) else HOLDS_NOTHING
+
+
 def arm_switches(switches) -> list[tuple[int, list[tuple[int, int]]]]:
     """[(channel, [(from µs, to µs), …])] of the flight controller's ARM switches (fc_switches' "arm" entries with
     their ranges); [] when none is known."""
@@ -74,6 +90,15 @@ def arm_on(channels, switches) -> bool | None:
     if not seen:
         return None
     return any(_in(channels[ch], r) for ch, r in seen)
+
+
+def may_arm(channels, switches) -> bool | None:
+    """``arm_on`` for a frame that may arm the drone. A Betaflight whose list names PREARM and no ARM (ARM linked to another
+    mode): it cannot arm with PREARM off, so that frame is sure to arm nothing; with PREARM on ARM may come at any moment."""
+    main = main_entries(switches)
+    if arm_switches(main):
+        return arm_on(channels, main)
+    return False if arm_on(channels, switches) is False else None
 
 
 def hold_value(ranges) -> int | None:
@@ -130,7 +155,11 @@ def checklist(
         items.append(("starlink", "Starlink", "bad", str(dish.get("text") or "антена оновлюється")))
     fc_live = t.get("connected") is True and t.get("health") != "stale"
     items.append(("fc", "Польотник", "ok" if fc_live else "warn", "дані надходять" if fc_live else "не видно"))
-    if fc_live and not arm_switches(t.get("fcSwitches")):
+    if fc_live and arm_switches(t.get("fcSwitches")) and not arm_switches(main_entries(t.get("fcSwitches"))):
+        # ARM linked to another mode: the hold keeps PREARM off instead, and cannot begin with PREARM already up (may_arm).
+        text = "польотник називає лише PREARM: станція не дасть армити, тільки якщо PREARM уже вимкнений"
+        items.append(("armguard", "Тумблер ARM", "warn", text))
+    elif fc_live and not arm_switches(t.get("fcSwitches")):
         # audit 2.1.26 A3: the switch «Заборона арму» holds is the controller's own; not known = nothing held.
         items.append(("armguard", "Тумблер ARM", "unknown", "не знайдено в польотнику: станція не втримає ARM"))
     rudder = _number(t.get("armingRudder"))
@@ -240,7 +269,7 @@ class ArmBlock(QObject):
         self._gps = gps
         self._restarting = restarting  # the station itself restarts the flown camera (camera_journal)
         self._video_wait = video_wait  # link_monitor.video_wait: "elsewhere" / "arriving" / ""
-        self._wait = ""
+        self._wait = self._hold_note = ""
         self._active = False
         self._reason = ""
         self._zone = ""
@@ -259,6 +288,11 @@ class ArmBlock(QObject):
         "arriving": a new pilot's first picture; "other":
         anything else; "" when nothing blocks."""
         return self._zone
+
+    @Property(str, notify=changed)
+    def holdNote(self):
+        """Why the station may not hold the ARM switch during a ban ("" = it does): said instead of «станція тримає»."""
+        return self._hold_note
 
     @Slot(bool)
     def setActive(self, on):
@@ -285,9 +319,10 @@ class ArmBlock(QObject):
 
     @Slot()
     def update(self):
-        reason, zone, items, wait = "", "", [], ""
+        reason, zone, items, wait, note = "", "", [], "", ""
         if self._active:
             try:
+                note = hold_note(self._telemetry())
                 problems, block, lost = self._problems(), self._prepare_block(), bool(self._video_lost())
                 if self._starlink is not None:
                     problems = with_starlink(problems, self._starlink())
@@ -298,10 +333,10 @@ class ArmBlock(QObject):
                     problems, block, lost, self._telemetry(), self._camera_temp(), self._gps(), restart, wait
                 )
             except Exception:  # noqa: BLE001 - nothing known = nothing blocked
-                reason, zone, items, wait = "", "", [], ""
+                reason, zone, items, wait, note = "", "", [], "", ""
         self._wait = wait
-        if reason != self._reason or zone != self._zone or items != self._checklist:
-            self._reason, self._zone, self._checklist = reason, zone, items
+        if (reason, zone, items, note) != (self._reason, self._zone, self._checklist, self._hold_note):
+            self._reason, self._zone, self._checklist, self._hold_note = reason, zone, items, note
             self.changed.emit()
 
 

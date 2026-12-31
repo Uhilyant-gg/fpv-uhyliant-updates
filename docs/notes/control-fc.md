@@ -288,8 +288,11 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   until the controller says «armed» (`_still_disarmed`).
   «Заборона арму» (`ArmHold.apply`) still counts PREARM as ARM: the ban over, ARM down and PREARM left up = the hold stays until
   PREARM is lowered (ground only, older than these repairs); the hint names PREARM then (`only_prearm`), nothing arms by itself.
-  A Betaflight that names PREARM but no ARM range of its own (ARM linked to another mode): «Заборона арму» starts no hold there (`_note_risk`
-  knows no ARM) and `arm_block.checklist` does not say so; before these repairs it held PREARM low (ground only).
+  A Betaflight that names PREARM but no ARM range of its own (ARM linked to another mode): «Заборона арму» holds PREARM low, without which
+  nothing arms (`arm_block.may_arm`). It starts only on the sure ground, so with PREARM already up it does not start (ARM may have come
+  at any moment since, and the same switch may carry a mode of a flying drone); during a ban
+  «Обладнання» and the flight bar then say what is held and «Не вмикайте ARM» instead of «станція тримає ARM» (`arm_block.hold_note`; also
+  when no ARM switch is known at all).
 - BENCH 2.1.47 FIXES, CONTROLS (2026-12-22, for 2.1.48; station only; NOT verified on a real drone; tests
   `test_arm_after_restart.py`, `test_camera_agent_boot.py` (end), `test_agent_take.py` (real agent + serial line)):
   * ARM RAISED WHILE THE CAMERA RESTARTS (bug 2, safety). `camera_agent._arm_guard`, one look for every way the controls come

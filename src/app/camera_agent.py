@@ -1031,7 +1031,7 @@ class CameraAgent(QObject):
         """Control thread: a frame went out that may arm the drone (its ARM switch up or not known, the yaw stick where
         ArduPilot arms). ``_risk_from``: since when without a break the KNOWN switch or stick has been there. The stick with
         the switch already up is a new try of its own: a switch the controller refused says nothing about it."""
-        up = arm_block.arm_on(sent, arm_block.main_entries(switches))
+        up = arm_block.may_arm(sent, switches)
         stick = arm_block.rudder_arms(sent, self._rudder_seen)
         if up is False and not stick:
             self._risk_from = 0.0

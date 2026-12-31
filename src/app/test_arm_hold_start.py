@@ -144,3 +144,40 @@ def test_mavlink_says_when_the_controller_answered(wait):
     time.sleep(wait)
     shot = worker._snapshot()
     assert shot["armed"] is False and before <= shot["armedAt"] <= after
+
+
+PREARM_ONLY = [{**ARM5[0], "name": "PREARM"}]
+
+
+def test_a_controller_that_names_only_prearm_is_held_by_it(tmp_path, monkeypatch):
+    """Betaflight, ARM linked to another mode: without PREARM it does not arm, so the ban keeps that switch off."""
+    f = Flight(tmp_path, monkeypatch, fcSwitches=PREARM_ONLY)
+    f.go(3, answers=False)
+    f.reason = "відео втрачено"
+    assert f.go(0.2) == {1000}
+    f.actions.channels = UP
+    assert f.go(6) == {1000}
+    f.reason = ""
+    assert f.go(3) == {1000}, "the ban is over, the switch still up: nothing arms by itself"
+    assert f.agent.arm_hold.stuck and f.agent.arm_hold.only_prearm
+    f.actions.channels = DOWN
+    f.go(0.1)
+    f.actions.channels = UP
+    assert f.go(0.5) == {1900}
+
+
+def test_a_drone_that_may_have_armed_under_prearm_is_not_touched(tmp_path, monkeypatch):
+    """The switch may carry a mode of the flying drone too: PREARM up for however long = ARM may have come just now."""
+    f = Flight(tmp_path, monkeypatch, fcSwitches=PREARM_ONLY)
+    f.go(3, answers=False)
+    f.actions.channels = UP
+    f.go(10, answers=False)
+    f.go(0.4)  # armed only now, no answer says so yet
+    f.reason = "відео втрачено"
+    assert f.go(5) == {1900}
+    f.actions.channels = DOWN  # let go in the air, and the last word is still the old «disarmed»
+    f.go(3)
+    assert not f.agent.arm_hold.holding
+    f.go(3, answers=True)
+    f.actions.channels = UP
+    assert f.go(1, answers=True) == {1900}
