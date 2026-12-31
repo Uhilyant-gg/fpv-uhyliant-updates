@@ -37,13 +37,14 @@ session and by whoever finishes something named here.
    A night with the virtual camera (next block there): nothing serious; its four small faults are repaired in main (2026-12-29): camera 2's file against packets out of
    order (#1037), the stop at opening and leaving a flight (#1041), the busy video port (#1039), the end of the list in «Обладнання» (#1040, #1044).
    On the real drone too, except the busy port (not tried there); leaving a flight is not clearly faster (0.23–0.27 s).
-2. A new trial 2.1.54-rcN on the drone at home: done (rc6). 3. Two PCs, part 1: half done with rc7, see below. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
+2. A new trial 2.1.54-rcN on the drone at home: done (rc6). 3. Two PCs, part 1: half done with rc7 and rc9, see below. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
    taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
    8. Starlink on the ground. 9. New «Авто» (input: `video.md`, «Авто on a recorded Starlink flight»). 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
 
 Step 3, 2.1.54-rc7 on the second PC (2026-12-31; «TWO PCS, PART 1» in `testing.md`): joining the group, one camera on two PCs and one of them closing: good. Two faults:
 the station crashes while closing at the second restart of a join (5 of 7; the new one is already there), repaired in #1052 (rc8 = rc7 + it: 0 of 5); after «Пізніше» the home screen had no way to sign in (#1050).
-Left, all by the owner's hand, disarmed: the first sign-in on a clean PC, a flight on both PCs, the handover and back, the takeover after 10 s.
+Both confirmed repaired with rc9 (main 817faa95) the same day: 6 restarts of a join without a crash; the owner signed in on a clean PC by the new button.
+Left, by the owner's hand, disarmed: a flight on both PCs, the handover and back, the takeover after 10 s; a used and a free e-mail (#1051).
 
 Before any flight, all open:
 - a PC whose MEMORY runs out: repaired (`pc_memory`, `thread_start`), not proven on a real shortage; the one-minute test on a PC nobody uses is left

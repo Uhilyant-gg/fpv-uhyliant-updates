@@ -801,7 +801,7 @@ the group's server = the INSTALLED 2.1.53 on PC 1; the cloud as deployed (2.1.53
   (what Qt's abort gives). The new process was there each time (watched further in 2 of the 5: it goes on), so the pilot hardly sees it; the crash reports of the station do not show it, only Windows' own log.
   The process that crashes was told to restart 1–2 s after its window was there and lived 13–15 s. Cause: a running QThread destroyed at the end
   (`main.still_working` did not ask `MavlinkWorker` and `camera_audio`; which of the two it was here, nobody saw). rc8 = rc7 + the first commit of #1052, 2026-12-31 10:24–10:33, the same joins: 0 of 5,
-  10 restarts without a crash. Its second commit (the process ends by `TerminateProcess`: `os._exit` could hang while a sound output opens) was made after rc8: tested on the owner's PC, not in a built program. Not the crash of rc4 (#1014: python311.dll, 0xc0000005).
+  10 restarts without a crash. Its second commit (the process ends by `TerminateProcess`: `os._exit` could hang while a sound output opens) was made after rc8; in a built program with rc9, below. Not the crash of rc4 (#1014: python311.dll, 0xc0000005).
 - The camera's window open on both PCs, live data on both; PC 1's station (rc7, no account) closed: the same agent (its pid), the second PC goes on. Once. `collect.py` «two-pcs-rc7»: all good, 65–68 °C,
   camera processor 59 %, agent 1.5 %. No station for 15 min: the camera restarts by itself (`uhguard`), as designed.
 - Screen stops of 1 s and more on the second PC while joining: no report in the 3 joins that ran on after the restart; rc6 had two, 1.76 s (`group_runtime._start_join`) and 1.94 s (`connections_runtime._auto_setup`), both in a
@@ -814,6 +814,15 @@ the group's server = the INSTALLED 2.1.53 on PC 1; the cloud as deployed (2.1.53
   (the trial refuses these buttons by command, rightly); #1048 (no stop every 5 minutes) and #1049 (the other PC's look) in a flight; the repair #1014: with rc6 the decoder's check was quick
   (17 ms), so the slow way that crashed rc4 was not taken; a PC that is new to the group; PC 1's own station as a rc7 server.
 - To repeat: a station cannot be closed over SSH, so it is ended by force and the next start says «abnormal exit»: not a fault. A trial's welcome window is only there with empty data.
+
+TWO PCS, PART 1, 2.1.54-rc9 (2026-12-31, 10:50–11:40; rc9 = main 817faa95 (#1050, #1051, #1052 in it) + the firmware pin, run 52934780446, never merged). The same two PCs, server and camera; no flight, no ARM.
+- The full Windows suite of 817faa95 is green. The second PC: 2424 files the same. PC 1, clean data: Defender finds nothing, 13 windows open and close, closed at 0, 0.3, 1.2 and 2.5 s after its window: code 0 each time.
+- #1052 in a built program: 3 joins with the signed-in copy, 6 restarts, 0 crashes in Windows' log, the old process gone within 0.5 s.
+- #1050 on a PC: the owner signed in by «У мене вже є акаунт» on clean data. The station restarted by itself, 0 crashes; the group came with the account. «Сервер групи не відповідає» at first, because the server's station on PC 1
+  was not running; started again, and the camera was on the home screen within about a minute. Why PC 1's station had ended is not known: no crash in Windows' log, no report. The camera's window on the second PC: live data.
+- PC 1's installed 2.1.53 restarted by itself 13 s after its start and the old process stayed in memory (no window, about 1 GB, no ports): 2.1.53 has none of #1052. Whether it is the same hang nobody proved.
+- NOT CHECKED: a used e-mail and a free one in the built program (#1051, only tests); a flight on two PCs, the handover, back and the takeover on the drone (the trial refuses them by command; the owner's hand);
+  #1048 and #1049 in a flight; the slow way of #1014; a PC new to the group; PC 1's own station as a server with the new version.
 
 ASK THE NEXT DRONE CHECK, new since rc4 (the local network part: done, above; left is the camera through the tunnel):
 - #1020: a link stall over 5 s while recording
