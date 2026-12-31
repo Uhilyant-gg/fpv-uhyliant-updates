@@ -45,7 +45,7 @@ class Writer:
         self._file = threading.Lock()  # the container: this thread's, or the rescuer's when this one hangs
         self._shut = False
         self._ears = threading.Lock()  # the sound's encoder: two threads in it at once would take the program down
-        self._times = deque()  # the record's times of the pictures inside the encoder
+        self._times = deque()  # the pictures inside the encoder: their times on the record's clock and in the file
         options = owner._options
         self._first = first_us
         self._last = -own_encoder.US.denominator
@@ -93,7 +93,7 @@ class Writer:
         pts = max(at - self._first, self._last + self._step)
         self._last = pts
         out.pts, out.time_base = pts, own_encoder.US
-        self._times.append(at)
+        self._times.append((at, pts))
         self._put(self._context.encode(out))
         self.catch_up()
 
@@ -103,7 +103,12 @@ class Writer:
 
     def _put(self, packets):
         for packet in packets:
-            if self._owner.came_out(self._times.popleft()):  # no B-frames: they come out in order
+            at, pts = self._times.popleft()  # no B-frames: they come out in order
+            if self._owner.came_out(at):
+                if self._times:
+                    # Its true length, for when a fragment ends with it (the silence of a break closes them while the encoder
+                    # holds its newest pictures): FFmpeg would guess 1/60 s, and the next picture would stand off its time.
+                    packet.duration = round((self._times[0][1] - pts) * own_encoder.US / packet.time_base)
                 packet.stream = self._video
                 self._mux(packet)
 
