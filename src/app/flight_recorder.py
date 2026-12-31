@@ -457,9 +457,10 @@ def _unpacked(path):
 
 def read_lines(path):
     """Every JSON line of a recorder file; a file cut by a power loss, or with zeros or rubbish at its end, gives what was
-    flushed before that. Rubbish may also unpack into real lines said again: time that goes back, or the same line twice
-    (the writer leaves out a sample in which nothing changed), is not this flight any more."""
-    out, rest, before, at = [], b"", b"", 0.0
+    flushed before that. Rubbish may also unpack into real lines said again: no time, time that goes back, or a sample said
+    twice in one moment (the writer leaves out a sample in which nothing changed), is not this flight any more. A line or
+    two that rubbish makes up with a later time cannot be told from real ones."""
+    out, rest, said, at = [], b"", set(), 0.0  # said: the lines of the moment ``at``
     for data in _unpacked(path):
         *lines, rest = (rest + data).split(b"\n") if b"\n" in data else (rest + data,)
         for line in lines:
@@ -468,16 +469,18 @@ def read_lines(path):
                 entry = json.loads(line.decode("utf-8", errors="replace"))
             except ValueError:
                 return out  # rubbish
-            if not isinstance(entry, dict):
-                return out
+            if not isinstance(entry, dict) or (out and not isinstance(entry.get("t"), (int, float))):
+                return out  # only the header has no time
             if "ev" in entry:
-                if line == before:
+                if line in said:
                     continue
-            elif isinstance(entry.get("t"), (int, float)):
-                if line == before or entry["t"] < at:
+            elif out:
+                if line in said or entry["t"] < at:
                     return out
+                if entry["t"] > at:
+                    said.clear()
                 at = entry["t"]
-            before = line
+            said.add(line)
             out.append(entry)
     return out  # ``rest`` has no end of line: half of one
 

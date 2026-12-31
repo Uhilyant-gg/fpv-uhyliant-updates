@@ -418,7 +418,24 @@ def test_a_file_with_a_damaged_end_reads_up_to_it(tmp_path, end):
     assert [r["fps"] for r in fr.load(tmp_path / fr.FILE)[1]] == [30, 29, 28]
 
 
-def test_rubbish_that_unpacks_into_old_lines_adds_nothing_to_the_flight(tmp_path):
+@pytest.mark.parametrize(
+    "again",
+    [
+        [{"t": 0.3, "fps": 29}, {"t": 0.3, "ev": "x"}, {"t": 0.3, "fps": 28}],  # in turns
+        [{"fps": 28}],  # without a time
+        [{"t": 0.1, "fps": 30}],  # time goes back
+    ],
+)
+def test_lines_that_rubbish_says_again_end_the_flight(tmp_path, again):
+    head = {"format": fr.FORMAT}
+    flight = [{"t": 0.1, "full": 1, "fps": 30}, {"t": 0.3, "fps": 29}, {"t": 0.3, "ev": "x"}, {"t": 0.3, "fps": 28}]
+    text = "".join(json.dumps(line) + "\n" for line in [head, *flight, *(again * 300)])
+    (tmp_path / fr.FILE).write_bytes(gzip.compress(text.encode()))
+    _, rows, events = fr.load(tmp_path / fr.FILE)
+    assert [row["fps"] for row in rows] == [30, 29, 28] and len(events) == 1
+
+
+def test_rubbish_at_the_end_never_costs_a_real_line_and_adds_only_a_few(tmp_path):
     rec = fr.Recorder(tmp_path, flush_s=0.05)
     for number in range(400):
         rec.sample({"fps": number % 61, "n": number})
@@ -433,4 +450,5 @@ def test_rubbish_that_unpacks_into_old_lines_adds_nothing_to_the_flight(tmp_path
             path.write_bytes(data[:cut] + end)
             rows = fr.load(path)[1]
             assert rows[: len(plain)] == plain
-            assert len(rows) <= len(plain) + 1, "at most the line cut by the damage itself; it was +1434"
+            # The line cut by the damage, and seldom one or two that the rubbish makes up; it was +1434.
+            assert len(rows) <= len(plain) + 5
