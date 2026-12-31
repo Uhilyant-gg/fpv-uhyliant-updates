@@ -872,7 +872,8 @@ class CameraAgent(QObject):
         channels = self._channels_now()
         if armed is not True and channels is None:
             return True  # no radio now: no frame could go anyway, and its ARM switch is not seen
-        up = arm_block.arm_on(channels or [], self._switches_or_last(switches))
+        named = arm_block.main_entries(self._switches_or_last(switches))  # PREARM left up arms nothing
+        up = arm_block.arm_on(channels or [], named)
         if armed is True or up is False or (time.monotonic() >= self._arm_look and not (self._arm_ground and up)):
             self._arm_look, self._arm_ground = 0.0, False
             return False
@@ -1810,9 +1811,10 @@ class CameraAgent(QObject):
 
     def _arm_switch_on(self) -> bool:
         """The radio's ARM switch (the controller's own, fc_switches) is on now: switching the controls on would send it
-        (audit 2.1.26 A6: Betaflight / ArduPilot usually refuse to arm then, other firmwares may not). Not known = False."""
+        (audit 2.1.26 A6: Betaflight / ArduPilot usually refuse to arm then, other firmwares may not). Not known, or only
+        PREARM = False."""
         channels = self._channels_now()
-        return bool(channels) and arm_block.arm_on(channels, self._switch_map()) is True
+        return bool(channels) and arm_block.arm_on(channels, arm_block.main_entries(self._switch_map())) is True
 
     def _switch_map(self):
         """The controller's switches (fc_switches); while its data come without them, the ones it named last."""

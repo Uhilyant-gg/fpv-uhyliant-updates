@@ -103,6 +103,10 @@ MSP_ROWS = [
     ("air, list refused", REFUSED, True, [UP, LOW, LOW, LOW], [LOW, LOW, LOW, LOW], "канал 5"),
     ("air, list not here yet", NO_ANSWER, True, [UP, LOW, LOW, LOW], [LOW, LOW, LOW, LOW], "канал 5"),
     ("air, list not here yet, as the drone", NO_ANSWER, True, [UP, LOW, LOW, LOW], [UP, LOW, LOW, LOW], ""),
+    ("air, list not here yet, failsafe reads all low", NO_ANSWER, True, [LOW] * 4, [LOW] * 4, "після посадки"),
+    ("air, the same, ARM up", NO_ANSWER, True, [LOW] * 4, [UP, LOW, LOW, LOW], "після посадки"),
+    ("not known, list not here yet, all low", NO_ANSWER, None, [LOW] * 4, [LOW] * 4, "зачекайте"),
+    ("air, list refused, all low", REFUSED, True, [LOW] * 4, [LOW] * 4, ""),  # no name will ever come
     ("not known, ARM low", [ARM, ANGLE], None, [LOW, LOW, 1500, 1500], [LOW, LOW, LOW, LOW], "Зачекайте"),
 ]
 

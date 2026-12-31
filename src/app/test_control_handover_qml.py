@@ -125,10 +125,12 @@ import arm_block
 radio, drone = [1500] * 4 + [988] * 12, [1500] * 16
 raised = [1500] * 4 + [2012] * 12
 # In the air: a part of the list only, and the ARM switch to be left on.
-flying = dict(flying=[1500] * 4 + [1000] * 12, switches=None, armed=None, whole=False)
+flying = dict(flying=[1500] * 4 + [1000] * 11 + [2012], switches=None, armed=None, whole=False)
 air = arm_block.handover_why(raised, **flying)
 assert "лишіть увімкненим" in air and "ще раз" in air
-for longest in (air, arm_block.handover_why(radio, drone, None, False, whole=False)):
+unseen = arm_block.handover_why(raised, [1500] * 4 + [1000] * 12, None, None, whole=False)
+assert "після посадки" in unseen
+for longest in (air, unseen, arm_block.handover_why(radio, drone, None, False, whole=False)):
     agent.set(handoverHint=longest)
     pump(0.3)
     button, body = find("acceptOffer"), popup.property("contentItem")

@@ -510,19 +510,20 @@ def _low_since_armed(since, targets) -> bool:
     )
 
 
-def _unnamed_apart(mine, flying, switches, take, kept, since) -> str:
+def _unnamed_apart(mine, flying, switches, take, since) -> str:
     """Motors on or not known, a part of the list only: an AUX not named yet may be the ARM switch (off = the motors stop
     in the air) or a mode, so each must stand as the drone's ("" = they do). A channel without a value of the drone's
-    (beyond the read-back, or 0) was never given to it: nothing to compare. An ArduPilot (``kept``) with no ARM named and
-    none of them read up: ARM reads low, and unless its start was seen (``since``, None = motors not known on) that is the
-    case of ARM_NOT_SEEN: wait for the names. Never «switch ARM off» here."""
+    (beyond the read-back, or 0) was never given to it: nothing to compare. No ARM named and none of them read up: ARM
+    reads low (a failsafe's own value, or a start by the stick), and unless that start was seen (ArduPilot's ``since``, None =
+    motors not known on) that is the case of ARM_NOT_SEEN: wait for the names. They may never come (an ArduPilot too old for
+    RCn_OPTION), so the answer says what is left then. Never «switch ARM off» here."""
     named = {int(s.get("channel", -1)) for s in switches or [] if isinstance(s, dict)}
     aux = [ch for ch in range(4, min(len(mine), len(flying))) if ch not in named and flying[ch] >= REAL_US]
     again = "" if take else " Не встигли — хай пілот передасть дрон ще раз."
     wait = f"Станція ще читає з дрона, що вмикають ваші тумблери: зачекайте.{again}"
-    if kept and not arm_switches(switches) and all(flying[ch] < ARDU_ARM_US[0] for ch in aux):
+    if not arm_switches(switches) and all(flying[ch] < ARDU_ARM_US[0] for ch in aux):
         if not aux or not _low_since_armed(since, [(ch, [ARDU_ARM_US]) for ch in aux]):
-            return wait
+            return f"{wait} Якщо напис не зникає, дрон можна буде взяти після посадки."
     apart = _switches_apart(mine, flying, [(ch, "AUX") for ch in aux])
     if not apart:
         return ""
@@ -629,7 +630,7 @@ def handover_why(
     if apart:
         return f"Тумблери стоять не так, як у дрона: {apart}. Перемикайте, доки цей напис не зникне."
     if not whole:
-        unnamed = _unnamed_apart(mine, flying, switches, take, kept, since if armed is True else None)
+        unnamed = _unnamed_apart(mine, flying, switches, take, since if armed is True else None)
         if unnamed:
             return unnamed
     if (held or not take) and throttle < len(mine) and drone_throttle < len(flying):
