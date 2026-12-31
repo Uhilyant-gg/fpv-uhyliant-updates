@@ -103,7 +103,7 @@ def build(rt):
     # The group's WireGuard hub on this PC (wireguard_hub): the group's only network (ZeroTier removed 2026-12-08);
     # cameras with our own firmware fly over the internet through it. A member station joins the server PC's hub.
     import group_server as _group_server
-    from wireguard_hub import WireGuardHub
+    from wireguard_hub import WireGuardHub, in_tunnel
 
     wireguard_hub = WireGuardHub(
         peers_path=ACCOUNT_DATA / 'wireguard-peers.json',
@@ -201,6 +201,7 @@ def build(rt):
 
     # A changed tunnel address re-creates the Windows tunnel (seconds without any link): never while a drone is flown.
     wireguard_hub.flying = lambda: bool(armed_or_unknown_in_flight()) or bool(rt.account.inFlight)
+    wireguard_hub.over_tunnel = lambda: in_tunnel(connections.control_host(d.activeId) if d.activeId else '')
     wireguard_hub.others_fly = group.others_fly  # … by any PC of this group: their link goes over this hub
 
     from camera_touch import CameraTouch

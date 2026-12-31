@@ -45,8 +45,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   A station started by hand with another LOCALAPPDATA is marked like a trial. Over a trial's hub, or one closed to its Windows account,
   the installed station too sets up only after a press (`kept`); over an older released one's by itself, as before. A station that
   flies over the hub writes `request\flying-<hash of its data folder>` every heartbeat (fresh for 15 s): a setup from any other station
-  of the PC waits for its landing, and so does the list and the router's port of a station in another Windows account (same mark, other
-  book). A station whose hub was taken shows it within about 3 s, does not close the port and does not talk to its cameras at their
+  of the PC waits for its landing. A flight over the tunnel (not over the LAN) also holds the lists of a station in another Windows
+  account (same mark, other book), said in `message`; who flew first over the hub is never held, and a list held only for the other
+  station goes as soon as that one landed. A station whose hub was taken shows it within about 3 s, does not close the port and does not talk to its cameras at their
   tunnel addresses (10.47/16, 10.64/12: maybe another's drone). KNOWN LIMITS: 2.1.54 and older write no sign (the text says to land
   first); a flight opened while Windows already asks «Так» for another station's setup is cut (the scripts would have to change).
 - «ПОЗИЦІЯ» AND «ПОЛОЖЕННЯ АНТЕНИ» (owner 2.1.31; NOT released): header = starlink_dish.position_state (coordinates and

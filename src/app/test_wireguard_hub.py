@@ -1988,6 +1988,43 @@ def test_two_accounts_of_the_pc_never_touch_the_tunnel_the_other_one_flies_over(
     assert len(pc.tunnel.requests) == len(sent) + 2
 
 
+def test_who_flew_first_over_the_hub_is_never_held_by_another_account(pc):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    flying(first)
+    first.heartbeat()
+    second.flying = lambda: True
+    second.heartbeat()  # opened later, over the hub too
+    assert first.camera_config("cam-2", key(2)), "a drone that moved, a relay: its lists go"
+    assert not second.camera_config("cam-3", key(3), ["203.0.113.5:51847"])
+    told = []
+    second.changed.connect(lambda: told.append(second.message))
+    second.heartbeat()
+    second.heartbeat()
+    assert second.state == "ready" and told == [wh.HELD_TEXT]
+    first.flying = lambda: False
+    first.heartbeat()
+    second.directTick()  # still flying itself, but it waited only for the other one
+    second.heartbeat()
+    assert key(3) in pc.tunnel.requests[-1] and told[1:] == [""]
+
+
+def test_a_flight_over_the_local_network_holds_a_setup_but_no_list(pc):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    second.flying, second.over_tunnel = lambda: True, lambda: wh.in_tunnel("192.168.1.20")
+    second.heartbeat()
+    flying(first)  # opened after it
+    first.heartbeat()
+    assert first.camera_config("cam-2", key(2)) and first._setup_must_wait()
+    second.over_tunnel = lambda: None  # the camera went silent: as it was
+    second.heartbeat()
+    assert first.camera_config("cam-4", key(4))
+    second.over_tunnel = lambda: wh.in_tunnel("10.47.1.0")  # it went over to the tunnel, later than the first
+    second.heartbeat()
+    assert first.camera_config("cam-5", key(5)) and not second.camera_config("cam-3", key(3), ["203.0.113.5:51847"])
+
+
 def test_a_station_that_crashed_in_a_flight_does_not_wait_for_its_own_sign(pc):
     first = pc.station()
     first.install()

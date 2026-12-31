@@ -837,6 +837,10 @@ SETUP_RESULTS = {
     19: ("ready", KEY_NEW_TEXT),
     None: ("failed", "Не вдалося налаштувати WireGuard. Спробуйте ще раз."),
 }
+HELD_TEXT = (
+    "Через WireGuard цього ПК зараз летить інша станція (інший користувач Windows), тому зміни цієї станції чекають"
+    " її посадки. Нові дрони поки не підключаться до мережі групи."
+)
 UNSEEN_TEXT = (
     "Windows завершила налаштування WireGuard, але станція не бачить його на цьому ПК. Спробуйте ще раз. Не допоможе —"
     " повідомте розробника."
@@ -856,6 +860,15 @@ def is_trial() -> bool:
     import version
 
     return bool(version.DEV_STATION) or "-rc" in version.VERSION or bool(trial_mark())
+
+
+def in_tunnel(host) -> bool | None:
+    """Is the drone at this address reached over the hub? None without an address."""
+    try:
+        address = ipaddress.ip_address(str(host or "").split("%", 1)[0])
+    except ValueError:
+        return None
+    return address in NETWORK or address in DIRECT_NET
 
 
 def trial_mark(base=None, env=None) -> str:
@@ -985,35 +998,42 @@ class WindowsHub:
         version = self.version()
         return TRIAL_MARK in version and not self._mine(version) and not self._set_up_by_older()
 
-    def say_flying(self, flying):
-        """For the PC's other stations: a drone is flown over this hub from here now (said again every second)."""
+    def say_flying(self, flying, since=0.0, tunnel=True):
+        """For the PC's other stations: a drone is flown from here now (said again every second); ``tunnel``: over this
+        hub, ``since`` then."""
         try:
             if flying:
-                self._sign.write_bytes(b"")
-                os.utime(self._sign)
+                tmp = self._request / (self._sign.name.replace(FLIGHT_SIGN, "sign-") + ".tmp")
+                tmp.write_text(f"{since:.3f} {'tunnel' if tunnel else 'other'}", encoding="ascii")
+                os.replace(tmp, self._sign)
             else:
                 self._sign.unlink(missing_ok=True)
         except OSError:
             pass  # held for a moment, or a setup is clearing the folder: the next second says it again
 
-    def flown_by_another(self) -> bool:
-        """Another running station of this PC flies over this hub now."""
-        found = False
+    def flights(self) -> list[tuple[float, bool]]:
+        """The PC's other running stations that fly now: (since when, over this hub?)."""
+        found = []
         try:
             signs = list(self._request.glob(FLIGHT_SIGN + "*"))
         except OSError:
-            return False
+            return []
         for sign in signs:
             if sign == self._sign:
                 continue
             try:
                 age = abs(time.time() - sign.stat().st_mtime)
-                if age < FLIGHT_FRESH_S:
-                    found = True
-                elif age > FLIGHT_OLD_S:
+                if age > FLIGHT_OLD_S:
                     sign.unlink(missing_ok=True)
+                if age >= FLIGHT_FRESH_S:
+                    continue
             except OSError:
                 continue
+            try:
+                since, way = sign.read_text(encoding="ascii").split()
+                found.append((float(since), way == "tunnel"))
+            except (OSError, ValueError):
+                found.append((0.0, True))  # there and fresh, only not readable now: taken as a flight over the hub
         return found
 
     def wireguard_present(self) -> bool:
@@ -1328,6 +1348,10 @@ class WireGuardHub(QObject):
         # Set by the station: who else of this PC's group flies over this hub ("" nobody, "?" not known yet).
         self.others_fly = lambda: ""
         self._pause = time.sleep
+        # Set by the station: is that flight over the tunnel? None = not known now.
+        self.over_tunnel = lambda: None
+        self._flight_since, self._over_tunnel = None, True  # since when it is flown over this hub (_say_flying)
+        self._held_for_other = self._told_held = False  # a list waits for the landing of another station of this PC
         self._held = False  # such a list waits for the landing
         self._own_at, self._was_own = -1e18, None  # when this station's hub was seen last (_watch_owner)
         self._sign_up = self._sign_busy = False  # «flying» said to the PC's other stations (_say_flying)
@@ -1439,6 +1463,8 @@ class WireGuardHub(QObject):
             ):  # the press beside it is a yes: never without whose hub it is
                 return f"{self._message} {kept_text('Налаштувати WireGuard')}"
             return self._message
+        if self.state == "ready" and self._held_for_other:
+            return HELD_TEXT
         if self.state == "ready" and (self._key_note or self._net_note):
             return self._key_note or self._net_note
         return {
@@ -1631,7 +1657,15 @@ class WireGuardHub(QObject):
         return bool(self.flying()) or bool(self.others_fly()) or self._flown_by_another()
 
     def _flown_by_another(self) -> bool:
-        return bool(getattr(self._backend, "flown_by_another", lambda: False)())
+        return bool(getattr(self._backend, "flights", list)())
+
+    def _must_yield(self) -> bool:
+        """Another station of this PC flies over this hub and this one does not, or began later: no list goes now. Who
+        flew first is never held back by who came after."""
+        own = self._flight_since
+        return any(
+            tunnel and (own is None or since < own) for since, tunnel in getattr(self._backend, "flights", list)()
+        )
 
     def _say_flying(self):
         """Every heartbeat of a flight over this PC's hub: the sign for the other stations of this PC; taken off after it.
@@ -1639,14 +1673,23 @@ class WireGuardHub(QObject):
         say = getattr(self._backend, "say_flying", None)
         if say is None or self._sign_busy:
             return
-        flown = (bool(self.flying()) or self.others_fly() not in ("", "?")) and self._backend.installed()
-        if not flown and not self._sign_up:
-            return
+        member = self.others_fly() not in ("", "?")
+        flown = (member or bool(self.flying())) and self._backend.installed()
+        if not flown:
+            self._flight_since, self._over_tunnel = None, True
+            if not self._sign_up:
+                return
+        else:
+            way = True if member else self.over_tunnel()
+            self._over_tunnel = self._over_tunnel if way is None else bool(way)
+            if self._over_tunnel and self._flight_since is None:
+                self._flight_since = time.time()
+        since, tunnel = self._flight_since or 0.0, self._over_tunnel
         self._sign_up, self._sign_busy = flown, True
 
         def work():
             try:
-                say(flown)
+                say(flown, since, tunnel)
             finally:
                 self._sign_busy = False
 
@@ -1685,14 +1728,16 @@ class WireGuardHub(QObject):
     def _send(self, text) -> tuple[bool, str]:
         """Every list goes to the tunnel through here (the caller holds the lock). A list is whole, so while another
         station of this PC flies over this hub (one in another Windows account) none is sent: its drone is not in ours.
-        One that would change the tunnel's
-        own addresses makes Windows build the tunnel anew, seconds without any link: never while a drone is flown, by
-        this PC or by another one of the group over this hub;
-        it is sent after the landing (directTick)."""
+        One that would change the tunnel's own addresses makes Windows build the tunnel anew, seconds without any link:
+        never while a drone is flown, by this PC or by another one of the group over this hub. Both go later
+        (directTick): the first when that station has landed, the second when nobody flies."""
         if not self._backend.installed():
             return False, "not set up"  # none, or another station's hub: its list is not ours
         now = getattr(self._backend, "mark", lambda: "")()
-        if self._flown_by_another() or (now and request_mark(text) != now and self._in_use()):
+        if self._must_yield():
+            self._held_for_other = True
+            return False, "in flight"
+        if now and request_mark(text) != now and self._in_use():
             self._held = True
             return False, "in flight"
         return self._backend.apply(text)
@@ -1777,6 +1822,9 @@ class WireGuardHub(QObject):
         """Every heartbeat: another station set the hub up for itself (or gave it back) — nothing else would say so."""
         if self._backend is None or self._state == "installing":
             return
+        if self._held_for_other != self._told_held:
+            self._told_held = self._held_for_other
+            self.changed.emit()
         own = self._backend.installed()
         if own:
             self._own_at = self._clock()
@@ -1862,7 +1910,8 @@ class WireGuardHub(QObject):
             self.changed.emit()
         if self._direct_busy or self._backend is None or self._state == "installing":
             return
-        again = self._held and not self._in_use()  # a list that waited for the landing
+        # A list that waited: for a landing, or only for another station of this PC.
+        again = (self._held and not self._in_use()) or (self._held_for_other and not self._must_yield())
         if not again and not self._direct.due():
             return
         if not self._backend.installed():
@@ -1872,7 +1921,7 @@ class WireGuardHub(QObject):
         def work():
             try:
                 if again:
-                    self._held = False
+                    self._held = self._held_for_other = False
                     self._apply()
                 if self._direct.due():
                     moved = self._direct.tick()
