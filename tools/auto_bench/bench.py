@@ -2,7 +2,7 @@
 
 Runs on Linux (WSL): needs gcc and nothing else; no camera, no station, no network.
 
-    python3 tools/auto_bench/bench.py                    the table (REPORT_UA.md is made of it), about 20 s
+    python3 tools/auto_bench/bench.py                    the table, about a minute (--short: the one in REPORT_UA.md)
     python3 tools/auto_bench/bench.py --only steps lte --seeds 3
     python3 tools/auto_bench/bench.py --set idr=0        another model of the encoder (sim.c lists the keys)
     python3 tools/auto_bench/bench.py --agent ../uhagent.c    today's «Авто» of another version
@@ -164,8 +164,8 @@ def main(argv=None) -> int:
     p.add_argument(
         "--first",
         type=int,
-        default=4000,
-        help="the first seed; those under 4000 were used to set the new one's numbers",
+        default=6000,
+        help="the first seed; those under 4000 set the new one's numbers, those from 5000 were seen before its last change",
     )
     p.add_argument("--set", nargs="*", default=[], metavar="key=value")
     p.add_argument("--agent", type=Path, default=AGENT)
