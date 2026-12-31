@@ -3879,8 +3879,16 @@ class CameraAgent(QObject):
     def _may_ask(self) -> bool:
         """The agent takes the read-only questions from the pilot; a reader hears the answers. Once the pilot is silent
         nobody asks, and a Betaflight / INAV says nothing by itself: the arm state would be gone in 3 s, the channels in
-        8 s, and «Забрати керування» (10 s) could never be allowed. An older agent drops a reader's questions."""
-        return not self._reader or max(self._pilot_silence(), self._pilot_steer_age() or 0.0) >= READER_ASK_S
+        8 s, and «Забрати керування» (20 s) could never be allowed. An older agent drops a reader's questions.
+        A pilot that never steered through the camera may only sit on its home screen, where nobody asks: with the flight
+        open here it is asked too, else the drone is never known as disarmed and this flight never gets it (the agent
+        drops these while that pilot asks by itself)."""
+        if not self._reader:
+            return True
+        steer_age = self._pilot_steer_age()
+        if steer_age is None and self._flown():
+            return True
+        return max(self._pilot_silence(), steer_age or 0.0) >= READER_ASK_S
 
     def fc_ask(self, command) -> bool:
         """One MSP read question to the flight controller through the agent."""
@@ -4054,8 +4062,10 @@ class CameraAgent(QObject):
         return owner_of(secret) if secret else "0"
 
     def own_id(self) -> str:
-        """``_me`` for the video's push (camera_outgoing.guard)."""
-        return self._me()
+        """``_me`` for the video's push (camera_outgoing.guard), "" while this station has no secret yet: asked from a
+        worker thread, so it is never made here."""
+        secret = self._resume_secret(create=False)
+        return owner_of(secret) if secret else ""
 
     def _node(self) -> str:
         """This station's place in its group ('' = none): the name the camera takes a station away by."""
@@ -4266,7 +4276,9 @@ class CameraAgent(QObject):
 
     def _become_reader(self, pilot):
         offered = bool(self._offer and self._offer["id"] == pilot["id"])
-        home = not offered and not self._enabled and not self._flown()  # nobody flew here: no alarm, no report
+        # Nobody flew here: no alarm, no report. Left with the drone maybe in the air is not that.
+        in_air = self._left == self._device or (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is True
+        home = not offered and not self._enabled and not self._flown() and not in_air
         self._offer = None
         self._joined_epoch = self._epoch or self._wall()  # this key's numbers count from its own start
         self._joined_mono = self._epoch_mono if self._epoch else self._mono()

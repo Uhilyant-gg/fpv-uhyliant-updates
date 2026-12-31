@@ -653,10 +653,7 @@ ApplicationWindow {
     }
     // The station restarts by itself (main.watch_restart): never without a word why.
     function sayRestart(text) {
-        w.dvrNoticeWarn = true;
-        dvrNoticeTimer.interval = 10000;
-        dvrNotice.text = text;
-        dvrNoticeTimer.restart();
+        restartNotice.say(text);
     }
     // «Мало місця для запису» (owner 2026-12-10): said once at «Почати політ», only when the recording disk is really
     // short of space (dvr_runtime.lowSpace: under about half an hour left); never an OSD warning in flight.
@@ -2103,5 +2100,13 @@ ApplicationWindow {
     }
     BackupFailurePopup {
         id: backupFailurePopup
+    }
+    // Over every page: the station restarts from its home screen as well.
+    RestartNotice {
+        id: restartNotice
+        z: 1000
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottomMargin: 24
     }
 }

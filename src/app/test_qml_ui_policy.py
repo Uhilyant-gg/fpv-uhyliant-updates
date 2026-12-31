@@ -113,6 +113,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "StarlinkPopup.qml",
                 "UpdatePopup.qml",
                 "BackupFailurePopup.qml",
+                "RestartNotice.qml",
                 "MarkPainter.qml",
                 "OsdLogo.qml",
                 "RecordComposite.qml",

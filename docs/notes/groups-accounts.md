@@ -113,11 +113,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   And a station that restarted wrote its own address into the camera and took the picture of the flying one (37 s). Now: type 9 «my
   flight is open» (`_open_say`, with the status requests); the agent gives the drone only when the pilot's station is on its home
   screen, the controls are off and the drone is disarmed (`pilot_home`; no controller at all counts too), first one wins; the
-  controls then come by `_auto` as in any flight. The video: before a push the station reads «pilot=» in /tmp/uhagent.armed
-  (`camera_outgoing.guard`, code 6 = «foreign»), and the agent puts the pilot's address back within 1–2 s when an older station
+  controls then come by `_auto` as in any flight. A pilot closed straight from its flight screen counts as gone home after 20 s of silence,
+  only with a drone KNOWN disarmed. A Betaflight / INAV only answers questions and a pilot at home asks none: the station whose flight
+  is open asks itself (`_may_ask`), or the drone is never known as disarmed. The video: before a push the station reads «pilot=» in /tmp/uhagent.armed
+  (`camera_outgoing.guard`, code 6 = «foreign»; asked again every 5 s for 40 s, then every minute), and the agent puts the pilot's address back within 1–2 s when an older station
   moved it (`follow_kept`). LIMITS: arm state not known with a controller there (CRSF only) = no opening over a pilot at home, today's
   rules; «Адреса станції» (port 0) is not put back by the agent; an agent before 2.1.54 knows none of it.
-  A restart that the group or the cloud asks for says why on the screen 4 s before (`main.RESTART_WHY`).
+  A restart that the group or the cloud asks for says why on the screen, any page, 4 s before (`main.RESTART_WHY`, `RestartNotice.qml`).
   Thermal and sound do not reach a reader either (the notice says all three). The camera-features questions over SSH every
   10 s came from the same «loss» (link_doctor → camera_features.ask_lost) and stop with it. NOT repaired, another cause:
   camera_zone / camera_pip / camera_picture / camera_refresh ask by their own timers whoever flies, and the agent answers a

@@ -3833,15 +3833,17 @@ static int pilot_left(int64_t now) {
 
 /* Nobody flies: the last the pilot's station said is that it sits on its home screen (it asks for the video's pause: no
  * flight open, no camera ⚙, not left with the drone maybe in the air; closed since or not), the controls are off and
- * the drone is known disarmed, or this camera has no flight controller at all. The station that opens its flight then
+ * the drone is known disarmed, or this camera has no flight controller at all. A station closed straight from its flight
+ * screen never said so: wholly silent for takeover_ms counts too, but only with a drone KNOWN disarmed. The station that opens its flight then
  * is the pilot (owner 2026-12-31): the first one wins, the pause it goes by ends in pilot_to. */
 static int pilot_home(int64_t now) {
     pthread_mutex_lock(&vp_lock);
     int home = !slots[pilot].used || vp_st_want;
     pthread_mutex_unlock(&vp_lock);
-    if (!home || control) return 0;
+    if (control) return 0;
     int armed = armed_now(now);
-    return armed == 0 || (armed < 0 && !port[0] && !rc_path[0]);
+    if (armed == 0) return home || now - slots[pilot].heard_ms >= takeover_ms;
+    return home && armed < 0 && !port[0] && !rc_path[0];
 }
 
 /* A reader's read-only questions are taken: the pilot, who asks them for everybody, fell silent or stopped steering (a

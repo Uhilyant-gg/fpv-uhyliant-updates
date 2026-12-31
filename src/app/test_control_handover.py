@@ -319,6 +319,87 @@ def test_the_real_agent_keeps_a_drone_that_may_be_armed_whoever_opens(tmp_path, 
         agent.close()
 
 
+@pytest.mark.parametrize("armed", (False, True))
+@pytest.mark.parametrize("closed", (False, True))
+def test_the_real_agent_gives_a_disarmed_drone_to_who_opened_and_asked(tmp_path, agent_binary, armed, closed):
+    """A real MSP controller answers questions only. The pilot's station sits at home, or was closed straight from its
+    flight screen (it never said «home screen»: its whole silence counts)."""
+    import termios
+    import threading
+
+    from test_camera_agent import open_pty
+
+    master, slave, path = open_pty(termios.B115200)
+    agent = Real(tmp_path, agent_binary, switchable=True, takeover_ms=3000)
+    stop = threading.Event()
+
+    def controller():
+        while not stop.is_set():
+            if not select.select([master], [], [], 0.05)[0]:
+                continue
+            if b"$M<\x00\x65" in os.read(
+                master, 512
+            ):  # MSP_STATUS: cycle, i2c, sensors, mode flags (bit 0 = ARM), profile
+                body = bytes([11, 101]) + bytes(6) + bytes([int(armed), 0, 0, 0]) + bytes(1)
+                total = 0
+                for c in body:
+                    total ^= c
+                os.write(master, b"$M>" + body + bytes([total]))
+
+    thread = threading.Thread(target=controller, daemon=True)
+    try:
+        agent.close()
+        conf = (tmp_path / "conf").read_text(encoding="utf-8").replace(f"port={tmp_path / 'uart'}", f"port={path}")
+        (tmp_path / "conf").write_text(conf, encoding="utf-8")
+        agent.proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+        wait_listening(agent.addr[1], agent.proc)
+        thread.start()
+        time.sleep(0.3)
+        agent.add_reader()
+        reader = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+        def flight(seconds, asks):
+            """The reader's flight is open for so long, with or without its questions: who is the pilot then."""
+            end = time.monotonic() + seconds
+            while time.monotonic() < end:
+                if not closed:
+                    at_home(agent, PILOT_KEY)
+                reader.sendto(ca.build_status_request(agent.next(READER_KEY), 0, READER_KEY, fc_data=True), agent.addr)
+                if asks:
+                    reader.sendto(ca.build_msp_ask(agent.next(READER_KEY), [101], READER_KEY), agent.addr)
+                time.sleep(0.1)
+                reader.sendto(ca.build_claim(agent.next(READER_KEY), ca.OPEN_KIND, READER_KEY), agent.addr)
+                time.sleep(0.1)
+            return agent.status(READER_KEY)["slots"]["pilot"]["id"]
+
+        agent.status(PILOT_KEY)
+        if closed:
+            assert flight(1.0, True) == PILOT_ID, "just silent: not yet"
+            time.sleep(3.3)  # the «disarmed» read in that second is old now (3 s)
+        assert flight(4.0, False) == PILOT_ID, "nobody asks: the drone may be armed"
+        assert flight(4.0, True) == (PILOT_ID if armed else READER_ID)
+    finally:
+        stop.set()
+        if thread.is_alive():
+            thread.join(2)
+        agent.close()
+        os.close(master)
+        os.close(slave)
+
+
+def test_the_real_agent_keeps_a_silent_pilot_with_no_controller_wired(tmp_path, agent_binary):
+    """No flight controller at the camera: such a drone may be flying with a radio of its own while its pilot's station is
+    cut off for a while. Opening a flight does not take it, only a person's own press does."""
+    agent = no_controller(tmp_path, agent_binary, switchable=True, takeover_ms=1000)
+    try:
+        agent.add_reader()
+        at_home(agent, PILOT_KEY, home=False)
+        time.sleep(1.5)
+        assert opened(agent, READER_KEY) == PILOT_ID
+    finally:
+        agent.close()
+
+
 def test_the_real_agent_gives_no_drone_to_a_station_without_a_radio(tmp_path, agent_binary):
     agent = Real(tmp_path, agent_binary, takeover_ms=1000)
     try:
@@ -764,6 +845,8 @@ class FakeAgent:
         self.changes = 0
         self.home = False  # the pilot's station sits on its home screen (its status request asks for the video's pause)
         self.armed = False
+        self.arm_read = None  # when set: a controller that only answers questions, and when it was asked last
+        self.asked = clock()  # the pilot's last question
         self.radio = {}  # id -> a reader's last channels, never applied
         self.started = clock()
         self.heard = None  # /tmp/uhagent.heard: any station's last status request
@@ -789,7 +872,8 @@ class FakeAgent:
         elif kind == ca.ACCEPT_KIND and self.offer and self.offer[0] == who and now < self.offer[1]:
             self._to(who)
         elif kind == ca.OPEN_KIND and who != self.pilot:
-            if self.home and not self.armed:
+            known = self.arm_read is None or now - self.arm_read <= 3
+            if self.home and known and not self.armed:
                 self._to(who)
                 self.steered = False
         elif kind == ca.TAKE_KIND and who != self.pilot and now - self.radio.get(who, -9) <= 1:
@@ -801,6 +885,11 @@ class FakeAgent:
             self.frames[who] = self.frames.get(who, 0) + 1
         elif kind == 1:
             self.radio[who] = now
+        elif kind == 4:
+            idle = now - self.steer >= 3.3 and (self.steered or now - self.asked >= 3.3)
+            if who == self.pilot or now - self.slots[self.pilot]["heard"] >= 3.3 or idle:
+                self.asked = now if who == self.pilot else self.asked
+                self.arm_read = None if self.arm_read is None else now
         elif kind == 2:
             self.heard = now
             if who == self.pilot:
@@ -1030,7 +1119,10 @@ def test_a_reader_station_only_looks_and_says_who_steers(tmp_path):
     b._status["fc"] = {"configured": True}
     b._status_at = time.monotonic()
     assert b.fc_ready(b.reader_link("cam")), "taken from the pilot's agent"
-    # … but asks the flight controller nothing itself: only the pilot's questions are written there.
+    # … but asks the flight controller nothing itself while the pilot steers: only the pilot's questions are written there.
+    a._send_frame()
+    b._ask_status()
+    b._read_answers()
     assert not b.fc_ask(110) and not [d for d in link_b.sent if d[3] == 4]
     b.fc_stop()
 
@@ -1187,6 +1279,50 @@ def test_who_opens_the_flight_is_the_pilot(tmp_path):
     turn(a)
     assert a.controlRole == "reader" and a.reports.written == [] and a.message == ""
     assert a.roleNote == "Політ із цим дроном відкрила станція «ПК Б» (Пілот Б)."
+
+
+def test_who_opens_the_flight_asks_the_flight_controller_itself(tmp_path):
+    """A Betaflight / INAV only answers questions and a pilot that sat at home asks none (review of 1070): the drone was
+    never known as disarmed, and the opened flight never got it."""
+    world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    home(a)
+    world.agent.steered = False  # only looked at, never steered
+    world.agent.arm_read = -1e9
+    b._telemetry.telemetry = {}
+    b.fc_start(lambda data: None)
+    b._devices.activeId = ""
+    assert b._pilot_steer_age() is None and not b._may_ask(), "at its own home screen it asks nothing"
+    b._devices.activeId = "cam"
+    world.now += 4
+    for _ in range(3):
+        turn(a)
+        b._open_at = -1e9
+        turn(b)
+        b.fc_ask(101)
+    assert world.agent.pilot == b._me() and b.controlRole == "pilot"
+
+
+@pytest.mark.parametrize("armed", (True, None))
+def test_a_drone_left_in_the_air_and_taken_is_told_and_reported(tmp_path, armed):
+    world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    a._send_frame()
+    a._telemetry.telemetry = {"armed": armed}
+    if armed is None:
+        a._arm_word = ("", None, 0.0)  # its data are gone and «disarmed» was not its last word
+    home(a)
+    assert not a.enabled and a._left == a._device, "«Вийти» in the air"
+    world.agent._to(b._me())
+    turn(a)
+    assert a.controlRole == "reader" and a.message.startswith("Керування забрала")
+    assert [w[2]["control"]["why"] for w in a.reports.written] == ["takeover-out"]
+
+
+def test_the_id_for_the_videos_push_never_makes_a_secret(tmp_path):
+    a, *_ = station(tmp_path, World(), "ПК А", b"a" * 32, 0x11)
+    assert a.own_id() == ca.owner_of(b"a" * 32) == a._me()
+    a._secret = None
+    a._vault.delete(ca.RESUME_SECRET)
+    assert a.own_id() == "" and a._vault.get(ca.RESUME_SECRET) is None, "asked from a worker thread"
 
 
 def test_a_station_on_its_home_screen_never_opens(tmp_path):
