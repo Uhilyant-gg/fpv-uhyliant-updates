@@ -142,6 +142,7 @@ class MavlinkWorker(QThread):
         self._data = {}
         self._seen = {}
         self._field_seen = {}
+        self._rc_at = None  # when RC_CHANNELS last came: not in GROUP_FIELDS, the channels never go stale by themselves
         self._home = None
         self._position = None
         self._last_heartbeat = 0.0
@@ -163,12 +164,14 @@ class MavlinkWorker(QThread):
         self._vehicle = None
         self._vehicle_since = 0.0
         self._switch_params = {}
+        self._rc_at = None
         for field in (
             "fcSwitches",
             "fcSwitchesKnown",
             "armingRudder",
             "rudderArm",
             "fcYawChannel",
+            "rcChannels",
             *BATTERY_PARAMS.values(),
         ):
             self._data.pop(field, None)
@@ -238,7 +241,7 @@ class MavlinkWorker(QThread):
         out["fcFailsafe"] = fc_failsafe.mavlink_failsafe(self._data.get("autopilotType"), self._switch_params)
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")
-        out["rcChannelsAt"] = self._field_seen.get("rcChannels")
+        out["rcChannelsAt"] = self._rc_at
         out["connected"] = connected
         out["heartbeat"] = connected
         out["ages"] = ages
@@ -463,6 +466,7 @@ class MavlinkWorker(QThread):
         elif kind == "RC_CHANNELS":
             rssi = int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None
             other = rssi is None and self._data.get("rssiSource") == "RADIO_STATUS"  # the telemetry radio's one stays
+            self._rc_at = time.monotonic()
             self._emit(
                 "radio",
                 **({} if other else {"rssi": rssi, "rssiSource": "RC_CHANNELS"}),

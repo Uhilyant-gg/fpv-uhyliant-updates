@@ -1068,32 +1068,59 @@ def test_an_ardupilot_whose_switches_are_not_read_yet_says_wait(tmp_path):
         assert words in b._ready_to_steer()
 
 
-def test_a_drone_that_names_nothing_and_reads_nothing_back_is_taken_with_every_switch_low(tmp_path):
-    """Only «disarmed» is known (a PX4 with no receiver; tools/virtual_camera/e2e.py plays it): «wait» would be for ever."""
-    _world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+def test_an_ardupilots_own_messages_say_the_motors_may_have_just_changed(tmp_path):
+    """From MAVLink's bytes to «Прийняти»: its heartbeat is 1 s apart, its channels come faster. The switch moved, the next
+    heartbeat not here yet: taking the drone could arm one that has just disarmed, or stop the motors in the air."""
+    from types import SimpleNamespace as N
+    from unittest.mock import patch
+
+    from mavlink_runtime import MavlinkWorker
+
+    _world, _a, (b, *_) = pilot_and_reader(tmp_path)
+
+    def look(said, arms, mine, now):
+        """``said``: (when, armed) of the last heartbeat; ``arms``: (when, ARM's channel) of each RC_CHANNELS."""
+        worker = MavlinkWorker("udpin:127.0.0.1:0", 115200)
+
+        def feed(at, kind, **fields):
+            message = N(get_type=lambda: kind, get_srcSystem=lambda: 1, get_srcComponent=lambda: 1, **fields)
+            with (
+                patch.object(worker, "_account", return_value=True),
+                patch("mavlink_runtime.time.monotonic", return_value=at),
+            ):
+                worker._handle(message)
+
+        for n in range(1, 17):
+            feed(99, "PARAM_VALUE", param_id=f"RC{n}_OPTION", param_value=153 if n == 5 else 0)
+        feed(99, "PARAM_VALUE", param_id="FLTMODE_CH", param_value=6)
+        at, armed = said
+        base = 128 if armed else 0
+        feed(at, "HEARTBEAT", base_mode=base, custom_mode=0, type=2, autopilot=3, system_status=3, mavlink_version=3)
+        for at, arm in arms:
+            channels = [1500, 1500, 1000, 1500, arm, 1000, 1000, 1000] + [0] * 10
+            feed(at, "RC_CHANNELS", rssi=255, chancount=8, **{f"chan{i}_raw": v for i, v in enumerate(channels, 1)})
+        with patch("mavlink_runtime.time.monotonic", return_value=now):
+            b._telemetry.telemetry = {**worker._snapshot(), "provider": "MAVLink"}
+        assert b._telemetry.telemetry["fcSwitchesKnown"] is True and b._telemetry.telemetry["armed"] is armed
+        b._actions.channels = [1500, 1500, 1000, 1500, mine, 1000, 1000, 1000]
+        b._arm_apart_at = None
+        return b._ready_to_steer()
+
+    assert "Зачекайте" in look((100, True), [(100.1, 2000), (100.4, 1000)], 2000, 100.5), "landed: B's ARM is up"
+    assert "Зачекайте" in look((100, False), [(100.1, 1000), (100.6, 2000)], 1000, 100.7), "the pilot arms"
+    assert look((100, False), [(100.1, 1000), (102.8, 2000)], 1000, 102.9) != "", "its heartbeats got lost"
+    assert look((100, True), [(100.1, 2000)], 2000, 100.5) == ""
+    assert look((100, False), [(100.1, 1000)], 1000, 100.5) == ""
+    assert "вимкніть його" in look((100, False), [(100.1, 1000)], 2000, 100.5)
+
+
+def test_a_drone_that_names_nothing_and_reads_nothing_back_is_refused_and_told_so(tmp_path):
+    """Any switch may be its ARM, at either end: never blind, and no promise that waiting helps."""
+    _world, _a, (b, *_) = pilot_and_reader(tmp_path)
     b._telemetry.telemetry = {"armed": False}
-    b._actions.channels = [1500, 1500, 1000, 1500, 1000, 1900, 1000, 1500]
-    a.offerTo(ca.owner_of(b"b" * 32))
-    b._ask_status()
-    b._read_answers()
-    assert "каналів: 6, 8." in b.handoverHint
-    b.acceptOffer()
-    b._read_answers()
-    assert b.controlRole == "reader", "a raised switch may be ARM"
-    b._actions.channels = [1500, 1500, 1000, 1500, 1000, 1000, 1000, 1000]
-    for still_read in (
-        {"fcSwitchesKnown": False},  # ArduPilot, Betaflight: its switches come yet
-        {"provider": "MSP", "fcSwitchesKnown": True},  # refused to name them, its channels come yet
-    ):
-        b._telemetry.telemetry = {"armed": False, **still_read}
-        assert "Зачекайте" in b._ready_to_steer()
-    for state in (None, True):
-        b._telemetry.telemetry = {"armed": state}
-        assert "наосліп" in b._ready_to_steer(), "in the air or not known: never without the channels"
-    b._telemetry.telemetry = {"armed": False}
-    b.acceptOffer()
-    b._read_answers()
-    assert b.controlRole == "pilot"
+    for arm in (988, 2012):
+        b._actions.channels = [1500, 1500, 988, 1500, arm, 988]
+        assert "на землі не можна" in b._ready_to_steer()
 
 
 def test_a_drone_that_may_have_disarmed_this_moment_is_not_the_air(tmp_path):

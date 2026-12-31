@@ -4203,8 +4203,6 @@ class CameraAgent(QObject):
         learned = getattr(self._actions, "throttleChannel", None)
         throttle = learned() if callable(learned) else None
         throttle = arm_block.THROTTLE if throttle is None else throttle
-        # A Betaflight / INAV always reads its channels back: none yet = still being read, its ARM may be on when low.
-        unread = telemetry.get("provider") == "MSP" and not telemetry.get("rcChannels")
         return arm_block.handover_why(
             channels,
             telemetry.get("rcChannels"),
@@ -4213,8 +4211,7 @@ class CameraAgent(QObject):
             take=kind == TAKE_KIND,
             throttle=throttle,
             drone_throttle=arm_block.drone_throttle(telemetry.get("provider"), throttle),
-            whole=telemetry.get("fcSwitchesKnown") is not False
-            and not (unread and telemetry.get("fcSwitches") is None),
+            whole=telemetry.get("fcSwitchesKnown") is not False,
         )
 
     def _match_look(self):

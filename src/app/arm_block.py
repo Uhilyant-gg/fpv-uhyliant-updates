@@ -405,15 +405,14 @@ def _unnamed_arm(mine, flying, switches, whole, take) -> str:
     aux = [ch for ch in range(4, len(mine)) if ch not in named]
     if switches is not None:
         aux = [ch for ch in aux if mine[ch] >= ARDU_ARM_US[0]]
-    if flying is None and not whole:
-        return aux and "Немає даних польотника про канали дрона. Зачекайте даних." or ""
+    if flying is None and aux and whole:
+        # Never named: any AUX may be ARM, on at either end of its travel, and a radio sends the unused ones too (1500).
+        return (
+            "Дрон не каже, який тумблер вмикає мотори (ARM), і не показує своїх каналів. Зачекайте кілька секунд; "
+            "якщо напис не зникне, передати цей дрон на землі не можна."
+        )
     if flying is None:
-        # Never named and never read back (a PX4 with no receiver): waiting would last for ever. Only a raised switch can
-        # be an ARM that is on; with all of them low the drone may be taken.
-        up = ", ".join(str(ch + 1) for ch in aux if mine[ch] >= ARDU_ARM_US[0])
-        if not up:
-            return ""
-        return f"Дрон не каже, який тумблер вмикає мотори (ARM). Вимкніть на вашому пульті тумблери каналів: {up}."
+        return aux and "Немає даних польотника про канали дрона. Зачекайте даних." or ""
     apart = _switches_apart(mine, flying, [(ch, "AUX") for ch in aux])
     if not apart:
         if not whole and any(ch >= len(flying) and mine[ch] >= ARDU_ARM_US[0] for ch in aux):
