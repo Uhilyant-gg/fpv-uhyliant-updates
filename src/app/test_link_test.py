@@ -91,3 +91,4 @@ def test_an_outage_is_told_though_its_packets_are_no_loss():
     assert result["level"] == "warning" and result["cause"] == "зв’язок уривався"
     assert any("уривався" in line for line in result["lines"])
     assert run([good])["level"] == "ok"
+    assert run([{**good, "cutPackets": 1}])["level"] == "ok", "one packet after a pause of the video is no outage"

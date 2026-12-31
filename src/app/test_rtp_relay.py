@@ -862,6 +862,17 @@ def test_packets_straying_through_for_long_are_loss():
     assert min(loss for loss, _ in seconds[14:]) > 95
 
 
+@pytest.mark.parametrize("on, off", [(0.09, 0.5), (0.05, 0.55), (0.005, 0.6)])
+def test_a_link_that_collapses_into_short_bursts_is_loss_at_once(on, off):
+    """Second review 2026-12-31: every burst was a stray, so the loss read 0 % for 10 s and «Авто» stepped down so much later."""
+    sent = [n if n < 1000 or (n * 0.005 - 5.0) % (on + off) < on else None for n in range(200 * 15)]
+    everything = RtpStats()
+    everything._outages.back_from = lambda arrival: False
+    told, all_loss = (_seconds(stats, sent, step=0.005) for stats in (RtpStats(), everything))
+    assert told[7:] == all_loss[7:], "two seconds, then nothing is forgiven"
+    assert min(loss for loss, _ in told[7:]) > 65
+
+
 def test_a_hole_shorter_than_an_outage_is_loss():
     sent = [None if 200 <= n < 240 else n for n in range(400)]
     assert _seconds(RtpStats(), sent)[2] == (40.0, 0)
