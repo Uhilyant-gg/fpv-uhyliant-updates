@@ -805,10 +805,11 @@ TRIAL_MARK = "-trial-"
 FLIGHT_SIGN = "flying-"
 FLIGHT_FRESH_S = 15
 FLIGHT_OLD_S = 3600  # … and its file is cleared away
+HUB_GONE_S = 3  # not this station's hub for so long = another one took it
 
 SERVER_SETUP_TEXT = (
-    "На ПК сервера групи WireGuard ще не налаштовано: там з’явився запит Windows — його треба один раз погодити"
-    " («Так»). Далі дрони цієї станції літатимуть через інтернет самі."
+    "На ПК сервера групи WireGuard ще не налаштовано. Якщо там є запит Windows, погодьте його («Так»), якщо немає —"
+    " натисніть там «Налаштувати WireGuard». Далі дрони цієї станції літатимуть через інтернет самі."
 )
 
 KEY_UNSURE_TEXT = (
@@ -920,7 +921,12 @@ class WindowsHub:
         self._request, self._answers = base / "request", base / "state"
         self._run, self._sleep, self._clock = run, sleep, clock
         self._key = ""
-        self._sign = self._request / (FLIGHT_SIGN + os.urandom(8).hex())  # this very running station's
+        # By the data folder: one running station has it (SingleInstance), and one that crashed in a flight and was
+        # started again never waits for its own sign.
+        from app_paths import BASE
+
+        own = os.path.normcase(os.path.abspath(BASE)).encode("utf-8", "surrogatepass")
+        self._sign = self._request / (FLIGHT_SIGN + hashlib.sha256(own).hexdigest()[:16])
 
     def installed(self) -> bool:
         try:
@@ -963,10 +969,19 @@ class WindowsHub:
             return False
         except OSError:
             return True  # there, and not ours to read
+        if self._own_mark and version.endswith(self._own_mark):
+            return False  # this trial's own, only from an older version of it
         return bool(version) and not self._mine(version)
 
-    def of_a_trial(self) -> bool:
-        """The hub here is a trial station's, and this station is not that one."""
+    def needs_a_yes(self) -> bool:
+        """For a released station: the hub here is a trial station's, or another Windows account's that this one may not
+        look at (so whether it is flown is not known either)."""
+        try:
+            os.listdir(self._request)
+        except PermissionError:
+            return True
+        except OSError:
+            pass
         version = self.version()
         return TRIAL_MARK in version and not self._mine(version) and not self._set_up_by_older()
 
@@ -1314,6 +1329,7 @@ class WireGuardHub(QObject):
         self.others_fly = lambda: ""
         self._pause = time.sleep
         self._held = False  # such a list waits for the landing
+        self._own_at, self._was_own = -1e18, None  # when this station's hub was seen last (_watch_owner)
         self._sign_up = self._sign_busy = False  # «flying» said to the PC's other stations (_say_flying)
         self._sign_worker = gui_offload.Worker("wireguard-flight")
         self._waited = ""  # what a setup that was put off for a flight said: true until the landing
@@ -1418,6 +1434,10 @@ class WireGuardHub(QObject):
     @Property(str, notify=changed)
     def message(self):
         if self._message:
+            if (
+                self._state != "installing" and self._kept()
+            ):  # the press beside it is a yes: never without whose hub it is
+                return f"{self._message} {kept_text('Налаштувати WireGuard')}"
             return self._message
         if self.state == "ready" and (self._key_note or self._net_note):
             return self._key_note or self._net_note
@@ -1630,8 +1650,11 @@ class WireGuardHub(QObject):
             finally:
                 self._sign_busy = False
 
+        def gave_up():
+            self._sign_busy = False  # a write that hangs: the next one goes from a new thread
+
         if self._run_async:
-            self._sign_worker.submit(work)
+            self._sign_worker.submit(work, gave_up)
         else:
             work()
 
@@ -1660,14 +1683,16 @@ class WireGuardHub(QObject):
         return ""
 
     def _send(self, text) -> tuple[bool, str]:
-        """Every list goes to the tunnel through here (the caller holds the lock). One that would change the tunnel's
+        """Every list goes to the tunnel through here (the caller holds the lock). A list is whole, so while another
+        station of this PC flies over this hub (one in another Windows account) none is sent: its drone is not in ours.
+        One that would change the tunnel's
         own addresses makes Windows build the tunnel anew, seconds without any link: never while a drone is flown, by
         this PC or by another one of the group over this hub;
         it is sent after the landing (directTick)."""
         if not self._backend.installed():
             return False, "not set up"  # none, or another station's hub: its list is not ours
         now = getattr(self._backend, "mark", lambda: "")()
-        if now and request_mark(text) != now and self._in_use():
+        if self._flown_by_another() or (now and request_mark(text) != now and self._in_use()):
             self._held = True
             return False, "in flight"
         return self._backend.apply(text)
@@ -1742,7 +1767,23 @@ class WireGuardHub(QObject):
         """Where the camera is talked to over WireGuard now. "" while the tunnel here is another station's: the same
         address there may be another drone, one that is flown."""
         host = self.direct_of(camera_id) if self.way_of(camera_id) == "direct" else self.address_of(camera_id)
-        return "" if host and self._kept() else host
+        return "" if host and self._lost_hub() and self._kept() else host
+
+    def _lost_hub(self) -> bool:
+        """Not only for a moment (a file held by an antivirus): a flown camera's address never blinks."""
+        return self._clock() - self._own_at >= HUB_GONE_S
+
+    def _watch_owner(self):
+        """Every heartbeat: another station set the hub up for itself (or gave it back) — nothing else would say so."""
+        if self._backend is None or self._state == "installing":
+            return
+        own = self._backend.installed()
+        if own:
+            self._own_at = self._clock()
+        if own != self._was_own and (own or self._lost_hub()):
+            told, self._was_own = self._was_own is not None, own
+            if told:
+                self.changed.emit()
 
     def own_address_for(self, camera_id) -> str:
         """This station's own address on the same network: where that camera sends its video."""
@@ -1997,13 +2038,14 @@ class WireGuardHub(QObject):
         return False
 
     def _kept(self) -> bool:
-        """The hub here belongs to another station, and this one is a trial or the hub is a trial's: never set up anew
+        """The hub here belongs to another station, and this one is a trial or the hub is a trial's (or closed to this
+        Windows account): never set up anew
         without the person's own yes (it takes the network and the drones from that station; coordinator, 2026-12-28).
         Not between released versions: there the newer one goes on from the older one by itself."""
         backend = self._backend
         if self._trial:
             return bool(getattr(backend, "of_another_station", lambda: False)())
-        return bool(getattr(backend, "of_a_trial", lambda: False)())
+        return bool(getattr(backend, "needs_a_yes", lambda: False)())
 
     def agree(self, shown):
         """«Спробувати ще» pressed under the text ``shown``: a yes only when that text said whose hub it is. It is for
@@ -2462,7 +2504,7 @@ class WireGuardHub(QObject):
         self._mapped = None
         if not mapped or opener is None:
             return False
-        if getattr(self._backend, "of_another_station", lambda: False)():
+        if getattr(self._backend, "of_another_station", lambda: False)() or self._flown_by_another():
             return False  # one hub, one port: the other station's drones come through it (it runs out by itself)
         try:
             outside = int(mapped.get("externalPort") or PORT)
@@ -2862,6 +2904,7 @@ class WireGuardHub(QObject):
         """One small packet to each camera through the tunnel: the hub's cameras at their hub addresses (the hub only:
         a member's are on the group server PC's hub, which sends them) and, on every station, its own direct cameras
         at their direct addresses. Nothing answers it; uhwg counts the bytes received from each station."""
+        self._watch_owner()
         self._say_flying()
         targets = []
         if not self._member() and self.ready():
