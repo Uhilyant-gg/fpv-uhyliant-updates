@@ -1067,6 +1067,32 @@ def test_an_ardupilot_whose_switches_are_not_read_yet_says_wait(tmp_path):
         assert words in b._ready_to_steer()
 
 
+def test_a_drone_that_may_have_disarmed_this_moment_is_not_the_air(tmp_path):
+    """A landed and switched ARM off; B's ARM is up, as the hint told it in the air: taking the drone now would arm it."""
+    _world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    a.offerTo(ca.owner_of(b"b" * 32))
+    b._actions.channels = [1500, 1500, 1000, 1500, 1900, 1500]
+
+    def look(armed, arm, said, read):
+        b._telemetry.telemetry = {
+            "armed": armed,
+            "rcChannels": [1500, 1500, 1500, 1000, arm, 1500],
+            "fcSwitches": ARM5 + [MODE6],
+            "provider": "MSP",
+            "armedAt": said,
+            "rcChannelsAt": read,
+        }
+        b._ask_status()
+        b._read_answers()
+        return b.handoverHint
+
+    assert look(True, 1900, 100.0, 100.2) == ""
+    assert "Зачекайте" in look(True, 1000, 100.0, 100.4)
+    assert "вимкніть його" in look(False, 1000, 100.5, 100.4), "it did disarm"
+    assert look(True, 1900, 101.0, 101.2) == "" and "Зачекайте" in look(True, 1000, 101.0, 101.4)
+    assert look(True, 1000, 101.5, 101.4) == "", "still armed after it: the failsafe's own low value"
+
+
 def test_a_reader_asks_the_flight_controller_itself_once_the_pilot_is_silent(tmp_path):
     """Nobody else asks a Betaflight / INAV then: with no arm state and no channels nobody could ever take the drone."""
     world, (_a, _sa, link_a), (b, _sb, link_b) = pilot_and_reader(tmp_path)

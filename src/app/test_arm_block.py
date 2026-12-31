@@ -233,6 +233,24 @@ def test_a_drone_that_may_fly_is_never_told_to_switch_arm_off():
             assert "Зачекайте" in ab.handover_why(mine, flying, ANGLE6, None, take), "not known: wait"
 
 
+def test_a_prearm_switch_let_go_in_flight_is_not_the_arm_switch():
+    prearm = {"channel": 5, "name": "PREARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]]}
+    second = {**prearm, "name": "ARM"}
+    flying = [1500, 1500, 1000, 1500, 1900, 1000]
+    for switches in (ARM5 + [prearm], ARM5 + [second]):
+        for armed in (True, None):
+            assert ab.handover_why(flying, flying, switches, armed) == "", "as the drone flies on: one of them on"
+            assert "увімкніть ARM" in ab.handover_why(flying[:4] + [1000, 1000], flying, switches, armed)
+    failsafe = flying[:4] + [1000, 1000]
+    held = flying[:4] + [1000, 1900]
+    assert "увімкніть ARM" in ab.handover_why(held, failsafe, ARM5 + [prearm], True), "PREARM alone keeps no motors on"
+    assert ab.handover_why(flying, failsafe, ARM5 + [prearm], True) == ""
+    prearm_read = flying[:4] + [1000, 1900]
+    why = ab.handover_why(flying, prearm_read, ARM5 + [prearm], True)
+    assert why == "", "the drone's PREARM alone is on: never «switch ARM off»"
+    assert "вимкніть" in ab.handover_why(held, failsafe, ARM5 + [prearm], False), "on the ground neither may be on"
+
+
 def test_every_wrong_switch_is_named_at_once():
     """An offer lives 15 s: no time to learn of the switches one by one."""
     modes = [{"channel": c, "name": f"M{c}", "kind": "mode", "block": True} for c in (5, 6, 7, 8, 9)]

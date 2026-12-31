@@ -48,6 +48,16 @@ def arm_switches(switches) -> list[tuple[int, list[tuple[int, int]]]]:
     return out
 
 
+def main_entries(switches) -> list[dict]:
+    """The controller's switches without one that is only PREARM (Betaflight, INAV): that one is let go in flight."""
+
+    def only_prearm(item):
+        names = str(item.get("name") or "").split(", ")
+        return "PREARM" in names and not any(n.startswith("ARM") for n in names)
+
+    return [s for s in switches or [] if isinstance(s, dict) and not only_prearm(s)]
+
+
 def _in(value, ranges) -> bool:
     return any(lo <= value < hi for lo, hi in ranges)
 
@@ -359,6 +369,10 @@ def drone_throttle(protocol, mine) -> int:
 
 
 MATCH_US = 100  # «the same»: within ~10 % of the 1000…2000 µs travel
+ARM_IS_OFF = (
+    "Тумблер ARM (канал {}) на вашому пульті вимкнено, а мотори увімкнені: увімкніть ARM, інакше дрон вимкне мотори в "
+    "повітрі."
+)
 NAMED_AT_ONCE = 3  # switches named in one hint (the window is small)
 # «Disarmed» older than the channels by more than this is not the ground any more: the drone may have taken off since
 # (Betaflight / INAV are asked every 0.5 s, ArduPilot says it once a second).
@@ -428,25 +442,31 @@ def handover_why(mine, flying, switches, armed, take=False, throttle=THROTTLE, d
     if flying is None and maybe_flying:
         return "Немає даних польотника про канали дрона: передавати керування наосліп небезпечно. Зачекайте даних."
     arms = [(ch, r) for ch, r in arm_switches(switches) if ch < len(mine)]
+    main = [(ch, r) for ch, r in arm_switches(main_entries(switches)) if ch < len(mine)]
+    if maybe_flying and main and not any(ch < len(flying) and _in(flying[ch], r) for ch, r in main):
+        # The motors may run and the read-back shows no ARM switch on: a controller in its failsafe may show its own low
+        # value. Never «switch ARM off» here: that would stop them in the air.
+        if armed is None:
+            return "Немає даних польотника: не видно, чи увімкнені мотори. Зачекайте даних."
+        if not any(_in(mine[ch], r) for ch, r in main):
+            return ARM_IS_OFF.format(main[0][0] + 1)
+        arms = []
     for ch, ranges in arms:
         on = _in(mine[ch], ranges)
         if armed is False:
             should = (
                 False  # whatever is read back: after a lost link Betaflight keeps the last pilot's ARM switch there
             )
-        elif armed:
-            should = True  # whatever is read back: in its failsafe a controller may show ARM low with the motors on
-        elif flying is not None and ch < len(flying) and _in(flying[ch], ranges):
-            should = True
-        else:  # the arm state not known and ARM not seen on: never «switch ARM off» to a drone that may fly
-            return "Немає даних польотника: не видно, чи увімкнені мотори. Зачекайте даних."
+        elif ch < len(flying):
+            should = _in(flying[ch], ranges)
+        else:
+            continue  # beyond what the controller reads back; its ARM switch that is on was seen above
+        if on and not should and armed is not False:
+            return f"Тумблер на каналі {ch + 1} на вашому пульті увімкнено, а у дрона ні: вимкніть його."
         if on and not should:
             return f"Тумблер ARM (канал {ch + 1}) на вашому пульті увімкнено, а мотори вимкнені: вимкніть його."
         if should and not on:
-            return (
-                f"Тумблер ARM (канал {ch + 1}) на вашому пульті вимкнено, а мотори увімкнені: увімкніть ARM, інакше дрон "
-                "вимкне мотори в повітрі."
-            )
+            return ARM_IS_OFF.format(ch + 1)
     if not maybe_flying:
         return "" if switches is not None and whole else _unnamed_arm(mine, flying, switches, whole, take)
     aux = [(ch, "AUX") for ch in range(4, min(len(mine), len(flying)))]
