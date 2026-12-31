@@ -260,6 +260,35 @@ def test_a_reader_joins_the_pilots_agent_that_replaced_the_boot_agent(tmp_path):
     assert b.controlRole == "reader" and b.video_elsewhere("cam") and b.reader_watch()["silentS"] < 1
 
 
+def test_a_short_break_does_not_lose_the_boot_agent(tmp_path):
+    """Third review: its key was tried once only, so a camera that answers looked dead until the wait was over."""
+    _world, _a, (b, _shell, _link) = pilot_and_reader(tmp_path)
+    boot_answers(b)
+    b._status_at = b._started_at = time.monotonic() - ca.READER_LOOK_S - 1
+    b._read_session = lambda device, host: setattr(b, "_adopt_read", device)  # no session file on the camera
+    look(b)
+    look(b)
+    look(b)
+    assert b._session and b._adopt_boot is not None, "the boot key is tried again"
+
+
+def test_the_pilot_waits_for_no_other_station(tmp_path):
+    _world, _a, (b, _shell, _link) = pilot_and_reader(tmp_path)
+    b._reader_left = ("cam", time.monotonic())
+    b._control_on()
+    b._control_off_live()
+    b._enabled, b._reader, b._session, b._boot_agent = False, False, True, True
+    b._status_at = b._started_at = time.monotonic() - 60
+    assert not b._former_reader_silent("cam", ca.READER_LOOK_S)
+
+
+def test_a_late_answer_about_the_camera_left_behind_is_not_kept(tmp_path):
+    _world, _a, (b, _shell, _link) = pilot_and_reader(tmp_path)
+    b._devices.activeId = b._home = "other"
+    b._finish("session", ("cam", "10.0.0.2", None))
+    assert b._quiet is None
+
+
 def test_another_camera_opened_forgets_the_silence_of_the_first(tmp_path):
     _world, _a, (b, _shell, _link) = pilot_and_reader(tmp_path)
     b._quiet = ("cam", time.monotonic() - 600, True)

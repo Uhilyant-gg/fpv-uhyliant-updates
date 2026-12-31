@@ -1920,6 +1920,7 @@ class CameraAgent(QObject):
         self._arm_guard()
         self._note_guard()
         self._enabled = True
+        self._reader_left = None  # the pilot itself: no other station is waited for on this camera any more
         self._live = live
         with self._ctl_lock:
             self._judge.reset()  # a new route or a new switch-on: the verdict is earned again
@@ -2481,6 +2482,7 @@ class CameraAgent(QObject):
                 self._reader_left = None
             return False
         self._adopt_read = ""  # the camera's session file is read again: the pilot's new agent is joined
+        self._boot_tried = ""  # and its own boot agent asked again: after a short break it may be the one that answers
         self._next_try = time.monotonic() + READER_LOOK_S
         return True
 
@@ -2656,6 +2658,8 @@ class CameraAgent(QObject):
                 # so a flight begun right after the restart had no agent (no full frame on request, first picture at
                 # 4–5 s, the preset not applied): now tried again in a few seconds until the camera answers.
                 wait = RETRY_UNREACHABLE_S if status == "unreachable" else RETRY_FAILED_S
+                if status == "failed" and self._quiet and self._quiet[0] == self._device:
+                    self._quiet = None  # the camera is there, only its agent does not start: judged by its video again
                 if status == "unreachable":
                     self._boot_tried = ""  # still booting: its own agent is looked for with the boot key again
                 self._next_try = time.monotonic() + wait
@@ -2711,7 +2715,7 @@ class CameraAgent(QObject):
         elif kind == "session":
             device, host, out = result
             record = session_record(out, self._wall(), self._resume_secret(create=False))
-            if out is None and not (self._quiet and self._quiet[0] == device):
+            if out is None and device == self._wanted() and not (self._quiet and self._quiet[0] == device):
                 self._quiet = (device, time.monotonic(), False)
             elif out is not None and self._quiet and self._quiet[0] == device and not self._quiet[2]:
                 self._quiet = None  # it answers again; an agent that fell silent ends its silence itself (_status_at)
