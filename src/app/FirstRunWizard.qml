@@ -6,7 +6,8 @@ import QtQuick.Layouts
 // Account (first start, or "＋ Додати акаунт"): welcome (first start only), e-mail, password and call sign, then the
 // letter's code (owner 2026-12-21, plan step 2: one account, in the cloud by itself), done. With no internet the
 // account is made here and the station goes on: the cloud and its code come later by themselves (a quiet note).
-// «У мене вже є акаунт»: e-mail and password, everything comes from the cloud. No server here: the first account
+// «У мене вже є акаунт» (welcome, and beside the form of a station with no account: owner 2026-12-31, the first window
+// was closed and there was nowhere to sign in): e-mail and password, everything comes from the cloud. No server here: the first account
 // works locally with the data the station already had; servers are added in "Сервери".
 // Server ("＋ Додати сервер"): kind (locally / own group server / join), the group's name (with the station's check
 // that this PC can be reached from the internet: the group's network is WireGuard, this PC its hub) or the
@@ -23,9 +24,12 @@ Popup {
  property string newPassword: ""
  readonly property bool server: flow === "server" && choice !== "local"
  readonly property bool cloudKnown: typeof cloudAccount !== "undefined" && cloudAccount !== null && cloudAccount.available
+ // Signing in brings an account only to a station that has none (cloudAccount.signIn).
+ readonly property bool canSignIn: cloudKnown && account.personId === ""
+ property string signInFrom: "welcome"
  // The cloud is at work: «Далі» waits.
  readonly property bool cloudHolds: cloudKnown && cloudAccount.busy
- readonly property var pages: flow === "cloud" ? ["welcome", "signin"] : flow === "account"
+ readonly property var pages: flow === "cloud" ? [signInFrom, "signin"] : flow === "account"
    ? (addMode ? ["account", "done"] : (cloudKnown ? ["welcome", "account", "code", "done"] : ["welcome", "account", "done"]))
    : (!server ? ["kind", "done"] : ["kind", "details", "network", "done"])
  readonly property var titles: ({welcome: "Вітання", account: "Акаунт", kind: "Сервер", details: "Дані", network: "Запуск", done: "Готово", signin: "Вхід", code: "Пошта"})
@@ -79,6 +83,7 @@ Popup {
   else if (page === "network") { if (!groupBusy) page = "done" }
   else finish()
  }
+ function signIn() { error = ""; clearPasswords(); signInFrom = page; flow = "cloud"; page = "signin" }
  function finish() {
   close()
   if (flow === "account" && addMode) {
@@ -91,7 +96,7 @@ Popup {
  }
  function back() {
   error = ""
-  if (flow === "cloud") { flow = "account"; page = "welcome"; return }
+  if (flow === "cloud") { flow = "account"; page = signInFrom; return }
   var i = pages.indexOf(page)
   if (i > 0) page = pages[i - 1]
  }
@@ -151,7 +156,7 @@ Popup {
     visible: root.cloudKnown
     text: "У мене вже є акаунт"
     Layout.preferredHeight: theme.target
-    onClicked: { root.error = ""; root.flow = "cloud"; root.page = "signin" }
+    onClicked: root.signIn()
    }
   }
 
@@ -168,7 +173,18 @@ Popup {
    objectName: "wizardAccount"
    visible: root.page === "account"
    spacing: 10
-   PlainText { text: root.addMode ? "Новий акаунт" : "Ваш акаунт"; color: theme.text; font.pixelSize: 22; font.bold: true }
+   RowLayout {
+    Layout.fillWidth: true
+    PlainText { text: root.addMode ? "Новий акаунт" : "Ваш акаунт"; color: theme.text; font.pixelSize: 22; font.bold: true }
+    Item { Layout.fillWidth: true }
+    Button {
+     objectName: "wizardSignInInstead"
+     visible: root.canSignIn
+     text: "У мене вже є акаунт"
+     Layout.preferredHeight: theme.target
+     onClicked: root.signIn()
+    }
+   }
    GridLayout {
     columns: 2; columnSpacing: 12; rowSpacing: 8
     Layout.fillWidth: true

@@ -792,6 +792,28 @@ box of three flights, a question to the window for its stops, the counters of th
   setting that differs is where the video goes. Still 15 fps on «Авто 1» at about 0.31 Mbit/s.
 - NOT CHECKED: #1039 on a real camera (it needs the camera removed from the station and added again); the PC on a cable; anything through the tunnel; the sensor's wire (hidden).
 
+TWO PCS, PART 1, 2.1.54-rc7 (2026-12-31, 09:46–10:16; rc7 = main d5c4336e + the firmware pin, run 52924461897, never merged). The second PC (slow, Windows 11) with rc7, over SSH;
+the group's server = the INSTALLED 2.1.53 on PC 1; the cloud as deployed (2.1.53's Worker); E3822A, Uhiles 2.1.54-rc2, home Wi-Fi. No flight, no radio, no ARM. No fault in the controls seen, but they were not tried.
+- The same 2424 files on both PCs, Defender on. Joining the group with a COPY of data signed in on 2026-12-28: 7 of 7 came to the second restart, no password, nothing pressed.
+  The group's camera on the home screen was looked at in 2 of them and was there; four were ended by force just after the restart, one was not looked at. The PC had its tunnel address already, so the FIRST getting of an address was seen only with rc6 the same morning (26 s after the server's station was started).
+  Server's station off for the first 35 s: the second PC waits and joins by itself (once; the words «Чекаємо на її ПК-сервер» were seen with rc6 only).
+- FAULT, not repaired: the station crashes while it closes at the SECOND of the two restarts of a join: 5 of 7 (the first restart 0 of 7). Qt6Core.dll 6.8.3, 0xc0000409, offset 0x267a8, data 7
+  (what Qt's abort gives). The new process was there each time (watched further in 2 of the 5: it goes on), so the pilot hardly sees it; the crash reports of the station do not show it, only Windows' own log.
+  The process that crashes was told to restart 1–2 s after its window was there and lived 13–15 s. Cause not known; a guess, not proven: a running QThread destroyed at the end
+  (`main.still_working` does not ask `MavlinkWorker` and `camera_audio`). Not the crash of rc4 (#1014: python311.dll, 0xc0000005).
+- The camera's window open on both PCs, live data on both; PC 1's station (rc7, no account) closed: the same agent (its pid), the second PC goes on. Once. `collect.py` «two-pcs-rc7»: all good, 65–68 °C,
+  camera processor 59 %, agent 1.5 %. No station for 15 min: the camera restarts by itself (`uhguard`), as designed.
+- Screen stops of 1 s and more on the second PC while joining: no report in the 3 joins that ran on after the restart; rc6 had two, 1.76 s (`group_runtime._start_join`) and 1.94 s (`connections_runtime._auto_setup`), both in a
+  thread's start. Shorter ones were not looked at.
+- FAULT, repaired in #1050 after rc7 was built, not seen on a PC yet: after «Пізніше», Esc or a click beside the welcome window nothing on the home screen leads to «У мене вже є акаунт»: the list of accounts has only
+  «＋ Додати акаунт», which makes a NEW one (`FirstRunWizard.qml`, `addMode`). Starting the station again brings the window back. The owner met it.
+- On the virtual camera, from the SOURCE of the same main (e2e step 12п, CI run 52922967159, green), not on the drone: a second station only reads; the handover within a tick, the controls never stop;
+  no taking while the pilot talks; after 10 s of silence the first one takes them back; the same agent all along.
+- NOT CHECKED: the clean first sign-in on a PC without an account (nobody typed the password); a flight on two PCs, the reader's data, the handover, back, and the takeover on the drone
+  (the trial refuses these buttons by command, rightly); #1048 (no stop every 5 minutes) and #1049 (the other PC's look) in a flight; the repair #1014: with rc6 the decoder's check was quick
+  (17 ms), so the slow way that crashed rc4 was not taken; a PC that is new to the group; PC 1's own station as a rc7 server.
+- To repeat: a station cannot be closed over SSH, so it is ended by force and the next start says «abnormal exit»: not a fault. A trial's welcome window is only there with empty data.
+
 ASK THE NEXT DRONE CHECK, new since rc4 (the local network part: done, above; left is the camera through the tunnel):
 - #1020: a link stall over 5 s while recording
   (simulated: those pictures of camera 2 are squeezed into a flash, worse than before; confirmed = repair in 2.1.55). Leftovers: `video-recording.md`.
@@ -828,4 +850,4 @@ CURRENT SENSOR OF E3822A (flight records of 2026-12-22…28, read 2026-12-28): t
 ARMING FLAG 25: searched 2026-12-28, no public trace of the build «SyneVyr» or of a flag put before ARM_SWITCH. Only the controller can name it: `status` in
 Betaflight's CLI prints the names from the firmware itself. By the owner on USB, no battery; leaving the CLI restarts the controller; nothing is saved.
 
-STILL NOT CHECKED: A (after a camera update) only at the next update of the camera; a PC whose memory runs out; two PCs; Starlink and any remote link.
+STILL NOT CHECKED: A (after a camera update) only at the next update of the camera; a PC whose memory runs out; what is left of two PCs (above); Starlink and any remote link.
