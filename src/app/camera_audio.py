@@ -32,6 +32,7 @@ import struct
 import sysconfig
 import threading
 import time
+import weakref
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QThread, QTimer, Signal, Slot
@@ -411,6 +412,7 @@ class ThreadedSink(QObject):
         self._close.connect(self._worker.close)
         self._worker.failed.connect(on_failed)  # back in the interface thread
         self._thread.start()
+        _SPEAKERS.add(self)
         self._open.emit(float(volume))
 
     def write(self, pcm):
@@ -436,6 +438,12 @@ class ThreadedSink(QObject):
 
 
 _CLOSING: set = set()  # ThreadedSinks whose thread is still finishing (never destroyed while it runs)
+_SPEAKERS: weakref.WeakSet = weakref.WeakSet()  # every ThreadedSink there is, whoever made it
+
+
+def speakers_stopped():
+    """False while a sound output's thread still runs (a sound device that hangs): Python must not destroy it."""
+    return not any(sink._thread.isRunning() for sink in list(_SPEAKERS))
 
 
 def none_text(version: str, enabled=None) -> str:

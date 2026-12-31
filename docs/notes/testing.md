@@ -797,10 +797,11 @@ the group's server = the INSTALLED 2.1.53 on PC 1; the cloud as deployed (2.1.53
 - The same 2424 files on both PCs, Defender on. Joining the group with a COPY of data signed in on 2026-12-28: 7 of 7 came to the second restart, no password, nothing pressed.
   The group's camera on the home screen was looked at in 2 of them and was there; four were ended by force just after the restart, one was not looked at. The PC had its tunnel address already, so the FIRST getting of an address was seen only with rc6 the same morning (26 s after the server's station was started).
   Server's station off for the first 35 s: the second PC waits and joins by itself (once; the words «Чекаємо на її ПК-сервер» were seen with rc6 only).
-- FAULT, not repaired: the station crashes while it closes at the SECOND of the two restarts of a join: 5 of 7 (the first restart 0 of 7). Qt6Core.dll 6.8.3, 0xc0000409, offset 0x267a8, data 7
+- FAULT, repaired in #1052: the station crashes while it closes at the SECOND of the two restarts of a join: 5 of 7 (the first restart 0 of 7). Qt6Core.dll 6.8.3, 0xc0000409, offset 0x267a8, data 7
   (what Qt's abort gives). The new process was there each time (watched further in 2 of the 5: it goes on), so the pilot hardly sees it; the crash reports of the station do not show it, only Windows' own log.
-  The process that crashes was told to restart 1–2 s after its window was there and lived 13–15 s. Cause not known; a guess, not proven: a running QThread destroyed at the end
-  (`main.still_working` does not ask `MavlinkWorker` and `camera_audio`). Not the crash of rc4 (#1014: python311.dll, 0xc0000005).
+  The process that crashes was told to restart 1–2 s after its window was there and lived 13–15 s. Cause: a running QThread destroyed at the end
+  (`main.still_working` did not ask `MavlinkWorker` and `camera_audio`; which of the two it was here, nobody saw). rc8 = rc7 + the first commit of #1052, 2026-12-31 10:24–10:33, the same joins: 0 of 5,
+  10 restarts without a crash. Its second commit (the process ends by `TerminateProcess`: `os._exit` could hang while a sound output opens) was made after rc8: tested on the owner's PC, not in a built program. Not the crash of rc4 (#1014: python311.dll, 0xc0000005).
 - The camera's window open on both PCs, live data on both; PC 1's station (rc7, no account) closed: the same agent (its pid), the second PC goes on. Once. `collect.py` «two-pcs-rc7»: all good, 65–68 °C,
   camera processor 59 %, agent 1.5 %. No station for 15 min: the camera restarts by itself (`uhguard`), as designed.
 - Screen stops of 1 s and more on the second PC while joining: no report in the 3 joins that ran on after the restart; rc6 had two, 1.76 s (`group_runtime._start_join`) and 1.94 s (`connections_runtime._auto_setup`), both in a
