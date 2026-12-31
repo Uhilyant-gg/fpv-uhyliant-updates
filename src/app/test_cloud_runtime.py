@@ -1107,3 +1107,30 @@ def test_a_damaged_settings_file_is_not_sent_and_the_clouds_copy_comes_back(pcs,
     two.sync()
     assert json.loads(one.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
     assert json.loads(two.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
+
+
+def test_a_lost_answer_to_a_new_password_is_not_said_as_nothing_changed(pcs, monkeypatch):
+    """The cloud took the new password and its answer did not come: the person is told to try the new one."""
+    import cloud_api
+
+    one = first_pc(pcs)
+    real = cloud_api.CloudClient.change_password
+
+    def lost(self, *a, **k):
+        real(self, *a, **k)
+        raise cloud_api.Offline()
+
+    monkeypatch.setattr(cloud_api.CloudClient, "change_password", lost)
+    old_key = one.vault.get("station/ssh-key")
+    assert one.cloud.logoutOthers(PASSWORD, "brand new words") == ""
+    said = one.cloud.message
+    assert "невідомо, чи змінився пароль" in said and "«Вийти на всіх інших ПК» ще раз" in said
+    assert one.vault.get("station/ssh-key") == old_key
+    monkeypatch.setattr(cloud_api.CloudClient, "change_password", real)
+    one.cloud.syncNow()
+    assert one.cloud.state == "password"
+    one.cloud.enable("brand new words")
+    assert one.cloud.state == "on", "the way the message says"
+    monkeypatch.setattr(cloud_api.CloudClient, "change_password", lost)
+    assert one.cloud.changePassword("brand new words", "newer words here") == ""
+    assert "невідомо, чи змінився пароль" in one.cloud.message

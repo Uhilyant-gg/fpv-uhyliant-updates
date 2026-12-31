@@ -1,6 +1,8 @@
 """cloud_api against the real worker on this PC (conftest.local_cloud): no Cloudflare, no Brevo."""
 
 import json
+import socket
+import threading
 
 import pytest
 
@@ -99,8 +101,30 @@ def test_changing_the_password_keeps_the_data(local_cloud):
 
 def test_no_answer_is_offline():
     client = cloud_api.CloudClient("http://127.0.0.1:1")
-    with pytest.raises(cloud_api.Offline):
+    with pytest.raises(cloud_api.Offline) as nothing:
         client.login(EMAIL, PASSWORD)
+    assert not nothing.value.sent, "surely nothing reached the cloud"
+
+
+def test_a_lost_answer_is_not_the_same_as_no_connection():
+    """The request went out and the connection ended without an answer: the cloud may have done what it asked."""
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def swallow():
+        connection, _ = server.accept()
+        with connection:
+            got = b""
+            while b"authKey" not in got:
+                got += connection.recv(65536)
+
+    thread = threading.Thread(target=swallow, daemon=True)
+    thread.start()
+    client = cloud_api.CloudClient("http://127.0.0.1:%d" % server.getsockname()[1])
+    with pytest.raises(cloud_api.Offline) as lost:
+        client.login(EMAIL, PASSWORD)
+    thread.join(5)
+    server.close()
+    assert lost.value.sent
 
 
 def test_the_station_says_its_api_version_and_an_old_one_is_told_to_update(local_cloud, monkeypatch):
@@ -112,3 +136,13 @@ def test_the_station_says_its_api_version_and_an_old_one_is_told_to_update(local
     assert old.value.code == "update"
     monkeypatch.setattr(cloud_api, "API", 2)  # the one before is still served (stations up to 2.1.48)
     assert client.login(EMAIL, PASSWORD).email == EMAIL
+
+
+def test_an_answer_cut_in_the_middle_is_a_lost_one(monkeypatch):
+    def cut(*a, **k):
+        raise cloud_api.http_client.IncompleteRead(b"{")
+
+    monkeypatch.setattr(cloud_api.urllib.request, "urlopen", cut)
+    with pytest.raises(cloud_api.Offline) as lost:
+        cloud_api.http("GET", "http://127.0.0.1:1")
+    assert lost.value.sent

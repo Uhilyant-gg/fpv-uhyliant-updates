@@ -107,7 +107,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   rendezvous «uh-meet» = the owner's Cloudflare Worker (tools/meet_worker/worker.js, KV binding MEET; deployed at
   uh-meet.uhyliant.workers.dev — subdomain renamed from the owner's name 2026-12-08; kept out of the source anyway: release writes src/app/agent/meet.url from the repo variable MEET_URL,
   FPV_MEET_URL overrides; none = off). meet.py: the hub publishes id = sha256(hub WG pubkey)[:32] → {v, port 51847,
-  v6, lan} (worker adds the public IP) on a change, else every 6 h (token in Credential Manager station/meet-hub-token);
+  v6, lan} (worker adds the public IP) on a change, else every 6 h (token in Credential Manager station/meet-hub-token; a failed read is never answered with a new token: no id, no record and no camera config until a read succeeds, audit 2026-12-31);
   every minute a camera peer that does not answer (TCP knock :22 over the tunnel) gets its record read (≤30 s) and
   its public IP:51848 written as the hub peer's Endpoint (+ keepalive) → both sides send at once. APPLY_SCRIPT takes
   «peer <key> <ip> [endpoint]» → SCRIPT_VERSION changed: the hub PC is set up again once (one «Так»). Camera

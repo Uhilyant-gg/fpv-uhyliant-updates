@@ -1008,7 +1008,8 @@ class CameraPreparation(QObject):
         return wg_node(key) if key else ""
 
     def _own_station(self) -> dict:
-        """This station as a camera knows it: {node, key, ssh, box, address}, {} without a tunnel end of its own."""
+        """This station as a camera knows it: {node, key, ssh, box, address}, {} without a tunnel end of its own.
+        box "": its secret could not be read now (meet.HubToken): no camera is told this station then."""
         from group_server import wg_node
 
         hub = self._wireguard
@@ -1069,6 +1070,8 @@ class CameraPreparation(QObject):
         if status["pending"]:
             # what this station wrote before and could not confirm then (the link it was written over went away)
             session.run(camera_peers.kept_command(own["node"]))
+        if not own["box"]:
+            return {"state": "wait"}  # the camera keeps its lists: never «no-hub», which writes the way before
         code, out = session.run(wireguard_hub.PUBKEY_COMMAND)
         camera_key = ((out or "").strip().splitlines() or [""])[-1]
         if code != 0 or not wireguard_hub.valid_key(camera_key):
