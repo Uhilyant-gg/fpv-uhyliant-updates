@@ -1799,6 +1799,13 @@ def pc(tmp_path, monkeypatch):
             (state / "version.txt").write_text(tunnel.setups[-1] + "\r\n")
         return SimpleNamespace(returncode=0, stdout='"x","S-1-5-21-1-2-3-1001"', stderr="")
 
+    clock, last = wh.time.time, [0.0]
+
+    def moving():  # Windows' clock moves in steps (Python 3.11): here every look at it is later than the one before
+        last[0] = max(clock(), last[0] + 0.0001)
+        return last[0]
+
+    monkeypatch.setattr(wh.time, "time", moving)
     env = {"ProgramFiles": str(tmp_path / "pf"), "ProgramData": str(tmp_path / "data")}
     real = wh.WindowsHub
     monkeypatch.setattr(
@@ -2054,6 +2061,19 @@ def test_two_flights_of_one_millisecond_still_have_a_first(pc, monkeypatch):
             clock.setattr(wh.time, "time", lambda at=at: at)
             station.heartbeat()
     assert second._must_yield() and not first._must_yield()
+
+
+def test_two_flights_of_the_very_same_moment_have_one_first(pc, monkeypatch):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    flying(first)
+    second.flying = lambda: True
+    with monkeypatch.context() as clock:
+        now = wh.time.time()
+        clock.setattr(wh.time, "time", lambda: now)
+        first.heartbeat()
+        second.heartbeat()
+        assert first._must_yield() != second._must_yield()
 
 
 def test_a_crash_in_a_flight_does_not_lose_the_first_place(pc):

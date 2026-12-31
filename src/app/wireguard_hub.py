@@ -1020,8 +1020,12 @@ class WindowsHub:
         except (OSError, ValueError):
             return None
 
-    def flights(self) -> list[tuple[float, bool]]:
-        """The PC's other running stations that fly now: (since when, over this hub?)."""
+    def flight_name(self) -> str:
+        """Decides between two flights that began at the very same time (Windows' clock moves in steps)."""
+        return self._sign.name
+
+    def flights(self) -> list[tuple[float, str, bool]]:
+        """The PC's other running stations that fly now: (since when, its sign's name, over this hub?)."""
         found = []
         try:
             signs = list(self._request.glob(FLIGHT_SIGN + "*"))
@@ -1040,9 +1044,11 @@ class WindowsHub:
                 continue
             try:
                 since, way = sign.read_text(encoding="ascii").split()
-                found.append((float(since), way == "tunnel"))
+                found.append((float(since), sign.name, way == "tunnel"))
             except (OSError, ValueError):
-                found.append((0.0, True))  # there and fresh, only not readable now: taken as a flight over the hub
+                found.append(
+                    (0.0, sign.name, True)
+                )  # there and fresh, only not readable now: taken as a flight over the hub
         return found
 
     def wireguard_present(self) -> bool:
@@ -1672,8 +1678,10 @@ class WireGuardHub(QObject):
         """Another station of this PC flies over this hub and this one does not, or began later: no list goes now. Who
         flew first is never held back by who came after."""
         own = self._flight_since
+        name = getattr(self._backend, "flight_name", str)()
         return any(
-            tunnel and (own is None or since < own) for since, tunnel in getattr(self._backend, "flights", list)()
+            tunnel and (own is None or (since, sign) < (own, name))
+            for since, sign, tunnel in getattr(self._backend, "flights", list)()
         )
 
     def _say_flying(self):
