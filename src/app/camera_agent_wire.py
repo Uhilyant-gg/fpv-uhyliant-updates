@@ -434,17 +434,19 @@ def build_status_request(
     hold_ms: int | None = None,
     follow_port: int = 0,
     pause_video: bool = False,
+    flight: bool = False,
 ) -> bytes:
     """A status request: the spares for the video in % (0 = none), whether the flight controller's data are wanted
     (bit 0), for an agent started with control=2, whether the controls are on (bit 1), and whether the main video may
-    pause (bit 2: the home screen, no flight; agents from 2026-12-16 keep the pause only while these requests come). With ``video`` (the presets
+    pause (bit 2: the home screen, no flight; agents from 2026-12-16 keep the pause only while these requests come), and whether this station's flight is open (bit 3: the image's own agent does not know
+    who flies after a camera restart, agents from 2.1.54). With ``video`` (the presets
     on the camera, owner 2026-12-09): the chosen preset's number (0 none, 1 «Авто», 2…10 the keys 2…9 and 0, 11 the
     pilot's own values), the link's last second as the station saw it (losses ×100 %, uneven arrival ms, ping ms or
     0xFFFF, flags: bit 0 measured, bit 1 the video is lost, bit 3 camera 2 is on the pilot's full screen, bit 2 numbered with that second's own number 0…255 in bits
     8–15: the request goes 2×/s and on every path probed, «Авто» on the camera judges each second once — audit 2.1.37
     Є; older agents read the bits they know) and the pilot's own kbps, fps, width, height."""
     pct = max(0, min(50, int(fec_pct)))
-    flags = (1 if fc_data else 0) | (2 if control else 0) | (4 if pause_video else 0)
+    flags = (1 if fc_data else 0) | (2 if control else 0) | (4 if pause_video else 0) | (8 if flight else 0)
     if follow_port and hold_ms is None:
         hold_ms = int(HOLD_DEFAULT_S * 1000)  # value 12 comes after the hold time
     values = [pct, flags]

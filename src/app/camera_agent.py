@@ -550,6 +550,7 @@ class CameraAgent(QObject):
         self._arm_apart_at = None
         self._match_hint = ""  # handoverHint: this radio vs the drone's channels while an offer / a takeover waits
         self._pilot_seen = None  # the pilot the agent named last (a change goes to «Звіти»)
+        self._claimed = ("", 0)  # (camera, kind) of the last «Прийняти» / «Забрати» the agent has not settled yet
         self._open_at = -1e9  # «this station's flight is open» was said to the agent (_open_say)
         self._role_note = ""  # «Керування забрала станція Y» / «Керування передано станції X»
         self._joined_epoch = 0.0
@@ -3140,6 +3141,8 @@ class CameraAgent(QObject):
                 seq, 0, self._wire(), fc_data=self._fc_on, control=self._enabled and self._live
             )
         else:
+            # This station only read the camera, which started again: who flew it comes first, nothing of the video is ours.
+            awaited = self._pilot_awaited(self._device)
             request = build_status_request(
                 seq,
                 self._fec_pct,
@@ -3148,8 +3151,9 @@ class CameraAgent(QObject):
                 control=self._enabled and self._live,
                 video=video,
                 hold_ms=self.hold_ms(),
-                follow_port=self._follow_port(self._host),
-                pause_video=self.pause_video(),
+                follow_port=0 if awaited else self._follow_port(self._host),
+                pause_video=self.pause_video() and not awaited,
+                flight=self._flown() and not awaited,
             )
         try:
             self._sock.sendto(request, (self._host, UDP_PORT))
@@ -4207,6 +4211,8 @@ class CameraAgent(QObject):
         # claim still on its way can never make this station the pilot after it said «не вдалося» (audit 2026-12-31, K3).
         # `counted`: not the answer to a «hello», whose number the agent does not keep.
         claim = self._claim
+        if claim is None and not mine and self._reader:
+            self._claimed = ("", 0)  # joined anew (another key) and another station is the pilot: that press is over
         if claim and counted and not mine and time.monotonic() > claim["until"] and status["seq"] > claim["seq"]:
             kind = self._claim["kind"]
             self._claim = None
@@ -4226,9 +4232,14 @@ class CameraAgent(QObject):
         return f"{self._label(pilot)} " + ("знову керує." if steers else "знову на зв’язку.")
 
     def _become_pilot(self):
-        # No claim of its own: nobody pressed «Прийняти» / «Забрати» here, however late the answer to the opened flight is.
-        opened = self._claim is None and self._open_at > 0
-        kind = OPEN_KIND if opened else (self._claim or {}).get("kind", TAKE_KIND)
+        # Nobody pressed «Прийняти» / «Забрати» here: the opened flight, however late its answer is. A press counts also when
+        # its answers were lost and the camera was joined anew meanwhile (_claimed): the drone may be in the air, and only
+        # here the controls go on past «лише на землі».
+        pressed = self._claimed[1] if self._claimed[0] == self._device else 0
+        pressed = (self._claim or {}).get("kind") or pressed
+        opened = not pressed and self._open_at > 0
+        kind = OPEN_KIND if opened else pressed or TAKE_KIND
+        self._claimed = ("", 0)
         self._was_reader = ""
         self._claim = None
         self._reader = False
@@ -4472,6 +4483,7 @@ class CameraAgent(QObject):
             return False
         # The channels go out first (the agent drops a reader's), so the agent takes them from the very next frame: no
         # gap the flight controller would see.
+        self._claimed = (self._device, kind)
         self._claim = {"kind": kind, "until": time.monotonic() + ACCEPT_WAIT_S, "seq": 0, "at": 0.0}
         if (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is None:
             # «disarmed» of before says nothing: the station that flew it may have armed it since.

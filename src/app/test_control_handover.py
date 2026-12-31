@@ -340,6 +340,101 @@ def test_the_real_agent_names_a_pilot_only_when_it_knows_one(tmp_path, agent_bin
         proc.wait(10)
 
 
+class ImageAgent:
+    """The agent the image starts at boot (take=1) in front of a pretended Waybeam: where the video goes and what was set."""
+
+    FLYING = "udp://192.0.2.50:5600"
+    HERE = "udp://127.0.0.1:5600"
+
+    def __init__(self, tmp_path, binary, extra=""):
+        import http.server
+        import json
+        import threading
+
+        rig = self
+        self.server, self.sets, self.seq = self.FLYING, [], 0
+
+        class Waybeam(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802 - the http.server name
+                path, _, query = self.path.partition("?")
+                body = {"ok": True}
+                if path == "/api/v1/set":
+                    rig.sets.append(query)
+                    rig.server = dict(urllib.parse.parse_qsl(query)).get("outgoing.server", rig.server)
+                elif path == "/api/v1/get":
+                    body = {"ok": True, "data": {"field": query, "value": rig.server}}
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(body, separators=(",", ":")).encode())
+
+            def log_message(self, *a):
+                pass
+
+        self.http = http.server.HTTPServer(("127.0.0.1", 0), Waybeam)
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        port, where = _free_port(), f"127.0.0.1:{self.http.server_address[1]}"
+        self.note, self.keys, self.addr = tmp_path / "note", tmp_path / "keys", ("127.0.0.1", port)
+        conf = ca.config_text(None, PILOT_KEY, "stop", [], control=False, owner_id=PILOT_ID)
+        conf = conf.replace(f"udp={ca.UDP_PORT}", f"udp={port}")
+        conf += f"keys={self.keys}\narmed={self.note}\nencoder={where}\nmetrics={where}\ntake=1\n{extra}"
+        (tmp_path / "conf").write_text(conf, encoding="utf-8")
+        self.proc = subprocess.Popen([str(binary), str(tmp_path / "conf")])
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        wait_listening(port, self.proc)
+
+    def ask(self, seconds, key=PILOT_KEY, until=lambda: False, **kw):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not until():
+            self.seq += 1
+            self.sock.sendto(ca.build_status_request(self.seq, 0, key, hold_ms=1000, follow_port=5600, **kw), self.addr)
+            time.sleep(0.2)
+        return until()
+
+    def named(self):
+        return re.search(r"^pilot=(.*)$", self.note.read_text(encoding="utf-8"), re.M)[1]
+
+    def close(self):
+        self.sock.close()
+        self.proc.kill()
+        self.proc.wait(10)
+        self.http.shutdown()
+
+
+@pytest.mark.parametrize("how", ("prepared", "opened"))
+def test_the_images_own_agent_keeps_the_video_of_a_station_whose_flight_is_open(tmp_path, agent_binary, how):
+    """Third review of 1070: a flight without the controls through the agent (the drone's own receiver) stays on it."""
+    agent = ImageAgent(tmp_path, agent_binary)
+    try:
+        key, ident = (PILOT_KEY, PILOT_ID) if how == "prepared" else (READER_KEY, READER_ID)
+        if how == "opened":
+            half = agent.keys / "x.tmp"
+            assert wait_until(agent.keys.exists, 5)
+            half.write_text(f"id={ident}\nkey={key.hex()}\nname=B\n", encoding="utf-8")
+            os.replace(half, agent.keys / ident)
+            assert wait_until(lambda: not (agent.keys / ident).exists(), 5)
+            agent.ask(0.5, pause_video=True)
+            agent.seq += 1
+            agent.sock.sendto(ca.build_claim(agent.seq, ca.OPEN_KIND, key), agent.addr)
+        assert agent.ask(6, key, lambda: agent.server == agent.HERE and agent.named() == ident, flight=True)
+        agent.server = "udp://192.0.2.9:5600"  # another station wrote its own address
+        assert agent.ask(6, key, lambda: agent.server == agent.HERE, flight=True), "put back"
+    finally:
+        agent.close()
+
+
+def test_the_images_own_agent_leaves_the_flying_stations_video_alone(tmp_path, agent_binary):
+    """Third review of 1070: who prepared the camera sits at home and the camera restarts in somebody's flight."""
+    agent = ImageAgent(tmp_path, agent_binary, "boot_quiet_ms=5000\n")
+    try:
+        agent.ask(3.5, pause_video=True)
+        assert agent.sets == [] and agent.server == agent.FLYING and agent.named() == ""
+        assert agent.ask(
+            10, until=lambda: any("enabled=false" in x for x in agent.sets), pause_video=True
+        ), "nobody came to fly: the home screen's pause works as ever"
+    finally:
+        agent.close()
+
+
 def test_the_real_agent_keeps_a_drone_that_may_be_armed_whoever_opens(tmp_path, agent_binary):
     agent = Real(tmp_path, agent_binary, switchable=True)  # a controller that says nothing: armed is not known
     try:
@@ -1347,6 +1442,60 @@ def test_an_opened_flight_answered_late_is_no_takeover(tmp_path):
     b._auto = lambda: None  # the usual switch-on, with all its checks, is allowed: not looked at here
     b._read_answers()
     assert b.controlRole == "pilot" and not switched and b.message == "" and b.reports.written == []
+
+
+@pytest.mark.parametrize("how", ("accept", "take"))
+def test_a_drone_really_taken_gets_its_controls_though_the_answers_were_lost(tmp_path, how):
+    """Third review of 1070: «opened» was said before the flight; the claim came through, 20 s without an answer, the
+    camera joined anew: the new pilot of a flying drone had no controls and could not switch them on."""
+    world, (a, *_), (b, _sb, link_b) = pilot_and_reader(tmp_path)
+    turn(b)
+    assert b._open_at > 0
+    for s in (a, b):
+        s._telemetry.telemetry = {**s._telemetry.telemetry, "armed": True, "rcChannels": [1500, 1500, 1000, 1500, 2000]}
+        s._actions.channels = [1500, 1500, 1000, 1500, 2000]
+    b._ready_to_steer = lambda kind=None: ""
+    if how == "accept":
+        turn(a)
+        a.offerTo(b._me())
+    else:
+        world.now += 25
+    turn(b)
+
+    def nothing(_n):
+        raise BlockingIOError
+
+    link_b.recv = nothing
+    (b.acceptOffer if how == "accept" else b.takeOver)()
+    assert world.agent.pilot == b._me()
+    b._status_at -= 21
+    b._started_at -= 21
+    b._next_try = 0
+    b._ensure()
+    assert b._claim is None
+    del link_b.recv
+    link_b.answers.clear()
+    for _ in range(4):
+        b._next_try = 0
+        b._ensure()
+        turn(b)
+    assert b.controlRole == "pilot" and b.enabled
+    assert [w[2]["control"]["why"] for w in b.reports.written] == ["handover-in" if how == "accept" else "takeover-in"]
+
+
+def test_a_former_reader_says_no_flight_of_its_own_while_the_pilot_is_awaited(tmp_path, monkeypatch):
+    a, _shell, link = station(tmp_path, World(), "ПК А", b"a" * 32, 0x11)
+    a._devices.activeId = "cam"
+    a._ensure()
+    said = []
+    real = ca.build_status_request
+    monkeypatch.setattr(ca, "build_status_request", lambda *x, **k: (said.append(k), real(*x, **k))[1])
+    a._ask_status()
+    assert said[-1]["flight"] is True
+    a._reader_left = (a._device, time.monotonic())
+    a._telemetry.telemetry = {}
+    a._ask_status()
+    assert said[-1]["flight"] is False and said[-1]["follow_port"] == 0 and said[-1]["pause_video"] is False
 
 
 def test_a_drone_left_in_the_air_is_given_once_it_landed(tmp_path):

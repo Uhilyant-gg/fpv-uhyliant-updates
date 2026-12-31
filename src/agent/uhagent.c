@@ -278,7 +278,6 @@ static struct slot slots[SLOT_MAX];
 static volatile int pilot = 0;
 static int64_t steer_ms = 0;       /* the pilot's last channels taken (dropped ones, with the controls off, do not count) */
 static int steered = 0;            /* this pilot has steered through this agent, or took the drone to do so (pilot_left) */
-static int64_t agent_start_ms = 0; /* this agent's start: a time given at the start is no word of the pilot's */
 static int64_t pilot_asked_ms = 0; /* the pilot's last question to the flight controller */
 static char keys_dir[128] = "/tmp/uhagent.keys";
 static int offer_to = -1;
@@ -294,9 +293,16 @@ static int control_cap = 0;
 /* take=1: this start's own number (hex), told in every status answer («uh_take»); "" = the controls cannot be taken. */
 #define TAKE_NONCE 16
 static int take_ok = 0;
-/* The status-only agent the image starts at boot, its controls not taken yet: slot 0 is who prepared the camera, and who
- * flies the drone is not known here (a camera restarted in flight). */
-static int boot_only(void) { return take_ok && !control && !control_cap; }
+static int pilot_flies = 0;  /* the pilot's last status request said that its flight is open (bit 3, stations from 2.1.54) */
+/* The status-only agent the image starts at boot, its controls not taken yet: slot 0 is who prepared the camera, not who
+ * flies it (a camera restarted in flight). Who flies is known once that station says its flight is open, or a pilot
+ * change happened here. */
+static int boot_unknown(void) { return take_ok && !control && !control_cap && !pilot_changes && !pilot_flies; }
+/* Until then, for so long after the start (more than the stations' READER_YIELD_S: the one that flew puts its own agent
+ * here meanwhile), the video is neither moved nor paused for a station that sits at home. */
+static int boot_quiet_ms = 120000;
+static int64_t agent_start_ms = 0; /* this agent's start: a time given at the start is no word of the pilot's */
+static int boot_quiet(int64_t now) { return boot_unknown() && now - agent_start_ms < boot_quiet_ms; }
 static int start_cfg = 0;  /* start=1 in the config: slot 0 is fresh */
 static char start_nonce[2 * TAKE_NONCE + 1] = "";  /* this start's own number («uh_start»), always made */
 static uint32_t hellos = 0, hello_window = 0;
@@ -601,7 +607,8 @@ static void load_config(const char *path) {
         else if (!strcmp(line, "node")) slot_id(slots[0].node, v);
         else if (!strcmp(line, "name")) slot_name(slots[0].name, v);
         else if (!strcmp(line, "keys")) snprintf(keys_dir, sizeof keys_dir, "%s", v);
-        else if (!strcmp(line, "takeover_ms")) takeover_ms = atoi(v) < 1000 ? 1000 : atoi(v); else if (!strcmp(line, "fs")) {
+        else if (!strcmp(line, "takeover_ms")) takeover_ms = atoi(v) < 1000 ? 1000 : atoi(v);
+        else if (!strcmp(line, "boot_quiet_ms")) boot_quiet_ms = atoi(v) < 1000 ? 1000 : atoi(v); else if (!strcmp(line, "fs")) {
             fs_count = 0;
             for (char *p = strtok(v, ","); p && fs_count < MAX_CH; p = strtok(NULL, ","))
                 fs_ch[fs_count++] = (uint16_t)atoi(p);
@@ -1070,11 +1077,11 @@ static void armed_note(int64_t now) {
     int fly = a < 0 && control && last_frame_ms >= 0;
     /* «pilot»: whose the camera's video is; empty once that station was silent long enough to lose the drone. Another
      * station looks here before it writes its own address into Waybeam (the station's camera_outgoing.py). Nobody is
-     * named by a start alone, nor by the status-only agent of the image: after a camera restart in flight its config
+     * named by a start alone, nor by the image's own agent while it does not know who flies: after a camera restart in flight its config
      * names who prepared the camera, not who flies, and the flying one must get its video back at once. */
     static char said_pilot[SLOT_ID + 1] = "-";
     int64_t spoke = slots[pilot].heard_ms;
-    const char *who = slots[pilot].used && !boot_only() && spoke > agent_start_ms && now - spoke < takeover_ms
+    const char *who = slots[pilot].used && !boot_unknown() && spoke > agent_start_ms && now - spoke < takeover_ms
                           ? slots[pilot].id : "";
     if (!armed_path[0] || (a == said && fly == said_fly && !strcmp(who, said_pilot) && now - last < ARMED_EVERY_MS))
         return;
@@ -3225,7 +3232,7 @@ static void *vp_loop(void *unused) {
             vp_save(text);
             pthread_mutex_lock(&vp_lock);
         }
-        int st_pause = vp_st_want && vp_st_heard_ms >= 0 && now - vp_st_heard_ms <= VP_ST_LEASE_MS;
+        int st_pause = vp_st_want && !boot_quiet(now) && vp_st_heard_ms >= 0 && now - vp_st_heard_ms <= VP_ST_LEASE_MS;
         if (st_pause) skip_until = now + AU_PAUSE_SKIP_MS;  /* a paused video's figures say nothing of the link */
         int sel = vp_sel, out = vp_heard_ms >= 0 && now - vp_heard_ms > VP_LINK_OUT_MS;
         if (vp_heard_ms < 0 || sel == 0 || !enc_host[0]) {
@@ -3633,9 +3640,9 @@ static void follow_drop(void) {
 }
 
 /* The station pushes the video itself now (a path the agent does not follow), or the pilot changed: not put back. Nor by
- * the boot's status-only agent: the one that flies may be another station (boot_only). */
+ * the image's own agent while it does not know who flies (boot_unknown). */
 static int follow_kept(int64_t now) {
-    return !boot_only() && follow_done[0] && follow_keep_ms >= 0 && now - follow_keep_ms <= FOLLOW_KEEP_MS;
+    return !boot_unknown() && follow_done[0] && follow_keep_ms >= 0 && now - follow_keep_ms <= FOLLOW_KEEP_MS;
 }
 
 static int enc_get_buf(const char *key, char *out, size_t cap, char *buf, size_t bufcap);
@@ -4445,6 +4452,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
             return;
         }
         if (count >= 1) fec_set(b[9] | b[10] << 8);
+        pilot_flies = count >= 2 && (b[11] & 8);
         pthread_mutex_lock(&vp_lock);
         vp_st_want = count >= 2 && (b[11] & 4);  /* the pilot's home screen: the main video may pause (VP_ST_LEASE_MS) */
         vp_st_heard_ms = now;
@@ -4463,7 +4471,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
             hold_ms = hold_of(h, count >= 14 ? (int64_t)(b[9 + 26] | b[9 + 27] << 8) * 100 : -1);
         }
         roam_note(from, fromlen, now);  /* signed and new: a path to the station that works */
-        if (count >= 13) follow_request(from, b[9 + 24] | b[9 + 25] << 8, now);
+        if (count >= 13 && !boot_quiet(now)) follow_request(from, b[9 + 24] | b[9 + 25] << 8, now);
         if (count < 13 || !(b[9 + 24] | b[9 + 25]) || (b[11] & 4)) follow_drop();  /* and the paused one is not put back */
         fc_keep(sock, now);
         status_answer(sock, sl, b + 4, from, fromlen, now);
