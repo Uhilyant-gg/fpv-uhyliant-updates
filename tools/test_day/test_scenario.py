@@ -70,6 +70,12 @@ def test_a_pc_that_only_watches_is_not_blamed_for_no_video(tmp_path):
     assert names(found, False) == []
 
 
+def test_without_a_single_picture_nothing_about_the_link_is_good(tmp_path):
+    found = scenario.judge_flight(read(tmp_path, [second(t, lost=True, fps=0, lossPct=0) for t in range(60)]))
+    assert names(found, False) == ["Відео"], "the camera is off: one fault, not several"
+    assert {"Шлях зв’язку", "Втрати, затримка"} <= set(names(found, None))
+
+
 def test_at_home_a_way_round_is_a_fault(tmp_path):
     flight = read(tmp_path, [second(t, link="internet") for t in range(60)])
     assert "Шлях зв’язку" in names(scenario.judge_flight(flight, home=True), False)

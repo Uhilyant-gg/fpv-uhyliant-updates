@@ -107,11 +107,20 @@ def judge_flight(flight, home=False) -> list[dict]:
     local = most(links) == "local"
     where = "Local" if local else "Far"
     way = ", ".join([*links, *states["videoVia"]]) or "немає даних"
-    out.append(row("Шлях зв’язку", (len(links) == 1 and (local or not home)) if links else UNKNOWN, way))
-    if flight["readerSeconds"] == flight["settled"]:
-        out.append(row("Відео, втрати, затримка", UNKNOWN, "цей ПК лише дивиться: літає інший"))
+    fps = values["fps"]
+    watches = flight["readerSeconds"] == flight["settled"]
+    dark = not watches and bool(fps) and not fps["max"]  # not one picture: the path and the losses were not measured
+    if dark:
+        out.append(row("Шлях зв’язку", UNKNOWN, "відео не було зовсім"))
     else:
-        fps, lost = values["fps"], flight["ownLost"]
+        out.append(row("Шлях зв’язку", (len(links) == 1 and (local or not home)) if links else UNKNOWN, way))
+    if watches:
+        out.append(row("Відео, втрати, затримка", UNKNOWN, "цей ПК лише дивиться: літає інший"))
+    elif dark:
+        out.append(row("Відео", False, "жодного кадру: камера вимкнена або до неї немає зв’язку"))
+        out.append(row("Втрати, затримка", UNKNOWN, "відео не було зовсім"))
+    else:
+        lost = flight["ownLost"]
         out.append(under("Затримка мережі", values["latencyMs"], "p95", LIMITS[f"latency{where}Ms"], "мс"))
         out.append(under("Втрати", values["lossPct"], "p95", LIMITS[f"loss{where}Pct"], "%"))
         out.append(

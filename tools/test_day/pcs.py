@@ -131,7 +131,7 @@ def ssh_servers() -> list[str]:
             return None
 
     hosts = [str(h) for net in places for h in net.hosts() if str(h) not in own]
-    with ThreadPoolExecutor(64) as pool:
+    with ThreadPoolExecutor(256) as pool:
         return [a for a in pool.map(open_, hosts) if a]
 
 
