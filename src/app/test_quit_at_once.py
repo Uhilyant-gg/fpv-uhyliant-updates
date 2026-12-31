@@ -173,9 +173,7 @@ raise SystemExit(station())
 
 def the_end(what):
     here = str(Path(main.__file__).parent)
-    return subprocess.run(
-        [sys.executable, "-c", THE_END, what], cwd=here, timeout=60, capture_output=True, text=True
-    )
+    return subprocess.run([sys.executable, "-c", THE_END, what], cwd=here, timeout=60, capture_output=True, text=True)
 
 
 @pytest.mark.parametrize("what", ["telemetry", "sound"])
@@ -188,6 +186,8 @@ def test_a_thread_that_does_not_end_in_time_never_aborts_the_station(what):
 def test_every_thread_of_qt_is_asked_at_the_end():
     """A new QThread in the station: main.still_working must ask about it too, then add its file here."""
     folder = Path(main.__file__).parent
-    found = {p.name for p in folder.glob("*.py") if re.search(r"\(QThread\)|= QThread\(", p.read_text(encoding="utf-8"))}
+    found = {
+        p.name for p in folder.glob("*.py") if re.search(r"\(QThread\)|= QThread\(", p.read_text(encoding="utf-8"))
+    }
     found = {name for name in found if not name.startswith("test_")}
     assert found == {"camera_audio.py", "devices_routeaware.py", "mavlink_runtime.py", "updater_engine.py"}
