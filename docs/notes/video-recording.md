@@ -149,9 +149,8 @@ in a process of its own (first entry of this file), no longer Qt's recorder in p
   there on, but whole. Known, left: a restart whose new clock lands less than 5 s behind the station's reads as a delay of the link:
   pictures up to 5 s early for about 10 s.
   Second look, left too (simulated or cut files, not seen in flight): a link that stands over 5 s and then gives everything held back at
-  once squeezes those pictures into a flash (`APART_S`); a crash within about 0.5 s of pictures after a long gap leaves the file unmended
-  (`crash_mp4.mend` takes the last picture's length, the whole gap, for an error; the file still opens). Repair of the second: compare with
-  the last picture's time plus its length.
+  once squeezes those pictures into a flash (`APART_S`). The other one, a crash within about 0.5 s of pictures after a long gap that left the file
+  unmended, is repaired: `crash_mp4.mend` compares with the end of the last picture, not its start.
 
 - **A long break in the video** (audit 2026-12-31, finding 1; repaired). The silence of the whole break went into the encoder's line at once: from
   about 5 min on a healthy encoder looked «slow», the record split and lost pictures. Now `dvr_runtime` only names a hole over 2 s (`send_audio(b"", at)` =

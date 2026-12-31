@@ -213,7 +213,7 @@ def cut_record(tmp_path_factory):
     return on_its_own_thread(lambda: unfinished_record(tmp_path_factory.mktemp("record")))
 
 
-def unfinished_record(folder, away_us=0):
+def unfinished_record(folder, away_us=0, away_from=95):
     disk = crash_mp4.DiskFile(folder / "a.mp4")
     out = crash_mp4.open_output(av, disk)
     name = next(iter(own_encoder.Picker(None).names(320, 180, 30, 1_000_000)))
@@ -224,7 +224,7 @@ def unfinished_record(folder, away_us=0):
     packets = []
     for number in range(100):
         frame = dvr_own.to_av(av, np, picture(number))
-        frame.pts, frame.time_base = number * 25_000 + (away_us if number >= 95 else 0), own_encoder.US
+        frame.pts, frame.time_base = number * 25_000 + (away_us if number >= away_from else 0), own_encoder.US
         packets += context.encode(frame)
     for packet in packets + context.encode(None):
         packet.stream = video
@@ -279,14 +279,21 @@ def test_without_room_the_cut_file_stays_as_it_was(tmp_path):
     assert path.read_bytes() == before and list(tmp_path.iterdir()) == [path]
 
 
-def test_a_cut_soon_after_a_long_break_is_mended_too(tmp_path):
-    """The picture before the break is as long as the break: that was taken for a damaged copy."""
-    data, _ = on_its_own_thread(lambda: unfinished_record(tmp_path, away_us=600_000_000))
+@pytest.mark.parametrize(
+    "away_from, reached", ((95, 95), (75, 95)), ids=("nothing after it on the disk", "half a second after it")
+)
+def test_a_cut_soon_after_a_long_break_is_mended_too(tmp_path, away_from, reached):
+    """The picture before the break is as long as the break: that was taken for a damaged copy. The last pictures, under
+    half a second, were still waiting for their fragment and are not in the file, as in every cut."""
+    away = 600_000_000
+    data, _ = on_its_own_thread(lambda: unfinished_record(tmp_path, away_us=away, away_from=away_from))
     path = tmp_path / "a.mp4"
     path.write_bytes(data)
-    assert dvr_join.join(path).ok
+    before, _ = numbers(path)
+    assert before == list(range(len(before))) and len(before) >= reached
+    assert dvr_join.join(path).status == "done"
     found, times = numbers(path)
-    assert found == list(range(100)) and times[-1] == 99 * 25_000 + 600_000_000
+    assert found == before and times == [n * 25_000 + (away if n >= away_from else 0) for n in found]
 
 
 @pytest.mark.parametrize("ends", (True, False), ids=("finished meanwhile", "grows"))
