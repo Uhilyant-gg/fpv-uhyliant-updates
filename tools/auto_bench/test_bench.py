@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import hashlib
 import os
+import random
 import re
 import shutil
+import subprocess
 
 import pytest
 
@@ -96,3 +98,24 @@ def test_a_run_repeats_itself_and_a_recording_is_played(sim, tmp_path):
     assert 1000 < first["kbps"] < 4000 and first["lostPct"] < 5
     with pytest.raises(RuntimeError):
         bench.run(sim, record, "new", 3, {"nonsense": 1})
+
+
+def test_the_station_model_tells_an_outage_as_the_station_does(sim, monkeypatch):
+    """The rule itself lives in rtp_relay.Outages; the bench has a copy in C and must not fall behind it."""
+    monkeypatch.syspath_prepend(str(bench.ROOT / "src" / "app"))
+    from rtp_relay import Outages
+
+    rng, said = random.Random(7), set()
+    for _ in range(60):
+        at, arrivals = rng.randrange(1, 10**6), []
+        while len(arrivals) < 1500:
+            for _ in range(rng.choice((1, 2, 8, 60, 400))):  # a stray, the edge of a return, a steady stretch
+                arrivals.append(at)
+                at += rng.choice((1_000, 9_000, 30_000)) + rng.randrange(1, 700)  # no ties: the station has floats
+            at += rng.choice((100_000, 450_000, 520_000, 1_500_000, 4_000_000, 11_000_000))
+        rule = Outages()
+        want = "".join(str(int(rule.back_from(t / 1e6))) for t in arrivals)
+        text = "\n".join(map(str, arrivals))
+        assert subprocess.run([str(sim), "outages"], input=text, capture_output=True, text=True).stdout == want
+        said |= set(want)
+    assert said == {"0", "1"}

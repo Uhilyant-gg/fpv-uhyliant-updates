@@ -49,10 +49,26 @@ typedef struct {
     int k, m, got, got_spares, bytes, idr, state; /* 0 coming, 1 whole, 2 broken */
     int64_t made, whole, shown;
     uint32_t seq;  /* of its first packet */
-    int cut;       /* sent into an outage */
+    int cut;       /* packets of it an outage took: no loss */
 } frame;
 static frame fr[FRAMES];
 static int n_fr;
+
+/* The station's rule, which packets an outage took and which are loss: rtp_relay.Outages line by line, nowhere else in the
+ * bench. test_bench.py compares the two, so a change there must come here too. */
+typedef struct { int64_t last, from, began, needed; } outages;  /* µs, -1 = none */
+static int outage_back(outages *o, int64_t at) {
+    int64_t last = o->last;
+    o->last = at;
+    if (last < 0) { o->from = at; o->began = -1; o->needed = 1000000; return 0; }
+    if (at - last >= 500000) {
+        int64_t came = last - o->from;
+        if (came >= o->needed) o->began = last;
+        else if (came >= 100000 || o->began < 0 || at - o->began > 10000000) o->began = -1;
+        o->from = at; o->needed = 5000000;
+    }
+    return o->began >= 0 && at - o->from < 100000;
+}
 
 static uint64_t rng;
 static double rnd(void) {
@@ -145,6 +161,11 @@ static void push(packet *ring, int *tail, packet p) { ring[*tail] = p; *tail = (
 
 int main(int argc, char **argv) {
     FILE *log_f = NULL;
+    if (argc == 2 && !strcmp(argv[1], "outages")) {  /* the rule alone, for its test: arrivals in µs, one answer each */
+        outages o = {-1, -1, -1, 0};
+        for (long long at; scanf("%lld", &at) == 1;) putchar('0' + outage_back(&o, at));
+        return 0;
+    }
     if (argc < 4) { fprintf(stderr, "sim <trace.csv> <fixed:KBPS|old|new> <seed> [key=value ...]\n"); return 2; }
     load(argv[1]);
     if (!strncmp(argv[2], "fixed:", 6)) { kind = C_FIXED; fixed_k = atoi(argv[2] + 6); }
@@ -194,6 +215,7 @@ int main(int argc, char **argv) {
     int data_seen = -1;
     uint32_t top_seq = 0;
     int have_top = 0;
+    outages seen = {-1, -1, -1, 0};
     /* the greedy neighbour */
     double cwnd = 14000, inflight = 0, ssthresh = 1e9;
     int64_t cut_until = 0;
@@ -463,8 +485,12 @@ int main(int argc, char **argv) {
                 continue;
             }
             if (p.kind == P_VIDEO) kept[p.seq & 65535].got = 1;
-            if (!gap_loss && last_video >= 0 && ms - last_video >= 500 && p.kind == P_VIDEO)
-                for (int i = p.frame; i > next_show - 1 && i >= 0 && !fr[i].got; i--) fr[i].cut = 1;
+            if (p.kind == P_VIDEO && outage_back(&seen, p.at) && !gap_loss && have_top)
+                for (int i = p.frame; i >= next_show && fr[i].seq + fr[i].k > top_seq + 1; i--) {
+                    int64_t a = fr[i].seq > top_seq ? fr[i].seq : top_seq + 1LL, b = fr[i].seq + (int64_t)fr[i].k;
+                    if (b > p.seq) b = p.seq;
+                    if (b > a) fr[i].cut += (int)(b - a);
+                }
             if (st_last_arrival && p.at - st_last_arrival > 300000) ping_bad_until = ms + 5000;
             st_last_arrival = p.at;
             frame *f = &fr[p.frame];
@@ -501,7 +527,7 @@ int main(int argc, char **argv) {
                 if (rtx && ac_ask_waits(&asker, now, rtx, f->seq, f->seq + (uint32_t)f->k)) break;  /* asked for again */
                 f->state = 2;
                 broken++;
-                if (!f->cut) { w_expected += f->k; w_got += f->got; }
+                w_expected += f->k - f->cut > f->got ? f->k - f->cut : f->got; w_got += f->got;
                 if (!hiding) { hiding = 1; hidden_since = now; }
                 next_show++;
                 continue;

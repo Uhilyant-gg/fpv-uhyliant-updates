@@ -548,7 +548,9 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
       whole flight b, the same              87 → 15 %                               394 → 2994         9 → 33
       half of the losses made by our own bitrate (the bad case for it)   frozen 13.6 → 19.1 s/min (a), 20.1 → 24.6 (b): WORSE
       LTE, commands and video on one medium   age of a command p95 1129 → 269 ms, 1112 → 1434 kbit/s, 29 → 27 fps
-  THE SMALLER ALTERNATIVE (today's + (1) + lost packets repeated) does not save the whole flights: 62–97 % at the lowest there.
+  THE SMALLER ALTERNATIVE (today's + (1) + lost packets repeated) does not save the whole flights: 64–99 % at the lowest there.
+  The bench follows the station's stricter rule of (1) (`outage_back` in sim.c, a test holds it to `rtp_relay.Outages`): today's and the
+  new one did not change by it, (1) alone did: outages alone of flight a 4550 → 1897 kbit/s, of flight b 4144 → 4114.
   COMMANDS OLDER ANYWHERE? Not on most links; on two, yes: flight a with commands in the video's own queue +20 ms (one step of the
   measure) in 15 runs of 24, and LTE with a queue that drops the oldest: better in the middle, worse in 11 runs of 40, at most +440 ms.
   So it is NOT to be switched on by the bench alone: first let it reckon in the shadow of today's on the ground through Starlink.
