@@ -6,7 +6,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   1536×800 points = the scale goes down until there is that much, but a point stays ≥0.20 mm by the display's real size (EDID,
   `GetDpiForMonitor` raw; unknown or senseless = Windows' scale). «The window fits 1024×640» is stronger. 14″ 1920×1080 150 % →
   1.25; 1080p 100 % and 15.6″ 125 % unchanged; never under 1. Recording and broadcast are grabbed in display pixels: same size.
-  NOT looked at on PC 2: its real dpi decides 1.25. Text that says something: 11–12 points, not 8–10.
+  PC 2: 1.25, seen on its real screen with rc11 (2027-01-01). Text that says something: 11–12 points, not 8–10.
 - ITEMS MOVED BY A «parent: <id>» BINDING LIE IN THE REVERSE ORDER (bench 2.1.53, F11). The target's zoom window was all black since
   #929: its black rectangle lay on top. Now real children of `recorded`. The map had the same: the trail over the drone's arrow,
   the weather over home and the points; each item has its own `z` now. Several such items in one place: always a `z`. Only a test of
