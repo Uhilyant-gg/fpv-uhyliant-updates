@@ -211,6 +211,8 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     OFFER_RESEND_S,
     PILOT_STATE_S,
     READER_ASK_S,
+    OPEN_KIND,
+    PARKED_S,
     TAKEOVER_IDLE_S,
     TAKEOVER_S,
     taken_by_time,
@@ -548,6 +550,7 @@ class CameraAgent(QObject):
         self._arm_apart_at = None
         self._match_hint = ""  # handoverHint: this radio vs the drone's channels while an offer / a takeover waits
         self._pilot_seen = None  # the pilot the agent named last (a change goes to «Звіти»)
+        self._open_at = -1e9  # «this station's flight is open» was said to the agent (_open_say)
         self._role_note = ""  # «Керування забрала станція Y» / «Керування передано станції X»
         self._joined_epoch = 0.0
         self._joined_mono = 0.0
@@ -755,8 +758,8 @@ class CameraAgent(QObject):
                 self._quiet = None  # nobody looks at that camera from here on: its silence would be an old story
             self._home = device
             self._was_reader = ""  # the pilot opened this flight here and now
-            if self._session and device == self._device and not self._reader and self._sock is not None:
-                self._ask_status()  # the video's pause ends now, not at the next status request (≤ 0.5 s)
+            if (self._session or self._reader) and device == self._device and self._sock is not None:
+                self._ask_status()  # the video's pause ends (or a reader says «opened») now, not in 0.5 s
         if device and device == self._device and self._enabled and not self._hold_frames:
             self._arm_look = time.monotonic() + ARM_LOOK_S
             self._arm_guard()  # what the station knows from before the controller's data went is as good here
@@ -1714,9 +1717,8 @@ class CameraAgent(QObject):
         if self.stations:
             # «Вийти» leaves the station on the line, closing it does not. An agent before 2.1.54 knows only the silence:
             # while this station is open nobody can take the drone.
-            when = f"Якщо закрити станцію, через {TAKEOVER_S:g} с"
-            if self._pilot_steer_age() is not None:
-                when = f"Через {TAKEOVER_IDLE_S:g} с (якщо закрити станцію, через {TAKEOVER_S:g} с)"
+            steers = self._pilot_steer_age() is not None
+            when = f"Через {TAKEOVER_S:g} с" if steers else f"Якщо закрити станцію, через {TAKEOVER_S:g} с"
             others = f" {when} дрон зможе забрати інша станція групи."
         return (
             "Дроном керує пульт через цю станцію. Після виходу команди припиняться одразу: "
@@ -2520,7 +2522,7 @@ class CameraAgent(QObject):
         if armed is True or self.offerFrom:
             return False
         nothing_there = self._fc_conf is None  # no flight controller's port: that agent steers nothing
-        return self.pilotSilentS >= (TAKEOVER_S if armed is False or nothing_there else READER_YIELD_S)
+        return self.pilotSilentS >= (PARKED_S if armed is False or nothing_there else READER_YIELD_S)
 
     def _unpark(self):
         """The parked agent is this station's again: the camera's session file says so before the controls go on, and
@@ -3130,6 +3132,7 @@ class CameraAgent(QObject):
         # the request in use «old» on the agent).
         self._probe_paths(video)
         self._claim_repeat()  # before the request: its answer already says what came of it
+        self._open_say()
         seq = self._next_seq()
         self._pings[seq] = (time.perf_counter(), self._sent_count, self._host)
         if self._reader:  # the agent takes only a reader's wish for the flight controller's data (it sees the flight)
@@ -4050,6 +4053,10 @@ class CameraAgent(QObject):
         secret = self._resume_secret()
         return owner_of(secret) if secret else "0"
 
+    def own_id(self) -> str:
+        """``_me`` for the video's push (camera_outgoing.guard)."""
+        return self._me()
+
     def _node(self) -> str:
         """This station's place in its group ('' = none): the name the camera takes a station away by."""
         try:
@@ -4201,15 +4208,16 @@ class CameraAgent(QObject):
             )
 
     def _why_kept(self, pilot, steer) -> str:
-        """Why «Забрати» did not work: the pilot steers again, its station is back on the line (without channels it has
-        TAKEOVER_IDLE_S), or neither: the request itself was lost."""
+        """Why «Забрати» did not work: the pilot steers again, its station is back on the line (and
+        may be without channels), or neither: the request itself was lost."""
         if taken_by_time((pilot.get("silentMs") or 0) / 1000, None if steer is None else steer / 1000):
             return "запит не дійшов до камери. Спробуйте ще раз."
-        steers = steer is not None and steer < TAKEOVER_S * 1000
+        steers = steer is not None and steer < 2000  # its channels of this moment
         return f"{self._label(pilot)} " + ("знову керує." if steers else "знову на зв’язку.")
 
     def _become_pilot(self):
-        kind = (self._claim or {}).get("kind", TAKE_KIND)
+        opened = self._claim is None and time.monotonic() - self._open_at < ACCEPT_WAIT_S
+        kind = OPEN_KIND if opened else (self._claim or {}).get("kind", TAKE_KIND)
         self._was_reader = ""
         self._claim = None
         self._reader = False
@@ -4218,9 +4226,10 @@ class CameraAgent(QObject):
         self._epoch = self._joined_epoch
         self._epoch_mono = self._joined_mono
         self._store_session()  # this station's key steers now: kept for its next start
-        if not self._enabled:
-            self._control_on(live=True)
-        self._note_steering(True)
+        if not opened:  # an opened flight gets its controls as any other: _auto, with all its conditions
+            if not self._enabled:
+                self._control_on(live=True)
+            self._note_steering(True)
         take = getattr(self._connections, "takeVideo", None)
         if callable(take):
             take(self._device)  # the video comes to the new pilot at once
@@ -4231,11 +4240,12 @@ class CameraAgent(QObject):
         self._owner_noted = False
         self._owner_command = (host, command)
         self._note_owner()
-        text = (
-            "Керування прийнято: тепер керуєте ви." if kind == ACCEPT_KIND else "Керування забрано: тепер керуєте ви."
-        )
-        self._message = text
-        self._note_change(text, "handover-in" if kind == ACCEPT_KIND else "takeover-in", self._pilot())
+        text, why = {
+            ACCEPT_KIND: ("Керування прийнято: тепер керуєте ви.", "handover-in"),
+            OPEN_KIND: ("Політ відкрито: цей дрон тепер ваш.", "opened-in"),
+        }.get(kind, ("Керування забрано: тепер керуєте ви.", "takeover-in"))
+        self._message = "" if opened else text
+        self._note_change(text, why, self._pilot(), report=not opened)
         self._ask_status()
 
     def _note_owner(self):
@@ -4256,6 +4266,7 @@ class CameraAgent(QObject):
 
     def _become_reader(self, pilot):
         offered = bool(self._offer and self._offer["id"] == pilot["id"])
+        home = not offered and not self._enabled and not self._flown()  # nobody flew here: no alarm, no report
         self._offer = None
         self._joined_epoch = self._epoch or self._wall()  # this key's numbers count from its own start
         self._joined_mono = self._epoch_mono if self._epoch else self._mono()
@@ -4267,13 +4278,16 @@ class CameraAgent(QObject):
         self._foreign[self._device] = pilot.get("station") or "інша станція"
         if offered:
             text = f"Керування передано: тепер керує {self._label(pilot)}."
+        elif home:
+            text = f"Політ із цим дроном відкрила {self._label(pilot)}."
         else:
             text = f"Керування забрала {self._label(pilot)}."
         self._role_note = text
-        self._message = text
-        self._note_change(text, "handover-out" if offered else "takeover-out", pilot)
+        self._message = "" if home else text
+        why = "handover-out" if offered else "opened-out" if home else "takeover-out"
+        self._note_change(text, why, pilot, report=not home)
 
-    def _note_change(self, text, why, pilot):
+    def _note_change(self, text, why, pilot, report=True):
         camera_journal.note(self._host, "агент: " + text, "так")
         try:
             import flight_recorder
@@ -4282,7 +4296,7 @@ class CameraAgent(QObject):
         except Exception:  # noqa: BLE001 - no recorder running
             pass
         reports = self.reports
-        if reports is not None:
+        if report and reports is not None:
             reports.write(
                 "control",
                 text,
@@ -4424,6 +4438,11 @@ class CameraAgent(QObject):
             self._match_hint = hint
             self.changed.emit()
 
+    @Property(bool, notify=changed)
+    def radioReady(self):
+        """This station's radio gives its channels: without it no drone can be taken («Підключіть пульт»)."""
+        return getattr(self._actions, "via", "") == "script" and self._channels_now() is not None
+
     @Property(str, notify=changed)
     def handoverHint(self):
         """What to set on this station's radio before «Прийняти» / «Забрати керування» ("" = it matches the drone)."""
@@ -4447,6 +4466,25 @@ class CameraAgent(QObject):
         self._claim_send()
         self._ask_status()
         return True
+
+    def _open_say(self):
+        """This station's flight is open while another one is the camera's pilot: said with the status requests. The agent
+        makes this station the pilot only when that one sits on its home screen and the drone is disarmed (owner
+        2026-12-31: «пілот — той, хто відкрив політ»); in every other case nothing happens."""
+        now = time.monotonic()
+        if not self._reader or self._claim or not self._flown() or not self._status or self._sock is None:
+            return
+        if self.offerFrom or (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is True:
+            return
+        if now - self._open_at < CLAIM_REPEAT_S:
+            return
+        self._open_at = now
+        try:
+            self._sock.sendto(
+                build_claim(self._next_seq(), OPEN_KIND, self._wire(), self.hold_ms()), (self._host, UDP_PORT)
+            )
+        except OSError:
+            pass
 
     def _claim_send(self):
         self._claim["seq"], self._claim["at"] = self._next_seq(), time.monotonic()

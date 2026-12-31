@@ -310,6 +310,37 @@ def test_the_station_never_restarts_with_an_armed_drone(who):
     assert app.quits == 1 and args, "restarts by itself once the drone is disarmed"
 
 
+@pytest.mark.parametrize("who, says", [("account", False), ("group", True), ("cloud", True)])
+def test_a_restart_nobody_pressed_here_says_why_first(who, says):
+    class Rt:
+        account, group, cloud = Asks(), Asks(), Asks()
+        may = True
+        restart_allowed = staticmethod(lambda: Rt.may)
+
+    class App:
+        quits = 0
+
+        def quit(self):
+            self.quits += 1
+
+    app, later, said = App(), [], []
+    main.watch_restart(Rt, app, later=lambda ms, call: later.append(call), say=said.append)
+    getattr(Rt, who).emit()
+    getattr(Rt, who).emit()
+    if not says:
+        assert app.quits and not said, "the person has just pressed it"
+        return
+    assert app.quits == 0 and len(said) == 1 and "перезапуститься" in said[0] and len(later) == 1
+    Rt.may = False  # a flight opened in those seconds goes first
+    later.pop()()
+    assert app.quits == 0 and len(later) == 1
+    Rt.may = True
+    later.pop()()
+    assert app.quits == 0 and len(said) == 2, "after the landing it is said again"
+    later.pop()()
+    assert app.quits == 1
+
+
 def test_what_a_restart_waits_for():
     from test_main_startup_helpers import SOURCE
 

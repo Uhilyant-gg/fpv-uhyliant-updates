@@ -135,6 +135,49 @@ def test_our_firmware_gets_the_address_live_and_keeps_it_in_waybeam_json(camera)
     assert camera.restarts() == []
 
 
+@pytest.mark.skipif(not Path("/proc/uptime").exists(), reason="needs Linux")
+def test_the_video_of_another_stations_flight_is_never_moved(camera, tmp_path, monkeypatch):
+    """Owner 2026-12-31. On two PCs a station that had just restarted took the picture of the one that flew."""
+    note = tmp_path / "uhagent.armed"
+    monkeypatch.setattr(co, "PILOT_NOTE", note.as_posix())
+    me, other = "aaaa000011112222", "bbbb000011112222"
+    up = int(float(Path("/proc/uptime").read_text().split()[0]))
+    camera(co.set_command("udp://10.0.0.1:5600", me))
+    for pilot, at, code in (
+        (other, up, co.FOREIGN_CODE),
+        (me, up, 0),
+        ("", up, 0),  # that station is gone
+        (other, up - 60, 0),  # the agent that wrote it is gone
+    ):
+        note.write_text(f"armed=0\nat={at}\nfly=1\npilot={pilot}\n")
+        before = camera.data()["outgoing"]["server"]
+        assert camera(co.set_command("udp://10.0.0.9:5601", me), check=False) == code, (pilot, at)
+        after = camera.data()["outgoing"]["server"]
+        assert after == (before if code else "udp://10.0.0.9:5601")
+        camera(co.set_command("udp://10.0.0.1:5600"))
+    note.write_text(f"armed=0\nat={up}\nfly=1\n")
+    assert (
+        camera(co.set_command("udp://10.0.0.9:5601", me), check=False) == 0
+    ), "an agent before 2.1.54 has no such line"
+
+
+def test_a_push_refused_for_another_station_is_no_fault():
+    import camera_setup
+
+    class Shell:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def run(self, command):
+            return (co.FOREIGN_CODE if "uh_p=" in command else 0), ""
+
+    out = camera_setup.configure_push("10.0.0.2", "10.0.0.9", 5600, [("root", "x")], lambda *_a: Shell(), me="ab12")
+    assert out["state"] == "foreign" and "інша станція" in out["message"]
+
+
 @pytest.mark.skipif(shutil.which("sh") is None, reason="needs sh")
 def test_waybeam_still_starting_is_waited_for_and_never_restarted(camera):
     camera.state.write_text("starting 3")  # its API answers from the third try

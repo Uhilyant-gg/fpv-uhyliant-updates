@@ -218,19 +218,20 @@ static int have_key = 0;
  * same login every group station has = the group membership). A reader's packets are tagged with its own key; it gets
  * the status and, when it asks, the flight controller's data (the same pieces the pilot gets, tagged with its own
  * key; its MSP questions are not taken while the pilot steers, it hears the answers to the pilot's; once the pilot
- * has said nothing, or not steered, for a third of TAKEOVER_MS they are taken (see pilot_quiet): read-only as the
+ * has said nothing, or not steered, for a sixth of TAKEOVER_MS they are taken (see pilot_quiet): read-only as the
  * pilot's, and without them the arm state and the channels are gone before the drone may be taken), nothing it sends changes the spares, the presets or the controls, its channels are never taken. The pilot changes only (a) when the pilot offers the drone to a reader
  * (type 7) and that reader accepts within OFFER_MS (type 10): no gap, the new pilot already sends its channels, or
- * (b) when a reader takes it (type 8) after the pilot's station said NOTHING for TAKEOVER_MS, or is on the line but no
- * channels of its were taken for TAKEOVER_IDLE times that, 30 s (audit 2026-12-31, M2: its status requests alone kept
- * a drone nobody steered; the owner chose the longer time: a radio that comes back keeps its drone): nobody can grab a
- * drone that is being steered. The failsafe in between is the pilot's own one, unchanged. */
+ * (b) when a reader whose radio gives channels takes it (type 8) after the pilot's station said NOTHING for TAKEOVER_MS,
+ * or is on the line but no channels of its were taken for as long (audit 2026-12-31, M2: its status requests alone kept
+ * a drone nobody steered; the owner chose one time, 20 s, for both cases), or (c) when a reader opens its flight
+ * (type 9) while the pilot sits on its home screen, see pilot_home: nobody can grab a drone that is being steered. The
+ * failsafe in between is the pilot's own one, unchanged. */
 #define SLOT_MAX 8
 #define SLOT_ID 16
 #define SLOT_NAME 60
-#define TAKEOVER_MS 10000
+#define TAKEOVER_MS 20000
 static int takeover_ms = TAKEOVER_MS; /* config takeover_ms= (tests; never below 1 s) */
-#define TAKEOVER_IDLE 3  /* on the line without channels: this many times takeover_ms (the station: TAKEOVER_IDLE_S) */
+#define TAKER_CH_MS 1000  /* who takes the drone sent channels this lately: never a station without a radio */
 #define OFFER_MS 15000
 #define READER_SEEN_MS 10000
 #define SLOT_TEXT_MAX (512 + 16 + 56 + 10)  /* + «uh_hold 600000», + «uh_armed», «uh_start», + «uh_steer» */
@@ -254,6 +255,7 @@ struct slot {
     int fresh;                /* start=1: `key` is this start's own, `base` the one the station wrote */
     uint8_t key[KEY_LEN];
     uint8_t base[KEY_LEN];
+    int64_t ch_ms;            /* a reader's last channels (never applied), 0 = none: see TAKER_CH_MS */
     char id[SLOT_ID + 1];
     char node[SLOT_ID + 1];   /* its place in the group, as the camera names it («gone=<node>»); "" = not said */
     char name[SLOT_NAME + 1]; /* percent-encoded: no spaces or control characters */
@@ -1062,7 +1064,12 @@ static void armed_note(int64_t now) {
     /* «fly»: armed cannot be asked here and a pilot holds the controls with his channels going out, so the drone may
      * be flying (the very rule that keeps the pilot's slot, slot_forget). It stays while his link is silent. */
     int fly = a < 0 && control && last_frame_ms >= 0;
-    if (!armed_path[0] || (a == said && fly == said_fly && now - last < ARMED_EVERY_MS)) return;
+    /* «pilot»: whose the camera's video is; empty once that station was silent long enough to lose the drone. Another
+     * station looks here before it writes its own address into Waybeam (the station's camera_outgoing.py). */
+    static char said_pilot[SLOT_ID + 1] = "-";
+    const char *who = slots[pilot].used && now - slots[pilot].heard_ms < takeover_ms ? slots[pilot].id : "";
+    if (!armed_path[0] || (a == said && fly == said_fly && !strcmp(who, said_pilot) && now - last < ARMED_EVERY_MS))
+        return;
     /* It could not be written (no room, no folder): tried again in a second, not in every pass of the loop. */
     if (now < again_at) return;
     again_at = now + ARMED_EVERY_MS;
@@ -1072,8 +1079,11 @@ static void armed_note(int64_t now) {
     snprintf(tmp, sizeof tmp, "%s.new", armed_path);
     FILE *f = fopen(tmp, "w");
     if (!f) return;
-    fprintf(f, "armed=%s\nat=%ld\nfly=%d\n", a < 0 ? "u" : a ? "1" : "0", up, fly);
-    if (fclose(f) == 0 && rename(tmp, armed_path) == 0) { last = now; said = a; said_fly = fly; again_at = 0; }
+    fprintf(f, "armed=%s\nat=%ld\nfly=%d\npilot=%s\n", a < 0 ? "u" : a ? "1" : "0", up, fly, who);
+    if (fclose(f) == 0 && rename(tmp, armed_path) == 0) {
+        last = now; said = a; said_fly = fly; again_at = 0;
+        snprintf(said_pilot, sizeof said_pilot, "%s", who);
+    }
 }
 
 /* A signed status request came (from any station): its time for uhguard, «at=<uptime s>», written whole (a new file
@@ -2456,11 +2466,10 @@ static int enc_set(const char *key, const char *value) {
 }
 
 /* What the encoder runs with now (the agent's first look: it may have been started again in flight). */
-static int enc_get(const char *key, char *out, size_t cap) {
-    static char buf[2048];
+static int enc_get_buf(const char *key, char *out, size_t cap, char *buf, size_t bufcap) {
     char path[ENC_PATH_MAX + 1], *body;
     snprintf(path, sizeof path, "/api/v1/get?%s", key);
-    if (http_get(enc_host, enc_port, path, buf, sizeof buf, 2000, &body) != 200) return -1;
+    if (http_get(enc_host, enc_port, path, buf, bufcap, 2000, &body) != 200) return -1;
     char *v = strstr(body, "\"value\"");
     if (!v || !(v = strchr(v, ':'))) return -1;
     v++;
@@ -2470,6 +2479,11 @@ static int enc_get(const char *key, char *out, size_t cap) {
     memcpy(out, v, n);
     out[n] = 0;
     return 0;
+}
+
+static int enc_get(const char *key, char *out, size_t cap) {
+    static char buf[2048];  /* the presets' thread only; the video's one has its own (follow_loop) */
+    return enc_get_buf(key, out, cap, buf, sizeof buf);
 }
 
 /* The frames a second the encoder really delivers now: Waybeam clamps video0.fps to the sensor mode's most («FPS %u
@@ -3592,10 +3606,30 @@ static void roam_tick(int sock, int64_t now) {
 /* Video follows the station: Waybeam's destination set in a thread of its own (the 50 Hz loop and the encoder bridge
  * never wait for it). follow_done = what Waybeam took last; a failure is tried again FOLLOW_RETRY_MS later. */
 static pthread_mutex_t follow_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t follow_cond = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t follow_cond;  /* by the monotonic clock (follow_init): the camera's own one jumps after a boot */
 static char follow_want[FOLLOW_MAX] = "", follow_done[FOLLOW_MAX] = "";
 static int follow_busy = 0;
 static int64_t follow_fail_ms = -1;
+/* The pilot's video is the pilot's (owner 2026-12-31: «коли летить якась станція, ніяка інша не може перебити її
+ * відео»): another station may still write its own address into Waybeam over SSH (2.1.53 did so at its start: 37 s
+ * without a picture on the flying one). While the pilot asks for the video to follow it (heard within
+ * FOLLOW_KEEP_MS), what Waybeam really has is read once in FOLLOW_LOOK_MS and put back. */
+#define FOLLOW_LOOK_MS 1000
+#define FOLLOW_KEEP_MS 3000
+static int64_t follow_keep_ms = -1;  /* the pilot's last request that asked for it; -1: it does not follow now */
+
+static void follow_drop(void) {
+    pthread_mutex_lock(&follow_lock);
+    follow_keep_ms = -1;
+    pthread_mutex_unlock(&follow_lock);
+}
+
+/* The station pushes the video itself now (a path the agent does not follow), or the pilot changed: not put back. */
+static int follow_kept(int64_t now) {
+    return follow_done[0] && follow_keep_ms >= 0 && now - follow_keep_ms <= FOLLOW_KEEP_MS;
+}
+
+static int enc_get_buf(const char *key, char *out, size_t cap, char *buf, size_t bufcap);
 
 static void url_escape(const char *in, char *out, size_t cap) {
     size_t o = 0;
@@ -3607,15 +3641,45 @@ static void url_escape(const char *in, char *out, size_t cap) {
     out[o] = 0;
 }
 
+static void follow_init(void) {
+    pthread_condattr_t by;
+    pthread_condattr_init(&by);
+    pthread_condattr_setclock(&by, CLOCK_MONOTONIC);
+    pthread_cond_init(&follow_cond, &by);
+    pthread_condattr_destroy(&by);
+}
+
 static void *follow_loop(void *unused) {
     (void)unused;
     static char buf[2048];
     for (;;) {
         char want[FOLLOW_MAX], esc[3 * FOLLOW_MAX], path[4 * FOLLOW_MAX];
         pthread_mutex_lock(&follow_lock);
-        while (!follow_busy) pthread_cond_wait(&follow_cond, &follow_lock);
-        memcpy(want, follow_want, sizeof want);
+        if (!follow_busy) {
+            struct timespec until;
+            clock_gettime(CLOCK_MONOTONIC, &until);
+            until.tv_sec += FOLLOW_LOOK_MS / 1000;
+            pthread_cond_timedwait(&follow_cond, &follow_lock, &until);
+        }
+        int asked = follow_busy, kept = follow_kept(now_ms());
+        memcpy(want, asked ? follow_want : follow_done, sizeof want);
         pthread_mutex_unlock(&follow_lock);
+        if (!asked) {
+            char has[FOLLOW_MAX];
+            if (!kept || enc_get_buf("outgoing.server", has, sizeof has, buf, sizeof buf) < 0 ||
+                strncmp(has, "udp://", 6) || !strcmp(has, want))
+                continue;
+            /* Asked again under the lock: the pilot may have changed or gone another way while Waybeam answered. */
+            pthread_mutex_lock(&follow_lock);
+            int still = !follow_busy && follow_kept(now_ms()) && !strcmp(want, follow_done);
+            if (still) {
+                memcpy(follow_want, want, sizeof follow_want);
+                follow_busy = 1;
+            }
+            pthread_mutex_unlock(&follow_lock);
+            if (!still) continue;
+            fprintf(stderr, "uhagent: the video was moved to %s, back to the pilot %s\n", has, want);
+        }
         url_escape(want, esc, sizeof esc);
         snprintf(path, sizeof path, "/api/v1/set?outgoing.server=%s&outgoing.enabled=true", esc);
         char *body;
@@ -3659,6 +3723,7 @@ static void follow_request(const struct sockaddr_storage *from, int vport, int64
     }
     if (!ip[0]) return;
     pthread_mutex_lock(&follow_lock);
+    follow_keep_ms = now;
     if (!follow_busy && strcmp(want, follow_done) &&
         (follow_fail_ms < 0 || now - follow_fail_ms >= FOLLOW_RETRY_MS || strcmp(want, follow_want))) {
         memcpy(follow_want, want, sizeof follow_want);
@@ -3713,8 +3778,9 @@ static void trk_pass(int sock) {
 
 /* Packet: "UH" version type(1 = channels, 2 = status, 3 = encoder request, 4 = MSP questions, 5 = video presets,
  * 6 = the zone's target with its own sequence, 7 = the pilot offers the drone to a reader (its id as text; none = the
- * offer taken back), 8 = a reader takes the drone (only when pilot_left), 10 = a reader
- * accepts the drone offered to it (8 and 10 carry its own hold time, as values 11 and 13 of a status request; an older
+ * offer taken back), 8 = a reader takes the drone (only when pilot_left), 9 = a reader opened its flight while the pilot
+ * sits on its home screen (pilot_home; older agents ignore it), 10 = a reader
+ * accepts the drone offered to it (8, 9 and 10 carry its own hold time, as values 11 and 13 of a status request; an older
  * station: no values), 11 = the controls to the agent the image started at boot). Every station tags with its own slot's key; only the pilot's 1, 3, 4, 5, 6 and
  * the settings in its status requests are taken.
  * seq(u32 LE) count(u8) count*u16 LE, then HMAC-SHA256(key, everything before) cut to 16 bytes. A status request
@@ -3749,25 +3815,41 @@ static void pilot_to(int s, const char *why, const uint8_t *b, int count) {
     /* The new pilot was silent as a pilot until now: its silence counts from here (no takeover right after). */
     slots[s].heard_ms = steer_ms = pilot_asked_ms = now_ms();
     steered = control || control_cap;
+    follow_drop();  /* the video goes where the new one is: never back to the former pilot */
+    pthread_mutex_lock(&vp_lock);
+    vp_st_want = 0;  /* the former pilot's home screen paused it */
+    pthread_mutex_unlock(&vp_lock);
     /* The old pilot's paths are not this one's: the hellos (signed with the pilot's key) go only where it was heard. */
     roam_n = 0;
 }
 
 /* Another station may take the drone: the pilot's station is wholly silent for takeover_ms (its PC or its internet is
- * gone), or it is on the line and no channels came from it for TAKEOVER_IDLE times that (a dead radio, «Вийти» in the
- * air). A pilot that never steered through this agent may fly with a radio of its own (its receiver may say nothing of
+ * gone), or it is on the line and no channels came from it for as long (a dead radio, «Вийти» in the air). A pilot that never steered through this agent may fly with a radio of its own (its receiver may say nothing of
  * itself), or the agent steers nothing at all (the status-only one the image starts): there only the silence counts. */
 static int pilot_left(int64_t now) {
     return !slots[pilot].used || now - slots[pilot].heard_ms >= takeover_ms ||
-           (steered && now - steer_ms >= (int64_t)takeover_ms * TAKEOVER_IDLE);
+           (steered && now - steer_ms >= takeover_ms);
+}
+
+/* Nobody flies: the last the pilot's station said is that it sits on its home screen (it asks for the video's pause: no
+ * flight open, no camera ⚙, not left with the drone maybe in the air; closed since or not), the controls are off and
+ * the drone is known disarmed, or this camera has no flight controller at all. The station that opens its flight then
+ * is the pilot (owner 2026-12-31): the first one wins, the pause it goes by ends in pilot_to. */
+static int pilot_home(int64_t now) {
+    pthread_mutex_lock(&vp_lock);
+    int home = !slots[pilot].used || vp_st_want;
+    pthread_mutex_unlock(&vp_lock);
+    if (!home || control) return 0;
+    int armed = armed_now(now);
+    return armed == 0 || (armed < 0 && !port[0] && !rc_path[0]);
 }
 
 /* A reader's read-only questions are taken: the pilot, who asks them for everybody, fell silent or stopped steering (a
  * reader must see the drone's state before it may take it, and until then). A pilot that steered and stopped may ask on
  * for a part only, so its questions do not keep the reader's out: the arm state and the channels must not go stale in
- * the 30 s. One that never steered here loses the drone by silence alone: while it asks, nobody else needs to. */
+ * those 20 s. One that never steered here loses the drone by silence alone: while it asks, nobody else needs to. */
 static int pilot_quiet(int64_t now) {
-    int limit = takeover_ms / 3;
+    int limit = takeover_ms / 6;  /* 3.3 s (the station: READER_ASK_S) */
     return !slots[pilot].used || now - slots[pilot].heard_ms >= limit ||
            (now - steer_ms >= limit && (steered || now - pilot_asked_ms >= limit));
 }
@@ -4274,13 +4356,21 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         if (!is_pilot && me == offer_to && now < offer_until) pilot_to(me, "handover", b, count);
         return;
     }
-    if (b[3] == 8) {  /* a reader takes the drone: only when pilot_left */
-        if (!is_pilot && pilot_left(now)) pilot_to(me, "takeover", b, count);
+    if (b[3] == 8) {  /* a reader takes the drone: only when pilot_left, and only with a radio that gives channels */
+        if (!is_pilot && pilot_left(now) && sl->ch_ms > 0 && now - sl->ch_ms <= TAKER_CH_MS)
+            pilot_to(me, "takeover", b, count);
         return;
     }
+    if (b[3] == 9) {  /* a reader opened its flight: only while the pilot sits on its home screen */
+        if (!is_pilot && pilot_home(now)) {
+            pilot_to(me, "opened", b, count);
+            steered = 0;  /* it only opened the flight: its radio may be the drone's own one (see pilot_left) */
+        }
+        return;
+    }
+    if (!is_pilot && b[3] == 1 && count >= 4) sl->ch_ms = now;  /* its radio works: nothing else of it is taken */
     /* A reader's channels, encoder requests, presets: never taken; its read-only questions: see pilot_quiet. */
     if (!is_pilot && b[3] != 2 && !(b[3] == 4 && pilot_quiet(now))) return;
-    if (b[3] == 9) return;
     if (b[3] == 3) {
         char path[ENC_PATH_MAX + 1] = "";
         size_t len = (size_t)count * 2 > ENC_PATH_MAX ? ENC_PATH_MAX : (size_t)count * 2;
@@ -4363,6 +4453,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         }
         roam_note(from, fromlen, now);  /* signed and new: a path to the station that works */
         if (count >= 13) follow_request(from, b[9 + 24] | b[9 + 25] << 8, now);
+        if (count < 13 || !(b[9 + 24] | b[9 + 25]) || (b[11] & 4)) follow_drop();  /* and the paused one is not put back */
         fc_keep(sock, now);
         status_answer(sock, sl, b + 4, from, fromlen, now);
     }
@@ -5031,6 +5122,7 @@ int main(int argc, char **argv) {
     if (prio_on) prio_socket(sock);
     if (enc_host[0]) {
         pthread_t follow;
+        follow_init();
         pthread_create(&follow, NULL, follow_loop, NULL);
     }
     if (fec_start() < 0) { perror("uhagent: fec"); return 3; }

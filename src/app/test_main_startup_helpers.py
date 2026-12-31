@@ -131,7 +131,7 @@ def test_the_black_box_keeps_the_loss_auto_decided_by(monkeypatch, tmp_path):
 
 def test_the_restart_starts_the_new_process_only_after_this_one_shut_down():
     tree = ast.parse(MAIN)
-    fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'restart_for_account')
+    fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == 'watch_restart')
     assert 'startDetached' not in ast.unparse(fn), 'never two stations at once'
     body = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'main')
     text = ast.unparse(body)

@@ -73,6 +73,7 @@ SETUP_LABELS = {
     "no-access": "потрібен пароль камери",
     "unsafe": "ключ камери змінився",
     "failed": "камера не налаштувалась",
+    "foreign": "камерою керує інша станція",
 }
 BIND_LABELS = {"grey": "сіра адреса", "no-internet": "немає інтернету"}
 
@@ -1734,6 +1735,8 @@ class ConnectionsRuntime(QObject):
     def takeVideo(self, device_id):
         """This station became the camera's pilot (a handover or a takeover): its video comes here at once."""
         self._urgent.add(device_id)
+        if self._setup.get(device_id, {}).get("state") == "foreign":
+            self._setup.pop(device_id)  # refused while the other station had it: not waited out now
         self._auto_setup(device_id)
 
     def _setup_wait(self, device_id, state) -> float:
@@ -1943,7 +1946,7 @@ class ConnectionsRuntime(QObject):
             self._force_setup.discard(device_id)
             if result.get("state") in ("configured", "already"):
                 self._note(device_id, "done", f"о {self._wall()} камеру переналаштовано на нову адресу ПК")
-            else:
+            elif result.get("state") != "foreign":
                 self._note(
                     device_id,
                     "failed",

@@ -809,7 +809,7 @@ the group's server = the INSTALLED 2.1.53 on PC 1; the cloud as deployed (2.1.53
 - FAULT, repaired in #1050 after rc7 was built, not seen on a PC yet: after «Пізніше», Esc or a click beside the welcome window nothing on the home screen leads to «У мене вже є акаунт»: the list of accounts has only
   «＋ Додати акаунт», which makes a NEW one (`FirstRunWizard.qml`, `addMode`). Starting the station again brings the window back. The owner met it.
 - On the virtual camera, from the SOURCE of the same main (e2e step 12п, CI run 52922967159, green), not on the drone: a second station only reads; the handover within a tick, the controls never stop;
-  no taking while the pilot talks; after 10 s of silence the first one takes them back; the same agent all along.
+  no taking while the pilot talks; after 10 s of silence (20 s since) the first one takes them back; the same agent all along.
 - NOT CHECKED: the clean first sign-in on a PC without an account (nobody typed the password); a flight on two PCs, the reader's data, the handover, back, and the takeover on the drone
   (the trial refuses these buttons by command, rightly); #1048 (no stop every 5 minutes) and #1049 (the other PC's look) in a flight; the repair #1014: with rc6 the decoder's check was quick
   (17 ms), so the slow way that crashed rc4 was not taken; a PC that is new to the group; PC 1's own station as a rc7 server.

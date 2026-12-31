@@ -73,14 +73,14 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   per station (slot 0 = the starting station, config id=/name=; others = files in /tmp/uhagent.keys written by each
   station over its own SSH, read once and deleted); a reader gets the status only (its 1/3/4/5/6 and status settings
   ignored, answers tagged with its own key); type 7 offer (pilot) → type 10 accept (that reader, ≤15 s) or type 8 take
-  (only after the pilot's station was silent for 10 s, or was on the line without sending channels for 30 s, the owner's
-  choice of 2026-12-31, why: `control-fc.md` — the AGENT counts; before 2.1.54 any packet of the pilot's counted, so
+  (only after the pilot's station was silent, or on the line without sending channels, for 20 s, and only with a radio that
+  works, the owner's choice of 2026-12-31, why: `control-fc.md` — the AGENT counts; before 2.1.54 any packet of the pilot's counted, so
   a station on the line whose radio was off kept the drone for ever; new line «uh_steer <ms>», an old agent does not
   say it and an old station does not read it: then as before). A pilot who never steered through THIS agent (a radio of
   its own, the setup pages, the status-only boot agent, an agent restarted in flight) is measured by the whole silence of
   the station, and «uh_steer» is not said. The pilot reads «дрон може забрати інша станція», also inside the red line.
   LEFT: a long «Тримати» on ArduPilot over CRSF looks like a healthy receiver to the reader, so its station offers no
-  takeover until the hold ends; a pilot whose radio is silent for 30 s in the air may lose the drone (on purpose, M2);
+  takeover until the hold ends; a pilot whose radio is silent for 20 s in the air may lose the drone (on purpose, M2);
   status lines uh_pilot/uh_reader/uh_offer/uh_changes (no
   VERSION bump). Station: camera_agent reader mode (_join, _role_from, offerTo/acceptOffer/takeOver), never STOP/kill
   another's agent, connections_runtime.video_owner keeps the pilot's video, takeVideo on becoming pilot, session file
@@ -95,7 +95,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   («Керує станція «ПК А» (Іван): змінювати камеру й дрон може лише вона.»): presets refused with it (video_presets
   read_only_why), encoder_call refused (night, full frame: no SSH either), Main.qml w.readOnly: preset keys/menu,
   remote switches for pip/ircut/preset/zone, target pick, U key off; the side panel hides Зона/Захват цілі/USB; the
-  strip says «Лише перегляд · керує …»; ReadOnlyNotice.qml in the middle (video goes to the pilot only); TopNotes'
+  strip says «Лише перегляд · керує … · відео, тепловізор і звук ідуть лише їй» (nothing in the middle since 2026-12-31); TopNotes'
   video banners hidden. «Підсумок польоту»: black box samples «reader» are no video outage (flight_verdict
   READ_ONLY_TITLE when the whole flight was read-only; alerts still count). Test day: two PCs, the reader's OSD/battery
   from the pilot's agent.
@@ -108,6 +108,16 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   «arriving»). video_elsewhere is wider than video_mine: also the tries with the boot key and the wait for the pilot's
   agent after a camera restart; reader_watch alarms in all of them, else a dead camera looks calm (found by the review). The notice goes by the frames: over UDP
   the player says «playing» while it only waits.
+  THE PILOT IS WHO OPENED THE FLIGHT, AND NOBODY BREAKS IT (owner 2026-12-31; needs the camera agent of 2.1.54; NOT on the drone yet).
+  Before, the pilot was whoever's station started the agent: PC 1 sat at home as «the pilot», PC 2 opened the flight and had no video.
+  And a station that restarted wrote its own address into the camera and took the picture of the flying one (37 s). Now: type 9 «my
+  flight is open» (`_open_say`, with the status requests); the agent gives the drone only when the pilot's station is on its home
+  screen, the controls are off and the drone is disarmed (`pilot_home`; no controller at all counts too), first one wins; the
+  controls then come by `_auto` as in any flight. The video: before a push the station reads «pilot=» in /tmp/uhagent.armed
+  (`camera_outgoing.guard`, code 6 = «foreign»), and the agent puts the pilot's address back within 1–2 s when an older station
+  moved it (`follow_kept`). LIMITS: arm state not known with a controller there (CRSF only) = no opening over a pilot at home, today's
+  rules; «Адреса станції» (port 0) is not put back by the agent; an agent before 2.1.54 knows none of it.
+  A restart that the group or the cloud asks for says why on the screen 4 s before (`main.RESTART_WHY`).
   Thermal and sound do not reach a reader either (the notice says all three). The camera-features questions over SSH every
   10 s came from the same «loss» (link_doctor → camera_features.ask_lost) and stop with it. NOT repaired, another cause:
   camera_zone / camera_pip / camera_picture / camera_refresh ask by their own timers whoever flies, and the agent answers a

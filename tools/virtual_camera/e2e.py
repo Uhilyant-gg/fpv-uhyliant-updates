@@ -2067,11 +2067,11 @@ def takes_check(t, agent, actions, msp_bytes, fly):
 
 def run_ours_handover(t, host, devices, connections, agent, fc, telemetry, shell_for, fly):
     """12п. Two stations of a group see the drone (owner 2026-12-11, «А»): the second one only reads; the pilot hands the
-    drone over and it is taken from the next frame; nobody takes it while the pilot talks; after 10 s of the pilot's
+    drone over and it is taken from the next frame; nobody takes it while the pilot talks; after 20 s of the pilot's
     silence the other station takes it. The SAME agent all along (its pid unchanged), the channels never stop."""
     import camera_agent
 
-    t.log("12п. Дві станції групи: одна керує, друга читає; передача, перехоплення після 10 с тиші")
+    t.log("12п. Дві станції групи: одна керує, друга читає; передача, перехоплення після 20 с тиші")
     _, Vault, _, _, Actions, _ = make_fakes()
     with shell_for(host) as session:
         _, pid = session.run(f"cat {camera_agent.PID_FILE}")
@@ -2161,11 +2161,11 @@ def run_ours_handover(t, host, devices, connections, agent, fc, telemetry, shell
     )
     tick(other, agent)
     t.check("поки пілот на зв’язку, забрати не можна", other.controlRole == "pilot" and not agent.canTakeOver)
-    # The new pilot's PC goes silent: the first station takes the drone back after 10 s.
+    # The new pilot's PC goes silent: the first station takes the drone back after 20 s.
     end = time.monotonic() + camera_agent.TAKEOVER_S + 0.8
     while time.monotonic() < end:
         tick(agent)
-    t.check("пілот мовчить ≥10 с: «Забрати керування»", agent.canTakeOver, agent.pilotSilentS)
+    t.check("пілот мовчить ≥20 с: «Забрати керування»", agent.canTakeOver, agent.pilotSilentS)
     agent.takeOver()
     t.check(
         "перша станція забрала керування",
@@ -2194,6 +2194,7 @@ def stranger_station(t, agent, shell_for, pid):
     neither the parked one its station took back, and sees another station's «armed» beside its own «unknown»."""
     import camera_agent
     import camera_guard
+    import camera_outgoing
     from camera_touch import CameraTouch
 
     me, stranger = agent._me(), "0123456789abcdef"
@@ -2206,6 +2207,14 @@ def stranger_station(t, agent, shell_for, pid):
 
         try:
             t.check("чужа станція не зупиняє агента, що керує", refused() == "foreign" and refused(me) == "foreign")
+            read = camera_outgoing.READ_COMMAND
+            before = session.run(read)[1]
+            code, _ = session.run(camera_outgoing.set_command("udp://192.0.2.9:5600", stranger))
+            t.check(
+                "чужа станція не забирає відео в тієї, що летить",
+                code == camera_outgoing.FOREIGN_CODE and session.run(read)[1] == before,
+                (code, before),
+            )
             session.run(camera_agent.PARK)
             t.check("залишений на землі агент можна замінити", refused(me) == "", refused(me))
             code, _ = session.run(camera_agent.unpark_command(me))
