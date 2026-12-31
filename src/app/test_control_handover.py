@@ -1645,6 +1645,38 @@ def test_a_late_answer_under_the_former_key_costs_the_flying_station_nothing(tmp
     assert a.controlRole == "pilot" and a.enabled and world.agent.frames.get(a._me(), 0) > frames
 
 
+@pytest.mark.parametrize("again", (False, True))
+def test_a_pilot_getting_its_key_back_never_says_controls_off(tmp_path, again):
+    """Eighth review of 1070: one request without the controls' bit ends the hold of a flying drone («Тримати»)."""
+    world, _a, (b, _sb, link_b) = pilot_and_reader(tmp_path)
+    b._ready_to_steer = lambda kind=None: ""
+    world.now += 25
+    turn(b)
+
+    def nothing(_n):
+        raise BlockingIOError
+
+    link_b.recv = nothing
+    b.takeOver()
+    assert world.agent.pilot == b._me()
+    silent_and_joined_again(b)
+    key, before = b._former["key"], len(link_b.sent)
+    link_b.answers.clear()
+    b._ask_status()
+    del link_b.recv
+    b._read_answers()
+    assert b._key == key and b.controlRole == "reader", "the key is back, nobody is named yet"
+    b._ask_status()
+    link_b.answers.clear()  # the first fresh answer is lost
+    if again:
+        silent_and_joined_again(b)
+    for _ in range(3):
+        turn(b)
+    asked = [d for d in link_b.sent[before:] if d[3] == 2 and ca.mac(key, d[:-16]) == d[-16:]]
+    assert len(asked) >= 4 and all(struct.unpack_from("<H", d, 11)[0] & 2 for d in asked)
+    assert b.controlRole == "pilot" and b.enabled
+
+
 def test_a_reader_joined_anew_goes_on_with_its_new_key(tmp_path):
     _world, (a, *_), (b, _sb, _link) = pilot_and_reader(tmp_path)
     before = b._key

@@ -570,6 +570,7 @@ class CameraAgent(QObject):
         # A key of its own per start of the agent (start_key): (the key it was made from, the agent's number, the key).
         self._start = None
         self._confirm = 0  # the former key is back (_former_status): the last number asked before that
+        self._confirm_control = False  # and the controls' bit said with it
         self._former = None  # the key read with before this one (_end_reader): the agent may have made it the pilot's
         self._hello_seqs = []  # requests tagged with the key itself, whose answer may name a new start
         self._host = ""
@@ -2686,8 +2687,15 @@ class CameraAgent(QObject):
         self._new_key(former["key"], former["seq"])
         self._start = former["start"]
         self._joined_epoch, self._joined_mono = former["epoch"]
-        self._confirm = former["seq"]
+        self._confirm, self._confirm_control = former["seq"], former["control"]
         return True
+
+    def _said_control(self) -> bool:
+        """The controls' bit of a reader's request. With the former key back and nobody named yet it stays as last said:
+        the agent may know this station as the pilot, and the bit switched off ends its «Тримати» in the air."""
+        if self._confirm and not self._status:
+            return self._confirm_control
+        return self._enabled and self._live
 
     def _start_from(self, status, seq, asked):
         """An answer tagged with the key itself names the agent's start: from here its own key is used. Only the answer
@@ -3179,9 +3187,7 @@ class CameraAgent(QObject):
         seq = self._next_seq()
         self._pings[seq] = (time.perf_counter(), self._sent_count, self._host)
         if self._reader:  # the agent takes only a reader's wish for the flight controller's data (it sees the flight)
-            request = build_status_request(
-                seq, 0, self._wire(), fc_data=self._fc_on, control=self._enabled and self._live
-            )
+            request = build_status_request(seq, 0, self._wire(), fc_data=self._fc_on, control=self._said_control())
         else:
             # This station only read the camera, which started again: who flew it comes first, nothing of the video is ours.
             awaited = self._pilot_awaited(self._device)
@@ -4230,7 +4236,7 @@ class CameraAgent(QObject):
                 "start": self._start,
                 "seq": self._seq,
                 "from": self._seq,
-                "control": self._enabled and self._live,
+                "control": self._said_control(),
                 "epoch": (self._joined_epoch, self._joined_mono),
             }
         elif self._former:
