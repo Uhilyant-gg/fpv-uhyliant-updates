@@ -47,6 +47,7 @@ never the owner's mouse or main screen. Build: `gh workflow run trial-build.yml 
    to an update of the camera, when the controller tells nothing (a CRSF-only one never does), and while another station runs on that
    PC. **Never use the trial on a PC whose installed station is flying:** to the camera both are one station, so also opening the camera's ⚙
    in the trial may take the controls away from it.
+   The trial keeps its session on the camera after «Вийти» too: close it before the installed station is started there. One trial at a time.
    **No radio may be plugged into that PC while the flight is open:** the station would switch its controls on by itself.
 5. Put back what you switched (theme, folded rows, the flight bar) and close what you opened.
 6. `items` and pictures may show addresses, mail, coordinates and names: keep them on this PC, never in the public repository.
