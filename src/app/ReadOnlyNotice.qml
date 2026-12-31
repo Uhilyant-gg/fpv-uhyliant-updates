@@ -29,6 +29,7 @@ Rectangle {
         }
         PlainText {
             objectName: "readOnlyPilot"
+            visible: text !== ""
             width: parent.width
             text: root.pilot !== "" ? "Дроном керує " + root.pilot + "." : ""
             color: theme.overlayText

@@ -110,8 +110,9 @@ Rectangle {
  // Only the dish's update ban blocks (arm_block.zone «starlink»): «Обладнання» and «Зв’язок» stay as they are, the ban
  // is told once in the message line and in the «Starlink» window (audit 2026-12-19: one event, one place).
  readonly property bool armByDishOnly: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "starlink"
- // The camera the station itself restarts (zone «restart»): ARM is held, but it is a process, not a fault (blue).
- readonly property bool armByRestart: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "restart"
+ // The camera the station itself restarts (zone «restart»), or a new pilot's first picture («arriving»): ARM is held,
+ // but it is a process, not a fault (blue).
+ readonly property bool armByRestart: typeof armBlock !== "undefined" && armBlock !== null && (armBlock.zone === "restart" || armBlock.zone === "arriving")
  readonly property bool armShownOnHardware: armBlocked !== "" && !armByDishOnly
  // The ban's cause is the very event the red message tells (no picture, a dead link): nothing more is said and
  // nothing else turns red for it.

@@ -89,6 +89,10 @@ Item {
   if (root.armByRestart || (root.armReason === "" && check.level === "busy"))
    return {level: "busy", text: "Камера перезапускається",
            hint: "Відео й дані польотника повернуться самі, приблизно за хвилину. " + (root.armHeld ? "Доти станція тримає тумблер ARM вимкненим." : "Доти не вмикайте ARM.")}
+  // This station has just taken the drone over: the first picture is on its way.
+  if (root.armReason !== "" && armBlock.zone === "arriving")
+   return {level: "busy", text: "Відео ще відкривається",
+           hint: root.armHeld ? "Доти станція тримає тумблер ARM вимкненим." : "Доти не вмикайте ARM."}
   if (root.armReason !== "" && !root.armByDishOnly) {
    var act = check.armAction(root.armReason)
    return {level: "problem", text: "Летіти не можна · " + root.armReason,

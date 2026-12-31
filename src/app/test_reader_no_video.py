@@ -5,8 +5,11 @@ place of «Лише перегляд», and «Відео зникло» in the b
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
+import arm_block
+import camera_agent as ca
 import test_connection_headline_qml as headline
 import test_flight_bar_panels_qml as base
 import test_flight_bar_top_line_qml as top
@@ -119,7 +122,7 @@ def test_the_reader_and_the_pilot_of_one_camera(tmp_path):
     _world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
     for agent, elsewhere in ((a, False), (b, True)):
         monitor, _sink, _clock = make()
-        monitor.expected = lambda agent=agent: agent.video_mine("cam")
+        monitor.expected = lambda agent=agent: not agent.video_elsewhere("cam")
         monitor.setActive(True)
         assert monitor.videoElsewhere is elsewhere
     assert a.reader_watch() == {} and "reader" not in a.command_watch()
@@ -128,16 +131,148 @@ def test_the_reader_and_the_pilot_of_one_camera(tmp_path):
     b._status_at -= 5 + STATUS_MS / 1000
     b._started_at = 0
     assert 4.5 < b.reader_watch()["silentS"] < 6
-    # Silent for so long that the reading ended: still a reader's flight, and the silence goes on being told.
-    b._was_reader = "cam"
-    b._foreign["cam"] = b._foreign.get("cam") or {"owner": "a"}
-    b._session = False
-    assert b.reader_watch()["reader"] is True and b.reader_watch()["silentS"] > 4
+
+
+def dead(b, shell):
+    """The camera of the reader ``b`` is switched off: no status answers, SSH refused; 21 s of it have passed."""
+
+    def refused(command):
+        shell.ran.append(command)
+        raise OSError("no route")
+
+    shell.run = refused
+    b._status_at = b._started_at = time.monotonic() - ca.SILENT_S - 1
+
+
+def look(b):
+    b._next_try = 0.0
+    b._ensure()
+
+
+def red(b, seconds=20.0):
+    watch = b.command_watch()
+    assert b.video_elsewhere("cam") and watch.get("reader") is True and watch["silentS"] >= seconds, watch
+
+
+def test_a_dead_camera_stays_red_after_the_flight_is_opened_anew(tmp_path):
+    """Review of the repair: the reading ends after 20 s of silence, «Вийти», «▶», and nothing was red any more."""
+    _world, _a, (b, shell, _link) = pilot_and_reader(tmp_path)
+    dead(b, shell)
+    for _ in range(3):
+        look(b)
+        assert not b._session
+        red(b)
+    b._devices.activeId = ""
+    b._active_changed()
+    b._devices.activeId = "cam"
+    b._active_changed()
+    for _ in range(3):
+        look(b)
+        red(b)
+
+
+def test_a_dead_camera_stays_red_through_every_try_with_the_boot_key(tmp_path):
+    """The station's own boot key for that camera is tried again and again: a session for a moment, never a pilot."""
+    _world, _a, (b, shell, _link) = pilot_and_reader(tmp_path)
+    b._boot_record = lambda device: {"key": "33" * 32, "made": 0.0, "fc": None}
+    dead(b, shell)
+    tried = 0
+    for _ in range(6):
+        look(b)
+        tried += bool(b._session)
+        red(b)
+        if b._session:
+            b._adopt_failed()
+            red(b)
+    assert tried, "the boot key was tried"
+
+
+def test_a_camera_that_was_never_joined_and_dies_is_red(tmp_path):
+    _world, _a, (b, shell, _link) = pilot_and_reader(tmp_path)
+    b._end_reader()
+    b._foreign["cam"] = "ПК А"
+    b._quiet = None
+    assert b.reader_watch()["silentS"] == 0, "it answers over SSH: calm"
+    alive = shell.run
+    dead(b, shell)
+    look(b)
+    since = b._quiet[1]
+    look(b)
+    assert b._quiet[1] == since, "a second failed try does not begin the silence anew"
+    b._quiet = ("cam", since - 5, False)
+    red(b, 4.0)
+    shell.run = alive
+    look(b)
+    b._read_answers()
+    assert b.controlRole == "reader" and b.reader_watch()["silentS"] < 1, "answers again: calm"
+
+
+def test_the_pilots_restart_of_the_camera_is_no_lost_video_of_a_reader(tmp_path):
+    """The camera is back, the pilot's agent not yet: no session file there, and still not this station's video."""
+    world, _a, (b, _shell, _link) = pilot_and_reader(tmp_path)
+    b._telemetry.telemetry = {"armed": None}
+    world.agent, world.session_file = None, ""
+    b._status_at = b._started_at = time.monotonic() - ca.SILENT_S - 1
+    look(b)
+    look(b)
+    assert not b._session and "cam" not in b._foreign
+    red(b)
+    b._reader_left = ("cam", time.monotonic() - ca.READER_YIELD_S - 1)
+    assert not b.video_elsewhere("cam") and b.reader_watch() == {}, "the pilot never came: judged as any station"
+
+
+def test_whoever_steers_is_never_told_the_video_is_elsewhere(tmp_path):
+    _world, (a, *_), _b = pilot_and_reader(tmp_path)
+    a._foreign["cam"] = "ПК Б"
+    a._reader_left = ("cam", time.monotonic())
+    assert a.enabled and not a.video_elsewhere("cam") and a.reader_watch() == {}
+
+
+ARM5 = [{"kind": "arm", "channel": 4, "armUs": [[1700, 2100]]}]
+UP = [1500, 1500, 1000, 1500, 2000]
+
+
+def test_a_new_pilot_cannot_arm_before_the_first_picture():
+    mine = {"is": False}
+    monitor, sink, clock = make()
+    monitor.expected = lambda: mine["is"]
+    monitor.setActive(True)
+    block = arm_block.ArmBlock(video_lost=lambda: monitor.watching and monitor.lost, video_wait=monitor.video_wait)
+    block.setActive(True)
+    hold = arm_block.ArmHold(block.hold_reason)
+
+    def video():
+        item = next(i for i in block.checklist if i["key"] == "video")
+        return item["level"], item["text"]
+
+    assert (block.reason, video()) == ("", ("unknown", arm_block.ELSEWHERE)), "a reader: no ban and no false tick"
+    mine["is"] = True
+    monitor.pilotChanged()
+    assert hold.apply(UP, False, ARM5)[4] == arm_block.ARM_LOW, "held from the very first frame"
+    block.update()
+    assert (block.reason, block.zone, video()[0]) == (arm_block.ARRIVING, "arriving", "unknown")
+    assert hold.apply(UP, False, ARM5)[4] == arm_block.ARM_LOW
+    assert arm_block.ArmHold(block.hold_reason).apply(UP, True, ARM5)[4] == 2000, "running motors are never touched"
+    clock.now += STARTUP_GRACE_S + 1
+    monitor.evaluate()
+    block.update()
+    assert (block.reason, block.zone) == ("відео втрачено", "other")
+    sink.videoFrameChanged.emit(object())
+    block.update()
+    assert (block.reason, video()) == ("", ("ok", "є"))
+    assert hold.apply(UP[:4] + [1000], False, ARM5)[4] == 1000 and hold.apply(UP, False, ARM5)[4] == 2000
+
+
+def test_an_ordinary_flight_start_is_not_held():
+    monitor, _sink, _clock = make()
+    monitor.setActive(True)
+    assert monitor.video_wait() == ""
 
 
 def test_startup_wires_the_monitor_to_the_pilot():
     text = (HERE / "startup_flight.py").read_text(encoding="utf-8")
-    assert "link_monitor.expected = lambda: not d.activeId or camera_agent.video_mine(d.activeId)" in text
+    assert "link_monitor.expected = lambda: not camera_agent.video_elsewhere(d.activeId)" in text
+    assert "video_wait=link_monitor.video_wait," in text and "ArmHold(arm_block.hold_reason)" in text
     assert "camera_agent.changed.connect(link_monitor.pilotChanged)" in text
 
 
@@ -266,7 +401,7 @@ print('ok')
 def test_the_notice_and_the_cover_go_by_the_frames_not_by_the_player():
     """LowLatencyPlayer says «playing» over UDP while it only waits for packets: the notice never came."""
     text = (HERE / "Main.qml").read_text(encoding="utf-8")
-    assert "visible: w.readOnly && linkMonitor.videoElsewhere && !primaryDetached" in text
+    assert "visible: linkMonitor.videoElsewhere && !primaryDetached" in text
     cover = text.split('objectName: "videoElsewhereCover"', 1)[1][:200]
     assert "visible: linkMonitor.videoElsewhere" in cover and 'color: "black"' in cover
 

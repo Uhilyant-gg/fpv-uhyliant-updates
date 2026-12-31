@@ -1558,7 +1558,7 @@ ApplicationWindow {
                     id: readOnlyNotice
                     objectName: "readOnlyNotice"
                     // By the frames, not by the player: over UDP it says «playing» while it only waits for packets.
-                    visible: w.readOnly && linkMonitor.videoElsewhere && !primaryDetached
+                    visible: linkMonitor.videoElsewhere && !primaryDetached
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 48, 560)
                     pilot: w.readOnly ? cameraAgent.pilotLabel : ""
@@ -1566,7 +1566,7 @@ ApplicationWindow {
                 // Only the state: the station starts and restarts the video by itself; no key for it (owner 2026-12-25).
                 Column {
                     objectName: "videoStartOverlay"
-                    visible: !w.setupMode && !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state !== "error"
+                    visible: !w.setupMode && !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.videoElsewhere && !linkMonitor.lost && videoRuntime.state !== "error"
                     anchors.centerIn: parent
                     spacing: 8
                     PlainText {
@@ -1582,7 +1582,7 @@ ApplicationWindow {
                 ProblemCard {
                     id: videoProblemCard
                     objectName: "videoProblemCard"
-                    visible: !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state === "error"
+                    visible: !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.videoElsewhere && !linkMonitor.lost && videoRuntime.state === "error"
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 48, 560)
                     what: "Не вдалося підключитися до камери."

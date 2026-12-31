@@ -438,7 +438,7 @@ def build(rt):
     link_monitor.photo = camera_photo_now
     # Another station of the group flies the camera: its video goes there, no frames here is no loss. A handover either
     # way is looked at once, not at the monitor's next look.
-    link_monitor.expected = lambda: not d.activeId or camera_agent.video_mine(d.activeId)
+    link_monitor.expected = lambda: not camera_agent.video_elsewhere(d.activeId)
     camera_agent.changed.connect(link_monitor.pilotChanged)
 
     def flown_camera_restart():
@@ -592,8 +592,9 @@ def build(rt):
         gps=lambda: gps_source.state,
         starlink=lambda: starlink_dish.safety,
         restarting=lambda: link_monitor.rebooting,
+        video_wait=link_monitor.video_wait,
     )
-    camera_agent.arm_hold = ArmHold(arm_block.current)
+    camera_agent.arm_hold = ArmHold(arm_block.hold_reason)
     # The message line says when the radio's control starts, stops or is lost (owner 2026-12-16, «5Б»).
     from control_notice import ControlNotice
 

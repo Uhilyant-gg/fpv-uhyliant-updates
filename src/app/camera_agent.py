@@ -526,6 +526,7 @@ class CameraAgent(QObject):
         self._owner_next = 0.0
         self._unpark_wait = 0.0  # the controls wait for that mark until then
         self._reader_left = None  # (camera, when) this station stopped reading it: its agent fell silent (A5)
+        self._quiet = None  # (camera, since when, its agent was heard before) another station's camera is silent
         self._was_reader = ""  # that camera, until this pilot opens its flight anew: no controls by themselves (F7)
         self._match_hint = ""  # handoverHint: this radio vs the drone's channels while an offer / a takeover waits
         self._pilot_seen = None  # the pilot the agent named last (a change goes to «Звіти»)
@@ -1589,12 +1590,19 @@ class CameraAgent(QObject):
 
     def reader_watch(self) -> dict:
         """Read only, for the flight bar: another station flies the camera and this one only looks; how long the camera's
-        answers are late beyond their pace. Kept after the reading ended because of that silence (_ensure) until the
-        camera is read again: the link is still gone. {} = this station does not only look."""
-        silent_reader = not self._session and self._was_reader == self._device and self._device in self._foreign
-        if not self._device or not (self._session and self._reader or silent_reader):
+        answers are late beyond their pace. In every state of ``video_elsewhere``: no video is no alarm there, so the
+        camera's silence must be one. {} = this station does not only look."""
+        device = getattr(self._devices, "activeId", "") or self._device
+        if not self.video_elsewhere(device):
             return {}
-        late = time.monotonic() - max(self._status_at, self._started_at) - STATUS_MS / 1000
+        now = time.monotonic()
+        if self._quiet and self._quiet[0] == device:
+            since = self._quiet[1]  # goes on through every new try to read the camera, until its agent answers
+        elif self._session and self._reader:
+            since = max(self._status_at, self._started_at)
+        else:
+            since = now  # never read, and the camera answers over SSH
+        late = now - since - STATUS_MS / 1000
         return {"reader": True, "silentS": round(max(0.0, late), 2)}
 
     def control_off(self) -> dict:
@@ -2299,6 +2307,8 @@ class CameraAgent(QObject):
                     # the controls off, and the real pilot locked out until landing).
                     self._reader_left = (device, time.monotonic())
                     self._was_reader = device
+                    if not (self._quiet and self._quiet[0] == device):
+                        self._quiet = (device, max(self._status_at, self._started_at), True)
                 self._end_reader()
             elif self._left_for_good():
                 owner = self._read_owner
@@ -2462,16 +2472,20 @@ class CameraAgent(QObject):
         """This station only read the camera and its agent fell silent (audit 2.1.26 A5): no agent is put there by this
         one for READER_YIELD_S (READER_GROUND_S when the drone is known disarmed) — the pilot station's own start (with
         the controls) comes first, and this one then joins it as a reader again."""
-        left = self._reader_left
-        if not left or left[0] != device:
-            return False
-        ground = (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is False
-        if time.monotonic() - left[1] >= (READER_GROUND_S if ground else READER_YIELD_S):
-            self._reader_left = None
+        if not self._pilot_awaited(device):
+            if self._reader_left and self._reader_left[0] == device:
+                self._reader_left = None
             return False
         self._adopt_read = ""  # the camera's session file is read again: the pilot's new agent is joined
         self._next_try = time.monotonic() + READER_LOOK_S
         return True
+
+    def _pilot_awaited(self, device) -> bool:
+        left = self._reader_left
+        if not left or left[0] != device:
+            return False
+        ground = (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is False
+        return time.monotonic() - left[1] < (READER_GROUND_S if ground else READER_YIELD_S)
 
     def _own_lost_agent(self, device, session) -> dict | None:
         """The agent found running on the camera is this station's own, with a key it does not use: its start or take-over
@@ -2672,6 +2686,10 @@ class CameraAgent(QObject):
         elif kind == "session":
             device, host, out = result
             record = session_record(out, self._wall(), self._resume_secret(create=False))
+            if out is None and not (self._quiet and self._quiet[0] == device):
+                self._quiet = (device, time.monotonic(), False)
+            elif out is not None and self._quiet and self._quiet[0] == device and not self._quiet[2]:
+                self._quiet = None  # it answers again; an agent that fell silent ends its silence itself (_status_at)
             if self._session or device != self._wanted():
                 pass
             elif out is None:
@@ -3130,6 +3148,8 @@ class CameraAgent(QObject):
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             self._status = status
             self._status_at = time.monotonic()
+            if self._quiet and self._quiet[0] == self._device:
+                self._quiet = None
             if self._off_seq and status["seq"] >= self._off_seq and not status.get("control"):
                 self._off_done()
             self._start_lost = False  # the key in use works: no agent of ours is lost
@@ -3930,6 +3950,19 @@ class CameraAgent(QObject):
         if self._reader and device_id == self._device:
             return False
         return not (device_id in self._foreign and not self._session)
+
+    def video_elsewhere(self, device_id) -> bool:
+        """For the screen: no video of this camera here is no fault, another station flies it. Unlike ``video_mine`` it
+        holds through this station's tries to read a camera that fell silent (its boot key) and while the pilot's
+        station puts its agent back after a camera restart. Whoever steers the drone from here is never told so."""
+        if self._reader and device_id == self._device:
+            return True
+        if not device_id or self._enabled:
+            return False
+        awaited = self._pilot_awaited(device_id)
+        if self._session and not (self._adopting_until and self._adopt_parked):
+            return awaited and self._boot_agent and device_id == self._device
+        return awaited or device_id in self._foreign
 
     def _pilot(self) -> dict:
         return (self._status.get("slots") or {}).get("pilot") or {}

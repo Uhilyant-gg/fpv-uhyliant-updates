@@ -62,7 +62,6 @@ Window {
         ReadOnlyNotice {
             anchors.centerIn: parent
             width: Math.min(parent.width - 48, 560)
-            visible: w.readOnly
             pilot: w.readOnly ? cameraAgent.pilotLabel : ""
         }
     }
