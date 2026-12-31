@@ -235,7 +235,10 @@ def test_a_function_not_named_yet(clock, read, mine, expected):
     check(answer(drone, "MAVLink", [LOW, LOW, LOW, mine], ACCEPT), expected)
 
 
-@pytest.mark.parametrize("throttle, expected", [(988, ""), (1040, ""), (1050, "Опустіть газ"), (1150, "Опустіть газ"), (1700, "Опустіть газ")])
+@pytest.mark.parametrize(
+    "throttle, expected",
+    [(988, ""), (1040, ""), (1050, "Опустіть газ"), (1150, "Опустіть газ"), (1700, "Опустіть газ")],
+)
 def test_an_inav_wing_that_arms_by_the_throttle(clock, throttle, expected):
     drone = msp([ARM, ANGLE], False, OWN, clock, variant=b"INAV")
     check(answer(drone, "MSP", [LOW] * 4, ACCEPT, throttle=throttle), expected)
