@@ -308,7 +308,7 @@ def test_whoever_steers_is_never_told_the_video_is_elsewhere(tmp_path):
 
 
 def test_the_chain_of_a_handover_on_the_ground(tmp_path):
-    """The pilot had no radio, the other station accepts: its ARM switch goes out off until the first picture came and the
+    """The pilot has no radio, the other station accepts: its ARM switch goes out off until the first picture came and the
     switch was lowered; then the motors may start."""
     _world, (a, *_), (b, _shell, _link) = pilot_and_reader(tmp_path)
     a._actions.via = ""
@@ -316,7 +316,7 @@ def test_the_chain_of_a_handover_on_the_ground(tmp_path):
     b._telemetry.telemetry = {
         "armed": False,
         "provider": "MSP",
-        "rcChannels": [1500, 1500, 1500, 885, 1675, 1500],
+        "rcChannels": [1500, 1500, 1500, 885, 1000, 988],  # the mode switch of the new pilot stands as the drone's
         "fcSwitches": ARM5 + [{"kind": "mode", "channel": 5, "name": "ANGLE"}],
         "fcSwitchesKnown": True,
     }
