@@ -76,11 +76,26 @@ TOO_MANY = (
     "Забагато спроб, тому хмара не каже, чи є на цій пошті акаунт. Спробуйте пізніше. Станція працює й без акаунта."
 )
 # «Забули пароль?» in «Акаунт»: what else differs there.
+# «lost»: the new password was sent and no answer came: the cloud may have taken it already.
+UNSURE = "Хмара не відповіла, тому невідомо, чи змінився пароль. Коли буде інтернет, "
+NOT_CHANGED = "Немає зв’язку з хмарою, тому пароль не змінено. Спробуйте, коли буде інтернет."
+CHANGE_TEXT = {
+    "auth": TEXT["current"],
+    "offline": NOT_CHANGED,
+    "lost": UNSURE + "спробуйте ще раз. Попросить увійти — введіть новий пароль, а не підійде — старий.",
+}
+LOGOUT_TEXT = {
+    "auth": TEXT["current"],
+    "offline": NOT_CHANGED,
+    "lost": UNSURE + "увійдіть з новим паролем (не підійде — зі старим) і натисніть «Вийти на всіх інших ПК» ще "
+    "раз: ключі станції й паролі камер ще не змінено.",
+}
 FORGOTTEN_TEXT = {
-    "offline": "Немає зв’язку з хмарою, тому пароль не змінено. Спробуйте, коли буде інтернет.",
+    "offline": NOT_CHANGED,
     "e-mail": "Пошту змінено вже після того, як задали пароль, тому лист не підтвердить, що акаунт ваш. Поверніть "
     "попередню пошту.",
 }
+RESET_TEXT = dict(FORGOTTEN_TEXT, lost=UNSURE + "спробуйте увійти з новим паролем. Не підійде — замовте новий лист.")
 
 
 class CloudAccount(QObject):
@@ -325,21 +340,25 @@ class CloudAccount(QObject):
     def _run(self, job, finish, quiet=False, texts=None, gave_up=None):
         """``job()`` in the thread, then ``finish(result)`` on the screen's thread; an error becomes a message.
         quiet: the station's own try (an account waiting for the cloud): no internet is said only by ``status``.
-        texts: what this job says of an error in its own words. gave_up(): the thread hangs, ``finish`` will not come."""
+        texts: what this job says of an error in its own words («lost»: sent, but no answer came). gave_up(): the thread hangs, ``finish`` will not come."""
         self._busy, self._message = True, ""
         self.changed.emit()
 
+        unsure = dict(texts, offline=texts["lost"]) if texts and "lost" in texts else texts
+
         def work():
+            said = texts
             try:
                 result, error = job(), ""
             except cloud_api.CloudError as refused:
                 result, error = None, refused.code
+                said = unsure if getattr(refused, "sent", False) else texts
             except Exception:  # noqa: BLE001 - nothing of the request is logged: it may hold secrets
                 result, error = None, "server"
 
             def done():
                 self._busy = False
-                self._refused(error, quiet, texts)
+                self._refused(error, quiet, said)
                 if not error:
                     finish(result)
                 self.changed.emit()
@@ -348,7 +367,7 @@ class CloudAccount(QObject):
 
         def stuck():
             self._busy = False
-            self._message = "" if quiet else TEXT.get("offline", "")
+            self._message = "" if quiet else (unsure or {}).get("offline") or TEXT["offline"]
             if gave_up is not None:
                 gave_up()
             self.changed.emit()
@@ -799,7 +818,7 @@ class CloudAccount(QObject):
                 self._message += " Інші ваші ПК вийшли з груп. " + self.on_logout_others(session.groups)
             self.passwordSet.emit()
 
-        self._run(job, finish, texts=FORGOTTEN_TEXT)
+        self._run(job, finish, texts=RESET_TEXT)
 
     # --- the password --------------------------------------------------------------------------------
     @Slot(str, str, result=str)
@@ -825,7 +844,7 @@ class CloudAccount(QObject):
             self._keep_session(changed_session)
             self._message = "✓ Пароль змінено"
 
-        self._run(lambda: client.change_password(session, old, new), finish, texts={"auth": TEXT["current"]})
+        self._run(lambda: client.change_password(session, old, new), finish, texts=CHANGE_TEXT)
         return ""
 
     @Slot(str, str, result=str)
@@ -857,9 +876,7 @@ class CloudAccount(QObject):
             self.signedIn.emit()
             self._soon.start()
 
-        self._run(
-            lambda: client.change_password(session, old, new, self._keep()), finish, texts={"auth": TEXT["current"]}
-        )
+        self._run(lambda: client.change_password(session, old, new, self._keep()), finish, texts=LOGOUT_TEXT)
         return ""
 
     @Slot(str, result=str)

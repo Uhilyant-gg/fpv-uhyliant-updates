@@ -1118,3 +1118,28 @@ def test_words_the_cloud_kept_and_lost_are_said_again_at_once(tmp_path, monkeypa
     client.group['members'][1]['stations'][0].pop('meet')  # the owner gave the PC its place back, a restored copy, …
     group.refresh()
     assert len(client.said('station')) == 2
+
+
+def test_the_groups_server_the_cloud_knows_by_another_mailbox_is_told_what_to_do(tmp_path):
+    """Its key store was cleared: nothing on this PC can bring the old mailbox back, and it must not be silent."""
+
+    class Other(FakeClient):
+        lost = True
+
+        def read(self, session, gid, since=-1):
+            if self.lost:
+                error = cloud_api.CloudError('station')
+                error.answer = {'state': 'other'}
+                raise error
+            return super().read(session, gid, since)
+
+    client = Other(a_group(station(1)))
+    group = cloud(tmp_path, client)
+    group.link('g' * 32)
+    assert group.message == '', 'a member: its own way back (the password)'
+    group.hub = (None, None)
+    group.refresh()
+    assert group.message == cloud_groups.TEXT['server lost']
+    group.hub, client.lost = None, False
+    group.refresh()
+    assert group.message == ''

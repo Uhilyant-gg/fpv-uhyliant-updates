@@ -51,8 +51,9 @@ class CloudError(Exception):
 
 
 class Offline(CloudError):
-    def __init__(self):
+    def __init__(self, sent=True):
         super().__init__("offline")
+        self.sent = sent  # the request may have reached the cloud: only its answer is missing
 
 
 @dataclass
@@ -80,7 +81,8 @@ def http(method, url, body=None, token="", timeout=TIMEOUT_S, headers=None):
         except urllib.error.HTTPError as error:
             status, raw = error.code, error.read(MAX_ANSWER)
     except (OSError, ValueError) as error:
-        raise Offline() from error
+        # urllib wraps only what failed before the whole request was out (URLError); a lost answer comes as it is.
+        raise Offline(sent=not isinstance(error, urllib.error.URLError)) from error
     try:
         answer = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):

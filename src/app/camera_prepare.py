@@ -1022,7 +1022,10 @@ class CameraPreparation(QObject):
             ssh = ssh_key.public_line() if ssh_key is not None else ""
         except Exception:  # noqa: BLE001
             ssh = ""
-        return {"node": wg_node(key), "key": key, "ssh": ssh, "box": hub.direct_box(), "address": address}
+        box = hub.direct_box()
+        if not box:  # the key store could not be read now: a camera is not told a station without its mailbox
+            return {}
+        return {"node": wg_node(key), "key": key, "ssh": ssh, "box": box, "address": address}
 
     def _peers_step(self, session, device_id) -> dict:
         """The stations this camera lets in, written whole when they differ (camera_peers; plan «прямі тунелі», PR 7).

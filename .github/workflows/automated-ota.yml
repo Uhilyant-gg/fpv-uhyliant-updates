@@ -128,6 +128,27 @@ jobs:
             echo "::error title=Cloudflare key refused::Cloudflare answered $code to the key in CLOUDFLARE_API_TOKEN for the account CLOUDFLARE_ACCOUNT_ID: a wrong account id, an expired key or one without «Workers Scripts: Edit» (tools/meet_worker/README_UA.md)."
             exit 1
           fi
+      - name: The keys that sign and publish the release are there
+        # Used only after the new cloud service is out (sign-publish): a missing one would stop the release halfway.
+        # The signing key itself never comes to this job, only whether it is there.
+        if: ${{ inputs.publish }}
+        shell: bash
+        env:
+          HAS_PRIVATE_KEY: ${{ secrets.FPV_RELEASE_PRIVATE_KEY != '' }}
+          RELEASES_REPO_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_PRIVATE_KEY" != "true" ] || [ -z "$RELEASES_REPO_TOKEN" ]; then
+            echo "::error title=No release keys::The release needs the repository secrets FPV_RELEASE_PRIVATE_KEY (signs the package) and RELEASES_REPO_TOKEN (writes to fpv-uhyliant-releases)."
+            exit 1
+          fi
+          # One harmless read with the token: an expired or withdrawn one is refused even for a public repository.
+          code=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $RELEASES_REPO_TOKEN" \
+            "https://api.github.com/repos/Uhilyant-gg/fpv-uhyliant-releases")
+          if [ "$code" != "200" ]; then
+            echo "::error title=Releases token refused::GitHub answered $code to RELEASES_REPO_TOKEN for fpv-uhyliant-releases: an expired token or one without this repository."
+            exit 1
+          fi
       - name: The build knows the cloud's address (repository variable MEET_URL)
         if: ${{ inputs.publish }}
         shell: bash
@@ -359,6 +380,21 @@ jobs:
           set -euo pipefail
           test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID"
           npx --yes wrangler@4 deploy
+      - name: The new cloud service answers at its address
+        # The stations of this release need it: 401 = the new service (a look without a secret), 404 = the one before
+        # or another address (tools/meet_worker/README_UA.md, «Після оновлення»). The new one spreads in some seconds.
+        shell: bash
+        env: {MEET_URL: "${{ vars.MEET_URL }}"}
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3 4 5 6 7 8; do
+            code=$(curl -sS -m 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' \
+              "${MEET_URL%/}/v1/look/00000000000000000000000000000000") || true
+            [ "$code" = "401" ] && exit 0
+            echo "attempt $attempt: answered $code"; sleep 15
+          done
+          echo "::error title=The new cloud service does not answer::uh-meet was deployed, but its address (MEET_URL) answers $code instead of 401, so the stations are not published. What to do: tools/meet_worker/README_UA.md, «Після оновлення» and «Повернутися на попередній довідник»."
+          exit 1
       - name: Is the daily copy of the cloud switched on?
         # Only a warning (names of the secrets, never their values): the release never waits for the copy
         # (tools/meet_worker/README_UA.md «Резервна копія хмари»).

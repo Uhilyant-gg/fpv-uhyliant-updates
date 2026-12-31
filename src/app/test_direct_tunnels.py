@@ -435,3 +435,21 @@ def test_the_host_of_a_camera_is_picked_by_one_rule():
     assert pick("direct", True, False, True, True, True) == "hub"
     assert pick("hub", True, True, True, True, True) == "hub" and pick("hub", True, True, True, False, True) == "direct"
     assert pick("", True, True, True, True, True) == "direct", "nothing chosen yet: as on the ground"
+
+
+def test_without_its_secret_a_station_has_no_mailbox_and_does_not_look():
+    class Unread:
+        kept = False
+
+        def get(self):
+            return ""
+
+    class Never:
+        def look(self, *a):
+            raise AssertionError("no look without the secret")
+
+    tunnels = dt.Direct.__new__(dt.Direct)
+    tunnels._token, tunnels._client, tunnels._own_key = Unread(), Never(), lambda: OWN
+    tunnels.book = type("Book", (), {"items": lambda self: {"cam": {"ip": "10.64.0.3", "box": BOX1}}})()
+    assert tunnels.box_id() == "" and tunnels.secret() == ""
+    assert tunnels.tick() is False

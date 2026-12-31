@@ -244,7 +244,8 @@ class Direct:
     def box_id(self) -> str:
         """This station's id in the mailbox ("" without a key): what a camera keeps beside this station's peer."""
         key = self._own_key()
-        return meet.hub_id_for(key, self._token.get()) if KEY.fullmatch(str(key or "")) else ""
+        token = self._token.get()  # "" = the key store could not be read now: no id either, never the public one
+        return meet.hub_id_for(key, token) if token and KEY.fullmatch(str(key or "")) else ""
 
     def lines(self, skip_keys=(), own=None) -> str:
         return request_lines(self.own_address() if own is None else own, self.book.items(), self.hints, skip_keys)
@@ -313,7 +314,7 @@ class Direct:
         """One look. True when a camera's endpoint changed: the tunnel is told again (the caller applies)."""
         cameras = self.book.items()
         key = self._own_key()
-        if not cameras or not KEY.fullmatch(str(key or "")):
+        if not cameras or not KEY.fullmatch(str(key or "")) or not self.box_id():
             return False
         now = self._clock()
         was_calm, fast = self._calm, now - self._since < FAST_S

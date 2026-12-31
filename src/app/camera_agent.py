@@ -4351,11 +4351,17 @@ class CameraAgent(QObject):
             pass
 
     # --- the agent the image starts at boot (S97uhagent) ------------------------------------------------------------
-    def _boot_records(self) -> dict:
+    def _boot_records(self, strict=False) -> dict:
+        """strict: a vault that could not be read raises (before a write: all cameras' keys are in one record)."""
         if self._vault is None:
             return {}
         try:
             raw = self._vault.get(BOOT_VAULT)
+        except Exception:  # noqa: BLE001
+            if strict:
+                raise
+            return {}
+        try:
             records = json.loads(bytes(raw).decode()) if raw else {}
             return records if isinstance(records, dict) else {}
         except Exception:  # noqa: BLE001 - nothing stored, or broken: a new key is made
@@ -4372,9 +4378,9 @@ class CameraAgent(QObject):
         return None
 
     def _boot_keep(self, device, record):
-        records = self._boot_records()
-        records[str(device)] = record
         try:
+            records = self._boot_records(strict=True)
+            records[str(device)] = record
             self._vault.put(BOOT_VAULT, json.dumps(records).encode())
         except Exception:  # noqa: BLE001 - no Credential Manager: the camera's boot agent is found over SSH then
             pass
