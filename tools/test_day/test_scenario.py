@@ -103,6 +103,13 @@ def test_handover_is_timed_over_two_clocks():
     assert names(found, False) == [] and "A → B: без керування 4.0 с" in found[-1]["value"]
     both = scenario.judge_together(results, {"A": 0.0, "B": 3650.0}, handover=True)
     assert names(both, False) == ["Керує лише один ПК"]
+    # 10 s for a silent station, 30 s for one on the line without commands: between the two a person must say which it was.
+    for gap, ok in ((14, True), (31, None), (40, False)):
+        left = {
+            "A": roles((100, "steers"), (150, "gone")),
+            "B": roles((100, "reads"), (150 + gap, "steers"), (300, "gone")),
+        }
+        assert scenario.judge_together(left, {}, handover=True)[-1]["ok"] is ok
     silent = {"A": roles((100, "off"), (200, "gone")), "B": roles((100, "off"), (200, "gone"))}
     assert names(scenario.judge_together(silent, {}, handover=True), None) == [
         "Керує лише один ПК",
@@ -204,6 +211,41 @@ def test_a_window_that_stays_is_a_fault_and_ends_the_round(monkeypatch):
     found = probe.try_windows(FakeTrial(stuck="station:osd"))
     assert found["rows"][-1]["name"] == "station:osd" and found["rows"][-1]["closeMs"] is None
     assert names(scenario.judge_windows(found), False)[-1] == "Вікно station:osd"
+
+
+def test_the_first_run_wizard_is_put_off_also_when_its_button_comes_late():
+    class Opening(FakeTrial):
+        early = 2  # the button is not on the screen yet: the first presses are refused
+
+        def ask(self, do, name=None, **more):
+            if (do, name) != ("press", "wizardLater"):
+                return super().ask(do, name, **more)
+            self.early -= 1
+            if self.early < 0:
+                self.open.remove("firstRunWizard")
+            return {"ok": self.early < 0}
+
+    trial = Opening()
+    trial.open.append("firstRunWizard")
+    found = probe.try_windows(trial)
+    assert trial.open == [] and names(scenario.judge_windows(found), False) == []
+
+
+def test_on_empty_data_the_wizard_is_waited_for_before_the_windows(monkeypatch):
+    trial, waited = FakeTrial(), []
+    monkeypatch.setattr(probe, "Trial", lambda _mark: trial)
+    monkeypatch.setattr(
+        trial, "until", lambda ready, seconds: waited.append(ready({"windows": ["firstRunWizard"]})) or (1, 1)
+    )
+    monkeypatch.setattr(probe, "try_windows", lambda _trial: {"rows": len(waited)})
+    monkeypatch.setattr(probe, "close_station", lambda _stations: {})
+    monkeypatch.setattr(probe, "reports", lambda *_: [])
+    exe, data = Path(sys.executable), Path("nothing")
+    monkeypatch.setattr(probe.subprocess, "Popen", lambda *_a, **_k: SimpleNamespace(pid=0))
+    assert probe._one_start({"windows": True}, exe, data)["windows"]["rows"] == 2
+    waited.clear()
+    monkeypatch.setattr(probe, "_camera_shown", lambda *_: 1)
+    assert probe._one_start({"windows": True, "signed": "x"}, exe, data)["windows"]["rows"] == 1
 
 
 def test_only_its_own_processes_are_ended():
