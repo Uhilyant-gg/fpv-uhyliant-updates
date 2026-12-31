@@ -112,6 +112,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     HOME_OFF,
     ARM_UP_REASON,
     CONTROL_ARM_UP,
+    CONTROL_PREARM_HELD,
     CONTROL_CRSF_ONLY,
     CONTROL_FORMER_READER,
     CONTROL_SLOW_PORT,
@@ -208,8 +209,11 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     SEQ_MAX,
     OFFER_S,
     OFFER_RESEND_S,
+    PILOT_STATE_S,
     READER_ASK_S,
+    TAKEOVER_IDLE_S,
     TAKEOVER_S,
+    taken_by_time,
     ACCEPT_WAIT_S,
     CLAIM_REPEAT_S,
     _PILOT_LINE,
@@ -1659,7 +1663,7 @@ class CameraAgent(QObject):
         telemetry = getattr(self._telemetry, "telemetry", None) or {}
         hold = self.arm_hold
         if self._enabled and hold is not None and hold.stuck:
-            return dict(CONTROL_ARM_HELD)
+            return dict(CONTROL_PREARM_HELD if hold.only_prearm else CONTROL_ARM_HELD)
         armed = telemetry.get("armed")
         if self._enabled and not self._arm_look:
             if self.takes is False:
@@ -1708,8 +1712,11 @@ class CameraAgent(QObject):
             then = "за кілька секунд спрацює фейлсейв дрона"
         others = ""
         if self.stations:
-            # An agent before 2.1.54 counts the whole station's silence: while this one is open nobody can take the drone.
-            when = "Через 10 с" if self._pilot_steer_age() is not None else "Якщо закрити станцію, через 10 с"
+            # «Вийти» leaves the station on the line, closing it does not. An agent before 2.1.54 knows only the silence:
+            # while this station is open nobody can take the drone.
+            when = f"Якщо закрити станцію, через {TAKEOVER_S:g} с"
+            if self._pilot_steer_age() is not None:
+                when = f"Через {TAKEOVER_IDLE_S:g} с (якщо закрити станцію, через {TAKEOVER_S:g} с)"
             others = f" {when} дрон зможе забрати інша станція групи."
         return (
             "Дроном керує пульт через цю станцію. Після виходу команди припиняться одразу: "
@@ -4190,10 +4197,12 @@ class CameraAgent(QObject):
             )
 
     def _why_kept(self, pilot, steer) -> str:
-        """Why «Забрати» did not work: the pilot is back, or (nobody steers still) the request itself was lost."""
-        if (pilot.get("silentMs") or 0 if steer is None else steer) >= TAKEOVER_S * 1000:
+        """Why «Забрати» did not work: the pilot steers again, its station is back on the line (without channels it has
+        TAKEOVER_IDLE_S), or neither: the request itself was lost."""
+        if taken_by_time((pilot.get("silentMs") or 0) / 1000, None if steer is None else steer / 1000):
             return "запит не дійшов до камери. Спробуйте ще раз."
-        return f"{self._label(pilot)} " + ("знову на зв’язку." if steer is None else "знову керує.")
+        steers = steer is not None and steer < TAKEOVER_S * 1000
+        return f"{self._label(pilot)} " + ("знову керує." if steers else "знову на зв’язку.")
 
     def _become_pilot(self):
         kind = (self._claim or {}).get("kind", TAKE_KIND)
@@ -4331,15 +4340,17 @@ class CameraAgent(QObject):
         steer = (self._status.get("slots") or {}).get("steerMs") if self._status else None
         return None if steer is None else steer / 1000 + (time.monotonic() - self._status_at)
 
-    def _pilot_idle(self) -> float:
-        """How long the pilot has not steered (audit 2026-12-31, M2): what a takeover goes by. A drone with its own radio
-        receiver, or a camera with no flight controller, is not steered through the camera at all: there only the
+    def _pilot_idle(self) -> float | None:
+        """How long the pilot has not steered (audit 2026-12-31, M2); None: that does not count here. A drone with its own
+        radio receiver, or a camera with no flight controller, is not steered through the camera at all: there only the
         station's whole silence counts, as before."""
-        silent, steer = self._pilot_silence(), self._pilot_steer_age()
-        telemetry = getattr(self._telemetry, "telemetry", None)
-        if steer is None or self._fc_conf is None or own_receiver(telemetry):
-            return silent
-        return max(silent, steer)
+        if self._fc_conf is None or own_receiver(getattr(self._telemetry, "telemetry", None)):
+            return None
+        return self._pilot_steer_age()
+
+    def _may_be_taken(self) -> bool:
+        """Another station may take the drone now: the agent's own rule (pilot_left), on the figures it said."""
+        return taken_by_time(self._pilot_silence(), self._pilot_idle())
 
     def _arm_unsettled(self, telemetry) -> bool:
         """The read-back's ARM switch and the arm state disagree and no arm state came after that was first seen: the
@@ -4451,7 +4462,7 @@ class CameraAgent(QObject):
             offer = (self._status.get("slots") or {}).get("offer")
             allowed = bool(offer) and offer["to"] == self._me()
         else:
-            allowed = self._pilot_idle() >= TAKEOVER_S
+            allowed = self._may_be_taken()
         if allowed and not self._ready_to_steer(claim["kind"]):
             self._claim_send()
 
@@ -4517,22 +4528,29 @@ class CameraAgent(QObject):
     def pilotSilentS(self):
         return int(self._pilot_silence())
 
-    @Property(int, notify=changed)
-    def pilotIdleS(self):
-        """The pilot station does not steer the drone for this long, on the line or not."""
-        return int(self._pilot_idle())
+    @Property(str, notify=changed)
+    def pilotState(self):
+        """For a reader: «мовчить 12 с» (nothing comes from the pilot's station) or «не керує 31 с» (on the line, no
+        channels); "" = it steers. Once the drone may be taken: the one of the two that allows it."""
+        if not self._reader:
+            return ""
+        silent, idle = self._pilot_silence(), self._pilot_idle() or 0.0
+        if silent >= PILOT_STATE_S and (silent >= TAKEOVER_S or idle < TAKEOVER_IDLE_S):
+            return f"мовчить {int(silent)} с"
+        return f"не керує {int(idle)} с" if idle >= PILOT_STATE_S else ""
 
     @Property(bool, notify=changed)
     def canTakeOver(self):
-        """The pilot has not steered for TAKEOVER_S (the agent's own count): this station may take the drone."""
+        """The pilot's station is silent for TAKEOVER_S, or on the line without steering for TAKEOVER_IDLE_S (the agent's
+        own counts): this station may take the drone."""
         fresh = self._status and time.monotonic() - self._status_at <= ANSWER_MAX_AGE
-        return bool(self._reader and fresh and not self._claim and self.pilotIdleS >= TAKEOVER_S)
+        return bool(self._reader and fresh and not self._claim and self._may_be_taken())
 
     @Property(str, notify=changed)
     def idleNote(self):
         """The pilot's own side of it: nothing of this station's reaches the drone and another station may take it."""
         fresh = self._status and time.monotonic() - self._status_at <= ANSWER_MAX_AGE
-        if self._reader or not self._session or not fresh or not self.stations or self._pilot_idle() < TAKEOVER_S:
+        if self._reader or not self._session or not fresh or not self.stations or not self._may_be_taken():
             return ""
         return "Ви не керуєте дроном: інша станція може його забрати"
 

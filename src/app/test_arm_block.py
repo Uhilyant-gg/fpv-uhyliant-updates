@@ -100,6 +100,21 @@ def test_still_held_is_told_only_when_the_switch_is_really_up():
     assert not hold.stuck and not hold.holding
 
 
+def test_a_hold_kept_by_prearm_alone_names_that_switch():
+    reason = {"now": "відео втрачено"}
+    hold = ab.ArmHold(lambda: reason["now"])
+    prearm = {"channel": 5, "name": "PREARM", "kind": "arm", "block": True, "armUs": [[1700, 2100]]}
+    both, alone = [1500, 1500, 1000, 1500, 2000, 1900], [1500, 1500, 1000, 1500, 1000, 1900]
+    hold.apply(both, False, ARM5 + [prearm])
+    reason["now"] = ""
+    hold.apply(both, False)
+    assert hold.stuck and not hold.only_prearm
+    assert hold.apply(alone, False)[5] == ab.ARM_LOW and hold.stuck and hold.only_prearm
+    assert hold.apply(both, False)[4] == ab.ARM_LOW and not hold.only_prearm, "nothing arms by itself"
+    down = alone[:5] + [1000]
+    assert hold.apply(down, False) == down and not hold.stuck
+
+
 def test_a_hold_goes_on_when_the_arm_state_turns_unknown():
     """Audit 2.1.26 A2: the telemetry goes stale exactly when the link is bad or the video lost (the block's reasons):
     armed → None must not release a held switch, or the real «on» goes out and may arm the drone without video."""

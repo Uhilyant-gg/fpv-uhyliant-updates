@@ -4,8 +4,8 @@ import QtQuick.Layouts
 
 // One pilot among the group's stations (owner 2026-12-11, «А»), the viewer's side: a small strip under the flight bar says
 // who steers the drone; the pilot hands it over from the eye on its flight bar (ViewersButton.qml, owner 2026-12-25) and this
-// station accepts; a station whose pilot has not steered for ≥10 s may take it («Забрати керування», confirmed). The camera's agent
-// decides every change itself.
+// station accepts; a station may take it («Забрати керування», confirmed) when the pilot's one is silent for 10 s, or on the
+// line without steering for 30 s. The camera's agent decides every change itself.
 // A station that only reads says so here first («Лише перегляд», owner 2026-12-11): this strip is its way to the drone.
 Item {
     id: root
@@ -14,8 +14,7 @@ Item {
     readonly property bool shown: role === "reader"
     property bool allowed: true
     // On the line but not steering (audit 2026-12-31, M2) is said as such: «мовчить» only when nothing comes from it.
-    readonly property bool pilotSilent: agent !== null && agent.pilotSilentS >= 3
-    readonly property string pilotState: !agent ? "" : pilotSilent ? "мовчить " + agent.pilotSilentS + " с" : "не керує " + (agent.pilotIdleS || 0) + " с"
+    readonly property string pilotState: agent ? (agent.pilotState || "") : ""
     visible: shown && allowed
     implicitWidth: strip.implicitWidth
     implicitHeight: strip.implicitHeight
@@ -42,7 +41,7 @@ Item {
             }
             PlainText {
                 objectName: "controlSilent"
-                visible: root.role === "reader" && root.agent && (root.pilotSilent || root.agent.pilotIdleS >= 3)
+                visible: root.role === "reader" && root.pilotState !== ""
                 color: theme.overlayWarn
                 font.pixelSize: 13
                 text: root.pilotState
@@ -98,7 +97,7 @@ Item {
         }
     }
 
-    // «Забрати керування»: only after the pilot station has not steered for ≥10 s, confirmed.
+    // «Забрати керування»: only when the camera would give the drone away (canTakeOver), confirmed.
     CenterPopup {
         id: takePopup
         objectName: "takeOverPopup"

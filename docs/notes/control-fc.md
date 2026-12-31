@@ -139,6 +139,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   0.5 s; the agent's start waited among a dozen side questions, and the camera's own agent, already answering, was not asked. Now
   `camera_pace.first(host)`: the start's steps go first, the others wait (15 s at most); an agent that answers makes the start
   needless (`_repair_not_needed`). NOT measured on the drone.
+- WHEN MAY THE DRONE BE TAKEN (owner's choice 2026-12-31; needs the camera agent of 2.1.54; NOT tried on the drone): the pilot's
+  station wholly silent = 10 s (its PC or its internet is gone, nobody is there); the station on the line but no channels taken from
+  it = 30 s from the last ones (radio unplugged or dead, «Вийти» in the air). Reason: that pilot is still at the PC, and a radio that
+  comes back after, say, 25 s must find its drone still theirs. One rule in two places: `pilot_left` in uhagent.c (`takeover_ms`,
+  times `TAKEOVER_IDLE`) and `taken_by_time` in camera_agent_wire.py (`TAKEOVER_S`, `TAKEOVER_IDLE_S`). The agent decides; the station
+  only counts for its texts. An agent before 2.1.54 says no «uh_steer» and knows the 10 s of silence alone: the station then speaks
+  of nothing else.
 - «ТРИМАТИ» UP TO 600 s (owner 2026-12-24: «600»; the default 3 s and the saved values stay). Needs a new camera firmware. NOT
   tried on the drone.
   * Agent: `hold_of` in uhagent.c. The old field (value 11, `hold_ms=`) never carries more than 10 s, the longer time goes in value
@@ -146,7 +153,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     field is at 10 s and it is ≤ 600 s; a number out of range or unreadable = the shorter time. `uh_hold <ms>` in the status = the time in use.
   * An older agent holds 10 s at most: the station says so under the choice (`holdNote`), in plain text.
   * The pilot's text under the choice is the owner's, the same for every number; no warning, question or colour (his decision).
-  * The hold and the takeover: after 10 s of silence another station of the group may take the drone although the hold goes on.
+  * The hold and the takeover: another station of the group may take the drone although the hold goes on, after 10 s when the pilot's
+    station is wholly silent, after 30 s when it is on the line but sends no commands (see «WHEN MAY THE DRONE BE TAKEN»).
     THE HOLD IS THE TIME OF THE PILOT WHOSE STICKS THEY ARE: the new pilot's own time comes in its claim (types 8 and 10, two
     values) and counts from its first channels; an older station says none = 3 s at most (and not over the former pilot's) until its
     first full request. The former pilot's kept sticks live for his own hold, neither longer nor cut by the new one's.
@@ -253,7 +261,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     and a pilot with no radio (its controller answers no RCn_OPTION), unit tests only. Motors ON or not known: the hint never says «switch ARM off»,
     whatever the read-back shows (failsafe may show ARM low). TAKE-OVER: the pilot silent, nobody asked a Betaflight / INAV, its state was gone (3 s arm, 8 s channels) before
     the 10 s: «Забрати» was always refused. Now a reader asks itself after 3.5 s (`_may_ask`), the agent takes its read-only questions after
-    TAKEOVER_MS / 3: needs the new agent on the camera, an older one drops them. In the air nothing else
+    TAKEOVER_MS / 3 (`pilot_quiet`; also from beside an idle pilot that still asks, so nothing goes stale between 10 and 30 s): needs the new agent on the camera, an older one drops them. In the air nothing else
     changed but the words: up to 3 switches at once with both values.
   * F3, «ЗАБОРОНА АРМУ» starts no hold after a frame that may have armed the drone until a «disarmed» ≥ 2 s newer
     (`_still_disarmed`, telemetry `armedAt`; `test_arm_hold_start.py`).

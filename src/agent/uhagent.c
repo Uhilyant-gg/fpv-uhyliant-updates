@@ -217,19 +217,20 @@ static int have_key = 0;
  * the others come as files in keys_dir (root only: a group station writes its key there over its own SSH login, the
  * same login every group station has = the group membership). A reader's packets are tagged with its own key; it gets
  * the status and, when it asks, the flight controller's data (the same pieces the pilot gets, tagged with its own
- * key; its MSP questions are not taken while the pilot is there, it hears the answers to the pilot's; once the pilot
- * has said nothing, or neither steered nor asked, for a third of TAKEOVER_MS nobody else asks, so they are taken:
- * read-only as the pilot's, and without them the arm state and the channels are gone before the drone may be taken),
- * nothing it sends changes the spares, the presets or the controls, its channels are never taken. The pilot changes only (a) when the pilot offers the drone to a reader
+ * key; its MSP questions are not taken while the pilot steers, it hears the answers to the pilot's; once the pilot
+ * has said nothing, or not steered, for a third of TAKEOVER_MS they are taken (see pilot_quiet): read-only as the
+ * pilot's, and without them the arm state and the channels are gone before the drone may be taken), nothing it sends changes the spares, the presets or the controls, its channels are never taken. The pilot changes only (a) when the pilot offers the drone to a reader
  * (type 7) and that reader accepts within OFFER_MS (type 10): no gap, the new pilot already sends its channels, or
- * (b) when a reader takes it (type 8) after no channels of the pilot's were taken for TAKEOVER_MS (audit 2026-12-31, M2:
- * its status requests alone kept a drone nobody steered): nobody can grab a drone that is being steered. The failsafe
- * in between is the pilot's own one, unchanged. */
+ * (b) when a reader takes it (type 8) after the pilot's station said NOTHING for TAKEOVER_MS, or is on the line but no
+ * channels of its were taken for TAKEOVER_IDLE times that, 30 s (audit 2026-12-31, M2: its status requests alone kept
+ * a drone nobody steered; the owner chose the longer time: a radio that comes back keeps its drone): nobody can grab a
+ * drone that is being steered. The failsafe in between is the pilot's own one, unchanged. */
 #define SLOT_MAX 8
 #define SLOT_ID 16
 #define SLOT_NAME 60
 #define TAKEOVER_MS 10000
 static int takeover_ms = TAKEOVER_MS; /* config takeover_ms= (tests; never below 1 s) */
+#define TAKEOVER_IDLE 3  /* on the line without channels: this many times takeover_ms (the station: TAKEOVER_IDLE_S) */
 #define OFFER_MS 15000
 #define READER_SEEN_MS 10000
 #define SLOT_TEXT_MAX (512 + 16 + 56 + 10)  /* + «uh_hold 600000», + «uh_armed», «uh_start», + «uh_steer» */
@@ -3712,7 +3713,7 @@ static void trk_pass(int sock) {
 
 /* Packet: "UH" version type(1 = channels, 2 = status, 3 = encoder request, 4 = MSP questions, 5 = video presets,
  * 6 = the zone's target with its own sequence, 7 = the pilot offers the drone to a reader (its id as text; none = the
- * offer taken back), 8 = a reader takes the drone (only after TAKEOVER_MS without the pilot's channels), 10 = a reader
+ * offer taken back), 8 = a reader takes the drone (only when pilot_left), 10 = a reader
  * accepts the drone offered to it (8 and 10 carry its own hold time, as values 11 and 13 of a status request; an older
  * station: no values), 11 = the controls to the agent the image started at boot). Every station tags with its own slot's key; only the pilot's 1, 3, 4, 5, 6 and
  * the settings in its status requests are taken.
@@ -3752,11 +3753,23 @@ static void pilot_to(int s, const char *why, const uint8_t *b, int count) {
     roam_n = 0;
 }
 
-/* Another station may take the drone: the pilot sent no channels for TAKEOVER_MS. A pilot that never steered through this
- * agent may fly with a radio of its own (its receiver may say nothing of itself), or the agent steers nothing at all
- * (the status-only one the image starts): there only the whole silence of its station counts. */
+/* Another station may take the drone: the pilot's station is wholly silent for takeover_ms (its PC or its internet is
+ * gone), or it is on the line and no channels came from it for TAKEOVER_IDLE times that (a dead radio, «Вийти» in the
+ * air). A pilot that never steered through this agent may fly with a radio of its own (its receiver may say nothing of
+ * itself), or the agent steers nothing at all (the status-only one the image starts): there only the silence counts. */
 static int pilot_left(int64_t now) {
-    return !slots[pilot].used || now - (steered ? steer_ms : slots[pilot].heard_ms) >= takeover_ms;
+    return !slots[pilot].used || now - slots[pilot].heard_ms >= takeover_ms ||
+           (steered && now - steer_ms >= (int64_t)takeover_ms * TAKEOVER_IDLE);
+}
+
+/* A reader's read-only questions are taken: the pilot, who asks them for everybody, fell silent or stopped steering (a
+ * reader must see the drone's state before it may take it, and until then). A pilot that steered and stopped may ask on
+ * for a part only, so its questions do not keep the reader's out: the arm state and the channels must not go stale in
+ * the 30 s. One that never steered here loses the drone by silence alone: while it asks, nobody else needs to. */
+static int pilot_quiet(int64_t now) {
+    int limit = takeover_ms / 3;
+    return !slots[pilot].used || now - slots[pilot].heard_ms >= limit ||
+           (now - steer_ms >= limit && (steered || now - pilot_asked_ms >= limit));
 }
 
 /* This start's own number: 16 random bytes; this early in a boot the pool may still be poor, so the clocks and the
@@ -4261,16 +4274,12 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         if (!is_pilot && me == offer_to && now < offer_until) pilot_to(me, "handover", b, count);
         return;
     }
-    if (b[3] == 8) {  /* a reader takes the drone: only when the pilot has not steered for TAKEOVER_MS */
+    if (b[3] == 8) {  /* a reader takes the drone: only when pilot_left */
         if (!is_pilot && pilot_left(now)) pilot_to(me, "takeover", b, count);
         return;
     }
-    /* A reader's channels, encoder requests, presets: never taken; its read-only questions: only when the pilot, who
-     * asks them for everybody, fell silent, or neither steers nor asks (a reader must see the drone's state before it
-     * may take it). */
-    int pilot_quiet = !slots[pilot].used || now - slots[pilot].heard_ms >= takeover_ms / 3 ||
-                      (now - steer_ms >= takeover_ms / 3 && now - pilot_asked_ms >= takeover_ms / 3);
-    if (!is_pilot && b[3] != 2 && !(b[3] == 4 && pilot_quiet)) return;
+    /* A reader's channels, encoder requests, presets: never taken; its read-only questions: see pilot_quiet. */
+    if (!is_pilot && b[3] != 2 && !(b[3] == 4 && pilot_quiet(now))) return;
     if (b[3] == 9) return;
     if (b[3] == 3) {
         char path[ENC_PATH_MAX + 1] = "";

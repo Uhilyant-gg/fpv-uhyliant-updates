@@ -59,7 +59,7 @@ Item {
         // Control from the USB radio started / stopped / lost (control_notice.py, owner 2026-12-16).
         if (typeof controlNotice !== "undefined" && controlNotice !== null && controlNotice.message.text)
             out.push({ key: "control", order: 0, level: controlNotice.message.level, text: controlNotice.message.text, detail: controlNotice.message.detail || "" });
-        // Nothing of this pilot's reaches the drone for 10 s and another station watches: it may take it (audit, M2).
+        // Nothing of this pilot's reaches the drone for 30 s and another station watches: it may take it (audit, M2).
         if (typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.idleNote)
             out.push({ key: "idle", order: 0, level: "warn", text: cameraAgent.idleNote, detail: "Щоб дрон лишився у вас, команди вашого пульта мають доходити до нього" });
         if (!root.readOnly && linkMonitor.lost && linkMonitor.rebooting === true) {

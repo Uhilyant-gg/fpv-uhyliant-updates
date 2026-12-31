@@ -203,7 +203,8 @@ def test_the_real_agent_hands_the_drone_over_only_when_the_reader_accepts(tmp_pa
 @pytest.mark.parametrize("switchable", (False, True))
 def test_the_real_agent_gives_away_a_drone_nobody_steers(tmp_path, agent_binary, switchable):
     """Audit 2026-12-31, M2: the pilot station is on the line (its status requests come) but sends no channels; with the
-    controls off (switchable) its channels are dropped and count for nothing."""
+    controls off (switchable) its channels are dropped and count for nothing. Then three times the silence's time (30 s
+    and 10 s in flight): between the two the drone stays with its pilot."""
     agent = Real(tmp_path, agent_binary, takeover_ms=1500, switchable=switchable)
     try:
         agent.add_reader()
@@ -214,13 +215,24 @@ def test_the_real_agent_gives_away_a_drone_nobody_steers(tmp_path, agent_binary,
         agent.send(ca.build_claim(agent.next(READER_KEY), ca.TAKE_KIND, READER_KEY))
         st = agent.status(READER_KEY)
         assert st["slots"]["pilot"]["id"] == PILOT_ID and st["slots"]["steerMs"] < 1500
-        for _ in range(9):
-            agent.status(PILOT_KEY)
-            if switchable:
-                agent.frame(PILOT_KEY)
-            time.sleep(0.2)
+
+        def idle(until_ms):
+            while True:
+                agent.status(PILOT_KEY)
+                if switchable:
+                    agent.frame(PILOT_KEY)
+                st = agent.status(READER_KEY)["slots"]
+                if st["steerMs"] >= until_ms:
+                    return st
+                time.sleep(0.2)
+
+        agent.status(PILOT_KEY, control=True)
+        agent.frame(PILOT_KEY)
+        assert 1500 < idle(2500)["steerMs"] < 4000
+        agent.send(ca.build_claim(agent.next(READER_KEY), ca.TAKE_KIND, READER_KEY))
         st = agent.status(READER_KEY)
-        assert st["slots"]["pilot"]["silentMs"] < 1000 and st["slots"]["steerMs"] >= 1500
+        assert st["slots"]["pilot"]["id"] == PILOT_ID, "over the silence's time, but it is on the line: refused"
+        assert idle(4500)["pilot"]["silentMs"] < 1000
         agent.send(ca.build_claim(agent.next(READER_KEY), ca.TAKE_KIND, READER_KEY))
         st = agent.status(READER_KEY)
         assert (
@@ -265,6 +277,67 @@ def test_the_real_agents_answer_has_room_for_the_new_line(tmp_path, agent_binary
         assert slots["steerMs"] is not None and slots["pilot"]["id"] == PILOT_ID and slots["readers"]
     finally:
         agent.close()
+
+
+def test_the_real_agent_keeps_the_drone_of_a_pilot_whose_radio_came_back(tmp_path, agent_binary):
+    """The owner's choice of 2026-12-31: a radio silent for five sixths of the time (25 s of 30) and back again."""
+    agent = Real(tmp_path, agent_binary, takeover_ms=1500)
+    try:
+        agent.add_reader()
+        agent.frame(PILOT_KEY)
+        while agent.status(PILOT_KEY)["slots"]["steerMs"] < 3600:
+            time.sleep(0.15)
+        agent.frame(PILOT_KEY)
+        for _ in range(8):  # past the 4.5 s since the frame before the gap
+            agent.status(PILOT_KEY)
+            time.sleep(0.2)
+        agent.send(ca.build_claim(agent.next(READER_KEY), ca.TAKE_KIND, READER_KEY))
+        assert agent.status(READER_KEY)["slots"]["pilot"]["id"] == PILOT_ID
+    finally:
+        agent.close()
+
+
+def test_the_real_agent_answers_a_reader_while_an_idle_pilot_asks_only_a_part(tmp_path, agent_binary):
+    """The pilot's station is on the line and asks for something else: the drone's arm state and channels must stay fresh
+    for the one that may take it after 30 s. While the pilot steers nobody else asks."""
+    import termios
+
+    from test_camera_agent import open_pty, read_all
+
+    master, _slave, path = open_pty(termios.B115200)
+    agent = Real(tmp_path, agent_binary, takeover_ms=6000)  # a third: 2 s
+    try:
+        conf = (tmp_path / "conf").read_text(encoding="utf-8").replace(f"port={tmp_path / 'uart'}", f"port={path}")
+        agent.close()
+        (tmp_path / "conf").write_text(conf, encoding="utf-8")
+        agent.proc = subprocess.Popen([str(agent_binary), str(tmp_path / "conf")])
+        wait_listening(agent.addr[1], agent.proc)
+        time.sleep(0.3)
+        agent.add_reader()
+        reader = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        reader.settimeout(ANSWER_S)
+
+        def reader_asks():
+            """Does the reader's question for the arm state reach the flight controller?"""
+            reader.sendto(ca.build_status_request(agent.next(READER_KEY), 0, READER_KEY, fc_data=True), agent.addr)
+            reader.recv(4096)
+            read_all(master)
+            reader.sendto(ca.build_msp_ask(agent.next(READER_KEY), [101], READER_KEY), agent.addr)
+            time.sleep(0.2)
+            return b"$M<\x00\x65\x65" in read_all(master)
+
+        agent.frame(PILOT_KEY)
+        assert not reader_asks()
+        for _ in range(12):
+            agent.status(PILOT_KEY)
+            agent.send(ca.build_msp_ask(agent.next(PILOT_KEY), [4], PILOT_KEY))
+            time.sleep(0.2)
+        assert reader_asks(), "2.4 s without channels: the pilot's own questions keep nobody out"
+        agent.frame(PILOT_KEY)
+        assert not reader_asks(), "it steers again and asks for everybody"
+    finally:
+        agent.close()
+        os.close(master)
 
 
 def test_the_real_agent_gives_the_drone_away_only_after_the_pilots_silence(tmp_path, agent_binary):
@@ -640,10 +713,8 @@ class FakeAgent:
         elif kind == ca.ACCEPT_KIND and self.offer and self.offer[0] == who and now < self.offer[1]:
             self._to(who)
         elif kind == ca.TAKE_KIND and who != self.pilot:
-            if (
-                now - (self.steer if self.says_steer and self.steered else self.slots[self.pilot]["heard"])
-                >= ca.TAKEOVER_S
-            ):
+            silent = now - self.slots[self.pilot]["heard"] >= ca.TAKEOVER_S
+            if silent or (self.says_steer and self.steered and now - self.steer >= ca.TAKEOVER_IDLE_S):
                 self._to(who)
         elif kind == 1 and who == self.pilot:
             self.steer, self.steered = now, True
@@ -1016,10 +1087,18 @@ def test_a_pilot_on_the_line_that_does_not_steer_may_be_relieved(tmp_path, own_w
     world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
     world.agent.says_steer = own_word
     a._send_frame()
-    on_the_line(world, a, b, 5)
-    assert not b.canTakeOver and a.idleNote == "" and b.pilotIdleS == (5 if own_word else 0)
-    on_the_line(world, a, b, 6)
+    on_the_line(world, a, b, 12)
+    assert not b.canTakeOver and a.idleNote == "", "10 s is for a station that is gone"
+    assert b.pilotState == ("не керує 12 с" if own_word else "")
+    b._claim_now(ca.TAKE_KIND)  # even forced
+    b._claim["until"] = time.monotonic() - 1
+    on_the_line(world, a, b, 1)
+    assert world.agent.pilot == a._me() and "знову на зв’язку" in b.message, "it does not steer: not said that it does"
+    on_the_line(world, a, b, 16)
+    assert not b.canTakeOver and a.idleNote == "", "29 s"
+    on_the_line(world, a, b, 2)
     assert b.pilotSilentS < 3 and b.canTakeOver == own_word
+    assert b.pilotState == ("не керує 31 с" if own_word else "")
     assert bool(a.idleNote) == own_word, "the pilot is told that another station may take the drone"
     assert b.idleNote == "", "never to the one that only looks"
     b._claim_now(ca.TAKE_KIND)
@@ -1030,10 +1109,44 @@ def test_a_pilot_on_the_line_that_does_not_steer_may_be_relieved(tmp_path, own_w
     assert (a.controlRole == "reader") == own_word and a.idleNote == ""
 
 
+def test_a_radio_that_returns_at_25_s_keeps_the_drone(tmp_path):
+    world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    a._send_frame()
+    on_the_line(world, a, b, 25)
+    assert not b.canTakeOver and b.pilotState == "не керує 25 с"
+    a._send_frame()
+    on_the_line(world, a, b, 10)
+    assert not b.canTakeOver and a.idleNote == ""
+    b._claim_now(ca.TAKE_KIND)
+    b._read_answers()
+    assert world.agent.pilot == a._me() and b.controlRole == "reader"
+
+
+def test_an_idle_pilot_whose_station_goes_silent_too(tmp_path):
+    """Whichever time ends first gives the drone away, and the words name that one."""
+    world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+
+    def alone(seconds):
+        world.now += seconds
+        b._ask_status()
+        b._read_answers()
+
+    a._send_frame()
+    on_the_line(world, a, b, 12)
+    alone(9)
+    assert not b.canTakeOver and b.pilotState == "мовчить 9 с"
+    alone(1)
+    assert b.canTakeOver and b.pilotState == "мовчить 10 с"
+    on_the_line(world, a, b, 4)  # back on the line, still no channels: 26 s
+    assert not b.canTakeOver and b.pilotState == "не керує 26 с"
+    alone(5)
+    assert b.canTakeOver and b.pilotState == "не керує 31 с", "«мовчить 5 с» would not say why"
+
+
 def test_a_pilot_that_steers_is_never_relieved(tmp_path):
     world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
     a._send_frame()
-    on_the_line(world, a, b, 12)
+    on_the_line(world, a, b, 32)
     assert b.canTakeOver
     a._send_frame()
     on_the_line(world, a, b, 1)
@@ -1052,14 +1165,14 @@ def test_a_drone_flown_with_its_own_receiver_is_not_offered(tmp_path, telemetry)
     a._send_frame()
     for one in (a, b):
         one._telemetry.telemetry = {**one._telemetry.telemetry, **telemetry}
-    on_the_line(world, a, b, 15)
-    assert not b.canTakeOver and a.idleNote == ""
+    on_the_line(world, a, b, 32)
+    assert not b.canTakeOver and a.idleNote == "" and b.pilotState == ""
 
 
 def test_a_pilot_that_never_steered_through_the_camera_keeps_the_drone(tmp_path):
     """It may fly with a radio of its own whose receiver says nothing of itself (SBUS), and only watch through the station."""
     world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
-    on_the_line(world, a, b, 30)
+    on_the_line(world, a, b, 32)
     assert not b.canTakeOver and a.idleNote == "" and not a.command_watch().get("mayTake")
     b._claim_now(ca.TAKE_KIND)
     b._claim["until"] = time.monotonic() - 1
@@ -1075,7 +1188,7 @@ def test_a_pilot_that_never_steered_through_the_camera_keeps_the_drone(tmp_path)
 def test_a_lost_claim_does_not_say_that_the_pilot_steers(tmp_path):
     world, (a, *_), (b, _sb, link_b) = pilot_and_reader(tmp_path)
     a._send_frame()
-    on_the_line(world, a, b, 12)
+    on_the_line(world, a, b, 32)
     handle = world.agent.handle
     world.agent.handle = lambda data: None if data[3] == ca.TAKE_KIND else handle(data)
     b._claim_now(ca.TAKE_KIND)
@@ -1093,7 +1206,11 @@ def test_leaving_the_flight_says_that_another_station_may_take_the_drone(tmp_pat
     world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
     a._devices.activeId = a._device
     on_the_line(world, a, b, 1)
-    assert "зможе забрати інша станція" in a.leaveWarning
+    assert "Через 10 с" not in a.leaveWarning and "Якщо закрити станцію, через 10 с" in a.leaveWarning
+    a._send_frame()  # it has steered: the agent counts the channels too
+    on_the_line(world, a, b, 1)
+    said = "Через 30 с (якщо закрити станцію, через 10 с) дрон зможе забрати інша станція групи."
+    assert said in a.leaveWarning
     a._status["slots"]["readers"] = []
     assert a.leaveWarning and "інша станція" not in a.leaveWarning
 
@@ -1110,7 +1227,7 @@ def test_with_an_older_agent_only_a_closed_station_gives_the_drone_away(tmp_path
 def test_with_nobody_watching_the_pilot_is_not_told_anything(tmp_path):
     world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
     a._send_frame()
-    on_the_line(world, a, b, 12)
+    on_the_line(world, a, b, 32)
     assert a.idleNote and a.command_watch()["mayTake"]
     a._status["slots"]["readers"] = []
     assert a.idleNote == ""
@@ -1174,7 +1291,7 @@ def test_after_the_cameras_agent_took_the_controls_the_station_still_sees_who_st
     assert a._take is None and a.enabled
     a._send_frame()
     again = answer()  # it was asked several times: a second answer, late
-    on_the_line(world, a, b, 12)
+    on_the_line(world, a, b, 32)
     assert a.idleNote and a.stations
     b._claim_now(ca.TAKE_KIND)
     b._read_answers()
@@ -1285,7 +1402,7 @@ def test_a_lost_takeover_of_a_drone_in_its_failsafe_is_sent_again(tmp_path):
         b._read_answers()
 
     a._send_frame()
-    on_the_line(world, a, b, 12)
+    on_the_line(world, a, b, 32)
     polled()
     b._arm_apart_at = time.monotonic() - 5
     world.cut[id(link_b)] = True
@@ -1299,7 +1416,7 @@ def test_a_lost_takeover_of_a_drone_in_its_failsafe_is_sent_again(tmp_path):
 
 def test_a_claim_is_not_repeated_when_the_drone_may_not_be_taken_any_more(tmp_path):
     world, (a, _sa, link_a), (b, _sb, link_b) = pilot_and_reader(tmp_path)
-    on_the_line(world, a, b, 12)
+    on_the_line(world, a, b, 32)
     world.cut[id(link_b)] = True
     b._claim_now(ca.TAKE_KIND)
     world.cut[id(link_b)] = False
@@ -1311,7 +1428,7 @@ def test_a_claim_is_not_repeated_when_the_drone_may_not_be_taken_any_more(tmp_pa
     b._ask_status()
     assert len(claims(link_b)) == 1
     # The radio no longer matches the drone: not repeated either.
-    world.agent.steer = world.now - 20
+    world.agent.steer = world.now - 40
     b._claim["at"] = time.monotonic()
     b._ask_status()
     b._read_answers()

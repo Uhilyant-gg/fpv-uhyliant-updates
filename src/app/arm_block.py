@@ -321,6 +321,8 @@ class ArmHold:
         self._rudder: dict | None = None  # ArduPilot ARMING_RUDDER: {channel, reversed} of the yaw that arms
         self.holding = False
         self._still_up = False  # the last frame: no reason any more, and the pilot's own switch is up
+        self._main: list = []  # the targets without a switch that is only PREARM
+        self.only_prearm = False  # the last frame: PREARM alone keeps the hold, ARM itself is not up
 
     @property
     def unknown(self) -> bool:
@@ -341,6 +343,7 @@ class ArmHold:
         channels = list(channels)
         if switches is not None:
             self._targets = arm_switches(switches)  # kept while the controller's setup is not re-read
+            self._main = arm_switches(main_entries(switches))
         if rudder is not None:
             self._rudder = dict(rudder) or None
         targets = [(ch, r) for ch, r in self._targets if 0 <= ch < len(channels)]
@@ -349,6 +352,7 @@ class ArmHold:
             self.holding = self._still_up = False
             return channels
         up = any(_in(channels[ch], r) for ch, r in targets)
+        self.only_prearm = up and not any(_in(channels[ch], r) for ch, r in self._main if 0 <= ch < len(channels))
         if yaw is not None:
             up = up or _rudder_out(channels[yaw[0]], yaw[1])
         reason = bool(self._reason())
