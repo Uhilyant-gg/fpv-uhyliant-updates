@@ -71,6 +71,9 @@ def test_the_test_mode_with_a_camera(tmp_path):
 def in_flight(t, station):
     station.until(lambda: station.windows() == ["firstRunWizard"], "the first windows", 30)
     station.do("press", "wizardLater")
+    # The screen without a display is 800 points: the flight's bar with real data does not fit there, «Вийти» is cut off.
+    station.person("root.setProperty('width', 1366)\nroot.setProperty('height', 768)")
+    station.until(lambda: station.ask("state")["geometry"][2:] == [1366, 768], "a window of a usual size", 10)
     station.until(lambda: station.items().get("cameraFly", {}).get("enabled"), "the camera is ready to fly", 90)
 
     # Its window shows what the camera says; none of its own buttons may be pressed.
