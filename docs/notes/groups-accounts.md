@@ -127,7 +127,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   a station whose program restarts before it heard that it became the pilot gets no answer until another station gets the
   drone or the camera restarts (the former key is not kept on disk); a pilot who opened the flight but did not prepare the
   camera waits ~20 s for its controls after a camera restart in the air, as after any handover (the image's agent knows
-  only the key of who prepared it); arm state not known with a controller there (CRSF only) = no opening over a pilot at home, today's
+  only the key of who prepared it); a pilot whose answers were lost has no spare packets, may get the lowest video
+  level, and its video address is not put back, until the first answer reaches it (the hold and the controls go on); arm state not known with a controller there (CRSF only) = no opening over a pilot at home, today's
   rules; «Адреса станції» (port 0) is not put back by the agent; an agent before 2.1.54 knows none of it.
   A restart that the group or the cloud asks for says why on the screen, any page, 4 s before (`main.RESTART_WHY`, `RestartNotice.qml`).
   Thermal and sound do not reach a reader either (the notice says all three). The camera-features questions over SSH every
