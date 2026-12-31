@@ -40,7 +40,7 @@ Popup {
  modal: true
  // A click outside or Esc = «Пізніше» / «Скасувати», only where that button is (owner 2.1.14): nothing typed yet, nothing
  // half-made. In the middle of the steps (typed data, an account or a group being made) only the wizard's buttons.
- readonly property bool canLeave: page === "welcome" || ((page === "kind" || page === "account") && addMode)
+ readonly property bool canLeave: page === "welcome" || ((page === "kind" || page === "account") && addMode && !checking)
  focus: true
  closePolicy: canLeave ? (Popup.CloseOnEscape | Popup.CloseOnPressOutside) : Popup.NoAutoClose
  onAboutToHide: if (canLeave && !addMode && page === "welcome") account.dismissSetup()
@@ -74,6 +74,7 @@ Popup {
  function clearPasswords() { passwordField.text = ""; showPassword = false }
  property bool showPassword: false
  function next() {
+  if (checking) return
   error = ""
   if (page === "welcome") { flow = "account"; page = "account" }
   else if (page === "account") createPerson()
@@ -105,13 +106,26 @@ Popup {
   if (passwordField.text.length < 8) { error = "Пароль має бути щонайменше з 8 символів."; return }
   // The group invitation code (optional): it lets the cloud take the new account and then files the join request.
   if (!addMode && cloudKnown) { error = cloudAccount.setInvite(inviteField.text); if (error !== "") return }
+  // The cloud is asked first whether the e-mail has an account already: «created» goes on.
+  if (cloudKnown) { checking = true; cloudAccount.create(callsignField.text, emailField.text, passwordField.text); return }
   error = account.createPerson(callsignField.text, emailField.text, passwordField.text)
-  if (error !== "") return
+  if (error === "") personMade()
+ }
+ property bool checking: false
+ Connections {
+  target: root.cloudKnown ? cloudAccount : null
+  function onCreated(result, why) {
+   if (!root.checking) return
+   root.checking = false
+   root.error = why
+   if (result === "made") root.personMade()
+   else if (result === "arrived") { root.clearPasswords(); root.close() }  // the station starts again with it
+  }
+ }
+ function personMade() {
   // Kept only until the station moves to the new account, then forgotten.
   newPassword = addMode ? passwordField.text : ""
-  // The account goes to the cloud by itself: now (the letter's code on the next page), or once the PC is online.
-  if (cloudKnown && addMode) cloudAccount.joinLater(account.lastCreatedId, passwordField.text)
-  else if (cloudKnown) cloudAccount.join(passwordField.text)
+  // The account goes to the cloud by itself (cloudAccount.create): now, or once the PC is online.
   clearPasswords()
   page = !addMode && cloudKnown ? "code" : "done"
  }
@@ -165,13 +179,14 @@ Popup {
    active: root.page === "signin"
    visible: active
    Layout.fillWidth: true
-   sourceComponent: CloudSignIn { objectName: "wizardCloudSignIn" }
+   sourceComponent: CloudSignIn { objectName: "wizardCloudSignIn"; mail: emailField.text }
   }
 
   // Account: e-mail, password, call sign — nothing else (owner 2026-12-21).
   ColumnLayout {
    objectName: "wizardAccount"
    visible: root.page === "account"
+   enabled: !root.checking
    spacing: 10
    RowLayout {
     Layout.fillWidth: true
@@ -180,6 +195,7 @@ Popup {
     Button {
      objectName: "wizardSignInInstead"
      visible: root.canSignIn
+     enabled: !root.checking
      text: "У мене вже є акаунт"
      Layout.preferredHeight: theme.target
      onClicked: root.signIn()
@@ -355,6 +371,7 @@ Popup {
    }
    Button {
     objectName: "wizardBack"
+    enabled: !root.checking
     visible: root.page === "account" && !root.addMode || root.page === "details" || root.page === "signin"
     text: "‹ Назад"; flat: true
     Layout.preferredHeight: theme.target
@@ -365,8 +382,8 @@ Popup {
     objectName: "wizardNext"
     visible: root.page !== "signin"
     big: false
-    enabled: !root.groupBusy && !(root.page === "code" && root.cloudHolds)
-    text: root.page === "welcome" ? "Почати"
+    enabled: !root.groupBusy && !((root.page === "code" || root.page === "account") && root.cloudHolds)
+    text: root.checking ? "Перевіряю пошту…" : root.page === "welcome" ? "Почати"
       : (root.page === "account" ? "Створити акаунт"
       : (root.page === "details" || (root.page === "kind" && !root.server) ? "Додати сервер"
       : (root.page === "code" ? (root.cloudKnown && cloudAccount.state === "on" ? "Далі" : "Пізніше")

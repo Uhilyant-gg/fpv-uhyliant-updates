@@ -561,6 +561,91 @@ def test_another_password_in_the_cloud_stops_and_asks(pcs):
     assert not two.cloud.busy and two.cloud.state == "off", "not retried by itself"
 
 
+def create(pc, callsign, email, password):
+    """«Створити акаунт» in the wizard: how it ended."""
+    said = []
+    pc.use()
+    pc.cloud.created.connect(lambda *a: said.append(a))
+    pc.cloud.create(callsign, email, password)
+    assert len(said) == 1, "the window waits for exactly one answer"
+    return said[0]
+
+
+def test_a_used_email_is_said_at_once_and_nothing_is_made(pcs):
+    """Owner 2026-12-31: the wizard asks the cloud before it makes an account on this PC."""
+    first_pc(pcs)
+    sent = letters(pcs.cloud)
+    two = pcs.make("two")
+    result, why = create(two, "Інший", EMAIL, "not the same one")
+    assert result == "taken" and "вже є акаунт" in why and "У мене вже є акаунт" in why
+    assert two.account.personId == "" and letters(pcs.cloud) == sent and not two.cloud.busy
+    # the same password: that account comes here instead of a second one
+    assert create(two, "Інший", EMAIL.upper(), PASSWORD) == ("arrived", "")
+    assert two.restarts == 1 and letters(pcs.cloud) == sent
+    two.boot()
+    two.sync()
+    assert two.account.callsign == "Сокіл" and two.names() == ["Ніс"]
+
+
+def test_a_free_email_gets_one_letter_and_a_wrong_form_none(pcs):
+    one = pcs.make("one")
+    sent = letters(pcs.cloud)
+    assert create(one, "", EMAIL, PASSWORD) == ("error", "Вкажіть позивний.")
+    assert letters(pcs.cloud) == sent and one.account.personId == ""
+    assert create(one, "Сокіл", EMAIL, PASSWORD) == ("made", "")
+    assert one.cloud.confirming and "Лист із кодом" in one.cloud.message
+    assert letters(pcs.cloud) == sent + 1, "one letter, not two"
+    one.cloud.confirm(pcs.cloud.mail_code())
+    assert one.cloud.state == "on" and one.cloud.message == ""
+
+
+def test_a_second_account_with_a_free_or_a_used_email(pcs):
+    """«＋ Додати акаунт» beside another account: the code of the one letter is asked after the restart into it."""
+    one = first_pc(pcs)
+    first = one.account.personId
+    result, why = create(one, "Яструб", EMAIL, "not the same one")
+    assert result == "taken" and "іншу пошту" in why, "signing in there brings only the first account of a station"
+    assert one.account.personId == first and one.cloud.state == "on"
+    assert one.account.person_problem("Яструб", EMAIL, PASSWORD) == "", "no such account was made"
+    sent = letters(pcs.cloud)
+    assert create(one, "Яструб", "two@example.com", PASSWORD) == ("made", "")
+    assert one.account.personId == first and one.cloud.state == "on" and not one.cloud.confirming
+    assert letters(pcs.cloud) == sent + 1
+    assert not one.account.switchAccount(one.account.lastCreatedId, PASSWORD)
+    one.boot()
+    one.cloud.syncNow()
+    assert one.account.callsign == "Яструб" and one.cloud.confirming and letters(pcs.cloud) == sent + 1
+    one.cloud.confirm(pcs.cloud.mail_code())
+    assert one.cloud.state == "on"
+
+
+def test_a_new_account_without_internet_is_made_here_as_before(pcs):
+    one = pcs.make("one")
+    one.url = "http://127.0.0.1:1"
+    one.boot()
+    assert create(one, "Сокіл", EMAIL, PASSWORD) == ("made", "")
+    assert one.account.callsign == "Сокіл" and not one.cloud.confirming and one.cloud.message == ""
+    assert "Немає інтернету" in one.cloud.status
+    one.url = pcs.cloud.url
+    one.boot()
+    one.cloud.syncNow()
+    assert one.cloud.confirming, "it goes to the cloud by itself once online"
+
+
+@pytest.mark.parametrize("failure", [ValueError("not an answer"), "server", "too many", "closed", "mail"])
+def test_a_cloud_that_fails_never_holds_a_new_account(pcs, monkeypatch, failure):
+    import cloud_api
+
+    one = pcs.make("one")
+
+    def refuse(*_):
+        raise failure if isinstance(failure, Exception) else cloud_api.CloudError(failure)
+
+    monkeypatch.setattr(one.cloud._client, "login", refuse)
+    assert create(one, "Сокіл", EMAIL, PASSWORD) == ("made", "")
+    assert one.account.callsign == "Сокіл" and not one.cloud.busy
+
+
 def test_logout_on_all_other_pcs(pcs):
     """«Вийти на всіх інших ПК»: the other PC is signed out, a new password, new station keys and cameras' password
     for every PC of the account (the other PC gets them after the new password)."""
