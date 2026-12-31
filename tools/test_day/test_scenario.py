@@ -103,6 +103,13 @@ def test_handover_is_timed_over_two_clocks():
     assert names(found, False) == [] and "A → B: без керування 4.0 с" in found[-1]["value"]
     both = scenario.judge_together(results, {"A": 0.0, "B": 3650.0}, handover=True)
     assert names(both, False) == ["Керує лише один ПК"]
+    # 10 s for a silent station, 30 s for one on the line without commands: between the two a person must say which it was.
+    for gap, ok in ((14, True), (31, None), (40, False)):
+        left = {
+            "A": roles((100, "steers"), (150, "gone")),
+            "B": roles((100, "reads"), (150 + gap, "steers"), (300, "gone")),
+        }
+        assert scenario.judge_together(left, {}, handover=True)[-1]["ok"] is ok
     silent = {"A": roles((100, "off"), (200, "gone")), "B": roles((100, "off"), (200, "gone"))}
     assert names(scenario.judge_together(silent, {}, handover=True), None) == [
         "Керує лише один ПК",
