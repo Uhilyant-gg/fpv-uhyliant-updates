@@ -37,14 +37,16 @@ session and by whoever finishes something named here.
    A night with the virtual camera (next block there): nothing serious; its four small faults are repaired in main (2026-12-29): camera 2's file against packets out of
    order (#1037), the stop at opening and leaving a flight (#1041), the busy video port (#1039), the end of the list in «Обладнання» (#1040, #1044).
    On the real drone too, except the busy port (not tried there); leaving a flight is not clearly faster (0.23–0.27 s).
-2. A new trial 2.1.54-rcN on the drone at home: done (rc6). 3. Two PCs, part 1: half done with rc7 and rc9, see below. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
+2. A new trial 2.1.54-rcN on the drone at home: done (rc6). 3. Two PCs, part 1: half done with rc7, rc9 and rc10, see below. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
    taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
    8. Starlink on the ground. 9. New «Авто» (input: `video.md`, «Авто on a recorded Starlink flight»). 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
 
 Step 3, 2.1.54-rc7 on the second PC (2026-12-31; «TWO PCS, PART 1» in `testing.md`): joining the group, one camera on two PCs and one of them closing: good. Two faults:
 the station crashes while closing at the second restart of a join (5 of 7; the new one is already there), repaired in #1052 (rc8 = rc7 + it: 0 of 5); after «Пізніше» the home screen had no way to sign in (#1050).
 Both confirmed repaired with rc9 (main 817faa95) the same day: 6 restarts of a join without a crash; the owner signed in on a clean PC by the new button.
-Left, by the owner's hand, disarmed: a flight on both PCs, the handover and back, the takeover after 10 s; a used and a free e-mail (#1051).
+Since rc9 in main: the audits' repairs of the cloud (#1058, #1059), what a reader sees (#1055), the handover on the ground without a radio (#1056), the controls (#1060, #1061: a takeover after 10 s when the pilot's station
+is silent, 30 s when it is online without commands). rc10 has it all and passed on both PCs without a drone («TWO PCS, 2.1.54-rc10» in `testing.md`). The camera agent and the Worker changed: the release's firmware and Worker carry them.
+Left before the release, by the owner's hand, disarmed, rc10 on both PCs: the new agent on the camera, a flight on both PCs, the handover and back, the takeover after 10 and after 30 s; a used and a free e-mail (#1051).
 
 Before any flight, all open:
 - a PC whose MEMORY runs out: repaired (`pc_memory`, `thread_start`), not proven on a real shortage; the one-minute test on a PC nobody uses is left
@@ -85,6 +87,8 @@ Before any flight, all open:
 
 ## Decided, not to be asked again
 
+- The viewer's PC in a group also gets video, the thermal camera and sound, after 2.1.54 (2026-12-31). Open, technical: the camera sends more, or the pilot's PC passes it on; measure the camera's load
+  and heat first, mind the Starlink uplink.
 - «Супровід об’єкта» (#987) stays in 2.1.55, not moved behind the first flight (2026-12-28).
 - Steering only from the flight screen; no separate control process; «Вийти» stops the commands at once; «Тримати» up to 600 s without
   warnings (2026-12-24/25).
@@ -99,5 +103,7 @@ Before any flight, all open:
 
 - Camera 2 at 5–17 fps for long after power-on at the limit of 12 Mbit/s.
 - The e2e step `10г-WG` failed once with 0 packets, cause not found.
+- Small screens (audit 2026-12-31, drawn offscreen only; nothing needed in flight is off the screen): at about 1024 two side windows cut «Відеопотоки» on the right; the reader's strip «Забрати керування»
+  covers a part of the battery percent; «Starlink» covers about 60 % of the video; side windows show no scrollbar; long names are cut on the home cards and in «Кому передати керування?». After 2.1.54.
 - Audit leftovers: `docs/notes/testing.md` («AUDIT 2.1.48 LEFTOVERS»); of 2.1.37: D (tests/CI), E (record encryption, hub key), Ж (tidy-up).
 - Not verified on hardware: the lists in `docs/notes/testing.md`.

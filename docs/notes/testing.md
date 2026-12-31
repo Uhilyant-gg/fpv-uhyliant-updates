@@ -824,6 +824,21 @@ TWO PCS, PART 1, 2.1.54-rc9 (2026-12-31, 10:50–11:40; rc9 = main 817faa95 (#10
 - NOT CHECKED: a used e-mail and a free one in the built program (#1051, only tests); a flight on two PCs, the handover, back and the takeover on the drone (the trial refuses them by command; the owner's hand);
   #1048 and #1049 in a flight; the slow way of #1014; a PC new to the group; PC 1's own station as a server with the new version.
 
+TWO PCS, 2.1.54-rc10, WITHOUT A DRONE (2026-12-31, afternoon; rc10 = main 5a320c6d (#1055–#1061 in it) + the firmware pin (Uhiles 2.1.54-rc2), run 52981460385, never merged).
+The same two PCs, the installed station of PC 1 as the group's server. The drone was off: no camera, no flight, no controls.
+- main after #1060 and after #1061: every run green, the full Windows suite too. The second PC: 2424 files the same. PC 1: Defender finds nothing.
+- PC 1, clean data: 15 windows and the theme good, starts 8.4–10.4 s, closes in 0.8–1.1 s, code 0. The second PC, signed-in data: all windows good, code 0, the group's camera is there with the
+  window; the window after 12.3 s at the median (rc9: 12.4; one start over SSH 17.3, a fault by the check's limit: that PC is slow, not rc10).
+- Restarts of a join: 5 joins, 14 restarts, 0 crashes, the old process gone within 0.6 s. A join from old data now restarts THREE times (about +20, +75, +90 s), then quiet for 40 s. NOT new in rc10: rc9 on
+  the same data does the same. What is newer in the cloud, in the group and in the account comes in portions, each with its own restart. Data that are up to date: no restart. Fewer restarts = an idea for later.
+- FOUND, small, once each on PC 1, not repeated: the screen stood 3.2 s soon after a start (`write_text_atomic` read the file it had just written, for its copy, on the screen's thread) and 0.9 s at opening
+  «Польоти». 169 changes of the theme afterwards: 205 ms at most. A repair for later: take the text it has instead of reading the file.
+- The check `start` said «the window did not close» on clean data: the check's own fault (the first-run wizard opened over it), repaired with these notes. The check `handover` knows both times now, 10 and 30 s.
+- rc10 is the first trial whose camera agent is not the one of the firmware on E3822A: the station puts its own there at the first connection. NOT CHECKED yet. An installed 2.1.53 that opens a flight on that camera puts
+  the old agent back: during the check both PCs run rc10, and PC 1's installed station is only the group's server.
+- NOT CHECKED, needs the drone and the owner's hand: a flight on both PCs, the handover and back (also without a radio on one PC, #1056), the takeover after 10 s of silence and after 30 s without commands
+  (#1061), the radio's pause and the switches at a handover (#1060), what a reader is told (#1055); a used and a free e-mail (#1051). Not on the real cloud: #1059, two new steps of the release workflow.
+
 ASK THE NEXT DRONE CHECK, new since rc4 (the local network part: done, above; left is the camera through the tunnel):
 - #1020: a link stall over 5 s while recording
   (simulated: those pictures of camera 2 are squeezed into a flash, worse than before; confirmed = repair in 2.1.55). Leftovers: `video-recording.md`.
