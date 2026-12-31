@@ -167,6 +167,10 @@ in a process of its own (first entry of this file), no longer Qt's recorder in p
   12 s after it): 180, 300, 900, 3600, 7200 s: one file, every picture, screen's thread held at most 4 ms; 35 s in real time after 2 h: at most 11 pictures
   waiting; cut 2.5 s after an hour's break: 0.2 s lost. The last picture before a break may stand up to one frame's length off (FFmpeg closes its fragment before it).
   NOT checked: a real PC sleep or real loss that long; the hole in the sound by ear in Windows' player.
+  Main went red after it (runs 53019609023, 53020376823; only Windows' own encoder, which holds its newest pictures back): the
+  silence closed fragments meanwhile and FFmpeg guessed the length of each one's last picture as 1/60 s, so up to six pictures
+  before the break stood up to 25 ms off. `Writer._put` gives every picture its true length now. The other failure was the test's:
+  it tried the encoder on the main thread (COM, see `testing.md`).
 - **Two stations, one Videos folder** (finding 5; repaired). `crash_mp4.mend` leaves a file alone (`busy`) that somebody has open (Windows refuses to rename it to its own
   name) or whose size, time or end changed while it was copied. The next start looks again. Off Windows only the second half works.
 

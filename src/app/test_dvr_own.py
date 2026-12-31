@@ -356,7 +356,7 @@ def test_a_long_break_in_the_video_stays_in_one_file_with_the_sound_in_step(make
     healthy encoder was given up as too slow: a second file, lost pictures."""
     clock, shift = FineClock(), [0.0]
     runtime = make(clock=lambda: clock() + shift[0])
-    assert dvr_own.picker().warm(320, 180, 60, 12_000_000)
+    assert on_its_own_thread(lambda: dvr_own.picker().warm(320, 180, 60, 12_000_000))
     assert runtime.start()
     shown = fly(runtime, 0, 40)
     shift[0] += away
@@ -456,6 +456,46 @@ def test_sound_that_returns_before_the_picture_after_a_very_long_break_goes_on(t
     assert found == [*range(50), *range(100, 200)]
     tone, _ = loud_at(tmp_path / "a.mp4", times[50] / 1e6 - 0.5)
     assert tone is not None and abs(tone - times[100] / 1e6) < 0.1, (tone, times[100])
+
+
+@pytest.mark.parametrize("step", (8_300, 33_300))
+def test_an_encoder_that_holds_pictures_keeps_their_times_before_a_break(tmp_path, monkeypatch, step):
+    """Main red 2026-12-31: Windows' own encoder gives a picture out some pictures later. The silence of a break closed the
+    fragments meanwhile, and FFmpeg guessed the length of each one's last picture: up to 25 ms off."""
+    from types import SimpleNamespace
+
+    import record_writer
+
+    real, held, holds = record_writer.Writer._put, [], [10]
+
+    def put(writer, packets):
+        held.extend(packets)
+        ready = max(0, len(held) - holds[0])
+        out, held[:] = held[:ready], held[ready:]
+        real(writer, out)
+
+    monkeypatch.setattr(record_writer.Writer, "_put", put)
+    disk = crash_mp4.DiskFile(tmp_path / "a.mp4")
+    owner = SimpleNamespace(
+        _options={"rate": 60}, _disk=disk, _picker=own_encoder.Picker(None), came_out=lambda at: True
+    )
+
+    def job():
+        writer, at, given = record_writer.Writer(owner, av, np, dvr_own.to_av(av, np, picture(0)), 0), 0, []
+        for number in range(160):
+            at += 180_000_000 if number == 90 else step
+            writer.picture(dvr_own.to_av(av, np, picture(number)), at)
+            if number != 90:
+                writer.sound(bytes(2 * (step * 48 // 1000)), at)
+            given.append(at)
+        holds[0] = 0
+        return writer.close() and given
+
+    given = on_its_own_thread(job)
+    assert given and disk.finish(10)
+    found, times = numbers(tmp_path / "a.mp4")
+    assert found == list(range(160))
+    assert {n: a - b for n, (a, b) in enumerate(zip(times, given)) if abs(a - b) > 100} == {}
 
 
 def test_the_rescuer_and_the_recorder_never_meet_in_the_sounds_encoder(tmp_path):
