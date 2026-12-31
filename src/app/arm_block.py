@@ -22,6 +22,7 @@ from fc_switches import ARDU_ARM_US
 from number_utils import number_or_none as _number
 from preflight_check import problems as _preflight_problems
 
+THROTTLE_LOW_US = 1050  # INAV calls the throttle raised from min_check on (1100 unless set lower; Betaflight 1050)
 ARM_LOW = 1000  # where a held switch goes when that is outside its arming range (the usual case)
 EVERY_MS = 500
 RESTARTING = "камера перезапускається"
@@ -579,7 +580,7 @@ def handover_why(
         why = _ground_switch(mine, flying, switches)
         if not why and not arm_named:
             why = _unnamed_arm(mine, flying, switches, whole, take)
-        if not why and not kept and throttle < len(mine) and mine[throttle] >= ARDU_ARM_US[0]:
+        if not why and not kept and throttle < len(mine) and mine[throttle] >= THROTTLE_LOW_US:
             # INAV's fixed_wing_auto_arm (with MOTORSTOP) arms by the throttle alone, no switch needed; not read, so asked of all.
             why = f"Опустіть газ на пульті (у вас {mine[throttle]:.0f}): деякі дрони вмикають мотори самим газом."
         return why

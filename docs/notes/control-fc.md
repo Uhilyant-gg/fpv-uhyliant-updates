@@ -220,13 +220,20 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     | any | not known, the last word was «off» 1.5-3 s ago (later: the next row) | - | ARM up: no, «Зачекайте» |
     | any | not known | ARM read up | as with the motors on |
     | any | any | the channels > 8 s old, or the data are another camera's drone | no with the motors on or not known |
-    | Betaflight / INAV | off | - | throttle low too (INAV `fixed_wing_auto_arm` + MOTORSTOP arms by it) |
+    | Betaflight / INAV | off | - | throttle below 1050 too (INAV `fixed_wing_auto_arm` + MOTORSTOP arms by it from `min_check` on, 1100 by default) |
+    | ArduPilot, all read, no ARM switch | on, armed by the stick | the modes named in the list as the drone's |
+    | list refused, PX4 | on | every AUX as the drone's, throttle too |
 
     Other functions act without ARM (ICE starter, turtle arms by the throttle, parachute, a relay on the ignition) and the new radio's first frame flips them.
     ArduPilot's «no to both» is stricter than main (it asked for ARM up): a low value may be the receiver's failsafe (ARM low = motors stop
     in the air) or option 165's emergency stop, where ARM up STARTS motors. Betaflight's linked ARM is an empty slot of MSP_MODE_RANGES with
     id 0, the same bytes as an unused slot; `msp_arm_named` takes one standing before a used slot for a link.
-    OPEN: ArduPilot in the air while its options still come: a low ARM not named yet is taken, as on main (S3; its repair is on the branch
+    OPEN: PX4 WITHOUT A RECEIVER ON THE GROUND CANNOT BE HANDED OVER (it shows neither switches nor channels; main took it blind);
+    Betaflight / INAV with no sure ARM switch and 1500 read back on every AUX: a two-position switch cannot meet it, a dead end without the
+    pilot's radio; an ArduPilot function on a channel the new radio has no switch for (it sends 1500), or read back in the middle: refused, as on main; INAV with
+    `min_check` under 1050 or REVERSIBLE_MOTORS (low = the middle) may still arm by the throttle; «Опустіть газ» before the station has learned the
+    stick order of a TAER radio, or with a reversed throttle output: a few full throttle strokes teach the order;
+    ArduPilot in the air while its options still come: a low ARM not named yet is taken, as on main (S3; its repair is on the branch
     `controls-repairs-2`, a pull request of its own); an engine switch set by ICE_START_CHAN (older ArduPlane) or a plain pass-through output (SERVOn_FUNCTION)
     is not read, as on main; turtle as one of FLTMODEn (not read, the mode switch is not compared on the ground; its motors need the throttle raised); a function
     whose LOW acts (gripper release) still fires at the handover; a link in the very last slot (CLI) beside an ARM switch looks unused (MSP_MODE_RANGES_EXTRA, 238, is not read); an
