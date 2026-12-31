@@ -286,8 +286,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   too old for RCn_OPTION never completes its list: with an AUX read up the pilot sets the AUX as the drone's; a radio that cannot drive that channel, or every AUX read low without its start
   seen: only after landing. ARM up and refused for > 4 s, then armed without the switch moved, its data and the radio both gone in that very moment: held
   until the controller says «armed» (`_still_disarmed`).
-  «Заборона арму» (`ArmHold.apply`) still counts PREARM as ARM: the ban over, ARM down and PREARM left up = the hold and its wrong hint stay until
-  PREARM is lowered (ground only, older than these repairs).
+  «Заборона арму» (`ArmHold.apply`) still counts PREARM as ARM: the ban over, ARM down and PREARM left up = the hold stays until
+  PREARM is lowered (ground only, older than these repairs); the hint names PREARM then (`only_prearm`), nothing arms by itself.
   A Betaflight that names PREARM but no ARM range of its own (ARM linked to another mode): «Заборона арму» starts no hold there (`_note_risk`
   knows no ARM) and `arm_block.checklist` does not say so; before these repairs it held PREARM low (ground only).
 - BENCH 2.1.47 FIXES, CONTROLS (2026-12-22, for 2.1.48; station only; NOT verified on a real drone; tests
