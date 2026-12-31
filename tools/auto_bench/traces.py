@@ -168,6 +168,14 @@ def lte(seed):
     return link.steps((6000, 1500, 3500, 1000, 6000, 2000), SECONDS / 6)
 
 
+def pilot_busy(seed):
+    """Somebody downloads where the pilot sits: the commands are late in THAT queue, less video makes them no quicker."""
+    link = Link(seed).span(0, SECONDS, up_kbps=6000.0, up_ms=30.0, down_ms=25.0)
+    for at in (20, 60, 95):
+        link.span(at, 12, down_ms=lambda r: 250.0 * link.rng.uniform(0.8, 1.2))
+    return link
+
+
 def policer(seed):
     """Over the rate = lost, without any queue: losses that ARE the rate's fault."""
     link = Link(seed, police=1).span(0, SECONDS, up_ms=30.0, down_ms=25.0)
@@ -298,6 +306,7 @@ TRACES = {
     "shared": (shared, "канал ділять інші", {}),
     "very_low": (very_low, "дуже мало: 0,16–0,5 Мбіт/с", {}),
     "lte": (lte, "одне середовище на два напрямки (LTE, Wi-Fi)", {}),
+    "pilot_busy": (pilot_busy, "затор у мережі пілота, не в нас", {}),
     "policer": (policer, "зайве відкидають без черги", {}),
     "one_way_route": (one_way_route, "довшим стає лише шлях від камери", {}),
     "still": (still, "нерухома картинка, потім рух", {}),

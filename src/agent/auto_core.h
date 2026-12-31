@@ -149,10 +149,13 @@ typedef struct {
     double link_mem;    /* the last measured speed; at a low rate a frame is one packet and measures nothing */
     int64_t mem_at;
     int was_gap;        /* the last report had an outage in it: its losses may be told by this one */
-    int64_t ctl_heard;  /* the pilot's last command, 0 = none comes */
-    int ctl_late;       /* 1 = they stopped or come late: nearly nothing is sent… */
-    double ctl_from;    /* …instead of this */
-    int64_t ctl_since;
+    int64_t ctl_heard;  /* the pilot's last command that was on time, 0 = none comes */
+    int64_t ctl_any;    /* …the last one of all… */
+    int ctl_ms;         /* …and how late it was */
+    int ctl_late;       /* 1 = they stand in our queue: nearly nothing is sent… */
+    double ctl_from;    /* …instead of this… */
+    int64_t ctl_since;  /* …since then */
+    int64_t ctl_not_until; /* it was not our queue: not tried until then */
     int hushed;         /* lowered because no report came… */
     double hush_from;   /* …from this */
 } ac_ctl;
@@ -161,8 +164,8 @@ typedef struct {
 void ac_start(ac_ctl *c, const ac_limits *lim, int64_t now_ms, int proven_k);
 void ac_set_limits(ac_ctl *c, const ac_limits *lim);
 void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r);
-/* A command of the pilot's came, this much later than the quickest one. They come 50 times a second: that they stopped is
- * seen here, on the camera, sooner than any report tells it. On a medium both ways share they stand in our own queue. */
+/* A command of the pilot's came, this much later than the quickest one. They come 50 times a second: that they get later
+ * is seen here, on the camera, sooner than any report tells it. On a medium both ways share they stand in our own queue. */
 void ac_control(ac_ctl *c, int64_t now_ms, int late_ms);
 /* Every 100 ms or so; what to send now. */
 const ac_out *ac_tick(ac_ctl *c, int64_t now_ms);

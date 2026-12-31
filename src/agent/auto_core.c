@@ -19,9 +19,12 @@
 #define AC_ROOM_WAIT 2.2     /* …room: the link's speed over what is sent; less, and a neighbour's download looks the same */
 #define AC_ROOM 1.5          /* the same for a delay that came to stay */
 #define AC_HUSH 400          /* ms without a report, or two whole reports if they are rarer, on a link nearly full: a queue is likely on the way… */
-#define AC_CTL_MS 160        /* the commands stopped or are this late, and the link was more than… */
+#define AC_CTL_MS 160        /* the commands are this late, or stopped after being late by… */
+#define AC_CTL_RISE 40       /* …this, and the link was more than… */
 #define AC_CTL_LINK 0.5      /* …this full: maybe they stand in our queue, empty it first */
 #define AC_CTL_OLD 3000      /* ms: longer than this it is no queue; the silence of the station answers it */
+#define AC_CTL_TRY 1200      /* ms: late still, with nothing of ours on the way: it was not our queue… */
+#define AC_CTL_NOT 60000     /* …and it is not tried again this long */
 #define AC_HUSH_LINK 0.75    /* …nearly full: this much of the measured speed */
 #define AC_DEEP_MS 250       /* ms: so deep a queue is emptied first of all… */
 #define AC_DEEP 0.02         /* …with this much of what arrives */
@@ -394,6 +397,7 @@ void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r) {
             set_est(c, c->est * 0.5);
             c->out.why = AC_NO_VIDEO;
         }
+        c->was_gap = 1;  /* telemetry came first: the next report tells the outage's hole as if it were loss */
         return;
     }
     int hushed = c->hushed;
@@ -416,7 +420,7 @@ void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r) {
     int full = up >= queue_ms && (now_ms - c->queue_since < 2000 || up >= 150);
     int after = c->was_gap;  /* the first packet after an outage may be telemetry; the video's hole is told by the next report */
     c->was_gap = gap;
-    if (after) c->tails = 0;
+    if (after || gap) c->tails = 0, c->lossy_since = now_ms;
     if (!gap && !full && !after) {
         double pct = r->expected > 0 ? 100.0 * r->lost / r->expected : 0, w = r->span_ms / 2000.0;
         c->tails *= 1 - lower(1, r->span_ms / AC_TAILS_MS);
@@ -447,7 +451,8 @@ void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r) {
     int slower = r->link_k > 0 && r->link_k < c->est * 0.9 && c->link_last > 0 && c->link_last < c->est * 0.9;
     int choked = !gap && (slower || (r->recv_k < sent * 0.75 && up >= AC_QUEUE_BAD && rising));
     if (r->link_k > 0) c->link_last = r->link_k;
-    if (route && !choked && now_ms - c->freeze_since < (both ? AC_FREEZE_MAX : AC_ROOM_MS)) {
+    /* Under queue_ms it is the delay's usual jumping: nothing is lowered for it, and the losses are looked at as ever. */
+    if (route && up >= queue_ms && !choked && now_ms - c->freeze_since < (both ? AC_FREEZE_MAX : AC_ROOM_MS)) {
         c->up_last = up;
         c->out.why = AC_ROUTE;
         c->calm_since = now_ms - c->hold;  /* not our doing: nothing to wait for afterwards */
@@ -462,6 +467,7 @@ void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r) {
     link_note(c, r->link_k);
     if (back) {
         c->gone = 0;
+        c->trial = 0;  /* what was measured before the silence says nothing of now */
         /* after a silence: what the link carried before, if the first frames say it still does */
         set_est(c, c->link > 0 ? lower(c->before, c->link * AC_TARGET) : c->before * 0.5);
         if (c->link <= 0 && c->link_was[0] > 0) set_est(c, higher(c->est, lower(c->before, c->link_was[0] * AC_TARGET)));
@@ -577,25 +583,41 @@ static int frames_for(ac_ctl *c, double k) {
 int ac_may_repeat(const ac_ctl *c) { return !c->cut_open && !c->deep; }
 
 void ac_control(ac_ctl *c, int64_t now_ms, int late_ms) {
-    if (late_ms < AC_CTL_MS) c->ctl_heard = now_ms;
-    else if (!c->ctl_heard) c->ctl_heard = now_ms;
+    c->ctl_any = now_ms;
+    c->ctl_ms = late_ms;
+    if (late_ms < AC_CTL_MS || !c->ctl_heard) c->ctl_heard = now_ms;
 }
 
-const ac_out *ac_tick(ac_ctl *c, int64_t now_ms) {
-    c->now = now_ms;
-    int64_t still = c->ctl_heard ? now_ms - c->ctl_heard : 0;
-    if (!c->ctl_late && still >= AC_CTL_MS && still < AC_CTL_OLD && !c->hushed && c->link > 0 && c->est > c->link * AC_CTL_LINK) {
+/* The commands stand in our own queue (one medium for both ways): each comes later than the one before. In an outage they
+ * just stop, the last one was on time: nothing is changed for that, the picture's bitrate waits for it to end. */
+static void ctl_watch(ac_ctl *c, int64_t now_ms) {
+    if (!c->ctl_heard) return;
+    int64_t still = now_ms - c->ctl_heard;
+    int queued = c->ctl_ms >= AC_CTL_MS || (now_ms - c->ctl_any >= AC_CTL_MS && c->ctl_ms >= AC_CTL_RISE);
+    if (!c->ctl_late) {
+        if (still < AC_CTL_MS || still >= AC_CTL_OLD || !queued || c->hushed || now_ms < c->ctl_not_until) return;
+        if (c->link <= 0 || c->est <= c->link * AC_CTL_LINK) return;
         c->ctl_late = 1;
         c->ctl_from = c->est;
         c->ctl_since = now_ms;
         set_est(c, c->est * 0.05);
         c->out.why = AC_DOWN_QUEUE;
-    } else if (c->ctl_late && still < 100) {
-        /* They come again. An outage: back to what it was; a queue: to what gets through now (ac_feed, deep). */
+    } else if (still < 100) {  /* on time again: at once to what gets through now (ac_feed, deep) */
         c->ctl_late = 0;
         c->deep = 1;
         c->settle_until = now_ms;
+    } else if (now_ms - c->ctl_since >= AC_CTL_TRY && now_ms - c->heard < 500 && c->up_last < AC_QUEUE) {
+        /* Our own way is empty and they are late all the same: somebody else's queue, giving up the picture helps nothing. */
+        c->ctl_late = 0;
+        c->ctl_not_until = now_ms + AC_CTL_NOT;
+        set_est(c, higher(c->est, c->ctl_from));
+        c->out.why = AC_BACK;
     }
+}
+
+const ac_out *ac_tick(ac_ctl *c, int64_t now_ms) {
+    c->now = now_ms;
+    ctl_watch(c, now_ms);
     if (c->have && now_ms - c->heard >= AC_SILENT) {
         c->est = least(c);
         c->out.why = AC_NO_STATION;
