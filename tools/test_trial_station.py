@@ -260,30 +260,45 @@ def test_escape_leaves_the_windows_of_a_person_alone(station, name):
         station.until(lambda: station.windows() == [], "closed", 10)
 
 
-# cam1 answers and may fly; its flight controller (asked by fc_link.peek) and the radio are what the test says. What the
+# cam1 answers and may fly; its flight controller, as its agent tells it («motors»; «says» is the station's telemetry in
+# the flight), and the radio are what the test says. What the
 # press itself does is the station's own: Main.qml's startFlight().
 READY_TO_FLY = """
-import types
+import time
 import trial_driver as td
-c = rt.connections
-bench.kept = [rt.fc_link.peek, rt.camera_agent.watchFor, rt.telemetry._fields._values.copy(), td.Driver._radio, dict(c._statuses), dict(c._selected)]
-fc = rt.fc_link
-bench.fc = [fc.stream_device, 'alive' in vars(fc)]
-fc.stream_device, fc.alive = 'cam1', lambda: True
+c, a = rt.connections, rt.camera_agent
+bench.kept = [a.fc_start, a.watchFor, rt.telemetry._fields._values.copy(), td.Driver._radio, dict(c._statuses), dict(c._selected)]
+bench.agent = [a._device, a._session, a._status, a._status_at, rt.fc_link._link]
+bench.motors, bench.late, bench.port = {'cam1': False}, 0, 'MSP'
+rt.fc_link._link = lambda device=None: {'port': '/dev/ttyS1', 'baud': 115200, 'protocol': bench.port}
 bench.looks, bench.radio, bench.says = [], False, {'connected': True, 'health': 'ok', 'armed': False}
 ANSWERS = {'cam1': {'lan': {'state': 'available'}}}
 def tell():  # again and again: the runtimes write their own values too
     if c._selected != {'cam1': 'lan'} or c._statuses != ANSWERS:
         c._statuses, c._selected = {k: dict(v) for k, v in ANSWERS.items()}, {'cam1': 'lan'}
         c.changed.emit()
-    if bench.looks and bench.looks[-1] and bench.says:
+    if a._device in bench.motors:  # said only while its data are asked for, as the real agent does
+        asked = a._fc_sink is not None or root.property('connected')
+        a._status = {**a._status, 'fcArmed': bench.motors[a._device] if asked else None}
+        a._status_at = time.monotonic() - bench.late
+    if root.property('connected') and bench.says:
         rt.telemetry._fields.update({**rt.telemetry.telemetry, **bench.says})
 bench.timer = td.QTimer()
 bench.timer.timeout.connect(tell)
 bench.timer.start(100)
-rt.fc_link.peek = bench.looks.append
+def fc_start(sink):
+    bench.looks.append('on')
+    a._fc_sink = sink
+def fc_stop():
+    bench.looks.append('off')
+    a._fc_sink = None
+a.fc_start, a.fc_stop = fc_start, fc_stop
 bench.watched = ''
-rt.camera_agent.watchFor = lambda camera: setattr(bench, 'watched', camera)
+def watch_for(camera):
+    bench.watched = camera
+    if camera:
+        a._device, a._session = camera, 'bench'
+a.watchFor = watch_for
 rt.camera_agent.watched = lambda: bench.watched
 td.Driver._radio = lambda self, look=True: bench.radio
 c._answers = lambda device: True
@@ -297,9 +312,10 @@ AS_BEFORE = """
 import trial_driver as td
 bench.timer.stop()
 root.disconnectDevice()
-rt.fc_link.peek, rt.camera_agent.watchFor = bench.kept[:2]
-rt.fc_link.stream_device = bench.fc[0]
-del rt.fc_link.alive, rt.camera_agent.watched
+a = rt.camera_agent
+del a.fc_start, a.fc_stop, a.watchFor, a.watched, rt.fc_link._link
+a._fc_sink = None
+a._device, a._session, a._status, a._status_at = bench.agent[:4]
 rt.telemetry._fields.update(bench.kept[2])
 td.Driver._radio = bench.kept[3]
 c = rt.connections
@@ -320,7 +336,7 @@ def ready(station):
     station.person(READY_TO_FLY)
     station.until(lambda: station.items().get("cameraFly", {}).get("enabled"), "«Політ» is live", 10)
     yield station
-    station.person("bench.says = None\nroot.connectDevice('cam1')")
+    station.person("bench.says, bench.motors = None, {'cam1': False}\nroot.connectDevice('cam1')")
     says_off(station)  # in a flight of its own: only this drone's «off» clears what it said at home
     station.person(AS_BEFORE)
     for _ in range(2):  # «Підсумок польоту»
@@ -335,11 +351,18 @@ def test_a_flight_is_opened_and_left_with_the_motors_off(ready):
     began = time.monotonic()
     assert ready.do("press", "cameraFly")["camera"] == "cam1"
     assert time.monotonic() - began > 4, "what stood on the screen before the look is not believed"
-    assert ready.person("bench.said = bench.looks") == ["cam1", ""] and ready.person("bench.said = bench.watched") == ""
+    assert ready.person("bench.said = bench.looks[:2]") == ["on", "off"]
+    assert ready.person("bench.said = bench.watched") == ""
     assert ready.ask("state")["page"] == "flight" and ready.person(CONNECTED) is True
-    off = "bench.looks.append('cam1')"  # the flight's own data now
-    ready.person(off)
     ready.until(lambda: ready.ask("state")["mayBeArmed"] is False, "its own «off»", 10)
+    # Another drone's «off» on the screen, this one's motors run or are not known: a person leaves.
+    for motors in (True, None):
+        ready.person(f"bench.motors['cam1'] = {motors}")
+        time.sleep(0.5)
+        ready.refused("press", "flightBarLeave")
+        assert ready.person(CONNECTED) is True
+    ready.person("bench.motors['cam1'] = False")
+    ready.until(lambda: ready.ask("state")["mayBeArmed"] is False, "its own «off» again", 10)
     # A radio plugged in meanwhile: a person leaves.
     ready.person("bench.radio = True")
     assert "пульт" in ready.refused("press", "flightBarLeave")
@@ -352,18 +375,21 @@ def test_a_flight_is_opened_and_left_with_the_motors_off(ready):
     "says, why",
     [
         ("bench.radio = True", "пульт"),
-        ("bench.says['armed'] = True", "мотори"),
-        ("bench.says['armed'] = None", "не сказав"),
-        ("bench.says['health'] = 'stale'", "не сказав"),
-        ("bench.says = None", "не сказав"),
-        # «Off» of another drone, or from a program of this computer (MAVLink on 14550), not through this camera.
-        ("rt.fc_link.stream_device = 'other'", "не сказав"),
-        ("rt.fc_link.alive = lambda: False", "не сказав"),
+        ("bench.motors['cam1'] = True", "мотори"),
+        ("bench.motors['cam1'] = None", "не сказав"),
+        ("bench.late = 10", "не сказав"),
+        ("bench.port = 'MAVLink'\nimport trial_driver\ntrial_driver._port_taken = lambda: True", "інша програма"),
+        # The agent in use is another camera's, whose motors are off.
+        (
+            "bench.motors = {'cam2': False}\nrt.camera_agent.watchFor = lambda c: setattr(bench, 'watched', c)\n"
+            "rt.camera_agent._device, rt.camera_agent._session = 'cam2', 'bench'",
+            "не сказав",
+        ),
         # Something comes while the controller is asked; the ⚙ of another camera only for a moment.
         (LATER + "lambda: rt.camera_agent.watchFor('cam2'))", "іншої камери"),
         (LATER + "lambda: rt.camera_agent.watchFor(''))", "іншої камери"),
         (LATER + "lambda: setattr(bench, 'radio', True))", "пульт"),
-        (LATER + "lambda: bench.says.update(armed=True))", "мотори"),
+        (LATER + "lambda: bench.motors.update(cam1=True))", "мотори"),
         (
             LATER + "lambda: (rt.camera_prepare._updates.update(cam1={'to': '9.9.9'}), "
             "rt.camera_prepare._states.update(cam1='needs-flash'), rt.camera_prepare.changed.emit()))",
@@ -377,8 +403,14 @@ def test_no_flight_is_opened_when_something_is_not_known(ready, says, why):
     try:
         assert why in ready.refused("press", "cameraFly")
         assert ready.person(CONNECTED) is False
-        assert ready.person("bench.said = bench.looks[-1:]") in ([], [""]), "the look is over"
-        assert ready.person("bench.said = bench.watched") == ("cam2" if "'cam2'" in says else ""), "a person's ⚙ stays"
+        assert ready.person("bench.said = bench.looks[-1:]") in ([], ["off"]), "the look is over"
+        # The refusal says «try again»: nothing of this look may shut the test mode.
+        time.sleep(4)
+        assert ready.ask("state")["mayBeArmed"] is False
+        assert ready.person("bench.said = rt.flight_alerts.telemetrySeen") is False
+        assert ready.person("bench.said = bench.watched") == (
+            "cam2" if "watchFor('cam2')" in says else ""
+        ), "a person's ⚙ stays"
     finally:
         ready.person("rt.camera_agent._resume = ''\np = rt.camera_prepare\np._updates, p._states = {}, {}")
 
@@ -399,7 +431,7 @@ def test_a_window_opened_meanwhile_does_not_leave_the_camera_watched(ready):
 def test_no_flight_opens_for_a_client_that_went_away(ready):
     with pytest.raises(trial_ctl.NoStation):
         trial_ctl.ask("press", file=ready.mark, timeout=1, name="cameraFly")
-    ready.until(lambda: ready.person("bench.said = bench.looks") == ["cam1", ""], "the look is over", 4)
+    ready.until(lambda: ready.person("bench.said = bench.looks") == ["on", "off"], "the look is over", 4)
     assert ready.person(CONNECTED) is False and ready.person("bench.said = bench.watched") == ""
 
 

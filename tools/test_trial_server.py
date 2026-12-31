@@ -505,6 +505,20 @@ def test_what_was_not_known_goes_over_to_a_restarted_station(app, monkeypatch):
     assert json.loads(os.environ[trial_driver.NOT_OFF]) == []
 
 
+def test_another_program_on_the_mavlink_port_is_noticed(monkeypatch):
+    from types import SimpleNamespace
+
+    import psutil
+
+    def held(*pids, port=trial_driver.MAVLINK_PORT):
+        rows = [SimpleNamespace(laddr=SimpleNamespace(port=port), pid=pid) for pid in pids]
+        monkeypatch.setattr(psutil, "net_connections", lambda kind: rows + [SimpleNamespace(laddr=(), pid=1)])
+        return trial_driver._port_taken()
+
+    assert held() is False and held(os.getpid()) is False and held(os.getpid() + 1, port=5760) is False
+    assert held(os.getpid(), os.getpid() + 1) is True and held(None) is True
+
+
 def test_a_radio_that_is_there_or_may_be_there_is_noticed():
     from types import SimpleNamespace as Space
 

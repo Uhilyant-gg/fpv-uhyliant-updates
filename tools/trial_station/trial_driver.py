@@ -72,6 +72,9 @@ NOT_OFF = "UH_TRIAL_NOT_OFF"  # the station may restart itself: the new one inhe
 # After a change of the drone the last one's data still look fresh (3 s). The radio's thread needs as long to open a port
 # and hear it (controller_runtime.FIRST_LOOK_S): «Політ» is never pressed sooner after the first look for a radio.
 OTHERS_DATA_S = 4.0
+AGENT_FRESH_S = 3.0  # an older answer of the camera's agent is no answer
+MSP_STATUS = 101  # «armed» of Betaflight and INAV: they say it only when asked
+MAVLINK_PORT = 14550  # where every station of this computer hears its drone's MAVLink (fc_link)
 UNKNOWN = (
     "мотори увімкнено або стан невідомий: тестовий режим не діє, доки польотник не скаже «вимкнено» "
     "(або до перезапуску пробної станції)"
@@ -81,7 +84,19 @@ STEERED = (
     "Тестовий режим повернеться, коли керування буде вимкнено або після виходу з польоту"
 )
 
+PORT_TAKEN = (
+    "дані польотника MAVLink на цьому комп’ютері слухає інша програма (може, встановлена станція): їхні дані змішалися б. "
+    "Політ відкриває людина"
+)
 RADIO_HERE = "до цього комп’ютера підключено пульт (або порт, схожий на нього): політ відкриває й залишає лише людина"
+
+
+def _port_taken() -> bool:
+    """Another program of this computer hears MAVLink where this station would send its drone's."""
+    import psutil
+
+    held = [c for c in psutil.net_connections("udp") if c.laddr and c.laddr.port == MAVLINK_PORT]
+    return any(c.pid != os.getpid() for c in held)
 
 
 class Refused(Exception):
@@ -193,8 +208,7 @@ class Driver:
     def __init__(self, root, rt=None):
         self.root = root
         self.rt = rt  # the station's runtimes: without them no flight is opened or left
-        self._looked_at, self._looked_since = "", 0.0  # the camera whose flight controller is asked before «Політ»
-        self._heard_on = False  # in this look: motors on, from whomever
+        self._looked_at = ""  # the camera whose flight controller is asked before «Політ»
         self.context = QQmlEngine.contextForObject(root)
         self._presser, self._roller = _mouse(1, root), _mouse(2, root)
         self._clock = 0
@@ -219,28 +233,26 @@ class Driver:
             self._drone, self._drone_since = flight, time.monotonic()
             if "" in self._not_off:  # heard before any flight: whose it was is not known, so this one must say «off»
                 self._not_off = self._not_off - {""} | {flight}
-        if self._looked_at and not flight:  # at home the data are of the camera that is asked, not of the last flight's
-            if fresh and armed:
-                self._heard_on = True
-                self._not_off.add(self._looked_at)
-            elif self._off_said(flight, fresh, armed):
-                self._not_off.discard(self._looked_at)
-            os.environ[NOT_OFF] = json.dumps(sorted(self._not_off))
-            return
-        own = time.monotonic() - self._drone_since > OTHERS_DATA_S
+        own = time.monotonic() - self._drone_since > OTHERS_DATA_S and self._motors(flight) is not True
         if fresh and armed is False and own:
             self._not_off.discard(self._drone)
         elif flight or (fresh and armed):
             self._not_off.add(self._drone)
         os.environ[NOT_OFF] = json.dumps(sorted(self._not_off))
 
-    def _off_said(self, flight, fresh, armed) -> bool:
-        """The camera asked at home says «motors off» itself: what stood on the screen before is older by now, and its
-        own controller is heard through it, not a program of this computer that sends MAVLink here."""
-        fc = self.rt.fc_link
-        own = time.monotonic() - self._looked_since > OTHERS_DATA_S and not self._heard_on
-        own = own and fc.stream_device == self._looked_at and fc.alive() is True
-        return flight == "" and own and fresh is True and armed is False
+    def _motors(self, camera, since=float("-inf")) -> bool | None:
+        """What the flight controller behind this camera says, read by the camera's own agent and signed with its key
+        (True = motors on, None = not known). Unlike the station's telemetry it cannot be another drone's: MAVLink goes
+        there through a port of this computer, where any program may be heard first."""
+        try:
+            agent = self.rt.camera_agent
+            if not camera or agent._device != camera or not agent._session:
+                return None
+            if agent._status_at < since or time.monotonic() - agent._status_at > AGENT_FRESH_S:
+                return None
+            return agent._status.get("fcArmed")
+        except Exception:  # noqa: BLE001 - not known
+            return None
 
     def _tick(self) -> int:
         """A second after the step before at the earliest: two presses are never one double click."""
@@ -393,6 +405,8 @@ class Driver:
                 return "ця кнопка зараз веде до оновлення камери: його робить лише людина"
         elif name != rules.LEAVE or self.page() == rules.SETUP:
             return ""
+        elif self._motors(self.qml("devicesModel.activeId")) is not False:
+            return "камера цього польоту не підтверджує, що мотори вимкнено: із польоту виходить людина"
         return RADIO_HERE if self._radio(look) else ""
 
     def _press_point(self, target, clip) -> QPointF:
@@ -456,24 +470,34 @@ class Driver:
         return value
 
     def _fly(self, camera) -> Later:
-        """Presses «Політ» of this camera once its flight controller has said «motors off» here, on the home screen, and
-        the radio was looked for long enough. Only its data are read, as a station reopened in flight reads them
-        (fc_link.peek); its agent is started for that, as the camera's ⚙ does. The press itself is a person's click."""
+        """Presses «Політ» of this camera once its flight controller has said «motors off» and the radio was looked for
+        long enough. Only the camera's agent is asked (started for that, as the camera's ⚙ does): nothing of it comes into
+        the station's telemetry, which would remember it as a flight's. The press itself is a person's click."""
         if self._looked_at:
             raise Refused("політ уже відкривається: зачекайте")
         if self.rt is None:
             raise Refused("політ відкриває лише людина")
-        if getattr(self.rt.camera_agent, "_resume", ""):  # reopened after a crash: it reads that drone itself now
+        agent, link = self.rt.camera_agent, self.rt.fc_link._link(camera)
+        if getattr(agent, "_resume", ""):  # reopened after a crash: it reads that drone itself now
             raise Refused("станція ще з’ясовує, чи летить дрон, яким вона керувала: зачекайте")
-        agent, later, timer = self.rt.camera_agent, Later(self.root), QTimer(self.root)
-        self._looked_at, self._looked_since, self._heard_on = camera, time.monotonic(), False
+        if link.get("protocol") == "MAVLink" and _port_taken():
+            raise Refused(PORT_TAKEN)
+        later, timer = Later(self.root), QTimer(self.root)
+        self._looked_at, since = camera, time.monotonic()
+
+        def unheard(data):
+            """The controller's bytes: only the agent's own reading of them is used."""
+
+        def quiet():
+            if agent._fc_sink is unheard:  # else a flight reads the data now
+                agent.fc_stop()
 
         def end(work):
             timer.stop()
             timer.deleteLater()
             self._looked_at = ""
-            try:  # both only while no flight is open: its own data and agent go on
-                self.rt.fc_link.peek("")
+            try:
+                quiet()
                 # A person opened a camera's ⚙ meanwhile: it watches, and ends that itself.
                 if agent.watched() == camera and not any(p.objectName() == CAMERA_WINDOW for p, _ in self.popups()):
                     agent.watchFor("")
@@ -490,23 +514,26 @@ class Driver:
             try:
                 if later.unwanted:
                     raise Refused("той, хто просив відкрити політ, уже не чекає")
-                # The agent follows one camera. Once it was another's ⚙, that drone's «off» may stand here for this one:
-                # the data only name the port, and two drones may have the same.
                 if agent.watched() != camera:
                     raise Refused("тим часом відкривали налаштування іншої камери: політ не відкрито")
                 if self._radio():
                     raise Refused(RADIO_HERE)
-                self.watch()
-                if self._not_off or self._heard_on:
-                    raise Refused(UNKNOWN)
-                if not self._off_said(*json.loads(self.qml(FLIGHT_NOW))):
-                    if time.monotonic() - self._looked_since > FLY_LOOK_S:
+                if self.may_be_armed():
+                    raise Refused(self.why_shut())
+                motors, took = self._motors(camera, since), time.monotonic() - since
+                if motors:
+                    raise Refused("мотори цього дрона увімкнено: політ відкриває лише людина")
+                if motors is None or took < OTHERS_DATA_S:
+                    if took > FLY_LOOK_S:
                         raise Refused(
                             "польотник цієї камери не сказав «мотори вимкнено», політ не відкрито. "
                             "Якщо станція щойно побачила камеру, спробуйте ще раз; інакше політ відкриває людина"
                         )
+                    if link.get("protocol") == "MSP":
+                        agent.fc_ask(MSP_STATUS)
                     return
                 self._free()
+                quiet()
                 self._click(self._fly_button(camera))
                 if self.qml("w.connected") is not True:
                     raise Refused("кнопку натиснуто, але політ не відкрився")
@@ -520,7 +547,7 @@ class Driver:
         timer.timeout.connect(look)
         try:
             agent.watchFor(camera)
-            self.rt.fc_link.peek(camera)
+            agent.fc_start(unheard)
         except Exception as error:  # noqa: BLE001
             QTimer.singleShot(0, later, lambda why=f"{type(error).__name__}: {error}": end(refused(why)))
             return later

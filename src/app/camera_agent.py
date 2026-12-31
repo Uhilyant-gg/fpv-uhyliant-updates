@@ -3827,9 +3827,8 @@ class CameraAgent(QObject):
         return bool(
             self._session
             and self._sock is not None
-            # the flown camera, or on the home screen the one whose arm state is read before its flight (fc_link.peek):
-            # of a station opened again, or of the camera watched there (the trial station's «Політ»)
-            and self._device == (getattr(self._devices, "activeId", "") or self._resume or self._watch)
+            # the flown camera, or (reopened, home screen) the one whose arm state is read before its flight screen
+            and self._device == (getattr(self._devices, "activeId", "") or self._resume)
             and st
             and time.monotonic() - self._status_at <= FC_FRESH_S
             and fc.get("configured")

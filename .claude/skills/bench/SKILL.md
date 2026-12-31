@@ -42,9 +42,10 @@ never the owner's mouse or main screen. Build: `gh workflow run trial-build.yml 
 3. It refuses, and must: motors on or not known (also a flight whose flight controller tells nothing, and after a flight left so: until its data say «off» or a person starts the trial station again), this station's radio steering the drone, also disarmed (until the control is switched off or the flight is left), a button of the mouse held, a button under another window, everything that changes the
    drone, the camera, passwords or controls, and offering, accepting or taking over a handover. Refused = the owner does it by hand. Never get it done another way, never widen
    `tools/trial_station/trial_rules.py` in passing.
-4. A flight (owner, 2026-12-31): `press cameraFly` opens it, `press flightBarLeave` leaves it. Opening takes up to 15 s: the station first asks
-   the flight controller of that camera and goes on only when it says «off». Refused with a radio on that PC, when the button leads to
-   an update of the camera, and when the controller tells nothing (a PC that has not found its port yet: the owner opens the first flight).
+4. A flight (owner, 2026-12-31): `press cameraFly` opens it, `press flightBarLeave` leaves it. Opening takes up to 15 s: that camera's
+   agent is asked first, and it goes on only when its flight controller says «off». Refused with a radio on that PC, when the button leads
+   to an update of the camera, when the controller tells nothing (a CRSF-only one never does), and for a MAVLink drone while another
+   program of that PC, such as the installed station, holds UDP 14550: the owner opens these flights.
    **No radio may be plugged into that PC while the flight is open:** the station would switch its controls on by itself.
 5. Put back what you switched (theme, folded rows, the flight bar) and close what you opened.
 6. `items` and pictures may show addresses, mail, coordinates and names: keep them on this PC, never in the public repository.
