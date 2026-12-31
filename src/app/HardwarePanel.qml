@@ -360,7 +360,8 @@ Item {
   // The rebuilt rows may stay a few px shorter than before (virtual camera 2026-12-28: at the very end the window stood
   // about 270 px too high, where the clamp had left it): once the height stands, as near to the pilot's place as it goes.
   // keptY stays: the rows grow back = his place again.
-  // putY: where it put the window. More rows may come before takeY looks, and that place would pass for the pilot's.
+  // putY: where it, or the clamp, put the window. More rows may come before takeY looks, and that place would pass for
+  // the pilot's.
   property real putY: -1
   Timer {
    id: settle
@@ -375,7 +376,12 @@ Item {
   readonly property real maxY: Math.max(0, contentItem.contentHeight - contentItem.height)
   function lookY() {
    var f = contentItem
-   if (maxY < keptY - 0.5) { clamped = true; settle.restart(); return }
+   if (maxY < keptY - 0.5) {
+    clamped = true
+    if (f.contentY >= maxY - 0.5) putY = maxY
+    settle.restart()
+    return
+   }
    if (!clamped || f.dragging || f.flicking) return
    clamped = false
    f.contentY = keptY

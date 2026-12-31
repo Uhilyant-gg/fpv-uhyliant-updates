@@ -22,7 +22,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 QQuickStyle.setStyle('Basic')
 
 def make(cls_name, fields, slots=None):
-    attrs = {'changed': Signal(), 'passwordSet': Signal()}
+    attrs = {'created': Signal(str, str), 'changed': Signal(), 'passwordSet': Signal()}
     for name, kind in fields.items():
         attrs[name] = Property(kind, (lambda n: lambda self: self._v[n])(name), notify=attrs['changed'])
     for name, (args, result, fn) in (slots or {}).items():
@@ -40,8 +40,8 @@ Cloud = make('Cloud', {'available': bool, 'state': str, 'status': str, 'message'
                        'busy': bool, 'codeSent': bool, 'confirming': bool, 'forgotten': bool},
              {'forgotPassword': ((), None, said('forgotPassword')), 'cancelForgotten': ((), None, said('cancelForgotten')),
               'newPassword': ((str, str), None, said('newPassword')),
-              'enable': ((str,), None, said('enable')), 'join': ((str,), None, said('join')), 'setInvite': ((str,), str, lambda self, c: ''),
-              'joinLater': ((str, str), None, said('joinLater')), 'sendAgain': ((), None, said('sendAgain')),
+              'enable': ((str,), None, said('enable')), 'setInvite': ((str,), str, lambda self, c: ''),
+              'create': ((str, str, str), None, said('create')), 'sendAgain': ((), None, said('sendAgain')),
               'deleteAccount': ((str,), str, lambda self, p: (calls.append(('delete', p)), self._v.get('refuse', ''))[1]),
               'logoutOthers': ((str, str), str, lambda self, a, b: (calls.append(('logoutOthers', a, b)), '')[1]),
               'signIn': ((str, str), None, said('signIn')), 'forgot': ((str,), None, said('forgot')),
@@ -77,6 +77,7 @@ def load(file, **props):
     assert item is not None, [e.toString() for e in component.errors()]
     return component, item
 
+# --- the windows ---
 def find(root, name):
     found = root.findChild(QObject, name)
     assert found is not None, name
@@ -388,7 +389,11 @@ ApplicationWindow {
     wizard_window.grabWindow().save(wizard_shot)
 child('wizardNext').clicked.emit()
 app.processEvents()
-assert wizard.property('page') == 'code' and ('join', 'very secret words') in calls, calls
+assert calls[-1][0] == 'create' and calls[-1][3] == 'very secret words', calls
+assert wizard.property('page') == 'account', 'the cloud is asked first whether the e-mail has an account'
+cloud.created.emit('made', '')
+app.processEvents()
+assert wizard.property('page') == 'code'
 assert child('wizardPassword').property('text') == '', 'the password does not stay in the field'
 cloud.set(busy=True)
 app.processEvents()
@@ -415,6 +420,7 @@ child('wizardNext').clicked.emit()
 for field, value in (('wizardEmail', 'new@example.com'), ('wizardPassword', 'very secret words'), ('wizardCallsign', 'Сокіл')):
     child(field).setProperty('text', value)
 child('wizardNext').clicked.emit()
+cloud.created.emit('made', '')
 app.processEvents()
 assert 'Немає інтернету' in child('wizardCloudState').property('text') and child('wizardNext').property('enabled')
 # «＋ Додати акаунт»: that account goes to the cloud once the station runs it.
@@ -425,15 +431,94 @@ for field, value in (('wizardEmail', 'two@example.com'), ('wizardPassword', 'oth
     child(field).setProperty('text', value)
 child('wizardNext').clicked.emit()
 app.processEvents()
-assert wizard.property('page') == 'done' and calls == [('joinLater', 'p2', 'other secret words')], calls
+assert calls == [('create', 'Яструб', 'two@example.com', 'other secret words')], calls
+cloud.created.emit('made', '')
+app.processEvents()
+assert wizard.property('page') == 'done' and wizard.property('newPassword') == 'other secret words'
 print('ok')
 """
 
 
-def test_cloud_ui():
+# In a process of its own: windows closed earlier in the long script leave dead objects behind.
+SIGN_IN_INSTEAD = (
+    SCRIPT[: SCRIPT.index("# --- the windows ---")]
+    + r"""
+window = QQuickWindow()
+window.resize(900, 800)
+_c, wizard = load('FirstRunWizard.qml', parent=window.contentItem())
+
+def child(name):
+    found = wizard.findChild(QObject, name) or wizard.property('contentItem').findChild(QObject, name)
+    assert found is not None, name
+    return found
+
+# «＋ Додати акаунт» on a station with no account (the first window was closed): signing in is there too, and «Назад»
+# returns to the form. With an account on the station it is not: the cloud's sign-in brings the first one only.
+account.set(personId='')
+wizard.begin(True)
+app.processEvents()
+child('wizardPassword').setProperty('text', 'half typed')
+assert child('wizardSignInInstead').property('visible') is True
+child('wizardSignInInstead').clicked.emit()
+app.processEvents()
+assert wizard.property('page') == 'signin' and child('wizardPassword').property('text') == ''
+form = child('wizardCloudSignIn')
+form.findChild(QObject, 'cloudEmail').setProperty('text', 'pilot@example.com')
+form.findChild(QObject, 'cloudPassword').setProperty('text', 'very secret words')
+calls.clear()
+form.findChild(QObject, 'cloudSubmit').clicked.emit()
+assert calls == [('signIn', 'pilot@example.com', 'very secret words')], calls
+child('wizardBack').clicked.emit()
+app.processEvents()
+assert wizard.property('page') == 'account' and wizard.property('addMode') is True
+account.set(personId='p1')
+app.processEvents()
+assert child('wizardSignInInstead').property('visible') is False
+
+# The e-mail has an account with another password: said at once, nothing is made, and signing in has the e-mail already.
+account.set(personId='')
+wizard.begin(True)
+for field, value in (('wizardEmail', 'used@example.com'), ('wizardPassword', 'not the same one'), ('wizardCallsign', 'Яструб')):
+    child(field).setProperty('text', value)
+calls.clear()
+child('wizardNext').clicked.emit()
+app.processEvents()
+assert calls == [('create', 'Яструб', 'used@example.com', 'not the same one')], calls
+assert 'Перевіряю' in child('wizardNext').property('text') and not child('wizardEmail').property('enabled')
+wizard.next()  # Enter meanwhile asks nothing twice
+assert len(calls) == 1 and wizard.property('checking') is True and wizard.property('canLeave') is False
+cloud.created.emit('taken', 'На цій пошті вже є акаунт.')
+app.processEvents()
+assert wizard.property('page') == 'account' and wizard.property('error') == 'На цій пошті вже є акаунт.'
+assert child('wizardEmail').property('enabled') and child('wizardPassword').property('text') == 'not the same one'
+if os.environ.get('UH_SHOT_TAKEN'):
+    import cloud_runtime
+    window.show()
+    wizard.setProperty('error', cloud_runtime.TAKEN[True])
+    for _ in range(60): app.processEvents()
+    window.grabWindow().save(os.environ['UH_SHOT_TAKEN'])
+child('wizardSignInInstead').clicked.emit()
+app.processEvents()
+assert wizard.property('page') == 'signin' and wizard.property('error') == ''
+forms = wizard.findChildren(QObject, 'wizardCloudSignIn') or wizard.property('contentItem').findChildren(QObject, 'wizardCloudSignIn')
+mails = [f.findChild(QObject, 'cloudEmail').property('text') for f in forms]
+assert 'used@example.com' in mails, mails
+# The same password: that account comes to the station, the window closes.
+child('wizardBack').clicked.emit()
+child('wizardPassword').setProperty('text', 'very secret words')
+child('wizardNext').clicked.emit()
+cloud.created.emit('arrived', '')
+for _ in range(60): app.processEvents()
+assert not wizard.property('opened') and child('wizardPassword').property('text') == ''
+print('ok')
+"""
+)
+
+
+def run(script):
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
     result = subprocess.run(
-        [sys.executable, "-c", SCRIPT],
+        [sys.executable, "-c", script],
         cwd=Path(__file__).resolve().parent,
         env=env,
         capture_output=True,
@@ -442,3 +527,11 @@ def test_cloud_ui():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ok" in result.stdout
+
+
+def test_cloud_ui():
+    run(SCRIPT)
+
+
+def test_signing_in_from_add_account_on_a_station_with_none():
+    run(SIGN_IN_INSTEAD)

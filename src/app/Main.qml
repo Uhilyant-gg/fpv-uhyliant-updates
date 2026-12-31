@@ -306,6 +306,9 @@ ApplicationWindow {
     }
     // «▶ Політ» on the home screen and «Підключитися знову» in «Підсумок польоту»: the same start, the same rules.
     function startFlight(deviceId) {
+        // The second click of a double click: the home page is still drawn for a moment (pageStack), the flight is open.
+        if (connected)
+            return;
         if (groupServer.flights[deviceId] || updater.updateRequired || !homePanel.canFly(deviceId))
             return;
         setupScreen.stop();
@@ -1109,10 +1112,22 @@ ApplicationWindow {
         enabled: pages.currentIndex === 1 && w.canFillVideo && !w.osdMoving
         onActivated: w.setVideoFill(!w.videoFill)
     }
-    StackLayout {
+    // Which page it is, for everything that asks: at once. Drawn a moment later (pageStack): laying the other page out takes
+    // 30-40 ms, beside the 0.1 s everything connected to the camera needs in the same call, and the screen stood for both.
+    QtObject {
         id: pages
+        readonly property int currentIndex: !connected && !setupMode ? 0 : 1
+        onCurrentIndexChanged: pageTimer.restart()
+    }
+    Timer {
+        id: pageTimer
+        interval: 16
+        onTriggered: pageStack.currentIndex = pages.currentIndex
+    }
+    StackLayout {
+        id: pageStack
         objectName: "mainPages"
-        currentIndex: !connected && !setupMode ? 0 : 1
+        Component.onCompleted: currentIndex = pages.currentIndex
         anchors.fill: parent
         HomePanel {
             id: homePanel

@@ -124,6 +124,14 @@ def interfaces():
     return out
 
 
+def _but_when_looked(identity):
+    """A camera's record without the time its stations were looked at (camera_prepare._peers_step)."""
+    prepared = dict(identity.get('prepared') or {})
+    if isinstance(prepared.get('peers'), dict):
+        prepared['peers'] = {k: v for k, v in prepared['peers'].items() if k != 'at'}
+    return dict(identity, prepared=prepared)
+
+
 class Devices(QObject):
     changed = Signal()
     streamsChanged = Signal()
@@ -364,11 +372,21 @@ class Devices(QObject):
 
     def mark_prepared(self, did, info):
         """«Підготовка камери» done (camera_prepare): the camera goes to the home screen, with OpenIPC's main
-        video stream when no stream was confirmed yet."""
+        video stream when no stream was confirmed yet. The same record again tells nobody: everything on the screen
+        hears of a camera's change, and an open flight stood still for it every 5 minutes. When its stations were
+        looked at (peers.at: only camera_prepare asks for it) is kept, and told to nobody either."""
         with self._connect() as d:
-            identity = dict(self._identity(d, did), prepared=dict(info), onboardingState='ready')
+            before = self._identity(d, did)
+            identity = dict(before, prepared=dict(info), onboardingState='ready')
+            streams = d.execute('SELECT 1 FROM streams WHERE device_id=?', (did,)).fetchone()
+            if streams and identity == before:
+                return True
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
-            if not d.execute('SELECT 1 FROM streams WHERE device_id=?', (did,)).fetchone():
+            item = next((x for x in self._items if x['id'] == did), None)
+            if streams and item and _but_when_looked(identity) == _but_when_looked(before):
+                item['openipcIdentity'] = dict(item['openipcIdentity'], prepared=dict(info))
+                return True
+            if not streams:
                 d.execute(
                     'INSERT INTO streams(id,device_id,name,kind,port,path,protocol,enabled) VALUES(?,?,?,?,?,?,?,1)',
                     (uuid.uuid4().hex, did, 'Відео', 'main', 554, '/stream=0', 'rtsp'),
@@ -842,6 +860,15 @@ class Devices(QObject):
             )
         return records
 
+    def _only_looked_at(self, did, record, identity):
+        """The group's record says of this camera what is known here, only looked at later (peers.at) by another PC: it
+        is kept, so that this PC does not ask the camera again, and told to nobody (as in mark_prepared)."""
+        own = next((x for x in self.group_records() if x['id'] == did), None)
+        if own is None or any(record.get(k) != own[k] for k in own if k != 'identity'):
+            return False
+        here = next(x for x in self._items if x['id'] == did)['openipcIdentity']
+        return _but_when_looked(identity) == _but_when_looked(here)
+
     def apply_group_record(self, record):
         """Add or update a camera of the group as another pilot left it. Returns True if stored."""
         try:
@@ -855,6 +882,13 @@ class Devices(QObject):
         archived = bool(record.get('archived'))
         if archived and self._in_flight(did):
             return False
+        if self._only_looked_at(did, record, identity):
+            with self._connect() as d:
+                d.execute(
+                    'UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did)
+                )
+            next(x for x in self._items if x['id'] == did)['openipcIdentity'] = identity
+            return True
         with self._connect() as d:
             row = d.execute('SELECT archived_at FROM devices WHERE id=?', (did,)).fetchone()
             values = (

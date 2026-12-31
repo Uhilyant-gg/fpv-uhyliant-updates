@@ -6,7 +6,8 @@ import QtQuick.Layouts
 // Account (first start, or "＋ Додати акаунт"): welcome (first start only), e-mail, password and call sign, then the
 // letter's code (owner 2026-12-21, plan step 2: one account, in the cloud by itself), done. With no internet the
 // account is made here and the station goes on: the cloud and its code come later by themselves (a quiet note).
-// «У мене вже є акаунт»: e-mail and password, everything comes from the cloud. No server here: the first account
+// «У мене вже є акаунт» (welcome, and beside the form of a station with no account: owner 2026-12-31, the first window
+// was closed and there was nowhere to sign in): e-mail and password, everything comes from the cloud. No server here: the first account
 // works locally with the data the station already had; servers are added in "Сервери".
 // Server ("＋ Додати сервер"): kind (locally / own group server / join), the group's name (with the station's check
 // that this PC can be reached from the internet: the group's network is WireGuard, this PC its hub) or the
@@ -23,9 +24,12 @@ Popup {
  property string newPassword: ""
  readonly property bool server: flow === "server" && choice !== "local"
  readonly property bool cloudKnown: typeof cloudAccount !== "undefined" && cloudAccount !== null && cloudAccount.available
+ // Signing in brings an account only to a station that has none (cloudAccount.signIn).
+ readonly property bool canSignIn: cloudKnown && account.personId === ""
+ property string signInFrom: "welcome"
  // The cloud is at work: «Далі» waits.
  readonly property bool cloudHolds: cloudKnown && cloudAccount.busy
- readonly property var pages: flow === "cloud" ? ["welcome", "signin"] : flow === "account"
+ readonly property var pages: flow === "cloud" ? [signInFrom, "signin"] : flow === "account"
    ? (addMode ? ["account", "done"] : (cloudKnown ? ["welcome", "account", "code", "done"] : ["welcome", "account", "done"]))
    : (!server ? ["kind", "done"] : ["kind", "details", "network", "done"])
  readonly property var titles: ({welcome: "Вітання", account: "Акаунт", kind: "Сервер", details: "Дані", network: "Запуск", done: "Готово", signin: "Вхід", code: "Пошта"})
@@ -36,7 +40,7 @@ Popup {
  modal: true
  // A click outside or Esc = «Пізніше» / «Скасувати», only where that button is (owner 2.1.14): nothing typed yet, nothing
  // half-made. In the middle of the steps (typed data, an account or a group being made) only the wizard's buttons.
- readonly property bool canLeave: page === "welcome" || ((page === "kind" || page === "account") && addMode)
+ readonly property bool canLeave: page === "welcome" || ((page === "kind" || page === "account") && addMode && !checking)
  focus: true
  closePolicy: canLeave ? (Popup.CloseOnEscape | Popup.CloseOnPressOutside) : Popup.NoAutoClose
  onAboutToHide: if (canLeave && !addMode && page === "welcome") account.dismissSetup()
@@ -70,6 +74,7 @@ Popup {
  function clearPasswords() { passwordField.text = ""; showPassword = false }
  property bool showPassword: false
  function next() {
+  if (checking) return
   error = ""
   if (page === "welcome") { flow = "account"; page = "account" }
   else if (page === "account") createPerson()
@@ -79,6 +84,7 @@ Popup {
   else if (page === "network") { if (!groupBusy) page = "done" }
   else finish()
  }
+ function signIn() { error = ""; clearPasswords(); signInFrom = page; flow = "cloud"; page = "signin" }
  function finish() {
   close()
   if (flow === "account" && addMode) {
@@ -91,7 +97,7 @@ Popup {
  }
  function back() {
   error = ""
-  if (flow === "cloud") { flow = "account"; page = "welcome"; return }
+  if (flow === "cloud") { flow = "account"; page = signInFrom; return }
   var i = pages.indexOf(page)
   if (i > 0) page = pages[i - 1]
  }
@@ -100,13 +106,26 @@ Popup {
   if (passwordField.text.length < 8) { error = "Пароль має бути щонайменше з 8 символів."; return }
   // The group invitation code (optional): it lets the cloud take the new account and then files the join request.
   if (!addMode && cloudKnown) { error = cloudAccount.setInvite(inviteField.text); if (error !== "") return }
+  // The cloud is asked first whether the e-mail has an account already: «created» goes on.
+  if (cloudKnown) { checking = true; cloudAccount.create(callsignField.text, emailField.text, passwordField.text); return }
   error = account.createPerson(callsignField.text, emailField.text, passwordField.text)
-  if (error !== "") return
+  if (error === "") personMade()
+ }
+ property bool checking: false
+ Connections {
+  target: root.cloudKnown ? cloudAccount : null
+  function onCreated(result, why) {
+   if (!root.checking) return
+   root.checking = false
+   root.error = why
+   if (result === "made") root.personMade()
+   else if (result === "arrived") { root.clearPasswords(); root.close() }  // the station starts again with it
+  }
+ }
+ function personMade() {
   // Kept only until the station moves to the new account, then forgotten.
   newPassword = addMode ? passwordField.text : ""
-  // The account goes to the cloud by itself: now (the letter's code on the next page), or once the PC is online.
-  if (cloudKnown && addMode) cloudAccount.joinLater(account.lastCreatedId, passwordField.text)
-  else if (cloudKnown) cloudAccount.join(passwordField.text)
+  // The account goes to the cloud by itself (cloudAccount.create): now, or once the PC is online.
   clearPasswords()
   page = !addMode && cloudKnown ? "code" : "done"
  }
@@ -151,7 +170,7 @@ Popup {
     visible: root.cloudKnown
     text: "У мене вже є акаунт"
     Layout.preferredHeight: theme.target
-    onClicked: { root.error = ""; root.flow = "cloud"; root.page = "signin" }
+    onClicked: root.signIn()
    }
   }
 
@@ -160,15 +179,28 @@ Popup {
    active: root.page === "signin"
    visible: active
    Layout.fillWidth: true
-   sourceComponent: CloudSignIn { objectName: "wizardCloudSignIn" }
+   sourceComponent: CloudSignIn { objectName: "wizardCloudSignIn"; mail: emailField.text }
   }
 
   // Account: e-mail, password, call sign — nothing else (owner 2026-12-21).
   ColumnLayout {
    objectName: "wizardAccount"
    visible: root.page === "account"
+   enabled: !root.checking
    spacing: 10
-   PlainText { text: root.addMode ? "Новий акаунт" : "Ваш акаунт"; color: theme.text; font.pixelSize: 22; font.bold: true }
+   RowLayout {
+    Layout.fillWidth: true
+    PlainText { text: root.addMode ? "Новий акаунт" : "Ваш акаунт"; color: theme.text; font.pixelSize: 22; font.bold: true }
+    Item { Layout.fillWidth: true }
+    Button {
+     objectName: "wizardSignInInstead"
+     visible: root.canSignIn
+     enabled: !root.checking
+     text: "У мене вже є акаунт"
+     Layout.preferredHeight: theme.target
+     onClicked: root.signIn()
+    }
+   }
    GridLayout {
     columns: 2; columnSpacing: 12; rowSpacing: 8
     Layout.fillWidth: true
@@ -339,6 +371,7 @@ Popup {
    }
    Button {
     objectName: "wizardBack"
+    enabled: !root.checking
     visible: root.page === "account" && !root.addMode || root.page === "details" || root.page === "signin"
     text: "‹ Назад"; flat: true
     Layout.preferredHeight: theme.target
@@ -349,8 +382,8 @@ Popup {
     objectName: "wizardNext"
     visible: root.page !== "signin"
     big: false
-    enabled: !root.groupBusy && !(root.page === "code" && root.cloudHolds)
-    text: root.page === "welcome" ? "Почати"
+    enabled: !root.groupBusy && !((root.page === "code" || root.page === "account") && root.cloudHolds)
+    text: root.checking ? "Перевіряю пошту…" : root.page === "welcome" ? "Почати"
       : (root.page === "account" ? "Створити акаунт"
       : (root.page === "details" || (root.page === "kind" && !root.server) ? "Додати сервер"
       : (root.page === "code" ? (root.cloudKnown && cloudAccount.state === "on" ? "Далі" : "Пізніше")
