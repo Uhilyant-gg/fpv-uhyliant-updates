@@ -4283,6 +4283,8 @@ class CameraAgent(QObject):
         if channels is None:
             return "Пульт не дає каналів: увімкніть його й перевірте підключення."
         telemetry = getattr(self._telemetry, "telemetry", None) or {}
+        if (getattr(self._fc_link, "stream_device", "") or self._device) != self._device:
+            telemetry = {}  # the last camera's controller: its data are still the ones read (_switch_map)
         if self._arm_unsettled(telemetry):
             return "Станція перевіряє, чи працюють мотори. Зачекайте секунду."
         armed, switches = telemetry.get("armed"), telemetry.get("fcSwitches")

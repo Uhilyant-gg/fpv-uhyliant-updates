@@ -126,6 +126,9 @@ RESTART_FIRST_MS = 2000
 RESTART_MAX_MS = 30000
 
 
+RC_STALE_S = 8.0  # as msp_runtime gives its channels
+
+
 class MavlinkWorker(QThread):
     telemetry = Signal(object)
     failed = Signal(str)
@@ -246,6 +249,8 @@ class MavlinkWorker(QThread):
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")
         out["rcChannelsAt"] = self._rc_at
+        if self._rc_at is not None and now - self._rc_at > RC_STALE_S:
+            out["rcChannels"] = None  # the link died: where the drone's switches were then says nothing now
         out["rcSinceArmed"] = self._since_armed.get(now)
         if self._data.get("autopilotType") == "ARDUPILOTMEGA":
             # Each channel says its own function: all read = every ARM switch is in the list, also when there is none.

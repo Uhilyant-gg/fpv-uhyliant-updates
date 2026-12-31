@@ -432,14 +432,15 @@ def _unnamed_arm(mine, flying, switches, whole, take) -> str:
     """On the known ground, the controller's switches not all named: an AUX of this radio that may be the ARM switch
     stands otherwise than the drone's ("" = none). A whole list without a sure ARM (``listed``) is a Betaflight / INAV's:
     ARM may follow any of its modes, at either end. A part of a list is always ArduPilot's (its options come one by one),
-    where a switch below ARDU_ARM_US arms nothing: only the raised ones count."""
+    where a switch below ARDU_ARM_US arms nothing: only those raised here or on the drone count."""
     listed = whole and switches is not None  # the whole list, and ARM may still follow a switch that is named in it
     named = {int(s.get("channel", -1)) for s in switches or [] if isinstance(s, dict)}
     if listed:
         named = {ch for ch, _ in arm_switches(main_entries(switches))}
     aux = [ch for ch in range(4, len(mine)) if ch not in named]
     if switches is not None and not whole:
-        aux = [ch for ch in aux if mine[ch] >= ARDU_ARM_US[0]]
+        shown = list(flying or [])
+        aux = [ch for ch in aux if max(mine[ch], shown[ch] if ch < len(shown) else 0) >= ARDU_ARM_US[0]]
     if flying is None and aux and whole:
         # Never named: any AUX may be ARM, on at either end of its travel, and a radio sends the unused ones too (1500).
         return (
@@ -473,20 +474,24 @@ def _place(value) -> int:
 
 
 def _ground_switch(mine, flying, switches) -> str:
-    """ArduPilot, motors off: a function on a switch may act without ARM (ICE start, turtle, parachute, relay), and the new
-    radio's first frame flips it. So a raised one must stand as the drone's; low = off, every switch has it, so it may always
-    be low, but for an engine's own switch the drone shows raised: low would stop that engine."""
+    """ArduPilot, motors off: a function on a switch may act without ARM (ICE start, turtle, parachute, a relay that feeds the
+    ignition), and the new radio's first frame flips it. One the drone shows raised must stand in the same place, any other
+    must be low, which every switch can be; 0 = no radio since the controller's start, so no switch turned anything on."""
     for item in switches or []:
-        ch, ground = int(item.get("channel", -1)), item.get("ground")
-        if not ground or item.get("kind") == "arm" or not 0 <= ch < len(mine):
+        ch = int(item.get("channel", -1))
+        if not item.get("ground") or item.get("kind") == "arm" or not 0 <= ch < len(mine):
             continue
         new, old = _place(mine[ch]), _place(flying[ch]) if ch < len(flying or []) else -1
         name = f"Тумблер «{item.get('name')}» (канал {ch + 1})"
-        if ground == "engine" and old > 0 and new != old:
-            return f"{name} може запустити або зупинити двигун: поставте його, як у дрона ({flying[ch]:.0f}, у вас {mine[ch]:.0f})."
+        if old > 0 and new != old:
+            return (
+                f"{name} діє і з вимкненими моторами: поставте його, як у дрона "
+                f"(у дрона {flying[ch]:.0f}, у вас {mine[ch]:.0f})."
+            )
         if new > 0 and new != old:
             return (
-                f"{name} спрацює, щойно ви візьмете дрон: вимкніть його (менше {ARDU_ARM_US[0]}, у вас {mine[ch]:.0f})."
+                f"{name} спрацює, щойно ви візьмете дрон: вимкніть його "
+                f"(має бути менше {ARDU_ARM_US[0]}, у вас {mine[ch]:.0f})."
             )
     return ""
 
@@ -572,9 +577,12 @@ def handover_why(
             return ARM_IS_OFF.format(ch + 1)
     if not maybe_flying:
         why = _ground_switch(mine, flying, switches)
-        if why or arm_named:
-            return why
-        return _unnamed_arm(mine, flying, switches, whole, take)
+        if not why and not arm_named:
+            why = _unnamed_arm(mine, flying, switches, whole, take)
+        if not why and not kept and throttle < len(mine) and mine[throttle] >= ARDU_ARM_US[0]:
+            # INAV's fixed_wing_auto_arm (with MOTORSTOP) arms by the throttle alone, no switch needed; not read, so asked of all.
+            why = f"Опустіть газ на пульті (у вас {mine[throttle]:.0f}): деякі дрони вмикають мотори самим газом."
+        return why
     aux = [(ch, "AUX") for ch in range(4, min(len(mine), len(flying)))]
     if whole and switches and not arm_named:
         # ARM may follow any mode, also one that is no flight mode: every AUX but the ARM switch looked at above.

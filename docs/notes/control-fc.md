@@ -207,8 +207,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     |---|---|---|---|
     | any, ARM named | off (≤ 1.5 s older than the channels) | - | ARM (PREARM too) low: yes, modes not compared. ARM up: no |
     | ArduPilot, all 16 RCn_OPTION read, none is ARM | off | - | yes (the stick arms it) |
-    | ArduPilot, options still coming | off | - | raised AUX not named = as the drone's, else no (none came yet: every AUX) |
-    | ArduPilot, any other RCn_OPTION on a switch | off | - | low, or in the drone's place; `ARDU_ENGINE` (ICE, turbine, generator) that the drone shows raised: only in its place |
+    | ArduPilot, options still coming | off | - | an AUX not named, raised here or on the drone = as the drone's, else no (none came yet: every AUX) |
+    | ArduPilot, any other RCn_OPTION on a switch | off | - | drone shows it raised: in the same place (low / middle / high); else low |
     | Betaflight / INAV, the list has no ARM switch, or Betaflight's ARM may also follow a linked mode | off | - | every AUX but the ARM switch as the drone's |
     | list refused, PX4 | off | channels shown | every AUX as the drone's; no channels = no |
     | ARM named | on | ARM read up | ARM up, modes and throttle as the drone's |
@@ -217,17 +217,20 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     | ArduPilot | on, ARM read low | «disarmed» → «armed» with ARM low all the time, no gap > 2.5 s (`rcSinceArmed`) | armed by the stick: ARM low, the rest as the drone's; ARM up: no |
     | ArduPilot | on, ARM read low or 0 | anything else: joined later, a gap, old channels, ARM was up | no to both, and never «switch ARM off» |
     | any | not known | ARM read low | no, «Зачекайте» |
-    | any | not known, the last word was «off» | - | ARM up: no, «Зачекайте» |
-    | any | not known, no word yet | ARM read up | as with the motors on |
+    | any | not known, the last word was «off» 1.5-3 s ago (later: the next row) | - | ARM up: no, «Зачекайте» |
+    | any | not known | ARM read up | as with the motors on |
+    | any | any | the channels > 8 s old, or the data are another camera's drone | no with the motors on or not known |
+    | Betaflight / INAV | off | - | throttle low too (INAV `fixed_wing_auto_arm` + MOTORSTOP arms by it) |
 
-    Other functions act without ARM (ICE starter, turtle arms by the throttle, parachute, relay) and the new radio's first frame flips them.
+    Other functions act without ARM (ICE starter, turtle arms by the throttle, parachute, a relay on the ignition) and the new radio's first frame flips them.
     ArduPilot's «no to both» is stricter than main (it asked for ARM up): a low value may be the receiver's failsafe (ARM low = motors stop
     in the air) or option 165's emergency stop, where ARM up STARTS motors. Betaflight's linked ARM is an empty slot of MSP_MODE_RANGES with
     id 0, the same bytes as an unused slot; `msp_arm_named` takes one standing before a used slot for a link.
-    OPEN: turtle as one of FLTMODEn (not read, the mode switch is not compared on the ground; its motors need the throttle raised); a function
+    OPEN: ArduPilot in the air while its options still come: a low ARM not named yet is taken, as on main (S3; its repair is on the branch
+    `controls-repairs-2`, a pull request of its own); an engine switch set by ICE_START_CHAN (older ArduPlane) or a plain pass-through output (SERVOn_FUNCTION)
+    is not read, as on main; turtle as one of FLTMODEn (not read, the mode switch is not compared on the ground; its motors need the throttle raised); a function
     whose LOW acts (gripper release) still fires at the handover; a link in the very last slot (CLI) beside an ARM switch looks unused (MSP_MODE_RANGES_EXTRA, 238, is not read); an
-    ArduPilot without a receiver sends chancount 0 = `[]`, with the motors on it can be neither accepted nor taken (as on main); INAV fixed
-    wing with MOTORSTOP and `fixed_wing_auto_arm` arms by the throttle, not compared on the ground; an ArduPilot that never answers
+    ArduPilot without a receiver sends chancount 0 = `[]`, with the motors on it can be neither accepted nor taken (as on main); an ArduPilot that never answers
     all RCn_OPTION and shows no channels is told «Зачекайте» for ever; a reversed ArduPilot ARM switch (RCn_REVERSED + RC_OPTIONS
     ALLOW_SWITCH_REV) is not known; a stick-armed ArduPilot cannot be taken in the air by a station that joined in flight;
     `_arm_guard` and `ArmHold.apply` use the raw `armed is False`, the handover the fresh one. NOT PLAYED in the virtual camera: named switches

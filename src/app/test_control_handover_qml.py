@@ -152,9 +152,9 @@ find("takeOverButton").clicked.emit(); pump(0.4)
 assert find("takeOverText").property("text") == "Станція «ПК А» (Іван) мовчить 12 с. Забрати керування?"
 linked = arm_block.handover_why(radio, drone, [], False, take=True)
 assert "прив’язаний" in linked
-starter = [{"channel": 5, "name": "функція 179", "kind": "mode", "ground": "engine"}]
+starter = [{"channel": 5, "name": "функція 179", "kind": "mode", "ground": True}]
 starter = arm_block.handover_why(radio, [1500] * 4 + [1900] * 12, starter, False, arm_named=True)
-assert "двигун" in starter
+assert "як у дрона" in starter
 for hint in (arm_block.handover_why(radio, drone, None, False, take=True, whole=False), linked, arm_block.ARM_NOT_SEEN, starter):
     agent.set(handoverHint=hint)
     pump(0.3)

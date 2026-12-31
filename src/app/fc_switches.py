@@ -181,8 +181,6 @@ def msp_arm_named(payload: bytes, variant: str) -> bool:
     return not any(box == 0 and start >= end for box, _aux, start, end in slots[: used[-1]])
 
 
-# Switches that run an engine of their own, ARM or not: generator, Loweheiser starter, turbine start, ICE start / stop.
-ARDU_ENGINE = {85, 111, 161, 179}
 ARDU_ARM_US = (1200, 2201)  # ArduPilot's switch is «low» below 1200 µs: the rest may arm
 
 
@@ -255,7 +253,7 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
         arm = option in ARDU_ARM
         _merge(found, n - 1, name, "arm" if arm else "mode", ARDU_ARM_US if arm else None)
         if not arm:
-            found[n - 1]["ground"] = "engine" if option in ARDU_ENGINE else "option"
+            found[n - 1]["ground"] = True
     return _finish(found) if seen else None
 
 

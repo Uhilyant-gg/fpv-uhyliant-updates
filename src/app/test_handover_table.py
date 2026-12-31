@@ -25,10 +25,12 @@ def clock(monkeypatch):
     return now
 
 
-def answer(raw, provider, aux, kind, throttle=1000):
+def answer(raw, provider, aux, kind, throttle=1000, stream="cam"):
     """The station's word to a pilot whose radio gives ``aux`` from channel 5 on."""
     telemetry = {**{key: raw.get(key) for key in NORMALIZED_FIELDS}, "provider": provider}
     station = N(
+        _device="cam",
+        _fc_link=N(stream_device=stream),
         _actions=N(via="script"),
         _telemetry=N(telemetry=telemetry),
         _arm_apart_at=0.0,  # the switch and the arm state disagree for long: the 1.1 s of _arm_unsettled are over
@@ -209,10 +211,10 @@ GROUND_SWITCHES = [
     (ICE, 0, LOW, ""),
     (ICE, LOW, UP, "спрацює"),
     (ICE, 1900, UP, ""),  # another radio's «high»
-    (ICE, 1900, LOW, "зупинити двигун"),
-    (ICE, 1500, UP, "зупинити двигун"),
+    (ICE, 1900, LOW, "як у дрона"),
+    (ICE, 1500, UP, "як у дрона"),
     (TURTLE, 0, UP, "спрацює"),
-    (TURTLE, 1900, LOW, ""),
+    (RELAY, 1900, LOW, "як у дрона"),  # it may feed the ignition
     (RELAY, 0, UP, "спрацює"),
     (RELAY, 0, LOW, ""),
 ]
@@ -225,6 +227,27 @@ def test_on_the_ground_no_switch_acts_by_the_handover_itself(clock, function, re
     story = [(1, OFF), (0.2, [0, read, 0, 0])]
     drone = mavlink(story, clock, options=options, more={6: function})
     check(answer(drone, "MAVLink", [LOW, mine, LOW, LOW], kind), expected)
+
+
+@pytest.mark.parametrize("read, mine, expected", [(1900, LOW, "ще читає"), (0, UP, "ще читає"), (0, LOW, "")])
+def test_a_function_not_named_yet(clock, read, mine, expected):
+    drone = mavlink([(1, OFF), (0.2, [0, 0, 0, read])], clock, options=6)
+    check(answer(drone, "MAVLink", [LOW, LOW, LOW, mine], ACCEPT), expected)
+
+
+def test_an_inav_wing_that_arms_by_the_throttle(clock):
+    drone = msp([ARM, ANGLE], False, OWN, clock, variant=b"INAV")
+    check(answer(drone, "MSP", [LOW] * 4, ACCEPT, throttle=1700), "Опустіть газ")
+    ardupilot = mavlink([(1, OFF), (0.2, A_LOW)], clock)
+    check(answer(ardupilot, "MAVLink", A_LOW, ACCEPT, throttle=1500), "")  # a throttle stick that rests in the middle
+
+
+@pytest.mark.parametrize("aux", [A_LOW, A_UP])
+def test_another_cameras_drone_and_a_dead_link_say_nothing(clock, aux):
+    drone = mavlink(BY_SWITCH, clock)
+    check(answer(drone, "MAVLink", A_UP, ACCEPT), "")
+    check(answer(drone, "MAVLink", aux, ACCEPT, stream="the last one"), "Зачекайте даних")
+    check(answer(mavlink([*BY_SWITCH, (9, None)], clock), "MAVLink", aux, TAKE), "Зачекайте даних")
 
 
 def test_an_engine_switch_without_a_channel_read_back(clock):
