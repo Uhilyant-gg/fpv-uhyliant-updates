@@ -75,7 +75,11 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   ignored, answers tagged with its own key); type 7 offer (pilot) → type 10 accept (that reader, ≤15 s) or type 8 take
   (only after the pilot sent no channels for 10 s — the AGENT counts; before 2.1.54 any packet of the pilot's counted, so
   a station on the line whose radio was off kept the drone for ever; new line «uh_steer <ms>», an old agent does not
-  say it and an old station does not read it: then as before; a drone with its own receiver: only whole silence);
+  say it and an old station does not read it: then as before). A pilot who never steered through THIS agent (a radio of
+  its own, the setup pages, the status-only boot agent, an agent restarted in flight) is measured by the whole silence of
+  the station, and «uh_steer» is not said. The pilot reads «дрон може забрати інша станція», also inside the red line.
+  LEFT: a long «Тримати» on ArduPilot over CRSF looks like a healthy receiver to the reader, so its station offers no
+  takeover until the hold ends; a pilot whose radio is silent for 10 s in the air may lose the drone (on purpose, M2);
   status lines uh_pilot/uh_reader/uh_offer/uh_changes (no
   VERSION bump). Station: camera_agent reader mode (_join, _role_from, offerTo/acceptOffer/takeOver), never STOP/kill
   another's agent, connections_runtime.video_owner keeps the pilot's video, takeVideo on becoming pilot, session file

@@ -39,7 +39,13 @@ def test_unknown_firmware_blocks_every_range():
 
 @pytest.mark.parametrize(
     "variant, boxes",
-    (("INAV", (34, 35, 37)), ("BTFL", (30,)), ("INAV", (90,)), ("BTFL", (90,)), ("XXXX", (90,))),
+    (
+        ("INAV", (30, 34, 35, 37, 47, 48, 49, 55, 57, 58, 59, 61)),
+        ("BTFL", (30, 40, 41, 42, 43)),
+        ("INAV", (90,)),
+        ("BTFL", (90,)),
+        ("XXXX", (90,)),
+    ),
 )
 def test_a_switch_that_changes_the_flight_is_a_mode(variant, boxes):
     """Audit 2026-12-31, K4: flaperons, coordinated turns, servo trim, the camera-angle mix; and what a newer firmware

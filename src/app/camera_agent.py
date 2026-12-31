@@ -1627,6 +1627,7 @@ class CameraAgent(QObject):
             "rttMs": self._rtt_ms,
             "ctrlLossPct": control_loss(self._counts),
             "holdS": self.held_seconds() if self._running_fs == "hold" else None,
+            "mayTake": self.idleNote != "",
         }
 
     def reader_watch(self) -> dict:
@@ -1704,7 +1705,11 @@ class CameraAgent(QObject):
             then = f"дрон ще {held} с триматиме останні команди, а потім спрацює фейлсейв дрона"
         else:
             then = "за кілька секунд спрацює фейлсейв дрона"
-        return f"Дроном керує пульт через цю станцію. Після виходу команди припиняться одразу: {then}. Спершу посадіть дрон."
+        others = " Через 10 с дрон зможе забрати інша станція групи." if self.stations else ""
+        return (
+            "Дроном керує пульт через цю станцію. Після виходу команди припиняться одразу: "
+            f"{then}.{others} Спершу посадіть дрон."
+        )
 
     def _refuse(self, text):
         self._message = text
@@ -3230,14 +3235,14 @@ class CameraAgent(QObject):
                 if self._counts and status["frames"] < self._counts[-1][1]:
                     self._counts = []  # the agent started again: its count began from zero
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
-            if not plain:
-                # Two answers may change places on the way (audit 2026-12-31, K1): who steers is taken from the newest one
-                # only, else the drone just given away would be this station's again for a moment.
-                newest = self._slots_seq
-                if newest is not None and newest[0] == signed and status["seq"] < newest[1] and self._status:
-                    status = {**status, "slots": self._status.get("slots")}
-                else:
-                    self._slots_seq = (signed, status["seq"])
+            # Two answers may change places on the way (audit 2026-12-31, K1): who steers is taken from the newest one only,
+            # else the drone just given away would be this station's again for a moment. The answer to a «hello» too, but
+            # its own number is never the measure: the agent does not keep it.
+            newest = self._slots_seq
+            if newest is not None and newest[0] == signed and status["seq"] < newest[1] and self._status:
+                status = {**status, "slots": self._status.get("slots")}
+            elif not plain:
+                self._slots_seq = (signed, status["seq"])
             self._status = status
             self._status_at = time.monotonic()
             if self._quiet and self._quiet[0] == self._device:
@@ -4174,9 +4179,14 @@ class CameraAgent(QObject):
             self._message = (
                 "Передача не вдалася: станція-пілот уже забрала пропозицію."
                 if kind == ACCEPT_KIND
-                else f"Забрати керування не вдалося: {self._label(pilot)} "
-                + ("знову на зв’язку." if slots.get("steerMs") is None else "знову керує.")
+                else f"Забрати керування не вдалося: {self._why_kept(pilot, slots.get('steerMs'))}"
             )
+
+    def _why_kept(self, pilot, steer) -> str:
+        """Why «Забрати» did not work: the pilot is back, or (nobody steers still) the request itself was lost."""
+        if (pilot.get("silentMs") or 0 if steer is None else steer) >= TAKEOVER_S * 1000:
+            return "запит не дійшов до камери. Спробуйте ще раз."
+        return f"{self._label(pilot)} " + ("знову на зв’язку." if steer is None else "знову керує.")
 
     def _become_pilot(self):
         kind = (self._claim or {}).get("kind", TAKE_KIND)
@@ -4309,7 +4319,8 @@ class CameraAgent(QObject):
         return (self._pilot().get("silentMs") or 0) / 1000 + (time.monotonic() - self._status_at)
 
     def _pilot_steer_age(self) -> float | None:
-        """How long ago the pilot's last channels reached the drone; None: the agent does not say (before 2.1.54)."""
+        """How long ago the pilot's last channels reached the drone; None: the agent does not say (before 2.1.54, or this
+        pilot has never steered through it: it may fly with a radio of its own)."""
         steer = (self._status.get("slots") or {}).get("steerMs") if self._status else None
         return None if steer is None else steer / 1000 + (time.monotonic() - self._status_at)
 

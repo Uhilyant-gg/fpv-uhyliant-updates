@@ -125,6 +125,10 @@ def test_the_failsafe_is_named_only_as_far_as_the_station_knows_it():
     run.feed(15)
     state = run.feed(1, lostWhy="пульт не відповідає")
     assert state["message"]["text"] == "Пульт не відповідає 1 с · команди не доходять · відео є"
+    state = run.feed(1, lostWhy="пульт не відповідає", mayTake=True)  # M2: the red line hides the amber note of it
+    assert state["message"]["text"].endswith("команди не доходять · дрон може забрати інша станція")
+    state = run.feed(3, frameAge=3.0, lostWhy="пульт не відповідає", mayTake=True, videoMs=None, fps=0)
+    assert state["message"]["text"].endswith("дрон може забрати інша станція")
 
 
 def test_both_lost_is_one_message():

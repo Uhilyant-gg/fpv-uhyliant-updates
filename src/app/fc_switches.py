@@ -80,7 +80,30 @@ BTFL_BOXES = {
 }
 # What the station never shares a switch with on Betaflight: arming, the flight modes, anything that stops or flips.
 BTFL_ARM = {0, 36}
-BTFL_MODES = {1, 2, 3, 5, 6, 11, 12, 27, 28, 29, 30, 35, 45, 46, 47, 49, 50}
+# USER1-4 switch the board's outputs (a payload, a relay): a handover must not flip them.
+BTFL_MODES = {
+    1,
+    2,
+    3,
+    5,
+    6,
+    11,
+    12,
+    27,
+    28,
+    29,
+    30,
+    35,
+    40,
+    41,
+    42,
+    43,
+    45,
+    46,
+    47,
+    49,
+    50,
+}
 
 # INAV's permanent box ids (src/main/fc/fc_msp_box.c).
 INAV_BOXES = {
@@ -151,6 +174,7 @@ INAV_MODES = {
     27,
     28,
     29,
+    30,
     31,
     33,
     34,
@@ -160,11 +184,19 @@ INAV_MODES = {
     38,
     45,
     46,
+    47,
+    48,
+    49,
     50,
     52,
     53,
     54,
+    55,
     56,
+    57,
+    58,
+    59,
+    61,
     62,
     63,
     64,

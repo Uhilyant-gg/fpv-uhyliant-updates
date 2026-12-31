@@ -330,11 +330,13 @@ class LinkPanel:
     def _messages(self, s, video, controls, silent):
         v, c = self.video, self.controls
         frozen, lost = video["frozen"], controls["lost"]
+        # Said in the red line itself: the amber note of it (FlightMessages.qml) stands behind a red one.
+        taken = " · дрон може забрати інша станція" if s.get("mayTake") else ""
         picture = f"Картинка стоїть {v.red_seconds} с" if video.get("seen") else f"Відео немає {v.red_seconds} с"
         if frozen and lost and c.unknown:
             return [_message("bad", f"{picture} · {TEXT_UNKNOWN}")]
         if frozen and lost:
-            return [_message("bad", f"{picture} і команди не доходять · {self._why_lost(s)}")]
+            return [_message("bad", f"{picture} і команди не доходять · {self._why_lost(s)}{taken}")]
         out = []
         if self.camera.level == "bad":
             seconds = self.camera.red_seconds
@@ -342,7 +344,7 @@ class LinkPanel:
             out.append(_message("bad", text if silent else f"Камера не відповідала {seconds} с · знову відповідає"))
         if c.level == "bad":
             if lost:
-                there = " · відео є" if v.level in ("ok", "warn") else ""
+                there = taken or (" · відео є" if v.level in ("ok", "warn") else "")
                 if c.unknown:
                     text = f"Немає відповіді від камери {c.red_seconds} с · невідомо, чи доходять команди{there}"
                 elif c.cause == "radio":  # the cause first: it is this PC's own radio, not the link
