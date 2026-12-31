@@ -632,18 +632,75 @@ def test_a_new_account_without_internet_is_made_here_as_before(pcs):
     assert one.cloud.confirming, "it goes to the cloud by itself once online"
 
 
-@pytest.mark.parametrize("failure", [ValueError("not an answer"), "server", "too many", "closed", "mail"])
-def test_a_cloud_that_fails_never_holds_a_new_account(pcs, monkeypatch, failure):
+def refuse_with(monkeypatch, pc, action, failure):
+    """The cloud refuses ``action`` so; the list grows with every try."""
     import cloud_api
 
-    one = pcs.make("one")
+    tries = []
 
     def refuse(*_):
+        tries.append(1)
         raise failure if isinstance(failure, Exception) else cloud_api.CloudError(failure)
 
-    monkeypatch.setattr(one.cloud._client, "login", refuse)
+    monkeypatch.setattr(pc.cloud._client, action, refuse)
+    return tries
+
+
+@pytest.mark.parametrize("action", ["login", "signup"])
+@pytest.mark.parametrize("failure", [ValueError("not an answer"), "server", "closed", "mail"])
+def test_a_cloud_that_fails_never_holds_a_new_account(pcs, monkeypatch, action, failure):
+    one = pcs.make("one")
+    tries = refuse_with(monkeypatch, one, action, failure)
     assert create(one, "Сокіл", EMAIL, PASSWORD) == ("made", "")
-    assert one.account.callsign == "Сокіл" and not one.cloud.busy
+    assert one.account.callsign == "Сокіл" and not one.cloud.busy and one.cloud.message
+    assert len(tries) == 1, "not asked the same twice in a row"
+
+
+@pytest.mark.parametrize("action", ["login", "signup"])
+def test_too_many_tries_make_no_account(pcs, monkeypatch, action):
+    """The cloud does not say then whether the e-mail is used: a wrong password typed ten times made a second one."""
+    one = pcs.make("one")
+    refuse_with(monkeypatch, one, action, "too many")
+    result, why = create(one, "Сокіл", EMAIL, PASSWORD)
+    assert result == "error" and "за годину" in why and one.account.personId == ""
+
+
+def test_a_pc_that_cannot_save_still_answers_the_window(pcs, monkeypatch):
+    first_pc(pcs)
+
+    def full(*_):
+        raise OSError("disk full")
+
+    two = pcs.make("two")
+    monkeypatch.setattr(two.cloud, "_new_link", full)
+    assert create(two, "Інший", EMAIL, PASSWORD) == ("arrived", "") and two.restarts == 1
+    three = pcs.make("three")
+    monkeypatch.setattr(three.cloud, "_arrive", full)
+    result, why = create(three, "Інший", EMAIL, PASSWORD)
+    assert result == "error" and "Не вдалося зберегти" in why and three.account.personId == ""
+
+
+def test_a_cloud_that_hangs_lets_the_window_go_and_a_late_answer_changes_nothing(pcs, monkeypatch):
+    import time
+
+    import cloud_runtime
+
+    one, jobs, said = pcs.make("one"), [], []
+    one.use()
+    monkeypatch.setattr(cloud_runtime, "ASK_MS", 50)
+    monkeypatch.setattr(one.cloud, "_run_async", True)
+    monkeypatch.setattr(one.cloud, "_worker", SimpleNamespace(submit=lambda job, gave_up=None: jobs.append(job)))
+    one.cloud.created.connect(lambda *a: said.append(a))
+    one.cloud.create("Сокіл", EMAIL, PASSWORD)
+    assert said == [] and one.cloud.busy
+    until = time.monotonic() + 5
+    while not said and time.monotonic() < until:
+        QCoreApplication.processEvents()
+    assert said == [("made", "")] and not one.cloud.busy and one.account.callsign == "Сокіл"
+    person = one.account.personId
+    jobs[0]()  # the thread comes back
+    QCoreApplication.processEvents()
+    assert said == [("made", "")] and one.account.personId == person and not one.cloud.busy
 
 
 def test_logout_on_all_other_pcs(pcs):
