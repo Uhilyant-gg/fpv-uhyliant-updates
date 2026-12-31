@@ -59,8 +59,8 @@ Rectangle {
  // A narrow window (1366 at 150 %: 84 px for the message) gives the message a thin line of its own under the bar (owner
  // 2026-12-24). Decided by the bar's own width alone, never by what the row holds at the moment (its items come, go and
  // change their words in flight): the bar's height, and the video under it, stay put until the window itself changes.
- // 1100: below it the row leaves the message less than about 200 px.
- readonly property bool narrowMessage: width > 0 && width < 1100
+ // 1366: below it the row cuts the long alarms («ФЕЙЛСЕЙВ: …, повертається додому»; small screens, audit 2026-12-31).
+ readonly property bool narrowMessage: width > 0 && width < 1366
  readonly property int messageRowHeight: narrowMessage ? 26 : 0
  implicitHeight: Math.max(46, streamRows.length * (rowFont + 6) + 8) + messageRowHeight + signalLine.height
  // The station's one judgement of the link (link_panel_runtime.py); {} = none yet.
@@ -99,6 +99,8 @@ Rectangle {
  function problemsText(list) { var out = []; for (var i = 0; i < list.length; i++) out.push(problemText(list[i])); return out.join("; ") }
  // «Заборона арму» (arm_block.py, owner 2026-12-08): a critical problem = red «Обладнання» with «ARM заборонено: …».
  readonly property string armBlocked: typeof armBlock !== "undefined" && armBlock !== null ? armBlock.reason : ""
+ // The station may not know the ARM switch (arm_block.hold_note): said then instead of «станція тримає».
+ readonly property string armHoldNote: typeof armBlock !== "undefined" && armBlock !== null ? (armBlock.holdNote || "") : ""
  readonly property bool armHeldByStation: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true
  // The dish's own tile: an update / a reboot is a process, not a fault («в процесі», blue), a dish asking for a restart
  // is yellow, a failed update is red.
@@ -226,7 +228,7 @@ Rectangle {
   if (root.sim || root.armBlocked === "" || root.armSameCause || root.armByDishOnly || root.armByRestart) return []
   return [{key: "arm", level: root.armHeldByStation ? "bad" : "warn",
     text: root.armText(),
-    detail: root.armHeldByStation ? "Станція тримає тумблер ARM вимкненим, поки причина не зникне; увімкнені мотори вона не вимикає" : "Керування йде не через станцію: вона не може заборонити ARM",
+    detail: root.armHeldByStation ? root.armHoldNote !== "" ? root.armHoldNote : "Станція тримає тумблер ARM вимкненим, поки причина не зникне; увімкнені мотори вона не вимикає" : "Керування йде не через станцію: вона не може заборонити ARM",
     action: "Обладнання ›"}]
  }
  // The «Зв’язок» button (owner 2026-12-23): green all well, yellow a trouble that does not stop the flight, red
@@ -328,7 +330,9 @@ Rectangle {
   HoverHint { text: onAir.hint }
  }
  // Fixed widths (owner 2026-12-23): a text never moves anything on the bar.
- readonly property int presetWidth: 240  // «Авто 1» and «Авто 2» both read «Авт…» at 210
+ // «Авто 1» and «Авто 2» both read «Авт…» at 210; «Як у камері» read «Як у кам…» at 240 (small screens audit F8).
+ // Wider only where the message keeps its room.
+ readonly property int presetWidth: width < 1440 ? 240 : 292
  readonly property bool tight: width < 1000  // 1366 px at Windows scaling 150 %
  // The state bars are long (owner 2026-12-24, «розширити полоски стану»): 110 px at 1366, longer on a wider window up to
  // 180; by the window's width only, so a message or one more digit moves nothing.
@@ -478,11 +482,11 @@ Rectangle {
        // The camera's number only when there is more than one stream.
        objectName: "flightBarStreamBadge" + modelData.number
        visible: root.streamRows.length > 1
-       Layout.preferredWidth: 16; Layout.preferredHeight: 15; radius: 4
+       Layout.preferredWidth: 17; Layout.preferredHeight: 17; radius: 4
        // Camera 1 keeps its green, camera 2 is blue (owner 2026-12-16): the same colour as its chart lines.
        color: row.second ? theme.cam2Tint : (modelData.main ? theme.cam1Tint : theme.hover)
        border.color: row.second ? theme.cam2Line : "transparent"
-       PlainText { anchors.centerIn: parent; text: modelData.number; color: row.second ? theme.cam2Text : root.fg; font.pixelSize: 10; font.bold: true }
+       PlainText { anchors.centerIn: parent; text: modelData.number; color: row.second ? theme.cam2Text : root.fg; font.pixelSize: 12; font.bold: true }
       }
       PlainText { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName + (row.presetOff !== "" ? " ⚠" : ""); color: row.presetOff !== "" ? theme.warn : (row.second ? theme.cam2Text : root.fg); font.pixelSize: root.rowFont; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(implicitWidth) }
       PlainText { visible: row.presetName !== ""; text: "·"; color: root.sub; font.pixelSize: root.rowFont }
@@ -806,7 +810,7 @@ Rectangle {
    level: root.hardwareLevel()
    value: root.hardwareValue()
    onClicked: root.openHardware()
-   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; увімкнені мотори станція не вимикає." : " — керування йде не через станцію, вона не може заборонити ARM.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
+   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? root.armHoldNote !== "" ? ". " + root.armHoldNote : " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; увімкнені мотори станція не вимикає." : " — керування йде не через станцію, вона не може заборонити ARM.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
   }
   Rectangle { visible: !root.sim; Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.

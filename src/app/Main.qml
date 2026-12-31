@@ -62,7 +62,10 @@ ApplicationWindow {
             return s !== sheet;
         });
         order.push(sheet);
-        var fits = Math.floor((w.width - 32) / 2) >= 420 ? 2 : 1;
+        var pair = order.slice(-2);
+        var fits = Math.floor((w.width - 32) / 2) >= Math.max.apply(null, pair.map(function (s) {
+            return s.needWidth || 420;
+        })) ? 2 : 1;
         var older = order.slice(0, Math.max(0, order.length - fits));
         sideSheets = order.slice(order.length - Math.min(order.length, fits));
         for (var i = 0; i < older.length; i++)
@@ -1194,7 +1197,8 @@ ApplicationWindow {
                 allowed: !w.setupMode
                 z: 41
                 anchors.top: flightBar.bottom
-                anchors.topMargin: 6
+                // Below the OSD's top line (the compass tape, the battery): it lay over them on a small screen.
+                anchors.topMargin: 80
                 anchors.horizontalCenter: parent.horizontalCenter
             }
             // «Чистий екран» hides the bar, never its signal (owner 2026-12-23): the same line at the top edge.

@@ -198,6 +198,7 @@ def build(rt):
 
     # A changed tunnel address re-creates the Windows tunnel (seconds without any link): never while a drone is flown.
     wireguard_hub.flying = lambda: bool(armed_or_unknown_in_flight()) or bool(rt.account.inFlight)
+    wireguard_hub.others_fly = group.others_fly  # … by any PC of this group: their link goes over this hub
 
     from camera_touch import CameraTouch
 
@@ -360,9 +361,11 @@ def build(rt):
 
     def restart_allowed():
         # An account or a group change starts the station again: never in flight, with an armed drone (also one left at
-        # home with «Вийти») or while a camera is being written.
+        # home with «Вийти») or while a camera is being written. Nor while another PC of the group flies over this one:
+        # the hub, the group's server and the router's port go away with the station.
         return not (
             account.inFlight
+            or group.others_fly()
             or drone_armed()
             or rt.camera_flash.busy
             or any(camera_reflash.busy(item['id']) for item in d.items)
@@ -370,6 +373,7 @@ def build(rt):
 
     rt.restart_allowed = restart_allowed
     account.droneArmed = drone_armed
+    account.othersFly = group.others_fly
     cloud = CloudAccount(
         account,
         StationData(account, d, s, camera_passwords, cloud_vault, invite=lambda: group.inviteCode),
@@ -378,7 +382,7 @@ def build(rt):
         DATA / 'cloud-pc.json',
         idle=station_idle,
     )
-    cloud.on_logout_others = key_rotation.start
+    cloud.on_logout_others, cloud.sign_out = key_rotation.start, key_rotation
     cloud.this_station = group.this_node
     d.changed.connect(cloud.soon)
     camera_passwords.changed.connect(cloud.soon)
@@ -409,7 +413,7 @@ def build(rt):
     camera_add.belongs = rt.camera_home.place
     cloud.changed.connect(group._cloud_follow)  # signed in later (or again): the group follows at once
     cloud.signedIn.connect(group.cloud.signed_in)
-    key_rotation.follow(group.cloud.settled, lambda: account.inFlight, lambda: account.personId)
+    key_rotation.follow(group.cloud.settled, lambda: account.inFlight, lambda: account.personId, group.cloud.unfinished)
 
     def file_invite(code):
         # The invitation code typed at the first start: once the account is in the cloud, the join request goes out by
@@ -856,4 +860,6 @@ def build(rt):
     s.addUpdateBlocker('автопілот озброєний', lambda: (telemetry.telemetry or {}).get('armed') is True)
     s.addUpdateBlocker('активна трансляція', lambda: rt.broadcast.active)
     s.addUpdateBlocker('триває політ', lambda: rt.account.inFlight)
+    # Their drone's link and the handover go over this PC (audit 2026-12-31, U1).
+    s.addUpdateBlocker('летить інша станція групи (або це ще перевіряється)', group.others_fly)
     publish(rt, locals())

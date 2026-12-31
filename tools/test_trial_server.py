@@ -303,6 +303,20 @@ def test_a_client_that_went_away_before_its_answer_harms_nothing(server):
     assert json.loads(raw(server, line(secret=mark(server)["secret"], do="state")))["ok"]
 
 
+def test_the_answer_knows_that_its_client_went_away(server):
+    server._driver = Slow(dict, after_ms=60_000)
+    secret = mark(server)["secret"]
+
+    def ask_and_go():
+        with socket.create_connection(("127.0.0.1", mark(server)["port"])) as s:
+            s.sendall(line(secret=secret, do="picture"))
+            time.sleep(0.3)
+
+    beside(ask_and_go)
+    beside(lambda: time.sleep(0.3))
+    assert server._driver.kept.unwanted is True and server._waits == {}
+
+
 def test_too_many_connections_are_closed(server):
     def many():
         port = mark(server)["port"]
@@ -416,7 +430,7 @@ def test_no_door_in_the_first_run_check(app, monkeypatch, tmp_path, smoke):
             return False
 
     monkeypatch.setattr(trial_server, "Server", Server)
-    monkeypatch.setattr(trial_driver, "Driver", lambda root: None)
+    monkeypatch.setattr(trial_driver, "Driver", lambda root, rt: None)
     monkeypatch.setattr(trial_main.station, "DATA", tmp_path)
     began = []
     started = trial_main.with_test_mode(lambda *a: began.append(a))
@@ -432,7 +446,7 @@ def test_a_fault_at_its_start_leaves_the_station_running(app, monkeypatch, tmp_p
         raise OSError("no space")
 
     monkeypatch.setattr(trial_server, "write_json_atomic", full)
-    monkeypatch.setattr(trial_driver, "Driver", lambda root: None)
+    monkeypatch.setattr(trial_driver, "Driver", lambda root, rt: None)
     monkeypatch.setattr(trial_main.station, "DATA", tmp_path)
     trial_main.with_test_mode(lambda *a: None)(1, SimpleNamespace(first_run_acceptance_smoke=False), 3, app, 5)
     assert "no space" in (tmp_path / "startup.log").read_text(encoding="utf-8")
@@ -489,6 +503,70 @@ def test_what_was_not_known_goes_over_to_a_restarted_station(app, monkeypatch):
     second._drone_since -= trial_driver.OTHERS_DATA_S + 1
     assert second.may_be_armed() is False  # that drone says «off»: enough
     assert json.loads(os.environ[trial_driver.NOT_OFF]) == []
+
+
+def test_another_station_of_this_computer_is_noticed(monkeypatch):
+    from types import SimpleNamespace
+
+    import psutil
+    import single_instance
+
+    names = []
+    monkeypatch.setattr(single_instance, "server_name", lambda: "station-x-trial")
+    monkeypatch.setattr(trial_driver.os, "listdir", lambda folder: names)
+
+    def held(*pids, port=trial_driver.MAVLINK_PORT):
+        rows = [SimpleNamespace(laddr=SimpleNamespace(port=port), pid=pid) for pid in pids]
+        monkeypatch.setattr(psutil, "net_connections", lambda kind: rows + [SimpleNamespace(laddr=(), pid=1)])
+        return trial_driver._other_station()
+
+    assert held() is False and held(os.getpid()) is False and held(os.getpid() + 1, port=5760) is False
+    assert held(os.getpid(), os.getpid() + 1) is True and held(None) is True
+    names.append("station-x-trial")  # its own
+    assert held() is False
+    names.append("station-x")
+    assert held() is True
+
+
+def test_the_installed_stations_name_is_seen_without_calling_it(monkeypatch):
+    import single_instance
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtNetwork import QLocalServer
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    name = f"uh-test-station-{os.getpid()}"
+    monkeypatch.setattr(single_instance, "server_name", lambda: name + "-trial")
+    monkeypatch.setattr(trial_driver, "MAVLINK_PORT", 1)
+    assert trial_driver._other_station() is False
+    server = QLocalServer()
+    assert server.listen(name)
+    try:
+        assert trial_driver._other_station() is True
+        app.processEvents()
+        assert not server.hasPendingConnections(), "its window would come to the front"
+    finally:
+        server.close()
+
+
+def test_a_radio_that_is_there_or_may_be_there_is_noticed():
+    from types import SimpleNamespace as Space
+
+    def driver(absent=True, port="", via="", enabled=False, **more):
+        looks = []
+        source = Space(diagnosis=lambda: {"stage": "x", "port": port})
+        controller = Space(absent=absent, onboarding=Space(source=source), observe=lambda: looks.append(1))
+        rt = Space(controller=controller, controller_actions=Space(via=via), camera_agent=Space(enabled=enabled))
+        return Space(rt=Space(**(vars(rt) | more)), looks=looks)
+
+    radio = trial_driver.Driver._radio
+    none = driver()
+    assert radio(none) is False and none.looks == [1]
+    assert radio(none, look=False) is False and none.looks == [1]
+    # Seen; a port of its kind that is silent or busy; its channels are read; the controls are on.
+    for there in (driver(absent=False), driver(port="COM5"), driver(via="script"), driver(enabled=True)):
+        assert radio(there) is True
+    assert radio(driver(controller=None)) is True, "not known"
+    assert radio(Space(rt=None)) is True
 
 
 @pytest.mark.parametrize("names, expected", [(["A", "B"], ("max", "B")), (["A"], ("window", ""))])

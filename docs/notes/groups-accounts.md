@@ -73,7 +73,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   per station (slot 0 = the starting station, config id=/name=; others = files in /tmp/uhagent.keys written by each
   station over its own SSH, read once and deleted); a reader gets the status only (its 1/3/4/5/6 and status settings
   ignored, answers tagged with its own key); type 7 offer (pilot) → type 10 accept (that reader, ≤15 s) or type 8 take
-  (only after the pilot said nothing 10 s — the AGENT counts); status lines uh_pilot/uh_reader/uh_offer/uh_changes (no
+  (only after the pilot's station was silent for 10 s, or was on the line without sending channels for 30 s, the owner's
+  choice of 2026-12-31, why: `control-fc.md` — the AGENT counts; before 2.1.54 any packet of the pilot's counted, so
+  a station on the line whose radio was off kept the drone for ever; new line «uh_steer <ms>», an old agent does not
+  say it and an old station does not read it: then as before). A pilot who never steered through THIS agent (a radio of
+  its own, the setup pages, the status-only boot agent, an agent restarted in flight) is measured by the whole silence of
+  the station, and «uh_steer» is not said. The pilot reads «дрон може забрати інша станція», also inside the red line.
+  LEFT: a long «Тримати» on ArduPilot over CRSF looks like a healthy receiver to the reader, so its station offers no
+  takeover until the hold ends; a pilot whose radio is silent for 30 s in the air may lose the drone (on purpose, M2);
+  status lines uh_pilot/uh_reader/uh_offer/uh_changes (no
   VERSION bump). Station: camera_agent reader mode (_join, _role_from, offerTo/acceptOffer/takeOver), never STOP/kill
   another's agent, connections_runtime.video_owner keeps the pilot's video, takeVideo on becoming pilot, session file
   re-owned; ControlHandover.qml strip + 3 windows; «Звіти» kind «control». Video for readers NOT done (goes to the
@@ -200,6 +208,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   key_history (cameras no longer take them). Tests: `test_cloud_runtime.py` (two PCs on `serve_local.mjs`: offline first
   run, joining, «Вийти на всіх інших ПК»), `test_key_rotation.py`, `test_cloud_ui_qml.py`. NOT verified on Windows by
   hand, real Cloudflare/Brevo, a real camera.
+- A SIGN-OUT WHOSE ANSWER WAS LOST (audit M2, for 2.1.54; checked on the local Worker only): `key_rotation.expect` notes it
+  (`unsure`: account, time, never a password) before the request. The old session or old password still works = nothing was
+  done (unless the cloud ended that session, or the password was set anew by a letter: then it was); the new password works = the station reads its groups (`cloud_groups.unfinished`) and changes the keys after their
+  servers, once, on the ground. What the key store refuses (`again`) is tried again by itself, only that part: a second change
+  of what did change would push the older keys out of the 8 kept. Worker: `dropOthers` names a group again while its server
+  is behind; `release` stops at any refusal; a new group is made before the account's list names it; wrong keys at a password
+  confirmation count for each session. Left on purpose: a PC taken out of the group keeps its account session until the
+  password changes (the account cannot tell which session is that PC's); claiming a camera nobody claimed by its number (it
+  opens nothing, and a proof could refuse the owner's own camera).
 - HIDDEN PASSWORD PER CAMERA (owner 2026-12-21; replaces «Б» one-for-all and «Задати свій»; not released, NOT verified
   on hardware): `camera_passwords.py` makes a random 20-char password for EVERY camera (`camera/<id>` in Credential
   Manager: `gens` newest last ≤8 kept as logins, `on` = the one on the camera + `onAt`, `login` = typed once in

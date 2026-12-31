@@ -316,6 +316,7 @@ def test_what_a_restart_waits_for():
     tree = ast.parse(SOURCE)
     fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "restart_allowed")
     text = ast.unparse(fn)
+    assert "group.others_fly()" in text, "nor under the flight of another PC of the group"
     assert "armed" in text and "camera_reflash.busy" in text and "camera_flash.busy" in text
     assert "rt.restart_allowed = restart_allowed" in SOURCE
 
@@ -330,7 +331,30 @@ def test_the_account_says_so_before_anything_is_changed(tmp_path):
     assert "Мотори увімкнено" in account.removePerson(account.personId, "sokil-pass")
 
 
+def test_the_server_pc_is_not_moved_to_another_server_under_a_flight(tmp_path):
+    from account import AccountRuntime
+
+    account = AccountRuntime(tmp_path / "accounts.json")
+    account.createPerson("Сокіл", "s@x.com", "sokil-pass")
+    account.createAccount("local", "Сокіл", "", "", "")
+    other, here, asked, who = account.lastCreatedId, account.activeId, [], ["Орел"]
+    assert other != here
+    account.restartRequested.connect(lambda: asked.append(1))
+    account.othersFly = lambda: who[0]
+    for who[0], text in (("Орел", "летить Орел"), ("?", "Ще не відомо")):
+        assert not account.switchTo(other) and account.activeId == here and asked == []
+        assert text in account.whyNotSwitch()
+        assert text in account.switchAccount(account.personId, "") and text in account.removePerson(
+            account.personId, ""
+        )
+    who[0] = ""
+    assert account.switchTo(other) and asked == [1]
+
+
 def test_it_is_wired():
+    from test_main_startup_helpers import SOURCE as START
+
+    assert "account.othersFly = group.others_fly" in START
     from test_main_startup_helpers import SOURCE
 
     assert SOURCE.count("touch=camera_touch") == 3, "preparation, flashing and the guard ask the same helper"

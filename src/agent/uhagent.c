@@ -217,19 +217,24 @@ static int have_key = 0;
  * the others come as files in keys_dir (root only: a group station writes its key there over its own SSH login, the
  * same login every group station has = the group membership). A reader's packets are tagged with its own key; it gets
  * the status and, when it asks, the flight controller's data (the same pieces the pilot gets, tagged with its own
- * key; its MSP questions are not taken: it hears the answers to the pilot's), nothing it sends changes the spares, the
- * presets or the controls, its channels are never taken. The pilot changes only (a) when the pilot offers the drone to a reader
+ * key; its MSP questions are not taken while the pilot steers, it hears the answers to the pilot's; once the pilot
+ * has said nothing, or not steered, for a third of TAKEOVER_MS they are taken (see pilot_quiet): read-only as the
+ * pilot's, and without them the arm state and the channels are gone before the drone may be taken), nothing it sends changes the spares, the presets or the controls, its channels are never taken. The pilot changes only (a) when the pilot offers the drone to a reader
  * (type 7) and that reader accepts within OFFER_MS (type 10): no gap, the new pilot already sends its channels, or
- * (b) when a reader takes it (type 8) after the pilot has said NOTHING for TAKEOVER_MS: nobody can grab a drone
- * whose pilot is alive. The failsafe in between is the pilot's own one, unchanged. */
+ * (b) when a reader takes it (type 8) after the pilot's station said NOTHING for TAKEOVER_MS, or is on the line but no
+ * channels of its were taken for TAKEOVER_IDLE times that, 30 s (audit 2026-12-31, M2: its status requests alone kept
+ * a drone nobody steered; the owner chose the longer time: a radio that comes back keeps its drone): nobody can grab a
+ * drone that is being steered. The failsafe in between is the pilot's own one, unchanged. */
 #define SLOT_MAX 8
 #define SLOT_ID 16
 #define SLOT_NAME 60
 #define TAKEOVER_MS 10000
 static int takeover_ms = TAKEOVER_MS; /* config takeover_ms= (tests; never below 1 s) */
+#define TAKEOVER_IDLE 3  /* on the line without channels: this many times takeover_ms (the station: TAKEOVER_IDLE_S) */
 #define OFFER_MS 15000
 #define READER_SEEN_MS 10000
-#define SLOT_TEXT_MAX (512 + 16 + 56)  /* + «uh_hold 600000», + «uh_armed», «uh_start» */
+#define SLOT_TEXT_MAX (512 + 16 + 56 + 10)  /* + «uh_hold 600000», + «uh_armed», «uh_start», + «uh_steer» */
+#define STEER_SAID_MAX 9999999 /* ms; more is said as this: the line stays short */
 /* A key of its own per start (direct tunnels, PR 3). A station whose config or key file says start=1 is «fresh»: every
  * start of the agent makes a number for itself (start_nonce, told to everybody as «uh_start» in the status answer) and
  * that station's packets are taken only with the key HMAC(its key, "uh-start" + the number): what was recorded in an
@@ -269,6 +274,9 @@ struct slot {
 };
 static struct slot slots[SLOT_MAX];
 static volatile int pilot = 0;
+static int64_t steer_ms = 0;       /* the pilot's last channels taken (dropped ones, with the controls off, do not count) */
+static int steered = 0;            /* this pilot has steered through this agent, or took the drone to do so (pilot_left) */
+static int64_t pilot_asked_ms = 0; /* the pilot's last question to the flight controller */
 static char keys_dir[128] = "/tmp/uhagent.keys";
 static int offer_to = -1;
 static int64_t offer_until = 0;
@@ -3705,7 +3713,7 @@ static void trk_pass(int sock) {
 
 /* Packet: "UH" version type(1 = channels, 2 = status, 3 = encoder request, 4 = MSP questions, 5 = video presets,
  * 6 = the zone's target with its own sequence, 7 = the pilot offers the drone to a reader (its id as text; none = the
- * offer taken back), 8 = a reader takes the drone (only after TAKEOVER_MS of the pilot's silence), 10 = a reader
+ * offer taken back), 8 = a reader takes the drone (only when pilot_left), 10 = a reader
  * accepts the drone offered to it (8 and 10 carry its own hold time, as values 11 and 13 of a status request; an older
  * station: no values), 11 = the controls to the agent the image started at boot). Every station tags with its own slot's key; only the pilot's 1, 3, 4, 5, 6 and
  * the settings in its status requests are taken.
@@ -3739,9 +3747,29 @@ static void pilot_to(int s, const char *why, const uint8_t *b, int count) {
     offer_to = -1;
     pilot_changes++;
     /* The new pilot was silent as a pilot until now: its silence counts from here (no takeover right after). */
-    slots[s].heard_ms = now_ms();
+    slots[s].heard_ms = steer_ms = pilot_asked_ms = now_ms();
+    steered = control || control_cap;
     /* The old pilot's paths are not this one's: the hellos (signed with the pilot's key) go only where it was heard. */
     roam_n = 0;
+}
+
+/* Another station may take the drone: the pilot's station is wholly silent for takeover_ms (its PC or its internet is
+ * gone), or it is on the line and no channels came from it for TAKEOVER_IDLE times that (a dead radio, «Вийти» in the
+ * air). A pilot that never steered through this agent may fly with a radio of its own (its receiver may say nothing of
+ * itself), or the agent steers nothing at all (the status-only one the image starts): there only the silence counts. */
+static int pilot_left(int64_t now) {
+    return !slots[pilot].used || now - slots[pilot].heard_ms >= takeover_ms ||
+           (steered && now - steer_ms >= (int64_t)takeover_ms * TAKEOVER_IDLE);
+}
+
+/* A reader's read-only questions are taken: the pilot, who asks them for everybody, fell silent or stopped steering (a
+ * reader must see the drone's state before it may take it, and until then). A pilot that steered and stopped may ask on
+ * for a part only, so its questions do not keep the reader's out: the arm state and the channels must not go stale in
+ * the 30 s. One that never steered here loses the drone by silence alone: while it asks, nobody else needs to. */
+static int pilot_quiet(int64_t now) {
+    int limit = takeover_ms / 3;
+    return !slots[pilot].used || now - slots[pilot].heard_ms >= limit ||
+           (now - steer_ms >= limit && (steered || now - pilot_asked_ms >= limit));
 }
 
 /* This start's own number: 16 random bytes; this early in a boot the pool may still be poor, so the clocks and the
@@ -3916,11 +3944,14 @@ static void keys_take(int64_t now) {
         snprintf(slots[s].name, sizeof slots[s].name, "%s", name);
         slots[s].heard_ms = now;
         slots[s].used = 1;
+        if (s == pilot) { steer_ms = pilot_asked_ms = now; steered = 0; }
     }
     closedir(d);
 }
 
 /* Lines after the /metrics ones (every station reads them): «uh_pilot <id> <ms since the pilot was heard> <name>»,
+ * «uh_steer <ms since the pilot's last channels were taken>» (what a takeover goes by; not said for a pilot that never
+ * steered through this agent: see pilot_left),
  * «uh_reader <id> <ms> <name>» for the readers heard lately, «uh_offer <id> <ms left>» while the pilot offers the
  * drone, «uh_changes <n>». */
 static size_t slot_text(char *out, size_t cap, int64_t now, int fresh) {
@@ -3933,6 +3964,11 @@ static size_t slot_text(char *out, size_t cap, int64_t now, int fresh) {
     n = snprintf(out + used, cap - used, "uh_pilot %s %lld %s\n", slots[pilot].used ? slots[pilot].id : "0",
                  (long long)(now - slots[pilot].heard_ms), slots[pilot].name[0] ? slots[pilot].name : "-");
     if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
+    if (slots[pilot].used && steered) {
+        int64_t steer = now - steer_ms;
+        n = snprintf(out + used, cap - used, "uh_steer %lld\n", (long long)(steer > STEER_SAID_MAX ? STEER_SAID_MAX : steer));
+        if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
+    }
     /* «uh_armed 1|0|u»: the flight controller's own word; «uh_start <this start's number>» only to a station that
      * said start=1 (see struct slot): any other one goes on with its key as it is. */
     n = snprintf(out + used, cap - used, "uh_armed %s\n", armed < 0 ? "u" : armed ? "1" : "0");
@@ -4156,7 +4192,8 @@ static int take_controls(char *text, int64_t now) {
     slots[0].last_seq = slots[0].ch_seq = zone_seq = 0;
     memset(slots[0].last_tag, 0, MAC_LEN);
     memset(slots[0].ch_tag, 0, MAC_LEN);
-    slots[0].heard_ms = now;
+    slots[0].heard_ms = steer_ms = pilot_asked_ms = now;
+    steered = 0;
     /* The stations tell an agent that may steer (never stopped in the air) from the status-only one the image started
      * by the config's name in the command line («uhagent.boot.conf»): this one is not status only any more. */
     char *mark = conf_arg ? strstr(conf_arg, ".boot.conf") : NULL;
@@ -4237,11 +4274,12 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         if (!is_pilot && me == offer_to && now < offer_until) pilot_to(me, "handover", b, count);
         return;
     }
-    if (b[3] == 8) {  /* a reader takes the drone: only when the pilot has been silent TAKEOVER_MS */
-        if (!is_pilot && (!slots[pilot].used || now - slots[pilot].heard_ms >= takeover_ms)) pilot_to(me, "takeover", b, count);
+    if (b[3] == 8) {  /* a reader takes the drone: only when pilot_left */
+        if (!is_pilot && pilot_left(now)) pilot_to(me, "takeover", b, count);
         return;
     }
-    if (!is_pilot && b[3] != 2) return;  /* a reader's channels, encoder requests, questions, presets: never taken */
+    /* A reader's channels, encoder requests, presets: never taken; its read-only questions: see pilot_quiet. */
+    if (!is_pilot && b[3] != 2 && !(b[3] == 4 && pilot_quiet(now))) return;
     if (b[3] == 9) return;
     if (b[3] == 3) {
         char path[ENC_PATH_MAX + 1] = "";
@@ -4270,6 +4308,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         return;
     }
     if (b[3] == 4) {
+        if (is_pilot) pilot_asked_ms = now;
         fc_ask(b + 9, count, now);
         return;
     }
@@ -4289,7 +4328,8 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
             uint16_t v = b[9 + 2 * i] | b[10 + 2 * i] << 8;
             ch[i] = v < 800 ? 800 : v > 2200 ? 2200 : v;
         }
-        last_frame_ms = now;
+        last_frame_ms = steer_ms = now;
+        if (control) steered = 1;
         failed_frame_ms = -1;
         hold_cap_ms = -1;
         frames++;
@@ -4996,7 +5036,7 @@ int main(int argc, char **argv) {
     if (fec_start() < 0) { perror("uhagent: fec"); return 3; }
     if (control) rc_open(now_ms());
     int64_t next = now_ms(), keys_next = 0;
-    slots[0].heard_ms = next;  /* the pilot's silence counts from the agent's start */
+    slots[0].heard_ms = steer_ms = pilot_asked_ms = next;  /* the pilot's silence counts from the agent's start */
     mkdir(keys_dir, 0700);
     struct stat conf_st;
     if (conf_arg && slots[0].id[0] && stat(conf_arg, &conf_st) == 0)

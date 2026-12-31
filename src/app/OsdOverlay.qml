@@ -752,7 +752,7 @@ Item {
      visible: root.landingPrediction.available === true  // else the line below says it once
      text: root.landingPrediction.confidenceText || ""
      color: root.landingPrediction.confidence === "good" ? root.good : root.warning
-     font.pixelSize: 10 * root.scaleFactor
+     font.pixelSize: 11 * root.scaleFactor
     }
    }
    PlainText {
@@ -803,9 +803,9 @@ Item {
      ctx.stroke()
      // North is always up on this little map.
      ctx.fillStyle = "rgba(255,255,255,0.7)"
-     ctx.font = (9 * root.scaleFactor) + "px sans-serif"
+     ctx.font = (11 * root.scaleFactor) + "px sans-serif"
      // Without a compass the rough estimate is relative to the nose: «Ніс» is up then.
-     ctx.fillText(prediction.frame === "body" ? "Ніс" : "Пн", 3 * root.scaleFactor, 10 * root.scaleFactor)
+     ctx.fillText(prediction.frame === "body" ? "Ніс" : "Пн", 3 * root.scaleFactor, 11 * root.scaleFactor)
     }
    }
    PlainText {
@@ -822,7 +822,7 @@ Item {
     visible: root.landingPrediction.available === true
     text: (root.landingPrediction.uncertaintyText || "") + " · " + (root.landingPrediction.timeText || "")
     color: root.muted
-    font.pixelSize: 10 * root.scaleFactor
+    font.pixelSize: 11 * root.scaleFactor
     Layout.fillWidth: true
    }
    PlainText {
@@ -830,7 +830,7 @@ Item {
     visible: root.landingPrediction.available === true
     text: root.landingPrediction.windText || ""
     color: root.muted
-    font.pixelSize: 10 * root.scaleFactor
+    font.pixelSize: 11 * root.scaleFactor
     Layout.fillWidth: true
    }
   }

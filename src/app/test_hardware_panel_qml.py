@@ -22,7 +22,7 @@ Bc = make('Bc', {'streaming': bool, 'active': bool, 'elapsedText': str, 'bitrate
 Agent = make('Agent', {'agentText': str, 'enabled': bool, 'state': 'QVariantMap', 'report': 'QVariantMap', 'stuckText': str,
                        'controlOff': 'QVariantMap'},
              {'numbersFor': ((str, 'QVariant'), 'QVariantMap', lambda self, d, v: {'uptimeText': '37 хв', 'cpu': 64})})
-Arm = make('Arm', {'reason': str, 'zone': str, 'checklist': 'QVariantList'})
+Arm = make('Arm', {'reason': str, 'zone': str, 'checklist': 'QVariantList', 'holdNote': str})
 stops = []
 reboots = []
 kept = []
@@ -36,7 +36,7 @@ put('flightTimeLeft', Left(state={'available': True, 'seconds': 540.0, 'text': '
 put('broadcastRuntime', Bc(streaming=True, active=True, elapsedText='18:04', bitrateText='2,5 Мбіт/с', destinationSet=True,
                            destinationMasked='youtube.com/live2/…', protocol='rtmp', options={'size': '720'}))
 put('cameraAgent', Agent(agentText='працює · відповідь 12 мс', enabled=False, state={}, report={}, stuckText='', controlOff={}))
-put('armBlock', Arm(reason='', zone='', checklist=[]))
+put('armBlock', Arm(reason='', zone='', checklist=[], holdNote=''))
 Guard = make('Guard', {'rebooting': bool}, {'rebootConfirmed': ((), None, lambda self: reboots.append(1))})
 put('cameraGuard', Guard(rebooting=False))
 props['extraWindows']._v.update(windows=[], sources=[]); props['extraWindows'].changed.emit()
@@ -174,7 +174,14 @@ emit('armBlock', reason='камера: готую камеру', checklist=[{'ke
 assert find('hardwareTopText').property('text') == 'Летіти не можна · камера: готую камеру'
 assert find('hardwareSummary').property('text').startswith('Станція готує камеру сама.')
 assert 'напряму' not in find('hardwareSummary').property('text'), 'nothing says how the radio is wired'
-emit('armBlock', reason='', checklist=[])
+# Steered through the station: it says «станція тримає ARM» only when it does.
+emit('cameraAgent', enabled=True)
+assert 'Станція тримає тумблер ARM' in find('hardwareSummary').property('text')
+emit('armBlock', holdNote='Станція його не втримає. Не вмикайте ARM.')
+assert find('hardwareSummary').property('text').endswith('Станція його не втримає. Не вмикайте ARM.')
+emit('cameraAgent', enabled=False)
+assert 'Керування йде не через станцію' in find('hardwareSummary').property('text')
+emit('armBlock', reason='', checklist=[], holdNote='')
 
 # The restart the station ordered (bench 2.1.44, bug 3): no «Летіти не можна», no advice to power-cycle the drone.
 def texts():

@@ -414,3 +414,30 @@ def test_a_recording_that_cannot_begin_never_stops_the_flight(tmp_path):
     box.record()
     assert box._log is not None and agent.tape is None
     box.setActive(False)
+
+
+def test_a_recording_that_stands_takes_no_time_from_the_journal(tmp_path, monkeypatch):
+    """The end of a flight has one time for all its writers: the recorder of the link shares the flight recorder's half."""
+
+    class Standing:
+        def stop(self):
+            time.sleep(0.3)
+
+        def start(self, _folder):
+            pass
+
+        def slow(self, _values):
+            pass
+
+        recorder = None
+
+    box = black_box(tmp_path, Standing())
+    box.setActive(True)
+    given = {}
+    stop, close = fl.flight_recorder.stop, box._log.close
+    monkeypatch.setattr(fl.flight_recorder, "stop", lambda timeout: given.update(recorder=timeout) or stop(timeout))
+    box._log.close = lambda ended, timeout: given.update(journal=timeout) or close(ended, timeout)
+    box.setActive(False)
+    whole = fl.flight_files.CLOSE_S
+    assert given["recorder"] <= whole / 2 - 0.25
+    assert whole / 2 - 0.25 <= given["journal"] <= whole - 0.25

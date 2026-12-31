@@ -12,6 +12,8 @@ Popup {
     // at anchors.margins 0 (the sheet's padding is the margin).
     property bool designed: false
     property int sheetWidth: theme.sideSheet
+    // The narrowest it shows everything at: two windows stand side by side only when each gets this (Main.qml).
+    property int needWidth: 420
     property color fill: designed ? Qt.rgba(theme.winBg.r, theme.winBg.g, theme.winBg.b, 0.97) : theme.glassDense
     readonly property int slot: { var o = w.sideSheets || []; var i = o.indexOf(sheet); return i < 0 ? 0 : o.length - 1 - i }
     readonly property int shown: Math.max(1, (w.sideSheets || []).length)

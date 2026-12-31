@@ -45,8 +45,12 @@ engine = QQmlApplicationEngine()
 here = os.environ['APP_DIR']
 engine.addImportPath(here)
 notice = fake(message={})
+agent = fake(idleNote='')
+black_box = fake(notice='')
 ctx = engine.rootContext()
 ctx.setContextProperty('controlNotice', notice)
+ctx.setContextProperty('cameraAgent', agent)
+ctx.setContextProperty('blackBox', black_box)
 for name, obj in (('starlinkDish', dish), ('flightAlerts', alerts), ('linkMonitor', monitor), ('linkDoctor', doctor), ('station', station)):
     ctx.setContextProperty(name, obj)
 engine.loadData(b'''
@@ -112,6 +116,18 @@ assert text.property('text') == 'Керування з пульта ввімкн
 if os.environ.get('CONTROL_SHOT'):
     window.grabWindow().save(os.environ['CONTROL_SHOT'])
 emit(notice, message={})
+assert text.property('text') == ''
+
+# This pilot does not steer and another station may take the drone (audit 2026-12-31, M2): amber while it is so.
+emit(agent, idleNote='Ви не керуєте дроном: інша станція може його забрати')
+assert text.property('text').startswith('Ви не керуєте дроном'), text.property('text')
+emit(agent, idleNote='')
+assert text.property('text') == ''
+
+# The disk does not take this flight's journal (audit 2026-12-31): said in flight, while it is so.
+emit(black_box, notice='Журнал польоту не записується')
+assert text.property('text') == 'Журнал польоту не записується', text.property('text')
+emit(black_box, notice='')
 assert text.property('text') == ''
 
 # One warning: amber.

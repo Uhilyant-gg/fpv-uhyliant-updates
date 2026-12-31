@@ -7,7 +7,7 @@ from PySide6.QtCore import QCoreApplication, QObject, Property, Qt, QTimer, Sign
 
 import fc_failsafe
 from armed_changes import ArmedChanges
-from fc_switches import msp_switches, parse_mode_ranges
+from fc_switches import msp_arm_named, msp_switches, parse_mode_ranges
 from ground_height import GroundHeight
 from osd_displayport import MSP_DISPLAYPORT, MSP_OSD_CANVAS, DisplayPortScreen
 
@@ -239,6 +239,9 @@ class MspRuntime(QObject):
             self._poll_index = self._first_asked = 0
             if not same_controller:
                 self.armed_changes.forget()
+                for field in ('armed', 'rcChannels'):  # the last drone's «disarmed» says nothing of this one
+                    self._values.pop(field, None)
+                    self._updated.pop(field, None)
                 self._mode_ranges, self._ranges_raw, self._no_ranges = None, None, False
                 self._baro = self._own_height = False
                 self._ground = GroundHeight()
@@ -281,6 +284,7 @@ class MspRuntime(QObject):
         data.update(self._config)
         if self._mode_ranges is not None:
             data['fcSwitches'] = msp_switches(self._mode_ranges, self._fc_variant)
+            data['fcArmNamed'] = msp_arm_named(self._ranges_raw, self._fc_variant)
         data['fcSwitchesKnown'] = self._mode_ranges is not None or self._no_ranges
         data['fcFailsafe'] = self._failsafe()
         data.update(

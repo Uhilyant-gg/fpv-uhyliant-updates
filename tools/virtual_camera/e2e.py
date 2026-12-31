@@ -2079,6 +2079,23 @@ def run_ours_handover(t, host, devices, connections, agent, fc, telemetry, shell
         devices, connections, shell_for, fc, Actions(), telemetry, run_async=False, vault=Vault()
     )
     other._station_name = "ПК Б"
+    # The drone's data as a station has them: its own MAVLink reader over what the flight controller sends through the
+    # agent. «Disarmed» alone, as the rest of this run has it, is no station's telemetry: such a drone is refused.
+    import mavlink_runtime
+    from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+    reader = mavlink_runtime.MavlinkWorker("udpin:127.0.0.1:0", 115200)
+    parser = mavlink.MAVLink(None)
+    parser.robust_parsing = True
+    fc_bytes = bytearray()
+    known = telemetry.telemetry
+
+    def read_fc():
+        for message in parser.parse_buffer(bytes(fc_bytes)) or []:
+            reader._handle(message)
+        fc_bytes.clear()
+        telemetry.telemetry = dict(reader._snapshot(), provider="MAVLink")
+
     agent._station_name = agent._station_name or "ПК А"
 
     def tick(*stations, frames=True):
@@ -2089,7 +2106,19 @@ def run_ours_handover(t, host, devices, connections, agent, fc, telemetry, shell
         time.sleep(0.06)
         for st in stations:
             st._read_answers()
+        read_fc()
 
+    agent.fc_start(fc_bytes.extend)
+    t.check(
+        "станція читає з польотника «мотори вимкнені» і його канали",
+        t.wait(
+            lambda: tick(agent)
+            or (telemetry.telemetry.get("armed") is False and bool(telemetry.telemetry.get("rcChannels"))),
+            10,
+            0.1,
+        ),
+        telemetry.telemetry,
+    )
     other._ensure()
     t.check(
         "друга станція поставила свій ключ і читає стан (керує перша)",
@@ -2152,6 +2181,8 @@ def run_ours_handover(t, host, devices, connections, agent, fc, telemetry, shell
     with shell_for(host) as session:
         _, after = session.run(f"cat {camera_agent.PID_FILE}")
     t.check("той самий агент увесь час", pid.strip() and pid.strip() == after.strip(), (pid, after))
+    agent.fc_stop()
+    telemetry.telemetry = known
     stranger_station(t, agent, shell_for, after)
     other._ensure_timer.stop()
     other._stop_sending()

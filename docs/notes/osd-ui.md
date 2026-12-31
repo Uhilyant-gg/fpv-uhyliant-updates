@@ -2,6 +2,11 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- SMALL DISPLAY = SMALLER SCALE BY ITSELF (owner 2026-12-31, «Помітно, на 17 %»; `screen_fit.py`, no setting). Less free room than
+  1536×800 points = the scale goes down until there is that much, but a point stays ≥0.20 mm by the display's real size (EDID,
+  `GetDpiForMonitor` raw; unknown or senseless = Windows' scale). «The window fits 1024×640» is stronger. 14″ 1920×1080 150 % →
+  1.25; 1080p 100 % and 15.6″ 125 % unchanged; never under 1. Recording and broadcast are grabbed in display pixels: same size.
+  NOT looked at on PC 2: its real dpi decides 1.25. Text that says something: 11–12 points, not 8–10.
 - ITEMS MOVED BY A «parent: <id>» BINDING LIE IN THE REVERSE ORDER (bench 2.1.53, F11). The target's zoom window was all black since
   #929: its black rectangle lay on top. Now real children of `recorded`. The map had the same: the trail over the drone's arrow,
   the weather over home and the points; each item has its own `z` now. Several such items in one place: always a `z`. Only a test of
@@ -332,3 +337,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   screen opens, so «Камера 2 · USB» is not restored with the session but later. Every window's last place is now kept
   per stream on each change (extra-windows.json «closed») and a late or reconnected window comes back from it (with
   zoom and full screen). Not run in the real app window.
+- SMALL SCREEN, what was cut or covered (audit 2026-12-31): two side windows only where each gets its `needWidth` (else the newer
+  one); Starlink is one column under 1400 points; a long side window shows its scroll bar while something is below. LEFT: long camera
+  names are still cut on the home cards (F7): the compact 370 px card is the owner's (2026-12-16, a test holds it). LEFT: a new window still opens in the top right corner over the OSD
+  satellites (owner's corner, 2026-12-10).

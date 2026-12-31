@@ -288,7 +288,7 @@ for width, narrow in ((911, True), (1366, False), (911, True), (1920, False)):
     assert below is narrow, (width, line.mapToItem(bar, QPointF(0, 0)).y())
     assert bar.property('implicitHeight') == (76 if narrow else 50), bar.property('implicitHeight')
 # At a fixed width near the limit the height stays, whatever the row's items do.
-for width, height in ((1099, 76), (1101, 50)):
+for width, height in ((1365, 76), (1367, 50)):
     win.resize(width, 100); bar.setProperty('width', width)
     seen = set()
     for _text, _seen_fc, _lost in (('', True, False), ('Дуже довге попередження ' * 8, False, True), ('коротко', True, False)):
@@ -301,6 +301,18 @@ for width, height in ((1099, 76), (1101, 50)):
             seen.add((bar.property('implicitHeight'), round(part('messageSlot').property('width'))))
     assert {h for h, _ in seen} == {height}, (width, seen)
     print('SLOT', width, sorted({w for _, w in seen}))
+# The longest alarms are read whole on every window (audit of small screens 2026-12-31: cut between 1100 and 1350).
+said = part('messageLineText')
+for width in (1024, 1100, 1180, 1241, 1280, 1365, 1366, 1440, 1536):
+    win.resize(width, 100); bar.setProperty('width', width)
+    for text in ('ФЕЙЛСЕЙВ: дрон без керування, повертається додому',
+                 'Пульт не відповідає 12 с · станція тримає останні команди, далі фейлсейв дрона'):
+        emit(alerts, active=True, level='critical', text=text, alerts=[{'code': 'x', 'level': 'critical', 'text': text}])
+        linked._v['state'] = dict(linked._v['state'], message={'level': 'bad', 'text': text, 'detail': ''})
+        settle()
+        assert said.property('text') == text, (width, said.property('text'))
+        assert not said.property('truncated'), (width, text)
+        assert said.property('height') <= part('messageLine').property('height') + 0.5, (width, said.property('height'))
 # Another station watches (owner 2026-12-25): the eye takes the message's room, no icon moves, all stay on the bar.
 def widths_with_eye():
     out = []
@@ -347,12 +359,21 @@ emit(monitor, cameraRestarting=False); bar.setProperty('linkLost', False); wait(
 assert not silent(), 'still starting after the restart'
 wait(5.0)
 assert silent(), 'a camera 2 that really stays silent is still told'
+# «Як у камері» is read whole beside camera 2's number and a two-digit bitrate (small screens audit F8: «Як у кам…»).
+second(25)
+for width in (1440, 1536, 1920):
+    win.resize(width, 100); bar.setProperty('width', width); settle()
+    name, rate = part('flightBarStreamPreset1'), part('flightBarStreamKbps1')
+    name.setProperty('text', 'Як у камері'); rate.setProperty('text', '12,3 Мбіт/с'); settle()
+    assert not name.property('truncated'), (width, name.property('width'), name.property('implicitWidth'))
 print('ok')
 """
 
 
 def run(script, cwd=HERE):
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", PYTHONIOENCODING="utf-8")
+    if sys.platform == "win32":
+        env.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")  # else no text has any width there, and none is ever cut
     return subprocess.run(
         [sys.executable, "-"],
         input=script,

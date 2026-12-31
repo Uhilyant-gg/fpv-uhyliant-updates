@@ -977,6 +977,36 @@ class CloudGroup(QObject):
 
         self._background(job, lambda left: done(groups if isinstance(left, cloud_api.CloudError) else left))
 
+    def unfinished(self, done):
+        """The account's groups whose server has not reached the group's present generation, or is another PC of this
+        account: what the cloud's answer to «Вийти на всіх інших ПК» names, read here because that answer was lost.
+        done([{id, name, gen, mine, here}] or None with no answer, whether some group did not let itself be read) on the
+        screen's thread."""
+        session = self._session()
+        if session is None:
+            done(None, False)
+            return
+
+        def job():
+            found, unread = [], False
+            node = (self.this_station() if self.this_station else {}).get('node') or ''
+            for row in self._client.mine(session):
+                try:
+                    group = self._client.read(session, row['id'])[1] or {}
+                except cloud_api.CloudError as error:
+                    if error.code == 'offline':
+                        raise
+                    unread = unread or error.code != 'not found'
+                    continue
+                hub, gen = group.get('hub') or {}, int(group.get('passwordGen') or 0)
+                mine = bool(hub.get('node')) and hub.get('account') == group.get('me')
+                here = bool(node) and hub.get('node') == node
+                if hub.get('node') and (int(hub.get('applied') or 1) < gen or (mine and not here)):  # 1: nobody left
+                    found.append({'id': row['id'], 'name': group.get('name'), 'gen': gen, 'mine': mine, 'here': here})
+            return found, unread
+
+        self._background(job, lambda out: done(None, False) if isinstance(out, cloud_api.CloudError) else done(*out))
+
     def look_at(self, gid):
         """The question about leaving a group is opened: whose it is now, also of a server this station is not on."""
         if gid == self._gid:

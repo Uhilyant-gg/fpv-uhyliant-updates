@@ -26,7 +26,7 @@ mainMenuToggle menu-whatsnew menu-flights menu-station menu-instructions menu-ho
 homeServers homeThemeToggle homeOfflineToggle homeArchive windowScreen windowMaximize cameraSettings
 flightBarHardware flightBarLink flightBarLinkOpen flightBarChartsOpen flightBarStarlinkStatus flightBarHotkeys
 flightBarHide flightBarScreen sideMap sideOsd flightMapFollow flightMapCourseUp flightMapShowHome flightMapMarks
-flightBarLeave setupOsd osdMoveUndo wizardLater archiveClose archiveRowToggle cameraSettingsClose hubTab-x hubClose
+flightBarLeave setupOsd osdMoveUndo cameraFly wizardLater archiveClose archiveRowToggle cameraSettingsClose hubTab-x hubClose
 osdArrangeOnScreen osd-style-x closeController controllerChannelsToggle controllerAllChannels flightLogClose
 recordingClose instructionsGuide_x whatsNewClose hotkeysClose osdClose closeHardware hardwareCamera hardwareFcRow
 hardwareBroadcast hardwareRebootCancel closeConnection chainLink_x connectionMoreCharts connectionStreamCharts
@@ -36,7 +36,7 @@ flightSummaryClose quitCancel leaveFlightStay
 
 # Never, in any window. «x*» = every name of the station that begins so; each line must find at least one.
 REFUSED = """
-cameraFly homeUpdateRestart whatsNewUpdate whatsNewRestart updateAction flash* devicesFlash foundAdd foundCameraAdd
+homeUpdateRestart whatsNewUpdate whatsNewRestart updateAction flash* devicesFlash foundAdd foundCameraAdd
 devicesManual cameraAdd* cameraUpdate cameraReboot* cameraRestoreStock* cameraArchive* cameraOfflineArchive
 cameraSecondForget cameraAgentRestart archiveDelete* archiveRestore* archiveBulkYes archiveCloseAccess
 hardwareCameraReboot hardwareRebootYes hardwareGpsIgnore hardwareBroadcastStop configureController controllerForget
@@ -94,9 +94,12 @@ def test_no_name_that_says_it_acts_is_on_the_list():
     assert {name for name in NAMES if anywhere(name) and DOES.search(name)} == ONLY_VIEWS
 
 
-def test_leaving_is_allowed_only_without_a_drone():
-    assert rules.may_press(rules.SETUP, "flightBarLeave")
-    assert not rules.may_press(rules.FLIGHT, "flightBarLeave")
+def test_a_flight_is_opened_and_left_by_its_two_buttons_only():
+    assert [w for w in rules.PRESS if rules.may_press(w, "cameraFly")] == [rules.HOME]
+    assert [w for w in rules.PRESS if rules.may_press(w, "flightBarLeave")] == [rules.FLIGHT, rules.SETUP]
+    # The question «leave with motors that may run?» and the summary's «connect again» stay a person's.
+    assert rules.PRESS["leaveFlightConfirm"] == ("leaveFlightStay",)
+    assert rules.PRESS["flightSummaryPopup"] == ("flightSummaryClose",)
 
 
 def test_the_place_counts_and_not_only_the_name():
