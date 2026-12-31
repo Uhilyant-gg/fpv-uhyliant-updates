@@ -498,6 +498,9 @@ SEQ_MAX = 0xFFFFFFFF - 1_000_000  # a resumed count never wraps (the agent compa
 OFFER_S = 15.0
 OFFER_RESEND_S = 5.0  # a cancelled offer is sent again for this long while the agent still shows it
 TAKEOVER_S = 10.0
+READER_ASK_S = (
+    3.5  # the pilot silent this long: a reader asks the flight controller itself (the agent: TAKEOVER_MS / 3)
+)
 ACCEPT_WAIT_S = 3.0  # accepted / taken but the agent still names another pilot after this: given up
 _PILOT_LINE = re.compile(r"^uh_pilot ([0-9a-f]{1,16}) (-?\d+) (\S+)$", re.M)
 _READER_LINE = re.compile(r"^uh_reader ([0-9a-f]{1,16}) (-?\d+) (\S+)$", re.M)

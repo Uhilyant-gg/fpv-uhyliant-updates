@@ -217,7 +217,9 @@ static int have_key = 0;
  * the others come as files in keys_dir (root only: a group station writes its key there over its own SSH login, the
  * same login every group station has = the group membership). A reader's packets are tagged with its own key; it gets
  * the status and, when it asks, the flight controller's data (the same pieces the pilot gets, tagged with its own
- * key; its MSP questions are not taken: it hears the answers to the pilot's), nothing it sends changes the spares, the
+ * key; its MSP questions are not taken while the pilot is there, it hears the answers to the pilot's; once the pilot
+ * has said nothing for a third of TAKEOVER_MS nobody else asks, so they are taken: read-only as the pilot's, and
+ * without them the arm state and the channels are gone before the drone may be taken), nothing it sends changes the spares, the
  * presets or the controls, its channels are never taken. The pilot changes only (a) when the pilot offers the drone to a reader
  * (type 7) and that reader accepts within OFFER_MS (type 10): no gap, the new pilot already sends its channels, or
  * (b) when a reader takes it (type 8) after the pilot has said NOTHING for TAKEOVER_MS: nobody can grab a drone
@@ -4241,7 +4243,10 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         if (!is_pilot && (!slots[pilot].used || now - slots[pilot].heard_ms >= takeover_ms)) pilot_to(me, "takeover", b, count);
         return;
     }
-    if (!is_pilot && b[3] != 2) return;  /* a reader's channels, encoder requests, questions, presets: never taken */
+    /* A reader's channels, encoder requests, presets: never taken; its read-only questions: only when the pilot, who
+     * asks them for everybody, fell silent (a reader must see the drone's state before it may take it). */
+    int pilot_quiet = !slots[pilot].used || now - slots[pilot].heard_ms >= takeover_ms / 3;
+    if (!is_pilot && b[3] != 2 && !(b[3] == 4 && pilot_quiet)) return;
     if (b[3] == 9) return;
     if (b[3] == 3) {
         char path[ENC_PATH_MAX + 1] = "";
