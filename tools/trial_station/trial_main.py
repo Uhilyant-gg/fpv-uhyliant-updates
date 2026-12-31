@@ -6,6 +6,7 @@ and has nothing of this folder inside (tools/check_no_test_mode.py looks into th
     python tools/trial_station/trial_main.py
 """
 
+import hashlib
 import os
 import re
 import sys
@@ -59,6 +60,45 @@ def with_test_mode(schedule_start):
     return started
 
 
+class OwnKeys:
+    """Windows' store as the camera's agent sees it here: the same store, every name with this trial's own mark in it."""
+
+    def __init__(self, vault, mark):
+        self._vault, self._mark = vault, mark
+
+    def _own(self, key):
+        kind, _, name = key.partition("/")
+        return f"{kind}/{self._mark}/{name}"
+
+    def get(self, key):
+        return self._vault.get(self._own(key))
+
+    def put(self, key, value):
+        self._vault.put(self._own(key), value)
+
+    def delete(self, key):
+        self._vault.delete(self._own(key))
+
+
+def another_station(make, folder):
+    """The camera knows a station by a secret in Windows' store, one for the whole Windows user: a trial with the same one
+    WAS the installed station to it and could take the session, and with it the controls, from the station that flies
+    (found by the review of #1066, owner's yes 2026-12-31). So the agent's secrets are the trial's own, others for
+    another data folder, and it says it is the trial wherever it is named. The cameras' passwords and the station's SSH
+    keys stay shared: without them it could not log in to a camera at all."""
+    place = os.path.normcase(os.path.abspath(folder))
+    mark = "trial-" + hashlib.sha256(place.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+    def made(*args, vault=None, **more):
+        agent = make(*args, vault=OwnKeys(vault, mark) if vault is not None else None, **more)
+        agent._station_name = (
+            agent._station_name[:30] + "-trial"
+        )  # short and Latin: the camera keeps 60 bytes of a name
+        return agent
+
+    return made
+
+
 def own_settings():
     """What is switched here never reaches the station installed on this computer: its settings are in Windows' registry
     and in Windows' own folder, and a data folder of the trial's own moves neither. Nor does a second start of one
@@ -73,6 +113,9 @@ def own_settings():
     name = single_instance.server_name()
     single_instance.server_name = lambda: name + "-trial"
     window_memory.restore = beside_the_owner(window_memory.restore)
+    import camera_agent
+
+    camera_agent.CameraAgent = another_station(camera_agent.CameraAgent, os.environ.get("LOCALAPPDATA", Path.home()))
 
 
 def beside_the_owner(restore):
