@@ -448,13 +448,14 @@ def _pieces(sock, key, size):
 
 def test_a_reader_gets_the_flight_controllers_data_too(tmp_path, agent_binary):
     """Owner 2026-12-11: a station that only reads sees the flight (battery, height, …): the agent sends the same
-    pieces to it, tagged with its own key; its MSP questions are not taken (it hears the answers to the pilot's)."""
+    pieces to it, tagged with its own key; its MSP questions are not taken (it hears the answers to the pilot's) until
+    the pilot falls silent (2026-12-31: with nobody asking, the drone's state was gone before it could be taken)."""
     import termios
 
-    from test_camera_agent import open_pty, read_all
+    from test_camera_agent import fc_ask_raw, open_pty, read_all
 
     master, _slave, path = open_pty(termios.B115200)
-    agent = Real(tmp_path, agent_binary)
+    agent = Real(tmp_path, agent_binary, takeover_ms=6000)  # a silent pilot: 2 s
     try:
         conf = (tmp_path / "conf").read_text(encoding="utf-8")
         assert f"port={tmp_path / 'uart'}" in conf and "control=1" in conf
@@ -476,7 +477,8 @@ def test_a_reader_gets_the_flight_controllers_data_too(tmp_path, agent_binary):
         os.write(master, blob)
         got, _ = _pieces(reader, READER_KEY, len(blob))
         assert b"".join(got[k] for k in sorted(got)) == blob, "every byte, in order, with the reader's key"
-        # The reader's MSP questions are never written to the flight controller.
+        # The reader's MSP questions are not written to the flight controller while the pilot is there.
+        agent.status(PILOT_KEY)
         reader.sendto(ca.build_msp_ask(agent.next(READER_KEY), [110], READER_KEY), agent.addr)
         assert read_all(master) == b""
         # The pilot asks too: both get the same pieces, each with its own key.
@@ -491,6 +493,23 @@ def test_a_reader_gets_the_flight_controllers_data_too(tmp_path, agent_binary):
         agent.sock.sendto(ca.build_msp_ask(agent.next(PILOT_KEY), [110], PILOT_KEY), agent.addr)
         select.select([master], [], [], ANSWER_S)  # the question may be late; what comes is read whole below
         assert read_all(master) == b"$M<\x00\x6e\x6e"
+        # The pilot silent for a third of the take-over time: the reader's read-only questions are taken, nothing else.
+        time.sleep(2.3)
+        reader.sendto(ca.build_status_request(agent.next(READER_KEY), 0, READER_KEY, fc_data=True), agent.addr)
+        before = ca.parse_status(reader.recv(4096), READER_KEY)
+        assert before["slots"]["pilot"]["silentMs"] >= 2000
+        reader.sendto(ca.build_msp_ask(agent.next(READER_KEY), [101], READER_KEY), agent.addr)
+        select.select([master], [], [], ANSWER_S)
+        assert read_all(master) == b"$M<\x00\x65\x65"
+        reader.sendto(fc_ask_raw(agent.next(READER_KEY), [200], READER_KEY), agent.addr)
+        reader.sendto(ca.build_frame(agent.next(READER_KEY), [1500] * 8, READER_KEY), agent.addr)
+        assert read_all(master) == b"", "no write command, no channels"
+        reader.sendto(ca.build_status_request(agent.next(READER_KEY), 0, READER_KEY, fc_data=True), agent.addr)
+        after = ca.parse_status(reader.recv(4096), READER_KEY)
+        assert after["frames"] == before["frames"] and after["slots"]["pilot"]["id"] == PILOT_ID
+        agent.status(PILOT_KEY)  # the pilot is back: it asks for everybody again
+        reader.sendto(ca.build_msp_ask(agent.next(READER_KEY), [101], READER_KEY), agent.addr)
+        assert read_all(master) == b""
     finally:
         agent.close()
         os.close(master)
@@ -681,7 +700,7 @@ def station(tmp_path, world, name, secret, fill):
         lambda h: shell,
         Fc("MSP"),
         actions,
-        Obj(telemetry={"armed": False}),
+        Obj(telemetry={"armed": False, "fcSwitches": ARM5}),
         settings_path=tmp_path / name / "agent.json",
         binary=exe,
         run_async=False,
@@ -997,15 +1016,71 @@ def test_an_old_disarmed_is_not_the_ground(tmp_path):
         "fcSwitches": ARM5 + [MODE6],
         "provider": "MSP",
         "armedAt": 100.0,
-        "rcChannelsAt": 100.5,
+        "rcChannelsAt": 99.9,
     }
     b._actions.channels = [1500, 1500, 988, 1500, 988, 988]
     b._telemetry.telemetry = telemetry
+    assert b._ready_to_steer() == ""
+    b._telemetry.telemetry = {**telemetry, "rcChannelsAt": 100.5}
     assert b._ready_to_steer() == ""
     b._telemetry.telemetry = {**telemetry, "rcChannelsAt": 102.0}
     assert "ARM" in b._ready_to_steer()
     b._actions.channels = [1500, 1500, 1400, 1500, 1900, 988]
     assert "ANGLE" in b._ready_to_steer()
+
+
+def test_a_drone_that_may_have_armed_this_moment_is_not_the_ground(tmp_path):
+    """The pilot arms while the offer waits: the channels say it before the arm state does. A Betaflight that keeps the
+    lost pilot's ARM switch is told apart by its next «disarmed»."""
+    world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    a.offerTo(ca.owner_of(b"b" * 32))
+    b._actions.channels = [1500, 1500, 988, 1500, 988, 988]
+
+    def look(arm, said, read):
+        b._telemetry.telemetry = {
+            "armed": False,
+            "rcChannels": [1500, 1500, 1500, 1000, arm, 1500],
+            "fcSwitches": ARM5 + [MODE6],
+            "provider": "MSP",
+            "armedAt": said,
+            "rcChannelsAt": read,
+        }
+        b._ask_status()
+        b._read_answers()
+        return b.handoverHint
+
+    assert look(1000, 100.0, 100.2) == ""
+    assert "Зачекайте" in look(1900, 100.0, 100.4)
+    b.acceptOffer()
+    b._read_answers()
+    assert b.controlRole == "reader" and "Зачекайте" in b.message
+    assert look(1900, 100.5, 100.4) == "", "«disarmed» after it: a switch held since a lost link"
+    assert look(1900, 101.0, 101.2) == "", "and it stays so with every newer read-back"
+    assert look(1000, 101.0, 101.4) == "" and look(1900, 101.0, 101.6) != "", "switched on anew: looked at anew"
+
+
+def test_a_reader_asks_the_flight_controller_itself_once_the_pilot_is_silent(tmp_path):
+    """Nobody else asks a Betaflight / INAV then: with no arm state and no channels nobody could ever take the drone."""
+    world, (_a, _sa, link_a), (b, _sb, link_b) = pilot_and_reader(tmp_path)
+    b.fc_start(lambda data: None)
+
+    def asked():
+        b._ask_status()
+        b._read_answers()
+        before = len(link_b.sent)
+        done = (b.fc_ask(101), b.fc_ask_params([0]))
+        return done, [d[3] for d in link_b.sent[before:]]
+
+    world.cut[id(link_a)] = True
+    world.now += 2
+    assert asked() == ((False, False), []), "the pilot asks for everybody"
+    world.now += 2
+    assert asked() == ((True, True), [4, 4]) and not b.canTakeOver, "well before the 10 s"
+    assert not b.fc_ask(200), "never a write"
+    world.cut[id(link_a)] = False
+    _a._ask_status()
+    assert asked() == ((False, False), []), "the pilot is back"
+    b.fc_stop()
 
 
 def test_take_is_refused_with_the_arm_switch_off_but_not_for_the_failsafe_throttle(tmp_path):

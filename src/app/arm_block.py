@@ -18,6 +18,7 @@ back and stable. Like every other reason it only holds the switch of a drone KNO
 from __future__ import annotations
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from fc_switches import ARDU_ARM_US
 from number_utils import number_or_none as _number
 from preflight_check import problems as _preflight_problems
 
@@ -382,6 +383,28 @@ def _switches_apart(mine, flying, targets) -> str:
     return "; ".join(apart[:NAMED_AT_ONCE]) + more
 
 
+def _unnamed_arm(mine, flying, switches, whole, take) -> str:
+    """On the known ground, the controller's switches not all named: an AUX of this radio that may be the ARM switch
+    stands otherwise than the drone's ("" = none). A part of a list is always ArduPilot's (its options come one by one),
+    where a switch below ARDU_ARM_US arms nothing: only the raised ones count."""
+    named = {int(s.get("channel", -1)) for s in switches or [] if isinstance(s, dict)}
+    aux = [ch for ch in range(4, len(mine)) if ch not in named]
+    if switches is not None:
+        aux = [ch for ch in aux if mine[ch] >= ARDU_ARM_US[0]]
+    if flying is None:
+        return aux and "Немає даних польотника про канали дрона. Зачекайте даних." or ""
+    apart = _switches_apart(mine, flying, [(ch, "AUX") for ch in aux])
+    if not apart:
+        return ""
+    if whole:
+        return f"Дрон не каже, який тумблер вмикає мотори (ARM). Поставте тумблери, як у дрона: {apart}."
+    again = "" if take else " Не встигли — хай пілот передасть дрон ще раз."
+    return (
+        f"Станція ще читає з дрона, який тумблер вмикає мотори (ARM): зачекайте.{again} "
+        f"Або поставте тумблери, як у дрона: {apart}."
+    )
+
+
 def handover_why(mine, flying, switches, armed, take=False, throttle=THROTTLE, drone_throttle=None, whole=True) -> str:
     """Why this station's radio must not take the drone now ("" = it may). Audit 2.1.26 A1: the new pilot's ARM switch,
     flight-mode switches and throttle must be where the drone flies on, else the first frame disarms it in the air (ARM
@@ -391,8 +414,8 @@ def handover_why(mine, flying, switches, armed, take=False, throttle=THROTTLE, d
     the throttle is not compared. On a drone KNOWN disarmed only the ARM switch counts, and it must be off: a flight mode
     does nothing while the motors are off, and with no pilot's radio the read-back is nobody's switch but the
     controller's own value (Betaflight / INAV: 1500 on every AUX, ArduPilot: 0), which a two-position switch never meets
-    (two PCs, 2026-12-31). ``whole``: the controller named all its switches (fcSwitchesKnown); while it did not and no
-    ARM switch is among them, any AUX may be ARM and they are compared on the ground too. ``throttle`` /
+    (two PCs, 2026-12-31). ``whole``: the controller named all its switches (fcSwitchesKnown); until then, or when it
+    never names them, any AUX not named may be ARM: _unnamed_arm. ``throttle`` /
     ``drone_throttle``: the throttle's channel on this radio and in the controller's read-back (drone_throttle())."""
     drone_throttle = throttle if drone_throttle is None else drone_throttle
     mine = [float(v) for v in list(mine or [])]
@@ -422,17 +445,9 @@ def handover_why(mine, flying, switches, armed, take=False, throttle=THROTTLE, d
                 f"Тумблер ARM (канал {ch + 1}) на вашому пульті вимкнено, а мотори увімкнені: увімкніть ARM, інакше дрон "
                 "вимкне мотори в повітрі."
             )
-    if flying is None:
-        return ""  # on the known ground with no read-back: the ARM check above is all there is
-    aux = [(ch, "AUX") for ch in range(4, min(len(mine), len(flying)))]
     if not maybe_flying:
-        if arm_switches(switches) or (switches is not None and whole):
-            return ""
-        apart = _switches_apart(mine, flying, aux)
-        return apart and (
-            "Ще не відомо, який тумблер вмикає мотори (ARM): зачекайте до хвилини, станція прочитає це з дрона. "
-            f"Або поставте тумблери, як у дрона: {apart}."
-        )
+        return "" if switches is not None and whole else _unnamed_arm(mine, flying, switches, whole, take)
+    aux = [(ch, "AUX") for ch in range(4, min(len(mine), len(flying)))]
     if arms or switches:
         modes = [
             (int(s.get("channel", -1)), str(s.get("name") or "режим"))

@@ -184,7 +184,8 @@ def test_handover_compares_the_new_radio_with_the_drone():
     ground = [1500, 1500, 1000, 1500, 1000]
     assert ab.handover_why(ground[:4] + [2000], None, ARM5, False).startswith("Тумблер ARM"), "would arm on the ground"
     assert ab.handover_why(ground, None, ARM5, False) == ""
-    assert ab.handover_why(ground, None, None, False) == "", "the ground, nothing to compare: as before"
+    for up in (988, 2012):
+        assert "Зачекайте" in ab.handover_why(ground[:4] + [up], None, None, False), "ARM not known, nothing read: wait"
     aux = flying[:6] + [1900] + flying[7:]
     assert "AUX" in ab.handover_why(aux, flying, None, True), "switches unknown: every AUX compared"
 
@@ -239,7 +240,19 @@ def test_on_the_ground_an_arm_switch_not_known_yet_is_not_guessed():
         assert "ARM" in why and "канал 5" in why, (switches, whole)
         assert ab.handover_why(flying, flying, switches, False, whole=whole) == ""
     assert ab.handover_why(mine, flying, part, False, whole=True) == "", "all switches named, none of them arms"
-    assert ab.handover_why(mine[:4] + [988, 2012, 988, 2012], flying, ARM5, False, whole=False) == "", "ARM is known"
+    late = ab.handover_why(mine, flying, None, False, whole=False)
+    assert "ще раз" in late and "ще раз" not in ab.handover_why(mine, flying, None, False, take=True, whole=False)
+    never = ab.handover_why(mine, flying, None, False, whole=True)
+    assert "не каже" in never and "зачекайте" not in never.lower(), "a controller that never names them: no waiting"
+
+
+def test_a_part_of_ardupilots_list_may_miss_a_second_arm_switch():
+    """Its options come one by one: an ARM switch is named, another AUX may be one too. A low switch arms nothing there."""
+    for flying in ([0] * 8, None):
+        low = [1500, 1500, 988, 1500, 988, 988, 988, 988]
+        assert ab.handover_why(low, flying, ARM5, False, whole=False) == ""
+        assert ab.handover_why(low[:7] + [2012], flying, ARM5, False, whole=False) != ""
+        assert ab.handover_why(low[:7] + [2012], flying, ARM5, False, whole=True) == "", "all named: only ARM counts"
 
 
 def test_the_readiness_list_warns_when_ardupilot_arms_by_the_rudder_stick():
