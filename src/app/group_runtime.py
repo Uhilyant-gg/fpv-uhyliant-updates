@@ -20,7 +20,7 @@ import gui_offload
 import job_faults
 import cloud_groups
 from group_client import WireGuardJoin, http_json, no_wireguard_text
-from group_server import MIN_PASSWORD, PORT, WIREGUARD, GroupServerState, start_http, wg_node
+from group_server import FLIGHT_HOLD, MIN_PASSWORD, PORT, WIREGUARD, GroupServerState, start_http, wg_node
 from group_sync import ASK, GONE, MINE, GroupSync, RemovedCameras
 from plain_names import plain_texts
 from qml_safe import plain
@@ -28,9 +28,11 @@ from settings_sync import GROUP, PERSONAL, FileSet
 
 WG_TIMEOUT_S = 45  # the hub applies a key through its SYSTEM task (up to ~30 s)
 WG_PING_EVERY_MS = 15000  # a WireGuard group: is the hub (the group server) answering?
-# This station has just started: who flies is not kept over a restart, the members' stations say it again every 5 s
-# (_sync_timer). Until then nobody knows, and «nobody flies» is not said.
-FLIGHTS_HEARD_S = 20
+# This station has just started: the members' stations say who flies every 5 s (_sync_timer), on a bad link later. As
+# long as a flight holds (FLIGHT_HOLD), «nobody flies» is not said. While this PC's server is not open nobody can say
+# it at all: not known either, but not for ever.
+FLIGHTS_HEARD_S = FLIGHT_HOLD
+SERVER_LATE_S = 300
 WG_SWITCH_AFTER = 3  # failed checks before the station tries the hub's next address
 STATE_TEXT = {
     '': '',
@@ -295,7 +297,8 @@ class GroupRuntime(QObject):
         names = self._state.others_flying()
         if names or not self._state.has_stations():
             return names
-        return '?' if self._clock() - self._listening_from < FLIGHTS_HEARD_S else ''
+        wait = SERVER_LATE_S if self._serve and self._server is None else FLIGHTS_HEARD_S
+        return '?' if self._clock() - self._listening_from < wait else ''
 
     def _others_fly(self, **who) -> bool:
         """Somebody else of this PC's own group flies: their drone's link goes over this hub, nothing is taken off it."""

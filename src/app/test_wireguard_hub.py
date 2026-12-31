@@ -850,7 +850,7 @@ def test_the_setup_waits_for_the_landing_of_whoever_flies(tmp_path):
     runtime = hub(tmp_path, backend)
     runtime.others_fly, runtime._pause = lambda: who[0], naps.append
     runtime.install()
-    assert backend.setups == [] and runtime.state == "failed" and "Зараз летить Орел" in runtime.message
+    assert backend.setups == [] and runtime.state == "absent" and "Зараз летить Орел" in runtime.message
     assert not runtime.ensure_ready(sleep=lambda s: None) and "Орел" in runtime.why_not_ready() and naps == []
     who[0], runtime.flying = "", lambda: True
     runtime.install()
@@ -858,8 +858,11 @@ def test_the_setup_waits_for_the_landing_of_whoever_flies(tmp_path):
     who[0], runtime.flying = "?", lambda: False
     runtime.install()
     assert backend.setups == [] and "Ще не відомо" in runtime.message and len(naps) == wh.SETUP_ASKS
-    runtime._pause = lambda s: who.__setitem__(0, "")  # heard: nobody
-    runtime.install()
+    who[0] = ""
+    runtime.directTick()
+    assert "Ще не відомо" not in runtime.message, "said only as long as it is true"
+    who[0], runtime._pause = "?", lambda s: who.__setitem__(0, "")  # heard: nobody
+    runtime.setUpAlone()
     assert len(backend.setups) == 1 and runtime.state == "ready"
 
 
@@ -868,7 +871,7 @@ def test_a_refused_setup_leaves_a_working_hub_working(tmp_path):
     runtime = hub(tmp_path, backend)
     runtime.others_fly = lambda: "Орел"
     runtime.install()
-    assert backend.setups == [] and runtime.state == "ready"
+    assert backend.setups == [] and runtime.state == "ready" and "Орел" in runtime.message
 
 
 def test_a_members_own_hub_never_comes_back_in_flight(tmp_path):

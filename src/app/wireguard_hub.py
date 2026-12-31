@@ -806,7 +806,7 @@ KEY_UNSURE_TEXT = (
 )
 KEY_NEW_TEXT = "Ключ WireGuard цього ПК створено заново: підготуйте кожну камеру цього ПК ще раз."
 
-SETUP_ASKS = 30  # s, longer than group_runtime.FLIGHTS_HEARD_S
+SETUP_ASKS = 60  # s, longer than group_runtime.FLIGHTS_HEARD_S
 SETUP_RESULTS = {
     0: ("ready", "WireGuard налаштовано: дрони з прошивкою Uhiles можуть літати через інтернет."),
     -1: ("failed", "Windows не дала дозволу. Натисніть ще раз і погодьтеся («Так»)."),
@@ -1238,6 +1238,7 @@ class WireGuardHub(QObject):
         self.others_fly = lambda: ""
         self._pause = time.sleep
         self._held = False  # such a list waits for the landing
+        self._waited = ""  # what a setup that was put off for a flight said: true until the landing
         self._key_note = ""  # this PC's key was made anew: said until the station is closed
         self._renew = False  # the setup said the key cannot be relied on: the next press may make a new one
         self._direct_busy = False
@@ -1536,6 +1537,7 @@ class WireGuardHub(QObject):
         for _ in range(SETUP_ASKS):
             if self.others_fly() != "?":
                 break
+            self._done.emit("installing", "Перевіряю, чи ніхто з групи зараз не летить…")
             self._pause(1)
         who = self.others_fly()
         if who == "?":
@@ -1703,6 +1705,11 @@ class WireGuardHub(QObject):
     def directTick(self):
         """Every second, nearly always nothing: a look into the mailbox when one is due (direct_tunnels' pace)."""
         self.waysTick()
+        if self._waited and not self._in_use():
+            if self._message == self._waited:
+                self._message = ""
+            self._waited = ""
+            self.changed.emit()
         if self._direct_busy or self._backend is None or self._state == "installing":
             return
         again = self._held and not self._in_use()  # a list that waited for the landing
@@ -1865,13 +1872,14 @@ class WireGuardHub(QObject):
             QMetaObject.invokeMethod(self, "install", Qt.QueuedConnection) if self._run_async else self.install()
         start = clock()
         end = start + timeout
-        started = self._busy
+        started = self._busy or not self._run_async
         while clock() < end:
             started = started or self._busy
             if self._backend.installed() and self._state != "installing" and not self._busy:
                 return True
             # a failure of this setup (not of an earlier one that the queued install has not replaced yet)
-            if self._state == "failed" and not self._busy and (started or clock() - start > 10):
+            ended = self._state == "failed" or self._waited  # («waited»: put off, somebody flies)
+            if ended and not self._busy and (started or clock() - start > 10):
                 return False
             # it ran and ended, and there is still no hub to be seen: said, never waited for to the end of the time
             if started and not self._busy:
@@ -2122,7 +2130,7 @@ class WireGuardHub(QObject):
         """One «Так» from Windows: WireGuard for Windows (signed by WireGuard LLC) and the hub."""
         if self._busy or self._backend is None:
             return
-        self._busy = True
+        self._busy, self._waited = True, ""
         self._state, self._message = "installing", "Завантажую WireGuard з офіційного сайту…"
         self.changed.emit()
 
@@ -2141,8 +2149,8 @@ class WireGuardHub(QObject):
                         return
                 wait = self._setup_must_wait()
                 if wait:
-                    # (nothing was touched: a hub that worked goes on working)
-                    self._done.emit("ready" if self._backend.installed() else "failed", wait)
+                    # Nothing was touched: a hub that worked goes on working, and the station may start it again itself.
+                    self._done.emit("waits", wait)
                     return
                 self._done.emit("installing", "Налаштовую хаб WireGuard. Windows попросить дозвіл — натисніть «Так».")
                 code = self._backend.setup(target, renew=True) if self._renew else self._backend.setup(target)
@@ -2182,7 +2190,8 @@ class WireGuardHub(QObject):
     def _finish(self, state, message):
         if state != "installing":
             self._busy = False
-        self._state = "" if state == "ready" else state
+        self._state = "" if state in ("ready", "waits") else state
+        self._waited = message if state == "waits" else ""
         self._message = "" if state == "ready" else message
         self.changed.emit()
         if state == "ready":

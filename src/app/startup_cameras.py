@@ -361,9 +361,11 @@ def build(rt):
 
     def restart_allowed():
         # An account or a group change starts the station again: never in flight, with an armed drone (also one left at
-        # home with «Вийти») or while a camera is being written.
+        # home with «Вийти») or while a camera is being written. Nor while another PC of the group flies over this one:
+        # the hub, the group's server and the router's port go away with the station.
         return not (
             account.inFlight
+            or group.others_fly()
             or drone_armed()
             or rt.camera_flash.busy
             or any(camera_reflash.busy(item['id']) for item in d.items)
@@ -371,6 +373,7 @@ def build(rt):
 
     rt.restart_allowed = restart_allowed
     account.droneArmed = drone_armed
+    account.othersFly = group.others_fly
     cloud = CloudAccount(
         account,
         StationData(account, d, s, camera_passwords, cloud_vault, invite=lambda: group.inviteCode),

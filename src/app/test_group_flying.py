@@ -5,7 +5,7 @@ import threading
 import pytest
 
 from account import AccountRuntime
-from group_runtime import FLIGHTS_HEARD_S
+from group_runtime import FLIGHTS_HEARD_S, SERVER_LATE_S
 from source_text import startup_text
 from test_group_runtime import wg_runtime
 from test_group_server import ask, node, wg_group
@@ -72,6 +72,10 @@ def test_the_hub_knows_who_of_the_group_flies_and_when_it_cannot_know_yet(tmp_pa
     assert group.others_fly() == '?', 'just started: a flight is not known until its station says it again'
     now[0] += FLIGHTS_HEARD_S
     assert group.others_fly() == ''
+    group._serve = True  # its server did not open: nobody could have said anything
+    assert group.others_fly() == '?'
+    now[0] += SERVER_LATE_S
+    assert group.others_fly() == '', 'and never for ever'
     state.flight(state.node_id, 'cam', True)
     assert group.others_fly() == '', "this PC's own flight is asked elsewhere"
     state.flight(state.node_id, 'cam', False)
@@ -96,3 +100,18 @@ def test_the_station_asks_the_group_before_an_update_and_before_the_tunnel():
     source = startup_text()
     assert 'wireguard_hub.others_fly = group.others_fly' in source
     assert 'group.others_fly)' in source.split('addUpdateBlocker', 1)[1]
+
+
+def test_a_flight_kept_over_a_restart_never_holds_longer_than_a_fresh_one(tmp_path, monkeypatch):
+    from group_server import FLIGHT_HOLD, GroupServerState
+    from test_group_server import FakeVault
+
+    now, vault = [5000.0], FakeVault()
+    state, *_ = wg_group(tmp_path, monkeypatch, clock=lambda: now[0], vault=vault)
+    orel_flies(state)
+    state.save()
+    now[0] = 1000.0  # the PC's clock was ahead and has been set right
+    again = GroupServerState(tmp_path / 'g.json', vault=vault, clock=lambda: now[0])
+    assert again.others_flying() == 'Орел'
+    now[0] += FLIGHT_HOLD + 1
+    assert again.others_flying() == ''

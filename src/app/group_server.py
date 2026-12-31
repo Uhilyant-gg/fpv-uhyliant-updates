@@ -235,6 +235,11 @@ class GroupServerState:
         self.data = read_json(self.path, {})
         if not isinstance(self.data, dict):
             self.data = {}
+        # A flight kept from before a restart holds no longer than a fresh one, also when the PC's clock was set back.
+        latest = self.clock() + FLIGHT_HOLD
+        for flight in (self.data.get('flights') or {}).values():
+            if isinstance(flight, dict):
+                flight['until'] = min(flight.get('until', 0), latest)
         self.data.setdefault('members', {})
         self.data.setdefault('requests', {})
         self._norm_emails()
