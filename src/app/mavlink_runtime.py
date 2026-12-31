@@ -233,8 +233,6 @@ class MavlinkWorker(QThread):
                 freshness[field] = field_fresh if field_seen is not None else None
                 if not field_fresh:
                     out[field] = None
-        if out.get("fcSwitchesKnown") is None and self._data.get("autopilotType") == "ARDUPILOTMEGA":
-            out["fcSwitchesKnown"] = False  # it names them, none has come yet (a PX4 never does: not known)
         out["fcFailsafe"] = fc_failsafe.mavlink_failsafe(self._data.get("autopilotType"), self._switch_params)
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")

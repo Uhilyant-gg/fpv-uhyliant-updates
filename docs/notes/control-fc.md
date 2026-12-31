@@ -190,19 +190,6 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     only after its station is silent ≥ 90 s (10 s on the known ground for a reader).
   * U1, THE HANDOVER compares throttle with throttle (`arm_block.drone_throttle`): MSP_RC is always roll, pitch, YAW, THROTTLE;
     MAVLink RC_CHANNELS is in the radio's own order (`ControllerActions.throttleChannel`).
-    ON THE GROUND ONLY ARM COUNTS (2026-12-31, two PCs, 2.1.54-rc9; not on hardware yet): with no pilot's radio the read-back is the
-    controller's own start value (Betaflight / INAV source: 1500 on every AUX, ARM off; ArduPilot 0), which a two-position switch never
-    meets, so nobody could take the drone. KNOWN disarmed: modes are not compared, ARM on is always refused, also when the read-back
-    says ARM on (Betaflight keeps the last pilot's switches after a lost link; the station said «увімкніть ARM» there). Why not «only
-    when the pilot gives no channels»: the reader cannot see that. A «disarmed» > 1.5 s older than the channels = not known. Read-back
-    and arm state disagree on ARM = wait for an arm state 1.1 s newer (`_arm_unsettled`, INAV stops the motors up to 1 s after the switch: the pilot may be arming or disarming this moment). ARM switch
-    not named yet (`fcSwitchesKnown`, ArduPilot: up to a minute on a reader) or never (MODE_RANGES refused, PX4): every AUX not named is compared,
-    nothing read back = wait (a PX4 with no receiver: for ever, so far). Motors ON or not known: the hint never says «switch ARM off»,
-    whatever the read-back shows (failsafe may show ARM low). TAKE-OVER: the pilot silent, nobody asked a Betaflight / INAV, its state was gone (3 s arm, 8 s channels) before
-    the 10 s: «Забрати» was always refused. Now a reader asks itself after 3.5 s (`_may_ask`), the agent takes its read-only questions after
-    TAKEOVER_MS / 3: needs the new agent on the camera, an older one drops them. In the air nothing else
-    changed but the words: up to 3 switches at once with both values. ArduPilot: a switch that does something on the ground too (relay,
-    gripper) takes the new radio's position at the handover.
   * F3, «ЗАБОРОНА АРМУ» starts no hold after a frame that may have armed the drone until a «disarmed» ≥ 2 s newer
     (`_still_disarmed`, telemetry `armedAt`; `test_arm_hold_start.py`).
   * F4 + F5 + F9 + F11, «MAY THIS CAMERA BE TOUCHED?» = `camera_touch.CameraTouch` (own arm state, the group's flights, the notes

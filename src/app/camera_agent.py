@@ -207,7 +207,6 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     SEQ_MAX,
     OFFER_S,
     OFFER_RESEND_S,
-    READER_ASK_S,
     TAKEOVER_S,
     ACCEPT_WAIT_S,
     _PILOT_LINE,
@@ -426,11 +425,6 @@ def _drop_own_files(me: str) -> str:
     )
 
 
-# A controller stops the motors a moment after its ARM channel went low (INAV: a delay the owner sets, up to 1 s): an arm
-# state younger than this after the switch moved may still be the old one.
-ARM_SETTLES_S = 1.1
-
-
 class CameraAgent(QObject):
     changed = Signal()
     cameraTarget = Signal(object)  # the camera's own tracker, a line a tracked frame (parse_camera_target)
@@ -534,8 +528,6 @@ class CameraAgent(QObject):
         self._reader_left = None  # (camera, when) this station stopped reading it: its agent fell silent (A5)
         self._quiet = None  # (camera, since when, its agent was heard before) another station's camera is silent
         self._was_reader = ""  # that camera, until this pilot opens its flight anew: no controls by themselves (F7)
-        # _arm_unsettled: when the read-back's ARM switch was first seen to disagree with «armed»
-        self._arm_apart_at = None
         self._match_hint = ""  # handoverHint: this radio vs the drone's channels while an offer / a takeover waits
         self._pilot_seen = None  # the pilot the agent named last (a change goes to «Звіти»)
         self._role_note = ""  # «Керування забрала станція Y» / «Керування передано станції X»
@@ -3805,18 +3797,12 @@ class CameraAgent(QObject):
         self._fc_sink = None
         self._fc_restart()
 
-    def _may_ask(self) -> bool:
-        """The agent takes the read-only questions from the pilot; a reader hears the answers. Once the pilot is silent
-        nobody asks, and a Betaflight / INAV says nothing by itself: the arm state would be gone in 3 s, the channels in
-        8 s, and «Забрати керування» (10 s) could never be allowed. An older agent drops a reader's questions."""
-        return not self._reader or self._pilot_silence() >= READER_ASK_S
-
     def fc_ask(self, command) -> bool:
         """One MSP read question to the flight controller through the agent."""
         if not self._fc_on or self._sock is None or not self._key or int(command) not in MSP_READS:
             return False
-        if not self._may_ask():
-            return False
+        if self._reader:
+            return False  # the agent takes MSP questions from the pilot only; a reader hears the answers to the pilot's
         seq = self._next_seq()
         try:
             self._sock.sendto(build_msp_ask(seq, [command], self._wire()), (self._host, UDP_PORT))
@@ -3827,7 +3813,7 @@ class CameraAgent(QObject):
     def fc_ask_params(self, indexes) -> bool:
         """ArduPilot parameters to READ through the agent (fc_switches.MAV_PARAM_NAMES indexes): the answers come back
         as PARAM_VALUE in the flight controller's own data."""
-        if not self._fc_on or self._sock is None or not self._key or not self._may_ask():
+        if not self._fc_on or self._sock is None or not self._key or self._reader:
             return False
         try:
             self._sock.sendto(build_param_ask(self._next_seq(), indexes, self._wire()), (self._host, UDP_PORT))
@@ -4251,39 +4237,15 @@ class CameraAgent(QObject):
             self._message = f"Станція «{offer['station']}» не прийняла дрон: керування лишилось у вас."
             self.changed.emit()
 
-    def _pilot_silence(self) -> float:
-        if not self._reader or not self._status:
-            return 0.0
-        return (self._pilot().get("silentMs") or 0) / 1000 + (time.monotonic() - self._status_at)
-
-    def _arm_unsettled(self, telemetry) -> bool:
-        """The read-back's ARM switch and the arm state disagree and no arm state came after that was first seen: the
-        motors may have started or stopped this moment. An answer ARM_SETTLES_S later says which it is, also for a
-        lost link, where a controller keeps the last pilot's switch on or shows its failsafe's low one for long."""
-        armed, switches = telemetry.get("armed"), telemetry.get("fcSwitches")
-        on = arm_block.arm_on(telemetry.get("rcChannels"), arm_block.main_entries(switches))
-        if armed is None or on is None or on == armed:
-            self._arm_apart_at = None
-            return False
-        said, read = telemetry.get("armedAt"), telemetry.get("rcChannelsAt")
-        if said is None or read is None:
-            return False
-        if self._arm_apart_at is None:
-            self._arm_apart_at = read
-        return said <= self._arm_apart_at + ARM_SETTLES_S
-
     def _ready_to_steer(self, kind=ACCEPT_KIND) -> str:
         """Why this station cannot take the drone now ("" = it can): its radio must give the channels already, and its
-        ARM / mode switches and throttle must be where the drone flies on (arm_block.handover_why, audit 2.1.26 A1); on
-        a drone known disarmed only ARM must be off."""
+        ARM / mode switches and throttle must be where the drone flies on (arm_block.handover_why, audit 2.1.26 A1)."""
         if getattr(self._actions, "via", "") != "script":
             return "Спершу підключіть пульт через наш скрипт (усі канали): без нього дрон піде у failsafe."
         channels = self._channels_now()
         if channels is None:
             return "Пульт не дає каналів: увімкніть його й перевірте підключення."
         telemetry = getattr(self._telemetry, "telemetry", None) or {}
-        if self._arm_unsettled(telemetry):
-            return "Станція перевіряє, чи працюють мотори. Зачекайте секунду."
         learned = getattr(self._actions, "throttleChannel", None)
         throttle = learned() if callable(learned) else None
         throttle = arm_block.THROTTLE if throttle is None else throttle
@@ -4291,11 +4253,10 @@ class CameraAgent(QObject):
             channels,
             telemetry.get("rcChannels"),
             telemetry.get("fcSwitches"),
-            arm_block.armed_now(telemetry.get("armed"), telemetry.get("armedAt"), telemetry.get("rcChannelsAt")),
+            telemetry.get("armed"),
             take=kind == TAKE_KIND,
             throttle=throttle,
             drone_throttle=arm_block.drone_throttle(telemetry.get("provider"), throttle),
-            whole=telemetry.get("fcSwitchesKnown") is not False,
         )
 
     def _match_look(self):
@@ -4303,8 +4264,6 @@ class CameraAgent(QObject):
         hint = ""
         if self._reader and not self._claim and (self.offerFrom or self.canTakeOver):
             hint = self._ready_to_steer(ACCEPT_KIND if self.offerFrom else TAKE_KIND)
-        else:
-            self._arm_apart_at = None  # the next offer looks anew
         if hint != self._match_hint:
             self._match_hint = hint
             self.changed.emit()
@@ -4394,7 +4353,10 @@ class CameraAgent(QObject):
 
     @Property(int, notify=changed)
     def pilotSilentS(self):
-        return int(self._pilot_silence())
+        if not self._reader or not self._status:
+            return 0
+        heard = (self._pilot().get("silentMs") or 0) / 1000 + (time.monotonic() - self._status_at)
+        return int(heard)
 
     @Property(bool, notify=changed)
     def canTakeOver(self):
