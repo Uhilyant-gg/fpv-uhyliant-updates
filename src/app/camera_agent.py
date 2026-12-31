@@ -2371,6 +2371,8 @@ class CameraAgent(QObject):
         if not self._has_agent(device):
             return  # no build to put there, and only our firmware has the agent already
         if self._session and device == self._device:
+            if self._adopt_boot is not None and self._pilot_awaited(device):
+                return  # the boot key's trial still runs (PARK_ADOPT_S): nothing is put there before the pilot's start
             heard = max(self._status_at, self._started_at)
             if time.monotonic() - heard < SILENT_S:
                 link = self._fc_link_now()
@@ -2666,8 +2668,6 @@ class CameraAgent(QObject):
                 # so a flight begun right after the restart had no agent (no full frame on request, first picture at
                 # 4–5 s, the preset not applied): now tried again in a few seconds until the camera answers.
                 wait = RETRY_UNREACHABLE_S if status == "unreachable" else RETRY_FAILED_S
-                if status == "failed" and self._quiet and self._quiet[0] == self._device:
-                    self._quiet = None  # the camera is there, only its agent does not start: judged by its video again
                 if status == "unreachable":
                     self._boot_tried = ""  # still booting: its own agent is looked for with the boot key again
                 self._next_try = time.monotonic() + wait

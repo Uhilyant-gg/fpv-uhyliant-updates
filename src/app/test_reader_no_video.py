@@ -245,9 +245,12 @@ def test_a_camera_that_dies_after_its_boot_agent_answered_is_red(tmp_path):
     boot_answers(b)
     dead(b, shell)
     red(b)
+    started = []
+    b._install = lambda *a, **k: started.append((a, k))
     for _ in range(4):
         look(b)
         red(b)
+    assert started == [], "nothing is put there while the pilot is awaited"
 
 
 def test_a_reader_joins_the_pilots_agent_that_replaced_the_boot_agent(tmp_path):
