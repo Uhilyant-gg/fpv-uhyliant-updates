@@ -1850,6 +1850,10 @@ class CameraAgent(QObject):
             self._arm_map_part = not whole
         return self._arm_map[1] if self._arm_map[0] == self._device else None
 
+    def named_switches(self):
+        """For the words of «Заборона арму»: the switches its hold goes by (None: this controller named none yet)."""
+        return self._switch_map()
+
     def _map_whole(self) -> bool:
         """This camera's controller named all its switches (a part of them says nothing about an ARM switch not seen)."""
         return self._arm_map[0] == self._device and self._arm_map[1] is not None and not self._arm_map_part

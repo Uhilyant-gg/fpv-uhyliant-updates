@@ -43,12 +43,12 @@ HOLDS_PREARM = (
 )
 
 
-def hold_note(telemetry) -> str:
-    """ "" = «Заборона арму» holds the controller's ARM switch (or no controller answers: other words say that)."""
-    t = dict(telemetry or {})
-    if t.get("connected") is not True or t.get("health") == "stale" or arm_switches(main_entries(t.get("fcSwitches"))):
+def hold_note(switches) -> str:
+    """ "" = the ARM switch «Заборона арму» holds is known. ``switches``: the ones the hold itself goes by, so the words stay
+    when the controller's data are gone too (a ban and stale data come together)."""
+    if arm_switches(main_entries(switches)):
         return ""
-    return HOLDS_PREARM if arm_switches(t.get("fcSwitches")) else HOLDS_NOTHING
+    return HOLDS_PREARM if arm_switches(switches) else HOLDS_NOTHING
 
 
 def arm_switches(switches) -> list[tuple[int, list[tuple[int, int]]]]:
@@ -261,8 +261,10 @@ class ArmBlock(QObject):
         starlink=None,
         restarting=lambda: False,
         video_wait=lambda: "",
+        switches=lambda: None,
     ):
         super().__init__()
+        self._switches = switches  # camera_agent.named_switches: this camera's, the last named while its data are gone
         self._starlink = starlink  # the drone dish's update ban (starlink_runtime.safety); None: only the preflight's
         self._problems, self._prepare_block, self._video_lost = problems, prepare_block, video_lost
         self._telemetry, self._camera_temp = telemetry, camera_temp
@@ -322,7 +324,7 @@ class ArmBlock(QObject):
         reason, zone, items, wait, note = "", "", [], "", ""
         if self._active:
             try:
-                note = hold_note(self._telemetry())
+                note = hold_note(self._switches())
                 problems, block, lost = self._problems(), self._prepare_block(), bool(self._video_lost())
                 if self._starlink is not None:
                     problems = with_starlink(problems, self._starlink())

@@ -158,8 +158,8 @@ def test_the_readiness_list_says_when_the_arm_switch_is_not_known():
     assert item["level"] == "unknown" and "не втримає" in item["text"]
     assert "armguard" not in [i["key"] for i in ab.checklist([], telemetry={**live, "fcSwitches": ARM5})]
     prearm = {**ARM5[0], "name": "PREARM"}
-    assert "PREARM" in ab.hold_note({**live, "fcSwitches": [prearm]}) and ab.hold_note(live) == ab.HOLDS_NOTHING
-    assert ab.hold_note({**live, "fcSwitches": ARM5}) == ab.hold_note({}) == ""
+    assert "PREARM" in ab.hold_note([prearm]) and ab.hold_note(None) == ab.hold_note([]) == ab.HOLDS_NOTHING
+    assert ab.hold_note(ARM5) == ab.hold_note(ARM5 + [prearm]) == ""
     item = next(i for i in ab.checklist([], telemetry={**live, "fcSwitches": [prearm]}) if i["key"] == "armguard")
     assert item["level"] == "warn" and "PREARM" in item["text"], "ARM linked to another mode: never silent"
     assert "armguard" not in [i["key"] for i in ab.checklist([], telemetry={**live, "fcSwitches": ARM5 + [prearm]})]

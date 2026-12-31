@@ -593,6 +593,7 @@ def build(rt):
         starlink=lambda: starlink_dish.safety,
         restarting=lambda: link_monitor.rebooting,
         video_wait=link_monitor.video_wait,
+        switches=camera_agent.named_switches,
     )
     camera_agent.arm_hold = ArmHold(arm_block.hold_reason)
     # The message line says when the radio's control starts, stops or is lost (owner 2026-12-16, «5Б»).

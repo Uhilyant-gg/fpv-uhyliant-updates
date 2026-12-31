@@ -192,3 +192,37 @@ def test_a_drone_armed_or_not_known_is_never_held(tmp_path, monkeypatch, armed, 
     f.go(3, answers=armed)
     f.reason = "відео втрачено"
     assert f.go(5, answers=armed) == {1900} and not f.agent.arm_hold.holding
+
+
+def test_the_words_stay_true_when_the_controllers_data_go_with_the_link(tmp_path, monkeypatch):
+    """Review of #1061: the ban and stale data come together, and «станція тримає ARM» came back over a switch not held."""
+    f = Flight(tmp_path, monkeypatch, fcSwitches=PREARM_ONLY, connected=True)
+    block = arm_block.ArmBlock(
+        video_lost=lambda: bool(f.reason), telemetry=lambda: f.telemetry.telemetry, switches=f.agent.named_switches
+    )
+    block.setActive(True)
+    f.actions.channels = UP
+    f.go(3, answers=False)
+    block.update()
+    assert "PREARM" in block.holdNote
+    f.reason = "відео втрачено"
+    for gone in ({"connected": True, "health": "stale", "armed": None}, {}):
+        f.telemetry.telemetry = gone
+        block.update()
+        assert block.reason and "Не вмикайте ARM" in block.holdNote and "PREARM" in block.holdNote
+        assert f.go(1) == {1900}, "nothing is held indeed"
+    block.setActive(False)
+    assert block.holdNote == ""
+
+
+def test_a_hold_by_prearm_goes_on_in_the_unknown_and_ends_with_armed(tmp_path, monkeypatch):
+    f = Flight(tmp_path, monkeypatch, fcSwitches=PREARM_ONLY)
+    f.go(3, answers=False)
+    f.reason = "відео втрачено"
+    f.go(0.2)
+    f.actions.channels = UP
+    f.telemetry.telemetry = {**f.telemetry.telemetry, "armed": None}
+    assert f.go(3) == {1000}, "never known armed: the raised switch is not let out"
+    f.says(True)  # armed by something else
+    assert f.go(3, answers=True) == {1900} and not f.agent.arm_hold.holding
+    assert f.go(5, answers=False) == {1900}, "PREARM up: no new hold until it was down"
