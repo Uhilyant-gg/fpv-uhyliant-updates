@@ -1,5 +1,5 @@
-"""«Захват цілі» on the flight screen's side panel (owner 2026-12-11): ONE tile switches capture on/off (T), its ⚙ sets
-what a capture does («Стежити за ціллю» / «Точка на екрані», owner 2026-12-16; no «Зона» any more) and the mark's shape,
+"""«Супровід об'єкта» (till 2026-12-25 «Захват цілі») on the flight screen's side panel (owner 2026-12-11): ONE tile switches capture on/off (T), its ⚙ sets
+what a capture does («Вести об'єкт» / «Точка на екрані», owner 2026-12-16; no «Зона» any more) and the mark's shape,
 colour, size (a slider: «ящик N м з 40 м» → px) and opacity (no preview: the video shows it); kept by the station."""
 
 import os
@@ -170,11 +170,11 @@ size = find(content, 'targetSizeText')
 assert 'ящик 1 м з 40 м' in size.property('text') and '≈14 px' in size.property('text'), size.property('text')
 if SHOT:  # as it opens: the owner's defaults
     window.grabWindow().save(SHOT)
-# «Що робить захват» (owner 2026-12-16): two choices, «Стежити за ціллю» by default; no zone settings any more.
+# «Що робить супровід» (owner 2026-12-16): two choices, «Вести об'єкт» by default; no zone settings any more.
 track, point = find(content, 'targetMode_track'), find(content, 'targetMode_point')
 assert track.property('checked') and not point.property('checked')
-assert track.property('text') == 'Стежити за ціллю' and point.property('text') == 'Точка на екрані'
-assert 'рамка рухається' in find(content, 'targetModeHint').property('text')
+assert track.property('text') == 'Вести об’єкт' and point.property('text') == 'Точка на екрані'
+assert 'також коли він сам рухається' in find(content, 'targetModeHint').property('text')
 assert find(content, 'targetInfo').property('text') == 'камера дає рамці більше якості'
 for gone in ('targetZone', 'targetZoneBlock', 'zoneZoom', 'zoneSize', 'zoneAutoZoom', 'zonePlace_br', 'zoneInfo'):
     assert find(content, gone) is None, gone
@@ -182,7 +182,7 @@ assert 'Права кнопка' in find(content, 'targetHelp').property('text')
 point.setProperty('checked', True)
 QMetaObject.invokeMethod(point, 'toggled')
 pump()
-assert look.mode == 'point' and 'нічого не відстежує' in find(content, 'targetModeHint').property('text')
+assert look.mode == 'point' and 'Нічого не відстежується' in find(content, 'targetModeHint').property('text')
 if SHOT:  # the choice made: «Точка на екрані»
     window.grabWindow().save(SHOT.replace('.png', '-point.png'))
 look.setMode('track')

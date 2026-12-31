@@ -623,7 +623,7 @@ def run_ours_zone(t, host, devices, connections, agent, shell, login):
     import camera_zone
 
     log = t.log
-    log("10d++++. Захват цілі: «Зона» вимкнена, «Точка на екрані» — покращення якості в рамці")
+    log("10d++++. Супровід об’єкта: «Зона» вимкнена, «Точка на екрані» — покращення якості в рамці")
 
     class Tracker(QObject):
         changed = Signal()

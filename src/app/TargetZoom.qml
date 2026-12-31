@@ -8,7 +8,7 @@ import QtMultimedia
 // screen, a release closes it. It shows the held target's part of the MAIN video enlarged (targetLook.zoom, ×3 by
 // default; the mouse wheel over it changes it, remembered): the station crops the decoded picture on the graphics card
 // (a ShaderEffectSource of the video item: the decoded frame's own pixels, no second stream, nothing asked from the
-// camera). «Стежити за ціллю»: it follows the tracked target (zoneTracker.shown, as TargetFrame); «Точка на екрані»: the
+// camera). «Вести об'єкт»: it follows the tracked target (zoneTracker.shown, as TargetFrame); «Точка на екрані»: the
 // fixed point. In the recording «Як на екрані» and the broadcast «Усе як на екрані» only (owner 2026-12-24).
 // Where: the free corner, by itself (`auto`): never over the other windows («Камера 2 · USB» too), the OSD's tiles, the
 // flight screen's panels (`obstacles`) or the target itself; flush with the area's edges and the windows next to it (no
@@ -487,12 +487,12 @@ Item {
    text: "✕"; font.pixelSize: 13
    contentItem: PlainText { text: parent.text; color: "#f4f7fb"; font.pixelSize: 13; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
    onClicked: if (root.zoneModel) root.zoneModel.click(0.5, 0.5)
-   HoverHint { text: "Закрити вікно: відпустити ціль." }
+   HoverHint { text: "Закрити вікно: відпустити об’єкт." }
   }
  }
  HoverHint {
   z: -1  // under the buttons: over them it took their hover, so they never lit up nor showed their own hints
-  text: "Збільшена ціль. Колесо — збільшення, перетягніть — в інше місце (прилипає до країв і вікон), права кнопка — відпустити ціль."
+  text: "Збільшений об’єкт. Колесо — збільшення, перетягніть — в інше місце (прилипає до країв і вікон), права кнопка — відпустити об’єкт."
   delay: 800
  }
 }

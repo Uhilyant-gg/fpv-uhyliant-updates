@@ -49,3 +49,54 @@ def test_the_held_still_window_shakes_far_less_than_the_one_on_the_newest_place(
         out[way] = bench.shake(shown, views)
     assert out["steady"]["shake"] < out["tmpl"]["shake"] / 2, out
     assert out["steady"]["roll"] < out["tmpl"]["roll"] / 2, out
+
+
+def test_a_moving_scene_paints_the_object_where_the_truth_says():
+    # «Супровід об'єкта» (owner 2026-12-25): the truth of a MOVING scene is the object's middle, and it moves over
+    # the ground while the ground's own point stays behind
+    still = _still()
+    target = (320.0, 180.0)
+    motion, mover, centre = scenes.moving_scene(still, "m-mid", target, seed=3)
+    x0, y0, _ = mover.at(0.0)
+    x1, y1, _ = mover.at(3.0)
+    assert np.hypot(x1 - x0, y1 - y0) > 20, "it drives"
+    with_it, view = scenes.render(still, centre(3.0), motion, 3.0, np.random.default_rng(1), mover=mover)
+    bare, _ = scenes.render(still, centre(3.0), motion, 3.0, np.random.default_rng(1))
+    changed = np.abs(with_it.astype(float) - bare.astype(float)).max(2) > 25
+    assert changed.any(), "the object is in the picture"
+    ys, xs = np.nonzero(changed)
+    px, py = scenes.project((x1, y1), view)
+    assert abs(xs.mean() - px) < 6 and abs(ys.mean() - py) < 6, (xs.mean(), ys.mean(), px, py)
+
+
+def test_every_moving_kind_makes_a_scene_and_hidden_ones_hide():
+    still = _still()
+    for kind in bench.MOVING_KINDS:
+        motion, mover, centre = scenes.moving_scene(still, kind, (320.0, 180.0), seed=1)
+        assert len(centre(1.0)) == 2 and len(mover.at(1.0)) == 3, kind
+    _, mover, _ = scenes.moving_scene(still, "m-hide", (320.0, 180.0), seed=1)
+    seen = [mover.seen(t / 10) for t in range(60)]
+    assert any(seen) and not all(seen)
+
+
+def test_hit_counts_the_mark_on_the_object_itself():
+    # a big object: the mark 4 % of the width off its middle is still on it (size 10 %), on a small one it is not
+    truth = [(scenes.W / 2, scenes.H / 2)] * 20
+    shown = [(k, (0.54, 0.5), False) for k in range(20)]
+    assert bench.metrics(shown, truth, 0.10)["hit"] == 100.0
+    assert bench.metrics(shown, truth, 0.01)["hit"] == 0.0
+
+
+def test_the_real_clips_list_is_whole():
+    # every clip names its author, licence and page (CC BY needs them), every segment starts with the click
+    import json
+
+    spec = json.loads((bench.HERE / "real_clips.json").read_text(encoding="utf-8"))
+    assert spec["clips"]
+    for clip in spec["clips"]:
+        for key in ("file", "title", "author", "licence", "page", "url"):
+            assert clip.get(key), (clip.get("file"), key)
+        for seg in clip["segments"]:
+            times = [p[0] for p in seg["points"]]
+            assert times[0] == 0.0 and times == sorted(times) and len(times) >= 4, seg["name"]
+            assert 0 < seg["size"] < 0.5 and all(0 <= p[1] <= 100 and 0 <= p[2] <= 100 for p in seg["points"])
