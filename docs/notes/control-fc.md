@@ -195,7 +195,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     meets, so nobody could take the drone. KNOWN disarmed: modes are not compared, ARM on is always refused, also when the read-back
     says ARM on (Betaflight keeps the last pilot's switches after a lost link; the station said «увімкніть ARM» there). Why not «only
     when the pilot gives no channels»: the reader cannot see that. A «disarmed» > 1.5 s older than the channels = not known. Read-back
-    and arm state disagree on ARM = wait for the next arm state (`_arm_unsettled`: the pilot may be arming or disarming this moment). ARM switch
+    and arm state disagree on ARM = wait for an arm state 1.1 s newer (`_arm_unsettled`, INAV stops the motors up to 1 s after the switch: the pilot may be arming or disarming this moment). ARM switch
     not named yet (`fcSwitchesKnown`, ArduPilot: up to a minute on a reader) or never (MODE_RANGES refused, PX4): every AUX not named is compared,
     nothing read back = wait (a PX4 with no receiver: for ever, so far). Motors ON or not known: the hint never says «switch ARM off»,
     whatever the read-back shows (failsafe may show ARM low). TAKE-OVER: the pilot silent, nobody asked a Betaflight / INAV, its state was gone (3 s arm, 8 s channels) before

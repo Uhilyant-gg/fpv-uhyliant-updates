@@ -426,6 +426,11 @@ def _drop_own_files(me: str) -> str:
     )
 
 
+# A controller stops the motors a moment after its ARM channel went low (INAV: a delay the owner sets, up to 1 s): an arm
+# state younger than this after the switch moved may still be the old one.
+ARM_SETTLES_S = 1.1
+
+
 class CameraAgent(QObject):
     changed = Signal()
     cameraTarget = Signal(object)  # the camera's own tracker, a line a tracked frame (parse_camera_target)
@@ -4169,7 +4174,7 @@ class CameraAgent(QObject):
 
     def _arm_unsettled(self, telemetry) -> bool:
         """The read-back's ARM switch and the arm state disagree and no arm state came after that was first seen: the
-        motors may have started or stopped this moment. Its next answer (within a second) says which it is, also for a
+        motors may have started or stopped this moment. An answer ARM_SETTLES_S later says which it is, also for a
         lost link, where a controller keeps the last pilot's switch on or shows its failsafe's low one for long."""
         armed, switches = telemetry.get("armed"), telemetry.get("fcSwitches")
         on = arm_block.arm_on(telemetry.get("rcChannels"), arm_block.main_entries(switches))
@@ -4181,7 +4186,7 @@ class CameraAgent(QObject):
             return False
         if self._arm_apart_at is None:
             self._arm_apart_at = read
-        return said <= self._arm_apart_at
+        return said <= self._arm_apart_at + ARM_SETTLES_S
 
     def _ready_to_steer(self, kind=ACCEPT_KIND) -> str:
         """Why this station cannot take the drone now ("" = it can): its radio must give the channels already, and its

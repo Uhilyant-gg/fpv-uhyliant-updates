@@ -1016,7 +1016,7 @@ def test_an_old_disarmed_is_not_the_ground(tmp_path):
         "fcSwitches": ARM5 + [MODE6],
         "provider": "MSP",
         "armedAt": 100.0,
-        "rcChannelsAt": 99.9,
+        "rcChannelsAt": 98.8,
     }
     b._actions.channels = [1500, 1500, 988, 1500, 988, 988]
     b._telemetry.telemetry = telemetry
@@ -1054,9 +1054,10 @@ def test_a_drone_that_may_have_armed_this_moment_is_not_the_ground(tmp_path):
     b.acceptOffer()
     b._read_answers()
     assert b.controlRole == "reader" and "Зачекайте" in b.message
-    assert look(1900, 100.5, 100.4) == "", "«disarmed» after it: a switch held since a lost link"
-    assert look(1900, 101.0, 101.2) == "", "and it stays so with every newer read-back"
-    assert look(1000, 101.0, 101.4) == "" and look(1900, 101.0, 101.6) != "", "switched on anew: looked at anew"
+    assert "Зачекайте" in look(1900, 100.5, 100.4), "a controller arms a moment after the switch"
+    assert look(1900, 101.6, 101.6) == "", "«disarmed» long after it: a switch held since a lost link"
+    assert look(1900, 102.0, 102.2) == "", "and it stays so with every newer read-back"
+    assert look(1000, 102.0, 102.4) == "" and look(1900, 102.0, 102.6) != "", "switched on anew: looked at anew"
 
 
 def test_an_ardupilot_whose_switches_are_not_read_yet_says_wait(tmp_path):
@@ -1090,7 +1091,9 @@ def test_a_drone_that_may_have_disarmed_this_moment_is_not_the_air(tmp_path):
     assert "Зачекайте" in look(True, 1000, 100.0, 100.4)
     assert "вимкніть його" in look(False, 1000, 100.5, 100.4), "it did disarm"
     assert look(True, 1900, 101.0, 101.2) == "" and "Зачекайте" in look(True, 1000, 101.0, 101.4)
-    assert look(True, 1000, 101.5, 101.4) == "", "still armed after it: the failsafe's own low value"
+    assert "Зачекайте" in look(True, 1000, 101.5, 101.4), "the motors stop a moment after the switch"
+    assert "Зачекайте" in look(True, 1000, 102.4, 102.4)
+    assert look(True, 1000, 102.6, 102.6) == "", "still armed long after it: the failsafe's own low value"
 
 
 def test_a_reader_asks_the_flight_controller_itself_once_the_pilot_is_silent(tmp_path):
