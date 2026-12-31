@@ -18,9 +18,9 @@ from __future__ import annotations
 
 import argparse
 import bisect
-import gzip
 import json
 import sys
+import zlib
 from collections import deque
 from pathlib import Path
 
@@ -29,57 +29,144 @@ CUT_S = 120  # the bench holds 200 s at most
 WIRE = 60  # IP, UDP and WireGuard on every packet, as the bench counts them
 FAST_KBPS = 95_000.0
 QUEUE_US = 30_000  # a queue worth the name
+LEAP = 3000  # packets: the station itself takes such a leap for a new stream (rtp_relay.SEQ_JUMP)
+LONGEST_US = 3 * 3600 * 1_000_000  # a recording is 2 h at most
+BACK_US = 40_000_000  # lines are not in order of time: 30 s wait for a disk, 5 s for an answer
+GAP_US = 60_000_000  # the station writes a line every second: a longer leap is rubbish
 FULL = 0.8  # the camera sends at least this part of the link's speed: a queue can stand
 
 
-def load(path) -> dict:
-    """The recording's lines as lists; a file cut short (the PC went off) is read as far as it goes."""
-    out: dict = {"head": {}, "v": [], "w": [], "a": [], "s": [], "f": [], "p": [], "c": [], "q": [], "x": [], "end": {}}
-    top: dict = {}
-    with gzip.open(path, "rt", encoding="ascii") as file:
-        try:
-            for text in file:
+def _unpacked(path):
+    """The file's bytes up to the very place where it is cut or damaged (as in flight_recorder: gzip.open drops much of
+    what is good before that place)."""
+    unpack = zlib.decompressobj(31)
+    with open(path, "rb") as file:
+        while not unpack.eof and (piece := file.read(65536)):
+            before = unpack.copy()
+            try:
+                yield unpack.decompress(piece)
+            except zlib.error:
                 try:
-                    line = json.loads(text)
-                except ValueError:
-                    break
-                kind = line.get("k")
-                if kind is None:
-                    if line.get("format") != "uh-link" or line.get("version") != 1:
-                        raise ValueError("не запис каналу uh-link 1")
-                    out["head"] = line
-                elif kind in ("f", "p"):
-                    out[kind] += line["rows"]
-                elif kind == "q":
-                    out["q"].append(line["row"])
-                elif kind == "x":
-                    out["x"].append(line)
-                elif kind == "end":
-                    out["end"] = line
-                elif kind == "c":
-                    t, n = line["t"], line["n"]
-                    for dt, dn in zip(line["dt"], line["dn"]):
-                        t, n = t + dt, n + dn
-                        out["c"].append((t, n))
-                elif kind == "s":
-                    t = line["t"]
-                    for dt, size, n in zip(line["dt"], line["b"], line["n"]):
-                        t += dt
-                        out["s"].append((t, size, n))
-                elif kind in ("v", "w", "a"):
-                    t, ts = line["t"], line["ts"]
-                    was = top.get(kind)
-                    n = line["n"] if was is None else was + _near(line["n"] - was, 16)
-                    for dt, size, dn, dts in zip(line["dt"], line["b"], line["dn"], line["dts"]):
-                        t, n, ts = t + dt, n + dn, (ts + dts) & 0xFFFFFFFF
-                        out[kind].append((t, size, n, ts))
-                    top[kind] = n
-        except (EOFError, gzip.BadGzipFile):
-            pass
+                    for at in range(len(piece)):
+                        yield before.decompress(piece[at : at + 1])
+                except zlib.error:
+                    pass
+                return
+
+
+def _lines(path):
+    """The recording's lines up to the first that cannot be one of its own. After a power cut a file ends in zeros or
+    rubbish, and these unpack into pieces of real lines or real lines said again."""
+    rest, said, newest = b"", set(), 0
+    for data in _unpacked(path):
+        *whole, rest = (rest + data).split(b"\n")
+        for text in whole:
+            try:
+                line = json.loads(text.decode("ascii"))
+            except ValueError:
+                return
+            if not isinstance(line, dict):
+                return
+            if line.get("k") not in (None, "end"):
+                try:
+                    times = _times(line)
+                except (KeyError, IndexError, TypeError, ValueError):
+                    return
+                if text in said or not times or min(times) < newest - BACK_US or max(times) > LONGEST_US:
+                    return
+                if max(times) > newest + GAP_US and newest:
+                    return
+                newest = max(newest, *times)
+                said.add(text)
+            yield line
+
+
+def _whole(*values):
+    if any(type(value) is not int for value in values):
+        raise TypeError
+
+
+def _times(line) -> list:
+    """The moments a line tells of; raises when it is not a whole line of its kind."""
+    kind = line["k"]
+    if kind in ("f", "p"):
+        for row in line["rows"]:
+            if len(row) != (10 if kind == "f" else 4):
+                raise ValueError
+            _whole(*(row[:7] if kind == "f" else row if row[3] is not None else row[:1]))
+        return [row[0] for row in line["rows"]]
+    if kind == "q":
+        _whole(*line["row"][:2])
+        if len(line["row"]) != 11:
+            raise ValueError
+        return line["row"][:2]
+    _whole(line["t"])
+    if kind == "x":
+        return [line["t"]]
+    lists = {"c": ("dt", "dn"), "s": ("dt", "b", "n")}.get(kind, ("dt", "b", "dn", "dts"))
+    if len({len(line[name]) for name in lists}) != 1:
+        raise ValueError
+    for name in lists:
+        _whole(*line[name])
+    if kind != "s":
+        _whole(line["n"])
+    if kind in ("v", "w", "a"):
+        _whole(line["ts"])
+    return [line["t"], line["t"] + sum(line["dt"])]
+
+
+def load(path) -> dict:
+    """The recording's lines as lists; a file cut short or damaged at its end (the PC went off) is read as far as it is
+    good. ``new``: [(the old stream's last packet, the new one's first)], where the camera's encoder began anew."""
+    out: dict = {"head": {}, "v": [], "w": [], "a": [], "s": [], "f": [], "p": [], "c": [], "q": [], "x": [], "end": {}}
+    out["new"] = []
+    top: dict = {}
+    for line in _lines(path):
+        kind = line.get("k")
+        if kind is None:
+            if line.get("format") != "uh-link" or line.get("version") != 1:
+                raise ValueError("не запис каналу uh-link 1")
+            out["head"] = line
+        elif kind in ("f", "p"):
+            out[kind] += line["rows"]
+        elif kind == "q":
+            out["q"].append(line["row"])
+        elif kind == "x":
+            out["x"].append(line)
+        elif kind == "end":
+            out["end"] = line
+        elif kind == "c":
+            t, n = line["t"], line["n"]
+            for dt, dn in zip(line["dt"], line["dn"]):
+                t, n = t + dt, n + dn
+                out["c"].append((t, n))
+        elif kind == "s":
+            t = line["t"]
+            for dt, size, n in zip(line["dt"], line["b"], line["n"]):
+                t += dt
+                out["s"].append((t, size, n))
+        elif kind in ("v", "w", "a"):
+            t, ts = line["t"], line["ts"]
+            was = top.get(kind)
+            n = line["n"] if was is None else was + _near(line["n"] - was, 16)
+            for dt, size, dn, dts in zip(line["dt"], line["b"], line["dn"], line["dts"]):
+                t, n, ts = t + dt, n + dn, (ts + dts) & 0xFFFFFFFF
+                if kind == "v" and out["v"] and _anew(out["v"][-1], (t, size, n, ts), line.pop("new", 0)):
+                    out["new"].append((out["v"][-1][0], t))
+                out[kind].append((t, size, n, ts))
+            top[kind] = n
     if not out["head"]:
         raise ValueError("не запис каналу uh-link 1")
     out["p"].sort()
     return out
+
+
+def _anew(a, b, told) -> bool:
+    """Another stream begins with the packet b. Told by the recorder (another stream id); else a leap of the numbers which
+    the frames' times (90 kHz) do not follow: after a break of the link both have gone on by as long as it lasted."""
+    if told:
+        return True
+    return abs(b[2] - a[2]) >= LEAP and abs(_near(b[3] - a[3], 32) / 0.09 - (b[0] - a[0])) > 1_000_000
 
 
 def _near(step, bits):
@@ -138,8 +225,13 @@ def parts(rec) -> list:
         times = [a[3], *(row[0] for row in rec["v"] if a[3] < row[0] < b[3]), b[3]]
         ended, began = max(zip(times, times[1:]), key=lambda pair: pair[1] - pair[0])
         cuts.append((ended, min(began, b[0])))
+    # The encoder alone began anew (its settings, a crash): the clock goes on, the packets' numbers do not.
+    for ended, began in rec.get("new", ()):
+        if not any(ended <= c[1] + 1_000_000 and c[0] <= began + 1_000_000 for c in cuts):
+            cuts.append((ended, began))
     if not cuts:
         return [(0, rec)]
+    cuts.sort()
     begins = [0, *(began for _, began in cuts)]
     return [(first, _shifted(rec, first, last)) for first, last in zip(begins, [*(c[0] for c in cuts), 1 << 62])]
 
@@ -564,8 +656,8 @@ def about(rec, spells) -> str:
         lines.append(f"Запис закінчився раніше за політ: {said.get(why, f'збій диска ({why})')}.")
     if len(spells) > 1:
         lines.append(
-            f"УВАГА: годинник камери починався наново, разів: {len(spells) - 1} (перезапуск камери або інша камера). "
-            "Кожен відрізок пораховано окремо, тиша між ними не врахована."
+            f"УВАГА: камера або її кодер починали наново, разів: {len(spells) - 1} (перезапуск, інші налаштування або "
+            "інша камера). Кожен відрізок пораховано окремо, тиша між ними не врахована."
         )
     return "\n".join(lines)
 

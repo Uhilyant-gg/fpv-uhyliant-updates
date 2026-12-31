@@ -4093,6 +4093,14 @@ class CameraAgent(QObject):
         fell_silent = bool(self._quiet and self._quiet[0] == device_id and self._quiet[2])
         return awaited or fell_silent or device_id in self._foreign
 
+    def pilot_here(self, device_id) -> bool:
+        """The agent of this camera answered, and it takes its controls from this station (an older agent names no pilot:
+        it has only the station that started it)."""
+        if not device_id or device_id != self._device or not self._session or self._reader or not self._status:
+            return False
+        pilot = self._pilot()
+        return (not pilot or pilot.get("id") == self._me()) and not self.video_elsewhere(device_id)
+
     def _pilot(self) -> dict:
         return (self._status.get("slots") or {}).get("pilot") or {}
 

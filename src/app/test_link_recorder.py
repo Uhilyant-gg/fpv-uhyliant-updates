@@ -15,6 +15,7 @@ import link_recorder as lr
 import pytest
 from PySide6.QtCore import QSettings
 from rtp_relay import RtpRelay
+from test_control_handover import pilot_and_reader
 from test_rtp_relay import packet as video
 
 ROOM = lambda _folder: 1 << 40  # noqa: E731
@@ -441,3 +442,92 @@ def test_a_recording_that_stands_takes_no_time_from_the_journal(tmp_path, monkey
     whole = fl.flight_files.CLOSE_S
     assert given["recorder"] <= whole / 2 - 0.25
     assert whole / 2 - 0.25 <= given["journal"] <= whole - 0.25
+
+
+def test_only_the_station_its_agent_names_as_the_pilot_asks_the_camera(tmp_path):
+    """A station that does not know yet who flies asked the flying camera 50 times a second (review of PR 968)."""
+    _world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    host = lambda _device: "10.47.1.5"  # noqa: E731
+    one, two = (lr.pilots_host(agent, lambda: "cam", host) for agent in (a, b))
+    assert one() == "10.47.1.5" and two() == ""
+    status = a._status
+    a._status = {}
+    assert lr.pilots_host(a, lambda: "cam", host)() == "", "its agent has not answered yet"
+    assert one() == "10.47.1.5", "known once: a break of the link is just what is recorded"
+    a._status = {k: v for k, v in status.items() if k != "slots"}
+    assert lr.pilots_host(a, lambda: "cam", host)() == "10.47.1.5", "an older agent has one station only"
+    a._status = status
+    a._become_reader({"id": "77", "station": "B"})
+    assert one() == "", "handed over"
+    b._reader, b._foreign = False, {}
+    assert not b.video_elsewhere("cam") and two() == "", "nobody said who flies"
+    assert lr.pilots_host(a, lambda: "", host)() == ""
+
+
+def test_a_new_stream_of_the_encoder_is_marked_and_its_id_is_not_written(tmp_path):
+    clock = Clock()
+    rec = quiet(tmp_path, clock)
+    for seq, stream in ((1, 0x11223344), (2, 0x11223344), (40_000, 0x55667788), (40_001, 0x55667788)):
+        rec.packet(struct.pack("!BBHII", 0x80, 97, seq, 0, stream) + bytes(50), clock.t)
+    rec.packet(rtp(5, kind=99), clock.t)  # camera 2 has an id of its own
+    rec.close()
+    one, two = of(lines(tmp_path / lr.FILE), "v")
+    assert "new" not in one and one["dn"] == [0, 1] and two["new"] == 1 and two["n"] == 40_000
+    with gzip.open(tmp_path / lr.FILE) as file:
+        text = file.read().decode()
+    assert not any(str(n) in text for n in (0x11223344, 0x55667788))
+
+
+def test_what_nobody_answered_at_the_very_end_is_written(tmp_path):
+    """A break that lasts to «Вийти»: the prober gives its questions up as it stops, after the writer had finished."""
+
+    class Silent:
+        def settimeout(self, s):
+            self.s = s
+
+        def recvfrom(self, _n):
+            time.sleep(self.s)
+            raise TimeoutError
+
+        def sendto(self, *_):
+            pass
+
+        def close(self):
+            time.sleep(0.15)  # the writer must wait for it
+
+    rec = lr.LinkRecorder(tmp_path, free=ROOM, sock_factory=Silent)
+    rec.follow(None, "10.47.1.5")
+    until = time.monotonic() + 5
+    while rec._prober._n < 5 and time.monotonic() < until:
+        time.sleep(0.01)
+    asked = rec._prober._n
+    assert rec.close(timeout=5)["ended"] == ""
+    rows = [r for p in of(lines(tmp_path / lr.FILE), "p") for r in p["rows"]]
+    assert len(rows) >= asked >= 5 and all(r[3] is None for r in rows)
+
+
+def test_a_disk_that_stands_at_the_end_holds_nobody_and_loses_nothing(tmp_path):
+    rec = lr.LinkRecorder(tmp_path, free=ROOM)
+    gate, held = threading.Event(), threading.Event()
+    line = rec._line
+
+    def slow(value):
+        held.set()
+        gate.wait(10)
+        line(value)
+
+    rec._line = slow
+    rec.size = lambda: gate.wait(10) and 0  # the same disk
+    rec.packet(rtp(1), rec._clock())
+    assert held.wait(5)
+    for seq in range(2, 250):
+        rec.packet(rtp(seq), rec._clock())
+    began = time.monotonic()
+    said = rec.close(timeout=0.1)
+    assert time.monotonic() - began < 2 and said["ended"] == "stuck" and said["bytes"] == 0
+    gate.set()
+    for thread in rec._threads:
+        thread.join(5)
+    rows = lines(tmp_path / lr.FILE)
+    assert sum(len(v["b"]) for v in of(rows, "v")) == 249
+    assert rows[-1]["why"] == "closed" and rows[-1]["dropped"] == 0

@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import gzip
+import json
 import os
+import random
 import shutil
 from pathlib import Path
 
@@ -94,7 +96,7 @@ def test_a_camera_that_began_anew_is_counted_in_parts(tmp_path, capsys):
         assert abs(figures["seconds"] - seconds) < 0.5
         assert figures["control95"] < 100 and 20 < figures["video50"] < 80 and figures["lostPct"] < 1
     assert link_trace.main([str(path), "--out", str(tmp_path / "road")]) == 0
-    assert "починався наново, разів: 1" in capsys.readouterr().out
+    assert "починали наново, разів: 1" in capsys.readouterr().out
     assert sorted(p.name for p in tmp_path.glob("road*")) == ["road-000.csv", f"road-{begins // 10**6:03d}.csv"]
 
 
@@ -164,3 +166,65 @@ def test_the_bench_gives_the_same_figures_on_the_recording(bench, tmp_path, olde
         assert abs(two["delay50"] - one["delay50"]) < 8 and abs(two["lostPct"] - one["lostPct"]) < 3, (who, one, two)
     measured, replayed = got.figures()["control95"], bench(back, "fixed:1500", **options)["control95"]
     assert abs(replayed / measured - 1) < 0.2, "the age measured in the recording and the one the bench says of it"
+
+
+@pytest.mark.parametrize("told", [True, False])
+@pytest.mark.parametrize("by", [20_000, -20_000])
+def test_an_encoder_that_began_anew_loses_nothing(tmp_path, by, told):
+    """Its packets' numbers go on from a random place, the camera's clock goes on: that was counted as a huge loss.
+    ``told``: by the recorder; else seen from the numbers alone (the same stream id)."""
+    path = link_synth.record(tmp_path, {}, link(30, [(0, 9000)]), encoder=(15, by, told))
+    said = [line for line in link_trace._lines(path) if "new" in line]
+    assert len(said) == told
+    spells = link_trace.parts(link_trace.load(path))
+    assert len(spells) == 2 and 14.9e6 < spells[1][0] < 15.3e6
+    for _, part in spells:
+        figures = link_trace.Link(part).figures()
+        assert figures["lostPct"] < 1 and abs(figures["seconds"] - 15) < 0.5 and figures["control95"] < 100
+
+
+def test_a_long_break_is_no_new_stream(tmp_path):
+    """12 Mbit/s and 5 s of nothing: over 5000 numbers further, and all of them really lost."""
+    rows = link(30, [(0, 20000)])
+    for row in rows[600:850]:
+        row["up_loss"] = 100.0
+    rec = link_trace.load(link_synth.record(tmp_path, {}, rows, kbps=12000))
+    assert max(b[2] - a[2] for a, b in zip(rec["v"], rec["v"][1:])) > link_trace.LEAP
+    assert rec["new"] == [] and len(link_trace.parts(rec)) == 1
+
+
+def test_a_file_whose_end_is_rubbish_is_read_up_to_it(tmp_path):
+    """The PC lost its power: zeros or somebody else's bytes stand where the end was to be."""
+    path = link_synth.record(tmp_path, {}, link(20, [(0, 9000)]))
+    whole = path.read_bytes()
+    good = [json.dumps(line) for line in link_trace._lines(path)]
+    rng = random.Random(3)
+    for i in range(120):
+        cut = rng.randrange(len(whole) // 4, len(whole) - 100)
+        path.write_bytes(whole[:cut] + (bytes(4096) if i % 2 else rng.randbytes(4096)))
+        read_back = [json.dumps(line) for line in link_trace._lines(path)]
+        wrong = [a for a, b in zip(read_back, good) if a != b]
+        assert len(wrong) <= 1, (i, cut)
+        assert len(read_back) > len(good) * cut / len(whole) * 0.6
+        assert link_trace.Link(link_trace.load(path)).figures()["seconds"] < 21, (i, cut)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        '{"k":"v","t":1,"n":2}',
+        '{"k":"p","rows":[[1,2]]}',
+        '{"k":"q","row":[1]}',
+        '{"k":"z"}',
+        "[1]",
+        "7",
+        "{",
+        "\x00\x00",
+    ],
+)
+def test_a_line_that_is_not_whole_ends_the_reading(tmp_path, bad):
+    path = tmp_path / "link.jsonl.gz"
+    with gzip.open(path, "wt") as file:
+        file.write('{"format":"uh-link","version":1}\n{"k":"c","t":5,"n":1,"dt":[0,9],"dn":[0,1]}\n' + bad)
+        file.write('\n{"k":"c","t":50,"n":9,"dt":[0],"dn":[0]}\n')
+    assert link_trace.load(path)["c"] == [(5, 1), (14, 2)]

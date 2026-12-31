@@ -42,10 +42,23 @@ class _Asks:
 
 
 def record(
-    folder, head, rows, kbps=1500, fps=30, seed=1, sidecar=True, drift=40e-6, camera2=0, head_drop=False, restart=None
+    folder,
+    head,
+    rows,
+    kbps=1500,
+    fps=30,
+    seed=1,
+    sidecar=True,
+    drift=40e-6,
+    camera2=0,
+    head_drop=False,
+    restart=None,
+    encoder=None,
 ):
     """The recording's file. Times inside are whole ms; ``sidecar`` False: a camera that says no frame times;
-    ``restart`` (at, back): between these seconds the camera is off, then its clock and numbers begin anew."""
+    ``restart`` (at, back): between these seconds the camera is off, then its clock and numbers begin anew;
+    ``encoder`` (at, by, told): only its encoder begins anew, its numbers go on ``by`` further, its stream id is another
+    one if ``told``."""
     rng, now = random.Random(seed), [0]
     recorder = link_recorder.LinkRecorder(
         folder, clock=lambda: 1000 + now[0] / 1e6, wall=lambda: 1.8e9, threaded=False, free=lambda _: 1 << 40
@@ -58,6 +71,8 @@ def record(
     queue, waiting, free, last_up, last_down = deque(), 0, 0.0, 0, 0
     air, downs = deque(), deque()  # (arrives, what, data)
     seq, seq2, frame, at_row, next_frame = 65_000, 100, 0, 0, 0
+    again, by, told_new = encoder or (1e9, 0, False)
+    stream = 1
 
     def push(what, data, sent=None):
         nonlocal waiting
@@ -71,6 +86,8 @@ def record(
         row = rows[at_row]
         if t == back:
             seq, frame, next_frame = 30_000, 0, t
+        if t == round(again * 1e6):
+            seq, frame, stream = seq + by, 0, stream + bool(told_new)
         if t >= next_frame and not off <= t < back:
             next_frame += 1_000_000 // fps
             size = int(kbps * 125 / fps * rng.lognormvariate(-0.016, 0.18) * (4 if frame == 0 else 1))
@@ -78,7 +95,7 @@ def record(
             for i in range(count):
                 body = MTU if i < count - 1 else max(60, size - MTU * i)
                 rtp = struct.pack("!BBHI", 0x80, 97 | (0x80 if i == count - 1 else 0), (seq + i) & 0xFFFF, ts)
-                push("rtp", rtp + bytes(body + 4))
+                push("rtp", rtp + struct.pack("!I", stream) + bytes(body))
             if sidecar:
                 told = struct.pack(">IBBBBIIQQHHQQ", link_recorder.SIDECAR_MAGIC, 1, 2, 0, 2, 1, ts, frame, cam(t),
                                    seq & 0xFFFF, count, cam(t - 9000), cam(t + 300))  # fmt: skip

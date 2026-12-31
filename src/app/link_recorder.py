@@ -58,6 +58,7 @@ FIELDS = {
     "v": "the main video's packets as they arrived: t the first one, dt µs to the one before, n RTP number of the first, "
     "dn steps of the number (more than 1 = lost before it), b UDP payload bytes, ts RTP time of the first, dts its steps",
     "w": "camera 2's packets, the same (its RTP time is the moment of capture on the camera's clock x 0.09)",
+    "new": "on a «v» line: the camera's encoder began a new stream here, its numbers and times start from another place",
     "a": "the sound's packets, the same",
     "s": "spare packets: t, dt, b, n the first number of the group each one protects",
     "f": "frames as the camera's encoder tells them, rows [arrival, RTP time, first number, packets, sending began, "
@@ -131,6 +132,8 @@ class LinkRecorder:
         self.lines = 0
         self._start = clock()
         self._last: dict = {}
+        self._stream = None  # the video's stream id (never written: only that it changed)
+        self._new = False
         self._flushed = self._start
         self._free_at = self._start
         self._stop = threading.Event()
@@ -198,6 +201,9 @@ class LinkRecorder:
                 self.write(nap=0.001)
             except Exception as error:  # noqa: BLE001 - a full disk ends the recording, never the flight
                 self.ended = self.ended or type(error).__name__
+        for thread in self._threads:
+            if thread is not threading.current_thread():
+                thread.join(1.0)  # the prober hands over what nobody answered as it stops: a break at the very end
         self._finish(nap=0.001)
 
     def _finish(self, nap=0.0):
@@ -205,6 +211,8 @@ class LinkRecorder:
         try:
             if not self.ended:
                 self.write(nap)
+            self.dropped += len(self._in)  # it ended by itself: what still stood in the queue is said, not hidden
+            self._in.clear()
             self._line({"k": "end", "why": self.ended or "closed", "dropped": self.dropped})
             self._file.close()
         except Exception as error:  # noqa: BLE001 - the disk is gone: what was flushed can still be read
@@ -242,8 +250,7 @@ class LinkRecorder:
                 time.sleep(nap)
         self._bounds()
 
-    @staticmethod
-    def _sort(item, packets):
+    def _sort(self, item, packets):
         _, now, size, head = item
         if len(head) < 12:
             return
@@ -253,11 +260,19 @@ class LinkRecorder:
         first, marker, seq, ts = _RTP.unpack_from(head)
         if first >> 6 == 2:
             name = {98: "a", 99: "w"}.get(marker & 0x7F, "v")
+            if name == "v" and head[8:12] != self._stream:
+                if self._stream is not None:
+                    if rows := packets.pop("v", None):
+                        self._packets("v", rows)
+                    self._new = True
+                self._stream = head[8:12]
             packets.setdefault(name, []).append((now, size, seq, ts))
 
     def _packets(self, name, rows):
         first = rows[0]
         line = {"k": name, "t": self._us(first[0]), "n": first[2]}
+        if name == "v" and self._new:
+            line["new"], self._new = 1, False
         times = [self._us(r[0]) for r in rows]
         line["dt"] = [0] + [b - a for a, b in zip(times, times[1:])]
         line["b"] = [r[1] for r in rows]
@@ -306,9 +321,11 @@ class LinkRecorder:
             thread.join(max(0.0, until - time.monotonic()))
         if not self._threads:
             self._finish()
-        elif any(thread.is_alive() for thread in self._threads):  # the disk stands: the file stays with its writer
-            self.ended = self.ended or "stuck"
-        return {"file": FILE, "bytes": self.size(), "dropped": self.dropped, "ended": self.ended}
+        # The disk stands: the file stays with its writer, which writes the rest when the disk answers. Nothing here asks
+        # that disk for anything, the file's size neither: the screen waits.
+        late = any(thread.is_alive() for thread in self._threads)
+        ended = self.ended or ("stuck" if late else "")
+        return {"file": FILE, "bytes": 0 if late else self.size(), "dropped": self.dropped, "ended": ended}
 
 
 def _signed(step: int, bits: int) -> int:
@@ -331,6 +348,23 @@ def path_kind(host: str) -> str:
     if address.version == 4 and address in NETWORK:
         return "tunnel"
     return "lan" if address.is_private else "other"
+
+
+def pilots_host(agent, device, host):
+    """() -> where the controls go, only once the camera's agent said that THIS station is its pilot; "" before that and
+    for a station that watches. A station that does not know yet who flies would ask the flying camera 50 times a second.
+    Known once, it holds through a break of the link: the unanswered questions are what the recording is for."""
+    known = [""]
+
+    def now():
+        flown = device()
+        if agent.pilot_here(flown):
+            known[0] = flown
+        elif agent.video_elsewhere(flown):
+            known[0] = ""
+        return host(flown) if flown and known[0] == flown else ""
+
+    return now
 
 
 class FlightTape:
@@ -449,7 +483,7 @@ class Prober:
                         self.ask(sock, now)
                     due = max(due + self.every(now), now)
                 try:
-                    sock.settimeout(max(0.001, min(0.25, due - self._clock())))
+                    sock.settimeout(max(0.001, min(0.1, due - self._clock())))  # the flight's end waits for it
                     data, _ = sock.recvfrom(2048)
                 except TimeoutError:
                     continue
