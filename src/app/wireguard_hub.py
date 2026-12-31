@@ -794,6 +794,12 @@ SCRIPT_VERSION = hashlib.sha256((ELEVATED_SCRIPT + APPLY_SCRIPT).encode("utf-8")
 # so it is set up again (one «Так»).
 COMPATIBLE_VERSIONS = frozenset({SCRIPT_VERSION})
 
+# The hub is one for the whole PC, and a station writes its list whole: a trial station beside the installed one, with its
+# own (empty) book of cameras, took the peer of a flown drone off the tunnel. So a hub that a trial set up says whose it is
+# after the version, «<version>-trial-<its data folder>», where only the elevated setup writes; one without it is the
+# installed station's (whatever version set it up). Each uses only its own; any other is «of another station».
+TRIAL_FOLDER = "FPV-Uhyliant-Trial"  # tools/trial_station/trial_main.own_folder
+
 SERVER_SETUP_TEXT = (
     "На ПК сервера групи WireGuard ще не налаштовано: там з’явився запит Windows — його треба один раз погодити"
     " («Так»). Далі дрони цієї станції літатимуть через інтернет самі."
@@ -832,16 +838,27 @@ UNSEEN_TEXT = (
 
 def kept_text(button) -> str:
     return (
-        "WireGuard на цьому ПК налаштувала станція іншої версії, тому пробна станція його не чіпає. Якщо натиснути"
+        "WireGuard на цьому ПК налаштувала інша станція, тому пробна станція його не чіпає. Якщо натиснути"
         f" «{button}», вона налаштує його для себе, а інша станція втратить мережу групи й сама її вже не відновить."
     )
 
 
 def is_trial() -> bool:
-    """A trial build (X.Y.Z-rcN) or «Станція (розробка)»: it lives beside the PC's installed station."""
+    """A trial (a build X.Y.Z-rcN or from the source) or «Станція (розробка)»: it lives beside the PC's installed station."""
     import version
 
-    return bool(version.DEV_STATION) or "-rc" in version.VERSION
+    return bool(version.DEV_STATION) or "-rc" in version.VERSION or bool(trial_mark())
+
+
+def trial_mark(base=None) -> str:
+    """What a hub set up by this station says after its version: "" for the installed station and whoever works in its data
+    folder («Станція (розробка)»: one book of cameras), «-trial-…» for a trial, another one for another data folder."""
+    if base is None:
+        from app_paths import BASE as base
+    folder = os.path.normcase(os.path.abspath(Path(base).parent))
+    if os.path.basename(folder) != os.path.normcase(TRIAL_FOLDER):
+        return ""
+    return "-trial-" + hashlib.sha256(folder.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 def _known_folder(csidl, name, default, env) -> Path:
@@ -877,7 +894,10 @@ def _later(work):
 class WindowsHub:
     """WireGuard for Windows as the hub (see the module's text)."""
 
-    def __init__(self, env=None, run=subprocess.run, sleep=time.sleep, clock=time.monotonic, later=_later):
+    def __init__(self, env=None, run=subprocess.run, sleep=time.sleep, clock=time.monotonic, later=_later, mark=None):
+        self._own_mark = (
+            trial_mark() if mark is None else mark
+        )  # whose hub this station may use: only one that says this
         self._data, self._program = program_data(env), program_files(env)
         self._later, self._list_lock = later, threading.Lock()
         base = self._data / "FPV-Uhyliant" / "wireguard"
@@ -891,7 +911,11 @@ class WindowsHub:
             there = (self._program / "WireGuard" / "wireguard.exe").is_file() and (self._answers / "hub.pub").is_file()
         except OSError:
             return False  # closed to this Windows account (is_file() raises then): not a hub this station can use
-        return there and not self._set_up_by_older() and self.version() in COMPATIBLE_VERSIONS
+        return there and not self._set_up_by_older() and self._mine(self.version())
+
+    def _mine(self, version) -> bool:
+        """Set up by this very station (trial_mark), by a version whose scripts work as this one's."""
+        return version in {known + self._own_mark for known in COMPATIBLE_VERSIONS}
 
     def version(self) -> str:
         try:
@@ -913,8 +937,8 @@ class WindowsHub:
             return True
         return False
 
-    def of_another_version(self) -> bool:
-        """A hub is set up on this PC, by a station of a version this one cannot use."""
+    def of_another_station(self) -> bool:
+        """A hub is set up on this PC that this station cannot use: by another station, or by a version too far from it."""
         if self._set_up_by_older():
             return True
         try:
@@ -923,7 +947,7 @@ class WindowsHub:
             return False
         except OSError:
             return True  # there, and not ours to read
-        return bool(version) and version not in COMPATIBLE_VERSIONS
+        return bool(version) and not self._mine(version)
 
     def wireguard_present(self) -> bool:
         return (self._program / "WireGuard" / "wg.exe").is_file()
@@ -1025,7 +1049,7 @@ class WindowsHub:
         script, apply = folder / "setup.ps1", folder / "apply.ps1"
         script.write_text(ELEVATED_SCRIPT, encoding="utf-8-sig")
         apply.write_text(APPLY_SCRIPT, encoding="utf-8-sig")
-        args = elevated_arguments(script, apply, msi, sid, renew)
+        args = elevated_arguments(script, apply, msi, sid, renew, self._own_mark)
         outer = (
             "$a = $env:FPV_WG_ARGS | ConvertFrom-Json; "
             "try { $p = Start-Process powershell -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList $a; "
@@ -1076,7 +1100,7 @@ def _ps_quote(value) -> str:
     return "'" + "".join(c * 2 if c in PS_QUOTES else c for c in str(value)) + "'"
 
 
-def elevated_arguments(script, apply, msi, sid, renew=False) -> list[str]:
+def elevated_arguments(script, apply, msi, sid, renew=False, mark="") -> list[str]:
     """The administrator's PowerShell is started with a command that itself holds the SHA-256 of both scripts (it is
     not a file a same-user process can swap): it reads setup.ps1 once, checks it, and runs exactly those bytes; the
     script then does the same with apply.ps1 (-ApplySha)."""
@@ -1086,7 +1110,7 @@ def elevated_arguments(script, apply, msi, sid, renew=False) -> list[str]:
         "{ exit 15 }; "
         "$t = [Text.Encoding]::UTF8.GetString($b).TrimStart([char]0xFEFF); "
         f"& ([scriptblock]::Create($t)) -Msi {_ps_quote(msi or '')} -UserSid {_ps_quote(sid)} -Apply {_ps_quote(apply)} "
-        f"-ApplySha {_ps_quote(_sha256_hex(apply))} -Version {_ps_quote(SCRIPT_VERSION)}"
+        f"-ApplySha {_ps_quote(_sha256_hex(apply))} -Version {_ps_quote(SCRIPT_VERSION + mark)}"
         + (" -Renew '1'" if renew else "")
     )
     encoded = base64.b64encode(bootstrap.encode("utf-16-le")).decode("ascii")
@@ -1556,7 +1580,7 @@ class WireGuardHub(QObject):
         this PC or by another one of the group over this hub;
         it is sent after the landing (directTick)."""
         if not self._backend.installed():
-            return False, "not set up"  # none, or the hub of a station of another version: its list is not ours
+            return False, "not set up"  # none, or another station's hub: its list is not ours
         now = getattr(self._backend, "mark", lambda: "")()
         if now and request_mark(text) != now and self._in_use():
             self._held = True
@@ -1888,9 +1912,9 @@ class WireGuardHub(QObject):
         return False
 
     def _kept(self) -> bool:
-        """The hub here belongs to a station of another version and this one is a trial: never set up anew without
+        """The hub here belongs to another station and this one is a trial: never set up anew without
         the person's own yes (it would take the network from the installed station; coordinator, 2026-12-28)."""
-        return self._trial and bool(getattr(self._backend, "of_another_version", lambda: False)())
+        return self._trial and bool(getattr(self._backend, "of_another_station", lambda: False)())
 
     def agree(self, shown):
         """«Спробувати ще» pressed under the text ``shown``: a yes only when that text said whose hub it is. It is for

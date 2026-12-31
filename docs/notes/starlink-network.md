@@ -34,6 +34,14 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   camera that restarted with a new address (LAN DHCP, «Адреса станції» behind Starlink) — the owner's «fast return»;
   inside the tunnel the only other senders are group members, who may take control anyway. A real cure = signed
   video (firmware), not built.
+- ONE HUB, SEVERAL STATIONS OF ONE PC (review of #1076, 2026-12-31; NOT released, tests only, no real tunnel): the SYSTEM task takes a
+  station's list whole, so a trial with its own (empty) camera book took a flown drone's peer off the installed station's hub about 5 s
+  after its start. Now a hub set up by a trial says so in `state\version.txt`: «<SCRIPT_VERSION>-trial-<hash of its data folder>»
+  (`wireguard_hub.trial_mark`), and a station uses only the hub with its own mark. The installed station's version stays bare, so
+  its hubs, older ones too, work on without a new «Так»; SCRIPT_VERSION is unchanged. A trial beside it has no WireGuard until
+  «Налаштувати WireGuard» is pressed there (then the installed one loses the hub until it is set up again from it). A hub that a trial
+  up to rc10 set up has no mark: it counts as the installed station's, the new trial asks again. All released stations of a PC (two
+  Windows accounts) are one station here, as before.
 - «ПОЗИЦІЯ» AND «ПОЛОЖЕННЯ АНТЕНИ» (owner 2.1.31; NOT released): header = starlink_dish.position_state (coordinates and
   their PositionSource: 4/8 GPS, 5 Starlink satellites; σ>30 m «приблизна»), never the dish's GPS fix. The dish says its
   azimuth in −180…180° (now 0…360: negative read «—» while the heading came from it) and roll ≈±180° facing up (now its

@@ -1458,7 +1458,7 @@ class OthersHub(FakeBackend):
     def __init__(self):
         super().__init__(installed=False)
 
-    def of_another_version(self):
+    def of_another_station(self):
         return not self._installed
 
     def wireguard_present(self):
@@ -1471,7 +1471,7 @@ def test_a_trial_station_sets_up_anothers_hub_only_after_a_told_yes(tmp_path):
     runtime.setUpAlone()  # a camera flashed, a way chosen, a member that asks for a place
     runtime.agree("Немає зв’язку з хмарою.")  # «Спробувати ще» of something else: nothing was told there
     assert not runtime.ensure_ready(sleep=lambda s: None) and backend.setups == []
-    assert "іншої версії" in runtime.why_not_ready() and "«Спробувати ще»" in runtime.why_not_ready()
+    assert "інша станція" in runtime.why_not_ready() and "«Спробувати ще»" in runtime.why_not_ready()
     assert "«Налаштувати WireGuard»" in runtime.message
     assert not runtime.ensure_ready(sleep=lambda s: None) and backend.setups == [], "tried again by itself: still no"
     runtime.agree(runtime.why_not_ready())
@@ -1500,29 +1500,29 @@ def test_no_station_writes_its_list_to_a_hub_that_is_not_its_own(tmp_path):
 def test_whose_hub_this_pc_has(tmp_path):
     base = tmp_path / "FPV-Uhyliant" / "wireguard"
     backend = wh.WindowsHub(env={"ProgramData": str(tmp_path), "ProgramFiles": str(tmp_path)})
-    assert not backend.of_another_version(), "no hub at all"
+    assert not backend.of_another_station(), "no hub at all"
     for name in ("request", "state"):
         (base / name).mkdir(parents=True)
     (base / "request" / "version.txt").write_text("af9abfb69be3e47e\n")  # as 2.1.53 leaves it
-    assert backend.of_another_version() and not backend.installed()
+    assert backend.of_another_station() and not backend.installed()
     wireguard = tmp_path / "WireGuard"
     wireguard.mkdir()
     (wireguard / "wireguard.exe").write_text("")
     (base / "state" / "hub.pub").write_text(HUB)
     (base / "state" / "version.txt").write_text(wh.SCRIPT_VERSION)
     # 2.1.53 set it up again after this one: it writes only «request» and leaves «state»
-    assert backend.of_another_version() and not backend.installed()
+    assert backend.of_another_station() and not backend.installed()
     (base / "request" / "version.txt").unlink()  # this one's setup clears «request»
-    assert backend.installed() and not backend.of_another_version()
+    assert backend.installed() and not backend.of_another_station()
     # its setup stopped on this one's list («bad line», exit 12): no version.txt, but its task is in place already
     for name in ("hub.pub", "state.txt"):
         (base / "request" / name).write_text(HUB)
-        assert backend.of_another_version() and not backend.installed(), name
+        assert backend.of_another_station() and not backend.installed(), name
         (base / "request" / name).unlink()
     (base / "request" / "peers.txt").write_text("")  # the only file of this station's there
     assert backend.installed()
     (base / "state" / "version.txt").write_text("d016cbe16dbb658d")
-    assert backend.of_another_version() and not backend.installed()
+    assert backend.of_another_station() and not backend.installed()
 
 
 def test_the_setup_is_given_the_folders_the_station_looks_in(tmp_path):
@@ -1544,7 +1544,7 @@ def test_a_hub_folder_closed_to_this_windows_account_is_anothers(tmp_path, monke
 
     backend = wh.WindowsHub(env={"ProgramData": str(tmp_path), "ProgramFiles": str(tmp_path)})
     monkeypatch.setattr(wh.os, "lstat", closed)
-    assert backend.of_another_version() and not backend.installed()
+    assert backend.of_another_station() and not backend.installed()
 
 
 def test_a_program_folder_closed_to_this_windows_account_is_no_hub(tmp_path, monkeypatch):
@@ -1760,3 +1760,161 @@ def test_a_group_nobody_is_in_yet_keeps_its_way_in_after_a_setup(tmp_path):
     runtime._lobby = key(9)
     runtime.install()
     assert f"lobby {key(9)}\n" in backend.requests[-1]
+
+
+# --- two stations on one PC: one hub, two books of cameras -------------------------------------------------------------
+class NoRelay(Mailbox):
+    def turn(self, hub_id, token):
+        return 501, None
+
+    def put(self, *a, **kw):
+        return 200
+
+
+@pytest.fixture
+def pc(tmp_path, monkeypatch):
+    """One PC: the folders and the SYSTEM task of its only hub (``tunnel``: the lists it took). ``station(folder)`` is a
+    station with its data there, made as the program makes it; the elevated setup writes the version it was given."""
+    import app_paths
+
+    tunnel = FakeBackend()
+    folder = tmp_path / "data" / "FPV-Uhyliant" / "wireguard"
+    request, state = folder / "request", folder / "state"
+    request.mkdir(parents=True)
+    state.mkdir()
+    (tmp_path / "pf" / "WireGuard").mkdir(parents=True)
+    for name in ("wireguard.exe", "wg.exe"):
+        (tmp_path / "pf" / "WireGuard" / name).write_bytes(b"")
+
+    def run(args, **kw):
+        if args[0] == "schtasks":
+            data = (request / "peers.txt").read_bytes()
+            tunnel.apply(data.decode())
+            (state / "state.txt").write_text("ok 1 " + hashlib.sha256(data).hexdigest())
+        elif args[0] == "powershell" and "FPV_WG_ARGS" in (kw.get("env") or {}):
+            command = base64.b64decode(json.loads(kw["env"]["FPV_WG_ARGS"])[-1].strip('"')).decode("utf-16-le")
+            tunnel.setups.append(re.search(r"-Version '([^']*)'", command).group(1))
+            (state / "hub.pub").write_text(HUB)
+            (state / "version.txt").write_text(tunnel.setups[-1] + "\r\n")
+        return SimpleNamespace(returncode=0, stdout='"x","S-1-5-21-1-2-3-1001"', stderr="")
+
+    env = {"ProgramFiles": str(tmp_path / "pf"), "ProgramData": str(tmp_path / "data")}
+    real = wh.WindowsHub
+    monkeypatch.setattr(
+        wh, "WindowsHub", lambda **kw: real(env=env, run=run, sleep=lambda s: None, later=lambda work: None, **kw)
+    )
+
+    def station(name=""):
+        """ "" the installed one, else a trial with its data in the folder ``name``."""
+        local = tmp_path / name / "FPV-Uhyliant-Trial" if name else tmp_path / "installed"
+        base = local / "FPV-Uhyliant"
+        base.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(app_paths, "BASE", base)
+        made = wh.WireGuardHub(
+            peers_path=base / "wireguard-peers.json",
+            reach=lambda: {
+                "state": "upnp",
+                "ok": made._probe("203.0.113.5", 51847),
+                "endpoints": ["203.0.113.5:51847"],
+            },
+            run_async=False,
+            timer=False,
+            platform="win32",
+            meet_url="https://meet.example",
+            meet_client=NoRelay(),
+            gather=lambda: ("192.168.1.10", ""),
+        )
+        return made
+
+    def set_up(version):
+        (state / "hub.pub").write_text(HUB)
+        (state / "version.txt").write_text(version + "\r\n")
+
+    return SimpleNamespace(tunnel=tunnel, station=station, set_up=set_up)
+
+
+def flying(station, camera="cam", n=1):
+    station.checkReach()
+    assert station.camera_config(camera, key(n))
+    station.flying = lambda: True
+
+
+def everything(station):
+    """Whatever makes a station send its list, by itself or by a press that says nothing of the hub."""
+    station.checkReach()
+    station.meetTick()
+    station.directTick()
+    station.camera_config("other", key(7), ["203.0.113.5:51847"])
+    station.direct_camera("other", key(7))
+    station.add_station("node", key(8))
+    station.set_lobby(key(9))
+    station.apply_peers()
+    station.remove("other")
+    station.enter_lobby(key(5), key(6), "203.0.113.7:51847")
+    station.connect_group({"hubKey": key(6), "endpoint": "203.0.113.7:51847", "address": "10.47.0.6"})
+    station.leave_group_tunnel()
+    station.checkReach()
+
+
+def test_a_trial_beside_the_installed_station_never_takes_its_flown_drone_off_the_tunnel(pc):
+    pc.set_up(wh.SCRIPT_VERSION)  # as every version that knows no mark leaves it
+    installed = pc.station()
+    flying(installed)
+    sent = list(pc.tunnel.requests)
+    assert key(1) in sent[-1]
+    trial = pc.station("T")
+    everything(trial)
+    trial.setUpAlone()
+    assert pc.tunnel.requests == sent and pc.tunnel.setups == []
+    assert trial.state == "absent" and trial.kept and "інша станція" in trial.message
+    assert installed.state == "ready" and installed.camera_config("cam-2", key(2)), "it goes on as before"
+    assert key(1) in pc.tunnel.requests[-1] and key(2) in pc.tunnel.requests[-1]
+
+
+def test_the_installed_station_never_writes_to_the_hub_a_trial_set_up_nor_one_trial_to_anothers(pc):
+    trial = pc.station("T")
+    trial.install()
+    assert trial.state == "ready" and pc.tunnel.setups == [wh.SCRIPT_VERSION + wh.trial_mark()]
+    flying(trial)
+    sent = list(pc.tunnel.requests)
+    for other in (pc.station(), pc.station("U")):
+        everything(other)
+        assert pc.tunnel.requests == sent and other.state == "absent"
+    # A station out before the marks looks for the bare version: to it this hub is another version's.
+    assert pc.tunnel.setups[-1] not in wh.COMPATIBLE_VERSIONS
+    again = pc.station("T")  # started again: still its own
+    assert again.state == "ready" and again.camera_config("cam-2", key(2))
+    assert key(1) in pc.tunnel.requests[-1] and key(2) in pc.tunnel.requests[-1]
+
+
+def test_the_installed_stations_hub_is_set_up_used_after_a_restart_and_taken_back_as_before(pc):
+    first = pc.station()
+    first.install()
+    assert pc.tunnel.setups == [wh.SCRIPT_VERSION], "nothing new in what it leaves: a version before this reads it"
+    flying(first)
+    second = pc.station()
+    assert second.state == "ready" and second.camera_config("cam-2", key(2))
+    assert key(1) in pc.tunnel.requests[-1] and key(2) in pc.tunnel.requests[-1]
+    trial = pc.station("T")
+    trial.install()  # pressed under the text that says whose hub it is
+    assert trial.state == "ready" and second.state == "absent" and not second.kept
+    second.setUpAlone()
+    assert second.state == "ready" and trial.state == "absent" and key(1) in pc.tunnel.requests[-1]
+
+
+def test_whose_mark_a_station_has(tmp_path, monkeypatch):
+    import version
+
+    monkeypatch.setattr(version, "DEV_STATION", "")
+    monkeypatch.setattr(version, "VERSION", "2.1.54")
+    installed = tmp_path / "Local" / "FPV-Uhyliant"
+    trial = tmp_path / "Local" / wh.TRIAL_FOLDER / "FPV-Uhyliant"
+    assert wh.trial_mark(installed) == "", "«Станція (розробка)» too: it works in the same folder, with the same book"
+    mark = wh.trial_mark(trial)
+    assert re.fullmatch(r"-trial-[0-9a-f]{16}", mark) and mark == wh.trial_mark(trial)
+    assert wh.trial_mark(tmp_path / "Other" / wh.TRIAL_FOLDER / "FPV-Uhyliant") not in ("", mark)
+    import app_paths
+
+    for base, expected in ((installed, False), (trial, True)):  # a trial from the source has a release's number
+        monkeypatch.setattr(app_paths, "BASE", base)
+        assert wh.is_trial() is expected
