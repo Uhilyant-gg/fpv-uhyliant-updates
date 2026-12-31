@@ -497,10 +497,21 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
   time near the top a / b (mean kbit/s):
       way up alive, return clean      99 % / 95 %  (6132 / 6029)     way up alive, gap as loss      67 % / 9 %  (5330 / 2190)
       way up dead too, return clean   88 % / 82 %  (5606 / 5285)     way up dead too, gap as loss   16 % / 9 %  (1766 / 916)
-  TO CHECK FIRST, no drone needed, a running station and the virtual camera with «Авто»: (A) a video-only outage,
-  `відео втрати 100` for 5 s, then `відео втрати 0`: from 6144 the replay is back at 6144 in the return second when it is
-  clean and stays near 3456 for over 10 s when the gap came as loss. Not longer than 5 s (≥3000 packets are forgiven) and not
-  a profile (its own losses hide the return second). (B) is another test: `обрив увімк` cuts the way up too.
+  SEEN ON A RUNNING STATION (2026-12-29, same day; the trial station off-screen + the virtual camera, «Авто 1» at 6144,
+  a clean link of 2–4 ms, one run, no drone): (A) THE GAP COMES AS LOSS. In the second the video returns the station
+  sends lost = 0 and loss 62 % / 75–78 % / 92 % (video-only outage of 2 / 5 / 9 s); `held` is up in that very second but
+  is not sent, the ping is hidden for 6 s. «Авто» does not step down on that one second, but its quick climb is cancelled,
+  as the replay said. 2 s: no step at all, stays 6144. 5 s (twice the same): «lost» from second 2, one step 6144 → 4608 at
+  second 5, then 10 s nothing and +10 % every 10 s: 5056, 5568, 6144 about 31 s after the return. 9 s: 4608 → 3456 → 2624
+  in the outage, 3200 after 24 s, 5184 after 70 s. (B) WHAT A CUT BOTH WAYS COSTS (`обрив увімк`, 5 s, twice): the lowest
+  100 at once, the return second again 83–85 % loss, then 128 after 11 s, 192 after 21 s, 448 more than a minute later.
+  Whether a real Starlink outage cuts the way up too, a virtual camera cannot say: read the camera's reason («no station»
+  or «no video») in the first ground test through Starlink (step 8). So of the four lines above the two «gap as loss» ones
+  are the real ones, and point (1) below is confirmed as the first thing to build: with it both returns become the quick
+  climb. THE BENCH FOR THIS: a station in Windows with the virtual camera in this PC's Linux gets no video by itself (the
+  agent sends it to 127.0.0.1, where it sees the station through its made link): a small UDP forwarder in Linux,
+  127.0.0.1:port → the PC's address, is needed. Seen by the way, not looked into: another program on UDP 5600 of the PC =
+  the station still picks 5600 and shows «camera silent».
   SMALL LIMITS OF THE MODEL (third review, none changes a figure above but the pauses): the station also hides the ping for
   6 s after a frozen picture (`held`), which the replay does not know: 19 pauses in flight a are an upper figure (15 with
   every lossy second taken as held); an outage inside the 4 s after a pause is not looked at.
