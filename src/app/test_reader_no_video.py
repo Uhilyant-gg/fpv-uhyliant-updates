@@ -218,7 +218,54 @@ def test_the_pilots_restart_of_the_camera_is_no_lost_video_of_a_reader(tmp_path)
     assert not b._session and "cam" not in b._foreign
     red(b)
     b._reader_left = ("cam", time.monotonic() - ca.READER_YIELD_S - 1)
-    assert not b.video_elsewhere("cam") and b.reader_watch() == {}, "the pilot never came: judged as any station"
+    red(b)  # the pilot never came: one outage, the red does not stop for a while
+    look(b)
+    b._ask_status()
+    b._read_answers()
+    assert b._session and not b._reader and not b.video_elsewhere("cam") and b.reader_watch() == {}, "its own agent now"
+
+
+def boot_answers(b):
+    """The camera is back after a restart, its own boot agent took this station's boot key and answered."""
+    b._telemetry.telemetry = {"armed": None}
+    b._status_at = b._started_at = time.monotonic() - ca.SILENT_S - 1
+    b._boot_record = lambda device: {"key": "33" * 32, "made": 0.0, "fc": None}
+    look(b)
+    if not b._session:
+        look(b)
+    assert b._session and b._adopt_boot is not None
+    b._adopt_boot, b._adopting_until, b._adopt_parked, b._boot_agent = None, 0.0, False, True
+    b._status_at, b._quiet = time.monotonic(), None
+    assert b.video_elsewhere("cam") and b.reader_watch()["silentS"] == 0
+
+
+def test_a_camera_that_dies_after_its_boot_agent_answered_is_red(tmp_path):
+    """Second review: the wait for the pilot kept the screen calm for 90 s over a dead camera."""
+    _world, _a, (b, shell, _link) = pilot_and_reader(tmp_path)
+    boot_answers(b)
+    dead(b, shell)
+    red(b)
+    for _ in range(4):
+        look(b)
+        red(b)
+
+
+def test_a_reader_joins_the_pilots_agent_that_replaced_the_boot_agent(tmp_path):
+    """Second review: the silent boot key was kept for good, then «Відео немає» and a photo every 10 s."""
+    _world, _a, (b, _shell, _link) = pilot_and_reader(tmp_path)
+    boot_answers(b)
+    b._status_at = b._started_at = time.monotonic() - ca.READER_LOOK_S - 1
+    look(b)
+    b._read_answers()
+    assert b.controlRole == "reader" and b.video_elsewhere("cam") and b.reader_watch()["silentS"] < 1
+
+
+def test_another_camera_opened_forgets_the_silence_of_the_first(tmp_path):
+    _world, _a, (b, _shell, _link) = pilot_and_reader(tmp_path)
+    b._quiet = ("cam", time.monotonic() - 600, True)
+    b._devices.activeId = "other"
+    b._active_changed()
+    assert b._quiet is None
 
 
 def test_whoever_steers_is_never_told_the_video_is_elsewhere(tmp_path):
@@ -226,6 +273,49 @@ def test_whoever_steers_is_never_told_the_video_is_elsewhere(tmp_path):
     a._foreign["cam"] = "ПК Б"
     a._reader_left = ("cam", time.monotonic())
     assert a.enabled and not a.video_elsewhere("cam") and a.reader_watch() == {}
+
+
+def test_the_chain_of_a_handover_on_the_ground(tmp_path):
+    """The pilot had no radio, the other station accepts: its ARM switch goes out off until the first picture came and the
+    switch was lowered; then the motors may start."""
+    _world, (a, *_), (b, _shell, _link) = pilot_and_reader(tmp_path)
+    a._actions.via = ""
+    b._still_disarmed = lambda: True
+    b._telemetry.telemetry = {
+        "armed": False,
+        "provider": "MSP",
+        "rcChannels": [1500, 1500, 1500, 885, 1675, 1500],
+        "fcSwitches": ARM5 + [{"kind": "mode", "channel": 5, "name": "ANGLE"}],
+        "fcSwitchesKnown": True,
+    }
+    monitor, sink, clock = make()
+    monitor.expected = lambda: not b.video_elsewhere("cam")
+    b.changed.connect(monitor.pilotChanged)
+    monitor.setActive(True)
+    block = arm_block.ArmBlock(video_lost=lambda: monitor.watching and monitor.lost, video_wait=monitor.video_wait)
+    block.setActive(True)
+    b.arm_hold = arm_block.ArmHold(block.hold_reason)
+
+    def arm(value):
+        b._actions.channels = [1500, 1500, 988, 1500, value, 988]
+        b._send()
+        return b._sent[4]
+
+    b._actions.channels = [1500, 1500, 988, 1500, 1000, 988]
+    a.offerTo(ca.owner_of(b"b" * 32))
+    b._ask_status()
+    b._read_answers()
+    b.acceptOffer()
+    b._read_answers()
+    assert b.controlRole == "pilot" and b.enabled and not monitor.videoElsewhere, b.message
+    assert arm(2000) == arm_block.ARM_LOW, "before the ban itself was looked at again"
+    block.update()
+    assert block.zone == "arriving" and arm(2000) == arm_block.ARM_LOW
+    clock.now += 1
+    sink.videoFrameChanged.emit(object())
+    block.update()
+    assert block.reason == "" and arm(2000) == arm_block.ARM_LOW, "never armed by the picture itself"
+    assert arm(1000) == 1000 and arm(2000) == 2000
 
 
 ARM5 = [{"kind": "arm", "channel": 4, "armUs": [[1700, 2100]]}]

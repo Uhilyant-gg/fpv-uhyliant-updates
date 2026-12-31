@@ -731,6 +731,8 @@ class CameraAgent(QObject):
         elif device:
             self._back_in_flight()
         if device:
+            if self._quiet and self._quiet[0] != device:
+                self._quiet = None  # nobody looks at that camera from here on: its silence would be an old story
             self._home = device
             self._was_reader = ""  # the pilot opened this flight here and now
             if self._session and device == self._device and not self._reader and self._sock is not None:
@@ -1598,7 +1600,7 @@ class CameraAgent(QObject):
         now = time.monotonic()
         if self._quiet and self._quiet[0] == device:
             since = self._quiet[1]  # goes on through every new try to read the camera, until its agent answers
-        elif self._session and self._reader:
+        elif self._session and (self._reader or self._boot_agent):
             since = max(self._status_at, self._started_at)
         else:
             since = now  # never read, and the camera answers over SSH
@@ -2323,6 +2325,8 @@ class CameraAgent(QObject):
             self._note_owner()
         if not device or time.monotonic() < self._next_try:
             return
+        if self._former_reader_silent(device, READER_LOOK_S):
+            self._end_silent_boot(device)
         if self._enabled:
             if self._boot_agent and device == self._device and time.monotonic() - self._status_at <= FC_FRESH_S:
                 # The camera restarted and only its own agent answers: whatever failed before is tried again, or a flying
@@ -2479,6 +2483,27 @@ class CameraAgent(QObject):
         self._adopt_read = ""  # the camera's session file is read again: the pilot's new agent is joined
         self._next_try = time.monotonic() + READER_LOOK_S
         return True
+
+    def _former_reader_silent(self, device, silent) -> bool:
+        """The reader of before found the camera's own boot agent after a restart, and that one is silent now: the
+        pilot's station has put its agent there, or the camera is gone again."""
+        return bool(
+            self._session
+            and self._boot_agent
+            and not self._enabled
+            and device == self._device
+            and self._reader_left
+            and self._reader_left[0] == device
+            and time.monotonic() - max(self._status_at, self._started_at) >= silent
+        )
+
+    def _end_silent_boot(self, device):
+        """That key is of no use any more: the camera's session file is read again, and its pilot's agent joined."""
+        if not (self._quiet and self._quiet[0] == device):
+            self._quiet = (device, max(self._status_at, self._started_at), True)
+        self._boot_agent = False
+        self._stop_sending()
+        self._adopt_read = ""
 
     def _pilot_awaited(self, device) -> bool:
         left = self._reader_left
@@ -2769,6 +2794,16 @@ class CameraAgent(QObject):
             self._next_try = 0.0
             self._message = "На камері вже працює інша станція: керування звідси не йде."
             camera_journal.note(self._host, "агент: на камері вже агент іншої станції, приєднуюсь до нього", "ні")
+        elif (
+            why == "foreign"
+            and self._session
+            and not self._reader
+            and time.monotonic() - max(self._status_at, self._started_at) >= SILENT_S
+        ):
+            # Status only, and its agent is gone: another station's one runs there. That one is joined as a reader.
+            self._boot_agent = False
+            self._stop_sending()
+            self._next_try = 0.0
         elif why == "armed":
             self._message = "Дрон цієї камери зараз у польоті з іншої станції: чекаю, камеру не чіпаю."
 
@@ -3962,7 +3997,9 @@ class CameraAgent(QObject):
         awaited = self._pilot_awaited(device_id)
         if self._session and not (self._adopting_until and self._adopt_parked):
             return awaited and self._boot_agent and device_id == self._device
-        return awaited or device_id in self._foreign
+        # The reading ended by silence and nothing has answered since: one outage, one alarm (reader_watch).
+        fell_silent = bool(self._quiet and self._quiet[0] == device_id and self._quiet[2])
+        return awaited or fell_silent or device_id in self._foreign
 
     def _pilot(self) -> dict:
         return (self._status.get("slots") or {}).get("pilot") or {}
