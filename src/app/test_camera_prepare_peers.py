@@ -633,9 +633,7 @@ def test_a_station_whose_secret_could_not_be_read_leaves_the_camera_s_lists_alon
     assert noted['peers']['state'] == 'wait'
     assert camera.keys == held and camera.applied == [] and noted['cloudPass'] == {'state': 'direct'}
     hub.direct_box = box
-    prepared(devices)
-    prep._wg_next.clear()
-    prep.check()
+    look_again(prep, devices)
     assert devices.prepared['c1']['peers']['state'] == 'ok' and len(camera.applied) == 1, 'by itself, once it is read'
     old = Uhwg(api=0)
     hub.direct_box = lambda: ''
