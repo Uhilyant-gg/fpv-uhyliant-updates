@@ -13,6 +13,11 @@ from json_store import write_json_atomic
 PROCESS_STARTED_AT = time.monotonic()
 PORTS_WAIT_S = 4.0  # the router gives the station's ports back: waited for at the very end of the closing
 RESTART_LOOK_MS = 2000  # a restart that had to wait: may it go now?
+RESTART_SAY_MS = 4000  # why it restarts stands on the screen this long (nobody pressed anything here)
+RESTART_WHY = {
+    'group': 'Налаштування групи змінились на іншому ПК: станція зараз перезапуститься.',
+    'cloud': 'Дані акаунта оновились із хмари: станція зараз перезапуститься.',
+}
 # FFmpeg in Qt Multimedia opens only whitelisted protocols. Video pushed by the camera
 # ("Static IP") arrives as RTP over UDP described by a local SDP file.
 os.environ.setdefault('QT_FFMPEG_PROTOCOL_WHITELIST', 'file,crypto,data,rtsp,rtp,udp,tcp')
@@ -355,26 +360,38 @@ def _shutdown_log(name, error):
     print(f'shutdown: {name} failed: {type(error).__name__}: {error}', file=sys.stderr)
 
 
-def watch_restart(rt, app, later=None):
-    """The arguments to start again with (filled when an account or group change needs a new start)."""
+def watch_restart(rt, app, later=None, say=None):
+    """The arguments to start again with (filled when an account or group change needs a new start). ``say(text)`` puts the reason
+    on the screen first when the change came from elsewhere (owner's two PCs, 2026-12-31: one went away with no word)."""
     restart_args = []
     waits = []
+    told = set()
     if later is None:
         from PySide6.QtCore import QTimer
 
         later = QTimer.singleShot
 
-    def look_again():
+    def look_again(who):
         waits.clear()
-        restart_for_account()
+        restart_for(who)
 
-    def restart_for_account():
+    def restart_for(who):
         # Never in flight or with an armed drone (also left at home with «Вийти»): a restart drops the video and the
         # control. It waits and comes by itself once the drone is disarmed (audit 2.1.48 F11).
         if not rt.restart_allowed():
+            told.clear()  # said again after the landing
             if not waits:
                 waits.append(True)
-                later(RESTART_LOOK_MS, look_again)
+                later(RESTART_LOOK_MS, lambda: look_again(who))
+            return
+        if say is not None and who in RESTART_WHY and waits:
+            return  # said a moment ago, or waiting for the landing: one restart is enough for both
+        if say is not None and who in RESTART_WHY and who not in told:
+            told.add(who)
+            print(f'restart: asked by the {who}', file=sys.stderr)
+            say(RESTART_WHY[who])
+            waits.append(True)
+            later(RESTART_SAY_MS, lambda: look_again(who))  # a flight opened meanwhile goes first
             return
         # Each account has its own data, opened at start: start again with the chosen one. The new
         # process starts only after this one has shut down and saved everything (see the end of main).
@@ -385,9 +402,9 @@ def watch_restart(rt, app, later=None):
         restart_args[:] = [args]
         app.quit()
 
-    rt.account.restartRequested.connect(restart_for_account)
-    rt.group.restartRequested.connect(restart_for_account)
-    rt.cloud.restartRequested.connect(restart_for_account)
+    rt.account.restartRequested.connect(lambda: restart_for('account'))
+    rt.group.restartRequested.connect(lambda: restart_for('group'))
+    rt.cloud.restartRequested.connect(lambda: restart_for('cloud'))
     return restart_args
 
 
@@ -620,8 +637,8 @@ def main():
         shutdown()
         raise RuntimeError('QML root object failed to load')
     app.aboutToQuit.connect(shutdown)
-    restart_args = watch_restart(rt, app)
     root = e.rootObjects()[0]
+    restart_args = watch_restart(rt, app, say=root.sayRestart)
     front = {'root': root}
     connect_main_window(rt, app, here, root, front, one_station, qt_message)
     schedule_start(rt, x, harness, app, root)

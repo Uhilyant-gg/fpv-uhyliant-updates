@@ -651,6 +651,10 @@ ApplicationWindow {
             }
         }
     }
+    // The station restarts by itself (main.watch_restart): never without a word why.
+    function sayRestart(text) {
+        restartNotice.say(text);
+    }
     // «Мало місця для запису» (owner 2026-12-10): said once at «Почати політ», only when the recording disk is really
     // short of space (dvr_runtime.lowSpace: under about half an hour left); never an OSD warning in flight.
     property bool dvrNoticeWarn: false
@@ -1450,7 +1454,7 @@ ApplicationWindow {
                         enabled: !w.setupMode
                         // Every window over the video keeps its clicks and wheel (owner 2.1.25): popups and side windows
                         // are found by VideoZoom itself, these panels of the flight screen are listed here.
-                        blockers: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard, targetZoom]
+                        blockers: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, videoProblemCard, targetZoom]
                         // A RIGHT click captures the target, or releases the held one (owner 2026-12-16; the left
                         // button captures nothing), in any position of the radio's switch (camera_zone.click).
                         // Not while swapped into a window (the camera that is big then captures), nor while the OSD is arranged, nor with «Захват цілі»
@@ -1517,7 +1521,7 @@ ApplicationWindow {
                     // (from 29.5): Qt gives the hover only to the topmost item, so under them the zoom window never knew of
                     // the mouse and its lock and ✕ never showed (bench 2.1.45, bug 7).
                     z: 29.2
-                    obstacles: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard,
+                    obstacles: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, videoProblemCard,
                         extraRepeater.count > 0 && extraRepeater.itemAt(0) ? extraRepeater.itemAt(0).box : null,
                         extraRepeater.count > 1 && extraRepeater.itemAt(1) ? extraRepeater.itemAt(1).box : null,
                         extraRepeater.count > 2 && extraRepeater.itemAt(2) ? extraRepeater.itemAt(2).box : null]
@@ -1556,16 +1560,6 @@ ApplicationWindow {
                     readOnly: w.readOnly
                     displayNotice: w.displayFallbackNotice
                     lostSeconds: flightBar.linkLostSeconds
-                }
-                // A station that only looks (owner 2026-12-11): said in the middle of the screen, where the video is.
-                ReadOnlyNotice {
-                    id: readOnlyNotice
-                    objectName: "readOnlyNotice"
-                    // By the frames, not by the player: over UDP it says «playing» while it only waits for packets.
-                    visible: linkMonitor.videoElsewhere && !primaryDetached
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width - 48, 560)
-                    pilot: w.readOnly ? cameraAgent.pilotLabel : ""
                 }
                 // Only the state: the station starts and restarts the video by itself; no key for it (owner 2026-12-25).
                 Column {
@@ -2106,5 +2100,13 @@ ApplicationWindow {
     }
     BackupFailurePopup {
         id: backupFailurePopup
+    }
+    // Over every page: the station restarts from its home screen as well.
+    RestartNotice {
+        id: restartNotice
+        z: 1000
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottomMargin: 24
     }
 }

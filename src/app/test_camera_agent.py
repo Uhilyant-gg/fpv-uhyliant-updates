@@ -3959,7 +3959,7 @@ def test_the_video_follows_the_station_only_on_a_signed_request_that_asks_for_it
 
     class Encoder(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - the http.server name
-            if self.path not in ("/metrics", "/api/v1/pip"):  # the agent's own polls
+            if self.path not in ("/metrics", "/api/v1/pip", "/api/v1/get?outgoing.server"):  # the agent's own polls
                 seen.append(self.path)
             self.send_response(200)
             self.end_headers()
@@ -4017,6 +4017,66 @@ def test_the_video_follows_the_station_only_on_a_signed_request_that_asks_for_it
     finally:
         proc.kill()
         moved.close()
+        server.shutdown()
+
+
+def test_the_agent_puts_the_pilots_video_back_when_another_station_moved_it(tmp_path, agent_binary):
+    """Owner 2026-12-31: nobody breaks the video of the station that flies. An older station still writes its own address
+    into Waybeam over SSH at its start: read once a second, put back while the pilot asks for the video."""
+    import http.server
+    import json
+    import threading
+    import urllib.parse
+
+    now = {"server": "", "sets": 0}
+
+    class Waybeam(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - the http.server name
+            path, _, query = self.path.partition("?")
+            body = {"ok": True}
+            if path == "/api/v1/set" and "outgoing.server" in query:
+                now["server"] = dict(urllib.parse.parse_qsl(query))["outgoing.server"]
+                now["sets"] += 1
+            elif path == "/api/v1/get":
+                body = {"ok": True, "data": {"field": query, "value": now["server"]}}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(body, separators=(",", ":")).encode())
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Waybeam)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    extra = f"encoder=127.0.0.1:{server.server_address[1]}\nmetrics=127.0.0.1:{server.server_address[1]}\n"
+    proc, sock, addr, _ = start(tmp_path, agent_binary, control=False, extra=extra)
+    mine, other = "udp://127.0.0.1:5600", "udp://192.0.2.9:5600"
+    seq = iter(range(1, 10000))
+
+    def ask(seconds, port=5600, pause=False, until=lambda: False):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not until():
+            sock.sendto(
+                ca.build_status_request(next(seq), 0, KEY, hold_ms=1000, follow_port=port, pause_video=pause), addr
+            )
+            time.sleep(0.2)
+        return until()
+
+    try:
+        assert ask(4, until=lambda: now["server"] == mine)
+        now["server"] = other
+        assert ask(5, until=lambda: now["server"] == mine), "back at the pilot's within a couple of seconds"
+        sets = now["sets"]
+        ask(2.5)
+        assert now["sets"] == sets, "in place: nothing is written"
+        for kw in ({"port": 0}, {"pause": True}):  # it pushes by itself, or its home screen: nobody flies
+            ask(0.6, **kw)
+            now["server"] = other
+            ask(2.5, **kw)
+            assert now["server"] == other, kw
+            now["server"] = mine
+    finally:
+        proc.kill()
         server.shutdown()
 
 

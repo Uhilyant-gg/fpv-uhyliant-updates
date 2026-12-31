@@ -434,17 +434,19 @@ def build_status_request(
     hold_ms: int | None = None,
     follow_port: int = 0,
     pause_video: bool = False,
+    flight: bool = False,
 ) -> bytes:
     """A status request: the spares for the video in % (0 = none), whether the flight controller's data are wanted
     (bit 0), for an agent started with control=2, whether the controls are on (bit 1), and whether the main video may
-    pause (bit 2: the home screen, no flight; agents from 2026-12-16 keep the pause only while these requests come). With ``video`` (the presets
+    pause (bit 2: the home screen, no flight; agents from 2026-12-16 keep the pause only while these requests come), and whether this station's flight is open (bit 3: the image's own agent does not know
+    who flies after a camera restart, agents from 2.1.54). With ``video`` (the presets
     on the camera, owner 2026-12-09): the chosen preset's number (0 none, 1 «Авто», 2…10 the keys 2…9 and 0, 11 the
     pilot's own values), the link's last second as the station saw it (losses ×100 %, uneven arrival ms, ping ms or
     0xFFFF, flags: bit 0 measured, bit 1 the video is lost, bit 3 camera 2 is on the pilot's full screen, bit 2 numbered with that second's own number 0…255 in bits
     8–15: the request goes 2×/s and on every path probed, «Авто» on the camera judges each second once — audit 2.1.37
     Є; older agents read the bits they know) and the pilot's own kbps, fps, width, height."""
     pct = max(0, min(50, int(fec_pct)))
-    flags = (1 if fc_data else 0) | (2 if control else 0) | (4 if pause_video else 0)
+    flags = (1 if fc_data else 0) | (2 if control else 0) | (4 if pause_video else 0) | (8 if flight else 0)
     if follow_port and hold_ms is None:
         hold_ms = int(HOLD_DEFAULT_S * 1000)  # value 12 comes after the hold time
     values = [pct, flags]
@@ -498,19 +500,22 @@ PRESETS_TEXT_MAX = 510  # bytes of the presets' table in one packet (255 values)
 # Group stations and ONE pilot (owner 2026-12-11, «А»): every station that opens a camera already flown by another one
 # puts a key of its own on the camera (KEYS_DIR, its own SSH login = group membership) and reads the agent's status only.
 # The drone changes hands only (a) when the pilot offers it (type 7) and that station accepts within OFFER_S (type 10),
-# or (b) when a station takes it (type 8) after the pilot's station was wholly silent for TAKEOVER_S, or is on the line but
-# sent no channels for TAKEOVER_IDLE_S (audit 2026-12-31, M2; an agent before 2.1.54 knows only the silence): the AGENT
-# checks that, so no station can grab a drone that is being steered. The failsafe meanwhile is the pilot's own one, unchanged.
+# or (b) when a station whose radio works takes it (type 8) after the pilot's station was wholly silent for TAKEOVER_S, or is
+# on the line but sent no channels for TAKEOVER_IDLE_S (audit 2026-12-31, M2; an agent before 2.1.54 knows only the silence),
+# or (c) when a station opens its flight (type 9) while the pilot's one sits on its home screen with the drone disarmed
+# (owner 2026-12-31: the pilot is who opened the flight; an older agent ignores it): the AGENT checks all of it, so no
+# station can grab a drone that is being steered. The failsafe meanwhile is the pilot's own one, unchanged.
 KEYS_DIR = "/tmp/uhagent.keys"
-OFFER_KIND, TAKE_KIND, ACCEPT_KIND = 7, 8, 10
+OFFER_KIND, TAKE_KIND, OPEN_KIND, ACCEPT_KIND = 7, 8, 9, 10
 CONTROLS_KIND = 11  # the controls to the agent the image started at boot (build_take)
 SEQ_MAX = 0xFFFFFFFF - 1_000_000  # a resumed count never wraps (the agent compares 32-bit numbers)
 OFFER_S = 15.0
 OFFER_RESEND_S = 5.0  # a cancelled offer is sent again for this long while the agent still shows it
-TAKEOVER_S = 10.0
-TAKEOVER_IDLE_S = 30.0  # the owner's choice, 2026-12-31: a radio that comes back in time keeps its drone
+TAKEOVER_S = 20.0  # the owner's choice, 2026-12-31: one time for both cases (it was 10 and 30 s)
+TAKEOVER_IDLE_S = TAKEOVER_S
+PARKED_S = 10.0  # an agent its own station left parked on the ground, silent this long: another station starts its own
 PILOT_STATE_S = 3.0  # the pilot silent, or not steering, this long: said on the reader's screen
-READER_ASK_S = 3.5  # the pilot silent, or not steering, this long: a reader asks the flight controller itself (the agent: TAKEOVER_MS / 3)
+READER_ASK_S = 3.5  # the pilot silent, or not steering, this long: a reader asks the flight controller itself (the agent: TAKEOVER_MS / 6)
 CLAIM_REPEAT_S = 0.4  # accept / take goes again with the next status request (one comes every STATUS_MS)
 ACCEPT_WAIT_S = 3.0  # accepted / taken but the agent still names another pilot after this: given up
 _PILOT_LINE = re.compile(r"^uh_pilot ([0-9a-f]{1,16}) (-?\d+) (\S+)$", re.M)
@@ -537,10 +542,11 @@ def build_offer(seq: int, target_id: str, key: bytes) -> bytes:
 
 
 def build_claim(seq: int, kind: int, key: bytes, hold_ms: int | None = None) -> bytes:
-    """A reader accepts the drone offered to it (ACCEPT_KIND) or takes it from a silent pilot (TAKE_KIND). ``hold_ms``:
+    """A reader accepts the drone offered to it (ACCEPT_KIND) or takes it from a silent pilot (TAKE_KIND), or
+    says that its flight is open (OPEN_KIND). ``hold_ms``:
     its own «Тримати» goes with it, so its very first channels are held for its time, not the former pilot's (the agent
     reads it as in a status request: up to HOLD_OLD_MAX_S in ms, a longer one in 0.1 s; an older agent ignores both)."""
-    if kind not in (TAKE_KIND, ACCEPT_KIND):
+    if kind not in (TAKE_KIND, OPEN_KIND, ACCEPT_KIND):
         raise ValueError(kind)
     values = []
     if hold_ms is not None:
