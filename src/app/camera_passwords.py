@@ -156,6 +156,7 @@ class CameraPasswords(QObject):
         self._clock = clock
         self._group_network = group_network  # the group's main network while the station is in one, else ''
         self._lock = threading.RLock()
+        self._reads = threading.local()  # _unread_keys
         self._set.connect(self._done)
         changed = getattr(devices, "changed", None)
         if changed is not None and hasattr(changed, "connect"):
@@ -169,14 +170,29 @@ class CameraPasswords(QObject):
     def _get(self, key) -> dict:
         if not self.available:
             return {}
+        unread = self._unread_keys()
         try:
             raw = self._vault.get(key)
+        except Exception:  # noqa: BLE001 - not known what is stored; the old logins still work
+            unread.add(key)
+            return {}
+        unread.discard(key)
+        try:
             value = json.loads(bytes(raw).decode("utf-8")) if raw else {}
-        except Exception:  # noqa: BLE001 - unreadable = nothing stored; the old logins still work
+        except Exception:  # noqa: BLE001 - a broken record = nothing stored
             return {}
         return value if isinstance(value, dict) else {}
 
+    def _unread_keys(self) -> set:
+        """The records this thread's last read of did not succeed: «{}» is then no answer, and nothing made from it
+        is written over what is stored (``_put``)."""
+        if not hasattr(self._reads, "unread"):
+            self._reads.unread = set()
+        return self._reads.unread
+
     def _put(self, key, value) -> bool:
+        if key in self._unread_keys():
+            return False
         try:
             self._vault.put(key, json.dumps(value).encode("utf-8"))
         except Exception:  # noqa: BLE001 - not stored = not changed on any camera either
@@ -241,13 +257,15 @@ class CameraPasswords(QObject):
         group = self._group_camera(device_id)
         if group:
             return group[-1]["p"]
+        if self._group_network() and GROUP in self._unread_keys():
+            return ""  # the group may have one for it: not known now
         with self._lock:
-            gens = self._camera_gens(device_id)
+            record = self._camera(device_id)
+            gens = clean_gens(record.get("gens"))
             if gens:
                 return gens[-1]["p"]
             if not create or not self.available:
                 return ""
-            record = self._camera(device_id)
             record["gens"] = [new_gen(self._clock)]
             return record["gens"][0]["p"] if self._put_camera(device_id, record) else ""
 
@@ -255,8 +273,8 @@ class CameraPasswords(QObject):
         """A new password for this camera on this PC (stored before any camera is changed); a new cloud pass too."""
         with self._lock:
             record = self._camera(device_id)
-            known = self._camera_gens(device_id) + self._group_camera(device_id)
-            gens = self._camera_gens(device_id) + [new_gen(self._clock, known)]
+            mine = clean_gens(record.get("gens"))
+            gens = mine + [new_gen(self._clock, mine + self._group_camera(device_id))]
             record["gens"] = gens[-KEEP:]
             if camera_pass.valid(record.get("pass")):
                 self._new_pass(record)
@@ -349,11 +367,20 @@ class CameraPasswords(QObject):
         no camera is locked out. Blocking in a group (its server makes the group cameras' ones)."""
         if not self.available:
             return False
-        ok = True
-        for device_id in self._ids(archived=True):
-            ok = self._rotate_local(device_id) and ok
-        if self.group_rotate is not None and self._group_network():
-            ok = bool(self.group_rotate("")) and ok
+        ok = not self.rotate_own()[1]
+        return self.rotate_group() and ok
+
+    def rotate_own(self, only=None) -> tuple:
+        """This PC's part of ``rotate_all``, of these cameras only when ``only`` is given: (the cameras asked for, those
+        whose new password the key store did not take)."""
+        asked = [x for x in self._ids(archived=True) if only is None or x in only]
+        refused = [x for x in asked if not (self.available and self._rotate_local(x))]
+        self.changed.emit()
+        return asked, refused
+
+    def rotate_group(self) -> bool:
+        """The group's part of ``rotate_all``: its server makes the group cameras' ones. Blocking."""
+        ok = self.group_rotate is None or not self._group_network() or bool(self.group_rotate(""))
         self.changed.emit()
         return ok
 

@@ -92,4 +92,41 @@ const k = await post("/v1/group/create", { name: "Гамма" }, other);
 assert.equal((await post(`/v1/group/${k.id}/camera`, extra, other)).status, 200, "not stuck in the group that refused it");
 assert.equal((await post(`/v1/group/${h.id}/camera`, { camera: key("n0"), name: "Нова назва" }, other)).status, 200, "one already in is renamed");
 
+// The group refuses for now (too many changes in an hour): nothing is forgotten, and the same request later frees it.
+const stored = (name) => env.GROUPS.get(env.GROUPS.idFromName(name)).ctx.storage;
+const roomK = env.GROUPS.get(env.GROUPS.idFromName("g:" + k.id));
+const written = roomK.written;
+roomK.written = () => 1e9;
+const busy = await post("/v1/group/release", { cameras: [extra.camera] }, other);
+assert.deepEqual([busy.status, busy.error], [429, "too many"]);
+assert.equal((await stored("c:" + extra.camera).get("c")).group, k.id, "its record stays with the group that lists it");
+roomK.written = written;
+assert.equal((await post("/v1/group/release", { cameras: [extra.camera] }, other)).released, true);
+assert.equal(await stored("c:" + extra.camera).get("c"), undefined);
+// A record of a camera the group does not hold any more: nothing to wait for, it is freed.
+assert.equal((await post(`/v1/group/${k.id}/camera`, extra, other)).status, 200);
+const rawK = await stored("g:" + k.id).get("g");
+delete rawK.cameras[extra.camera];
+await stored("g:" + k.id).put("g", rawK);
+assert.equal((await post("/v1/group/release", { cameras: [extra.camera] }, other)).released, true);
+
+// A new group is never lost from its account's list, also when the list is read while the group is being made.
+const Room = mod.Groups.prototype;
+const make = Room.make;
+Room.make = async function (...args) {
+  await get("/v1/group/mine", pilot);
+  const made = await make.apply(this, args);
+  await get("/v1/group/mine", pilot);
+  return made;
+};
+const fresh = await post("/v1/group/create", { name: "Дельта" }, pilot);
+Room.make = make;
+assert.ok((await get("/v1/group/mine", pilot)).groups.some((x) => x.id === fresh.id));
+// The list got full while the group was made: refused, and the group is not left behind.
+const add = Room.add;
+Room.add = async () => false;
+assert.deepEqual([(await post("/v1/group/create", { name: "Зайва" }, pilot)).error], ["full"]);
+Room.add = add;
+assert.ok(!(await get("/v1/group/mine", pilot)).groups.some((x) => x.name === "Зайва"));
+
 console.log("release worker: ok");

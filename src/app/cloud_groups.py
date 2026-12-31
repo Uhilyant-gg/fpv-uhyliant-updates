@@ -65,6 +65,10 @@ TEXT = {
     'pc out': 'Цей ПК прибрано з групи. Щоб повернути його, введіть пароль акаунта («Акаунт»).',
     'password': 'Хмара має впевнитися, що це ви: введіть пароль акаунта ще раз («Акаунт») і повторіть.',
     'first word': 'Після оновлення цей ПК має назватися групі: введіть пароль акаунта ще раз («Акаунт»).',
+    # the group's server lost its mailbox secret (its key store was cleared): the cloud takes another from nobody
+    'server lost': 'Windows загубила ключ, за яким хмара впізнає цей ПК як сервер групи. Введіть пароль акаунта ще раз '
+    '(«Акаунт»), видаліть цю групу («Сервер групи») і створіть нову: усі приєднаються знову. '
+    'Камери в локальній мережі працюють далі.',
     'server': 'Сервер групи працює на ПК цієї людини, тому забрати в неї доступ не вийде. '
     'Видаліть групу і створіть нову на своєму ПК.',
     'server mine': 'Ваш ПК — сервер цієї групи: поки в ній є інші люди, вийти не можна. '
@@ -801,11 +805,13 @@ class CloudGroup(QObject):
                     self._message = TEXT['pc out']
                 elif outcome.code == 'station' and self._asks_password and gid == self._gid:
                     self._message = TEXT['first word']
+                elif outcome.code == 'station' and state == 'other' and hub is not None and gid == self._gid:
+                    self._message = TEXT['server lost']
                 self.changed.emit()
                 return
             version, group, followed = outcome
             self._offline = False
-            if self._message in (TEXT['pc out'], TEXT['first word']):
+            if self._message in (TEXT['pc out'], TEXT['first word'], TEXT['server lost']):
                 self._message = ''  # the group is read again: this PC is in it
             if held_before in ('barred', 'asks') and self._held == held_before:
                 self._held = ''  # the group is read again: the owner gave the access back, nothing was typed here
@@ -970,6 +976,36 @@ class CloudGroup(QObject):
             return left
 
         self._background(job, lambda left: done(groups if isinstance(left, cloud_api.CloudError) else left))
+
+    def unfinished(self, done):
+        """The account's groups whose server has not reached the group's present generation, or is another PC of this
+        account: what the cloud's answer to «Вийти на всіх інших ПК» names, read here because that answer was lost.
+        done([{id, name, gen, mine, here}] or None with no answer, whether some group did not let itself be read) on the
+        screen's thread."""
+        session = self._session()
+        if session is None:
+            done(None, False)
+            return
+
+        def job():
+            found, unread = [], False
+            node = (self.this_station() if self.this_station else {}).get('node') or ''
+            for row in self._client.mine(session):
+                try:
+                    group = self._client.read(session, row['id'])[1] or {}
+                except cloud_api.CloudError as error:
+                    if error.code == 'offline':
+                        raise
+                    unread = unread or error.code != 'not found'
+                    continue
+                hub, gen = group.get('hub') or {}, int(group.get('passwordGen') or 0)
+                mine = bool(hub.get('node')) and hub.get('account') == group.get('me')
+                here = bool(node) and hub.get('node') == node
+                if hub.get('node') and (int(hub.get('applied') or 1) < gen or (mine and not here)):  # 1: nobody left
+                    found.append({'id': row['id'], 'name': group.get('name'), 'gen': gen, 'mine': mine, 'here': here})
+            return found, unread
+
+        self._background(job, lambda out: done(None, False) if isinstance(out, cloud_api.CloudError) else done(*out))
 
     def look_at(self, gid):
         """The question about leaving a group is opened: whose it is now, also of a server this station is not on."""

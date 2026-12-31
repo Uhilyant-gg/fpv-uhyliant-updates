@@ -716,3 +716,69 @@ def test_a_tunnel_address_left_in_a_record_yields_to_the_hubs_book(tmp_path):
     assert passwords.device_for(TUNNEL) == "c2"
     book.clear()
     assert passwords.device_for(TUNNEL) == "c1", "nobody else's: the record is all there is"
+
+
+class Flaky(Vault):
+    """Reads of these records fail so many times, the next ones succeed."""
+
+    def __init__(self):
+        super().__init__()
+        self.fails = {}
+
+    def get(self, key):
+        if self.fails.get(key, 0) > 0:
+            self.fails[key] -= 1
+            raise OSError("the key store did not answer")
+        return super().get(key)
+
+
+@pytest.mark.parametrize("fails", [1, 2, 3, 4, 5])
+def test_a_record_that_could_not_be_read_is_never_written_over(fails):
+    """Audit 2026-12-31: failed reads looked like «no password», and a new record took the place of the camera's."""
+    camera = Camera()
+    runtime, _, _ = make(camera)
+    vault = runtime._vault = Flaky()
+    assert runtime.ensure_now("c1", HOST)
+    runtime.cloud_pass("c1")
+    kept = record(vault)
+    theirs = {"gens": [{"p": "B" * 20, "at": 5}]}
+    for change in (
+        lambda: runtime.ensure_now("c1", HOST),
+        lambda: runtime.target("c1"),
+        lambda: runtime.cloud_pass("c1"),
+        lambda: runtime.rotate_camera("c1"),
+        lambda: runtime.cloud_apply("secret:camera-on:c1", theirs),
+        lambda: runtime.restore({"cameras": {"c1": theirs}}),
+        lambda: runtime.try_login("c1", HOST, camera.password),
+        lambda: runtime.flashed_stock("c1"),
+    ):
+        vault.fails[PREFIX + "c1"] = fails
+        change()
+        vault.fails.clear()
+        now = record(vault)
+        old = {g["p"] for g in kept["gens"]}
+        assert old <= {g["p"] for g in now["gens"]}, "no password is lost"
+        assert kept["pass"] in [now["pass"]] + now.get("passOld", []), "nor the pass"
+        assert camera.password in {g["p"] for g in now["gens"]}
+        kept = now
+
+
+def test_the_old_shared_passwords_are_not_written_over_after_a_failed_read():
+    runtime, _, _ = make(Camera())
+    vault = runtime._vault = Flaky()
+    assert runtime.cloud_apply("secret:camera-station", [{"p": "A" * 20, "at": 1}])
+    vault.fails[PREFIX + "station"] = 1
+    assert not runtime.cloud_apply("secret:camera-station", [{"p": "B" * 20, "at": 2}])
+    assert station(vault) == ["A" * 20]
+    assert runtime.cloud_apply("secret:camera-station", [{"p": "B" * 20, "at": 2}])
+    assert set(station(vault)) == {"A" * 20, "B" * 20}
+
+
+def test_a_groups_record_that_could_not_be_read_gives_no_password_of_its_own():
+    runtime, _, _ = make(Camera())
+    vault = runtime._vault = Flaky()
+    runtime._group_network = lambda: "net"
+    assert runtime.set_group("net", {"cameras": {"c1": [{"p": "G" * 20, "at": 1}]}})
+    vault.fails[PREFIX + "group"] = 1
+    assert runtime.target("c1") == "" and PREFIX + "c1" not in vault.items
+    assert runtime.target("c1") == "G" * 20

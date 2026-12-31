@@ -345,3 +345,20 @@ def test_green_main_lets_the_waiting_ones_go():
     package = re.search(r"^name: (.+)$", FIRST_RUN, flags=re.M).group(1)
     assert f"workflows: [{name}, {package}]" in RECOVERED and "branches: [main]" in RECOVERED
     assert "pr_gate.py rerun-waiting" in RECOVERED and "actions: write" in RECOVERED
+
+
+def test_the_release_looks_at_every_key_before_the_build_and_never_shows_the_signing_one():
+    token = jobs(OTA)["cloud-token"]
+    step = next(s for s in steps(token) if "FPV_RELEASE_PRIVATE_KEY" in s)
+    assert "if: ${{ inputs.publish }}" in step and "exit 1" in step and "::error" in step
+    assert "${{ secrets.FPV_RELEASE_PRIVATE_KEY != '' }}" in step
+    assert "secrets.FPV_RELEASE_PRIVATE_KEY }}" not in token, "only whether it is there, not the key"
+    assert "secrets.RELEASES_REPO_TOKEN" in step
+
+
+def test_the_new_cloud_answers_before_the_stations_are_published():
+    found = [s for s in steps(jobs(OTA)["deploy-cloud"])]
+    deploy = next(i for i, s in enumerate(found) if "wrangler@4 deploy" in s)
+    asks = next(i for i, s in enumerate(found) if "/v1/look/" in s)
+    assert asks > deploy and "vars.MEET_URL" in found[asks] and '"401"' in found[asks] and "exit 1" in found[asks]
+    assert "continue-on-error" not in found[asks]

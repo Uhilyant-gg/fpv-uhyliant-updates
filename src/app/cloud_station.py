@@ -245,7 +245,7 @@ class StationData:
                     ok = True
                 else:
                     ok = self.passwords is not None and self.passwords.cloud_apply(key, value)
-            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            except Exception:  # noqa: BLE001 - this one is asked again (a key store not read too); the others go on
                 ok = False
             if ok:
                 done.add(key)

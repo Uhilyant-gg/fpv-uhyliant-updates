@@ -6,6 +6,7 @@ The motors here are the virtual flight controller's own scenario «flight»; not
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -16,6 +17,7 @@ import pytest
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(TOOLS), str(TOOLS.parent / "src" / "app")]
 
+from test_day import probe, scenario  # noqa: E402
 from virtual_camera import e2e  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not os.environ.get("VCAM_HOST"), reason="no virtual camera (VCAM_HOST)")
@@ -88,6 +90,8 @@ def in_flight(t, station):
     assert station.ask("press", name="flightBarLeave")["ok"] is False
     assert station.person("bench.said = root.property('connected')") is True
 
+    measured(station)
+
     # Motors on (the virtual drone takes off by itself): only the state is told.
     t.admin.cmd("сценарій flight")
     station.until(lambda: station.person(armed) is True, "the drone is armed", 30)
@@ -104,3 +108,20 @@ def in_flight(t, station):
     station.person("root.disconnectDevice()")
     station.until(lambda: station.ask("state")["mayBeArmed"] is False, "the test mode is back after the flight", 30)
     print("  ✓ the test mode with a camera: windows only, nothing with motors on")
+
+
+def measured(station):
+    """The scenario tool (test_day/scenario.py) on this flight, as on a real one: read from what the station writes."""
+    job = {"do": "watch", "data": [str(station.folder)], "only": True, "pids": [station.process.pid]}
+    job |= {"seconds": int(os.environ.get("UH_SCENARIO_SECONDS") or 20), "waitFlight": 30, "windows": True}
+    result = probe.run(job)
+    if out := os.environ.get("UH_SCENARIO_OUT"):
+        Path(out).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    rows = scenario.judge_pc(result)
+    print(scenario.report("virtual", 0, [("віртуальна камера", rows)]))
+    good = {row["name"] for row in rows if row["ok"]}
+    # How fast it all is depends on this computer; that it was measured and works does not.
+    assert {"Шлях зв’язку", "Телеметрія польотника", "Станція не закривалась сама"} <= good, rows
+    assert "Звіти станції про помилки" in good and result["flight"]["values"]["fps"], result
+    tried = [w for w in result["windows"]["rows"] if "refused" not in w]
+    assert len(tried) > 8 and all(w["openMs"] is not None and w["closeMs"] is not None for w in tried), tried

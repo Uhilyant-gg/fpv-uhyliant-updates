@@ -435,3 +435,23 @@ def test_the_host_of_a_camera_is_picked_by_one_rule():
     assert pick("direct", True, False, True, True, True) == "hub"
     assert pick("hub", True, True, True, True, True) == "hub" and pick("hub", True, True, True, False, True) == "direct"
     assert pick("", True, True, True, True, True) == "direct", "nothing chosen yet: as on the ground"
+
+
+def test_without_its_secret_a_station_has_no_mailbox_and_does_not_look():
+    class Unread:
+        kept = False
+
+        def get(self):
+            return ""
+
+    class Never:
+        def look(self, *a):
+            raise AssertionError("no look without the secret")
+
+    book = type("Book", (), {"items": lambda self: {n: {"ip": n, "box": BOX1} for n in ("near", "away")}})()
+    tunnels = dt.Direct(
+        book, Never(), Unread(), lambda: OWN, None, lambda cam, ip: False, lambda ip: ip == "near", lambda: 1
+    )
+    assert tunnels.box_id() == "" and tunnels.secret() == ""
+    assert tunnels.tick() is False
+    assert tunnels.looked() and tunnels.silent == {"away"}, "a camera that answers directly is still found"

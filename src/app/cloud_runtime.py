@@ -76,11 +76,27 @@ TOO_MANY = (
     "Забагато спроб, тому хмара не каже, чи є на цій пошті акаунт. Спробуйте пізніше. Станція працює й без акаунта."
 )
 # «Забули пароль?» in «Акаунт»: what else differs there.
+# «lost»: the new password was sent and no answer came: the cloud may have taken it already.
+UNSURE = "Хмара не відповіла, тому невідомо, чи змінився пароль. Коли буде інтернет, "
+NOT_CHANGED = "Немає зв’язку з хмарою, тому пароль не змінено. Спробуйте, коли буде інтернет."
+CHANGE_TEXT = {
+    "auth": TEXT["current"],
+    "offline": NOT_CHANGED,
+    "lost": UNSURE + "спробуйте ще раз. Попросить увійти — введіть новий пароль, а не підійде — старий.",
+}
+LOGOUT_TEXT = {
+    "auth": TEXT["current"],
+    "offline": NOT_CHANGED,
+    "lost": UNSURE + "станція з’ясує це сама. Якщо попросить увійти, введіть новий пароль (не підійде — старий): ключі "
+    "станції й паролі камер вона змінить сама.",
+}
+NOT_OUT = "Пароль акаунта не змінився: хмара не завершила вихід на інших ПК. Натисніть «Вийти на всіх інших ПК» ще раз."
 FORGOTTEN_TEXT = {
-    "offline": "Немає зв’язку з хмарою, тому пароль не змінено. Спробуйте, коли буде інтернет.",
+    "offline": NOT_CHANGED,
     "e-mail": "Пошту змінено вже після того, як задали пароль, тому лист не підтвердить, що акаунт ваш. Поверніть "
     "попередню пошту.",
 }
+RESET_TEXT = dict(FORGOTTEN_TEXT, lost=UNSURE + "спробуйте увійти з новим паролем. Не підійде — замовте новий лист.")
 
 
 class CloudAccount(QObject):
@@ -110,6 +126,7 @@ class CloudAccount(QObject):
         self._stuck = False  # the account's own way to the cloud stopped (another password there): asked in «Акаунт»
         # main: (the groups the other PCs' stations just left) the keys and the cameras' password change (key_rotation)
         self.on_logout_others = None
+        self.sign_out = None  # main: key_rotation, which finishes a sign-out whose answer was lost
         self.this_station = None  # main: () -> this PC's node in its group ('' none), read in the worker thread
         self.on_delete = None  # main: () -> the job that takes this PC out of the account's groups (group_runtime)
         self.on_invite = None  # main: a group invitation code typed at the first start → the join request (once)
@@ -322,24 +339,32 @@ class CloudAccount(QObject):
         self.changed.emit()
 
     # --- running ---------------------------------------------------------------------------------------
-    def _run(self, job, finish, quiet=False, texts=None, gave_up=None):
+    def _run(self, job, finish, quiet=False, texts=None, gave_up=None, refused=None):
         """``job()`` in the thread, then ``finish(result)`` on the screen's thread; an error becomes a message.
         quiet: the station's own try (an account waiting for the cloud): no internet is said only by ``status``.
-        texts: what this job says of an error in its own words. gave_up(): the thread hangs, ``finish`` will not come."""
+        texts: what this job says of an error in its own words («lost»: sent, but no answer came). gave_up(): the thread hangs, ``finish`` will not come.
+        refused(): the cloud surely did nothing."""
         self._busy, self._message = True, ""
         self.changed.emit()
 
+        unsure = dict(texts, offline=texts["lost"]) if texts and "lost" in texts else texts
+
         def work():
+            said, nothing = texts, False
             try:
                 result, error = job(), ""
-            except cloud_api.CloudError as refused:
-                result, error = None, refused.code
+            except cloud_api.CloudError as refusal:
+                result, error = None, refusal.code
+                said = unsure if getattr(refusal, "sent", False) else texts
+                nothing = not getattr(refusal, "sent", False) and error != "server"
             except Exception:  # noqa: BLE001 - nothing of the request is logged: it may hold secrets
                 result, error = None, "server"
 
             def done():
                 self._busy = False
-                self._refused(error, quiet, texts)
+                self._refused(error, quiet, said)
+                if nothing and refused is not None:
+                    refused()
                 if not error:
                     finish(result)
                 self.changed.emit()
@@ -348,7 +373,7 @@ class CloudAccount(QObject):
 
         def stuck():
             self._busy = False
-            self._message = "" if quiet else TEXT.get("offline", "")
+            self._message = "" if quiet else (unsure or {}).get("offline") or TEXT["offline"]
             if gave_up is not None:
                 gave_up()
             self.changed.emit()
@@ -363,6 +388,8 @@ class CloudAccount(QObject):
         self._offline = error == "offline"
         if error in ("session", "gone"):
             self._session_over, self._gone = True, error == "gone"
+            if self.sign_out is not None:
+                self.sign_out.ended()
         if quiet and error in STUCK and not self._link():
             self._stuck = True  # another password in the cloud, a closed address…: said once, not retried
         if error == "offline" and quiet:
@@ -569,9 +596,18 @@ class CloudAccount(QObject):
 
         self._run(job, finish, quiet=pending.get("p") == password)
 
-    def _signed_up(self, password, session):
+    def _expect_out(self):
+        """The request that signs the other PCs out goes to the cloud next. → what to do when the cloud did nothing."""
+        if self.sign_out is None or not self.sign_out.expect():
+            return lambda: None
+        return self.sign_out.nothing
+
+    def _signed_up(self, password, session, reset=False):
         self._confirm = self._forgotten = None
         invite = self._invite_code()
+        if self.sign_out is not None:
+            # (a password just set by a letter tells nothing of an earlier sign-out, also when it is the old one)
+            self.sign_out.signed_in(not reset and self._account.password_ok(password))
         if self._account.password_ok(password):
             self._account.rememberPassword(password)
         else:
@@ -682,6 +718,8 @@ class CloudAccount(QObject):
             if new_station:
                 self._arrive(session, password, document, groups)
             elif self._account.email == session.email:
+                if self.sign_out is not None:
+                    self.sign_out.signed_in(self._account.password_ok(password))
                 self._account.adopt_password(password)
                 self._new_link(session)
                 self._soon.start()
@@ -786,6 +824,9 @@ class CloudAccount(QObject):
         if reason:
             return self._say(reason)
         client, invite, code = self._client, self._invite_code(), str(code).strip()
+        nothing = self._expect_out() if kind == "reset" else lambda: None
+        if kind == "reset" and self._session_over and self.sign_out is not None:
+            self.sign_out.ended()  # no session is left to tell later whether the cloud did it
 
         def job():
             if kind == "signup":
@@ -793,13 +834,16 @@ class CloudAccount(QObject):
             return client.reset(email, code, password, self._keep())
 
         def finish(session):
-            self._signed_up(password, session)
-            self._message = "✓ Новий пароль задано."
+            said = "✓ Новий пароль задано."
             if session.groups and self.on_logout_others is not None:
-                self._message += " Інші ваші ПК вийшли з груп. " + self.on_logout_others(session.groups)
+                said += " Інші ваші ПК вийшли з груп. " + self.on_logout_others(session.groups)
+            else:
+                nothing()
+            self._signed_up(password, session, reset=kind == "reset")
+            self._message = said
             self.passwordSet.emit()
 
-        self._run(job, finish, texts=FORGOTTEN_TEXT)
+        self._run(job, finish, texts=RESET_TEXT, refused=nothing)
 
     # --- the password --------------------------------------------------------------------------------
     @Slot(str, str, result=str)
@@ -825,7 +869,7 @@ class CloudAccount(QObject):
             self._keep_session(changed_session)
             self._message = "✓ Пароль змінено"
 
-        self._run(lambda: client.change_password(session, old, new), finish, texts={"auth": TEXT["current"]})
+        self._run(lambda: client.change_password(session, old, new), finish, texts=CHANGE_TEXT)
         return ""
 
     @Slot(str, str, result=str)
@@ -849,17 +893,19 @@ class CloudAccount(QObject):
             return "Зачекайте: триває обмін з хмарою."
         client = self._client
 
+        nothing = self._expect_out()
+
         def finish(changed_session):
+            # (the change of keys is kept first: a program that stops here then still finishes it)
+            rotated = self.on_logout_others(changed_session.groups or []) if self.on_logout_others is not None else ""
             self._account.setPassword(old, new)
             self._keep_session(changed_session)
-            rotated = self.on_logout_others(changed_session.groups or []) if self.on_logout_others is not None else ""
             self._message = "✓ Інші ПК вийшли з акаунта. " + (rotated or "")
             self.signedIn.emit()
             self._soon.start()
 
-        self._run(
-            lambda: client.change_password(session, old, new, self._keep()), finish, texts={"auth": TEXT["current"]}
-        )
+        job = lambda: client.change_password(session, old, new, self._keep())  # noqa: E731
+        self._run(job, finish, texts=LOGOUT_TEXT, refused=nothing)
         return ""
 
     @Slot(str, result=str)
@@ -948,6 +994,8 @@ class CloudAccount(QObject):
 
         def finish(outcome):
             self._synced_at = int(time.time())
+            if self.sign_out is not None and self._account.personId == ui["person"] and self.sign_out.still_in():
+                self._message = NOT_OUT
             if outcome is None or self._account.personId != ui["person"]:
                 return
             if callable(outcome):  # nothing new in the account; its groups were asked

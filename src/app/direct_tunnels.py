@@ -244,7 +244,8 @@ class Direct:
     def box_id(self) -> str:
         """This station's id in the mailbox ("" without a key): what a camera keeps beside this station's peer."""
         key = self._own_key()
-        return meet.hub_id_for(key, self._token.get()) if KEY.fullmatch(str(key or "")) else ""
+        token = self._token.get()  # "" = the key store could not be read now: no id either, never the public one
+        return meet.hub_id_for(key, token) if token and KEY.fullmatch(str(key or "")) else ""
 
     def lines(self, skip_keys=(), own=None) -> str:
         return request_lines(self.own_address() if own is None else own, self.book.items(), self.hints, skip_keys)
@@ -323,10 +324,16 @@ class Direct:
         self.silent, self._calm = silent, not silent
         self._looked = now
         self._ever = True
+        box = self.box_id()
+        if not box:  # the secret could not be read now: the knocks count, the cloud is asked at the next look
+            self.state = "unreachable"
+            for camera_id in silent:
+                self.notes[camera_id] = "unreachable"
+            return False
         lan, v6 = self._gather()
         want = sorted({one["box"] for one in cameras.values() if one["box"]})
         rec = meet.hub_record(self._port(), [v6] if v6 else [], [lan] if lan else [], inside=LISTEN_PORT)
-        status, answer = self._client.look(self.box_id(), self._token.get(), {"key": key, "rec": rec, "want": want})
+        status, answer = self._client.look(box, self._token.get(), {"key": key, "rec": rec, "want": want})
         if status != 200 or not isinstance(answer, dict):
             self.state = "refused" if status in (401, 403) else "unreachable"
             for camera_id in silent:

@@ -91,6 +91,19 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   video banners hidden. «Підсумок польоту»: black box samples «reader» are no video outage (flight_verdict
   READ_ONLY_TITLE when the whole flight was read-only; alerts still count). Test day: two PCs, the reader's OSD/battery
   from the pilot's agent.
+  NO VIDEO IS NO ALARM FOR A READER (two real PCs, 2026-12-31, trial 2.1.54-rc9; repair checked by tests only, NOT on two
+  PCs yet): the reader had a red bar «Відео немає 120 с», red «Обладнання», a photo from the pilot's camera every 10 s in
+  place of ReadOnlyNotice, «Відео зникло» in the black box. link_monitor.expected (= not camera_agent.video_elsewhere) →
+  linkMonitor.videoElsewhere: no loss, no photo, no re-opening; bar «Лише перегляд · відео йде станції, що керує». Red for
+  a reader = the camera itself silent 3 s (linkPanel cameraRed, camera_agent.reader_watch), battery and other alerts. A new
+  pilot opens the video at once and has the 8 s of a start before «Відео немає»; ARM is held until its first frame (zone
+  «arriving»). video_elsewhere is wider than video_mine: also the tries with the boot key and the wait for the pilot's
+  agent after a camera restart; reader_watch alarms in all of them, else a dead camera looks calm (found by the review). The notice goes by the frames: over UDP
+  the player says «playing» while it only waits.
+  Thermal and sound do not reach a reader either (the notice says all three). The camera-features questions over SSH every
+  10 s came from the same «loss» (link_doctor → camera_features.ask_lost) and stop with it. NOT repaired, another cause:
+  camera_zone / camera_pip / camera_picture / camera_refresh ask by their own timers whoever flies, and the agent answers a
+  reader no encoder request (type 4): 111 × /zone and /pip in 5.5 min, all «без відповіді». Place: camera_agent.encoder*.
 - «Втрачено» + own camera passwords (owner, 2026-12-05: «роби як радиш»; released in 2.0.48; NOT
   verified on hardware). Flight bar → the camera's preset menu → «⚠ Дрон втрачено…» (confirm): camera_lost.py
   stops the controls over IP (CameraAgent.lost, no SSH), notes the last point (flight_track, else FC lat/lon:
@@ -187,6 +200,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   key_history (cameras no longer take them). Tests: `test_cloud_runtime.py` (two PCs on `serve_local.mjs`: offline first
   run, joining, «Вийти на всіх інших ПК»), `test_key_rotation.py`, `test_cloud_ui_qml.py`. NOT verified on Windows by
   hand, real Cloudflare/Brevo, a real camera.
+- A SIGN-OUT WHOSE ANSWER WAS LOST (audit M2, for 2.1.54; checked on the local Worker only): `key_rotation.expect` notes it
+  (`unsure`: account, time, never a password) before the request. The old session or old password still works = nothing was
+  done (unless the cloud ended that session, or the password was set anew by a letter: then it was); the new password works = the station reads its groups (`cloud_groups.unfinished`) and changes the keys after their
+  servers, once, on the ground. What the key store refuses (`again`) is tried again by itself, only that part: a second change
+  of what did change would push the older keys out of the 8 kept. Worker: `dropOthers` names a group again while its server
+  is behind; `release` stops at any refusal; a new group is made before the account's list names it; wrong keys at a password
+  confirmation count for each session. Left on purpose: a PC taken out of the group keeps its account session until the
+  password changes (the account cannot tell which session is that PC's); claiming a camera nobody claimed by its number (it
+  opens nothing, and a proof could refuse the owner's own camera).
 - HIDDEN PASSWORD PER CAMERA (owner 2026-12-21; replaces «Б» one-for-all and «Задати свій»; not released, NOT verified
   on hardware): `camera_passwords.py` makes a random 20-char password for EVERY camera (`camera/<id>` in Credential
   Manager: `gens` newest last ≤8 kept as logins, `on` = the one on the camera + `onAt`, `login` = typed once in

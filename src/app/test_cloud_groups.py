@@ -418,6 +418,46 @@ def test_a_server_address_found_in_flight_is_only_learned_and_is_the_next_to_be_
     assert runtime.wireguard_hub_endpoint() == new and account.server_info()['wg']['endpoints'] == [new, one, two]
 
 
+def test_the_groups_a_lost_answer_named_are_read_by_the_station_itself(tmp_path):
+    import cloud_api
+
+    one = station(1)
+    client = FakeClient(None)
+    group = cloud(tmp_path, client)
+    group.this_station = lambda: {'node': one['node']}
+    hub = lambda node, account, applied: {'node': node, 'account': account, 'applied': applied}  # noqa: E731
+    views = {
+        'behind': {'name': 'А', 'me': 'me', 'passwordGen': 3, 'hub': hub('b' * 10, 'other', 2)},
+        'done': {'name': 'Б', 'me': 'me', 'passwordGen': 3, 'hub': hub('b' * 10, 'other', 3)},
+        'new': {'name': 'В', 'me': 'me', 'passwordGen': 1, 'hub': hub('b' * 10, 'other', None)},
+        'mine': {'name': 'Г', 'me': 'me', 'passwordGen': 3, 'hub': hub('b' * 10, 'me', 3)},
+        'here': {'name': 'Ґ', 'me': 'me', 'passwordGen': 3, 'hub': hub(one['node'], 'me', 2)},
+        'none': {'name': 'Д', 'me': 'me', 'passwordGen': 3, 'hub': None},
+        'gone': cloud_api.CloudError('not found'),
+    }
+
+    def read(session, gid, since=-1):
+        if isinstance(views[gid], Exception):
+            raise views[gid]
+        return 1, views[gid]
+
+    client.mine = lambda session: [{'id': gid} for gid in views]
+    client.read = read
+    said = []
+    group.unfinished(lambda groups, more: said.append((groups, more)))
+    assert [(g['id'], g['gen'], g['mine'], g['here']) for g in said[-1][0]] == [
+        ('behind', 3, False, False),
+        ('mine', 3, True, False),
+        ('here', 3, True, True),
+    ] and said[-1][1] is False
+    views['done'] = cloud_api.CloudError('station')
+    group.unfinished(lambda groups, more: said.append((groups, more)))
+    assert len(said[-1][0]) == 3 and said[-1][1] is True, 'this PC is not let into one of them (yet)'
+    views['done'] = cloud_api.Offline()
+    group.unfinished(lambda groups, more: said.append((groups, more)))
+    assert said[-1] == (None, False), 'no answer is never «no groups»'
+
+
 def test_the_tunnel_follows_a_new_address_on_the_ground_only(tmp_path):
     from account import AccountRuntime
     from group_runtime import GroupRuntime
@@ -1118,3 +1158,28 @@ def test_words_the_cloud_kept_and_lost_are_said_again_at_once(tmp_path, monkeypa
     client.group['members'][1]['stations'][0].pop('meet')  # the owner gave the PC its place back, a restored copy, …
     group.refresh()
     assert len(client.said('station')) == 2
+
+
+def test_the_groups_server_the_cloud_knows_by_another_mailbox_is_told_what_to_do(tmp_path):
+    """Its key store was cleared: nothing on this PC can bring the old mailbox back, and it must not be silent."""
+
+    class Other(FakeClient):
+        lost = True
+
+        def read(self, session, gid, since=-1):
+            if self.lost:
+                error = cloud_api.CloudError('station')
+                error.answer = {'state': 'other'}
+                raise error
+            return super().read(session, gid, since)
+
+    client = Other(a_group(station(1)))
+    group = cloud(tmp_path, client)
+    group.link('g' * 32)
+    assert group.message == '', 'a member: its own way back (the password)'
+    group.hub = (None, None)
+    group.refresh()
+    assert group.message == cloud_groups.TEXT['server lost']
+    group.hub, client.lost = None, False
+    group.refresh()
+    assert group.message == ''

@@ -20,6 +20,15 @@ risky flashing only on his word.
    `docs/notes/testing.md`. Say apart what was measured, what was seen and what was not checked.
 7. Every fault found gets its cause and a line in the plan. A fault in the controls stops the next step.
 
+## Scenarios: start here, before any script of your own
+
+`python tools/test_day/scenario.py watch --home` (add `--host CAMERA` for the camera itself): reads only, about a minute, every PC of
+the local `pcs.json` over the same time, a report in Ukrainian with good / fault / not checked. Run it before, during and after each
+step. `windows` tries the windows of a running trial station, `start --cycles N` starts and closes its own one, `handover` times who
+steers while the owner hands the controls over, `virtual --host VCAM` needs no drone. Settings, limits and what stays for the owner's
+hands: top of `tools/test_day/README_UA.md`. A check that is missing = add it there with its limit and a test, not a one-off script.
+Two PCs: `start` and `windows` only when nobody else is using that PC; nothing of the kind while the owner flies.
+
 ## The trial station's windows by commands (not a release: it has no such thing)
 
 A trial station X.Y.Z-rcN lets you open, press, scroll and photograph its own windows by itself, also when they are behind others:

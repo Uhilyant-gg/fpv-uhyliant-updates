@@ -101,6 +101,7 @@ class LinkPanelRuntime(QObject):
         return {
             "frameAge": age,
             "seenFrame": seen,
+            "videoMine": monitor.video_expected(),  # False: another station flies the camera and gets its video
             "videoMs": split.get("channel"),  # the network's, one way (owner 2026-12-24)
             "fps": monitor.fps,
             "lossPct": details.get("lossPct", 0),
