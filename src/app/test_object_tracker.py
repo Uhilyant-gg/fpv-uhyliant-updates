@@ -632,3 +632,89 @@ def test_without_the_objects_trail_the_change_behind_it_is_a_stranger():
     # (what the rule is for: this is how the look read it before)
     ways = _trailed(aside=False, trail=False)
     assert any(way.stranger for way in ways)
+
+
+def test_the_far_end_of_the_object_going_ahead_of_the_mark_is_a_part_of_it():
+    # A car clicked on its roof: its nose moves ahead of the mark, beyond the reach of the part clicked and not on its
+    # trail, so it is not the object's own motion. It keeps its place on the object's line while the object goes: a
+    # part of it, never a stranger (640, forest, a 6-px car that stood 5 s: the last half second 37 % held, 80 % now).
+    look = ot.Strangers()
+    for i in range(60):
+        x, y = 20.0 + 0.5 * i, 40.0
+        look._follow([(x, y, 3.0), (x + 4.0, y, 3.0)], (x, y), 2.0, (0.0, 0.0, 96))
+    assert len(look.ways) == 2 and not any(way.stranger for way in look.ways), [(w.own, w.stranger) for w in look.ways]
+    assert sorted(way.own for way in look.ways) == [False, True]  # (the rule itself, not «born the object's own»)
+
+
+def test_a_thing_ahead_of_the_object_that_goes_its_own_way_is_a_stranger():
+    # (the same place ahead of the mark, but it does not keep it: it goes twice as fast)
+    look = ot.Strangers()
+    for i in range(60):
+        x, y = 20.0 + 0.5 * i, 40.0
+        look._follow([(x, y, 3.0), (x + 4.0 + 0.5 * i, y, 3.0)], (x, y), 2.0, (0.0, 0.0, 96))
+    assert sorted(way.stranger for way in look.ways) == [False, True], [(w.own, w.stranger) for w in look.ways]
+
+
+def _turned_unseen(aside, frames=40):
+    """The wide look's ways when the object's motion is not seen for 6 frames, the object turns meanwhile (the mark
+    follows it by its look), and its motion shows again `aside` px beside the mark."""
+    look = ot.Strangers()
+    x, y = 20.0, 20.0
+    for i in range(frames):
+        x, y = (x + 2.0, y) if i < 12 else (x, y + 2.0)
+        found = [] if 10 <= i < 16 else [(x + (aside if i >= 16 else 0.0), y, 3.0)]
+        look._follow(found, (x, y), 2.0, (0.0, 0.0, 96))
+    return look.ways
+
+
+def test_the_objects_motion_unseen_for_a_while_is_taken_up_again_where_the_object_is_by_now():
+    # Beside the mark and beyond its reach a motion born anew is not the object's own; the way of its motion, gone
+    # straight on meanwhile, is 12 px off. It is taken up again by that way all the same: found near the MARK — and
+    # that way, only THOUGHT to be 12 px off the object, is still its own: it was not SEEN there. (Either rule taken
+    # out, the object's motion is a stranger sitting on the object.)
+    ways = _turned_unseen(aside=2.5)
+    assert len(ways) == 1 and ways[0].own and not ways[0].stranger, [(w.own, w.stranger, w.hits) for w in ways]
+
+
+def test_the_objects_way_seen_going_off_while_the_object_stays_is_not_its_own():
+    look = ot.Strangers()
+    for i in range(40):
+        look._follow([(20.0 + 0.5 * i, 20.0, 3.0)], (20.0, 20.0), 2.0, (0.0, 0.0, 96))
+    assert [(way.own, way.stranger) for way in look.ways] == [(False, True)]
+
+
+def _leaving(blocks, pos=None, vel=(0.0, 0.0), tail=(20.0, 20.0)):
+    """The object's part of the judge of motion (`_see_it_leave`) shown, frame after frame, a 4×4 block that moves at
+    each of `blocks` (its middle; samples = working px = pixels here). The object is 4 px, has left its place, and its
+    motion was last seen at `tail`."""
+    t = ot.ObjectTracker()
+    t.size, t.k, t.step, t.step0, t.pos, t.vel = 4.0, 1.0, 1.0, 1.0, pos, vel
+    t._corner = (0.0, 0.0)
+    mv = t.moves
+    mv.step, mv.ax, mv.ay, mv.forgot, mv.left = 1.0, 0.0, 0.0, False, True
+    t._anew, t._tail, t._origin, t._blob = False, tail, tail, tail
+    for bx, by in blocks:
+        changed = np.zeros((64, 64))
+        changed[int(by) - 2 : int(by) + 2, int(bx) - 2 : int(bx) + 2] = 100.0
+        t._changed = (changed, 0.0, 100.0)
+        t._see_it_leave()
+    return t
+
+
+def test_the_objects_motion_is_never_followed_back_onto_where_it_was():
+    # It went 12 px from the tail of its way; then what moves steps back a pixel a frame (the place it left differs
+    # from the click's picture for good). A pixel back from where it was found LAST each frame, the motion walked all
+    # the way back and stayed (1280, forest, a 4-px car from standing: 11 % held).
+    t = _leaving([(20.0 + d, 20.0) for d in (4, 8, 12, 11, 10, 9, 8, 7, 6, 5, 4)])
+    assert t._blob[0] - 20.0 >= 10.0, t._blob
+    assert t._born is None  # (nothing of its own moves this frame: the mark is not carried)
+
+
+def test_having_left_its_motion_is_also_what_moves_where_the_object_is_by_now():
+    # Its motion was last seen 22 px back (a quick object, and the judge's pictures began anew meanwhile); the mark
+    # went on by its look and its speed. What moves THERE is its motion (640, fox, a 4-px car at 2 px a frame: 27 %
+    # held, 67 % with no judge of motion at all).
+    t = _leaving([(42.0, 20.0)], pos=(40.0, 20.0), vel=(2.0, 0.0))
+    assert t._born is not None and abs(t._born[0] - 42.0) <= 1.5 and abs(t._born[1] - 20.0) <= 1.5, t._born
+    # (… and not whatever moves that far from where its motion was: the same block with the object not there)
+    assert _leaving([(42.0, 20.0)], pos=(40.0, 40.0), vel=(0.0, 2.0))._born is None

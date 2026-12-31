@@ -888,7 +888,7 @@ class Strangers:
                 # not seen for a few frames, and its own way, «gone» straight on without it, came back to it a
                 # stranger sitting on the object (640, fox, a 6-px car at 2 px a frame: the last half second 0 % held).
                 way.own = False
-                way.born = (2e9, 2e9)
+                way.born = way.mark = (2e9, 2e9)
             host = None
             if way.near is None and way.long and way.missed < FAR_KEEP:
                 # a stranger gone where another thing moves: two things this near are one in this coarse picture,
@@ -942,7 +942,23 @@ class Strangers:
                 if way.hits >= FAR_HITS and gone >= max(FAR_WAY, FAR_SPEED * way.age):
                     way.goes = True
                 gone = math.hypot(x - way.born[0], y - way.born[1])
-                if not way.own and way.hits >= FAR_HITS and gone >= max(FAR_WAY, FAR_SPEED * way.age):
+                # A stranger goes over the ground AND past the object. What keeps its place AHEAD of the object, on the
+                # line the object goes along, while the object itself goes, is a part of it: the front end of a thing
+                # longer than the part clicked (a car clicked on its roof: its nose shows as a moving thing of its
+                # own, ahead of the mark and beyond its reach; what is behind the mark is on its trail, above). Held
+                # for a stranger, that end «came» to the object the moment the mark reached it and hid on it, and the
+                # object's own motion was a stranger's from then on (640, forest, a 6-px car that stood 5 s: nothing
+                # carried the mark for 300 frames, and its look alone took it onto a place of the ground that looked
+                # the same). What goes BESIDE the object's line is another thing, however well it keeps up.
+                wx, wy = mark[0] - way.mark[0], mark[1] - way.mark[1]  # (the mark's way since this one began)
+                went = math.hypot(wx, wy)
+                part = (
+                    went >= FAR_WAY
+                    and math.hypot(x - way.born[0] - wx, y - way.born[1] - wy) <= own
+                    and (x - mark[0]) * wx + (y - mark[1]) * wy > 0.0
+                    and abs((x - mark[0]) * wy - (y - mark[1]) * wx) <= own * went
+                )
+                if not way.own and not part and way.hits >= FAR_HITS and gone >= max(FAR_WAY, FAR_SPEED * way.age):
                     way.stranger = True
                     way.long = way.hits >= FAR_LONG and gone >= FAR_FAR
             # (one moving thing where two ways should go on: they pass each other, both go on as they went)
@@ -973,7 +989,7 @@ class Strangers:
         mine = not close and self.lurks is None
         for (fx, fy, size), claimed in zip(found, claims):
             if not claimed:
-                self.ways.append(_Way(fx, fy, size, mine and off(fx, fy) <= own))
+                self.ways.append(_Way(fx, fy, size, mine and off(fx, fy) <= own, mark))
 
     def someone(self, mark, far):
         """A thing that moves within `far` of the mark (working px) and did not begin at the object: a stranger, or one
@@ -1020,13 +1036,15 @@ class _Way:
         "long",
         "first",
         "goes",
+        "mark",
     )
 
-    def __init__(self, x, y, size, own):
+    def __init__(self, x, y, size, own, mark=(2e9, 2e9)):
         self.x, self.y = x, y
         self.vx = self.vy = 0.0
         self.age, self.hits, self.missed = 0, 1, 0
         self.born = self.seen = self.first = (x, y)
+        self.mark = mark  # where the mark was when it began (what goes on beside the mark is a part of the object)
         self.goes = False  # it is a thing that goes over the ground (whoever's)
         self.size = size
         self.own = own  # it began at the object: its own motion, never a stranger
