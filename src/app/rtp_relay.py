@@ -168,28 +168,40 @@ CLOCK_RATE_SNAP = 0.1
 # as good as before). Counted as loss it read 60–90 % in the second the video came back, and «Авто» on the camera gave up
 # its quick way back for it. Not shorter: one lost frame at 10 a second is 0.2 s of silence already.
 OUTAGE_GAP_S = 0.5
-# Only after packets came this long without such a hole: a link that loses nine packets of ten is full of holes too,
-# and that is loss.
+# Only after packets came this long without such a hole: when the video begins, and after another hole. A link that breaks
+# every few seconds is a bad link: only its first hole is told apart, the rest is loss, so neither the pilot nor «Авто»
+# reads 0 % there (review 2026-12-31: 1.1 s on, 0.6 s off = 34 % lost and 0 % said).
 OUTAGE_AFTER_S = 1.0
+OUTAGE_APART_S = 5.0
+# The edges of an outage are not clean: a few packets queued before it, or overtaken, may come first when the link returns
+# (what is missing within this time of the return is still the outage's), and one may stray through in the middle (packets
+# for no longer than this end no outage). A stray counts so only this long after the outage began.
+OUTAGE_EDGE_S = 0.1
+OUTAGE_STRAY_S = 10.0
 
 
 class Outages:
     """Tells the hole of an outage from the holes of a lossy link, packet by packet (both cameras' counters)."""
 
     def __init__(self):
-        self._last = self._since = None
+        self._last = self._from = None  # the newest packet; the first one since the last silence
+        self._needed = OUTAGE_AFTER_S  # packets must have come this long for a silence to be an outage
+        self._began = None  # the last packet before the outage that this packet ends, or has just ended
 
     def back_from(self, arrival: float) -> bool:
-        """This packet is the first after an outage: what is missing right before it was cut off, not lost."""
+        """Packets missing right before this one were cut off by an outage, not lost."""
         last, self._last = self._last, arrival
         if last is None:
-            self._since = arrival
+            self._from = arrival
             return False
-        if arrival - last < OUTAGE_GAP_S:
-            return False
-        steady = last - self._since >= OUTAGE_AFTER_S
-        self._since = arrival
-        return steady
+        if arrival - last >= OUTAGE_GAP_S:
+            came = last - self._from
+            if came >= self._needed:
+                self._began = last
+            elif came >= OUTAGE_EDGE_S or self._began is None or arrival - self._began > OUTAGE_STRAY_S:
+                self._began = None
+            self._from, self._needed = arrival, OUTAGE_APART_S
+        return self._began is not None and arrival - self._from < OUTAGE_EDGE_S
 
 
 class RtpStats:

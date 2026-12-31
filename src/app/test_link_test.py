@@ -83,3 +83,11 @@ def test_the_seconds_before_the_first_picture_are_no_outage():
     assert rt.result["level"] == "bad" and rt.result["cause"] == "відео зникало 4 с", rt.result
     never = run([{"reachable": True, "latencyMs": 30, "video": True, "lost": True, "fps": 0}])
     assert never["level"] == "bad" and never["cause"] == "відео зникало 20 с", "no picture at all is an outage"
+
+
+def test_an_outage_is_told_though_its_packets_are_no_loss():
+    good = {"reachable": True, "latencyMs": 40, "video": True, "fps": 30, "lossPct": 0, "cutPackets": 0}
+    result = run([good] * 19 + [{**good, "cutPackets": 120}])
+    assert result["level"] == "warning" and result["cause"] == "зв’язок уривався"
+    assert any("уривався" in line for line in result["lines"])
+    assert run([good])["level"] == "ok"

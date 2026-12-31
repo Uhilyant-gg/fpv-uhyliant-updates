@@ -136,6 +136,8 @@ def diagnose(kind, lost, stream=None, internet=None, camera_reachable=None) -> d
             "level": "warning",
             "text": f"Втрачається {loss:g}% пакетів · канал перевантажений".replace(".", ","),
         }
+    if stream.get("cutPackets"):  # the hole of an outage is no loss (rtp_relay.Outages), but the pilot must know of it
+        return {"code": "cut", "level": "warning", "text": "Зв’язок щойно уривався"}
     if float(stream.get("jitterMs") or 0) >= JITTER_WARN_MS:
         return {"code": "jitter", "level": "warning", "text": "Відео приходить нерівно · можливі посмикування"}
     return {"code": "ok", "level": "ok", "text": ""}
@@ -440,7 +442,7 @@ class LinkDoctor(QObject):
         # A loss warning stays LOSS_HOLD_S after the loss is over (no blinking around the threshold).
         if lost:
             self._loss_held = None
-        elif self._verdict["code"] == "loss":
+        elif self._verdict["code"] in ("loss", "cut"):
             self._loss_held = (dict(self._verdict), now + LOSS_HOLD_S)
         elif self._loss_held is not None and self._verdict["level"] == "ok" and now <= self._loss_held[1]:
             self._verdict = dict(self._loss_held[0])

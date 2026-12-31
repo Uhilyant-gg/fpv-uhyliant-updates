@@ -593,7 +593,21 @@ def test_the_hole_of_an_outage_is_not_its_loss():
     come(range(71, 90, 2))  # and ordinary loss right after it
     clock[0] += 0.01
     rt._look()
-    assert rt.lossPct == 50.0
+    assert 44 <= rt.lossPct <= 50.0  # the first moment of the return is still the outage's (OUTAGE_EDGE_S)
+
+
+def test_a_link_that_keeps_breaking_is_its_loss():
+    rt, clock = _counting()
+    seen = []
+    for n in range(15 * 20):
+        if n % 25 < 16:  # 1.1 s come, 0.6 s do not
+            clock[0] = 100.0 + n * 0.066
+            rt._see(rtp(n, n * 3600, TRAIL), 0.0)
+        if n % 15 == 14:
+            clock[0] = 100.0 + (n + 0.5) * 0.066
+            rt._look()
+            seen.append(rt.lossPct)
+    assert sum(seen[4:]) / len(seen[4:]) > 25
 
 
 def _counting(connections=None, devices=None):
