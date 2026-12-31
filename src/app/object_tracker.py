@@ -882,8 +882,12 @@ class Strangers:
         ]
         for way in ways:
             x, y = way.x + way.vx, way.y + way.vy
-            if way.own and off(way.x, way.y) > 2 * own + way.size:
-                way.own = False  # it went away and the object did not: not the object
+            if way.own and way.near is not None and off(*found[way.near[1]][:2]) > 2 * own + way.size:
+                # It went away and the object did not: not the object. SEEN away, that is — where an unseen way is
+                # only thought to have gone on with its old speed proves nothing: the object turned, its motion was
+                # not seen for a few frames, and its own way, «gone» straight on without it, came back to it a
+                # stranger sitting on the object (640, fox, a 6-px car at 2 px a frame: the last half second 0 % held).
+                way.own = False
                 way.born = (2e9, 2e9)
             host = None
             if way.near is None and way.long and way.missed < FAR_KEEP:
