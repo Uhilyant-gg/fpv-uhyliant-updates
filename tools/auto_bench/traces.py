@@ -162,10 +162,31 @@ def very_low(seed):
     return link.steps((500, 250, 160, 400, 200, 500), SECONDS / 6)
 
 
-def lte(seed):
-    """One medium for both directions: our own queue makes the way back late too, exactly what looks like a new route."""
-    link = Link(seed, half=1, buffer_kb=200).span(0, SECONDS, up_ms=30.0, down_ms=30.0)
-    return link.steps((6000, 1500, 3500, 1000, 6000, 2000), SECONDS / 6)
+def lte(seed, times=1.0, buffer_kb=200, shift=False):
+    """One medium for both directions: our own queue makes the way back late too, exactly what looks like a new route.
+    times: how much quicker the link is; shift: the steps come in another order and at other moments, by the seed."""
+    link = Link(seed, half=1, buffer_kb=buffer_kb).span(0, SECONDS, up_ms=30.0, down_ms=30.0)
+    rates = [k * times for k in (6000, 1500, 3500, 1000, 6000, 2000)]
+    if shift:
+        link.rng.shuffle(rates)
+        rates += rates[:3]
+        return link.steps(rates, link.rng.uniform(SECONDS / 9, SECONDS / 6))
+    return link.steps(rates, SECONDS / 6)
+
+
+def breaking(seed, on, off, slow="", loss=0.0):
+    """A link that keeps breaking: `on` s of packets, `off` s of silence both ways, over and over (each a little longer or
+    shorter). slow: from 40 s to 80 s it also takes only 1 Mbit/s: "police" drops the rest, "queue" keeps it, "shared" keeps it
+    with the pilot's commands in the same queue. What a report with a break in it says of losses matters there."""
+    head = {"police": {"police": 1}, "shared": {"half": 1}}.get(slow, {})
+    link = Link(seed, **head).span(0, SECONDS, up_kbps=9000.0, up_ms=30.0, down_ms=25.0, up_loss=loss)
+    if slow:
+        link.span(40, 40, up_kbps=1000.0)
+    at = 10.0
+    while at < SECONDS - 5:
+        _outage(link, at, off * link.rng.uniform(0.85, 1.15), False)
+        at += (off + on) * link.rng.uniform(0.9, 1.1)
+    return link
 
 
 def pilot_busy(seed):
@@ -229,7 +250,28 @@ def slots(name: str) -> tuple[float, str]:
     return step, "".join(line for line in lines if not line.startswith("#"))
 
 
-def flight(seed, name="a", link="wide", up="dead", only_outages=False):
+def moved(text: str, step: float, rng) -> str:
+    """The recording with its outages (half a second and more) put in at other moments."""
+    parts, held, at = [], [], 0
+    while at < len(text):
+        end = at
+        while end < len(text) and text[end] == ".":
+            end += 1
+        if (end - at) * step >= 500:
+            held.append(text[at:end])
+        else:
+            end = max(end, at + 1)
+            parts.append(text[at:end])
+        at = end
+    rest = "".join(parts)
+    cuts = sorted(rng.randrange(1, len(rest)) for _ in held)
+    rng.shuffle(held)
+    return "".join(a + b for a, b in zip([rest[i:j] for i, j in zip([0, *cuts], [*cuts, len(rest)])], [*held, ""]))
+
+
+def flight(
+    seed, name="a", link="wide", up="dead", only_outages=False, mbit=4.0, buffer_kb=128, sky=0.5, bad_k=900.0, shift=False
+):
     """A recorded flight: its losses, 40 ms at a time, and its delays. What the link would do with ANOTHER bitrate is not in
     a recording, so it is one of these guesses:
       wide      20 Mbit/s: the losses are the sky's, no bitrate changes them;
@@ -238,11 +280,15 @@ def flight(seed, name="a", link="wide", up="dead", only_outages=False):
       by_rate   half of the losses only are the sky's; in a bad second the link takes 900 kbit/s and drops the rest (the best
                 case for a controller that answers loss with less bitrate);
       scattered 20 Mbit/s, the same losses spread over their half second, not in whole bursts.
-    up: the pilot's way to the camera in an outage of half a second and more: "dead" with the other one, or "alive"."""
+    up: the pilot's way to the camera in an outage of half a second and more: "dead" with the other one, or "alive".
+    Other guesses of the same kind: mbit and buffer_kb of the link with a queue; sky = the sky's share of the losses in by_rate
+    and bad_k = what the link takes there in a bad second; shift = the outages come at other moments, by the seed."""
     step, text = slots(name)
     head = {"shared": {"half": 1}, "by_rate": {"police": 1}}.get(link, {})
-    made = Link(seed, int(len(text) * step / 1000), **head)
+    made = Link(seed, int(len(text) * step / 1000), buffer_kb=buffer_kb, **head)
     rng, n = made.rng, len(text)
+    if shift:
+        text = moved(text, step, rng)
     lost = [c == "." for c in text]
     outage = [False] * n
     at = 0
@@ -263,7 +309,7 @@ def flight(seed, name="a", link="wide", up="dead", only_outages=False):
         share.append(sum(near) / len(near) if near else 0.0)
     second = int(1000 / step)
     bad = [sum(share[i : i + second]) / second > 0.05 for i in range(0, n, second)]
-    kept = [rng.random() < 0.5 for _ in range(n // 3 + 1)]  # by_rate: by 120 ms, about a burst
+    kept = [rng.random() < sky for _ in range(n // 3 + 1)]  # by_rate: by 120 ms, about a burst
     for row in made.rows:
         i = min(n - 1, int(row["t"] / step))
         gone = 100.0 if lost[i] else 0.0
@@ -277,9 +323,9 @@ def flight(seed, name="a", link="wide", up="dead", only_outages=False):
         row["up_ms"] = FLIGHT_UP_MS + (0.0 if only_outages else late[i])
         row["down_ms"] = FLIGHT_DOWN_MS
         row["down_loss"] = 100.0 if outage[i] and up == "dead" else 0.0
-        row["up_kbps"] = {"wide": 20000.0, "scattered": 20000.0}.get(link, 4000.0)
+        row["up_kbps"] = {"wide": 20000.0, "scattered": 20000.0}.get(link, mbit * 1000)
         if link == "by_rate" and bad[i // second]:
-            row["up_kbps"] = 900.0
+            row["up_kbps"] = bad_k
     return made
 
 
@@ -331,3 +377,54 @@ FLIGHTS |= {
     f"flight_{n}_outages": (_flight(n, "wide", "dead", True), f"політ {n.upper()}: самі обриви", {}) for n in "ab"
 }
 TRACES |= FLIGHTS
+
+
+# Other shares, speeds, queues and moments than those the new «Авто» was made with: only with --only.
+def _more(name, link, **values):
+    return lambda seed: flight(seed, name, link, **values)
+
+
+def _lte(**values):
+    return lambda seed: lte(seed, **values)
+
+
+def _breaking(*values):
+    return lambda seed: breaking(seed, *values)
+
+
+MORE = {}
+for n in "ab":
+    of = f"політ {n.upper()}: "
+    MORE |= {
+        f"flight_{n}_by_rate25": (_more(n, "by_rate", sky=0.75), of + "чверть втрат від бітрейту", {}),
+        f"flight_{n}_by_rate75": (_more(n, "by_rate", sky=0.25), of + "три чверті втрат від бітрейту", {}),
+        f"flight_{n}_by_rate_slow": (_more(n, "by_rate", bad_k=450.0), of + "половина, у погану секунду 450 кбіт/с", {}),
+        f"flight_{n}_by_rate_quick": (_more(n, "by_rate", bad_k=2000.0), of + "половина, у погану секунду 2 Мбіт/с", {}),
+        f"flight_{n}_by_rate_shift": (_more(n, "by_rate", shift=True), of + "половина, обриви в інший час", {}),
+        f"flight_{n}_shared2": (_more(n, "shared", mbit=2.0), of + "спільна черга, 2 Мбіт/с", {}),
+        f"flight_{n}_shared8": (_more(n, "shared", mbit=8.0), of + "спільна черга, 8 Мбіт/с", {}),
+        f"flight_{n}_shared_short": (_more(n, "shared", buffer_kb=40), of + "спільна черга 40 кБ", {}),
+        f"flight_{n}_shared_long": (_more(n, "shared", buffer_kb=400), of + "спільна черга 400 кБ", {}),
+        f"flight_{n}_shared_oldest": (_more(n, "shared"), of + "спільна черга викидає найстаріші", {"head": 1}),
+        f"flight_{n}_shared_shift": (_more(n, "shared", shift=True), of + "спільна черга, обриви в інший час", {}),
+    }
+for tail, title, options in (("", "", {}), ("_oldest", ", викидає найстаріші", {"head": 1})):
+    MORE |= {
+        f"lte{tail}_half": (_lte(times=0.5), "LTE удвічі повільніше" + title, options),
+        f"lte{tail}_double": (_lte(times=2.0), "LTE удвічі швидше" + title, options),
+        f"lte{tail}_short": (_lte(buffer_kb=60), "LTE, черга 60 кБ" + title, options),
+        f"lte{tail}_long": (_lte(buffer_kb=600), "LTE, черга 600 кБ" + title, options),
+        f"lte{tail}_shift": (_lte(shift=True), "LTE, інший порядок і час стрибків" + title, options),
+    }
+BREAKS = {"breaks_1": (1.1, 0.6), "breaks_2": (1.7, 0.8), "breaks_4": (4.0, 0.8), "bursts": (0.09, 0.5)}
+for name, (on, off) in BREAKS.items():
+    of = f"рветься: {on} с є, {off} с немає".replace(".", ",")
+    MORE |= {
+        name: (_breaking(on, off), of, {}),
+        f"{name}_loss": (_breaking(on, off, "", 5.0), of + ", ще й утрати 5 %", {}),
+        f"{name}_police": (_breaking(on, off, "police"), of + "; 40 с лише 1 Мбіт/с, зайве відкидають", {}),
+        f"{name}_queue": (_breaking(on, off, "queue"), of + "; 40 с лише 1 Мбіт/с із чергою", {}),
+        f"{name}_shared": (_breaking(on, off, "shared"), of + "; те саме, команди в тій самій черзі", {}),
+    }
+TRACES |= MORE
+ASIDE = {"starlink_even", *MORE}  # not in the table by themselves

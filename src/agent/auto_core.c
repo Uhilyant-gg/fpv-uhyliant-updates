@@ -19,9 +19,10 @@
 #define AC_ROOM_WAIT 2.2     /* …room: the link's speed over what is sent; less, and a neighbour's download looks the same */
 #define AC_ROOM 1.5          /* the same for a delay that came to stay */
 #define AC_HUSH 400          /* ms without a report, or two whole reports if they are rarer, on a link nearly full: a queue is likely on the way… */
-#define AC_CTL_MS 160        /* the commands are this late, or stopped after being late by… */
+#define AC_CTL_MS 100        /* the commands are this late, or stopped after being late by… */
 #define AC_CTL_RISE 40       /* …this, and the link was more than… */
-#define AC_CTL_LINK 0.5      /* …this full: maybe they stand in our queue, empty it first */
+#define AC_CTL_LINK 0.3      /* …this full: maybe they stand in our queue, empty it first. Well under AC_FILL: the link may be
+                              * several times slower than when it was measured */
 #define AC_CTL_OLD 3000      /* ms: longer than this it is no queue; the silence of the station answers it */
 #define AC_CTL_TRY 1200      /* ms: late still, with nothing of ours on the way: it was not our queue… */
 #define AC_CTL_NOT 60000     /* …and it is not tried again this long */
@@ -43,6 +44,16 @@
 #define AC_RAISE_LEAST 1.2  /* …a smaller one every AC_RAISE_SMALL ms, a trifle never */
 #define AC_RAISE_SMALL 5000
 #define AC_RAISE_TOP 2000    /* the last one, to the owner's highest */
+#define AC_FPS_LATER 1500    /* ms from a lower bitrate to fewer frames */
+#define AC_GROW_MS 300000.0  /* the losses are remembered about this long… */
+#define AC_GROW_CLEAN 20000  /* ms without losses: free to climb; the ceiling is only remembered, for when they return */
+#define AC_GROW_STEP 5000    /* …and looked at this often */
+#define AC_GROW_MANY 40      /* lossy reports: fewer say nothing */
+#define AC_GROW_SPREAD 0.05  /* …nor do they when about the same was sent all the time */
+#define AC_GROW 0.85         /* 1 = twice the bitrate, twice as much arrives; under this the losses are the bitrate's */
+#define AC_GROW_DOWN 0.7     /* then lower by steps… */
+#define AC_GROW_UP 1.05      /* …and slowly up again when it is no longer so */
+#define AC_GROW_LEAST 600    /* kbit/s: not lower for that alone */
 #define AC_CALM 2000         /* ms without a queue before a rate that made one is tried again… */
 #define AC_CALM_MAX 16000    /* …twice as long each time it fails there again */
 #define AC_CALM_LOSS 20000   /* the same after losses that were the rate's fault: nothing warns there but the losses */
@@ -312,6 +323,43 @@ static void spares_note(ac_ctl *c, const ac_report *r) {
     }
 }
 
+/* Does more arrive when more is sent? The sky takes its share of any bitrate: twice the bitrate, twice as much arrives. A
+ * link that takes only so much gives the same whatever is sent. The slope between the two (of their logarithms, over the
+ * lossy reports of the last minute) says which it is, also when half of the losses are the one and half the other: what
+ * loss_trial, looking at two seconds, cannot tell. */
+static void grow_note(ac_ctl *c, const ac_report *r) {
+    if (r->lost <= 0 || r->lost >= r->expected || r->recv_k <= 0) return;
+    double y = log(r->recv_k), x = y - log(1 - (double)r->lost / r->expected);
+    c->grow_lost = c->now;
+    c->grow_n += 1;
+    c->grow_x += x;
+    c->grow_y += y;
+    c->grow_xx += x * x;
+    c->grow_xy += x * y;
+}
+
+static void grow_watch(ac_ctl *c) {
+    if (c->now - c->grow_at < AC_GROW_STEP) return;
+    double keep = higher(0, 1 - (double)(c->now - c->grow_at) / AC_GROW_MS);
+    c->grow_at = c->now;
+    int follows = 0;
+    double sent = 0;
+    if (c->grow_n >= AC_GROW_MANY) {
+        double n = c->grow_n, x = c->grow_x / n, spread = c->grow_xx / n - x * x;
+        follows = spread > AC_GROW_SPREAD && c->grow_xy / n - x * c->grow_y / n < AC_GROW * spread;
+        sent = exp(x);
+    }
+    /* They are forgotten with the time, also when no new ones come. */
+    c->grow_n *= keep, c->grow_x *= keep, c->grow_y *= keep, c->grow_xx *= keep, c->grow_xy *= keep;
+    if (follows) {
+        double from = c->lossy_top > 0 ? c->lossy_top : lower(c->est, sent);
+        c->lossy_top = higher(from * AC_GROW_DOWN, AC_GROW_LEAST);
+    } else if (c->lossy_top > 0) {
+        c->lossy_top *= AC_GROW_UP;
+        if (c->lossy_top > most(c)) c->lossy_top = 0;
+    }
+}
+
 static void trial_start(ac_ctl *c, double lost, double recv, double to) {
     c->trial = 1;
     c->trial_at = c->now;
@@ -392,7 +440,7 @@ static void loss_trial(ac_ctl *c, const ac_report *r) {
     trial_start(c, lost, c->trial_recv / c->trial_ms, c->est * 0.67);
 }
 
-void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r) {
+static void feed(ac_ctl *c, int64_t now_ms, const ac_report *r) {
     int64_t silent = c->heard >= 0 ? now_ms - c->heard : 0;
     c->now = now_ms;
     if (r->span_ms <= 0) return;
@@ -430,13 +478,18 @@ void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r) {
     int full = up >= queue_ms && (now_ms - c->queue_since < 2000 || up >= 150);
     int after = c->was_gap;  /* the first packet after an outage may be telemetry; the video's hole is told by the next report */
     c->was_gap = gap;
-    if (after || gap) c->tails = 0, c->lossy_since = now_ms;
+    /* The outage's own losses say nothing of the rate, but those before and after it do: the look at them waits, it does not
+     * start anew, else a link that breaks every second or two is never looked at. */
+    if (after || gap) c->lossy_since = c->lossy_since + (int64_t)higher(silent, r->span_ms);
+    if (c->lossy_since > now_ms) c->lossy_since = now_ms;
     if (!gap && !full && !after) {
         double pct = r->expected > 0 ? 100.0 * r->lost / r->expected : 0, w = r->span_ms / 2000.0;
         c->tails *= 1 - lower(1, r->span_ms / AC_TAILS_MS);
         if (r->tail > 0 && r->tail * 2 >= r->lost) c->tails += 1;
         c->loss += (pct - c->loss) * (w > 1 ? 1 : w);
     }
+    if (!gap && !full && !after) grow_note(c, r);
+    grow_watch(c);
     if (!gap && !full && !c->trial) spares_note(c, r);
 
     double sent = c->out.main_k + c->out.two_k;
@@ -542,6 +595,10 @@ void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r) {
     double top = most(c), was = c->est;
     if (goal > 0) top = lower(top, goal);
     if (c->ceil > 0) top = lower(top, c->ceil);
+    if (c->lossy_top > 0 && now_ms - c->grow_lost < AC_GROW_CLEAN) {
+        top = lower(top, c->lossy_top);
+        if (c->est > top * 1.1) cut(c, top, AC_DOWN_LOSS);
+    }
     int mem = goal <= 0 && c->link_mem > 0 && now_ms - c->mem_at < AC_MEM_MS && c->est < c->link_mem * AC_MEM;
     double speed = goal > 0 || mem ? 1.0 : 0.15;  /* measured: twice in a second; no frame long enough: feeling the way */
     int unsure = c->loss >= AC_LOSS_TRY && now_ms >= c->random_until;  /* losses, and it is not known yet of what */
@@ -552,6 +609,13 @@ void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r) {
     else c->out.why = AC_HOLD;
 
     if (r->qp > 0) c->qp = c->qp > 0 ? c->qp + (r->qp - c->qp) * lower(1, dt) : r->qp;
+}
+
+void ac_feed(ac_ctl *c, int64_t now_ms, const ac_report *r) {
+    double was = c->est;
+    feed(c, now_ms, r);
+    /* The report came the same late way as the commands: it tells of the link before the queue. Nothing is raised for it. */
+    if (c->ctl_late && c->est > was) set_est(c, was);
 }
 
 /* The station's table (video_presets.FPS_FOR_KBPS): as many frames as this bitrate carries. */
@@ -606,9 +670,10 @@ static void ctl_watch(ac_ctl *c, int64_t now_ms) {
     int64_t still = now_ms - c->ctl_heard;
     int queued = c->ctl_ms >= AC_CTL_MS || (now_ms - c->ctl_any >= AC_CTL_MS && c->ctl_ms >= AC_CTL_RISE);
     if (!c->ctl_late) {
-        if (still < AC_CTL_MS || still >= AC_CTL_OLD || !queued || c->hushed || now_ms < c->ctl_not_until) return;
+        if (still < AC_CTL_MS || still >= AC_CTL_OLD || !queued || now_ms < c->ctl_not_until) return;
         if (c->link <= 0 || c->est <= c->link * AC_CTL_LINK) return;
         c->ctl_late = 1;
+        c->hushed = 0;
         c->ctl_from = c->est;
         c->ctl_since = now_ms;
         set_est(c, c->est * 0.05);
@@ -617,8 +682,9 @@ static void ctl_watch(ac_ctl *c, int64_t now_ms) {
         c->ctl_late = 0;
         c->deep = 1;
         c->settle_until = now_ms;
-    } else if (now_ms - c->ctl_since >= AC_CTL_TRY && now_ms - c->heard < 500 && c->up_last < AC_QUEUE) {
-        /* Our own way is empty and they are late all the same: somebody else's queue, giving up the picture helps nothing. */
+    } else if (now_ms - c->ctl_since >= AC_CTL_TRY + c->ctl_ms && now_ms - c->heard < 500 && c->up_last < AC_QUEUE) {
+        /* Our own way is empty (said by a report sent after the cut: it is as late as they are) and they are late all
+         * the same: somebody else's queue, giving up the picture helps nothing. */
         c->ctl_late = 0;
         c->ctl_not_until = now_ms + AC_CTL_NOT;
         set_est(c, higher(c->est, c->ctl_from));
@@ -687,6 +753,9 @@ const ac_out *ac_tick(ac_ctl *c, int64_t now_ms) {
         two == c->lim.high2_k || !two || c->out.two_k > c->lim.high2_k)
         c->out.two_k = two;
     int fps = frames_for(c, c->out.enc_k);
+    /* Each of the two may cost a full frame. Fewer frames at the moment of the cut make that one bigger just when it stands
+     * in the pilot's way (the encoder still gives the old bitrate, over fewer frames): the bitrate first, the frames then. */
+    if (fps < c->out.fps && c->out.fps <= c->lim.high_f && now_ms - c->wrote < AC_FPS_LATER) fps = c->out.fps;
     if (fps != c->out.fps) {
         if (c->out.fps && now_ms - c->wrote) c->out.writes++;
         c->out.fps = fps;

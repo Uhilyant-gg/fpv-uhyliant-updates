@@ -13,7 +13,7 @@ SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "
 def test_the_core_by_itself(tmp_path, agent_cc):
     out = tmp_path / "auto_core"
     warn = ["-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers"]
-    subprocess.run([agent_cc, *warn, "-O1", "-g", *SANITIZE, "-o", str(out), str(TEST)], check=True)
+    subprocess.run([agent_cc, *warn, "-O1", "-g", *SANITIZE, "-o", str(out), str(TEST), "-lm"], check=True)
     env = dict(os.environ, ASAN_OPTIONS="detect_leaks=0", UBSAN_OPTIONS="print_stacktrace=1")
     result = subprocess.run([str(out)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
     print(result.stdout)

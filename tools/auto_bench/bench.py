@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from auto_bench.traces import TRACES  # noqa: E402
+from auto_bench.traces import ASIDE, TRACES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 AGENT = ROOT / "src" / "agent" / "uhagent.c"
@@ -161,7 +161,7 @@ def short_table(result: dict, titles: dict) -> str:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--only", nargs="*", choices=list(TRACES), default=[n for n in TRACES if n != "starlink_even"])
+    p.add_argument("--only", nargs="*", choices=list(TRACES), default=[n for n in TRACES if n not in ASIDE])
     p.add_argument("--who", nargs="*", default=list(WHO))
     p.add_argument("--seeds", type=int, default=8)
     p.add_argument(

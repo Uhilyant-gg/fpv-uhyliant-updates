@@ -165,6 +165,9 @@ typedef struct {
     int64_t shares_not_until; /* it did not help: not tried until then */
     int hushed;         /* lowered because no report came… */
     double hush_from;   /* …from this */
+    double grow_n, grow_x, grow_y, grow_xx, grow_xy; /* of the lossy reports of late: logs of what was sent and what arrived */
+    int64_t grow_at, grow_lost; /* looked at; the last lossy report */
+    double lossy_top;   /* while there are losses, more than this only makes more of them; 0 = nothing says so */
 } ac_ctl;
 
 /* proven_k: the last rate the link held in this boot, 0 = none. */

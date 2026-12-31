@@ -154,7 +154,9 @@ static void test_link_slower(void) {
     send(&r);
     CHECK("a queue on the way out: under the speed in two reports", c.out.main_k < 2000 && c.out.why == AC_DOWN_QUEUE);
     CHECK("…and not to the bottom", c.out.main_k >= 800);
-    CHECK("…the frames by the table", c.out.fps == 30);
+    CHECK("…the frames not at the same moment: the cut's full frame would be bigger", c.out.fps == 60);
+    for (int i = 0; i < 16; i++) ac_tick(&c, t += 100);
+    CHECK("…then by the table", c.out.fps == 30);
     go(8, 8000);
     CHECK("back up when the link is", c.out.main_k > 5000);
 }
@@ -399,6 +401,77 @@ static void test_commands(void) {
 }
 
 /* A medium both ways share, 3000 kbit/s: a command waits a little behind our frames, if so (or whatever we send). */
+/* The link became six times slower: the reports stand in the same queue and still tell of the time before it. */
+static void test_commands_stale_reports(void) {
+    fresh(&ONE, 0);
+    go(20, 6000);
+    double was = c.est;
+    c.shares = 2;  /* half of the link stays free… */
+    c.shares_at = t;
+    set_est(&c, c.link * 0.45);
+    commands(10, 15);
+    int fps = c.out.fps, together = 0;
+    for (int late = 60; late < 1500 && !c.ctl_late; late += 20) commands(1, late), ac_tick(&c, t);
+    CHECK("…the commands are late all the same: nearly nothing is sent", c.ctl_late && c.est < was * 0.1);
+    double low = c.est;
+    for (int i = 0; i < 60; i++) {
+        t += 20;
+        ac_control(&c, t, 1500);
+        if (i % 10 == 9) {
+            ac_report r = calm(6000);
+            r.recv_k = 3000;
+            ac_feed(&c, t, &r);
+        }
+        ac_tick(&c, t);
+        if (i < 40 && c.out.fps < fps) together = 1;
+    }
+    CHECK("old good reports raise nothing", c.ctl_late && c.est <= low);
+    CHECK("…and do not say yet that it was not our queue", c.ctl_not_until <= t);
+    CHECK("fewer frames only some time after the lower bitrate", !together);
+}
+
+/* Lossy reports while the bitrate goes up and down: carries_k = what gets through at most, 0 = a third is lost of any. */
+static void losing(int seconds, int carries_k) {
+    for (int i = 0; i < seconds * 5; i++) {
+        int sent = i / 10 % 2 ? 3000 : 1000;
+        ac_report r = calm(8000);
+        r.recv_k = !carries_k ? sent * 2 / 3 : sent < carries_k ? sent * 9 / 10 : carries_k;
+        r.lost = 100 - 100 * r.recv_k / sent;
+        send(&r);
+    }
+}
+
+static void test_losses_grow(void) {
+    fresh(&ONE, 0);
+    losing(60, 0);
+    CHECK("the sky takes a third of any bitrate: no ceiling for it", c.lossy_top == 0);
+    fresh(&ONE, 0);
+    losing(60, 900);
+    CHECK("no more arrives however much is sent: a ceiling", c.lossy_top > 0 && c.lossy_top < 1500 && c.est < 1700);
+    go(300, 8000);
+    double top = c.lossy_top;
+    go(30, 8000);
+    CHECK("the losses are gone: free again in half a minute", c.est > 5000);
+    losing(2, 900);
+    CHECK("…they are back: at once to what was learned", c.est < top * 2);
+    go(1800, 8000);
+    CHECK("…and forgotten in the end", c.lossy_top == 0);
+}
+
+static void test_breaking(void) {
+    fresh(&ONE, 0);
+    go(10, 8000);
+    int tried = 0;
+    for (int i = 0; i < 100; i++) {  /* a break every 1.6 s, a tenth lost between them */
+        ac_report r = calm(8000);
+        r.lost = 10;
+        if (i % 8 == 0) r.gap_ms = 600, r.lost = 60;
+        send(&r);
+        tried |= c.trial;
+    }
+    CHECK("a link that keeps breaking: the losses between the breaks are looked at", tried);
+}
+
 static void crowded(int seconds, int ours) {
     for (int i = 0; i < seconds * 50; i++) {
         t += 20;
@@ -542,6 +615,9 @@ int main(void) {
     test_switch();
     test_outage_told_late();
     test_commands();
+    test_commands_stale_reports();
+    test_losses_grow();
+    test_breaking();
     test_half_free();
     test_repeats();
     test_old_station();
