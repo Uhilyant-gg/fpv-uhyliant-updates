@@ -1570,7 +1570,7 @@ class CameraAgent(QObject):
         they do not, how long the camera's status answers are late beyond their pace, the agent's state."""
         health, why = self.control_health()
         if health == "off":
-            return {"controls": False}
+            return {"controls": False, **self.reader_watch()}
         state = (self._status or {}).get("state", "")
         if why not in ("пульт не відповідає", "камера перезапустилась"):
             why = ""  # the silence and the agent's state say it themselves
@@ -1586,6 +1586,16 @@ class CameraAgent(QObject):
             "ctrlLossPct": control_loss(self._counts),
             "holdS": self.held_seconds() if self._running_fs == "hold" else None,
         }
+
+    def reader_watch(self) -> dict:
+        """Read only, for the flight bar: another station flies the camera and this one only looks; how long the camera's
+        answers are late beyond their pace. Kept after the reading ended because of that silence (_ensure) until the
+        camera is read again: the link is still gone. {} = this station does not only look."""
+        silent_reader = not self._session and self._was_reader == self._device and self._device in self._foreign
+        if not self._device or not (self._session and self._reader or silent_reader):
+            return {}
+        late = time.monotonic() - max(self._status_at, self._started_at) - STATUS_MS / 1000
+        return {"reader": True, "silentS": round(max(0.0, late), 2)}
 
     def control_off(self) -> dict:
         """The flight screen is open and the radio of this PC is ready, but the drone does not listen to it and only the

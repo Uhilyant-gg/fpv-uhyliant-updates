@@ -38,6 +38,7 @@ Rectangle {
  function dotFor(stream, slot) {
   // The station's own camera reboot: blue as everywhere (it comes back by itself), never the red of a lost link.
   if (stream.kind === "main" && linkMonitor.rebooting === true) return theme.busy
+  if (stream.kind === "main" && linkMonitor.videoElsewhere === true) return "transparent"
   if (stream.kind === "main") return linkMonitor.lost ? root.red : (linkMonitor.held === true ? root.amber : root.green)
   if (slot < 0) return "transparent"
   if (stream.kind === "map") return root.green
@@ -210,7 +211,7 @@ Rectangle {
     number: 1
     dot: root.readOnlyWhy !== "" ? "transparent" : root.dotFor({ kind: "main" }, 0)
     readonly property var stream: ({ id: extraWindows.mainId || streamWorkspace.state.primaryId || "", deviceId: extraWindows.mainDeviceId || "", name: extraWindows.mainName || "Кам 1", kind: "main", channel: 0 })
-    hint: root.readOnlyWhy !== "" ? "Кам 1 — лише перегляд: відео з камери йде лише станції, що керує. " + root.readOnlyWhy : ((root.mainDetached ? "Кам 1 — на іншому дисплеї. Клік — повернути на польотний екран. ⚙ — картинка."
+    hint: root.readOnlyWhy !== "" ? "Кам 1 — лише перегляд: відео, тепловізор і звук із камери йдуть лише станції, що керує. " + root.readOnlyWhy : ((root.mainDetached ? "Кам 1 — на іншому дисплеї. Клік — повернути на польотний екран. ⚙ — картинка."
           : (Qt.application.screens.length > 1 ? "Кам 1 — на великому екрані. Клік — перенести на інший дисплей. ⚙ — картинка (яскравість, контраст…)."
                                                : "Кам 1 — на великому екрані. ⚙ — картинка (яскравість, контраст…)."))
           + " F11 — на весь екран, F — вписати чи заповнити, 1…0 — пресети."

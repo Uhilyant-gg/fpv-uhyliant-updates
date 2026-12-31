@@ -12,6 +12,8 @@ QtObject {
  // Setting up the flight screen there is no drone on purpose: its lines say so, nothing is red.
  readonly property bool setup: typeof setupScreen !== "undefined" && setupScreen !== null && setupScreen.active === true
  readonly property bool lost: typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.lost === true
+ // Another station flies the camera and gets its video: no picture here is no fault of anything (two PCs, 2026-12-31).
+ readonly property bool videoElsewhere: typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.videoElsewhere === true
  // The station itself restarts the flown camera (an update, «Перезавантажити камеру»): all that comes through the camera
  // is silent on purpose and back with it — no red, no advice to switch the drone off (bench 2.1.44, bug 3).
  readonly property bool rebooting: typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.cameraRestarting === true
@@ -52,6 +54,7 @@ QtObject {
  readonly property var cameraNow: {
   if (setup) return line("off")
   if (rebooting && (lost || video.state !== "playing")) return line("unknown", "камера перезапускається")
+  if (videoElsewhere) return panel.cameraRed === true ? line("unknown", "камера не відповідає") : line("ok")
   if (!video.streamId) return line("bad", "камера: немає відео")
   if (lost) return line("bad", "камера: немає кадрів")
   if (video.state === "error") return line("bad", "камера: помилка відео")
@@ -96,7 +99,7 @@ QtObject {
    var w = list[i].slot >= 0 ? ((extraWindows.windows || [])[list[i].slot] || {}) : {}
    return list[i].slot >= 0 && (w.fps || 0) > 0 ? line("ok") : line("off")
   }
-  return video.state === "playing" ? line("warn", "камера 2 (USB) не передає відео", "камера 2: немає відео", "Перевірте кабель USB-пристрою на дроні; для польоту камера 2 не потрібна.") : line("off")
+  return video.state === "playing" && !videoElsewhere ? line("warn", "камера 2 (USB) не передає відео", "камера 2: немає відео", "Перевірте кабель USB-пристрою на дроні; для польоту камера 2 не потрібна.") : line("off")
  }
  // Camera 2 the drone had is not there and its window is open: that window's line tells it.
  readonly property bool secondShownLost: {
@@ -108,7 +111,7 @@ QtObject {
  // Sound from the camera's microphone (Uhiles 0.2.8+). An older image sends none: said on the line, not a fault.
  readonly property var audio: {
   var a = typeof cameraAudio !== "undefined" && cameraAudio !== null ? cameraAudio : null
-  if (a === null || setup || rebooting) return line("off")
+  if (a === null || setup || rebooting || videoElsewhere) return line("off")
   if (a.state === "playing") return line("ok")
   if (a.state === "no-output") return line("warn", "на цьому ПК немає виходу звуку", "звук: немає виходу на ПК", "Підключіть навушники чи колонки до ПК; на політ це не впливає.")
   if (a.state === "waiting" && a.available) return line("warn", "звук з камери пропав", "", "Нічого робити не треба: станція відновить звук сама; на політ це не впливає.")
@@ -243,7 +246,7 @@ QtObject {
    // The map has no frames of its own.
    if (s.kind === "map") continue
    var w = s.slot >= 0 ? (wins[s.slot] || {}) : {}
-   out.push(s.slot < 0 || setup || (rebooting && !((w.fps || 0) > 0)) ? line("off") : ((w.fps || 0) > 0 ? line("ok") : silent(s.name || "потік", w)))
+   out.push(s.slot < 0 || setup || (videoElsewhere && !((w.fps || 0) > 0)) || (rebooting && !((w.fps || 0) > 0)) ? line("off") : ((w.fps || 0) > 0 ? line("ok") : silent(s.name || "потік", w)))
   }
   return out
  }

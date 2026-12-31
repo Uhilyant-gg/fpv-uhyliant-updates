@@ -223,7 +223,8 @@ class LinkDoctor(QObject):
         return self._starved.starved
 
     def _watch_starved(self, lost, now) -> bool:
-        if lost or self._stream is None or getattr(self._monitor, "cameraRestarting", False):
+        apart = getattr(self._monitor, "videoElsewhere", False)  # the video goes to the pilot's station, not here
+        if lost or apart or self._stream is None or getattr(self._monitor, "cameraRestarting", False):
             self._starved.reset()
             return False
         try:

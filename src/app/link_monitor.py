@@ -92,6 +92,10 @@ class LinkMonitor(QObject):
         # video is then «Камера перезавантажується», not a lost link with its causes (bench 2.1.36 row 16).
         self.station_restart = camera_journal.station_restart
         self._held = False
+        # () -> may the camera's video come to this station at all (camera_agent.video_mine): another station of the
+        # group flies the camera and gets its video, so no frames here is no loss (two PCs, 2026-12-31).
+        self.expected = lambda: True
+        self._elsewhere = False
         self._timer = QTimer(self)
         self._timer.setInterval(tick_ms)
         self._timer.timeout.connect(self.evaluate)
@@ -112,9 +116,47 @@ class LinkMonitor(QObject):
     def frame_age(self):
         """(seconds since the newest frame, whether any frame came at all); (None, False) off the flight screen or
         before the first one (link_panel)."""
-        if not self._active or not self._seen_frame:
+        if not self._active or not self._seen_frame or self._elsewhere:
             return None, False
         return max(0.0, self._clock() - self._last_frame), True
+
+    def video_expected(self) -> bool:
+        """Is the camera's video meant for this station now; what is not known counts as meant (an alarm stays)."""
+        try:
+            return self.expected() is not False
+        except Exception:  # noqa: BLE001 - the monitor never stops on a question about the pilot
+            return True
+
+    @Property(bool, notify=changed)
+    def videoElsewhere(self):
+        """No picture here by design: the video goes to the station that flies the camera. False while frames come."""
+        return self._elsewhere
+
+    def _look_where(self, now) -> bool:
+        """The video stopped or started being meant for this station (a handover, a takeover): right at once."""
+        fresh = self._seen_frame and now - self._last_frame <= LOST_AFTER_S
+        elsewhere = not fresh and not self.video_expected()
+        if elsewhere == self._elsewhere:
+            return False
+        self._elsewhere = elsewhere
+        if elsewhere:
+            # No loss, no last frame, no photo from the pilot's camera; one already asked is dropped.
+            self._lost_since = self._restored_at = None
+            self._snapshot, self._snapshot_url = None, ""
+            self._photo_at, self._photo_asked = None, None
+            self._episode += 1
+        elif not fresh:
+            # The new pilot: the first frame is waited for as after «▶», and the video is opened at once.
+            self._last_frame, self._seen_frame = now, False
+            self._last_retry = now
+            self.retryNeeded.emit()
+        return True
+
+    @Slot()
+    def pilotChanged(self):
+        """Who flies the camera may have changed: looked at now, told only when it did."""
+        if self._active and self._look_where(self._clock()):
+            self.changed.emit()
 
     def _restart_s(self):
         try:
@@ -268,6 +310,7 @@ class LinkMonitor(QObject):
         self._photo_at, self._photo_asked = None, None
         self._episode += 1
         self._restarts_seen = self._new_stream()[1]
+        self._elsewhere = active and not self.video_expected()
         if active:
             self._timer.start()
         else:
@@ -283,6 +326,9 @@ class LinkMonitor(QObject):
             pass
         self._last_frame = self._clock()
         self._seen_frame = True
+        if self._elsewhere:  # frames do come: they are shown
+            self._elsewhere = False
+            self.changed.emit()
         self._count += 1
         self._frames_total += 1
         if frame is not None:
@@ -311,10 +357,13 @@ class LinkMonitor(QObject):
             self._count = 0
             self._bucket_start += 1.0
         del self._history[:-HISTORY_SECONDS]
+        self._look_where(now)
         limit = LOST_AFTER_S if self._seen_frame else STARTUP_GRACE_S
         holding, self._held = self._pause()
         new_stream, self._restarts_seen = self._new_stream()
-        if holding and self._lost_since is None:
+        if self._elsewhere:
+            pass  # the pilot's station has the video: nothing is lost here, nothing to re-open or to photograph
+        elif holding and self._lost_since is None:
             pass  # packets come, the picture waits for a key frame: not a lost link
         elif self._lost_since is None and now - self._last_frame > limit:
             self._lost_since = self._last_frame

@@ -91,6 +91,17 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   video banners hidden. «Підсумок польоту»: black box samples «reader» are no video outage (flight_verdict
   READ_ONLY_TITLE when the whole flight was read-only; alerts still count). Test day: two PCs, the reader's OSD/battery
   from the pilot's agent.
+  NO VIDEO IS NO ALARM FOR A READER (two real PCs, 2026-12-31, trial 2.1.54-rc9; repair checked by tests only, NOT on two
+  PCs yet): the reader had a red bar «Відео немає 120 с», red «Обладнання», a photo from the pilot's camera every 10 s in
+  place of ReadOnlyNotice, «Відео зникло» in the black box. link_monitor.expected (= camera_agent.video_mine) →
+  linkMonitor.videoElsewhere: no loss, no photo, no re-opening; bar «Лише перегляд · відео йде станції, що керує». Red for
+  a reader = the camera itself silent 3 s (linkPanel cameraRed, camera_agent.reader_watch), battery and other alerts. A new
+  pilot opens the video at once and has the 8 s of a start before «Відео немає». The notice goes by the frames: over UDP
+  the player says «playing» while it only waits.
+  Thermal and sound do not reach a reader either (the notice says all three). The camera-features questions over SSH every
+  10 s came from the same «loss» (link_doctor → camera_features.ask_lost) and stop with it. NOT repaired, another cause:
+  camera_zone / camera_pip / camera_picture / camera_refresh ask by their own timers whoever flies, and the agent answers a
+  reader no encoder request (type 4): 111 × /zone and /pip in 5.5 min, all «без відповіді». Place: camera_agent.encoder*.
 - «Втрачено» + own camera passwords (owner, 2026-12-05: «роби як радиш»; released in 2.0.48; NOT
   verified on hardware). Flight bar → the camera's preset menu → «⚠ Дрон втрачено…» (confirm): camera_lost.py
   stops the controls over IP (CameraAgent.lost, no SSH), notes the last point (flight_track, else FC lat/lon:

@@ -1478,6 +1478,14 @@ ApplicationWindow {
                         asynchronous: true
                         // Not darkened (owner, 2026-12-05): the last frame as the camera saw it.
                     }
+                    // The video goes to the station that flies the camera: the frame that stood here when this one gave
+                    // the drone over is no live video and is not shown as one (two PCs, 2026-12-31).
+                    Rectangle {
+                        objectName: "videoElsewhereCover"
+                        anchors.fill: parent
+                        visible: linkMonitor.videoElsewhere
+                        color: "black"
+                    }
                 }
                 // The held target's frame over the main video, never inside its layer.
                 TargetFrame {
@@ -1549,7 +1557,8 @@ ApplicationWindow {
                 ReadOnlyNotice {
                     id: readOnlyNotice
                     objectName: "readOnlyNotice"
-                    visible: w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached
+                    // By the frames, not by the player: over UDP it says «playing» while it only waits for packets.
+                    visible: w.readOnly && linkMonitor.videoElsewhere && !primaryDetached
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 48, 560)
                     pilot: w.readOnly ? cameraAgent.pilotLabel : ""
