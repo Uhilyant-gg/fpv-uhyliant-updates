@@ -696,7 +696,7 @@ Item {
         width: Math.max(16, archiveCount.implicitWidth + 8); height: 16; radius: 8
         color: theme.surface2
         border.color: theme.line
-        PlainText { id: archiveCount; anchors.centerIn: parent; text: devicesModel.archivedItems.length; color: theme.textDim; font.pixelSize: 10; font.bold: true }
+        PlainText { id: archiveCount; anchors.centerIn: parent; text: devicesModel.archivedItems.length; color: theme.textDim; font.pixelSize: 11; font.bold: true }
        }
       }
       HoverHint { text: devicesModel.archivedItems.length ? "Архів пристроїв: в архіві — " + devicesModel.archivedItems.length : "Архів пристроїв: порожній" }

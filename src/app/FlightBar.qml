@@ -480,11 +480,11 @@ Rectangle {
        // The camera's number only when there is more than one stream.
        objectName: "flightBarStreamBadge" + modelData.number
        visible: root.streamRows.length > 1
-       Layout.preferredWidth: 16; Layout.preferredHeight: 15; radius: 4
+       Layout.preferredWidth: 17; Layout.preferredHeight: 17; radius: 4
        // Camera 1 keeps its green, camera 2 is blue (owner 2026-12-16): the same colour as its chart lines.
        color: row.second ? theme.cam2Tint : (modelData.main ? theme.cam1Tint : theme.hover)
        border.color: row.second ? theme.cam2Line : "transparent"
-       PlainText { anchors.centerIn: parent; text: modelData.number; color: row.second ? theme.cam2Text : root.fg; font.pixelSize: 10; font.bold: true }
+       PlainText { anchors.centerIn: parent; text: modelData.number; color: row.second ? theme.cam2Text : root.fg; font.pixelSize: 12; font.bold: true }
       }
       PlainText { objectName: "flightBarStreamPreset" + modelData.number; visible: row.presetName !== ""; text: row.presetName + (row.presetOff !== "" ? " ⚠" : ""); color: row.presetOff !== "" ? theme.warn : (row.second ? theme.cam2Text : root.fg); font.pixelSize: root.rowFont; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true; Layout.maximumWidth: Math.ceil(implicitWidth) }
       PlainText { visible: row.presetName !== ""; text: "·"; color: root.sub; font.pixelSize: root.rowFont }
