@@ -1136,7 +1136,9 @@ class GroupServerState:
 
     def others_flying(self) -> str:
         """``flying_names()`` for the hub, WITHOUT this lock: the hub asks while it holds its own list's lock, and this
-        class calls the hub while it holds this one. Entries are only replaced, never changed inside."""
+        class calls the hub while it holds this one. Entries are only replaced, never changed inside. A deleted group has nobody."""
+        if not self.data.get('created'):
+            return ''
         now, members = self.clock(), dict(self.data.get('members') or {})
         names = []
         for flight in dict(self.data.get('flights') or {}).values():
