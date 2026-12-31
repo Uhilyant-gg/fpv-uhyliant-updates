@@ -61,6 +61,7 @@ RADIO_STEERS = """(function(f) {
     return (cameraAgent.leaveWarning || "") !== "" && f.connected === true && f.health !== "stale" && f.armed === false;
 })(telemetryRuntime.fields)"""
 WATCH_MS = 250
+CAMERA_WINDOW = "cameraSettingsDialog"
 FLY_LOOK_MS = 500  # before «Політ» the flight controller and the radio are asked so often,
 FLY_LOOK_S = 15.0  # and so long at most (the client waits 25 s)
 LOOK_MS = 50  # a window that closes is looked at so often,
@@ -92,6 +93,10 @@ class Later(QObject):
     run in any thread, so what takes long there does not stop the screen."""
 
     ready = Signal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.unwanted = False  # the client went away: what it asked for is not done any more
 
     def refuse(self, why):
         def refused():
@@ -460,7 +465,7 @@ class Driver:
             raise Refused("політ відкриває лише людина")
         if getattr(self.rt.camera_agent, "_resume", ""):  # reopened after a crash: it reads that drone itself now
             raise Refused("станція ще з’ясовує, чи летить дрон, яким вона керувала: зачекайте")
-        later, timer = Later(self.root), QTimer(self.root)
+        agent, later, timer = self.rt.camera_agent, Later(self.root), QTimer(self.root)
         self._looked_at, self._looked_since, self._heard_on = camera, time.monotonic(), False
 
         def end(work):
@@ -469,8 +474,9 @@ class Driver:
             self._looked_at = ""
             try:  # both only while no flight is open: its own data and agent go on
                 self.rt.fc_link.peek("")
-                if not self.popups():  # a person opened the camera's ⚙ meanwhile: it watches, and ends that itself
-                    self.rt.camera_agent.watchFor("")
+                # A person opened a camera's ⚙ meanwhile: it watches, and ends that itself.
+                if agent.watched() == camera and not any(p.objectName() == CAMERA_WINDOW for p, _ in self.popups()):
+                    agent.watchFor("")
             finally:
                 later.ready.emit(work)
 
@@ -482,6 +488,12 @@ class Driver:
 
         def look():
             try:
+                if later.unwanted:
+                    raise Refused("той, хто просив відкрити політ, уже не чекає")
+                # The agent follows one camera. Once it was another's ⚙, that drone's «off» may stand here for this one:
+                # the data only name the port, and two drones may have the same.
+                if agent.watched() != camera:
+                    raise Refused("тим часом відкривали налаштування іншої камери: політ не відкрито")
                 if self._radio():
                     raise Refused(RADIO_HERE)
                 self.watch()
@@ -507,7 +519,7 @@ class Driver:
 
         timer.timeout.connect(look)
         try:
-            self.rt.camera_agent.watchFor(camera)
+            agent.watchFor(camera)
             self.rt.fc_link.peek(camera)
         except Exception as error:  # noqa: BLE001
             QTimer.singleShot(0, later, lambda why=f"{type(error).__name__}: {error}": end(refused(why)))

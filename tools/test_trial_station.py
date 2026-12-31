@@ -4,6 +4,7 @@ import base64
 import time
 
 import pytest
+import trial_ctl
 from trial_station_bench import Station
 
 READY = {"onboardingState": "ready"}
@@ -281,7 +282,9 @@ bench.timer = td.QTimer()
 bench.timer.timeout.connect(tell)
 bench.timer.start(100)
 rt.fc_link.peek = bench.looks.append
-rt.camera_agent.watchFor = lambda camera: None
+bench.watched = ''
+rt.camera_agent.watchFor = lambda camera: setattr(bench, 'watched', camera)
+rt.camera_agent.watched = lambda: bench.watched
 td.Driver._radio = lambda self, look=True: bench.radio
 c._answers = lambda device: True
 tell()
@@ -296,7 +299,7 @@ bench.timer.stop()
 root.disconnectDevice()
 rt.fc_link.peek, rt.camera_agent.watchFor = bench.kept[:2]
 rt.fc_link.stream_device = bench.fc[0]
-del rt.fc_link.alive
+del rt.fc_link.alive, rt.camera_agent.watched
 rt.telemetry._fields.update(bench.kept[2])
 td.Driver._radio = bench.kept[3]
 c = rt.connections
@@ -332,7 +335,7 @@ def test_a_flight_is_opened_and_left_with_the_motors_off(ready):
     began = time.monotonic()
     assert ready.do("press", "cameraFly")["camera"] == "cam1"
     assert time.monotonic() - began > 4, "what stood on the screen before the look is not believed"
-    assert ready.person("bench.said = bench.looks") == ["cam1", ""]
+    assert ready.person("bench.said = bench.looks") == ["cam1", ""] and ready.person("bench.said = bench.watched") == ""
     assert ready.ask("state")["page"] == "flight" and ready.person(CONNECTED) is True
     off = "bench.looks.append('cam1')"  # the flight's own data now
     ready.person(off)
@@ -356,7 +359,9 @@ def test_a_flight_is_opened_and_left_with_the_motors_off(ready):
         # «Off» of another drone, or from a program of this computer (MAVLink on 14550), not through this camera.
         ("rt.fc_link.stream_device = 'other'", "не сказав"),
         ("rt.fc_link.alive = lambda: False", "не сказав"),
-        # Something comes while the controller is asked.
+        # Something comes while the controller is asked; the ⚙ of another camera only for a moment.
+        (LATER + "lambda: rt.camera_agent.watchFor('cam2'))", "іншої камери"),
+        (LATER + "lambda: rt.camera_agent.watchFor(''))", "іншої камери"),
         (LATER + "lambda: setattr(bench, 'radio', True))", "пульт"),
         (LATER + "lambda: bench.says.update(armed=True))", "мотори"),
         (
@@ -373,8 +378,29 @@ def test_no_flight_is_opened_when_something_is_not_known(ready, says, why):
         assert why in ready.refused("press", "cameraFly")
         assert ready.person(CONNECTED) is False
         assert ready.person("bench.said = bench.looks[-1:]") in ([], [""]), "the look is over"
+        assert ready.person("bench.said = bench.watched") == ("cam2" if "'cam2'" in says else ""), "a person's ⚙ stays"
     finally:
         ready.person("rt.camera_agent._resume = ''\np = rt.camera_prepare\np._updates, p._states = {}, {}")
+
+
+def test_a_window_opened_meanwhile_does_not_leave_the_camera_watched(ready):
+    ready.person(
+        LATER
+        + "lambda: root.findChild(__import__('PySide6.QtCore', fromlist=['QObject']).QObject, 'hotkeysPopup').setProperty('visible', True))"
+    )
+    try:
+        assert ready.ask("press", name="cameraFly")["ok"] is False
+        assert ready.windows() == ["hotkeysPopup"] and ready.person(CONNECTED) is False
+        assert ready.person("bench.said = bench.watched") == ""
+    finally:
+        ready.ask("escape")
+
+
+def test_no_flight_opens_for_a_client_that_went_away(ready):
+    with pytest.raises(trial_ctl.NoStation):
+        trial_ctl.ask("press", file=ready.mark, timeout=1, name="cameraFly")
+    ready.until(lambda: ready.person("bench.said = bench.looks") == ["cam1", ""], "the look is over", 4)
+    assert ready.person(CONNECTED) is False and ready.person("bench.said = bench.watched") == ""
 
 
 @pytest.mark.parametrize(

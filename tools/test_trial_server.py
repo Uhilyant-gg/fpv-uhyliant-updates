@@ -303,6 +303,20 @@ def test_a_client_that_went_away_before_its_answer_harms_nothing(server):
     assert json.loads(raw(server, line(secret=mark(server)["secret"], do="state")))["ok"]
 
 
+def test_the_answer_knows_that_its_client_went_away(server):
+    server._driver = Slow(dict, after_ms=60_000)
+    secret = mark(server)["secret"]
+
+    def ask_and_go():
+        with socket.create_connection(("127.0.0.1", mark(server)["port"])) as s:
+            s.sendall(line(secret=secret, do="picture"))
+            time.sleep(0.3)
+
+    beside(ask_and_go)
+    beside(lambda: time.sleep(0.3))
+    assert server._driver.kept.unwanted is True and server._waits == {}
+
+
 def test_too_many_connections_are_closed(server):
     def many():
         port = mark(server)["port"]
