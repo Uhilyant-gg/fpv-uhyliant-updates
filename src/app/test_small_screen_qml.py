@@ -1,5 +1,5 @@
 """A small screen (PC 2: 14" 1920x1080, about 1536x800 points): what was cut or covered there (audit 2026-12-31, F2, F3,
-F6, F7). The scale itself is test_screen_fit.py's."""
+F6). The scale itself is test_screen_fit.py's."""
 
 import os
 import subprocess
@@ -30,9 +30,6 @@ CHECK = r"""    def check():
         window.showNormal()
         window.setGeometry(0, 0, 1280, 672)
         spin()
-        # F7: one camera takes a wider card than a row of many would give it.
-        grid = one(window, 'homeCameraGrid')
-        assert grid.property('cellWidth') == 480, (grid.width(), grid.property('cellWidth'))
         # F2: two side windows where each gets the width it needs; else the newer one alone.
         opening = '''(function () {
             var closed = [];
@@ -58,7 +55,7 @@ CHECK = r"""    def check():
 """
 
 
-def test_cards_side_windows_and_the_viewers_strip():
+def test_side_windows_and_the_viewers_strip():
     with tempfile.TemporaryDirectory() as temp:
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen", LOCALAPPDATA=temp, PYTHONIOENCODING="utf-8")
         result = subprocess.run(

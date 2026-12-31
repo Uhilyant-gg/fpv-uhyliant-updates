@@ -730,10 +730,9 @@ Item {
      contentHeight: cameraColumn.implicitHeight
      boundsBehavior: Flickable.StopAtBounds
      ScrollBar.vertical: ScrollBar { policy: cameraScroll.contentHeight > cameraScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
-     // Narrow cards, the buttons right after the name (owner 2026-12-16: no empty stretch inside a card). Fewer cameras
-     // than a row takes: a little wider, so that long names are not cut while the row stays half empty.
+     // Narrow cards, the buttons right after the name (owner 2026-12-16: no empty stretch inside a card).
      readonly property int columns: Math.max(1, Math.floor(width / 370))
-     readonly property int cellWidth: Math.min(480, Math.floor(width / Math.max(1, Math.min(columns, devicesModel.homeItems.length))))
+     readonly property int cellWidth: Math.min(370, Math.floor(width / columns))
      ColumnLayout {
       id: cameraColumn
       width: cameraScroll.width
