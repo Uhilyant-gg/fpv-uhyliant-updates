@@ -352,6 +352,8 @@ Item {
   anchors.top: header.bottom; anchors.topMargin: 8
   contentWidth: width - theme.scrollGutter
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+  // Stays while something is below the fold, as in the camera's ⚙.
+  ScrollBar.vertical.policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
   // The position the pilot scrolled to. A refresh rebuilds the unfolded rows; for a moment the content can be shorter
   // than the window, the Flickable clamps to the top and never comes back (owner 2026-12-18: the window jumped to the
   // top, the bottom rows could not be reached). A change that only follows such a clamp is not the pilot's: ignored, and

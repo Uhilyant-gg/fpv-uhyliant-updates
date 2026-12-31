@@ -306,6 +306,8 @@ Item {
   anchors.top: header.bottom; anchors.topMargin: 8
   contentWidth: width - theme.scrollGutter
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+  // Stays while something is below the fold, as in the camera's ⚙.
+  ScrollBar.vertical.policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
   // The wheel stops at the end: no empty band under «Скопіювати звіт» that springs back (2.1.32 bench).
   Component.onCompleted: if (scroll.contentItem && scroll.contentItem.boundsBehavior !== undefined) scroll.contentItem.boundsBehavior = Flickable.StopAtBounds
   ColumnLayout {
