@@ -200,6 +200,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   key_history (cameras no longer take them). Tests: `test_cloud_runtime.py` (two PCs on `serve_local.mjs`: offline first
   run, joining, «Вийти на всіх інших ПК»), `test_key_rotation.py`, `test_cloud_ui_qml.py`. NOT verified on Windows by
   hand, real Cloudflare/Brevo, a real camera.
+- A SIGN-OUT WHOSE ANSWER WAS LOST (audit M2, for 2.1.54; checked on the local Worker only): `key_rotation.expect` notes it
+  (`unsure`: account, time, never a password) before the request. The old session or old password still works = nothing was
+  done (unless the cloud ended that session, or the password was set anew by a letter: then it was); the new password works = the station reads its groups (`cloud_groups.unfinished`) and changes the keys after their
+  servers, once, on the ground. What the key store refuses (`again`) is tried again by itself, only that part: a second change
+  of what did change would push the older keys out of the 8 kept. Worker: `dropOthers` names a group again while its server
+  is behind; `release` stops at any refusal; a new group is made before the account's list names it; wrong keys at a password
+  confirmation count for each session. Left on purpose: a PC taken out of the group keeps its account session until the
+  password changes (the account cannot tell which session is that PC's); claiming a camera nobody claimed by its number (it
+  opens nothing, and a proof could refuse the owner's own camera).
 - HIDDEN PASSWORD PER CAMERA (owner 2026-12-21; replaces «Б» one-for-all and «Задати свій»; not released, NOT verified
   on hardware): `camera_passwords.py` makes a random 20-char password for EVERY camera (`camera/<id>` in Credential
   Manager: `gens` newest last ≤8 kept as logins, `on` = the one on the camera + `onAt`, `login` = typed once in

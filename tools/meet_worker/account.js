@@ -236,11 +236,18 @@ export class Account extends DurableObject {
     return { email: account.email, age: session && session.at ? (await this.now()) - session.at : -1 };
   }
 
-  // Is this the key of the account's password? null when it is, else the refusal (10 wrong ones an hour).
-  async wrongKey(account, authKey) {
-    if ((await this.recent("confirm", HOUR)).length >= 10) return fail("too many", 429);
+  // Is this the key of the account's password? null when it is, else the refusal (10 wrong ones an hour). Counted for
+  // each session by itself: a PC that was stolen cannot use up the owner's tries and so keep its own session alive. A
+  // new session needs the password, so nobody gets more tries by it.
+  async wrongKey(account, authKey, token) {
+    const th = await sha256hex(token);
+    const now = await this.now();
+    const session = account.sessions.find((s) => same(s.th, th));
+    const wrong = (session.wrong || []).filter((t) => now - t < HOUR);
+    if (wrong.length >= 10) return fail("too many", 429);
     if (same(await sha256hex(account.serverSalt + String(authKey || "")), account.auth)) return null;
-    await this.hit("confirm", 10, HOUR);
+    session.wrong = [...wrong, now];
+    await this.ctx.storage.put("a", account);
     return fail("auth", 403);
   }
 
@@ -250,7 +257,7 @@ export class Account extends DurableObject {
     return this.alone(async () => {
       const { account, ...refused } = await this.signedIn(token);
       if (!account) return refused;
-      const wrong = await this.wrongKey(account, authKey);
+      const wrong = await this.wrongKey(account, authKey, token);
       if (wrong) return wrong;
       if (account.unproven && (await this.now()) - account.unproven < DAY) return fail("recent", 403);
       return answer({ email: account.email });
@@ -270,7 +277,7 @@ export class Account extends DurableObject {
       if (!account) return refused;
       if (!credentials(body)) return fail("bad request", 400);
       if (body.current === undefined) return fail("current", 403);
-      return (await this.wrongKey(account, body.current)) || answer({ ok: true });
+      return (await this.wrongKey(account, body.current, token)) || answer({ ok: true });
     });
   }
 
@@ -279,7 +286,7 @@ export class Account extends DurableObject {
     return this.alone(async () => {
       const { account, ...refused } = await this.signedIn(token);
       if (!account) return refused;
-      const wrong = await this.wrongKey(account, body.current);
+      const wrong = await this.wrongKey(account, body.current, token);
       if (wrong) return wrong;
       await this.setPassword(account, body);
       delete account.unproven;

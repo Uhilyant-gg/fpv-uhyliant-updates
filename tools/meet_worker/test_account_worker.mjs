@@ -295,6 +295,18 @@ assert.equal(next.status, 200);
 api = "3";
 next = await post("password", { ...creds(3), current: creds(4).authKey }, next.session, own);
 assert.equal(next.status, 200);
+// Ten wrong ones an hour for each session: a stolen PC that used up its own does not stop the owner's «Вийти на всіх
+// інших ПК», and signing in anew without the password is not possible, so it gets no more tries.
+const stolen = next.session;
+next = await post("login", { email: "owner5@example.com", authKey: creds(3).authKey }, undefined, own);
+for (let n = 0; n < 10; n += 1) assert.equal((await post("password", { ...creds(4), current: creds(9).authKey }, stolen, own)).error, "auth");
+for (const guess of [creds(9), creds(3)])
+  assert.equal((await post("password", { ...creds(4), current: guess.authKey }, stolen, own)).error, "too many", "the right one neither");
+assert.equal((await post("password", { ...creds(4), current: creds(9).authKey }, next.session, own)).error, "auth");
+next = await post("password", { ...creds(4), current: creds(3).authKey }, next.session, own);
+assert.equal(next.status, 200, "the owner's own tries are there");
+assert.equal((await post("password", { ...creds(3), current: creds(4).authKey }, stolen, own)).error, "session", "and the stolen PC is out");
+next = await post("password", { ...creds(3), current: creds(4).authKey }, next.session, own);
 // A record that still carries the mark of a change made before this rule: not deleted for a day.
 const marked = own.ACCOUNT.get(next.session.split(".")[0]).ctx.storage;
 await marked.put("a", { ...(await marked.get("a")), unproven: Math.floor(clock / 1000) });

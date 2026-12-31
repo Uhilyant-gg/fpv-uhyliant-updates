@@ -581,7 +581,8 @@ export class Groups extends DurableObject {
   }
 
   // This account's stations but one (`keep`) leave the group: {name, gen: the password generation the group's server
-  // has to reach, mine: the server is this account's, here: it is the station that stays}; null when there were none.
+  // has to reach, mine: the server is this account's, here: it is the station that stays}; null when there were none
+  // and the server has nothing left to do (a repeat is told of a server that has not taken off the earlier ones yet).
   async dropOthers(me, keep) {
     const group = await this.group();
     const stations = (group && group.members[me] && group.members[me].stations) || {};
@@ -592,7 +593,10 @@ export class Groups extends DurableObject {
     const closed = Boolean(group && group.members[me]) && closeRecords(group, me);
     if (!others.length) {
       if (closed) await this.save(group, me, "closed", me);
-      return elsewhere ? { name: clean(group.name), gen: group.passwordGen, mine: true, here: false, wake: [] } : null;
+      // (`applied` not said yet counts as 1: the generation of a group nobody has left)
+      const behind = Boolean(group && group.members[me] && hub.node) && (hub.applied || 1) < group.passwordGen;
+      if (!elsewhere && !behind) return null;
+      return { name: clean(group.name), gen: group.passwordGen, mine: hub.account === me, here: Boolean(keep) && hub.node === keep, wake: [] };
     }
     for (const node of others) {
       const st = stations[node];
@@ -1273,10 +1277,18 @@ export async function groupRequest(request, env, url, net) {
   if (path === "create" && request.method === "POST") {
     if (await limited(env, net, "group-create", 20)) return json({ error: "too many" }, 429);
     const id = hex(random(16));
-    if (!(await object(env, "a:" + me).add(id))) return json({ error: "full" }, 409);
+    const mine = object(env, "a:" + me);
+    if ((await mine.list()).length >= MAX.groups) return json({ error: "full" }, 409);
     const code = newCode();
     await (await codeObject(env, code)).point(id);
+    // The group first, then the account's list: `mine` drops from the list a group that is not there.
     const made = await object(env, "g:" + id).make(id, body.name, me, who.email, body.callsign, code);
+    if (made.status === 200 && !(await mine.add(id))) {
+      // the list got full meanwhile
+      await object(env, "g:" + id).forget();
+      await (await codeObject(env, code)).point("");
+      return json({ error: "full" }, 409);
+    }
     return json(made.body, made.status);
   }
 
@@ -1403,7 +1415,9 @@ async function releaseCamera(env, me, body, who = null) {
     done.add(r.group + r.id);
     const result = await object(env, "g:" + r.group).act(me, "uncamera", { camera: r.id }, who);
     if (result.status === 200) await follow(env, r.group, result.body);
-    else if (result.body.error === "password") return json(result.body, 403); // nothing of it is forgotten
+    // Refused: nothing of it is forgotten, and the station asks again later. Only a camera the group does not hold as
+    // this account's (404, «role») has nothing to wait for there.
+    else if (result.status !== 404 && result.body.error !== "role") return json(result.body, result.status);
   }
   for (const key of keys) await object(env, "c:" + key).forget();
   await object(env, "a:" + me).disown(keys);
