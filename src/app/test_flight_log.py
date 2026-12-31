@@ -140,18 +140,14 @@ def test_a_short_armed_flight_is_kept_and_shows_its_summary(tmp_path):
     assert finished == [1] and len(list((tmp_path / "box").iterdir())) == 1 and "short" not in rt.lastSummary
 
 
-def test_own_folder_setting_and_oldest_flights_removed(tmp_path):
+def test_own_folder_setting(tmp_path):
     rt, clock, _ = make(tmp_path, [{"fps": 30}])
     assert rt.folderIsDefault and rt.folder == str(tmp_path / "box")
     assert rt.setFolder(str(tmp_path / "mine"))
     assert not rt.folderIsDefault
     root = tmp_path / "mine"
-    for i in range(5):
-        (root / f"2026-01-0{i + 1}_00-00-00").mkdir(parents=True)
-        (root / f"2026-01-0{i + 1}_00-00-00" / fl.HEADER).write_text("{}")
-    (root / "my notes").mkdir()
-    fl.prune(root, keep=2)
-    assert sorted(p.name for p in root.iterdir()) == ["2026-01-04_00-00-00", "2026-01-05_00-00-00", "my notes"]
+    fly(rt, clock, 30)
+    assert [p.parent for p in root.glob("*/summary.json")] and not (tmp_path / "box").exists()
     rt.resetFolder()
     assert rt.folderIsDefault
 

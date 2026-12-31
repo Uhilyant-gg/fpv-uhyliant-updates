@@ -251,7 +251,7 @@ Item {
     color: theme.winText; font.family: theme.font; font.pixelSize: 13; elide: Text.ElideMiddle; Layout.fillWidth: true
    }
    WindowButton { objectName: "chooseBlackBoxFolder"; text: "Змінити…"; enabled: !blackBox.active; onClicked: boxDialog.open()
-    hint: "Куди записується журнал кожного польоту: мережа, відео, Starlink, польотник щосекунди і події. Зберігаються останні 200 польотів." }
+    hint: "Куди записується журнал кожного польоту: мережа, відео, Starlink, польотник щосекунди і події. Журнали займають до 2 ГБ: далі найстаріші видаляються самі, спершу ті, де мотори не вмикали." }
    WindowButton { objectName: "flightLogFolder"; text: "Відкрити"; onClicked: blackBox.openFolder() }
    // The station's own reports (no tab for them, owner 2026-12-23): the folder is enough.
    WindowButton { objectName: "reportsFolder"; text: "Звіти"; visible: typeof stationReports !== "undefined" && stationReports !== null; onClicked: stationReports.openFolder()

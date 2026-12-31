@@ -31,6 +31,7 @@ from __future__ import annotations
 import gzip
 import io
 import json
+import math
 import queue
 import shutil
 import threading
@@ -43,7 +44,7 @@ VERSION = 1
 FILE = "recorder.jsonl.gz"
 CHART = "Графік.html"
 CAMERA_LOGS = "camera-logs"
-SAMPLE_MS = 100  # fast values: 10 times a second
+SAMPLE_MS = 100  # fast values: 10 times a second (read_lines counts on at most two samples in 10 ms)
 SLOW_EVERY = 10  # slow values: every 10th sample (once a second)
 FULL_EVERY_S = 10.0
 FLUSH_S = 2.0
@@ -171,7 +172,7 @@ def _round(value):
     if isinstance(value, bool):
         return 1 if value else 0
     if isinstance(value, float):
-        if value != value:  # NaN
+        if not math.isfinite(value):  # round() of an infinite one raises: that ended the record of the whole flight
             return None
         return round(value, 2) if abs(value) < 1000 else round(value)
     return value
@@ -524,11 +525,11 @@ def _size(path: Path) -> int:
 
 
 def prune_detail(flights: list[Path], keep: int = KEEP_DETAILED, cap: int = CAP_BYTES, skip: Path | None = None):
-    """flights: the black box's flight folders. The newest ``keep`` keep their detail while it all fits in ``cap``;
-    older ones lose it (their summary stays). ``skip``: the flight being written."""
+    """flights: the black box's flight folders, the oldest first (flight_keep.tidy). The newest ``keep`` keep
+    their detail while it all fits in ``cap``; older ones lose it (their summary stays). ``skip``: the flight being written."""
     total = 0
     kept = 0
-    for folder in sorted(flights, key=lambda p: p.name, reverse=True):
+    for folder in reversed(flights):
         details = _detail_paths(folder)
         if not details:
             continue

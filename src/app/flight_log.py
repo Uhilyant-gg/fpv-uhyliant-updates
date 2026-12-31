@@ -8,8 +8,7 @@ recording started, ...) go to ``events.jsonl``. When the flight ends, a short
 summary is written to ``summary.json`` and, in plain words, ``Підсумок.txt``, and is
 shown to the pilot.
 
-The black box folder is its own setting, like the DVR folder. The oldest flights are
-removed when there are more than ``KEEP_FLIGHTS``.
+The black box folder is its own setting, like the DVR folder. How much of it stays: flight_keep.
 """
 
 from __future__ import annotations
@@ -29,6 +28,7 @@ from PySide6.QtGui import QDesktopServices
 
 import flight_files
 import flight_journal
+import flight_keep
 import flight_recorder
 import flight_verdict
 import job_faults
@@ -38,14 +38,13 @@ from json_store import read_json_dict, write_json_atomic
 from local_path import local_path
 
 FOLDER_KEY = "blackbox/folder"
-KEEP_FLIGHTS = 200
 NOTICE_S = 10.0  # the flight screen says that long that the journal goes on in the spare folder
 JOURNAL_WAITS = "Журнал польоту не записується: диск заповнений або недоступний"
 JOURNAL_SPARE = "Журнал польоту пишеться в запасну папку: основна недоступна"
 SHORT_FLIGHT_S = 20  # a shorter visit without arming is not kept in the journal (its summary window still opens)
 HEADER = flight_files.HEADER
 SUMMARY_VERSION = 4  # an older summary.json is counted again from the flight's own seconds (the breaks, 2026-12-16)
-_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
+_NAME = flight_keep.NAME
 
 # Fields whose change is an event, and how it is told.
 WATCHED = {
@@ -269,12 +268,8 @@ def read_summary(folder: Path) -> dict:
 
 def list_flights(root: Path, today) -> list[dict]:
     """The flights in the black box, newest first, each with its day for grouping."""
-    try:
-        folders = [p for p in Path(root).iterdir() if p.is_dir() and _NAME.match(p.name) and (p / HEADER).exists()]
-    except OSError:
-        return []
     flights = []
-    for folder in sorted(folders, key=lambda p: p.name, reverse=True):
+    for folder in reversed(flight_keep.flights(root)):
         header = _read_json(folder / HEADER)
         summary = read_summary(folder)
         try:
@@ -478,18 +473,6 @@ def _show_in_explorer(path: Path) -> bool:
         return False
 
 
-def prune(root: Path, keep: int = KEEP_FLIGHTS):
-    """Remove the oldest flight folders (only folders this station wrote)."""
-    try:
-        flights = sorted(
-            p for p in Path(root).iterdir() if p.is_dir() and _NAME.match(p.name) and (p / HEADER).exists()
-        )
-    except OSError:
-        return
-    for old in flights[: max(0, len(flights) - keep)]:
-        shutil.rmtree(old, ignore_errors=True)
-
-
 class BlackBoxRuntime(QObject):
     changed = Signal()
     finished = Signal()
@@ -539,6 +522,7 @@ class BlackBoxRuntime(QObject):
         self._open_url = open_url
         self._folder = str(self._settings.value(FOLDER_KEY, "") or "").strip()
         self._log: FlightLog | None = None
+        self._running: Path | None = None  # the folder of the flight that runs, before its first file is there
         self._started_ms = 0.0
         self._summary: dict = {}
         self._flights: list[dict] = []
@@ -667,12 +651,24 @@ class BlackBoxRuntime(QObject):
         if not folder:
             return False
         chart = Path(folder) / flight_recorder.CHART
-        if not chart.exists():
+        if not self._chart_is_whole(chart):
             import flight_chart
 
             if not flight_chart.write(Path(folder)):
                 return False
         return bool(self._open_url(QUrl.fromLocalFile(str(chart))))
+
+    @staticmethod
+    def _chart_is_whole(chart: Path) -> bool:
+        """There, and not drawn before a recorder on a slow disk wrote its last lines."""
+        try:
+            drawn = chart.stat().st_mtime
+        except OSError:
+            return False
+        try:
+            return drawn >= (chart.parent / flight_recorder.FILE).stat().st_mtime
+        except OSError:
+            return True  # nothing to draw it from any more
 
     @Slot(result=bool)
     def showLastFile(self):
@@ -751,8 +747,12 @@ class BlackBoxRuntime(QObject):
         if folder is None or (self._log is not None and self._log.folder.resolve() == folder):
             return False
         shutil.rmtree(folder, ignore_errors=True)
-        self.refresh()
-        return not folder.exists()
+        gone = not folder.exists()
+        if gone:  # at once; reading all the others (2 GB is over a thousand flights) would hold the screen
+            self._flights = [flight for flight in self._flights if Path(flight["path"]).resolve() != folder]
+        self.changed.emit()
+        self._read_flights_later()  # a list read before the deletion may still be on its way
+        return gone
 
     # --- a flight -------------------------------------------------------------
     @Slot(bool)
@@ -822,7 +822,7 @@ class BlackBoxRuntime(QObject):
         name = started.strftime("%Y-%m-%d_%H-%M-%S")
         camera = safe_name(header.get("camera", ""))
         folder = Path(self.folder) / (f"{name} {camera}" if camera else name)
-        prune(Path(self.folder), KEEP_FLIGHTS - 1)
+        self._running = folder
         spare = self.spare_root / folder.name if self.spare_root else None
         self._error, self._notice, self._notice_until = "", "", None
         self._log = FlightLog(folder, header, clock=self._clock, spare=spare)
@@ -885,7 +885,7 @@ class BlackBoxRuntime(QObject):
         # again for 5 s by the same thread (camera_agent.OFF_WAIT_S), and a disk that does not answer must leave it room.
         until = time.monotonic() + flight_files.CLOSE_S
         recorded = flight_recorder.stop(flight_files.CLOSE_S / 2) if flight_recorder.recording() else {}
-        log, self._log = self._log, None
+        log, self._log, self._running = self._log, None, None
         self._notice = ""
         summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"), until - time.monotonic())
         saved = summary["folder"]
@@ -921,26 +921,30 @@ class BlackBoxRuntime(QObject):
         self._read_flights_later()
         self.changed.emit()
         self.finished.emit()  # after EVERY exit from the flight screen, whatever its length, and whatever the disk did
-        if saved and recorded and not short:
-            self._after(Path(saved), dict(log.header))
+        if saved and not short:
+            self._after(Path(saved), dict(log.header), recorded)
 
-    def _after(self, folder: Path, header: dict):
-        """Once the flight is written: its chart, the camera's own logs, older flights' detail trimmed."""
+    def _after(self, folder: Path, header: dict, recorded: dict):
+        """Once the flight is written: its chart, older flights trimmed, the camera's own logs."""
         root = Path(self.folder)
 
         def work():
-            try:
-                import flight_chart
+            if recorded and not recorded.get("late"):  # still being written: «Графік» draws it
+                try:
+                    import flight_chart
 
-                flight_chart.write(folder)
-            except Exception as error:  # noqa: BLE001
-                flight_log_error(folder, f"chart: {type(error).__name__}: {error}")
+                    flight_chart.write(folder)
+                except Exception as error:  # noqa: BLE001
+                    flight_log_error(folder, f"chart: {type(error).__name__}: {error}")
             try:
-                flights = [p for p in root.iterdir() if p.is_dir() and _NAME.match(p.name)]
-                flight_recorder.prune_detail(flights, skip=self._log.folder if self._log else None)
-            except OSError:
-                pass
-            if self._after_flight is not None:
+                before = flight_keep.flights(root)
+                stay = flight_keep.tidy(root, newest=folder, running=lambda: self._running)
+                if set(before) - set(stay):  # the list was read before they went
+                    self._flightsRead.emit(list_flights(root, self._now().date()))
+                flight_recorder.prune_detail(stay, skip=self._running)
+            except Exception as error:  # noqa: BLE001 - the camera's logs come all the same
+                job_faults.note("flight-keep", error)
+            if recorded and self._after_flight is not None:
                 try:
                     self._after_flight(folder, header)
                 except Exception as error:  # noqa: BLE001
