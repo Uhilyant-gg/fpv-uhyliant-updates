@@ -12,7 +12,7 @@ import job_faults
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 import fc_failsafe  # noqa: E402
-from armed_changes import ArmedChanges  # noqa: E402
+from armed_changes import ArmedChanges, SinceArmed  # noqa: E402
 from fc_switches import (  # noqa: E402
     ardupilot_rudder,
     ardupilot_switches,
@@ -126,6 +126,9 @@ RESTART_FIRST_MS = 2000
 RESTART_MAX_MS = 30000
 
 
+RC_STALE_S = 8.0  # as msp_runtime gives its channels
+
+
 class MavlinkWorker(QThread):
     telemetry = Signal(object)
     failed = Signal(str)
@@ -142,6 +145,8 @@ class MavlinkWorker(QThread):
         self._data = {}
         self._seen = {}
         self._field_seen = {}
+        self._since_armed = SinceArmed()  # where the channels stood since the motors were off
+        self._rc_at = None  # when RC_CHANNELS last came: not in GROUP_FIELDS, the channels never go stale by themselves
         self._home = None
         self._position = None
         self._last_heartbeat = 0.0
@@ -163,12 +168,17 @@ class MavlinkWorker(QThread):
         self._vehicle = None
         self._vehicle_since = 0.0
         self._switch_params = {}
+        self._rc_at = None
+        self._since_armed = SinceArmed()
+        self._field_seen.pop("armed", None)  # the last drone's «disarmed» says nothing of this one
         for field in (
+            "armed",
             "fcSwitches",
             "fcSwitchesKnown",
             "armingRudder",
             "rudderArm",
             "fcYawChannel",
+            "rcChannels",
             *BATTERY_PARAMS.values(),
         ):
             self._data.pop(field, None)
@@ -233,10 +243,18 @@ class MavlinkWorker(QThread):
                 freshness[field] = field_fresh if field_seen is not None else None
                 if not field_fresh:
                     out[field] = None
+        if out.get("fcSwitchesKnown") is None and self._data.get("autopilotType") == "ARDUPILOTMEGA":
+            out["fcSwitchesKnown"] = False  # it names them, none has come yet (a PX4 never does: not known)
         out["fcFailsafe"] = fc_failsafe.mavlink_failsafe(self._data.get("autopilotType"), self._switch_params)
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")
-        out["rcChannelsAt"] = self._field_seen.get("rcChannels")
+        out["rcChannelsAt"] = self._rc_at
+        if self._rc_at is not None and now - self._rc_at > RC_STALE_S:
+            out["rcChannels"] = None  # the link died: where the drone's switches were then says nothing now
+        out["rcSinceArmed"] = self._since_armed.get(now)
+        if self._data.get("autopilotType") == "ARDUPILOTMEGA":
+            # Each channel says its own function: all read = every ARM switch is in the list, also when there is none.
+            out["fcArmNamed"] = out.get("fcSwitchesKnown") is True
         out["connected"] = connected
         out["heartbeat"] = connected
         out["ages"] = ages
@@ -306,6 +324,7 @@ class MavlinkWorker(QThread):
             armed = bool(msg.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
             self._ground.note_armed(armed)
             self._armed_changes.note(armed, self._last_heartbeat)
+            self._since_armed.note_armed(armed, self._last_heartbeat)
             try:
                 mode = mavutil.mode_string_v10(msg)
             except Exception:
@@ -461,14 +480,16 @@ class MavlinkWorker(QThread):
         elif kind == "RC_CHANNELS":
             rssi = int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None
             other = rssi is None and self._data.get("rssiSource") == "RADIO_STATUS"  # the telemetry radio's one stays
+            self._rc_at = time.monotonic()
+            # What the autopilot takes as its channels (an override included): the station checks control over IP.
+            channels = [
+                int(getattr(msg, f"chan{i}_raw", 0)) for i in range(1, min(int(getattr(msg, "chancount", 0)), 18) + 1)
+            ]
+            self._since_armed.note_channels(channels, self._rc_at)
             self._emit(
                 "radio",
                 **({} if other else {"rssi": rssi, "rssiSource": "RC_CHANNELS"}),
-                # What the autopilot takes as its channels (an override included): the station checks control over IP.
-                rcChannels=[
-                    int(getattr(msg, f"chan{i}_raw", 0))
-                    for i in range(1, min(int(getattr(msg, "chancount", 0)), 18) + 1)
-                ],
+                rcChannels=channels,
             )
         elif kind == "HOME_POSITION":
             lat, lon = msg.latitude / 1e7, msg.longitude / 1e7

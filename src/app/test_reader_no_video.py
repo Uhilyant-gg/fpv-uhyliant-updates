@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import arm_block
+import pytest
 import camera_agent as ca
 import test_connection_headline_qml as headline
 import test_flight_bar_panels_qml as base
@@ -307,7 +308,15 @@ def test_whoever_steers_is_never_told_the_video_is_elsewhere(tmp_path):
     assert a.enabled and not a.video_elsewhere("cam") and a.reader_watch() == {}
 
 
-def test_the_chain_of_a_handover_on_the_ground(tmp_path):
+@pytest.mark.parametrize(
+    "read, ages",
+    [
+        ([1500, 1500, 1500, 885, 1000, 988], None),  # the mode switch of the new pilot stands as the drone's
+        ([1500, 1500, 1500, 885, 1675, 1500], None),  # it cannot: a Betaflight's own values with no radio, two PCs
+        ([1500, 1500, 1500, 885, 1675, 1500], (0.3, 0.1)),
+    ],
+)
+def test_the_chain_of_a_handover_on_the_ground(tmp_path, read, ages):
     """The pilot has no radio, the other station accepts: its ARM switch goes out off until the first picture came and the
     switch was lowered; then the motors may start."""
     _world, (a, *_), (b, _shell, _link) = pilot_and_reader(tmp_path)
@@ -316,10 +325,13 @@ def test_the_chain_of_a_handover_on_the_ground(tmp_path):
     b._telemetry.telemetry = {
         "armed": False,
         "provider": "MSP",
-        "rcChannels": [1500, 1500, 1500, 885, 1000, 988],  # the mode switch of the new pilot stands as the drone's
+        "rcChannels": read,
         "fcSwitches": ARM5 + [{"kind": "mode", "channel": 5, "name": "ANGLE"}],
         "fcSwitchesKnown": True,
     }
+    if ages:
+        now = time.monotonic()
+        b._telemetry.telemetry.update(armedAt=now - ages[0], rcChannelsAt=now - ages[1])
     monitor, sink, clock = make()
     monitor.expected = lambda: not b.video_elsewhere("cam")
     b.changed.connect(monitor.pilotChanged)
