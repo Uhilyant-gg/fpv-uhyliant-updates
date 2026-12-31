@@ -627,6 +627,11 @@ def handover_why(
     else:
         # The controller's switches are not known: every AUX channel is compared (any may be ARM or a mode).
         modes = aux
+    # A flight mode on the ARM switch itself: «on» has more than one place. ARM read low is a failsafe's own value or a
+    # start by the stick: judged above, nothing to compare with.
+    skip = {ch for ch, r in main if ch < len(flying) and not _in(flying[ch], r)} | {ch for ch, _ in modes}
+    shared = [s for s in switches or [] if isinstance(s, dict) and s.get("modeToo") and s["channel"] not in skip]
+    modes = modes + [(s["channel"], str(s.get("name") or "ARM")) for s in shared]
     apart = _switches_apart(mine, flying, modes)
     if apart:
         return f"Тумблери стоять не так, як у дрона: {apart}. Перемикайте, доки цей напис не зникне."

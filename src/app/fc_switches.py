@@ -14,7 +14,8 @@ would also arm/disarm the drone or change its mode. Read only, from what the con
   that is (``ardupilot_rudder``).
 
 The result, ``fcSwitches`` in the telemetry: a list of {channel (0-based), name, kind "arm"|"mode"|"other", block}
-(one entry per channel, names joined), or None while nothing is known. An "arm" entry also has ``armUs``: the
+(one entry per channel, names joined), or None while nothing is known. ``modeToo``: a flight mode shares the ARM switch.
+An "arm" entry also has ``armUs``: the
 [from, to) µs ranges in which that switch arms (or pre-arms) the drone — «Заборона арму» (arm_block) holds it outside
 them, and a handover compares it (audit 2.1.26 A1, A3). ArduPilot's ARM option arms at the top: anything not at the
 bottom (< 1200 µs, its «low») counts as «may arm».
@@ -252,6 +253,7 @@ def _merge(found: dict[int, dict], channel: int, name: str, kind: str, arm_us=No
         entry["names"].append(name)
     if arm_us is not None and list(arm_us) not in entry["arm_us"]:
         entry["arm_us"].append(list(arm_us))
+    entry["mode"] = entry.get("mode", False) or kind == "mode"
     rank = {"other": 0, "mode": 1, "arm": 2}
     if rank[kind] > rank[entry["kind"]]:
         entry["kind"] = kind
@@ -269,6 +271,8 @@ def _finish(found: dict[int, dict]) -> list[dict]:
         }
         if entry["kind"] == "arm":
             item["armUs"] = sorted(entry["arm_us"])
+            if entry["mode"]:
+                item["modeToo"] = True  # its places differ in the air: «on» alone is not «as the drone's»
         if "ground" in entry:
             item["ground"] = entry["ground"]
         out.append(item)

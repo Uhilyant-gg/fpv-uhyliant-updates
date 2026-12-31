@@ -212,6 +212,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     | Betaflight / INAV, the list has no ARM switch, or Betaflight's ARM may also follow a linked mode | off | - | every AUX but the ARM switch as the drone's |
     | list refused, PX4 | off | channels shown | every AUX as the drone's; no channels = no |
     | ARM named | on | ARM read up | ARM up, modes and throttle as the drone's |
+    | any, a flight mode on the ARM switch too (`modeToo`) | on or not known | ARM read up | that switch as the drone's, not only «on» |
     | Betaflight / INAV, ARM named | on | ARM read low (failsafe's own value) | ARM up, modes as the drone's |
     | Betaflight / INAV, the list has no sure ARM | on | - | every AUX as the drone's, throttle too |
     | Betaflight / INAV, the list not here yet | on or not known | - | no, «зачекайте»: it comes, or is refused, within seconds (asked again every 17 s) |
