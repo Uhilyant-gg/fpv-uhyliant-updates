@@ -59,8 +59,8 @@ Rectangle {
  // A narrow window (1366 at 150 %: 84 px for the message) gives the message a thin line of its own under the bar (owner
  // 2026-12-24). Decided by the bar's own width alone, never by what the row holds at the moment (its items come, go and
  // change their words in flight): the bar's height, and the video under it, stay put until the window itself changes.
- // 1100: below it the row leaves the message less than about 200 px.
- readonly property bool narrowMessage: width > 0 && width < 1100
+ // 1366: below it the row cuts the long alarms («ФЕЙЛСЕЙВ: …, повертається додому»; small screens, audit 2026-12-31).
+ readonly property bool narrowMessage: width > 0 && width < 1366
  readonly property int messageRowHeight: narrowMessage ? 26 : 0
  implicitHeight: Math.max(46, streamRows.length * (rowFont + 6) + 8) + messageRowHeight + signalLine.height
  // The station's one judgement of the link (link_panel_runtime.py); {} = none yet.
