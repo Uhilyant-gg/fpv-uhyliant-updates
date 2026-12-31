@@ -446,6 +446,7 @@ class CameraAgent(QObject):
     _reader = False  # (set per instance) another station of the group steers this camera
     _claim = None
     _slots_seq = None  # (the key, the number) of the newest answer who steers was taken from (_read_answers)
+    _take_seq = None  # the number of the last «take» asked: of the old key's count, though answered with the new one
 
     def __init__(
         self,
@@ -1705,7 +1706,11 @@ class CameraAgent(QObject):
             then = f"дрон ще {held} с триматиме останні команди, а потім спрацює фейлсейв дрона"
         else:
             then = "за кілька секунд спрацює фейлсейв дрона"
-        others = " Через 10 с дрон зможе забрати інша станція групи." if self.stations else ""
+        others = ""
+        if self.stations:
+            # An agent before 2.1.54 counts the whole station's silence: while this one is open nobody can take the drone.
+            when = "Через 10 с" if self._pilot_steer_age() is not None else "Якщо закрити станцію, через 10 с"
+            others = f" {when} дрон зможе забрати інша станція групи."
         return (
             "Дроном керує пульт через цю станцію. Після виходу команди припиняться одразу: "
             f"{then}.{others} Спершу посадіть дрон."
@@ -2662,6 +2667,7 @@ class CameraAgent(QObject):
             self._sent_count = 0
             self._key = key
         self._zone_seq = seq
+        self._slots_seq = None  # the numbers begin anew: the first answer with this key is the newest
         self._start_lost = False
 
     def _finish(self, kind, result):
@@ -3237,11 +3243,12 @@ class CameraAgent(QObject):
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
             # Two answers may change places on the way (audit 2026-12-31, K1): who steers is taken from the newest one only,
             # else the drone just given away would be this station's again for a moment. The answer to a «hello» too, but
-            # its own number is never the measure: the agent does not keep it.
-            newest = self._slots_seq
-            if newest is not None and newest[0] == signed and status["seq"] < newest[1] and self._status:
+            # its own number is never the measure: the agent does not keep it. Nor is the number of the «take» (asked several
+            # times, so answered several times): under the new key it is far ahead of all that follow, for hours or weeks.
+            newest, foreign = self._slots_seq, status["seq"] == self._take_seq
+            if newest is not None and newest[0] == signed and self._status and (foreign or status["seq"] < newest[1]):
                 status = {**status, "slots": self._status.get("slots")}
-            elif not plain:
+            elif not plain and not foreign:
                 self._slots_seq = (signed, status["seq"])
             self._status = status
             self._status_at = time.monotonic()
@@ -4392,6 +4399,10 @@ class CameraAgent(QObject):
         hint = ""
         if self._reader and not self._claim and (self.offerFrom or self.canTakeOver):
             hint = self._ready_to_steer(ACCEPT_KIND if self.offerFrom else TAKE_KIND)
+        elif self._claim:
+            # Watched on while the claim waits: begun anew with every answer it would never settle, and a lost «Забрати»
+            # would not be sent again on a drone in its failsafe (its ARM reads low while the motors run).
+            self._arm_unsettled(getattr(self._telemetry, "telemetry", None) or {})
         else:
             self._arm_apart_at = None  # the next offer looks anew
         if hint != self._match_hint:
@@ -4806,6 +4817,7 @@ class CameraAgent(QObject):
         except ValueError:
             return False
         self._take_asked = nonce
+        self._take_seq = seq
         self._take = {
             "packet": packet,
             "seq": seq,

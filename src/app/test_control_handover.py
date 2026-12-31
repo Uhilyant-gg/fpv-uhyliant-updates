@@ -1098,6 +1098,15 @@ def test_leaving_the_flight_says_that_another_station_may_take_the_drone(tmp_pat
     assert a.leaveWarning and "інша станція" not in a.leaveWarning
 
 
+def test_with_an_older_agent_only_a_closed_station_gives_the_drone_away(tmp_path):
+    """It counts any packet, and this station asks on after «Вийти»."""
+    world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    a._devices.activeId = a._device
+    world.agent.says_steer = False
+    on_the_line(world, a, b, 1)
+    assert "Якщо закрити станцію, через 10 с" in a.leaveWarning
+
+
 def test_with_nobody_watching_the_pilot_is_not_told_anything(tmp_path):
     world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
     a._send_frame()
@@ -1143,6 +1152,37 @@ def test_a_late_answer_to_a_hello_never_brings_the_former_pilot_back(tmp_path):
     link_b.answers.append(late)
     b._read_answers()
     assert b.controlRole == "pilot" and b.enabled
+
+
+def test_after_the_cameras_agent_took_the_controls_the_station_still_sees_who_steers(tmp_path):
+    """The «take» is answered with the new key but carries a number of the old key's count, here an hour ahead."""
+    world, (a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
+    a._seq = 3_600_000
+    a._ask_status()
+    a._read_answers()
+    seq, key = a._next_seq(), b"\x77" * 16
+    world.agent.slots[a._me()].update(key=key, seq=0)
+    taking = {"packet": b"", "seq": seq, "key": key, "link": a._fc_conf, "failsafe": "stop", "control": True}
+    a._take, a._take_seq = {**taking, "until": time.monotonic() + 3}, seq
+
+    def answer():
+        lines = world.agent._lines(world.now).encode()
+        return status_bytes(seq, metrics=lines, key=key, fec=(0, 16, 0, 0, 0, 0), state=1)
+
+    link_a.answers.append(answer())
+    a._read_answers()
+    assert a._take is None and a.enabled
+    a._send_frame()
+    again = answer()  # it was asked several times: a second answer, late
+    on_the_line(world, a, b, 12)
+    assert a.idleNote and a.stations
+    b._claim_now(ca.TAKE_KIND)
+    b._read_answers()
+    on_the_line(world, a, b, 1)
+    assert a.controlRole == "reader" and not a.enabled
+    link_a.answers.append(again)
+    a._read_answers()
+    assert a.controlRole == "reader" and not a.enabled, "the late second answer brings nothing back"
 
 
 def test_an_offer_that_ran_out_is_taken_back_at_the_agent_too(tmp_path):
@@ -1224,6 +1264,37 @@ def test_the_repeated_claim_makes_this_station_the_pilot(tmp_path, kind):
     b._ask_status()
     b._read_answers()
     assert b.controlRole == "pilot" and b.enabled
+
+
+def test_a_lost_takeover_of_a_drone_in_its_failsafe_is_sent_again(tmp_path):
+    """The motors run and the read-back shows the failsafe's own low ARM: looked at long enough before «Забрати»."""
+    world, (a, *_), (b, _sb, link_b) = pilot_and_reader(tmp_path)
+    b._actions.channels = [1500, 1500, 1000, 1500, 2000, 1000]
+
+    def polled():
+        now = time.monotonic()
+        b._telemetry.telemetry = {
+            "armed": True,
+            "armedAt": now,
+            "provider": "MSP",
+            "fcSwitches": ARM5,
+            "rcChannels": [1500, 1500, 1500, 1000, 1000, 1000],
+            "rcChannelsAt": now,
+        }
+        b._ask_status()
+        b._read_answers()
+
+    a._send_frame()
+    on_the_line(world, a, b, 12)
+    polled()
+    b._arm_apart_at = time.monotonic() - 5
+    world.cut[id(link_b)] = True
+    assert b._claim_now(ca.TAKE_KIND), b.message
+    world.cut[id(link_b)] = False
+    polled()
+    b._claim["at"] -= 1
+    polled()
+    assert len(claims(link_b)) == 2 and b.controlRole == "pilot"
 
 
 def test_a_claim_is_not_repeated_when_the_drone_may_not_be_taken_any_more(tmp_path):
