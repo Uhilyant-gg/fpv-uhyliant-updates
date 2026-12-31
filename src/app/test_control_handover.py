@@ -1594,6 +1594,57 @@ def test_an_answer_from_before_the_second_rejoin_makes_nobody_the_pilot(tmp_path
     assert b.controlRole == "reader" and b._status and world.said("owner") == a._me()
 
 
+def test_a_late_answer_under_the_former_key_costs_the_flying_station_nothing(tmp_path, monkeypatch):
+    """Seventh review of 1070: late, but asked after the rejoin: B was the pilot for half a second and wrote its name into
+    the camera's file; A, flying, looked there after a silence of its link and gave its controls up."""
+    world, (a, *_), (b, _sb, link_b) = pilot_and_reader(tmp_path)
+    home(a)
+    b._open_at = -1e9
+
+    def nothing(_n):
+        raise BlockingIOError
+
+    link_b.recv = nothing
+    b._ask_status()
+    assert world.agent.pilot == b._me()
+    silent_and_joined_again(b)
+    link_b.answers.clear()
+    b._ask_status()
+    late = list(link_b.answers)
+    assert late
+    a._devices.activeId = "cam"
+    a._ready_to_steer = lambda kind=None: ""
+    world.now += 25
+    turn(a)
+    a.takeOver()
+    turn(a)
+    assert world.agent.pilot == a._me() and a.enabled
+    del link_b.recv
+    link_b.answers[:] = late
+    b._read_answers()
+    assert b.controlRole == "reader" and not b.enabled
+    for _ in range(3):
+        turn(b)
+    assert b.controlRole == "reader" and b._status and world.said("owner") == a._me()
+
+    real = CamShell.run
+
+    def run(shell, command):  # an agent runs there, as on a real camera
+        return (0, "123\n") if command == ca.STEERING_PIDS else real(shell, command)
+
+    monkeypatch.setattr(CamShell, "run", run)
+    a._telemetry.telemetry = {**(a._telemetry.telemetry or {}), "armed": True}
+    a._status_at -= 25
+    a._started_at -= 25
+    a._owner_noted_at -= 25
+    a._next_try = 0
+    a._ensure()  # its link was away for 20 s; SSH is back before the first answer
+    turn(a)
+    frames = world.agent.frames.get(a._me(), 0)
+    a._send()
+    assert a.controlRole == "pilot" and a.enabled and world.agent.frames.get(a._me(), 0) > frames
+
+
 def test_a_reader_joined_anew_goes_on_with_its_new_key(tmp_path):
     _world, (a, *_), (b, _sb, _link) = pilot_and_reader(tmp_path)
     before = b._key

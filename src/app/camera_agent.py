@@ -569,6 +569,7 @@ class CameraAgent(QObject):
         self._key = b""
         # A key of its own per start of the agent (start_key): (the key it was made from, the agent's number, the key).
         self._start = None
+        self._confirm = 0  # the former key is back (_former_status): the last number asked before that
         self._former = None  # the key read with before this one (_end_reader): the agent may have made it the pilot's
         self._hello_seqs = []  # requests tagged with the key itself, whose answer may name a new start
         self._host = ""
@@ -2667,23 +2668,26 @@ class CameraAgent(QObject):
             pass
 
     def _former_status(self, data):
-        """The answer to _former_ask that names this station the pilot: its key is in use again. Any other answer is
+        """The answer to _former_ask that names this station the pilot brings its key back into use, no more: another station
+        may have taken the drone since, so who flies is said by an answer to a question asked from now on (written into
+        the camera's file by mistake, this station's name cost the flying one its controls). Any other answer is
         the last one before the agent reads the new key: that one goes on. Only an answer to a question asked since: an
         old one, recorded, may be from the time when this station was the pilot."""
         former = self._former
         if not former or not self._reader or self._status or former["device"] != self._device:
-            return None
+            return False
         wire = former["start"][2] if former["start"] and former["start"][0] == former["key"] else former["key"]
         status = parse_status(data, wire)
         if status is None or not former["from"] < status["seq"] <= former["seq"]:
-            return None
+            return False
         if ((status.get("slots") or {}).get("pilot") or {}).get("id") != self._me():
-            return None
+            return False
         self._former = None
         self._new_key(former["key"], former["seq"])
         self._start = former["start"]
         self._joined_epoch, self._joined_mono = former["epoch"]
-        return status
+        self._confirm = former["seq"]
+        return True
 
     def _start_from(self, status, seq, asked):
         """An answer tagged with the key itself names the agent's start: from here its own key is used. Only the answer
@@ -2720,6 +2724,7 @@ class CameraAgent(QObject):
         self._zone_seq = seq
         self._slots_seq = None  # the numbers begin anew: the first answer with this key is the newest
         self._start_lost = False
+        self._confirm = 0
 
     def _finish(self, kind, result):
         if self._closed:
@@ -3279,8 +3284,8 @@ class CameraAgent(QObject):
                 if status is not None and status["seq"] not in getattr(self, "_hello_seqs", ()):
                     continue
             if status is None:
-                status = self._former_status(data)
-                signed = self._wire()
+                if self._former_status(data):
+                    continue
             if status is None:
                 probe = self._boot_probe
                 status = parse_status(data, probe[0]) if probe else None
@@ -3288,6 +3293,8 @@ class CameraAgent(QObject):
                     continue
                 self._take_boot_agent(*probe, status)
                 signed = probe[0]
+            if self._reader and status["seq"] <= self._confirm:
+                continue
             asked = self._pings.pop(status["seq"], None)
             self._start_from(status, status["seq"], asked is not None)
             if asked is not None:
@@ -4201,6 +4208,7 @@ class CameraAgent(QObject):
         self._pilot_seen = self._claim = self._offer = None
         self._joined_epoch = self._wall()
         self._joined_mono = self._mono()
+        self._confirm = 0
         self._started_at = time.monotonic()
         with self._ctl_lock:
             self._seq = 0
@@ -4214,7 +4222,8 @@ class CameraAgent(QObject):
         self._ask_status()
 
     def _end_reader(self):
-        if self._status:  # this key was answered: the agent knows it (one it never answered replaces nothing)
+        # The key was answered: the agent knows it (one it never answered replaces nothing).
+        if self._status or self._confirm:
             self._former = {
                 "device": self._device,
                 "key": self._key,
