@@ -100,11 +100,14 @@ def compare(sim: Path, work: Path, names, seeds: int, extra: dict, who=WHO, work
     return out
 
 
+ONE_DIGIT = set("fps freezes lostPct give come writes lowPct back picture spare again controlLate".split())
+
+
 def cell(runs: list[dict], key: str) -> str:
     values = [r[key] for r in runs if r[key] >= 0]
     if not values:
         return "—"
-    digits = 1 if key in ("fps", "freezes", "lostPct", "give", "come", "writes", "lowPct", "back", "picture", "spare", "again", "controlLate") else 0
+    digits = 1 if key in ONE_DIGIT else 0
     mid, low, high = statistics.median(values), min(values), max(values)
     text = f"{mid:.{digits}f}"
     return text if high - low < 0.5 * 10**-digits else f"{text} ({low:.{digits}f}–{high:.{digits}f})"

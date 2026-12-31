@@ -327,5 +327,7 @@ FLIGHTS = {
     for link, title in GUESSES.items()
 }
 FLIGHTS |= {f"flight_{n}_up": (_flight(n, "wide", "alive"), f"політ {n.upper()}: шлях угору живий", {}) for n in "ab"}
-FLIGHTS |= {f"flight_{n}_outages": (_flight(n, "wide", "dead", True), f"політ {n.upper()}: самі обриви", {}) for n in "ab"}
+FLIGHTS |= {
+    f"flight_{n}_outages": (_flight(n, "wide", "dead", True), f"політ {n.upper()}: самі обриви", {}) for n in "ab"
+}
 TRACES |= FLIGHTS

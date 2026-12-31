@@ -3,7 +3,9 @@ new «Авто» still holds roughly (short: 2 seeds; the whole table is bench.p
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import shutil
 
 import pytest
@@ -43,14 +45,20 @@ def test_the_short_table_is_a_line_for_each_controller():
     assert {line.count("|") for line in lines} == {len(bench.SHORT) + 3}
 
 
+FLIGHT_HEADER = "4d36cff4fbfde082"  # the comment above a recording, without its step
+
+
 def test_a_flight_file_holds_only_losses_and_delays():
     """This repository is public: no place, time of day, address or name may come in with a recording."""
     for name in "ab":
         text = (bench.ROOT / "tools" / "auto_bench" / f"starlink-{name}.slots").read_text(encoding="utf-8")
         rows = [line for line in text.splitlines() if not line.startswith("#")]
         assert all(ch == "." or 48 <= ord(ch) < 127 for line in rows for ch in line)
-        settings = [line for line in text.splitlines() if line.startswith("#") and "=" in line and "10 ms" not in line]
-        assert [line.split("=")[0] for line in settings] == ["# step_ms"]
+        header = [line for line in text.splitlines() if line.startswith("#")]
+        assert re.fullmatch(r"# step_ms=\d+\.\d", header.pop())
+        assert (
+            hashlib.sha256("\n".join(header).encode()).hexdigest()[:16] == FLIGHT_HEADER
+        ), "new words in it: read them"
 
 
 def middle(result, name, who, key):
