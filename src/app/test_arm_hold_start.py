@@ -181,3 +181,14 @@ def test_a_drone_that_may_have_armed_under_prearm_is_not_touched(tmp_path, monke
     f.go(3, answers=True)
     f.actions.channels = UP
     assert f.go(1, answers=True) == {1900}
+
+
+@pytest.mark.parametrize("armed", (True, None))
+@pytest.mark.parametrize("switches", (PREARM_ONLY, ARM5 + [{**PREARM_ONLY[0], "channel": 5}]))
+def test_a_drone_armed_or_not_known_is_never_held(tmp_path, monkeypatch, armed, switches):
+    f = Flight(tmp_path, monkeypatch, fcSwitches=switches)
+    f.telemetry.telemetry = {**f.telemetry.telemetry, "armed": armed}
+    f.actions.channels = UP
+    f.go(3, answers=armed)
+    f.reason = "відео втрачено"
+    assert f.go(5, answers=armed) == {1900} and not f.agent.arm_hold.holding
