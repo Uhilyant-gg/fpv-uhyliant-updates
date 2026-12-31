@@ -394,7 +394,7 @@ class FlightLog:
         flight_recorder.event("flight-" + str(kind), text, ago, **({"data": dict(data)} if data else {}))
         self.files.add("events.jsonl", json.dumps(entry, ensure_ascii=False) + "\n")
 
-    def close(self, ended: str) -> dict:
+    def close(self, ended: str, timeout: float = flight_files.CLOSE_S) -> dict:
         """The summary, also when no disk took the flight (then its ``folder`` is "")."""
         summary = summarize(self.samples, self.events, self.header.get("started", ""), ended, self.elapsed())
         summary["camera"] = self.header.get("camera", "")
@@ -412,7 +412,7 @@ class FlightLog:
                 "summary.json": json.dumps(whole, ensure_ascii=False, indent=1),
             }
 
-        saved = self.files.finish(files)
+        saved = self.files.finish(files, timeout)
         return {**summary, "folder": str(saved) if saved else ""}
 
 
@@ -879,10 +879,13 @@ class BlackBoxRuntime(QObject):
         self._fast.stop()
         if self._armed_changes is not None:
             self._log.write_armed(*self._take_armed())  # an ARM of the last second, for the recorder too
-        recorded = flight_recorder.stop() if flight_recorder.recording() else {}
+        # The screen's thread waits for the disks CLOSE_S at most, both writers together: «controls off» is said again and
+        # again for 5 s by the same thread (camera_agent.OFF_WAIT_S), and a disk that does not answer must leave it room.
+        until = time.monotonic() + flight_files.CLOSE_S
+        recorded = flight_recorder.stop(flight_files.CLOSE_S / 2) if flight_recorder.recording() else {}
         log, self._log = self._log, None
         self._notice = ""
-        summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"))
+        summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"), until - time.monotonic())
         saved = summary["folder"]
         short = summary.get("durationS", 0) < SHORT_FLIGHT_S and not (
             log.was_armed or any(x.get("armed") for x in log.samples)
@@ -910,6 +913,8 @@ class BlackBoxRuntime(QObject):
             verdict["causes"] = list(verdict.get("causes") or []) + [
                 {"time": "", "text": text, "level": "warn"} for text in told
             ]
+        elif self._error in (JOURNAL_WAITS, JOURNAL_SPARE):
+            self._error = ""  # the disk came back: the flight is whole in its own folder
         self._summary = summary
         self._read_flights_later()
         self.changed.emit()

@@ -312,18 +312,25 @@ class Recorder:
     def close(self, timeout: float = 5.0) -> dict:
         """Never longer than ``timeout``: with the disk and the spare folder gone the writer has ended and its line is
         full, and waiting for a place in it froze the station for good on «Вийти» (audit 2026-12-31, finding 4)."""
-        until = time.monotonic() + timeout
+        until, told = time.monotonic() + timeout, False
         while self._thread.is_alive() and time.monotonic() < until:
             try:
                 self._queue.put(None, timeout=0.1)
+                told = True
                 break
             except queue.Full:
                 continue
         self._thread.join(max(0.0, until - time.monotonic()))
-        if self._thread.is_alive():
-            self._given_up = True
+        late = self._thread.is_alive()  # it writes the rest as soon as the disk answers
+        if late:
+            self._given_up = not told
             self.error = self.error or "TimeoutError: the disk does not answer"
-        result = {"lines": self.lines, "dropped": self.dropped, "bytes": self.size(), "writerCpuS": self.writer_cpu_s}
+        result = {
+            "lines": self.lines,
+            "dropped": self.dropped,
+            "bytes": 0 if late else self.size(),
+            "writerCpuS": self.writer_cpu_s,
+        }
         if self.moved:
             result["movedTo"] = self.moved
         if self.error:
@@ -405,10 +412,10 @@ def start(folder, header: dict | None = None, **kwargs) -> Recorder:
     return _current
 
 
-def stop() -> dict:
+def stop(timeout: float = 5.0) -> dict:
     global _current
     recorder, _current = _current, None
-    return recorder.close() if recorder is not None else {}
+    return recorder.close(timeout) if recorder is not None else {}
 
 
 # --- reading it back -------------------------------------------------------------------------------------------------

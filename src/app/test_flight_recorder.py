@@ -393,13 +393,15 @@ def test_leaving_the_flight_waits_only_so_long_for_a_disk_that_stands_still(tmp_
         flush, close = real.flush, real.close
 
     rec._file = Still()
-    rec.sample({"fps": 30})
+    for fps in range(300):
+        rec.sample({"fps": fps})
     began = time.monotonic()
     result = rec.close(timeout=0.3)
     assert time.monotonic() - began < 5 and result["error"]
     hold.set()
     rec._thread.join(10)
     assert not rec._thread.is_alive()
+    assert len(fr.load(tmp_path / fr.FILE)[1]) == 300, "what waited is written once the disk answers"
 
 
 @pytest.mark.parametrize("end", [bytes(4096), b"\xff\x17rubbish" * 400, b"\x05" * 900])
