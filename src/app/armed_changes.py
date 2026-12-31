@@ -50,3 +50,43 @@ class ArmedChanges:
             changes = list(self._changes)
             self._changes.clear()
             return changes, self.last, self._seen
+
+
+CHANNELS_GAP_S = 2.5  # the read-back came later than this after the one before: what the switches did in between is not known
+
+
+class SinceArmed:
+    """Where every channel of the read-back stood from the last «disarmed» through the whole ARM, seen by this station
+    itself. An ArduPilot armed by the yaw stick has its ARM switch low all that time; one armed by the switch whose
+    receiver now gives low channels has not, and only this tells the two apart (arm_block.handover_why).
+    None = not known: joined with the motors on, a gap in the channels, or none newer than the ARM yet."""
+
+    def __init__(self):
+        self._armed: bool | None = None
+        self._armed_at = 0.0  # the first «armed» after the last «disarmed»
+        self._channels: list[int] = []
+        self._at: float | None = None
+        self._span: tuple[list[int], list[int]] | None = None
+
+    def note_armed(self, armed: bool, at: float):
+        if not armed:
+            fresh = bool(self._channels) and at - self._at <= CHANNELS_GAP_S
+            self._span = (self._channels, self._channels) if fresh else None
+        elif not self._armed:
+            self._armed_at = at
+        self._armed = armed
+
+    def note_channels(self, channels, at: float):
+        channels = list(channels)
+        if not channels or (self._at is not None and at - self._at > CHANNELS_GAP_S):
+            self._span = None
+        if self._span is not None:
+            low, high = self._span
+            self._span = [min(p) for p in zip(low, channels)], [max(p) for p in zip(high, channels)]
+        self._channels, self._at = channels, at
+
+    def get(self, now: float) -> dict | None:
+        """{low, high}: the lowest and the highest value of each channel."""
+        if not self._armed or self._span is None or self._at <= self._armed_at or now - self._at > CHANNELS_GAP_S:
+            return None
+        return {"low": list(self._span[0]), "high": list(self._span[1])}

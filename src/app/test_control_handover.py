@@ -1079,7 +1079,7 @@ def test_an_ardupilots_own_messages_say_the_motors_may_have_just_changed(tmp_pat
     _world, _a, (b, *_) = pilot_and_reader(tmp_path)
 
     def look(said, arms, mine, now, kind=ca.ACCEPT_KIND, apart=None):
-        """``said``: (when, armed) of the last heartbeat; ``arms``: (when, ARM's channel) of each RC_CHANNELS."""
+        """``said``: (when, armed) of one heartbeat; ``arms``: (when, ARM's channel) of each RC_CHANNELS after it."""
         worker = MavlinkWorker("udpin:127.0.0.1:0", 115200)
 
         def feed(at, kind, **fields):
@@ -1112,14 +1112,10 @@ def test_an_ardupilots_own_messages_say_the_motors_may_have_just_changed(tmp_pat
     assert look((100, True), [(100.1, 2000)], 2000, 100.5) == ""
     assert look((100, False), [(100.1, 1000)], 1000, 100.5) == ""
     assert "вимкніть його" in look((100, False), [(100.1, 1000)], 2000, 100.5)
-    # Armed by the yaw stick, the ARM switch low all along; a landed pilot may stop the motors before the next heartbeat.
-    low = [(100 + i / 5, 1000) for i in range(20)]
-    for take in (ca.ACCEPT_KIND, ca.TAKE_KIND):
-        assert "вимкніть його" in look((103, True), low, 2000, 103.9, kind=take, apart=100)
-        assert look((103, True), low, 1000, 103.9, kind=take, apart=100) == ""
-        assert "увімкніть" in look(
-            (103, True), [(103.5, 0)], 1000, 103.9, kind=take, apart=100
-        ), "0 = no switch's place"
+    # Joined with the motors on, the ARM switch read low: nobody here saw why (the stick's case: test_handover_table.py).
+    for kind in (ca.ACCEPT_KIND, ca.TAKE_KIND):
+        for mine in (1000, 2000):
+            assert "не бачила" in look((103, True), [(103.5, 1000)], mine, 103.9, kind=kind, apart=100)
 
 
 def test_another_drones_disarmed_is_forgotten_by_both_readers():

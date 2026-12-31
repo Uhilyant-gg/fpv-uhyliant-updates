@@ -200,8 +200,32 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     nothing read back = refused, and said so (PX4 with no receiver, a controller that sends RC_CHANNELS_RAW only, which nothing here decodes;
     main took it blind). OPEN: decode RC_CHANNELS_RAW; Betaflight over MAVLink not checked. «Every AUX low = take it» was tried and is wrong: ARM may be on at the low end, and a radio sends unused channels as 1500.
     MAVLink's `rcChannelsAt` was always None until 2026-12-31 (`_rc_at` now): every rule by the age of the channels was dead on ArduPilot.
-    ArduPilot armed by the STICK (ARM switch low, motors on): the new ARM must be low too (`kept`): its read-back keeps the last pilot's
-    values after a lost link (RC_Channel::update), so a low ARM there is real; 0 is not. NOT PLAYED in the virtual camera: named switches
+    WHO MAY TAKE THE DRONE (`arm_block.handover_why`; every row is played from raw bytes in `test_handover_table.py`). «ARM named» =
+    `fcArmNamed`, said by the reader that knows the protocol, not «the whole list came»:
+
+    | Controller, how ARM is known | Motors | What this station saw | Answer |
+    |---|---|---|---|
+    | any, ARM named | off (≤ 1.5 s older than the channels) | - | ARM low: yes, modes not compared. ARM up: no |
+    | ArduPilot, all 16 RCn_OPTION read, none is ARM | off | - | yes (the stick arms it) |
+    | ArduPilot, options still coming | off | - | raised AUX not named = as the drone's, else no |
+    | Betaflight / INAV, the list has no ARM switch, or Betaflight's ARM may also follow a linked mode | off | - | every AUX but the ARM switch as the drone's |
+    | list refused, PX4 | off | channels shown | every AUX as the drone's; no channels = no |
+    | ARM named | on | ARM read up | ARM up, modes and throttle as the drone's |
+    | Betaflight / INAV, ARM named | on | ARM read low (failsafe's own value) | ARM up, modes as the drone's |
+    | Betaflight / INAV, ARM not named | on | - | every AUX as the drone's, throttle too |
+    | ArduPilot | on, ARM read low | «disarmed» → «armed» with ARM low all the time, no gap > 2.5 s (`rcSinceArmed`) | armed by the stick: ARM low, the rest as the drone's; ARM up: no |
+    | ArduPilot | on, ARM read low or 0 | anything else: joined later, a gap, old channels, ARM was up | no to both, and never «switch ARM off» |
+    | any | not known | ARM read low | no, «Зачекайте» |
+
+    The last but one row is stricter than main (it asked for ARM up): a low value may be the receiver's failsafe (ARM low = motors stop
+    in the air) or option 165's emergency stop, where ARM up STARTS motors. Betaflight's linked ARM is an empty slot of MSP_MODE_RANGES with
+    id 0, the same bytes as an unused slot; `msp_arm_named` takes one standing before a used slot for a link.
+    OPEN: a link in the very last slot (CLI) beside an ARM switch looks unused (MSP_MODE_RANGES_EXTRA, 238, is not read); an
+    ArduPilot without a receiver sends chancount 0 = `[]`, with the motors on it can be neither accepted nor taken (as on main); INAV fixed
+    wing with MOTORSTOP and `fixed_wing_auto_arm` arms by the throttle, not compared on the ground; an ArduPilot that never answers
+    all RCn_OPTION and shows no channels is told «Зачекайте» for ever; a reversed ArduPilot ARM switch (RCn_REVERSED + RC_OPTIONS
+    ALLOW_SWITCH_REV) is not known; a stick-armed ArduPilot cannot be taken in the air by a station that joined in flight;
+    `_arm_guard` and `ArmHold.apply` use the raw `armed is False`, the handover the fresh one. NOT PLAYED in the virtual camera: named switches
     and a pilot with no radio (its controller answers no RCn_OPTION), unit tests only. Motors ON or not known: the hint never says «switch ARM off»,
     whatever the read-back shows (failsafe may show ARM low). TAKE-OVER: the pilot silent, nobody asked a Betaflight / INAV, its state was gone (3 s arm, 8 s channels) before
     the 10 s: «Забрати» was always refused. Now a reader asks itself after 3.5 s (`_may_ask`), the agent takes its read-only questions after

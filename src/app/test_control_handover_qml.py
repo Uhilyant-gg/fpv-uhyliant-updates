@@ -150,11 +150,15 @@ assert find("controlSilent").property("text") == "мовчить 12 с"
 assert find("takeOverButton").property("visible")
 find("takeOverButton").clicked.emit(); pump(0.4)
 assert find("takeOverText").property("text") == "Станція «ПК А» (Іван) мовчить 12 с. Забрати керування?"
-agent.set(handoverHint=arm_block.handover_why(radio, drone, None, False, take=True, whole=False))
-pump(0.3)
-button, body = find("confirmTakeOver"), find("takeOverPopup").property("contentItem")
-bottom = button.mapToItem(body, 0, button.height()).y()
-assert find("takeOverMatch").height() >= find("takeOverMatch").property("implicitHeight") and bottom <= body.height() + 1
+linked = arm_block.handover_why(radio, drone, [], False, take=True)
+assert "прив’язаний" in linked
+for hint in (arm_block.handover_why(radio, drone, None, False, take=True, whole=False), linked, arm_block.ARM_NOT_SEEN):
+    agent.set(handoverHint=hint)
+    pump(0.3)
+    button, body = find("confirmTakeOver"), find("takeOverPopup").property("contentItem")
+    bottom = button.mapToItem(body, 0, button.height()).y()
+    match = find("takeOverMatch")
+    assert match.height() >= match.property("implicitHeight") and bottom <= body.height() + 1, hint
 agent.set(handoverHint="Тумблери стоять не так, як у дрона: «ANGLE» (канал 6): у дрона 1900, у вас 988. Перемикайте, доки цей напис не зникне.")
 pump(0.2)
 assert find("takeOverMatch").property("visible") and not find("confirmTakeOver").property("enabled")

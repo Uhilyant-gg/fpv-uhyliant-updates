@@ -4297,6 +4297,8 @@ class CameraAgent(QObject):
             drone_throttle=arm_block.drone_throttle(telemetry.get("provider"), throttle),
             whole=telemetry.get("fcSwitchesKnown") is not False,
             kept=telemetry.get("provider") == "MAVLink",  # there only an ArduPilot names its switches
+            arm_named=telemetry.get("fcArmNamed"),
+            since=telemetry.get("rcSinceArmed"),
         )
 
     def _match_look(self):

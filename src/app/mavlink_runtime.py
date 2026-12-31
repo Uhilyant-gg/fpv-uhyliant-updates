@@ -12,7 +12,7 @@ import job_faults
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 import fc_failsafe  # noqa: E402
-from armed_changes import ArmedChanges  # noqa: E402
+from armed_changes import ArmedChanges, SinceArmed  # noqa: E402
 from fc_switches import (  # noqa: E402
     ardupilot_rudder,
     ardupilot_switches,
@@ -142,6 +142,7 @@ class MavlinkWorker(QThread):
         self._data = {}
         self._seen = {}
         self._field_seen = {}
+        self._since_armed = SinceArmed()  # where the channels stood since the motors were off
         self._rc_at = None  # when RC_CHANNELS last came: not in GROUP_FIELDS, the channels never go stale by themselves
         self._home = None
         self._position = None
@@ -165,6 +166,7 @@ class MavlinkWorker(QThread):
         self._vehicle_since = 0.0
         self._switch_params = {}
         self._rc_at = None
+        self._since_armed = SinceArmed()
         self._field_seen.pop("armed", None)  # the last drone's «disarmed» says nothing of this one
         for field in (
             "armed",
@@ -244,6 +246,10 @@ class MavlinkWorker(QThread):
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")
         out["rcChannelsAt"] = self._rc_at
+        out["rcSinceArmed"] = self._since_armed.get(now)
+        if self._data.get("autopilotType") == "ARDUPILOTMEGA":
+            # Each channel says its own function: all read = every ARM switch is in the list, also when there is none.
+            out["fcArmNamed"] = out.get("fcSwitchesKnown") is True
         out["connected"] = connected
         out["heartbeat"] = connected
         out["ages"] = ages
@@ -313,6 +319,7 @@ class MavlinkWorker(QThread):
             armed = bool(msg.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
             self._ground.note_armed(armed)
             self._armed_changes.note(armed, self._last_heartbeat)
+            self._since_armed.note_armed(armed, self._last_heartbeat)
             try:
                 mode = mavutil.mode_string_v10(msg)
             except Exception:
@@ -469,14 +476,15 @@ class MavlinkWorker(QThread):
             rssi = int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None
             other = rssi is None and self._data.get("rssiSource") == "RADIO_STATUS"  # the telemetry radio's one stays
             self._rc_at = time.monotonic()
+            # What the autopilot takes as its channels (an override included): the station checks control over IP.
+            channels = [
+                int(getattr(msg, f"chan{i}_raw", 0)) for i in range(1, min(int(getattr(msg, "chancount", 0)), 18) + 1)
+            ]
+            self._since_armed.note_channels(channels, self._rc_at)
             self._emit(
                 "radio",
                 **({} if other else {"rssi": rssi, "rssiSource": "RC_CHANNELS"}),
-                # What the autopilot takes as its channels (an override included): the station checks control over IP.
-                rcChannels=[
-                    int(getattr(msg, f"chan{i}_raw", 0))
-                    for i in range(1, min(int(getattr(msg, "chancount", 0)), 18) + 1)
-                ],
+                rcChannels=channels,
             )
         elif kind == "HOME_POSITION":
             lat, lon = msg.latitude / 1e7, msg.longitude / 1e7
