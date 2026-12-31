@@ -483,7 +483,10 @@ def test_an_encoder_that_holds_pictures_keeps_their_times_before_a_break(tmp_pat
     def job():
         writer, at, given = record_writer.Writer(owner, av, np, dvr_own.to_av(av, np, picture(0)), 0), 0, []
         for number in range(160):
-            at += 180_000_000 if number == 90 else step
+            if (
+                number
+            ):  # the first picture is the record's zero, as in the station (PyAV 18 rounds another start to 1 ms)
+                at += 180_000_000 if number == 90 else step
             writer.picture(dvr_own.to_av(av, np, picture(number)), at)
             if number != 90:
                 writer.sound(bytes(2 * (step * 48 // 1000)), at)
