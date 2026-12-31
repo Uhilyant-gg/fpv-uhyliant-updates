@@ -28,7 +28,6 @@ import socket
 import threading
 import time
 from collections import deque
-from fractions import Fraction
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
@@ -37,6 +36,7 @@ import crash_mp4
 import flight_recorder
 import frame_flush
 import push_video as pv
+from crash_mp4 import CLOCK, GAP_MAX_S
 from camera_pip import PAUSE_LINK, never_paused, pause_text
 from rtp_relay import SEQ_JUMP, parse_rtp
 from video_fec import JUMP_BACK, FecReceiver
@@ -49,11 +49,9 @@ LIVE_S = 2.0  # a packet within this long: the stream comes
 TELL_S = 10.0  # the black box hears of a window that cannot open its stream this often at most
 LOOK_MS = 1000
 OVERTAKEN = 64  # packets of one stream overtake each other by less than this many numbers
-CLOCK = Fraction(1, 90000)
 QUEUE_MAX = 2000  # packets waiting for the recording's disk (≈ 10 s of the thermal stream)
 APART_S = 5.0  # the camera's clock this far from the station's: it was started again
 LAG_S = 10.0  # how long the least delay is looked for
-GAP_MAX_S = 6 * 3600.0  # a picture's length must fit in 31 bits of CLOCK (6.6 h)
 ZERO_WAIT_S = 10.0  # the main file's first picture is waited for no longer
 KEY_TYPES = (19, 20, 21)  # IDR_W_RADL, IDR_N_LP, CRA
 VPS = 32

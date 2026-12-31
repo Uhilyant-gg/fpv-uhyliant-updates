@@ -33,6 +33,8 @@ LAST = "mpeg4"  # FFmpeg's own encoder (LGPL): needs no driver and nothing of Wi
 # Its clock has at most 65535 steps a second: two pictures' times must be a step apart.
 BASES = {LAST: Fraction(1, 60_000)}
 STEP_US = {LAST: 17}
+STEP_LEAST_US = 12  # one step of the file's clock (crash_mp4.CLOCK)
+GAP_S = {LAST: 3000.0}  # it refuses a picture an hour after the one before
 
 
 def candidates(platform=sys.platform) -> list[str]:
