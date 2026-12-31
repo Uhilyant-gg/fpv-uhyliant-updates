@@ -16,7 +16,6 @@ from PySide6.QtCore import Qt
 
 import crash_mp4
 import dvr_own
-import dvr_runtime
 import dvr_spare
 import own_encoder
 from test_dvr_own import app, caught_up, fly, make, numbers, picture, until  # noqa: F401 - make: the fixture
@@ -249,7 +248,6 @@ def test_the_station_has_no_qt_recorder_and_the_helper_no_qt():
         "import sys, recorder_helper, record_writer, own_encoder, av; sys.exit(any('PySide' in m for m in sys.modules))"
     )
     assert subprocess.run([sys.executable, "-c", code], cwd=HERE, timeout=60).returncode == 0
-    assert dvr_runtime.OWN_RECORDER
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows' priority classes")

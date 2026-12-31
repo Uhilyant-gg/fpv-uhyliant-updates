@@ -213,6 +213,35 @@ class Picker:
         """It failed in a real record."""
         self._bad.add(name)
 
+    # --- the trial in the recorder's own process (dvr_first in the station, recorder_helper there) ---
+    def known(self) -> dict:
+        """What is known already, for the helper (plain data: it goes through a pipe)."""
+        with self._lock:
+            if self._marker is None:
+                self._marker = Marker(self._marker_path)
+            return {
+                "passed": dict(self._passed),
+                "failed": [[*key, why] for key, why in self._failed.items()],
+                "bad": sorted(self._bad | self._marker.killers),
+            }
+
+    def learn(self, known: dict):
+        """The other side of ``known``; also what one trial in the helper gave."""
+        with self._lock:
+            for name, load in known.get("passed", {}).items():
+                self._passed[name] = max(self._passed.get(name, 0), load)
+            for name, width, height, rate, why in known.get("failed", []):
+                self._failed[(name, width, height, rate)] = why
+            self._bad.update(known.get("bad", []))
+
+    def killer(self, name):
+        """It took the helper down in its trial: not tried again, also after a restart."""
+        with self._lock:
+            if self._marker is None:
+                self._marker = Marker(self._marker_path)
+            self._marker.killers.add(name)
+            self._marker.done()
+
     def unfit(self) -> set:
         """What the spare recorder must not try: failed in a record, killed the station, or did not pass its trial (being
         slow is no reason: the spare one leaves pictures out). Never waits for a trial that runs now."""
