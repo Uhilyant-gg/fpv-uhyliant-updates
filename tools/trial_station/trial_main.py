@@ -91,9 +91,8 @@ def another_station(make, folder):
 
     def made(*args, vault=None, **more):
         agent = make(*args, vault=OwnKeys(vault, mark) if vault is not None else None, **more)
-        agent._station_name = (
-            agent._station_name[:30] + "-trial"
-        )  # short and Latin: the camera keeps 60 bytes of a name
+        # Short and Latin: the camera keeps 60 bytes of a name.
+        agent._station_name = agent._station_name[:30] + "-trial"
         return agent
 
     return made
