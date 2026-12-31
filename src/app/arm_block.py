@@ -368,6 +368,7 @@ def drone_throttle(protocol, mine) -> int:
     return MSP_THROTTLE if str(protocol or "").upper() == "MSP" else mine
 
 
+REAL_US = 800  # a channel below it is no switch's place: 0 = nothing came
 MATCH_US = 100  # «the same»: within ~10 % of the 1000…2000 µs travel
 ARM_IS_OFF = (
     "Тумблер ARM (канал {}) на вашому пульті вимкнено, а мотори увімкнені: увімкніть ARM, інакше дрон вимкне мотори в "
@@ -427,7 +428,9 @@ def _unnamed_arm(mine, flying, switches, whole, take) -> str:
     )
 
 
-def handover_why(mine, flying, switches, armed, take=False, throttle=THROTTLE, drone_throttle=None, whole=True) -> str:
+def handover_why(
+    mine, flying, switches, armed, take=False, throttle=THROTTLE, drone_throttle=None, whole=True, kept=False
+) -> str:
     """Why this station's radio must not take the drone now ("" = it may). Audit 2.1.26 A1: the new pilot's ARM switch,
     flight-mode switches and throttle must be where the drone flies on, else the first frame disarms it in the air (ARM
     off), changes its mode or jumps the throttle. ``flying``: the channels the flight controller takes now (its RC
@@ -439,6 +442,9 @@ def handover_why(mine, flying, switches, armed, take=False, throttle=THROTTLE, d
     (two PCs, 2026-12-31). ``whole``: the controller named all its switches (fcSwitchesKnown); until then, or when it
     never names them, any AUX not named may be ARM: _unnamed_arm. ``throttle`` /
     ``drone_throttle``: the throttle's channel on this radio and in the controller's read-back (drone_throttle())."""
+    # ``kept``: the read-back keeps the last pilot's switches after a lost link, it has no low value of its own but 0
+    # (ArduPilot, RC_Channel::update). Its ARM switch read low while armed = armed by the stick: the new one must be low too,
+    # a raised one is a switch-on the moment the motors stop.
     drone_throttle = throttle if drone_throttle is None else drone_throttle
     mine = [float(v) for v in list(mine or [])]
     flying = [float(v) for v in list(flying or [])] or None
@@ -449,7 +455,8 @@ def handover_why(mine, flying, switches, armed, take=False, throttle=THROTTLE, d
         return "Немає даних польотника про канали дрона: передавати керування наосліп небезпечно. Зачекайте даних."
     arms = [(ch, r) for ch, r in arm_switches(switches) if ch < len(mine)]
     main = [(ch, r) for ch, r in arm_switches(main_entries(switches)) if ch < len(mine)]
-    if maybe_flying and main and not any(ch < len(flying) and _in(flying[ch], r) for ch, r in main):
+    really_low = kept and armed is True and all(ch < len(flying) and flying[ch] >= REAL_US for ch, _ in main)
+    if maybe_flying and main and not really_low and not any(ch < len(flying) and _in(flying[ch], r) for ch, r in main):
         # The motors may run and the read-back shows no ARM switch on: a controller in its failsafe may show its own low
         # value. Never «switch ARM off» here: that would stop them in the air.
         if armed is None:

@@ -199,7 +199,10 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     not named yet (`fcSwitchesKnown`, ArduPilot: up to a minute on a reader) or never (MODE_RANGES refused, PX4): every AUX not named is compared,
     nothing read back = refused, and said so (PX4 with no receiver, a controller that sends RC_CHANNELS_RAW only, which nothing here decodes;
     main took it blind). OPEN: decode RC_CHANNELS_RAW; Betaflight over MAVLink not checked. «Every AUX low = take it» was tried and is wrong: ARM may be on at the low end, and a radio sends unused channels as 1500.
-    MAVLink's `rcChannelsAt` was always None until 2026-12-31 (`_rc_at` now): every rule by the age of the channels was dead on ArduPilot. Motors ON or not known: the hint never says «switch ARM off»,
+    MAVLink's `rcChannelsAt` was always None until 2026-12-31 (`_rc_at` now): every rule by the age of the channels was dead on ArduPilot.
+    ArduPilot armed by the STICK (ARM switch low, motors on): the new ARM must be low too (`kept`): its read-back keeps the last pilot's
+    values after a lost link (RC_Channel::update), so a low ARM there is real; 0 is not. NOT PLAYED in the virtual camera: named switches
+    and a pilot with no radio (its controller answers no RCn_OPTION), unit tests only. Motors ON or not known: the hint never says «switch ARM off»,
     whatever the read-back shows (failsafe may show ARM low). TAKE-OVER: the pilot silent, nobody asked a Betaflight / INAV, its state was gone (3 s arm, 8 s channels) before
     the 10 s: «Забрати» was always refused. Now a reader asks itself after 3.5 s (`_may_ask`), the agent takes its read-only questions after
     TAKEOVER_MS / 3: needs the new agent on the camera, an older one drops them. In the air nothing else

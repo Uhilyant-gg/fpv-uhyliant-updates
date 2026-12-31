@@ -239,6 +239,9 @@ class MspRuntime(QObject):
             self._poll_index = self._first_asked = 0
             if not same_controller:
                 self.armed_changes.forget()
+                for field in ('armed', 'rcChannels'):  # the last drone's «disarmed» says nothing of this one
+                    self._values.pop(field, None)
+                    self._updated.pop(field, None)
                 self._mode_ranges, self._ranges_raw, self._no_ranges = None, None, False
                 self._baro = self._own_height = False
                 self._ground = GroundHeight()

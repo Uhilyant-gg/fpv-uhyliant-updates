@@ -1078,7 +1078,7 @@ def test_an_ardupilots_own_messages_say_the_motors_may_have_just_changed(tmp_pat
 
     _world, _a, (b, *_) = pilot_and_reader(tmp_path)
 
-    def look(said, arms, mine, now):
+    def look(said, arms, mine, now, kind=ca.ACCEPT_KIND, apart=None):
         """``said``: (when, armed) of the last heartbeat; ``arms``: (when, ARM's channel) of each RC_CHANNELS."""
         worker = MavlinkWorker("udpin:127.0.0.1:0", 115200)
 
@@ -1103,8 +1103,8 @@ def test_an_ardupilots_own_messages_say_the_motors_may_have_just_changed(tmp_pat
             b._telemetry.telemetry = {**worker._snapshot(), "provider": "MAVLink"}
         assert b._telemetry.telemetry["fcSwitchesKnown"] is True and b._telemetry.telemetry["armed"] is armed
         b._actions.channels = [1500, 1500, 1000, 1500, mine, 1000, 1000, 1000]
-        b._arm_apart_at = None
-        return b._ready_to_steer()
+        b._arm_apart_at = apart
+        return b._ready_to_steer(kind)
 
     assert "Зачекайте" in look((100, True), [(100.1, 2000), (100.4, 1000)], 2000, 100.5), "landed: B's ARM is up"
     assert "Зачекайте" in look((100, False), [(100.1, 1000), (100.6, 2000)], 1000, 100.7), "the pilot arms"
@@ -1112,6 +1112,41 @@ def test_an_ardupilots_own_messages_say_the_motors_may_have_just_changed(tmp_pat
     assert look((100, True), [(100.1, 2000)], 2000, 100.5) == ""
     assert look((100, False), [(100.1, 1000)], 1000, 100.5) == ""
     assert "вимкніть його" in look((100, False), [(100.1, 1000)], 2000, 100.5)
+    # Armed by the yaw stick, the ARM switch low all along; a landed pilot may stop the motors before the next heartbeat.
+    low = [(100 + i / 5, 1000) for i in range(20)]
+    for take in (ca.ACCEPT_KIND, ca.TAKE_KIND):
+        assert "вимкніть його" in look((103, True), low, 2000, 103.9, kind=take, apart=100)
+        assert look((103, True), low, 1000, 103.9, kind=take, apart=100) == ""
+        assert "увімкніть" in look(
+            (103, True), [(103.5, 0)], 1000, 103.9, kind=take, apart=100
+        ), "0 = no switch's place"
+
+
+def test_another_drones_disarmed_is_forgotten_by_both_readers():
+    from types import SimpleNamespace as N
+    from unittest.mock import patch
+
+    from mavlink_runtime import MavlinkWorker
+    from msp_runtime import MspRuntime
+
+    worker = MavlinkWorker("udpin:127.0.0.1:0", 115200)
+    beat = dict(base_mode=0, custom_mode=0, type=2, autopilot=3, system_status=3, mavlink_version=3)
+    message = N(get_type=lambda: "HEARTBEAT", get_srcSystem=lambda: 1, get_srcComponent=lambda: 1, **beat)
+    with patch.object(worker, "_account", return_value=True):
+        worker._handle(message)
+    assert worker._snapshot()["armed"] is False
+    worker.forget_controller()
+    assert worker._snapshot()["armed"] is None and worker._snapshot()["armedAt"] is None
+
+    msp = MspRuntime(clock=lambda: 50.0)
+    msp._values.update(armed=False, rcChannels=[1500] * 8)
+    msp._updated.update(armed=50.0, rcChannels=50.0)
+    msp._last_frame = 50.0
+    assert msp.telemetry["armed"] is False and msp.telemetry["rcChannels"]
+    msp.start_polling(same_controller=True)
+    assert msp.telemetry["armed"] is False, "the same drone: a new stream only"
+    msp.start_polling(same_controller=False)
+    assert msp.telemetry["armed"] is None and not msp.telemetry.get("rcChannels")
 
 
 def test_a_drone_that_names_nothing_and_reads_nothing_back_is_refused_and_told_so(tmp_path):

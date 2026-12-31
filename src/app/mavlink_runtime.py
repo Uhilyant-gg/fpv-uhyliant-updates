@@ -165,7 +165,9 @@ class MavlinkWorker(QThread):
         self._vehicle_since = 0.0
         self._switch_params = {}
         self._rc_at = None
+        self._field_seen.pop("armed", None)  # the last drone's «disarmed» says nothing of this one
         for field in (
+            "armed",
             "fcSwitches",
             "fcSwitchesKnown",
             "armingRudder",
