@@ -1,8 +1,9 @@
 """Which flights stay in the black box folder: KEEP_BYTES in all (audit 2026-12-31, finding 7).
 
 Up to 2.1.54 the newest 200 flights stayed. On the owner's PC 183 of them were bench runs without ARM: they pushed real
-flights out. Now, over the limit, runs in which the motors never were on go first, the oldest first; then the oldest flights with
-ARM. Never the flight that runs, nor the one that just ended (its summary is on the screen).
+flights out. Now, over the limit, runs in which the motors were known to stay off go first, the oldest first; then the oldest
+flights with ARM and those where nobody knows (no telemetry, CRSF does not tell it). Never the flight that runs, one written to in
+the last hour (its summary may be on the screen, another station may fly), nor a folder with somebody's own files in it.
 
 Which flight is older is not asked of its folder's name alone: a PC whose clock went back named the newest flight as the oldest,
 and it was deleted. ORDER_FILE holds the flights in the order they came. Nothing here runs on the screen's thread.
@@ -10,13 +11,13 @@ and it was deleted. ORDER_FILE holds the flights in the order they came. Nothing
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import threading
 import time
 from pathlib import Path
 
+import flight_recorder
 from flight_files import HEADER
 from json_store import read_json_dict, write_json_atomic
 
@@ -24,7 +25,9 @@ KEEP_BYTES = 2 * 1024**3  # the coordinator's choice (2026-12-31), the owner may
 ORDER_FILE = "order.json"  # {"flights": [[folder's name, armed or null = not looked yet], ...]}, the oldest first
 NAME = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
 GOING = "~removing "
-WRITTEN_S = 3600.0  # a flight without its end, written to this lately: another station of this PC flies
+WRITTEN_S = 3600.0
+OWN = (HEADER, "seconds.jsonl", "events.jsonl", "summary.json", "Підсумок.txt", "recorder-errors.txt")
+OWN += (flight_recorder.FILE, flight_recorder.CHART, flight_recorder.CAMERA_LOGS, "desktop.ini", "Thumbs.db")
 
 _turn = threading.Lock()  # the thread of the flight before may still be at it
 
@@ -37,32 +40,36 @@ def flights(root) -> list[Path]:
         return []
 
 
+def _own(path: Path) -> bool:
+    return any(name in path.name for name in OWN)  # «in»: a file being put in place has a longer name
+
+
 def size(folder: Path) -> int:
-    total = 0
-    for place, _, names in os.walk(folder):
-        for name in names:
-            try:
-                total += os.stat(os.path.join(place, name)).st_size
-            except OSError:
-                pass
-    return total
+    """The station's own files only: a film the pilot put there is no reason to delete flights."""
+    try:
+        return sum(flight_recorder._size(path) for path in folder.iterdir() if _own(path))
+    except OSError:
+        return 0
 
 
 def was_armed(folder: Path) -> bool:
-    """Were the motors on in this flight? One that cannot be read counts as armed: it stays longer."""
+    """False only when the controller said «off» and never «on»: a flight where nobody knows stays longer."""
+    told_off = False
     try:
-        for name, sign in (("events.jsonl", b'"armed"'), ("seconds.jsonl", b'"armed": true')):
+        for name, on in (("events.jsonl", b'"armed"'), ("seconds.jsonl", b'"armed": true')):
             if not (folder / name).exists():
                 continue
             with open(folder / name, "rb") as file:
                 end = b""
                 while piece := file.read(1 << 20):
-                    if sign in end + piece:
+                    text = end + piece
+                    if on in text:
                         return True
-                    end = piece[-len(sign) :]
+                    told_off = told_off or b'"armed": false' in text
+                    end = piece[-20:]
     except OSError:
         return True
-    return False
+    return not told_off
 
 
 def _in_order(root: Path, newest: Path | None):
@@ -90,12 +97,18 @@ def _write_order(root: Path, order):
         pass  # a full disk: the names tell the order until it can be written
 
 
-def _being_written(folder: Path) -> bool:
-    if (folder / "summary.json").exists():
-        return False
+def _lately(folder: Path) -> bool:
+    """Written to in the last hour (or it cannot be told)."""
     try:
         return abs(time.time() - max(f.stat().st_mtime for f in folder.iterdir())) < WRITTEN_S
     except (OSError, ValueError):
+        return True
+
+
+def _stays(folder: Path) -> bool:
+    try:
+        return _lately(folder) or not all(_own(path) for path in folder.iterdir())
+    except OSError:
         return True
 
 
@@ -123,6 +136,8 @@ def tidy(root, newest: Path | None = None, running=lambda: None, cap: int | None
         for folder in left:  # the station was closed in the middle of a deletion
             shutil.rmtree(folder, ignore_errors=True)
         order = _in_order(root, newest)
+        # Not ended yet: its place in the order and its ARM are told after its end.
+        open_yet = {f for f, _ in order if not (f / "summary.json").exists() and _lately(f)}
         sizes = {folder: size(folder) for folder, _ in order}
         total = sum(sizes.values())
         if total > cap:
@@ -131,12 +146,10 @@ def tidy(root, newest: Path | None = None, running=lambda: None, cap: int | None
             for folder, _ in sorted(order, key=lambda entry: entry[1]):  # keeps the order inside both kinds
                 if total <= cap:
                     break
-                if folder == newest or folder == running() or _being_written(folder):
-                    continue
-                if _remove(folder):
+                if folder != newest and folder != running() and not _stays(folder) and _remove(folder):
                     gone.add(folder)
-                    total -= sizes[folder]
-            # A flight that has not ended may still arm.
-            order = [(f, armed if (f / "summary.json").exists() else None) for f, armed in order if f not in gone]
-        _write_order(root, order)
+                # One that stays or is held open counts as gone: over the limit for a while, no other flight pays for it.
+                total -= sizes[folder]
+            order = [entry for entry in order if entry[0] not in gone]
+        _write_order(root, [entry for entry in order if entry[0] not in open_yet])
         return [folder for folder, _ in order]

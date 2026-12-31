@@ -16,6 +16,7 @@ from __future__ import annotations
 import app_paths
 
 import json
+import math
 import re
 import shutil
 import threading
@@ -233,7 +234,7 @@ def read_jsonl(path: Path) -> list[dict]:
         with open(path, encoding="utf-8", errors="replace") as handle:
             for line in handle:
                 try:
-                    entry = json.loads(line)
+                    entry = json.loads(line, parse_constant=lambda _: None)  # NaN, Infinity: as in FlightLog.write
                 except ValueError:
                     continue
                 if isinstance(entry, dict):
@@ -322,6 +323,8 @@ class FlightLog:
 
     def write(self, sample: dict):
         t = round(self.elapsed(), 1)
+        # A controller may tell an infinite height: round() of it raises, and the whole summary was lost.
+        sample = {k: None if isinstance(v, float) and not math.isfinite(v) else v for k, v in sample.items()}
         line = {"t": t, **sample}
         self.samples.append(line)
         self.files.add("seconds.jsonl", json.dumps(line, ensure_ascii=False) + "\n")
@@ -476,6 +479,7 @@ def _show_in_explorer(path: Path) -> bool:
 class BlackBoxRuntime(QObject):
     changed = Signal()
     finished = Signal()
+    _chartDrawn = Signal(object)  # the folder whose late chart was drawn in a thread
     _flightsRead = Signal(object)  # the journal's list, read in a thread, handed to the GUI thread
 
     def __init__(
@@ -533,6 +537,10 @@ class BlackBoxRuntime(QObject):
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self.tick)
         self._flightsRead.connect(self._flights_read)
+        self._ended: Path | None = None  # the flight that ended last
+        self._chart_late: Path | None = None  # its recorder still writes; the thread draws its chart then
+        self._chart_wanted: Path | None = None  # «Графік» was pressed meanwhile
+        self._chartDrawn.connect(self._chart_drawn)
 
     @Slot(object)
     def _flights_read(self, flights):
@@ -650,13 +658,29 @@ class BlackBoxRuntime(QObject):
         folder = self._summary.get("folder")
         if not folder:
             return False
+        if self._chart_late == Path(folder):
+            self._chart_wanted = Path(folder)  # opens by itself; reading a slow disk here would hold the screen
+            return True
         chart = Path(folder) / flight_recorder.CHART
         if not self._chart_is_whole(chart):
             import flight_chart
 
-            if not flight_chart.write(Path(folder)):
+            try:
+                drawn = flight_chart.write(Path(folder))
+            except OSError:  # a full disk: the chart drawn before is better than none
+                drawn = chart.exists()
+            if not drawn:
                 return False
         return bool(self._open_url(QUrl.fromLocalFile(str(chart))))
+
+    @Slot(object)
+    def _chart_drawn(self, folder):
+        if self._chart_late == folder:
+            self._chart_late = None
+        if self._chart_wanted == folder:
+            self._chart_wanted = None
+            if (folder / flight_recorder.CHART).exists():
+                self._open_url(QUrl.fromLocalFile(str(folder / flight_recorder.CHART)))
 
     @staticmethod
     def _chart_is_whole(chart: Path) -> bool:
@@ -925,30 +949,40 @@ class BlackBoxRuntime(QObject):
             self._after(Path(saved), dict(log.header), recorded)
 
     def _after(self, folder: Path, header: dict, recorded: dict):
-        """Once the flight is written: its chart, older flights trimmed, the camera's own logs."""
+        """Once the flight is written: its chart, the camera's own logs (the pilot may unplug it), older flights trimmed."""
         root = Path(self.folder)
+        self._ended = folder
+        late = flight_recorder.late_writer() if recorded.get("late") else None
+        self._chart_late = folder if late else None
+
+        def draw():
+            try:
+                import flight_chart
+
+                flight_chart.write(folder)
+            except Exception as error:  # noqa: BLE001
+                flight_log_error(folder, f"chart: {type(error).__name__}: {error}")
 
         def work():
-            if recorded and not recorded.get("late"):  # still being written: «Графік» draws it
-                try:
-                    import flight_chart
-
-                    flight_chart.write(folder)
-                except Exception as error:  # noqa: BLE001
-                    flight_log_error(folder, f"chart: {type(error).__name__}: {error}")
-            try:
-                before = flight_keep.flights(root)
-                stay = flight_keep.tidy(root, newest=folder, running=lambda: self._running)
-                if set(before) - set(stay):  # the list was read before they went
-                    self._flightsRead.emit(list_flights(root, self._now().date()))
-                flight_recorder.prune_detail(stay, skip=self._running)
-            except Exception as error:  # noqa: BLE001 - the camera's logs come all the same
-                job_faults.note("flight-keep", error)
+            if recorded and late is None:
+                draw()
             if recorded and self._after_flight is not None:
                 try:
                     self._after_flight(folder, header)
                 except Exception as error:  # noqa: BLE001
                     flight_log_error(folder, f"camera logs: {type(error).__name__}: {error}")
+            if late is not None:  # the whole flight, not the part its slow disk had taken by then
+                late.join()
+                draw()
+                self._chartDrawn.emit(folder)
+            try:
+                before = flight_keep.flights(root)
+                stay = flight_keep.tidy(root, newest=self._ended, running=lambda: self._running)
+                if set(before) - set(stay):  # the list was read before they went
+                    self._flightsRead.emit(list_flights(root, self._now().date()))
+                flight_recorder.prune_detail(stay, skip=self._running)
+            except Exception as error:  # noqa: BLE001 - a flight too many is no trouble
+                job_faults.note("flight-keep", error)
 
         if self._run_async:
             thread_start.start(threading.Thread(target=work, name="flight-after", daemon=True))

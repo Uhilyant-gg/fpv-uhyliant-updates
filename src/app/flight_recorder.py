@@ -148,6 +148,7 @@ FIELDS = {
 }
 
 _current: Recorder | None = None
+_late: threading.Thread | None = None
 _MISSING = object()
 
 
@@ -416,9 +417,18 @@ def start(folder, header: dict | None = None, **kwargs) -> Recorder:
 
 
 def stop(timeout: float = 5.0) -> dict:
-    global _current
+    global _current, _late
     recorder, _current = _current, None
-    return recorder.close(timeout) if recorder is not None else {}
+    if recorder is None:
+        return {}
+    result = recorder.close(timeout)
+    _late = recorder._thread if result.get("late") else None
+    return result
+
+
+def late_writer() -> threading.Thread | None:
+    """The thread that still writes the flight stopped last (its disk is slow), None = all is written."""
+    return _late
 
 
 # --- reading it back -------------------------------------------------------------------------------------------------

@@ -100,7 +100,16 @@ def test_a_folder_somebody_holds_open_stays_whole(tmp_path):
     flight(tmp_path, 2)
     with open(held / "seconds.jsonl", "rb"):
         fk.tidy(tmp_path, cap=1100)
-    assert days(tmp_path) == [1] and len(list(held.iterdir())) == 3
+    assert days(tmp_path) == [1, 2] and len(list(held.iterdir())) == 3
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere an open file does not hold its folder")
+def test_no_flight_with_arm_pays_for_a_run_held_open(tmp_path):
+    flight(tmp_path, 1, armed=True)
+    held = flight(tmp_path, 2)
+    with open(held / "seconds.jsonl", "rb"):
+        fk.tidy(tmp_path, cap=1100)
+    assert days(tmp_path) == [1, 2]
 
 
 def test_a_deletion_cut_in_the_middle_is_ended_next_time(tmp_path):
@@ -149,18 +158,105 @@ def test_a_chart_drawn_before_the_recorder_ended_is_drawn_again(tmp_path):
     assert rt.openLastChart() and chart.read_text() == "whole", "not drawn twice"
 
 
-def test_no_chart_is_drawn_while_the_recorder_still_writes(tmp_path, monkeypatch):
+def test_the_chart_of_a_late_recorder_is_drawn_when_it_ended_and_opens_if_asked(tmp_path, monkeypatch):
+    import threading
+
     import flight_chart
 
-    drawn = []
-    monkeypatch.setattr(flight_chart, "write", lambda folder: drawn.append(folder))
-    rt, *_ = make(tmp_path, [{}])
-    rt._run_async = False
+    drawn, disk = [], threading.Event()
+    writer = threading.Thread(target=disk.wait, daemon=True)
+    writer.start()
+    monkeypatch.setattr(fr, "_late", writer)
+    monkeypatch.setattr(
+        flight_chart, "write", lambda folder: (drawn.append(folder), (folder / fr.CHART).write_text("x"))
+    )
+    rt, _, opened = make(tmp_path, [{}])
     folder = flight(tmp_path / "box", 1)
+    rt._summary = {"folder": str(folder)}
     rt._after(folder, {}, {"late": True, "error": "x"})
-    assert drawn == []
-    rt._after(folder, {}, {"lines": 5})
-    assert drawn == [folder]
+    assert rt.openLastChart() and drawn == [] and opened == []
+    disk.set()
+
+    def shown():
+        fl_app.processEvents()
+        return opened == [str(folder / fr.CHART)]
+
+    assert wait_for(shown) and drawn == [folder]
+    assert rt.openLastChart() and len(opened) == 2
+
+
+def test_a_chart_that_cannot_be_drawn_anew_opens_as_it_is(tmp_path, monkeypatch):
+    import flight_chart
+
+    def full(_folder):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(flight_chart, "write", full)
+    rt, _, opened = make(tmp_path, [{}])
+    folder = flight(tmp_path / "box", 1)
+    rt._summary = {"folder": str(folder)}
+    assert not rt.openLastChart()
+    (folder / fr.CHART).write_text("short")
+    os.utime(folder / fr.CHART, (OLD, OLD))
+    (folder / fr.FILE).write_bytes(b"x")
+    assert rt.openLastChart() and opened == [str(folder / fr.CHART)]
+
+
+def test_a_flight_whose_arm_nobody_knows_stays_like_an_armed_one(tmp_path):
+    """CRSF telemetry does not tell ARM, some drones have no telemetry: their flights are not bench runs."""
+    for day, line in ((1, {"fps": 30}), (2, {"armed": None}), (3, {"armed": False}), (4, {"armed": True})):
+        (flight(tmp_path, day) / "seconds.jsonl").write_text(json.dumps(line) + "\n" + " " * 900)
+        os.utime(tmp_path / f"2026-01-{day:02d}_10-00-00 Квадрик" / "seconds.jsonl", (OLD, OLD))
+    empty = flight(tmp_path, 5)
+    (empty / "seconds.jsonl").unlink()
+    assert fk.was_armed(empty)
+    fk.tidy(tmp_path, cap=3000)
+    assert days(tmp_path) == [1, 2, 4, 5]
+
+
+def test_a_film_put_into_a_flights_folder_neither_goes_nor_costs_other_flights(tmp_path):
+    for day in range(1, 5):
+        flight(tmp_path, day, armed=True)
+    film = tmp_path / "2026-01-01_10-00-00 Квадрик" / "film.mp4"
+    film.write_bytes(bytes(90_000))
+    os.utime(film, (OLD, OLD))
+    fk.tidy(tmp_path, cap=5000)
+    assert days(tmp_path) == [1, 2, 3, 4]
+    fk.tidy(tmp_path, cap=2100)
+    assert days(tmp_path) == [1, 3, 4] and film.exists()
+
+
+def test_a_flight_that_ended_lately_stays_whoever_flew_it(tmp_path):
+    flight(tmp_path, 1, armed=True, size=3000)
+    second = flight(tmp_path, 2, touched=time.time())
+    fk.tidy(tmp_path, newest=tmp_path / "2026-01-01_10-00-00 Квадрик", cap=100)
+    assert second.exists()
+
+
+def test_a_flight_still_being_written_gets_its_place_after_its_end(tmp_path):
+    flight(tmp_path, 1), flight(tmp_path, 2)
+    flight(tmp_path, 3, ended=False, touched=time.time())
+    fk.tidy(tmp_path)
+    assert [name[8:10] for name, _ in json.loads((tmp_path / fk.ORDER_FILE).read_text("utf-8"))["flights"]] == [
+        "01",
+        "02",
+    ]
+
+
+def test_every_file_of_a_real_flight_is_known_as_the_stations_own(tmp_path):
+    rt, clock, _ = make(tmp_path, [{"fps": 30, "armed": False}])
+    fly(rt, clock, 30)
+    folder = fk.flights(tmp_path / "box")[0]
+    fl_errors = __import__("flight_log").flight_log_error
+    fl_errors(folder, "x")
+    assert len(list(folder.iterdir())) >= 5 and all(fk._own(p) for p in folder.iterdir())
+
+
+def test_an_infinite_height_does_not_lose_the_summary(tmp_path):
+    rt, clock, _ = make(tmp_path, [{"fps": 30, "altitude": float("inf")}, {"fps": 30, "altitude": 12.0}])
+    fly(rt, clock, 30)
+    assert rt.lastSummary["maxAltM"] == 12
+    assert "Infinity" not in next((tmp_path / "box").glob("*/seconds.jsonl")).read_text()
 
 
 def test_an_infinite_value_does_not_end_the_record(tmp_path):
