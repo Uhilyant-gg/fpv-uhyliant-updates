@@ -40,6 +40,7 @@ LATE_S = 15  # Windows writes a crash into its log up to this late: asked at onc
 SETTLED_S = 15  # the picture's first seconds in a flight are not judged
 ROW_GAP_S = 1.6  # the black box writes once a second
 FRESH_S = 5
+WIZARD_S = 5  # on empty data the first-run wizard opens this soon after the first answer (seen within 1 s)
 SEEN_S = 0.7  # an opened window works on for a moment: its stops are watched too
 STEP_S = 0.03
 
@@ -502,8 +503,8 @@ def try_windows(trial: Trial) -> dict:
     if state is None or "windows" not in state:
         return {"skipped": hide((state or {}).get("why") or "пробна станція не відповідає"), "rows": []}
     if "firstRunWizard" in state["windows"]:
-        trial.ask("press", "wizardLater")
-        trial.until(lambda s: "firstRunWizard" not in s.get("windows", ()), 5)
+        # pressed again while it is there: its button is not on the screen yet while it opens
+        trial.until(lambda s: "firstRunWizard" not in s.get("windows", ()) or trial.ask("press", "wizardLater") is None, 5)
         state = trial.state() or state
     page, before, rows = state["page"], state.get("windows", []), []
     if page == trial_rules.SETUP:
@@ -685,6 +686,8 @@ def _one_start(job, exe, data) -> dict:
         if first and job.get("signed"):
             row["cameraMs"] = _camera_shown(trial, began, job.get("cameraWithin") or 120)
         if first and job.get("windows"):
+            if not job.get("signed"):  # empty data: the first-run wizard comes a moment after the first answer and covers the rest
+                trial.until(lambda s: "firstRunWizard" in s.get("windows", ()), WIZARD_S)
             row["windows"] = try_windows(trial)
     finally:
         row["load"] = load.done()
