@@ -15,11 +15,15 @@ import own_encoder
 
 SOUND_RATE = 48000
 SOUND_PIECE = 1024
-# After a long break its silence (an hour = 168 750 packets) is written little by little, so the pictures never wait for it.
+# After a long break a minute of its silence is written, little by little, and the sound's time steps over the rest. The whole
+# of it does not work: each half a second is a fragment, dearer the longer the file (2 h took 40 s), and until the sound has
+# caught up FFmpeg holds the new pictures in memory: a crash took them all.
 SOUND_TURN_S = 0.003  # with each picture and each piece of sound
 SOUND_END_S = 0.5  # at the end of the file; what is left then is a step in the sound's time
 QUIET_PIECES = 6  # after so many silent pieces the encoder's packets are all the same silence
-QUIET_TURN = 50  # packets between two looks at the clock
+QUIET_TURN = 12  # packets between two looks at the clock: half a fragment
+QUIET_MOST = 60 * SOUND_RATE // SOUND_PIECE  # silent packets written for one break
+SOUND_AHEAD_US = 10_000_000  # after a break the sound may come this much before the first picture
 BITRATES = {"high": 12_000_000, "normal": 6_000_000, "low": 2_500_000}
 SIZES = {"1080": (1920, 1080), "720": (1280, 720), "480": (854, 480)}
 RGB = ("rgba", "rgb0", "bgra", "bgr0", "argb", "0rgb")
@@ -85,14 +89,17 @@ class Writer:
             how = {"dst_colorspace": "ITU709", "dst_color_range": "MPEG"} if out.format.name in RGB else {}
             out = out.reformat(*self._size, format=self._context.pix_fmt, **how)
         if self._last >= 0:
-            # Longer than the file can say: the record's clock steps, for the pictures and the sound together.
-            self._first += max(0, at - self._first - self._last - self._gap)
+            self._step_clock(at, self._gap)
         pts = max(at - self._first, self._last + self._step)
         self._last = pts
         out.pts, out.time_base = pts, own_encoder.US
         self._times.append(at)
         self._put(self._context.encode(out))
         self.catch_up()
+
+    def _step_clock(self, at, most):
+        """A break longer than the file can say: the record's clock steps, for the pictures and the sound together."""
+        self._first += max(0, at - self._first - self._last - most)
 
     def _put(self, packets):
         for packet in packets:
@@ -110,6 +117,8 @@ class Writer:
         if self._audio is None:
             return
         with self._ears:
+            if self._last >= 0:  # before the picture that ends the break: the sound must not run ahead of its step
+                self._step_clock(at, self._gap - SOUND_AHEAD_US)
             self._due_at(pcm, (at - self._first) * SOUND_RATE // 1_000_000)
             self._write_due(SOUND_TURN_S)
 
@@ -148,11 +157,13 @@ class Writer:
                 continue
             whole = item // SOUND_PIECE
             if whole and self._quiet >= QUIET_PIECES and not self._pcm and self._hush is not None:
-                if not late:
-                    whole = min(whole, QUIET_TURN)
-                    self._copy_silence(whole)
-                self._apart += whole * SOUND_PIECE
-                item -= whole * SOUND_PIECE
+                over = whole if late else max(0, whole - QUIET_MOST)
+                if over:
+                    self._hush = self._hush[0], self._hush[1] + over * SOUND_PIECE
+                else:
+                    self._copy_silence(over := min(whole, QUIET_TURN))
+                self._apart += over * SOUND_PIECE
+                item -= over * SOUND_PIECE
             else:
                 some = min(item, SOUND_PIECE - len(self._pcm) // 2)
                 self._pcm += bytes(2 * some)

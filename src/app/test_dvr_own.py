@@ -350,7 +350,7 @@ def loud_at(path, after_s):
 TONE = (np.sin(np.arange(960) * 2 * np.pi * 1000 / 48000) * 20000).astype("<i2").tobytes()
 
 
-@pytest.mark.parametrize("away", (180, 300, 900, 3600, 7 * 3600))
+@pytest.mark.parametrize("away", (45, 180, 300, 900, 3600, 7 * 3600))
 def test_a_long_break_in_the_video_stays_in_one_file_with_the_sound_in_step(make, tmp_path, away):
     """Audit 2026-12-31: the silence of the whole break went into the line at once, the pictures waited behind it, and a
     healthy encoder was given up as too slow: a second file, lost pictures."""
@@ -382,8 +382,80 @@ def test_a_long_break_in_the_video_stays_in_one_file_with_the_sound_in_step(make
         assert abs(at - (shown[number] - (cut if number >= 40 else 0))) <= (17_000 if number == 39 else 100), number
     tone, step = loud_at(files[0], times[40] / 1e6 + 0.1)
     assert tone is not None and abs(tone - (heard - 0.3 - cut / 1e6)) < 0.2, (tone, heard)
-    if away <= 300:
+    if away <= 60:
         assert step < 0.03, "the sound's track has no holes"
+
+
+class Owner:
+    """What a Writer asks of its recorder."""
+
+    came_out = staticmethod(lambda at: True)
+
+    def __init__(self, path, name=None):
+        self._options, self._disk = {"rate": 50}, crash_mp4.DiskFile(path)
+        self._picker = (
+            own_encoder.Picker(None, names=[name], tester=lambda *a: "") if name else own_encoder.Picker(None)
+        )
+
+
+@pytest.mark.parametrize("away", (900, 7200))
+def test_a_crash_soon_after_a_long_break_keeps_the_pictures(tmp_path, away):
+    """FFmpeg holds the pictures until the sound has caught up: with hours of silence to write, seconds of flight were
+    only in memory (review of PR 1073: 9 s lost after an hour's break)."""
+    import record_writer
+
+    owner = Owner(tmp_path / "a.mp4")
+
+    def job():
+        writer = record_writer.Writer(owner, av, np, dvr_own.to_av(av, np, picture(0)), 0)
+        for number in range(300):  # 2 s, the break, 4 s; one turn of silence with each picture and each piece of sound
+            at = number * 20_000 + (away * 1_000_000 if number >= 100 else 0)
+            writer.picture(dvr_own.to_av(av, np, picture(number)), at)
+            writer.sound(TONE, at)
+        assert not writer.behind
+        for _ in range(100):
+            if not owner._disk._waiting:
+                break
+            time.sleep(0.02)
+        data = (tmp_path / "a.mp4").read_bytes()
+        writer.close()
+        return data
+
+    data = on_its_own_thread(job)
+    assert owner._disk.finish(10)
+    cut = tmp_path / "cut.mp4"
+    cut.write_bytes(data)
+    assert dvr_join.join(cut).ok
+    found, times = numbers(cut)
+    assert found == list(range(len(found))) and len(found) >= 240, len(found)
+    assert abs(times[-1] - ((len(found) - 1) * 20_000 + away * 1_000_000)) < 100
+
+
+@pytest.mark.parametrize("name, away", (("mpeg4", 3600), (None, 7 * 3600)))
+def test_sound_that_returns_before_the_picture_after_a_very_long_break_goes_on(tmp_path, name, away):
+    """The sound counted the whole break, the picture then stepped the clock back: no sound for the difference (review of
+    PR 1073: 10 min to an hour)."""
+    import record_writer
+
+    owner = Owner(tmp_path / "a.mp4", name)
+
+    def job():
+        writer = record_writer.Writer(owner, av, np, dvr_own.to_av(av, np, picture(0)), 0)
+        for number in range(50):
+            writer.picture(dvr_own.to_av(av, np, picture(number)), number * 20_000)
+            writer.sound(TONE if number < 40 else bytes(1920), number * 20_000)
+        for number in range(50, 200):  # the sound is back 1 s before the picture; loud from picture 150 on
+            at = number * 20_000 + away * 1_000_000
+            writer.sound(TONE if number >= 150 else bytes(1920), at)
+            if number >= 100:
+                writer.picture(dvr_own.to_av(av, np, picture(number)), at)
+        return writer.close()
+
+    assert on_its_own_thread(job) and owner._disk.finish(10)
+    found, times = numbers(tmp_path / "a.mp4")
+    assert found == [*range(50), *range(100, 200)]
+    tone, _ = loud_at(tmp_path / "a.mp4", times[50] / 1e6 - 0.5)
+    assert tone is not None and abs(tone - times[100] / 1e6) < 0.1, (tone, times[100])
 
 
 def test_the_rescuer_and_the_recorder_never_meet_in_the_sounds_encoder(tmp_path):

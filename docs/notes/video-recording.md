@@ -154,13 +154,14 @@ in a process of its own (first entry of this file), no longer Qt's recorder in p
 
 - **A long break in the video** (audit 2026-12-31, finding 1; repaired). The silence of the whole break went into the encoder's line at once: from
   about 5 min on a healthy encoder looked «slow», the record split and lost pictures. Now `dvr_runtime` only names a hole over 2 s (`send_audio(b"", at)` =
-  silence up to there) and `record_writer` fills it little by little: 3 ms with each picture, and whenever the line is empty, with copies of the encoder's own packet of
-  silence. An hour takes about 8 s. Stopped sooner: 0.5 s more, then the sound's time steps over the rest (a hole in the sound's track).
+  silence up to there) and `record_writer` writes at most 60 s of it, 3 ms at a time, as copies of the encoder's own packet of silence; over the rest the
+  sound's time steps (a hole in the sound's track, its times stay right). Do not write it all: each 0.5 s is a fragment, dearer the longer the file (2 h of
+  silence took 38 s and split the record all the same), and meanwhile FFmpeg holds the new pictures in memory: a crash lost up to 9 s (review of PR 1073).
   The pictures' clock is 1/90000 here too: at 1/1000000 a break over 35 min put every later picture at one place. Over 6 h (MPEG-4 of the spare recorder: 50 min)
-  the record's clock steps, pictures and sound together. Measured (720p60, NVENC, the break made by moving the clock): 180, 300, 900, 3600, 7200 s: one
-  file, every picture, screen's thread held 0–13 ms. The last picture before a break may stand up to one frame's length off (FFmpeg closes its fragment before it).
-  NOT checked: a real PC sleep or real loss that long; the hole in the sound by ear in Windows' player; a crash within the seconds the silence is being written
-  may cost up to 10 s of pictures (FFmpeg holds them until the sound catches up; read, not measured).
+  the record's clock steps, pictures and sound together, whichever comes back first. Measured (720p60, NVENC, PyAV 19.0.2, the break made by moving the clock,
+  12 s after it): 180, 300, 900, 3600, 7200 s: one file, every picture, screen's thread held at most 4 ms; 35 s in real time after 2 h: at most 11 pictures
+  waiting; cut 2.5 s after an hour's break: 0.2 s lost. The last picture before a break may stand up to one frame's length off (FFmpeg closes its fragment before it).
+  NOT checked: a real PC sleep or real loss that long; the hole in the sound by ear in Windows' player.
 - **Two stations, one Videos folder** (finding 5; repaired). `crash_mp4.mend` leaves a file alone (`busy`) that somebody has open (Windows refuses to rename it to its own
   name) or whose size, time or end changed while it was copied. The next start looks again. Off Windows only the second half works.
 
