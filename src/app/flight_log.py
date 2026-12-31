@@ -679,7 +679,7 @@ class BlackBoxRuntime(QObject):
             self._chart_late = None
         if self._chart_wanted == folder:
             self._chart_wanted = None
-            if (folder / flight_recorder.CHART).exists():
+            if self._log is None and (folder / flight_recorder.CHART).exists():
                 self._open_url(QUrl.fromLocalFile(str(folder / flight_recorder.CHART)))
 
     @staticmethod
@@ -847,6 +847,7 @@ class BlackBoxRuntime(QObject):
         camera = safe_name(header.get("camera", ""))
         folder = Path(self.folder) / (f"{name} {camera}" if camera else name)
         self._running = folder
+        self._chart_wanted = None  # a browser that opens by itself would cover the flight
         spare = self.spare_root / folder.name if self.spare_root else None
         self._error, self._notice, self._notice_until = "", "", None
         self._log = FlightLog(folder, header, clock=self._clock, spare=spare)
@@ -949,7 +950,8 @@ class BlackBoxRuntime(QObject):
             self._after(Path(saved), dict(log.header), recorded)
 
     def _after(self, folder: Path, header: dict, recorded: dict):
-        """Once the flight is written: its chart, the camera's own logs (the pilot may unplug it), older flights trimmed."""
+        """Once the flight is written: its chart, older flights trimmed; the camera's own logs meanwhile (the pilot may
+        unplug it, and a camera that does not answer is asked for minutes)."""
         root = Path(self.folder)
         self._ended = folder
         late = flight_recorder.late_writer() if recorded.get("late") else None
@@ -966,15 +968,6 @@ class BlackBoxRuntime(QObject):
         def work():
             if recorded and late is None:
                 draw()
-            if recorded and self._after_flight is not None:
-                try:
-                    self._after_flight(folder, header)
-                except Exception as error:  # noqa: BLE001
-                    flight_log_error(folder, f"camera logs: {type(error).__name__}: {error}")
-            if late is not None:  # the whole flight, not the part its slow disk had taken by then
-                late.join()
-                draw()
-                self._chartDrawn.emit(folder)
             try:
                 before = flight_keep.flights(root)
                 stay = flight_keep.tidy(root, newest=self._ended, running=lambda: self._running)
@@ -983,11 +976,23 @@ class BlackBoxRuntime(QObject):
                 flight_recorder.prune_detail(stay, skip=self._running)
             except Exception as error:  # noqa: BLE001 - a flight too many is no trouble
                 job_faults.note("flight-keep", error)
+            if late is not None:  # the whole flight, not the part its slow disk had taken by then
+                late.join()
+                draw()
+                self._chartDrawn.emit(folder)
 
-        if self._run_async:
-            thread_start.start(threading.Thread(target=work, name="flight-after", daemon=True))
-        else:
-            work()
+        def logs():
+            try:
+                self._after_flight(folder, header)
+            except Exception as error:  # noqa: BLE001
+                flight_log_error(folder, f"camera logs: {type(error).__name__}: {error}")
+
+        jobs = [work] + ([logs] if recorded and self._after_flight is not None else [])
+        for job in jobs:
+            if self._run_async:
+                thread_start.start(threading.Thread(target=job, name="flight-after", daemon=True))
+            else:
+                job()
 
     def _take_armed(self):
         if self._armed_changes is None:

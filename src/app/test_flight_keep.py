@@ -84,7 +84,8 @@ def test_arm_is_found_in_the_events_and_a_flight_that_cannot_be_read_counts_as_a
     short, long, none = flight(tmp_path, 1), flight(tmp_path, 2), flight(tmp_path, 3)
     (short / "events.jsonl").write_text('{"t": 3, "text": "x", "kind": "armed"}\n')
     text = (json.dumps({"t": 1.0, "armed": True}) + "\n").encode()
-    (long / "seconds.jsonl").write_bytes(b" " * ((1 << 20) - 12) + text)  # across two pieces
+    off = (json.dumps({"t": 1.0, "armed": False}) + "\n").encode()
+    (long / "seconds.jsonl").write_bytes(off * 30_000 + text)
     assert fk.was_armed(short) and fk.was_armed(long) and not fk.was_armed(none)
 
     def refuse(*_a, **_k):
@@ -183,6 +184,42 @@ def test_the_chart_of_a_late_recorder_is_drawn_when_it_ended_and_opens_if_asked(
 
     assert wait_for(shown) and drawn == [folder]
     assert rt.openLastChart() and len(opened) == 2
+
+
+def test_a_late_chart_never_opens_the_browser_over_the_next_flight(tmp_path):
+    rt, clock, opened = make(tmp_path, [{"fps": 30}])
+    folder = flight(tmp_path / "box", 1)
+    (folder / fr.CHART).write_text("x")
+    rt._summary, rt._chart_late = {"folder": str(folder)}, folder
+    assert rt.openLastChart()
+    rt.setActive(True)
+    rt._chart_drawn(folder)
+    rt.setActive(False)
+    rt._chart_drawn(folder)
+    assert opened == []
+
+
+def test_the_limit_does_not_wait_for_a_camera_that_does_not_answer(tmp_path, monkeypatch):
+    import threading
+
+    camera = threading.Event()
+    monkeypatch.setattr(fk, "KEEP_BYTES", 1500)
+    rt, *_ = make(tmp_path, [{}])
+    rt._after_flight = lambda *_: camera.wait(20)
+    flight(tmp_path / "box", 1)
+    rt._after(flight(tmp_path / "box", 2), {}, {"lines": 1})
+    try:
+        assert wait_for(lambda: days(tmp_path / "box") == [2])
+    finally:
+        camera.set()
+
+
+def test_telemetry_that_died_on_the_ground_is_no_proof_that_the_motors_stayed_off(tmp_path):
+    folder = flight(tmp_path, 1)
+    off, silent = json.dumps({"armed": False}) + "\n", json.dumps({"fps": 30}) + "\n"
+    for text, armed in ((off * 5 + silent * 600, True), (silent * 5 + off * 60 + silent * 10, False)):
+        (folder / "seconds.jsonl").write_text(text)
+        assert fk.was_armed(folder) is armed
 
 
 def test_a_chart_that_cannot_be_drawn_anew_opens_as_it_is(tmp_path, monkeypatch):

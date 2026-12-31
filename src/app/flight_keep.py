@@ -26,6 +26,7 @@ ORDER_FILE = "order.json"  # {"flights": [[folder's name, armed or null = not lo
 NAME = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
 GOING = "~removing "
 WRITTEN_S = 3600.0
+SILENT_MOST = 20  # s without a word of ARM; of the owner's 172 bench runs 141 have less
 OWN = (HEADER, "seconds.jsonl", "events.jsonl", "summary.json", "Підсумок.txt", "recorder-errors.txt")
 OWN += (flight_recorder.FILE, flight_recorder.CHART, flight_recorder.CAMERA_LOGS, "desktop.ini", "Thumbs.db")
 
@@ -53,20 +54,22 @@ def size(folder: Path) -> int:
 
 
 def was_armed(folder: Path) -> bool:
-    """False only when the controller said «off» and never «on»: a flight where nobody knows stays longer."""
-    told_off = False
+    """False only when the controller said «off» all along: a flight where nobody knows stays longer. Telemetry that died
+    on the ground before the ARM left a few «off» and then nothing."""
+    told_off, silent = False, 0
     try:
-        for name, on in (("events.jsonl", b'"armed"'), ("seconds.jsonl", b'"armed": true')):
-            if not (folder / name).exists():
-                continue
-            with open(folder / name, "rb") as file:
-                end = b""
-                while piece := file.read(1 << 20):
-                    text = end + piece
-                    if on in text:
+        if (folder / "events.jsonl").exists() and b'"armed"' in (folder / "events.jsonl").read_bytes():
+            return True
+        with open(folder / "seconds.jsonl", "rb") as file:
+            for line in file:  # one a second
+                if b'"armed": true' in line:
+                    return True
+                if b'"armed": false' in line:
+                    told_off, silent = True, 0
+                else:
+                    silent += 1
+                    if silent > SILENT_MOST:
                         return True
-                    told_off = told_off or b'"armed": false' in text
-                    end = piece[-20:]
     except OSError:
         return True
     return not told_off
