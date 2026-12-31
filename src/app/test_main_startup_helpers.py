@@ -1,4 +1,5 @@
 import ast
+import json
 import threading
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -24,6 +25,39 @@ def test_a_restore_that_cannot_be_applied_never_stops_the_start(capsys):
     assert 'restored settings not applied' in capsys.readouterr().err
     assert main.apply_restored_settings('a', 'b', apply=lambda *_: 3) == 3
     assert 'apply_restored_settings(ACCOUNT_DATA, PERSONAL_DATA)' in SOURCE
+
+
+def test_the_start_answer_is_written_as_soon_as_the_file_can_be(monkeypatch, tmp_path):
+    """One failed write made the launcher close a working station after an update (audit 2026-12-31, U2)."""
+    monkeypatch.setattr(main, 'DATA', tmp_path)
+    answer = tmp_path / 'startup-ok.json'
+    answer.mkdir()  # the write is refused, as with a file held by another program
+    waiting = []
+    main.keep_signalling('t1', lambda ms, call: waiting.append((ms, call)))
+    assert [ms for ms, _ in waiting] == [1000]
+    waiting.pop()[1]()
+    assert len(waiting) == 1, 'still refused: asked again, for as long as it takes'
+    answer.rmdir()
+    waiting.pop()[1]()
+    assert waiting == [] and json.loads(answer.read_text(encoding='utf-8'))['token'] == 't1'
+
+
+def test_a_second_start_answers_the_launcher_too_but_never_stays(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, 'DATA', tmp_path)
+    answer = tmp_path / 'startup-ok.json'
+    answer.mkdir()
+    naps = []
+    main.signal_and_go('t2', tries=3, sleep=naps.append)
+    assert len(naps) == 2 and answer.is_dir()
+    main.signal_and_go('t2', tries=3, sleep=lambda s: answer.rmdir())
+    assert json.loads(answer.read_text(encoding='utf-8'))['token'] == 't2'
+
+
+def test_without_a_waiting_launcher_nothing_is_written(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, 'DATA', tmp_path)
+    main.keep_signalling(None, lambda *_: pytest.fail('nobody waits'))
+    main.signal_and_go(None, sleep=lambda s: pytest.fail('nobody waits'))
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_the_broadcast_shows_no_signal_when_pushed_video_stops():

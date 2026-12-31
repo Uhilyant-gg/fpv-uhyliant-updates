@@ -35,8 +35,31 @@ def apply_restored_settings(server_dir, personal_dir, apply=None):
 
 
 def signal_ok(t):
-    if t:
+    """The answer the launcher waits for after an update; without it a working station is closed and the old version put
+    back (audit 2026-12-31, U2). True = written, or nobody waits."""
+    if not t:
+        return True
+    try:
         write_json_atomic(DATA / 'startup-ok.json', {'status': 'ok', 'token': t, 'version': VERSION})
+        return True
+    except OSError as error:  # a full disk, the file held by another program: usually over in a moment
+        print(f'startup answer not written: {error!r}', file=sys.stderr, flush=True)
+        return False
+
+
+def keep_signalling(t, later, every_ms=1000):
+    """``signal_ok`` until it is written; ``later(ms, call)`` is QTimer.singleShot."""
+    if not signal_ok(t):
+        later(every_ms, lambda: keep_signalling(t, later, every_ms))
+
+
+def signal_and_go(t, tries=20, sleep=time.sleep):
+    """The same for a start that ends at once (no event loop to come back in): some seconds, then it goes anyway."""
+    for left in range(tries, 0, -1):
+        if signal_ok(t):
+            return
+        if left > 1:
+            sleep(0.5)
 
 
 def signal_smoke(path):
@@ -467,7 +490,7 @@ def schedule_start(rt, x, harness, app, root):
     if not x.first_run_acceptance_smoke:
         QTimer.singleShot(0, m.start)
         QTimer.singleShot(1500, rt.controller.startIdleObservation)
-    QTimer.singleShot(1200, lambda: signal_ok(x.startup_token))
+    QTimer.singleShot(1200, lambda: keep_signalling(x.startup_token, QTimer.singleShot))
     QTimer.singleShot(1200, lambda: harness.mark('startup-ready'))
 
 
@@ -535,7 +558,7 @@ def main():
     one_station = SingleInstance(DATA)
     if not one_station.acquire():
         harness.mark('already-running')
-        signal_ok(x.startup_token)  # the launcher's start check: the station runs (the earlier one)
+        signal_and_go(x.startup_token)  # the launcher's start check: the station runs (the earlier one)
         return 0
     # Crash reports in DATA/crash-reports, read by the developer on the pilot's PC (no button, no window).
     import crash_report
