@@ -198,6 +198,7 @@ def build(rt):
 
     # A changed tunnel address re-creates the Windows tunnel (seconds without any link): never while a drone is flown.
     wireguard_hub.flying = lambda: bool(armed_or_unknown_in_flight()) or bool(rt.account.inFlight)
+    wireguard_hub.others_fly = group.others_fly  # … by any PC of this group: their link goes over this hub
 
     from camera_touch import CameraTouch
 
@@ -856,4 +857,6 @@ def build(rt):
     s.addUpdateBlocker('автопілот озброєний', lambda: (telemetry.telemetry or {}).get('armed') is True)
     s.addUpdateBlocker('активна трансляція', lambda: rt.broadcast.active)
     s.addUpdateBlocker('триває політ', lambda: rt.account.inFlight)
+    # Their drone's link and the handover go over this PC (audit 2026-12-31, U1).
+    s.addUpdateBlocker('летить інша станція групи (або це ще перевіряється)', group.others_fly)
     publish(rt, locals())

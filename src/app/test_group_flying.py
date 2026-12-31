@@ -1,8 +1,12 @@
 """A station of the group flies: neither it is taken off the hub nor the group deleted until it lands (audit 2.1.48 F8)."""
 
+import threading
+
 import pytest
 
 from account import AccountRuntime
+from group_runtime import FLIGHTS_HEARD_S
+from source_text import startup_text
 from test_group_runtime import wg_runtime
 from test_group_server import ask, node, wg_group
 
@@ -50,3 +54,45 @@ def test_the_owner_is_told_who_flies_and_nothing_changes(tmp_path, monkeypatch, 
         state.flight(orel, 'cam', False)
         getattr(group, what)(*args)
         assert group.leaveError == '' and state.member(orel) is None
+
+
+def test_the_hub_knows_who_of_the_group_flies_and_when_it_cannot_know_yet(tmp_path, monkeypatch):
+    """Audit 2026-12-31, U1: the server PC built its tunnel anew under the flight of another PC."""
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    group, _hub = wg_runtime(tmp_path, monkeypatch, account)
+    state, *_ = wg_group(tmp_path / 'g', monkeypatch)
+    monkeypatch.setattr(group, '_state', state)
+    mode, now = ['owner'], [1000.0]
+    monkeypatch.setattr(type(account), 'mode', property(lambda self: mode[0]))
+    group._clock, group._listening_from = lambda: now[0], 1000.0
+    assert group.others_fly() == '', 'nobody else is in the group: nothing to wait for'
+    orel = orel_flies(state)
+    assert group.others_fly() == 'Орел'
+    state.flight(orel, 'cam', False)
+    assert group.others_fly() == '?', 'just started: a flight is not known until its station says it again'
+    now[0] += FLIGHTS_HEARD_S
+    assert group.others_fly() == ''
+    state.flight(state.node_id, 'cam', True)
+    assert group.others_fly() == '', "this PC's own flight is asked elsewhere"
+    state.flight(state.node_id, 'cam', False)
+    state.flight(orel, 'cam', True)
+    mode[0] = 'member'
+    assert group.others_fly() == '', 'a member is no hub'
+
+
+def test_who_flies_is_said_while_the_group_is_being_changed(tmp_path, monkeypatch):
+    """The group calls the hub under its lock and the hub asks this under its own: never the two waiting for each other."""
+    state, *_ = wg_group(tmp_path, monkeypatch)
+    orel_flies(state)
+    said = []
+    with state.lock:
+        asker = threading.Thread(target=lambda: said.append((state.others_flying(), state.has_stations())), daemon=True)
+        asker.start()
+        asker.join(5)
+    assert said == [('Орел', True)]
+
+
+def test_the_station_asks_the_group_before_an_update_and_before_the_tunnel():
+    source = startup_text()
+    assert 'wireguard_hub.others_fly = group.others_fly' in source
+    assert 'group.others_fly)' in source.split('addUpdateBlocker', 1)[1]
