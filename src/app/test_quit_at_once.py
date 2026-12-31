@@ -183,11 +183,28 @@ def test_a_thread_that_does_not_end_in_time_never_aborts_the_station(what):
     assert done.returncode == 7 and "still working: True" in done.stdout, done.stderr
 
 
+def test_a_sound_output_just_opening_does_not_keep_the_old_process():
+    """The real sound output (silent: nothing is written), ended while Windows opens it. By os._exit the process stayed
+    for ever in 3 of 4 tries (review of the repair, 2026-12-31). A PC without sound has nothing to open: it just ends."""
+    code = (
+        "import time, camera_audio, main\n"
+        "from PySide6.QtCore import QCoreApplication\n"
+        "app = QCoreApplication([])\n"
+        "sink = camera_audio.ThreadedSink(camera_audio.qt_sink, 0.0, lambda *_: None)\n"
+        "time.sleep(0.05)\n"
+        "main.end_process(7)\n"
+    )
+    here = str(Path(main.__file__).parent)
+    for _ in range(4):
+        assert subprocess.run([sys.executable, "-c", code], cwd=here, timeout=20).returncode == 7
+
+
 def test_every_thread_of_qt_is_asked_at_the_end():
-    """A new QThread in the station: main.still_working must ask about it too, then add its file here."""
+    """A new QThread in the station: main.still_working must ask about it too, then count it here."""
     folder = Path(main.__file__).parent
-    found = {
-        p.name for p in folder.glob("*.py") if re.search(r"\(QThread\)|= QThread\(", p.read_text(encoding="utf-8"))
-    }
-    found = {name for name in found if not name.startswith("test_")}
-    assert found == {"camera_audio.py", "devices_routeaware.py", "mavlink_runtime.py", "updater_engine.py"}
+    found = {}
+    for file in folder.glob("*.py"):
+        threads = re.findall(r"\(QThread\)|= QThread\(", file.read_text(encoding="utf-8"))
+        if threads and not file.name.startswith("test_"):
+            found[file.name] = len(threads)
+    assert found == {"camera_audio.py": 1, "devices_routeaware.py": 2, "mavlink_runtime.py": 1, "updater_engine.py": 1}

@@ -305,12 +305,21 @@ def still_working(rt):
 
 
 def end_process(code):
-    """The process ends now, whatever still works. The packaged station has no console: its streams are None there."""
+    """The process ends now, whatever still works. The packaged station has no console: its streams are None there.
+
+    On Windows by TerminateProcess: os._exit still lets every DLL say goodbye, and with a sound output just opening that
+    never ended (3 of 4 tries): an old station stayed, without a window."""
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
         except (AttributeError, OSError, ValueError):
             pass
+    if sys.platform == 'win32':
+        import ctypes
+
+        kernel = ctypes.windll.kernel32
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.TerminateProcess(ctypes.c_void_p(kernel.GetCurrentProcess()), ctypes.c_uint(code & 0xFFFFFFFF))
     os._exit(code)
 
 
@@ -547,6 +556,8 @@ def main():
     if x.mavlink_self_test:
         code = run_mavlink_self_test(app, crashes, m, msp_serial, crsf_serial)
         main_thread_gc.close()
+        if not m.stopped():
+            end_process(code)  # its reader still opens the port: Qt would abort the check that passed
         return code
     set_window_icon(app, here)
     harness.mark('application-objects-begin')
