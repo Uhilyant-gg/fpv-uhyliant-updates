@@ -34,6 +34,9 @@ def apply_restored_settings(server_dir, personal_dir, apply=None):
         return 0
 
 
+UNANSWERED = set()  # start tokens whose answer could not be written yet
+
+
 def signal_ok(t):
     """The answer the launcher waits for after an update; without it a working station is closed and the old version put
     back (audit 2026-12-31, U2). True = written, or nobody waits."""
@@ -41,8 +44,10 @@ def signal_ok(t):
         return True
     try:
         write_json_atomic(DATA / 'startup-ok.json', {'status': 'ok', 'token': t, 'version': VERSION})
+        UNANSWERED.discard(t)
         return True
     except OSError as error:  # a full disk, the file held by another program: usually over in a moment
+        UNANSWERED.add(t)
         print(f'startup answer not written: {error!r}', file=sys.stderr, flush=True)
         return False
 
@@ -627,6 +632,8 @@ def main():
     destroy_qml(app, e)
     # The window is gone and everything is saved: a new start must not be turned away by what still ends here.
     one_station.release()
+    if x.startup_token in UNANSWERED:  # closed between two tries: it did start, the launcher must not take it for dead
+        signal_and_go(x.startup_token, tries=6)
     root = None
     front['root'] = None
     e.deleteLater()

@@ -53,6 +53,26 @@ def test_a_second_start_answers_the_launcher_too_but_never_stays(monkeypatch, tm
     assert json.loads(answer.read_text(encoding='utf-8'))['token'] == 't2'
 
 
+def test_a_station_closed_between_two_tries_still_answers(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, 'DATA', tmp_path)
+    monkeypatch.setattr(main, 'UNANSWERED', set())
+    answer = tmp_path / 'startup-ok.json'
+    answer.mkdir()
+    main.keep_signalling('t3', lambda ms, call: None)  # the window is closed: the next try never comes
+    assert main.UNANSWERED == {'t3'}
+    answer.rmdir()
+    main.signal_and_go('t3')
+    assert main.UNANSWERED == set() and answer.is_file()
+    after = MAIN.split('    code = app.exec()', 1)[1]
+    assert 'if x.startup_token in UNANSWERED:' in after and 'signal_and_go(x.startup_token, tries=6)' in after
+
+
+def test_both_starts_answer_until_it_is_written():
+    assert 'QTimer.singleShot(1200, lambda: keep_signalling(x.startup_token, QTimer.singleShot))' in MAIN
+    second = MAIN.split("harness.mark('already-running')", 1)[1]
+    assert second.lstrip().startswith('signal_and_go(x.startup_token)')
+
+
 def test_without_a_waiting_launcher_nothing_is_written(monkeypatch, tmp_path):
     monkeypatch.setattr(main, 'DATA', tmp_path)
     main.keep_signalling(None, lambda *_: pytest.fail('nobody waits'))
