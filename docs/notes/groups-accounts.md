@@ -73,7 +73,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   per station (slot 0 = the starting station, config id=/name=; others = files in /tmp/uhagent.keys written by each
   station over its own SSH, read once and deleted); a reader gets the status only (its 1/3/4/5/6 and status settings
   ignored, answers tagged with its own key); type 7 offer (pilot) → type 10 accept (that reader, ≤15 s) or type 8 take
-  (only after the pilot said nothing 10 s — the AGENT counts); status lines uh_pilot/uh_reader/uh_offer/uh_changes (no
+  (only after the pilot's station was silent for 10 s, or was on the line without sending channels for 30 s, the owner's
+  choice of 2026-12-31, why: `control-fc.md` — the AGENT counts; before 2.1.54 any packet of the pilot's counted, so
+  a station on the line whose radio was off kept the drone for ever; new line «uh_steer <ms>», an old agent does not
+  say it and an old station does not read it: then as before). A pilot who never steered through THIS agent (a radio of
+  its own, the setup pages, the status-only boot agent, an agent restarted in flight) is measured by the whole silence of
+  the station, and «uh_steer» is not said. The pilot reads «дрон може забрати інша станція», also inside the red line.
+  LEFT: a long «Тримати» on ArduPilot over CRSF looks like a healthy receiver to the reader, so its station offers no
+  takeover until the hold ends; a pilot whose radio is silent for 30 s in the air may lose the drone (on purpose, M2);
+  status lines uh_pilot/uh_reader/uh_offer/uh_changes (no
   VERSION bump). Station: camera_agent reader mode (_join, _role_from, offerTo/acceptOffer/takeOver), never STOP/kill
   another's agent, connections_runtime.video_owner keeps the pilot's video, takeVideo on becoming pilot, session file
   re-owned; ControlHandover.qml strip + 3 windows; «Звіти» kind «control». Video for readers NOT done (goes to the

@@ -107,6 +107,12 @@ CONTROL_ARM_HELD = {
     "brief": "вимкніть ARM на пульті",
     "todo": "Причина заборони минула. Вимкніть ARM тумблером на пульті й увімкніть знову — тоді дрон заармиться.",
 }
+CONTROL_PREARM_HELD = {  # the same, but only the PREARM switch is still up
+    **CONTROL_ARM_HELD,
+    "text": "ARM ще вимкнено станцією: тумблер PREARM на пульті лишився увімкненим",
+    "brief": "вимкніть PREARM на пульті",
+    "todo": "Причина заборони минула. Вимкніть PREARM тумблером на пульті — тоді ARM знову працюватиме.",
+}
 CONTROL_NOT_TAKEN = {
     "key": "takes",
     "level": "bad",
@@ -492,8 +498,9 @@ PRESETS_TEXT_MAX = 510  # bytes of the presets' table in one packet (255 values)
 # Group stations and ONE pilot (owner 2026-12-11, «А»): every station that opens a camera already flown by another one
 # puts a key of its own on the camera (KEYS_DIR, its own SSH login = group membership) and reads the agent's status only.
 # The drone changes hands only (a) when the pilot offers it (type 7) and that station accepts within OFFER_S (type 10),
-# or (b) when a station takes it (type 8) after the pilot said nothing for TAKEOVER_S: the AGENT checks that silence, so
-# no station can grab a drone whose pilot is alive. The failsafe meanwhile is the pilot's own one, unchanged.
+# or (b) when a station takes it (type 8) after the pilot's station was wholly silent for TAKEOVER_S, or is on the line but
+# sent no channels for TAKEOVER_IDLE_S (audit 2026-12-31, M2; an agent before 2.1.54 knows only the silence): the AGENT
+# checks that, so no station can grab a drone that is being steered. The failsafe meanwhile is the pilot's own one, unchanged.
 KEYS_DIR = "/tmp/uhagent.keys"
 OFFER_KIND, TAKE_KIND, ACCEPT_KIND = 7, 8, 10
 CONTROLS_KIND = 11  # the controls to the agent the image started at boot (build_take)
@@ -501,15 +508,23 @@ SEQ_MAX = 0xFFFFFFFF - 1_000_000  # a resumed count never wraps (the agent compa
 OFFER_S = 15.0
 OFFER_RESEND_S = 5.0  # a cancelled offer is sent again for this long while the agent still shows it
 TAKEOVER_S = 10.0
-READER_ASK_S = (
-    3.5  # the pilot silent this long: a reader asks the flight controller itself (the agent: TAKEOVER_MS / 3)
-)
+TAKEOVER_IDLE_S = 30.0  # the owner's choice, 2026-12-31: a radio that comes back in time keeps its drone
+PILOT_STATE_S = 3.0  # the pilot silent, or not steering, this long: said on the reader's screen
+READER_ASK_S = 3.5  # the pilot silent, or not steering, this long: a reader asks the flight controller itself (the agent: TAKEOVER_MS / 3)
+CLAIM_REPEAT_S = 0.4  # accept / take goes again with the next status request (one comes every STATUS_MS)
 ACCEPT_WAIT_S = 3.0  # accepted / taken but the agent still names another pilot after this: given up
 _PILOT_LINE = re.compile(r"^uh_pilot ([0-9a-f]{1,16}) (-?\d+) (\S+)$", re.M)
+_STEER_LINE = re.compile(r"^uh_steer (-?\d+)$", re.M)
 _READER_LINE = re.compile(r"^uh_reader ([0-9a-f]{1,16}) (-?\d+) (\S+)$", re.M)
 _OFFER_LINE = re.compile(r"^uh_offer ([0-9a-f]{1,16}) (-?\d+)$", re.M)
 _CHANGES_LINE = re.compile(r"^uh_changes (\d+)$", re.M)
 NAME_SEP = "\x1f"  # «station<SEP>pilot» in one slot name
+
+
+def taken_by_time(silent: float, idle: float | None) -> bool:
+    """The agent's rule (pilot_left in uhagent.c): may a station take the drone when the pilot's one has said nothing for
+    ``silent`` s and has not steered for ``idle`` s (None: the agent does not say it, or it does not count here)?"""
+    return silent >= TAKEOVER_S or (idle is not None and idle >= TAKEOVER_IDLE_S)
 
 
 def build_offer(seq: int, target_id: str, key: bytes) -> bytes:
@@ -583,8 +598,10 @@ def parse_slots(metrics: str) -> dict:
     ]
     offer = _OFFER_LINE.search(metrics)
     changes = _CHANGES_LINE.search(metrics)
+    steer = _STEER_LINE.search(metrics)
     return {
         "pilot": pilot,
+        "steerMs": max(0, int(steer.group(1))) if steer else None,  # since the pilot's last channels; None: not said
         "readers": readers,
         "offer": {"to": offer.group(1), "leftMs": max(0, int(offer.group(2)))} if offer else None,
         "changes": int(changes.group(1)) if changes else 0,

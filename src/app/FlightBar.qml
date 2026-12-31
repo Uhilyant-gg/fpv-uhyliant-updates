@@ -99,6 +99,8 @@ Rectangle {
  function problemsText(list) { var out = []; for (var i = 0; i < list.length; i++) out.push(problemText(list[i])); return out.join("; ") }
  // «Заборона арму» (arm_block.py, owner 2026-12-08): a critical problem = red «Обладнання» with «ARM заборонено: …».
  readonly property string armBlocked: typeof armBlock !== "undefined" && armBlock !== null ? armBlock.reason : ""
+ // The station may not know the ARM switch (arm_block.hold_note): said then instead of «станція тримає».
+ readonly property string armHoldNote: typeof armBlock !== "undefined" && armBlock !== null ? (armBlock.holdNote || "") : ""
  readonly property bool armHeldByStation: typeof cameraAgent !== "undefined" && cameraAgent !== null && cameraAgent.enabled === true
  // The dish's own tile: an update / a reboot is a process, not a fault («в процесі», blue), a dish asking for a restart
  // is yellow, a failed update is red.
@@ -226,7 +228,7 @@ Rectangle {
   if (root.sim || root.armBlocked === "" || root.armSameCause || root.armByDishOnly || root.armByRestart) return []
   return [{key: "arm", level: root.armHeldByStation ? "bad" : "warn",
     text: root.armText(),
-    detail: root.armHeldByStation ? "Станція тримає тумблер ARM вимкненим, поки причина не зникне; увімкнені мотори вона не вимикає" : "Керування йде не через станцію: вона не може заборонити ARM",
+    detail: root.armHeldByStation ? root.armHoldNote !== "" ? root.armHoldNote : "Станція тримає тумблер ARM вимкненим, поки причина не зникне; увімкнені мотори вона не вимикає" : "Керування йде не через станцію: вона не може заборонити ARM",
     action: "Обладнання ›"}]
  }
  // The «Зв’язок» button (owner 2026-12-23): green all well, yellow a trouble that does not stop the flight, red
@@ -806,7 +808,7 @@ Rectangle {
    level: root.hardwareLevel()
    value: root.hardwareValue()
    onClicked: root.openHardware()
-   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; увімкнені мотори станція не вимикає." : " — керування йде не через станцію, вона не може заборонити ARM.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
+   HoverHint { text: (hardwareCheck.level === "ready" ? "Обладнання: усе працює." : "Обладнання: " + (hardwareCheck.reasons.length ? hardwareCheck.reasons.join("; ") : hardwareCheck.reason) + ".") + (root.armShownOnHardware ? " " + root.armText() + (root.armHeldByStation ? root.armHoldNote !== "" ? ". " + root.armHoldNote : " — станція тримає тумблер ARM (канал 5) вимкненим, поки проблема не зникне; увімкнені мотори станція не вимикає." : " — керування йде не через станцію, вона не може заборонити ARM.") : "") + (root.preflightHardware.length ? " Перевірка перед польотом: " + root.problemsText(root.preflightHardware) + "." : "") + " Натисніть, щоб побачити подробиці." }
   }
   Rectangle { visible: !root.sim; Layout.preferredWidth: 1; Layout.preferredHeight: 26; color: theme.hover }
   // No free-space display on the bar (owner 2026-12-10): REC shows the recording's time.

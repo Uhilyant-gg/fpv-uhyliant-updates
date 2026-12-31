@@ -26,7 +26,7 @@ class Agent(QObject):
     def __init__(self):
         super().__init__()
         self.v = {"controlRole": "reader", "pilotLabel": "станція «ПК А» (Іван)", "stations": [], "offer": {},
-                  "offerFrom": "", "pilotSilentS": 0, "canTakeOver": False, "message": "", "roleNote": "",
+                  "offerFrom": "", "pilotState": "", "canTakeOver": False, "message": "", "roleNote": "",
                   "handoverHint": ""}
         self.calls = []
 
@@ -39,7 +39,7 @@ class Agent(QObject):
     stations = Property("QVariantList", lambda s: s.v["stations"], notify=changed)
     offer = Property("QVariantMap", lambda s: s.v["offer"], notify=changed)
     offerFrom = Property(str, lambda s: s.v["offerFrom"], notify=changed)
-    pilotSilentS = Property(int, lambda s: s.v["pilotSilentS"], notify=changed)
+    pilotState = Property(str, lambda s: s.v["pilotState"], notify=changed)
     canTakeOver = Property(bool, lambda s: s.v["canTakeOver"], notify=changed)
     message = Property(str, lambda s: s.v["message"], notify=changed)
     roleNote = Property(str, lambda s: s.v["roleNote"], notify=changed)
@@ -152,7 +152,7 @@ assert not popup.property("opened")
 assert ("declineOffer",) not in agent.calls, "closed because it was accepted, not declined"
 
 # The pilot silent ≥10 s: «Забрати керування» with its confirmation.
-agent.set(pilotSilentS=12, canTakeOver=True)
+agent.set(pilotState="мовчить 12 с", canTakeOver=True)
 pump()
 assert find("controlSilent").property("text") == "мовчить 12 с"
 assert find("takeOverButton").property("visible")
@@ -177,12 +177,20 @@ assert find("takeOverMatch").property("visible") and not find("confirmTakeOver")
 agent.set(handoverHint="")
 pump(0.2)
 # П7 (audit 2.1.52): the pilot came back while the question was open: it goes by itself, nothing is taken.
-agent.set(pilotSilentS=0, canTakeOver=False); pump(0.4)
+agent.set(pilotState="", canTakeOver=False); pump(0.4)
 assert not find("takeOverPopup").property("opened") and ("takeOver",) not in agent.calls
-agent.set(pilotSilentS=12, canTakeOver=True); pump()
+agent.set(pilotState="мовчить 12 с", canTakeOver=True); pump()
 find("takeOverButton").clicked.emit(); pump(0.4)
 find("confirmTakeOver").clicked.emit(); pump(0.4)
 assert agent.calls[-1] == ("takeOver",) and not find("takeOverPopup").property("opened")
+
+# On the line but not steering (audit 2026-12-31, M2): said as such, never «мовчить».
+agent.set(pilotState="не керує 31 с", canTakeOver=True); pump()
+assert find("controlSilent").property("visible") and find("controlSilent").property("text") == "не керує 31 с"
+find("takeOverButton").clicked.emit(); pump(0.4)
+assert find("takeOverText").property("text") == "Станція «ПК А» (Іван) не керує 31 с. Забрати керування?"
+agent.set(pilotState="", canTakeOver=False); pump(0.4)
+assert not find("controlSilent").property("visible") and not find("takeOverPopup").property("opened")
 
 # The pilot: nothing over the video; an eye on the bar only while another station watches.
 agent.set(controlRole="pilot", stations=[], canTakeOver=False)

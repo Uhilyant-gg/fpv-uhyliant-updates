@@ -112,6 +112,7 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     HOME_OFF,
     ARM_UP_REASON,
     CONTROL_ARM_UP,
+    CONTROL_PREARM_HELD,
     CONTROL_CRSF_ONLY,
     CONTROL_FORMER_READER,
     CONTROL_SLOW_PORT,
@@ -208,9 +209,13 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     SEQ_MAX,
     OFFER_S,
     OFFER_RESEND_S,
+    PILOT_STATE_S,
     READER_ASK_S,
+    TAKEOVER_IDLE_S,
     TAKEOVER_S,
+    taken_by_time,
     ACCEPT_WAIT_S,
+    CLAIM_REPEAT_S,
     _PILOT_LINE,
     _READER_LINE,
     _OFFER_LINE,
@@ -444,6 +449,8 @@ class CameraAgent(QObject):
     arm_hold = None  # arm_block.ArmHold: set by the station («Заборона арму»)
     _reader = False  # (set per instance) another station of the group steers this camera
     _claim = None
+    _slots_seq = None  # (the key, the number) of the newest answer who steers was taken from (_read_answers)
+    _take_seq = None  # the number of the last «take» asked: of the old key's count, though answered with the new one
 
     def __init__(
         self,
@@ -516,7 +523,9 @@ class CameraAgent(QObject):
         self.reports = None  # station_reports.StationReports (set by the station): every change goes to «Звіти»
         self.pilot_name = None  # callable: the account's name, shown to the other stations beside the station's
         self._reader = False  # this station reads the agent's status only: another station is the pilot
-        self._claim = None  # {"kind", "until"}: accepted / taking over, the agent has not named this station yet
+        self._claim = (
+            None  # {"kind", "until", "seq", "at"}: accepted / taking over, the agent has not named this station yet
+        )
         self._offer = None  # {"id", "station", "pilot", "until"}: this pilot offers the drone to that station
         self._offer_cancel_until = 0.0  # a cancelled offer is repeated until this time while the agent still lists it
         self._offer_sent_at = 0.0
@@ -1022,7 +1031,7 @@ class CameraAgent(QObject):
         """Control thread: a frame went out that may arm the drone (its ARM switch up or not known, the yaw stick where
         ArduPilot arms). ``_risk_from``: since when without a break the KNOWN switch or stick has been there. The stick with
         the switch already up is a new try of its own: a switch the controller refused says nothing about it."""
-        up = arm_block.arm_on(sent, arm_block.main_entries(switches))
+        up = arm_block.may_arm(sent, switches)
         stick = arm_block.rudder_arms(sent, self._rudder_seen)
         if up is False and not stick:
             self._risk_from = 0.0
@@ -1623,6 +1632,7 @@ class CameraAgent(QObject):
             "rttMs": self._rtt_ms,
             "ctrlLossPct": control_loss(self._counts),
             "holdS": self.held_seconds() if self._running_fs == "hold" else None,
+            "mayTake": self.idleNote != "",
         }
 
     def reader_watch(self) -> dict:
@@ -1653,7 +1663,7 @@ class CameraAgent(QObject):
         telemetry = getattr(self._telemetry, "telemetry", None) or {}
         hold = self.arm_hold
         if self._enabled and hold is not None and hold.stuck:
-            return dict(CONTROL_ARM_HELD)
+            return dict(CONTROL_PREARM_HELD if hold.only_prearm else CONTROL_ARM_HELD)
         armed = telemetry.get("armed")
         if self._enabled and not self._arm_look:
             if self.takes is False:
@@ -1700,7 +1710,18 @@ class CameraAgent(QObject):
             then = f"дрон ще {held} с триматиме останні команди, а потім спрацює фейлсейв дрона"
         else:
             then = "за кілька секунд спрацює фейлсейв дрона"
-        return f"Дроном керує пульт через цю станцію. Після виходу команди припиняться одразу: {then}. Спершу посадіть дрон."
+        others = ""
+        if self.stations:
+            # «Вийти» leaves the station on the line, closing it does not. An agent before 2.1.54 knows only the silence:
+            # while this station is open nobody can take the drone.
+            when = f"Якщо закрити станцію, через {TAKEOVER_S:g} с"
+            if self._pilot_steer_age() is not None:
+                when = f"Через {TAKEOVER_IDLE_S:g} с (якщо закрити станцію, через {TAKEOVER_S:g} с)"
+            others = f" {when} дрон зможе забрати інша станція групи."
+        return (
+            "Дроном керує пульт через цю станцію. Після виходу команди припиняться одразу: "
+            f"{then}.{others} Спершу посадіть дрон."
+        )
 
     def _refuse(self, text):
         self._message = text
@@ -1828,6 +1849,10 @@ class CameraAgent(QObject):
             self._arm_map = (self._device, switches)
             self._arm_map_part = not whole
         return self._arm_map[1] if self._arm_map[0] == self._device else None
+
+    def named_switches(self):
+        """For the words of «Заборона арму»: the switches its hold goes by (None: this controller named none yet)."""
+        return self._switch_map()
 
     def _map_whole(self) -> bool:
         """This camera's controller named all its switches (a part of them says nothing about an ARM switch not seen)."""
@@ -2653,6 +2678,7 @@ class CameraAgent(QObject):
             self._sent_count = 0
             self._key = key
         self._zone_seq = seq
+        self._slots_seq = None  # the numbers begin anew: the first answer with this key is the newest
         self._start_lost = False
 
     def _finish(self, kind, result):
@@ -3103,6 +3129,7 @@ class CameraAgent(QObject):
         # The other paths first (a quicker one's answer comes before the one in use: never a later number that makes
         # the request in use «old» on the agent).
         self._probe_paths(video)
+        self._claim_repeat()  # before the request: its answer already says what came of it
         seq = self._next_seq()
         self._pings[seq] = (time.perf_counter(), self._sent_count, self._host)
         if self._reader:  # the agent takes only a reader's wish for the flight controller's data (it sees the flight)
@@ -3198,7 +3225,7 @@ class CameraAgent(QObject):
             taken = take is not None and parse_status(data, take["key"]) is not None
             if taken:
                 self._take_taken()
-            wire = self._wire()
+            wire = signed = self._wire()
             status = parse_status(data, wire)
             plain = status is None and wire != self._key
             if plain:
@@ -3212,6 +3239,7 @@ class CameraAgent(QObject):
                 if status is None:
                     continue
                 self._take_boot_agent(*probe, status)
+                signed = probe[0]
             asked = self._pings.pop(status["seq"], None)
             self._start_from(status, status["seq"], asked is not None)
             if asked is not None:
@@ -3224,6 +3252,15 @@ class CameraAgent(QObject):
                 if self._counts and status["frames"] < self._counts[-1][1]:
                     self._counts = []  # the agent started again: its count began from zero
                 self._counts = (self._counts + [(sent, status["frames"])])[-LOSS_WINDOW:]
+            # Two answers may change places on the way (audit 2026-12-31, K1): who steers is taken from the newest one only,
+            # else the drone just given away would be this station's again for a moment. The answer to a «hello» too, but
+            # its own number is never the measure: the agent does not keep it. Nor is the number of the «take» (asked several
+            # times, so answered several times): under the new key it is far ahead of all that follow, for hours or weeks.
+            newest, foreign = self._slots_seq, status["seq"] == self._take_seq
+            if newest is not None and newest[0] == signed and self._status and (foreign or status["seq"] < newest[1]):
+                status = {**status, "slots": self._status.get("slots")}
+            elif not plain and not foreign:
+                self._slots_seq = (signed, status["seq"])
             self._status = status
             self._status_at = time.monotonic()
             if self._quiet and self._quiet[0] == self._device:
@@ -3239,7 +3276,7 @@ class CameraAgent(QObject):
             elif take is not None and status["seq"] == take["seq"] and self._take is take:
                 self._take_failed("не взяв")
             self._note_pause(status.get("videoPause"))
-            self._role_from(status)
+            self._role_from(status, counted=not plain)
             self._match_look()
             if self._adopting_until and not self._reader and self._adopt_boot is not None:
                 record, self._adopt_boot = self._adopt_boot, None
@@ -3840,7 +3877,7 @@ class CameraAgent(QObject):
         """The agent takes the read-only questions from the pilot; a reader hears the answers. Once the pilot is silent
         nobody asks, and a Betaflight / INAV says nothing by itself: the arm state would be gone in 3 s, the channels in
         8 s, and «Забрати керування» (10 s) could never be allowed. An older agent drops a reader's questions."""
-        return not self._reader or self._pilot_silence() >= READER_ASK_S
+        return not self._reader or max(self._pilot_silence(), self._pilot_steer_age() or 0.0) >= READER_ASK_S
 
     def fc_ask(self, command) -> bool:
         """One MSP read question to the flight controller through the agent."""
@@ -4135,7 +4172,7 @@ class CameraAgent(QObject):
         self._live = False
         self._note_steering(False)
 
-    def _role_from(self, status):
+    def _role_from(self, status, counted=True):
         """Each status answer names the pilot: this station becomes it, or stops being it, only as the agent says."""
         slots = status.get("slots") or {}
         pilot = slots.get("pilot")
@@ -4149,15 +4186,27 @@ class CameraAgent(QObject):
             self._become_reader(pilot)
         elif before is not None and before != pilot["id"] and not mine:
             self._note_change(f"Дрон передано: тепер керує {self._label(pilot)}", "between", pilot)
-        if self._claim and not mine and time.monotonic() > self._claim["until"]:
+        # Told only by an answer to something sent after the last claim: the agent takes no smaller number any more, so a
+        # claim still on its way can never make this station the pilot after it said «не вдалося» (audit 2026-12-31, K3).
+        # `counted`: not the answer to a «hello», whose number the agent does not keep.
+        claim = self._claim
+        if claim and counted and not mine and time.monotonic() > claim["until"] and status["seq"] > claim["seq"]:
             kind = self._claim["kind"]
             self._claim = None
             self._stop_claim()
             self._message = (
                 "Передача не вдалася: станція-пілот уже забрала пропозицію."
                 if kind == ACCEPT_KIND
-                else f"Забрати керування не вдалося: {self._label(pilot)} знову на зв’язку."
+                else f"Забрати керування не вдалося: {self._why_kept(pilot, slots.get('steerMs'))}"
             )
+
+    def _why_kept(self, pilot, steer) -> str:
+        """Why «Забрати» did not work: the pilot steers again, its station is back on the line (without channels it has
+        TAKEOVER_IDLE_S), or neither: the request itself was lost."""
+        if taken_by_time((pilot.get("silentMs") or 0) / 1000, None if steer is None else steer / 1000):
+            return "запит не дійшов до камери. Спробуйте ще раз."
+        steers = steer is not None and steer < TAKEOVER_S * 1000
+        return f"{self._label(pilot)} " + ("знову керує." if steers else "знову на зв’язку.")
 
     def _become_pilot(self):
         kind = (self._claim or {}).get("kind", TAKE_KIND)
@@ -4278,7 +4327,9 @@ class CameraAgent(QObject):
         if offer is None or self._reader:
             return
         if time.monotonic() > offer["until"]:
-            self._offer = None
+            # The agent counts its 15 s from the offer's arrival: taken back there too, else the other station could still
+            # accept what this one calls over (audit 2026-12-31, K2).
+            self._offer_take_back()
             self._message = f"Станція «{offer['station']}» не прийняла дрон: керування лишилось у вас."
             self.changed.emit()
 
@@ -4286,6 +4337,24 @@ class CameraAgent(QObject):
         if not self._reader or not self._status:
             return 0.0
         return (self._pilot().get("silentMs") or 0) / 1000 + (time.monotonic() - self._status_at)
+
+    def _pilot_steer_age(self) -> float | None:
+        """How long ago the pilot's last channels reached the drone; None: the agent does not say (before 2.1.54, or this
+        pilot has never steered through it: it may fly with a radio of its own)."""
+        steer = (self._status.get("slots") or {}).get("steerMs") if self._status else None
+        return None if steer is None else steer / 1000 + (time.monotonic() - self._status_at)
+
+    def _pilot_idle(self) -> float | None:
+        """How long the pilot has not steered (audit 2026-12-31, M2); None: that does not count here. A drone with its own
+        radio receiver, or a camera with no flight controller, is not steered through the camera at all: there only the
+        station's whole silence counts, as before."""
+        if self._fc_conf is None or own_receiver(getattr(self._telemetry, "telemetry", None)):
+            return None
+        return self._pilot_steer_age()
+
+    def _may_be_taken(self) -> bool:
+        """Another station may take the drone now: the agent's own rule (pilot_left), on the figures it said."""
+        return taken_by_time(self._pilot_silence(), self._pilot_idle())
 
     def _arm_unsettled(self, telemetry) -> bool:
         """The read-back's ARM switch and the arm state disagree and no arm state came after that was first seen: the
@@ -4345,6 +4414,10 @@ class CameraAgent(QObject):
         hint = ""
         if self._reader and not self._claim and (self.offerFrom or self.canTakeOver):
             hint = self._ready_to_steer(ACCEPT_KIND if self.offerFrom else TAKE_KIND)
+        elif self._claim:
+            # Watched on while the claim waits: begun anew with every answer it would never settle, and a lost «Забрати»
+            # would not be sent again on a drone in its failsafe (its ARM reads low while the motors run).
+            self._arm_unsettled(getattr(self._telemetry, "telemetry", None) or {})
         else:
             self._arm_apart_at = None  # the next offer looks anew
         if hint != self._match_hint:
@@ -4365,19 +4438,37 @@ class CameraAgent(QObject):
             return False
         # The channels go out first (the agent drops a reader's), so the agent takes them from the very next frame: no
         # gap the flight controller would see.
-        self._claim = {"kind": kind, "until": time.monotonic() + ACCEPT_WAIT_S}
+        self._claim = {"kind": kind, "until": time.monotonic() + ACCEPT_WAIT_S, "seq": 0, "at": 0.0}
         if (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is None:
             # «disarmed» of before says nothing: the station that flew it may have armed it since.
             self._arm_word = ("", None, 0.0)
         self._control_on(live=True)
         self._send_frame()
+        self._claim_send()
+        self._ask_status()
+        return True
+
+    def _claim_send(self):
+        self._claim["seq"], self._claim["at"] = self._next_seq(), time.monotonic()
         try:
-            claim = build_claim(self._next_seq(), kind, self._wire(), self.hold_ms())
+            claim = build_claim(self._claim["seq"], self._claim["kind"], self._wire(), self.hold_ms())
             self._sock.sendto(claim, (self._host, UDP_PORT))
         except OSError:
             pass
-        self._ask_status()
-        return True
+
+    def _claim_repeat(self):
+        """«Прийняти» / «Забрати» is ONE UDP packet (audit 2026-12-31, K3): sent again with the next status requests, only
+        while it may still be waited for, the agent's last answer still allows it and the radio still matches."""
+        claim, now = self._claim, time.monotonic()
+        if claim is None or not self._reader or now > claim["until"] or now - claim["at"] < CLAIM_REPEAT_S:
+            return
+        if claim["kind"] == ACCEPT_KIND:
+            offer = (self._status.get("slots") or {}).get("offer")
+            allowed = bool(offer) and offer["to"] == self._me()
+        else:
+            allowed = self._may_be_taken()
+        if allowed and not self._ready_to_steer(claim["kind"]):
+            self._claim_send()
 
     @Property(str, notify=changed)
     def controlRole(self):
@@ -4441,11 +4532,31 @@ class CameraAgent(QObject):
     def pilotSilentS(self):
         return int(self._pilot_silence())
 
+    @Property(str, notify=changed)
+    def pilotState(self):
+        """For a reader: «мовчить 12 с» (nothing comes from the pilot's station) or «не керує 31 с» (on the line, no
+        channels); "" = it steers. Once the drone may be taken: the one of the two that allows it."""
+        if not self._reader:
+            return ""
+        silent, idle = self._pilot_silence(), self._pilot_idle() or 0.0
+        if silent >= PILOT_STATE_S and (silent >= TAKEOVER_S or idle < TAKEOVER_IDLE_S):
+            return f"мовчить {int(silent)} с"
+        return f"не керує {int(idle)} с" if idle >= PILOT_STATE_S else ""
+
     @Property(bool, notify=changed)
     def canTakeOver(self):
-        """The pilot station has said nothing for TAKEOVER_S (the agent's own count): this one may take the drone."""
+        """The pilot's station is silent for TAKEOVER_S, or on the line without steering for TAKEOVER_IDLE_S (the agent's
+        own counts): this station may take the drone."""
         fresh = self._status and time.monotonic() - self._status_at <= ANSWER_MAX_AGE
-        return bool(self._reader and fresh and not self._claim and self.pilotSilentS >= TAKEOVER_S)
+        return bool(self._reader and fresh and not self._claim and self._may_be_taken())
+
+    @Property(str, notify=changed)
+    def idleNote(self):
+        """The pilot's own side of it: nothing of this station's reaches the drone and another station may take it."""
+        fresh = self._status and time.monotonic() - self._status_at <= ANSWER_MAX_AGE
+        if self._reader or not self._session or not fresh or not self.stations or not self._may_be_taken():
+            return ""
+        return "Ви не керуєте дроном: інша станція може його забрати"
 
     @Slot(str)
     def offerTo(self, station_id):
@@ -4469,6 +4580,10 @@ class CameraAgent(QObject):
     def cancelOffer(self):
         if self._offer is None or self._sock is None:
             return
+        self._offer_take_back()
+        self.changed.emit()
+
+    def _offer_take_back(self):
         self._offer = None
         self._offer_cancel_until = time.monotonic() + OFFER_RESEND_S
         self._offer_sent_at = time.monotonic()
@@ -4476,7 +4591,6 @@ class CameraAgent(QObject):
             self._sock.sendto(build_offer(self._next_seq(), "", self._wire()), (self._host, UDP_PORT))
         except OSError:
             pass
-        self.changed.emit()
 
     @Slot()
     def acceptOffer(self):
@@ -4725,6 +4839,7 @@ class CameraAgent(QObject):
         except ValueError:
             return False
         self._take_asked = nonce
+        self._take_seq = seq
         self._take = {
             "packet": packet,
             "seq": seq,

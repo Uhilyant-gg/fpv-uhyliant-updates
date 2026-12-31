@@ -59,7 +59,9 @@ Item {
  readonly property bool armByRestart: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "restart"
  readonly property var readiness: typeof armBlock !== "undefined" && armBlock !== null && !check.setup ? (armBlock.checklist || []) : []
  readonly property string trendWarning: trends !== null ? (trends.warning || "") : ""
- readonly property bool armHeld: agentKnown && cameraAgent.enabled === true
+ // During a ban: the station may not know the ARM switch (arm_block.hold_note), then it never says that it holds it.
+ readonly property string holdNote: typeof armBlock !== "undefined" && armBlock !== null ? (armBlock.holdNote || "") : ""
+ readonly property bool armHeld: agentKnown && cameraAgent.enabled === true && holdNote === ""
  // «Перезавантажити камеру» (owner 2026-12-16: in the air too). In the air = as «Вийти» and Starlink ask it: armed,
  // or the flight controller was seen and its data are gone.
  readonly property bool guardKnown: typeof cameraGuard !== "undefined" && cameraGuard !== null
@@ -97,7 +99,7 @@ Item {
    var act = check.armAction(root.armReason)
    return {level: "problem", text: "Летіти не можна · " + root.armReason,
            hint: (act ? cap(act) + ". " : "") + (root.armHeld ? "Станція тримає тумблер ARM вимкненим, поки проблема не зникне."
-                 : "Керування йде не через станцію: вона не може заборонити ARM — не вмикайте ARM.")}
+                 : root.steering ? root.holdNote : "Керування йде не через станцію: вона не може заборонити ARM — не вмикайте ARM.")}
   }
   // A warning in red that stops nothing (fc_failsafe, owner 2026-12-24): never «Летіти не можна».
   if (check.level === "problem" && check.controlOff.mayFly === true && check.first("bad").brief === check.controlOff.brief)

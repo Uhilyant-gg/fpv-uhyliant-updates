@@ -52,6 +52,8 @@ def check(why, expected):
 # --- Betaflight / INAV --------------------------------------------------------------------------------------------------
 ARM, LINK = (0, 0, 32, 48), (0, 0, 0, 0)  # ARM on channel 5; ARM linked to another mode = an empty range
 ANGLE, BEEPER = (1, 1, 32, 48), (13, 2, 32, 48)  # channels 6 and 7
+WIDE, TOP = (0, 0, 20, 48), (1, 0, 36, 48)  # channel 5: ARM from 1400, ANGLE from 1800 on the same switch
+PRE_TOP = (36, 0, 20, 48)  # PREARM in the place of that ARM
 OWN = [1500] * 4  # what a Betaflight reads back with no pilot's radio
 NO_ANSWER, REFUSED = "no answer", "refused"
 
@@ -98,6 +100,18 @@ MSP_ROWS = [
     ("air, named, mode apart", [ARM, ANGLE], True, [UP, UP, 1500, 1500], [UP, LOW, LOW, LOW], "канал 6"),
     ("air, failsafe reads ARM low", [ARM, ANGLE], True, [LOW, UP, 1500, 1500], [LOW, UP, LOW, LOW], "увімкніть"),
     ("air, failsafe, ARM up", [ARM, ANGLE], True, [LOW, UP, 1500, 1500], [UP, UP, LOW, LOW], ""),
+    ("air, a mode on the ARM switch", [WIDE, TOP], True, [UP, *OWN[1:]], [1500, *OWN[1:]], "канал 5"),
+    ("air, a mode on the ARM switch, as the drone", [WIDE, TOP], True, [UP, *OWN[1:]], [UP, *OWN[1:]], ""),
+    ("air, the same, failsafe reads ARM low", [WIDE, TOP], True, [LOW, *OWN[1:]], [UP, *OWN[1:]], ""),
+    ("ground, a mode on the ARM switch", [WIDE, TOP], False, [UP, *OWN[1:]], [LOW, *OWN[1:]], ""),
+    (
+        "air, a mode on the PREARM switch",
+        [PRE_TOP, TOP, (0, 1, 32, 48)],
+        True,
+        [UP, UP, 0, 0],
+        [1500, UP, 0, 0],
+        "канал 5",
+    ),
     ("air, linked to BEEPER", [LINK, BEEPER], True, [1500, 1500, UP, 1500], [1500, 1500, LOW, 1500], "канал 7"),
     ("air, linked, as the drone", [LINK, BEEPER], True, [1500, 1500, UP, 1500], [1500, 1500, UP, 1500], ""),
     ("air, list refused", REFUSED, True, [UP, LOW, LOW, LOW], [LOW, LOW, LOW, LOW], "канал 5"),
