@@ -542,9 +542,18 @@ assert.equal((await post("/v1/account/reset", { email: "d@example.com", code: "A
 assert.equal((await mineIn(t5.id, a)).length, 2);
 const back = await post("/v1/account/reset", { email: "d@example.com", code: mailCode, ...word(7), keep: node(23) });
 assert.equal(back.status, 200);
-assert.deepEqual(back.groups.map((x) => x.id), [t5.id]);
+assert.deepEqual(back.groups.map((x) => x.id), [t5.id, second.id], "the second one's server has not done the first time yet");
 assert.deepEqual(await mineIn(t5.id, a), [node(23)]);
-// Nothing to take off: no groups named. A station of the API before does not name its place: nobody is taken off.
+// Nothing to take off, but the groups' servers have not done the earlier ones yet (that answer may have been lost, or the
+// request stopped half-way): the groups are named again, nothing in them changes.
+const genNow = (await group(t5.id, a)).passwordGen;
+const repeat = await post("/v1/account/password", { ...word(8), current: word(7).authKey, keep: node(23) }, back.session);
+assert.deepEqual(repeat.groups.map((x) => [x.id, x.gen, x.mine, x.here]), [[t5.id, genNow, false, false], [second.id, 2, true, true]]);
+assert.equal((await group(t5.id, a)).passwordGen, genNow);
+await post(`/v1/group/${t5.id}/hub`, { node: node(1), key: key(1), endpoints: ["1.2.3.5:51847"], applied: genNow }, a);
+await post(`/v1/group/${second.id}/hub`, { node: node(23), key: key(23), endpoints: ["1.2.3.4:51847"], applied: 2 }, repeat.session);
+back.session = (await post("/v1/account/password", { ...word(7), current: word(8).authKey }, repeat.session)).session;
+// The servers did it: no groups named. A station of the API before does not name its place: nobody is taken off.
 assert.deepEqual((await post("/v1/account/password", { ...word(9), current: word(7).authKey, keep: node(23) }, back.session)).groups, []);
 
 // --- what a direct tunnel needs ---------------------------------------------------------------------------------
@@ -831,7 +840,12 @@ assert.deepEqual([(await group(t9.id, h)).hub.ssh, (await group(t9.id, h)).hub.m
 const room9 = env.GROUPS.get(env.GROUPS.idFromName("g:" + t9.id));
 const told9 = await room9.dropOthers(idOf(h), node(57));
 assert.deepEqual([told9.mine, told9.here], [true, false]);
+const behind9 = await room9.dropOthers(idOf(h), node(51));
+assert.deepEqual([behind9.mine, behind9.here], [true, true], "only that it has not taken the last one off yet");
+const raw9 = await room9.ctx.storage.get("g");
+await room9.ctx.storage.put("g", { ...raw9, hub: { ...raw9.hub, applied: raw9.passwordGen } });
 assert.equal(await room9.dropOthers(idOf(h), node(51)), null);
+await room9.ctx.storage.put("g", raw9);
 // The account's key belongs to the account, not to a PC: the member's only PC is gone (taken out), and his camera
 // still wants his account's key, so signing in on a new PC opens it
 const k = await account("k@example.com", 2);

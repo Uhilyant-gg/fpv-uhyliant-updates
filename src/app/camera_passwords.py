@@ -367,11 +367,20 @@ class CameraPasswords(QObject):
         no camera is locked out. Blocking in a group (its server makes the group cameras' ones)."""
         if not self.available:
             return False
-        ok = True
-        for device_id in self._ids(archived=True):
-            ok = self._rotate_local(device_id) and ok
-        if self.group_rotate is not None and self._group_network():
-            ok = bool(self.group_rotate("")) and ok
+        ok = not self.rotate_own()[1]
+        return self.rotate_group() and ok
+
+    def rotate_own(self, only=None) -> tuple:
+        """This PC's part of ``rotate_all``, of these cameras only when ``only`` is given: (the cameras asked for, those
+        whose new password the key store did not take)."""
+        asked = [x for x in self._ids(archived=True) if only is None or x in only]
+        refused = [x for x in asked if not (self.available and self._rotate_local(x))]
+        self.changed.emit()
+        return asked, refused
+
+    def rotate_group(self) -> bool:
+        """The group's part of ``rotate_all``: its server makes the group cameras' ones. Blocking."""
+        ok = self.group_rotate is None or not self._group_network() or bool(self.group_rotate(""))
         self.changed.emit()
         return ok
 

@@ -378,7 +378,7 @@ def build(rt):
         DATA / 'cloud-pc.json',
         idle=station_idle,
     )
-    cloud.on_logout_others = key_rotation.start
+    cloud.on_logout_others, cloud.sign_out = key_rotation.start, key_rotation
     cloud.this_station = group.this_node
     d.changed.connect(cloud.soon)
     camera_passwords.changed.connect(cloud.soon)
@@ -409,7 +409,7 @@ def build(rt):
     camera_add.belongs = rt.camera_home.place
     cloud.changed.connect(group._cloud_follow)  # signed in later (or again): the group follows at once
     cloud.signedIn.connect(group.cloud.signed_in)
-    key_rotation.follow(group.cloud.settled, lambda: account.inFlight, lambda: account.personId)
+    key_rotation.follow(group.cloud.settled, lambda: account.inFlight, lambda: account.personId, group.cloud.unfinished)
 
     def file_invite(code):
         # The invitation code typed at the first start: once the account is in the cloud, the join request goes out by
