@@ -369,8 +369,8 @@ class SweepTests(unittest.TestCase):
                 tel = {"connected": True, "armed": None, "freshness": {}, "current": 12.0}
                 est.feed(tel | {"batteryRemaining": round(percent), "consumedMah": int(t * 12 / 3.6)}, float(t))
                 r = est.estimate(float(t), 0, 0)
-                if t > 608 and r["available"]:  # until the percent's first step in the air nothing tells the take-off
-                    self.assertLessEqual(r["seconds"], 1.5 * percent / rate, (stand, rate, t))
+                self.assertFalse(r["available"], (stand, rate, t, r["text"]))  # its mAh and percent never agree
+            self.assertIn("рахується з напруги", r["hint"], "and the pilot is told why")
 
     def test_the_second_take_off_on_the_battery_is_not_falsely_red(self):
         est, t, charge, seen = TimeLeftEstimator(), 0, 100.0, []

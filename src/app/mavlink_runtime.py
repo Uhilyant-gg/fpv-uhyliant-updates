@@ -20,6 +20,7 @@ from fc_switches import (  # noqa: E402
     is_switch_param,
 )
 from fc_advice import QUIET_ADVICE, QUIET_AFTER_S  # noqa: E402
+from flight_alerts import battery_cell_volts  # noqa: E402
 from ground_height import GroundHeight  # noqa: E402
 
 # This PC only (audit 2026-12-15, B11): the station's own bridge (fc_link) sends the drone's MAVLink to 127.0.0.1:14550;
@@ -133,6 +134,9 @@ RC_STALE_S = 8.0  # as msp_runtime gives its channels
 BATTERY_FIGURES = (("current", "current_battery", 100.0), ("batteryRemaining", "battery_remaining", 1.0))
 
 
+BATTERY_SLOW_S = 30.0  # a battery told seldom (a slow link) is silent after 2.5 of its own intervals, this at most
+
+
 class MavlinkWorker(QThread):
     telemetry = Signal(object)
     failed = Signal(str)
@@ -152,7 +156,7 @@ class MavlinkWorker(QThread):
         self._since_armed = SinceArmed()  # where the channels stood since the motors were off
         self._battery_says = {}  # BATTERY_FIGURES its message gives, and when last: SYS_STATUS's are not used then
         self._battery_id = None  # the lowest battery number heard: the others' figures are not mixed into it
-        self._battery_id_at = 0.0
+        self._battery_heard = {}  # number -> (when last, seconds between its last two messages)
         self._other_batteries = {}  # the others, for the alarm only: number (None: SYS_STATUS) -> (when, its values)
         self._rc_at = None  # when RC_CHANNELS last came: not in GROUP_FIELDS, the channels never go stale by themselves
         self._home = None
@@ -175,10 +179,11 @@ class MavlinkWorker(QThread):
         """A second battery's message (their mAh and percent would take turns in one field): the lowest number counts, 0 on
         nearly every drone, and another one only where no lower is ever sent."""
         number, now = int(getattr(msg, "id", 0) or 0), time.monotonic()
-        silent = now - self._battery_id_at >= STALE_AFTER["battery"]
-        if self._battery_id is not None and number > self._battery_id and not silent:
-            # MAV_BATTERY_FUNCTION_AVIONICS, _PAYLOAD: not what it flies on
-            if int(getattr(msg, "battery_function", 0) or 0) not in (3, 4):
+        before = self._battery_heard.get(number)
+        self._battery_heard[number] = (now, now - before[0] if before else 0.0)
+        if self._battery_id is not None and number > self._battery_id and not self._battery_silent(self._battery_id):
+            # MAV_BATTERY_FUNCTION_PAYLOAD: the drone lives without it. The avionics' one it does not.
+            if int(getattr(msg, "battery_function", 0) or 0) != 4:
                 cells = [v / 1000.0 for v in getattr(msg, "voltages", None) or [] if 0 < v < 65535]
                 values = {
                     "batteryVoltage": sum(cells) or None,
@@ -188,13 +193,18 @@ class MavlinkWorker(QThread):
                     values["cellCount"] = len(cells)
                 self._other_batteries[number] = (now, values)
             return True
-        self._battery_id, self._battery_id_at = number, now
+        self._battery_id = number
         self._other_batteries.pop(number, None)
         return False
 
+    def _battery_silent(self, number, since=None) -> bool:
+        at, every = self._battery_heard.get(number, (-1e9, 0.0))
+        quiet = time.monotonic() - (at if since is None else since)
+        return quiet >= max(STALE_AFTER["battery"], min(2.5 * every, BATTERY_SLOW_S))
+
     def _battery_told(self, field) -> bool:
         """BATTERY_STATUS gives this figure and has not fallen silent."""
-        return time.monotonic() - self._battery_says.get(field, -1e9) < STALE_AFTER["battery"]
+        return not self._battery_silent(self._battery_id, self._battery_says.get(field, -1e9))
 
     def forget_controller(self):
         """Another drone's data come from now on: who the last controller was and its settings go."""
@@ -204,6 +214,7 @@ class MavlinkWorker(QThread):
         self._rc_at = None
         self._battery_id = None
         self._battery_says = {}
+        self._battery_heard = {}
         self._other_batteries = {}
         self._since_armed = SinceArmed()
         self._field_seen.pop("armed", None)  # the last drone's «disarmed» says nothing of this one
@@ -285,7 +296,9 @@ class MavlinkWorker(QThread):
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")
         out["rcChannelsAt"] = self._rc_at
-        fresh = [values for at, values in self._other_batteries.values() if now - at < STALE_AFTER["battery"]]
+        fresh = [dict(b) for number, (at, b) in self._other_batteries.items() if not self._battery_silent(number, at)]
+        for battery in fresh:
+            battery["cellVoltage"] = battery_cell_volts(battery, out.get("cellCount"))
         out["otherBatteries"] = fresh or None
         # ArduPilot only ever counts its percent from the mAh; PX4 always mixes the voltage in, corrected by the current.
         # The others do not say (flight_time_left looks for itself).
@@ -425,9 +438,9 @@ class MavlinkWorker(QThread):
                 "battery",
                 batteryVoltage=_num(msg.voltage_battery, 1000.0, 65535),
                 **{
-                    field: _num(getattr(msg, name), scale, -1)
+                    # While BATTERY_STATUS tells it, its figure stays: here it may be another battery's (PX4: the emptiest).
+                    field: self._data.get(field) if self._battery_told(field) else _num(getattr(msg, name), scale, -1)
                     for field, name, scale in BATTERY_FIGURES
-                    if not self._battery_told(field)  # it may be another battery's here (PX4: the emptiest)
                 },
                 controllerLoad=_num(getattr(msg, "load", None), 10.0, 65535),
                 communicationErrors=int(getattr(msg, "errors_comm", 0)),

@@ -247,19 +247,29 @@ def _volts(value: float) -> str:
     return f"{value:.1f} В".replace(".", ",")
 
 
+def battery_cell_volts(battery: Mapping, cells) -> float | None:
+    """Volts a cell of a battery that is not the first one. ``cells``: the first one's, when its own are not told; a figure
+    no flying pack has means that it is another pack (a 3S beside a 6S) or nothing at all (an unused monitor)."""
+    volts, own, cells = _number(battery.get("batteryVoltage")), _number(battery.get("cellCount")), _number(cells)
+    if volts is None or volts <= 0 or not (own or cells or 0) > 0:
+        return None
+    cell = volts / (own or cells)
+    return cell if own or cell >= EMPTY_CELL_V else None
+
+
 def _battery_alert(telemetry, limits, session) -> list[dict[str, str]]:
     """The emptiest battery's: a drone may fly on two."""
     found = [_one_battery_alert(telemetry, limits, session)]
     for other in telemetry.get("otherBatteries") or ():
-        found.append(
-            _one_battery_alert({**telemetry, "batteryVoltage": None, **other, "freshness": {}}, limits, session)
-        )
+        battery = {**telemetry, "batteryVoltage": None, **other, "freshness": {}}
+        found.append(_one_battery_alert(battery, limits, session, None if other.get("cellCount") else EMPTY_CELL_V))
     found = [f for f in found if f]
     return [min(found, key=lambda f: f[0])[1]] if found else []
 
 
-def _one_battery_alert(telemetry, limits, session):
-    """((rule, how low), alert) or None."""
+def _one_battery_alert(telemetry, limits, session, cell_least=None):
+    """((rule, how low), alert) or None. ``cell_least``: its cells are not its own count, fewer volts a cell mean that they
+    are not its (battery_cell_volts)."""
     voltage = _fresh(telemetry, "batteryVoltage")
     left = _fresh(telemetry, "batteryRemaining")
     # 0 is what a controller with no capacity set sends: not «empty».
@@ -277,13 +287,15 @@ def _one_battery_alert(telemetry, limits, session):
     if not 0 < cells <= MAX_CELLS:
         pack = _number(telemetry.get("fcLowVolt"))
         if pack is not None and pack > 0:  # the controller's own threshold for the whole pack: no cells needed
-            if voltage >= pack:
+            if voltage >= pack or (cell_least and voltage / pack * limits["cellVoltageMin"] < cell_least):
                 return None
             text = f"Низька напруга: {_volts(voltage)} (поріг польотника {_volts(pack)})"
             return (1, voltage / pack), {"code": "cell-voltage-low", "level": level, "text": text}
         cells = int(_number(session.get("cellsGuess")) or 0)
         guessed = f" ({cells}S за напругою)"
     if not 0 < cells <= MAX_CELLS or voltage / cells >= limits["cellVoltageMin"]:
+        return None
+    if cell_least and voltage / cells < cell_least:
         return None
     text = f"Низька напруга: {voltage / cells:.2f}".replace(".", ",") + f" В на банку{guessed}"
     return (1, voltage / cells), {"code": "cell-voltage-low", "level": level, "text": text}

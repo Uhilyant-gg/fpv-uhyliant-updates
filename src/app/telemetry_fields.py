@@ -25,8 +25,8 @@ NORMALIZED_FIELDS = (
     "consumedMah",
     # The percent is counted from the mAh (True), made from the voltage (False), not known (None): flight_time_left.
     "percentCounted",
-    # MAVLink: [{batteryVoltage, batteryRemaining, cellCount}] of the batteries whose figures are not the ones above. Only
-    # for the low-battery alarm.
+    # MAVLink: [{batteryVoltage, batteryRemaining, cellCount, cellVoltage}] of the batteries whose figures are not the ones
+    # above. Only for the low-battery warnings.
     "otherBatteries",
     "cellCount",
     "cellVoltage",
