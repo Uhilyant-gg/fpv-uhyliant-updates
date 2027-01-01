@@ -30,6 +30,16 @@ for args, first, want in (
 ):
     got = power(*args, **first)
     assert got[0] == want[0] and (want[0] == 'ok' or got[1] == want[1]), (args, first, got)
+# A second battery that tells only its total voltage, sinking, through the real runtime.
+from test_mavlink_runtime import Tests as Drone
+told = []
+for cell, want in ((3.8, 'ok'), (3.3, 'bad'), (2.9, 'bad')):
+    told += Drone.pair(6 * cell)
+    check.setProperty('telemetry', Drone().battery_drone(told))
+    app.processEvents()
+    line = check.property('power')
+    line = line.toVariant() if hasattr(line, 'toVariant') else line
+    assert line['level'] == want and (want == 'ok' or f'{cell:.2f}'.replace('.', ',') in line['brief']), (cell, line)
 print('ok')
 """
 

@@ -238,11 +238,20 @@ class Tests(unittest.TestCase):
         worker._handle(system(40))
         self.assertEqual(worker._data['batteryRemaining'], 40, 'a drone that sends only this one')
 
-    def battery_drone(self, messages):
-        """One sample a second of ("sys" or a battery's number, percent, volts a cell[, function[, cells]]); the last snapshot."""
+    def battery_drone(self, messages, ground=0):
+        """One sample a second of ("sys" or a battery's number, percent, volts a cell[, function[, cells]]); the last snapshot.
+        (None, seconds) = nothing comes so long, ("new",) = another connection. The first ``ground`` messages: motors off."""
         worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
         worker._account = lambda *_: True
-        for at, (who, percent, cell, *function) in enumerate(messages, 1000):
+        at = 1000
+        for turn, message in enumerate(messages):
+            if message[0] == 'new':
+                worker.forget_controller()
+                continue
+            at += message[1] if message[0] is None else 1
+            if message[0] is None:
+                continue
+            who, percent, cell, *function = message
             common = {'battery_remaining': percent, 'current_battery': 1000}
             if who == 'sys':
                 msg = SimpleNamespace(get_type=lambda: 'SYS_STATUS', voltage_battery=int(cell * 4000), **common)
@@ -257,14 +266,14 @@ class Tests(unittest.TestCase):
                 )
             with patch('mavlink_runtime.time.monotonic', return_value=float(at)):
                 worker._last_heartbeat = float(at)
+                worker._data['armed'] = turn >= ground
                 worker._handle(msg)
-                worker._data['armed'] = True
                 worker._field_seen['armed'] = worker._seen['heartbeat'] = float(at)
                 snapshot = worker._snapshot()
         return snapshot
 
-    def battery_alarm(self, messages):
-        alerts = evaluate_alerts(self.battery_drone(messages), {'cellVoltageMin': 3.5})
+    def battery_alarm(self, messages, ground=0):
+        alerts = evaluate_alerts(self.battery_drone(messages, ground), {'cellVoltageMin': 3.5})
         return [a['text'] for a in alerts if a['code'] == 'cell-voltage-low']
 
     def test_the_alarm_hears_the_weaker_of_two_batteries(self):
@@ -310,6 +319,44 @@ class Tests(unittest.TestCase):
             self.assertEqual(
                 [a['text'] for a in alerts if a['code'] == 'cell-voltage-low'], text, "the pack's threshold"
             )
+
+    @staticmethod
+    def pair(volts, cells=6):
+        """The first battery healthy; the second tells only its total voltage."""
+        return [(0, 90, 3.9, 0, cells), (1, 40, volts, 0, 1)] * 3
+
+    def test_a_battery_with_only_its_total_voltage_alarms_to_the_end(self):
+        """Third review of PR 1091: silent again as soon as it sank under 3.0 V a cell."""
+        told, pack = [], []
+        for cell in (3.8, 3.3, 2.9, 2.6, 0.1):  # the last one: its wire came off in flight
+            told += self.pair(6 * cell)
+            pack += [(0, 90, 24.0, 0, 1), (1, 40, 6 * cell, 0, 1)] * 3
+            words = f'{cell:.2f}'.replace('.', ',')
+            low, drone = cell < 3.5, self.battery_drone(told)
+            self.assertEqual(self.battery_alarm(told), [f'Низька напруга: {words} В на банку'] * low, cell)
+            self.assertEqual([p['short'] for p in problems({}, drone, {})], [f'Батарея: {words} В/банку'] * low)
+            self.assertEqual([round(b['cellVoltage'] or 0, 2) for b in drone['otherBatteries']], [cell])
+            alerts = evaluate_alerts(self.battery_drone(pack) | {'fcLowVolt': 21.0}, {'cellVoltageMin': 3.5})
+            self.assertEqual(len([a for a in alerts if a['code'] == 'cell-voltage-low']), low, ('the pack', cell))
+        # A link lost in flight does not start the memory anew.
+        self.assertEqual(
+            self.battery_alarm(self.pair(22.8) + [(None, 60)] + self.pair(17.4)), ['Низька напруга: 2,90 В на банку']
+        )
+
+    def test_another_battery_or_connection_starts_the_memory_of_its_voltage_anew(self):
+        six, three = self.pair(22.8), self.pair(12.3)
+        for between in ([('new',)], [(1, 0, 0.3, 0, 1)], [(None, 20)], []):
+            told = six + between + three
+            self.assertEqual(self.battery_alarm(told, ground=len(told) - 1), [], between)
+            self.assertEqual(problems({}, self.battery_drone(told, ground=len(told) - 1), {}), [], between)
+
+    def test_the_payloads_battery_is_never_the_main_one_beside_another(self):
+        payload, flight = (0, 20, 3.6, 4), (1, 70, 3.9)
+        for told in ([payload, flight] * 3, [flight, payload] * 3):
+            self.assertEqual(self.battery_drone(told)['batteryRemaining'], 70)
+        silent = [(0, 70, 3.9), (1, 20, 3.6, 4)] * 3 + [(1, 20, 3.6, 4)] * 8
+        self.assertIsNone(self.battery_drone(silent)['batteryRemaining'], 'the flight battery fell silent')
+        self.assertEqual(self.battery_drone([payload] * 3)['batteryRemaining'], 20, 'the only one there is')
 
     def test_batteries_told_seconds_apart_do_not_take_turns(self):
         """A slow link: each battery every 6 or 12 s, SYS_STATUS every second (PX4's is of the emptiest battery)."""

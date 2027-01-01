@@ -157,6 +157,8 @@ class MavlinkWorker(QThread):
         self._battery_says = {}  # BATTERY_FIGURES its message gives, and when last: SYS_STATUS's are not used then
         self._battery_id = None  # the lowest battery number heard: the others' figures are not mixed into it
         self._battery_heard = {}  # number -> (when last, seconds between its last two messages)
+        self._battery_volts = {}  # number -> (the last, the most it showed): whose cells it may have (battery_cell_volts)
+        self._battery_payload = False  # the main one is the payload's: only until another is heard
         self._other_batteries = {}  # the others, for the alarm only: number (None: SYS_STATUS) -> (when, its values)
         self._rc_at = None  # when RC_CHANNELS last came: not in GROUP_FIELDS, the channels never go stale by themselves
         self._home = None
@@ -179,23 +181,37 @@ class MavlinkWorker(QThread):
         """A second battery's message (their mAh and percent would take turns in one field): the lowest number counts, 0 on
         nearly every drone, and another one only where no lower is ever sent."""
         number, now = int(getattr(msg, "id", 0) or 0), time.monotonic()
+        cells = [v / 1000.0 for v in getattr(msg, "voltages", None) or [] if 0 < v < 65535]
+        self._keep_most_volts(number, sum(cells))
         before = self._battery_heard.get(number)
         self._battery_heard[number] = (now, now - before[0] if before else 0.0)
-        if self._battery_id is not None and number > self._battery_id and not self._battery_silent(self._battery_id):
-            # MAV_BATTERY_FUNCTION_PAYLOAD: the drone lives without it. The avionics' one it does not.
-            if int(getattr(msg, "battery_function", 0) or 0) != 4:
-                cells = [v / 1000.0 for v in getattr(msg, "voltages", None) or [] if 0 < v < 65535]
+        # MAV_BATTERY_FUNCTION_PAYLOAD: the drone lives without it. The avionics' one it does not.
+        payload, main = int(getattr(msg, "battery_function", 0) or 0) == 4, self._battery_id
+        if payload == self._battery_payload:
+            other = main is not None and number > main and not self._battery_silent(main)
+        else:
+            other = payload and main not in (None, number)
+        if other:
+            if not payload:
                 values = {
                     "batteryVoltage": sum(cells) or None,
+                    "voltageMost": self._battery_volts[number][1] or None,
                     "batteryRemaining": _num(getattr(msg, "battery_remaining", None), 1.0, -1),
                 }
                 if len(cells) > 1:
                     values["cellCount"] = len(cells)
                 self._other_batteries[number] = (now, values)
             return True
-        self._battery_id = number
+        self._battery_id, self._battery_payload = number, payload
         self._other_batteries.pop(number, None)
         return False
+
+    def _keep_most_volts(self, number, volts):
+        """With the motors off a pause, or a fall no resting pack has, means that another battery may be in."""
+        last, most = self._battery_volts.get(number, (0.0, 0.0))
+        if self._data.get("armed") is not True and (volts < 0.9 * last or self._battery_silent(number)):
+            most = 0.0
+        self._battery_volts[number] = (volts, max(most, volts))
 
     def _battery_silent(self, number, since=None) -> bool:
         at, every = self._battery_heard.get(number, (-1e9, 0.0))
@@ -215,6 +231,8 @@ class MavlinkWorker(QThread):
         self._battery_id = None
         self._battery_says = {}
         self._battery_heard = {}
+        self._battery_volts = {}
+        self._battery_payload = False
         self._other_batteries = {}
         self._since_armed = SinceArmed()
         self._field_seen.pop("armed", None)  # the last drone's «disarmed» says nothing of this one
