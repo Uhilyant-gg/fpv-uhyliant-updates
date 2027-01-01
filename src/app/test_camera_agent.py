@@ -1768,7 +1768,7 @@ def test_on_a_mavlink_port_the_agent_writes_only_parameter_reads(tmp_path, agent
         st = fc_status(sock, addr, 1, True)
         assert st["fc"]["reading"]
         sock.sendto(fc_ask_raw(2, [0x101, 110, 0x100 + 999, 0x125, 0x126, 0x127]), addr)  # at most 8 in one request
-        sock.sendto(fc_ask_raw(3, [0x128, 0x129, 0x12A, 0x12B]), addr)
+        sock.sendto(fc_ask_raw(3, [0x128, 0x129, 0x12A, 0x12B, 0x12C]), addr)
         raw = read_all(master)
         parser = mavlink.MAVLink(None)
         got = [m for m in parser.parse_buffer(raw) or []]
@@ -1780,7 +1780,8 @@ def test_on_a_mavlink_port_the_agent_writes_only_parameter_reads(tmp_path, agent
             ("PARAM_REQUEST_READ", "FS_LONG_ACTN", -1),
             ("PARAM_REQUEST_READ", "FS_ACTION", -1),
             ("PARAM_REQUEST_READ", "Q_ENABLE", -1),
-        ], raw  # 0x12B is past the last name: refused
+            ("PARAM_REQUEST_READ", "MODE_CH", -1),
+        ], raw  # 0x12C is past the last name: refused
         st = fc_status(sock, addr, 4, True)
         assert st["fc"]["asks"] == 7 and st["fc"]["refused"] == 3
     finally:
