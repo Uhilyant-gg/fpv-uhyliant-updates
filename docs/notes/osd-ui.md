@@ -300,6 +300,11 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   routers/PCs fold into «Є ще N пристроїв, не схожих на камеру ▸»; the search frame = one line («Шукаю…» /
   «Знайдено камер: N») + «Шукати ще раз»; no subtitle; «Вказати IP вручну», «Прошити через адаптер» and the
   camera-simulator are small links at the bottom.
+- «Пристрої», what was found (owner, 2027-01-01, «повний рядок»; replaces «no technical line» of 2026-12-23): ONE row a camera
+  (`found_rows.py`, property `devicesModel.foundRows`): its own code, chip · sensor · firmware, LAN address and «також через
+  тунель», its group, the other station on it. Joined by chip serial, then the id on the camera, then the MAC (a MAC joins
+  only LAN + tunnel: factory MACs repeat). «у польоті» only when the flight controller says armed: the camera keeps naming a
+  station as its pilot after its flight screen is closed, so otherwise «на зв’язку». Unknown = not said.
 - "+ Додати камеру" with automatic flashing and built-in checks; camera ⚙ (FC port/baud, plugins later).
 - Імовірна зона приземлення: read-only OSD-картка (кнопка в лівій панелі, off за замовчуванням,
   стан зберігається). Оцінка області за виміряним вектором швидкості, вертикальною швидкістю, висотою

@@ -618,6 +618,7 @@ def build(rt):
     # One pilot among the group's stations: only it gets the camera's video; the others see «Керує станція X».
     connections.video_owner = camera_agent.video_mine
     station_id['of'] = camera_agent.own_id
+    d.own_station = camera_agent.own_id  # «Пристрої»: another station on the camera is said, this one is not
     # The camera's video paused on the home screen (camera_agent.pause_video): its chips stay green meanwhile.
     connections.video_paused = camera_agent.video_paused
 

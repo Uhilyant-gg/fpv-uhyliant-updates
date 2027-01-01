@@ -60,6 +60,26 @@ class Tests(unittest.TestCase):
         devices_module.interfaces = self.orig
         self.temp.cleanup()
 
+    def test_rows_do_not_blink_and_a_silent_camera_is_said(self):
+        station = module.Devices()
+        found = dict(self.verified(), host='192.168.1.50')
+        station._on_done([dict(found)], False, '')
+        (row,) = station.foundRows
+        self.assertEqual(row['where'], 'Домашня мережа 192.168.1.50')
+        told = []
+        station.foundRowsChanged.connect(lambda: told.append(1))
+        with patch.object(module, 'DiscoveryWorker'):
+            station.discoverOpenIPC()
+        station._on_progress('Пошук камер', 5, 254, 0)
+        self.assertEqual((station.foundRows, told), ([row], []), 'the next search changes nothing by itself')
+        self.assertTrue(station._candidate('192.168.1.50'), 'its button works meanwhile')
+        station._on_done([], True, '')
+        self.assertNotIn('не відповіла', station.foundRows[0]['where'], 'a search cut short did not look everywhere')
+        station._on_done([], False, '')
+        self.assertIn('не відповіла', station.foundRows[0]['where'])
+        station._on_done([dict(found)], False, '')
+        self.assertEqual(station.foundRows[0]['where'], row['where'])
+
     def verified(self):
         return {
             'host': '192.168.1.50',
