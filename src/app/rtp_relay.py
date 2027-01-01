@@ -960,13 +960,23 @@ class RtpRelay:
         return True
 
     def _bind(self, port=None):
-        """IPv4 and IPv6 on one socket (our firmware's «IPv6» way pushes to the PC's IPv6), else IPv4 only."""
+        """IPv4 and IPv6 on one socket (our firmware's «IPv6» way pushes to the PC's IPv6), else IPv4 only.
+
+        The port is asked for alone first: Windows lets another program sit down on 0.0.0.0 or 127.0.0.1 beside a plain
+        «::» in flight, and that one then gets the video. Refused = somebody is there already: beside him, as before."""
+        alone = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        sock = self._bind_as(port, alone) if alone is not None else None
+        return sock or self._bind_as(port, None)
+
+    def _bind_as(self, port, alone):
         for family, address in ((socket.AF_INET6, "::"), (socket.AF_INET, "0.0.0.0")):
             try:
                 sock = socket.socket(family, socket.SOCK_DGRAM)
             except OSError:
                 continue
             try:
+                if alone is not None:
+                    sock.setsockopt(socket.SOL_SOCKET, alone, 1)
                 if family == socket.AF_INET6:
                     sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)

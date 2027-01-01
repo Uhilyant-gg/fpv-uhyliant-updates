@@ -126,3 +126,36 @@ def test_no_port_for_the_player_is_told(quiet_base, push_runtime, monkeypatch, j
     monkeypatch.setattr(pv, "free_loopback_port", lambda: 0)
     assert push_runtime.push_url_for({"id": "c1"})
     assert [j[0] for j in journal] == ["video-port"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows' own rules for two sockets on one port")
+@pytest.mark.parametrize("where", ["0.0.0.0", "127.0.0.1", "::"])
+@pytest.mark.parametrize("mode", ["plain", "SO_REUSEADDR", "SO_EXCLUSIVEADDRUSE"])
+def test_nobody_takes_the_port_of_a_running_video(monkeypatch, where, mode):
+    """O10: a program started in flight sat down on 0.0.0.0 or 127.0.0.1 beside the relay's «::» and got the packets."""
+    base = _quiet_base(monkeypatch)
+    relay = rtp_relay.RtpRelay(base, pv.free_loopback_port())
+    assert relay.start()
+    try:
+        for port in (base, base + 1):  # the second one is camera 2's
+            family = socket.AF_INET6 if ":" in where else socket.AF_INET
+            with socket.socket(family, socket.SOCK_DGRAM) as other:
+                if family == socket.AF_INET6:
+                    other.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                if mode != "plain":
+                    other.setsockopt(socket.SOL_SOCKET, getattr(socket, mode), 1)
+                with pytest.raises(OSError):
+                    other.bind((where, port))
+    finally:
+        relay.stop()
+
+
+@pytest.mark.parametrize("where", ["0.0.0.0", "127.0.0.1"])
+def test_a_port_held_before_the_flight_is_opened_as_before(monkeypatch, where):
+    """Somebody already on the port: the video is opened beside him as it always was (the journal tells it)."""
+    base = _quiet_base(monkeypatch)
+    with _hold(where, base):
+        relay = rtp_relay.RtpRelay(base, pv.free_loopback_port())
+        opened = relay.start()
+        relay.stop()
+    assert opened is (os.name == "nt")
