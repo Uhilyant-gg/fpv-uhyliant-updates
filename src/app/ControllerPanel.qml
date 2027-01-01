@@ -22,6 +22,8 @@ Item {
  readonly property var roles: controllerActions.channelRoles || []
  readonly property var sticks: controllerActions.sticks || ({})
  readonly property bool hasAgent: typeof cameraAgent !== "undefined" && cameraAgent !== null
+ // «1 раз», «2 рази», «5 разів», «11 разів» (as flight_verdict.times_word).
+ function timesWord(n) { return n % 10 === 1 && n % 100 !== 11 ? "раз" : (n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? "рази" : "разів") }
  function secondsText(v) { return Number(v).toLocaleString(Qt.locale("uk_UA"), "f", Number(v) % 1 === 0 ? 0 : 1) }
  readonly property string holdText: hasAgent ? secondsText(cameraAgent.holdSeconds) : "3"
  // Owner, 2026-12-04 (option 1): the main things on top, the rare ones folded.
@@ -342,7 +344,7 @@ Item {
       out.push({obj: "controllerLoss", label: "Втрачено", value: theme.winNum(root.agentLink.lossPct, 1), unit: "%",
        hint: "Кадри керування, що не дійшли до камери, за останні відповіді."})
      if (root.via !== "" && root.hasAgent)
-      out.push({obj: "controllerFailsafe", label: "Фейлсейв дрона", value: String(controllerActions.failsafeCount), unit: "разів",
+      out.push({obj: "controllerFailsafe", label: "Фейлсейв дрона", value: String(controllerActions.failsafeCount), unit: root.timesWord(controllerActions.failsafeCount),
        level: controllerActions.failsafeCount > 0 ? "bad" : "", hint: "Скільки разів спрацьовував фейлсейв дрона, поки станція працює."})
      if (controllerActions.armState !== "")
       out.push({obj: "controllerArm", label: "ARM", value: root.armText, unit: ""})

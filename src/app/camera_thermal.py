@@ -28,6 +28,7 @@ import socket
 import threading
 import time
 from collections import deque
+from itertools import islice
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
@@ -49,8 +50,11 @@ LIVE_S = 2.0  # a packet within this long: the stream comes
 TELL_S = 10.0  # the black box hears of a window that cannot open its stream this often at most
 LOOK_MS = 1000
 OVERTAKEN = 64  # packets of one stream overtake each other by less than this many numbers
+DISK_WAIT_S = 10.0  # a second file the disk has not taken this long after its end is said to be broken
 QUEUE_MAX = 2000  # packets waiting for the recording's disk (≈ 10 s of the thermal stream)
-APART_S = 5.0  # the camera's clock this far from the station's: it was started again
+APART_S = 5.0  # the camera's clock this far from the station's: it was started again, or the link held the pictures
+HELD_GAIN_S = 0.75  # pictures that come this much faster than they were taken: the link held them
+HELD_LOOK_S = 1.5  # looked for this long; they wait in memory meanwhile
 LAG_S = 10.0  # how long the least delay is looked for
 ZERO_WAIT_S = 10.0  # the main file's first picture is waited for no longer
 KEY_TYPES = (19, 20, 21)  # IDR_W_RADL, IDR_N_LP, CRA
@@ -165,7 +169,11 @@ class FileTimes:
     The main file's pictures stand where they came, counted from its first one. The second camera's own times are evener,
     so they are kept while its clock runs, but that clock is the camera's time since its start: after a restart it begins
     anew and the time away was lost (2.1.54-rc1: 126 s of 77 min). So its times are tied to the station's clock: again
-    after a restart, and to the least delay seen, which also takes out the drift of the two clocks."""
+    after a restart, and to the least delay seen, which also takes out the drift of the two clocks.
+
+    A link that stood and then gives everything it held looks like a restart at its first picture: late by the whole stop.
+    What comes after it tells them apart: held pictures come much faster than they were taken. They keep the camera's
+    times; tied to the moment they came, all of them stood in one flash."""
 
     def __init__(self, zero: float):
         self._zero = zero
@@ -175,15 +183,45 @@ class FileTimes:
         self._least = None
         self._since = 0.0
         self._last = None
+        self._held = False  # late by over APART_S because the link held them
 
-    def place(self, stamp: int, at: float) -> int:
+    @staticmethod
+    def _were_held(stamp, at, later, more):
+        """Did the link hold the picture (True), or was the camera started again (False)? None: not known yet."""
+        for came, taken in later:
+            shown = (taken - stamp) & 0xFFFFFFFF
+            if shown >= 0x80000000:
+                return False  # its clock begins anew right after it
+            if shown / 90000 - (came - at) >= HELD_GAIN_S:
+                return True
+            if came - at >= HELD_LOOK_S:
+                return False
+        return None if more else False
+
+    def place(self, stamp: int, at: float, later=(), more=False) -> int | None:
+        """``later``: (came at, stamp) of the pictures after this one that are here; ``more``: others may come. None: where
+        it stands is not known before they do; ask again then."""
         came = (at - self._zero) * 90000.0
         step = 0 if self._stamp is None else (stamp - self._stamp) & 0xFFFFFFFF
         again = self._stamp is None or step >= 0x80000000  # the first one, or its clock went back
+        step = 0 if again else step
+        late = came - self._camera - step - self._shift
+        apart = abs(late) > APART_S * 90000
+        held = self._held and apart and not again
+        if apart and late > 0 and not again and (not held or at - self._since >= LAG_S):
+            held = self._were_held(stamp, at, later, more)
+            if held is None:
+                return None
+            self._since = at
+        if held or self._held:
+            self._least = None  # the delay is looked for again once they have caught up
+            self._since = self._since if held else at
+        self._held = held
         self._stamp = stamp
-        self._camera += 0 if again else step
-        late = came - self._camera - self._shift
-        if again or abs(late) > APART_S * 90000:
+        self._camera += step
+        if held:
+            pass  # the camera's own time
+        elif again or apart:
             self._shift += late
             self._least, self._since = None, at
         elif late < 0:  # it cannot have come before it was taken
@@ -213,7 +251,7 @@ class ThermalRecorder:
         self.path = Path(path)
         self._zero = zero
         self._av = av_module
-        self._queue: queue.Queue = queue.Queue(maxsize=QUEUE_MAX)
+        self._queue: queue.SimpleQueue = queue.SimpleQueue()  # QUEUE_MAX packets; the end always has room (stop)
         self.frames = 0
         self.dropped = 0
         self.error = ""
@@ -221,22 +259,18 @@ class ThermalRecorder:
         self._thread.start()
 
     def feed(self, packet: bytes, at: float):
-        try:
-            self._queue.put_nowait((packet, at))
-        except queue.Full:
+        if self._queue.qsize() < QUEUE_MAX:
+            self._queue.put((packet, at))
+        else:
             self.dropped += 1
+
+    @property
+    def working(self) -> bool:
+        return self._thread.is_alive()
 
     def stop(self, wait_s: float | None = None):
         """No more packets; the file is closed on the recorder's thread (wait_s: wait for it, e.g. at the app's end)."""
-        while True:
-            try:
-                self._queue.put(None, timeout=0.5)
-                break
-            except queue.Full:
-                try:
-                    self._queue.get_nowait()
-                except queue.Empty:
-                    pass
+        self._queue.put(None)
         if wait_s:
             self._thread.join(wait_s)
 
@@ -246,7 +280,7 @@ class ThermalRecorder:
             import av  # noqa: PLC0415 - PyAV only when a recording runs
         depack = Depacketizer()
         out = stream = disk = times = None
-        held = []  # until the main file's zero is known
+        held = deque()  # until the main file's zero is known, or where the first of them stands
         going = True
         try:
             while going:
@@ -254,7 +288,7 @@ class ThermalRecorder:
                 going = item is not None
                 if going:
                     packet, at = item
-                    held += [(at, *unit) for unit in depack.feed(packet)]
+                    held.extend((at, *unit) for unit in depack.feed(packet))
                 if not held:
                     continue
                 if times is None:
@@ -264,10 +298,11 @@ class ThermalRecorder:
                             continue
                         zero = held[0][0]
                     times = FileTimes(zero)
-                ready, held = held, []
-                for at, ts, nals, key in ready:
+                while held:
+                    at, ts, nals, key = held[0]
                     if out is None:
                         if not key or not any(((n[0] >> 1) & 0x3F) == VPS for n in nals):
+                            held.popleft()
                             continue  # the file starts at a full frame with its parameter sets
                         template = av.open(io.BytesIO(annexb(nals)), format="hevc")
                         try:
@@ -279,10 +314,14 @@ class ThermalRecorder:
                             stream.time_base = CLOCK
                         finally:
                             template.close()
+                    pts = times.place(ts, at, ((came, taken) for came, taken, *_ in islice(held, 1, None)), going)
+                    if pts is None:
+                        break  # the next pictures tell
+                    held.popleft()
                     frame = av.Packet(annexb(nals))
                     frame.stream = stream
                     frame.time_base = CLOCK
-                    frame.pts = frame.dts = times.place(ts, at)
+                    frame.pts = frame.dts = pts
                     frame.is_keyframe = key
                     out.mux(frame)
                     self.frames += 1
@@ -294,8 +333,8 @@ class ThermalRecorder:
                     out.close()
                 except Exception:  # noqa: BLE001
                     pass
-                disk.finish(3.0)
-                self.error = self.error or disk.problem
+                settled = disk.finish(DISK_WAIT_S)
+                self.error = self.error or disk.problem or ("" if settled else "the disk does not answer")
 
 
 def _forget_sdp(url: str):
@@ -360,6 +399,8 @@ class ThermalRuntime(QObject):
         self._jitter_ms = 0.0
         self._breaks = 0  # times it stopped coming while it was asked for (the black box, «Обладнання»)
         self._rec = None
+        self._rec_told = None  # the one whose error the pilot knows
+        self._rec_closing = None  # the last one until its file is closed: it may break there too
         self._dvr = None
         self._timer = QTimer(self)
         self._timer.setInterval(look_ms)
@@ -449,6 +490,7 @@ class ThermalRuntime(QObject):
     # --- the relay --------------------------------------------------------------------------------
     @Slot()
     def _look(self):
+        self._look_recorder()
         device = str(getattr(self._devices, "activeId", "") or "")
         relay = None
         if device:
@@ -653,9 +695,34 @@ class ThermalRuntime(QObject):
         if path and self._rec is None:
             label = str(getattr(self.pip, "deviceName", "") or "") if self.pip is not None else ""
             self._rec = self._recorder_factory(recording_path(path, label), zero=dvr.first_picture_at)
+            self._rec_closing = None
         elif not path and self._rec is not None:
             rec, self._rec = self._rec, None
+            self._rec_closing = None if rec is self._rec_told else rec
             rec.stop()
+
+    def _look_recorder(self):
+        """Camera 2's file broke (its disk is gone or full, a picture it cannot take): the pilot is told once."""
+        rec = self._rec or self._rec_closing
+        if rec is None or rec is self._rec_told:
+            return
+        over = not rec.working  # asked first: its error is there when it is through
+        # The main record has just left this disk as it takes nothing: this file there ends too, and its own recorder
+        # would say so only when the disk does.
+        left = not rec.error and not over and getattr(self._dvr, "left_behind", lambda _: False)(rec.path)
+        if rec.error or left:
+            self._rec_told, self._rec_closing = rec, None
+            flight_recorder.event(
+                "record-second-failed",
+                "запис камери 2 зламався, основний іде далі",
+                error="disk"
+                if left
+                else str(rec.error).split(": '", 1)[0][:160],  # without the file's path: it names the PC's user
+                frames=rec.frames,
+            )
+            self._dvr.second_failed()
+        elif over and rec is self._rec_closing:
+            self._rec_closing = None
 
     def shutdown(self):
         rec, self._rec = self._rec, None

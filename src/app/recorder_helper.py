@@ -113,6 +113,10 @@ class Helper:
         self._disk = crash_mp4.DiskFile(order["path"])
         self.say(ready=True)
         writer, problem, seen = None, "", 0
+
+        def renamed():  # another one when the one asked for was there already
+            return {} if str(self._disk.path) == order["path"] else {"path": str(self._disk.path)}
+
         while True:
             faulthandler.cancel_dump_traceback_later()  # waiting for the station may take as long as it takes
             message = self._message()
@@ -131,7 +135,9 @@ class Helper:
                         writer = record_writer.Writer(self, av, np, picture, at)
                     writer.picture(picture, at)
                     seen += 1
-                    self.say(seen=seen, written=self.packets)  # the encoder may keep the newest pictures for a while
+                    self.say(
+                        seen=seen, written=self.packets, **renamed()
+                    )  # the encoder may keep the newest pictures for a while
                 elif writer is not None:
                     writer.sound(bytes(body), at)
             except Exception as error:  # noqa: BLE001 - the station goes on another way
@@ -150,7 +156,7 @@ class Helper:
         except Exception:  # noqa: BLE001 - it plays as after a crash
             pass
         self._disk.finish(CLOSE_S)
-        self.say(end=True, whole=whole, written=self.packets)
+        self.say(end=True, whole=whole, written=self.packets, **renamed())
 
 
 def main():
