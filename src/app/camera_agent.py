@@ -4698,6 +4698,7 @@ class CameraAgent(QObject):
             grounded=telemetry.get("armedSaid") is False and said is not None and clock - said <= GROUND_WORD_S,
             reading=partly and clock - self._unnamed_at < NAMES_WAIT_S,
             mode=telemetry.get("flightMode"),
+            last_gas=telemetry.get("rcReceived") == 0 and telemetry.get("fcFailsafe") != fc_failsafe.OK,
             # «Тримати» longer than the pilot's silence: the drone still flies on the old pilot's throttle.
             held=self._status.get("state") in ("active", "hold"),
         )

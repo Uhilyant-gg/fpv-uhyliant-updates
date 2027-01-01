@@ -1294,9 +1294,7 @@ def test_the_next_button_of_a_knob_is_not_the_same_place(clock, button_5, button
     drone = msp([ARM, (38, 2, 40, 48)], True, [UP, UP, button_5, LOW], clock, b"INAV")
     for kind in (ACCEPT, TAKE):
         why = answer(drone, "MSP", [UP, UP, button_6, LOW], kind)
-        check(
-            why, "«KILLSWITCH» (канал 7): у дрона " if kind == ACCEPT else Q("«KILLSWITCH» (канал 7): у дрона "), kind
-        )
+        check(why, "«KILLSWITCH» (канал 7): у дрона ", kind)
         check(answer(drone, "MSP", [UP, UP, button_5, LOW], kind), "", kind)
     held = msp([ARM, (38, 2, 40, 48)], True, [UP, UP, button_6, LOW], clock, b"INAV")
     check(answer(held, "MSP", [UP, UP, button_5, LOW], ACCEPT), "«KILLSWITCH» (канал 7)")
@@ -1383,3 +1381,70 @@ def test_another_function_on_the_mode_channel_has_its_own_places(clock, kind):
     drone = mavlink(given([UP, 1160, LOW, LOW]), clock, more={6: 31})
     assert answer(drone, "MAVLink", [UP, 1215, LOW, LOW], kind) != ""
     check(answer(mavlink(given([UP, 1160, LOW, LOW]), clock), "MAVLink", [UP, 1215, LOW, LOW], kind), "", kind)
+
+
+# --- The pilot is gone: an ArduPilot without a receiver goes on showing his last values, for ever -------------------------
+def left_alone(clock, failsafe, throttle=1600, seconds=26, receiver=0, release=False, options=None, count=16):
+    """He flew with ARM up at ``throttle`` and his frames ended. ``failsafe``: the parameter that says what it does then."""
+    drone = Ardu()
+    drone.heartbeat(False)
+    drone.names({5: 153, **(options or {})}, count)
+    for name, value in failsafe.items():
+        drone.send(drone.out.param_value_encode(name.encode(), value, mav.MAV_PARAM_TYPE_INT16, 900, 1))
+    flown = [1500, 1500, throttle, 1500, UP, *[LOW] * 11]
+    for _ in range(seconds + 1):  # RC_Channels::read_input returns before it changes anything
+        drone.channels(flown, receiver)
+        drone.heartbeat(True)
+        clock[0] += 1
+    if release:  # Copter 4.0.7 after an override of 0: it reads a receiver it does not have
+        drone.channels([0] * 16, receiver)
+    return drone.telemetry(), flown[4:]
+
+
+GAS = "останній у дрона (1600)"
+GOES_ON = [{"FS_THR_ENABLE": 0}, {"THR_FAILSAFE": 0}, {"THR_FAILSAFE": 2}, {}]  # copter and rover, plane, not read
+COMES_BACK = [{"FS_THR_ENABLE": 1}, {"FS_THR_ENABLE": 3}, {"THR_FAILSAFE": 1}]
+
+
+@pytest.mark.parametrize("release", [False, True])
+@pytest.mark.parametrize("failsafe", GOES_ON + COMES_BACK, ids=str)
+def test_the_last_throttle_of_a_pilot_who_is_gone(clock, failsafe, release):
+    """Review of PR 1092: with FS_THR_ENABLE 0 the copter flies on at 1600, and the new pilot's first frame gives it 1000."""
+    read, aux = left_alone(clock, failsafe, release=release)
+    assert read["rcReceived"] == 0 and read["fcArmNamed"] is True
+    for mine, word in ((1000, "менше"), (1480, "менше"), (1520, ""), (1600, ""), (1690, ""), (1800, "більше")):
+        why = answer(read, "MAVLink", aux, TAKE, throttle=mine)
+        asked = bool(word) and failsafe in GOES_ON
+        check(why, Q(GAS) if asked else "")
+        assert not asked or (why.startswith(FALL) and word in why), why
+        # Somebody still gives it those values («Тримати»): a throttle that can be met is asked for, as on main.
+        check(answer(read, "MAVLink", aux, TAKE, throttle=mine, state="hold"), word and "Газ на вашому пульті")
+
+
+def test_the_last_throttle_is_asked_about_after_the_switches(clock):
+    """Every switch that can be set comes first, and the names still on their way."""
+    read, aux = left_alone(clock, {"FS_THR_ENABLE": 0})
+    check(answer(read, "MAVLink", [LOW, *aux[1:]], TAKE, throttle=1000), "«ARM» (канал 5): у дрона вгорі")
+    read, aux = left_alone(clock, {"FS_THR_ENABLE": 0}, options={6: 4}, count=6)
+    check(answer(read, "MAVLink", aux, TAKE, throttle=1000, waited=0), "зачекайте кілька секунд")
+    check(answer(read, "MAVLink", aux, TAKE, throttle=1000), Q(GAS))
+    # The flight modes' channel alone speaks of the mode only; with the throttle it is a fall again.
+    read, aux = left_alone(clock, {"FS_THR_ENABLE": 0})
+    for throttle, fall in ((1600, False), (1000, True)):
+        why = answer(read, "MAVLink", [aux[0], 1500, *aux[2:]], TAKE, throttle=throttle)
+        check(why, Q("режими польоту"))
+        assert why.startswith(FALL) is fall, why
+
+
+def test_the_last_throttle_of_a_drone_with_its_own_receiver_is_its_own(clock):
+    """There the values come from the receiver after the overrides end: as on main."""
+    read, aux = left_alone(clock, {"FS_THR_ENABLE": 0}, receiver=16)
+    check(answer(read, "MAVLink", aux, TAKE, throttle=1000), "")
+
+
+def test_the_switches_of_a_pilot_who_is_gone_stay_where_he_left_them(clock):
+    """The frozen values are the places themselves (read_aux, read_mode_switch), so they are compared like a live pilot's."""
+    read, aux = left_alone(clock, {"FS_THR_ENABLE": 1}, options={12: 31})
+    check(answer(read, "MAVLink", aux, TAKE, throttle=1000), "")
+    stop = [*aux[:7], UP, *aux[8:]]
+    check(answer(read, "MAVLink", stop, TAKE, throttle=1000), "(канал 12): у дрона внизу (988), у вас вгорі (2012)")

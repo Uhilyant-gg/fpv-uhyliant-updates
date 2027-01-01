@@ -2422,6 +2422,32 @@ def test_a_question_is_answered_by_a_second_press(tmp_path):
     assert b.controlRole == "pilot" and b.enabled
 
 
+def test_the_question_about_the_last_throttle_outlives_a_trembling_stick(tmp_path):
+    """An ArduPilot without a receiver that may fly on with the last throttle: two presses take it, no dead end."""
+    world, (_a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
+    channels = [1500, 1500, 1600, 1500, 2012] + [988] * 11
+    arm = [{"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [(1200, 2201)]}]
+    b._telemetry.telemetry = {
+        **{"armed": True, "rcChannels": channels, "rcHeld": channels, "rcReceived": 0, "provider": "MAVLink"},
+        **{"fcSwitches": arm, "fcSwitchesKnown": True, "fcArmNamed": True, "fcFailsafe": "fs-thr"},
+    }
+    world.cut[id(link_a)] = True
+    world.now += 21
+    for throttle, step in ((1000, 0), (1012, 1.2), (995, 1.2)):
+        b._actions.channels = [1500, 1500, throttle, 1500, *channels[4:]]
+        b._ask_status()
+        b._read_answers()
+        assert b.controlRole == "reader" and b.handoverAsk and "останній у дрона (1600)" in b.handoverHint
+        assert b.handoverAsked is bool(step)
+        if step == 0:
+            b.takeOver()
+        b._asked = (b._asked[0], b._asked[1] - 1.2)
+    b.takeOver()
+    b._ask_status()
+    b._read_answers()
+    assert b.controlRole == "pilot" and b.enabled
+
+
 class AskedByMsp:
     """A Betaflight / INAV behind the station's own round of questions: one every 250 ms, its channels once in 3.5 s."""
 

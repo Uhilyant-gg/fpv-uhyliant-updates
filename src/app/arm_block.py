@@ -630,8 +630,8 @@ def _low_since_armed(since, targets) -> bool:
 def stands(flying, last, count) -> list[float]:
     """What an ArduPilot / PX4 holds on each of ``count`` channels. ArduPilot's switch ignores a value outside 800…2200 and keeps
     its last place (RC_Channel::read_3pos_switch, read_6pos_switch → read_aux returns before debounce_completed), so what the
-    last pilot sent over IP still counts after it has ended and the channel reads 0: ``last`` (rcHeld), the last real value
-    this station saw. 0 = never seen."""
+    last pilot sent over IP still counts after it has ended. Without a receiver his values go on being shown as they were; with
+    one a channel it does not have reads 0: then ``last`` (rcHeld), the last real value this station saw. 0 = never seen."""
     rows = [list(flying or []), list(last or [])]
     return [next((v[ch] for v in rows if ch < len(v) and REAL_US < v[ch] < 2200), 0.0) for ch in range(count)]
 
@@ -725,13 +725,21 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
     if (take and (armed is None or not (main or arm_named))) or not (whole or kept):
         unknown |= set(arms)
     say = [] if any(seen) else ["Немає даних польотника про канали дрона."]
-    if (more["held"] or not take) and throttle < len(mine) and drone_throttle < len(seen) and any(seen):
+    jump = False
+    gas = (more["held"] or not take or more["last_gas"]) and throttle < len(mine) and drone_throttle < len(seen)
+    if gas and any(seen):
         if not seen[drone_throttle]:
             say.append("Станція не бачить, який газ у дрона.")
         elif abs(mine[throttle] - seen[drone_throttle]) > MATCH_US:
             than = "більше" if mine[throttle] > seen[drone_throttle] else "менше"
             then = "забирайте керування" if take else "«Прийняти»"
-            return f"Газ на вашому пульті {than}, ніж у дрона: виставте його так само (±10 %), тоді {then}."
+            if more["held"] or not take:
+                return f"Газ на вашому пульті {than}, ніж у дрона: виставте його так само (±10 %), тоді {then}."
+            # Nobody steers, and it may still fly on that throttle: a question, for matching it may take too long, and a plane
+            # has cut it already (control_failsafe) though it goes on showing it.
+            jump = True
+            was = f"{seen[drone_throttle]:.0f}"
+            say.append(f"Газ у вас {than}, ніж останній у дрона ({was}): краще спершу виставте такий самий.")
     if not unknown and not apart and not say:
         return ""
     if not whole and more["reading"]:
@@ -744,7 +752,7 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
         say.append(f"Станція не знає всього про тумблери: {_listed(unknown, mine, seen, items)}.")
     asked = unknown | set(apart)
     plain = {ch for ch, item in items.items() if item.get("six") and item["kind"] == "mode" and not item.get("ground")}
-    only_mode = asked and asked <= plain  # the flight modes' channel with no other function on it
+    only_mode = asked and asked <= plain and not jump  # the flight modes' channel with no other function on it
     if take and not only_mode:
         say.insert(0, "Мотори можуть зупинитися, і дрон упаде.")
         if asked & maybe:
@@ -784,6 +792,7 @@ def handover_why(
     grounded=False,
     reading=False,
     mode=None,
+    last_gas=False,
 ) -> str:
     """Why this station's radio must not take the drone now ("" = it may). Audit 2.1.26 A1: the new pilot's ARM switch,
     flight-mode switches and throttle must be where the drone flies on, else the first frame disarms it in the air (ARM
@@ -791,7 +800,10 @@ def handover_why(
     read-back, rcChannels), ``armed``: its arm state (None = not known: treated as maybe flying). ``take``: «Забрати
     керування» after the pilot fell silent — the drone is in its failsafe then (throttle there is the failsafe's), so
     the throttle is not compared, unless the agent still gives the drone the old pilot's channels (``held``: «Тримати»
-    may be longer than the silence): then it would jump. On a drone KNOWN disarmed only the ARM switch counts, and it
+    may be longer than the silence): then it would jump. ``last_gas``: an ArduPilot with no receiver that may not be in its
+    failsafe: with FS_THR_ENABLE 0 a copter and a rover fly on with the pilot's last throttle, which RC_CHANNELS goes on
+    showing (RC_Channels::read_input returns before it touches anything), so another one is a question.
+    On a drone KNOWN disarmed only the ARM switch counts, and it
     must be off: a flight mode does nothing while the motors are off, and with no pilot's radio the read-back is nobody's switch but the
     controller's own value (Betaflight / INAV: 1500 on every AUX, ArduPilot: 0), which a two-position switch never meets
     (two PCs, 2026-12-31). ``whole``: the controller named all its switches (fcSwitchesKnown); until then, or when it
@@ -814,6 +826,7 @@ def handover_why(
         arm_named = bool(arm_switches(main_entries(switches))) and whole
     if armed is not False:
         more = {"since": since, "held": held, "grounded": grounded, "reading": reading, "mode": mode}
+        more["last_gas"] = last_gas
         rest = (throttle, drone_throttle, whole, kept, arm_named, more)
         return _air_why(mine, flying, last, switches, armed, take, *rest)
     if received is not None and flying:

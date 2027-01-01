@@ -224,10 +224,19 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     3. Something is not known (a channel never seen, a name not read, no channels, no arm state, ARM read low): «Прийняти» NO, the pilot flies on;
        «Забрати» ONE QUESTION (`arm_block.Ask`): each such channel, its function, the drone's place or «невідомо», ours, what ARM may do, the
        flight mode now. Names still coming: «зачекайте», 5 s at most. «Прийняти» passes where all that was read is equal and only the name of ARM is missing.
-    The second press counts for the same question, camera and kind, with every switch of both radios in the same place (or within 25 µs of it: a pot trembling on an edge), 1-15 s after the first;
+    The second press counts for the same question, camera and kind, with every switch of both radios within 25 µs of where it stood, 1-15 s after the first;
     the window closed or «Ні» = asked anew (`_ask_key`, `_same_ask`, `forgetAsked`).
-    PLACES: three for an ArduPilot's named function (1200, 1800), its six for the mode channel, for a channel without a name and for Betaflight / INAV
-    (their modes may begin anywhere); 25 µs over an edge is the same place. The throttle and the ground: 100 µs.
+    PLACES (`_same_place`): three for an ArduPilot's named function (1200, 1800), six for its mode channel, both where a function stands on it too; 25 µs
+    over an edge is the same place. Betaflight / INAV with its list: the same SET OF MODES is on (`onUs`, each mode's own range), however far
+    apart. Nobody said what is there (PX4, list refused, ARM may be linked): by every one of those edges and PX4's six the same, AND within 100 µs, as
+    main. The throttle and the ground: 100 µs. Two places called alike («вгорі» / «вгорі») are shown with their µs. Our switch already past 1225 / 1775
+    toward the end that is the drone's place = maybe a radio with short end points: «Забрати» asks there, a refusal would never end.
+    THE PILOT IS GONE, NO RECEIVER: an ArduPilot does not go to zeros. `RC_Channels::read_input()` returns when there is neither a receiver's frame nor a
+    new override, so RC_CHANNELS repeats his last values for ever (read in Copter 4.0.7, 4.5.7, 4.6.0, Plane 4.5.7, Rover 4.5.7); zeros come only for
+    a channel its receiver does not have, or after an override of 0 on 4.0. For the switches that is the truth, they stand there. For the
+    throttle it depends: copter and rover with FS_THR_ENABLE 0 fly on with it; with another value the failsafe acts and it counts no more; a plane cuts it
+    after 1 s in every case, but with THR_FAILSAFE 0 / 2 stays in its mode. The station knows that the values are old by rcReceived 0 and an agent neither active nor holding.
+    A question, not a refusal: the drone flies without a pilot, and a stick set to the mark costs time.
     «THE DRONE HAS» = `arm_block.stands`: the value read now, else the last real one (800–2200) of this start of this controller (`rcHeld`, MAVLink),
     else never seen. ArduPilot's RC_Channel::read_3pos_switch / read_6pos_switch refuse a value outside (800, 2200) (4.0: 900) and read_aux returns:
     the switch keeps its place after the last pilot's overrides end (3 s; «Забрати» comes after 20 s). No channels for 3 s (Betaflight / INAV 8 s, `MSP_RC_HELD_S`: MSP_RC is asked once in 3.5 s and one answer may be lost) = nothing is known,
@@ -252,6 +261,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     | Betaflight / INAV, the list not here yet | on or not known | - | not known: it comes, or is refused, within seconds |
     | ArduPilot, a switch of the list | on or not known | never seen with a value | not known |
     | any | on or not known | «Забрати» while the agent is still active / holds («Тримати» > 10 s) | the throttle as the drone's too |
+    | ArduPilot without a receiver, FS_THR_ENABLE 0, THR_FAILSAFE 0 / 2, or not read | on or not known | «Забрати», nobody steers, our throttle > 100 µs from the last one shown | question |
     | any | not known | - | as with the motors on, and «Забрати» is a question; the last word «off» ≤ 60 s ago and ARM up: no |
     | any | on or not known | no channels for 3 s (MSP 8 s), or the data are another camera's drone | not known |
     | Betaflight / INAV | off | - | throttle below 1050 too (INAV `fixed_wing_auto_arm` + MOTORSTOP arms by it from `min_check` on, 1100 by default) |
