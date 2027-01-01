@@ -109,12 +109,12 @@ class Writer:
                     # Its true length, for when a fragment ends with it (the silence of a break closes them while the encoder
                     # holds its newest pictures): FFmpeg would guess 1/60 s, and the next picture would stand off its time.
                     packet.duration = round((self._times[0][1] - pts) * own_encoder.US / packet.time_base)
-                packet.stream = self._video
-                self._mux(packet)
+                self._mux(packet, self._video)
 
-    def _mux(self, packet):
+    def _mux(self, packet, stream):
         with self._file:
             if not self._shut:
+                packet.stream = stream  # only here: PyAV refuses a stream of a file that a rescuer has closed
                 self._out.mux(packet)
 
     def sound(self, pcm, at):
@@ -186,8 +186,7 @@ class Writer:
             packet.pts = packet.dts = at
             packet.duration, packet.time_base = SOUND_PIECE, Fraction(1, SOUND_RATE)
             packet.is_keyframe = True
-            packet.stream = self._audio
-            self._mux(packet)
+            self._mux(packet, self._audio)
         self._hush = data, at
 
     def _pieces(self):
@@ -201,14 +200,16 @@ class Writer:
         frame = self._av.AudioFrame.from_ndarray(samples, format="s16", layout="mono")
         frame.sample_rate, frame.pts, frame.time_base = SOUND_RATE, self._samples, Fraction(1, SOUND_RATE)
         self._samples += samples.shape[1]
-        self._put_sound(self._audio.encode(frame))
+        self._encode_sound(frame)
 
-    def _put_sound(self, packets):
+    def _encode_sound(self, frame):
+        with self._file:  # PyAV's encoder of a closed file refuses too, so a rescuer may not close it in between
+            packets = [] if self._shut else self._audio.encode(frame)
         for packet in packets:
             packet.pts += self._apart
             packet.dts = packet.pts
             self._hush = bytes(packet), packet.pts
-            self._mux(packet)
+            self._mux(packet, self._audio)
 
     def close(self, flush=True) -> bool:
         """The file gets its end. False when somebody else did it, or its thread hangs in the file itself."""
@@ -221,7 +222,7 @@ class Writer:
                 if self._pcm:
                     self._piece(bytes(self._pcm))
                     self._pcm.clear()
-                self._put_sound(self._audio.encode(None))
+                self._encode_sound(None)
             finally:
                 self._ears.release()
         if not self._file.acquire(timeout=1.0):
