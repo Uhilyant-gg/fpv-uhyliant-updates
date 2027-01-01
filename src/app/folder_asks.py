@@ -46,10 +46,14 @@ class _Answer:
 
 
 class _Question:
-    def __init__(self, work, done, limit_s, late, name):
+    def __init__(self, work, done, limit_s, late, name, silence=None):
         self.work, self.done, self.late, self.name = work, done, late, name
+        self.limit_s, self.silence = limit_s, silence
         self.until = time.monotonic() + limit_s
         self.answer = _Answer(work)
+
+    def over(self, now) -> bool:
+        return self.until <= now if self.silence is None else self.silence() >= self.limit_s
 
 
 class _Lane:
@@ -93,13 +97,14 @@ class FolderAsks:
         lane = self._lanes.get((folder_key(folder), False))
         return lane is not None and lane.silent
 
-    def ask(self, folder, work, done, limit_s=None, slow=False, late=None, name=""):
+    def ask(self, folder, work, done, limit_s=None, slow=False, late=None, name="", silence=None):
         """``done(work())`` on the screen's thread; ``done(NO_ANSWER)`` when the folder gives none within ``limit_s``
         (None: ``work`` failed). ``slow``: a long list, apart from the short questions. ``late``: what takes the answer
-        that comes after all. Of the questions with one ``name`` only the newest matters. Returns what ``done`` returned
+        that comes after all. Of the questions with one ``name`` only the newest matters. ``silence``: () -> how
+        long the disk has told ``work`` nothing: for a long one, so that the limit counts only that. Returns what ``done`` returned
         when the answer came at once (a test's ``submit``), else True."""
         box = []
-        question = _Question(work, lambda value: box.append(done(value)), limit_s or ASK_S, late, name)
+        question = _Question(work, lambda value: box.append(done(value)), limit_s or ASK_S, late, name, silence)
         lane = self._lane(folder, slow)
         if lane.silent or (slow and self.silent(folder)):
             self._no_answer(lane, question)
@@ -157,7 +162,7 @@ class FolderAsks:
         """The folder answers again: what was asked last is asked now, for ``late``."""
         missed, lane.missed = lane.missed, {}
         for question in missed.values():
-            lane.waiting.append(_Question(question.work, None, ASK_S, question.late, question.name))
+            lane.waiting.append(_Question(question.work, None, ASK_S, question.late, question.name, question.silence))
         self._next(lane)
 
     def _wait(self):
@@ -183,13 +188,17 @@ class FolderAsks:
                 continue
             if lane.silent:
                 continue
-            if question.until <= now:
+            if question.over(now):
                 lane.silent = True
                 waiting, lane.waiting = lane.waiting, deque()
                 for late in (question, *waiting):
                     self._no_answer(lane, late)
                 continue
-            over = [q for q in lane.waiting if q.until <= now]
+            if question.silence is not None:
+                for waiting in lane.waiting:  # the disk works, for the one before them
+                    waiting.until = max(waiting.until, now + waiting.limit_s)
+                continue
+            over = [q for q in lane.waiting if q.over(now)]
             if over:
                 lane.waiting = deque(q for q in lane.waiting if q not in over)
                 for late in over:

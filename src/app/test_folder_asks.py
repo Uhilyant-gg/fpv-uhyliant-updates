@@ -152,3 +152,28 @@ def test_an_error_is_an_answer_and_a_thread_that_does_not_start_is_not_the_folde
     asks = FolderAsks(none_left, QTimer())
     asks.ask("E:/rec", lambda: 1, got.append)
     assert got[-1] is NO_ANSWER and not asks.silent("E:/rec")
+
+
+def test_only_the_silence_of_the_disk_counts(until, monkeypatch):
+    """Review of PR 1094: a flight of 21 MB was «Диск не відповідає» at 6.0 s, though the disk gave it line by line."""
+    monkeypatch.setattr(folder_asks, "ASK_S", 0.1)
+    said, stands, got, next_got = [time.monotonic()], threading.Event(), [], []
+    asks = FolderAsks(timer=QTimer())
+
+    def long():
+        for _ in range(20):
+            time.sleep(0.02)
+            said[0] = time.monotonic()
+        return "read"
+
+    def silence():
+        return time.monotonic() - said[0]
+
+    asks.ask("box", long, got.append, silence=silence)
+    asks.ask("box", lambda: "next", next_got.append)
+    assert until(lambda: next_got) and (got, next_got) == (["read"], ["next"])
+    said[0] = time.monotonic()
+    asks.ask("box", lambda: stands.wait(20), got.append, silence=silence)
+    assert until(lambda: len(got) == 2) and got[1] is NO_ANSWER
+    stands.set()
+    assert until(lambda: not any(lane.running for lane in asks._lanes.values()))
