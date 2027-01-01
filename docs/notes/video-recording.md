@@ -8,6 +8,18 @@ Out of `video.md` verbatim (2026-12-25). Record in parts (nothing writes parts s
   whole flight goes to `black-box-spare`; at the end its own folder is written anew from memory. The screen waits 4 s at most for both writers. Said in flight (`blackBox.notice`) and in the summary, which opens
   after every flight. `ControlNotice` tells the screen before it writes. `Recorder.close()` never waits longer than its timeout.
   A recorder file with a damaged end is read up to the damage.
+- FLIGHTS ARE KEPT BY SIZE, NOT BY COUNT (audit 2026-12-31, finding 7; tests only, not on the station). `flight_keep.py`:
+  `KEEP_BYTES` = 2 GB for the whole folder (decided 2027-01-01; one constant). Over it the oldest runs whose
+  controller said «off» all along (never silent over 20 s: 141 of the owner's 172) go first, then the oldest with ARM or with ARM unknown (CRSF does not tell it); never the running one, one
+  written to in the last hour, or a folder with somebody's own files in it (they are not counted either). Order of arrival is in
+  `order.json`, so a PC clock set back does not make the newest flight the oldest. After the flight, in the «flight-after» thread. Measured on the
+  owner's folder (read only): 200 flights = 267 MB, 17 with ARM. 1500 imitation flights: 0.35 s, the first look at ARM 2.5 s.
+  The detail's own limit (50 flights, 500 MB) stays. Same change: an infinite value no longer ends the detailed record; the chart
+  of a late recorder is drawn when it ended (independent review 2026-12-31: nine defects in two looks, all fixed).
+  A flight with `link.jsonl.gz` (the link recording of a test day, `UH_LINK_RECORD=1`) is never deleted and that file is not counted: by hand only.
+  Third review 2027-01-01: two stations trimming one folder look anew before every deletion; a junction or a symbolic link is neither
+  counted, pruned nor deleted; only exact names are the station's own; this process's flights stay an hour by `time.monotonic()`;
+  a trimming that hangs is not joined by a second one; what is left of a deletion (`~removing …`) is not counted, only tried again. «Видалити» renames first too: all of the flight or nothing. A read-only file keeps its flight from the trimming, not from «Видалити».
 - THE SPARE RECORDER RUNS IN A PROCESS OF ITS OWN, QT'S RECORDER IS GONE (2026-12-25, for 2.1.54; NOT flown, NOT on the drone).
   Up to 2.1.53 a record whose encoder failed went on in Qt's recorder inside the station, and that one can crash its process
   (CI job 159766229047, exit −11; «The crash» below): the end of the controls. Now (`dvr_spare.py` in the station, `recorder_helper.py` in the helper):

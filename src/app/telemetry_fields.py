@@ -24,6 +24,11 @@ NORMALIZED_FIELDS = (
     "current",
     "batteryRemaining",
     "consumedMah",
+    # The percent is counted from the mAh (True), made from the voltage (False), not known (None): flight_time_left.
+    "percentCounted",
+    # MAVLink: [{batteryVoltage, voltageMost, batteryRemaining, cellCount, cellVoltage}] of the batteries whose figures are
+    # not the ones above. Only for the low-battery warnings.
+    "otherBatteries",
     "cellCount",
     "cellVoltage",
     "gpsFix",
