@@ -717,6 +717,9 @@ class StationReach(QObject):
             held = getattr(self._connections, "push_port_held", None)
             if held is not None and not held(device_id):
                 continue  # nobody listens on the video port: the packet could not be seen
+            alone = getattr(self._connections, "leave_alone", None)
+            if alone is not None and alone(device_id):
+                continue  # another station flies it, or it is not known yet
             host = self._connections.control_host(device_id)
             port = self._port(device_id)
             if not host or not port:

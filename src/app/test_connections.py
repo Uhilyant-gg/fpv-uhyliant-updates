@@ -561,6 +561,7 @@ def test_waybeam_still_starting_is_tried_every_two_seconds_then_the_usual_minute
 def test_a_camera_another_station_has_is_asked_again_within_seconds_then_every_minute(setup_runtime):
     """After a power-on the agent names the former pilot for its first 20 s; the minute's wait was a minute without video."""
     rt = setup_runtime
+    rt._devices.activeId = "c1"  # open in the flight screen
     rt.result = {"state": "foreign", "message": "інша станція"}
     rt.refresh()
     rt.clock.now += 2
@@ -580,6 +581,50 @@ def test_a_camera_another_station_has_is_asked_again_within_seconds_then_every_m
     rt.clock.now += cr.SETUP_FOREIGN_RETRY_S + 0.1
     rt.refresh()
     assert len(rt.calls) == tries + 2 and rt.cameraSetup["c1"]["state"] == "configured"
+
+
+def test_on_the_home_screen_a_refused_camera_is_not_logged_into_every_5_s(setup_runtime, monkeypatch):
+    """Bench 2.1.54-rc14: another station flies it, each look of this one is a login the pilot's video pays for."""
+    import camera_journal
+
+    rt = setup_runtime
+    rt.result = {"state": "foreign", "message": "інша станція"}
+    rt.refresh()
+    for _ in range(10):
+        rt.clock.now += cr.SETUP_FOREIGN_RETRY_S
+        rt.refresh()
+    assert len(rt.calls) == 1
+    rt._devices.activeId = "c1"  # opened here: it cannot wait for the minute to pass
+    rt.auto_tick()
+    assert len(rt.calls) == 2
+    rt.auto_tick()
+    assert len(rt.calls) == 2
+    rt.clock.now += cr.SETUP_FOREIGN_RETRY_S
+    rt.refresh()
+    assert len(rt.calls) == 3
+    rt._devices.activeId = ""
+    monkeypatch.setattr(camera_journal, "device_agent_alive", lambda d: True)
+    monkeypatch.setattr(camera_journal, "device_up_for", lambda d, s: s < 15)
+    rt.clock.now += cr.SETUP_FOREIGN_RETRY_S
+    rt.refresh()
+    assert len(rt.calls) == 4, "just powered on: its agent names the former pilot for some seconds"
+
+
+def test_a_camera_left_alone_gets_its_address_as_soon_as_it_is_free(setup_runtime):
+    rt = setup_runtime
+    looks, alone = [], [True]
+    rt._camera_inspect = lambda host: looks.append(host) or {"state": "failed"}
+    rt.leave_alone = lambda device_id: alone[0]
+    for _ in range(4):
+        rt.refresh()
+        rt.auto_tick()
+        rt.clock.now += 5
+    assert rt.calls == [] and looks == []
+    alone[0] = False
+    rt.auto_tick()
+    assert len(rt.calls) == 1, "at the next look (0.5 s), not at the 5 s round"
+    rt.refresh()
+    assert len(looks) == 1
 
 
 def test_starting_is_shown_as_waiting_not_as_a_failure(setup_runtime):

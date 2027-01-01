@@ -520,6 +520,7 @@ class CameraAgent(QObject):
         # in Credential Manager, not on the camera: an agent started by 2.1.15 or older): nobody can talk to it; it is
         # never killed while the drone may fly, and the pilot is told to restart the camera.
         self._orphan = ""
+        self.group_unsure = lambda: False  # … and whether, right after the start, the group has not said it yet
         self.group_flown = (
             lambda device_id: ""
         )  # who of the group flies this camera by the group's own list ('' = nobody)
@@ -4249,7 +4250,7 @@ class CameraAgent(QObject):
             return self._pilot_silence() < TAKEOVER_S  # (the home screen goes on reading the camera watched last)
         if device_id != (getattr(self._devices, "activeId", "") or ""):
             try:
-                return bool(self.group_flown(device_id)) and not (self._has_answer() and device_id == self._device)
+                return self.leave_alone(device_id)
             except Exception:  # noqa: BLE001 - not known: noted as ever
                 return False
         # Just opened: who flies is not read yet, or this station is only joining the pilot's agent.
@@ -4257,6 +4258,17 @@ class CameraAgent(QObject):
         if self._has_answer() and not self._reader:
             return False
         return self.flyer_unknown(device_id) or (joining and self._just_opened(device_id))
+
+    def leave_alone(self, device_id) -> bool:
+        """For what the home screen does on a camera by itself (its video's address, its facts, the guard's notes, the
+        check after a start, the search of its flight controller): another station flies it, or this one has just started
+        and the group has not said yet who does (bench 2.1.54-rc14: a viewer's start alone took the pilot's second video
+        down to 1-9 fps). Never for the camera opened here or the one whose agent answers to this station."""
+        if not device_id or device_id == (getattr(self._devices, "activeId", "") or ""):
+            return False
+        if device_id == self._device and (self._enabled or (self._has_answer() and not self._reader)):
+            return False
+        return bool(self.group_flown(device_id)) or bool(self.group_unsure())
 
     def _just_opened(self, device_id) -> bool:
         now = time.monotonic()

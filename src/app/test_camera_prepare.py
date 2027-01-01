@@ -141,6 +141,47 @@ def test_nothing_while_armed_and_an_unknown_login_is_said():
     assert devices.prepared == {} and "пароль не заводський" in prep.stateText("c1")
 
 
+def test_a_prepared_camera_is_checked_after_the_group_has_said_who_flies_and_the_flight_does_not_wait():
+    """Bench 2.1.54-rc14: a station that has just started never logs in to a camera another one may be flying."""
+    asked, alone, flying = [], [True], [False]
+
+    class Own(Passwords):
+        def has_own(self, device_id):
+            return True
+
+        def own_state(self, device_id, host):
+            asked.append(device_id)
+            return "ok"
+
+    item = camera_item(openipcIdentity={"prepared": {"v": VERSION, "id": "x"}})
+    prep, _devices = make(
+        Camera(), items=[item], passwords=Own(), presence=lambda d: "online", flying=lambda d: flying[0]
+    )
+    prep.leave_alone = lambda device_id: alone[0]
+    prep.look()
+    prep.check()
+    assert asked == [] and prep.blockFor("c1") == {}, "«▶» is free: its pilot may be coming back after a crash"
+    alone[0], flying[0] = False, True
+    prep.check()
+    assert asked == [], "opened meanwhile: after the flight"
+    flying[0] = False
+    prep.check()
+    assert asked == ["c1"] and prep.blockFor("c1") == {}
+    prep.check()
+    assert asked == ["c1"]
+
+
+def test_a_camera_not_prepared_waits_too_but_not_the_one_being_added():
+    camera = Camera()
+    prep, devices = make(camera)
+    prep.leave_alone = lambda device_id: True
+    prep.check()
+    assert camera.ran == []
+    prep.drive("c1")
+    prep.check()
+    assert camera.ran and "c1" in devices.prepared
+
+
 def test_any_other_firmware_is_flashed_never_prepared():
     """Owner, 2026-12-08: only Uhiles; the official OpenIPC firmware is only something to flash Uhiles from."""
     camera = Camera(release=OFFICIAL_RELEASE)

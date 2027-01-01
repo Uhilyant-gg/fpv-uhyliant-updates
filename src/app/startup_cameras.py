@@ -614,6 +614,8 @@ def build(rt):
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
     # Another station flies the camera: this one logs in to it only for what it cannot watch without.
     camera_agent.group_flown = group.flying_now
+    camera_agent.group_unsure = group.flyer_unknown
+    connections.leave_alone = fc_link.leave_alone = camera_prepare.leave_alone = camera_agent.leave_alone
     camera_guard.pilot_notes = camera_agent.pilot_notes
     starlink_dish.flown_elsewhere = camera_features.flown_elsewhere = camera_agent.flown_elsewhere
     starlink_dish.flyer_unknown = camera_features.flyer_unknown = camera_agent.flyer_unknown

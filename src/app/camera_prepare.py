@@ -215,6 +215,9 @@ class CameraPreparation(QObject):
         # waits for it), flying(device id) = its flight screen is open (then nothing here touches it).
         self._presence, self._flying = presence, flying
         self._online = set()  # device ids online at the last look
+        # camera_agent.leave_alone: another station flies it, or the group has not said yet who does (after the start).
+        self.leave_alone = lambda device_id: False
+        self._later = set()  # prepared cameras whose first check waits for that; «▶» does not wait for it
         self._await = {}  # device id -> since when it is online and not checked
         self._answered = {}  # device id -> when a check last got a real answer from it
         self._gone = {}  # device id -> when it was last seen going away
@@ -339,6 +342,8 @@ class CameraPreparation(QObject):
         """{} = checked since it came online, not online, or no waiting for it; else what blockFor says."""
         if not self._is_online(device_id) or (device_id in self._online and device_id not in self._await):
             return {}
+        if wait == PREPARED_WAIT_S and self._left_alone(device_id):
+            return {}  # a prepared camera whose check waits until the group has said who flies
         if self._armed() is True:
             return {}  # never checked while armed: waiting would lock the pilot out of a flying drone
         since = self._await.get(device_id)  # None: just came back, ``look`` has not run yet
@@ -458,6 +463,8 @@ class CameraPreparation(QObject):
             if self._touch.why(device_id):
                 self._flown(device_id)
                 continue
+            if self._left_alone(device_id):
+                continue
             self._busy = device_id
             if self._states.get(device_id) != "offline":  # a switched-off camera stays quiet while looked at again
                 self._states.pop(device_id, None)  # nothing is said until it answers (_on_reached)
@@ -476,6 +483,8 @@ class CameraPreparation(QObject):
                 continue
             if not rotation.pending(device_id) or self._busy_for(device_id) or self._touch.why(device_id):
                 continue
+            if self._left_alone(device_id):
+                continue
             self._busy = device_id
             self._rekey_next[device_id] = now + RETRY_S
             self._start(self._rekey, device_id, host)
@@ -486,6 +495,13 @@ class CameraPreparation(QObject):
             device_id, host = item.get("id", ""), self._host(item)
             if not self._rechecks(item) or self._touch.why(device_id):
                 continue  # only cameras on the home screen, never one that somebody flies
+            if self._left_alone(device_id):
+                self._later.add(device_id)
+                if self._await.pop(device_id, None) is not None:
+                    self.changed.emit()  # its check comes after the start's rush: «▶» is free meanwhile
+                continue
+            if device_id in self._later and self._flying(device_id):
+                continue  # opened before that check: after the flight
             since = now - self._checked.get(device_id, -1e9)
             waited = now - self._await.get(device_id, now)
             if device_id in self._await and waited < PREPARED_WAIT_S and not self._flying(device_id):
@@ -498,6 +514,7 @@ class CameraPreparation(QObject):
                 continue
             self._busy = device_id
             self._checked[device_id] = now
+            self._later.discard(device_id)
             self._start(self._recheck, device_id, host)
             return
         # Cameras prepared before the id was written onto them (2.0.48): only the id and the MAC, nothing else.
@@ -506,7 +523,7 @@ class CameraPreparation(QObject):
             prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
             if item.get("archived") or self.needs(item) or not prepared or prepared.get("id") or not _private(host):
                 continue
-            if now < self._stamp_next.get(device_id, 0) or self._touch.why(device_id):
+            if now < self._stamp_next.get(device_id, 0) or self._touch.why(device_id) or self._left_alone(device_id):
                 continue
             self._busy = device_id
             self._stamp_next[device_id] = now + RETRY_S
@@ -523,7 +540,7 @@ class CameraPreparation(QObject):
                 continue
             if item.get("onboardingState", "ready") != "ready" or not _private(host):
                 continue
-            if now < self._wg_next.get(device_id, 0) or self._touch.why(device_id):
+            if now < self._wg_next.get(device_id, 0) or self._touch.why(device_id) or self._left_alone(device_id):
                 continue
             hub_due = bool(signature) and (prepared.get("wireguard") or {}).get("sig") != signature
             later, peers_due = prepared.get("keysLater"), bool(signature) and self._peers_due(device_id, prepared)
@@ -533,6 +550,10 @@ class CameraPreparation(QObject):
             self._wg_next[device_id] = now + RECHECK_S
             self._start(self._wg_sync, device_id, host)
             return
+
+    def _left_alone(self, device_id) -> bool:
+        """No login of the station's own to it now; a camera the person is adding right now is theirs."""
+        return device_id not in self._driven and self.leave_alone(device_id)
 
     def _flown(self, device_id):
         """Somebody flies this camera: looked at again in a minute."""

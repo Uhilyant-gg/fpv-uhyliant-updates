@@ -290,6 +290,10 @@ def test_ground_search_finds_the_betaflight_by_itself(tmp_path):
         run_async=False,
         clock=lambda: clock[0],
     )
+    rt.leave_alone = lambda device: True
+    rt.surveyOnce()
+    assert not cameras["far"].commands and not cameras["cam"].commands, "another station flies them"
+    rt.leave_alone = lambda device: False
     rt.surveyOnce()
     assert not any("stty" in c for c in cameras["far"].commands), "another reader uses its ports: left alone"
     assert rt.hasFcFor("far") is False

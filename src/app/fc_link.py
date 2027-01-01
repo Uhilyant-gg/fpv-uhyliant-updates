@@ -799,6 +799,7 @@ class FcLinkRuntime(QObject):
         self._told_streaming = -1
         self._external = False
         self._surveying = ""  # the camera the ground search is listening on now
+        self.leave_alone = lambda device_id: False  # camera_agent.leave_alone: another station flies it
         self._survey = QTimer(self)
         self._survey.setInterval(SURVEY_TICK_MS)
         self._survey.timeout.connect(self.surveyOnce)
@@ -1141,7 +1142,7 @@ class FcLinkRuntime(QObject):
         if self._surveying or self._state == "searching" or not self._may_probe():
             return
         for item in list(getattr(self._devices, "items", []) or []):
-            if not self._wants_survey(item):
+            if not self._wants_survey(item) or self.leave_alone(item["id"]):
                 continue
             device = item["id"]
             host = self._connections.control_host(device)
