@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import getpass
 import re
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 SHOW = b"show\n"
+OLD_STATION_S = 30.0  # a restarted station waits this long for the one it takes the place of
+REFUSED_S = 2.0
 
 
 def server_name() -> str:
@@ -54,16 +57,35 @@ class SingleInstance(QObject):
         self._lock.setStaleLockTime(0)  # only a lock whose process is gone is stale, never an old one that runs
         self._name = name or server_name()
         self._server = None
+        self.answered = False  # the running station was there to come to the front
 
-    def acquire(self) -> bool:
-        if not self._lock.tryLock(500):
-            ask_to_show(self._name)
+    def acquire(self, after: int = 0, wait_s: float = OLD_STATION_S) -> bool:
+        """``after``: the pid of the old station when this start is its restart. The old one holds the lock until its
+        process is gone. Without the wait the new one took it for a running station and left at once (fault O2)."""
+        if not self._lock.tryLock(500) and not (after and self._after(after, wait_s)):
+            self.answered = ask_to_show(self._name)
             return False
         QLocalServer.removeServer(self._name)  # a pipe left by a station that died
         self._server = QLocalServer(self)
         self._server.newConnection.connect(self._on_connection)
         self._server.listen(self._name)
         return True
+
+    def _after(self, old: int, wait_s: float) -> bool:
+        """Only for the old station's own lock; the lock still decides, so there are never two on the same data."""
+        began = time.monotonic()
+        while time.monotonic() - began < wait_s:
+            if self._lock.tryLock(250):
+                return True
+            # Not «locked» but refused: the folder cannot be written, or for a moment the old file, already deleted, is
+            # still open in an antivirus. Waiting longer changes nothing.
+            if self._lock.error() != QLockFile.LockError.LockFailedError and time.monotonic() - began > REFUSED_S:
+                return False
+            info = self._lock.getLockInfo()  # (pid, computer, program); nothing while the file is not there
+            if info and info[0] and info[0] != old:
+                return False  # another station was opened meanwhile
+            time.sleep(0.05)
+        return False
 
     def _on_connection(self):
         # Any connection is a later start of the station (only it knows this name): come to the front.
