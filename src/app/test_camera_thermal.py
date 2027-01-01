@@ -936,3 +936,44 @@ def test_a_disk_that_takes_no_more_is_the_recorders_error(tmp_path):
     test_dvr_own.feed_thermal(rec, lambda n: (50 + n * 0.04, n * 0.04))
     rec.stop(wait_s=5)
     assert rec.error and not rec.working
+
+
+def test_a_disk_that_hangs_at_the_end_is_the_recorders_error(tmp_path, monkeypatch):
+    """Review of PR 1086: the file's end was waited for, and nobody looked whether it came."""
+    import threading
+
+    import camera_thermal
+    import crash_mp4
+    import test_dvr_own
+
+    goes_on, real = threading.Event(), crash_mp4.DiskFile
+    monkeypatch.setattr(camera_thermal, "DISK_WAIT_S", 0.2, raising=False)
+    monkeypatch.setattr(crash_mp4, "DiskFile", lambda path: real(path, sync=lambda fd: goes_on.wait(20)))
+    try:
+        rec = ThermalRecorder(tmp_path / "t.mp4")
+        test_dvr_own.feed_thermal(rec, lambda n: (50 + n * 0.04, n * 0.04))
+        rec.stop(wait_s=5)
+        assert rec.frames and rec.error and not rec.working
+    finally:
+        goes_on.set()
+
+
+def test_stopping_a_recorder_that_died_does_not_hold_the_screen(tmp_path):
+    """Review of PR 1086: its full queue was waited for half a second on the screen's thread."""
+    import types
+
+    def refuse(*_args, **_kwargs):
+        raise OSError("no")
+
+    rec = ThermalRecorder(tmp_path / "t.mp4", av_module=types.SimpleNamespace(open=refuse))
+    import test_dvr_own
+
+    test_dvr_own.feed_thermal(rec, lambda n: (50 + n * 0.04, n * 0.04))
+    rec._thread.join(5)
+    assert rec.error and not rec.working
+    for n in range(3000):
+        rec.feed(b"x" * 20, 60.0)
+    assert rec.dropped > 0, "its queue has an end"
+    began = time.monotonic()
+    rec.stop()
+    assert time.monotonic() - began < 0.2

@@ -50,6 +50,7 @@ LIVE_S = 2.0  # a packet within this long: the stream comes
 TELL_S = 10.0  # the black box hears of a window that cannot open its stream this often at most
 LOOK_MS = 1000
 OVERTAKEN = 64  # packets of one stream overtake each other by less than this many numbers
+DISK_WAIT_S = 10.0  # a second file the disk has not taken this long after its end is said to be broken
 QUEUE_MAX = 2000  # packets waiting for the recording's disk (≈ 10 s of the thermal stream)
 APART_S = 5.0  # the camera's clock this far from the station's: it was started again, or the link held the pictures
 HELD_GAIN_S = 0.75  # pictures that come this much faster than they were taken: the link held them
@@ -250,7 +251,7 @@ class ThermalRecorder:
         self.path = Path(path)
         self._zero = zero
         self._av = av_module
-        self._queue: queue.Queue = queue.Queue(maxsize=QUEUE_MAX)
+        self._queue: queue.SimpleQueue = queue.SimpleQueue()  # QUEUE_MAX packets; the end always has room (stop)
         self.frames = 0
         self.dropped = 0
         self.error = ""
@@ -258,9 +259,9 @@ class ThermalRecorder:
         self._thread.start()
 
     def feed(self, packet: bytes, at: float):
-        try:
-            self._queue.put_nowait((packet, at))
-        except queue.Full:
+        if self._queue.qsize() < QUEUE_MAX:
+            self._queue.put((packet, at))
+        else:
             self.dropped += 1
 
     @property
@@ -269,15 +270,7 @@ class ThermalRecorder:
 
     def stop(self, wait_s: float | None = None):
         """No more packets; the file is closed on the recorder's thread (wait_s: wait for it, e.g. at the app's end)."""
-        while True:
-            try:
-                self._queue.put(None, timeout=0.5)
-                break
-            except queue.Full:
-                try:
-                    self._queue.get_nowait()
-                except queue.Empty:
-                    pass
+        self._queue.put(None)
         if wait_s:
             self._thread.join(wait_s)
 
@@ -340,8 +333,8 @@ class ThermalRecorder:
                     out.close()
                 except Exception:  # noqa: BLE001
                     pass
-                disk.finish(3.0)
-                self.error = self.error or disk.problem
+                settled = disk.finish(DISK_WAIT_S)
+                self.error = self.error or disk.problem or ("" if settled else "the disk does not answer")
 
 
 def _forget_sdp(url: str):

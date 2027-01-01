@@ -98,6 +98,8 @@ def test_a_recording_that_went_to_a_spare_folder_is_listed_with_its_flight(tmp_p
     moved = recording(spare, "2026-12-16_10-46-00", "2026-12-16 10:50:00")
     second = moved.with_name(moved.stem + " — USB.mp4")
     second.write_bytes(b"v")
+    second.with_name(second.name + ".mend.tmp").write_bytes(b"v")  # being mended: not a video
+    moved.with_name(moved.stem + "_thermal.mp4.mend.tmp").write_bytes(b"v")
     recording(spare, "2026-12-16_10-46-00_2", "2026-12-16 10:50:00")
     recording(spare, "2026-12-15_09-00-00", "2026-12-15 09:05:00")
     own = flight(box, "2026-12-16_10-45-34 Крило", "2026-12-16 10:56:10", 1)
