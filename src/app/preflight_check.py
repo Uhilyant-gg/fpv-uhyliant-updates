@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+from flight_alerts import battery_cell_volts
+
 CELL_LOW_V = 3.5  # the default of the warning threshold (flight_alerts); the station gives the one in force
 LEFT_LOW_PCT = 20
 RECHECK_MS = 3000  # battery, GPS and Starlink judged again this often while a problem is shown
@@ -64,6 +66,11 @@ def problems(
     t = dict(telemetry or {})
     if t.get("connected") is True and t.get("health") != "stale":
         cell, left = _number(t.get("cellVoltage")), _number(t.get("batteryRemaining"))
+        others = t.get("otherBatteries") or ()  # a drone may fly on two: the emptiest counts
+        lefts = [left, *(_number(b.get("batteryRemaining")) for b in others)]
+        left = min((x for x in lefts if x is not None and x >= 0), default=left)
+        cells = [cell, *(battery_cell_volts(b, t.get("cellCount")) for b in others)]
+        cell = min((x for x in cells if x is not None and x > 0), default=cell)
         if cell is not None and 0 < cell < cell_low:
             volts = f"{cell:.2f} В/банку".replace(".", ",")
             text = volts + " — низька"

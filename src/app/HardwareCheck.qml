@@ -177,10 +177,19 @@ QtObject {
   var t = telemetry
   if (!fcLive || !known(t.batteryVoltage) || Number(t.batteryVoltage) <= 0) return line("off")
   var cell = known(t.cellVoltage) ? Number(t.cellVoltage) : -1, left = known(t.batteryRemaining) ? Number(t.batteryRemaining) : -1
-  var words = cell > 0 ? String(cell.toFixed(2)).replace(".", ",") + " В/банку" : Math.round(left) + "%"
+  // A drone may fly on two: the emptiest counts (as in preflight_check).
+  var others = t.otherBatteries || [], second = false
+  for (var i = 0; i < others.length; i++) {
+   var c = known(others[i].cellVoltage) ? Number(others[i].cellVoltage) : -1, p = known(others[i].batteryRemaining) ? Number(others[i].batteryRemaining) : -1
+   if (c > 0 && (cell <= 0 || c < cell)) cell = c
+   if (p >= 0 && (left < 0 || p < left)) { left = p; second = true }
+  }
+  var byPercent = second && left < 20 && !(cell > 0 && cell < cellMin)  // the other one's percent, not the first one's volts
+  var words = cell > 0 && !byPercent ? String(cell.toFixed(2)).replace(".", ",") + " В/банку" : Math.round(left) + "%"
   // On the ground a low battery is only amber, however low (owner 2026-12-21); red stays for a drone that flies.
   var low = cell > 0 && cell < cellMin
-  if ((t.armed === true && (low || (left >= 0 && left < 10))) || alertLevel("cell-voltage-low") === "bad") return line("bad", "батарея розряджена: " + words, "батарея: " + words)
+  // 0 is also what a monitor with no capacity set sends: from the second battery never red (as in flight_alerts).
+  if ((t.armed === true && (low || (left >= (second ? 1 : 0) && left < 10))) || alertLevel("cell-voltage-low") === "bad") return line("bad", "батарея розряджена: " + words, "батарея: " + words)
   if (low || alertLevel("cell-voltage-low") === "warn" || (left >= 0 && left < 20)) return line("warn", "батарея низька: " + words, "батарея: " + words, "Замініть акумулятор на заряджений перед польотом.", "батарея: " + words + " — низька")
   return line("ok")
  }
