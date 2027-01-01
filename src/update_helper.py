@@ -47,7 +47,7 @@ class Refused(RuntimeError):
 
 
 DAMAGED = 'файл оновлення пошкоджений. Завантажте його ще раз.'
-NO_ROOM = 'на диску мало місця. Звільніть щонайменше {mb} МБ і спробуйте ще раз.'
+NO_ROOM = 'на диску мало місця. Звільніть ще щонайменше {mb} МБ і спробуйте ще раз.'
 NOT_STARTED = 'нова версія не запустилася під час перевірки. Перезапустіть комп’ютер і спробуйте ще раз.'
 ANTIVIRUS = (
     'Антивірус не дав запустити нову версію, це хибна тривога. Дозвольте її: «Безпека Windows» → «Захист від вірусів і '
@@ -68,7 +68,12 @@ def unpacked_bytes(pkg):
 
 
 def no_room(need):
-    return NO_ROOM.format(mb=max(1, need // (1024 * 1024)))
+    """Says what is missing now, not the whole need."""
+    try:
+        missing = need - shutil.disk_usage(r).free
+    except OSError:
+        missing = need
+    return NO_ROOM.format(mb=max(1, -(-missing // (1024 * 1024))))
 
 
 def reason(e, need=0):
@@ -214,7 +219,9 @@ try:
     pkg = Path(x.package).resolve()
     if not verify_package(pkg, x.sha256):
         fail('package digest mismatch at helper handoff', DAMAGED)
-    shutil.rmtree(stage, ignore_errors=True)
+    # What earlier updates left (one that was cut off, a version that failed to start) makes room first. The version
+    # to go back to lies elsewhere (app/rollback/previous) and stays.
+    shutil.rmtree(stage_root, ignore_errors=True)
     try:
         need, free = unpacked_bytes(pkg) + SPARE_BYTES, shutil.disk_usage(r).free
     except (OSError, zipfile.BadZipFile):
