@@ -55,6 +55,8 @@ Filename: "{app}\{#MyLauncher}"; Description: "Запустити FPV Uhyliant";
 [UninstallDelete]
 ; Only the program itself: updates replace app\current, so the installer's own list of files does not know them all.
 Type: filesandordirs; Name: "{app}\app"
+; The packages an update was made from (updater_install.py copies them here).
+Type: filesandordirs; Name: "{app}\updates"
 
 [Code]
 // What the station set up in Windows itself (its tunnel, the task, the firewall rules) is removed by
@@ -106,7 +108,7 @@ begin
     Text := 'Польоти й налаштування станції залишено в теці ' + ExpandConstant('{localappdata}\FPV-Uhyliant') +
       '. Записи відео теж на місці. Програму WireGuard, якщо вона вже не потрібна, видаліть окремо.';
     if WindowsPart = 40 then
-      Text := 'Тунель WireGuard залишено: ним може користуватися інша станція на цьому ПК.' + #13#10#13#10 + Text
+      Text := 'Тунель WireGuard залишено: через нього може літати інша станція, на цьому ПК або з вашої групи. Роботі ПК він не заважає.' + #13#10#13#10 + Text
     else if WindowsPart <> 0 then
       Text := 'Тунель WireGuard або правила брандмауера станції прибрано не повністю: Windows не дала цього зробити.' + #13#10#13#10 + Text;
     SuppressibleMsgBox(Text, mbInformation, MB_OK, IDOK);

@@ -1,6 +1,6 @@
 # Removal of the program: what the station had set up in Windows itself (the uninstaller, FPV-Uhyliant.iss, runs it).
 #   -Look   changes nothing and needs no rights: 0 = nothing to remove, 10 = something is there, 20 = a station is open,
-#           40 = only a tunnel that is not known to be this station's: it stays
+#           40 = only a tunnel that somebody else may use: it stays
 #   without it (as administrator, one Windows question): removes it; 0 = done, 30 = something stayed, 40 = done, but
 #           that tunnel was left
 #   -Data   this station's own data folder: its books of cameras tell whose the tunnel is
@@ -55,12 +55,36 @@ function Test-OwnTunnel {
   # this station's own books. Not known = not removed: a drone of another station may be flown over it.
   if (Test-OthersTunnel) { return $false }
   $list = @(Get-Content -LiteralPath (Join-Path $base 'request\peers.txt') -ErrorAction SilentlyContinue)
-  $keys = @($list | Where-Object { $_ -match '^(peer|hub|join) ' } | ForEach-Object { if ($_ -match '^(peer|hub) ([A-Za-z0-9+/]{43}=)( |$)') { $Matches[2] } else { '?' } })
+  # A group's hub: a member station elsewhere flies over this PC, and its picture and controls would go.
+  if ($list -match '^peer \S+ 10\.47\.0\.') { return $false }
+  # The station's own check from outside is a peer as well (wireguard_hub.PROBE_IP): in no book, and nobody's.
+  $script:probe = @($list | ForEach-Object { if ($_ -match '^peer ([A-Za-z0-9+/]{43}=) 10\.47\.255\.254$') { $Matches[1] } })
+  $keys = @($list | Where-Object { $_ -match '^(peer|hub|join|cam|lobby) ' } | ForEach-Object { if ($_ -match '^(peer|hub|cam|lobby) ([A-Za-z0-9+/]{43}=)( |$)') { $Matches[2] } else { '?' } } |
+    Where-Object { $script:probe -notcontains $_ })
+  $script:known = $keys
   if (-not $keys -or -not $Data -or -not (Test-Path -LiteralPath $Data)) { return $false }
   $books = @(Get-ChildItem -LiteralPath $Data -Recurse -File -ErrorAction SilentlyContinue |
-    Where-Object { 'wireguard-peers.json', 'wireguard-group-peers.json', 'wireguard-group.json', 'direct-tunnels.json' -contains $_.Name } |
+    Where-Object { 'wireguard-peers.json', 'wireguard-group-peers.json', 'wireguard-group.json', 'wireguard-lobby.json', 'direct-tunnels.json' -contains $_.Name } |
     ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName -ErrorAction SilentlyContinue }) -join ' '
   foreach ($key in $keys) { if (-not $books.Contains($key)) { return $false } }
+  return $true
+}
+
+function Test-QuietTunnel {
+  # Nobody has been heard over it for 3 minutes (a live peer shakes hands every 2). Only an administrator is told, and
+  # what cannot be told counts as somebody: a drone may be in the air.
+  if (-not (Get-Service -Name $service -ErrorAction SilentlyContinue)) { return $true }
+  try {
+    $said = @(& (Join-Path $env:ProgramFiles 'WireGuard\wg.exe') show uhhub latest-handshakes)
+    if ($LASTEXITCODE -ne 0 -or -not $said) { return $false }
+  } catch { return $false }
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+  foreach ($line in $said) {
+    if ($line -notmatch '^([A-Za-z0-9+/]{43}=)\s+(\d+)$') { return $false }
+    $key, $at = $Matches[1], [long]$Matches[2]
+    if ($script:probe -contains $key) { continue }
+    if ($script:known -notcontains $key -or $at -gt $now - 180) { return $false }
+  }
   return $true
 }
 
@@ -87,7 +111,9 @@ function Test-Tunnel {
     (Test-Path -LiteralPath $safe) -or (Get-TunnelRules))
 }
 
-$tunnel = Test-OwnTunnel
+$script:probe = @()
+$script:known = @()
+$tunnel = (Test-OwnTunnel) -and ($Look -or (Test-QuietTunnel))
 $others = -not $tunnel -and (Test-Tunnel)
 if ($Look) {
   if ((Get-OwnRules) -or ($tunnel -and (Test-Tunnel))) { exit 10 }

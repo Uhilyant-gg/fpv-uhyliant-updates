@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,10 @@ function Unregister-ScheduledTask { param($TaskName, [switch]$Confirm) did "task
 function Start-Process { param($FilePath, $ArgumentList, [switch]$Wait)
   did "run $(Split-Path -Leaf $FilePath) $ArgumentList"; if (-not $pc.stuck) { $global:service = $false } }
 function Start-Sleep { }
+# The script's own path of wg.exe (inside the test's folder, where no such file is) leads here.
+Set-Alias -Scope Global -Name "$env:ProgramFiles\WireGuard\wg.exe" -Value Fake-Wg
+function Fake-Wg { if ("$args" -ne 'show uhhub latest-handshakes') { throw "wg $args" }
+  $pc.handshakes; $global:LASTEXITCODE = $pc.wg }
 function Get-ItemProperty { param($Path, $ErrorAction) $pc.profiles | ForEach-Object { [pscustomobject]@{ ProfileImagePath = $_ } } }
 function Get-NetFirewallRule { param($DisplayName, $ErrorAction) $pc.rules | Where-Object { $_.name -eq $DisplayName } }
 function Get-NetFirewallApplicationFilter { param([Parameter(ValueFromPipeline)]$Rule)
@@ -63,7 +68,8 @@ class Pc:
         self.program = str(tmp_path / "me/AppData/Local/Programs/FPV Uhyliant/app/current/FPV-Uhyliant.exe")
         self.base = tmp_path / "data" / "FPV-Uhyliant" / "wireguard"
         self.safe = tmp_path / "pf" / "FPV-Uhyliant WireGuard"
-        self.state = {"running": [], "service": True, "task": True, "profiles": [str(tmp_path / "me")]}
+        self.state = {"running": [], "service": True, "task": True, "profiles": [str(tmp_path / "me")], "wg": 0}
+        self.heard({KEYS[0]: 3600, KEYS[1]: None})
         mine = [{"name": n, "program": self.program} for n in (firewall_rule.RULE, firewall_rule.VIDEO_RULE)]
         self.state["rules"] = mine + [{"name": n, "program": "Any"} for n in TUNNEL]
         self.safe.mkdir(parents=True)
@@ -83,6 +89,10 @@ class Pc:
         self.data = tmp_path / "me/AppData/Local/FPV-Uhyliant"
         self.book("wireguard-peers.json", KEYS[0])
         self.book("accounts/one/wireguard-group-peers.json", KEYS[1])
+
+    def heard(self, ago):
+        """What wg says of the tunnel's peers: {key: seconds since its handshake, None = never}."""
+        self.state["handshakes"] = [f"{k}\t{0 if s is None else int(time.time()) - s}" for k, s in ago.items()]
 
     def book(self, name, key):
         path = self.data / name
@@ -198,11 +208,103 @@ def test_a_tunnel_whose_owner_cannot_be_told_stays_and_it_is_said(pc, why):
     assert pc.run(look=True) == (40, [])
 
 
+def real_hub(pc, tmp_path, monkeypatch, station=False, direct=True):
+    """The station's own WireGuardHub with its books in the station's folder; its list goes to the tunnel's file."""
+    from test_meet import FakeMeet, make_hub
+
+    class Meet(FakeMeet):
+        def turn(self, record_id, token):
+            return 501, None
+
+    import direct_tunnels
+
+    shutil.rmtree(pc.data)
+    (pc.data / "accounts/one").mkdir(parents=True)
+    for module in (wireguard_hub, direct_tunnels):
+        assert module.__file__.startswith(str(ROOT))
+    hub, backend = make_hub(pc.data / "accounts/one", Meet(), alive=lambda ip: True)
+    sent = []
+    backend.apply = lambda text: (sent.append(text), (True, "ok"))[1]
+    monkeypatch.setattr(hub, "_book", wireguard_hub.PeerBook(pc.data / "accounts/one/wireguard-peers.json"))
+    hub._book.put("c1", KEYS[0])
+    if station:
+        hub._book.put("friend", KEYS[2], station=True)
+    if direct:
+        hub._direct.book.put("c2", KEYS[1])
+    assert hub._apply()[0]
+    (pc.base / "request/peers.txt").write_text(sent[-1])
+    return hub, sent[-1]
+
+
+@windows
+def test_the_list_of_a_released_station_is_known_as_its_own(pc, tmp_path, monkeypatch):
+    """A released build has its outside check's peer on the hub: its key is in no book. «cam» lines are cameras too."""
+    hub, text = real_hub(pc, tmp_path, monkeypatch)
+    probe = hub._probe_public()
+    assert f"peer {probe} {wireguard_hub.PROBE_IP}\n" in text and f"cam {KEYS[1]} " in text
+    pc.heard({KEYS[0]: 3600, KEYS[1]: None, probe: 5})
+    assert pc.run(look=True) == (10, [])
+    assert pc.run()[0] == 0 and not pc.safe.exists(), "the check's own handshake is nobody's flight"
+
+
+@windows
+def test_a_direct_camera_of_another_station_keeps_the_tunnel(pc, tmp_path, monkeypatch):
+    real_hub(pc, tmp_path, monkeypatch)
+    (pc.data / "accounts/one/direct-tunnels.json").unlink()
+    pc.heard({KEYS[0]: None})
+    assert pc.run()[0] == 40 and pc.safe.exists()
+
+
+@windows
+def test_the_probes_address_excuses_nobody_else(pc):
+    peers = pc.base / "request/peers.txt"
+    peers.write_text(peers.read_text() + f"peer {KEYS[2]} 10.47.255.253\n")
+    assert pc.run()[0] == 40
+
+
+@windows
+def test_the_tunnel_of_a_groups_hub_stays(pc, tmp_path, monkeypatch):
+    """A member elsewhere may fly over this PC this very moment; quiet now is no proof for the next minute."""
+    hub, text = real_hub(pc, tmp_path, monkeypatch, station=True, direct=False)
+    assert f"peer {KEYS[2]} 10.47.0.2\n" in text
+    pc.heard({KEYS[0]: None, KEYS[2]: None, hub._probe_public(): None})
+    code, did = pc.run()
+    assert code == 40 and pc.safe.exists() and all(line.startswith("rule FPV Uhyliant - ") for line in did)
+
+
+@windows
+@pytest.mark.parametrize("why", ["a handshake", "a clock ahead", "no wg", "silence", "a stranger", "no sense"])
+def test_a_tunnel_in_use_or_not_known_to_be_quiet_stays(pc, why):
+    if why == "a handshake":
+        pc.heard({KEYS[0]: None, KEYS[1]: 170})
+    elif why == "a clock ahead":
+        pc.heard({KEYS[0]: None, KEYS[1]: -500})
+    elif why == "no wg":
+        pc.state["wg"] = 1
+    elif why == "silence":
+        pc.heard({})
+    elif why == "a stranger":
+        pc.heard({KEYS[0]: None, KEYS[1]: None, KEYS[2]: None})
+    else:
+        pc.state["handshakes"].append("Unable to access interface")
+    code, did = pc.run()
+    assert code == 40 and pc.safe.exists() and len(did) == 2 and all(line.endswith(pc.program) for line in did)
+
+
+@windows
+def test_a_tunnel_that_does_not_run_carries_nobody(pc):
+    pc.state.update(service=False, wg=1, handshakes=[])
+    assert pc.run()[0] == 0 and not pc.safe.exists()
+
+
 @windows
 def test_a_member_stations_tunnel_is_known_by_the_groups_hub(pc):
     (pc.base / "request/peers.txt").write_text(f"hub {KEYS[2]} 1.2.3.4:5 10.47.0.2\n")
     assert pc.run()[0] == 40
     (pc.data / "wireguard-group.json").write_text(json.dumps({"hub": KEYS[2]}))
+    pc.heard({KEYS[2]: 20})
+    assert pc.run()[0] == 40, "in use"
+    pc.heard({KEYS[2]: 900})
     assert pc.run()[0] == 0 and not pc.safe.exists()
 
 
@@ -241,5 +343,6 @@ def test_the_uninstaller_runs_it_and_never_deletes_the_pilots_data():
     assert "'{app}\\uninstall-windows.ps1'" in SETUP and "ShellExec('runas'" in SETUP and "WindowsPart <> 20" in SETUP
     assert "' + ExpandConstant('{localappdata}\\FPV-Uhyliant') + '" in SETUP.replace("\r", "")
     assert "(WindowsPart <> 0) and (WindowsPart <> 40)" in SETUP and "Тунель WireGuard залишено" in SETUP
+    assert "з вашої групи" in SETUP
     gone = re.search(r"\[UninstallDelete\](.*?)\n\[", SETUP, re.S).group(1)
-    assert re.findall(r'Name: "([^"]+)"', gone) == [r"{app}\app"] and "DelTree" not in SETUP
+    assert re.findall(r'Name: "([^"]+)"', gone) == [r"{app}\app", r"{app}\updates"] and "DelTree" not in SETUP
