@@ -4653,15 +4653,18 @@ class CameraAgent(QObject):
         learned = getattr(self._actions, "throttleChannel", None)
         throttle = learned() if callable(learned) else None
         throttle = arm_block.THROTTLE if throttle is None else throttle
+        whole, flying = telemetry.get("fcSwitchesKnown") is not False, telemetry.get("rcChannels")
+        if telemetry.get("rcReceived") == 0 and not (whole and arm_block.mode_channel_named(switches)):
+            flying = None  # no receiver: compared only when nothing can be missed, a switch without its name never is
         return arm_block.handover_why(
             channels,
-            telemetry.get("rcChannels"),
+            flying,
             switches,
             now,
             take=kind == TAKE_KIND,
             throttle=throttle,
             drone_throttle=arm_block.drone_throttle(telemetry.get("provider"), throttle),
-            whole=telemetry.get("fcSwitchesKnown") is not False,
+            whole=whole,
             kept=telemetry.get("provider") == "MAVLink",  # there only an ArduPilot names its switches
             arm_named=telemetry.get("fcArmNamed"),
             since=telemetry.get("rcSinceArmed"),

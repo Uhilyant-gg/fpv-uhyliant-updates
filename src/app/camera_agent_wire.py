@@ -1367,7 +1367,7 @@ def own_receiver(telemetry: dict) -> str:
     top = 254 if source == "RC_CHANNELS" else 1023
     if isinstance(rssi, (int, float)) and 0 < rssi <= top and source in (None, "", "MSP", "RC_CHANNELS"):
         return f"RSSI {int(rssi)}"
-    channels = telemetry.get("rcChannels") or []
+    channels = (telemetry.get("rcChannels") or [])[: telemetry.get("rcReceived")]  # None: all of them
     if telemetry.get("rcReceiver") is True and len(channels) >= 4 and all(800 <= c <= 2200 for c in channels[:4]):
         return f"{len(channels)} каналів"
     return ""
