@@ -4100,6 +4100,8 @@ class CameraAgent(QObject):
             return False
         if time.monotonic() - self._status_at > ANSWER_MAX_AGE:
             return False
+        if self._boot_agent and not self._enabled:
+            return False  # the image's own agent names the station that prepared the camera, whoever flies it
         pilot = self._pilot()
         return (not pilot or pilot.get("id") == self._me()) and not self.video_elsewhere(device_id)
 

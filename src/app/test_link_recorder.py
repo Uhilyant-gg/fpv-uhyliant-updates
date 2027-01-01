@@ -469,6 +469,57 @@ def test_only_the_station_its_agent_names_as_the_pilot_asks_the_camera(tmp_path)
     assert lr.PilotsHost(a, lambda: "", host)() == ""
 
 
+def test_the_encoder_answering_while_the_agent_is_silent_is_a_lost_drone_and_no_break(tmp_path):
+    """Another station's agent replaced ours and our key gets no answer: the encoder answers anybody, so the questions
+    went on for as long as the other one flew (second review of PR 968)."""
+    _world, (a, *_), _b = pilot_and_reader(tmp_path)
+    clock, came = Clock(), [0]
+    host = lr.PilotsHost(a, lambda: "cam", lambda _device: "10.47.1.5", clock)
+    host.answers = lambda: came[0]
+
+    def seconds(n, answers):
+        asked = []
+        for _ in range(n):
+            clock.t += 1
+            came[0] += answers
+            asked.append(bool(host()))
+        return asked
+
+    assert seconds(1, 50) == [True]
+    status = a._status
+    a._status = {}
+    assert all(seconds(60, 0)), "a break: nobody answers, and that is what is recorded"
+    assert all(seconds(2, 50)), "the link is back, the agent's answer is on its way"
+    a._status = status
+    assert all(seconds(5, 50))
+    a._status = {}
+    assert seconds(10, 50) == [True] * 3 + [False] * 7
+    a._status = status
+    assert seconds(1, 0) == [True], "named again"
+
+
+def test_the_agent_of_the_image_does_not_say_who_flies(tmp_path):
+    """It names the station that prepared the camera, whoever flies: with the controls off here that is no pilot."""
+    _world, (a, *_), _b = pilot_and_reader(tmp_path)
+    assert a.pilot_here("cam")
+    a._boot_agent, a._enabled = True, False
+    assert not a.pilot_here("cam")
+    a._enabled = True
+    assert a.pilot_here("cam")
+
+
+def test_the_tape_gives_the_encoders_answers_to_the_look_at_the_pilot(tmp_path):
+    _world, (a, *_), _b = pilot_and_reader(tmp_path)
+    host = lr.PilotsHost(a, lambda: "cam", lambda _device: "10.47.1.5")
+    tape = lr.FlightTape(a, lambda: None, host, dict, make=lambda folder: quiet(folder))
+    tape.start(tmp_path)
+    prober = tape.recorder._prober
+    prober._asked[7] = 0.0
+    prober.take(struct.pack(">IBBxxQQQ", lr.SIDECAR_MAGIC, 1, 4, 7, 1, 2), 0.1)
+    assert host.answers() == 1
+    tape.stop()
+
+
 def test_the_next_flight_does_not_take_this_station_for_the_pilot(tmp_path):
     """It flew, left, and another station flies now: until the agent says who, the camera is asked nothing."""
     _world, (a, *_), _b = pilot_and_reader(tmp_path)

@@ -50,6 +50,7 @@ QUIET_PROBE_S = 1.0  # no answer at all for QUIET_AFTER_S: asked this seldom
 QUIET_AFTER_S = 5.0
 CLOSE_S = 0.5  # the screen (and the sticks with it) waits for the disk no longer than this at the flight's end
 LOST_S = 5.0  # an answer later than this counts as lost
+UNNAMED_S = 2.5  # the encoder answers, the agent names nobody: this long and the camera is no longer ours to ask
 SIDECAR_PORT = 5602
 SIDECAR_MAGIC = 0x52545053
 
@@ -173,6 +174,10 @@ class LinkRecorder:
     def status(self, asked, sent, status):
         """The agent's answer (the screen's thread, so «came» may be late when the screen stands)."""
         self.put((2, asked, self._clock(), sent, status))
+
+    def answers(self) -> int:
+        """How many answers of the camera's encoder came so far."""
+        return self._prober.answers
 
     def slow(self, values):
         self.put((3, self._clock(), {k: values[k] for k in SLOW if values.get(k) is not None}))
@@ -353,21 +358,34 @@ def path_kind(host: str) -> str:
 class PilotsHost:
     """() -> where the controls go, only once the camera's agent said that THIS station is its pilot; "" before that and
     for a station that watches. A station that does not know yet who flies would ask the flying camera 50 times a second.
-    Known once, it holds through a break of the link: the unanswered questions are what the recording is for."""
+    Known once, it holds through a break of the link: the unanswered questions are what the recording is for. But the
+    encoder answers anybody: it answering while the agent stays silent is no break, another station's agent runs there
+    and its key is not ours. After UNNAMED_S of that the questions stop, until the agent names this station again."""
 
-    def __init__(self, agent, device, host):
-        self._agent, self._device, self._host = agent, device, host
+    def __init__(self, agent, device, host, clock=time.monotonic):
+        self._agent, self._device, self._host, self._clock = agent, device, host, clock
         self._known = ""
+        self._unnamed = None  # since when the encoder alone answers
+        self._answers = 0
+        self.answers = lambda: 0  # () -> how many answers of the encoder came so far (FlightTape)
 
     def begin(self):
         """A new flight: somebody else may have taken the drone since the last one."""
-        self._known = ""
+        self._known, self._unnamed, self._answers = "", None, 0
 
     def __call__(self):
-        flown = self._device()
+        flown, now = self._device(), self._clock()
+        answers, before = self.answers(), self._answers
+        self._answers = answers
         if self._agent.pilot_here(flown):
-            self._known = flown
+            self._known, self._unnamed = flown, None
         elif self._agent.video_elsewhere(flown):
+            self._known = ""
+        elif answers == before:
+            self._unnamed = None  # nobody answers: a break of the link
+        elif self._unnamed is None:
+            self._unnamed = now
+        elif now - self._unnamed >= UNNAMED_S:
             self._known = ""
         return self._host(flown) if flown and self._known == flown else ""
 
@@ -388,6 +406,8 @@ class FlightTape:
             self._host.begin()
         try:
             self.recorder = self._agent.tape = self._make(folder)
+            if isinstance(self._host, PilotsHost):
+                self._host.answers = self.recorder.answers
             self.recorder.follow(self._relay(), self._host() or "")  # from the first packet, not from the first second
         except Exception as error:  # noqa: BLE001 - no room or no folder: no recording, the flight goes on
             log.warning("the link is not recorded: %s", type(error).__name__)
@@ -436,6 +456,7 @@ class Prober:
         self._asked: collections.OrderedDict = collections.OrderedDict()  # its number -> when sent
         self._n = 0
         self._heard = None
+        self.answers = 0
 
     def ask(self, sock, now):
         """One clock exchange; it also keeps the camera sending the frames' times (it forgets a listener after 5 s)."""
@@ -460,6 +481,7 @@ class Prober:
             at = self._asked.pop(n, None)
             if at is not None:
                 self._heard = now
+                self.answers += 1
                 self._recorder.put((5, at, (got, answered), now))
         elif data[5] == 2 and len(data) >= 52:
             ts, _, ready, first, count, captured, ended = struct.unpack_from(">IQQHHQQ", data, 12)
