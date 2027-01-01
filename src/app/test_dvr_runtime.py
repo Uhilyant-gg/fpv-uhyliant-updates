@@ -1537,32 +1537,141 @@ def test_a_found_record_is_kept_in_the_list_and_a_deleted_one_leaves_it(make, tm
     assert runtime._unjoined() == []
 
 
+GB = 1024**3
+
+
+def on_a_pc(make, tmp_path, monkeypatch, room, **kwargs):
+    """The chosen folder and the usual spare one on «C», the PC's other disks by their letters; ``room``: {letter: free}."""
+    for letter in room:
+        (tmp_path / letter).mkdir()
+    others = [str(tmp_path / letter / "FPV Uhyliant") for letter in room if letter != "C"]
+    asked = []
+
+    def other_disks(folders):
+        asked.append(list(folders))
+        return others
+
+    runtime, sink = recording(make, tmp_path, other_disks=other_disks, **kwargs)
+    runtime._folder = str(tmp_path / "C" / "chosen")
+    runtime._fallbacks = [str(tmp_path / "C" / "spare")]
+    monkeypatch.setattr(dvr, "free_bytes", lambda p: next(f for letter, f in room.items() if letter in Path(p).parts))
+    runtime.asked = asked
+    return runtime, sink
+
+
 def test_all_usual_places_on_one_full_disk_leave_the_other_disks(make, tmp_path, monkeypatch):
     """Audit 2026-12-31, finding 15: the chosen folder and every spare one are on C: on most PCs."""
-    other, asked = tmp_path / "D" / "FPV Uhyliant", []
-    runtime, sink = recording(make, tmp_path, other_disks=lambda folders: asked.append(folders) or [str(other)])
-    runtime._folder = str(tmp_path / "chosen")
-    runtime._fallbacks = [str(tmp_path / "spare")]
-    monkeypatch.setattr(dvr, "free_bytes", lambda path: 50 * 1024**3 if Path(path) == other else 0)
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, {"C": 0, "D": 50 * GB})
+    other = tmp_path / "D" / "FPV Uhyliant"
     assert runtime.start() and runtime.current_path().parent == other
-    assert asked[0] == [str(tmp_path / "chosen"), str(tmp_path / "spare")]
+    assert runtime.asked == [[str(tmp_path / "C" / "chosen"), str(tmp_path / "C" / "spare")]]
     assert str(other) in runtime.status and runtime.moved_recordings() == [str(runtime.current_path())]
 
 
-def test_the_other_disks_are_the_fixed_ones_no_folder_is_on(monkeypatch):
-    import ctypes
+def test_the_other_disks_are_not_asked_while_a_usual_place_takes_the_record(make, tmp_path, monkeypatch):
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, {"C": GB, "D": 50 * GB})
+    (tmp_path / "C" / "chosen").write_bytes(b"not a folder")
+    assert runtime.start() and runtime.current_path().parent == tmp_path / "C" / "spare"
+    assert runtime.asked == [] and not list((tmp_path / "D").iterdir())
 
-    kinds = {"A:\\": 2, "C:\\": 3, "D:\\": 3, "E:\\": 2, "F:\\": 3, "Z:\\": 4}
-    kernel = SimpleNamespace(
-        GetLogicalDrives=lambda: sum(1 << ord(root[0]) - 65 for root in kinds), GetDriveTypeW=kinds.__getitem__
-    )
-    monkeypatch.setattr(dvr, "os", SimpleNamespace(name="nt", path=dvr.os.path))
-    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=kernel), raising=False)
+
+def test_a_slow_usual_place_wins_over_the_other_disks(make, tmp_path, disks, monkeypatch):
+    """Review of PR 1095: after 1.5 s of a sleeping Videos folder the record went to D:."""
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, {"C": GB, "D": 50 * GB}, disk=None)
+    (tmp_path / "C" / "chosen").write_bytes(b"not a folder")
+    disks.state["spare"] = "hangs"
+    runtime.start()
+    disks.until(lambda: False, 0.6)
+    assert not runtime.recording and runtime.asked == []
+    disks.state["spare"] = "well"
+    assert disks.until(lambda: runtime.recording) and runtime.current_path().parent == tmp_path / "C" / "spare"
+    assert runtime.asked == [] and not list((tmp_path / "D").iterdir())
+
+
+def test_the_question_about_the_other_disks_is_not_asked_on_the_screens_thread(make, tmp_path, disks, monkeypatch):
+    monkeypatch.setattr(dvr_runtime, "OTHER_WAIT_S", 0.2, raising=False)
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, {"C": 0, "D": 50 * GB}, disk=None)
+    stands, threads = threading.Event(), []
+    runtime._other_disks = lambda folders: threads.append(threading.current_thread()) or stands.wait(20) and []
+    began = time.monotonic()
+    runtime.start()
+    assert time.monotonic() - began < 0.2
+    assert disks.until(lambda: runtime.canStart) and not runtime.recording
+    assert runtime.status == dvr.problem_text("low-space")
+    assert threads and threading.main_thread() not in threads
+    stands.set()
+
+
+def test_nothing_is_made_on_another_disk_that_is_refused(make, tmp_path, monkeypatch):
+    """Review of PR 1095: an empty «FPV Uhyliant» was left on a full D:, and a record began with 501 MB there."""
+    rooms = {"C": 0, "D": 19 * GB, "F": None, "G": 21 * GB}
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, rooms)
+    assert runtime.start() and runtime.current_path().parent == tmp_path / "G" / "FPV Uhyliant"
+    assert not list((tmp_path / "D").iterdir()) and not list((tmp_path / "F").iterdir())
+
+
+@pytest.mark.parametrize("there", ("nothing", "the person's folder"))
+def test_a_folder_made_for_the_probe_goes_when_the_probe_fails(tmp_path, monkeypatch, there):
+    folder = tmp_path / "D" / "a" / "FPV Uhyliant"
+    (tmp_path / "D").mkdir()
+    if there != "nothing":
+        folder.mkdir(parents=True)
+
+    def refuses(**_):
+        raise PermissionError(13, "read only")
+
+    monkeypatch.setattr(dvr.tempfile, "mkstemp", refuses)
+    assert dvr.check_folder(folder) == "folder-unavailable"
+    assert folder.exists() is (there != "nothing") and (there != "nothing" or not list((tmp_path / "D").iterdir()))
+
+
+def test_an_answer_of_another_disk_that_comes_too_late_leaves_no_folder(make, tmp_path, disks, monkeypatch):
+    monkeypatch.setattr(dvr_runtime, "OTHER_WAIT_S", 0.2, raising=False)
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, {"C": 0, "D": 50 * GB, "F": 50 * GB}, disk=None)
+    disks.state["D"] = "hangs"
+    runtime.start()
+    assert disks.until(lambda: runtime.recording)
+    assert runtime.current_path().parent == tmp_path / "F" / "FPV Uhyliant"
+    disks.state["D"] = "well"
+    assert disks.until(lambda: disks.standing == 0 and not runtime.asks.silent(tmp_path / "D" / "FPV Uhyliant"))
+    assert not list((tmp_path / "D").iterdir())
+
+
+def test_a_record_leaves_10_gb_on_another_disk_and_goes_to_no_second_one(make, tmp_path, monkeypatch):
+    room = {"C": 0, "D": 21 * GB, "F": 500 * GB}
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, room)
+    assert runtime.start() and runtime.current_path().parts[-3] == "D"
+    sink.videoFrameChanged.emit(FakeFrame())
+    room["D"] = 11 * GB
+    runtime._look_free()
+    assert runtime.recording
+    room["D"] = 10 * GB - 1
+    runtime._look_free()
+    FakePipeline.instances[0].finish()
+    assert not runtime.recording and runtime.status == dvr.problem_text("disk-full")
+    assert not list((tmp_path / "F").iterdir()) and len(FakePipeline.instances) == 1
+
+
+def test_the_persons_own_folder_keeps_its_small_limits_also_on_another_disk(make, tmp_path, monkeypatch):
+    room = {"C": 0, "D": 21 * GB}
+    runtime, sink = on_a_pc(make, tmp_path, monkeypatch, room)
+    assert runtime.start() and runtime.current_path().parts[-3] == "D"
+    runtime.stop()
+    FakePipeline.instances[0].finish()
+    runtime._folder = str(tmp_path / "D" / "FPV Uhyliant")
+    room["D"] = GB
+    assert runtime.start()
+    sink.videoFrameChanged.emit(FakeFrame())
+    runtime._look_free()
+    assert runtime.recording
+
+
+def test_the_other_disks_are_those_no_folder_is_on(monkeypatch):
+    asked = []
+    monkeypatch.setattr(dvr.disk_kind, "inner_letters", lambda but: asked.append(but) or ["D:"])
     if dvr_runtime.os.name == "nt":
-        places = dvr.other_disks(["c:\\Users\\x\\Videos", "F:\\rec"])
-        assert places == ["D:\\FPV Uhyliant"]
-    monkeypatch.setattr(dvr, "os", SimpleNamespace(name="posix", path=dvr.os.path))
-    assert dvr.other_disks([]) == []
+        assert dvr.other_disks(["c:\\Users\\x\\Videos", "F:\\rec"]) == ["D:\\FPV Uhyliant"]
+        assert asked == [{"c:", "F:"}]
 
 
 @pytest.mark.parametrize("stopped", ("by REC", "by an error"))

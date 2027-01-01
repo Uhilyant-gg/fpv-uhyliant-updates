@@ -62,11 +62,12 @@ GROW_S = 20.0
 GROW_FRAMES = 60
 START_WAIT_MS = 6000  # REC: the chosen folder gives no answer this long (a sleeping disk wakes in less): a spare one
 SPARE_WAIT_S = 10.0  # a spare folder has this long, and after SPARE_NEXT_S without its word the next one is asked too:
+OTHER_WAIT_S = 5.0  # one of the PC's other disks, and the question which they are; one disk after another
 SPARE_NEXT_S = 1.5  # a disk that hangs never hides the healthy one after it
 RESUME_LOOK_S = 4.0  # a broken recorder's own folder, before the spare ones (all within RESUME_WAIT_S)
 END_WAIT_S = 3.0  # REC off: the file's size is waited for this long
 LEFTOVERS_S = 30.0  # the start: a long list of records is read through for those cut short
-MOVE_WAIT_S = 20.0  # no spare folder answers this long: there is none
+MOVE_WAIT_S = 30.0  # no spare folder answers this long: there is none
 # The station's own recorder (dvr_own.py, owner 2026-12-24): one file that opens after a crash, nothing to join. When its
 # encoder fails, or none works here, the record goes on in the spare one (dvr_spare.py), whose encoder runs in another
 # process: its crash is not the station's. False = every record in the spare one. Records left in parts by older versions
@@ -278,7 +279,7 @@ class DvrRuntime(QObject):
             if default_folder is None:
                 fallbacks.append(str(app_paths.BASE / "recordings"))
         self._fallbacks = [str(f) for f in fallbacks]
-        self._other_disks = other_disks or (dvr.other_disks if system_places else lambda _folders: [])
+        self._other_disks = other_disks or (dvr.other_disks if system_places else None)  # None: no other disks
         self._own_factory = own_factory or (dvr_own.OwnRecorderPipeline if OWN_RECORDER else spare_factory)
         self._spare_factory = spare_factory
         self._spares = 0  # spare recorders this record has used
@@ -334,6 +335,8 @@ class DvrRuntime(QObject):
         # Code audit 2.1.26 (C7): the free space is read off the screen's thread (a sleeping USB disk or a network folder
         # may answer in seconds) and kept; the bindings read the kept value (before: two disk reads every second).
         self.asks = FolderAsks(disk, QTimer(self))  # every question to a disk (video_library's too)
+        self._others = set()  # the folders found on the PC's other disks (folder_key)
+        self._other_used = False  # this record has been on one of them: one is enough
         self._left = set()  # the folders this record has left because its file there did not grow
         self._size_looking = None  # the file whose size was asked and is not known yet
         self._folder_wish = None  # the newest choice of a folder
@@ -491,18 +494,14 @@ class DvrRuntime(QObject):
             return
         look = self._free_looking = [target]  # a look at a folder left meanwhile is not waited for
 
-        def work():
-            folder = Path(target)
-            while not folder.exists() and folder.parent != folder:
-                folder = folder.parent
-            return dvr.free_bytes(folder)
-
         def late(free):
             if self._free_looking is None and not self._recording and target == self.folder:
                 self._free_bytes = free
                 self.changed.emit()
 
-        self.asks.ask(target, work, lambda free: self._free_done(look, free), late=late, name="free")
+        self.asks.ask(
+            target, lambda: dvr.free_bytes(target), lambda free: self._free_done(look, free), late=late, name="free"
+        )
 
     def _free_done(self, look, free):
         if look is not self._free_looking:
@@ -510,7 +509,11 @@ class DvrRuntime(QObject):
         self._free_looking = None
         if free is NO_ANSWER:
             free = None
-        if self._recording and free is not None and free < dvr.STOP_FREE_BYTES:
+        if (
+            self._recording
+            and free is not None
+            and free < self._floor(self._path.parent if self._path else self.folder)
+        ):
             self._free_bytes = free
             self._move("disk-full")
         elif free != self._free_bytes:
@@ -738,15 +741,17 @@ class DvrRuntime(QObject):
         # they are checked off the screen's thread; the button waits (canStart) meanwhile.
         self._starting = True
         self.changed.emit()
-        return self._find_place(folder, self._spare_folders(folder), name, done, wait_s=START_WAIT_MS / 1000)
+        spares = self._spare_folders(folder)
+        return self._find_place(folder, spares, name, done, wait_s=START_WAIT_MS / 1000, known=[folder, *spares])
 
-    def _find_place(self, first, spares, name, done, wait_s=None, least=dvr.MIN_FREE_BYTES):
+    def _find_place(self, first, spares, name, done, wait_s=None, least=dvr.MIN_FREE_BYTES, known=None):
         """``done(problem, path)``: a free path called ``name`` in the folder ``first`` (None: not asked), else in a
-        spare one, else None; ``problem`` is why not in ``first``. Every folder has a limit of its own."""
+        spare one, else on another disk of the PC than those of the folders ``known`` (None: on none), else None;
+        ``problem`` is why not in ``first``. Every folder has a limit of its own."""
 
-        def look(folder, free, limit_s, take):
+        def look(folder, check, limit_s, take):
             def work():
-                problem = dvr.check_folder(folder, free)
+                problem = check(folder)
                 return problem, None if problem else dvr_join.unique_final(folder, name)
 
             def answered(answer):
@@ -754,17 +759,19 @@ class DvrRuntime(QObject):
 
             return self.asks.ask(folder, work, answered, limit_s)
 
-        def to_spares(problem, path=None):
-            if path is not None or not spares:
-                return done(problem, path)
-            waiting, asked, over = deque(spares), [], []
+        def first_good(folders, ask, then, together):
+            """``then(path)`` of the first folder that can take the record, or None when none can. ``together``: the next
+            one is asked also while the one before is silent."""
+            if not folders:
+                return then(None)
+            waiting, asked, over = deque(folders), [], []
 
             def ask_next():
                 if over or not waiting:
                     return
                 asked.append(waiting.popleft())
-                look(asked[-1], dvr.MIN_FREE_BYTES, SPARE_WAIT_S, take)
-                if waiting and not over:
+                ask(asked[-1], take)
+                if together and waiting and not over:
                     QTimer.singleShot(int(SPARE_NEXT_S * 1000), ask_next)
 
             def take(_problem, path):
@@ -773,21 +780,70 @@ class DvrRuntime(QObject):
                     return
                 if path is not None or (not asked and not waiting):
                     over.append(True)
-                    over.append(done(problem, path))
+                    over.append(then(path))
                 else:
                     ask_next()
 
             ask_next()
             return over[1] if len(over) > 1 else True
 
-        return look(first, least, wait_s, to_spares) if first is not None else to_spares("")
+        def spare(folder, take):
+            return look(folder, lambda f: dvr.check_folder(f, dvr.MIN_FREE_BYTES), SPARE_WAIT_S, take)
+
+        def other(folder, take):
+            waits = threading.Event()
+            waits.set()
+
+            def check(folder):
+                return dvr.check_folder(folder, dvr.OTHER_MIN_FREE_BYTES, sure=True, wanted=waits.is_set)
+
+            def taken(problem, path):
+                waits.clear()  # an answer that comes too late leaves no folder there
+                return take(problem, path)
+
+            return look(folder, check, OTHER_WAIT_S, taken)
+
+        def to_spares(problem, path=None):
+            if path is not None:
+                return done(problem, path)
+
+            def then(path):
+                return (
+                    done(problem, path)
+                    if path is not None or not known or not self._other_disks
+                    else to_others(problem)
+                )
+
+            return first_good(spares, spare, then, together=True)
+
+        def to_others(problem):
+            """Only when every usual place has refused or used up its time: a slow one that is well comes first."""
+
+            def found(folders):
+                folders = folders if isinstance(folders, list) else []
+                self._others.update(folder_key(folder) for folder in folders)
+                return first_good(folders, other, lambda path: done(problem, path), together=False)
+
+            return self.asks.ask("other disks", lambda: self._other_disks(known), found, OTHER_WAIT_S)
+
+        if first is None:
+            return to_spares("")
+        return look(first, lambda f: dvr.check_folder(f, least), wait_s, to_spares)
+
+    def _floor(self, folder) -> int:
+        """Less room than this on the disk of ``folder`` ends the record there."""
+        return dvr.OTHER_STOP_FREE_BYTES if self._is_other(folder) else dvr.STOP_FREE_BYTES
+
+    def _is_other(self, folder) -> bool:
+        """On a disk of this PC that the person did not choose."""
+        key = folder_key(folder)
+        return key in self._others and key != folder_key(self.folder)
 
     def _spare_folders(self, left):
         """The spare folders but ``left``; one on the same disk, which may not answer, is the last one asked."""
         folders = [f for f in self._fallbacks if os.path.normcase(f) != os.path.normcase(left)]
         folders.sort(key=lambda f: os.path.normcase(Path(f).anchor) == os.path.normcase(Path(left).anchor))
-        # All of those may be on one disk that is full: the PC's other disks come after them.
-        return folders + self._other_disks([left, *folders])
+        return folders
 
     def _open(self, path, options):
         """A started encoder writing ``path`` (raises when it cannot be made). Each knows itself when it finishes:
@@ -823,6 +879,7 @@ class DvrRuntime(QObject):
         self._before, self._spares, self._unfit = [], 0, set()
         self._earlier = []
         self._second_failed = False
+        self._other_used = False
         self._left = set()
         try:
             pipeline = self._open(path, options)
@@ -963,13 +1020,16 @@ class DvrRuntime(QObject):
             if path is not None:
                 return done(problem, path)
             # Little room, but nowhere else: as long as the file before would have gone on.
-            return self._find_place(here, [], name, done, least=dvr.STOP_FREE_BYTES)
+            return self._find_place(here, [], name, done, least=self._floor(here))
 
         self._moving, self._move_at = done, self._clock()
+        spares = self._spare_folders(here)
+        known = None if self._other_used else [here, *spares]  # one long record does not go round all the disks
         if reason == "file-limit":  # the disk is well, only the file is too big for it
-            self._find_place(here, self._spare_folders(here), name, here_again)
+            least = max(dvr.MIN_FREE_BYTES, self._floor(here))
+            self._find_place(here, spares, name, here_again, least=least, known=known)
         else:
-            self._find_place(None, self._spare_folders(here), name, done)
+            self._find_place(None, spares, name, done, known=known)
 
     def _settle(self, pipeline, path):
         """A file of the own recorder is closed: an ordinary MP4, or (its encoder or disk hung) one to be mended."""
@@ -1052,7 +1112,9 @@ class DvrRuntime(QObject):
                 self._say("place", dvr.moved_text(problem, path.parent), "error")
             self.changed.emit()
 
-        self._find_place(folder, self._spare_folders(folder), name, done, wait_s=RESUME_LOOK_S, least=0)
+        spares = self._spare_folders(folder)
+        known = None if self._other_used else [folder, *spares]
+        self._find_place(folder, spares, name, done, wait_s=RESUME_LOOK_S, least=0, known=known)
 
     def _look_size(self):
         path = self._path
@@ -1433,6 +1495,7 @@ class DvrRuntime(QObject):
         """The file being written (or a parts folder) is kept in the settings, so the next start finds it even when the recordings folder was
         changed meanwhile."""
         self._keep(directory)
+        self._other_used = self._other_used or self._is_other(Path(directory).parent)
         if os.path.normcase(str(Path(directory).parent)) != os.path.normcase(str(Path(self.folder))):
             moved = [item for item in self.moved_recordings() if item != str(directory)]
             self._settings.setValue(MOVED_KEY, (moved + [str(directory)])[-MOVED_MAX:])
@@ -1563,7 +1626,7 @@ def _with_folders(files) -> str:
 
 
 def _missing(path) -> str:
-    """"" = ``path`` is there; "gone" = its folder is there without it; "away" = its disk does not show even the folder."""
+    """ "" = ``path`` is there; "gone" = its folder is there without it; "away" = its disk does not show even the folder."""
     for _ in range(2):  # a disk that comes back just between the two looks has not lost it
         try:
             os.stat(path)
