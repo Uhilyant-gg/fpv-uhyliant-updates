@@ -252,8 +252,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     match (refusing would lock an ArduPilot too old for RCn_OPTION even when an unused AUX is all that reads up); that ArduPilot with every AUX read low is taken only after landing, told so; an engine switch set by ICE_START_CHAN (older ArduPlane) or a plain pass-through output (SERVOn_FUNCTION)
     is not read, as on main; turtle as one of FLTMODEn (not read, the mode switch is not compared on the ground; its motors need the throttle raised); a function
     whose LOW acts (gripper release) still fires at the handover; a link in the very last slot (CLI) beside an ARM switch looks unused (MSP_MODE_RANGES_EXTRA, 238, is not read); an
-    ArduPilot without a receiver sends chancount 0 with real values: they are read (zeros kept up to channel 16) and follow the same rows; a mode switch
-    on a channel never given to it (0) cannot be met, so such a drone is taken only after landing, told so; an ArduPilot that never answers
+    ArduPilot without a receiver sends chancount 0 with real values: they are read. An ArduPilot's 16 channels are kept whatever chancount says: it counts only the receiver's
+    (`rcReceived`), a switch above them counts in the air too. On the ground only the receiver's own channels are switches: what the last pilot
+    sent over IP is not. A switch on a channel never given to it (0) cannot be met in the air: taken only after landing, told so; an ArduPilot that never answers
     all RCn_OPTION and shows no channels stays refused on the ground, with the reason and the channels to switch low (PR 1085); a reversed ArduPilot ARM switch (RCn_REVERSED + RC_OPTIONS
     ALLOW_SWITCH_REV) is not known; a stick-armed ArduPilot cannot be taken in the air by a station that joined in flight;
     `_arm_guard` and `ArmHold.apply` use the raw `armed is False`, the handover the fresh one: no fault while the state is shown (ARM up with a stale

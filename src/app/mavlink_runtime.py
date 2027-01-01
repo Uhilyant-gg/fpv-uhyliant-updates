@@ -147,7 +147,6 @@ class MavlinkWorker(QThread):
         self._seen = {}
         self._field_seen = {}
         self._since_armed = SinceArmed()  # where the channels stood since the motors were off
-        self._no_receiver = False  # an ArduPilot's RC_CHANNELS counts none: its channels came over IP only
         self._rc_at = None  # when RC_CHANNELS last came: not in GROUP_FIELDS, the channels never go stale by themselves
         self._home = None
         self._position = None
@@ -171,7 +170,6 @@ class MavlinkWorker(QThread):
         self._vehicle_since = 0.0
         self._switch_params = {}
         self._rc_at = None
-        self._no_receiver = False
         self._since_armed = SinceArmed()
         self._field_seen.pop("armed", None)  # the last drone's «disarmed» says nothing of this one
         for field in (
@@ -182,6 +180,7 @@ class MavlinkWorker(QThread):
             "rudderArm",
             "fcYawChannel",
             "rcChannels",
+            "rcReceived",
             *BATTERY_PARAMS.values(),
         ):
             self._data.pop(field, None)
@@ -254,8 +253,6 @@ class MavlinkWorker(QThread):
         out["rcChannelsAt"] = self._rc_at
         if self._rc_at is not None and now - self._rc_at > RC_STALE_S:
             out["rcChannels"] = None  # the link died: where the drone's switches were then says nothing now
-        if self._no_receiver and out.get("rcReceiver"):
-            out["rcReceiver"] = False  # SYS_STATUS calls it healthy while the channels come over IP
         out["rcSinceArmed"] = self._since_armed.get(now)
         if self._data.get("autopilotType") == "ARDUPILOTMEGA":
             # Each channel says its own function: all read = every ARM switch is in the list, also when there is none.
@@ -489,14 +486,14 @@ class MavlinkWorker(QThread):
             # What the autopilot takes as its channels (an override included): the station checks control over IP.
             count = min(int(getattr(msg, "chancount", 0)), 18)
             channels = [int(getattr(msg, f"chan{i}_raw", 0)) for i in range(1, 19)]
-            self._no_receiver = count == 0 and self._data.get("autopilotType") == "ARDUPILOTMEGA"
-            if self._no_receiver:
-                # ArduPilot counts only what a receiver gave (RC_Channels::get_valid_channel_count); the values are the
-                # ones it flies on, the station's own channels too (get_radio_in). 0 = nothing ever came there: kept, so a
-                # mode switch on such a channel is still compared at a handover (review of PR 1085).
+            received = count if self._data.get("autopilotType") == "ARDUPILOTMEGA" else None
+            if received is not None:
+                # ArduPilot counts only what its receiver gives (RC_Channels::get_valid_channel_count), and always sends the
+                # values of its 16 channels, the ones that came over IP too (get_radio_in). 0 = nothing comes there. All are
+                # kept: with a receiver of 8 a switch on channel 12 still counts at a handover (reviews of PR 1085).
                 channels = [v if v < 65535 else 0 for v in channels]
-                count = max((i for i, v in enumerate(channels, 1) if v), default=0)
-                count = max(count, 16) if count else 0
+                count = 16 if received or any(channels) else 0
+            if received == 0:
                 rssi = None  # no receiver's: RSSI_TYPE may read it from a channel, this station's own one
                 other = self._data.get("rssiSource") == "RADIO_STATUS"
             channels = channels[:count]
@@ -505,6 +502,7 @@ class MavlinkWorker(QThread):
                 "radio",
                 **({} if other else {"rssi": rssi, "rssiSource": "RC_CHANNELS"}),
                 rcChannels=channels,
+                rcReceived=received,
             )
         elif kind == "HOME_POSITION":
             lat, lon = msg.latitude / 1e7, msg.longitude / 1e7

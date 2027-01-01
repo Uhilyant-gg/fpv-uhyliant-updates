@@ -509,7 +509,7 @@ def _unnamed_arm(mine, flying, switches, whole, take) -> str:
     if flying is None and switches is not None:  # a low switch arms nothing there: the pilot's own way out
         names = ", ".join(str(ch + 1) for ch in aux)
         return (
-            "Дрон не показує своїх каналів і ще не назвав, що вмикають ваші тумблери "
+            "Дрон ще не назвав, що вмикають ваші тумблери "
             f"на каналах {names}: вимкніть їх (має бути менше {ARDU_ARM_US[0]}). Або зачекайте даних."
         )
     if flying is None:
@@ -580,7 +580,7 @@ def _unnamed_apart(mine, flying, switches, take, kept, since) -> str:
     """Motors on or not known, a part of the list only: an AUX not named yet may be the ARM switch (off = the motors stop
     in the air) or a mode, so each must stand as the drone's ("" = they do). One the drone reads as 0 was never given to it:
     whatever this radio sends there, low too, may start its function (RTL) or change the mode with the first frame, so wait
-    for its name, with a receiver or without. Beyond the read-back: nothing to compare. No ARM named and none of them read up: ARM
+    for its name, with a receiver or without. Beyond what a Betaflight / INAV reads back it has no channel. No ARM named and none of them read up: ARM
     reads low (a failsafe's own value, or a start by the stick), and unless that start was seen (``since``, None = motors not
     known on) that is the case of ARM_NOT_SEEN: wait for the names. An ArduPilot (``kept``) too old for RCn_OPTION never says
     them, so the answer tells what is left then, and one AUX read up is enough to compare. Betaflight / INAV give the whole
@@ -616,6 +616,7 @@ def handover_why(
     arm_named=None,
     since=None,
     held=False,
+    received=None,
 ) -> str:
     """Why this station's radio must not take the drone now ("" = it may). Audit 2.1.26 A1: the new pilot's ARM switch,
     flight-mode switches and throttle must be where the drone flies on, else the first frame disarms it in the air (ARM
@@ -630,12 +631,18 @@ def handover_why(
     never names them, any AUX not named may be ARM: _unnamed_arm, in the
     air _unnamed_apart. ``arm_named`` (fcArmNamed): every switch that arms is in the list; a whole list alone does not say so
     (Betaflight's linked ARM). ``throttle`` / ``drone_throttle``: the throttle's channel on this radio and in the
-    controller's read-back (drone_throttle()). ``kept``: an ArduPilot, ``since``: its rcSinceArmed. The answers
+    controller's read-back (drone_throttle()). ``kept``: an ArduPilot, ``since``: its rcSinceArmed.
+    ``received``: how many channels its own receiver gives (rcReceived): on the ground only those are its switches, what the
+    last pilot sent over IP is not; in the air every channel of this radio counts, one the drone does not tell is 0. The answers
     as one table: docs/notes/control-fc.md, «WHO MAY TAKE THE DRONE», every row is played in test_handover_table.py."""
     drone_throttle = throttle if drone_throttle is None else drone_throttle
     mine = [float(v) for v in list(mine or [])]
     flying = [float(v) for v in list(flying or [])] or None
     maybe_flying = armed is not False
+    if not maybe_flying and received is not None and flying:
+        flying = flying[:received] or None
+    elif maybe_flying and kept and flying:
+        flying += [0.0] * (len(mine) - len(flying))
     if not mine:
         return "Пульт не дає каналів: увімкніть його й перевірте підключення."
     if flying is None and maybe_flying:

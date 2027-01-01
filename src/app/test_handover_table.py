@@ -348,6 +348,81 @@ def test_the_answer_about_the_mode_channel_was_lost(clock, receiver, kind):
     check(answer(ground, "MAVLink", A_UP, kind), "вимкніть його")
 
 
+# One AUX, channel 12, in every combination. An entry: what stands there, then by the receiver's channels (none, 8, 16) the
+# answers for the drone's value 0, 988, 1500, 2012, each to this radio's low and high: «+» may take, «-» may not.
+CHANNEL_12 = {  # the RCn_OPTION read, the functions, the mode channel
+    "RTL": (16, {12: 4}, 6),
+    "relay": (16, {12: 28}, 6),
+    "modes": (16, {}, 12),
+    "nothing": (16, {}, 6),
+    "not read": (7, {}, 6),
+    "no options": (0, {}, 6),
+}
+ANY, NEVER, MATCH = "++++++++", "--------", "--+----+"
+LOW_ONLY = "+-+-+-+-"  # on the ground a low switch starts nothing, and what the last pilot sent over IP is no switch
+AS_READ = "+-+----+"  # … its own receiver's raised one is: the same place
+GROUND = {
+    "RTL": (LOW_ONLY, LOW_ONLY, AS_READ),
+    "relay": (LOW_ONLY, LOW_ONLY, AS_READ),
+    "modes": (ANY, ANY, ANY),
+    "nothing": (ANY, ANY, ANY),
+    "not read": (LOW_ONLY, LOW_ONLY, AS_READ),
+    "no options": (LOW_ONLY, LOW_ONLY, AS_READ),
+}
+AIR = {name: (MATCH,) * 3 for name in GROUND} | {"nothing": (ANY,) * 3}
+# Before PR 1085: GROUND the same; in the air no receiver = NEVER, 8 = ANY (the fault), 16 = as here, but «not read» and
+# «no options» "+++----+" (a low switch on a channel that reads 0 went through).
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+@pytest.mark.parametrize("name", CHANNEL_12)
+@pytest.mark.parametrize("received", [0, 8, 16])
+@pytest.mark.parametrize("armed", [False, True])
+def test_one_switch_in_every_combination(clock, armed, received, name, kind):
+    """On the ground nothing is harder than on main; in the air a channel the receiver does not give counts too (third
+    review of PR 1085: RTL on channel 12 of a drone with a receiver of 8 started with the first frame)."""
+    options, more, mode = CHANNEL_12[name]
+    arm, answers = UP if armed else LOW, ""
+    for value in (0, LOW, 1500, UP):
+        drone = Ardu()
+        drone.heartbeat(False)
+        drone.names({5: 153, **more}, options, mode)
+        drone.channels([1500, 1500, 1000, 1500, arm, *[LOW] * 6, value, *[LOW] * 4], received)
+        drone.heartbeat(armed)
+        for mine in (LOW, UP):
+            why = answer(drone.telemetry(), "MAVLink", [arm, *[LOW] * 6, mine, *[LOW] * 4], kind)
+            answers += "-" if why else "+"
+    assert answers == (AIR if armed else GROUND)[name][(0, 8, 16).index(received)]
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+@pytest.mark.parametrize(
+    "more, mode, channel, read, mine, words",
+    [
+        ({12: 4}, 6, 12, 0, UP, "«RTL» (канал 12): у дрона 0"),
+        ({10: 4}, 6, 10, UP, LOW, "«RTL» (канал 10): у дрона 2012"),  # the last pilot holds it up over IP
+        ({}, 9, 9, LOW, UP, "«режими польоту» (канал 9)"),
+        ({}, 9, 9, UP, UP, ""),
+    ],
+)
+def test_a_switch_beyond_the_receivers_channels(clock, more, mode, channel, read, mine, words, kind):
+    drone = Ardu()
+    drone.heartbeat(True)
+    drone.names({5: 153, **more}, 16, mode)
+    channels = [1500, 1500, 1000, 1500, UP, *[LOW] * 11]
+    channels[channel - 1] = read
+    drone.channels(channels, 8)
+    channels[channel - 1] = mine
+    check(answer(drone.telemetry(), "MAVLink", channels[4:], kind), words)
+
+
+def test_a_px4_that_tells_eight_channels(clock):
+    """It gives the count of whoever flies it, and never what stands on a channel: one more of ours is not known."""
+    read = mavlink([(1, ON), (0.2, A_UP)], clock, options=0, autopilot=12)
+    check(answer(read, "MAVLink", A_UP, TAKE), "")
+    check(answer(read, "MAVLink", [*A_UP, LOW], TAKE), "(канал 9): у дрона 0")
+
+
 def test_a_mode_on_a_channel_this_radio_does_not_have(clock):
     read = mavlink(given([UP, UP, 0, 0]), clock, receiver=False, more={12: 4})
     check(answer(read, "MAVLink", A_UP, TAKE), "")  # not sent, so not changed; eight channels here, sixteen there
@@ -357,7 +432,7 @@ def test_the_channels_not_given_are_shown_as_zeros(clock):
     for raw, shown in (
         ([1500] * 5, [1500] * 5 + [0] * 11),
         ([1500] * 4 + [65535] * 4, [1500] * 4 + [0] * 12),
-        ([1500] * 17, [1500] * 17),
+        ([1500] * 17, [1500] * 16),  # an ArduPilot has sixteen
         ([65535] * 18, []),
     ):
         drone = Ardu()
@@ -389,13 +464,13 @@ def test_an_ardupilot_that_got_no_channels_at_all_shows_none(clock):
 def test_the_stations_own_channels_are_not_a_receiver(clock):
     """SYS_STATUS calls the receiver healthy while the channels come over IP: the controls must not go off for it."""
     health = 0x10000
-    for count, heard in ((0, ""), (16, "16 каналів")):
+    for count, heard in ((0, ""), (8, "8 каналів"), (16, "16 каналів")):
         drone = Ardu()
         drone.heartbeat(False)
         drone.send(drone.out.rc_channels_encode(0, count, *[1500] * 16, 0, 0, 255))
         drone.send(drone.out.sys_status_encode(health, health, health, 0, 16000, 100, 90, 0, 0, 0, 0, 0, 0))
         read = drone.telemetry()
-        assert ca.own_receiver(read) == heard and read["rcChannels"] == [1500] * 16
+        assert ca.own_receiver(read) == heard and read["rcChannels"] == [1500] * 16 and read["rcReceived"] == count
 
 
 @pytest.mark.parametrize(
@@ -567,9 +642,9 @@ class Ardu:
     def heartbeat(self, armed):
         self.send(self.out.heartbeat_encode(2, 3, 128 if armed else 0, 0, 4 if armed else 3))
 
-    def channels(self, values):
+    def channels(self, values, received=16):
         values = [int(v) for v in values] + [0] * (18 - len(values))
-        self.send(self.out.rc_channels_encode(0, 16, *values, 255))
+        self.send(self.out.rc_channels_encode(0, received, *values, 255))
 
     def telemetry(self):
         self.runtime.telemetry = self.worker._snapshot()

@@ -4665,6 +4665,7 @@ class CameraAgent(QObject):
             kept=telemetry.get("provider") == "MAVLink",  # there only an ArduPilot names its switches
             arm_named=telemetry.get("fcArmNamed"),
             since=telemetry.get("rcSinceArmed"),
+            received=telemetry.get("rcReceived"),
             # «Тримати» longer than the pilot's silence: the drone still flies on the old pilot's throttle.
             held=self._status.get("state") in ("active", "hold"),
         )
