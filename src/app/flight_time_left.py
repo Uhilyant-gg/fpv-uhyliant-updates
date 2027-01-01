@@ -1,16 +1,18 @@
 """«Скільки ще летіти»: the flight time left before the pilot must turn home, from the battery.
 
 ONE RULE: a figure is shown only from a rate measured between two moments of this flight that the station saw itself: by how
-much the percent fell for the mAh drawn (no current sensor: for the seconds flown). Until then «рахую».
-* Everything is forgotten when the motors are off, when the camera or the controller is another one, after a gap in the
-  telemetry and when the percent rises: it may be another battery. The controller's own mAh are not used: they count the
-  standing too, and what was flown before the station was opened.
+much the percent fell for the mAh drawn. Until then «рахую».
+* Everything is forgotten when the motors are off, when the camera or the controller is another one, after a long gap in
+  the telemetry and when the percent rises: it may be another battery. The rate never comes from the controller's own mAh:
+  they count the standing too, and what was flown before the station was opened.
 * The percent is a whole number, so the rate is measured from one of its steps down to another, MIN_STEPS of them at least,
   over the last few and over the last STEPS; the faster one counts.
-* A percent made from the voltage sags with the current. How much is seen from sample to sample, and taken off; a jump that
-  is left begins the measure anew. Steps in a punch are compared only with steps at a like current.
-* No percent (Betaflight, INAV over MSP): the charge read from the voltage per cell on a LiPo curve, its slow fall over
-  VOLTAGE_S. Rough, the hint says so, and never coloured: the voltage alarm warns there.
+* Only a percent COUNTED FROM THE mAh is used. One made from the voltage (no capacity set in the controller) falls up to
+  nine times slower than the charge. ArduPilot only ever counts, PX4 always mixes the voltage in ("percentCounted"). The
+  others: percent and the controller's own mAh must give one and the same capacity for PROOF % of the flight (_fits).
+* Any other percent, or none (Betaflight, INAV over MSP): the charge read from the voltage per cell on a LiPo curve, its
+  slow fall over VOLTAGE_S. Rough, the hint says so, never coloured and never under VOLTAGE_SHOW_S: the voltage alarm warns
+  there. Only when the controller says that the motors run: nothing else tells the flight from the ground.
 
 The battery is «empty» at the pilot's own warning threshold (OSD preset: «Напруга на банку нижче»; the percent
 threshold «Заряд батареї нижче» was removed by the owner on 2026-12-10). From the time to empty the trip home is taken off: the
@@ -35,15 +37,15 @@ TAKE_OFF = (
 )
 MIN_STEPS = 3  # the percent's whole steps between the first and the last step the rate is measured on
 STEPS = 10
-UNSTEADY = 2.0  # the mAh of one step this many times another's
-SAG_MIN_A = 3.0  # a change of the current this big from one sample to the next shows the sag
-SAG_MAX = 2.0  # % per A
-LIKE = 0.3  # two steps are compared when their currents differ by no more than this part
-JUMP = 5.0  # % in one sample: no battery is emptied so fast
+PROOF = 10  # % fallen in sight of the station with one and the same capacity: the percent is counted from the mAh
+ODD = 2  # so many samples in a row that do not fit it: it is not (one may be wrong)
+STANDING_RATE = 100 / 90 / 60  # % per s: a slower fall is a drone that stands, where nothing tells its arm state
+JUMP = 5.0  # % in one sample, over what the rate explains: another battery
 NEAR_END = 10.0  # %: from here the lower of what a whole number may mean
 VOLTAGE_S = 600.0  # the fall of the voltage is measured over the last so many seconds of the flight
 VOLTAGE_MIN_S = 120.0  # at least
-VOLTAGE_FALL = 8.0  # % at least
+VOLTAGE_FALL = 10.0  # % at least
+VOLTAGE_SHOW_S = 120.0  # less than this is not shown: under load it says 0:00 minutes too early
 VOLTAGE_PART_S = 30.0  # its first and last value: the middle one over so long
 SPEED_S = 30.0  # the ground speed of the way home: the mean over this many seconds
 MIN_CURRENT_A = 1.0  # below this the drone is on the ground: no estimate
@@ -56,6 +58,7 @@ BAD_S = 45.0
 COLOUR_EARLY = 1.2  # the figure may be this much too long: its colour comes earlier by as much, never late
 SHOW_MAX_S = 99 * 60 + 59
 CELLS_FORGET_S = 5.0  # no telemetry this long = everything starts over (a battery swap)
+GAP_S = 15.0  # a figure that is known lives through a gap this long when the percent goes on from where it was
 
 # A LiPo cell: volts → percent of its charge, between rest and a light load (an FPV battery's usual sag is
 # in the trend's slope, not its level, which is why the «voltage» estimate is called rough).
@@ -85,7 +88,6 @@ LIPO_CURVE = (
 
 BASIS_TEXT = {
     "current": "за струмом",
-    "percent": "за відсотком заряду",
     "voltage": "за напругою, грубо",
 }
 
@@ -113,6 +115,7 @@ class TimeLeftEstimator:
     def __init__(self):
         self._cells_guess = 0  # the most cells the voltage ever showed for this battery (no count from the controller)
         self._fed_at = self._source = None
+        self._unknown = self._unknown_from = None  # the arm state is not told; when that changed
         self._forget()
 
     def reset(self):
@@ -121,13 +124,18 @@ class TimeLeftEstimator:
     def _forget(self):
         """What was measured so far says nothing of what comes now."""
         self._samples: deque = deque()  # (t, current A, percent, cell percent from volts, ground speed m/s)
-        self._home_m = self._armed = None
+        self._home_m = self._armed = self._amps = None
         self._draw_from = None  # the take-off, when only the current tells it
         self._mah = 0.0  # drawn since then, by the current
-        self._points: deque = deque(maxlen=STEPS + 1)  # the percent's steps down: (t, mAh, percent, A)
-        self._top = self._last = None  # where the measure began, and the sample before
-        self._rates = {}  # measured: percent per mAh ("current") and per second ("time")
-        self._sag = [0.0, 0.0]  # sums: fall of the percent × rise of the current, rise²
+        self._told = None  # the controller's kind says whether its percent is counted from the mAh
+        self._capacity = None  # what its mAh and its percent give: (least, most, the percent at the start)
+        self._fits_now, self._odd = False, 0
+        self._start_measure(None)
+
+    def _start_measure(self, point):
+        self._points: deque = deque(maxlen=STEPS + 1)  # the percent's steps down: (t, mAh, percent)
+        self._top = self._last = point  # where the measure began, and the sample before
+        self._rate = None  # measured: percent per mAh
 
     def _guess_cells(self, volts) -> int:
         """The cell count when the controller gives none: the fewest cells the voltage can be (flight_alerts, the same
@@ -145,14 +153,26 @@ class TimeLeftEstimator:
         tel = telemetry or {}
         if tel.get("connected") is not True:
             return
-        if self._fed_at is None or now - self._fed_at > CELLS_FORGET_S or False in (tel.get("armed"), self._armed):
-            self._cells_guess = 0  # the drone was off or stands disarmed: maybe another battery
+        source = (source, tel.get("provider"))
+        gap = CELLS_FORGET_S + GAP_S if self._fed_at is None else now - self._fed_at
+        armed, self._told = tel.get("armed"), tel.get("percentCounted")
+        if self._unknown is None or (armed is None) == self._unknown:
+            self._unknown, self._unknown_from = armed is None, None
+        elif self._unknown_from is None:
+            self._unknown_from = now  # one late answer of the controller is not another drone
+        other = self._unknown_from is not None and now - self._unknown_from >= CELLS_FORGET_S
+        if (
+            other
+            or source != self._source
+            or False in (armed, self._armed)
+            or gap > (CELLS_FORGET_S if self._rate is None else GAP_S)
+        ):
+            self._cells_guess, self._source = 0, source  # the drone was off or stands disarmed: maybe another battery
             self._forget()
-        source = (source, tel.get("provider"), tel.get("armed") is None)
-        if source != self._source:
-            self._cells_guess, self._source = 0, source
-            self._forget()
-        passed = now - self._fed_at if self._samples else 0.0
+            self._unknown, self._unknown_from = armed is None, None
+        elif self._unknown_from is not None and armed is not False:
+            armed = self._armed
+        passed = gap if self._samples else 0.0
         self._fed_at = now
         fresh = tel.get("freshness") or {}
 
@@ -175,79 +195,71 @@ class TimeLeftEstimator:
         speed = fresh_num("groundSpeed")
         if speed is not None and tel.get("provider") == "CRSF":
             speed /= 3.6  # CRSF sends km/h, the others m/s
-        self._samples.append((now, current, percent, None if cell is None else lipo_percent(cell), speed))
         self._home_m = fresh_num("homeDistance")
-        self._armed = tel.get("armed")
+        self._armed = armed
         if current is not None:
             self._mah += current * passed / 3.6
-            before = [a for _, a in self._recent(1, AVERAGE_S, now)[:-1]]
+            before = [a for _, a in self._recent(1, AVERAGE_S, now)]
             if before and not self._points and current > TAKE_OFF * max(MIN_CURRENT_A, sum(before) / len(before)):
                 self._draw_from = now
-        self._measure(now, current, percent)
+        self._measure(now, current, percent, gap > CELLS_FORGET_S)
+        self._samples.append((now, current, percent, None if cell is None else lipo_percent(cell), speed))
+        self._fit(percent, fresh_num("consumedMah"))
         keep = max(SPEED_S, AVERAGE_S, VOLTAGE_S) + 2
         while self._samples and self._samples[0][0] < now - keep:
             self._samples.popleft()
 
-    def _rest(self, point):
-        """The percent without the sag of its current."""
-        rise = self._sag[1]
-        sag = min(SAG_MAX, max(0.0, self._sag[0] / rise)) if rise else 0.0
-        return point[2] + sag * (point[3] or 0.0)
-
-    def _measure(self, now, current, percent):
-        if percent is None or self._armed is False:
-            return
-        point, last = (now, self._mah, percent, current), self._last
-        self._last = point
-        if last is not None and None not in (current, last[3]) and abs(current - last[3]) >= SAG_MIN_A:
-            if abs(last[2] - percent) >= 2:  # one may be the whole number's own step
-                self._sag[0] += (last[2] - percent) * (current - last[3])
-            self._sag[1] += (current - last[3]) ** 2
+    def _measure(self, now, current, percent, after_gap):
+        if percent is None or current is None or self._armed is False or (percent == 0 and self._rate is None):
+            return  # 0 from the start is a controller without a capacity
+        point, last = (now, self._mah, percent), self._last
         low = self._points[-1] if self._points else self._top
-        fell = 0.0 if low is None else self._rest(low) - self._rest(point)
-        standing = current is not None and current < MIN_CURRENT_A
-        rose = fell < (-2 if self._points else -0.5)
-        if standing or rose:
-            self._rates = {}
-        if standing or rose or low is None or self._rest(last) - self._rest(point) >= JUMP:
-            self._points.clear()
+        self._last = point
+        if low is None:
             self._top = point
             return
-        if fell < 0.9:
-            return
-        self._points.append(point)
-        like = max(SAG_MIN_A, LIKE * (current or 0.0))  # a step in a punch is compared with one in a punch
-        steps = [
-            p
-            for p in self._points
-            if self._rest(p) - self._rest(point) >= MIN_STEPS - 0.1
-            and (None in (p[3], current) or abs(p[3] - current) <= like)
-        ]
-        for name, index in (("current", 1), ("time", 0)):
-            found = [
-                (self._rest(p) - self._rest(point)) / (point[index] - p[index])
-                for p in steps[:1] + steps[-1:]
-                if point[index] > p[index]
-            ]
-            if found:
-                self._rates[name] = max(found)
-        if self._armed is None:  # CRSF: a sudden change may be the take-off after a long standing with a false current
-            last = list(self._points)[-MIN_STEPS - 1 :]
-            drawn = [(b[1] - a[1]) / max(0.5, self._rest(a) - self._rest(b)) for a, b in zip(last, last[1:])]
-            if drawn and max(drawn) > UNSTEADY * min(drawn):
-                self._rates = {}
+        rose = percent - low[2]
+        fell = last[2] - percent - 3 * (self._rate or 0.0) * (self._mah - last[1])
+        if rose >= 2 or fell > JUMP:
+            self._start_measure(point)
+        elif rose > 0 and (after_gap or not self._points) or (self._armed is None and current < MIN_CURRENT_A):
+            self._start_measure(point)
+        elif rose <= -1:
+            self._points.append(point)
+            steps = [p for p in self._points if p[2] - percent >= MIN_STEPS and p[1] < self._mah]
+            if steps:
+                self._rate = max((p[2] - percent) / (self._mah - p[1]) for p in (steps[0], steps[-1]))
 
-    def _left(self, amps):
-        """The percent now at the draw of now, between its steps too: whole numbers hide up to one of it."""
-        t, mah, percent, current = self._last
-        percent = self._rest(self._last) - (self._rest((0, 0, 0.0, amps)) if current is not None else 0.0)
-        name = "time" if amps is None else "current"
-        rate = self._rates.get(name)
-        if not self._points or not rate:
-            return percent, rate
-        step = self._points[-1]
-        gone = rate * (mah - step[1] if name == "current" else t - step[0])
-        return max(percent - 0.5, min(percent, percent + 0.5 - gone)), rate
+    def _fit(self, percent, used):
+        """A controller that counts says 100 - 100 * mAh / capacity, a whole number: each sample gives the capacity within
+        about 1 %. One that makes the percent from the voltage soon leaves every capacity it began with."""
+        if percent is None or used is None or used <= 0 or not 0 < percent < 99:
+            return
+        least, most = (used / (1 - p / 100) for p in (percent - 0.5, percent + 1))
+        if self._capacity is not None:
+            least, most = max(least, self._capacity[0]), min(most, self._capacity[1])
+        if least > most:
+            self._odd += 1
+            self._fits_now = self._fits_now and self._odd < ODD
+            return
+        if self._odd < ODD:
+            self._odd = 0
+            self._capacity = (least, most, percent if self._capacity is None else self._capacity[2])
+            self._fits_now = self._capacity[2] - percent >= PROOF
+
+    def _counted(self):
+        """True: the percent is counted from the mAh, False: made from the voltage, None: it cannot be told yet."""
+        if self._told is not None:
+            return self._told
+        return True if self._fits_now else (False if self._odd >= ODD else None)
+
+    def _left(self):
+        """The percent now, between its steps too: whole numbers hide up to one of it."""
+        _, mah, percent = self._last
+        if not self._points or not self._rate:
+            return percent, None
+        gone = self._rate * (mah - self._points[-1][1])
+        return max(percent - 0.5, min(percent, percent + 0.5 - gone)), self._rate
 
     def _left_by_voltage(self, now):
         """The same from the voltage: the middle values of the first and of the last VOLTAGE_PART_S of this flight (of its
@@ -282,33 +294,46 @@ class TimeLeftEstimator:
         )
         missing = []
         currents = [a for _, a in self._recent(1, AVERAGE_S, now)]
-        amps = sum(currents) / len(currents) if currents else None
-        by_voltage = self._last is None or self._last[0] < now - AVERAGE_S
-        if amps is not None and amps < MIN_CURRENT_A:
-            if not by_voltage or self._armed is not True:
+        amps = None
+        if currents:
+            flying = [a for a in currents if a >= MIN_CURRENT_A]  # a glide with the motor off is no longer flight
+            if self._armed is not True and sum(currents) / len(currents) < MIN_CURRENT_A:
                 return _unavailable("дрон не летить (струм менший за 1 А)")
-            amps = None  # a Betaflight without the sensor says 0 A
-        if by_voltage and not self._recent(3, AVERAGE_S, now):
+            amps = self._amps = sum(flying) / len(flying) if flying else self._amps
+        has_percent = bool(self._recent(2, AVERAGE_S, now))
+        by_voltage = not (has_percent and amps and self._last and self._counted())
+        if by_voltage and not (has_percent or self._recent(3, AVERAGE_S, now)):
             return _unavailable("немає ні струму, ні заряду, ні напруги")
-        percent, rate = self._left_by_voltage(now) if by_voltage else self._left(amps)
-        by_current = amps is not None and not by_voltage
-        if rate is None or (amps is None and self._armed is None):  # nothing tells the flight from the ground
+        if by_voltage and self._armed is not True:
+            return _unavailable(
+                "рахую (перевіряю, чи відсоток рахується зі струму)"
+                if self._counted() is None
+                else "відсоток тут рахується з напруги, а чи ввімкнені мотори, польотник не каже"
+            )
+        if by_voltage and not self._recent(3, AVERAGE_S, now):
+            standing = currents and amps is None
+            return _unavailable("дрон не летить (струм менший за 1 А)" if standing else "немає струму або напруги")
+        percent, rate = self._left_by_voltage(now) if by_voltage else self._left()
+        per_second = rate if by_voltage or rate is None else rate * amps / 3.6
+        if per_second is None or (self._armed is None and per_second < STANDING_RATE):
             return _unavailable(
                 "рахую (напруга має падати рівно)" if by_voltage else "рахую (заряд має впасти на 3–4 %)"
             )
         left = percent - floor
         if left < NEAR_END:
             left -= 0.5
-        flight_s = max(0.0, left) / (rate * (amps / 3.6 if by_current else 1.0))
-        if by_current:
+        flight_s = max(0.0, left) / per_second
+        if by_voltage:
+            basis = "voltage"
+            missing.append("немає датчика струму" if amps is None else "є струм, але польотник не дає відсоток заряду")
+            if has_percent:
+                missing[-1] = "відсоток польотника може рахуватись із напруги"
+            elif amps is None:
+                missing[-1] = "немає датчика струму і відсотка заряду"
+            detail = f"≈ {percent:.0f} % заряду"
+        else:
             basis = "current"
             detail = f"{amps:.1f} А".replace(".", ",") + f", заряд {percent:.0f} %"
-        else:
-            basis = "voltage" if by_voltage else "percent"
-            missing.append("немає датчика струму" if amps is None else "є струм, але польотник не дає відсоток заряду")
-            if amps is None and basis == "voltage":
-                missing[-1] = "немає датчика струму і відсотка заряду"
-            detail = f"заряд {percent:.0f} %" if basis == "percent" else f"≈ {percent:.0f} % заряду"
         speeds = [v for _, v in self._recent(4, SPEED_S, now)]
         mean_speed = sum(speeds) / len(speeds) if speeds else 0.0
         home_m = self._home_m
@@ -320,6 +345,8 @@ class TimeLeftEstimator:
             home_s = home_m / speed * HOME_MARGIN + LANDING_S
         left = flight_s - home_s
         rough = basis == "voltage"
+        if rough and left < VOLTAGE_SHOW_S:
+            return _unavailable("час уже не порахувати: дивіться на напругу")
         level = "bad" if left < BAD_S * COLOUR_EARLY else ("warn" if left < WARN_S * COLOUR_EARLY else "")
         if rough:
             level = ""  # the voltage alarm warns there
