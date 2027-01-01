@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
 from PySide6.QtCore import QCoreApplication, QSettings
 
 import camera_logs
@@ -362,3 +363,92 @@ def test_the_record_names_the_way_the_video_came():
     assert video_via("10.47.1.1") == "tunnel" and video_via("10.64.0.2") == "tunnel"
     assert video_via("192.168.1.10") == "direct" and video_via("fe80::1%5") == "direct"
     assert video_via(None) is None and video_via("") is None
+
+
+def test_leaving_the_flight_never_waits_for_a_writer_that_is_gone(tmp_path, monkeypatch):
+    """Audit 2026-12-31, finding 4: its disk and the spare folder failed, its line filled up: «Вийти» froze the station."""
+    monkeypatch.setattr(fr, "QUEUE_MAX", 5)
+    rec = fr.Recorder(tmp_path, flush_s=0.02)
+    rec._file = _FullDisk()
+    rec.sample({"fps": 1})
+    rec._thread.join(10)
+    for fps in range(10):
+        rec.sample({"fps": fps})
+    assert rec._queue.full()
+    done = threading.Thread(target=rec.close, daemon=True)
+    done.start()
+    done.join(5)
+    assert not done.is_alive()
+
+
+def test_leaving_the_flight_waits_only_so_long_for_a_disk_that_stands_still(tmp_path):
+    rec = fr.Recorder(tmp_path, flush_s=0.02)
+    hold, real = threading.Event(), rec._file
+
+    class Still:
+        def write(self, text):
+            hold.wait(20)
+            return real.write(text)
+
+        flush, close = real.flush, real.close
+
+    rec._file = Still()
+    for fps in range(300):
+        rec.sample({"fps": fps})
+    began = time.monotonic()
+    result = rec.close(timeout=0.3)
+    assert time.monotonic() - began < 5 and result["error"] and result["late"]
+    assert "ще дописується" in fl.recorder_trouble_text(result)
+    hold.set()
+    rec._thread.join(10)
+    assert not rec._thread.is_alive()
+    assert len(fr.load(tmp_path / fr.FILE)[1]) == 300, "what waited is written once the disk answers"
+
+
+@pytest.mark.parametrize("end", [bytes(4096), b"\xff\x17rubbish" * 400, b"\x05" * 900])
+def test_a_file_with_a_damaged_end_reads_up_to_it(tmp_path, end):
+    rec = fr.Recorder(tmp_path, flush_s=0.02)
+    for fps in (30, 29, 28):
+        rec.sample({"fps": fps})
+    time.sleep(0.2)
+    rec._flush()
+    data = (tmp_path / fr.FILE).read_bytes()
+    rec.close()
+    (tmp_path / fr.FILE).write_bytes(data + end)
+    assert [r["fps"] for r in fr.load(tmp_path / fr.FILE)[1]] == [30, 29, 28]
+
+
+@pytest.mark.parametrize(
+    "again",
+    [
+        [{"t": 0.3, "fps": 29}, {"t": 0.3, "ev": "x"}, {"t": 0.3, "fps": 28}],  # in turns
+        [{"fps": 28}],  # without a time
+        [{"t": 0.1, "fps": 30}],  # time goes back
+    ],
+)
+def test_lines_that_rubbish_says_again_end_the_flight(tmp_path, again):
+    head = {"format": fr.FORMAT}
+    flight = [{"t": 0.1, "full": 1, "fps": 30}, {"t": 0.3, "fps": 29}, {"t": 0.3, "ev": "x"}, {"t": 0.3, "fps": 28}]
+    text = "".join(json.dumps(line) + "\n" for line in [head, *flight, *(again * 300)])
+    (tmp_path / fr.FILE).write_bytes(gzip.compress(text.encode()))
+    _, rows, events = fr.load(tmp_path / fr.FILE)
+    assert [row["fps"] for row in rows] == [30, 29, 28] and len(events) == 1
+
+
+def test_rubbish_at_the_end_never_costs_a_real_line_and_adds_only_a_few(tmp_path):
+    rec = fr.Recorder(tmp_path, flush_s=0.05)
+    for number in range(400):
+        rec.sample({"fps": number % 61, "n": number})
+        time.sleep(0.001)
+    path = tmp_path / fr.FILE
+    rec.close()
+    data = path.read_bytes()
+    for cut in range(len(data) // 3, len(data), len(data) // 40):
+        path.write_bytes(data[:cut])
+        plain = fr.load(path)[1]
+        for end in (bytes(3000), b"\xff" * 3000, bytes(range(256)) * 12):
+            path.write_bytes(data[:cut] + end)
+            rows = fr.load(path)[1]
+            assert rows[: len(plain)] == plain
+            # The line cut by the damage, and seldom one or two that the rubbish makes up; it was +1434.
+            assert len(rows) <= len(plain) + 5

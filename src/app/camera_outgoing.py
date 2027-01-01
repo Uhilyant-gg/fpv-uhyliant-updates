@@ -43,10 +43,30 @@ _READ_OWN = (
 READ_COMMAND = f"if {OWN}; then {_READ_OWN}; fi; true"
 
 
-def set_command(target: str) -> str:
+FOREIGN_CODE = 6  # another station's flight: its video is not touched (guard)
+PILOT_NOTE = "/tmp/uhagent.armed"  # the camera agent's own word, every second: at=<uptime s>, pilot=<station id>
+PILOT_FRESH_S = 5
+_ID = re.compile(r"[0-9a-f]{1,16}")
+
+
+def guard(me: str) -> str:
+    """Shell text before the write: ends with FOREIGN_CODE when the camera's agent names another station as the pilot
+    (owner 2026-12-31: «коли летить якась станція, ніяка інша не може перебити її відео»; a station that had just
+    started did not know yet who flies). "" (no id of this station's own) and an agent before 2.1.54: no such word."""
+    if not _ID.fullmatch(str(me or "")):
+        return ""
+    return (
+        f"uh_p=$(sed -n 's/^pilot=//p' {PILOT_NOTE} 2>/dev/null); uh_t=$(sed -n 's/^at=//p' {PILOT_NOTE} 2>/dev/null);"
+        " uh_n=$(cut -d. -f1 /proc/uptime);"
+        f' [ -n "$uh_p" ] && [ "$uh_p" != "{me}" ] && [ $((uh_n - ${{uh_t:-0}})) -le {PILOT_FRESH_S} ]'
+        f" && exit {FOREIGN_CODE};"
+    )
+
+
+def set_command(target: str, me: str = "") -> str:
     """Waybeam's one destination, the station's udp address (validated: never a shell word), set live through its
     API (see the module's notes: never a restart). Exit 0 = applied; 3 = Waybeam not running; 4 = its API did not
-    take it; 5 = Waybeam asked for a restart (it never should for these keys). Fails on a camera without Uhiles."""
+    take it; 5 = Waybeam asked for a restart (it never should for these keys); 6 = another station flies (guard). Fails on a camera without Uhiles."""
     if not _TARGET.fullmatch(str(target or "")):
         raise ValueError("target-invalid")
     query = f"outgoing.server={urllib.parse.quote(target, safe='')}&outgoing.enabled=true"
@@ -59,7 +79,7 @@ def set_command(target: str) -> str:
         f" i=$((i+1)); [ $i -ge {API_TRIES} ] && exit 4; sleep 1;"
         " done"
     )
-    return f"{OWN} && ( {live} )"
+    return f"{OWN} && ( {guard(me)} {live} )"
 
 
 def parse(text) -> dict:

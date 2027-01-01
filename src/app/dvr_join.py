@@ -43,7 +43,7 @@ US = Fraction(1, 1_000_000)
 @dataclass
 class Result:
     """How a join ended: ``done`` (one file, the parts are gone), ``empty`` (no whole part: nothing to keep),
-    ``cancelled`` / ``timeout`` / ``no-space`` / ``failed`` (the parts stay as they were)."""
+    ``cancelled`` / ``timeout`` / ``no-space`` / ``busy`` (another station writes it) / ``failed`` (the parts stay as they were)."""
 
     status: str
     path: Path | None = None

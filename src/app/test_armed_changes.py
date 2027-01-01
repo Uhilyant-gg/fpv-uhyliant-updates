@@ -1,6 +1,7 @@
 """Every time the station heard that the motors were on is in the flight journal (trial 2.1.54-rc4, fault I)."""
 
 import json
+import time
 import struct
 
 import pytest
@@ -74,9 +75,17 @@ def test_an_arm_between_two_looks_is_written_with_its_time_and_length(tmp_path):
     assert armed_events(f.rt) == [(1.2, "Мотори увімкнено"), (1.7, "Мотори вимкнено (були увімкнені близько 0,5 с)")]
     log = f.rt._log
     assert log.events[-1]["data"] == {"seconds": 0.5}
+
     # In the files too, and the same text once in the journal's window.
-    lines = [json.loads(x) for x in (log.folder / "events.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert [x["t"] for x in lines if x["kind"] == "armed"] == [1.2, 1.7]
+    # (a thread writes them: flight_files.py)
+    def written():
+        lines = [json.loads(x) for x in (log.folder / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+        return [x["t"] for x in lines if x["kind"] == "armed"]
+
+    until = time.monotonic() + 10
+    while written() != [1.2, 1.7] and time.monotonic() < until:
+        time.sleep(0.01)
+    assert written() == [1.2, 1.7]
 
 
 def test_two_short_arms_in_one_second_are_two(tmp_path):

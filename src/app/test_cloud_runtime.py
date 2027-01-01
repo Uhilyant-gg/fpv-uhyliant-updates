@@ -859,6 +859,9 @@ def test_deleting_the_account_for_good_asks_the_password_and_clears_the_cloud_an
     one.account.setInFlight(False)
     one.idle = False
     assert "завершіть" in one.cloud.deleteAccount(PASSWORD)
+    one.account.othersFly = lambda: "Орел"  # over this PC, the group's server
+    assert "летить Орел" in one.cloud.deleteAccount(PASSWORD), "before the cloud deletes anything"
+    one.account.othersFly = lambda: ""
     one.idle = True
     one.cloud._client.url, url = "http://127.0.0.1:1", one.cloud._client.url
     assert one.cloud.deleteAccount(PASSWORD) == "" and "Немає зв’язку з хмарою" in one.cloud.message

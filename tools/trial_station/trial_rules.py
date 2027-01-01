@@ -4,6 +4,10 @@ A press is allowed by where the control is (the window it stands in, or the page
 objectName, never by its text. Everything else is refused: the controls, ARM, a flash or an update, the flight
 controller's settings, passwords, accounts, the camera's archive, anything that sends or saves for good.
 
+A flight is opened and left by «cameraFly» and «flightBarLeave» (owner 2026-12-31), and only when trial_driver.py knows
+more than the name: no radio on this station, the flight controller says «motors off», the button is not an update's.
+Offering, accepting and taking over the controls stay refused: the last two send sticks to the drone at once.
+
 A new name goes in only after reading its handler in the QML: it may open, close, fold, scroll or switch a view, and
 nothing else. One name does a little more, as a person's click does: «cameraSettings» also has this station's agent start
 on that camera and tell its state (no controls), and it goes on after the window is closed. ``test_trial_rules.py`` holds the same list a second time, against every objectName of the station.
@@ -14,6 +18,8 @@ from __future__ import annotations
 import re
 
 HOME, FLIGHT, SETUP = "home", "flight", "setup"  # SETUP: the flight screen without a drone («Налаштування екрана»)
+
+FLY, LEAVE = "cameraFly", "flightBarLeave"  # each with its own conditions in trial_driver.py
 
 _FLIGHT = (
     "flightBarHardware",
@@ -52,10 +58,10 @@ PRESS: dict[str, tuple[str, ...]] = {
         "windowScreen",
         "windowMaximize",
         "cameraSettings",
+        FLY,
     ),
-    FLIGHT: _FLIGHT,
-    # Leaving is one harmless click only here: with a drone it ends the flight.
-    SETUP: (*_FLIGHT, "flightBarLeave", "setupOsd", "osdMoveUndo"),
+    FLIGHT: (*_FLIGHT, LEAVE),
+    SETUP: (*_FLIGHT, LEAVE, "setupOsd", "osdMoveUndo"),
     "firstRunWizard": ("wizardLater",),
     "accountsPopup": (),
     "serversPopup": (),

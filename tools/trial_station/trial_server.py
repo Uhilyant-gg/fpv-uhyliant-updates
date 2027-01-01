@@ -62,6 +62,7 @@ class Server(QObject):
         self._driver = driver
         self._secret = secrets.token_hex(32)
         self._sockets = set()
+        self._waits = {}  # socket -> the answer it waits for
         self.path = Path(folder) / FILE
         self._tcp = QTcpServer(self)
         self._tcp.newConnection.connect(self._come)
@@ -96,6 +97,8 @@ class Server(QObject):
 
     def _gone(self, socket):
         self._sockets.discard(socket)
+        if (later := self._waits.pop(socket, None)) is not None:
+            later.unwanted = True
         socket.deleteLater()
 
     def _read(self, socket):
@@ -110,11 +113,13 @@ class Server(QObject):
         socket.readyRead.disconnect()  # one line, one answer
         if isinstance(answer, Later):
             socket.findChild(QTimer, "patience").stop()  # the station makes it wait, not the client
+            self._waits[socket] = answer
             answer.ready.connect(lambda work: self._make(socket, answer, work))
         else:
             self._send(socket, one_line(answer))
 
     def _make(self, socket, later, work):
+        self._waits.pop(socket, None)
         later.deleteLater()
 
         def run():

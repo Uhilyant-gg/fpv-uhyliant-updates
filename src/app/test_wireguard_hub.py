@@ -827,6 +827,53 @@ def test_nothing_that_builds_the_tunnel_anew_is_sent_while_a_drone_is_flown(tmp_
     assert len(backend.requests) == sent + 2 and runtime._held is False
 
 
+def test_nothing_that_builds_the_tunnel_anew_is_sent_while_another_pc_of_the_group_flies(tmp_path):
+    """The group's server PC after an update: its own address is new, and another PC's drone flies over this hub."""
+    backend = MarkBackend()
+    runtime = hub(tmp_path, backend)
+    backend.current, who = "10.47.0.1", ["?"]  # as 2.1.53 left it; just started, nobody was heard yet
+    runtime.others_fly = lambda: who[0]
+    for who[0] in ("?", "Орел"):
+        assert not runtime._apply()[0] and backend.requests == [] and runtime._held
+        assert runtime.direct_own_n(1) is False
+        runtime.directTick()
+        assert backend.requests == [] and backend.current == "10.47.0.1"
+    who[0] = ""
+    runtime.directTick()
+    assert (
+        backend.current == f"10.47.0.1 {runtime.direct_address()}" and not runtime._held
+    ), "after the landing, by itself"
+
+
+def test_the_setup_waits_for_the_landing_of_whoever_flies(tmp_path):
+    backend, naps, who = OthersHub(), [], ["Орел"]
+    runtime = hub(tmp_path, backend)
+    runtime.others_fly, runtime._pause = lambda: who[0], naps.append
+    runtime.install()
+    assert backend.setups == [] and runtime.state == "absent" and "Зараз летить Орел" in runtime.message
+    assert not runtime.ensure_ready(sleep=lambda s: None) and "Орел" in runtime.why_not_ready() and naps == []
+    who[0], runtime.flying = "", lambda: True
+    runtime.install()
+    assert backend.setups == [] and "Після посадки" in runtime.message, "nor in this PC's own flight"
+    who[0], runtime.flying = "?", lambda: False
+    runtime.install()
+    assert backend.setups == [] and "Ще не відомо" in runtime.message and len(naps) == wh.SETUP_ASKS
+    who[0] = ""
+    runtime.directTick()
+    assert "Ще не відомо" not in runtime.message, "said only as long as it is true"
+    who[0], runtime._pause = "?", lambda s: who.__setitem__(0, "")  # heard: nobody
+    runtime.setUpAlone()
+    assert len(backend.setups) == 1 and runtime.state == "ready"
+
+
+def test_a_refused_setup_leaves_a_working_hub_working(tmp_path):
+    backend = FakeBackend()
+    runtime = hub(tmp_path, backend)
+    runtime.others_fly = lambda: "Орел"
+    runtime.install()
+    assert backend.setups == [] and runtime.state == "ready" and "Орел" in runtime.message
+
+
 def test_a_members_own_hub_never_comes_back_in_flight(tmp_path):
     """The group is left (or the member's place is lost) in the air: the tunnel stays the member's until the landing."""
     (tmp_path / "wireguard-group.json").write_text(json.dumps(JOINED))

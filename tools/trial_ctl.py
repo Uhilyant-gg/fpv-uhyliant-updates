@@ -37,7 +37,7 @@ def mark_file() -> Path:
     return base / "FPV-Uhyliant" / "test-mode.json"
 
 
-def ask(do, file=None, timeout=20, **arguments) -> dict:
+def ask(do, file=None, timeout=25, **arguments) -> dict:
     try:
         mark = json.loads((file or mark_file()).read_text(encoding="utf-8"))
         port, secret = int(mark["port"]), str(mark["secret"])
