@@ -11,11 +11,14 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Property, QUrl, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQuick import QQuickView
+import found_rows
 
-SAVED = {"id": "s1", "host": "192.168.1.20", "name": "Камера 1", "displayName": "Камера 1", "onboardingState": "ready",
+MAC = "00:11:22:aa:bb:cc"
+
+SAVED = {"id": "s1", "host": "192.168.1.20", "name": "Камера 1", "displayName": "Камера 1", "onboardingState": "ready", "deviceGroup": "01",
          "archived": False, "lost": False, "active": True, "openipcIdentity": {"platform": "ssc30kq"}}
 FOUND = {"id": "f1", "host": "192.168.1.21", "name": "OpenIPC 192.168.1.21", "displayName": "Камера · 852560",
-         "onboardingState": "found", "archived": False, "lost": False,
+         "onboardingState": "found", "deviceGroup": "01", "archived": False, "lost": False,
          "openipcIdentity": {"platform": "ssc30kq", "sensor": "imx335", "firmware": "2.6.06.17", "mac": "00:11:22:aa:bb:cc"}}
 NEW = {"host": "192.168.1.50", "name": "192.168.1.50", "openipc": False, "identityVerified": False, "authRequired": True,
        "identity": {"platform": "ssc30kq"}, "mac": "02:aa:bb:cc:dd:ee"}
@@ -25,6 +28,11 @@ ROUTER = {"host": "192.168.1.1", "name": "192.168.1.1", "openipc": False, "ident
 class Devices(QObject):
     changed = Signal()
     manualChanged = Signal()
+    foundRows = Property("QVariantList", lambda self: found_rows.rows([SAVED, FOUND], [
+        dict(SAVED, openipc=True), dict(FOUND, openipc=True, identityVerified=True, cameraId="e3822a" + "0" * 26, mac=MAC,
+             identity={"soc": "ssc30kq", "sensor": "imx335", "firmware": "Uhiles 2.1.54"}, pilot={"id": "b" * 16, "name": "Ноутбук", "armed": False}),
+        dict(FOUND, host="10.47.1.1", openipc=True, identityVerified=True, cameraId="e3822a" + "0" * 26, mac=MAC),
+        NEW, ROUTER], lambda found: next((x for x in (SAVED, FOUND) if x["host"] == found["host"]), None), "a" * 16), notify=changed)
     items = Property("QVariant", lambda self: [SAVED, FOUND], notify=changed)
     homeItems = Property("QVariant", lambda self: [SAVED], notify=changed)
     discovered = Property("QVariant", lambda self: [dict(SAVED), dict(FOUND), NEW, ROUTER, dict(ROUTER, host="192.168.1.5")], notify=changed)
@@ -49,7 +57,7 @@ class Home(QObject):
     def place(self, camera):
         camera = camera.toVariant() if hasattr(camera, "toVariant") else camera
         if camera["host"] == FOUND["host"]:
-            return {"mine": False, "title": "Знайдено камеру групи", "why": "…",
+            return {"mine": False, "title": "Знайдено камеру групи", "why": "…", "short": "Група «Альфа» · камера пілота Грім",
                     "text": "Камера пілота Грім вже у вашій групі «Альфа». Перепрошивати її не треба."}
         return {"mine": True, "title": "Знайдено вашу камеру", "why": "…",
                 "text": "Ця камера вже у вашій групі «Бета». Перепрошивати її не треба."}
@@ -80,9 +88,10 @@ assert not find(root, "otherDevice") and not find(root, "devicesOther"), "router
 assert find(root, "devicesSearchText")[0].property("text") == "Знайдено камер: 2 · шукаю знову сам"
 assert not find(root, "devicesSearchAgain"), "no «Шукати ще раз»: the search repeats by itself (owner 2026-12-10)"
 assert not find(root, "savedCard"), "saved devices are on the home screen only"
-# No technical line about chip, sensor, firmware and MAC (owner 2026-12-23).
-assert not find(root, "foundCameraWhat") and not find(root, "foundCardWhat")
-assert not any("сенсор" in t or "MAC " in t or "не схож" in t for t in texts(root)), texts(root)
+# Everything known, one row a camera (owner 2027-01-01, instead of «no technical line» of 2026-12-23).
+facts = [f.property("text") for f in find(find(root, "foundCamera")[0], "foundFact") if f.property("visible")]
+assert facts == ["SSC30KQ · IMX335 · Uhiles 2.1.54", "Домашня мережа 192.168.1.21 · також через тунель",
+                 "Зараз на зв’язку з іншою станцією «Ноутбук»"], facts
 assert "перепрошиє з нуля" in find(root, "foundCameraPlan")[0].property("text")
 assert find(root, "foundCardPlan")[0].property("text").startswith("Потрібен пароль камери"), find(root, "foundCardPlan")[0].property("text")
 shown = texts(root)
@@ -101,8 +110,9 @@ v2.setSource(QUrl.fromLocalFile(str(Path("DevicesPanel.qml").resolve())))
 v2.setColor("#121a23"); v2.resize(900, 640); v2.show()
 for _ in range(8): app.processEvents()
 shown = texts(v2.rootObject())
-assert "Знайдено камеру групи · Камера · 852560" in shown and "Знайдено вашу камеру" in shown, shown
-assert any("«Альфа»" in t for t in shown) and any("«Бета»" in t for t in shown), shown
+assert "Знайдено камеру групи · E3822A" in shown and "Знайдено вашу камеру" in shown, shown
+assert "Група «Альфа» · камера пілота Грім · зараз на зв’язку з іншою станцією «Ноутбук»" in shown, shown
+assert "Перепрошивати не треба." in shown and any("«Бета»" in t for t in shown), shown
 assert not any("нову камеру" in t or "Нова камера OpenIPC" in t or "перепрошиє" in t for t in shown), shown
 assert len(find(v2.rootObject(), "foundCameraAdd")) == 1, "the same one button"
 if shot:
