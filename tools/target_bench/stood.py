@@ -1,7 +1,7 @@
 """«Супровід об'єкта»: the grid «the clicked thing STOOD at the click and then drove off» (the review of PR #987).
 
     python tools/target_bench/stood.py [--stills fox.webm forest.webm city.webm] [--out rows.json] [--part 1/8]
-                                       [--limit N] [--width 640|1280] [--first]
+                                       [--limit N] [--width 640|1280] [--first] [--near] [--clicks N]
 
 A vehicle of 2 / 4 / 6 working px (the bench's own, scenes.Mover: longer than wide, with glass and a roof) stands
 before the click and 0.5 s after it, then drives off along an arc at 0.08 … 2 working px a frame, a 640-px frame and
@@ -23,6 +23,15 @@ A frame is «hit» when the mark is within half the thing's length (not less tha
 «lost» when the tracker says so, «wrong» when neither: the mark is somewhere else and nothing says it. «Held»: hit in
 most of the last half second. «Worse with the judge»: held without it and neither held nor «lost» with it, or wrong
 in 15 points more of the frames than without it. The judge of motion may help, not make it worse.
+
+ONE scene a cell says little about a small thing on ground that looks like it, the camera trembling: there the mark is
+lost at one moment or held to the end, and which of the two a pixel of the click decides (640, fox, a 5-px car at
+0.3 px a frame, clicked at its middle and a frame pixel to each side: 93, 10, 98, 11, 94 % hit with no judge at all).
+`--clicks N` (1 … 9) tracks every scene N times, the click a frame pixel aside each time (CLICKS), and gives the mean —
+and every click's own hit %, to see the spread. `--near`: the cells that spread shows on, instead of the grid above:
+the camera trembling, 3 … 6 working px, 0.2 / 0.3 / 0.5 px a frame, standing 0.5 and 2 s. With five clicks a cell's
+mean still wanders some ten points by chance: a cell is «worse with the judge» only beyond that (NEAR_WORSE), a whole
+group of them is compared by its mean over all its cells.
 """
 
 from __future__ import annotations
@@ -50,6 +59,9 @@ SIZES = (2, 4, 6)  # the vehicle's length, working px
 SPEEDS = (0.08, 0.2, 0.5, 1.0, 2.0)  # working px a frame
 DRIVES = 5.5  # seconds it drives after it stood (the first measurement's: 6 s, the first half second standing)
 LAST = 30  # frames at the end that say whether the mark was held
+# the clicks of one scene: its middle, then a frame pixel aside (--clicks N takes the first N)
+CLICKS = ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1))
+NEAR_WORSE = 10.0  # points of the mean hit a cell of --near is below «no judge» to be named
 _grounds = {}
 
 
@@ -119,6 +131,16 @@ def cases(grounds=GROUNDS):
                     yield width, name, px, 0.5, stands, "hover"
 
 
+def near(grounds=GROUNDS):
+    """The cells one scene says little about (--near): the camera trembling, a small thing, slow, from standing."""
+    for width in (640, 1280):
+        for name in grounds:
+            for px in (3, 4, 5, 6):
+                for speed in (0.2, 0.3, 0.5):
+                    for stands in (0.5, 2.0):
+                        yield width, name, px, speed, stands, "vibe"
+
+
 def scene(case):
     """The frames from the click on (gray, the frame's own size), where the vehicle's middle is in each (px of the
     frame) and the frames right before the click."""
@@ -141,7 +163,9 @@ def scene(case):
     return frames, truth, before
 
 
-def track(case, ways=WAYS):
+def track(case, ways=WAYS, clicks=1):
+    """One scene, each way: the hit / lost / wrong % of its frames. `clicks` > 1: tracked that many times, the click
+    a frame pixel aside each time (CLICKS) — the means, «each»: every click's hit %, held and said: by most clicks."""
     px = case[2]
     frames, truth, before = scene(case)
     h, w = frames[0].shape[:2]
@@ -152,25 +176,35 @@ def track(case, ways=WAYS):
     row = {"case": list(case)}
     shipped = ot.MOVES
     try:
+        lumas = [bench.luma(full) for full in frames]
         for way in ways:
             ot.MOVES = 0.0 if way == "no judge" else shipped
-            tracker = ot.TargetTracker()
-            tracker.aim(truth[0][0] / w, truth[0][1] / h)
-            got = np.zeros((len(frames), 3))
-            for i, (full, work) in enumerate(zip(frames, small)):
-                pos = tracker.update(work, bench.luma(full), old if i == 0 and way != "blind" else None)
-                got[i] = (pos[0], pos[1], tracker.lost)
-            far = np.hypot(got[:, 0] - real[:, 0] / w, (got[:, 1] - real[:, 1] / h) * h / w)[1:]
-            lost = got[1:, 2] > 0.5
-            hit = far <= near
-            row[way] = {
-                "hit": float(hit.mean() * 100),
-                "lost": float(lost.mean() * 100),
-                "wrong": float((~hit & ~lost).mean() * 100),
-                "end": float(hit[-LAST:].mean() * 100),
-                "held": bool(hit[-LAST:].mean() >= 0.5),
-                "said": bool(lost[-LAST:].mean() >= 0.5),
-            }
+            each = []
+            for dx, dy in CLICKS[:clicks]:
+                tracker = ot.TargetTracker()
+                tracker.aim((truth[0][0] + dx) / w, (truth[0][1] + dy) / h)
+                got = np.zeros((len(frames), 3))
+                for i, (luma, work) in enumerate(zip(lumas, small)):
+                    pos = tracker.update(work, luma, old if i == 0 and way != "blind" else None)
+                    got[i] = (pos[0], pos[1], tracker.lost)
+                far = np.hypot(got[:, 0] - real[:, 0] / w, (got[:, 1] - real[:, 1] / h) * h / w)[1:]
+                lost = got[1:, 2] > 0.5
+                hit = far <= near
+                each.append(
+                    {
+                        "hit": float(hit.mean() * 100),
+                        "lost": float(lost.mean() * 100),
+                        "wrong": float((~hit & ~lost).mean() * 100),
+                        "end": float(hit[-LAST:].mean() * 100),
+                        "held": bool(hit[-LAST:].mean() >= 0.5),
+                        "said": bool(lost[-LAST:].mean() >= 0.5),
+                    }
+                )
+            row[way] = {key: float(np.mean([one[key] for one in each])) for key in ("hit", "lost", "wrong", "end")}
+            row[way]["held"] = bool(2 * sum(one["held"] for one in each) > len(each))
+            row[way]["said"] = bool(2 * sum(one["said"] for one in each) > len(each))
+            if clicks > 1:
+                row[way]["each"] = [one["hit"] for one in each]
     finally:
         ot.MOVES = shipped
     return row
@@ -210,6 +244,31 @@ def summary(rows, ways=WAYS, grounds=GROUNDS):
     return table, bad
 
 
+def near_table(rows, ways=WAYS):
+    """The --near grid as text: every cell's mean hit % each way and every click's own, the cells a way is more than
+    NEAR_WORSE points below «no judge» in, and the mean over all the cells."""
+    lines, below = [], {way: 0 for way in ways}
+    for r in rows:
+        bare = r["no judge"]["hit"]
+        text = "%-38s" % (tuple(r["case"]),)
+        for way in ways:
+            text += " %s %3.0f (%s)" % (way, r[way]["hit"], " ".join("%.0f" % v for v in r[way].get("each", [])))
+            if r[way]["hit"] < bare - NEAR_WORSE:
+                below[way] += 1
+                text += " BELOW"
+        lines.append(text)
+    if rows:
+        lines.append(
+            "mean of %d cells: " % len(rows)
+            + ", ".join("%s %.1f" % (way, np.mean([r[way]["hit"] for r in rows])) for way in ways)
+        )
+        lines.append(
+            "cells more than %.0f below «no judge»: " % NEAR_WORSE
+            + ", ".join("%s %d" % (way, below[way]) for way in ways if way != "no judge")
+        )
+    return "\n".join(lines)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default="", help="every scene's result, JSON (with --part: added to what is there)")
@@ -218,9 +277,12 @@ def main(argv=None):
     ap.add_argument("--width", type=int, default=0, help="only the frames this wide")
     ap.add_argument("--stills", nargs="*", default=[], help="videos or pictures for the ground (not the made-up ones)")
     ap.add_argument("--first", action="store_true", help="only the scenes the class was found on")
+    ap.add_argument("--near", action="store_true", help="the cells one scene says little about (trembling camera)")
+    ap.add_argument("--clicks", type=int, default=1, help="track every scene this many times, a pixel aside (1 … 9)")
     args = ap.parse_args(argv)
     grounds = stills(args.stills) if args.stills else GROUNDS
-    jobs = [c for c in cases(grounds) if not args.width or c[0] == args.width]
+    jobs = [c for c in (near if args.near else cases)(grounds) if not args.width or c[0] == args.width]
+    clicks = min(max(args.clicks, 1), len(CLICKS))
     if args.first:
         jobs = [c for c in jobs if first(c)]
     if args.limit:
@@ -235,9 +297,12 @@ def main(argv=None):
     print(len(jobs), "scenes", flush=True)
     passers.low_priority()
     for job in jobs:
-        rows.append(track(job))
+        rows.append(track(job, clicks=clicks))
         if args.out:
             Path(args.out).write_text(json.dumps(rows), encoding="utf-8")
+    if args.near:
+        print(near_table(rows))
+        return 0
     table, bad = summary(rows, grounds=grounds)
     print("%-18s" % "" + "".join("%-26s" % way for way in WAYS) + " (hit/lost/wrong %, held of scenes)")
     for name, got in table.items():
@@ -245,8 +310,13 @@ def main(argv=None):
     for way, found in bad.items():
         print("worse with «%s»: %d" % (way, len(found)))
         for r in found:
-            print("  ", r["case"], "%.0f/%.0f/%.0f" % (r[way]["hit"], r[way]["lost"], r[way]["wrong"]), "alone",
-                  "%.0f/%.0f/%.0f" % (r["no judge"]["hit"], r["no judge"]["lost"], r["no judge"]["wrong"]))
+            print(
+                "  ",
+                r["case"],
+                "%.0f/%.0f/%.0f" % (r[way]["hit"], r[way]["lost"], r[way]["wrong"]),
+                "alone",
+                "%.0f/%.0f/%.0f" % (r["no judge"]["hit"], r["no judge"]["lost"], r["no judge"]["wrong"]),
+            )
     return 0
 
 

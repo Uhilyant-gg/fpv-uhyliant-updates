@@ -1,6 +1,7 @@
 """«Супровід об'єкта» (object_tracker.py): the mark follows a thing that MOVES over the ground, and still ground is
 followed exactly as before (zone_tracker.ZoneTracker)."""
 
+import math
 import os
 
 import numpy as np
@@ -373,7 +374,7 @@ def test_a_look_alike_never_takes_the_mark_while_the_drone_yaws():
     ground = _ground(seed=3)
     tracker = ot.TargetTracker()
     tracker.aim((W / 2 + 6) / W, (H / 2 - 4) / H)
-    target, twin = (606.0, 596.0), (631.0, 596.0)
+    target, twin = (650.0, 601.0, 3.5, 235.0), (631.0, 596.0)
     for i in range(240):
         angle = np.radians(0.3 * i)
         full = _turned(ground, angle, [twin] if 60 <= i < 210 else [twin, target])
@@ -775,3 +776,26 @@ def test_a_jolt_nobody_told_of_is_neither_the_thing_leaving_nor_the_camera_turni
     assert max(value for value in read if value is not None) < 0.25 * left, read
     assert read[13] is not None and read[15] is not None, read
 
+
+def _jolted(told, frames=12, jolt=6):
+    """A thing stands on the ground, one that looks the same stands 10 working px beside it; in the frame `jolt` the
+    picture cannot be laid onto the last one and the thing itself is not seen (smeared away). `told`: the picture's
+    motion is known in the other frames. How far from the thing the mark is at the end (working px)."""
+    ground = _ground(seed=3)
+    here, twin = (640.0, 600.0, 3.0, 235.0), (650.0, 600.0, 3.0, 235.0)
+    tracker = ot.ObjectTracker()
+    assert tracker.start(_full(ground, 640.0, 600.0, [twin, here]), 0.5, 0.5, 3.0, K)
+    for i in range(frames):
+        dark = i == jolt
+        img = _full(ground, 640.0, 600.0, [twin] if dark else [twin, here])
+        tracker.update(img, None if dark or not told else (0.0, 0.0))
+    assert not tracker.lost
+    return math.hypot(tracker.pos[0] / K - W / 2, tracker.pos[1] / K - H / 2)
+
+
+def test_in_a_frame_the_pictures_motion_is_not_known_for_the_look_alone_does_not_move_the_mark():
+    # a jolt between frames whose motion is known: nothing says where the object should be in that frame, and the
+    # thing beside it that looks the same — all its look finds there — took the mark for good
+    assert _jolted(told=True) < 1.5
+    # a picture whose motion was never known has no such moment: its look is all there is, as before
+    assert _jolted(told=False) > 8.0
