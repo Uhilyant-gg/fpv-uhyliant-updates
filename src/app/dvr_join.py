@@ -295,12 +295,19 @@ def join(
 
 def _join(av, directory, final, cancel, deadline, free, clock) -> Result:
     _remove(directory / JOINED)  # what an interrupted join left
-    journal = [item for item in read_journal(directory) if _has_bytes(item[1])]
+    entries = read_journal(directory)
+    if not entries and any(
+        p.suffix.lower() == ".mp4" and p.stem.isdigit() and _has_bytes(p) for p in directory.iterdir()
+    ):
+        return Result("failed", reason="no-journal")  # lost, or the disk does not read it: the parts stay
+    journal = [item for item in entries if _has_bytes(item[1])]
     whole, left_out = [], 0
     try:
         for number, path, start_us in journal:
             try:
                 whole.append(_Part(av, number, path, start_us))
+            except OSError:
+                raise  # the disk does not read: that says nothing of the part, and nothing is removed
             except Exception:  # noqa: BLE001 - cut short by a crash or a power loss: it has no index, it does not open
                 left_out += 1
         if not whole:
@@ -345,9 +352,10 @@ def _join(av, directory, final, cancel, deadline, free, clock) -> Result:
 
 
 def _has_bytes(path: Path) -> bool:
+    """False: empty or not there. A disk that does not say raises: a part is never taken for empty then."""
     try:
         return path.stat().st_size > 0
-    except OSError:
+    except FileNotFoundError:
         return False
 
 

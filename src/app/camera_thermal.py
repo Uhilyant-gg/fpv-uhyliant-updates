@@ -707,12 +707,17 @@ class ThermalRuntime(QObject):
         if rec is None or rec is self._rec_told:
             return
         over = not rec.working  # asked first: its error is there when it is through
-        if rec.error:
+        # The main record has just left this disk as it takes nothing: this file there ends too, and its own recorder
+        # would say so only when the disk does.
+        left = not rec.error and not over and getattr(self._dvr, "left_behind", lambda _: False)(rec.path)
+        if rec.error or left:
             self._rec_told, self._rec_closing = rec, None
             flight_recorder.event(
                 "record-second-failed",
                 "запис камери 2 зламався, основний іде далі",
-                error=str(rec.error).split(": '", 1)[0][:160],  # without the file's path: it names the PC's user
+                error="disk"
+                if left
+                else str(rec.error).split(": '", 1)[0][:160],  # without the file's path: it names the PC's user
                 frames=rec.frames,
             )
             self._dvr.second_failed()

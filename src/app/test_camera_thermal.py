@@ -929,6 +929,29 @@ def test_the_pilot_is_told_once_that_camera_twos_file_broke(tmp_path, when):
     assert told == [1]
 
 
+@pytest.mark.parametrize("when", ("recording", "closing"))
+def test_camera_twos_file_on_the_disk_the_main_record_has_left_is_named_at_once(tmp_path, when):
+    """Second review of PR 1086: it was said only when the disk let its recorder go."""
+    rt = ThermalRuntime(Devices(), Connections(), tmp_path, look_ms=0, recorder=Recorder)
+    dvr, told, left = Dvr(), [], []
+    dvr.second_failed = lambda: told.append(1)
+    dvr.left_behind = lambda path: Path(path).parent in left
+    rt.attach_dvr(dvr)
+    dvr.recording, dvr.path = True, tmp_path / "usb" / "f.mp4"
+    dvr.recordingChanged.emit()
+    Recorder.made[-1].working = True
+    left.append(tmp_path / "another")
+    rt._look()
+    assert not told
+    if when == "closing":
+        dvr.recording = False
+        dvr.recordingChanged.emit()
+    left.append(tmp_path / "usb")
+    rt._look()
+    rt._look()
+    assert told == [1]
+
+
 def test_a_disk_that_takes_no_more_is_the_recorders_error(tmp_path):
     rec = ThermalRecorder(tmp_path / "no such folder" / "t.mp4")
     import test_dvr_own
