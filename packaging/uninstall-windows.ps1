@@ -1,22 +1,32 @@
 # Removal of the program: what the station had set up in Windows itself (the uninstaller, FPV-Uhyliant.iss, runs it).
 #   -Look   changes nothing and needs no rights: 0 = nothing to remove, 10 = something is there, 20 = a station is open,
-#           40 = only a tunnel that somebody else may use: it stays
+#           40 = only a tunnel that somebody else may use: it stays, 50 = such a tunnel and something to remove
 #   without it (as administrator, one Windows question): removes it; 0 = done, 30 = something stayed, 40 = done, but
-#           that tunnel was left
+#           that tunnel was left, 70 = that tunnel was left and something else stayed
 #   -Data   this station's own data folder: its books of cameras tell whose the tunnel is
+#   -Limit  seconds after which it is ended, whatever it waits for: the uninstaller always goes on
 # Only things with the station's own names go (src/app/wireguard_hub.py and firewall_rule.py make them). Flights,
 # recordings, settings and this PC's tunnel key stay: with the key a station installed again finds its cameras as they
 # are. The program WireGuard stays too: the person may use it for something else.
 # ASCII only: Windows PowerShell 5.1 reads a file without a mark in the PC's own code page.
-param([string]$Program, [string]$Data, [switch]$Look)
+param([string]$Program, [string]$Data, [switch]$Look, [int]$Limit = 120)
 $ErrorActionPreference = 'Stop'
 # The uninstaller is a 32-bit program, and a 32-bit PowerShell sees another "Program Files".
 if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
-  $more = @()
-  if ($Look) { $more = @('-Look') }
-  & "$env:windir\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Program $Program -Data $Data @more
+  # The very text that runs here goes on, not the file: as administrator only this text was checked (FPV-Uhyliant.iss).
+  $env:FPV_TEXT, $env:FPV_PROGRAM, $env:FPV_DATA = $MyInvocation.MyCommand.ScriptBlock.ToString(), $Program, $Data
+  $env:FPV_LOOK = if ($Look) { '1' } else { '' }
+  & "$env:windir\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command '& ([scriptblock]::Create($env:FPV_TEXT)) -Program $env:FPV_PROGRAM -Data $env:FPV_DATA -Look:([bool]$env:FPV_LOOK)'
   exit $LASTEXITCODE
 }
+# A second PowerShell waits for this one and ends it after the limit; it goes by itself when this one is done.
+try {
+  $watch = New-Object Diagnostics.ProcessStartInfo "$env:windir\System32\WindowsPowerShell\v1.0\powershell.exe"
+  $began = [Diagnostics.Process]::GetCurrentProcess().StartTime.Ticks
+  $watch.Arguments = "-NoProfile -NonInteractive -Command `"`$p = Get-Process -Id $PID; if (`$p.StartTime.Ticks -eq $began -and -not `$p.WaitForExit($($Limit * 1000))) { `$p.Kill() }`""
+  $watch.UseShellExecute, $watch.WindowStyle = $true, 'Hidden'
+  [void][Diagnostics.Process]::Start($watch)
+} catch { }
 # A station that is open may fly over the tunnel: another Windows account's one too.
 if (Get-Process -Name 'FPV-Uhyliant', 'FPV-Uhyliant-Update' -ErrorAction SilentlyContinue) { exit 20 }
 
@@ -59,14 +69,17 @@ function Test-OwnTunnel {
   if ($list -match '^peer \S+ 10\.47\.0\.') { return $false }
   # The station's own check from outside is a peer as well (wireguard_hub.PROBE_IP): in no book, and nobody's.
   $script:probe = @($list | ForEach-Object { if ($_ -match '^peer ([A-Za-z0-9+/]{43}=) 10\.47\.255\.254$') { $Matches[1] } })
-  $keys = @($list | Where-Object { $_ -match '^(peer|hub|join|cam|lobby) ' } | ForEach-Object { if ($_ -match '^(peer|hub|cam|lobby) ([A-Za-z0-9+/]{43}=)( |$)') { $Matches[2] } else { '?' } } |
-    Where-Object { $script:probe -notcontains $_ })
-  $script:known = $keys
+  $keys = @()
+  foreach ($line in $list) {
+    if ($line -notmatch '^(peer|hub|join|cam|lobby) ') { continue }
+    if ($line -notmatch '^(peer|hub|cam|lobby) ([A-Za-z0-9+/]{43}=)( |$)') { return $false }
+    if ($script:probe -notcontains $Matches[2]) { $keys += $Matches[2] }
+  }
   if (-not $keys -or -not $Data -or -not (Test-Path -LiteralPath $Data)) { return $false }
-  $books = @(Get-ChildItem -LiteralPath $Data -Recurse -File -ErrorAction SilentlyContinue |
+  $script:books = @(Get-ChildItem -LiteralPath $Data -Recurse -File -ErrorAction SilentlyContinue |
     Where-Object { 'wireguard-peers.json', 'wireguard-group-peers.json', 'wireguard-group.json', 'wireguard-lobby.json', 'direct-tunnels.json' -contains $_.Name } |
     ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName -ErrorAction SilentlyContinue }) -join ' '
-  foreach ($key in $keys) { if (-not $books.Contains($key)) { return $false } }
+  foreach ($key in $keys) { if (-not $script:books.Contains($key)) { return $false } }
   return $true
 }
 
@@ -83,7 +96,8 @@ function Test-QuietTunnel {
     if ($line -notmatch '^([A-Za-z0-9+/]{43}=)\s+(\d+)$') { return $false }
     $key, $at = $Matches[1], [long]$Matches[2]
     if ($script:probe -contains $key) { continue }
-    if ($script:known -notcontains $key -or $at -gt $now - 180) { return $false }
+    # The books and not the list: a minute after every list the station takes the direct cameras out of it.
+    if (-not $script:books.Contains($key) -or $at -gt $now - 180) { return $false }
   }
   return $true
 }
@@ -112,11 +126,11 @@ function Test-Tunnel {
 }
 
 $script:probe = @()
-$script:known = @()
+$script:books = ''
 $tunnel = (Test-OwnTunnel) -and ($Look -or (Test-QuietTunnel))
 $others = -not $tunnel -and (Test-Tunnel)
 if ($Look) {
-  if ((Get-OwnRules) -or ($tunnel -and (Test-Tunnel))) { exit 10 }
+  if ((Get-OwnRules) -or ($tunnel -and (Test-Tunnel))) { if ($others) { exit 50 } else { exit 10 } }
   if ($others) { exit 40 }
   exit 0
 }
@@ -124,13 +138,16 @@ if ($Look) {
 $script:left = 0
 function Invoke-Step([scriptblock]$Step) { try { & $Step } catch { $script:left = 30 } }
 
-Invoke-Step { Get-OwnRules | ForEach-Object { $_ | Remove-NetFirewallRule } }
+$rules = @()
+Invoke-Step { $script:rules = @(Get-OwnRules) }
+foreach ($rule in $rules) { Invoke-Step { $rule | Remove-NetFirewallRule } }
 if ($tunnel) {
   # The task first: it would build the tunnel again.
   Invoke-Step { if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $task -Confirm:$false } }
   Invoke-Step {
     if (Get-Service -Name $service -ErrorAction SilentlyContinue) {
-      Start-Process -FilePath (Join-Path $env:ProgramFiles 'WireGuard\wireguard.exe') -ArgumentList '/uninstalltunnelservice', 'uhhub' -Wait
+      $run = Start-Process -FilePath (Join-Path $env:ProgramFiles 'WireGuard\wireguard.exe') -ArgumentList '/uninstalltunnelservice', 'uhhub' -PassThru
+      [void]$run.WaitForExit(30000)
       for ($i = 0; $i -lt 40 -and (Get-Service -Name $service -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
       if (Get-Service -Name $service -ErrorAction SilentlyContinue) { throw 'the tunnel stayed' }
     }
@@ -153,5 +170,5 @@ if ($tunnel) {
     }
   }
 }
-if ($others -and -not $script:left) { exit 40 }
+if ($others) { if ($script:left) { exit 70 } else { exit 40 } }
 exit $script:left

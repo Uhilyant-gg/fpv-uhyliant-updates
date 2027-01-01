@@ -3,12 +3,14 @@
 The script runs in this PC's PowerShell with every Windows command it changes or asks anything by replaced: nothing of
 the PC itself is looked at or touched."""
 
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -41,19 +43,31 @@ function Get-Process { param($Name, $ErrorAction) $pc.running | Where-Object { $
 function Get-Service { param($Name, $ErrorAction) if ($global:service -and $Name -eq 'WireGuardTunnel$uhhub') { 'service' } }
 function Get-ScheduledTask { param($TaskName, $ErrorAction) if ($pc.task -and $TaskName -eq 'FPV Uhyliant WireGuard') { 'task' } }
 function Unregister-ScheduledTask { param($TaskName, [switch]$Confirm) did "task $TaskName" }
-function Start-Process { param($FilePath, $ArgumentList, [switch]$Wait)
-  did "run $(Split-Path -Leaf $FilePath) $ArgumentList"; if (-not $pc.stuck) { $global:service = $false } }
+function Start-Process { param($FilePath, $ArgumentList, [switch]$PassThru)
+  if (-not $PassThru) { throw 'waited for without an end' }
+  did "run $(Split-Path -Leaf $FilePath) $ArgumentList"; if (-not $pc.stuck) { $global:service = $false }
+  [pscustomobject]@{} | Add-Member -PassThru ScriptMethod WaitForExit { param($ms) did "wait $ms"; -not $pc.stuck } }
 function Start-Sleep { }
 # The script's own path of wg.exe (inside the test's folder, where no such file is) leads here.
 Set-Alias -Scope Global -Name "$env:ProgramFiles\WireGuard\wg.exe" -Value Fake-Wg
 function Fake-Wg { if ("$args" -ne 'show uhhub latest-handshakes') { throw "wg $args" }
   $pc.handshakes; $global:LASTEXITCODE = $pc.wg }
 function Get-ItemProperty { param($Path, $ErrorAction) $pc.profiles | ForEach-Object { [pscustomobject]@{ ProfileImagePath = $_ } } }
-function Get-NetFirewallRule { param($DisplayName, $ErrorAction) $pc.rules | Where-Object { $_.name -eq $DisplayName } }
+function Get-NetFirewallRule { param($DisplayName, $ErrorAction)
+  if ($pc.hangs) { [Threading.Thread]::Sleep(60000) }
+  $pc.rules | Where-Object { $_.name -eq $DisplayName } }
 function Get-NetFirewallApplicationFilter { param([Parameter(ValueFromPipeline)]$Rule)
   process { [pscustomobject]@{ Program = $Rule.program } } }
-function Remove-NetFirewallRule { param([Parameter(ValueFromPipeline)]$Rule) process { did "rule $($Rule.name) $($Rule.program)" } }
+function Remove-NetFirewallRule { param([Parameter(ValueFromPipeline)]$Rule) process {
+  if ($pc.kept -eq $Rule.name) { throw 'Windows refused' }
+  did "rule $($Rule.name) $($Rule.program)" } }
+if ($env:FAKE_COMMAND) {  # as the uninstaller starts it as administrator
+  $f, $h, $p, $d = $env:FAKE_SCRIPT, $env:FAKE_SHA, $env:FAKE_PROGRAM, $env:FAKE_DATA
+  Invoke-Expression $env:FAKE_COMMAND
+  exit $LASTEXITCODE
+}
 $at = @{ Program = $env:FAKE_PROGRAM; Data = $env:FAKE_DATA; Look = [bool]$env:FAKE_LOOK }
+if ($env:FAKE_LIMIT) { $at.Limit = [int]$env:FAKE_LIMIT }
 & $env:FAKE_SCRIPT @at
 exit $LASTEXITCODE
 """
@@ -99,7 +113,7 @@ class Pc:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"peers": {"c1": {"key": key, "ip": "10.47.1.0"}}}), encoding="utf-8")
 
-    def run(self, look=False, shell=None, script=SCRIPT):
+    def run(self, look=False, shell=None, script=SCRIPT, **more):
         (self.dir / "pc.json").write_text(json.dumps(self.state), encoding="utf-8")
         (self.dir / "fakes.ps1").write_text(FAKES, encoding="ascii")
         log = self.dir / "log.txt"
@@ -113,6 +127,7 @@ class Pc:
             "FAKE_PROGRAM": self.program,
             "FAKE_DATA": str(self.data),
             "FAKE_DIR": str(self.dir),
+            **more,
         }
         shell = shell or shutil.which("powershell")
         args = [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", self.dir / "fakes.ps1"]
@@ -136,6 +151,7 @@ def test_the_tunnel_the_task_and_the_rules_go_and_the_key_stays(pc):
         f"rule {firewall_rule.VIDEO_RULE} {pc.program}",
         f"task {wireguard_hub.TASK}",
         f"run wireguard.exe /uninstalltunnelservice {wireguard_hub.TUNNEL}",
+        "wait 30000",
         *(f"rule {name} Any" for name in TUNNEL),
     ]
     left = sorted(p.relative_to(pc.base).as_posix() for p in pc.base.rglob("*") if p.is_file())
@@ -200,7 +216,7 @@ def test_a_tunnel_whose_owner_cannot_be_told_stays_and_it_is_said(pc, why):
         other.write_text("x")
         pc.state["rules"].append({"name": firewall_rule.VIDEO_RULE, "program": str(other)})
     files = sorted(p for p in pc.base.rglob("*"))
-    assert pc.run(look=True) == (10, [])
+    assert pc.run(look=True) == (50, [])
     code, did = pc.run()
     assert (code, len(did)) == (40, 2) and all(line.endswith(pc.program) for line in did)
     assert pc.safe.exists() and sorted(p for p in pc.base.rglob("*")) == files
@@ -245,6 +261,31 @@ def test_the_list_of_a_released_station_is_known_as_its_own(pc, tmp_path, monkey
     pc.heard({KEYS[0]: 3600, KEYS[1]: None, probe: 5})
     assert pc.run(look=True) == (10, [])
     assert pc.run()[0] == 0 and not pc.safe.exists(), "the check's own handshake is nobody's flight"
+
+
+@windows
+def test_a_direct_camera_is_known_by_the_books_when_the_list_names_it_no_more(pc, tmp_path, monkeypatch):
+    """A minute after every list the station takes the «cam» lines out of it (_make_plain); the tunnel holds them."""
+    hub, text = real_hub(pc, tmp_path, monkeypatch)
+    probe, path = hub._probe_public(), pc.base / "request/peers.txt"
+    asked = type("Backend", (), {"_request": path.parent, "_list_lock": threading.Lock()})()
+    path.write_bytes(text.encode())
+    wireguard_hub.WindowsHub._make_plain(asked, text.encode())
+    assert KEYS[1] not in path.read_text() and KEYS[0] in path.read_text()
+    pc.heard({KEYS[0]: None, KEYS[1]: 20, probe: 5})
+    assert pc.run()[0] == 40, "the camera is heard now"
+    pc.heard({KEYS[0]: None, KEYS[1]: 900, probe: 5, KEYS[2]: None})
+    assert pc.run()[0] == 40, "and one that no book knows"
+    pc.heard({KEYS[0]: None, KEYS[1]: 900, probe: 5})
+    assert pc.run()[0] == 0 and not pc.safe.exists()
+
+
+@windows
+def test_a_line_that_cannot_be_read_is_nobodys_even_when_the_books_hold_a_question_mark(pc):
+    peers = pc.base / "request/peers.txt"
+    peers.write_text(peers.read_text() + "peer broken 10.47.1.2\n")
+    (pc.data / "wireguard-group.json").write_text('{"name": "?"}')
+    assert pc.run()[0] == 40 and pc.safe.exists()
 
 
 @windows
@@ -326,6 +367,44 @@ def test_what_stayed_is_said_and_the_rest_still_goes(pc):
     assert code == 30 and f"rule {TUNNEL[0]} Any" in did and not pc.safe.exists()
 
 
+@windows
+def test_the_tunnel_that_stays_and_a_rule_that_did_not_go_are_both_told(pc):
+    shutil.rmtree(pc.data)
+    pc.state["kept"] = firewall_rule.RULE
+    code, did = pc.run()
+    assert code == 70 and did == [f"rule {firewall_rule.VIDEO_RULE} {pc.program}"] and pc.safe.exists()
+
+
+@windows
+def test_a_windows_that_never_answers_does_not_hold_the_uninstaller(pc):
+    pc.state["hangs"] = True
+    began = time.monotonic()
+    code, did = pc.run(FAKE_LIMIT="4")
+    assert code not in (0, 20, 40) and did == [] and time.monotonic() - began < 40
+
+
+def elevated_command():
+    return re.search(r"^  Checked = '(.+)';", SETUP, re.M).group(1).replace("''", "'")
+
+
+@windows
+def test_as_administrator_only_the_uninstallers_own_script_runs(pc):
+    """It lies in a folder that any program of the same user can write to."""
+    own = pc.dir / "uninstall-windows.ps1"
+    shutil.copyfile(SCRIPT, own)
+    sha = hashlib.sha256(own.read_bytes()).hexdigest()
+    own.write_bytes(own.read_bytes() + b"\n# changed")
+    assert pc.run(script=own, FAKE_COMMAND=elevated_command(), FAKE_SHA=sha) == (15, []) and pc.safe.exists()
+    shutil.copyfile(SCRIPT, own)
+    assert pc.run(script=own, FAKE_COMMAND=elevated_command(), FAKE_SHA=sha)[0] == 0 and not pc.safe.exists()
+
+
+def test_the_uninstaller_looks_again_when_it_begins_and_stops_under_an_open_station():
+    begins = SETUP.split("CurUninstallStep = usUninstall", 1)[1].split("usPostUninstall", 1)[0]
+    look, run, stop = (begins.index(x) for x in ("WindowsPartOf(True)", "WindowsPartOf(False)", "Abort"))
+    assert look < run < stop and "if StationOpen() then\n      Abort;" in begins.replace("\r", "")
+
+
 def test_the_names_are_the_ones_the_station_makes():
     text = SCRIPT.read_bytes().decode("ascii")
     for name in (firewall_rule.RULE, firewall_rule.VIDEO_RULE, *TUNNEL, wireguard_hub.TASK, "FPV-Uhyliant WireGuard"):
@@ -340,8 +419,8 @@ def test_the_names_are_the_ones_the_station_makes():
 
 def test_the_uninstaller_runs_it_and_never_deletes_the_pilots_data():
     assert 'Source: "uninstall-windows.ps1"; DestDir: "{app}"' in SETUP
-    assert "'{app}\\uninstall-windows.ps1'" in SETUP and "ShellExec('runas'" in SETUP and "WindowsPart <> 20" in SETUP
-    assert "' + ExpandConstant('{localappdata}\\FPV-Uhyliant') + '" in SETUP.replace("\r", "")
+    assert "'{app}\\uninstall-windows.ps1'" in SETUP and "ShellExec('runas'" in SETUP and "WindowsPart = 20" in SETUP
+    assert "ExpandConstant('{localappdata}\\FPV-Uhyliant')" in SETUP
     assert "(WindowsPart <> 0) and (WindowsPart <> 40)" in SETUP and "Тунель WireGuard залишено" in SETUP
     assert "з вашої групи" in SETUP
     gone = re.search(r"\[UninstallDelete\](.*?)\n\[", SETUP, re.S).group(1)
