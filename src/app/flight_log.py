@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import app_paths
 
+import itertools
 import json
 import math
 import re
@@ -539,13 +540,24 @@ class BlackBoxRuntime(QObject):
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self.tick)
         self._flightsRead.connect(self._flights_read)
+        self._reading, self._shown_reading = itertools.count(1), 0
         self._ended: Path | None = None  # the flight that ended last
         self._chart_late: Path | None = None  # its recorder still writes; the thread draws its chart then
         self._chart_wanted: Path | None = None  # «Графік» was pressed meanwhile
         self._chartDrawn.connect(self._chart_drawn)
 
+    def _read_flights(self, root, today):
+        """In a thread. Two may read at once after a flight (the list, and the trimming after its deletions): the reading
+        that began last is the one shown, whichever ends last, or a deleted flight comes back into the journal."""
+        turn = next(self._reading)
+        self._flightsRead.emit((turn, list_flights(root, today)))
+
     @Slot(object)
-    def _flights_read(self, flights):
+    def _flights_read(self, read):
+        turn, flights = read
+        if turn < self._shown_reading:
+            return
+        self._shown_reading = turn
         self._flights = list(flights)
         self.changed.emit()
 
@@ -553,12 +565,10 @@ class BlackBoxRuntime(QObject):
         """«Вийти»: every flight's JSON is read in a thread (1.2 s on the GUI thread with many flights, 2026-12-10)."""
         root, today = Path(self.folder), self._now().date()
         if not self._run_async:
-            self._flights_read(list_flights(root, today))
+            self._read_flights(root, today)
             return
         thread_start.start(
-            threading.Thread(
-                target=lambda: self._flightsRead.emit(list_flights(root, today)), name="flights-list", daemon=True
-            )
+            threading.Thread(target=self._read_flights, args=(root, today), name="flights-list", daemon=True)
         )
 
     # --- what QML shows -------------------------------------------------------
@@ -982,7 +992,7 @@ class BlackBoxRuntime(QObject):
                 before = flight_keep.flights(root)
                 stay = flight_keep.tidy(root, newest=self._ended, running=lambda: self._running)
                 if set(before) - set(stay):  # the list was read before they went
-                    self._flightsRead.emit(list_flights(root, self._now().date()))
+                    self._read_flights(root, self._now().date())
                 flight_recorder.prune_detail(stay, skip=self._running)
             except Exception as error:  # noqa: BLE001 - a flight too many is no trouble
                 job_faults.note("flight-keep", error)

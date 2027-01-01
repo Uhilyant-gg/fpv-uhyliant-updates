@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import time
+from datetime import date
 
 import pytest
 
@@ -14,6 +15,7 @@ from test_flight_log import APP as fl_app
 from test_flight_log import _settled, fly, make, wait_for  # noqa: F401 - the fixture ends the flights' threads
 
 OLD = time.time() - 7 * 86400
+TODAY = date(2026, 11, 28)
 
 
 def flight(root, day, armed=False, size=1000, ended=True, touched=OLD, hour=10):
@@ -250,6 +252,36 @@ def test_a_flight_whose_arm_nobody_knows_stays_like_an_armed_one(tmp_path):
     assert fk.was_armed(empty)
     fk.tidy(tmp_path, cap=3000)
     assert days(tmp_path) == [1, 2, 4, 5]
+
+
+def test_a_slow_reading_does_not_bring_a_deleted_flight_back_into_the_list(tmp_path, monkeypatch):
+    """Red on GitHub 2027-01-01: two threads read the list after a flight; the one from before the deletion ended last."""
+    import threading
+
+    import flight_log
+
+    root, real, go = tmp_path / "box", flight_log.list_flights, threading.Event()
+    for day in (1, 2):
+        flight(root, day)
+    rt, _, _ = make(tmp_path, [{"fps": 30}])
+
+    def slow(folder, today):
+        found = real(folder, today)
+        if threading.current_thread().name == "slow":
+            go.set()
+            assert gone.wait(10)
+        return found
+
+    gone = threading.Event()
+    monkeypatch.setattr(flight_log, "list_flights", slow)
+    before = threading.Thread(target=rt._read_flights, args=(root, TODAY), name="slow")
+    before.start()
+    assert go.wait(10) and fk._remove(root / "2026-01-01_10-00-00 Квадрик")
+    rt._read_flights(root, TODAY)
+    gone.set()
+    before.join()
+    fl_app.processEvents()
+    assert len(rt.flights) == 1
 
 
 @pytest.mark.parametrize("name", ("film.mp4", link_recorder.FILE))  # the second: a test day's recording of the link
