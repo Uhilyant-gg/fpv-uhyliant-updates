@@ -121,7 +121,9 @@ def test_the_journal_names_the_station_that_keeps_the_picture(tmp_path, monkeypa
                     other.sendto(answer + str(base).encode(), sender)
 
         threading.Thread(target=answers, daemon=True).start()
-        connections = SimpleNamespace(pushPortFor=lambda device: base, push_port_held=lambda device: False, _port_told={})
+        connections = SimpleNamespace(
+            pushPortFor=lambda device: base, push_port_held=lambda device: False, _port_told={}
+        )
         connections.push_url_for = lambda device: ConnectionsRuntime._tell_video_port(
             connections, device["id"], base, [base], True
         )
