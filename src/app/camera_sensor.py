@@ -33,13 +33,38 @@ def other(text) -> str:
     return name if name != SENSOR else ""
 
 
+def _named(text):
+    """COMMAND's answer → (U-Boot's setting as it is written, the sensors of the loaded drivers)."""
+    named = re.findall(r"(?m)^(env|driver) (\S+)", str(text or ""))
+    drivers = dict.fromkeys(filter(None, (plain(name) for kind, name in named if kind == "driver")))
+    return next((name for kind, name in named if kind == "env"), ""), list(drivers)
+
+
 def of(text) -> str:
     """COMMAND's answer → the sensor the camera works with, "" when nothing names one."""
-    named = re.findall(r"(?m)^(env|driver) (\S+)", str(text or ""))
-    setting = next((plain(name) for kind, name in named if kind == "env"), "")
-    drivers = list(filter(None, (plain(name) for kind, name in named if kind == "driver")))
+    setting, drivers = _named(text)
+    setting = plain(setting)
     if not drivers:
         return setting
-    if len(set(drivers)) > 1 and (setting in drivers or (SENSOR in drivers and setting)):
-        return setting
+    if len(drivers) > 1 and setting:
+        if setting in drivers:
+            return setting
+        return next(name for name in drivers if name != SENSOR)  # a third name chooses none: ours is not proven
     return SENSOR if SENSOR in drivers else drivers[0]
+
+
+def found(text) -> str:
+    """COMMAND's answer for a person: one name, or everything when the setting names none of several drivers."""
+    setting, drivers = _named(text)
+    setting = plain(setting)
+    if len(drivers) > 1 and setting and setting not in drivers:
+        return f"{setting.upper()} у налаштуваннях, драйвери {', '.join(drivers).upper()}"
+    return of(text).upper()
+
+
+def to_correct(text) -> str | None:
+    """U-Boot's setting when it is not the bare name of our sensor, which the camera works with; None = nothing to do.
+    Uhiles starts the driver this setting names, and knows only the bare name: with «imx307», «imx335_mipi» or «auto»
+    an IMX335 is left without video."""
+    setting, _ = _named(text)
+    return setting if of(text) == SENSOR and setting != SENSOR else None

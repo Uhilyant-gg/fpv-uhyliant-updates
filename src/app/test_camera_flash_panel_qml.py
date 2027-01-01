@@ -64,8 +64,19 @@ v.resize(760, 720)
 wiz._step = 5
 wiz._message, wiz._ok, wiz._sensor_asked = "Запис може бути старим", False, True
 wiz.changed.emit(); app.processEvents()
-assert find(v.rootObject(), "flashNext").property("text") == "Все одно прошити"
+# Fourth review, N2: confirmed on a button of its own, never where «Прошити» was (a double click).
+usual, anyway = find(v.rootObject(), "flashNext"), find(v.rootObject(), "flashAnyway")
+assert usual.property("text") != "Все одно прошити" and not usual.property("enabled")
+assert anyway.property("text") == "Все одно прошити" and anyway.isVisible()
+for _ in range(12): app.processEvents()
+assert anyway.mapToScene(QPointF(anyway.width(), 0)).x() < usual.mapToScene(QPointF(0, 0)).x(), "never under the pointer"
+v.resize(960, 560)
+for _ in range(12): app.processEvents()
+inside("flashAnyway"); inside("flashMessage"); inside("flashNext")
+v.resize(760, 720)
 wiz._message, wiz._ok, wiz._sensor_asked = "", True, False
+wiz.changed.emit(); app.processEvents()
+assert not anyway.isVisible() and usual.property("enabled")
 import flash_copies
 wiz._copies = [flash_copies.SavedCopy(Path("x"), "23.12.2026 18:50 · E3822A")]
 wiz._step = 5; wiz.changed.emit()

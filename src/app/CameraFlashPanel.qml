@@ -75,7 +75,6 @@ Item {
  Component.onDestruction: if (known) cameraFlash.close()
 
  function actionText(key) {
-  if (known && cameraFlash.sensorAsked) return "Все одно прошити"
   if (known && !cameraFlash.messageOk && cameraFlash.message !== "") return "Спробувати ще раз"
   var t = {wires: "Готово, далі", boot: "Почати", network: "Перевірити зв’язок", backup: "Зберегти копію",
            flash: "Прошити", driver: "Перевірити", clip: "Перевірити прищепку", done: "Знайти камеру"}
@@ -229,6 +228,14 @@ Item {
      color: cameraFlash.messageOk ? theme.winOkText : theme.winBadText
      font.family: theme.font; font.pixelSize: 14; font.bold: !cameraFlash.messageOk; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
+    // The answer to the warning about the sensor: away from «Прошити», whose second click must not give it.
+    WindowButton {
+     objectName: "flashAnyway"
+     visible: cameraFlash.sensorAsked === true
+     enabled: !cameraFlash.busy
+     text: "Все одно прошити"
+     onClicked: cameraFlash.flashAnyway()
+    }
     PlainText {
      objectName: "flashSearch"
      visible: root.cur.key === "done" && !root.restored
@@ -251,7 +258,7 @@ Item {
      WindowButton {
       objectName: "flashNext"
       primary: true
-      enabled: !cameraFlash.busy && !root.searching
+      enabled: !cameraFlash.busy && !root.searching && !cameraFlash.sensorAsked
       text: root.cur.key === "done" ? (root.foundName !== "" || root.restored ? "Готово" : (root.searching ? "Шукаю…" : "Шукати ще раз")) : root.actionText(root.cur.key)
       onClicked: root.cur.key === "done" ? (root.foundName !== "" || root.restored ? root.closeRequested() : root.startSearch()) : cameraFlash.next()
      }

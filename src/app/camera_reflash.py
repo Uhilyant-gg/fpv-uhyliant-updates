@@ -111,8 +111,8 @@ TEXT = {
     "chip": "Ця камера не SSC30KQ: прошивка по мережі для неї не підтримується. Скористайтеся адаптером.",
     "same": "На камері вже стоїть ця сама прошивка Uhiles {version}: нічого не записано, станція камеру не чіпала.",
     "chip-other": "Чип цієї камери — {chip}: прошивки Uhiles для нього немає, нічого не записано.",
-    "sensor-other": "Сенсор цієї камери — {sensor}: прошивка Uhiles поки лише для IMX335, нічого не записано. З іншим "
-    "сенсором камера лишилася б без відео.",
+    "sensor-other": "Сенсор цієї камери — {sensor}: прошивка Uhiles поки лише для IMX335, нічого не записано. Якщо в "
+    "камері справді IMX335, прошийте її через адаптер або програматор; з іншим сенсором вона лишиться без відео.",
     "chip-unknown": "Станція не змогла визначити чип камери, тому нічого не записала: чужа прошивка може зіпсувати "
     "плату. Спробуйте ще раз або прошийте через адаптер.",
     "failed": "Не вдалося прошити камеру по мережі. Спробуйте ще раз або через адаптер.",
@@ -152,6 +152,7 @@ PRESS = {
     "unanswered": False,
     "wrote": False,
     "writing": False,
+    "sensor": None,
 }
 STARTS = 6  # one update restarts the camera in between at most so often (camera_copies: the question, one copy again)
 
@@ -161,6 +162,11 @@ def chip_of(text) -> str:
     lines = str(text or "").strip().splitlines()
     value = lines[0].strip().lower() if lines else ""
     return value if re.fullmatch(r"[a-z0-9_.-]{2,32}", value) else ""
+
+
+def _sensor_of(press) -> str:
+    """What U-Boot's «sensor» is corrected to for Uhiles, "" = it is right."""
+    return SENSOR if press["sensor"] is not None else ""
 
 
 def other_sensor(text) -> str:
@@ -475,7 +481,7 @@ class CameraReflash(QObject):
         # one write at most); later = a step of it changed the camera already; root, saved = where the full copy of the
         # flash goes and went to; test = the virtual camera's own package; ground = the window said «на землі»;
         # unanswered = the loader restarted with the question and said nothing; wrote = an update was seen writing;
-        # writing = the one copy's write was started.
+        # writing = the one copy's write was started; sensor = U-Boot's own «sensor» when it is to be corrected.
         press = dict(PRESS, ground=bool(ground))
         try:
             ours = bool(ours)
@@ -679,7 +685,7 @@ class CameraReflash(QObject):
                 if asked:
                     # Its settings go along; should they be lost, the camera still knows its station by these (as after
                     # a wipe).
-                    session.run(own_firmware.env_command([key_line], device_id))
+                    session.run(own_firmware.env_command([key_line], device_id, _sensor_of(press)))
         except Exception:  # noqa: BLE001 - the link, before the update began
             if _answers(session):
                 raise
@@ -739,9 +745,10 @@ class CameraReflash(QObject):
                 return {"state": "failed", "text": TEXT["chip-unknown"], "adapter": True}
         if not stock:  # the stock firmware takes any sensor of this chip
             _, out = session.run(SENSOR_COMMAND)
-            other = other_sensor(out)
-            if other:
-                return {"state": "failed", "text": TEXT["sensor-other"].format(sensor=other.upper())}
+            if other_sensor(out):
+                return {"state": "failed", "text": TEXT["sensor-other"].format(sensor=camera_sensor.found(out))}
+            if press["sensor"] is None:  # a second try finds the corrected one
+                press["sensor"] = camera_sensor.to_correct(out)
         _, out = session.run(camera_identity.READ_COMMAND)
         seen = camera_identity.parse_read(out)
         macs = seen["macs"]
@@ -840,7 +847,7 @@ class CameraReflash(QObject):
         # keeps its MAC when it has none of its own (camera_refind).
         if key_line:
             # Our image has no password: its first start takes the station's key and the id from U-Boot's settings.
-            code, _ = session.run(own_firmware.env_command([key_line], device_id))
+            code, _ = session.run(own_firmware.env_command([key_line], device_id, _sensor_of(press)))
             if code != 0:
                 session.run("rm -f " + " ".join((PACKAGE, *(p for p, _ in sent))))
                 return {"state": "failed", "text": TEXT["env"]}
@@ -855,7 +862,9 @@ class CameraReflash(QObject):
             answer = self._upgrade(session, device_id, UPGRADE_KEEP, host)
             if answer.get("state") != "refused" or not _no_room(answer.get("log", "")):
                 return (
-                    self._refused(session, device_id, answer["log"], later) if answer["state"] == "refused" else answer
+                    self._refused(session, device_id, answer["log"], later, press["sensor"])
+                    if answer["state"] == "refused"
+                    else answer
                 )
             # Image + settings do not fit (sysupgrade wrote nothing): once more, wiping the settings.
         press["writing"] = False
@@ -864,7 +873,7 @@ class CameraReflash(QObject):
         press["writing"] = True
         answer = self._upgrade(session, device_id, UPGRADE_PARTS if old else UPGRADE, host)
         if answer["state"] == "refused":
-            return self._refused(session, device_id, answer["log"], later)
+            return self._refused(session, device_id, answer["log"], later, press["sensor"])
         return dict(answer, backupFolder=saved) if saved else answer
 
     def _cloud(self, what, device_id) -> str:
@@ -975,12 +984,15 @@ class CameraReflash(QObject):
         finally:
             conn.close()
 
-    def _refused(self, session, device_id, log, later=""):
-        """sysupgrade wrote nothing: the pending flash is dropped and the camera's own reason is said."""
+    def _refused(self, session, device_id, log, later="", sensor=None):
+        """sysupgrade wrote nothing: the pending flash is dropped and the camera's own reason is said. sensor: the
+        camera's own setting, corrected for Uhiles that did not come."""
         self._marks.drop_pending(self._marks.pending_for(device_id))
         try:
             if self._old_bootargs:  # nothing was written: U-Boot's settings as they were
                 session.run(f"fw_setenv bootargs {shlex.quote(self._old_bootargs)}")
+            if sensor is not None:
+                session.run(f"fw_setenv sensor {shlex.quote(sensor)}")
             session.run(f"rm -f {flash_mark.FLASHING_FILE} {PACKAGE} {KERNEL_FILE} {ROOTFS_FILE}")
         except Exception:  # noqa: BLE001 - the reason is what matters
             pass

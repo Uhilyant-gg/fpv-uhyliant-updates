@@ -157,6 +157,9 @@ RESTORED = (
 )
 
 
+ASKED_S = 1.0  # after the warning about the sensor appears, a press of the usual button is a late second click
+
+
 class AskSensor(FlashError):
     """The camera's settings name another sensor, and they may be old: written only after the person's word."""
 
@@ -257,6 +260,7 @@ class CameraFlash(QObject):
         self._flash = (None, 0)
         self._backup_path = ""
         self.network_copies = lambda: None  # the folder of the copies read over the network (camera_flash_backup)
+        self._clock, self._asked_at = time.monotonic, 0.0
         self._forget_chip()
         self._done.connect(self._finish)
         self._timer = QTimer(self)
@@ -331,8 +335,15 @@ class CameraFlash(QObject):
 
     @Property(bool, notify=changed)
     def sensorAsked(self):
-        """The warning about the sensor is on the screen: the next press means «write it all the same»."""
+        """The warning about the sensor is on the screen: only flashAnyway() confirms it."""
         return self._sensor_asked
+
+    @Slot()
+    def flashAnyway(self):
+        """«Все одно прошити» under the warning about the sensor."""
+        if self._sensor_asked and not self._busy and self._current_key() == "flash":
+            self._sensor_yes = True
+            self._go_on()
 
     @Slot(int)
     def restoreCopy(self, index):
@@ -422,9 +433,13 @@ class CameraFlash(QObject):
 
     @Slot()
     def next(self):
-        """The pilot's «Далі» / «Спробувати ще раз»: runs the step's check, or moves on."""
-        if self._busy:
+        """The pilot's «Далі» / «Спробувати ще раз»: runs the step's check, or moves on. Never the answer to the
+        warning about the sensor: the second click of a double click comes here."""
+        if self._busy or (self._sensor_asked and self._clock() - self._asked_at < ASKED_S):
             return
+        self._go_on()
+
+    def _go_on(self):
         key = self._current_key()
         actions = {
             ("uart", "boot"): self._uart_boot,
@@ -448,7 +463,6 @@ class CameraFlash(QObject):
         if action is None:
             self._advance("")
         else:
-            self._sensor_yes = self._sensor_yes or self._sensor_asked  # pressed on under the warning
             self._run(key, action)
 
     @Slot(bool)
@@ -546,7 +560,7 @@ class CameraFlash(QObject):
             if kind == "again":
                 self._forget_chip()
                 self._step = next(i for i, s in enumerate(self.steps) if s["key"] == "backup")
-            self._sensor_asked = kind == "ask"
+            self._sensor_asked, self._asked_at = kind == "ask", self._clock()
             self._progress = -1.0
             self._say(value, False)
         self.changed.emit()
@@ -578,7 +592,8 @@ class CameraFlash(QObject):
 
     def _first_start(self):
         """U-Boot settings Uhiles reads at its first start: the station's key (no password on our image) and a new id
-        for the camera. Without the key the camera could never be logged into: nothing is written then."""
+        for the camera. Without the key the camera could never be logged into: nothing is written then. And the sensor
+        whose driver Uhiles starts: it knows only the bare name, an old «imx307», «imx335_mipi» or «auto» = no video."""
         import uuid
 
         import station_ssh_key
@@ -586,7 +601,11 @@ class CameraFlash(QObject):
         line = self._ssh_key.public_line() if self._ssh_key is not None else ""
         if not line:
             raise FlashError("У станції немає власного ключа SSH: перезапустіть станцію й спробуйте ще раз.")
-        return {"uh_keys": station_ssh_key.env_keys([line]), "uh_id": uuid.uuid4().hex}
+        return {
+            "uh_keys": station_ssh_key.env_keys([line]),
+            "uh_id": uuid.uuid4().hex,
+            "sensor": camera_sensor.SENSOR,
+        }
 
     # --- the console ------------------------------------------------------------------------------------------
     def _uart_boot(self):
@@ -712,7 +731,7 @@ class CameraFlash(QObject):
                 "Камера не підтвердила збереження налаштувань завантаження. Не вимикайте її й натисніть "
                 "«Спробувати ще раз»: прошивка вже записана, лишилося зберегти налаштування."
             )
-        for name in ("bootcmd", "bootargs"):
+        for name in ("bootcmd", "bootargs", "sensor"):
             got = nl.parse_printenv(s.run(f"printenv {name}", 10)).get(name, "").strip()
             if got != wanted[name]:
                 raise FlashError(

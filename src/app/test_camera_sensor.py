@@ -111,9 +111,76 @@ def test_the_programmer_reads_and_restores_whatever_the_setting_says_and_asks_be
         assert not wiz.sensorAsked
         wiz.next()
         assert wiz.sensorAsked and bytes(fake.mem) == chip, "gone back: asked again"
-        wiz.next()
+        wiz.flashAnyway()
     assert not wiz.sensorAsked and wiz.steps[wiz.step]["key"] == "done", wiz.message
     assert bytes(fake.mem) != chip
+    assert nl.env_in(bytes(fake.mem))["sensor"] == "imx335", "Uhiles starts the driver this setting names"
+
+
+@pytest.mark.parametrize("setting", ["IMX307", "imx335_mipi", "auto", ""])
+def test_the_console_writes_the_sensor_uhiles_starts(tmp_path, monkeypatch, setting):
+    import firewall_rule
+    import tftp_server
+
+    class Server:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            return self
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr(firewall_rule, "ensure_tftp_allowed", lambda: "ok")
+    monkeypatch.setattr(tftp_server, "TftpServer", Server)
+    monkeypatch.setattr(nl, "install_commands", lambda *a: [])
+    env = {**tcf.ENV, "sensor": setting}
+    session = tcf.ConsoleSession(b"", env)
+    wiz = tcf.console_wizard(tmp_path, session)
+    wiz._env, wiz._backup_path, wiz._net, wiz._port = env, "x", ("192.168.1.10", "192.168.1.11"), tcf.Port()
+    wiz._sensor_yes = True
+    wiz._uart_flash()
+    assert session.saved["sensor"] == "imx335" and "printenv sensor" in session.ran, "written and read back"
+
+
+def test_a_double_click_does_not_confirm_the_warning(tmp_path):
+    """Fourth review, N2: the second click of «Прошити» came after the warning and was taken for the person's word."""
+    wiz, fake, chip = clip_wizard(tmp_path, "imx415")
+    now = [100.0]
+    wiz._clock = lambda: now[0]
+    wiz.flashAnyway()
+    assert not wiz.sensorAsked and bytes(fake.mem) == chip, "nothing was asked yet"
+    ran = []
+    run, wiz._run = wiz._run, lambda key, action: ran.append(key) or run(key, action)
+    wiz.next()
+    now[0] += 0.4
+    wiz.next()
+    assert wiz.sensorAsked and ran == ["flash"] and bytes(fake.mem) == chip
+    now[0] += 5
+    wiz.next()
+    assert wiz.sensorAsked and bytes(fake.mem) == chip, "the usual button asks again, however late"
+    wiz.flashAnyway()
+    assert wiz.steps[wiz.step]["key"] == "done" and bytes(fake.mem) != chip
+
+
+def test_several_drivers_and_a_third_name_say_what_was_found():
+    said = "env imx307\ndriver imx415\ndriver imx335\n"
+    assert camera_reflash.other_sensor(said) == "imx415", "a driver that is there, not the setting's word"
+    import camera_sensor
+
+    found = camera_sensor.found(said)
+    assert all(name in found for name in ("IMX307", "IMX415", "IMX335")) and "налаштуванн" in found
+    assert camera_sensor.found("env imx307\ndriver imx307\n") == "IMX307"
+    assert camera_sensor.found("env \ndriver imx415\n") == "IMX415"
+
+
+def test_a_camera_named_imx307_when_added_is_sent_to_the_adapter():
+    identity = {"verified": True, "platform": "ssc30kq", "sensor": "imx307", "firmware": "v1"}
+    reason = camera_onboarding({"identity": identity})["reason"]
+    assert "imx307" in reason and "справді IMX335" in reason and "через адаптер або програматор" in reason
+    other = camera_onboarding({"identity": {**identity, "platform": "gk7205v300"}})["reason"]
+    assert "адаптер" not in other, "another chip: no way helps"
 
 
 def test_the_cameras_own_copy_goes_back_with_any_sensor_in_it(tmp_path):
@@ -156,7 +223,7 @@ def test_the_console_goes_on_with_any_setting_and_asks_before_writing(tmp_path, 
     wiz.next()
     if setting == "foreign":
         assert wiz.sensorAsked and "IMX415" in wiz.message and not went_on
-        wiz.next()
+        wiz.flashAnyway()
     assert went_on and not wiz.sensorAsked and wiz.message == "далі"
     wiz.next()
     assert len(went_on) == 2, "confirmed once for this camera"

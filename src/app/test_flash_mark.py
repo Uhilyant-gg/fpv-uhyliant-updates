@@ -556,6 +556,33 @@ def test_network_reflash_asks_the_camera_its_sensor_and_refuses_another_one(tmp_
     # The running driver is the proof: a setting left from another sensor says nothing beside it.
     assert flash("env imx307\ndriver imx335")[0]["state"] == "done"
     assert flash("env imx307\ndriver config")[0]["state"] == "failed", "no sensor's driver: the setting decides"
+    # Fourth review: it may be an IMX335 all the same, and there is a way then; what was found is named.
+    text = flash("env imx307\ndriver imx307")[0]["text"]
+    assert "справді IMX335" in text and "через адаптер або програматор" in text
+    text = flash("env imx307\ndriver imx415\ndriver imx335")[0]["text"]
+    assert "IMX307" in text and "IMX415" in text
+
+
+@pytest.mark.parametrize("setting", ["imx307", "imx335_mipi", "auto", ""])
+def test_network_reflash_corrects_the_sensor_uhiles_starts(tmp_path, setting):
+    """Fourth review, N1: Uhiles starts the driver the setting names. The one that ran is right, so the setting follows it,
+    with the settings Uhiles reads at its first start."""
+
+    def ran(said, upgrade_log=None):
+        camera = Camera(release=OFFICIAL_RELEASE, upgrade_log=upgrade_log)
+        camera.sensor = said
+        reflash, _ = make_reflash(tmp_path, camera)
+        reflash.start("c1", ground=True)
+        return camera.ran
+
+    commands = ran(f"env {setting}\ndriver imx335")
+    wrote = [c for c in commands if "fw_setenv sensor" in c]
+    assert len(wrote) == 1 and wrote[0].startswith("fw_setenv uh_keys"), "in the step that writes settings already"
+    assert "fw_setenv sensor imx335" in wrote[0] and '"$(fw_printenv -n sensor)" = imx335' in wrote[0]
+    assert not any("fw_setenv sensor" in c for c in ran("env imx335\ndriver imx335")), "right already: not written"
+    # The camera refused the firmware: it goes on with the old one, and with its own setting.
+    commands = ran(f"env {setting}\ndriver imx335", SPLIT_REFUSAL)
+    assert "fw_setenv sensor " + (setting or "''") in commands
 
 
 # --- the adapter path and the camera's old SSH key --------------------------------------------------------
