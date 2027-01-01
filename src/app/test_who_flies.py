@@ -6,7 +6,9 @@ import re
 import time
 
 import camera_agent as ca
+import camera_guard
 import camera_inspect
+import camera_reflash
 import firmware_pin
 import pytest
 import who_flies
@@ -783,3 +785,106 @@ def test_the_press_hears_that_the_drone_has_landed(bench):
     assert prep.askFirst("cam") is True
     QCoreApplication.processEvents()
     assert flights == [] and prep.blockFor("cam")["state"] == "update"
+
+
+def wired(c, job):
+    """What startup_cameras gives to the flash and to the restart."""
+    job.flown_by_other = lambda _device: c.flown_by_other("cam")
+    job.note_flown = lambda _device, shell: c.note_flown("cam", shell)
+    if hasattr(job, "flown_elsewhere"):
+        job.flown_elsewhere = c.flown_elsewhere
+    return job
+
+
+def flash(tmp_path, monkeypatch, cam, c, name):
+    """«Прошити» on this station, the whole way; the camera answers with its real note. → was it written"""
+    from test_camera_touch import reflash_of
+
+    folder = tmp_path / name
+    folder.mkdir()
+    reflash, order = reflash_of(folder, monkeypatch)
+    plain = reflash._shell
+
+    def shell(*a):
+        session = plain(*a)
+        run, real = session.run, CamShell(cam.world).run
+        session.run = lambda command: (real if command in (who_flies.COMMAND, ca.READ_SESSION) else run)(command)
+        return session
+
+    reflash._shell = shell
+    wired(c, reflash).start("c1", ground=True)
+    written = "sysupgrade" in order
+    assert written or reflash.stateFor("c1")["text"] == camera_reflash.TEXT["flying"]
+    return written
+
+
+def restart(c, cam, confirmed=False, armed=None):
+    """«Перезапустити камеру»: from the ⚙ of the home screen, or confirmed in «Обладнання». → (sent, the guard)"""
+    shell = CamShell(cam.world)
+    run, ran = shell.run, []
+    shell.run = lambda command: (0, "") if ran.append(command) or "reboot" in command else run(command)
+    guard = camera_guard.CameraGuard(
+        c._devices, c._connections, lambda h: shell, lambda: armed, run_async=False, on_ground=lambda: True
+    )
+    wired(c, guard)
+    guard.rebootConfirmed() if confirmed else guard.rebootFor("cam")
+    sent = any("reboot" in x for x in ran)
+    assert sent or guard.message == camera_guard.FLOWN_NOTE and not guard.busy and not guard.rebooting
+    return sent
+
+
+@pytest.mark.parametrize("job", ("flash", "restart"))
+def test_a_drone_with_no_known_arm_state_whose_pilot_fell_silent_is_not_cut_off(bench, tmp_path, monkeypatch, job):
+    """Fifth review, 1 and 2: its note says armed=u, fly=1 and no pilot, and the word about it has run out."""
+    cam, a, _b = bench.flown("cam")
+    agent = cam.world.agent
+    agent.armed, agent.steered, cam.pilot_talks = None, True, False
+    kept, secrets = crashed(cam, a)
+    agent.slots[agent.pilot]["heard"] = bench.now - 25
+
+    def done(c, name):
+        return flash(tmp_path, monkeypatch, cam, c, name) if job == "flash" else restart(c, cam)
+
+    c = bench.start(secret=b"n" * 32, done={("cam", j) for j in JOBS})
+    c._who._cameras.clear()
+    assert not c.flown_by_other("cam"), "nothing is known before"
+    assert not done(c, "silent") and c.flown_by_other("cam")
+    bench.now += who_flies.FLIGHT_S - 5
+    cam.tick(bench.now)
+    assert not done(c, "nearly")
+    bench.now += 10
+    cam.tick(bench.now)
+    assert done(c, "over"), "a crashed station does not hold the camera for ever"
+    assert done(c, "again"), "and it stays so"
+    bench.now += 1
+    own = bench.start(secrets, kept=kept, done={("cam", j) for j in JOBS})
+    own._who._cameras.clear()
+    agent.slots[agent.pilot]["heard"] = bench.now - 25
+    assert done(own, "own"), "this station's own drone"
+    own._note_steering(False)
+    own._who._cameras.clear()
+    assert not done(own, "given away")
+
+
+@pytest.mark.parametrize("armed", (True, False, None))
+def test_nobody_restarts_a_camera_another_station_flies(bench, armed):
+    cam, a, b = bench.flown("cam")
+    agent = cam.world.agent
+    agent.armed, agent.steered = armed, True
+    c = bench.start(secret=b"n" * 32, done={("cam", j) for j in JOBS})
+    assert c.leave_alone("cam") and not restart(c, cam), "the ⚙ of the home screen"
+    c._who._cameras.clear()
+    assert not restart(c, cam), "... with nothing known before: the camera's own note"
+    for x in (a, b):
+        x._devices.activeId = "cam"
+    assert b.controlRole == "reader"
+    assert not restart(b, cam) and not restart(b, cam, confirmed=True, armed=armed), "who only watches"
+    assert b.restartWhy("cam") and c.restartWhy("cam"), "the button is off and says why"
+    assert a.restartWhy("cam") == ""
+    assert restart(a, cam, confirmed=True, armed=armed), "the pilot's own confirmed restart is as it was"
+
+
+def test_a_camera_nobody_flies_is_restarted_as_ever(bench):
+    cam = bench.empty("cam")
+    c = bench.start(done={("cam", j) for j in JOBS})
+    assert restart(c, cam) and c.restartWhy("cam") == ""

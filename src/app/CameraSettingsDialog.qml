@@ -40,6 +40,8 @@ Popup {
  readonly property bool ours: deviceId !== ""
  readonly property var links: ours ? (connectionsRuntime.statuses, connectionsRuntime.selected, connectionsRuntime.linksFor(deviceId)) : ({})
  readonly property bool agentKnown: typeof cameraAgent !== "undefined" && cameraAgent !== null
+ // ... or one outside the group, as the camera itself says: no restart from here either.
+ readonly property string rebootHeld: agentKnown && flyingBy === "" && typeof cameraAgent.restartWhy === "function" ? (cameraAgent.report, connectionsRuntime.statuses, cameraAgent.restartWhy(deviceId)) : ""
  readonly property string healthText: ours && agentKnown ? (cameraAgent.report, cameraAgent.healthFor(deviceId, online, (connectionsRuntime.cameraFacts[deviceId] || {}).video || {})) : ""
  readonly property var fcLine: ours && fcKnown ? (fcLink.text, fcLink.lineFor(deviceId)) : ({})
  // The same line in plain words; ports and speeds are in «Для діагностики» (owner 2026-12-20).
@@ -677,6 +679,7 @@ Popup {
   // Bottom: only the restart (never in flight) and «В архів» (owner 2026-12-10).
   Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; Layout.topMargin: 2; color: theme.winBorder }
   PlainText { visible: root.flyingBy !== ""; text: "Зараз на цій камері летить " + root.flyingBy + ": обслуговування — лише на землі."; color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+  PlainText { objectName: "cameraRebootHeld"; visible: text !== ""; text: root.rebootHeld; color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true }
   RowLayout {
    visible: !root.confirmReboot && !root.confirmStock
    Layout.fillWidth: true
@@ -684,7 +687,7 @@ Popup {
    WindowButton {
     objectName: "cameraReboot"
     visible: root.guardKnown
-    enabled: root.guardKnown && !cameraGuard.busy && root.flyingBy === ""
+    enabled: root.guardKnown && !cameraGuard.busy && root.flyingBy === "" && root.rebootHeld === ""
     text: "Перезапустити камеру"
     hint: "Камера перезапуститься; відео зникне приблизно на хвилину. Лише на землі."
     onClicked: root.confirmReboot = true

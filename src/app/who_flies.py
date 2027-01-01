@@ -96,6 +96,11 @@ def judge(text, me: str):
     return flies(_armed(said), pilot, "w_paused" not in said, said.get("w_fly") == "1"), up
 
 
+def says_flown(shell, me: str) -> bool:
+    """The same in one login, with nothing remembered of the camera: a silent pilot flies too."""
+    return bool(judge(shell.run(COMMAND)[1], me)[0])
+
+
 @dataclass
 class _Camera:
     flown: bool = False

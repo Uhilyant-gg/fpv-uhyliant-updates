@@ -2217,11 +2217,7 @@ class CameraAgent(QObject):
                     with camera_pace.first(host), self._shell_for(host) as shell:
                         told = question(shell)
                 session, text, release = told
-                flown, up = who_flies.judge(text, self.own_id())
-                if flown and who_flies.pilot_silent(text) and self._left_steering(device, session):
-                    flown = False  # the silent pilot is this very station: closed by a crash in flight, started again
-                soon, unsure = who_flies.may_say_soon(text), 0 if who_flies.unsure(text) else None
-                self._who.heard(device, flown, up, session or "", soon=soon, unsure=unsure)
+                self._heard_note(device, session, text)
             except Exception as error:  # noqa: BLE001 - the camera does not answer now: asked again
                 if getattr(error, "state", "") == "no-access":
                     self._who.heard(device, None)  # it answers and lets nobody in: nothing to wait for
@@ -2230,6 +2226,19 @@ class CameraAgent(QObject):
             self._flyer_told.emit(device, str(release or ""))
 
         self._run(work, lambda: self._who.missed(device))
+
+    def _heard_note(self, device, session, text, at=None):
+        flown, up = who_flies.judge(text, self.own_id())
+        if flown and who_flies.pilot_silent(text) and self._left_steering(device, session):
+            flown = False  # the silent pilot is this very station: closed by a crash in flight, started again
+        soon, unsure = who_flies.may_say_soon(text), 0 if who_flies.unsure(text) else None
+        return self._who.heard(device, flown, up, session or "", at, soon=soon, unsure=unsure)
+
+    def note_flown(self, device, shell) -> bool:
+        """For work that takes the camera away (a flash, a restart), in its own login right before it: another station
+        flies it now. A silent pilot whose arm state is not known does so until his time is over, as everywhere."""
+        text, session = shell.run(who_flies.COMMAND)[1], self._session_of(shell)
+        return bool(self._heard_note(device, session, text, time.monotonic())) or self.flown_by_other(device)
 
     def _left_steering(self, device, session) -> bool:
         """This station steered this very camera when it stopped. The camera's session alone is no proof: it names who
@@ -4368,6 +4377,12 @@ class CameraAgent(QObject):
         if self._is_mine(device_id):
             return False
         return self._group_leaves(device_id) or self._who.flown(device_id)
+
+    @Slot(str, result=str)
+    def restartWhy(self, device_id):
+        """Why this camera is not restarted from here ("" = it may be): said in place of the button. Asks nothing."""
+        flown = self.flown_elsewhere(device_id) or self.flown_word(device_id)
+        return "Дроном керує інша станція: перезапустити камеру може лише вона." if flown else ""
 
     def flown_word(self, device_id) -> str:
         """Only memory is read: the camera itself has said that another station flies it: "fresh" / "old"; "" = no."""

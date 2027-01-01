@@ -32,6 +32,7 @@ import camera_journal
 import json_store
 from camera_agent_wire import NOTE_FRESH_S, STATION_NOTE
 from camera_touch import CameraTouch
+import who_flies
 
 NOTE_EVERY_MS = 20000
 # The note every 20 s also while the agent answers: it counts for 60 s (NOTE_FRESH_S), one may get lost. It goes through one
@@ -100,6 +101,10 @@ class CameraGuard(QObject):
         # Another station flies this camera and leaves the notes itself (camera_agent.pilot_notes): a login of this one
         # would only take the camera's one core from the pilot's video.
         self.pilot_notes = pilot_notes
+        # camera_agent: nobody restarts the camera of a drone another station flies (known / its note in the same login),
+        # nor one this station only watches, a confirmed restart included.
+        self.flown_by_other = self.flown_elsewhere = lambda device_id: False
+        self.note_flown = lambda device_id, shell: who_flies.says_flown(shell, self._me())
         self._report_for = ""  # the camera the last reboot was about
         self._reboot_at = None
         self._run_async = run_async
@@ -312,7 +317,11 @@ class CameraGuard(QObject):
             self._message = "Мотори увімкнено: камеру не перезапускаю"
         elif not host:
             self._message = "Камера не підключена"
-        elif not confirmed and self._touch.why(device) == "flying":
+        elif (
+            self.flown_elsewhere(device)
+            if confirmed
+            else self._touch.why(device) == "flying" or self.flown_by_other(device)
+        ):
             self._message = FLOWN_NOTE
         else:
             self._busy = True
@@ -327,7 +336,8 @@ class CameraGuard(QObject):
                     with self._shell_for(host) as shell:
                         # The camera's own notes last: a station outside the group may fly it. (Confirmed: this pilot
                         # restarts the camera of the drone they fly themselves, its note says «armed».)
-                        result = "flown" if not confirmed and self._touch.look(shell) else True
+                        held = not confirmed and (self._touch.look(shell) or self.note_flown(device, shell))
+                        result = "flown" if held else True
                         if result is True:
                             # Answer first, then reboot, so the command comes back before the camera goes.
                             shell.run("sync; (sleep 1; reboot) >/dev/null 2>&1 &")

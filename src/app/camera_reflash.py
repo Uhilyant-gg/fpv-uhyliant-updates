@@ -276,6 +276,8 @@ class CameraReflash(QObject):
         self._touch = touch or CameraTouch(armed=armed, flown_by=flying)
         # camera_agent.flown_by_other: ... one outside the group too, whether its drone is known armed or not.
         self.flown_by_other = lambda device_id: False
+        # camera_agent.note_flown: ... as the camera's own note says in the login of the work.
+        self.note_flown = lambda device_id, session: who_flies.says_flown(session, self._station())
         # The virtual camera's own test firmware (virtual_camera_link), official or ours: test_package(host, ours).
         self._test_package = test_package
         self._station = station  # this station's id on the cameras: its own files there (camera_copies.mine)
@@ -325,8 +327,7 @@ class CameraReflash(QObject):
         why = self._touch.now(device_id, session)
         if why or self.flown_by_other(device_id):
             return why or "flying"
-        text = session.run(who_flies.COMMAND)[1]
-        return "flying" if who_flies.judge(text, self._station())[0] and not who_flies.unsure(text) else ""
+        return "flying" if self.note_flown(device_id, session) else ""
 
     def start(self, device_id, keep=False, no_backup=False, *, ground):
         """Flash this camera from scratch with Uhiles (our pinned image). keep: «Оновити» — Uhiles again with the
