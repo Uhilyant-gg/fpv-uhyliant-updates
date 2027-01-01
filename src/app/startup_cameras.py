@@ -619,6 +619,7 @@ def build(rt):
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
     # Another station flies the camera: this one logs in to it only for what it cannot watch without.
     camera_agent.group_flown = group.flying_now
+    armed_drone.elsewhere.only_watches = camera_agent.video_elsewhere  # a drone only watched here is not ours
     camera_agent.group_unsure = group.flyer_unknown
     connections.listed_elsewhere = camera_agent.listed_elsewhere
     connections.leave_alone = fc_link.leave_alone = camera_prepare.leave_alone = camera_agent.leave_alone

@@ -27,24 +27,38 @@ def silent_text(name="") -> str:
 class Elsewhere:
     """elsewhere(camera): does another station fly it? In doubt it does not: our own armed drone counts as flying.
 
-    What this station flies itself is ours always. After «Вийти» it stays ours until the group says another pilot took it
-    since: a list from before, or a lock on the flight given before, says nothing (a takeover the group has not followed
-    yet). For any other camera: the group's list while it is fresh."""
+    What this station flies itself is ours always. A camera it opened only to watch (only_watches) is another pilot's,
+    also after «Вийти»; not known whether it steered = it did. After «Вийти» our own stays ours until the group says
+    another pilot took it since: a list from before, or a lock on the flight given before, says nothing (a takeover the
+    group has not followed yet). For any other camera: the group's list while it is fresh."""
 
     def __init__(self, account, devices, group, clock=time.monotonic):
         self._account, self._devices, self._group, self._clock = account, devices, group, clock
-        self._flown, self._ours = "", {}  # the camera flown by us now; each camera -> when we last flew it
+        # only_watches(camera) -> this station opened it and another one is known to fly it (camera_agent, startup_cameras)
+        self.only_watches = lambda camera: False
+        self._flown = ""  # the camera open in flight now
+        self._ours = {}  # each camera opened in flight -> when we last flew it, None = last time we only watched
 
     def __call__(self, camera) -> bool:
         flown = self._devices.activeId if self._account.inFlight else ""
-        for mine in filter(None, (self._flown, flown)):
-            self._ours[mine] = self._clock()
+        if self._ours.get(self._flown) is not None:
+            self._ours[self._flown] = self._clock()
+        if flown:
+            self._ours[flown] = None if self._watched(flown) else self._clock()
         self._flown = flown
-        if camera == flown:
-            return False
         if camera in self._ours:
+            if self._ours[camera] is None:
+                return True
+            if camera == flown:
+                return False
             return bool(self._group.flown_since(camera, self._ours[camera]))
         return bool(self._group.flying_now(camera))
+
+    def _watched(self, camera) -> bool:
+        try:
+            return bool(self.only_watches(camera))
+        except Exception:  # noqa: BLE001 - in doubt the drone is ours
+            return False
 
 
 def of_station(telemetry, account, devices, group, clock=time.monotonic):
@@ -61,7 +75,7 @@ class ArmedMemory:
         """telemetry: what the flight controller says; whose() -> the camera whose controller is heard now, "" = not
         known; elsewhere(camera) -> another station flies it; name(camera), for the person."""
         self._name = name
-        self._telemetry, self.whose, self._elsewhere, self._clock = telemetry, whose, elsewhere, clock
+        self._telemetry, self.whose, self.elsewhere, self._clock = telemetry, whose, elsewhere, clock
         self._seen = None  # (camera, when it was last seen armed)
         self._camera, self._since = "", None  # the last whose(), and since when it is another one
         self._source = ""  # the camera whose word the last one was
@@ -78,7 +92,7 @@ class ArmedMemory:
         if at is None or self._since is None or at > self._since:  # else still the last word of the camera before
             self._source = self._camera
         # Asked at every word, not only an armed one: so it learns when our own flight ended.
-        elsewhere = bool(self._source and self._elsewhere(self._source))
+        elsewhere = bool(self._source and self.elsewhere(self._source))
         theirs = armed is True and elsewhere
         self._heard = armed is True and not theirs
         if self._heard:
@@ -95,7 +109,7 @@ class ArmedMemory:
         if self._seen is None:
             return False
         device, at = self._seen
-        if self._clock() - at > LONGEST_S or (device and self._elsewhere(device)):
+        if self._clock() - at > LONGEST_S or (device and self.elsewhere(device)):
             self._seen = None
         return self._seen is not None
 

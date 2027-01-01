@@ -111,6 +111,10 @@ class Group:
             self.telemetry, self.account, self.devices, self.group, clock=lambda: self.now[0]
         )
 
+    def watched(self, who):
+        """who(camera): the camera agent's word that another station flies it and this one only looks."""
+        self.drone.elsewhere.only_watches = who
+
     def says(self, armed):
         self.telemetry.telemetry = {"armed": armed, "armedAt": self.now[0] if armed is not None else None}
         self.drone.note()
@@ -177,6 +181,56 @@ def test_a_drone_handed_over_is_the_other_pilots(tmp_path, monkeypatch):
     assert not station.drone.flies()
 
 
+def test_a_viewer_who_left_is_not_held_by_the_drone_he_watched(tmp_path, monkeypatch):
+    """Sixth review: he leaves with the motors on, the pilot lands within 45 s and the list names nobody any more."""
+    station = Group(tmp_path, monkeypatch)
+    station.watched(lambda camera: camera == "c1")
+    for listed in ("Орел", ""):  # the group may not have followed the pilot yet
+        station.listed(listed)
+        station.open()
+        station.says(True)
+        assert not station.drone.flies()
+        station.now[0] += 5
+        station.leave()
+        station.now[0] += 20
+        station.listed("")
+        station.says(None)
+        assert not station.drone.flies() and station.drone.device() == "" and not station.drone.silent()
+
+
+def test_a_pilot_who_handed_over_and_looks_on_is_a_viewer_and_one_who_took_over_is_not(tmp_path, monkeypatch):
+    station = Group(tmp_path, monkeypatch)
+    watching = [False]
+    station.watched(lambda camera: watching[0])
+    station.open()
+    station.says(True)
+    assert station.drone.flies()
+    watching[0] = True
+    station.now[0] += 5
+    station.says(True)
+    assert not station.drone.flies()
+    watching[0] = False  # the controls are his again
+    station.now[0] += 5
+    station.says(True)
+    station.leave()
+    watching[0] = True  # after his flight it tells nothing: the drone is still the one he left armed
+    assert station.drone.flies()
+
+
+def test_not_known_whether_we_steered_is_our_drone(tmp_path, monkeypatch):
+    def broken(camera):
+        raise RuntimeError
+
+    for who in (None, broken, lambda camera: False):
+        station = Group(tmp_path, monkeypatch)
+        if who is not None:
+            station.watched(who)
+        station.open()
+        station.says(True)
+        station.leave()
+        assert station.drone.flies()
+
+
 def test_the_silent_drone_is_named_as_on_the_home_screen(tmp_path, monkeypatch):
     station = Group(tmp_path, monkeypatch)
     station.open()
@@ -198,6 +252,19 @@ def test_the_silent_drone_is_named_as_on_the_home_screen(tmp_path, monkeypatch):
     blockers = SimpleNamespace(_update_blockers=[], _armed=False, _recording=False, _streaming=False)
     Backend.addUpdateBlocker(blockers, station.drone.silent, station.drone.silent)
     assert armed_memory.SILENT in Backend.canInstallUpdate(blockers)[1]
+
+
+def test_a_blocker_whose_words_fail_still_holds_the_update():
+    from backend import Station as Backend
+
+    def broken():
+        raise RuntimeError
+
+    for active in (lambda: True, broken):
+        blockers = SimpleNamespace(_update_blockers=[], _armed=False, _recording=False, _streaming=False)
+        Backend.addUpdateBlocker(blockers, broken, active)
+        allowed, why = Backend.canInstallUpdate(blockers)
+        assert not allowed and "станція зайнята" in why
 
 
 def test_the_drone_that_is_silent_is_told_with_both_ways_out(tmp_path):
@@ -234,6 +301,7 @@ def test_the_update_says_the_same_about_a_silent_drone():
     assert "addUpdateBlocker(armed_drone.silent, armed_drone.silent)" in source
     assert "armed_drone = armed_memory.of_station(telemetry, account, d, group)" in source
     assert "account.droneSilent = armed_drone.silent" in source
+    assert "armed_drone.elsewhere.only_watches = camera_agent.video_elsewhere" in source
     assert "armed_drone.whose = lambda: fc_link.stream_device or d.activeId" in source, "whose data the readers hear"
 
 
