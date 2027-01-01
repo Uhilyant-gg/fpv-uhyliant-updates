@@ -45,14 +45,13 @@ FIGURES = (
 
 
 def build(out: Path, agent: Path = AGENT, sanitize: bool = False, cc: str = "gcc") -> Path:
-    """The simulator with this uhagent.c inside; its two-camera part differs since «each its own limits» (#965)."""
+    """The simulator with this uhagent.c inside."""
     source = (ROOT / "tools" / "auto_bench" / "sim.c").read_text(encoding="utf-8")
     source = source.replace('"../../src/agent/uhagent.c"', f'"{agent.resolve().as_posix()}"')
     source = source.replace('"../../src/agent/auto_core.h"', f'"{(ROOT / "src/agent/auto_core.h").as_posix()}"')
     made = out.with_suffix(".c")
     made.write_text(source, encoding="utf-8")
-    flags = ["-DEACH_OWN_LIMITS"] if "static int mc_on" in agent.read_text(encoding="utf-8") else []
-    flags += ["-O1", "-g", "-fsanitize=address,undefined"] if sanitize else ["-O2"]
+    flags = ["-O1", "-g", "-fsanitize=address,undefined"] if sanitize else ["-O2"]
     core = ROOT / "src" / "agent" / "auto_core.c"
     subprocess.run([cc, "-w", "-pthread", *flags, "-o", str(out), str(made), str(core), "-lm"], check=True)
     return out

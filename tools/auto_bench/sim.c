@@ -111,30 +111,16 @@ static void old_start(void) {
     snprintf(au_good_path, sizeof au_good_path, "/dev/null/x");
     usb_th_on = two_on; pip_auto = pip_cap_ok = two_on; pip_full = two_on ? high2 : 0;
     th_level = TH_LEVEL_TOP;
-#ifdef EACH_OWN_LIMITS
     pip_low = low2;
-    if (two_on) { mc_start(pip_full, 1); mc_on = 1; }
-#endif
     au_start(0, 30, 1280, 720);
 }
 
 /* vp_loop's part between au_second and the encoder (sel == 1), without its HTTP and its delays between the cameras. */
 static void old_out(int64_t *idr_for) {
-    int ch = (int)((int64_t)au_kbps * (100 - share_pct) / 100), enc = ch, two = 0;
-    if (two_on) {
-#ifdef EACH_OWN_LIMITS
-        two = mc_kbps;
-#else
-        th_share = th_split(ch, th_big, pip_full);
-        two = th_level ? th_share >> (TH_LEVEL_TOP - th_level) : TH_LEAST;
-        if (two < TH_LEAST) two = TH_LEAST;
-        enc = ch - th_share;
-        if (enc < ch / 2 && !th_big) enc = ch / 2;
-#endif
-    }
-    int mine = share_pct ? enc * 100 / (100 - share_pct) : enc;
-    int f = fps_ceiling(mine, lim_min_f, au_fps);
-    put(enc, two, f, idr_for);
+    int two = th_two(au_kbps), one = au_kbps - two;
+    if (one > one_high()) one = one_high();
+    if (one < lim_min_k) one = lim_min_k;
+    put((int)((int64_t)one * (100 - share_pct) / 100), two, fps_ceiling(one, lim_min_f, au_fps), idr_for);
 }
 
 static void new_out(int64_t now_ms, int64_t *idr_for) {
@@ -236,22 +222,21 @@ int main(int argc, char **argv) {
                 th_big = r->big2;
                 if (ms % 1000 == 0) share_pct = vp_share();
                 if (out) {
-                    if (au_kbps != lim_min_k || au_reason != AR_NO_STATION) {
-                        au_kbps = lim_min_k;
-                        au_fps = fps_ceiling(au_kbps, lim_min_f, 60);
+                    if (au_kbps != tot_low() || au_reason != AR_NO_STATION) {
+                        au_kbps = tot_low();
+                        if (au_fps > fps_ceiling(au_kbps, lim_min_f, 60)) au_fps = fps_ceiling(au_kbps, lim_min_f, 60);
                         au_reason = AR_NO_STATION; au_bad = au_good = 0;
                         th_outage();
                         th_level = 0;
-#ifdef EACH_OWN_LIMITS
-                        mc_kbps = TH_LEAST;
-#endif
                         au_clean_run = au_episode_short = 0;
                     }
+                    au_gap = 1;
                     au_quiet = au_figs_seen = 0;
                 } else if (au_reason == AR_NO_STATION) {
                     au_reason = AR_NONE;
                     au_fast = 1;
                     au_target = au_good_k;
+                    au_trip = 0;
                 }
                 if (!out && ms % 1000 == 0) {
                     if (fig_valid && fig_no != seen_no) {
