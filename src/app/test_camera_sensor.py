@@ -164,6 +164,17 @@ def test_a_double_click_does_not_confirm_the_warning(tmp_path):
     assert wiz.steps[wiz.step]["key"] == "done" and bytes(fake.mem) != chip
 
 
+@pytest.mark.parametrize("setting, asks", [("", True), ("auto", True), ("imx335", False), ("imx415", False)])
+def test_a_chip_that_names_no_sensor_sends_the_person_to_look_at_the_board(tmp_path, setting, asks):
+    """Fifth review: nothing names the sensor, so the step says for which one the firmware is. No button more."""
+    wiz, fake, _ = clip_wizard(tmp_path, setting)
+    body = wiz.steps[wiz.step]["body"]
+    assert wiz.steps[wiz.step]["key"] == "flash" and ("IMX335" in body and "на платі" in body) == asks
+    wiz.back()
+    wiz._forget_chip()
+    assert not any("IMX335" in s["body"] for s in wiz.steps), "another chip: not known yet"
+
+
 def test_several_drivers_and_a_third_name_say_what_was_found():
     said = "env imx307\ndriver imx415\ndriver imx335\n"
     assert camera_reflash.other_sensor(said) == "imx415", "a driver that is there, not the setting's word"
@@ -215,6 +226,8 @@ def test_the_console_goes_on_with_any_setting_and_asks_before_writing(tmp_path, 
     wiz.next()
     wiz.next()
     assert wiz.steps[wiz.step]["key"] == "network", wiz.message
+    body = next(s["body"] for s in wiz.steps if s["key"] == "flash")
+    assert ("IMX335" in body and "на платі" in body) == (setting == "empty")
     wiz._step, wiz._backup_path = [s["key"] for s in wiz.steps].index("flash"), "copy.bin"
     went_on = []
     monkeypatch.setattr(

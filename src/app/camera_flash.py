@@ -157,6 +157,12 @@ RESTORED = (
 )
 
 
+# The step «Прошивка» of a camera whose settings name no sensor: nobody but the person can know it.
+LOOK_SENSOR = (
+    "\nПрошивка Uhiles лише для сенсора IMX335, а ця камера свого сенсора не називає. Перевірте напис на платі: з іншим "
+    "сенсором вона лишиться без відео."
+)
+
 ASKED_S = 1.0  # after the warning about the sensor appears, a press of the usual button is a late second click
 
 
@@ -259,6 +265,7 @@ class CameraFlash(QObject):
         self._env = {}
         self._flash = (None, 0)
         self._backup_path = ""
+        self._no_sensor = False  # the camera that was read names no sensor (LOOK_SENSOR)
         self.network_copies = lambda: None  # the folder of the copies read over the network (camera_flash_backup)
         self._clock, self._asked_at = time.monotonic, 0.0
         self._forget_chip()
@@ -277,6 +284,8 @@ class CameraFlash(QObject):
         steps = UART_STEPS if self._way == "uart" else CLIP_STEPS if self._way == "clip" else []
         if self._restored:
             steps = [dict(s, body=RESTORED) if s["key"] == "done" else s for s in steps]
+        if self._no_sensor:
+            steps = [dict(s, body=s["body"] + LOOK_SENSOR) if s["key"] == "flash" else s for s in steps]
         return [
             dict(s, index=i, state=("done" if i < self._step else "active" if i == self._step else "todo"))
             for i, s in enumerate(steps)
@@ -500,6 +509,7 @@ class CameraFlash(QObject):
             b""  # what the chip held when read; what the camera's loader and settings come from
         )
         self._copies = []
+        self._no_sensor = False
         self._sensor_asked = self._sensor_yes = False
         self._began = False  # this chip has been written to since it was read
         self._restored = False
@@ -622,6 +632,7 @@ class CameraFlash(QObject):
         self._flash = (chip, size)
         self._env = nl.parse_printenv(self._session.run("printenv", 10))
         check_chip(self._env)  # stops here when U-Boot names another chip: Uhiles is built for one
+        self._no_sensor = not camera_sensor.plain(self._env.get("sensor"))
         self._sensor_yes = False  # powered on anew: another camera may be on the wires
         nl.check_size(size)
         nl.memory_split(self._env)  # stops here when the memory split is unknown
@@ -825,6 +836,7 @@ class CameraFlash(QObject):
         if path.read_bytes() != first:
             raise FlashError("Копія на диску не збіглася з прочитаним: перевірте диск комп’ютера й спробуйте ще раз.")
         self._now, self._original = first, original
+        self._no_sensor = not camera_sensor.plain((nl.env_in(original) or {}).get("sensor"))
         self._backup_path = str(began_before or path)
         self._copies = flash_copies.saved_copies(first, original, self._backup_dir, self.network_copies())
         if began_before:
