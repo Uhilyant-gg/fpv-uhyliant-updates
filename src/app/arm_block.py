@@ -474,6 +474,17 @@ def _switches_apart(mine, flying, targets) -> str:
     return "; ".join(apart[:NAMED_AT_ONCE]) + more
 
 
+def _no_such_place(mine, flying, channels) -> bool:
+    """One of the ``channels`` that differ reads back where a two-position switch never stands: the middle (Betaflight's and
+    INAV's own 1500 with no radio) or 0 (an ArduPilot nobody gave channels to)."""
+    return any(
+        ch < len(flying)
+        and abs(mine[ch] - flying[ch]) > MATCH_US
+        and (flying[ch] < REAL_US or 1300 < flying[ch] < 1700)
+        for ch in channels
+    )
+
+
 def _unnamed_arm(mine, flying, switches, whole, take) -> str:
     """On the known ground, the controller's switches not all named: an AUX of this radio that may be the ARM switch
     stands otherwise than the drone's ("" = none). A whole list without a sure ARM (``listed``) is a Betaflight / INAV's:
@@ -493,24 +504,38 @@ def _unnamed_arm(mine, flying, switches, whole, take) -> str:
             "Дрон не каже, який тумблер вмикає мотори (ARM), і не показує своїх каналів. Зачекайте кілька секунд; "
             "якщо напис не зникне, передати цей дрон на землі не можна."
         )
+    if flying is None and not aux:
+        return ""
+    if flying is None and switches is not None:  # a low switch arms nothing there: the pilot's own way out
+        names = ", ".join(str(ch + 1) for ch in aux)
+        return (
+            "Дрон не показує своїх каналів і ще не назвав, що вмикають ваші тумблери "
+            f"на каналах {names}: вимкніть їх (має бути менше {ARDU_ARM_US[0]}). Або зачекайте даних."
+        )
     if flying is None:
-        return aux and "Немає даних польотника про канали дрона. Зачекайте даних." or ""
+        return (
+            "Немає даних польотника про канали дрона й про тумблер ARM. Зачекайте даних. Якщо напис не зникне за "
+            "хвилину, польотник їх не дає: передати цей дрон на землі не можна."
+        )
     apart = _switches_apart(mine, flying, [(ch, "AUX") for ch in aux])
     if not apart:
         if not whole and any(ch >= len(flying) and mine[ch] >= ARDU_ARM_US[0] for ch in aux):
             return "Станція ще читає з дрона, який тумблер вмикає мотори (ARM). Зачекайте."  # a channel not read back
         return ""
+    stuck = _no_such_place(mine, flying, aux)
     if listed:
+        more = " Якщо ваш тумблер так не стає, призначте в польотнику окремий тумблер для ARM." if stuck else ""
         return (
             "ARM у польотнику не має власного тумблера або прив’язаний ще й до іншого режиму. "
-            f"Поставте тумблери, як у дрона: {apart}."
+            f"Поставте тумблери, як у дрона: {apart}.{more}"
         )
+    more = " Якщо ваш тумблер так не стає, передати цей дрон на землі не можна." if stuck else ""
     if whole:
-        return f"Дрон не каже, який тумблер вмикає мотори (ARM). Поставте тумблери, як у дрона: {apart}."
+        return f"Дрон не каже, який тумблер вмикає мотори (ARM). Поставте тумблери, як у дрона: {apart}.{more}"
     again = "" if take else " Не встигли — хай пілот передасть дрон ще раз."
     return (
         f"Станція ще читає з дрона, який тумблер вмикає мотори (ARM): зачекайте.{again} "
-        f"Або поставте тумблери, як у дрона: {apart}."
+        f"Або поставте тумблери, як у дрона: {apart}.{more}"
     )
 
 
@@ -610,7 +635,10 @@ def handover_why(
     if not mine:
         return "Пульт не дає каналів: увімкніть його й перевірте підключення."
     if flying is None and maybe_flying:
-        return "Немає даних польотника про канали дрона: передавати керування наосліп небезпечно. Зачекайте даних."
+        return (
+            "Немає даних польотника про канали дрона: передавати керування наосліп небезпечно. Зачекайте даних. "
+            "Якщо напис не зникає, польотник їх не показує: у повітрі цей дрон взяти не можна."
+        )
     arms = [(ch, r) for ch, r in arm_switches(switches) if ch < len(mine)]
     main = [(ch, r) for ch, r in arm_switches(main_entries(switches)) if ch < len(mine)]
     if arm_named is None:

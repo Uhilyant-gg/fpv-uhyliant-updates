@@ -166,7 +166,7 @@ NEITHER = "не бачила"
 WAIT = "що вмикають ваші тумблери: зачекайте"
 
 
-def mavlink(story, clock, options=16, arm=5, autopilot=3, more=None):
+def mavlink(story, clock, options=16, arm=5, autopilot=3, more=None, receiver=True):
     """``story``: (seconds after the one before, OFF / ON = a heartbeat, a list = the AUX channels, None = only time)."""
     worker, sender, reader = MavlinkWorker("udpin:127.0.0.1:0", 115200), mav.MAVLink(None, 1, 1), mav.MAVLink(None)
 
@@ -196,7 +196,8 @@ def mavlink(story, clock, options=16, arm=5, autopilot=3, more=None):
                 named = True
         elif what is not None:
             channels = [1500, 1500, 1000, 1500, *what]
-            feed(sender.rc_channels_encode(0, len(channels), *channels, *[0] * (18 - len(channels)), 255))
+            count = len(channels) if receiver else 0  # ArduPilot counts only what its receiver gave
+            feed(sender.rc_channels_encode(0, count, *channels, *[0] * (18 - len(channels)), 255))
     return worker._snapshot()
 
 
@@ -259,6 +260,75 @@ def test_no_name_yet_and_no_switch_up_is_an_arm_read_low(clock, story, low, kind
     drone = mavlink(story, clock, options=3)
     check(answer(drone, "MAVLink", [LOW] * 4, kind), low)
     check(answer(drone, "MAVLink", [UP, LOW, LOW, LOW], kind), WAIT)
+
+
+NO_RECEIVER_ROWS = [  # the same answers as with a receiver: the values are in the message, only their count is 0
+    ("ground, named", [(1, OFF), (0.2, A_LOW)], {}, "", "вимкніть його"),
+    ("air, by the switch", BY_SWITCH, {}, "увімкніть", ""),
+    ("air, by the switch, then low", [*BY_SWITCH, (0.2, A_LOW), (0.6, ON), (0.2, A_LOW)], {}, NEITHER, NEITHER),
+    ("air, by the stick", [(1, OFF), *BY_STICK], {}, "", "вимкніть його"),
+    ("air, joined later", BY_STICK[3:], {}, NEITHER, NEITHER),
+    ("air, options still coming, ARM read up", BY_SWITCH, {"options": 3}, "у дрона 2012, у вас 988", ""),
+    ("not known, ARM read low", [(1, ON), (3, A_LOW)], {}, "Зачекайте", "Зачекайте"),
+    ("air, PX4 counts its channels itself", BY_SWITCH, {"options": 0, "autopilot": 12}, "Зачекайте", "Зачекайте"),
+]
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+@pytest.mark.parametrize(
+    "story, more, low, up", [r[1:] for r in NO_RECEIVER_ROWS], ids=[r[0] for r in NO_RECEIVER_ROWS]
+)
+def test_an_ardupilot_without_a_receiver(clock, story, more, low, up, kind):
+    read = mavlink(story, clock, receiver=False, **more)
+    check(answer(read, "MAVLink", A_LOW, kind), low)
+    check(answer(read, "MAVLink", A_UP, kind), up)
+
+
+def test_an_ardupilot_that_got_no_channels_at_all_shows_none(clock):
+    drone = Ardu()
+    drone.heartbeat(False)
+    drone.send(drone.out.rc_channels_encode(0, 0, *[0] * 18, 255))
+    assert not drone.telemetry()["rcChannels"]
+    drone.heartbeat(True)
+    check(answer(drone.telemetry(), "MAVLink", A_UP, TAKE), "у повітрі")
+
+
+def test_the_stations_own_channels_are_not_a_receiver(clock):
+    """SYS_STATUS calls the receiver healthy while the channels come over IP: the controls must not go off for it."""
+    health = 0x10000
+    for count, heard in ((0, ""), (16, "16 каналів")):
+        drone = Ardu()
+        drone.heartbeat(False)
+        drone.send(drone.out.rc_channels_encode(0, count, *[1500] * 16, 0, 0, 255))
+        drone.send(drone.out.sys_status_encode(health, health, health, 0, 16000, 100, 90, 0, 0, 0, 0, 0, 0))
+        read = drone.telemetry()
+        assert ca.own_receiver(read) == heard and read["rcChannels"] == [1500] * 16
+
+
+@pytest.mark.parametrize(
+    "read, mine, words",
+    [
+        # no sure ARM switch and the controller's own 1500: no two-position switch stands there
+        (lambda c: msp([ANGLE], False, OWN, c), [UP] * 4, "окремий тумблер"),
+        (lambda c: msp(REFUSED, False, OWN, c), [UP] * 4, "на землі не можна"),
+        (lambda c: mavlink([(1, OFF), (0.2, [1500] * 4)], c, options=0, autopilot=12), [UP] * 4, "на землі не можна"),
+        # an ArduPilot that answers nothing: 0 is no switch's place
+        (lambda c: mavlink([(1, OFF), (0.2, ZERO)], c, options=0), [LOW] * 4, "на землі не можна"),
+        (lambda c: mavlink([(1, OFF)], c, options=0), [LOW] * 4, "на землі не можна"),
+        # a part of the names and no channels: a low switch arms nothing, so these two are the way out
+        (lambda c: mavlink([(1, OFF)], c, options=6), [LOW, LOW, UP, 1500], "на каналах 7, 8: вимкніть"),
+        # nothing read back in the air
+        (lambda c: mavlink([(1, ON)], c), A_UP, "у повітрі"),
+    ],
+)
+def test_a_refusal_that_stays_says_why_and_does_not_wait_for_ever(clock, read, mine, words):
+    for kind in (ACCEPT, TAKE):
+        check(answer(read(clock), "MSP" if mine == [UP] * 4 else "MAVLink", mine, kind), words)
+
+
+def test_a_place_a_switch_can_take_needs_no_such_words(clock):
+    why = answer(msp(REFUSED, False, [LOW, UP, LOW, LOW], clock), "MSP", [UP] * 4, ACCEPT)
+    assert "Поставте тумблери" in why and "не можна" not in why
 
 
 RELAY, TURTLE, ICE = 28, 151, 179
