@@ -55,6 +55,8 @@ class Bench:
         folder = self.tmp / device
         folder.mkdir()
         world, (a, *_), (b, *_) = pilot_and_reader(folder)
+        for one in (a, b):
+            one._status_timer.stop()  # real seconds of a busy PC: A would say its own screen over the one the test set
         self.cameras[device] = Camera(world)
         return self.cameras[device], a, b
 
