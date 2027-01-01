@@ -611,8 +611,9 @@ Item {
     Rectangle {
      objectName: "homePasswordsUnsaved"
      // In the cloud the passwords sync by themselves: nothing to save (audit E4).
+     // With no device listed there is nothing whose password a copy would hold (bench 2.1.54, empty data).
      visible: typeof dataTransfer !== "undefined" && dataTransfer !== null && dataTransfer.passwordsUnsaved
-       && !(typeof cloudAccount !== "undefined" && cloudAccount !== null && (cloudAccount.state === "on" || cloudAccount.state === "offline"))
+       && devicesModel.items.length > 0 && !(typeof cloudAccount !== "undefined" && cloudAccount !== null && (cloudAccount.state === "on" || cloudAccount.state === "offline"))
      Layout.fillWidth: true
      implicitHeight: 52
      radius: 10
@@ -1054,13 +1055,14 @@ Item {
        PlainText { Layout.alignment: Qt.AlignHCenter; text: "◉"; color: theme.textFaint; font.pixelSize: 40 }
        PlainText {
         Layout.alignment: Qt.AlignHCenter
-        text: devicesModel.pendingCount ? "Камера проходить перевірку" : (devicesModel.archivedItems.length ? "Усі пристрої в архіві" : "Пристроїв ще не додано")
+        text: devicesModel.pendingCount ? (devicesModel.pendingCount > 1 ? "Камери ще не додано" : "Камеру ще не додано") : (devicesModel.archivedItems.length ? "Усі пристрої в архіві" : "Пристроїв ще не додано")
         color: theme.text; font.pixelSize: 21; font.bold: true
        }
        PlainText {
         Layout.fillWidth: true
         text: devicesModel.pendingCount
-         ? "На головний екран пристрій потрапить після підтвердження прошивки та відео."
+         // Nothing is being checked from here: the camera may be off or in the group's network (bench 2.1.54).
+         ? "Камера з’явиться тут, коли її додано. Увімкніть її в тій самій мережі, що й цей комп’ютер (камеру групи — у мережі групи), і натисніть «＋ Додати пристрій»."
          : account.accounts.length > 0 && !account.hasServer ? "Спершу додайте сервер: камери належать йому. Кнопка «＋ Додати сервер» — вище."
          : "Увімкніть пристрій у тій самій мережі, що й цей комп’ютер. Натисніть «＋ Додати пристрій» — станція знайде його сама."
         color: theme.textDim; font.pixelSize: 15; wrapMode: Text.WordWrap; horizontalAlignment: Text.AlignHCenter
