@@ -545,10 +545,15 @@ class Moves:
             try:
                 d = np.linalg.solve(a, jw @ gap.reshape(-1))
             except np.linalg.LinAlgError:
+                whole = False
                 p = None
                 break
             p = p + d
             if max(abs(p[0]), abs(p[1])) > TURN_SHIFT or max(abs(p[2]), abs(p[3])) > TURN_MOST:
+                # (`whole`: only a turn or a growth too big, around a middle that WAS found — the shift inside what
+                # was tried — is the camera's doing; a shift at the edge of that, or beyond it, is the ground's way
+                # not known for the moment, and says nothing about the camera)
+                whole = whole and max(abs(p[0]), abs(p[1])) <= TURN_SHIFT and max(abs(sy), abs(sx)) < f
                 p = None
                 break
             if max(abs(d[0]), abs(d[1])) + far * math.hypot(d[2], d[3]) < TURN_DONE:
