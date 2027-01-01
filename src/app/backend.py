@@ -602,7 +602,7 @@ class Station(QObject):
         self.notice.emit(v)
 
     def addUpdateBlocker(self, text, active):
-        self._update_blockers.append((str(text), active))
+        self._update_blockers.append((text, active))  # text: a word, or () -> one
 
     def canInstallUpdate(self):
         r = []
@@ -612,7 +612,7 @@ class Station(QObject):
             except Exception:  # noqa: BLE001 - in doubt the update waits
                 blocked = True
             if blocked:
-                r.append(text)
+                r.append(str(text() if callable(text) else text))
         if self._armed:
             r.append('автопілот озброєний')
         if self._recording:

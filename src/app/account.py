@@ -25,7 +25,6 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 import app_paths
-import armed_memory
 from plain_names import plain_name
 
 MAX_LEN = 40
@@ -99,7 +98,7 @@ class AccountRuntime(QObject):
         self._in_flight = False
         self.othersFly = lambda: ''  # who else flies over this PC, its group's server ('?' = not known yet)
         self.droneArmed = lambda: False  # known armed, also when left at home with «Вийти» (startup_cameras)
-        self.droneSilent = lambda: False  # of them: it was last seen armed and is heard no more
+        self.droneSilent = lambda: ''  # of them, last seen armed and heard no more: what to do (armed_memory)
         self.this_hub_key = lambda: ''  # this PC's WireGuard public key (set by main)
         self._registry = self._load()
         self._active = active or app_paths.active_id(self._registry)
@@ -459,8 +458,9 @@ class AccountRuntime(QObject):
         """Why another account or server cannot be opened now ('' = it can): the station starts anew for it."""
         if self._in_flight:
             return 'Спершу завершіть політ.'
-        if self.droneSilent():
-            return armed_memory.SILENT + '.'
+        silent = self.droneSilent()
+        if silent:
+            return silent + '.'
         if self.droneArmed():
             return 'Мотори увімкнено. Спершу посадіть його й вимкніть мотори.'
         who = self.othersFly()

@@ -293,15 +293,16 @@ class GroupRuntime(QObject):
         """In flight, or home with a drone known to be armed: its link and this station stay as they are."""
         return bool(self._flying or self._account.inFlight or self._account.droneArmed())
 
-    def _silent(self) -> bool:
-        """In the air only by what was last heard of a drone that is silent now (armed_memory)."""
-        return not (self._flying or self._account.inFlight) and self._account.droneSilent()
+    def _silent(self) -> str:
+        """In the air only by what was last heard of a drone that is silent now: what to do (armed_memory), else ''."""
+        return '' if self._flying or self._account.inFlight else self._account.droneSilent()
 
     def _say_silent(self) -> bool:
         """Not done because of such a drone: said (leaveError) with the ways out, True; any other flight: False."""
-        if self._leaving or not self._silent():
+        text = '' if self._leaving else self._silent()
+        if not text:
             return False
-        self._leave_error = cloud_groups.leave_text('silent')
+        self._leave_error = text + '.'
         self.changed.emit()
         return True
 
@@ -353,7 +354,8 @@ class GroupRuntime(QObject):
     def _on_left(self, what, error):
         self._leaving = False
         if error:
-            self._leave_error = cloud_groups.leave_text(error)
+            named = self._silent() if error == 'silent' else ''
+            self._leave_error = named + '.' if named else cloud_groups.leave_text(error)
             if self.cloud is not None:
                 self.cloud.refresh()  # whose the group is may be the reason
         elif what.startswith('other:'):
@@ -992,6 +994,12 @@ class GroupRuntime(QObject):
         if self._account.mode != 'owner' and time.monotonic() - self._flights_at > FLIGHT_HOLD + FLIGHTS_LATE_S:
             return ''
         return self.flown_by(camera_id)
+
+    def flown_since(self, camera_id, moment) -> str:
+        """Who took the camera after ``moment`` (monotonic), when this station flew it last: told only when every lock on
+        a flight given before it has ended, so a pilot it was taken from is not named."""
+        told = time.monotonic() if self._account.mode == 'owner' else self._flights_at
+        return self.flying_now(camera_id) if told > moment + FLIGHT_HOLD else ''
 
     def flyer_unknown(self) -> bool:
         """This station has just started and its group has not said yet who flies («not known» is not «nobody»): its

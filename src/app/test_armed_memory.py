@@ -90,6 +90,116 @@ def test_the_mark_stays_with_the_camera_whose_data_it_was():
     assert station.drone.device() == "c3", "its own word"
 
 
+class Group:
+    """The station as startup wires it, in a group whose server answers what the test says."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        import group_runtime
+        from account import AccountRuntime
+        from test_group_runtime import CODE
+
+        self.now = [5000.0]
+        monkeypatch.setattr(group_runtime.time, "monotonic", lambda: self.now[0])
+        self.account = AccountRuntime(tmp_path / "accounts.json")
+        self.account.createAccount("member", "Сокіл", "s@x.com", "", CODE)
+        self.group = group_runtime.GroupRuntime(self.account, tmp_path / "g.json", serve=False, run_async=False)
+        monkeypatch.setattr(self.group, "_in_group", lambda: True)
+        self.group._sync = SimpleNamespace(apply=lambda *a, **k: None, drop=lambda *a, **k: None, sent=None)
+        self.devices = SimpleNamespace(activeId="", items=[{"id": "c1", "name": "Беркут"}, {"id": "c2", "name": ""}])
+        self.telemetry = SimpleNamespace(telemetry={})
+        self.drone = armed_memory.of_station(
+            self.telemetry, self.account, self.devices, self.group, clock=lambda: self.now[0]
+        )
+
+    def says(self, armed):
+        self.telemetry.telemetry = {"armed": armed, "armedAt": self.now[0] if armed is not None else None}
+        self.drone.note()
+
+    def listed(self, pilot="", refused=""):
+        cameras = [{"id": "c1", "flyingBy": pilot, "flyingNode": "n2" if pilot else ""}]
+        self.group._on_synced({"cameras": cameras, "refused": refused})
+
+    def open(self, camera="c1"):
+        self.devices.activeId = camera
+        self.account.setInFlight(True)
+
+    def leave(self):
+        self.account.setInFlight(False)
+        self.devices.activeId = ""
+        self.says(None)
+
+
+def test_an_old_list_never_takes_our_armed_drone_away(tmp_path, monkeypatch):
+    """Fifth review: the group's server went away 600 s ago and its last list names another pilot."""
+    station = Group(tmp_path, monkeypatch)
+    station.listed("Орел")
+    station.now[0] += 600
+    station.open()
+    station.says(True)
+    assert station.drone.flies() and station.drone.device() == "c1"
+    station.leave()
+    assert station.drone.flies(), "nor after «Вийти»"
+    station.now[0] += 300
+    assert station.drone.flies()
+    station.says(True)  # heard from the home screen
+    assert station.drone.flies()
+
+
+def test_a_takeover_the_group_has_not_followed_yet_is_our_flight(tmp_path, monkeypatch):
+    station = Group(tmp_path, monkeypatch)
+    station.listed("Орел")
+    station.open()
+    station.says(True)
+    station.listed("Орел", refused="Орел")  # 409: his lock still lasts
+    station.says(True)
+    assert station.drone.flies() and not station.drone.silent()
+    station.now[0] += 20
+    station.leave()
+    assert station.drone.flies(), "the list is from our flight"
+    station.now[0] += 15
+    station.listed("Орел")  # his old lock has not ended yet: this says nothing about now
+    assert station.drone.flies()
+    station.now[0] += 60
+    station.listed("")
+    assert station.drone.flies(), "nobody else has it"
+
+
+def test_a_drone_handed_over_is_the_other_pilots(tmp_path, monkeypatch):
+    station = Group(tmp_path, monkeypatch)
+    station.open()
+    station.says(True)
+    station.leave()
+    station.now[0] += 60
+    assert station.drone.flies()
+    station.listed("Орел")
+    assert not station.drone.flies() and station.drone.device() == ""
+    station.says(True)  # his drone, its data seen here on the home screen
+    assert not station.drone.flies()
+
+
+def test_the_silent_drone_is_named_as_on_the_home_screen(tmp_path, monkeypatch):
+    station = Group(tmp_path, monkeypatch)
+    station.open()
+    station.says(True)
+    assert station.drone.silent() == ""
+    station.leave()
+    text = station.drone.silent()
+    assert "«Беркут»" in text and "мовчить" in text and "закрийте й відкрийте станцію" in text
+    station.now[0] += 1
+    station.open("c2")
+    station.says(None)
+    station.now[0] += 1
+    station.says(True)
+    station.leave()
+    assert station.drone.device() == "c2" and station.drone.silent() == armed_memory.SILENT, "no name: none is made up"
+
+    from backend import Station as Backend
+
+    blockers = SimpleNamespace(_update_blockers=[], _armed=False, _recording=False, _streaming=False)
+    Backend.addUpdateBlocker(blockers, station.drone.silent, station.drone.silent)
+    assert armed_memory.SILENT in Backend.canInstallUpdate(blockers)[1]
+
+
 def test_the_drone_that_is_silent_is_told_with_both_ways_out(tmp_path):
     """Fourth review, N4: «вимкніть мотори» helps nobody whose drone lies there with its battery off."""
     from account import AccountRuntime
@@ -121,7 +231,8 @@ def test_the_update_says_the_same_about_a_silent_drone():
 
     source = startup_text()
     assert "addUpdateBlocker('автопілот озброєний', lambda: drone_armed() and not armed_drone.silent())" in source
-    assert "addUpdateBlocker(armed_memory.SILENT, armed_drone.silent)" in source
+    assert "addUpdateBlocker(armed_drone.silent, armed_drone.silent)" in source
+    assert "armed_drone = armed_memory.of_station(telemetry, account, d, group)" in source
     assert "account.droneSilent = armed_drone.silent" in source
     assert "armed_drone.whose = lambda: fc_link.stream_device or d.activeId" in source, "whose data the readers hear"
 

@@ -359,7 +359,7 @@ def build(rt):
 
     import armed_memory
 
-    armed_drone = armed_memory.ArmedMemory(telemetry, lambda: d.activeId, group.flown_by)
+    armed_drone = armed_memory.of_station(telemetry, account, d, group)
     telemetry.changed.connect(armed_drone.note)
     drone_armed = armed_drone.flies
 
@@ -882,7 +882,7 @@ def build(rt):
     dvr_runtime.recordingChanged.connect(lambda: s.setRecordingActive(dvr_runtime.recording))
     # An update restarts the station: never on an armed drone, during a broadcast, or while a camera is flown.
     s.addUpdateBlocker('автопілот озброєний', lambda: drone_armed() and not armed_drone.silent())
-    s.addUpdateBlocker(armed_memory.SILENT, armed_drone.silent)
+    s.addUpdateBlocker(armed_drone.silent, armed_drone.silent)
     s.addUpdateBlocker('активна трансляція', lambda: rt.broadcast.active)
     s.addUpdateBlocker('триває політ', lambda: rt.account.inFlight)
     # The camera would stay half written (O18); «working» is one step's state, both end by their own time limits.
