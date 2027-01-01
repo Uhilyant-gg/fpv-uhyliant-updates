@@ -418,7 +418,7 @@ def build(rt):
                 d.last_seen_address(device_id),
             )
 
-        camera_logs.pull(folder, hosts, dish_shell)
+        camera_logs.pull(folder, hosts, dish_shell, elsewhere=lambda: camera_agent.flown_elsewhere(device_id))
 
     import camera_journal
     import camera_photo

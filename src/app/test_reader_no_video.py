@@ -403,6 +403,31 @@ def test_an_ordinary_flight_start_is_not_held():
     assert monitor.video_wait() == ""
 
 
+def test_the_side_readers_know_who_flies_before_the_agent_has_told(tmp_path):
+    """The dish, «Обладнання» and the logs cost the pilot's camera a login each: none from a station that looks."""
+    _world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    for agent in (a, b):
+        agent.group_flown = lambda device: "Пілот А"  # the group's list, as the other station would see it
+    assert b.flown_elsewhere("cam") and not a.flown_elsewhere("cam"), "who steers knows better than the list"
+    assert b.flown_elsewhere("another"), "a camera whose agent was not read yet: the list tells"
+    b.group_flown = lambda device: ""
+    assert not b.flown_elsewhere("another") and not b.flown_elsewhere("")
+
+    def broken(_device):
+        raise RuntimeError
+
+    b.group_flown = broken
+    assert not b.flown_elsewhere("another"), "not known: read as ever"
+
+
+def test_startup_wires_the_side_readers():
+    text = (HERE / "startup_cameras.py").read_text(encoding="utf-8")
+    assert "camera_agent.group_flown = group.flown_by" in text
+    assert "starlink_dish.flown_elsewhere = camera_features.flown_elsewhere = camera_agent.flown_elsewhere" in text
+    flight = (HERE / "startup_flight.py").read_text(encoding="utf-8")
+    assert "elsewhere=lambda: camera_agent.flown_elsewhere(device_id)" in flight
+
+
 def test_startup_wires_the_monitor_to_the_pilot():
     text = (HERE / "startup_flight.py").read_text(encoding="utf-8")
     assert "link_monitor.expected = lambda: not camera_agent.video_elsewhere(d.activeId)" in text

@@ -602,3 +602,60 @@ def test_set_config_location_request():
     body = sd.decode(sd.set_config_request(location_local=True))
     config = sd.decode(sd._message(body, sd.SET_CONFIG)[1][0])  # dish_set_config → its DishConfig
     assert config == {2: [1], 1002: [1]}
+
+
+def test_a_viewer_never_logs_in_for_the_dish_of_a_drone_another_station_flies():
+    """Bench, 2027-01-01: each login takes the camera's one core for a second or two; three at once as a viewer opened
+    the flight took the pilot's second video from 25 to 5 fps."""
+    rt = make()
+    there, looks = {"c1"}, []
+    rt.flown_elsewhere = lambda device_id: looks.append(device_id) or device_id in there
+    rt.setActive(True)
+    for _ in range(3):
+        rt.poll()
+    rt.refreshSkyMap()
+    rt.explainOutage(3)
+    assert Shell.opened == 0 and set(looks) == {"c1"}
+    assert rt.elsewhere and not rt.available and rt.reason == sd_runtime.DISH_ELSEWHERE
+    there.clear()  # the controls came here
+    rt.poll()
+    assert Shell.opened == 1 and rt.available and not rt.elsewhere
+    there.add("c1")  # and went away again: nothing old is shown as the dish's state now
+    asks = Shell.asks
+    rt.poll()
+    assert rt.elsewhere and not rt.available and Shell.asks == asks
+
+
+def test_a_station_that_gets_the_drone_asks_its_dish_at_once_even_after_no_dish():
+    rt = make()
+    now, there = [100.0], set()
+    rt._clock = lambda: now[0]
+    rt.flown_elsewhere = lambda device_id: device_id in there
+    Shell.fail = True
+    rt.poll()
+    there.add("c1")
+    rt.poll()
+    there.clear()
+    Shell.fail = False
+    now[0] += 3
+    rt.poll()
+    assert rt.available
+
+
+def test_a_question_about_who_flies_that_fails_reads_the_dish_as_ever():
+    rt = make()
+
+    def broken(_device):
+        raise RuntimeError
+
+    rt.flown_elsewhere = broken
+    rt.poll()
+    assert rt.available
+
+
+def test_the_dish_next_to_a_viewers_pc_is_read_as_ever():
+    rt = StarlinkRuntime(Devices(), Connections(), Shell, run_async=False, ground_open=Shell("pc").open_tcp)
+    Shell.opened = 0
+    rt.flown_elsewhere = lambda device_id: True
+    rt.poll()
+    assert rt._ground_available and Shell.opened == 0

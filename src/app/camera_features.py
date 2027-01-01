@@ -257,6 +257,9 @@ class CameraFeaturesRuntime(QObject):
         self._lock = threading.Lock()
         self._features: dict = {}
         self._device = getattr(devices, "activeId", "") or ""
+        # (camera id) -> True while another station flies it: nothing is asked. Every login costs the camera's one core a
+        # second or two, and the pilot's second video falls from 25 to 5 fps (bench, 2027-01-01).
+        self.flown_elsewhere = lambda device_id: False
         self.copies_text = None  # camera_copies.CopiesWatch.textFor: «є запасна копія»
         self._read_at = self._asked_at = self._answer_from = -1e9
         self._cpu_high_since = None
@@ -347,6 +350,12 @@ class CameraFeaturesRuntime(QObject):
         device_id = getattr(self._devices, "activeId", "") or ""
         return self._connections.control_host(device_id) if device_id else ""
 
+    def _flown_there(self, device) -> bool:
+        try:
+            return bool(self.flown_elsewhere(device))
+        except Exception:  # noqa: BLE001 - not known: asked as ever
+            return False
+
     def _run(self, work):
         if self._run_async:
             threading.Thread(target=work, name="camera-features", daemon=True).start()
@@ -407,8 +416,8 @@ class CameraFeaturesRuntime(QObject):
     def _ask(self):
         host = self._host()
         device = getattr(self._devices, "activeId", "") or ""
-        if self._busy or not host or not device:
-            return
+        if self._busy or not host or not device or self._flown_there(device):
+            return  # (a station that becomes the pilot asks with the timer's next tick)
         self._busy, self._asked_at = True, self._clock()
 
         def work():

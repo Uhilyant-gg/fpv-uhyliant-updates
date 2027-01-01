@@ -791,7 +791,7 @@ Rectangle {
     glyph: "satellite"
     caption: "Starlink"
     value: safety.blocked === true ? (safety["short"] || safety.text)
-      : (known && starlinkDish.available ? (starlinkDish.status.stateShort || starlinkDish.status.stateText || "стан невідомий") : "антена не відповідає")
+      : (known && starlinkDish.available ? (starlinkDish.status.stateShort || starlinkDish.status.stateText || "стан невідомий") : (known && starlinkDish.elsewhere === true ? "дані в того, хто керує" : "антена не відповідає"))
         + (known && starlinkDish.available && safety.blocked !== true && (starlinkDish.quality || {}).pct !== undefined ? " · " + starlinkDish.quality.pct + "%" : "")
     level: safety.blocked === true ? (safety.reason === "faulted" && root.linkRed ? "attention" : root.dishBanLevel(safety.reason))
       : (known && starlinkDish.available ? (starlinkDish.status.stateText === "на зв’язку" ? "ready" : "attention") : "unknown")

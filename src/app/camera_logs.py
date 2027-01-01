@@ -56,16 +56,28 @@ def _hosts(host_for) -> list[str]:
     return [str(h).strip() for h in (found or []) if str(h or "").strip()]
 
 
-def pull(folder, host_for, shell_for, tries: int = TRIES, wait_s: float = WAIT_S, sleep=time.sleep) -> bool:
+def pull(
+    folder,
+    host_for,
+    shell_for,
+    tries: int = TRIES,
+    wait_s: float = WAIT_S,
+    sleep=time.sleep,
+    elsewhere=lambda: False,
+) -> bool:
     """Reads the camera's logs into ``folder/camera-logs``; host_for() is asked each try (it may have moved) and may
     give one address or several (the live connection, the tunnel address, the record's, where it was seen last):
-    each is tried in turn."""
+    each is tried in turn. elsewhere() True = another station flies the camera: its one core is the pilot's, no login
+    (bench, 2027-01-01: a viewer who left took the pilot's second video from 25 to 5 fps). Asked before every try."""
     out = Path(folder) / flight_recorder.CAMERA_LOGS
     last_error = ""
     tried: list[str] = []
     for attempt in range(max(1, tries)):
         if attempt:
             sleep(wait_s)
+        if elsewhere():
+            leave(folder, "дроном керує інша станція, його логи читає вона.")
+            return False
         hosts = _hosts(host_for)
         if not hosts:
             last_error = last_error or "адреса камери невідома"
@@ -84,6 +96,16 @@ def pull(folder, host_for, shell_for, tries: int = TRIES, wait_s: float = WAIT_S
     except OSError:
         pass
     return False
+
+
+def leave(folder, why: str) -> None:
+    """The logs are not read, on purpose: the flight's folder says why."""
+    out = Path(folder) / flight_recorder.CAMERA_LOGS
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "README.txt").write_text(f"Логи камери не читались: {why}\n", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _read(out: Path, host: str, shell_for) -> str:

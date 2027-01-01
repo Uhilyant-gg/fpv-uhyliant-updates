@@ -517,6 +517,9 @@ class CameraAgent(QObject):
         # in Credential Manager, not on the camera: an agent started by 2.1.15 or older): nobody can talk to it; it is
         # never killed while the drone may fly, and the pilot is told to restart the camera.
         self._orphan = ""
+        self.group_flown = (
+            lambda device_id: ""
+        )  # who of the group flies this camera by the group's own list ('' = nobody)
         self._foreign: dict[str, str] = {}  # camera -> the other station whose agent runs there (never stopped by us)
         self._secret = None  # RESUME_SECRET, read once
         self._station_name = socket.gethostname()
@@ -4168,6 +4171,19 @@ class CameraAgent(QObject):
         # The reading ended by silence and nothing has answered since: one outage, one alarm (reader_watch).
         fell_silent = bool(self._quiet and self._quiet[0] == device_id and self._quiet[2])
         return awaited or fell_silent or device_id in self._foreign
+
+    def flown_elsewhere(self, device_id) -> bool:
+        """For this station's side readers (the dish on the drone, «Обладнання», the logs after a flight): another station
+        flies this camera, so no login of theirs takes its one core from the pilot's video. Before the agent has told
+        who flies, the group's list does; an agent that answers to this station knows better than the list."""
+        if self.video_elsewhere(device_id):
+            return True
+        if not device_id or self._enabled or (self._session and device_id == self._device):
+            return False
+        try:
+            return bool(self.group_flown(device_id))
+        except Exception:  # noqa: BLE001 - not known: read as ever
+            return False
 
     def pilot_here(self, device_id) -> bool:
         """The agent of this camera answered just now, and it takes its controls from this station (an older agent names

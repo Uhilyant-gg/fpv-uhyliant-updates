@@ -118,6 +118,20 @@ class RuntimeTests(unittest.TestCase):
         finally:
             camera_journal.agent_alive = orig
 
+    def test_a_camera_another_station_flies_is_not_asked(self):
+        """Bench, 2027-01-01: a viewer's login and its eight commands cost the pilot's second video its frames."""
+        there = {self.did}
+        self.runtime.flown_elsewhere = lambda device: device in there
+        self.runtime._timer.start()
+        self.runtime.poll()
+        self.runtime.ask_lost()
+        self.runtime._again.timeout.emit()
+        self.assertEqual(self.session.sent, [])
+        self.assertFalse(self.runtime.video_service_down() or self.runtime.warning())
+        there.clear()  # this station flies it now: the timer's next tick asks
+        self.runtime._timer.timeout.emit()
+        self.assertTrue(self.session.sent and self.runtime.features)
+
     def test_a_no_of_the_video_service_is_asked_again_soon(self):
         """Bench 2.1.53, F1: «відеосервіс камери впав» stood in red for a minute while the video ran."""
         import camera_journal
