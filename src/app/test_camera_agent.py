@@ -1783,7 +1783,7 @@ def test_on_a_mavlink_port_the_agent_writes_only_parameter_reads(tmp_path, agent
             ("PARAM_REQUEST_READ", "MODE_CH", -1),
         ], raw  # 0x12C is past the last name: refused
         st = fc_status(sock, addr, 4, True)
-        assert st["fc"]["asks"] == 7 and st["fc"]["refused"] == 3
+        assert st["fc"]["asks"] == 8 and st["fc"]["refused"] == 3
     finally:
         proc.kill()
         os.close(master)
