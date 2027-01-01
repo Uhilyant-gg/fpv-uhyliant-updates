@@ -462,6 +462,20 @@ def test_one_answer_of_the_camera_does_not_end_the_red_of_the_commands():
         assert run.feed(TICK_S, silentS=silent)["controlsRed"], silent
 
 
+def test_one_ageing_answer_never_ends_the_red_at_any_tick_phase():
+    """One answer, then silence: late beyond its pace after 0.5 s, «lost» again only 0.7 s later."""
+    for phase in (0.0, 0.05, 0.1, 0.15):
+        run = Run()
+        run.feed(15)
+        run.feed(5, silentS=4.0)
+        age = phase
+        while age <= 2.0:
+            state = run.feed(TICK_S, silentS=round(max(0.0, age - 0.5), 2))
+            assert state["controlsRed"], (phase, round(age, 2))
+            age += TICK_S
+        assert run.sounds == ["red"], (phase, run.sounds)
+
+
 def test_a_short_break_of_the_commands_is_still_shown_for_two_seconds():
     run = Run()
     run.feed(15)

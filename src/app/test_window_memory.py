@@ -153,6 +153,20 @@ STATION = r"""    def check():
 """
 
 
+def test_a_window_whose_place_cannot_be_restored_is_still_shown(tmp_path, monkeypatch):
+    shown = []
+
+    class Window:
+        def showMaximized(self):
+            shown.append("maximised")
+
+    def broken(path):
+        raise OSError("window.ini")
+
+    monkeypatch.setattr(wm, "read", broken)
+    assert wm.restore(Window(), tmp_path / "window.ini") == wm.MAXIMIZED and shown == ["maximised"]
+
+
 def test_the_station_window_is_first_shown_where_it_was_left(tmp_path):
     """Bench 2.1.54: the window flashed on the main screen before it went to the saved one."""
     import test_home_connection_qml as base

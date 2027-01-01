@@ -59,6 +59,10 @@ TEXT = {
     # No session on this PC although nobody ended it: the Windows key store cannot be read, or holds nothing.
     "no store": "Windows не дає прочитати сховище паролів, тому станція не бачить входу в акаунт.",
     "no token": "На цьому ПК немає збереженого входу в акаунт — введіть пароль акаунта.",
+    # The store does not take the session: kept in memory when it can still be read, else not signed in at all.
+    "unkept": "Увімкнено, але Windows не дає зберегти вхід на цьому ПК: він діє, доки станція відкрита, після її "
+    "перезапуску введіть пароль акаунта ще раз.",
+    "unsaved": "Windows не дає зберегти вхід на цьому ПК, тому станція не може увійти в акаунт.",
     "gone": "Хмара більше не має цього акаунта. Введіть пароль станції — вона створить його знову зі своєї копії "
     "(код прийде на пошту).",
     "update": "Оновіть станцію: хмара вже не працює з цією версією.",
@@ -120,6 +124,7 @@ class CloudAccount(QObject):
         self._worker = Worker("cloud") if run_async else None
         self._done.connect(lambda finish: finish())
         self._busy, self._offline, self._session_over, self._waiting = False, False, False, False
+        self._held = None  # (person, token) of a session the key store did not take (_keep_session)
         self._message, self._synced_at, self._code_sent = "", 0, False
         self._restart_waits = False
         self._homes = None  # (account, homes) as kept in its cloud.json
@@ -186,22 +191,21 @@ class CloudAccount(QObject):
         if not link:
             return None
         try:
-            token = self._vault.get("cloud/token-" + person)
+            held = self._held if self._held and self._held[0] == person else None
+            token = held[1] if held else self._vault.get("cloud/token-" + person)
         except Exception:  # noqa: BLE001 - no key store: signed out
             return None
         if not token:
             return None
         return cloud_api.Session(link["email"], bytes(token).decode("ascii"))
 
-    def _store_trouble(self) -> str:
+    def store_trouble(self) -> str:
         """Why there is no session on this PC: "no store" / "no token" (TEXT), "" when another PC ended it."""
-        if self._session_over:
-            return ""
         try:
             token = self._vault.get("cloud/token-" + self._account.personId)
-        except Exception:  # noqa: BLE001 - no key store
+        except Exception:  # noqa: BLE001 - no key store: named whatever else happened
             return "no store"
-        return "" if token else "no token"
+        return "" if token or self._session_over else "no token"
 
     def current_session(self):
         """The signed-in session for the licences (licences.py; any thread), None when signed out."""
@@ -209,8 +213,20 @@ class CloudAccount(QObject):
             return None
         return self._session()
 
-    def _keep_session(self, session) -> None:
-        self._vault.put("cloud/token-" + self._account.personId, session.token.encode("ascii"))
+    def _keep_session(self, session) -> bool:
+        """False when there is no session to work with: the key store neither takes it nor can be read."""
+        person, token = self._account.personId, session.token.encode("ascii")
+        self._held = None
+        try:
+            self._vault.put("cloud/token-" + person, token)
+        except Exception:  # noqa: BLE001 - no key store
+            try:
+                self._vault.get("cloud/token-" + person)
+            except Exception:  # noqa: BLE001 - unreadable too: nothing is synced against such a store
+                self._message = TEXT["unsaved"]
+                return False
+            self._held = (person, token)
+        return True
 
     def _new_link(self, session) -> None:
         old = self._link()
@@ -301,7 +317,12 @@ class CloudAccount(QObject):
                 return "Підключаю акаунт до хмари…"
             return "Введіть пароль акаунта — і акаунт буде на будь-якому вашому ПК."
         if state == "password":
-            return TEXT["gone"] if self._gone else TEXT[self._store_trouble() or "session"]
+            trouble = self.store_trouble()
+            if trouble == "no store":
+                return TEXT[trouble]
+            return TEXT["gone"] if self._gone else TEXT[trouble or "session"]
+        if self._held:
+            return TEXT["unkept"]
         if state == "offline":
             return TEXT["offline"]
         if self._waiting:
@@ -318,7 +339,9 @@ class CloudAccount(QObject):
         state = self.state
         if self.confirming or self.forgotten:
             return "Хмара: введіть код із листа, надісланого на " + self._account.email + "."
-        if state == "password" and self._store_trouble() == "no store":  # a password typed now would not be kept
+        if state in ("on", "offline") and self._held:
+            return "Хмара: " + TEXT["unkept"].removeprefix("Увімкнено, але ")
+        if state == "password" and self.store_trouble() == "no store":  # a password typed now would not be kept
             return "Хмара: Windows не відкриває сховище паролів."
         if state == "password" or (state == "off" and (self._stuck or not self._pending())):
             return "Хмара: введіть пароль акаунта в «Акаунті»."

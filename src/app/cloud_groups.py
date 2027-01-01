@@ -456,8 +456,9 @@ class CloudJoin:
     the request goes to the cloud with this station's WireGuard key; the owner approves it on any of their
     stations; the hub station puts this one on the hub and the cloud tells it its address."""
 
-    def __init__(self, hub, client, session, sleep=time.sleep, station=None):
+    def __init__(self, hub, client, session, sleep=time.sleep, station=None, store_trouble=None):
         self.hub, self.client, self.session, self.sleep = hub, client, session, sleep
+        self.store_trouble = store_trouble  # () -> CloudAccount.store_trouble: why there is no session
         # () -> this PC's station as it says itself to a group (its SSH key, its mailbox): GroupRuntime.this_station
         self.station = station
         self.cancelled = False
@@ -478,9 +479,9 @@ class CloudJoin:
             return {'status': 'failed'}
         session = self.session()
         if session is None:
-            # no session and no SSH key or mailbox either: the key store itself cannot be read
-            said = self._said()
-            report('failed', TEXT['key store' if said.get('node') and not said_all(said) else 'session'])
+            # asked of the store itself: the station's keys are cached, and a new PC has no node yet
+            trouble = self.store_trouble() if callable(self.store_trouble) else ''
+            report('failed', TEXT['key store' if trouble == 'no store' else 'session'])
             return {'status': 'failed'}
         report('joining', 'Налаштовую WireGuard на цьому ПК (Windows може попросити дозвіл — натисніть «Так»)…')
         if self.hub is None or not self.hub.ensure_ready():
@@ -1288,7 +1289,9 @@ class CloudGroup(QObject):
         self._background(lambda: self._client.create(session, name, callsign), finish)
 
     def joiner(self, hub):
-        return CloudJoin(hub, self._client, self._session, station=self.this_station)
+        # the session asked for is CloudAccount.current_session: the same object knows why there is none
+        trouble = getattr(getattr(self._session_of, '__self__', None), 'store_trouble', None)
+        return CloudJoin(hub, self._client, self._session, station=self.this_station, store_trouble=trouble)
 
     def shutdown(self):
         self._timer.stop()

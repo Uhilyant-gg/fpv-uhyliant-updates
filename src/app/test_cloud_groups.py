@@ -1079,6 +1079,7 @@ def test_the_key_store_is_named_however_the_join_is_refused(where, read):
     session = None if where == 'no session' else cloud_api.Session('p@x.com', 't')
     reports = []
     join = CloudJoin(hub, client, lambda: session, sleep=lambda s: None)
+    join.store_trouble = lambda: '' if read else 'no store'
     join.station = lambda: dict(me)
     assert join.run(CODE, {}, lambda *a: reports.append(a)) == {'status': 'failed'}
     old = cloud_groups.TEXT['session' if where == 'no session' else 'update']

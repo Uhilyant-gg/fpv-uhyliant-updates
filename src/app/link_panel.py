@@ -159,9 +159,10 @@ class _Channel:
             self.red_end = now
         self.level, self.since = wanted, now
 
-    def red(self, now, lost, confirmed=False) -> bool:
+    def red(self, now, lost, confirmed=False, ageing=False) -> bool:
         """Is it red now; keeps the red a moment after the cause is gone, a shorter one while ``confirmed`` says the
-        return itself."""
+        return itself. ``ageing``: the last answer is later than its pace — time alone does not end the red then (one
+        answer reads «not lost» until it is 1.2 s old)."""
         if lost:
             if self.red_start is None:
                 self.red_start = now
@@ -176,7 +177,7 @@ class _Channel:
         elif self._confirmed_from is None:
             self._confirmed_from = now
         sure = self._confirmed_from is not None and now - self._confirmed_from >= CONFIRM_S - TICK_S / 2
-        if (sure or now - self._clear_from >= RED_LEAVE_S) and now - self.since >= HOLD_S:
+        if (sure or (not ageing and now - self._clear_from >= RED_LEAVE_S)) and now - self.since >= HOLD_S:
             self.red_start = self._clear_from = self._confirmed_from = None
             return False
         return True
@@ -298,7 +299,7 @@ class LinkPanel:
             ch.learn(now, {"ms": ms})
         # Not for the flight controller's own refusal: «active» says only that the camera has the commands.
         confirmed = not late and state == "active" and silent <= CONFIRM_LATE_S and ch.cause != "fc"
-        if ch.red(now, lost, confirmed):
+        if ch.red(now, lost, confirmed, ageing=silent > CONFIRM_LATE_S):
             if lost:
                 # Only the way back may be cut, the commands still arriving (bench 2.1.53, F10).
                 ch.unknown = silent >= SILENT_RED_S and not s.get("lostWhy")
