@@ -261,8 +261,6 @@ class FormulaTests(unittest.TestCase):
         self.assertAlmostEqual(est.estimate(now, 20, 0)["seconds"], (74 - 20) / 0.1, delta=5, msg="another count")
 
 
-
-
 def sweep_flight(mah, amps, start, sag, arm_known, join, wrong, standing, punches, seconds=450):
     """One flight, a sample a second: (t, the true seconds left at the draw of the last 10 s, the estimate).
 

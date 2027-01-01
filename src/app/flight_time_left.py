@@ -30,7 +30,9 @@ from flight_alerts import cells_from_voltage
 from number_utils import finite_or_none as _num
 
 AVERAGE_S = 10.0  # the current is averaged over this many seconds
-TAKE_OFF = 2.0  # before the percent's first step the current grew this many times over its mean: a take-off, not a punch
+TAKE_OFF = (
+    2.0  # before the percent's first step the current grew this many times over its mean: a take-off, not a punch
+)
 MIN_STEPS = 3  # the percent's whole steps between the first and the last step the rate is measured on
 STEPS = 10
 SAG_MIN_A = 3.0  # a change of the current this big from one sample to the next shows the sag
@@ -47,7 +49,7 @@ HOME_MARGIN = 1.25  # the way home takes a quarter longer than the straight line
 LANDING_S = 20.0  # to come down and land at home
 WARN_S = 120.0
 BAD_S = 45.0
-COLOUR_EARLY = 1.15  # the figure may be this much too long: its colour comes earlier by as much, never late
+COLOUR_EARLY = 1.2  # the figure may be this much too long: its colour comes earlier by as much, never late
 SHOW_MAX_S = 99 * 60 + 59
 CELLS_FORGET_S = 5.0  # no telemetry this long = the guessed cell count starts over (a battery swap)
 
