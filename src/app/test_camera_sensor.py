@@ -150,7 +150,9 @@ def test_the_console_goes_on_with_any_setting_and_asks_before_writing(tmp_path, 
     assert wiz.steps[wiz.step]["key"] == "network", wiz.message
     wiz._step, wiz._backup_path = [s["key"] for s in wiz.steps].index("flash"), "copy.bin"
     went_on = []
-    monkeypatch.setattr(wiz, "_licence_ok", lambda env: went_on.append(1) or (_ for _ in ()).throw(nl.FlashError("далі")))
+    monkeypatch.setattr(
+        wiz, "_licence_ok", lambda env: went_on.append(1) or (_ for _ in ()).throw(nl.FlashError("далі"))
+    )
     wiz.next()
     if setting == "foreign":
         assert wiz.sensorAsked and "IMX415" in wiz.message and not went_on
