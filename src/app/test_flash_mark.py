@@ -553,6 +553,9 @@ def test_network_reflash_asks_the_camera_its_sensor_and_refuses_another_one(tmp_
     for said in ("", "env ", "env auto", "env imx335", "env imx335_mipi\ndriver imx335", "env \ndriver config"):
         assert flash(said)[0]["state"] == "done", said  # nothing named proves nothing: today's way
     assert flash("env \ndriver imx415\ndriver imx335")[0]["state"] == "done", "several drivers, ours among them"
+    # The running driver is the proof: a setting left from another sensor says nothing beside it.
+    assert flash("env imx307\ndriver imx335")[0]["state"] == "done"
+    assert flash("env imx307\ndriver config")[0]["state"] == "failed", "no sensor's driver: the setting decides"
 
 
 # --- the adapter path and the camera's old SSH key --------------------------------------------------------

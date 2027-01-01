@@ -170,13 +170,14 @@ def chip_of(text) -> str:
 
 def other_sensor(text) -> str:
     """The sensor the camera named (SENSOR_COMMAND) when Uhiles is not built for it, else "". Nothing or «auto» proves
-    nothing (camera_flash.check_chip); of several drivers one of ours is enough."""
+    nothing (camera_flash.check_chip). The running driver is the proof (of several one of ours is enough); the loader's
+    setting, which may be left from another sensor, counts only when no driver names one."""
     named = re.findall(r"(?m)^(env|driver) (\S+)", str(text or "").lower())
-    loader = [name for kind, name in named if kind == "env"]
     drivers = [name for kind, name in named if kind == "driver"]
     if any(name.startswith(SENSOR) for name in drivers):
-        drivers = []
-    return next(filter(None, map(camera_sensor.other, loader + drivers)), "")
+        return ""
+    loader = [name for kind, name in named if kind == "env"]
+    return next(filter(None, map(camera_sensor.other, drivers + loader)), "")
 
 
 def partition_sizes(text: str) -> dict:
@@ -626,7 +627,8 @@ class CameraReflash(QObject):
                 press["copied"] = True
                 return ""
             except camera_flash_backup.BackupError as error:
-                why = why or str(error)
+                lasting = not error.again and not self._never_copied(str(error))
+                why = str(error) if lasting else why or str(error)  # what the person can put right, over a lost read
                 if not error.again:
                     break
             except Exception as error:  # noqa: BLE001 - the link: the second try says the same
@@ -637,9 +639,12 @@ class CameraReflash(QObject):
         """The same before «Оновити» of a camera with one copy: nothing else brings its old firmware back. A camera whose
         flash can never be copied is updated as it was before: it would stay on its old version for ever."""
         why = self._copy_first(session, device_id, press)
+        return "" if self._never_copied(why) else why
+
+    @staticmethod
+    def _never_copied(why: str) -> bool:
         words = camera_flash_backup.TEXT
-        never = (words["no-table"], words["layout"], words["too-big"].split("{")[0])
-        return "" if why.startswith(never) else why
+        return why.startswith((words["no-table"], words["layout"], words["too-big"].split("{")[0]))
 
     def _with_copies(self, session, device_id, host, macs, seen, tool, key_line, press) -> dict | None:
         """«Оновити» into the camera's second copy (camera_copies); None: this camera is updated in its one copy."""
