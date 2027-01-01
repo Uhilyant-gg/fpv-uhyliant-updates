@@ -23,6 +23,7 @@ import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+import armed_memory
 import cloud_api
 from gui_offload import Worker
 from json_store import read_json_dict, write_json_atomic
@@ -83,6 +84,7 @@ LEAVE_TEXT = {
     'session': 'Нічого не змінено: спершу увійдіть у хмарний акаунт («Акаунт»), група живе в ньому.',
     'role': 'Нічого не змінено: у групи вже інший власник. Прочитайте запитання ще раз.',
     'flight': 'Почався політ. Після посадки натисніть ще раз.',
+    'silent': armed_memory.SILENT + '.',
     'server mine': 'Нічого не змінено: ваш ПК — сервер цієї групи, без нього вона не працює. '
     'Видалити групу для всіх може її власник.',
 }

@@ -28,6 +28,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   they name another whole chip or another sensor. A missing name, a family («ssc33x») or «auto» still passes: a camera with
   the vendor's firmware often names nothing. The network way: `camera_reflash` checks the chip but still not the sensor
   itself (the search refuses such a camera before it).
+  FOR THE BENCH (PR 1088, NOT verified): an unknown or `auto` `sensor` with no driver seen is left as it is, never cleared: with an empty word the loader runs `ipcinfo -s`, which hung the camera on 2026-12-08 and 2026-12-09.
 - THE CAMERA HUNG IN FLIGHT: A KERNEL BUG IN `mi_sys` (bench 2.1.47, 2026-12-22; fix fpv-uhyliant-firmware#82, its own PR, NOT
   released, NOT repeated or checked on the camera). Cause, read from the machine code of the driver in the flashed image (the
   same file as the SDK's): for each open VPE output port the video thread looks at the user depth (0 = skip the port), does

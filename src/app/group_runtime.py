@@ -293,6 +293,19 @@ class GroupRuntime(QObject):
         """In flight, or home with a drone known to be armed: its link and this station stay as they are."""
         return bool(self._flying or self._account.inFlight or self._account.droneArmed())
 
+    def _silent(self) -> str:
+        """In the air only by what was last heard of a drone that is silent now: what to do (armed_memory), else ''."""
+        return '' if self._flying or self._account.inFlight else self._account.droneSilent()
+
+    def _say_silent(self) -> bool:
+        """Not done because of such a drone: said (leaveError) with the ways out, True; any other flight: False."""
+        text = '' if self._leaving else self._silent()
+        if not text:
+            return False
+        self._leave_error = text + '.'
+        self.changed.emit()
+        return True
+
     def others_fly(self) -> str:
         """Who else of this PC's own group flies now: the link of their drone goes over this hub, so its tunnel is not
         built anew (audit 2026-12-31, U1). '' = nobody, '?' = not known yet, right after the start. Any thread."""
@@ -326,7 +339,8 @@ class GroupRuntime(QObject):
         def job():
             error = cloud()
             if not error and self._in_air():
-                error = 'flight'  # it began meanwhile: this PC's network and list wait until the pilot asks again
+                # it began meanwhile: this PC's network and list wait until the pilot asks again
+                error = 'silent' if self._silent() else 'flight'
             try:
                 if not error:
                     work()
@@ -340,7 +354,8 @@ class GroupRuntime(QObject):
     def _on_left(self, what, error):
         self._leaving = False
         if error:
-            self._leave_error = cloud_groups.leave_text(error)
+            named = self._silent() if error == 'silent' else ''
+            self._leave_error = named + '.' if named else cloud_groups.leave_text(error)
             if self.cloud is not None:
                 self.cloud.refresh()  # whose the group is may be the reason
         elif what.startswith('other:'):
@@ -389,7 +404,9 @@ class GroupRuntime(QObject):
         return self._leave_current('delete' if self.leaveView['everyone'] else '')
 
     def _leave_current(self, action):
-        if self._in_air() or self._leaving or not self._on_a_server() or not action:
+        if self._in_air():
+            return self._say_silent()
+        if self._leaving or not self._on_a_server() or not action:
             return False
         if self._others_fly():
             return True  # said (leaveError)
@@ -414,7 +431,9 @@ class GroupRuntime(QObject):
         """A saved server goes from the list without moving to it (owner, 2026-12-06, «А»): what ``leaveInfo`` said, in
         the cloud first, then here (a group's server on this PC: its member stations off the hub; the hub's lobby
         belongs to the active group and stays). True: started or done, as in ``leaveServer``."""
-        if self._in_air() or self._leaving:
+        if self._in_air():
+            return self._say_silent()
+        if self._leaving:
             return False
         s, gid = self._saved(server_id)
         if not server_id or server_id == self._account.activeId or not s:
@@ -438,7 +457,9 @@ class GroupRuntime(QObject):
     @Slot(result=bool)
     def leaveAllServers(self):
         """Leave every server of the account (the account stays); an own server stops and its group goes away."""
-        if self._in_air() or self._leaving or not self._account.servers:
+        if self._in_air():
+            return self._say_silent()
+        if self._leaving or not self._account.servers:
             return False
         if self._others_fly():
             return True
@@ -973,6 +994,12 @@ class GroupRuntime(QObject):
         if self._account.mode != 'owner' and time.monotonic() - self._flights_at > FLIGHT_HOLD + FLIGHTS_LATE_S:
             return ''
         return self.flown_by(camera_id)
+
+    def flown_since(self, camera_id, moment) -> str:
+        """Who took the camera after ``moment`` (monotonic), when this station flew it last: told only when every lock on
+        a flight given before it has ended, so a pilot it was taken from is not named."""
+        told = time.monotonic() if self._account.mode == 'owner' else self._flights_at
+        return self.flying_now(camera_id) if told > moment + FLIGHT_HOLD else ''
 
     def flyer_unknown(self) -> bool:
         """This station has just started and its group has not said yet who flies («not known» is not «nobody»): its
