@@ -17,6 +17,7 @@ from cloud_station import StationData
 from flash_mark import FlashRegistry
 from key_rotation import KeyRotation
 from station_ssh_key import StationSshKey
+from pairing import SecretStoreUnavailable
 from windows_secret_store import WindowsCredentialSecretStore
 
 EMAIL = "pilot@example.com"
@@ -290,6 +291,25 @@ def test_a_password_changed_on_one_pc_is_asked_on_the_other(pcs):
     assert two.cloud.message == "" and two.cloud.state == "on"
     assert two.account.password_ok("another long one")
     assert two.account.server_key() == one.account.server_key()
+
+
+def test_a_key_store_that_is_empty_or_unreadable_is_not_called_a_new_password(pcs):
+    """Bench 2.1.54: both said «Вхід на цьому ПК завершено з іншого ПК (новий пароль)»."""
+    one = first_pc(pcs)
+    one.boot()
+    for name in [n for n in one.vault._api.items if "cloud/token-" in n]:
+        del one.vault._api.items[name]
+    assert one.cloud.state == "password"
+    assert "іншого ПК" not in one.cloud.status and "немає збереженого входу" in one.cloud.status, one.cloud.status
+    assert "пароль" in one.cloud.note
+
+    def broken(target):
+        raise SecretStoreUnavailable("Windows Credential Manager read failed (1312)")
+
+    one.vault._api.get = broken
+    assert one.cloud.state == "password"
+    for said in (one.cloud.status, one.cloud.note):
+        assert "сховище паролів" in said and "Перезавантажте" in said and "іншого ПК" not in said, said
 
 
 def test_a_forgotten_password_by_letter_on_a_new_pc_brings_everything_back(pcs):

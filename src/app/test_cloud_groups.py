@@ -1032,6 +1032,29 @@ def test_a_pc_the_cloud_holds_asks_for_its_place_once():
     assert [c[0] for c in client.calls].count('station') == 1
 
 
+@pytest.mark.parametrize('read', [True, False])
+def test_a_key_store_that_cannot_be_read_is_named_when_the_group_refuses_the_pc(read):
+    """Bench 2.1.54: joining then said «увімкніть тунель … або оновіть станцію»."""
+    from group_server import wg_node
+
+    hub, client = FakeHub(), FakeClient()
+    me = {'node': wg_node(hub.own_key()), 'wgKey': hub.own_key()}
+    if read:
+        me.update(v='2.1.54', ssh='ssh-ed25519 ' + 'A' * 68, meet='b' * 32)
+    client.join = lambda *a, **k: {'id': 'g' * 32, 'state': 'member'}
+    left, reports = [refusal('station', 'none'), refusal('station', 'none')], []
+
+    def answer(session, gid, since=-1):
+        raise left.pop(0)
+
+    client.read = answer
+    join = CloudJoin(hub, client, lambda: cloud_api.Session('p@x.com', 't'), sleep=lambda s: None)
+    join.station = lambda: dict(me)
+    assert join.run(CODE, {}, lambda *a: reports.append(a)) == {'status': 'failed'}
+    # With its mailbox and key said, the refusal is something else: the old words.
+    assert reports[-1][1] == cloud_groups.TEXT['update' if read else 'key store']
+
+
 def test_a_group_whose_server_pc_was_never_on_says_so():
     group = a_group(station(3))
     group['hub'] = None

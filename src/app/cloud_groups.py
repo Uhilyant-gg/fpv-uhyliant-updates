@@ -74,6 +74,9 @@ TEXT = {
     'server mine': 'Ваш ПК — сервер цієї групи: поки в ній є інші люди, вийти не можна. '
     'Видалити групу для всіх може її власник.',
     'update': 'Цей ПК ще не може працювати з групою: увімкніть тунель станції (WireGuard) або оновіть станцію.',
+    # this PC could not say its mailbox and SSH key to the group: both are kept in the Windows key store
+    'key store': 'Станція не може прочитати свій ключ зі сховища паролів Windows, тому приєднатися не вийшло. '
+    'Перезавантажте ПК і спробуйте ще раз.',
 }
 
 
@@ -547,7 +550,9 @@ class CloudJoin:
                     report('failed', text(error.code if error.code != 'station' else 'update'))
                     return {'status': 'failed'}
                 if error.code == 'station' and told:
-                    report('failed', text('update'))  # said, and still not known: this PC has no mailbox or SSH key
+                    # said, and still not known: this PC has no mailbox or SSH key
+                    unread = said.get('node') == node and not (said.get('meet') and said.get('ssh'))
+                    report('failed', TEXT['key store'] if unread else text('update'))
                     return {'status': 'failed'}
                 if error.code == 'station':
                     told = True

@@ -56,6 +56,9 @@ TEXT = {
     "too many": "Забагато спроб. Зачекайте годину.",
     "session": "Вхід на цьому ПК завершено з іншого ПК (новий пароль) — введіть новий пароль акаунта.",
     "too big": "Дані акаунта завеликі для хмари.",
+    # No session on this PC although nobody ended it: the Windows key store cannot be read, or holds nothing.
+    "no store": "Windows не дає прочитати сховище паролів, тому станція не бачить входу в акаунт. Перезавантажте ПК.",
+    "no token": "На цьому ПК немає збереженого входу в акаунт — введіть пароль акаунта.",
     "gone": "Хмара більше не має цього акаунта. Введіть пароль станції — вона створить його знову зі своєї копії "
     "(код прийде на пошту).",
     "update": "Оновіть станцію: хмара вже не працює з цією версією.",
@@ -190,6 +193,16 @@ class CloudAccount(QObject):
             return None
         return cloud_api.Session(link["email"], bytes(token).decode("ascii"))
 
+    def _store_trouble(self) -> str:
+        """Why there is no session on this PC: "no store" / "no token" (TEXT), "" when another PC ended it."""
+        if self._session_over:
+            return ""
+        try:
+            token = self._vault.get("cloud/token-" + self._account.personId)
+        except Exception:  # noqa: BLE001 - no key store
+            return "no store"
+        return "" if token else "no token"
+
     def current_session(self):
         """The signed-in session for the licences (licences.py; any thread), None when signed out."""
         if not self.available or self._session_over:
@@ -288,7 +301,7 @@ class CloudAccount(QObject):
                 return "Підключаю акаунт до хмари…"
             return "Введіть пароль акаунта — і акаунт буде на будь-якому вашому ПК."
         if state == "password":
-            return TEXT["gone"] if self._gone else TEXT["session"]
+            return TEXT["gone"] if self._gone else TEXT[self._store_trouble() or "session"]
         if state == "offline":
             return TEXT["offline"]
         if self._waiting:
@@ -305,6 +318,8 @@ class CloudAccount(QObject):
         state = self.state
         if self.confirming or self.forgotten:
             return "Хмара: введіть код із листа, надісланого на " + self._account.email + "."
+        if state == "password" and self._store_trouble() == "no store":  # a password typed now would not be kept
+            return "Хмара: Windows не відкриває сховище паролів. Перезавантажте ПК."
         if state == "password" or (state == "off" and (self._stuck or not self._pending())):
             return "Хмара: введіть пароль акаунта в «Акаунті»."
         return ""
