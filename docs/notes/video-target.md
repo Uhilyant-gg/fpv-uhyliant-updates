@@ -35,7 +35,42 @@ Out of `video.md` verbatim (2026-12-25). Newest first; where two entries disagre
   nose «came» to the object and hid on it, the judge was silent for the rest of the scene, and the look alone took a
   look-alike place of the ground 13–14 px behind (640, forest, a 6-px car that stood 5 s: the last half second 37 %
   held; 80 % now, 100 % with no judge).
-@@NUMBERS@@
+  3. THE CAMERA, NOT THE THING (found by a probe of 72 scenes: a standing thing, the camera comes nearer, goes away,
+  rolls ±20°). The judge compares the click's place with the first picture after the click for 90 frames
+  (Moves._changed). When that picture cannot be laid onto the new one because the camera has come nearer, gone away or
+  rolled beyond what the fit takes (a turn or growth over TURN_MOST around a shift that WAS found), the first picture
+  is taken anew — this is not «the thing left». When the ground's way itself is not known for the moment (the shift at
+  the edge of what was tried: an untold jolt, the mark put elsewhere), NOTHING is read at the click's place in that
+  frame and the picture is KEPT: a later frame puts it right (1–3 frames in the unit test). Both have unit tests that
+  fail without them. After it the 72 scenes are the same with the judge, blind and with no judge, every one.
+  MEASURED ON THE FINAL CODE (2027-01-01, one thread; «held / lost / on a wrong place», % of frames, or scenes):
+  early.py (394): silently worse with the judge 0, blind 0. movers.py (216): held 176, lost 6, taken 34 (no judge
+  166 / 10 / 40), worse with the judge 0. passers.py (324): object 203 / 2 / 11, point 78 / 1 / 29, the same as with
+  no judge, worse 0. stood.py on real grounds (162): judge 66 / 2 / 31, 86 scenes held; blind 65 / 2 / 33, 81; no
+  judge 55 / 4 / 41, 57. Made-up grounds (216): 73 / 5 / 22, 134 held; blind the same, 134; no judge 63 / 8 / 29, 94;
+  worse 0 and 0. 1280 with history: walker 100, small 99 / 0 / 1, small-shake 97 / 0 / 3, person-near 55 / 0 / 45,
+  turn 77 / 18 / 4, grow 77 / 20 / 4; all moving 68 / 8 / 24 (no judge 57 / 8 / 35); still 91 / 3 / 6, roll
+  69 / 21 / 10, dark 93 / 0 / 7 (as with no judge). 640: moving 62 / 8 / 31 (no judge 58 / 8 / 35), still 89 / 6 / 6.
+  No kind and no scene of 1280 or 640 is worse with history than with no judge. The 9 real videos 91 / 1 / 8.
+  TIME, a free PC (the station closed, 7–12 % of the processor busy, Ryzen 5 5600H, one thread, 1280): the reference
+  scene (fox, m-mid) 5.1 ms a frame (4.7–5.5 over the grounds; no judge 2.9–3.0); small things and a still thing on
+  a detailed ground 7.1–7.8 ms (no judge 3.0–4.8) — over the 6.2 ms aim: the judge's three fits and the wide look.
+  The click's frame with history 29–45 ms, once. The frames before the click: 0.16 ms a frame at 1280×720, 0.25 ms
+  at 1920×1080, per source.
+  WEAK, KNOWN, WITH NUMBERS: (a) a click with no history (the video's first second and a half, after a pause or
+  another camera): 1280 small 51 / 0 / 49, walker 58 / 0 / 42, small-shake 15 / 0 / 85 — exactly the look alone;
+  640 one scene 5 points under the look alone (small-shake, fox: 92 against 97); stood.py blind — 3 solitary scenes
+  of 162 worse than no judge (640 fox 4 px 0.2 px a frame vibe 50 against 94; 640 forest 6 px 94 and 96 against
+  100), with history 1 (640 forest 6 px, stood 5 s: 96 against 100); (b) a passer that fully covers the place at the
+  very click is the object for the judge (point clicks of passers.py: 29 of 108 taken, the same with no judge);
+  (c) a stranger that came onto the object and stays hidden on it keeps the judge silent for up to 150 frames;
+  (d) kinds the judge does not help, equal with no judge: m-camo 9 / 20 / 71, m-person 31 / 0 / 69, m-person-vibe
+  34 / 0 / 66, person-near 55 / 0 / 45 (city ground the weak one), m-mid-follow 40 / 16 / 44, m-small-yaw
+  42 / 5 / 53, m-grow 77 / 20 / 4; (e) 640 small moving things: m-small 26 / 0 / 74, m-walker 33 / 0 / 67,
+  small-shake 51 / 12 / 38 (no judge 7, 26, 26 % held); (f) stood.py: city ground 46 % held, 2-px things 40 %,
+  vibration 47 % (no judge 35, 32, 36); (g) a roll of ±20° on some real grounds: the look itself holds 21–63 % of
+  frames there (fox, city), the same with no judge. NOT VERIFIED: the drone, the station's live video, a weak
+  laptop, the second camera's frames.
 - «СУПРОВІД»: THE JUDGE OF MOTION REBUILT — STRANGERS, A WIDE LOOK AROUND THE MARK (2026-12-28, the same PR #987, for
   2.1.54; NOT released, NOT verified on the drone or the station's live video; the owner chose this construction after
   the review found the old one giving the mark away). WHY: the review's new grid (tools/target_bench/movers.py, 216
