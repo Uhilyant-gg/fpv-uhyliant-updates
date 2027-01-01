@@ -104,14 +104,9 @@ def write_bytes_atomic(path, data: bytes, tmp=None) -> None:
 
 def write_text_atomic(path, text: str, encoding: str = "utf-8") -> None:
     """Whole file or the old one: a power cut never leaves half a file behind."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = temp_path(path)
-    with file_lock(path):
-        tmp.write_text(text, encoding=encoding)
-        _replace(tmp, path)
-        if kept(path):
-            _copy_later(path, path.read_bytes())
+    # The bytes a text file gets on this system. They go to the copy too: the new file was read back for it on the screen's
+    # thread, and a PC busy with its start held the screen 3.2 s there (2.1.54-rc10).
+    write_bytes_atomic(path, text.replace("\n", os.linesep).encode(encoding))
 
 
 def write_json_atomic(path, data: Any, **dumps) -> None:
