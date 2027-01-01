@@ -697,7 +697,11 @@ def test_console_backup_needs_an_ok_read_and_the_boot_settings(tmp_path):
 
 
 def test_console_flash_resets_only_after_the_settings_are_saved_and_read_back(tmp_path, monkeypatch):
+    import firewall_rule
     import tftp_server
+
+    # The real one asks this PC's own firewall and, when that is slow to answer, its owner for administrator rights.
+    monkeypatch.setattr(firewall_rule, "ensure_tftp_allowed", lambda: "ok")
 
     class Server:
         def __init__(self, *a, **k):
@@ -758,16 +762,9 @@ def test_the_console_stops_when_u_boot_names_another_chip():
             cf.check_chip({"soc": other})
 
 
-@pytest.mark.parametrize(
-    "named, said",
-    [
-        ({"soc": "ssc338q"}, "SSC338Q"),
-        ({"soc": "ssc30kq", "sensor": "imx415"}, "IMX415"),
-        ({"sensor": "gc4653"}, "GC4653"),
-    ],
-)
-def test_the_programmer_refuses_another_chip_or_sensor(tmp_path, named, said):
-    """Audit 2.1.48, U2 and U3: only the console asked for the chip, and nobody for the sensor."""
+def test_the_programmer_refuses_another_chip(tmp_path):
+    """Audit 2.1.48, U2: only the console asked for the chip. The sensor: test_camera_sensor."""
+    named, said = {"soc": "ssc338q"}, "SSC338Q"
     chip = bytearray(factory_chip(8 * MIB))
     chip[nl.ENV_ADDR : nl.ENV_ADDR + nl.ENV_SIZE] = nl.build_env({**ENV, **named})
     fake = FakeCh341a(bytes(chip), jedec=0xC84017)
@@ -793,22 +790,15 @@ def test_the_programmer_refuses_another_chip_or_sensor(tmp_path, named, said):
     assert bytes(fake.mem) == bytes(chip)
 
 
-def test_the_console_stops_when_u_boot_names_another_sensor(tmp_path):
-    cam = FakeUboot(env={**ENV, "soc": "ssc30kq", "sensor": "imx415"})
-    ports = [{"name": "COM7", "label": "USB-SERIAL CH340 (COM7)"}]
-    wiz = cf.CameraFlash(
-        Acq(tmp_path), tmp_path / "b", ssh_key=Key(), run_async=False, serial_open=lambda name: cam, ports=lambda: ports
-    )
-    wiz.open()
-    wiz.begin("uart")
-    wiz.next()
-    wiz.refresh()
-    wiz.next()
-    wiz.next()
-    assert "IMX415" in wiz.message and not wiz.messageOk
-    wiz.close()
+def test_every_way_of_flashing_knows_the_same_sensors(tmp_path):
+    import camera_reflash
+    import camera_sensor
 
-
-def test_a_sensor_that_is_ours_or_not_named_is_no_reason_to_refuse():
-    for sensor in ("imx335", "IMX335_fpv", "", "auto", "unknown"):
-        cf.check_chip({"soc": "ssc30kq", "sensor": sensor})
+    for name in ("os04a10", "jxf37", "jxf23", "sc3336", "IMX415", "gc4653_mipi"):
+        plain = name.lower().split("_")[0]
+        assert camera_sensor.other(name) == plain and camera_reflash.other_sensor(f"env {name}") == plain
+        with pytest.raises(cf.AskSensor, match=plain.upper()):
+            console_wizard(tmp_path, None)._sensor_ok({"sensor": name})
+    for name in ("imx335", "imx335_mipi", "", "auto", "unknown", "config", "sensor0"):
+        assert camera_sensor.other(name) == "" == camera_reflash.other_sensor(f"env {name}")
+        console_wizard(tmp_path, None)._sensor_ok({"sensor": name})

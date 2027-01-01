@@ -8,6 +8,7 @@ from html import unescape
 
 import camera_identity
 import camera_outgoing
+import camera_sensor
 import firmware_pin
 import own_firmware
 
@@ -487,7 +488,7 @@ OURS_PROBE = None
 _OURS_SPLIT = "#uh-split#"
 OURS_COMMAND = (
     f"{firmware_pin.RELEASE_COMMAND}; echo '{_OURS_SPLIT}'; {camera_identity.READ_COMMAND}; echo '{_OURS_SPLIT}'; "
-    f"fw_printenv -n soc 2>/dev/null; echo; fw_printenv -n sensor 2>/dev/null; echo; echo '{_OURS_SPLIT}'; "
+    f"fw_printenv -n soc 2>/dev/null; echo; {camera_sensor.COMMAND}; echo '{_OURS_SPLIT}'; "
     f"{camera_outgoing.PILOT_COMMAND}"
 )
 
@@ -512,9 +513,8 @@ def parse_ours(text) -> dict:
     if not own_firmware.is_ours(release):
         return {}
     seen = camera_identity.parse_read(parts[1])
-    rows = [x.strip().lower() for x in parts[2].splitlines() if x.strip()]
+    rows = [x.strip().lower() for x in parts[2].splitlines() if x.strip() and " " not in x.strip()]
     soc = rows[0] if rows and re.match(CHIP_LOOKS, rows[0]) else ""
-    sensor = rows[1] if len(rows) > 1 and re.match(CHIP_LOOKS, rows[1]) else ""
     return {
         "cameraId": seen["cameraId"],
         "mac": seen["mac"],
@@ -523,7 +523,7 @@ def parse_ours(text) -> dict:
         "release": parts[0],
         "version": str(release.get("UHYLIANT_VERSION") or ""),
         "soc": soc,
-        "sensor": sensor,
+        "sensor": camera_sensor.of(parts[2]),
         "pilot": camera_outgoing.parse_pilot(parts[3]),
     }
 

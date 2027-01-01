@@ -2,6 +2,8 @@
 
 from typing import Any, Mapping
 
+import camera_sensor
+
 # The cameras the station can flash with Uhiles (firmware_pin.OWN) and fly.
 SUPPORTED_PROFILES = {"ssc30kq-imx335": {"platform": "ssc30kq", "sensor": "imx335"}}
 
@@ -22,7 +24,7 @@ def camera_onboarding(candidate: Mapping[str, Any] | None) -> dict[str, Any]:
     identity = identity if isinstance(identity, Mapping) else {}
     verified = identity.get("verified") is True and candidate.get("openipc") is not False
     platform = str(identity.get("platform") or identity.get("soc") or "").strip().lower()
-    sensor = str(identity.get("sensor") or "").strip().lower()
+    sensor = camera_sensor.plain(identity.get("sensor"))
     profiles = [
         name
         for name, profile in SUPPORTED_PROFILES.items()
@@ -49,6 +51,11 @@ def camera_onboarding(candidate: Mapping[str, Any] | None) -> dict[str, Any]:
                 + " · "
                 + (sensor or "сенсор невідомий")
                 + ". Поки станція підтримує лише SSC30KQ з сенсором IMX335."
+                + (
+                    " Якщо в камері справді IMX335, прошийте її через адаптер або програматор."
+                    if platform == "ssc30kq"
+                    else ""
+                )
                 if platform != "ssc30kq" or sensor not in ("", "imx335")
                 else "Не вдалося дізнатися сенсор камери ("
                 + platform

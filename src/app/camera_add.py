@@ -42,6 +42,7 @@ from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 
 import camera_copies
 import camera_refind
+import camera_sensor
 import update_timing
 
 STEPS = (
@@ -129,6 +130,11 @@ UPDATE_QUESTION = "Оновити прошивку камери до {label}?"
 UPDATE_TEXT = (
     "Станція сама запише нову прошивку по мережі й підготує камеру знову (≈5 хв). Камера перезапуститься, налаштування "
     "на ній буде записано заново. Дрон має стояти на землі: зніміть пропелери й не вимикайте живлення."
+)
+# Nothing named the camera's sensor, and Uhiles starts only the one driver (camera_sensor.to_correct).
+NO_SENSOR = (
+    "Сенсор цієї камери невідомий, а прошивка Uhiles лише для IMX335. Після прошивки може не бути картинки, а в рідкому "
+    "випадку камера не вийде на зв’язок, і знадобиться програматор."
 )
 UPDATE_STEPS = {"flash": "Оновлення прошивки", "home": "Камера готова до польоту"}
 # The window's steps while the station flashes over the network (owner, 2026-12-10, option «А»: plain Ukrainian, each
@@ -314,8 +320,8 @@ class CameraAdd(QObject):
             return self._reason
         if self._phase == "confirm":
             if self._updating and not self._adapter_way:
-                return UPDATE_TEXT
-            text = TEXT["confirm-adapter" if self._adapter_way else "confirm"]
+                return UPDATE_TEXT + self._unknown_sensor()
+            text = TEXT["confirm-adapter"] if self._adapter_way else TEXT["confirm"] + self._unknown_sensor()
             return f"{self._where} {text}" if self._where else text
         if self._phase in ("reboot", "prepare", "video", "trial") and self._copies_text:
             return self._copies_text
@@ -807,6 +813,10 @@ class CameraAdd(QObject):
     # --- the steps ---------------------------------------------------------------------------------------
     def _item(self):
         return next((x for x in self._devices.items if x.get("id") == self._id), {})
+
+    def _unknown_sensor(self) -> str:
+        named = camera_sensor.plain((self._item().get("openipcIdentity") or {}).get("sensor"))
+        return "" if named else " " + NO_SENSOR
 
     def _added(self, item, updating=None) -> bool:
         updating = self._updating if updating is None else updating

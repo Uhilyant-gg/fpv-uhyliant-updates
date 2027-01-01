@@ -155,7 +155,8 @@ def test_a_full_disk_is_said_with_the_room_the_copy_takes(tmp_path, monkeypatch,
     with pytest.raises(cfb.BackupError) as error:
         cfb.read_flash(session, tmp_path / "not there yet", "c1")
     mb = 2 * sum(size for _, size, _ in cfb.partitions(MTD)) // (1024 * 1024) + 1
-    assert str(error.value) == f"на диску ПК бракує місця, потрібно {mb} МБ" and not error.value.again
+    said = f"на диску ПК бракує місця, потрібно {mb} МБ: звільніть місце й повторіть"
+    assert str(error.value) == said and not error.value.again
     assert bool(read) == (full == "meanwhile"), "nothing is read for nothing"
 
 
@@ -164,6 +165,67 @@ def test_only_a_failed_read_is_worth_another_try(tmp_path):
         with pytest.raises(cfb.BackupError) as error:
             cfb.read_flash(session, tmp_path, "c1")
         assert error.value.again == again
+
+
+def test_a_camera_without_md5sum_is_said_before_anything_is_read(tmp_path):
+    """It stays so at every press: the reason and the way on, not «once more» after minutes of reading."""
+    session = Session()
+    run = session.run
+    session.run = lambda command: (127, "sh: md5sum: not found") if "md5sum" in command else run(command)
+    with pytest.raises(cfb.BackupError) as error:
+        cfb.read_flash(session, tmp_path, "c1")
+    assert not error.value.again and not session.read
+    assert "немає програми md5sum" in str(error.value) and "через адаптер" in str(error.value)
+
+
+def test_a_lasting_reason_of_the_second_try_is_the_one_that_is_said(tmp_path, monkeypatch):
+    reflash, camera, order = _update_of_ours(tmp_path, monkeypatch)
+    errors = [cfb.BackupError("камера замовкла", again=True), cfb.BackupError(cfb.TEXT["room"].format(mb=33, older=""))]
+
+    def fails(*_):
+        raise errors.pop(0)
+
+    reflash._save_flash = fails
+    reflash.start("c1", True, ground=True)
+    assert "потрібно 33 МБ: звільніть місце й повторіть" in reflash.stateFor("c1")["text"]
+
+
+def test_no_copy_is_ever_deleted_by_the_station(tmp_path):
+    """One may be open elsewhere or be the only way back (review of PR 1088): the person decides."""
+    made = []
+    for n in range(4):
+        parts = flash() | {"mtd4": bytes([n]) * SIZES["mtd4"]}  # the camera wrote to its settings since
+        clock = lambda n=n: 1_800_000_000 + n * 60  # noqa: E731
+        made.append(Path(cfb.read_flash(Session(parts), tmp_path, "Дрон c1", clock=clock)["folder"]).name)
+    assert sorted(p.name for p in tmp_path.iterdir()) == made
+
+
+@pytest.mark.parametrize("full", ("before", "meanwhile"))
+def test_a_full_disk_says_what_the_older_copies_take_and_where(tmp_path, monkeypatch, full):
+    import errno
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(cfb.Path, "home", staticmethod(lambda: tmp_path))
+    root = tmp_path / "Documents" / "FPV Uhyliant" / cfb.FOLDER
+    for name in ("c1 2026-12-01_10-00-00", "c2 2026-12-02_10-00-00"):
+        (root / name).mkdir(parents=True)
+        (root / name / "flash-all.bin").write_bytes(bytes(3 * 1024 * 1024))
+    if full == "before":
+        monkeypatch.setattr(cfb.shutil, "disk_usage", lambda place: SimpleNamespace(free=5 * 1024 * 1024))
+    else:
+
+        def no_room(self, data):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(Path, "write_bytes", no_room)
+    with pytest.raises(cfb.BackupError) as error:
+        cfb.read_flash(Session(), root, "c1")
+    where = str(Path("Documents") / "FPV Uhyliant" / cfb.FOLDER)
+    assert str(error.value) == (
+        f"на диску ПК бракує місця, потрібно 33 МБ, а старіші копії займають 6 МБ у теці «{where}»: "
+        "звільніть місце й повторіть"
+    )
+    assert len(list(root.iterdir())) == 2, "both are still there"
 
 
 # The owner's E3822A on Uhiles 2.1.43 (2026-12-22): «firmware» lies over kernel + rootfs + rootfs_data.
@@ -363,11 +425,41 @@ def test_a_failed_copy_stops_the_flash_and_says_why(tmp_path, monkeypatch):
     assert reflash.stateFor("c1")["state"] == "done" and not any(x.startswith("read ") for x in order)
 
 
-def test_an_update_of_ours_makes_no_copy(tmp_path, monkeypatch):
+def _update_of_ours(tmp_path, monkeypatch, **more):
     import test_own_firmware as tof
 
     release = tof.OURS_RELEASE.replace("0.1.0-x", "0.2.0-y")
-    reflash, camera, order = reflash_with_copy(tmp_path, monkeypatch, tmp_path / "Копії камер", release=release)
+    return reflash_with_copy(tmp_path, monkeypatch, tmp_path / "Копії камер", release=release, **more)
+
+
+def test_an_update_of_a_one_copy_camera_saves_the_old_flash_first(tmp_path, monkeypatch):
+    """O47: a camera with one copy of the firmware has no way back but the copy on the PC."""
+    reflash, camera, order = _update_of_ours(tmp_path, monkeypatch)
     reflash.start("c1", True, ground=True)
-    assert reflash.stateFor("c1")["state"] == "done"
-    assert not any(x.startswith("read ") for x in order)
+    state = reflash.stateFor("c1")
+    assert state["state"] == "done", state
+    assert order[: len(SIZES)] == [f"read {d}" for d in SIZES] and len([x for x in order if x.startswith("read ")]) == 5
+    assert (Path(state["backupFolder"]) / "flash-all.bin").stat().st_size == 16 * 1024 * 1024
+
+
+def test_an_update_whose_copy_failed_twice_writes_nothing(tmp_path, monkeypatch):
+    reflash, camera, order = _update_of_ours(tmp_path, monkeypatch, broken="mtd3")
+    reflash.start("c1", True, ground=True)
+    state = reflash.stateFor("c1")
+    assert state["state"] == "failed" and not state.get("backup")
+    assert "Копію флешки камери не збережено" in state["text"] and "нічого не змінено" in state["text"]
+    assert order.count("read mtd3") == 2 and not any(x.startswith("put ") or x == "sysupgrade" for x in order)
+    assert not any(c.startswith("fw_setenv") for c in camera.ran)
+
+
+@pytest.mark.parametrize("why", ("no-table", "layout", "too-big"))
+def test_a_camera_whose_flash_can_never_be_copied_is_still_updated(tmp_path, monkeypatch, why):
+    """Else it would stay on its old version for ever, and an old version does not fly."""
+    reflash, camera, order = _update_of_ours(tmp_path, monkeypatch)
+
+    def never(*_):
+        raise camera_flash_backup.BackupError(camera_flash_backup.TEXT[why].format(mb=128))
+
+    reflash._save_flash = never
+    reflash.start("c1", True, ground=True)
+    assert reflash.stateFor("c1")["state"] == "done" and "sysupgrade" in order
