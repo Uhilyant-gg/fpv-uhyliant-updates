@@ -65,6 +65,12 @@ STATION_RESTART_ALERTS = {"telemetry-lost", "telemetry-stale"}  # the FC's data 
 GUI_FREEZE_MS = 1000  # the station's screen stood still this long around an outage = the station's fault
 GUI_FREEZE_BEFORE_S = 3  # a stall up to this long before the outage began (the video is noticed lost late)
 GUI_FREEZE_AFTER_S = 2  # … or up to this long after it ended
+# No second written for this long: the PC slept (its lid, its battery) or the whole station stood. What happened to the
+# drone meanwhile nobody knows: no flight time, no freeze, no length of an outage (audit 2026-12-31, 8).
+SLEEP_S = 30
+WAKE_S = 20  # an outage right after it, no longer than this, is its end: the PC's network comes back
+SLEPT = "ПК спав або станція стояла: {s} без запису"
+OTHER_FLEW = "дроном керувала інша станція"  # a part of the flight (READ_ONLY_TITLE: all of it)
 STARLINK_REFINE_S = 25  # the link doctor tells a Starlink outage's cause up to 20 s after it ended
 
 LEVEL_OK, LEVEL_WARN, LEVEL_BAD = "ok", "warn", "bad"
@@ -173,13 +179,34 @@ def _event_clock(event: dict, started: str) -> str:
     return _clock_at(started, event.get("t", 0)) or text[:5]
 
 
+def timed(samples: list[dict]) -> list[dict]:
+    """The samples with «lasts», the seconds each stands for (to the next one: a busy PC writes them rarer than once a
+    second), and «slept», the seconds nobody wrote right before it (SLEEP_S)."""
+    if not samples or "lasts" in samples[0]:
+        return samples
+    out = [dict(sample, lasts=1.0, slept=0.0) for sample in samples]
+    for sample, following in zip(out, out[1:]):
+        t, later = _number(sample.get("t")), _number(following.get("t"))
+        if t is None or later is None or later <= t:
+            continue
+        if later - t > SLEEP_S:
+            following["slept"] = later - t - 1
+        else:
+            sample["lasts"] = later - t
+    return out
+
+
+def slept_seconds(samples: list[dict]) -> float:
+    return sum(sample["slept"] for sample in timed(samples))
+
+
 def outage_runs(samples: list[dict]) -> tuple[list[dict], dict | None, bool]:
     """The seconds without video: (outages that count, the outage at the very end or None, video ever seen).
 
     A video the station had not yet called lost is only starting; once it says «зникло», that is an outage even before
     the first full frame (owner 2026-12-16: «Без відео 0 с» next to «Відео зникло → повернулося»)."""
     runs, current, seen, watched = [], None, False, False
-    for sample in samples:
+    for sample in timed(samples):
         if sample.get("lost") is False:
             watched = True
         if sample.get("lost"):
@@ -194,8 +221,9 @@ def outage_runs(samples: list[dict]) -> tuple[list[dict], dict | None, bool]:
             runs.append(current)
             current = None
     for run in runs + ([current] if current else []):
-        run["seconds"] = len(run["samples"])
-        run["end"] = run["start"] + run["seconds"]
+        run["seconds"] = max(1, round(sum(s["lasts"] for s in run["samples"])))
+        last = run["samples"][-1]
+        run["end"] = max(run["start"] + run["seconds"], (_number(last.get("t")) or 0.0) + last["lasts"])
     return runs, current, seen
 
 
@@ -225,7 +253,7 @@ def camera2_runs(samples: list[dict]) -> list[dict]:
     worked («thermalStopped», Camera2Watch; bench 2.1.49). Paused by the camera for the link, closed or not there
     is no failure. Runs shorter than CAMERA2_MIN_S (the window opening, a reconnect) are not told."""
     runs, current = [], None
-    for sample in samples:
+    for sample in timed(samples):
         state, shown = sample.get("thermal"), sample.get("thermalShownFps")
         bad = shown is not None and (state == "lost" or (state == "live" and not _number(shown)))
         # (the camera says the USB device does not answer: that second is told by its own line, USB_STUCK, not twice)
@@ -236,27 +264,31 @@ def camera2_runs(samples: list[dict]) -> list[dict]:
         if bad or gone:
             if current is None:
                 current = {"start": _number(sample.get("t")) or 0.0, "seconds": 0}
-            current["seconds"] += 1
+            current["seconds"] += sample["lasts"]
             continue
         if current is not None:
             runs.append(current)
             current = None
     if current is not None:
         runs.append(current)
+    for run in runs:
+        run["seconds"] = round(run["seconds"])
     return [r for r in runs if r["seconds"] >= CAMERA2_MIN_S]
 
 
 def flag_runs(samples: list[dict], key: str) -> list[dict]:
     """The stretches of seconds with this flag set: [{start, seconds}]."""
     runs, last = [], None
-    for sample in samples:
+    for sample in timed(samples):
         if not sample.get(key):
             continue
         t = _number(sample.get("t")) or 0.0
         if last is None or t - last > STARVED_GAP_S:
             runs.append({"start": t, "seconds": 0})
-        runs[-1]["seconds"] += 1
-        last = t
+        runs[-1]["seconds"] += sample["lasts"]
+        last = t + sample["lasts"] - 1
+    for run in runs:
+        run["seconds"] = max(1, round(run["seconds"]))
     return runs
 
 
@@ -459,9 +491,12 @@ def gui_stalls(samples: list[dict]) -> list[tuple[float, float]]:
     """(t, ms): how long the station's screen thread stood still before each 1-s sample. The recorder's guiLagMs
     when written, else the sample's own lateness (the 1-s timer runs on the same thread)."""
     stalls, previous = [], None
-    for sample in samples:
+    for sample in timed(samples):
         t = _number(sample.get("t"))
         if t is None:
+            continue
+        if sample["slept"]:  # told as such (SLEPT)
+            previous = t
             continue
         lag = _number(sample.get("guiLagMs")) or 0.0
         if previous is not None:
@@ -491,11 +526,12 @@ def _gui_freeze(run: dict, stalls: list[tuple[float, float]]) -> float:
 LINK_BROKE = "зв’язок коротко обривався, картинка зупинялась"
 
 
-def _disturbed(samples: list[dict]) -> list[dict]:
-    """Stretches where lost packets really spoiled the picture (frames hidden, the picture paused)."""
+def _disturbed(samples: list[dict], outages: list[dict] = ()) -> list[dict]:
+    """Stretches where lost packets really spoiled the picture (frames hidden, the picture paused). A pause without a
+    packet lost right beside one of the ``outages`` is that outage's own edge, told by its line."""
     stretches: list[dict] = []
-    for sample in samples:
-        if sample.get("lost"):
+    for sample in timed(samples):
+        if sample.get("lost") or sample["slept"]:
             continue
         frozen = _number(sample.get("frozenMs")) or 0.0
         hidden = _number(sample.get("hiddenFrames")) or 0.0
@@ -517,6 +553,11 @@ def _disturbed(samples: list[dict]) -> list[dict]:
         for s in stretches
         if s["frozenMs"] >= DISTURBED_FROZEN_MS
         or (s["hidden"] >= DISTURBED_HIDDEN and s["worstMs"] >= DISTURBED_SEEN_MS)
+        if s["lossPct"] > 0
+        or s["cut"] > 0
+        or not any(
+            o["start"] - DISTURBED_GAP_S <= s["end"] and s["start"] <= o["end"] + DISTURBED_GAP_S for o in outages
+        )
     ]
 
 
@@ -545,8 +586,11 @@ def link_outages(samples: list[dict]) -> list[dict]:
     seen = {part: False for part, _ in PARTS}
     out: list[dict] = []
     current = None
-    for sample in samples:
+    slept = 0.0
+    for sample in timed(samples):
         t = _number(sample.get("t")) or 0.0
+        slept += sample["slept"]
+        awake = t - slept
         down = _down(sample)
         gone = {part for part, _ in PARTS if down[part] and seen[part]}
         for part, _ in PARTS:
@@ -555,25 +599,25 @@ def link_outages(samples: list[dict]) -> list[dict]:
         if not gone:
             if current is not None:
                 for part in current["gone"]:
-                    current["back"].setdefault(part, round(t - current["start"], 1))
+                    current["back"].setdefault(part, round(awake - current["began"], 1))
                 out.append(current)
                 current = None
             continue
         if current is None:
-            current = {"start": t, "gone": set(), "back": {}}
+            current = {"start": t, "began": awake, "gone": set(), "back": {}}
         for part in list(current["gone"]):
             if part not in gone:
-                current["back"].setdefault(part, round(t - current["start"], 1))
+                current["back"].setdefault(part, round(awake - current["began"], 1))
         current["gone"] |= gone
-        current["last"] = t
+        current["last"] = awake + sample["lasts"]
     if current is not None:
         for part in current["gone"]:
             if part not in current["back"]:
                 current["back"][part] = None
         out.append(current)
     for outage in out:
-        outage["end"] = outage.pop("last", outage["start"]) + 1
-        outage["seconds"] = round(outage["end"] - outage["start"], 1)
+        outage["seconds"] = round(outage.pop("last") - outage.pop("began"), 1)
+        outage["end"] = outage["start"] + outage["seconds"]
         gone = outage.pop("gone")
         outage["back"] = {part: outage["back"].get(part) for part, _ in PARTS if part in gone}
     return out
@@ -587,7 +631,7 @@ def breaks(samples: list[dict], events: list[dict] = ()) -> list[dict]:
     """THE list of a flight's link breaks (owner 2026-12-16): the list's badge, the «Обриви» tile and the «зв’язок
     зникав» lines all count this one. The link_outages of this station's own seconds, without the one at the very end
     with the drone known disarmed (the battery was unplugged after landing)."""
-    own = [s for s in samples if not s.get("reader")]
+    own = [s for s in timed(samples) if not s.get("reader")]
     found = link_outages(own)
     armed = [s["armed"] for s in own if isinstance(s.get("armed"), bool)]
     off = ground_power_offs(own, list(events))
@@ -644,7 +688,8 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
 
     The seconds this station only looked (sample «reader»: another station of the group flew the drone, the video went
     to that one only) are no video outage here: only the flight's own alerts count for them."""
-    read_only = sum(1 for s in samples if s.get("reader"))
+    samples = timed(samples)
+    read_only = round(sum(s["lasts"] for s in samples if s.get("reader")))
     video_samples = [s for s in samples if not s.get("reader")]
     runs, trailing, seen = outage_runs(video_samples)
     armed = [s["armed"] for s in samples if isinstance(s.get("armed"), bool)]
@@ -695,6 +740,11 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
             add(_camera_cause(lost, events), run["start"], clock, LEVEL_BAD, run["seconds"])
             return
         level = LEVEL_BAD if run["seconds"] > RED_NO_VIDEO_S else LEVEL_WARN
+        if run["seconds"] <= WAKE_S and any(t <= run["start"] <= t + GUI_FREEZE_BEFORE_S for t in woken):
+            slept = groups[SLEPT]  # everything connects anew after it: one line with the sleep itself
+            slept.update(seconds=slept["seconds"] + run["seconds"], timed=True)
+            slept["level"] = LEVEL_BAD if level == LEVEL_BAD else slept["level"]
+            return
         frozen = _gui_freeze(run, stalls)
         if frozen:
             add(GUI_FROZEN, run["start"], clock, level, run["seconds"])
@@ -702,6 +752,13 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
             return
         add(_run_code_cause(run, outage_events), run["start"], clock, level, run["seconds"])
 
+    woken = []  # when it went on after each sleep
+    for before, sample in zip(samples, samples[1:]):
+        if sample["slept"]:
+            t = _number(before.get("t")) or 0.0
+            woken.append(_number(sample.get("t")) or 0.0)
+            add(SLEPT, t, _clock_at(started, t), LEVEL_WARN)
+            groups[SLEPT]["sleptS"] = groups[SLEPT].get("sleptS", 0.0) + sample["slept"]
     counted = []
     for run in runs:
         add_run(run, camera_for(run))
@@ -740,11 +797,21 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
                 continue
         add(CAMERA2_NO_PICTURE, run["start"], _clock_at(started, run["start"]), LEVEL_WARN, run["seconds"])
         groups[CAMERA2_NO_PICTURE]["word"] = "тривало"
+    if video_samples:  # all of it: the title says so
+        last = None
+        for sample in samples:  # each part flown by another station is one line, whatever its length
+            if sample.get("reader"):
+                t = _number(sample.get("t")) or 0.0
+                if last is None:
+                    add(OTHER_FLEW, t, _clock_at(started, t), LEVEL_OK, 0.0)
+                    groups[OTHER_FLEW]["word"] = "тривало"
+                groups[OTHER_FLEW]["seconds"] += sample["lasts"]
+            last = sample if sample.get("reader") else None
     for key, text in (("starved", STARVED), ("usbStuck", USB_STUCK)):
         for run in flag_runs(video_samples, key):
             add(text, run["start"], _clock_at(started, run["start"]), LEVEL_WARN, run["seconds"])
             groups[text]["word"] = "тривало"
-    for stretch in _disturbed(video_samples):
+    for stretch in _disturbed(video_samples, runs + ([trailing] if trailing else [])):
         if _within(stretch["start"], stretch["end"], planned):
             continue  # the picture settling after the station's own restart
         # No packet lost on the way (owner's drone 2026-12-11: 6 frames hidden, 0,08 s, 0 % loss): the link kept up,
@@ -790,6 +857,8 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
     causes = []
     for group in sorted(groups.values(), key=lambda g: g["t"]):
         text = group["text"]
+        if "sleptS" in group:
+            text = text.format(s=short_duration(group["sleptS"]))
         if "freezeMs" in group:
             text = (GUI_FROZEN_MANY if group["n"] > 1 else text).format(s=_seconds_text(group["freezeMs"] / 1000))
         details = []

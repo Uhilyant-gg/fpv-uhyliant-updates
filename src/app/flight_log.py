@@ -46,7 +46,9 @@ JOURNAL_WAITS = "Журнал польоту не записується: дис
 JOURNAL_SPARE = "Журнал польоту пишеться в запасну папку: основна недоступна"
 SHORT_FLIGHT_S = 20  # a shorter visit without arming is not kept in the journal (its summary window still opens)
 HEADER = flight_files.HEADER
-SUMMARY_VERSION = 4  # an older summary.json is counted again from the flight's own seconds (the breaks, 2026-12-16)
+SUMMARY_VERSION = 5  # an older summary.json is counted again from the flight's own seconds (the sleep, 2027-01-02)
+REACH_MPS = 200.0  # no drone climbs or flies faster: a height or a distance that jumps more is a bad reading …
+REACH_STEADY_S = 5  # … while it lasts less than this
 _NAME = flight_keep.NAME
 
 # Fields whose change is an event, and how it is told.
@@ -106,15 +108,38 @@ def armed_length(seconds: float, at_least: bool, at_most: bool) -> str:
     return f" (були увімкнені {how} {said})"
 
 
+def highest(samples: list[dict], key: str) -> float | None:
+    """The largest height or distance the drone really had: without the single readings no drone could have reached (one
+    bad GPS second gave 12 000 m, audit 2026-12-31, 9). Below home is no height."""
+    steady: list[list[tuple[float, float]]] = []  # stretches without an impossible jump
+    for i, sample in enumerate(samples):
+        value = sample.get(key)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
+            continue
+        t = sample.get("t")
+        t = float(t) if isinstance(t, (int, float)) else float(i)
+        last = steady[-1][-1] if steady else None
+        if last is None or abs(value - last[1]) > REACH_MPS * max(1.0, t - last[0]):
+            steady.append([])
+        steady[-1].append((t, value))
+    if not steady:
+        return None
+    enough = min(REACH_STEADY_S, max(len(stretch) for stretch in steady))
+    return max(0.0, max(value for stretch in steady if len(stretch) >= enough for _t, value in stretch))
+
+
 def summarize(samples: list[dict], events: list[dict], started: str, ended: str, duration: float) -> dict:
     """The flight in a few numbers, its verdict and its causes (flight_verdict)."""
+    samples = flight_verdict.timed(samples)
+    slept = flight_verdict.slept_seconds(samples)  # nobody knows what the drone did then: no time of the flight
+    duration = max(0.0, duration - slept)
     verdict = flight_verdict.build(samples, events, started, duration)
     # Only seconds with a picture: the first moments before the video starts do not count.
     fps = [s["fps"] for s in samples if isinstance(s.get("fps"), (int, float)) and s["fps"] > 0 and not s.get("lost")]
     # Only seconds with the link: the last answer of a break is a timeout, not a delay (bench 2.1.50: «1014 мс
     # найбільша» from the middle of an outage while the flight had 3-13 ms).
     latency = [s["latencyMs"] for s in samples if isinstance(s.get("latencyMs"), (int, float)) and not s.get("lost")]
-    loss = [s["lossPct"] for s in samples if isinstance(s.get("lossPct"), (int, float))]
+    loss = [s["lossPct"] for s in samples if isinstance(s.get("lossPct"), (int, float)) and not s.get("lost")]
     causes = []
     for sample in samples:
         text = sample.get("verdictText") or ""
@@ -131,20 +156,20 @@ def summarize(samples: list[dict], events: list[dict], started: str, ended: str,
             side = event["text"].split("бік: ", 1)[1].split(" · ", 1)[0]
             sides[side] = sides.get(side, 0) + 1
     found = verdict["recovery"]["outages"]
-    altitude = [s["altitude"] for s in samples if isinstance(s.get("altitude"), (int, float))]
-    distance = [s["homeDistance"] for s in samples if isinstance(s.get("homeDistance"), (int, float))]
+    altitude, distance = highest(samples, "altitude"), highest(samples, "homeDistance")
     return {
         "v": SUMMARY_VERSION,
         "breaks": len(found),
         "longestBreakS": max((o["seconds"] for o in found), default=0),
         "latencyAvgMs": round(sum(latency) / len(latency), 1) if latency else None,
         "lossAvgPct": round(sum(loss) / len(loss), 1) if loss else None,
-        "maxAltM": round(max(altitude)) if altitude else None,
-        "maxDistM": round(max(distance)) if distance else None,
+        "maxAltM": round(altitude) if altitude is not None else None,
+        "maxDistM": round(distance) if distance is not None else None,
         "outageSides": sides,
         "started": started,
         "ended": ended,
         "durationS": round(duration),
+        "sleptS": round(slept),
         "outages": verdict["outages"],
         "longestOutageS": verdict["longestOutageS"],
         "lostS": verdict["noVideoS"],
@@ -259,7 +284,7 @@ def read_summary(folder: Path) -> dict:
         read_jsonl(folder / "events.jsonl"),
         summary.get("started", ""),
         summary.get("ended", ""),
-        summary.get("durationS", 0),
+        summary.get("durationS", 0) + summary.get("sleptS", 0),
     )
     fresh = {**summary, **fresh}
     try:
