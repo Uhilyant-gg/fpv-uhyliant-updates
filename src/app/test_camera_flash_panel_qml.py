@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 SCRIPT = r"""
-import sys, tempfile
+import sys, tempfile, time
 from pathlib import Path
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QGuiApplication
@@ -20,6 +20,7 @@ app = QGuiApplication(sys.argv)
 ports = [{"name": "COM7", "label": "USB-SERIAL CH340 (COM7)"}]
 wiz = cf.CameraFlash(None, Path(tempfile.mkdtemp()), run_async=False, ports=lambda: ports)
 v = QQuickView()
+v.setResizeMode(QQuickView.SizeRootObjectToView)  # as in its window; else the panel stays 0 wide
 v.rootContext().setContextProperty("cameraFlash", wiz)
 v.setSource(QUrl.fromLocalFile(str(Path("CameraFlashPanel.qml").resolve())))
 assert v.status() == QQuickView.Ready, [e.toString() for e in v.errors()]
@@ -70,6 +71,34 @@ assert usual.property("text") != "Все одно прошити" and not usual.
 assert anyway.property("text") == "Все одно прошити" and anyway.isVisible()
 for _ in range(12): app.processEvents()
 assert anyway.mapToScene(QPointF(anyway.width(), 0)).x() < usual.mapToScene(QPointF(0, 0)).x(), "never under the pointer"
+# The card grows with the warning, so the new button may come on the line where «Прошити» was: whatever the font (Linux
+# has a wider one) and the window, it stays at the other edge.
+from PySide6.QtCore import QRectF
+from PySide6.QtGui import QFont
+def rect(i):
+    return QRectF(i.mapToScene(QPointF(0, 0)), i.mapToScene(QPointF(i.width(), i.height())))
+def state(message, ok, asked):
+    wiz._message, wiz._ok, wiz._sensor_asked = message, ok, asked
+    wiz.changed.emit()
+    end = time.monotonic() + 0.06  # the layout settles with the next frames
+    while time.monotonic() < end: app.processEvents()
+labels = [next(c for c in i.childItems() if c.property("text")) for i in (usual, anyway)]
+for spacing in (-2, 0, 4, 12):
+    for label in labels:
+        font = QFont(label.property("font"))
+        font.setLetterSpacing(QFont.AbsoluteSpacing, spacing)
+        label.setProperty("font", font)
+    for size in ((960, 560), (760, 720), (460, 720), (340, 720)):
+        v.resize(*size)
+        state("", True, False)
+        before = rect(usual)
+        state("Запис може бути старим", False, True)
+        now, new, where = rect(usual), rect(anyway), (spacing, size)
+        assert new.width() > 0 and new.right() < min(before.left(), now.left()), ("under the pointer", where, before, now, new)
+        assert abs(before.right() - now.right()) < 1, ("«Прошити» keeps its edge", where, before, now)
+        for i, label in zip((usual, anyway), labels):
+            assert label.height() <= i.height(), ("the words stay in the button", where)
+v.resize(760, 720)
 v.resize(960, 560)
 for _ in range(12): app.processEvents()
 inside("flashAnyway"); inside("flashMessage"); inside("flashNext")
@@ -92,6 +121,8 @@ print("ok")
 
 def test_camera_flash_panel():
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    if os.name == "nt":
+        env.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")  # else no text has any width there
     result = subprocess.run(
         [sys.executable, "-c", SCRIPT],
         cwd=Path(__file__).resolve().parent,

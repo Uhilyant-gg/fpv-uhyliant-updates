@@ -215,6 +215,7 @@ Item {
     id: stepFoot
     anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 14 }
     spacing: 10
+    readonly property real half: Math.max(0, Math.floor(width / 2) - 10)
     ProgressBar {
      visible: cameraFlash.busy
      Layout.fillWidth: true
@@ -228,12 +229,14 @@ Item {
      color: cameraFlash.messageOk ? theme.winOkText : theme.winBadText
      font.family: theme.font; font.pixelSize: 14; font.bold: !cameraFlash.messageOk; wrapMode: Text.Wrap; Layout.fillWidth: true
     }
-    // The answer to the warning about the sensor: away from «Прошити», whose second click must not give it.
+    // The answer to the warning about the sensor: away from «Прошити», whose second click must not give it. The card
+    // grows with the warning, so this may come on the line where «Прошити» was: each keeps to its own half.
     WindowButton {
      objectName: "flashAnyway"
      visible: cameraFlash.sensorAsked === true
      enabled: !cameraFlash.busy
      text: "Все одно прошити"
+     Layout.maximumWidth: stepFoot.half
      onClicked: cameraFlash.flashAnyway()
     }
     PlainText {
@@ -258,6 +261,7 @@ Item {
      WindowButton {
       objectName: "flashNext"
       primary: true
+      Layout.maximumWidth: stepFoot.half
       enabled: !cameraFlash.busy && !root.searching && !cameraFlash.sensorAsked
       text: root.cur.key === "done" ? (root.foundName !== "" || root.restored ? "Готово" : (root.searching ? "Шукаю…" : "Шукати ще раз")) : root.actionText(root.cur.key)
       onClicked: root.cur.key === "done" ? (root.foundName !== "" || root.restored ? root.closeRequested() : root.startSearch()) : cameraFlash.next()
