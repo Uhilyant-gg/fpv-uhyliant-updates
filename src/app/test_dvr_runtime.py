@@ -1148,7 +1148,7 @@ def test_whatever_the_disks_do_the_record_goes_on(make, tmp_path, disks, monkeyp
     rec_off(runtime, disks)
     said, level = "Запис збережено: " + now.name, "info"
     if when == "in flight" and chosen == "full":
-        said = "Запис збережено частинами (2): " + began.name
+        said = f"Запис збережено частинами (2): {began.name} у папці {began.parent}; {now.name} у папці {good}"
     elif when == "in flight" and chosen != "well":
         said += f" у папці {good}. Ще частина запису на диску, який не відповідає: {began.parent}."
         level = "error"
@@ -1386,7 +1386,136 @@ def test_the_start_finds_cut_records_on_the_disks_that_answer(make, tmp_path, di
     disks.state["usb"] = "hangs"
     runtime.joinLeftovers()
     assert disks.until(lambda: seen == [parts])
-    assert runtime._unjoined() == [str(known)], "not forgotten: its disk has not said that it is gone"
+    assert disks.until(
+        lambda: runtime._unjoined() == [str(known)]
+    ), "not forgotten: its disk has not said that it is gone"
+
+
+@pytest.mark.parametrize("away", ("no folder", "an error"))
+def test_a_cut_record_on_a_disk_that_is_not_there_waits_for_it(make, tmp_path, disks, monkeypatch, away):
+    """Audit 2026-12-31: a stick that was out at the start took its unfinished record out of the list for good."""
+    monkeypatch.setattr(dvr_join, "Background", contextlib.nullcontext)
+    monkeypatch.setattr(dvr_runtime, "AWAY_LOOK_S", 0.05)
+    seen = []
+
+    def joiner(path, cancel):
+        seen.append(Path(path))
+        return dvr_join.Result("whole")
+
+    runtime, sink = on_three_disks(make, tmp_path, disks)
+    runtime._joiner = joiner
+    runtime._folder = str(tmp_path / "second")
+    runtime._fallbacks = []
+    stick = tmp_path / "usb"
+    parts = stick / ("FPV_2026-11-26_09-00-00" + dvr_join.PARTS_SUFFIX)
+    runtime._settings.setValue(dvr_runtime.UNJOINED_KEY, [str(parts)])
+    if away == "an error":
+        parts.mkdir(parents=True)
+        disks.state["usb"] = "gone"
+    runtime.joinLeftovers()
+    disks.until(lambda: False, 0.3)
+    assert runtime._unjoined() == [str(parts)] and not seen
+    assert runtime.start() and disks.until(lambda: runtime.recording)
+    disks.state["usb"] = "well"
+    parts.mkdir(parents=True, exist_ok=True)
+    disks.until(lambda: False, 0.3)
+    assert not seen, "nothing is mended while a record runs"
+    disks.ticks(runtime, sink, 2)
+    rec_off(runtime, disks)
+    assert disks.until(lambda: seen == [parts] and str(parts) not in runtime._unjoined()), "found by itself"
+    assert disks.until(lambda: not runtime._away_timer.isActive())
+
+
+def test_a_found_record_is_kept_in_the_list_and_a_deleted_one_leaves_it(make, tmp_path, monkeypatch):
+    """Camera 2's file is found only by its folder; the next start may have another one."""
+    parts = left_in_parts(videos(tmp_path))
+    runtime, _ = joining(make, tmp_path)
+    runtime.join.answer = "failed"
+    runtime.joinLeftovers()
+    assert runtime._unjoined() == [str(parts)]
+    monkeypatch.setattr(dvr_runtime, "_to_bin", lambda path, given_up: False)
+    runtime.deleteRecording(str(parts))
+    assert runtime._unjoined() == [str(parts)]
+    monkeypatch.setattr(dvr_runtime, "_to_bin", lambda path, given_up: True)
+    runtime._with_file = lambda path, work, done, **kwargs: done(work())
+    runtime.deleteRecording(str(parts))
+    assert runtime._unjoined() == []
+
+
+def test_all_usual_places_on_one_full_disk_leave_the_other_disks(make, tmp_path, monkeypatch):
+    """Audit 2026-12-31, finding 15: the chosen folder and every spare one are on C: on most PCs."""
+    other, asked = tmp_path / "D" / "FPV Uhyliant", []
+    runtime, sink = recording(make, tmp_path, other_disks=lambda folders: asked.append(folders) or [str(other)])
+    runtime._folder = str(tmp_path / "chosen")
+    runtime._fallbacks = [str(tmp_path / "spare")]
+    monkeypatch.setattr(dvr, "free_bytes", lambda path: 50 * 1024**3 if Path(path) == other else 0)
+    assert runtime.start() and runtime.current_path().parent == other
+    assert asked[0] == [str(tmp_path / "chosen"), str(tmp_path / "spare")]
+    assert str(other) in runtime.status and runtime.moved_recordings() == [str(runtime.current_path())]
+
+
+def test_the_other_disks_are_the_fixed_ones_no_folder_is_on(monkeypatch):
+    import ctypes
+
+    kinds = {"A:\\": 2, "C:\\": 3, "D:\\": 3, "E:\\": 2, "F:\\": 3, "Z:\\": 4}
+    kernel = SimpleNamespace(
+        GetLogicalDrives=lambda: sum(1 << ord(root[0]) - 65 for root in kinds), GetDriveTypeW=kinds.__getitem__
+    )
+    monkeypatch.setattr(dvr, "os", SimpleNamespace(name="nt", path=dvr.os.path))
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=kernel), raising=False)
+    if dvr_runtime.os.name == "nt":
+        places = dvr.other_disks(["c:\\Users\\x\\Videos", "F:\\rec"])
+        assert places == ["D:\\FPV Uhyliant"]
+    monkeypatch.setattr(dvr, "os", SimpleNamespace(name="posix", path=dvr.os.path))
+    assert dvr.other_disks([]) == []
+
+
+@pytest.mark.parametrize("stopped", ("by REC", "by an error"))
+def test_every_file_of_the_record_is_named_with_its_folder(make, tmp_path, stopped):
+    """NEW 8 of 2.1.54: «частинами (2)» named one file and no folder."""
+    runtime, sink, spare = on_a_usb_disk(make, tmp_path)
+    assert runtime.start()
+    sink.videoFrameChanged.emit(FakeFrame())
+    runtime._move("disk-full")
+    sink.videoFrameChanged.emit(FakeFrame())
+    first, second = FakePipeline.instances
+    first.finish()
+    if stopped == "by REC":
+        runtime.stop()
+    second.finish(failed=stopped != "by REC")
+    assert second.path.parent == spare
+    for path in (first.path, second.path):
+        assert f"{path.name} у папці {path.parent}" in runtime.status
+
+
+@pytest.mark.parametrize("which", ("the first", "the last", "the only one"))
+@pytest.mark.parametrize("closing", (False, True))
+def test_a_file_that_got_pictures_and_is_empty_is_said(make, tmp_path, which, closing):
+    """NEW 9 of 2.1.54: its part of the flight was gone and the line said only «збережено»."""
+    runtime, sink, spare = on_a_usb_disk(make, tmp_path)
+    assert runtime.start()
+    sink.videoFrameChanged.emit(FakeFrame())
+    if which != "the only one":
+        runtime._move("disk-full")
+        sink.videoFrameChanged.emit(FakeFrame())
+    for pipeline in FakePipeline.instances:
+        pipeline.packets = 1
+    empty = FakePipeline.instances[0 if which == "the first" else -1]
+    empty.path.write_bytes(b"")
+    runtime.stop()
+    if not closing:
+        FakePipeline.instances[0].finish()
+    if which != "the only one":
+        FakePipeline.instances[-1].finish()
+    elif closing:
+        FakePipeline.instances[0].finish()
+    assert runtime.statusLevel == "error" and empty.path.exists(), runtime.status
+    if which == "the only one":
+        assert runtime.status == dvr.problem_text("recorder-failed")
+    elif which == "the first" and closing:
+        assert f"не відповідає: {empty.path.parent}" in runtime.status, "its end may still come"
+    else:
+        assert f"її файл порожній: {empty.path.name} у папці {empty.path.parent}." in runtime.status
 
 
 def test_a_disk_that_takes_no_file_over_4_gb_gets_the_next_one(make, tmp_path, monkeypatch):
@@ -1565,11 +1694,23 @@ def test_a_join_that_fails_leaves_the_record_in_parts_and_the_next_start_joins_i
     )
     assert runtime.statusLevel == "error" and runtime.parts_states() == {} and runtime.canStart
     assert runtime.playRecording(str(directory)) and runtime.opened == [str(directory)], "a click opens the folder"
+    # The next starts: what is known is not said again (NEW 7 of 2.1.54), something new is.
+    third, _ = joining(make, tmp_path)
+    third.join.answer = "failed"
+    assert third.joinLeftovers() == 1 and third.join.calls == [directory] and third.status == ""
+    with dvr_join.part_file(directory, 2).open("ab") as part:
+        part.write(b"more")
+    fourth, _ = joining(make, tmp_path)
+    fourth.join.answer = "failed"
+    assert fourth.joinLeftovers() == 1 and fourth.status == runtime.status
+    fourth.join.answer = "no-space"
+    fourth.joinLeftovers()
+    assert "замало місця" in fourth.status, "that one waits for the pilot"
     # The next start of the station: joined by itself.
     again, _ = joining(make, tmp_path)
     assert again.joinLeftovers() == 1
     final = dvr_join.final_path(directory)
-    assert final.exists() and not directory.exists()
+    assert final.read_bytes() == b"frameframemore" and not directory.exists()
     assert again.status == "Запис зібрано в один файл: " + final.name and again.statusLevel == "info"
 
 

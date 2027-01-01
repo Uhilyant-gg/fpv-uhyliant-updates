@@ -16,6 +16,7 @@ from __future__ import annotations
 import app_paths
 import gui_offload
 
+import json
 import os
 import threading
 import time
@@ -75,8 +76,10 @@ RESUME_WAIT_S = 15.0  # no place for the next file within this: the record stops
 SPARES_MAX = 4  # spare recorders one after another in one record; then it stops and says so
 JOIN_EXIT_S = 20.0  # closing the station waits this long for the record to become one file; else the next start joins
 UNJOINED_KEY = "dvr/unjoined"
+TOLD_KEY = "dvr/told-parts"  # {parts folder: its parts when the pilot was told that they cannot be joined}
 MOVED_KEY = "dvr/moved"  # the videos that went to a spare folder: «Відео» shows them and finds their flights
-MOVED_MAX = 200
+MOVED_MAX = 200  # of each list kept in the settings
+AWAY_LOOK_S = 60.0  # a disk with a record to be mended was not there at the start: looked for this often
 NOTES = ("main", "place", "part", "second")  # the status line's sentences, in this order
 # FAT32 (most USB sticks) takes no file over 4 GB: the record goes on in a new file a little before that.
 FILE_LIMIT = 4 * 1024**3 - 128 * 1024**2
@@ -259,6 +262,7 @@ class DvrRuntime(QObject):
         join_worker=None,
         own_factory=None,
         spare_factory=dvr_spare.SpareRecorderPipeline,
+        other_disks=None,
     ):
         super().__init__()
         self._settings = settings or app_paths.settings()
@@ -268,11 +272,13 @@ class DvrRuntime(QObject):
         # Where a recording goes when the chosen folder cannot take it (full, unplugged, no access): the system's
         # video folder, then the station's own data folder. A caller that names the default folder itself (a test)
         # gets no folder it did not name.
+        system_places = fallbacks is None and default_folder is None
         if fallbacks is None:
             fallbacks = [self._default_folder]
             if default_folder is None:
                 fallbacks.append(str(app_paths.BASE / "recordings"))
         self._fallbacks = [str(f) for f in fallbacks]
+        self._other_disks = other_disks or (dvr.other_disks if system_places else lambda _folders: [])
         self._own_factory = own_factory or (dvr_own.OwnRecorderPipeline if OWN_RECORDER else spare_factory)
         self._spare_factory = spare_factory
         self._spares = 0  # spare recorders this record has used
@@ -341,6 +347,10 @@ class DvrRuntime(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self._tick)
+        self._away = {}  # folder_key -> a folder that is not there now and has a record to be mended
+        self._away_timer = QTimer(self)
+        self._away_timer.setInterval(int(AWAY_LOOK_S * 1000))
+        self._away_timer.timeout.connect(self._look_away)
 
     # --- recording options and the recordings in the folder ---------------------
     @Property('QVariantMap', notify=changed)
@@ -424,6 +434,8 @@ class DvrRuntime(QObject):
         given_up = threading.Event()
 
         def done(ok):
+            if ok:
+                self._forget(path)
             self.refreshRecordings()
             return bool(ok)
 
@@ -773,7 +785,9 @@ class DvrRuntime(QObject):
     def _spare_folders(self, left):
         """The spare folders but ``left``; one on the same disk, which may not answer, is the last one asked."""
         folders = [f for f in self._fallbacks if os.path.normcase(f) != os.path.normcase(left)]
-        return sorted(folders, key=lambda f: os.path.normcase(Path(f).anchor) == os.path.normcase(Path(left).anchor))
+        folders.sort(key=lambda f: os.path.normcase(Path(f).anchor) == os.path.normcase(Path(left).anchor))
+        # All of those may be on one disk that is full: the PC's other disks come after them.
+        return folders + self._other_disks([left, *folders])
 
     def _open(self, path, options):
         """A started encoder writing ``path`` (raises when it cannot be made). Each knows itself when it finishes:
@@ -868,6 +882,7 @@ class DvrRuntime(QObject):
             self._kick_join()
             wait(lambda: self._joining is not None or self._join_queue, join_s)
         self._closed = True
+        self._away_timer.stop()
         if self._join_cancel is not None:
             self._join_cancel.set()  # the half-made file is removed, the parts stay for the next start
             wait(lambda: self._joining is not None, 2.0)
@@ -1212,6 +1227,7 @@ class DvrRuntime(QObject):
         if path is not None:
             self._settle(pipeline, path)
         wrote = bool(getattr(pipeline, "packets", self._frames))
+        gave = bool(getattr(pipeline, "packets", 0))  # to this very file
         # The files before this one that hold pictures (one without is removed by _pipeline_finished).
         earlier = [
             Path(getattr(old, "path", None) or file) for old, file in self._earlier if getattr(old, "packets", 1)
@@ -1224,28 +1240,35 @@ class DvrRuntime(QObject):
             sizes[file] = None if size is NO_ANSWER else size
             waited.discard(file)
             if not waited:
-                self._ended(failed, reason, path, earlier, wrote, sizes)
+                self._ended(failed, reason, path, earlier, wrote, gave, sizes)
 
         for file in list(sizes):
             # An empty file goes at once. Nothing else is ever removed: no answer and an error are not «empty».
             goes = file is path and not wrote
             self.asks.ask(file.parent, partial(_weigh, file, goes), partial(take, file), END_WAIT_S)
         if not sizes:
-            self._ended(failed, reason, path, earlier, wrote, sizes)
+            self._ended(failed, reason, path, earlier, wrote, gave, sizes)
 
     def left_behind(self, path):
         """``path`` is in a folder this record has left because its file there did not grow (camera_thermal)."""
         return folder_key(Path(path).parent) in self._left
 
-    def _ended(self, failed, reason, path, earlier, wrote, sizes):
+    def _ended(self, failed, reason, path, earlier, wrote, gave, sizes):
         """The record is over and its files were asked for their sizes: say what there is, and where."""
         self._finishing = self._ending = False
         before = self._before + earlier
+        closing = {Path(getattr(old, "path", None) or file) for old, file in self._closing}
+        for file in before:
+            if sizes[file] == 0 and file in closing:
+                sizes[file] = None  # its disk has not taken the end yet: nobody knows
         whole = [file for file in before if sizes[file]]
+        empty = [file for file in before if sizes[file] == 0]  # pictures went there and are not there
         lost = [file for file in before if sizes[file] is None]  # their pictures went there; nobody knows
         saved = self._frames > 0 and path is not None and bool(sizes[path])
         if not saved and wrote and path is not None and sizes[path] is None:
             lost.append(path)
+        if not saved and gave and path is not None and sizes[path] == 0:
+            empty.append(path)
         if saved:
             whole.append(path)
         elif whole:
@@ -1254,29 +1277,29 @@ class DvrRuntime(QObject):
             self._last_file = path.name
         if lost and not saved:
             self._set_status(dvr.problem_text("disk-silent"), "error")
-        elif failed and not saved:
+        elif (failed or empty) and not saved:
             self._set_status(dvr.problem_text("recorder-failed"), "error")
         elif not saved:
             self._set_status(dvr.problem_text("no-video"), "error")
-        elif lost:
-            there = "; ".join(f"{file.name} у папці {file.parent}" for file in whole)
-            silent = ", ".join(dict.fromkeys(str(file.parent) for file in lost))
-            self._set_status(
-                ("Запис перервано. Збережено: " if failed or reason else "Запис збережено: ")
-                + f"{there}. Ще частина запису на диску, який не відповідає: {silent}.",
-                "error",
-            )
+        elif lost or empty:
+            text = "Запис перервано. Збережено: " if failed or reason else "Запис збережено: "
+            text += _with_folders(whole) + "."
+            if lost:
+                silent = ", ".join(dict.fromkeys(str(file.parent) for file in lost))
+                text += f" Ще частина запису на диску, який не відповідає: {silent}."
+            if empty:
+                text += f" Ще частина запису не збереглася, її файл порожній: {_with_folders(empty)}."
+            self._set_status(text, "error")
         elif reason in ("disk-full", "not-growing"):
             self._set_status(dvr.problem_text(reason), "error")
         elif failed or reason:
-            self._set_status("Запис перервано. Збережено: " + path.name, "error")
-        elif self._before and len(whole) == 2:
+            self._set_status("Запис перервано. Збережено: " + _names(whole), "error")
+        elif self._before and len(whole) == 2 and whole[0].parent == whole[1].parent:
             self._set_status(f"Запис збережено у двох файлах: {whole[0].name} і {whole[1].name}", "info")
         elif self._before and len(whole) > 2:
-            names = ", ".join(file.name for file in whole)
-            self._set_status(f"Запис збережено у файлах ({len(whole)}): {names}", "info")
+            self._set_status(f"Запис збережено у файлах ({len(whole)}): {_names(whole)}", "info")
         elif len(whole) > 1:
-            self._set_status(f"Запис збережено частинами ({len(whole)}): {whole[0].name}", "info")
+            self._set_status(f"Запис збережено частинами ({len(whole)}): {_names(whole)}", "info")
         else:
             self._set_status("Запис збережено: " + path.name, "info")
         self._say_second()
@@ -1322,6 +1345,8 @@ class DvrRuntime(QObject):
                     result = joiner(directory, cancel=cancel.is_set)
             except Exception as error:  # noqa: BLE001 - the parts are as they were
                 result = dvr_join.Result("failed", reason=str(error) or type(error).__name__)
+            if result.left_out or result.status not in ("done", "empty", "whole", "cancelled"):
+                result.left = dvr_join.parts_mark(directory)
             self._joinDone.emit(directory, result)
 
         if self._join_submit is None:
@@ -1349,6 +1374,7 @@ class DvrRuntime(QObject):
     def _say_joined(self, directory, result, note):
         name = result.path.name if result.path is not None else ""
         if result.ok and result.left_out:
+            self._told(directory, result)  # not again at every start
             left = f"Не прочитано частин: {result.left_out}, вони лишилися в папці {directory}."
             self._set_status(f"Запис відновлено: {name}. {left}", "error")
             return
@@ -1370,8 +1396,25 @@ class DvrRuntime(QObject):
         if result.status == "no-space":
             why = "на диску замало місця, щоб зібрати його в один файл. Звільніть місце — станція збере його сама."
         else:
+            if self._told(directory, result):
+                return  # the same parts as at an earlier start: it goes on trying, «Відео» shows them
             why = "зібрати в один файл не вдалося, частини збережено в папці " + Path(directory).name + "."
         self._set_status(f"{parts}: {why}", "error")
+
+    def _told(self, directory, result) -> bool:
+        """The pilot knows already that exactly these parts cannot be joined; from now on he does."""
+        try:
+            known = json.loads(str(self._settings.value(TOLD_KEY, "") or "{}"))
+        except ValueError:
+            known = {}
+        known = known if isinstance(known, dict) else {}
+        key = folder_key(directory)
+        if not result.left or known.get(key) == result.left:
+            return bool(result.left)
+        known.pop(key, None)
+        known = dict([*known.items(), (key, result.left)][-MOVED_MAX:])
+        self._settings.setValue(TOLD_KEY, json.dumps(known, ensure_ascii=False))
+        return False
 
     def _unjoined(self):
         value = self._settings.value(UNJOINED_KEY, [])
@@ -1382,12 +1425,15 @@ class DvrRuntime(QObject):
     def _remember(self, directory):
         """The file being written (or a parts folder) is kept in the settings, so the next start finds it even when the recordings folder was
         changed meanwhile."""
-        known = self._unjoined()
-        if str(directory) not in known:
-            self._settings.setValue(UNJOINED_KEY, known + [str(directory)])
+        self._keep(directory)
         if os.path.normcase(str(Path(directory).parent)) != os.path.normcase(str(Path(self.folder))):
             moved = [item for item in self.moved_recordings() if item != str(directory)]
             self._settings.setValue(MOVED_KEY, (moved + [str(directory)])[-MOVED_MAX:])
+
+    def _keep(self, directory):
+        known = self._unjoined()
+        if str(directory) not in known:
+            self._settings.setValue(UNJOINED_KEY, (known + [str(directory)])[-MOVED_MAX:])
 
     def _forget(self, directory):
         known = self._unjoined()
@@ -1416,11 +1462,21 @@ class DvrRuntime(QObject):
                     dvr_join.is_parts_dir(item) or crash_mp4.is_unfinished(item)
                 ):
                     found.append(Path(item))
-            return found
+            try:
+                with os.scandir(folder):
+                    away = False
+            except OSError:
+                away = True  # its disk is not there now: that says nothing of the records on it
+            return found, [item for item in known if not away and _is_over(item)], away
 
-        def done(found):
-            if found is NO_ANSWER or found is None:
+        def done(answer):
+            if answer is NO_ANSWER or answer is None:
                 return 0
+            found, over, away = answer
+            if away and known and not self._closed:
+                self._away[folder_key(folder)] = folder
+                if not self._away_timer.isActive():
+                    self._away_timer.start()
             busy = self.parts_states()
             writing = [p for p in [self._path] + [item[1] for item in self._closing] if p is not None]
             for directory in found:
@@ -1428,15 +1484,29 @@ class DvrRuntime(QObject):
                     continue
                 file = directory.suffix.lower() == ".mp4"
                 self._wait_join(directory, {"cut": True} if file else {"recovered": True})
-            here = {str(directory) for directory in found} | {str(path) for path in writing}
-            gone = [item for item in known if item not in here]
-            if gone:
-                self._settings.setValue(UNJOINED_KEY, [item for item in self._unjoined() if item not in gone])
+                self._keep(
+                    directory
+                )  # camera 2's file too: the folder or its disk may be another one at the next start
+            writes = {str(path) for path in writing}
+            over = [item for item in over if item not in writes]
+            if over:
+                self._settings.setValue(UNJOINED_KEY, [item for item in self._unjoined() if item not in over])
             self._kick_join()
             return len(found)
 
         name = "leftovers"
         return int(self.asks.ask(folder, work, done, LEFTOVERS_S, slow=True, late=done, name=name))
+
+    def _look_away(self):
+        """Is a disk back that had a record to be mended? (Never while a record runs: nothing is mended then.)"""
+        if self._recording or self._finishing:
+            return
+        away, self._away = self._away, {}
+        self._away_timer.stop()
+        for key, folder in away.items():
+            items = [item for item in self._unjoined() if folder_key(Path(item).parent) == key]
+            if items:
+                self._ask_leftovers(folder, items)  # one that is still not there comes back into the list
 
     def _set_status(self, text, level):
         """The line anew; what is known of the record that runs stays beside it."""
@@ -1466,6 +1536,31 @@ def _on_fat(folder) -> bool:
 
 def _size_of(path: Path) -> int:
     return path.stat().st_size
+
+
+def _names(files) -> str:
+    """Their names; with the folders when they lie in more than one (the names may be the same there)."""
+    if len({folder_key(file.parent) for file in files}) > 1:
+        return _with_folders(files)
+    return ", ".join(file.name for file in files)
+
+
+def _with_folders(files) -> str:
+    return "; ".join(f"{file.name} у папці {file.parent}" for file in files)
+
+
+def _is_over(item) -> bool:
+    """Nothing is left to do with this record: it is whole or no more. One the disk does not read is not over."""
+    try:
+        path = Path(item)
+        if path.stat().st_size and path.is_file():
+            with open(path, "rb") as file:
+                file.read(1)
+        return not (dvr_join.is_parts_dir(path) or crash_mp4.is_unfinished(path))
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
 
 
 def _problem(answer) -> str:

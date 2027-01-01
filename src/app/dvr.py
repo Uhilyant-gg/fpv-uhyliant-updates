@@ -77,6 +77,23 @@ def unique_path(folder: Path | str, name: str) -> Path:
     return candidate
 
 
+def other_disks(folders) -> list[str]:
+    """A folder for recordings on every other disk of this PC that none of ``folders`` is on: the last places a record
+    goes to when theirs are full or gone. Only built-in and fixed disks, no sticks, no network. Asks no disk."""
+    if os.name != "nt":
+        return []
+    import ctypes  # noqa: PLC0415
+
+    try:
+        kernel = ctypes.windll.kernel32
+        there, known = kernel.GetLogicalDrives(), {os.path.normcase(Path(folder).anchor) for folder in folders}
+        roots = [f"{chr(65 + i)}:\\" for i in range(26) if there >> i & 1]
+        fixed = [root for root in roots if os.path.normcase(root) not in known and kernel.GetDriveTypeW(root) == 3]
+    except (AttributeError, OSError):
+        return []
+    return [str(Path(root) / "FPV Uhyliant") for root in fixed]
+
+
 def belongs_to(path: Path | str, mains) -> bool:
     """``path`` is one of these recordings or camera 2's file beside one (camera_thermal.recording_path)."""
     path = Path(os.path.normcase(str(path)))

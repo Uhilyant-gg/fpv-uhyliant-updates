@@ -51,6 +51,7 @@ class Result:
     left_out: int = 0  # parts that do not open (cut by a crash, or not read): they stay in their folder
     seconds: float = 0.0  # how long the join took
     reason: str = ""
+    left: str = ""  # the parts that stay, by name and size (parts_mark)
 
     @property
     def ok(self):
@@ -154,6 +155,15 @@ def describe(directory: Path | str) -> dict:
             size += stat.st_size
             newest = max(newest, stat.st_mtime)
     return {"parts": parts, "bytes": size, "mtime": newest}
+
+
+def parts_mark(directory: Path | str) -> str:
+    """Which parts lie in ``directory``: the same word as long as none comes, goes or changes its size."""
+    try:
+        files = [p for p in Path(directory).iterdir() if p.suffix.lower() == ".mp4"]
+        return " ".join(f"{path.stem}:{path.stat().st_size}" for path in sorted(files))
+    except OSError:
+        return ""
 
 
 def parts_text(parts: int) -> str:
