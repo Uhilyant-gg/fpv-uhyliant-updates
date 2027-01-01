@@ -866,7 +866,9 @@ def test_the_delay_of_a_slower_path_is_measured(tmp_path):
         agent._read_answers()
     paths = agent.pathsFor("cam")
     assert paths[box.SLOW]["rttMs"] >= 50, paths
-    assert len(agent._paths[box.SLOW]["rtt"]) == ca.PATH_SAMPLES, "one delay a probe, not two"
+    assert agent.path_ms("cam", box.SLOW) >= 50 and agent.path_ms("another", box.SLOW) is None
+    assert agent.path_age(box.SLOW) < 5, "and is not taken for an old one"
+    assert agent._paths[box.SLOW]["rtt"] == [], "the choice of the path does not go by it"
     assert agent._host == box.FAST and paths[box.FAST]["rttMs"] < 50, "the quicker one stays in use"
     assert agent._rtt_ms < 50, "the delay of the path in use is its own"
 
@@ -885,9 +887,7 @@ def test_the_agent_s_check_of_the_numbers_is_not_gone_round(tmp_path):
     plain, numbered = probes
     assert plain[-ca.MAC_LEN :] == ca.mac(agent._key, plain[: -ca.MAC_LEN])
     assert struct.unpack_from("<2H", plain, 9)[1] & ~1 == 0, "no controls, no pause, no flight in it"
-    assert numbered[-ca.MAC_LEN :] == ca.mac(
-        agent._wire(), numbered[: -ca.MAC_LEN]
-    ), "the path is still told to the agent"
+    assert numbered[-ca.MAC_LEN :] == ca.mac(agent._wire(), numbered[: -ca.MAC_LEN]), "the probe of before goes as ever"
     numbers = [struct.unpack_from("<I", d, 4)[0] for d, _a in box.sent]
     assert len(numbers) == len(set(numbers)), "no number is used twice"
     # Between the probes (PATH_PROBE_S) nothing more goes the other way.
@@ -895,6 +895,47 @@ def test_the_agent_s_check_of_the_numbers_is_not_gone_round(tmp_path):
     agent._read_answers()
     agent._ask_status()
     assert not [a for _d, a in box.sent[count:] if a[0] == box.SLOW]
+
+
+def one_round(agent, box, fast_s, slow_s, probe=True):
+    """A request and its answers, each path with its own delay."""
+    agent._probe_at = 0.0 if probe else time.monotonic()
+    agent._ask_status()
+    held, box.inbox = box.inbox, []
+    time.sleep(min(fast_s, slow_s))
+    box.slow_ones_come() if slow_s < fast_s else box.inbox.extend(held)
+    agent._read_answers()
+    time.sleep(abs(slow_s - fast_s))
+    box.inbox.extend(held) if slow_s < fast_s else box.slow_ones_come()
+    agent._read_answers()
+
+
+@pytest.mark.parametrize("slow_too", [False, True])
+def test_a_short_stall_of_the_lan_does_not_send_the_controls_through_the_tunnel(tmp_path, slow_too):
+    agent, box = two_paths(tmp_path, "ab" * 16)
+    agent._moved_at = -1e9
+    agent._ask_status()
+    agent._read_answers()
+    for _ in range(ca.PATH_SAMPLES):
+        one_round(agent, box, 0.002, 0.008)
+    one_round(agent, box, 0.06, 0.066 if slow_too else 0.008)
+    one_round(agent, box, 0.06, 0.07, probe=False)
+    agent._choose_path()
+    assert agent._host == box.FAST, agent._paths
+
+
+def test_a_late_delay_of_another_path_names_no_start(tmp_path):
+    """The agent started again, its new start is known; an answer of the old one comes late through the tunnel."""
+    agent, box = two_paths(tmp_path, "ab" * 16)
+    agent._ask_status()
+    agent._read_answers()
+    agent._probe_at = 0.0
+    agent._ask_status()
+    box.slow_ones_come()
+    agent._start = (agent._key, "cd" * 16, ca.start_key(agent._key, "cd" * 16))
+    agent._read_answers()
+    assert agent._start[1] == "cd" * 16
+    assert agent._paths[box.SLOW]["shown"], "its delay is shown"
 
 
 def test_an_agent_that_names_no_start_is_probed_as_before(tmp_path):
