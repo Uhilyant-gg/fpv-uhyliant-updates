@@ -1,7 +1,6 @@
 """O18: a camera being written holds back the closing of the window and a station update, and never for ever."""
 
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -30,6 +29,9 @@ Window {
     property bool connected: false
     property string said: ""
     function sayRestart(text) { said = text }
+    property int minutes: 0
+    onMinutesChanged: cameraWrittenClock.triggered()
+    property bool counts: cameraWrittenClock.running
     QtObject { id: cameraFlash; objectName: "flash"; property bool busy: false }
     QtObject { id: cameraReflash; objectName: "reflash"; property var states: ({}) }
     QtObject { id: telemetryRuntime; property var fields: ({}) }
@@ -47,18 +49,34 @@ def closes():
     w.show()
     return gone
 
-assert closes(), "nothing is being written"
+def minutes(count):
+    for _ in range(count):
+        w.setProperty("minutes", w.property("minutes") + 1)
+
+assert closes() and not w.property("counts"), "nothing is being written"
 flash.setProperty("busy", True)
 assert not closes() and "прошивається" in w.property("said"), w.property("said")
 assert not w.property("closingDown"), "the screen goes on remembering itself"
 flash.setProperty("busy", False)
 assert closes()
 reflash.setProperty("states", {"c1": {"state": "done"}, "c2": {"state": "working"}})
+assert not closes() and w.property("counts")
+minutes(20)
+both = {"c2": {"state": "working"}, "c3": {"state": "working"}}
+reflash.setProperty("states", both)
+minutes(9)
+reflash.setProperty("states", {**both, "c1": {"state": "done"}})  # the progress text changes all the time
 assert not closes()
-w.setProperty("cameraWrittenSince", w.property("cameraWrittenSince") - 29 * 60000)
-assert not closes()
-w.setProperty("cameraWrittenSince", w.property("cameraWrittenSince") - 2 * 60000)
+minutes(11)
+assert not closes(), "the second camera has its own half an hour"
+reflash.setProperty("states", {"c2": {"state": "working"}})
+assert closes(), "the first one hangs and holds nobody"
+reflash.setProperty("states", both)
+minutes(29)
+assert not closes(), "begun anew"
+minutes(1)
 assert closes(), "never for ever"
+reflash.setProperty("states", {"c2": {"state": "working"}})
 reflash.setProperty("states", {"c2": {"state": "failed"}})
 assert closes()
 print("ok")
@@ -67,11 +85,10 @@ print("ok")
 
 def test_the_window_stays_open_while_a_camera_is_written_and_never_for_ever(tmp_path):
     main = (HERE / "Main.qml").read_text(encoding="utf-8")
-    start = main.index("    onClosing: function (close)")
-    own = re.findall(r"(?m)^    (?:readonly )?property \w+ cameraWritten.*$|^    onCameraWritten.*$", main)
-    (tmp_path / "rule.txt").write_text(
-        "\n".join(own) + "\n" + main[start : main.index("\n    }\n", start) + 7], encoding="utf-8"
-    )
+    start, closing = main.index("    // A camera left half written"), main.index("    onClosing: function (close)")
+    rule = main[start : main.index("\n    }\n", closing) + 7]
+    assert "Date" not in rule, "the PC's clock may be set in the middle"
+    (tmp_path / "rule.txt").write_text(rule, encoding="utf-8")
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8")
     done = subprocess.run(
         [sys.executable, "-c", SCRIPT, str(tmp_path / "rule.txt")],
@@ -82,7 +99,7 @@ def test_the_window_stays_open_while_a_camera_is_written_and_never_for_ever(tmp_
         encoding="utf-8",
         timeout=60,
     )
-    assert done.returncode == 0 and "ok" in done.stdout, done.stdout + done.stderr
+    assert done.returncode == 0 and "ok" in done.stdout and "Error" not in done.stderr, done.stdout + done.stderr
 
 
 def test_an_update_waits_for_the_camera():
