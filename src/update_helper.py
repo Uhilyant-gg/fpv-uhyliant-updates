@@ -1,4 +1,4 @@
-import argparse, json, os, shutil, subprocess, sys, time
+import argparse, errno, json, os, shutil, subprocess, sys, time, zipfile
 from pathlib import Path
 from app.tool_refresh import LAUNCHER, refresh_tool
 from app.update_package import extract_verified_zip, verify_package
@@ -38,9 +38,51 @@ def note(msg):
         pass
 
 
-def fail(msg):
+class Refused(RuntimeError):
+    """The update stops; `why` = the reason in the pilot's words."""
+
+    def __init__(self, msg, why=''):
+        super().__init__(msg)
+        self.why = why
+
+
+DAMAGED = 'файл оновлення пошкоджений. Завантажте його ще раз.'
+NO_ROOM = 'на диску мало місця. Звільніть щонайменше {mb} МБ і спробуйте ще раз.'
+NOT_STARTED = 'нова версія не запустилася під час перевірки. Перезапустіть комп’ютер і спробуйте ще раз.'
+ANTIVIRUS = (
+    'Антивірус не дав запустити нову версію, це хибна тривога. Дозвольте її: «Безпека Windows» → «Захист від вірусів і '
+    'загроз» → «Журнал захисту», і спробуйте ще раз.'
+)
+SPARE_BYTES = 200 * 1024 * 1024  # besides the new version itself
+FIRST_START_S = 120  # the antivirus reads the whole new program at its first start: 30 s were not enough on a slow disk
+
+
+def fail(msg, why=''):
     note('ERROR ' + msg)
-    raise RuntimeError(msg)
+    raise Refused(msg, why)
+
+
+def unpacked_bytes(pkg):
+    with zipfile.ZipFile(pkg) as z:
+        return sum(i.file_size for i in z.infolist())
+
+
+def no_room(need):
+    return NO_ROOM.format(mb=max(1, need // (1024 * 1024)))
+
+
+def reason(e, need=0):
+    """Why the update did not happen, for the pilot."""
+    if isinstance(e, Refused) and e.why:
+        return e.why
+    if isinstance(e, OSError):
+        if e.errno == errno.ENOSPC or getattr(e, 'winerror', None) == 112:
+            return no_room(need)
+        if getattr(e, 'winerror', None) in (225, 1260):
+            return ANTIVIRUS
+    if isinstance(e, subprocess.SubprocessError):
+        return NOT_STARTED
+    return 'не вдалося підготувати нову версію. Спробуйте ще раз.'
 
 
 def version_key(v):
@@ -112,6 +154,7 @@ def start_station():
     return 'station'
 
 
+need = 0
 try:
     note('begin version=' + x.version)
     if not wait_exit(x.wait_pid, timeout=30.0):
@@ -124,30 +167,36 @@ try:
     installed = version_key(installed_version(cur / 'FPV-Uhyliant.exe'))
     wanted = version_key(x.version)
     if wanted is None or (installed is not None and wanted <= installed):
-        fail(f'version {x.version} is not newer than the installed one')
+        fail(f'version {x.version} is not newer than the installed one', 'така сама або новіша версія вже стоїть.')
     pkg = Path(x.package).resolve()
     if not verify_package(pkg, x.sha256):
-        fail('package digest mismatch at helper handoff')
+        fail('package digest mismatch at helper handoff', DAMAGED)
     shutil.rmtree(stage, ignore_errors=True)
+    try:
+        need, free = unpacked_bytes(pkg) + SPARE_BYTES, shutil.disk_usage(r).free
+    except (OSError, zipfile.BadZipFile):
+        free = need  # not known: the unpacking itself tells
+    if free < need:
+        fail(f'not enough disk space: free {free}, needed {need}', no_room(need))
     stage.mkdir(parents=True, exist_ok=True)
     try:
         extract_verified_zip(pkg, stage, x.sha256)
     except ValueError as e:
-        fail(str(e))
+        fail(str(e), DAMAGED)
     payload = (
         stage
         if (stage / 'FPV-Uhyliant.exe').exists()
         else next((p for p in stage.iterdir() if p.is_dir() and (p / 'FPV-Uhyliant.exe').exists()), None)
     )
     if payload is None:
-        fail('FPV-Uhyliant.exe missing from payload')
+        fail('FPV-Uhyliant.exe missing from payload', DAMAGED)
     test = subprocess.run(
         [str(payload / 'FPV-Uhyliant.exe'), '--self-test'],
         check=True,
         cwd=payload,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=FIRST_START_S,
     )
     try:
         reported = json.loads(test.stdout.strip()).get('version')
@@ -190,12 +239,17 @@ except Exception as e:
     # Never an error window with a traceback: the reason goes to updater.log and the pilot gets
     # the program back (the version that was there, if the switch did not happen).
     note('failed ' + repr(e))
+    shutil.rmtree(stage, ignore_errors=True)  # hundreds of MB that nobody would take away
     try:
         if not alive(x.wait_pid):
             started = start_station()
-            if started and isinstance(e, InUse):
+            if started:
                 # Said once, here: the package stays ready, so the station does not download it again (S15).
-                message(IN_USE_TEXT)
+                message(
+                    IN_USE_TEXT
+                    if isinstance(e, InUse)
+                    else f'Оновлення {x.version} не встановлено, працює попередня версія.\n\nПричина: {reason(e, need)}'
+                )
     except Exception as e2:  # noqa: BLE001 - nothing more can be done here; the log says why
         note('restart failed ' + repr(e2))
     sys.exit(1)

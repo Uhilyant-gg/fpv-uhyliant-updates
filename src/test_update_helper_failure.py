@@ -1,0 +1,105 @@
+"""O19: an update that did not happen says why in one window, gives the disk back and starts the station that was there.
+The real update_helper.py on made-up folders; no program is really started."""
+
+import ctypes
+import errno
+import hashlib
+import os
+import runpy
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+
+SRC = Path(__file__).resolve().parent
+NEW = '2.1.54'
+pytestmark = pytest.mark.skipif(os.name != 'nt', reason='the update helper is a Windows program')
+
+
+def _update(tmp_path, answer=None, extract=None, free=10**12):
+    """One run of the helper: {code, started, shown, staging, current, timeout of the self-test}."""
+    inst = tmp_path / 'inst'
+    cur = inst / 'app' / 'current'
+    cur.mkdir(parents=True)
+    (inst / 'updates').mkdir()
+    (cur / 'FPV-Uhyliant.exe').write_text('old')
+    (inst / 'FPV-Uhyliant-Launcher.exe').write_text('x')
+    pkg = inst / 'updates' / f'FPV-Uhyliant-{NEW}-windows-x64.zip'
+    with zipfile.ZipFile(pkg, 'w') as z:
+        z.writestr('FPV-Uhyliant.exe', 'new')
+        z.writestr('big.bin', b'0' * 200_000)
+    out = {'started': [], 'shown': []}
+
+    def run(args, **k):
+        if 'current' in Path(args[0]).parts:
+            return subprocess.CompletedProcess(args, 0, '{"version": "2.1.53"}', '')
+        out['timeout'] = k['timeout']
+        if answer is not None:
+            raise answer
+        return subprocess.CompletedProcess(args, 0, '{"version": "%s"}' % NEW, '')
+
+    import app.update_package as package
+
+    sha = hashlib.sha256(pkg.read_bytes()).hexdigest()
+    argv = ['helper', '--root', str(inst), '--package', str(pkg), '--version', NEW, '--sha256', sha]
+    with (
+        mock.patch.object(sys, 'argv', [*argv, '--wait-pid', '999999']),
+        mock.patch.dict(os.environ, LOCALAPPDATA=str(tmp_path / 'data')),
+        mock.patch('subprocess.run', run),
+        mock.patch('subprocess.Popen', lambda a, **k: out['started'].append(a)),
+        mock.patch('shutil.disk_usage', lambda p: SimpleNamespace(free=free)),
+        mock.patch.object(ctypes.windll.user32, 'MessageBoxW', lambda *a: out['shown'].append(a[1])),
+        mock.patch('process_wait.wait_exit', lambda *a, **k: True),
+        mock.patch('process_wait.alive', lambda pid: False),
+        mock.patch.object(package, 'extract_verified_zip', extract or package.extract_verified_zip),
+    ):
+        try:
+            runpy.run_path(str(SRC / 'update_helper.py'), run_name='__main__')
+            out['code'] = 0
+        except SystemExit as e:
+            out['code'] = e.code
+    staging = inst / 'app' / 'staging'
+    out['staging'] = [p.name for p in staging.rglob('*')] if staging.exists() else []
+    out['current'] = (cur / 'FPV-Uhyliant.exe').read_text()
+    return out
+
+
+def _full_disk(pkg, stage, sha):
+    (stage / 'half.bin').write_bytes(b'0' * 1000)
+    raise OSError(errno.ENOSPC, 'No space left on device')
+
+
+def _blocked():
+    error = OSError(errno.EACCES, 'virus')
+    error.winerror = 225
+    return error
+
+
+@pytest.mark.parametrize(
+    'case, why',
+    [
+        ({'answer': subprocess.TimeoutExpired('x', 1)}, 'не запустилася'),
+        ({'answer': subprocess.CalledProcessError(3, 'x')}, 'не запустилася'),
+        ({'answer': _blocked()}, 'Антивірус'),
+        ({'extract': _full_disk}, 'мало місця'),
+        ({'free': 1000}, 'мало місця'),
+        ({'extract': mock.Mock(side_effect=ValueError('bad member'))}, 'пошкоджений'),
+    ],
+)
+def test_a_failed_update_says_why_once_and_leaves_nothing(tmp_path, case, why):
+    out = _update(tmp_path, **case)
+    assert out['code'] == 1 and out['current'] == 'old' and len(out['started']) == 1
+    assert out['staging'] == []
+    assert len(out['shown']) == 1
+    assert NEW in out['shown'][0] and why in out['shown'][0] and 'попередня версія' in out['shown'][0]
+
+
+def test_a_slow_pc_gets_two_minutes_for_the_first_start(tmp_path):
+    """The first start of a new program is read by the antivirus whole: 30 s were not enough on a slow disk."""
+    out = _update(tmp_path)
+    assert out['code'] == 0 and out['current'] == 'new' and out['shown'] == []
+    assert out['timeout'] >= 120
