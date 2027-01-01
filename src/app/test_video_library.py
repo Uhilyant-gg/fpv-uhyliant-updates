@@ -2,7 +2,11 @@
 
 import json
 import os
+import threading
+import time
 from datetime import date, datetime
+
+import pytest
 
 import video_library as vl
 
@@ -108,3 +112,116 @@ def test_a_recording_that_went_to_a_spare_folder_is_listed_with_its_flight(tmp_p
     assert {i["path"] for i in items} == {str(moved), str(second)} and used == 1001
     assert next(i for i in items if i["path"] == str(moved))["flight"] == str(own)
     assert len(vl.scan(str(spare), str(box), date(2026, 12, 16), moved=lists)[0]) == 4, "each once"
+
+
+def test_a_flight_that_was_never_ended_lasts_to_its_last_second(tmp_path):
+    """It lasted three hours, so it took the videos of the flights after it."""
+    box = tmp_path / "box"
+    for name, lines in (
+        ("2026-12-16_10-00-00 A", '{"t": 1}\n{"t": 600.5}\n{"t": 60'),  # the last line was cut by the crash
+        ("2026-12-16_11-00-00 B", ""),
+        ("2026-12-16_12-00-00 C", None),
+    ):
+        (box / name).mkdir(parents=True)
+        (box / name / "flight.json").write_text("{}", encoding="utf-8")
+        if lines is not None:
+            (box / name / "seconds.jsonl").write_text(lines, encoding="utf-8")
+    spans = vl.flight_spans(box)
+    assert [(s["path"][-1], s["end"]) for s in spans] == [("A", datetime(2026, 12, 16, 10, 10, 0, 500000))]
+    at = [datetime(2026, 12, 16, 10, 5), datetime(2026, 12, 16, 10, 50), datetime(2026, 12, 16, 12, 1)]
+    assert [vl.match_flight(spans, t, t) is not None for t in at] == [True, False, False]
+
+
+def clip(path, codec="mpeg4"):
+    import av
+    import numpy as np
+
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream(codec, rate=10)
+        stream.width, stream.height = 640, 360
+        stream.pix_fmt = "yuvj420p" if codec == "mjpeg" else "yuv420p"
+        for _ in range(20):
+            frame = av.VideoFrame.from_ndarray(np.full((360, 640, 3), (200, 40, 40), np.uint8), format="rgb24")
+            out.mux(stream.encode(frame))
+        out.mux(stream.encode(None))
+    return str(path)
+
+
+@pytest.fixture
+def previews(tmp_path):
+    from PySide6.QtCore import QCoreApplication, QTimer
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    asks = vl.FolderAsks(timer=QTimer())
+    previewer = vl.Previewer(tmp_path / "cache", asks)
+    got = []
+    previewer.done.connect(lambda *answer: got.append(answer))
+
+    def until(true, seconds=10.0):
+        end = time.monotonic() + seconds
+        while not true() and time.monotonic() < end:
+            app.processEvents()
+            time.sleep(0.002)
+        return true()
+
+    return previewer, asks, got, until
+
+
+def test_the_first_picture_and_the_length_are_read_from_the_file(tmp_path, previews):
+    from PySide6.QtGui import QImage
+
+    previewer, _, got, until = previews
+    broken = tmp_path / "broken.mp4"
+    broken.write_bytes(b"not a video" * 100)
+    files = [clip(tmp_path / "a.mp4"), str(broken), str(tmp_path / "gone.mp4"), clip(tmp_path / "b.mkv", "mjpeg")]
+    previewer.ask([(f"k{number}", path) for number, path in enumerate(files)])
+    assert until(lambda: len(got) == 4), got
+    assert [(key, bool(picture), round(seconds)) for key, picture, seconds in got] == [
+        ("k0", True, 2),
+        ("k1", False, 0),
+        ("k2", False, 0),
+        ("k3", True, 2),
+    ]
+    image = QImage(got[0][1])
+    assert (image.width(), image.height()) == (vl.THUMB_WIDTH, 108)
+    colour = image.pixelColor(90, 50)
+    assert colour.red() > 150 and colour.blue() < 90, "the colours are in their places"
+    assert json.loads((tmp_path / "cache" / "k0.json").read_text("utf-8"))["seconds"] == pytest.approx(2, abs=0.2)
+    assert not (tmp_path / "cache" / "k1.json").exists(), "one not read is looked at again another time"
+
+
+def test_a_preview_on_a_disk_that_hangs_never_holds_the_screen(tmp_path, previews, monkeypatch):
+    """Letting go of the file (a deletion, the next list) was done on the screen's thread by Qt's player."""
+    previewer, asks, got, until = previews
+    goes_on, asked = threading.Event(), []
+
+    def hangs(path, picture, stop):
+        asked.append((path, threading.current_thread() is threading.main_thread()))
+        if "usb" in path:
+            goes_on.wait(20)
+        return False, 1.0
+
+    monkeypatch.setattr(vl, "first_picture", hangs)
+    monkeypatch.setattr(vl, "PREVIEW_S", 0.1)
+    video, other = str(tmp_path / "usb" / "a.mp4"), str(tmp_path / "well" / "b.mp4")
+    try:
+        previewer.ask([("a", video), ("a2", video), ("b", other)])
+        assert until(lambda: asked)
+        began = time.monotonic()
+        previewer.release(video)
+        assert time.monotonic() - began < 0.5
+        assert until(lambda: got == [("b", "", 1.0)]), "the disk that is well does not wait for it"
+        assert asked == [(video, False), (other, False)]
+    finally:
+        goes_on.set()
+    assert until(lambda: not asks.silent(tmp_path / "usb") and len(asked) == 2)
+
+
+def test_a_deletion_waits_until_the_preview_lets_go_of_the_file(tmp_path, previews):
+    previewer, asks, got, until = previews
+    path, gone = clip(tmp_path / "a.mp4"), []
+    previewer.ask([("a", path)])
+    previewer.release(path)
+    asks.ask(tmp_path, lambda: os.remove(path) or "deleted", gone.append, 10, slow=True)
+    assert until(lambda: gone) and gone == ["deleted"] and not os.path.exists(path)
+    assert got == []
