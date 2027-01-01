@@ -725,17 +725,18 @@ def test_having_left_its_motion_is_also_what_moves_where_the_object_is_by_now():
 # beyond what one picture is laid onto another by, the old one was compared all the same — the click's place
 # «changed», the look of a thing that left it, and the mark was carried off a thing that stood (640, real ground: 22 %
 # held, then «lost»; 100 % with no judge). A picture that does not lie on the new one is taken anew.
-def _place_changes(camera, leave=0.0, frames=60, side=40, size=6.0):
+def _place_changes(camera, leave=0.0, frames=60, side=40, size=6.0, jolt=0.0):
     """What Moves reads at the click's place, every frame (None: nothing to read): a thing of `size` px stands in the
     middle of the picture (or drives off, `leave` px a frame) while the camera does `camera(i)`: (its roll, rad; how
-    many times nearer than at the click)."""
+    many times nearer than at the click). `jolt`: from the tenth frame on the picture lies this many samples aside,
+    and nobody tells."""
     ground, moves, read = _ground(seed=5), ot.Moves(), []
     u = np.arange(side, dtype=np.float32) - (side - 1) / 2
     for i in range(frames):
         angle, zoom = camera(i)
         c, s = np.cos(angle), np.sin(angle)
         ux, vy = u[None, :] / zoom, u[:, None] / zoom
-        gx, gy = 520 + c * ux - s * vy, 520 + s * ux + c * vy
+        gx, gy = 520 + c * ux - s * vy + (jolt if i >= 10 else 0.0), 520 + s * ux + c * vy
         x = 520 + leave * i
         picture = _between(ground, gx, gy)
         picture = np.where((np.abs(gx - x) <= size / 2) & (np.abs(gy - 520) <= size / 2), 240.0, picture)
@@ -760,3 +761,17 @@ def test_the_camera_coming_nearer_going_away_or_rolling_is_not_the_thing_leaving
     stood = [value for value in _place_changes(camera) if value is not None]
     assert len(stood) > 40, "the place is still read most of the time"
     assert max(stood) < 0.25 * left, (max(stood), left)
+
+
+def test_a_jolt_nobody_told_of_is_neither_the_thing_leaving_nor_the_camera_turning():
+    # The picture jumps 6 samples between two frames and the ground's motion says nothing of it (farther than the old
+    # picture is looked for). Laid on by the known shift alone, the click's place «changed» as much as a thing's
+    # leaving; taken for the camera's turn, the first picture was begun anew again and again and the place was read no
+    # more (movers.py, «overtakes, the camera pans»: the mark went away with the other thing, 73 px; held with no
+    # judge). Nothing is read while the way is not known, and the picture is kept: read again a few frames later.
+    left = _place_changes(lambda i: (0.0, 1.0), leave=0.3)[-1]
+    read = _place_changes(lambda i: (0.0, 1.0), jolt=6.0, frames=20)
+    assert read[10] is None, read[10]
+    assert max(value for value in read if value is not None) < 0.25 * left, read
+    assert read[13] is not None and read[15] is not None, read
+
