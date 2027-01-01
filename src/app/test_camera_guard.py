@@ -115,6 +115,36 @@ def test_a_changed_arm_state_is_noted_at_once():
     assert len(shell.ran) == 1 and "armed=1" in shell.ran[0]
 
 
+def test_who_only_watches_leaves_the_notes_to_the_pilot_and_goes_on_at_once_after_it():
+    opened, shell, watches = [], Shell(), [True]
+
+    def shell_for(host):
+        opened.append(host)
+        return shell
+
+    guard = g.CameraGuard(Devices(), Connections(), shell_for, armed=lambda: False, run_async=False)
+    guard.pilot_notes = lambda device: watches[0]
+    guard.tick()
+    guard.armedChanged()
+    assert not opened, "no login while another station flies"
+    watches[0] = False
+    guard.armedChanged()
+    assert len(opened) == 1 and "armed=0" in shell.ran[-1], "this station's turn: noted by the watch, not in 20 s"
+    watches[0] = True
+    guard.tick()
+    watches[0] = False
+    guard.armedChanged()
+    assert len(opened) == 1, "the same session goes on"
+
+    def broken(_device):
+        raise RuntimeError
+
+    guard.pilot_notes = broken
+    ran = len(shell.ran)
+    guard.tick()
+    assert len(shell.ran) == ran + 1, "not known: noted as ever"
+
+
 def test_no_check_by_hand():
     """«Перевірити камеру» is gone (owner 2026-12-10): the station checks by itself and shows only problems."""
     assert not hasattr(g, "check_report") and not hasattr(g.CameraGuard, "checkFor")

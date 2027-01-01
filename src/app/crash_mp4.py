@@ -42,11 +42,12 @@ HEAD = 80
 
 class DiskFile:
     """What FFmpeg writes a record into. The file is made with the first bytes; ``problem`` is '' or why the disk would
-    not take them ('disk-full', 'disk')."""
+    not take them ('disk-full', 'disk'). A file that is there already is never written over, whatever was known of the name
+    before: the next free name is taken and ``path`` says it."""
 
     def __init__(self, path, opener=None, sync=os.fsync, clock=time.monotonic, waiting_max=WAITING_MAX):
         self.path = Path(path)
-        self._opener = opener or (lambda p: open(p, "wb", buffering=0))
+        self._opener = opener or (lambda p: open(p, "xb", buffering=0))
         self._sync, self._clock, self._max = sync, clock, waiting_max
         self._ready = threading.Condition()
         self._jobs = deque()
@@ -107,10 +108,19 @@ class DiskFile:
         return self._settled.wait(wait_s) if wait_s is not None else self._settled.is_set()
 
     # --- the disk's thread ---
+    def _create(self):
+        first = self.path
+        for number in range(2, 1000):
+            try:
+                return self._opener(self.path)
+            except FileExistsError:
+                self.path = first.with_name(f"{first.stem}_{number}{first.suffix}")
+        raise OSError(errno.EEXIST, "no free name")
+
     def _work(self):
         file = None
         try:
-            file = self._opener(self.path)
+            file = self._create()
             last, dirty = self._clock(), False
             while True:
                 with self._ready:

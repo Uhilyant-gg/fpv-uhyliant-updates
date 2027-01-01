@@ -118,6 +118,49 @@ class RuntimeTests(unittest.TestCase):
         finally:
             camera_journal.agent_alive = orig
 
+    def test_a_camera_another_station_flies_is_not_asked(self):
+        """Bench, 2027-01-01: a viewer's login and its eight commands cost the pilot's second video its frames."""
+        there = {self.did}
+        self.runtime.flown_elsewhere = lambda device: device in there
+        self.runtime._timer.start()
+        self.runtime.poll()
+        self.runtime.ask_lost()
+        self.runtime._again.timeout.emit()
+        self.assertEqual(self.session.sent, [])
+        self.assertFalse(self.runtime.video_service_down() or self.runtime.warning())
+        there.clear()  # this station flies it now: the timer's next tick asks
+        self.runtime._timer.timeout.emit()
+        self.assertTrue(self.session.sent and self.runtime.features)
+
+    def test_a_camera_is_not_asked_before_it_is_known_who_flies_it(self):
+        unknown = {self.did}
+        self.runtime.flyer_unknown = lambda device: device in unknown
+        self.runtime.start()
+        self.assertEqual(self.session.sent, [])
+        self.assertTrue(self.runtime._who.isActive())
+        unknown.clear()
+        self.runtime._who.timeout.emit()
+        self.assertTrue(self.session.sent and self.runtime.features)
+
+    def test_a_station_that_watches_still_shows_the_heat_the_agent_tells(self):
+        report = {"tempC": 71, "cpuBusy": 40}
+        self.runtime.take_agent_report(report)
+        self.assertFalse(self.runtime.features, "a pilot's features come whole")
+        self.runtime.flown_elsewhere = lambda device: True
+        self.runtime.take_agent_report(report)
+        self.assertEqual(self.runtime.features["health"]["tempC"], 71)
+        self.assertEqual(self.runtime.usbText, "ще не перевірено")
+        self.assertEqual(self.session.sent, [])
+
+    def test_a_no_of_the_video_service_goes_away_with_the_controls(self):
+        self.session.replies["videoService"] = (1, "")
+        self.runtime.poll()
+        self.assertTrue(self.runtime.video_service_down())
+        self.runtime.flown_elsewhere = lambda device: True
+        self.runtime.poll()
+        self.assertFalse(self.runtime.video_service_down(), "nobody corrects it here any more")
+        self.assertIn("usb", self.runtime.features, "the rest is as it was read")
+
     def test_a_no_of_the_video_service_is_asked_again_soon(self):
         """Bench 2.1.53, F1: «відеосервіс камери впав» stood in red for a minute while the video ran."""
         import camera_journal

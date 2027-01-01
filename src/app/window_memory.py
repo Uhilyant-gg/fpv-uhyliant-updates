@@ -6,6 +6,7 @@ crash or a power cut keeps it too. A display that is gone (another monitor, anot
 and a window that no longer fits is made to fit (80 % of the display, centred, when it is too big).
 """
 
+import logging
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QRect, QSettings, QTimer
@@ -60,7 +61,17 @@ def fit(rect, area):
 
 
 def restore(window, path):
-    """Show the station's window as it was left; returns the mode it opened in."""
+    """Show the station's window as it was left; returns the mode it opened in. The window is made hidden (Main.qml), so
+    whatever goes wrong here it is still shown, maximised."""
+    try:
+        return _restore(window, path)
+    except Exception:  # noqa: BLE001 - never a station running with no window
+        logging.exception('window place not restored')
+        window.showMaximized()
+        return MAXIMIZED
+
+
+def _restore(window, path):
     saved = read(path)
     screens = QGuiApplication.screens()
     screen = (next((s for s in screens if s.name() == saved['screen']), None) if saved['screen'] else None) or (

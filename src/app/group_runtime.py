@@ -33,6 +33,8 @@ WG_PING_EVERY_MS = 15000  # a WireGuard group: is the hub (the group server) ans
 # it at all: not known either, but not for ever.
 FLIGHTS_HEARD_S = FLIGHT_HOLD
 SERVER_LATE_S = 300
+# Every station tells who flies at each sync (5 s): after a start «nobody has said yet» holds this long, no longer.
+WHO_FLIES_WAIT_S = 12
 WG_SWITCH_AFTER = 3  # failed checks before the station tries the hub's next address
 STATE_TEXT = {
     '': '',
@@ -45,6 +47,7 @@ STATE_TEXT = {
     'failed': 'Не вдалося',
 }
 RETRY_S = (15, 30, 60, 120, 240, 300)  # the waits between the station's own tries of a join nobody answered
+FLIGHTS_LATE_S = 15  # a list of who flies may come this much later than the server's lock lasts (a bad link)
 KEYS_AGAIN_MS = 5000  # the group's keys could not be read from Credential Manager: read again after this
 AGAIN = ('offline', 'busy')  # a join that ended so is asked again by itself
 RETRY_NOTE = 'Станція спробує ще раз сама.'
@@ -119,6 +122,7 @@ class GroupRuntime(QObject):
         self._sync = None
         self._files = []
         self._flights = {}
+        self._flights_at = -1e9  # (monotonic) when the group's server told that
         self._flying = ''
         self._sync_busy = False
         self._name_sent = None  # the station name the group last took (None: not sent in this run)
@@ -963,6 +967,22 @@ class GroupRuntime(QObject):
             return self._state.flown_by(camera_id, but=self._state.node_id)
         return str(self._flights.get(camera_id) or '') if self._in_group() else ''
 
+    def flying_now(self, camera_id) -> str:
+        """flown_by for the camera's side readers: a list older than the server's own lock on a flight says nothing (the
+        server went away meanwhile), or a station flying that camera alone would go without its dish and logs."""
+        if self._account.mode != 'owner' and time.monotonic() - self._flights_at > FLIGHT_HOLD + FLIGHTS_LATE_S:
+            return ''
+        return self.flown_by(camera_id)
+
+    def flyer_unknown(self) -> bool:
+        """This station has just started and its group has not said yet who flies («not known» is not «nobody»): its
+        home screen leaves the cameras alone meanwhile (camera_agent.leave_alone), at most WHO_FLIES_WAIT_S."""
+        if not self._in_group() or self._clock() - self._listening_from >= WHO_FLIES_WAIT_S:
+            return False
+        if self._account.mode == 'owner':
+            return self._state.has_stations()
+        return self._flights_at < 0
+
     @Slot(str, result=str)
     def deleteScope(self, camera_id):
         """What «Видалити» does in this group: 'all' (for everyone), 'mine' (another pilot's camera: only here), ''."""
@@ -1259,6 +1279,7 @@ class GroupRuntime(QObject):
                 c['id']: (str(c.get('addedNode') or ''), str(c.get('addedBy') or '')) for c in cameras if c.get('id')
             }
             me = self._my_node
+            self._flights_at = time.monotonic()
             self._flights = {c['id']: c['flyingBy'] for c in cameras if c.get('flyingBy') and c.get('flyingNode') != me}
             self._sync.apply(cameras, me=me)
             self._sync.drop(result.get('removed') or [], me=me)

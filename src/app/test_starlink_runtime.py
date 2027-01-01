@@ -602,3 +602,117 @@ def test_set_config_location_request():
     body = sd.decode(sd.set_config_request(location_local=True))
     config = sd.decode(sd._message(body, sd.SET_CONFIG)[1][0])  # dish_set_config → its DishConfig
     assert config == {2: [1], 1002: [1]}
+
+
+def test_a_viewer_never_logs_in_for_the_dish_of_a_drone_another_station_flies():
+    """Bench, 2027-01-01: each login takes the camera's one core for a second or two; three at once as a viewer opened
+    the flight took the pilot's second video from 25 to 5 fps."""
+    rt = make()
+    there, looks = {"c1"}, []
+    rt.flown_elsewhere = lambda device_id: looks.append(device_id) or device_id in there
+    rt.setActive(True)
+    for _ in range(3):
+        rt.poll()
+    rt.refreshSkyMap()
+    rt.explainOutage(3)
+    assert Shell.opened == 0 and set(looks) == {"c1"}
+    assert rt.elsewhere and not rt.available and rt.reason == sd_runtime.DISH_ELSEWHERE
+    there.clear()  # the controls came here
+    rt.poll()
+    assert Shell.opened == 1 and rt.available and not rt.elsewhere
+    there.add("c1")  # and went away again: nothing old is shown as the dish's state now
+    asks = Shell.asks
+    rt.poll()
+    assert rt.elsewhere and not rt.available and Shell.asks == asks
+
+
+def test_a_station_that_gets_the_drone_asks_its_dish_at_once_even_after_no_dish():
+    rt = make()
+    now, there = [100.0], set()
+    rt._clock = lambda: now[0]
+    rt.flown_elsewhere = lambda device_id: device_id in there
+    Shell.fail = True
+    rt.poll()
+    there.add("c1")
+    rt.poll()
+    there.clear()
+    Shell.fail = False
+    now[0] += 3
+    rt.poll()
+    assert rt.available
+
+
+def test_a_question_about_who_flies_that_fails_reads_the_dish_as_ever():
+    rt = make()
+
+    def broken(_device):
+        raise RuntimeError
+
+    rt.flown_elsewhere = broken
+    rt.poll()
+    assert rt.available
+
+
+def test_the_dish_next_to_a_viewers_pc_is_read_as_ever():
+    rt = StarlinkRuntime(Devices(), Connections(), Shell, run_async=False, ground_open=Shell("pc").open_tcp)
+    Shell.opened = 0
+    rt.flown_elsewhere = lambda device_id: True
+    rt.poll()
+    assert rt._ground_available and Shell.opened == 0
+
+
+def test_what_was_said_about_the_camera_watched_before_is_not_said_about_the_next():
+    rt = make()
+    rt.flown_elsewhere = lambda device_id: device_id == "c1"
+    rt.setActive(True)
+    assert rt.elsewhere and rt.reason == sd_runtime.DISH_ELSEWHERE
+    rt.setActive(False)
+    rt._devices.activeId = "c2"
+    rt.flyer_unknown = lambda device_id: True  # who flies it is not read yet
+    rt.setActive(True)
+    assert not rt.elsewhere and rt.reason != sd_runtime.DISH_ELSEWHERE
+
+
+def test_while_who_flies_is_being_read_the_dish_waits_and_says_nothing():
+    rt = make()
+    unknown = {"c1"}
+    rt.flyer_unknown = lambda device_id: device_id in unknown
+    rt.setActive(True)
+    assert Shell.opened == 0 and not rt.elsewhere and rt.reason != sd_runtime.DISH_ELSEWHERE
+    unknown.clear()
+    rt.poll()
+    assert rt.available
+
+
+def handed_over(**status):
+    """This station flew, its dish said ``status``, then another station took the drone."""
+    rt = make()
+    there, told = set(), []
+    rt.flown_elsewhere = lambda device_id: device_id in there
+    rt.poll()
+    rt._position = {"lat": 1.0, "lon": 2.0}
+    rt._gate.observe(True, {**rt._data, **status})
+    rt._safety, rt._safety_device = rt._gate.observe(True, {**rt._data, **status}), "c1"
+    rt.safetyChanged.connect(told.append)
+    there.add("c1")
+    rt.poll()
+    return rt, there, told
+
+
+def test_after_a_handover_the_old_position_is_not_shown_as_the_drones():
+    rt, _there, _told = handed_over()
+    assert rt.elsewhere and rt.position == {}
+    rt._apply_location({"lat": 1.0, "lon": 2.0})
+    assert rt.position == {}, "an answer that was on its way"
+
+
+def test_a_dish_s_ban_does_not_stay_with_the_station_that_watches():
+    rt, there, told = handed_over(softwareUpdateState=3)
+    assert not rt.safety["blocked"] and not told, "nobody said that the update is over"
+    there.clear()
+    Shell.fail = True
+    rt.poll()
+    assert rt.safety["blocked"], "back here and the dish is silent: it may still be restarting"
+    Shell.fail = False
+    rt.poll()
+    assert rt.available and not rt.safety["blocked"], "it answers, and it is fine: no minute more"

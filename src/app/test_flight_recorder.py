@@ -211,6 +211,26 @@ def test_camera_logs_say_which_addresses_were_tried(tmp_path):
     assert "пробував: 10.47.1.0" in text and "невідома" not in text
 
 
+def test_a_viewer_who_leaves_takes_no_logs_from_the_pilots_camera(tmp_path):
+    """Bench, 2027-01-01: the logs read after a viewer's «Вийти» cost the pilot's second video its frames."""
+    tries, there = [], [False, True]
+
+    @contextmanager
+    def shell_for(host):
+        tries.append(host)
+        raise OSError("no route")
+        yield
+
+    def pull(folder, elsewhere):
+        return camera_logs.pull(
+            folder, lambda: "192.0.2.10", shell_for, tries=4, sleep=lambda s: None, elsewhere=elsewhere
+        )
+
+    assert not pull(tmp_path / "a", lambda: True) and tries == []
+    assert "інша станція" in (tmp_path / "a" / fr.CAMERA_LOGS / "README.txt").read_text(encoding="utf-8")
+    assert not pull(tmp_path / "b", lambda: there.pop(0)) and len(tries) == 1, "somebody took the drone between tries"
+
+
 def test_black_box_records_ten_times_a_second_and_offers_the_chart(tmp_path):
     clock = Clock()
     shown, opened = [], []

@@ -5,7 +5,7 @@ import threading
 import pytest
 
 from account import AccountRuntime
-from group_runtime import FLIGHTS_HEARD_S, SERVER_LATE_S
+from group_runtime import FLIGHTS_HEARD_S, SERVER_LATE_S, WHO_FLIES_WAIT_S
 from source_text import startup_text
 from test_group_runtime import wg_runtime
 from test_group_server import ask, node, wg_group
@@ -54,6 +54,29 @@ def test_the_owner_is_told_who_flies_and_nothing_changes(tmp_path, monkeypatch, 
         state.flight(orel, 'cam', False)
         getattr(group, what)(*args)
         assert group.leaveError == '' and state.member(orel) is None
+
+
+def test_after_a_start_nobody_has_said_is_not_nobody_flies(tmp_path, monkeypatch):
+    """Bench 2.1.54-rc14: the home screen logged in to the camera another station flew before the group told who flies."""
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    group, _hub = wg_runtime(tmp_path, monkeypatch, account)
+    state, *_ = wg_group(tmp_path / 'g', monkeypatch)
+    monkeypatch.setattr(group, '_state', state)
+    mode, now = ['owner'], [1000.0]
+    monkeypatch.setattr(type(account), 'mode', property(lambda self: mode[0]))
+    group._clock, group._listening_from = lambda: now[0], 1000.0
+    assert not group.flyer_unknown(), 'no group on this PC yet'
+    group._sync = object()
+    assert not group.flyer_unknown(), 'alone in the group: nobody else can fly'
+    orel_flies(state)
+    assert group.flyer_unknown()
+    now[0] += WHO_FLIES_WAIT_S
+    assert not group.flyer_unknown(), 'never longer: the other PCs may be off'
+    now[0], mode[0] = 1000.0, 'member'
+    monkeypatch.setattr(type(account), 'server_info', lambda self: {'status': 'approved'})
+    assert group.flyer_unknown()
+    group._flights_at = 5.0
+    assert not group.flyer_unknown(), 'the server has told'
 
 
 def test_the_hub_knows_who_of_the_group_flies_and_when_it_cannot_know_yet(tmp_path, monkeypatch):

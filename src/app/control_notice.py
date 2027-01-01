@@ -48,6 +48,7 @@ class ControlNotice(QObject):
         self._told = ""
         self._off = ""  # why the drone does not listen to the ready radio now (camera_agent.control_off), told once
         self._off_message: dict = {}
+        self._not_taken = False  # «Дрон не слухає пульт» is recorded and its end is not yet
         self._timer = QTimer(self)
         self._timer.setInterval(500)
         self._timer.timeout.connect(self.tick)
@@ -65,6 +66,7 @@ class ControlNotice(QObject):
     def tick(self):
         health, why = self._agent.control_health()
         self._tell_off()
+        self._tell_taken(health)
         if self._restarting():
             self._calm_until = self._clock() + RESTART_GRACE_S
         calm = self._calm_until is not None and self._clock() < self._calm_until
@@ -124,7 +126,17 @@ class ControlNotice(QObject):
         )
         self.changed.emit()
         if key:
+            self._not_taken = self._not_taken or key == "takes"
             self._note(off["level"], off["text"])
+
+    def _tell_taken(self, health):
+        """The end of «Дрон не слухає пульт», for the events and the black box: only when the flight controller is read
+        to follow the channels again."""
+        if health == "off":
+            self._not_taken = False
+        elif self._not_taken and self._off != "takes" and getattr(self._agent, "takes", None) is True:
+            self._not_taken = False
+            self._note("info", "Дрон знову слухає пульт")
 
     def _say(self, level, text, keep=False):
         self._message = {"level": level, "text": text}

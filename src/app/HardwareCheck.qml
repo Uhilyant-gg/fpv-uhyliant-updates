@@ -122,7 +122,7 @@ QtObject {
     ? (connectionsRuntime.cameraFacts[devicesModel.activeId] || {}) : {}
   var cf = typeof cameraFeatures !== "undefined" && cameraFeatures !== null ? cameraFeatures : null
   if (cf && cf.softwareText !== "") return cf.softwareUpdate ? line("warn", "є нова прошивка камери", "", "Оновіть камеру на землі (⚙ камери → «Обслуговування»); у польоті не оновлюйте.") : line("ok")
-  return f.firmware || f.variant || f.version ? line("ok") : line(setup ? "off" : "unknown", "версію прошивки камери ще не прочитано", "прошивка: ще читаю")
+  return f.firmware || f.variant || f.version ? line("ok") : line(setup || videoElsewhere ? "off" : "unknown", "версію прошивки камери ще не прочитано", "прошивка: ще читаю")
  }
  readonly property var agent: {
   var s = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.agentText : ""

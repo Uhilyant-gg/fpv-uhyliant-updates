@@ -51,6 +51,7 @@ HISTORY_EVERY_S = 10  # the dish's quality: its per-second history, 5 minutes of
 # No dish answered since the flight screen opened (a drone without Starlink, the usual case): asked again only this
 # often. The owner's camera (2026-12-09) was logged in to every 6 s the whole flight: each 3-s poll waited 5 s for
 # 192.168.100.1, then threw the SSH session away, so the next one logged in again.
+DISH_ELSEWHERE = "Антену на дроні читає станція, що керує"
 NO_DISH_EVERY_S = 30
 DIAGNOSTICS_EVERY_S = 60  # the dish's self-test changes rarely
 CLIENTS_EVERY_S = 30  # the Starlink router's clients, while the Starlink window is open
@@ -147,6 +148,12 @@ class StarlinkRuntime(QObject):
         self._position_at = -1e9  # when the dish last gave its position
         self._location_at = -1e9
         self._location_busy = False
+        # (camera id) -> True while another station flies it: its dish is read there. Every login costs the camera's one
+        # core a second or two, and the pilot's second video falls from 25 to 5 fps (bench, 2027-01-01).
+        self.flown_elsewhere = lambda device_id: False
+        self.flyer_unknown = lambda device_id: False  # True: who flies it is being read, the next poll looks again
+        self._elsewhere, self._elsewhere_for = False, ""
+        self._ban_kept = False  # the ban from before the drone was away: until its dish answers here again
         # () -> True while the drone has no GPS fix: the dish's position is the drone's (startup: gps_source).
         self.fast_location = lambda: False
         self._location_access = ""  # «» / «enabling» / «enabled» / «refused»: the station allowing the dish's location
@@ -206,6 +213,11 @@ class StarlinkRuntime(QObject):
     def reason(self):
         """Why there is no dish data, in plain words."""
         return self._reason
+
+    @Property(bool, notify=changed)
+    def elsewhere(self):
+        """Another station flies the drone and reads its dish: no data here is no fault of the dish."""
+        return self._elsewhere
 
     @Property("QVariantMap", notify=changed)
     def position(self):
@@ -549,6 +561,9 @@ class StarlinkRuntime(QObject):
     def setActive(self, active):
         self._active = bool(active)
         if self._active:
+            if self._elsewhere and self._elsewhere_for != self._device_id():
+                self._elsewhere, self._reason = False, ""  # said about the camera watched before
+                self._back_here()
             self._flight_bytes, self._traffic_at = 0.0, None
             self._dish_seen, self._no_dish_at = False, -1e9
             self._ground_seen, self._no_ground_at = False, -1e9
@@ -590,8 +605,37 @@ class StarlinkRuntime(QObject):
                 break
 
     def _host(self):
-        device_id = getattr(self._devices, "activeId", "") or ""
-        return self._connections.control_host(device_id) if device_id else ""
+        device_id = self._device_id()
+        return self._connections.control_host(device_id) if device_id and not self._flown_there(device_id) else ""
+
+    def _flown_there(self, device_id) -> bool:
+        return self._told(self.flown_elsewhere, device_id)
+
+    @staticmethod
+    def _told(question, device_id) -> bool:
+        try:
+            return bool(device_id and question(device_id))
+        except Exception:  # noqa: BLE001 - not known: read as ever
+            return False
+
+    def _gone_there(self):
+        """Another station flies the drone now: what its dish said here is old from this moment. Its position would stay
+        on the map as the flying drone's, a ban on take-off would stay after the update is over."""
+        self._drone_told = True
+        self._available, self._reason = False, DISH_ELSEWHERE
+        self._position, self._position_at, self._location_at = {}, -1e9, -1e9
+        self._safety = StarlinkUpdateGate(self._clock).observe(False, None)
+        self.changed.emit()
+
+    def _back_here(self):
+        """This station flies the drone again: its dish is asked at once. A ban from before holds while the dish is silent
+        (it may still be restarting), its first answer is judged afresh."""
+        self._no_dish_at = -1e9
+        if self._safety_device != self._device_id():
+            self._gate = StarlinkUpdateGate(self._clock)
+        self._ban_kept = True
+        before, self._safety = self._safety, self._gate.observe(False, None)
+        self._note_safety(before, self._safety)
 
     def _run(self, work):
         generation = self._generation
@@ -771,6 +815,16 @@ class StarlinkRuntime(QObject):
     def _poll_drone(self):
         if self._busy:
             return
+        if self._told(self.flyer_unknown, self._device_id()):
+            return
+        was, self._elsewhere = self._elsewhere, self._flown_there(self._device_id())
+        if self._elsewhere:
+            self._elsewhere_for = self._device_id()
+            if not was or self._available:
+                self._gone_there()
+            return
+        if was:
+            self._back_here()
         if not self._dish_seen and self._clock() - self._no_dish_at < NO_DISH_EVERY_S:
             return  # no dish on this drone so far: not every 3 s
         host = self._host()
@@ -927,6 +981,8 @@ class StarlinkRuntime(QObject):
 
     def _apply_location(self, found):
         self._location_busy = False
+        if self._elsewhere:
+            return  # asked before another station took the drone
         if found is KEEP:
             # One failed ask keeps the last position ≤ POSITION_HOLD_S (it flickered the GPS line green ↔ amber);
             # a dish that says it gives none clears it at once.
@@ -951,6 +1007,8 @@ class StarlinkRuntime(QObject):
                 self._no_dish_at = self._clock()
         else:
             self._dish_seen = True
+            if self._ban_kept:
+                self._ban_kept, self._gate = False, StarlinkUpdateGate(self._clock)
             self._available, self._reason, self._data = True, "", result
             self._learn_mount()
             self._count_traffic()

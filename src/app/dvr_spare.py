@@ -288,6 +288,8 @@ class SpareRecorderPipeline(ThreadedRecorder):
             self._moved = time.monotonic()
             if said.get("ready"):
                 self._ready = True
+            if "path" in said:
+                self.path = Path(said["path"])
             if "encoder" in said:
                 self.encoder = said["encoder"]
             if "written" in said:

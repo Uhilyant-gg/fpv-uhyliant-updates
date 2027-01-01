@@ -176,6 +176,13 @@ cloud.set(state='on', status='✓ Синхронізовано о 12:00')
 app.processEvents()
 assert find(panel, 'accountEmail').property('readOnly'), 'the account is known by its e-mail'
 assert not find(panel, 'cloudEnablePassword').property('visible')
+# A sign-in held in memory fills the note while it is on (or offline): nothing is asked any more.
+for state in ('on', 'offline'):
+    cloud.set(state=state, note='Хмара: Windows не дає зберегти вхід на цьому ПК…', status='Увімкнено, але…')
+    app.processEvents()
+    assert not shown('cloudEnablePassword') and not shown('cloudForgotPassword'), state
+cloud.set(state='on', note='', status='✓ Синхронізовано о 12:00')
+app.processEvents()
 for gone in ('recoveryCode', 'cloudNewCode', 'cloudOff'):
     assert panel.findChild(QObject, gone) is None, gone
 # A new password goes through the cloud.

@@ -1,16 +1,20 @@
 """DvrRuntime logic with a fake encoder; the real encoders are in test_dvr_recording_qt."""
 
+import contextlib
 import shutil
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QObject, QSettings, Signal
+from PySide6.QtCore import QByteArray, QObject, QSettings, Signal
 
 import camera_only
 import dvr
 import dvr_join
+import dvr_runtime
 from dvr_runtime import FOLDER_KEY, DvrRuntime
 
 
@@ -798,6 +802,654 @@ def test_without_a_spare_folder_the_recording_stops_and_says_why(make, tmp_path)
     assert runtime.status == dvr.problem_text("not-growing")
 
 
+def on_a_usb_disk(make, tmp_path, **kwargs):
+    runtime, sink = recording(make, tmp_path, **kwargs)
+    runtime._folder = str(tmp_path / "usb")
+    return runtime, sink, tmp_path / "Videos" / "FPV Uhyliant"
+
+
+@pytest.fixture
+def disks(monkeypatch):
+    """Disks by the folder's name: ``state["usb"] = "hangs"`` and every question of the system about a folder «usb»
+    waits; "gone" = an error; "full" = no room. ``standing``: the threads that wait now. The screen's thread may ask none
+    of them, whatever their state: checked at the end of every test."""
+    import builtins
+    import os
+    import sys
+
+    from PySide6.QtCore import QCoreApplication
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    state, asked = {}, []
+    this = SimpleNamespace(state=state, standing=0, most=0, app=app, asleep=False)
+    lock = threading.Lock()
+    here = os.path.dirname(os.path.abspath(dvr_runtime.__file__))
+
+    def asks(real, answer=None):
+        def ask(path=".", *args, **kwargs):
+            try:
+                parts = Path(os.fspath(path)).parts
+            except TypeError:
+                return real(path, *args, **kwargs)
+            kind = next((state[part] for part in parts if part in state), None)
+            if kind is None or this.asleep:
+                return real(path, *args, **kwargs)
+            if threading.current_thread() is threading.main_thread():
+                frame, names = sys._getframe(1), []
+                while frame is not None:
+                    if os.path.dirname(os.path.abspath(frame.f_code.co_filename)) == here:
+                        names.append(f"{os.path.basename(frame.f_code.co_filename)}:{frame.f_lineno}")
+                    frame = frame.f_back
+                if names and not names[0].startswith("test_"):
+                    asked.append((real.__name__, names[0]))
+                return real(path, *args, **kwargs)  # the test itself looks, or it is noted: no need to hang here
+            if kind == "hangs":
+                with lock:
+                    this.standing += 1
+                    this.most = max(this.most, this.standing)
+                end = time.monotonic() + 30
+                while next((state[part] for part in parts if part in state), None) == "hangs":
+                    if time.monotonic() > end:
+                        break
+                    time.sleep(0.005)
+                with lock:
+                    this.standing -= 1
+            elif kind == "gone":
+                if answer is not None:
+                    return answer
+                raise OSError(5, "the disk is not there")
+            return real(path, *args, **kwargs)
+
+        return ask
+
+    for name in ("stat", "lstat", "scandir", "listdir", "mkdir", "remove", "unlink", "open"):
+        monkeypatch.setattr(os, name, asks(getattr(os, name)))
+    for name in ("exists", "isfile", "isdir"):
+        monkeypatch.setattr(os.path, name, asks(getattr(os.path, name), answer=False))
+    usage = shutil.disk_usage
+
+    def disk_usage(path):
+        full = any(state.get(part) == "full" for part in Path(path).parts)
+        return SimpleNamespace(total=10**12, used=10**12, free=0) if full else usage(path)
+
+    monkeypatch.setattr(shutil, "disk_usage", asks(disk_usage))
+    assert builtins.open is not os.open  # the recorder's own writing is not a question of these
+
+    def until(true, seconds=5.0):
+        end = time.monotonic() + seconds
+        while not true() and time.monotonic() < end:
+            app.processEvents()
+            time.sleep(0.005)
+        return true()
+
+    def ticks(runtime, sink, seconds):
+        for _ in range(seconds):
+            runtime.clock.value += 1.0
+            for _ in range(5):
+                sink.videoFrameChanged.emit(FakeFrame())
+            slow = time.monotonic()
+            runtime._tick()
+            assert time.monotonic() - slow < 1.0, "the screen's thread never waits for the disk"
+            until(lambda: False, 0.02)
+
+    this.until, this.ticks = until, ticks
+    for module, name, value in (
+        (dvr_runtime, "START_WAIT_MS", 1000),
+        (dvr_runtime, "SPARE_NEXT_S", 0.15),
+        (dvr_runtime, "SPARE_WAIT_S", 1.0),
+        (dvr_runtime, "END_WAIT_S", 1.0),
+    ):
+        monkeypatch.setattr(module, name, value, raising=False)
+    yield this
+    for name in state:
+        state[name] = "well"
+    until(lambda: this.standing == 0)
+    assert not asked, f"the screen's thread asks the disk: {asked[:5]}"
+
+
+@pytest.fixture
+def usb(disks):
+    """One disk that answers nothing once ``hangs`` is set."""
+    disks.hangs = SimpleNamespace(set=lambda: disks.state.update(usb="hangs"))
+    disks.state["usb"] = "well"
+    return disks
+
+
+def test_a_disk_that_hangs_does_not_hold_back_the_way_to_the_spare_folder(make, tmp_path, usb):
+    """Audit 2026-12-31, finding 15: the look at the spare folder waited behind the hanging one, for up to 180 s."""
+    runtime, sink, spare = on_a_usb_disk(make, tmp_path, disk=None)
+    runtime.start()
+    assert usb.until(lambda: runtime.recording and runtime._free_looking is None)
+    usb.hangs.set()
+    runtime._look_free()
+    usb.ticks(runtime, sink, 30)  # its size is asked behind the look that hangs
+    assert usb.until(lambda: len(FakePipeline.instances) == 2), "moved while the old disk still hangs"
+    assert runtime.recording and runtime.current_path().parent == spare
+    assert runtime.status == dvr.moved_text("not-growing", spare)
+    runtime._free_done(object(), 0)  # the old disk's late answer
+    assert runtime.recording and len(FakePipeline.instances) == 2
+
+
+@pytest.mark.parametrize("behind", ("the old file's end", "the list of records"))
+def test_a_record_that_left_a_hanging_disk_goes_on_undisturbed(make, tmp_path, usb, behind):
+    """Review of PR 1086: the old file's clean-up hung the new disk thread, and «no answer» was taken for a fault of the
+    healthy disk: the record moved again or stopped."""
+    runtime, sink, spare = on_a_usb_disk(make, tmp_path, disk=None)
+    runtime.start()
+    assert usb.until(lambda: runtime.recording and runtime._free_looking is None)
+    usb.hangs.set()
+    runtime._look_free()
+    usb.ticks(runtime, sink, 30)
+    assert usb.until(lambda: len(FakePipeline.instances) == 2)
+    if behind == "the old file's end":
+        FakePipeline.instances[0].finish(True)
+    else:
+        runtime.refreshRecordings()
+    usb.ticks(runtime, sink, 40)
+    assert not runtime._moving, "nothing is wrong with the new disk"
+    seen = runtime._seen_size
+    usb.ticks(runtime, sink, 20)
+    assert runtime.recording and len(FakePipeline.instances) == 2
+    assert runtime.current_path().parent == spare and runtime.status == dvr.moved_text("not-growing", spare)
+    assert runtime._seen_size > seen > 0, "the new file is watched meanwhile"
+
+
+@pytest.mark.parametrize("before", (False, True), ids=("hangs now", "its thread stood already"))
+def test_rec_pressed_while_the_chosen_disk_hangs_records_into_the_spare_folder(
+    make, tmp_path, usb, monkeypatch, before
+):
+    """Review of PR 1086: REC waited for the disk's answer up to 180 s."""
+    monkeypatch.setattr(dvr_runtime, "START_WAIT_MS", 100, raising=False)
+    runtime, sink, spare = on_a_usb_disk(make, tmp_path, disk=None)
+    usb.hangs.set()
+    if before:
+        runtime.refreshRecordings()
+    runtime.start()
+    assert not runtime.canStart and not runtime.start(), "one check at a time"
+    assert usb.until(lambda: runtime.recording)
+    assert runtime.current_path().parent == spare
+    assert runtime.status == dvr.moved_text("folder-unavailable", spare) and runtime.trouble
+    usb.ticks(runtime, sink, 40)
+    assert runtime.recording and len(FakePipeline.instances) == 1 and runtime._seen_size > 0
+
+
+def test_rec_with_no_disk_that_answers_says_so_and_can_be_pressed_again(make, tmp_path, usb, monkeypatch):
+    monkeypatch.setattr(dvr_runtime, "START_WAIT_MS", 100, raising=False)
+    runtime, sink, _ = on_a_usb_disk(make, tmp_path, disk=None)
+    runtime._fallbacks = [str(tmp_path / "usb" / "spare")]
+    usb.hangs.set()
+    runtime.start()
+    assert usb.until(lambda: runtime.status != "")
+    assert runtime.status == dvr.problem_text("folder-unavailable") and runtime.canStart and not runtime.recording
+
+
+def test_a_way_to_a_spare_folder_that_never_answers_ends(make, tmp_path, usb):
+    runtime, sink, _ = on_a_usb_disk(make, tmp_path, disk=None)
+    runtime._fallbacks = [str(tmp_path / "usb" / "spare")]
+    runtime.start()
+    assert usb.until(lambda: runtime.recording and runtime._free_looking is None)
+    usb.hangs.set()
+    usb.ticks(runtime, sink, 70)
+    assert not runtime.recording and FakePipeline.instances[0].stopped
+
+
+class DiskPipeline(FakePipeline):
+    """A recorder whose disk takes the pictures only while it is well; like the real ones it knows how many it gave."""
+
+    disks = None
+
+    def __init__(self, path, on_finished):
+        super().__init__(path, on_finished)
+        self.packets = 0
+        self.over = False
+
+    def bad(self):
+        return any(self.disks.state.get(part) in ("hangs", "gone") for part in self.path.parts)
+
+    def send(self, frame):
+        self.packets += 1
+        return True if self.bad() else super().send(frame)
+
+    @classmethod
+    def finish_all(cls):
+        for pipeline in cls.instances:
+            if pipeline.stopped and not pipeline.over:
+                pipeline.over = True
+                pipeline.finish()
+
+
+def on_three_disks(make, tmp_path, disks):
+    """The chosen folder «usb», the spare ones «second» and «third»."""
+    DiskPipeline.disks = disks
+    disks.state.update(usb="well", second="well", third="well")
+    runtime, sink = recording(make, tmp_path, disk=None)
+    runtime._own_factory = DiskPipeline
+    runtime._folder = str(tmp_path / "usb")
+    runtime._fallbacks = [str(tmp_path / "second"), str(tmp_path / "third")]
+    return runtime, sink
+
+
+def rec_off(runtime, disks):
+    began = time.monotonic()
+    runtime.stop()
+    DiskPipeline.finish_all()
+    assert time.monotonic() - began < 1
+    assert disks.until(lambda: runtime.canStart), "REC can be pressed again soon"
+
+
+class NoPreviews(QObject):
+    done = Signal(str, str, float)
+
+    def ask(self, items):
+        pass
+
+
+def videos_window(runtime, tmp_path, monkeypatch):
+    import video_library
+
+    monkeypatch.setattr(video_library, "FOLDER_S", 1.0, raising=False)
+    (tmp_path / "box").mkdir(exist_ok=True)
+    box = SimpleNamespace(folder=str(tmp_path / "box"))
+    return video_library.VideoLibrary(runtime, box, cache=tmp_path / "cache", previewer=NoPreviews())
+
+
+@pytest.mark.parametrize("when", ("before REC", "in flight"))
+@pytest.mark.parametrize("second", ("well", "hangs"))
+@pytest.mark.parametrize("chosen", ("well", "hangs", "gone", "full"))
+def test_whatever_the_disks_do_the_record_goes_on(make, tmp_path, disks, monkeypatch, chosen, second, when):
+    """Second review of PR 1086: the states of the disks against everything the pilot does with records."""
+    runtime, sink = on_three_disks(make, tmp_path, disks)
+    good = tmp_path / ("usb" if chosen == "well" else "second" if second == "well" else "third")
+    hanging = [chosen, second].count("hangs")
+
+    def turn():
+        disks.state.update(usb=chosen, second=second)
+
+    # REC on
+    if when == "before REC":
+        turn()
+        assert runtime.start()
+        assert disks.until(lambda: runtime.recording), "a folder that is well is found"
+    else:
+        assert runtime.start()
+        assert disks.until(lambda: runtime.recording)
+        disks.ticks(runtime, sink, 8)
+        turn()
+        disks.ticks(runtime, sink, 45)
+    assert disks.until(lambda: runtime.recording and runtime.current_path().parent == good)
+    disks.ticks(runtime, sink, 30)
+    assert runtime.recording and runtime.current_path().parent == good, "nothing is wrong with this one"
+    assert runtime._seen_size > 0, "it is watched"
+    if chosen == "well":
+        assert runtime.status == "" and runtime.trouble == ""
+    else:
+        assert str(good) in runtime.status and runtime.trouble == runtime.status, "the pilot is told"
+        if when == "in flight":  # what camera_thermal asks for camera 2's file
+            assert runtime.left_behind(FakePipeline.instances[0].path) == (chosen != "full")
+            assert not runtime.left_behind(runtime.current_path())
+
+    # REC off, and several records one after another
+    began, now = FakePipeline.instances[0].path, runtime.current_path()
+    rec_off(runtime, disks)
+    said, level = "Запис збережено: " + now.name, "info"
+    if when == "in flight" and chosen == "full":
+        said = "Запис збережено частинами (2): " + began.name
+    elif when == "in flight" and chosen != "well":
+        said += f" у папці {good}. Ще частина запису на диску, який не відповідає: {began.parent}."
+        level = "error"
+    assert (runtime.status, runtime.statusLevel) == (said, level), "where the pictures are"
+    for _ in range(7):
+        assert runtime.start() and disks.until(lambda: runtime.recording)
+        assert runtime.current_path().parent == good
+        disks.ticks(runtime, sink, 2)
+        now = runtime.current_path()
+        rec_off(runtime, disks)
+        assert (runtime.status, runtime.statusLevel) == ("Запис збережено: " + now.name, "info")
+
+    # «Відео», opened again and again
+    library = videos_window(runtime, tmp_path, monkeypatch)
+    for _ in range(4):
+        library.reload()
+    expected = {str(p.path) for p in FakePipeline.instances if p.path.parent == good}
+    assert disks.until(lambda: expected <= {item["path"] for item in library.items})
+    assert (str(tmp_path / "usb") in library.disk["text"]) == (chosen == "hangs"), "the one that is silent is named"
+
+    # another folder
+    assert runtime.setFolder(str(tmp_path / "fourth"))
+    assert disks.until(lambda: runtime.folder == str(tmp_path / "fourth"))
+    assert runtime.start() and disks.until(lambda: runtime.recording)
+    assert runtime.current_path().parent == tmp_path / "fourth" and runtime.status == ""
+    disks.ticks(runtime, sink, 2)
+    rec_off(runtime, disks)
+    assert disks.most <= 2 * hanging, "one thread and one for the lists on each disk that hangs, no more"
+
+    # the disk is back
+    disks.state.update(usb="well", second="well")
+    assert disks.until(lambda: disks.standing == 0)
+    disks.until(lambda: False, 0.1)  # its late answers arrive
+    runtime._folder = str(tmp_path / "usb")
+    library.reload()
+    assert runtime.start() and disks.until(lambda: runtime.recording)
+    assert runtime.current_path().parent == tmp_path / "usb"
+    disks.ticks(runtime, sink, 2)
+    rec_off(runtime, disks)
+    written = [p for p in FakePipeline.instances if p.frames]
+    assert written and all(p.path.exists() and p.path.stat().st_size for p in written), "no picture is lost"
+    shown = {str(p.path) for p in written if p.path.parent.name != "fourth" or p.path in runtime.moved_recordings()}
+    assert disks.until(lambda: shown <= {item["path"] for item in library.items})
+    assert "не відповідає" not in library.disk["text"]
+
+
+@pytest.mark.parametrize("pressed", (True, False), ids=("REC pressed", "by itself"))
+def test_rec_goes_off_while_every_disk_hangs(make, tmp_path, disks, pressed):
+    """The file's size was asked on the screen's thread, and a file that did not answer was «empty»."""
+    runtime, sink = on_three_disks(make, tmp_path, disks)
+    assert runtime.start() and disks.until(lambda: runtime.recording)
+    disks.ticks(runtime, sink, 6)
+    disks.state.update(usb="hangs", second="hangs", third="hangs")
+    if not pressed:
+        disks.ticks(runtime, sink, 60)
+        assert not runtime.recording
+    rec_off(runtime, disks)
+    assert runtime.status == dvr.problem_text("disk-silent") == runtime.trouble
+    path = FakePipeline.instances[0].path
+    assert str(path) in runtime._unjoined() or path.exists()
+    for name in ("usb", "second", "third"):
+        disks.state[name] = "well"
+    assert disks.until(lambda: disks.standing == 0)
+    disks.until(lambda: False, 0.1)
+    assert path.stat().st_size
+
+
+@pytest.mark.parametrize("which", ("the last file", "the file before the move"))
+def test_a_file_whose_disk_gives_an_error_once_is_not_removed(make, tmp_path, monkeypatch, which):
+    runtime, sink = recording(make, tmp_path)
+    runtime._folder = str(tmp_path / "usb")
+    assert runtime.start()
+    for _ in range(50):
+        sink.videoFrameChanged.emit(FakeFrame())
+    first = FakePipeline.instances[0]
+    if which != "the last file":
+        runtime._move("disk-full")
+        sink.videoFrameChanged.emit(FakeFrame())
+    real, failed = Path.stat, []
+
+    def stat(self, **kwargs):
+        if self == first.path and not failed:
+            failed.append(1)
+            raise OSError(1117, "the device gave an input/output error")
+        return real(self, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    if which == "the last file":
+        runtime.stop()
+    first.finish()
+    assert failed
+    monkeypatch.undo()
+    assert first.path.stat().st_size == 50 * len(b"frame")
+    if which == "the last file":
+        assert runtime.status == dvr.problem_text("disk-silent") and runtime.canStart
+
+
+def test_an_empty_file_stays_when_the_recorder_gave_pictures_to_it(make, tmp_path, disks):
+    """A disk may say «0» before what it was given is there."""
+    runtime, sink = on_three_disks(make, tmp_path, disks)
+    assert runtime.start() and disks.until(lambda: runtime.recording)
+    pipeline = FakePipeline.instances[0]
+    pipeline.packets = 3
+    rec_off(runtime, disks)
+    assert pipeline.path.exists()
+
+
+def test_another_folder_can_be_chosen_while_the_old_disk_hangs(make, tmp_path, disks):
+    """It waited behind the old disk's question for up to 180 s without a word, and REC blamed the new folder."""
+    runtime, sink = on_three_disks(make, tmp_path, disks)
+    disks.state["usb"] = "hangs"
+    runtime._look_free()
+    runtime.refreshRecordings()
+    runtime.openFolder()
+    disks.until(lambda: False, 0.05)
+    runtime.setFolder(str(tmp_path / "third"))
+    assert disks.until(lambda: runtime.folder == str(tmp_path / "third"), 0.9), "at once"
+    assert runtime.statusLevel == "info"
+    assert runtime.start() and disks.until(lambda: runtime.recording, 0.9)
+    assert runtime.current_path().parent == tmp_path / "third" and runtime.status == ""
+
+
+@pytest.mark.parametrize("then", ("nothing", "another folder", "the usual one"))
+def test_a_choice_of_a_folder_that_hangs_is_refused_and_never_comes_late(make, tmp_path, disks, then):
+    runtime, sink = on_three_disks(make, tmp_path, disks)
+    disks.state["second"] = "hangs"
+    runtime.setFolder(str(tmp_path / "second"))
+    expected = str(tmp_path / "usb")
+    if then == "another folder":
+        expected = str(tmp_path / "third")
+        runtime.setFolder(expected)
+    elif then == "the usual one":
+        runtime.resetFolder()
+        expected = runtime._default_folder
+    else:
+        assert disks.until(lambda: runtime.status == dvr.problem_text("folder-unavailable")), "told soon"
+    disks.until(lambda: False, 0.1)
+    disks.state["second"] = "well"
+    disks.until(lambda: disks.standing == 0)
+    disks.until(lambda: False, 0.1)
+    assert runtime.folder == expected
+
+
+def test_a_video_on_a_disk_that_hangs_is_not_opened_or_deleted_by_the_screens_thread(
+    make, tmp_path, disks, monkeypatch
+):
+    import folder_asks
+
+    monkeypatch.setattr(folder_asks, "ASK_S", 1.0)
+    runtime, sink = on_three_disks(make, tmp_path, disks)
+    (tmp_path / "usb").mkdir()
+    video = tmp_path / "usb" / "a.mp4"
+    video.write_bytes(b"v")
+    assert runtime.playRecording(str(video)) and disks.until(lambda: runtime.opened == [str(video)])
+    disks.state["usb"] = "hangs"
+    runtime.playRecording(str(video))
+    runtime.deleteRecording(str(video))
+    assert disks.until(lambda: runtime.status == dvr.SILENT_DISK_TEXT)
+    assert len(runtime.opened) == 1
+    lanes = runtime.asks._lanes.values()
+    assert disks.until(lambda: all(lane.silent for lane in lanes if lane.running)), "both were given up"
+    disks.state["usb"] = "well"
+    assert disks.until(lambda: disks.standing == 0)
+    disks.until(lambda: False, 0.1)
+    assert video.exists(), "not deleted behind the pilot's back after «does not answer»"
+
+
+def test_a_delete_that_takes_long_does_not_move_the_recording(make, tmp_path, disks, monkeypatch):
+    """Third review of PR 1086: the size of the recording's file waited behind the recycle bin."""
+    runtime, sink = on_three_disks(make, tmp_path, disks)
+    (tmp_path / "usb").mkdir()
+    old = tmp_path / "usb" / "old.mp4"
+    old.write_bytes(b"v")
+    assert runtime.start() and disks.until(lambda: runtime.recording)
+    disks.ticks(runtime, sink, 6)
+    over = threading.Event()
+    monkeypatch.setattr(dvr_runtime, "_to_bin", lambda *_: over.wait(20))
+    runtime.deleteRecording(str(old))
+    disks.ticks(runtime, sink, 35)
+    over.set()
+    assert runtime.current_path().parent == tmp_path / "usb" and len(FakePipeline.instances) == 1
+
+
+def test_a_record_whose_last_file_hangs_names_the_one_before_it(make, tmp_path, disks):
+    runtime, sink = on_three_disks(make, tmp_path, disks)
+    assert runtime.start() and disks.until(lambda: runtime.recording)
+    disks.ticks(runtime, sink, 8)
+    disks.state["usb"] = "full"
+    disks.ticks(runtime, sink, 12)
+    assert runtime.current_path().parent == tmp_path / "second"
+    disks.state["second"] = "hangs"
+    rec_off(runtime, disks)
+    name = FakePipeline.instances[0].path.name
+    assert runtime.status == (
+        f"Запис збережено: {name} у папці {tmp_path / 'usb'}. "
+        f"Ще частина запису на диску, який не відповідає: {tmp_path / 'second'}."
+    )
+    assert runtime.statusLevel == "error"
+
+
+@pytest.mark.parametrize("too_late", (True, False))
+def test_a_bin_that_refuses_after_the_pilot_was_told_deletes_nothing_for_good(tmp_path, monkeypatch, too_late):
+    from PySide6.QtCore import QFile
+
+    given_up = threading.Event()
+
+    def no_bin(_path):
+        if too_late:
+            given_up.set()  # the limit passes while the bin thinks
+        return False
+
+    monkeypatch.setattr(QFile, "moveToTrash", no_bin)
+    video = tmp_path / "flight.mp4"
+    video.write_bytes(b"video")
+    assert dvr_runtime._to_bin(video, given_up) is not too_late
+    assert video.exists() is too_late
+
+
+def test_the_start_finds_cut_records_on_the_disks_that_answer(make, tmp_path, disks, monkeypatch):
+    """One list over all the folders stood at the first one that hung."""
+    # On a busy PC a thread of Windows' background priority starts only after 5-6 s, longer than `until` waits.
+    monkeypatch.setattr(dvr_join, "Background", contextlib.nullcontext)
+    seen = []
+
+    def joiner(path, cancel):
+        seen.append(Path(path))
+        return dvr_join.Result("whole")
+
+    runtime, sink = on_three_disks(make, tmp_path, disks)
+    runtime._joiner = joiner
+    parts = tmp_path / "third" / ("FPV_2026-11-26_09-00-00" + dvr_join.PARTS_SUFFIX)
+    parts.mkdir(parents=True)
+    known = tmp_path / "usb" / "FPV_2026-11-26_08-00-00.mp4"
+    runtime._settings.setValue(dvr_runtime.UNJOINED_KEY, [str(known)])
+    disks.state["usb"] = "hangs"
+    runtime.joinLeftovers()
+    assert disks.until(lambda: seen == [parts])
+    assert runtime._unjoined() == [str(known)], "not forgotten: its disk has not said that it is gone"
+
+
+def test_a_disk_that_takes_no_file_over_4_gb_gets_the_next_one(make, tmp_path, monkeypatch):
+    """Audit 2026-12-31, finding 15: FAT32, about 45 min of a record; it read «диск зник?» and went to another folder."""
+    monkeypatch.setattr(dvr_runtime, "FILE_LIMIT", 20)
+    monkeypatch.setattr(dvr_runtime, "_on_fat", lambda folder: True)
+    runtime, sink, _ = on_a_usb_disk(make, tmp_path)
+    assert runtime.start()
+    first = FakePipeline.instances[0]
+    for number in range(10):
+        sink.videoFrameChanged.emit(FakeFrame())
+        runtime._tick()
+    second = FakePipeline.instances[1]
+    assert runtime.recording and first.stopped and second.path.parent == first.path.parent
+    assert runtime.status == dvr.FILE_LIMIT_TEXT and runtime.statusLevel == "info" and runtime.trouble == ""
+    assert len(first.frames) + len(second.frames) == 10, "no picture is lost between them"
+    assert runtime.moved_recordings() == []
+
+
+@pytest.mark.parametrize("spare_has_room", (True, False))
+def test_the_split_at_4_gb_with_little_room_names_the_room(make, tmp_path, monkeypatch, spare_has_room):
+    """Review of PR 1086: it read «Папка для записів недоступна»."""
+    monkeypatch.setattr(dvr_runtime, "FILE_LIMIT", 20)
+    monkeypatch.setattr(dvr_runtime, "_on_fat", lambda folder: Path(folder).name == "usb")
+    runtime, sink, spare = on_a_usb_disk(make, tmp_path)
+    assert runtime.start()
+    little = dvr.MIN_FREE_BYTES - 1
+    monkeypatch.setattr(
+        dvr, "free_bytes", lambda path: 10 * little if spare_has_room and Path(path) == spare else little
+    )
+    for _ in range(9):
+        sink.videoFrameChanged.emit(FakeFrame())
+        runtime._tick()
+    assert runtime.recording and len(FakePipeline.instances) == 2
+    if spare_has_room:
+        assert runtime.current_path().parent == spare and runtime.status == dvr.moved_text("low-space", spare)
+    else:
+        assert runtime.current_path().parent == tmp_path / "usb" and runtime.status == dvr.FILE_LIMIT_TEXT
+
+
+@pytest.mark.parametrize("second_first", (True, False))
+def test_a_record_that_moved_and_camera_twos_broken_file_are_both_said(make, tmp_path, monkeypatch, second_first):
+    """Review of PR 1086: a disk that goes away breaks both, and the later line hid the earlier one."""
+    runtime, sink, spare = on_a_usb_disk(make, tmp_path)
+    assert runtime.start()
+    sink.videoFrameChanged.emit(FakeFrame())
+    if second_first:
+        runtime.second_failed()
+    runtime._move("not-growing")
+    if not second_first:
+        runtime.second_failed()
+    assert dvr.moved_text("not-growing", spare) in runtime.status and "Камера 2" in runtime.status
+    assert runtime.trouble == runtime.status
+    monkeypatch.setattr(dvr, "free_bytes", lambda path: 0)
+    runtime._free_done(runtime._free_looking, 0)
+    FakePipeline.instances[1].finish()
+    assert dvr.problem_text("disk-full") in runtime.status and "камери 2" in runtime.status
+    assert runtime.trouble, "the last record broke"
+
+
+def test_a_big_file_on_an_ordinary_disk_stays_one(make, tmp_path, monkeypatch):
+    monkeypatch.setattr(dvr_runtime, "FILE_LIMIT", 20)
+    monkeypatch.setattr(dvr_runtime, "_on_fat", lambda folder: False)
+    runtime, sink, _ = on_a_usb_disk(make, tmp_path)
+    assert runtime.start()
+    for _ in range(20):
+        sink.videoFrameChanged.emit(FakeFrame())
+        runtime._tick()
+    assert len(FakePipeline.instances) == 1
+
+
+def test_which_disks_have_the_limit(monkeypatch, tmp_path):
+    assert dvr_runtime._on_fat(tmp_path) is False, "the real question to the system works"
+    for name, limited in ((b"FAT32", True), (b"vfat", True), (b"exFAT", False), (b"NTFS", False), (b"", False)):
+        monkeypatch.setattr(
+            dvr_runtime,
+            "QStorageInfo",
+            lambda folder, name=name: SimpleNamespace(fileSystemType=lambda: QByteArray(name)),
+        )
+        assert dvr_runtime._on_fat(tmp_path) is limited, name
+
+
+def test_a_video_in_a_spare_folder_is_remembered_and_can_be_played(make, tmp_path):
+    runtime, sink, spare = on_a_usb_disk(make, tmp_path)
+    (tmp_path / "usb").write_text("x")  # no folder can be there
+    assert runtime.start()
+    path = runtime.current_path()
+    sink.videoFrameChanged.emit(FakeFrame())
+    runtime.stop()
+    FakePipeline.instances[0].finish()
+    assert path.parent == spare and runtime.moved_recordings() == [str(path)]
+    other = spare / "holiday.mp4"
+    other.write_bytes(b"v")
+    again = make()
+    again._folder = str(tmp_path / "usb")
+    assert again.moved_recordings() == [str(path)], "after the next start too"
+    assert again.playRecording(str(path)) and not again.playRecording(str(other))
+    assert not again.deleteRecording(str(other)) and other.exists()
+
+
+def test_camera_twos_broken_file_is_said_in_flight_and_after_it(make, tmp_path):
+    runtime, sink = recording(make, tmp_path)
+    assert runtime.start()
+    sink.videoFrameChanged.emit(FakeFrame())
+    runtime.second_failed()
+    assert runtime.recording and runtime.trouble == runtime.status and "Камера 2" in runtime.status
+    runtime.stop()
+    FakePipeline.instances[0].finish()
+    assert runtime.status.startswith("Запис збережено: ") and "камери 2" in runtime.status
+    assert runtime.start()  # the next record is a new one
+    sink.videoFrameChanged.emit(FakeFrame())
+    runtime.stop()
+    FakePipeline.instances[1].finish()
+    assert "камери 2" not in runtime.status
+    runtime.second_failed()  # it broke while its file was being closed
+    assert runtime.status.startswith("Запис збережено: ") and "камери 2" in runtime.status
+
+
 # --- parts an older version left become one file by themselves ----------------------------------------------------------
 
 
@@ -819,7 +1471,7 @@ class FakeJoin:
             return dvr_join.Result(self.answer, parts=len(parts))
         final = dvr_join.final_path(directory)
         final.write_bytes(b"".join(p.read_bytes() for p in parts))
-        dvr_join.clear(directory)
+        dvr_join.clear(directory, parts)
         return dvr_join.Result("done", path=final, parts=len(parts), left_out=self.left_out)
 
 
@@ -908,7 +1560,11 @@ def test_after_a_crash_in_flight_the_next_start_joins_what_is_whole(make, tmp_pa
     assert runtime.joinLeftovers() == 2
     assert (folder / "FPV_cam_2026-11-26_09-00-00.mp4").read_bytes() == b"frameframe"
     assert (tmp_path / "old folder" / "FPV_cam_2026-11-25_09-00-00.mp4").exists(), "found by the settings' list"
-    assert runtime.status.startswith("Запис відновлено: FPV_cam_2026-11-25_09-00-00.mp4. Остання хвилина не збереглася")
+    assert runtime.status == (
+        "Запис відновлено: FPV_cam_2026-11-25_09-00-00.mp4. Не прочитано частин: 1, вони лишилися в папці "
+        + str(elsewhere)
+        + "."
+    )
     assert not runtime.settings_store.value("dvr/unjoined")
 
 

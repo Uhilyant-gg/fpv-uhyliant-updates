@@ -24,6 +24,7 @@ _PROBLEMS = {
     "recorder-failed": "Не вдалося записати відео. Перевірте папку для записів і спробуйте ще раз.",
     "disk-full": "Запис зупинено: на диску закінчується місце. Записане відео збережено.",
     "not-growing": "Запис зупинено: файл запису перестав рости (диск зник або не відповідає). Записане збережено.",
+    "disk-silent": "Запис зупинено: диск не відповідає. Чи збереглося відео, буде видно, коли він знову запрацює.",
 }
 # Said once when the recording had to go somewhere else (audit 2.1.48, V6): the pilot keeps flying, REC stays honest.
 _MOVED = {
@@ -32,27 +33,12 @@ _MOVED = {
     "disk-full": "На диску закінчується місце: запис продовжено в запасній папці ",
     "not-growing": "Файл запису перестав рости (диск зник?): запис продовжено в запасній папці ",
 }
+SILENT_DISK_TEXT = "Диск із цим відео не відповідає. Спробуйте ще раз, коли він знову запрацює."
+FILE_LIMIT_TEXT = "Цей диск не вміє зберігати файли, більші за 4 ГБ: запис іде далі в новому файлі."
 
 
 def moved_text(code: str, folder) -> str:
     return _MOVED.get(code, _MOVED["folder-unavailable"]) + str(folder) + "."
-
-
-def first_usable(folders, min_free: int = MIN_FREE_BYTES):
-    """(the first folder a recording can start in, the problem of the very first one): ('', problem) when none can."""
-    first_problem = None
-    seen = set()
-    for folder in folders:
-        key = os.path.normcase(str(folder or ""))
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        problem = check_folder(folder, min_free)
-        if first_problem is None:
-            first_problem = problem
-        if not problem:
-            return str(folder), first_problem
-    return "", first_problem or "folder-unavailable"
 
 
 def default_recordings_folder() -> str:
@@ -89,6 +75,31 @@ def unique_path(folder: Path | str, name: str) -> Path:
         candidate = folder / f"{stem}_{counter}{suffix}"
         counter += 1
     return candidate
+
+
+def belongs_to(path: Path | str, mains) -> bool:
+    """``path`` is one of these recordings or camera 2's file beside one (camera_thermal.recording_path)."""
+    path = Path(os.path.normcase(str(path)))
+    for main in mains:
+        main = Path(os.path.normcase(str(main)))
+        if path.parent == main.parent and (
+            path.name == main.name
+            or path.suffix == main.suffix  # not the half-made copy of one being mended (crash_mp4.MENDED)
+            and path.name.startswith((main.stem + "_thermal.", main.stem + "_thermal_", main.stem + " — "))
+        ):
+            return True
+    return False
+
+
+def files_of(mains) -> list[Path]:
+    """What is on the disk of these recordings, camera 2's files too."""
+    found = []
+    for folder in dict.fromkeys(Path(main).parent for main in mains):
+        try:
+            found += [p for p in folder.iterdir() if p.is_file() and belongs_to(p, mains)]
+        except OSError:
+            continue  # that disk is not here now
+    return found
 
 
 def free_bytes(folder: Path | str) -> int | None:

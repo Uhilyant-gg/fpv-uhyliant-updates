@@ -138,3 +138,48 @@ def test_a_minimised_window_comes_back_as_it_was_on_the_same_display(tmp_path):
         [sys.executable, "-c", BACK, str(tmp_path)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60
     )
     assert result.returncode == 0 and "ok" in result.stdout, result.stdout[-3000:] + result.stderr[-3000:]
+
+
+STATION = r"""    def check():
+        app = QGuiApplication.instance()
+        window = next(w for w in app.topLevelWindows() if w.objectName() == '' and w.property('connected') is not None and w.property('primaryDetached') is not None)
+        before = window.isVisible()
+        callback()
+        assert not before, 'shown on the main display before the saved place was read'
+        assert window.isVisible(), 'and shown by the restore'
+        (root / 'home-connection-tested').write_text('ok')
+        window.setProperty('closingDown', True)  # a programmatic quit never asks «Вийти?»
+        app.quit()
+"""
+
+
+def test_a_window_whose_place_cannot_be_restored_is_still_shown(tmp_path, monkeypatch):
+    shown = []
+
+    class Window:
+        def showMaximized(self):
+            shown.append("maximised")
+
+    def broken(path):
+        raise OSError("window.ini")
+
+    monkeypatch.setattr(wm, "read", broken)
+    assert wm.restore(Window(), tmp_path / "window.ini") == wm.MAXIMIZED and shown == ["maximised"]
+
+
+def test_the_station_window_is_first_shown_where_it_was_left(tmp_path):
+    """Bench 2.1.54: the window flashed on the main screen before it went to the saved one."""
+    import test_home_connection_qml as base
+
+    head = base.SCRIPT[: base.SCRIPT.index("    def check():")]
+    tail = base.SCRIPT[base.SCRIPT.index("    return original_single_shot(delay, verify)") :]
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", LOCALAPPDATA=str(tmp_path))
+    result = subprocess.run(
+        [sys.executable, "-c", head + STATION + tail, str(tmp_path)],
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0 and "ok" in result.stdout, result.stdout[-3000:] + result.stderr[-3000:]

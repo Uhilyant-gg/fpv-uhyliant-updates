@@ -217,6 +217,8 @@ class RtpStats:
         self._keyframes: list[float] = []
         self._ssrc = None
         self._max_seq = None
+        self._newest_at = None  # when it came
+        self._far_back = None  # the packet before this one, when it came from far behind (_began_far_back)
         self._jitter = 0.0
         self._transit = None
         self._last_at = None
@@ -271,6 +273,24 @@ class RtpStats:
         self._cut = 0  # packets missing in the hole of an outage: told apart, not loss
         self._restarted = False
 
+    def _began_far_back(self, seq, arrival) -> int:
+        """Numbers far behind the newest one that go on from there, and nothing newer for OUTAGE_GAP_S: the stream itself is
+        there now. So it is when more than half of the 16-bit round went by unheard (the drone handed to another station
+        for two minutes and given back: 2 % of loss read 0 % for minutes, review 2027-01-01) or the camera counts from its
+        start again. Old packets while newer ones come are only late, however many (review of PR 1081: 66 % of loss that
+        never was). One alone says nothing, the next has to follow it. The step between the two, 0 = no."""
+        before, self._far_back = self._far_back, None
+        behind = 0x8000 <= (seq - self._max_seq) & 0xFFFF <= 0x10000 - video_fec.JUMP_BACK
+        if not behind or arrival - self._newest_at < OUTAGE_GAP_S:
+            return 0
+        step = 0 if before is None else (seq - before) & 0xFFFF
+        if 0 < step < video_fec.JUMP_BACK:
+            return step
+        self._far_back = seq
+        if before is None:
+            self._expected += 1  # this packet; the next one adds the step from it
+        return 0
+
     def feed(self, data: bytes, arrival: float):
         header = parse_rtp(data)
         if header is None:
@@ -285,23 +305,26 @@ class RtpStats:
         self._packets += 1
         self._bytes += len(data)
         jump = self._max_seq is not None and SEQ_JUMP <= (seq - self._max_seq) & 0xFFFF < 0x8000
-        if ssrc != self._ssrc or self._rebase or jump:
+        anew = ssrc != self._ssrc or self._rebase or jump
+        begun = 0 if anew else self._began_far_back(seq, arrival)
+        if anew or begun:
             # A new stream (the encoder started again), a new path or a jump no real loss makes: not counted as loss.
             if self._ssrc is not None:
                 self._restarted = True
             self._rebase = False
             self._ssrc = ssrc
             self._keyframes = self._keyframes[-1:] if self._keyframes and self._keyframes[-1] == arrival else []
-            self._max_seq = seq
+            self._max_seq, self._newest_at = seq, arrival
             self._transit = None
             self._rate_ref = self._rate_ts = None
-            self._expected += 1
+            self._far_back = None
+            self._expected += begun or 1
             return
         delta = (seq - self._max_seq) & 0xFFFF
         if 0 < delta < 0x8000:  # newer packet; a late duplicate or reordering adds nothing
             self._expected += 1 if back else delta
             self._cut += delta - 1 if back else 0
-            self._max_seq = seq
+            self._max_seq, self._newest_at = seq, arrival
         self._follow_clock(ts, arrival)
         transit = arrival * CLOCK_HZ - ts * self._scale
         if self._transit is not None:
