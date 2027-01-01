@@ -537,7 +537,15 @@ def test_network_reflash_asks_the_camera_its_sensor_and_refuses_another_one(tmp_
         wrote = bool(camera.files) or any("sysupgrade --" in c or "fw_setenv" in c for c in camera.ran)
         return reflash.stateFor("c1"), wrote, marks.pending_for("c1", [MAC])
 
-    for said in ("env imx415", "env IMX307_mipi", "env \ndriver imx415", "env imx335\ndriver gc4653", "env os04a10", "env \ndriver jxf37", "env jxf23_mipi"):
+    for said in (
+        "env imx415",
+        "env IMX307_mipi",
+        "env \ndriver imx415",
+        "env imx335\ndriver gc4653",
+        "env os04a10",
+        "env \ndriver jxf37",
+        "env jxf23_mipi",
+    ):
         state, wrote, pending = flash(said)
         name = said.split()[-1].split("_")[0].upper()
         assert state["state"] == "failed" and name in state["text"] and "IMX335" in state["text"], said

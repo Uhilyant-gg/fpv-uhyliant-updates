@@ -124,7 +124,9 @@ def message(text):
 
 
 WAITING_TITLE = 'FPV Uhyliant: оновлення'
-WAITING_TEXT = 'Станція оновлюється до {version}. Це може тривати кілька хвилин.\n\nВона відкриється сама, не вимикайте ПК.'
+WAITING_TEXT = (
+    'Станція оновлюється до {version}. Це може тривати кілька хвилин.\n\nВона відкриється сама, не вимикайте ПК.'
+)
 QUICK_S = 3  # an update that is over by then shows nothing
 over = threading.Event()
 

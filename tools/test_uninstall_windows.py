@@ -166,7 +166,9 @@ def test_anothers_tunnel_stays_and_only_this_programs_rules_go(pc, whose):
 
 
 @windows
-@pytest.mark.parametrize("why", ["no list", "empty", "another key", "no books", "join", "trial folder", "another program"])
+@pytest.mark.parametrize(
+    "why", ["no list", "empty", "another key", "no books", "join", "trial folder", "another program"]
+)
 def test_a_tunnel_whose_owner_cannot_be_told_stays_and_it_is_said(pc, why):
     """A trial station's tunnel made before the trials' mark looks exactly like the installed station's."""
     peers = pc.base / "request/peers.txt"

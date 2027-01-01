@@ -73,7 +73,11 @@ def _update(tmp_path, answer=None, extract=None, free=10**12, slow=False):
         mock.patch('subprocess.Popen', start),
         mock.patch('shutil.disk_usage', lambda p: SimpleNamespace(free=free)),
         mock.patch.object(ctypes.windll.user32, 'MessageBoxW', box),
-        mock.patch.object(ctypes.windll.user32, 'FindWindowW', lambda _, title: 7 if (title,) in [w[:1] for w in out['waiting']] else 0),
+        mock.patch.object(
+            ctypes.windll.user32,
+            'FindWindowW',
+            lambda _, title: 7 if (title,) in [w[:1] for w in out['waiting']] else 0,
+        ),
         mock.patch.object(ctypes.windll.user32, 'PostMessageW', post),
         mock.patch('process_wait.wait_exit', lambda *a, **k: True),
         mock.patch('process_wait.alive', lambda pid: False),
