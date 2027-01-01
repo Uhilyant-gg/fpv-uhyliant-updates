@@ -191,6 +191,7 @@ class Camera:
         self.files, self.ran = {}, []
         self.env = {}  # U-Boot's settings (fw_printenv / fw_setenv): a flash never wipes them
         self.soc = "ssc30kq"  # what the camera names as its chip (camera_reflash.CHIP_COMMAND)
+        self.sensor = "env imx335"  # what the loader and the running driver say
         # sysupgrade: None = it flashes and the camera reboots (the session drops); a text = it refuses with it
         self.upgrade_log = upgrade_log
 
@@ -234,6 +235,8 @@ class Camera:
                     return 0, camera.release
                 if command == camera_reflash.CHIP_COMMAND:
                     return 0, camera.soc
+                if "sensor" in command and "fw_printenv" in command:
+                    return 0, camera.sensor
                 if command.startswith("fw_printenv -n ethaddr"):
                     camera.env.setdefault("ethaddr", command.split("fw_setenv ethaddr ")[1].split()[0])
                     return 0, ""
@@ -520,6 +523,142 @@ def test_network_reflash_asks_the_camera_its_chip_and_never_assumes_one(tmp_path
     assert flash("ssc33x", known="ssc30kq")[0]["state"] == "done", "the family here, the chip learned by the search"
     assert flash("SSC30KQ\n")[0]["state"] == "done"
     assert flash("ssc338q", known="ssc30kq")[1] is False, "the camera's own word wins over an old record"
+
+
+def test_network_reflash_asks_the_camera_its_sensor_and_refuses_another_one(tmp_path):
+    """O48: Uhiles is built for the IMX335. The loader's own word and the driver that runs are asked before anything is
+    sent, as the adapter and the programmer do (camera_flash.check_chip)."""
+
+    def flash(said):
+        camera = Camera(release=OFFICIAL_RELEASE)
+        camera.sensor = said
+        reflash, marks = make_reflash(tmp_path, camera)
+        reflash.start("c1", ground=True)
+        wrote = bool(camera.files) or any("sysupgrade --" in c or "fw_setenv" in c for c in camera.ran)
+        return reflash.stateFor("c1"), wrote, marks.pending_for("c1", [MAC])
+
+    for said in (
+        "env imx415",
+        "env IMX307_mipi",
+        "env \ndriver imx415",
+        "env imx335\ndriver gc4653",
+        "env os04a10",
+        "env \ndriver jxf37",
+        "env jxf23_mipi",
+    ):
+        state, wrote, pending = flash(said)
+        name = said.split()[-1].split("_")[0].upper()
+        assert state["state"] == "failed" and name in state["text"] and "IMX335" in state["text"], said
+        assert not wrote and not pending, "nothing sent, nothing written, no flash noted"
+    for said in ("", "env ", "env auto", "env imx335", "env imx335_mipi\ndriver imx335", "env \ndriver config"):
+        assert flash(said)[0]["state"] == "done", said  # nothing named proves nothing: today's way
+    assert flash("env \ndriver imx415\ndriver imx335")[0]["state"] == "done", "several drivers, ours among them"
+    # The running driver is the proof: a setting left from another sensor says nothing beside it.
+    assert flash("env imx307\ndriver imx335")[0]["state"] == "done"
+    assert flash("env imx307\ndriver config")[0]["state"] == "failed", "no sensor's driver: the setting decides"
+    # Fourth review: it may be an IMX335 all the same, and there is a way then; what was found is named.
+    text = flash("env imx307\ndriver imx307")[0]["text"]
+    assert "справді IMX335" in text and "через адаптер або програматор" in text
+    text = flash("env imx307\ndriver imx415\ndriver imx335")[0]["text"]
+    assert "IMX307" in text and "IMX415" in text
+
+
+@pytest.mark.parametrize("setting", ["imx307", "imx335_mipi", "auto", ""])
+def test_network_reflash_corrects_the_sensor_uhiles_starts(tmp_path, setting):
+    """Fourth review, N1: Uhiles starts the driver the setting names. The one that ran is right, so the setting follows it,
+    with the settings Uhiles reads at its first start."""
+
+    def ran(said, upgrade_log=None):
+        camera = Camera(release=OFFICIAL_RELEASE, upgrade_log=upgrade_log)
+        camera.sensor = said
+        reflash, _ = make_reflash(tmp_path, camera)
+        reflash.start("c1", ground=True)
+        return camera.ran
+
+    commands = ran(f"env {setting}\ndriver imx335")
+    wrote = [c for c in commands if "fw_setenv sensor" in c]
+    assert len(wrote) == 1 and wrote[0].startswith("fw_setenv uh_keys"), "in the step that writes settings already"
+    assert "fw_setenv sensor imx335" in wrote[0] and '"$(fw_printenv -n sensor)" = imx335' in wrote[0]
+    assert not any("fw_setenv sensor" in c for c in ran("env imx335\ndriver imx335")), "right already: not written"
+    # The camera refused the firmware: it goes on with the old one, and with its own setting.
+    commands = ran(f"env {setting}\ndriver imx335", SPLIT_REFUSAL)
+    assert "fw_setenv sensor " + (setting or "''") in commands
+
+
+def sensor_press(tmp_path, said, **answers):
+    """One press «Оновити»/«Прошити» of a camera that refuses; answers: a part of a command → its code, or an error."""
+    camera = Camera(release=OFFICIAL_RELEASE, upgrade_log=SPLIT_REFUSAL)
+    camera.sensor = said
+    gone = []
+    shell = camera.shell
+
+    def over(host, user, password):
+        session = shell(host, user, password)
+        run = session.run
+
+        def answer(command):
+            if gone:
+                raise ConnectionError("the link")
+            for part, code in answers.items():
+                if part in command:
+                    camera.ran.append(command)
+                    if code == "lost":
+                        gone.append(1)
+                        raise ConnectionError("the link")
+                    return code, ""
+            return run(command)
+
+        session.run = answer
+        return session
+
+    camera.shell = over
+    reflash, _ = make_reflash(tmp_path, camera)
+    reflash.start("c1", ground=True)
+    return camera, reflash.stateFor("c1")
+
+
+def test_a_failed_settings_step_puts_the_sensor_back(tmp_path):
+    """Fifth review: the setting stayed corrected though nothing was flashed."""
+    camera, state = sensor_press(tmp_path, "env imx307\ndriver imx335", uh_keys=1)
+    assert state == {"state": "failed", "text": camera_reflash.TEXT["env"]}
+    assert "fw_setenv sensor imx307" in camera.ran and not any("sysupgrade --" in c for c in camera.ran)
+
+
+def test_the_link_lost_after_the_correction_is_said_honestly(tmp_path):
+    camera, state = sensor_press(tmp_path, "env imx307\ndriver imx335", **{camera_refind.VAR: "lost"})
+    assert state["state"] == "failed" and "не записано" in state["text"]
+    assert "сенсор" in state["text"] and "IMX335" in state["text"]
+    _, state = sensor_press(tmp_path, "env imx335\ndriver imx335", **{camera_refind.VAR: "lost"})
+    assert "сенсор" not in state["text"], "nothing of it was touched"
+
+
+def test_an_unknown_sensor_is_left_as_it_is_when_no_driver_is_seen(tmp_path):
+    """With an empty word the loader probes the sensor itself, which hung the real camera (2026-12-08, 2026-12-09)."""
+    for said in ("env auto\ndriver config", "env default", "env ", "env imx335"):
+        camera, _ = sensor_press(tmp_path, said)
+        assert any(c.startswith("fw_setenv uh_keys") for c in camera.ran), said
+        assert not any("fw_setenv sensor" in c for c in camera.ran), said
+
+
+def test_any_other_fault_before_the_write_puts_the_sensor_back_too(tmp_path, monkeypatch):
+    """The camera answers and something else went wrong after its settings were written."""
+
+    def broken(*_):
+        raise ValueError("not the link")
+
+    monkeypatch.setattr(camera_refind, "write", broken)
+    camera, state = sensor_press(tmp_path, "env imx307\ndriver imx335")
+    assert state["state"] == "failed" and "fw_setenv sensor imx307" in camera.ran
+    assert not any("sysupgrade --" in c for c in camera.ran)
+
+
+def test_a_fault_once_the_write_began_leaves_the_sensor_corrected(tmp_path, monkeypatch):
+    def broken(*_):
+        raise ValueError("not the link")
+
+    monkeypatch.setattr(camera_reflash.CameraReflash, "_upgrade", broken)
+    camera, state = sensor_press(tmp_path, "env imx307\ndriver imx335")
+    assert state["state"] == "failed" and "fw_setenv sensor imx307" not in camera.ran
 
 
 # --- the adapter path and the camera's old SSH key --------------------------------------------------------

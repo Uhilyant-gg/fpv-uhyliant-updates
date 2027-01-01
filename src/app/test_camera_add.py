@@ -820,7 +820,7 @@ def test_a_wiped_camera_or_one_of_nobody_can_still_be_flashed(code, where):
     prepare.code = code
     add.start("c1")
     prepare.say("c1", "needs-flash")
-    assert add.phase == "confirm" and add.text == camera_add.TEXT["confirm"]
+    assert add.phase == "confirm" and add.text == f"{camera_add.TEXT['confirm']} {camera_add.NO_SENSOR}"
 
 
 @pytest.mark.parametrize("code", ["foreign", "unsafe"])
@@ -831,3 +831,29 @@ def test_an_own_camera_taken_out_of_the_group_can_be_flashed_over_the_network(co
     add.start("c1")
     prepare.say("c1", "needs-flash")
     assert add.phase == "confirm" and add.text.startswith("Ця камера вже була у вашому акаунті.")
+
+
+@pytest.mark.parametrize("sensor, known", [("", False), ("auto", False), ("imx335", True), ("IMX335_mipi", True)])
+def test_an_unknown_sensor_is_said_before_the_flash(sensor, known):
+    """No picture after it is possible, and with an empty word in the loader's settings even a camera that hangs."""
+    add, devices, prepare, reflash, now = make()
+    devices.items[0]["openipcIdentity"] = {"sensor": sensor}
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    assert add.phase == "confirm" and (camera_add.NO_SENSOR not in add.text) == known
+    assert add.text.startswith(camera_add.TEXT["confirm"])
+    add, devices, prepare, reflash, now = make_update()
+    devices.items[0]["openipcIdentity"]["sensor"] = sensor
+    add.update("c1")
+    assert add.phase == "confirm" and (camera_add.NO_SENSOR not in add.text) == known
+    assert add.text.startswith(camera_add.UPDATE_TEXT)
+    for word in ("невідомий", "IMX335", "картинки", "не вийде на зв’язок", "програматор"):
+        assert word in camera_add.NO_SENSOR
+
+
+def test_the_adapter_way_asks_about_the_sensor_itself():
+    add, devices, prepare, reflash, now = make()
+    prepare.way = "adapter"
+    add.start("c1")
+    prepare.say("c1", "needs-flash")
+    assert add.text == camera_add.TEXT["confirm-adapter"]

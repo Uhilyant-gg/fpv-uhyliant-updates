@@ -451,6 +451,17 @@ def _switches_partly(telemetry) -> bool:
     return telemetry.get("fcSwitchesKnown") is False and telemetry.get("fcArmNamed") is not True
 
 
+def _without_receiver(telemetry: dict, kind) -> dict:
+    """An ArduPilot without a receiver (rcReceived 0): for «Прийняти» its 16 values count only when nothing can be missed (a
+    switch without its name never is compared), else no channels, as the drone counts them. «Забрати» looks at them always:
+    the pilot is gone and ArduPilot goes on showing his last ones (RC_Channels::read_input returns before any of them is
+    changed), which is where the switches stand; whether it still flies on that throttle is asked (handover_why, last_gas)."""
+    known = telemetry.get("fcSwitchesKnown") is not False and arm_block.mode_channel_named(telemetry.get("fcSwitches"))
+    if telemetry.get("rcReceived") != 0 or kind == TAKE_KIND or known:
+        return telemetry
+    return {**telemetry, "rcChannels": [], "rcHeld": None, "rcSinceArmed": None}
+
+
 class CameraAgent(QObject):
     changed = Signal()
     cameraTarget = Signal(object)  # the camera's own tracker, a line a tracked frame (parse_camera_target)
@@ -4667,7 +4678,7 @@ class CameraAgent(QObject):
         channels = self._channels_now()
         if channels is None:
             return "Пульт не дає каналів: увімкніть його й перевірте підключення."
-        telemetry = self._this_drone()
+        telemetry = _without_receiver(self._this_drone(), kind)
         said = telemetry.get("armedAt")
         if self._arm_unsettled(telemetry):
             return "Станція перевіряє, чи працюють мотори. Зачекайте секунду."
@@ -4711,7 +4722,9 @@ class CameraAgent(QObject):
         elif self._claim:
             # Watched on while the claim waits: begun anew with every answer it would never settle, and a lost «Забрати»
             # would not be sent again on a drone in its failsafe (its ARM reads low while the motors run).
-            self._arm_unsettled(getattr(self._telemetry, "telemetry", None) or {})
+            self._arm_unsettled(
+                _without_receiver(getattr(self._telemetry, "telemetry", None) or {}, self._claim.get("kind"))
+            )
         else:
             self._arm_apart_at = None  # the next offer looks anew
         old = self._asked and (

@@ -281,8 +281,9 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     an engine switch set by ICE_START_CHAN (older ArduPlane) or a plain pass-through output (SERVOn_FUNCTION)
     is not read, as on main; turtle as one of FLTMODEn (not read, the mode switch is not compared on the ground; its motors need the throttle raised); a function
     whose LOW acts (gripper release) still fires at the handover; a link in the very last slot (CLI) beside an ARM switch looks unused (MSP_MODE_RANGES_EXTRA, 238, is not read); an
-    ArduPilot without a receiver sends chancount 0 with real values: they are read. An ArduPilot's 16 channels are kept whatever chancount says: it counts only the receiver's
-    (`rcReceived`), a switch above them counts in the air too. On the ground only the receiver's own channels are switches: what the last pilot
+    ArduPilot without a receiver sends chancount 0 with real values: they are read; for «Прийняти» (PR 1092, `_without_receiver`) only once every switch and the mode
+    channel is named (FLTMODE_CH 0: refused), and then a raised function must stand as the pilot's on the ground too. An ArduPilot's 16 channels are kept whatever chancount says: it counts only the receiver's
+    (`rcReceived`), a switch above them counts in the air too. On the ground «Забрати» takes only the receiver's own channels for switches: what the last pilot
     sent over IP is not. A radio with no switch on a channel sends 1500 there for ever: «Прийняти» stays refused when the drone has that switch elsewhere; «Прийняти» is also refused
     when the new radio gives a named channel the drone never had: hand over from the ground, or «Забрати»; the last value read
     while the receiver was in its failsafe counts as the switch's place; an ArduPilot that never answers

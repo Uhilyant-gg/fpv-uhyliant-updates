@@ -20,7 +20,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
-from fc_switches import ARDU_ARM_US
+from fc_switches import ARDU_ARM_US, MODE_CHANNEL
 from number_utils import number_or_none as _number
 from preflight_check import problems as _preflight_problems
 
@@ -77,6 +77,12 @@ def main_entries(switches) -> list[dict]:
         return "PREARM" in names and not any(n.startswith("ARM") for n in names)
 
     return [s for s in switches or [] if isinstance(s, dict) and not only_prearm(s)]
+
+
+def mode_channel_named(switches) -> bool:
+    """An ArduPilot's list says where its flight modes are. An older camera's agent never asks a
+    rover or a boat for its MODE_CH, and the answer may be lost: then the mode channel would be compared by nobody."""
+    return any(MODE_CHANNEL in str(s.get("name")) for s in switches or [] if isinstance(s, dict))
 
 
 def _in(value, ranges) -> bool:
@@ -829,7 +835,9 @@ def handover_why(
         more["last_gas"] = last_gas
         rest = (throttle, drone_throttle, whole, kept, arm_named, more)
         return _air_why(mine, flying, last, switches, armed, take, *rest)
-    if received is not None and flying:
+    if (
+        received is not None and flying and (received or take)
+    ):  # a live pilot's own values are his switches («Прийняти»)
         flying = flying[:received] or None
     for (
         ch,

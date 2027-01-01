@@ -51,6 +51,9 @@ def answer(raw, provider, aux, kind, throttle=1000, stream="cam", state="failsaf
     return ca.CameraAgent._ready_to_steer(station, kind)
 
 
+NO_DATA = "Немає даних польотника про канали дрона"  # «Прийняти» without a receiver, a name missing
+
+
 class Q(str):
     """What the station does not know: «Забрати» is a question (arm_block.Ask), «Прийняти» a refusal: the pilot flies on."""
 
@@ -318,6 +321,8 @@ NO_RECEIVER_ROWS = [  # the same answers as with a receiver: the values are in t
 )
 def test_an_ardupilot_without_a_receiver(clock, story, more, low, up, kind):
     read = mavlink(story, clock, receiver=False, **more)
+    if kind == ACCEPT and read["rcReceived"] == 0 and read["fcSwitchesKnown"] is False:
+        low = up = NO_DATA  # PR 1092: a live pilot flies on until every switch has its name
     check(answer(read, "MAVLink", A_LOW, kind), low, kind)
     check(answer(read, "MAVLink", A_UP, kind), up, kind)
 
@@ -367,6 +372,8 @@ def test_a_channel_never_given_to_the_drone_still_counts(clock, aux, more, mine,
 def test_a_channel_never_given_and_not_named_yet(clock, options, aux, mine, expected, receiver, kind):
     """Second review of PR 1085: a 0 was skipped as «nothing to compare», and the function behind it ran at once."""
     read = mavlink(given(aux), clock, options=options, receiver=receiver, more={8: 4})
+    if kind == ACCEPT and not receiver:
+        expected = NO_DATA  # PR 1092
     check(answer(read, "MAVLink", mine, kind), expected, kind)
 
 
@@ -383,7 +390,7 @@ def test_the_answer_about_the_mode_channel_was_lost(clock, receiver, kind):
         assert read["fcSwitchesKnown"] is False and read["fcArmNamed"] is True
         # fc_link asks again for what did not come
         assert MavlinkRuntime.switches_known.fget(N(_telemetry={**read, "fcFailsafe": "ok"})) is False
-        check(answer(read, "MAVLink", mine, kind), expected, kind)
+        check(answer(read, "MAVLink", mine, kind), expected if receiver or kind == TAKE else NO_DATA, kind)
         rover = mavlink(given(aux), clock, receiver=receiver, mode=b"MODE_CH")
         assert MavlinkRuntime.switches_known.fget(N(_telemetry={**rover, "fcFailsafe": "ok"})) is True
         named = "«режими польоту» (канал 6)"
@@ -450,7 +457,15 @@ def test_one_switch_in_every_combination(clock, armed, ended, received, name, ki
             why = answer(drone.telemetry(), "MAVLink", [arm, *[LOW] * 6, mine, *[LOW] * 4], kind)
             answers += "?" if isinstance(why, arm_block.Ask) else "-" if why else "+"
     air = AIR[name] if kind == TAKE else ("--+----+" if name != "nothing" else ANY)
-    assert answers == (air if armed else GROUND[name][(0, 8, 16).index(received)])
+    ground = GROUND[name][(0, 8, 16).index(received)]
+    if (
+        kind == ACCEPT and received == 0
+    ):  # PR 1092: all named, a live pilot's values are switches on the ground too; else none
+        if options < 16:
+            air = "-" * 8
+        elif name in ("RTL", "relay"):
+            ground = AS_READ
+    assert answers == (air if armed else ground)
 
 
 @pytest.mark.parametrize("kind", [ACCEPT, TAKE])
@@ -519,18 +534,6 @@ def test_an_ardupilot_that_got_no_channels_at_all_shows_none(clock):
     check(answer(drone.telemetry(), "MAVLink", A_UP, TAKE), NO_CHANNELS)
 
 
-def test_the_stations_own_channels_are_not_a_receiver(clock):
-    """SYS_STATUS calls the receiver healthy while the channels come over IP: the controls must not go off for it."""
-    health = 0x10000
-    for count, heard in ((0, ""), (8, "8 каналів"), (16, "16 каналів")):
-        drone = Ardu()
-        drone.heartbeat(False)
-        drone.send(drone.out.rc_channels_encode(0, count, *[1500] * 16, 0, 0, 255))
-        drone.send(drone.out.sys_status_encode(health, health, health, 0, 16000, 100, 90, 0, 0, 0, 0, 0, 0))
-        read = drone.telemetry()
-        assert ca.own_receiver(read) == heard and read["rcChannels"] == [1500] * 16 and read["rcReceived"] == count
-
-
 @pytest.mark.parametrize(
     "read, mine, words",
     [
@@ -555,6 +558,86 @@ def test_a_refusal_that_stays_says_why_and_does_not_wait_for_ever(clock, read, m
 def test_a_place_a_switch_can_take_needs_no_such_words(clock):
     why = answer(msp(REFUSED, False, [LOW, UP, LOW, LOW], clock), "MSP", [UP] * 4, ACCEPT)
     assert "Поставте тумблери" in why and "не можна" not in why
+
+
+# --- No receiver of its own: the channels come over IP only, RC_CHANNELS counts 0 and still carries their values ---------
+NAMED_ROWS = [r for r in MAV_ROWS if not r[2] and "zeros" not in r[0] and "PX4" not in r[0]]
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+@pytest.mark.parametrize("name, story, more, low, up", NAMED_ROWS, ids=[r[0] for r in NAMED_ROWS])
+def test_an_ardupilot_without_a_receiver_is_compared_as_any_other(clock, name, story, more, low, up, kind):
+    if story[0][1] not in (OFF, ON):
+        story = [(1, OFF), *story]  # whose channels they are is known from its first heartbeat on
+    read = mavlink(story, clock, receiver=0, **more)
+    check(answer(read, "MAVLink", A_LOW, kind), low, kind)
+    check(answer(read, "MAVLink", A_UP, kind), up, kind)
+
+
+@pytest.mark.parametrize("left", [1500, UP])
+def test_on_the_ground_only_the_live_pilots_switches_are_compared(clock, left):
+    """A relay's knob the pilot left up: «Забрати» as on main, nothing is read back. «Прийняти» as with a receiver: a raised
+    function must stand as his."""
+    drone = mavlink([(1, OFF), (0.2, [LOW, UP, left, LOW])], clock, receiver=0, more={7: RELAY})
+    check(answer(drone, "MAVLink", [LOW, UP, LOW, LOW], TAKE), "")
+    check(answer(drone, "MAVLink", [LOW, UP, left, LOW], TAKE), "спрацює")
+    check(answer(drone, "MAVLink", [LOW, UP, LOW, LOW], ACCEPT), "як у дрона")
+    check(answer(drone, "MAVLink", [LOW, UP, left, LOW], ACCEPT), "")
+
+
+def test_a_live_pilot_hands_over_a_drone_without_a_receiver(clock):
+    drone = mavlink(BY_SWITCH, clock, receiver=0)
+    check(answer(drone, "MAVLink", A_UP, ACCEPT, state="active"), "")
+    check(
+        answer(drone, "MAVLink", [UP, LOW, LOW, LOW], ACCEPT),
+        "«режими польоту» (канал 6): у дрона місце 6 із 6 (2012)",
+    )
+    check(answer(drone, "MAVLink", A_UP, ACCEPT, throttle=1400), "Газ")
+    for apart, expected in ((200, ""), (300, "канал 6")):  # the mode switch's own places, as with a receiver
+        check(answer(drone, "MAVLink", [UP, UP - apart, LOW, LOW], ACCEPT), expected)
+
+
+RTL = 4
+
+
+@pytest.mark.parametrize(
+    "aux, more, mine, expected",
+    [
+        (A_UP, {"options": 7}, [UP, UP, LOW, UP], NO_DATA),  # what is on channel 8 is not read yet
+        ([UP, UP, 0, 0], {"options": 7}, [UP, UP, LOW, UP], NO_DATA),  # nor was it ever given to the drone
+        (A_UP, {"options": 0}, A_UP, NO_DATA),
+        (A_UP, {"mode": None}, [UP, LOW, LOW, LOW], NO_DATA),  # the answer about the mode channel was lost
+        (A_UP, {"mode": b"MODE_CH"}, [UP, LOW, LOW, LOW], "«режими польоту» (канал 6): у дрона місце 6"),  # a rover
+        ([UP, UP, 0, 0], {"more": {8: RTL}}, [UP, UP, LOW, UP], "«RTL» (канал 8): у дрона невідомо, у вас вгорі"),
+        ([UP, UP, 0, 0], {"more": {8: RTL}}, A_UP, "«RTL» (канал 8): у дрона невідомо, у вас внизу"),
+        (A_UP, {"options": 0, "autopilot": 12}, A_UP, NO_DATA),  # PX4 counts its channels itself
+    ],
+)
+def test_without_a_receiver_nothing_is_missed(clock, aux, more, mine, expected):
+    """A live pilot hands over («Прийняти»): what is not named, or never came, is a refusal."""
+    story = [(1, OFF), (0.3, [LOW, *aux[1:]]), (0.3, aux), (0.5, ON), (0.2, aux), (0.8, ON), (0.2, aux)]
+    check(answer(mavlink(story, clock, receiver=0, **more), "MAVLink", mine, ACCEPT), expected)
+
+
+@pytest.mark.parametrize(
+    "count, raw, shown, receiver",
+    [
+        (0, [1500] * 16, [1500] * 16, ""),  # this station's own ones, in a message that calls the receiver healthy
+        (0, [1500] * 8 + [65535] * 8, [1500] * 8 + [0] * 8, ""),
+        (0, [0] * 16, [], ""),
+        (8, [1500] * 16, [1500] * 16, "8 каналів"),
+        (16, [1500] * 16, [1500] * 16, "16 каналів"),
+    ],
+)
+def test_the_stations_own_channels_are_not_a_receiver(clock, count, raw, shown, receiver):
+    health = 0x10000
+    drone = Ardu()
+    drone.heartbeat(False)
+    drone.send(drone.out.rc_channels_encode(0, count, *raw, 0, 0, 255))
+    drone.send(drone.out.sys_status_encode(health, health, health, 0, 16000, 100, 90, 0, 0, 0, 0, 0, 0))
+    read = drone.telemetry()
+    assert read["rcChannels"] == shown and read["rcReceived"] == count
+    assert ca.own_receiver(read) == receiver
 
 
 RELAY, TURTLE, ICE = 28, 151, 179
@@ -1418,7 +1501,8 @@ def test_the_last_throttle_of_a_pilot_who_is_gone(clock, failsafe, release):
         check(why, Q(GAS) if asked else "")
         assert not asked or (why.startswith(FALL) and word in why), why
         # Somebody still gives it those values («Тримати»): a throttle that can be met is asked for, as on main.
-        check(answer(read, "MAVLink", aux, TAKE, throttle=mine, state="hold"), word and "Газ на вашому пульті")
+        for state in ("hold", "active"):
+            check(answer(read, "MAVLink", aux, TAKE, throttle=mine, state=state), word and "Газ на вашому пульті")
 
 
 def test_the_last_throttle_is_asked_about_after_the_switches(clock):

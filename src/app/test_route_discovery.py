@@ -327,7 +327,7 @@ def test_each_camera_is_reported_the_moment_it_answers(monkeypatch):
 # --- our own firmware «Uhiles»: only SSH (owner's camera, 2026-12-08: «Вказати IP» did not recognise it) ------------
 OURS_ANSWER = (
     "NAME=Uhiles\nPRETTY_NAME=\"Uhiles 0.2.6-59a1ad2\"\nBUILD_OPTION=uhyliant\nUHYLIANT_VERSION=0.2.6-59a1ad2\n"
-    "#uh-split#\nid 0123456789abcdef0123456789abcdef\nmac eth0 02:37:f2:00:00:01\n#uh-split#\nssc30kq\nimx335\n"
+    "#uh-split#\nid 0123456789abcdef0123456789abcdef\nmac eth0 02:37:f2:00:00:01\n#uh-split#\nssc30kq\n\nenv imx335\n"
 )
 
 

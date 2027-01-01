@@ -2448,6 +2448,27 @@ def test_the_question_about_the_last_throttle_outlives_a_trembling_stick(tmp_pat
     assert b.controlRole == "pilot" and b.enabled
 
 
+@pytest.mark.parametrize("named", [False, True])
+def test_a_claim_that_waits_looks_at_the_same_channels_as_the_press(tmp_path, named):
+    """«Прийняти» without a receiver looks at the values only when every switch is named: while the claim waits, too."""
+    _world, _pilot, (b, *_) = pilot_and_reader(tmp_path)
+    arm = [{"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [(1200, 2201)]}]
+    modes = [{"channel": 5, "name": "режими польоту", "kind": "mode", "block": False, "six": True}]
+    b._telemetry.telemetry = {
+        **{
+            "armed": False,
+            "armedAt": 1.0,
+            "rcChannels": [1500] * 4 + [2012, 988],
+            "rcChannelsAt": 1.0,
+            "rcReceived": 0,
+        },
+        **{"fcSwitches": arm + modes * named, "fcSwitchesKnown": named, "fcArmNamed": named, "provider": "MAVLink"},
+    }
+    b._claim, b._arm_apart_at = {"kind": ca.ACCEPT_KIND, "until": 0.0, "seq": 0, "at": 0.0, "agreed": None}, None
+    b._match_look()
+    assert (b._arm_apart_at is not None) is named
+
+
 class AskedByMsp:
     """A Betaflight / INAV behind the station's own round of questions: one every 250 ms, its channels once in 3.5 s."""
 

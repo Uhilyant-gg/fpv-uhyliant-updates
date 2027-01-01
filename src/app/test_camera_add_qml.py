@@ -31,6 +31,10 @@ add.start("c1")
 prepare.say("c1", "needs-flash")
 settle()
 root = v.rootObject()
+text = find(root, "cameraAddText")[0]
+assert camera_add.NO_SENSOR in text.property("text") and text.property("visible")
+assert text.property("contentWidth") <= text.width() + 1
+assert root.property("contentHeight") + 70 < 560, "the longest question fits the smallest window (CameraAddPopup)"
 assert len(find(root, "cameraAddStep")) == 5, "the first setup step only when it comes"
 assert find(root, "cameraAddQuestion")[0].property("visible")
 assert not find(root, "cameraAddAction")[0].property("visible"), "no action while asking"
