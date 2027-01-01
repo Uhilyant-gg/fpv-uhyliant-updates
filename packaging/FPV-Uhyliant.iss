@@ -42,6 +42,7 @@ Name: "desktopicon"; Description: "Створити ярлик на робочо
 [Files]
 Source: "..\dist\FPV-Uhyliant-Launcher\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\dist\FPV-Uhyliant-Update\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "uninstall-windows.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\FPV-Uhyliant\*"; DestDir: "{app}\app\current"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
@@ -50,3 +51,64 @@ Name: "{autodesktop}\FPV Uhyliant"; Filename: "{app}\{#MyLauncher}"; WorkingDir:
 
 [Run]
 Filename: "{app}\{#MyLauncher}"; Description: "Запустити FPV Uhyliant"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+; Only the program itself: updates replace app\current, so the installer's own list of files does not know them all.
+Type: filesandordirs; Name: "{app}\app"
+
+[Code]
+// What the station set up in Windows itself (its tunnel, the task, the firewall rules) is removed by
+// uninstall-windows.ps1. The pilot's flights, recordings and settings are never touched; the last window says where they are.
+var
+  WindowsPart: Integer;
+
+function WindowsPartOf(const Look: Boolean): Integer;
+var
+  PowerShell, Params: String;
+  Code: Integer;
+begin
+  Result := -1;
+  PowerShell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+    ExpandConstant('{app}\uninstall-windows.ps1') + '" -Program "' +
+    ExpandConstant('{app}\app\current\FPV-Uhyliant.exe') + '" -Data "' + ExpandConstant('{localappdata}\FPV-Uhyliant') + '"';
+  if Look then
+  begin
+    if Exec(PowerShell, Params + ' -Look', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+      Result := Code;
+  end
+  else
+  begin
+    if ShellExec('runas', PowerShell, Params, '', SW_HIDE, ewWaitUntilTerminated, Code) then
+      Result := Code;
+  end;
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  WindowsPart := WindowsPartOf(True);
+  Result := WindowsPart <> 20;
+  if not Result then
+    SuppressibleMsgBox('Станція зараз відкрита на цьому ПК. Закрийте її й видаліть програму ще раз.', mbError, MB_OK, IDOK);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Text: String;
+begin
+  if (CurUninstallStep = usUninstall) and (WindowsPart <> 0) and (WindowsPart <> 40) then
+  begin
+    SuppressibleMsgBox('Зараз Windows попросить дозволу: станція прибере те, що сама там налаштувала. Натисніть «Так».', mbInformation, MB_OK, IDOK);
+    WindowsPart := WindowsPartOf(False);
+  end;
+  if CurUninstallStep = usPostUninstall then
+  begin
+    Text := 'Польоти й налаштування станції залишено в теці ' + ExpandConstant('{localappdata}\FPV-Uhyliant') +
+      '. Записи відео теж на місці. Програму WireGuard, якщо вона вже не потрібна, видаліть окремо.';
+    if WindowsPart = 40 then
+      Text := 'Тунель WireGuard залишено: ним може користуватися інша станція на цьому ПК.' + #13#10#13#10 + Text
+    else if WindowsPart <> 0 then
+      Text := 'Тунель WireGuard або правила брандмауера станції прибрано не повністю: Windows не дала цього зробити.' + #13#10#13#10 + Text;
+    SuppressibleMsgBox(Text, mbInformation, MB_OK, IDOK);
+  end;
+end;
