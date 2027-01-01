@@ -1492,6 +1492,8 @@ def _to_bin(path, given_up) -> bool:
     result = QFile.moveToTrash(str(path)) if hasattr(QFile, 'moveToTrash') else False
     if result[0] if isinstance(result, tuple) else result:
         return True
+    if given_up.is_set():
+        return False  # the bin itself took that long: for good is asked for anew
     try:
         Path(path).unlink()
         return True

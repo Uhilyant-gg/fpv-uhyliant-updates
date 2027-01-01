@@ -1,5 +1,6 @@
 """DvrRuntime logic with a fake encoder; the real encoders are in test_dvr_recording_qt."""
 
+import contextlib
 import shutil
 import threading
 import time
@@ -1293,8 +1294,28 @@ def test_a_record_whose_last_file_hangs_names_the_one_before_it(make, tmp_path, 
     assert runtime.statusLevel == "error"
 
 
-def test_the_start_finds_cut_records_on_the_disks_that_answer(make, tmp_path, disks):
+@pytest.mark.parametrize("too_late", (True, False))
+def test_a_bin_that_refuses_after_the_pilot_was_told_deletes_nothing_for_good(tmp_path, monkeypatch, too_late):
+    from PySide6.QtCore import QFile
+
+    given_up = threading.Event()
+
+    def no_bin(_path):
+        if too_late:
+            given_up.set()  # the limit passes while the bin thinks
+        return False
+
+    monkeypatch.setattr(QFile, "moveToTrash", no_bin)
+    video = tmp_path / "flight.mp4"
+    video.write_bytes(b"video")
+    assert dvr_runtime._to_bin(video, given_up) is not too_late
+    assert video.exists() is too_late
+
+
+def test_the_start_finds_cut_records_on_the_disks_that_answer(make, tmp_path, disks, monkeypatch):
     """One list over all the folders stood at the first one that hung."""
+    # On a busy PC a thread of Windows' background priority starts only after 5-6 s, longer than `until` waits.
+    monkeypatch.setattr(dvr_join, "Background", contextlib.nullcontext)
     seen = []
 
     def joiner(path, cancel):
