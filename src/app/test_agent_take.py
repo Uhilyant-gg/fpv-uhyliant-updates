@@ -12,12 +12,13 @@ from pathlib import Path
 import pytest
 
 import camera_agent as ca
-from udp_ports import free_udp_port, wait_listening
+from udp_ports import ANSWER_S, free_udp_port, wait_listening
 
 SOURCE = Path(__file__).resolve().parents[2] / "src" / "agent" / "uhagent.c"
 BOOT_KEY = bytes(range(16))
 SALT = bytes([9]) * 16
 STICKS = [1500, 1600, 1000, 1400, 1000]
+SILENCE_S = 0.5  # where no answer is the right one: the test always waits this long
 
 
 @pytest.fixture(scope="module")
@@ -86,6 +87,13 @@ class Camera:
                 time.sleep(0.005)
         return out
 
+    def hears(self, count=5):
+        """The sticks reached the flight controller this many times (waited for: a busy machine is late, not wrong)."""
+        end, out = time.monotonic() + ANSWER_S, b""
+        while rc_frames(out) < count and time.monotonic() < end:
+            out += self.heard(0.05)
+        return rc_frames(out) >= count
+
     def command_line(self):
         return Path(f"/proc/{self.proc.pid}/cmdline").read_bytes().replace(b"\0", b" ").decode()
 
@@ -111,30 +119,41 @@ def camera(tmp_path, agent_binary):
 
 
 class Pilot:
-    def __init__(self, camera, key=BOOT_KEY):
+    def __init__(self, camera, key=BOOT_KEY, wait=ANSWER_S):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.settimeout(0.5)
         self.to = ("127.0.0.1", camera.udp)
         self.key, self.seq = key, 1000
+        self.hello(wait)
+
+    def hello(self, wait):
+        """The agent names its start to whoever has the key (a request that changes nothing): from here on this start's
+        own key, as the station does (camera_agent_wire.start_key)."""
+        self.seq += 1
+        self.send(ca.build_status_request(self.seq, 0, self.key))
+        status = self.answer(wait=wait)
+        if status and status["start"]:
+            self.key = ca.start_key(self.key, status["start"])
 
     def send(self, data):
         self.sock.sendto(data, self.to)
         return data
 
-    def answer(self, key=None):
-        """The next status answer signed with the key, None = none came."""
+    def answer(self, key=None, wait=ANSWER_S):
+        """The next status answer signed with the key, None = none came. `wait`: SILENCE_S where none is the right one."""
+        end = time.monotonic() + wait
         try:
             while True:
+                self.sock.settimeout(max(0.001, end - time.monotonic()))
                 status = ca.parse_status(self.sock.recv(4096), key or self.key)
                 if status is not None:
                     return status
         except TimeoutError:
             return None
 
-    def ask(self, control=False, key=None):
+    def ask(self, control=False, key=None, wait=ANSWER_S):
         self.seq += 1
         self.send(ca.build_status_request(self.seq, 0, key or self.key, control=control))
-        return self.answer(key)
+        return self.answer(key, wait)
 
     def take(self, link, nonce=None, key=None, salt=SALT, failsafe="stop"):
         nonce = self.ask()["take"] if nonce is None else nonce
@@ -144,9 +163,8 @@ class Pilot:
         self.send(packet)
         return packet, ca.take_key(self.key, nonce, salt)
 
-    def fly(self, key, seconds=0.3):
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
+    def fly(self, key, frames=15):
+        for _ in range(frames):
             self.seq += 1
             self.send(ca.build_frame(self.seq, STICKS, key))
             time.sleep(0.02)
@@ -162,6 +180,8 @@ def test_the_station_with_the_key_gets_the_controls_and_they_are_off_until_switc
     pilot = Pilot(cam)
     before = pilot.ask()
     assert len(before["take"]) == 32 and not before["switchable"] and not before["control"]
+    assert pilot.key != BOOT_KEY, "the boot agent has a key of its own for every start"
+    pilot.fly(pilot.key)
     pilot.fly(BOOT_KEY)
     assert rc_frames(cam.heard()) == 0, "status only until it is asked"
     assert "uhagent.boot.conf" in cam.command_line()
@@ -174,7 +194,7 @@ def test_the_station_with_the_key_gets_the_controls_and_they_are_off_until_switc
     pilot.key = key
     assert pilot.ask(control=True)["control"]
     pilot.fly(key)
-    assert rc_frames(cam.heard()) >= 5
+    assert cam.hears(5)
 
     pilot.send(packet)
     assert pilot.answer(key)["control"], "the same request again: only its answer again, the controls stay on"
@@ -193,16 +213,16 @@ def test_nothing_recorded_or_signed_with_the_boot_key_works_after_it(camera):
     assert pilot.answer(key)
     pilot.key = key
     assert pilot.ask(control=True)["control"]
-    thief = Pilot(cam)
+    thief = Pilot(cam, wait=SILENCE_S)
     thief.seq = 900_000
-    assert thief.ask(control=False) is None, "the boot key is dead"
+    assert thief.ask(control=False, wait=SILENCE_S) is None, "the boot key is dead"
     thief.fly(BOOT_KEY)
     assert rc_frames(cam.heard()) == 0
     # The camera restarts: the same boot key again, but the old request names another start.
     cam.off()
     cam.boot()
     thief.send(packet)
-    assert thief.answer(key) is None and thief.answer(BOOT_KEY) is None
+    assert thief.answer(key, SILENCE_S) is None and thief.answer(BOOT_KEY, SILENCE_S) is None
     again = Pilot(cam)
     again.seq = 2_000_000
     status = again.ask()
@@ -215,9 +235,9 @@ def test_without_the_key_nobody_gets_them(camera):
     cam = camera()
     pilot = Pilot(cam)
     nonce = pilot.ask()["take"]
-    thief = Pilot(cam, key=bytes(16))
+    thief = Pilot(cam, key=bytes(16), wait=SILENCE_S)
     _, key = thief.take(cam.link, nonce=nonce)
-    assert thief.answer(key) is None and thief.answer() is None
+    assert thief.answer(key, SILENCE_S) is None and thief.answer(wait=SILENCE_S) is None
     assert pilot.ask()["take"] == nonce, "a stranger's request does not even use up the one try"
 
 
@@ -235,14 +255,14 @@ def test_a_port_the_boot_scan_does_not_hold_so_is_never_opened(camera, case):
     if case == "an agent told not to":
         assert pilot.ask()["take"] == ""
         _, key = pilot.take(link, nonce="0" * 32)
-        assert pilot.answer(key) is None
+        assert pilot.answer(key, SILENCE_S) is None
         return
     packet, key = pilot.take(link)
     refused = pilot.answer()
     assert refused and not refused["switchable"] and refused["take"] == ""
     (cam.folder / "held").write_text(f"{link['port']} {link['baud']}\n")
     pilot.send(packet)
-    assert pilot.answer(key) is None and "control=0" in cam.session.read_text()
+    assert pilot.answer(key, SILENCE_S) is None and "control=0" in cam.session.read_text()
 
 
 def test_the_flight_controllers_port_missing_at_boot_comes_with_the_request(camera):
@@ -254,7 +274,7 @@ def test_the_flight_controllers_port_missing_at_boot_comes_with_the_request(came
     assert taken["switchable"] and taken["fc"]["configured"] and taken["failsafe"] == "hold"
     assert pilot.ask(control=True)["control"]
     pilot.fly(pilot.key)
-    assert rc_frames(cam.heard()) >= 5
+    assert cam.hears(5)
 
 
 def _station(tmp_path, cam, monkeypatch):

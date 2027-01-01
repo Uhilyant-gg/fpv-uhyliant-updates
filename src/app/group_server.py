@@ -80,6 +80,9 @@ STATION_PREFIX = 'station:'  # wireguard_hub's peers that are member stations
 LOBBY = 'lobby'  # the sender of a join request in a WireGuard group's lobby (no station yet)
 
 
+ALIVE_S = 90  # a member station is «at work on the hub» this long after it last asked the server (it asks every 15 s)
+
+
 def wg_node(key):
     """A member station's id in the group, from its WireGuard public key (10 hex digits: the rest of the group's data
     is kept by it)."""
@@ -232,6 +235,11 @@ class GroupServerState:
         self.data = read_json(self.path, {})
         if not isinstance(self.data, dict):
             self.data = {}
+        # A flight kept from before a restart holds no longer than a fresh one, also when the PC's clock was set back.
+        latest = self.clock() + FLIGHT_HOLD
+        for flight in (self.data.get('flights') or {}).values():
+            if isinstance(flight, dict):
+                flight['until'] = min(flight.get('until', 0), latest)
         self.data.setdefault('members', {})
         self.data.setdefault('requests', {})
         self._norm_emails()
@@ -241,6 +249,7 @@ class GroupServerState:
         self.keys.setdefault('requests', {})
         self.keys['pilots'] = {norm_email(k): v for k, v in self.keys['pilots'].items()}
         self.failures = {}  # e-mail or node -> (wrong tries, not before)
+        self.heard = {}  # node -> when its station last asked this server anything (memory only)
         self.checks = threading.BoundedSemaphore(PARALLEL_CHECKS)
 
     def _norm_emails(self):
@@ -1102,6 +1111,13 @@ class GroupServerState:
         with self.lock:
             return {n: dict(m) for n, m in self.data['members'].items() if m.get('role') != 'owner'}
 
+    def stations_alive(self, within=ALIVE_S):
+        """The member stations that are at work on this hub now: they asked this server something lately (a station
+        asks every few seconds while it runs)."""
+        with self.lock:
+            now = time.monotonic()
+            return {n for n, at in self.heard.items() if now - at < within and n in self.data['members']}
+
     def flying_nodes(self):
         """The stations that hold a camera for a flight now: nothing of theirs is changed until they land."""
         with self.lock:
@@ -1117,6 +1133,25 @@ class GroupServerState:
                 if (node is None or n == node) and (email is None or m.get('email') == norm_email(email)):
                     names.append(m.get('callsign') or m.get('stationName') or 'інша станція')
             return ', '.join(dict.fromkeys(names))
+
+    def others_flying(self) -> str:
+        """``flying_names()`` for the hub, WITHOUT this lock: the hub asks while it holds its own list's lock, and this
+        class calls the hub while it holds this one. Entries are only replaced, never changed inside. A deleted group has nobody."""
+        if not self.data.get('created'):
+            return ''
+        now, members = self.clock(), dict(self.data.get('members') or {})
+        names = []
+        for flight in dict(self.data.get('flights') or {}).values():
+            if flight.get('until', 0) > now and flight.get('node') not in (self.node_id, None):
+                m = members.get(flight['node']) or {}
+                names.append(m.get('callsign') or m.get('stationName') or 'інша станція')
+        return ', '.join(sorted(set(names)))
+
+    def has_stations(self) -> bool:
+        """Somebody besides this PC is in the group (no lock, as above); a deleted group has nobody."""
+        return bool(self.data.get('created')) and any(
+            m.get('role') != 'owner' for m in dict(self.data.get('members') or {}).values()
+        )
 
     def rotate_cameras(self):
         with self.lock:
@@ -1166,6 +1201,8 @@ def make_handler(state, node_of, member_of=None):
                     node = ''
             if not node:
                 self._answer(403, {'error': 'network'})
+            elif node != state.node_id:
+                state.heard[node] = time.monotonic()
             return node
 
         def _body(self, limit=MAX_BODY):

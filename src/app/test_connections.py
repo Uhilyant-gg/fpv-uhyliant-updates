@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import Qt, QObject, Signal
 
 import connection_profiles as cp
 import connections_runtime as cr
@@ -125,6 +125,12 @@ def test_at_start_a_camera_is_neither_online_nor_offline_until_it_is_heard(push_
     rt.refresh()
     assert rt.presence == {"c1": "online"}
     rt.stop()
+
+
+def test_the_window_never_ends_before_its_time(push_runtime):
+    """An ordinary timer may come 5 % early (Linux): the camera was still «checking» then and stayed so on the screen."""
+    timer = push_runtime._window_timer
+    assert timer.interval() > PRESENCE_WINDOW_S * 1000 and timer.timerType() == Qt.TimerType.PreciseTimer
 
 
 def test_a_camera_long_unseen_never_stands_among_the_live_ones_at_the_start(push_runtime):
@@ -550,6 +556,30 @@ def test_waybeam_still_starting_is_tried_every_two_seconds_then_the_usual_minute
     rt.result = {"state": "configured", "message": "ok", "codec": "h265"}
     rt.refresh()
     assert len(rt.calls) == tries + 1 and rt.cameraSetup["c1"]["state"] == "configured"
+
+
+def test_a_camera_another_station_has_is_asked_again_within_seconds_then_every_minute(setup_runtime):
+    """After a power-on the agent names the former pilot for its first 20 s; the minute's wait was a minute without video."""
+    rt = setup_runtime
+    rt.result = {"state": "foreign", "message": "інша станція"}
+    rt.refresh()
+    rt.clock.now += 2
+    rt.refresh()
+    assert len(rt.calls) == 1, "not at every look"
+    for _ in range(int(cr.SETUP_STARTING_FAST_S / cr.SETUP_FOREIGN_RETRY_S) + 1):
+        rt.clock.now += cr.SETUP_FOREIGN_RETRY_S
+        rt.refresh()
+    tries = len(rt.calls)
+    assert tries >= 7
+    rt.clock.now += cr.SETUP_FOREIGN_RETRY_S * 3
+    rt.refresh()
+    assert len(rt.calls) == tries, "the camera of a flying station is not logged into every 5 s for ever"
+    rt.takeVideo("c1")  # this station became the pilot; the camera's note still names the former one
+    assert len(rt.calls) == tries + 1
+    rt.result = {"state": "configured", "message": "ok", "codec": "h265"}
+    rt.clock.now += cr.SETUP_FOREIGN_RETRY_S + 0.1
+    rt.refresh()
+    assert len(rt.calls) == tries + 2 and rt.cameraSetup["c1"]["state"] == "configured"
 
 
 def test_starting_is_shown_as_waiting_not_as_a_failure(setup_runtime):
@@ -1132,6 +1162,17 @@ def test_member_station_gets_its_cameras_video_at_its_own_tunnel_address(tmp_pat
     )
     assert rt.select("c1", "cloud")
     assert calls == [("10.47.1.4", "10.47.0.2", rt.pushPortFor("c1"))]
+    # Direct tunnels: the same connection goes through the camera's direct address while it answers there
+    # (wireguard_hub.way_of), and its video to this station's address on that network.
+    hub.camera_host = lambda device_id: "10.72.0.9"
+    hub.own_address_for = lambda device_id: "10.64.0.5"
+    prober.reachable["10.72.0.9"] = 20
+    rt.wgWayChanged("c1")
+    assert rt.control_host("c1") == "10.72.0.9" and rt.statuses["c1"]["cloud"]["state"] == "available"
+    assert calls[-1] == ("10.72.0.9", "10.64.0.5", rt.pushPortFor("c1"))
+    del hub.camera_host, hub.own_address_for
+    rt.wgWayChanged("c1")
+    assert rt.control_host("c1") == "10.47.1.4"
     hub.state, hub.addresses = "joining", {}
     rt._rebuild()
     assert rt.statuses["c1"]["cloud"]["label"] == "WireGuard: підключаюся до хаба групи"

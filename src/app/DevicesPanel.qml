@@ -20,17 +20,13 @@ Item {
  property string authName: ""
  function readiness(item) { return item ? devicesModel.onboardingReadiness(item.host) : ({ready:false,stageable:false,reason:""}) }
  function readySaved(item) { if (!item) return false; for (var i = 0; i < devicesModel.homeItems.length; i++) if (devicesModel.homeItems[i].host === item.host) return true; return false }
- // Found cameras that are not saved yet: the saved ones are on the home screen.
- readonly property var newFound: devicesModel.discovered.filter(function(found) {
-  for (var i = 0; i < devicesModel.items.length; i++) if (devicesModel.items[i].host === found.host) return false
-  return true
- })
+ // One row a camera, whatever addresses it answers at (found_rows; owner 2027-01-01). Saved ones are on the home screen.
+ readonly property var foundRows: devicesModel.foundRows
  // «Додавання камери» (owner, 2026-12-05): a camera the search found that is not added yet (new, deleted and found
  // again, or one that lost the station's trust) waits here with one «Додати»; the window does the rest.
  // Only what the station recognised as a camera gets a card (owner 2026-12-23): routers and PCs are not listed, a
  // camera that does not show itself is added by «Вказати IP вручну».
- function cameraLike(item) { return !!(item.openipc || item.authRequired) }
- readonly property var newCameras: newFound.filter(function(item) { return root.cameraLike(item) })
+ readonly property var newCameras: foundRows.filter(function(row) { return row.id === "" })
  readonly property int cameraCount: newCameras.length + foundCameras.length
  component LinkText: PlainText {
   signal clicked()
@@ -39,9 +35,22 @@ Item {
   MouseArea { id: linkArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: parent.clicked() }
   HoverHint { id: linkHint; delay: 400 }
  }
+ // What the search learnt about the camera: chip, sensor and firmware; its addresses; whose it is and who is with it now.
+ component FoundFacts: ColumnLayout {
+  id: facts
+  property var row
+  property var home
+  spacing: 2
+  Repeater {
+   model: [facts.row.what, facts.row.where, [facts.home.short || "", facts.row.busy].filter(function(t) { return t !== "" }).join(" · ").replace(/^./, function(c) { return c.toUpperCase() })]
+   delegate: PlainText { required property string modelData; objectName: "foundFact"; visible: modelData !== ""; text: modelData; color: theme.winText2; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true }
+  }
+ }
+ // Whose it is stands in the facts already when it is known in two words.
+ function planText(home, other) { return home.short ? "Перепрошивати не треба." : (home.text || other) }
  readonly property bool addKnown: typeof cameraAdd !== "undefined" && cameraAdd !== null
  // «adding» too: a camera being flashed / prepared is never on the home screen before it is ready (owner, 2026-12-07).
- readonly property var foundCameras: devicesModel.items.filter(function(item) { return (item.onboardingState === "found" || item.onboardingState === "adding") && !item.archived })
+ readonly property var foundCameras: foundRows.filter(function(row) { return row.id !== "" })
  function startAdding(id) { if (id !== "" && root.addKnown) cameraAdd.start(id) }
  // A camera marked «Втрачено» that answers again (owner, 2026-12-05): the station does not connect to it.
  readonly property var lostFound: devicesModel.items.filter(function(item) {
@@ -50,6 +59,8 @@ Item {
   return false
  })
  function newPlan(item) {
+  var home = root.home(item)
+  if (home.text) return root.planText(home, "")
   var r = root.readiness(item)
   if (r.ready) return root.readySaved(item) ? "Вже на головному екрані." : "Готова: після «Додати» з’явиться на головному екрані."
   if (item.authRequired && !item.identityVerified) return "Потрібен пароль камери: «Увійти», далі станція все зробить сама."
@@ -74,7 +85,13 @@ Item {
    root.authHost = item.host; root.authName = item.name; authPopup.open()
   }
  }
- function foundName(item) { return item.name && item.name !== item.host && item.name.indexOf(item.host) < 0 ? item.name : ((item.openipc || (item.identity && item.identity.platform)) ? "Нова камера OpenIPC" : "Пристрій у мережі") }
+ // Where a found camera already belongs (camera_home): {} = nowhere, a new one.
+ function home(item) { return typeof cameraHome !== "undefined" && cameraHome !== null && cameraHome.revision >= 0 ? cameraHome.place(item) : ({}) }
+ function foundName(item) {
+  var home = root.home(item)
+  if (home.title) return home.title
+  return item.name && item.name !== item.host && item.name.indexOf(item.host) < 0 ? item.name : ((item.openipc || (item.identity && item.identity.platform)) ? "Нова камера OpenIPC" : "Пристрій у мережі")
+ }
 
  // The popup leaves 1 px for its frame: 16 from the window's edge, as in every window.
  Rectangle { anchors.fill: parent; color: theme.surface; radius: 13 }
@@ -153,20 +170,22 @@ Item {
       id: foundRect
       objectName: "foundCamera"
       required property var modelData
-      readonly property bool adding: root.addKnown && cameraAdd.deviceId === modelData.id && (["check", "confirm", "flash", "reboot", "prepare", "video", "adapter", "claim", "reset"].indexOf(cameraAdd.phase) >= 0 || modelData.onboardingState === "adding")
+      readonly property var home: root.home(modelData.camera)
+      readonly property bool adding: root.addKnown && cameraAdd.deviceId === modelData.id && (["check", "confirm", "flash", "reboot", "prepare", "video", "trial", "adapter", "claim", "reset"].indexOf(cameraAdd.phase) >= 0 || modelData.state === "adding")
       Layout.fillWidth: true; implicitHeight: foundColumn.implicitHeight + 24; radius: theme.radius; color: theme.surface2; border.color: blue; border.width: 2
       RowLayout {
        anchors.fill: parent; anchors.margins: 12; spacing: 12
        PlainText { text: "◉"; color: blue; font.pixelSize: 22 }
        ColumnLayout { id: foundColumn; Layout.fillWidth: true; spacing: 2
-        PlainText { text: "Знайдено нову камеру · " + modelData.displayName; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-        PlainText { objectName: "foundCameraPlan"; text: root.foundPlan; color: muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true } }
+        PlainText { text: (foundRect.home.title || "Знайдено нову камеру") + " · " + modelData.code; color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+        FoundFacts { row: modelData; home: foundRect.home; Layout.fillWidth: true }
+        PlainText { objectName: "foundCameraPlan"; text: root.planText(foundRect.home, root.foundPlan); color: muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true } }
        PrimaryButton {
         objectName: "foundCameraAdd"
         big: false
         text: foundRect.adding ? "Відкрити" : "Додати"
         onClicked: root.startAdding(modelData.id)
-        HoverHint { text: "Станція сама перевірить камеру, за потреби прошиє її з нуля (спитає один раз), підготує й перевірить відео. Потім камера з’явиться на головному екрані." }
+        HoverHint { text: foundRect.home.text ? "Станція перевірить камеру й відео, потім камера з’явиться на головному екрані." : "Станція сама перевірить камеру, за потреби прошиє її з нуля (спитає один раз), підготує й перевірить відео. Потім камера з’явиться на головному екрані." }
        }
       }
      }
@@ -176,16 +195,19 @@ Item {
     Repeater {
      model: root.newCameras
      delegate: Rectangle {
+      id: newRect
       objectName: "foundCard"
       required property var modelData
+      readonly property var camera: modelData.camera
       Layout.fillWidth: true; implicitHeight: newColumn.implicitHeight + 24; radius: theme.radius; color: theme.surface2; border.color: theme.line
       RowLayout {
        anchors.fill: parent; anchors.margins: 12; spacing: 12
        PlainText { text: "◉"; color: blue; font.pixelSize: 22 }
        ColumnLayout { id: newColumn; Layout.fillWidth: true; spacing: 2
-        PlainText { text: root.foundName(modelData); color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-        PlainText { objectName: "foundCardPlan"; text: root.newPlan(modelData); color: root.readiness(modelData).ready ? accent : muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true } }
-       PrimaryButton { objectName: "foundAdd"; big: false; visible: root.foundActionText(modelData) !== ""; text: root.foundActionText(modelData); onClicked: root.foundAction(modelData); HoverHint { text: "Станція сама перевірить камеру, підготує її й перевірить відео. Потім камера з’явиться на головному екрані." } }
+        PlainText { text: root.foundName(newRect.camera) + (modelData.code ? " · " + modelData.code : ""); color: fg; font.pixelSize: 15; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+        FoundFacts { row: modelData; home: root.home(newRect.camera); Layout.fillWidth: true }
+        PlainText { objectName: "foundCardPlan"; text: root.newPlan(newRect.camera); color: root.readiness(newRect.camera).ready ? accent : muted; font.pixelSize: 12; wrapMode: Text.Wrap; Layout.fillWidth: true } }
+       PrimaryButton { objectName: "foundAdd"; big: false; visible: root.foundActionText(newRect.camera) !== ""; text: root.foundActionText(newRect.camera); onClicked: root.foundAction(newRect.camera); HoverHint { text: "Станція сама перевірить камеру, підготує її й перевірить відео. Потім камера з’явиться на головному екрані." } }
       }
      }
     }

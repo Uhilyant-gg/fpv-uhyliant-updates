@@ -9,6 +9,7 @@ Every call blocks (network, scrypt): the runtime (cloud_runtime) makes them in a
 
 from __future__ import annotations
 
+import http.client as http_client
 import json
 import secrets
 import urllib.error
@@ -51,8 +52,9 @@ class CloudError(Exception):
 
 
 class Offline(CloudError):
-    def __init__(self):
+    def __init__(self, sent=True):
         super().__init__("offline")
+        self.sent = sent  # the request may have reached the cloud: only its answer is missing
 
 
 @dataclass
@@ -65,10 +67,11 @@ class Session:
         return "Session(%r)" % self.email
 
 
-def http(method, url, body=None, token="", timeout=TIMEOUT_S):
+def http(method, url, body=None, token="", timeout=TIMEOUT_S, headers=None):
     """(status, answer). Offline when there is no answer at all."""
     data = None if body is None else json.dumps(body).encode("utf-8")
-    headers = {"Content-Type": "application/json", "User-Agent": "FPV-Uhyliant-station", "X-Uh-Api": str(API)}
+    headers = dict(headers or {})
+    headers.update({"Content-Type": "application/json", "User-Agent": "FPV-Uhyliant-station", "X-Uh-Api": str(API)})
     if token:
         headers["Authorization"] = "Bearer " + token
     request = urllib.request.Request(url, data=data, method=method, headers=headers)
@@ -78,8 +81,9 @@ def http(method, url, body=None, token="", timeout=TIMEOUT_S):
                 status, raw = response.status, response.read(MAX_ANSWER)
         except urllib.error.HTTPError as error:
             status, raw = error.code, error.read(MAX_ANSWER)
-    except (OSError, ValueError) as error:
-        raise Offline() from error
+    except (OSError, ValueError, http_client.HTTPException) as error:
+        # urllib wraps only what failed before the whole request was out (URLError); a lost answer comes as it is.
+        raise Offline(sent=not isinstance(error, urllib.error.URLError)) from error
     try:
         answer = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
@@ -94,8 +98,11 @@ class CloudClient:
         self.url = str(url).rstrip("/")
         self._http = transport
 
-    def _call(self, method, path, body=None, token=""):
-        status, answer = self._http(method, self.url + path, body, token)
+    def _call(self, method, path, body=None, token="", headers=None):
+        if headers:
+            status, answer = self._http(method, self.url + path, body, token, headers=headers)
+        else:
+            status, answer = self._http(method, self.url + path, body, token)
         if status != 200:
             error = CloudError(str(answer.get("error") or "server"))
             error.answer = answer

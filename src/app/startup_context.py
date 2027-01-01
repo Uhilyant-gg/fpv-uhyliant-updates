@@ -92,6 +92,7 @@ def expose(rt):
         ('cameraPrepare', rt.camera_prepare),
         ('cameraReflash', rt.camera_reflash),
         ('cameraAdd', rt.camera_add),
+        ('cameraHome', rt.camera_home),
         ('videoPresets', rt.video_preset_runtime),
         ('videoFec', rt.video_fec),
         ('connectionsRuntime', rt.connections),

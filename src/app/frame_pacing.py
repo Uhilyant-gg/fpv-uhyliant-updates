@@ -17,6 +17,8 @@ import threading
 import time
 from collections import deque
 
+import thread_start
+
 MIN_BUFFER_S = 0.010
 MAX_BUFFER_S = 0.030
 WINDOW_S = 2.0  # how far back the arrival times are looked at
@@ -66,7 +68,7 @@ class Presenter:
         self._stopped = False
         self.dropped = 0
         self._thread = threading.Thread(target=self._run, name=name, daemon=True)
-        self._thread.start()
+        thread_start.start(self._thread)
 
     def push(self, due, item):
         with self._wake:

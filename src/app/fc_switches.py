@@ -14,7 +14,8 @@ would also arm/disarm the drone or change its mode. Read only, from what the con
   that is (``ardupilot_rudder``).
 
 The result, ``fcSwitches`` in the telemetry: a list of {channel (0-based), name, kind "arm"|"mode"|"other", block}
-(one entry per channel, names joined), or None while nothing is known. An "arm" entry also has ``armUs``: the
+(one entry per channel, names joined), or None while nothing is known. ``modeToo``: a flight mode shares the ARM switch.
+An "arm" entry also has ``armUs``: the
 [from, to) µs ranges in which that switch arms (or pre-arms) the drone — «Заборона арму» (arm_block) holds it outside
 them, and a handover compares it (audit 2.1.26 A1, A3). ArduPilot's ARM option arms at the top: anything not at the
 bottom (< 1200 µs, its «low») counts as «may arm».
@@ -80,7 +81,30 @@ BTFL_BOXES = {
 }
 # What the station never shares a switch with on Betaflight: arming, the flight modes, anything that stops or flips.
 BTFL_ARM = {0, 36}
-BTFL_MODES = {1, 2, 3, 5, 6, 11, 12, 27, 28, 29, 35, 45, 46, 47, 49, 50}
+# USER1-4 switch the board's outputs (a payload, a relay): a handover must not flip them.
+BTFL_MODES = {
+    1,
+    2,
+    3,
+    5,
+    6,
+    11,
+    12,
+    27,
+    28,
+    29,
+    30,
+    35,
+    40,
+    41,
+    42,
+    43,
+    45,
+    46,
+    47,
+    49,
+    50,
+}
 
 # INAV's permanent box ids (src/main/fc/fc_msp_box.c).
 INAV_BOXES = {
@@ -138,7 +162,46 @@ INAV_BOXES = {
     64: "ANGLE HOLD",
 }
 INAV_ARM = {0, 51}
-INAV_MODES = {1, 2, 3, 5, 6, 10, 11, 12, 21, 27, 28, 29, 31, 33, 36, 38, 45, 46, 50, 52, 53, 54, 56, 62, 63, 64}
+INAV_MODES = {
+    1,
+    2,
+    3,
+    5,
+    6,
+    10,
+    11,
+    12,
+    21,
+    27,
+    28,
+    29,
+    30,
+    31,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    45,
+    46,
+    47,
+    48,
+    49,
+    50,
+    52,
+    53,
+    54,
+    55,
+    56,
+    57,
+    58,
+    59,
+    61,
+    62,
+    63,
+    64,
+}
 
 # ArduPilot RCn_OPTION: arming and what stops the motors; every other function on a switch is shown and kept off too.
 ARDU_ARM = {41, 153, 154, 165}
@@ -167,6 +230,20 @@ def parse_mode_ranges(payload: bytes) -> list[tuple[int, int, int, int]]:
     return out
 
 
+def msp_arm_named(payload: bytes, variant: str) -> bool:
+    """Is every condition that arms this drone among the ranges of its MSP_MODE_RANGES answer? Betaflight can link ARM
+    to another mode: that slot comes as «ARM» with an empty range and no word of the link, just like an unused slot. The
+    unused ones stand after the used ones (the configurator packs them), so an empty ARM slot before a used one is taken for a
+    link. A link in the very last slot of a drone that has an ARM range too is not seen. INAV has no links."""
+    slots = [struct.unpack_from("<BBBB", payload, i) for i in range(0, len(payload) - 3, 4)]
+    if not any(box == 0 for box, *_ in parse_mode_ranges(payload)):
+        return False
+    if (variant or "").upper() == "INAV":
+        return True
+    used = [i for i, (_box, _aux, start, end) in enumerate(slots) if start < end]
+    return not any(box == 0 and start >= end for box, _aux, start, end in slots[: used[-1]])
+
+
 ARDU_ARM_US = (1200, 2201)  # ArduPilot's switch is «low» below 1200 µs: the rest may arm
 
 
@@ -176,6 +253,7 @@ def _merge(found: dict[int, dict], channel: int, name: str, kind: str, arm_us=No
         entry["names"].append(name)
     if arm_us is not None and list(arm_us) not in entry["arm_us"]:
         entry["arm_us"].append(list(arm_us))
+    entry["mode"] = entry.get("mode", False) or kind == "mode"
     rank = {"other": 0, "mode": 1, "arm": 2}
     if rank[kind] > rank[entry["kind"]]:
         entry["kind"] = kind
@@ -193,6 +271,10 @@ def _finish(found: dict[int, dict]) -> list[dict]:
         }
         if entry["kind"] == "arm":
             item["armUs"] = sorted(entry["arm_us"])
+            if entry["mode"]:
+                item["modeToo"] = True  # its places differ in the air: «on» alone is not «as the drone's»
+        if "ground" in entry:
+            item["ground"] = entry["ground"]
         out.append(item)
     return out
 
@@ -210,7 +292,8 @@ def msp_switches(ranges, variant: str) -> list[dict]:
             _merge(found, channel, "ARM" if arm else f"режим {box}", "arm" if arm else "mode", us if arm else None)
             continue
         names, arm, modes = table
-        kind = "arm" if box in arm else ("mode" if box in modes else "other")
+        # An id the table does not have (a newer firmware) may be a mode: as in a firmware that is not known at all.
+        kind = "arm" if box in arm else ("mode" if box in modes or box not in names else "other")
         _merge(found, channel, names.get(box, f"функція {box}"), kind, us if kind == "arm" else None)
     return _finish(found)
 
@@ -218,7 +301,7 @@ def msp_switches(ranges, variant: str) -> list[dict]:
 def ardupilot_switches(params: dict) -> list[dict] | None:
     """ArduPilot: FLTMODE_CH and RCn_OPTION as seen. None while neither was seen."""
     found: dict[int, dict] = {}
-    seen = False
+    seen = False  # "ground": a function that may act with the motors off too (arm_block._ground_switch)
     mode_ch = params.get("FLTMODE_CH")
     if mode_ch is not None:
         seen = True
@@ -236,6 +319,8 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
         name = ARDU_NAMES.get(option, f"функція {option}")
         arm = option in ARDU_ARM
         _merge(found, n - 1, name, "arm" if arm else "mode", ARDU_ARM_US if arm else None)
+        if not arm:
+            found[n - 1]["ground"] = True
     return _finish(found) if seen else None
 
 

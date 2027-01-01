@@ -29,6 +29,11 @@ QtObject {
  // A camera pushing to a static IP is not pinged: the video arriving is its answer.
  readonly property bool pushing: kind === "static" && doctor.hasStream === true && !lost
  readonly property bool playing: !lost && (video.state === "playing" || pushing || (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.fps > 0))
+ // Another station flies the camera and gets its video: no video is no break of this link; the camera's answers show it.
+ readonly property bool videoElsewhere: typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.videoElsewhere === true
+ readonly property bool cameraSilent: videoElsewhere && typeof linkPanel !== "undefined" && linkPanel !== null && (linkPanel.state || {}).cameraRed === true
+ // What must come through this link does come: the video, or, where it goes to another station, the camera's answers.
+ readonly property bool arriving: videoElsewhere ? !cameraSilent : playing
  readonly property bool lan: kind === "" || kind === "local"
 
  // reason: the whole cause (the chain in «Зв’язок», the hover hint); brief («short» is a reserved word in older Qt JS): what the flight bar shows in one line,
@@ -82,7 +87,7 @@ QtObject {
  readonly property string relayText: relay.on ? "через ретранслятор Cloudflare" + (relay.ms >= 0 ? " · до нього " + relay.ms + " мс" : "") : ""
  // Why drones cannot reach the hub from the internet (CGNAT without IPv6: no relay, owner's decision 9), or "".
  readonly property string wgProblem: !wg ? "" : (!hubKnown || wireguardHub.state !== "ready" ? "WireGuard: " + (hubKnown ? wireguardHub.message : "не налаштовано")
-   : (hubReach.state && hubReach.ok !== true && !playing ? "WireGuard: " + hubReach.message : ""))
+   : (hubReach.state && hubReach.ok !== true && !arriving ? "WireGuard: " + hubReach.message : ""))
  readonly property string dishWarning: {
   if (!dish || lan) return ""
   if ((dishStatus.alerts || []).length) return "Starlink: " + dishStatus.alerts[0]
@@ -122,16 +127,17 @@ QtObject {
    return line("unknown")  // the break is further along: the camera cannot be seen from here
   }
   // The camera's own load / heat is «Обладнання»'s verdict, never the link's (owner 2026-12-15): here only the chip `otherArea`.
+  if (videoElsewhere) return cameraSilent ? line("bad", "камера не відповідає") : line("ok", "відео йде станції, що керує")
   return playing ? line("ok") : line("warn", "чекаю відео")
  }
  readonly property var channel: {
   if (none) return line("off")
   if (rebooting) return line("unknown")
-  if (wgProblem !== "") return line(lost || !playing ? "bad" : "warn", wgProblem, fit(wgProblem, hubKnown && wireguardHub.state === "ready" ? "WireGuard: ПК недосяжний" : "WireGuard: не готовий"))
-  if (udpBlocked && (kind === "static" || transport === "tcp" || lost)) return line(lost || !playing ? "bad" : "warn", "брандмауер Windows не пропускає відео по UDP", "брандмауер блокує UDP")
-  if (kind === "static" && reach.blocked === true && !pushing) return line(lost || !playing ? "bad" : "warn", reach.text, fit("Адреса станції: " + reach.short, fit(reach.short, "Адреса станції не працює")))
-  if (kind === "static" && reach.level === "warn" && !pushing && !playing) return line("warn", reach.text, fit("Адреса станції: " + reach.short, fit(reach.short, "Адреса станції: перевірка")))
-  if (kind === "static" && addressNote.state === "failed") return line(lost || !playing ? "bad" : "warn", addressNote.text, fit(addressNote.text, "адресу станції не задано"))
+  if (wgProblem !== "") return line(lost || !arriving ? "bad" : "warn", wgProblem, fit(wgProblem, hubKnown && wireguardHub.state === "ready" ? "WireGuard: ПК недосяжний" : "WireGuard: не готовий"))
+  if (udpBlocked && (kind === "static" || transport === "tcp" || lost)) return line(lost || !arriving ? "bad" : "warn", "брандмауер Windows не пропускає відео по UDP", "брандмауер блокує UDP")
+  if (kind === "static" && reach.blocked === true && !pushing) return line(lost || !arriving ? "bad" : "warn", reach.text, fit("Адреса станції: " + reach.short, fit(reach.short, "Адреса станції не працює")))
+  if (kind === "static" && reach.level === "warn" && !pushing && !arriving) return line("warn", reach.text, fit("Адреса станції: " + reach.short, fit(reach.short, "Адреса станції: перевірка")))
+  if (kind === "static" && addressNote.state === "failed") return line(lost || !arriving ? "bad" : "warn", addressNote.text, fit(addressNote.text, "адресу станції не задано"))
   if (lost) {
    if (pc.state === "problem") return line("unknown")  // the PC's own network is gone: that is the break (★1)
    if (code === "camera-unreachable" && lan && followNote.state === "failed") return line("bad", followNote.text, fit(followNote.text, "камеру не знайдено"))
@@ -149,7 +155,7 @@ QtObject {
    if (code === "pc-offline" || code === "no-picture") return line("unknown")
    return line("unknown")
   }
-  if (!pushing && link.state === "unavailable" && !playing) return line("bad", "канал: " + (link.label || "недоступний"), fit("канал: " + (link.label || "недоступний"), "канал недоступний"))
+  if (!pushing && link.state === "unavailable" && !arriving) return line("bad", "канал: " + (link.label || "недоступний"), fit("канал: " + (link.label || "недоступний"), "канал недоступний"))
   var loss = Number(doctor.lossPct || 0)
   if (loss >= 3) return line(loss >= 10 ? "bad" : "warn", "втрати " + pct(loss))
   if (dishWarning !== "") return line("warn", dishWarning, dishShort)
@@ -158,8 +164,8 @@ QtObject {
   if (Number(doctor.jitterMs || 0) >= 30) return line("warn", "відео приходить нерівно", "відео нерівне")
   if (transport === "tcp") return line("warn", "відео йде запасним, повільнішим шляхом", "запасний шлях")
   if (fecStatus.state === "attention") return line("warn", "захист від втрат: " + (fecStatus.text || "не працює"), "захист втрат не діє")
-  if (relayText !== "" && (pushing || playing)) return line("warn", relayText + " (прямого шляху немає)", "запасний сервер")
-  if (pushing || link.state === "available" || playing) return line("ok")
+  if (relayText !== "" && (pushing || arriving)) return line("warn", relayText + " (прямого шляху немає)", "запасний сервер")
+  if (pushing || link.state === "available" || arriving) return line("ok")
   return line("unknown", "перевіряю канал")
  }
  readonly property var internet: {
@@ -357,6 +363,7 @@ QtObject {
   if (!f) {
    // Never «✓» nor a calm «чекаю» while the video is lost (audit E2), whatever the links say.
    if (lost) return {level: "bad", text: "Відео немає " + lostSeconds + " с → " + todo(camera)}
+   if (videoElsewhere) return {level: "ok", text: "Лише перегляд · відео йде станції, що керує"}
    if (!playing) return {level: "unknown", text: "Чекаю відео від камери…"}
    return {level: "ok", text: "Усе гаразд · " + shortChannel + (headMs > 0 ? " · " + headMs + " мс" : "")}
   }

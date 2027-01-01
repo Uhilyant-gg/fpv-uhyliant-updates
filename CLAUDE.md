@@ -10,6 +10,9 @@ notes file of the task (index below), never all of them.
 - **Universality** (owner, 2026-12-17): everything works on any drone with any configuration; detect and adapt, never build for the
   bench drone only («Universality rule», `DEVELOPMENT_GUIDE.md`).
 - The drone is steered only from the flight screen. ARM, motors and the CH341A programmer: only in the owner's hands, on his word.
+- **Коли летить якась станція, ніяка інша не може перебити її відео та керування** (owner, 2026-12-31). The pilot is who opened the
+  flight; the drone changes hands only by the pilot's own handover, or by a person's «Забрати керування» with a radio connected after
+  20 s without the pilot's commands.
 - A station release only on the owner's explicit word for that version. Something of his is unanswered or announced = no merge
   of it and no release: remind him in one line.
 - Never push to `main`, never merge past a red check, never skip a test to get green.
@@ -43,12 +46,14 @@ notes file of the task (index below), never all of them.
 
 ## Working economically
 
+- These rules and the project's skills win over general plugin skills (Superpowers: brainstorming, plans, worktrees, finishing a branch):
+  what is decided is not brainstormed again, a small change needs no written plan. Its `systematic-debugging` is welcome.
 - A new big topic = a new session. Small remarks are gathered into one session per area (3–5 remarks or «запускай»).
 - Texts and looks on a cheaper model; the strongest one for network, firmware and work on the drone.
 - No multi-agent workflows unless the owner asks for an audit. The one reviewer before a merge is not a workflow.
 - A side session reports once, at the end.
 - **After the third compaction a session hands over**: a short text (done, left, decisions, branches and pull requests, what was not checked) and a
-  new session goes on from it. The coordinator starts afresh after every release.
+  new session goes on from it (the start hook counts and reminds). The coordinator starts afresh after every release.
 - `docs/STATE.md` stays one page: what is finished leaves it, details go to the notes.
 
 ## Notes (`docs/notes/`; read only the one the task touches)

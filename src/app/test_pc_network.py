@@ -77,15 +77,9 @@ def test_wifi_gone_is_named():
 
 def test_adapters_named_in_any_windows_language_are_seen(monkeypatch):
     # Audit 2.1.48, U12: «Local Area Connection» was skipped by the prefix «lo» and «Мережа ПК» said «no network».
-    import socket
-    from types import SimpleNamespace as NS
 
-    import psutil
-
+    import pc_adapters
     import pc_network
-
-    def addr(ip):
-        return [NS(family=socket.AF_INET, address=ip, netmask="255.255.255.0")]
 
     names = {
         "Local Area Connection": "192.168.1.10",
@@ -98,8 +92,8 @@ def test_adapters_named_in_any_windows_language_are_seen(monkeypatch):
         "Loopback Pseudo-Interface 1": "10.9.9.7",
         "vEthernet (WSL)": "172.20.0.1",
     }
-    monkeypatch.setattr(psutil, "net_if_addrs", lambda: {n: addr(ip) for n, ip in names.items()})
-    monkeypatch.setattr(psutil, "net_if_stats", lambda: {n: NS(isup=True, speed=100) for n in names})
+    adapters = [pc_adapters.Adapter(n, True, 100, ((ip, "255.255.255.0"),)) for n, ip in names.items()]
+    monkeypatch.setattr(pc_adapters, "read", lambda: adapters)
     seen = {a["name"]: a for a in pc_network.read_adapters()}
     assert sorted(seen) == sorted(list(names)[:5])
     assert seen["Беспроводная сеть"]["wifi"] and seen["Drahtlosnetzwerkverbindung"]["wifi"]

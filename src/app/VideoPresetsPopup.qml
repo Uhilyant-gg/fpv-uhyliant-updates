@@ -4,6 +4,7 @@ import QtQuick.Controls
 SideSheet {
     id: videoPresetsPopup
     objectName: "videoPresetsPopup"
+    needWidth: 600  // its rows are cut narrower than this, with no sideways scroll
     onAboutToShow: videoPresetsContent.active = true
     contentItem: Loader {
         id: videoPresetsContent

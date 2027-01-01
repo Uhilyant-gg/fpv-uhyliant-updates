@@ -58,7 +58,7 @@ Item {
  readonly property bool scriptStepBad: steps.length > 1 && steps[1].state === "bad"
  // «Пульт готовий / скрипт стоїть · керування через станцію»; when something is wrong — what it is and what to do.
  readonly property string verdictTitle: {
-  if (via === "") return portFound ? "Пульт знайдено, але даних немає" : "Пульт не підключено"
+  if (via === "") return portFound ? "Даних від пульта ще немає" : "Пульт не підключено"
   if (level === "ok") {
    var line = ["Пульт підключено"]
    if (controllerActions.updateHz > 0) line.push(controllerActions.updateHz + " Гц")
@@ -68,10 +68,12 @@ Item {
   return level === "warn" ? "Пульт: потрібна увага" : "Проблема з пультом"
  }
  readonly property string verdictLine: {
-  // The steps below say what to do; the line only for what they do not cover (an old script, one switch on two actions).
-  if (via === "" || level === "ok") return ""
+  // The steps below say what to do; the line only for what they do not cover (an old script, one switch on two actions,
+  // which of two devices on USB is the one read).
+  if (via === "") return ""
+  if (via === "joystick" && scriptStepBad) return "Працює лише джойстик, ним дроном не керують."
   var p = status.problem || ""
-  return p.indexOf("керування дроном") === 0 ? "" : p
+  return [p.indexOf("керування дроном") === 0 ? "" : p, status.note || ""].filter(function(s) { return s !== "" }).join("\n")
  }
  property bool channelsOpen: false
  // The sheet is as tall as its content (the sheet adds its own margins).
@@ -234,6 +236,8 @@ Item {
   anchors.top: header.bottom; anchors.topMargin: 8
   contentWidth: width - theme.scrollGutter
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+  // Stays while something is below the fold, as in the camera's ⚙.
+  ScrollBar.vertical.policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
   ColumnLayout {
    id: content
    width: scroll.width - theme.scrollGutter // scroll.width, never availableWidth: the bar showing must not change the width (a wrap → height → bar loop hung 2.1.26)
@@ -249,7 +253,7 @@ Item {
     textName: "controllerStatusText"
     PlainText {
      objectName: "controllerSummary"
-     visible: root.via === "joystick" && text !== ""
+     visible: root.via === "joystick" && !root.scriptStepBad && text !== "" // the gamepad's own setup is not what to do then
      text: (controllerRuntime.controllerName ? controllerRuntime.controllerName + ". " : "") + controllerRuntime.summary
      color: theme.winWarnText; font.family: theme.font; font.pixelSize: 14; wrapMode: Text.Wrap; Layout.fillWidth: true
     }

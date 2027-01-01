@@ -1,9 +1,13 @@
 """Route-aware bounded discovery with fail-closed OpenIPC identity."""
 
 import base64, concurrent.futures, ipaddress, json, os, re, socket, subprocess, time, urllib.error, urllib.request
+
+# From its own module: with Qt loaded, Python 3.15 leaves the lazy name in concurrent.futures unresolved.
+from concurrent.futures.thread import ThreadPoolExecutor
 from html import unescape
 
 import camera_identity
+import camera_outgoing
 import firmware_pin
 import own_firmware
 
@@ -123,14 +127,9 @@ def adapter_names() -> dict:
     Routes and interfaces name an adapter only by its address, so a virtual one (WSL, Hyper-V, WireGuard, VPN) would be
     swept like a real network: found on the owner's PC on 2026-12-07 (WSL's 254 addresses = half of every search)."""
     try:
-        import psutil
+        import pc_adapters
 
-        return {
-            a.address: str(name)
-            for name, addrs in psutil.net_if_addrs().items()
-            for a in addrs
-            if a.family == socket.AF_INET
-        }
+        return {address: adapter.name for adapter in pc_adapters.read() for address, _mask in adapter.ipv4}
     except Exception:  # noqa: BLE001 - unnamed adapters are judged by their address only
         return {}
 
@@ -215,7 +214,7 @@ def alive_hosts(hosts, cancel, knock=knock, neighbours=None, progress=None) -> l
     def one(host):
         return host, (not cancel.is_set() and bool(knock(host)))
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=KNOCK_WORKERS, thread_name_prefix="knock") as pool:
+    with ThreadPoolExecutor(max_workers=KNOCK_WORKERS, thread_name_prefix="knock") as pool:
         for host, ok in pool.map(one, hosts):
             done += 1
             if ok:
@@ -488,7 +487,8 @@ OURS_PROBE = None
 _OURS_SPLIT = "#uh-split#"
 OURS_COMMAND = (
     f"{firmware_pin.RELEASE_COMMAND}; echo '{_OURS_SPLIT}'; {camera_identity.READ_COMMAND}; echo '{_OURS_SPLIT}'; "
-    "fw_printenv -n soc 2>/dev/null; echo; fw_printenv -n sensor 2>/dev/null"
+    f"fw_printenv -n soc 2>/dev/null; echo; fw_printenv -n sensor 2>/dev/null; echo; echo '{_OURS_SPLIT}'; "
+    f"{camera_outgoing.PILOT_COMMAND}"
 )
 
 
@@ -505,8 +505,9 @@ def _ssh_banner(host, cancel) -> str:
 
 
 def parse_ours(text) -> dict:
-    """OURS_COMMAND's answer → {} (not our firmware) or {cameraId, mac, macs, release, version, soc, sensor}."""
-    parts = (str(text or "").split(_OURS_SPLIT) + ["", "", ""])[:3]
+    """OURS_COMMAND's answer → {} (not our firmware) or {cameraId, mac, macs, release, version, soc, sensor,
+    pilot}."""
+    parts = (str(text or "").split(_OURS_SPLIT) + ["", "", "", ""])[:4]
     release = firmware_pin.parse_release(parts[0])
     if not own_firmware.is_ours(release):
         return {}
@@ -523,6 +524,7 @@ def parse_ours(text) -> dict:
         "version": str(release.get("UHYLIANT_VERSION") or ""),
         "soc": soc,
         "sensor": sensor,
+        "pilot": camera_outgoing.parse_pilot(parts[3]),
     }
 
 
@@ -546,6 +548,8 @@ def _ours_into(host, result, cancel):
         result["mac"] = ours["mac"]
     if ours.get("chip"):
         result["chip"] = ours["chip"]  # matched to a saved camera by its chip serial first (camera_identity)
+    if ours.get("pilot"):
+        result["pilot"] = ours["pilot"]
     result["services"].append("SSH (ключ станції)")
     result["evidence"].append("Uhiles: /etc/os-release через SSH-ключ станції")
     identity["verified"] = True
@@ -682,7 +686,7 @@ def discover_targets(targets, cancel, progress=None, on_found=None):
     once instead of after the whole sweep, owner's test 2026-12-07)."""
     found = []
     total = len(targets)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
         futures = {pool.submit(fingerprint, host, cancel): host for host in targets}
         done = 0
         for future in concurrent.futures.as_completed(futures):

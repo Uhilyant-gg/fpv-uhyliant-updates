@@ -1,6 +1,8 @@
 """A hidden password of its own for every camera (owner 2026-12-21): set on the ground, never locking the station out."""
 
 import json
+import threading
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QCoreApplication
@@ -336,6 +338,20 @@ def test_the_station_key_comes_first_only_for_a_camera_with_our_firmware():
     # Our firmware takes the key only: no password is ever tried there (each refused try costs the camera).
     assert len(runtime.logins(HOST)) == 1 and len(runtime.with_factory(HOST)) == 1
     assert isinstance(runtime.first_login(HOST)[1], station_ssh_key.KeyLogin), "the Starlink/FC/agent shell too"
+    # a camera that holds the group's station lists knows this PC by its OWN key (it may have dropped the account's)
+    runtime.pc_key = station_ssh_key.StationSshKey(KeyStore(), station_ssh_key.PC_KEY_NAME)
+    account = runtime.first_login(HOST)[1]
+    runtime._devices.items[0]["openipcIdentity"]["prepared"]["peers"] = {"state": "ok"}
+    own = runtime.first_login(HOST)[1]
+    blob = lambda login: login.pkey.get_base64()  # noqa: E731
+    assert isinstance(own, station_ssh_key.KeyLogin) and blob(own) != blob(account)
+    assert blob(own) == station_ssh_key.key_blob(runtime.pc_key.public_line())
+    order = lambda: [blob(login) for _, login in runtime.logins(HOST)]  # noqa: E731
+    assert order() == [blob(own), blob(account)], "station lists: this PC's own key first, the account's after it"
+    assert [blob(x) for _, x in runtime.refind_logins("c1", key_only=True)] == order()
+    del runtime._devices.items[0]["openipcIdentity"]["prepared"]["peers"]
+    assert order() == [blob(account), blob(own)], "a camera without station lists knows only the account's key"
+    runtime.pc_key = None
     runtime.ssh_key = None
     assert runtime.logins(HOST) == [] and runtime.first_login(HOST) is None, "no key: nothing tried at all"
 
@@ -417,6 +433,137 @@ def test_a_password_just_put_on_the_camera_is_tried_at_once_despite_its_earlier_
     assert runtime.ensure_now("c1", HOST) and forgotten == [(HOST, "root", gens(vault)[-1])]
 
 
+def test_one_refused_station_key_does_not_stop_the_next_one(monkeypatch, tmp_path):
+    """Trial 2.1.54 on the owner's camera, 2026-12-26: the PC's own key was refused, the pause then counted for EVERY key,
+    the account's was never tried: «Камера не відповідає на своїй адресі» and no flight, with the camera on."""
+    import paramiko
+    import station_ssh_key
+
+    tried = []
+
+    class Client:
+        def __init__(self):
+            self.keys = paramiko.HostKeys()
+
+        def get_host_keys(self):
+            return self.keys
+
+        def set_missing_host_key_policy(self, policy):
+            pass
+
+        def connect(self, host, pkey=None, **_):
+            tried.append(pkey.get_base64() if pkey is not None else "password")
+            if tried[-1] != taken:
+                raise paramiko.AuthenticationException()
+
+        def save_host_keys(self, path):
+            pass
+
+        def get_transport(self):
+            return None
+
+        def close(self):
+            pass
+
+    class KeyStore:
+        available = True
+
+        def __init__(self):
+            self.data = {}
+
+        def get(self, key):
+            return self.data.get(key)
+
+        def put(self, key, value):
+            self.data[key] = bytes(value)
+
+    store = KeyStore()
+    pc = station_ssh_key.StationSshKey(store, station_ssh_key.PC_KEY_NAME).login()
+    account = station_ssh_key.StationSshKey(store).login()
+    taken = account.pkey.get_base64()
+    monkeypatch.setattr(paramiko, "SSHClient", Client)
+    monkeypatch.setattr(camera_setup, "HOST_PINS", None)
+    monkeypatch.setattr(camera_setup, "sleep", lambda _s: None)
+    monkeypatch.setattr(camera_setup.camera_pace, "needs_look", lambda _host: False)
+
+    def login():
+        return camera_setup.with_camera(
+            HOST,
+            [("root", pc), ("root", account)],
+            lambda h, u, p: camera_setup.CameraShell(h, u, p, tmp_path / "known"),
+            lambda _session: {"state": "done"},
+        )
+
+    assert login()["state"] == "done" and tried == [pc.pkey.get_base64(), taken]
+    assert login()["state"] == "done" and tried[2:] == [taken], "the refused key itself keeps its pause"
+    # The key the camera took is offered first from now on, also when the refused one's pause is over.
+    camera_setup._refused.clear()
+    assert login()["state"] == "done" and tried[3:] == [taken]
+    runtime, _vault, _ = make(Camera())
+    runtime.pc_key = SimpleNamespace(login=lambda: pc)
+    runtime.ssh_key = SimpleNamespace(login=lambda: account)
+    runtime._devices.items[0]["openipcIdentity"] = {"prepared": {"ours": True, "peers": {"state": "ok"}}}
+    assert runtime.first_login(HOST)[1] is account, "a login with one try uses the key that worked"
+    camera_setup.forget_refusals()
+    assert runtime.first_login(HOST)[1] is pc
+
+    # The tools that open one shell (the controls among them) go on to the next key by themselves.
+    (user, secret), *others = runtime.shell_logins(HOST)
+    assert secret is pc
+    before = len(tried)
+    with camera_setup.CameraShell(HOST, user, secret, tmp_path / "known", other_logins=others) as opened:
+        assert opened.password is account
+    assert tried[before:] == [pc.pkey.get_base64(), taken]
+
+    # In a worker thread many old keys do not add up to a long wait (review: ten keys were 55 s), and another
+    # round after them still waits its turn.
+    waits = []
+    monkeypatch.setattr(camera_setup, "sleep", waits.append)
+    keys = [station_ssh_key.StationSshKey(KeyStore()).login() for _ in range(9)]
+
+    def rounds():
+        for _ in range(2):
+            camera_setup.with_camera(
+                HOST,
+                [("root", k) for k in (keys if _ == 0 else [pc])],
+                lambda h, u, p: camera_setup.CameraShell(h, u, p, tmp_path / "known"),
+                lambda _session: {"state": "done"},
+            )
+            if _ == 0:
+                assert waits == []
+
+    failures = []
+
+    def guarded():
+        try:
+            rounds()
+        except AssertionError as error:
+            failures.append(error)
+
+    camera_setup.forget_refusals()  # the refused key's own pause from the step above is not what is measured here
+    before = len(tried)
+    thread = threading.Thread(target=guarded)
+    thread.start()
+    thread.join(20)
+    assert not failures and len(tried) - before == 10 and len(waits) == 1 and waits[0] <= 1.0
+
+    # The inspector's own loop is such a round too; passwords after a refused key wait their turn as before.
+    import camera_inspect
+
+    def shell(h, u, p):
+        return camera_setup.CameraShell(h, u, p, tmp_path / "known")
+
+    for logins, expected in ([("root", k) for k in keys], 0), ([("root", pc), ("root", "aaa"), ("root", "bbb")], 2):
+        camera_setup.forget_refusals()
+        waits.clear()
+        before = len(tried)
+        pool = camera_inspect.InspectorPool(lambda _host, logins=logins: logins, shell)
+        thread = threading.Thread(target=pool.inspect, args=(HOST,))
+        thread.start()
+        thread.join(20)
+        assert len(tried) - before == len(logins) and len(waits) == expected, waits
+
+
 def test_the_cameras_cloud_pass_is_kept_with_its_password_and_goes_to_every_pc_of_the_account():
     """Plan «акаунти і групи», step 4: the camera's own pass to the cloud (camera_pass)."""
     import camera_pass
@@ -443,3 +590,195 @@ def test_the_cameras_cloud_pass_is_kept_with_its_password_and_goes_to_every_pc_o
     one.cloud_apply("secret:camera-on:c1", two.cloud_items(["c1"])["secret:camera-on:c1"])
     assert one.cloud_pass("c1") == two.cloud_pass("c1")
     assert two.cloud_pass("c1")["previous"][-2:] == [first["current"], second["current"]]
+
+
+# --- trial 2.1.54-rc1, faults 1 and 10: the tools that open one shell (Starlink, temperature…) offered a password to a
+# camera that takes the station's key only, for as long as its address belonged to no record ---------------------------
+LAN, TUNNEL = "192.168.1.10", "10.47.1.1"
+
+
+def key_station(tmp_path, wireguard=None, ours=True, pins=False):
+    """The station's real connections and passwords for one camera (and an archived one)."""
+    import connection_profiles
+    import station_ssh_key
+    from connections_runtime import ConnectionsRuntime
+    from test_connections import FakeDevices, Prober
+
+    class KeyStore:
+        available = True
+
+        def __init__(self):
+            self.data = {}
+
+        def get(self, key):
+            return self.data.get(key)
+
+        def put(self, key, value):
+            self.data[key] = bytes(value)
+
+    devices = FakeDevices()
+    devices.items = [
+        {"id": "c1", "name": "A", "host": LAN, "openipcIdentity": {"prepared": {"ours": True}} if ours else {}},
+        {"id": "gone", "name": "B", "host": "192.168.1.99", "archived": True},
+    ]
+    connections = ConnectionsRuntime(
+        devices,
+        connection_profiles.ConnectionStore(tmp_path / "c.json"),
+        prober=Prober(),
+        run_async=False,
+        listen=False,
+        sdp_folder=tmp_path / "sdp",
+        wireguard=wireguard,
+    )
+    passwords = CameraPasswords(Vault(), devices, connections, Camera().shell)
+    passwords.ssh_key = station_ssh_key.StationSshKey(KeyStore())
+    return passwords, connections, devices
+
+
+def kinds(logins):
+    return ["key" if hasattr(secret, "pkey") else "password" for _user, secret in logins]
+
+
+def test_the_shell_at_the_tunnel_address_the_agent_answers_on_uses_the_key(tmp_path):
+    """The tunnel address is known only from the agent's answers (the hub is another station's, or this PC's hub is not
+    ready): 11 min 40 s without Starlink, one refused password every 16 s."""
+    passwords, connections, _devices = key_station(tmp_path)
+    assert kinds(passwords.shell_logins(LAN)) == ["key"]
+    connections.note_agent_path("c1", TUNNEL)
+    assert passwords.device_for(TUNNEL) == "c1"
+    assert kinds(passwords.shell_logins(TUNNEL)) == ["key"]
+    assert kinds(passwords.shell_logins(LAN)) == ["key"], "the LAN address stays the camera's too"
+
+
+def test_an_agents_address_is_believed_only_for_a_while_and_never_for_an_archived_camera(tmp_path):
+    import connections_runtime
+
+    passwords, connections, devices = key_station(tmp_path)
+    connections.note_agent_path("c1", TUNNEL)
+    host, at = connections._agent_path["c1"]
+    connections._agent_path["c1"] = (host, at - connections_runtime.AGENT_HOST_KEPT_S - 1)
+    assert passwords.device_for(TUNNEL) == "", "an address given to another camera since"
+    connections.note_agent_path("gone", TUNNEL)
+    assert passwords.device_for(TUNNEL) == ""
+
+
+def test_both_tunnel_addresses_belong_to_the_camera_whichever_is_in_use(tmp_path):
+    hub = SimpleNamespace(
+        state="ready",
+        camera_host=lambda d: "10.64.0.9" if d == "c1" else "",
+        address_of=lambda d: TUNNEL if d == "c1" else "",
+        direct_of=lambda d: "10.64.0.9" if d == "c1" else "",
+        own_address=lambda: "10.47.0.1",
+    )
+    passwords, _connections, _devices = key_station(tmp_path, wireguard=hub)
+    assert passwords.device_for(TUNNEL) == passwords.device_for("10.64.0.9") == "c1"
+
+
+def test_an_address_of_no_record_still_gets_the_key(tmp_path):
+    """The station does not know whose the address is (a search just moved the record): never a password alone."""
+    passwords, _connections, _devices = key_station(tmp_path)
+    for unknown in ("10.47.1.7", "192.168.1.77"):
+        assert kinds(passwords.shell_logins(unknown)) == ["key", "password"], "the key first, wherever it is"
+
+
+def test_another_firmware_keeps_its_one_login(tmp_path):
+    passwords, _connections, _devices = key_station(tmp_path, ours=False)
+    assert kinds(passwords.shell_logins(LAN)) == ["password"]
+
+
+def test_the_dish_shell_logs_in_with_the_key_over_the_tunnel(tmp_path, monkeypatch):
+    passwords, connections, _devices = key_station(tmp_path)
+    opened = []
+    monkeypatch.setattr(
+        camera_setup,
+        "CameraShell",
+        lambda host, user, secret, known, other_logins=(): opened.append((host, user, secret, known, other_logins)),
+    )
+    shell = passwords.shell_opener(tmp_path / "known")
+    connections.note_agent_path("c1", TUNNEL)
+    for host in (LAN, TUNNEL):
+        shell(host)
+    assert [(h, u, k, o) for h, u, s, k, o in opened] == [(h, "root", tmp_path / "known", []) for h in (LAN, TUNNEL)]
+    assert kinds([(u, s) for _h, u, s, _k, _o in opened]) == ["key", "key"]
+    passwords.ssh_key = None
+    with pytest.raises(camera_setup.SetupError) as refused:
+        shell(TUNNEL)
+    assert refused.value.args[0] == "no-access" and len(opened) == 2, "no key: the camera is not even asked"
+
+
+def test_a_tunnel_address_left_in_a_record_yields_to_the_hubs_book(tmp_path):
+    """Camera c1 was once found only in the tunnel; the address is camera c2's now: c2's logins and host key."""
+    book = {"c2": TUNNEL}
+    hub = SimpleNamespace(state="ready", address_of=lambda d: book.get(d, ""), own_address=lambda: "10.47.0.1")
+    passwords, _connections, devices = key_station(tmp_path, wireguard=hub)
+    devices.items[0]["host"] = TUNNEL
+    devices.items.append({"id": "c2", "name": "C", "host": "192.168.1.12"})
+    assert passwords.device_for(TUNNEL) == "c2"
+    book.clear()
+    assert passwords.device_for(TUNNEL) == "c1", "nobody else's: the record is all there is"
+
+
+class Flaky(Vault):
+    """Reads of these records fail so many times, the next ones succeed."""
+
+    def __init__(self):
+        super().__init__()
+        self.fails = {}
+
+    def get(self, key):
+        if self.fails.get(key, 0) > 0:
+            self.fails[key] -= 1
+            raise OSError("the key store did not answer")
+        return super().get(key)
+
+
+@pytest.mark.parametrize("fails", [1, 2, 3, 4, 5])
+def test_a_record_that_could_not_be_read_is_never_written_over(fails):
+    """Audit 2026-12-31: failed reads looked like «no password», and a new record took the place of the camera's."""
+    camera = Camera()
+    runtime, _, _ = make(camera)
+    vault = runtime._vault = Flaky()
+    assert runtime.ensure_now("c1", HOST)
+    runtime.cloud_pass("c1")
+    kept = record(vault)
+    theirs = {"gens": [{"p": "B" * 20, "at": 5}]}
+    for change in (
+        lambda: runtime.ensure_now("c1", HOST),
+        lambda: runtime.target("c1"),
+        lambda: runtime.cloud_pass("c1"),
+        lambda: runtime.rotate_camera("c1"),
+        lambda: runtime.cloud_apply("secret:camera-on:c1", theirs),
+        lambda: runtime.restore({"cameras": {"c1": theirs}}),
+        lambda: runtime.try_login("c1", HOST, camera.password),
+        lambda: runtime.flashed_stock("c1"),
+    ):
+        vault.fails[PREFIX + "c1"] = fails
+        change()
+        vault.fails.clear()
+        now = record(vault)
+        old = {g["p"] for g in kept["gens"]}
+        assert old <= {g["p"] for g in now["gens"]}, "no password is lost"
+        assert kept["pass"] in [now["pass"]] + now.get("passOld", []), "nor the pass"
+        assert camera.password in {g["p"] for g in now["gens"]}
+        kept = now
+
+
+def test_the_old_shared_passwords_are_not_written_over_after_a_failed_read():
+    runtime, _, _ = make(Camera())
+    vault = runtime._vault = Flaky()
+    assert runtime.cloud_apply("secret:camera-station", [{"p": "A" * 20, "at": 1}])
+    vault.fails[PREFIX + "station"] = 1
+    assert not runtime.cloud_apply("secret:camera-station", [{"p": "B" * 20, "at": 2}])
+    assert station(vault) == ["A" * 20]
+    assert runtime.cloud_apply("secret:camera-station", [{"p": "B" * 20, "at": 2}])
+    assert set(station(vault)) == {"A" * 20, "B" * 20}
+
+
+def test_a_groups_record_that_could_not_be_read_gives_no_password_of_its_own():
+    runtime, _, _ = make(Camera())
+    vault = runtime._vault = Flaky()
+    runtime._group_network = lambda: "net"
+    assert runtime.set_group("net", {"cameras": {"c1": [{"p": "G" * 20, "at": 1}]}})
+    vault.fails[PREFIX + "group"] = 1
+    assert runtime.target("c1") == "" and PREFIX + "c1" not in vault.items
+    assert runtime.target("c1") == "G" * 20

@@ -30,7 +30,7 @@ CABLE_PC, CABLE_CAMERA = "uhwgv0", "uhwgv1"
 HUB = "uhwghub"
 LAN_PC, LAN_CAMERA = "198.18.77.1", "198.18.77.2"  # a benchmark range: never anyone's real LAN
 TUNNEL_PC, TUNNEL_CAMERA = "10.47.0.1", "10.47.1.5"  # the group's addresses (wireguard_hub)
-HUB_PORT = 51899
+HUB_PORT = 21899  # below Linux's own range (32768-60999): above it any program may hold the port by chance
 TUNNEL_MTU = 1420  # WireGuard's own default (outer IPv6 + its header: 1500)
 TOOLS = Path(__file__).resolve().parents[1]
 

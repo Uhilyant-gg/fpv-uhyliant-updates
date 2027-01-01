@@ -2,6 +2,48 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- FIRST SIGN-IN ON A PC AND THE CAMERAS OF THE GROUP (2026-12-28, for 2.1.54; checked against the local Worker, the new one and
+  that of 2.1.53, NOT on two real PCs): the station opened the first server by its id, so «Локально» as a rule.
+  `camera_home.choose_server`: the group with the most cameras of this account; the cloud does not say = the local server
+  with cameras, else the newest group; a PC with cameras ADDED on it keeps its local server (one the search only heard counts not). Chosen only at the first
+  sign-in (`CloudRuntime._arrive`), so the person's later choice stays. The network of the group is still joined as before.
+  `group/mine` of the new Worker names the account's own cameras by group and `cameras` = all keys of them; the old one says
+  neither, there the station reads every group. A Worker that is not deployed yet therefore only costs one more request a group.
+  WHERE A CAMERA BELONGS: `CameraHome.place` (context property `cameraHome`): «Пристрої» says «Знайдено камеру групи» or
+  «Знайдено вашу камеру» with the group's name, never «нова». `CameraAdd.belongs`: such a camera with a foreign, forged or changed
+  mark is refused with the reason, no reflash is offered. Way out: delete it from the group (then only the account knows it, and it may be flashed), or the adapter. One that refuses the
+  password is asked for it (it may have been reset), with the same words. A camera with no mark or another firmware may still be
+  flashed. A group lists a camera by its CHIP: what the search heard is kept in the record as `seenChip`, a hint for this only
+  (`chip` stays what the camera itself told preparation). Other pilots' cameras of a group that is not open are known only
+  after this PC has opened that group once (`CloudRuntime.keep_group`): the new `mine` names the own ones only, on purpose.
+
+- JOIN OF A SECOND PC HUNG 15 MINUTES (2026-12-28, second PC with rc4; the repair is NOT checked on two real PCs): the trial
+  station was started from a .cmd with a `ProgramData` of its own; the elevated setup and the SYSTEM task write to the folder
+  Windows itself names, so the station never saw the hub that was set up and working. `wireguard_hub.program_data()` asks
+  Windows, never the environment: a trial station with its own `ProgramData` therefore uses the PC's REAL tunnel. A setup that
+  ended with no hub to be seen is said at once (`UNSEEN_TEXT`), every join gives the hub's own reason (`why_not_ready`).
+  Report state «place» (`CloudJoin`) = the account is in the group already and only the group's server PC can give this PC an
+  address; «чекає схвалення власника» is written only when the owner was really asked (`server.asked`).
+  A join asks again by itself only for what passes (`PASSES`: no internet, a busy cloud); every other refusal ends it with its reason.
+  ANOTHER VERSION'S HUB (PC 1: 2.1.53 installed beside a trial): no station writes its list to a hub that is not `installed()` for
+  it (`_send`). A trial (`-rc`, development) never sets such a hub up by itself: it says whose it is, and only «Налаштувати
+  WireGuard», or «Спробувати ще» after that text, does it; the other station then loses the group network for good.
+  `request\hub.pub`, `state.txt` or `version.txt` = a station of 2.1.53 or older set the hub up LAST (ours clears «request»).
+  WAY BACK to 2.1.53 (repaired 2026-12-28; proven with 2.1.53's own parsing on temporary folders, NOT with its real elevated setup):
+  2.1.53's setup stops (exit 12) at a `peers.txt` with `id`, `self` or `cam` lines. 60 s after the SYSTEM task has answered for a list
+  those lines are taken out of it (`_make_plain`). NEVER delete the file: a setup or a late run of the task then makes a bare hub
+  (no lobby, no peers, no member's place). A station closed
+  within that minute leaves the lines; the next start takes them out (`WindowsHub.tidy`, only of a list the task has answered
+  for, on a hub this station can use). Still to check on a spare PC: 2.1.54, then the
+  setup of 2.1.53, «WireGuard налаштовано» and the tunnel up.
+  A released station updates an older hub as before (one «Так»). NOT guarded: two stations with the SAME script version share one
+  hub and each writes its whole list; do not run both in a flight.
+
+- AN OLDER WORKER USED UP ITS HOUR (2026-12-28, reproduced on the Worker of dea56106 run locally, one hour in fast motion, two PCs):
+  it keeps no `ssh`, `meet`, `v` of a station, 2.1.54 saw them missing at every read and said them again: 553 `hub` + 46 `station`
+  writes, «too many» from minute 46, and then reads were refused as well. `CloudGroup._unsaid`: the same words once an hour
+  (`EXTRAS_EVERY_S`) until the cloud shows them; changed words at once. After it: 1 + 1 writes, no refusal.
+
 - NAMES, PLACES IN A GROUP, PASSWORD (2026-12-23, for 2.1.49; NOT checked on real Cloudflare or two PCs):
   NAMES: every text in QML is `PlainText {` (a bare `Text {` fails `test_qml_plain_text.py`; own markup is listed there);
   a name on a button, a list row or a hint has a `PlainText` / `HoverHint` of its own. `plain_names.py`, the group's server
@@ -14,8 +56,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   and passwords (at the latest after 45 s; then «Акаунт» says which group's PC did not answer, and they change once more by
   themselves). Nothing in flight. The account's own other PC returns to the group by itself once the new password is typed.
   PASSWORD: a new one needs the current one or the letter's code; deleting the account sends a letter. Limits count by network
-  (IPv6 /64, `limits.js`). Cloud API 3; stations of 2.1.48 (API 2) are served for this one release, after it `API = 4` drops
-  their branch (`account.js` mayChange). A hub before 2.1.49 never says `applied`: «Акаунт» keeps saying so until it updates.
+  (IPv6 /64, `limits.js`). Cloud API 3; since #976 every station, an older one too, needs the current
+  password or the letter's code (works once the Worker of 2.1.54 is deployed). A hub before 2.1.49 never says `applied`: «Акаунт» keeps saying so until it updates.
 
 - A DELETED CAMERA CAME BACK (bench 2.1.46, released in 2.1.47; two PCs NOT checked): the group server kept its record and gave it back at
   the next sync. Now the server remembers what was deleted (`group_server`, last 200) and refuses old copies; only a camera
@@ -31,7 +73,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   per station (slot 0 = the starting station, config id=/name=; others = files in /tmp/uhagent.keys written by each
   station over its own SSH, read once and deleted); a reader gets the status only (its 1/3/4/5/6 and status settings
   ignored, answers tagged with its own key); type 7 offer (pilot) → type 10 accept (that reader, ≤15 s) or type 8 take
-  (only after the pilot said nothing 10 s — the AGENT counts); status lines uh_pilot/uh_reader/uh_offer/uh_changes (no
+  (only after the pilot's station was silent, or on the line without sending channels, for 20 s, and only with a radio that
+  works, the owner's choice of 2026-12-31, why: `control-fc.md` — the AGENT counts; before 2.1.54 any packet of the pilot's counted, so
+  a station on the line whose radio was off kept the drone for ever; new line «uh_steer <ms>», an old agent does not
+  say it and an old station does not read it: then as before). A pilot who never steered through THIS agent (a radio of
+  its own, the setup pages, the status-only boot agent, an agent restarted in flight) is measured by the whole silence of
+  the station, and «uh_steer» is not said. The pilot reads «дрон може забрати інша станція», also inside the red line.
+  LEFT: a long «Тримати» on ArduPilot over CRSF looks like a healthy receiver to the reader, so its station offers no
+  takeover until the hold ends; a pilot whose radio is silent for 20 s in the air may lose the drone (on purpose, M2);
+  status lines uh_pilot/uh_reader/uh_offer/uh_changes (no
   VERSION bump). Station: camera_agent reader mode (_join, _role_from, offerTo/acceptOffer/takeOver), never STOP/kill
   another's agent, connections_runtime.video_owner keeps the pilot's video, takeVideo on becoming pilot, session file
   re-owned; ControlHandover.qml strip + 3 windows; «Звіти» kind «control». Video for readers NOT done (goes to the
@@ -45,10 +95,51 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   («Керує станція «ПК А» (Іван): змінювати камеру й дрон може лише вона.»): presets refused with it (video_presets
   read_only_why), encoder_call refused (night, full frame: no SSH either), Main.qml w.readOnly: preset keys/menu,
   remote switches for pip/ircut/preset/zone, target pick, U key off; the side panel hides Зона/Захват цілі/USB; the
-  strip says «Лише перегляд · керує …»; ReadOnlyNotice.qml in the middle (video goes to the pilot only); TopNotes'
+  strip says «Лише перегляд · керує … · відео, тепловізор і звук ідуть лише їй» (nothing in the middle since 2026-12-31); TopNotes'
   video banners hidden. «Підсумок польоту»: black box samples «reader» are no video outage (flight_verdict
   READ_ONLY_TITLE when the whole flight was read-only; alerts still count). Test day: two PCs, the reader's OSD/battery
   from the pilot's agent.
+  NO VIDEO IS NO ALARM FOR A READER (two real PCs, 2026-12-31, trial 2.1.54-rc9; repair checked by tests only, NOT on two
+  PCs yet): the reader had a red bar «Відео немає 120 с», red «Обладнання», a photo from the pilot's camera every 10 s in
+  place of ReadOnlyNotice, «Відео зникло» in the black box. link_monitor.expected (= not camera_agent.video_elsewhere) →
+  linkMonitor.videoElsewhere: no loss, no photo, no re-opening; bar «Лише перегляд · відео йде станції, що керує». Red for
+  a reader = the camera itself silent 3 s (linkPanel cameraRed, camera_agent.reader_watch), battery and other alerts. A new
+  pilot opens the video at once and has the 8 s of a start before «Відео немає»; ARM is held until its first frame (zone
+  «arriving»). video_elsewhere is wider than video_mine: also the tries with the boot key and the wait for the pilot's
+  agent after a camera restart; reader_watch alarms in all of them, else a dead camera looks calm (found by the review). The notice goes by the frames: over UDP
+  the player says «playing» while it only waits.
+  THE PILOT IS WHO OPENED THE FLIGHT, AND NOBODY BREAKS IT (owner 2026-12-31; needs the camera agent of 2.1.54; NOT on the drone yet).
+  Before, the pilot was whoever's station started the agent: PC 1 sat at home as «the pilot», PC 2 opened the flight and had no video.
+  And a station that restarted wrote its own address into the camera and took the picture of the flying one (37 s). Now: type 9 «my
+  flight is open» (`_open_say`, with the status requests); the agent gives the drone only when the pilot's station is on its home
+  screen, the controls are off and the drone is disarmed (`pilot_home`; no controller at all counts too), first one wins; the
+  controls then come by `_auto` as in any flight. A pilot closed straight from its flight screen counts as gone home after 20 s of silence,
+  only with a drone KNOWN disarmed. A Betaflight / INAV only answers questions and a pilot at home asks none: the station whose flight
+  is open asks itself (`_may_ask`), or the drone is never known as disarmed. The video: before a push the station reads «pilot=» in /tmp/uhagent.armed
+  (`camera_outgoing.guard`, code 6 = «foreign»; asked again every 5 s for 40 s, then every minute), and the agent puts the pilot's address back within 1–2 s when an older station
+  moved it (`follow_kept`). The status-only agent of the image (after a camera restart, before its controls are
+  taken) knows who flies only from the station's word «my flight is open» (status request, bit 3) or a pilot change
+  (`boot_unknown`): until then it names no pilot, and for 120 s neither moves nor pauses the video.
+  A reader that joins anew after a silence asks with its former key too (`_former_ask`): the agent may have made it the
+  pilot, and takes no other key for its pilot. LIMITS: a station before 2.1.54 never says «my flight is open», so while it flies
+  on the image's agent without the controls through it (the drone's own radio) its video is not put back, and in the first
+  120 s its change of path does not move the video;
+  a station whose program restarts before it heard that it became the pilot gets no answer until another station gets the
+  drone or the camera restarts (the former key is not kept on disk); a pilot who opened the flight but did not prepare the
+  camera waits ~20 s for its controls after a camera restart in the air, as after any handover (the image's agent knows
+  only the key of who prepared it); a pilot whose answers were lost has no spare packets, may get the lowest video
+  level, and its video address is not put back, until the first answer reaches it (the hold and the controls go on); arm state not known with a controller there (CRSF only) = no opening over a pilot at home, today's
+  rules; «Адреса станції» (port 0) is not put back by the agent; an agent before 2.1.54 knows none of it.
+  A trial station (from rc11) is another station than the installed one of the same PC: `trial_main.another_station` gives its agent
+  secrets of its own (session, boot key, resume secret; others for another data folder) and the name «PC-trial»; before, they were
+  one to the camera and one could take the flying one's session. Shared on purpose: the cameras' passwords, SSH keys, the place in the group. Changing
+  between the two on one camera rewrites its boot config, as between two PCs. The keys stay in Windows' store after the trial's folder is deleted. Tests only
+  (`tools/test_trial_own_keys.py`), NOT on a real camera.
+  A restart that the group or the cloud asks for says why on the screen, any page, 4 s before (`main.RESTART_WHY`, `RestartNotice.qml`).
+  Thermal and sound do not reach a reader either (the notice says all three). The camera-features questions over SSH every
+  10 s came from the same «loss» (link_doctor → camera_features.ask_lost) and stop with it. NOT repaired, another cause:
+  camera_zone / camera_pip / camera_picture / camera_refresh ask by their own timers whoever flies, and the agent answers a
+  reader no encoder request (type 4): 111 × /zone and /pip in 5.5 min, all «без відповіді». Place: camera_agent.encoder*.
 - «Втрачено» + own camera passwords (owner, 2026-12-05: «роби як радиш»; released in 2.0.48; NOT
   verified on hardware). Flight bar → the camera's preset menu → «⚠ Дрон втрачено…» (confirm): camera_lost.py
   stops the controls over IP (CameraAgent.lost, no SSH), notes the last point (flight_track, else FC lat/lon:
@@ -145,6 +236,15 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   key_history (cameras no longer take them). Tests: `test_cloud_runtime.py` (two PCs on `serve_local.mjs`: offline first
   run, joining, «Вийти на всіх інших ПК»), `test_key_rotation.py`, `test_cloud_ui_qml.py`. NOT verified on Windows by
   hand, real Cloudflare/Brevo, a real camera.
+- A SIGN-OUT WHOSE ANSWER WAS LOST (audit M2, for 2.1.54; checked on the local Worker only): `key_rotation.expect` notes it
+  (`unsure`: account, time, never a password) before the request. The old session or old password still works = nothing was
+  done (unless the cloud ended that session, or the password was set anew by a letter: then it was); the new password works = the station reads its groups (`cloud_groups.unfinished`) and changes the keys after their
+  servers, once, on the ground. What the key store refuses (`again`) is tried again by itself, only that part: a second change
+  of what did change would push the older keys out of the 8 kept. Worker: `dropOthers` names a group again while its server
+  is behind; `release` stops at any refusal; a new group is made before the account's list names it; wrong keys at a password
+  confirmation count for each session. Left on purpose: a PC taken out of the group keeps its account session until the
+  password changes (the account cannot tell which session is that PC's); claiming a camera nobody claimed by its number (it
+  opens nothing, and a proof could refuse the owner's own camera).
 - HIDDEN PASSWORD PER CAMERA (owner 2026-12-21; replaces «Б» one-for-all and «Задати свій»; not released, NOT verified
   on hardware): `camera_passwords.py` makes a random 20-char password for EVERY camera (`camera/<id>` in Credential
   Manager: `gens` newest last ≤8 kept as logins, `on` = the one on the camera + `onAt`, `login` = typed once in

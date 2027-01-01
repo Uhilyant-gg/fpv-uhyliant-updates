@@ -109,11 +109,15 @@ def _endpoint(address: str, port: int) -> str:
     return f"[{address}]:{port}" if ":" in address else f"{address}:{port}"
 
 
-def hub_record(port: int, v6=(), lan=(), relay=None) -> dict:
+def hub_record(port: int, v6=(), lan=(), relay=None, inside: int = 0) -> dict:
     """What the hub publishes (the public IPv4 is added by the worker from the connection). ``relay``: camera id in
     the rendezvous -> the TURN relay address «ip:port» that camera reaches the hub through (turn_relay.py); a camera
-    tries it after the hub's own addresses."""
+    tries it after the hub's own addresses. ``port``: the one the internet reaches this PC at (its router's);
+    ``inside``: the one the PC listens on itself, named («in») only when the router gave another: the PC's own
+    addresses (its network, IPv6) are dialled at that one."""
     rec: dict = {"v": 1, "port": int(port)}
+    if inside and int(inside) != int(port) and 0 < int(inside) < 65536:
+        rec["in"] = int(inside)
     six = [a for a in (_address(x, 6) for x in v6 or ()) if a][:4]
     four = [a for a in (_address(x, 4) for x in lan or ()) if a][:4]
     if six:
@@ -224,7 +228,7 @@ class Client:
                 error = exc
         raise error
 
-    def _call(self, method, path, body=None, token=""):
+    def _call(self, method, path, body=None, token="", limit=8192):
         from version import VERSION
 
         headers = {"User-Agent": "FPV-Uhyliant/" + VERSION, "Accept": "application/json"}
@@ -237,7 +241,7 @@ class Client:
         request = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
         try:
             with self._open(request, timeout=TIMEOUT_S) as response:
-                return response.status, json.loads(response.read(8192) or b"{}")
+                return response.status, json.loads(response.read(limit) or b"{}")
         except urllib.error.HTTPError as error:
             return error.code, {}
         except (OSError, ValueError):
@@ -267,6 +271,15 @@ class Client:
         ice = body.get("iceServers") if status == 200 and isinstance(body, dict) else None
         return status, (ice if isinstance(ice, dict) else None)
 
+    def look(self, box_id: str, secret: str, body: dict) -> tuple[int, dict | None]:
+        """The mailbox of the direct tunnels (tools/meet_worker/box.js): this device's record left for the ids it
+        wants, their letters read, in one call. (status, {ip, letters: [{from, rec, ip, at}]} or None); 403 = the id
+        is not the one this secret and key give, 0 = the worker not reached."""
+        if not ID.fullmatch(str(box_id or "")):
+            return 404, None
+        status, answer = self._call("POST", f"/v1/look/{box_id}", body, secret, limit=65536)
+        return status, (answer if status == 200 and isinstance(answer, dict) else None)
+
     def put(self, record_id: str, token: str, record: dict) -> int:
         if not ID.fullmatch(record_id):
             return 404
@@ -275,7 +288,9 @@ class Client:
 
 
 class HubToken:
-    """The hub's write token: random, made once, kept in Windows Credential Manager (memory only without it)."""
+    """The hub's write token: random, made once, kept in Windows Credential Manager (memory only without it). "" while
+    the vault could not be read: a new one would take the kept one's place, and the station's id in the cloud with it
+    (its group knows this PC by that id only). Nothing is written then, the next call reads again."""
 
     def __init__(self, vault=None):
         self._vault = vault
@@ -288,11 +303,11 @@ class HubToken:
             if self._value:
                 return self._value
             stored = None
-            if self._vault is not None:
+            if self._vault is not None and getattr(self._vault, "available", True):  # else: for this run only
                 try:
                     stored = self._vault.get(TOKEN_KEY)
-                except Exception:  # noqa: BLE001 - no vault: a token for this run only
-                    stored = None
+                except Exception:  # noqa: BLE001 - not known whether there is one: never answered with a new one
+                    return ""
             if stored:
                 self._value = bytes(stored).decode("ascii", "ignore")
                 self.kept = True
@@ -318,19 +333,23 @@ class HubPublisher:
 
     def hub_id(self, hub_key: str) -> str:
         """The id this hub publishes under: the secret one (hub_id_for) when its token is kept between starts, else
-        the older public one (a token for this run only would give the cameras a dead id at the next start)."""
+        the older public one (a token for this run only would give the cameras a dead id at the next start). "" while
+        the token could not be read."""
         if not hub_key:
             return ""
         token = self._token.get()
+        if not token:
+            return ""
         return hub_id_for(hub_key, token) if self._token.kept else id_for(hub_key)
 
-    def tick(self, hub_key: str, port: int, relay=None, legacy: bool = True) -> bool:
+    def tick(self, hub_key: str, port: int, relay=None, legacy: bool = True, inside: int = 0) -> bool:
         """True when the hub's place changed (or was published for the first time). ``legacy``: a camera may still
         hold the older public id (its config not rewritten yet), so the same record goes there too."""
-        if not hub_key:
+        hub_id, token = self.hub_id(hub_key), self._token.get()
+        if not hub_id or not token:
             return False
         lan, v6 = self._gather()
-        record = hub_record(port, [v6] if v6 else [], [lan] if lan else [], relay)
+        record = hub_record(port, [v6] if v6 else [], [lan] if lan else [], relay, inside)
         seen = self._client.my_ip()
         if not seen and not v6:
             self.state = "unreachable"
@@ -338,7 +357,7 @@ class HubPublisher:
         self.public_ip = seen
         now = self._clock()
         key = (json.dumps(record, sort_keys=True), seen)
-        ids = [self.hub_id(hub_key)]
+        ids = [hub_id]
         if legacy and id_for(hub_key) not in ids:
             ids.append(id_for(hub_key))
         changed = False
@@ -346,7 +365,7 @@ class HubPublisher:
             sent, at = self._sent.get(record_id, (None, -1e18))
             if key == sent and now - at < REFRESH_S:
                 continue
-            status = self._client.put(record_id, self._token.get(), record)
+            status = self._client.put(record_id, token, record)
             if status == 200:
                 self._sent[record_id] = (key, now)
                 changed = changed or key != sent

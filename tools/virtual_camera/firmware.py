@@ -19,6 +19,8 @@ import struct
 import tarfile
 import zlib
 
+from . import rootfs as camera_files
+
 PATH = "/vcam/firmware.tgz"
 PATH_OWN = "/vcam/firmware-uhyliant.tgz"
 PLATFORM = "ssc30kq"
@@ -45,13 +47,17 @@ def _uimage(body: bytes, name: bytes = b"Linux-virtual-ssc30kq") -> bytes:
     return header + body
 
 
-def build(kind: str = OFFICIAL) -> bytes:
-    """The same bytes every time (so its SHA-256 is stable): a uImage and a squashfs-looking root file system."""
+def build(kind: str = OFFICIAL, copies: bool = False) -> bytes:
+    """The same bytes every time (so its SHA-256 is stable): a uImage and a squashfs-looking root file system.
+    copies: our firmware that can keep two copies of itself (its uhupgrade and version lie beside the image)."""
     kernel = _uimage(b"virtual camera kernel\n" * 200, NAMES[kind])
     rootfs = b"hsqs" + bytes(36) + struct.pack("<Q", 8192) + bytes(8192 - 48)
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz", format=tarfile.USTAR_FORMAT) as tar:
-        for name, data in ((f"uImage.{PLATFORM}", kernel), (f"rootfs.squashfs.{PLATFORM}", rootfs)):
+        parts = [(f"uImage.{PLATFORM}", kernel), (f"rootfs.squashfs.{PLATFORM}", rootfs)]
+        if copies:
+            parts += [("uhupgrade", camera_files.UHUPGRADE.encode()), ("uhversion", camera_files.OWN_VERSION.encode())]
+        for name, data in parts:
             info = tarfile.TarInfo(name)
             info.size, info.mtime, info.mode = len(data), 0, 0o644
             tar.addfile(info, io.BytesIO(data))
@@ -63,17 +69,30 @@ def build(kind: str = OFFICIAL) -> bytes:
 
 PACKAGE = build()
 PACKAGE_OWN = build(OURS)
-PACKAGES = {PATH: PACKAGE, PATH_OWN: PACKAGE_OWN}
+PACKAGE_COPIES = build(OURS, copies=True)
 
 
-def info(kind: str = OFFICIAL) -> dict:
-    package = PACKAGE_OWN if kind == OURS else PACKAGE
+def package(kind: str = OFFICIAL, copies: bool = False) -> bytes:
+    return PACKAGE if kind != OURS else PACKAGE_COPIES if copies else PACKAGE_OWN
+
+
+def info(kind: str = OFFICIAL, copies: bool = False) -> dict:
+    offered = package(kind, copies)
     return {
         "platform": PLATFORM,
         "path": PATH_OWN if kind == OURS else PATH,
-        "size": len(package),
-        "sha256": hashlib.sha256(package).hexdigest(),
+        "size": len(offered),
+        "sha256": hashlib.sha256(offered).hexdigest(),
     }
+
+
+def has_copies(package: bytes) -> bool:
+    """The flashed package is a firmware that can keep two copies of itself."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(package), mode="r:*") as tar:
+            return "uhupgrade" in tar.getnames()
+    except (tarfile.TarError, OSError):
+        return False
 
 
 def kind_of(package: bytes) -> str:

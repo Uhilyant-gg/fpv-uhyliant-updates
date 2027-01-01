@@ -86,3 +86,57 @@ def test_camera_flash_panel():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ok" in result.stdout
+
+
+SEARCH = r"""
+import sys, tempfile
+from pathlib import Path
+from PySide6.QtCore import Property, QObject, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQuick import QQuickView
+import camera_flash as cf
+sys.modules["usb"] = None
+class Devices(QObject):
+    changed = Signal()
+    def __init__(self):
+        super().__init__()
+        self.found = [{"id": x, "name": x, "host": "", "onboardingState": "ready"} for x in ("A", "B")]
+    items = Property("QVariantList", lambda self: self.found, notify=changed)
+    homeItems = Property("QVariantList", lambda self: [], notify=changed)
+    scanning = Property(bool, lambda self: True, notify=changed)
+class Add(QObject):
+    trial, told = "A", []
+    @Slot(str, result=bool)
+    def onTrialNow(self, device_id): return device_id == self.trial
+    @Slot(str)
+    def adapterFlashed(self, device_id): self.told.append(device_id)
+app = QGuiApplication(sys.argv)
+wiz, devices, add = cf.CameraFlash(None, Path(tempfile.mkdtemp()), run_async=False, ports=lambda: []), Devices(), Add()
+v = QQuickView()
+for name, thing in (("cameraFlash", wiz), ("devicesModel", devices), ("cameraAdd", add)):
+    v.rootContext().setContextProperty(name, thing)
+v.setSource(QUrl.fromLocalFile(str(Path("CameraFlashPanel.qml").resolve())))
+wiz.begin("uart")
+wiz._step = [x["key"] for x in wiz.steps].index("done"); wiz.changed.emit()
+for _ in range(5): app.processEvents()
+def change(n):
+    devices.found = [dict(x, host="new") if i == n else x for i, x in enumerate(devices.found)]
+    devices.changed.emit(); app.processEvents()
+change(0)
+assert add.told == [] and v.rootObject().property("searching"), "A proves its new firmware: not the flashed one"
+add.trial = ""
+devices.changed.emit(); app.processEvents()
+assert add.told == [], "nor once its trial is over"
+change(1)
+assert add.told == ["B"] and v.rootObject().property("foundName") == "B", add.told
+print("ok")
+"""
+
+
+def test_the_panel_looks_on_past_a_camera_on_its_trial():
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+    folder = Path(__file__).resolve().parent
+    result = subprocess.run(
+        [sys.executable, "-c", SEARCH], cwd=folder, env=env, capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0 and "ok" in result.stdout, result.stdout + result.stderr

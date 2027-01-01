@@ -96,6 +96,7 @@ class AccountRuntime(QObject):
         self._dismissed = False
         self._last_created = ''
         self._in_flight = False
+        self.othersFly = lambda: ''  # who else flies over this PC, its group's server ('?' = not known yet)
         self.droneArmed = lambda: False  # known armed, also when left at home with «Вийти» (startup_cameras)
         self.this_hub_key = lambda: ''  # this PC's WireGuard public key (set by main)
         self._registry = self._load()
@@ -225,9 +226,13 @@ class AccountRuntime(QObject):
                     'mine': mode != 'member',
                     'mode': mode,
                     'status': status,
-                    'statusLabel': {'pending': 'чекає схвалення власника', 'declined': 'запит відхилено'}.get(
-                        status, ''
-                    ),
+                    'statusLabel': {
+                        # «asked»: the group's owner was really asked; an own group on a new PC needs nobody's word
+                        'pending': 'чекає схвалення власника'
+                        if server.get('asked')
+                        else 'ще не під’єднано на цьому ПК',
+                        'declined': 'запит відхилено',
+                    }.get(status, ''),
                     'callsign': person.get('callsign', ''),
                     'deviceCount': self.deviceCount if active else int(s.get('deviceCount') or 0),
                     'active': active,
@@ -281,6 +286,13 @@ class AccountRuntime(QObject):
     def deviceCount(self):
         items = getattr(self._devices, 'items', None) or []
         return sum(1 for x in items if not x.get('archived'))
+
+    def has_own_cameras(self):
+        """A camera somebody added here: one a search only heard («found») is in the network, not this PC's."""
+        items = getattr(self._devices, 'items', None) or []
+        return any(
+            not x.get('archived') and (x.get('onboardingState') or 'ready') in ('ready', 'adding') for x in items
+        )
 
     @Property('QVariantMap', notify=changed)
     def localSummary(self):
@@ -400,12 +412,8 @@ class AccountRuntime(QObject):
         self._people().append(person)
         return person
 
-    @Slot(str, str, str, result=str)
-    def createPerson(self, callsign, email, password):
-        """A new account (no server yet); returns '' or a plain reason. lastCreatedId is its id.
-
-        The very first account of a station takes the data the station already had as its local
-        server, so a station that worked before keeps its cameras."""
+    def person_problem(self, callsign, email, password):
+        """Why such an account cannot be made on this station, '' when it can (nothing is made)."""
         callsign, email = _clean(callsign), norm_email(email)
         if not callsign:
             return 'Вкажіть позивний.'
@@ -415,6 +423,18 @@ class AccountRuntime(QObject):
             return 'Пароль має бути щонайменше з 8 символів.'
         if any(p.get('callsign', '').casefold() == callsign.casefold() for p in self._people()):
             return 'Акаунт з таким позивним уже є на цій станції.'
+        return ''
+
+    @Slot(str, str, str, result=str)
+    def createPerson(self, callsign, email, password):
+        """A new account (no server yet); returns '' or a plain reason. lastCreatedId is its id.
+
+        The very first account of a station takes the data the station already had as its local
+        server, so a station that worked before keeps its cameras."""
+        reason = self.person_problem(callsign, email, password)
+        if reason:
+            return reason
+        callsign, email = _clean(callsign), norm_email(email)
         first = not self._people()
         person = self._new_person(callsign, email)
         person['password'] = hash_password(password)
@@ -432,6 +452,18 @@ class AccountRuntime(QObject):
         self.changed.emit()
         return ''
 
+    @Slot(result=str)
+    def whyNotSwitch(self):
+        """Why another account or server cannot be opened now ('' = it can): the station starts anew for it."""
+        if self._in_flight:
+            return 'Спершу завершіть політ.'
+        if self.droneArmed():
+            return 'Мотори увімкнено. Спершу посадіть його й вимкніть мотори.'
+        who = self.othersFly()
+        if who == '?':
+            return 'Ще не відомо, чи хтось із групи летить через цей ПК. Спробуйте за хвилину.'
+        return f'Зараз через цей ПК летить {who}. Спробуйте після посадки.' if who else ''
+
     @Slot(str, str, result=str)
     def switchAccount(self, person_id, password):
         """Move to another account (its password is asked); restarts. Returns '' or a reason."""
@@ -439,12 +471,9 @@ class AccountRuntime(QObject):
         me = self._person()
         if person is None:
             return 'Немає такого акаунта.'
-        if self._in_flight or self.droneArmed():
-            return (
-                'Спершу завершіть політ.'
-                if self._in_flight
-                else 'Мотори увімкнено. Спершу посадіть його й вимкніть мотори.'
-            )
+        busy = self.whyNotSwitch()
+        if busy:
+            return busy
         if me is not None and person['id'] == me['id']:
             return ''
         if person.get('password') and not check_password(password, person['password']):
@@ -483,12 +512,9 @@ class AccountRuntime(QObject):
         person = self._person(person_id)
         if person is None:
             return 'Немає такого акаунта.'
-        if self._in_flight or self.droneArmed():
-            return (
-                'Спершу завершіть політ.'
-                if self._in_flight
-                else 'Мотори увімкнено. Спершу посадіть його й вимкніть мотори.'
-            )
+        busy = self.whyNotSwitch()
+        if busy:
+            return busy
         if person.get('password') and not check_password(password, person['password']):
             return 'Пароль неправильний.'
         current = self._person()
@@ -706,7 +732,7 @@ class AccountRuntime(QObject):
     def switchTo(self, server_id):
         """Move to another server; restarts. A server of another account with a password is reached
         with switchAccount (its password) instead."""
-        if self._in_flight or server_id == self._active:
+        if server_id == self._active or self.whyNotSwitch():
             return False
         owner = self._owner_of(server_id)
         if owner is None:
@@ -852,6 +878,15 @@ class AccountRuntime(QObject):
         ok = self._save()
         self.changed.emit()
         return ok
+
+    def open_first(self, server_id):
+        """The server a PC opens after its first sign-in (camera_home.choose_server); the caller restarts. Any later
+        choice is the pilot's (switchTo)."""
+        person = self._person()
+        if person is None or not any(s['id'] == server_id for s in person['servers']):
+            return False
+        person['activeServer'] = server_id
+        return self._save()
 
     def cloud_remove(self, server_id):
         """A server removed on another PC (its data here is put aside, not deleted)."""

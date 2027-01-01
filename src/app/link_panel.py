@@ -11,6 +11,9 @@ red on both at once, whatever its cause, until it is back (owner 2026-12-24: «�
 was known), so nothing changes over during the event. Commands not reaching the drone are red in their cause's place only
 (owner 2026-12-23, bench 2.1.50: he switched his radio off and the red went to «Зв’язок»): the PC's radio, the flight
 controller and the camera itself are «Обладнання», the path between the PC and the camera is «Зв’язок».
+
+A station that only looks (another one of the group flies the camera and gets its video): no picture is not a fault
+there. Red is then only the camera itself not answering this station (``cameraRed``).
 """
 
 from __future__ import annotations
@@ -29,6 +32,10 @@ STARTUP_S = 8.0
 # The station cannot read the flight controller's own failsafe time (no parameter it asks for says it), so these are
 # fixed: under half of the usual 1.5–3 s of Betaflight / ArduPilot.
 SILENT_RED_S = 0.7
+
+# A station that only looks: the camera's answers missing this long is a lost link. Nothing is steered from here, so it
+# is not in a hurry: one short break of the network is no alarm.
+READER_SILENT_S = 3.0
 
 # Yellow.
 BASE_S = 10.0  # the link's own normal = the median of its first seconds
@@ -64,6 +71,7 @@ TEXT_DELAY = "Відео запізнюється"
 TEXT_BREAKS = "Відео з перебоями"
 TEXT_COMMANDS_LATE = "Команди запізнюються"
 TEXT_COMMANDS_LOST = "Команди губляться"
+TEXT_ELSEWHERE = "Лише перегляд · відео йде станції, що керує"
 TEXT_UNKNOWN = "камера не відповідає: невідомо, чи доходять команди"
 
 # Why a channel is red → whose it is («controlsCause», «videoCause»; HardwareCheck.qml tells the camera's own fault from
@@ -100,6 +108,12 @@ class _Channel:
         self._learn_from = None
         self.window: deque = deque()  # (t, the words of the worse state, "" = none)
         self.delays: deque = deque()  # (t, ms)
+
+    def off(self, now):
+        """Not this station's any more (or not yet): nothing is held, nothing learnt."""
+        self.red_start = self._clear_from = None
+        self.level, self.since = "off", now
+        self.new_normal()
 
     def learn(self, now, values: dict):
         if self.base:
@@ -185,6 +199,7 @@ class LinkPanel:
     def reset(self):
         """A new flight: nothing learnt, nothing red."""
         self.video, self.controls = _Channel(), _Channel()
+        self.camera = _Channel()  # a station that only looks: does the camera answer it
         self._started = self._last = None
         self._key = None
         self._commanded = False  # the commands have worked in this flight
@@ -195,6 +210,10 @@ class LinkPanel:
         ch = self.video
         age, seen = s.get("frameAge"), bool(s.get("seenFrame"))
         frozen = age is not None and age >= FROZEN_S if seen else now - self._started >= STARTUP_S
+        if s.get("videoMine") is False and (not seen or age is None or age >= FROZEN_S):
+            ch.off(now)
+            self._started = now  # the pilot's station has it; when it is meant here, it is waited for as after «▶»
+            return {"frozen": False, "word": "", "elsewhere": True}
         if late:
             frozen = ch.red_start is not None
         if s.get("restarting") and (frozen or not seen):
@@ -278,6 +297,25 @@ class LinkPanel:
             ch.set(now, yellow)
         return {"lost": lost, "word": ("?" if ch.unknown else "немає") if lost else ""}
 
+    def _camera(self, now, s, late):
+        ch = self.camera
+        if not s.get("reader") or s.get("controls"):
+            ch.off(now)
+            return False
+        silent = float(s.get("silentS") or 0)
+        lost = ch.red_start is not None if late else silent >= READER_SILENT_S
+        if s.get("restarting") and lost:
+            ch.red_start = None
+            ch.set(now, "busy")
+            return False
+        if ch.red(now, lost):
+            if lost:
+                ch.red_seconds = max(1, int(max(silent, now - ch.red_start)))
+            ch.set(now, "bad")
+        else:
+            ch.set(now, "ok")
+        return lost
+
     # --- the message -------------------------------------------------------------------------------------------
     def _why_lost(self, s) -> str:
         state = s.get("agentState") or ""
@@ -289,18 +327,24 @@ class LinkPanel:
             return f"камера тримає{up_to}, далі фейлсейв дрона"
         return "працює фейлсейв дрона" if state == "failsafe" else ""
 
-    def _messages(self, s, video, controls):
+    def _messages(self, s, video, controls, silent):
         v, c = self.video, self.controls
         frozen, lost = video["frozen"], controls["lost"]
+        # Said in the red line itself: the amber note of it (FlightMessages.qml) stands behind a red one.
+        taken = " · дрон може забрати інша станція" if s.get("mayTake") else ""
         picture = f"Картинка стоїть {v.red_seconds} с" if video.get("seen") else f"Відео немає {v.red_seconds} с"
         if frozen and lost and c.unknown:
             return [_message("bad", f"{picture} · {TEXT_UNKNOWN}")]
         if frozen and lost:
-            return [_message("bad", f"{picture} і команди не доходять · {self._why_lost(s)}")]
+            return [_message("bad", f"{picture} і команди не доходять · {self._why_lost(s)}{taken}")]
         out = []
+        if self.camera.level == "bad":
+            seconds = self.camera.red_seconds
+            text = f"Камера не відповідає {seconds} с · відновлюю зв’язок"
+            out.append(_message("bad", text if silent else f"Камера не відповідала {seconds} с · знову відповідає"))
         if c.level == "bad":
             if lost:
-                there = " · відео є" if v.level in ("ok", "warn") else ""
+                there = taken or (" · відео є" if v.level in ("ok", "warn") else "")
                 if c.unknown:
                     text = f"Немає відповіді від камери {c.red_seconds} с · невідомо, чи доходять команди{there}"
                 elif c.cause == "radio":  # the cause first: it is this PC's own radio, not the link
@@ -318,13 +362,15 @@ class LinkPanel:
                 out.append(_message("bad", picture + alive))
             else:
                 out.append(_message("bad", f"Картинка стояла {v.red_seconds} с · знову йде"))
-        if "busy" in (v.level, c.level):
+        if "busy" in (v.level, c.level, self.camera.level):
             out.append(_message("info", "Камера перезапускається · відео повернеться саме"))
         if v.level == "warn":
             out.append(_message("warn", v.why))
         if c.level == "warn":
             out.append(_message("warn", c.why))
-        if not out and v.level == "off":
+        if not out and video.get("elsewhere"):
+            out.append(_message("info", TEXT_ELSEWHERE))
+        elif not out and v.level == "off":
             out.append(_message("info", "Чекаю відео від камери…"))
         return out
 
@@ -349,15 +395,15 @@ class LinkPanel:
         out = {"link": "off", "hardware": "off"}
         if self.video.level == "bad":
             return {"link": "bad", "hardware": "bad"}
-        for ch in (self.video, self.controls):
+        for ch in (self.video, self.controls, self.camera):
             place = PLACE[ch.cause] if ch.level == "bad" else "link"
             if RANK[ch.level] > RANK[out[place]]:
                 out[place] = ch.level
         return out
 
     def update(self, now: float, s: dict) -> dict:
-        """One look: {controls, video, line, message, other, videoRed, controlsRed, videoCause, controlsCause, places,
-        sound}."""
+        """One look: {controls, video, line, message, other, videoRed, controlsRed, cameraRed, videoCause,
+        controlsCause, places, sound}."""
         if self._started is None:
             self._started = now
         late = self._last is not None and now - self._last > LATE_TICK_S
@@ -366,6 +412,7 @@ class LinkPanel:
             self._key = s.get("key")
             self.video.new_normal()
             self.controls.new_normal()
+        silent = self._camera(now, s, late)
         video = self._video(now, s, late)
         controls = self._controls(now, s, late)
         video_ms = None if video["frozen"] else s.get("videoMs")
@@ -374,13 +421,13 @@ class LinkPanel:
         control_part = self._part(
             self.controls, control_ms, controls["word"], self.controls.trend(now, control_ms), CONTROL_CEILING_MS
         )
-        messages = self._messages(s, video, controls)
-        line = max((self.video.level, self.controls.level), key=RANK.__getitem__)
+        messages = self._messages(s, video, controls, silent)
+        line = max((self.video.level, self.controls.level, self.camera.level), key=RANK.__getitem__)
         sound = ""
         if line == "bad" and self._line != "bad":
             sound = "red"
         elif line == "warn" and self._line in ("ok", "off"):
-            if now - max(self.video.red_end, self.controls.red_end) >= QUIET_AFTER_RED_S:
+            if now - max(self.video.red_end, self.controls.red_end, self.camera.red_end) >= QUIET_AFTER_RED_S:
                 sound = "yellow"
         self._line = line
         return {
@@ -391,6 +438,7 @@ class LinkPanel:
             "other": messages[1:],
             "videoRed": self.video.level == "bad",
             "controlsRed": self.controls.level == "bad",
+            "cameraRed": self.camera.level == "bad",
             "videoCause": self.video.cause if self.video.level == "bad" else "",
             "controlsCause": self.controls.cause if self.controls.level == "bad" else "",
             "places": self._places(),

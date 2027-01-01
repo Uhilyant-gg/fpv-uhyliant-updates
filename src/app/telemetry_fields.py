@@ -60,6 +60,9 @@ NORMALIZED_FIELDS = (
     "rssiDbm",
     "linkQuality",
     "rcChannels",
+    "rcChannelsAt",  # when they came (time.monotonic): is it a new answer (stick_axes)
+    # {low, high} of every channel since the motors were off, None = not seen by this station (armed_changes.SinceArmed).
+    "rcSinceArmed",
     # The controller's own battery warnings (its configuration, flight_alerts.fc_thresholds).
     "fcWarnCellVoltage",
     "fcLowVolt",
@@ -69,6 +72,9 @@ NORMALIZED_FIELDS = (
     "fcSwitches",
     # True: that list is the whole of it (or the controller has no such list); False: still being asked for.
     "fcSwitchesKnown",
+    # True: every switch that arms this drone is in that list. False: ARM is missing there or may also follow another mode
+    # (Betaflight's linked modes), or the list is not read whole yet. None: the controller names no switches (arm_block).
+    "fcArmNamed",
     # Would the controller notice that the control frames stopped (fc_failsafe): "ok", what is wrong, None = not read yet.
     "fcFailsafe",
     # ArduPilot ARMING_RUDDER (0 off / 1 arm / 2 arm+disarm by the rudder stick) as it went by: «Заборона арму» holds only
@@ -76,6 +82,8 @@ NORMALIZED_FIELDS = (
     "armingRudder",
     # {channel, reversed} of the stick that arms (ARMING_RUDDER ≥ 1): «Заборона арму» holds it too (fc_switches).
     "rudderArm",
+    # ArduPilot RCMAP_YAW, 0-based: which of rcChannels is the yaw (stick_axes). None = not read.
+    "fcYawChannel",
     "health",
     "ages",
     "freshness",

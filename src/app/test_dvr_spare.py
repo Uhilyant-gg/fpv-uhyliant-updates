@@ -26,11 +26,12 @@ FIRST = "FPV_2026-12-24_12-00-00.mp4"
 
 # A helper whose encoder breaks after so many pictures, for the encoders named in argv[2].
 SICK = r"""
-import faulthandler, sys, time
+import ctypes, sys, time
 import record_writer, recorder_helper
 real, count = record_writer.Writer.picture, [0]
-# On Windows _sigsegv only raises the signal; a real forbidden address there is _read_null.
-crash = faulthandler._read_null if sys.platform == "win32" else faulthandler._sigsegv
+# A real read of a forbidden address, on Windows too (faulthandler's own _read_null is gone in Python 3.15; string_at
+# would not do: ctypes turns a crash inside a CALL into an OSError on Windows).
+crash = lambda: ctypes.c_int.from_address(0).value
 def picture(self, out, at):
     count[0] += 1
     if count[0] > int(sys.argv[1]) and self._owner.encoder in sys.argv[3:]:
@@ -86,6 +87,35 @@ def test_each_spare_encoder_that_is_here_writes_a_whole_file_and_a_cut_one_is_me
         assert file.streams.audio and abs(file.duration / 1e6 - 2.0) < 0.2
 
 
+@pytest.mark.parametrize("encoder", own_encoder.spares())
+def test_a_spare_encoder_takes_a_break_of_an_hour(tmp_path, encoder):
+    """MPEG-4 refuses a picture over an hour after the one before: there the record's clock steps."""
+    if encoder in ("h264_nvenc", "h264_amf", "h264_qsv") and own_encoder.trial(encoder, 320, 180, 30, 1_000_000):
+        return  # not on this PC
+    app()
+    over, away = [], 3700
+    bad = [name for name in own_encoder.spares() if name != encoder]
+    spare = dvr_spare.SpareRecorderPipeline(tmp_path / "a.mp4", over.append, bad=bad)
+    spare.configure({"rate": 40, "quality": "high", "sound": "1"})
+    spare.start()
+    for number in range(80):
+        frame = picture(number)
+        at = number * 25_000 + (away * 1_000_000 if number >= 40 else 0)
+        frame.setStartTime(at)
+        assert spare.send(frame)
+        spare.send_audio(b"", at)
+    assert until(lambda: caught_up(spare)), spare.error
+    spare.stop()
+    assert until(lambda: over) and over == [False] and spare.whole, spare.error
+    found, times = numbers(tmp_path / "a.mp4")
+    kept = min(away, own_encoder.GAP_S.get(encoder, away)) * 1_000_000
+    assert found == list(range(80))
+    assert all(abs(t - n * 25_000 - (kept if n >= 40 else 0)) <= 26_000 for n, t in enumerate(times))
+    with av.open(str(tmp_path / "a.mp4")) as file:
+        sound = file.streams.audio[0]
+        assert abs(float(sound.duration * sound.time_base) - times[-1] / 1e6) < 0.2
+
+
 def test_a_helper_that_crashes_leaves_the_station_the_video_and_the_controls_alone(spare_only, tmp_path):
     """The real thing: the helper reads a forbidden address in the middle of a record. Up to 2.1.53 the spare
     recorder ran in the station's process, and the same crash there was the end of the controls."""
@@ -106,10 +136,13 @@ def test_a_helper_that_crashes_leaves_the_station_the_video_and_the_controls_alo
     assert len(shown) >= 175, "the video went on, every picture was looked at"
     assert until(lambda: broken.done) and broken.exit_code == (0xC0000005 if sys.platform == "win32" else -11)
     assert max(b - a for a, b in zip(beats, beats[1:])) < 0.25, "the controls never waited"
-    assert runtime.recording and runtime._pipeline is not broken and runtime._pipeline.encoder in rest
+    assert runtime.recording and runtime._pipeline is not broken
     assert runtime.status == "Запис продовжується в новому файлі."
     second = runtime.current_path()
     assert until(lambda: caught_up(runtime._pipeline))
+    assert (
+        runtime._pipeline.encoder in rest
+    )  # its helper says so once it runs: on a busy PC later than the last picture
     runtime.stop()
     assert until(lambda: runtime.canStart)
     assert "у двох файлах" in runtime.status
@@ -284,6 +317,7 @@ def test_a_recorder_is_destroyed_on_the_screens_thread_only(tmp_path, monkeypatc
     monkeypatch.setattr(dvr_own, "_picker", own_encoder.Picker(None, names=["mpeg4"]))
     app()
     where = []
+    was = gc.isenabled()  # conftest keeps it off for the suite: put back as it was, never simply on
     gc.disable()  # a ring of references would be freed by any thread: none may be left
     try:
         for turn in range(12 if kind is dvr_own.OwnRecorderPipeline else 3):
@@ -306,5 +340,6 @@ def test_a_recorder_is_destroyed_on_the_screens_thread_only(tmp_path, monkeypatc
             del recorder
             assert until(lambda: len(where) == turn + 1), "never destroyed"  # noqa: B023
     finally:
-        gc.enable()
+        if was:
+            gc.enable()
     assert set(where) == {threading.get_ident()}

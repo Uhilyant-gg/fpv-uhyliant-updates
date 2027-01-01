@@ -14,6 +14,7 @@ own settings would have started with no memory size at all (found on E3822A's ch
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import io
 import re
@@ -32,6 +33,7 @@ LOAD_ADDR = 0x21000000
 
 
 BLOCK = 64 * KIB
+MIN_KERNEL_READ = 2 * MIB  # what U-Boot reads at least: an update over the network may bring a larger kernel
 MIN_SETTINGS = 5 * BLOCK  # the smallest settings partition its file system (JFFS2) takes
 MTDPARTS = "mtdparts=NOR_FLASH:256k(boot),64k(env),-(firmware)"
 
@@ -136,13 +138,34 @@ def parse_env(blob: bytes) -> dict[str, str]:
 ENV_SIZES = (ENV_SIZE, 0x8000, 0x4000, 0x2000, 0x1000)  # U-Boot's CONFIG_ENV_SIZE differs by vendor
 
 
-def env_in(chip: bytes) -> dict[str, str]:
-    """The boot settings block at 0x40000 of a chip or of its saved boot area ({} when none has a matching CRC)."""
-    for size in ENV_SIZES:
-        env = parse_env(chip[ENV_ADDR : ENV_ADDR + size])
-        if env:
-            return env
-    return {}
+# Uhiles with two copies of the firmware (the camera's uhupgrade): what it keeps in the boot settings, and its own copy of
+# them near the chip's end («UHCOPY1 size sha256», gzip from byte 128).
+TWO_COPIES = re.compile(r"uh_(ab|was|pick|pat|try|probe|noab|[abgnopqst])")
+ENV_COPY = re.compile(rb"UHCOPY1 (\d{1,5}) ([0-9a-f]{64}) *\n")
+ENV_COPY_ADDR = 0xFD0000
+
+
+def env_copy(chip: bytes) -> dict[str, str]:
+    """The boot settings from the copy a camera with two copies of the firmware keeps; {} when there is none (a boot area
+    without the rest of the chip has none)."""
+    block = chip[ENV_COPY_ADDR : ENV_COPY_ADDR + BLOCK]
+    head = ENV_COPY.match(block)
+    packed = block[128 : 128 + int(head[1])] if head else b""
+    if not head or hashlib.sha256(packed).hexdigest().encode() != head[2]:
+        return {}
+    try:
+        env = parse_env(gzip.decompress(packed))
+    except (OSError, EOFError, zlib.error):
+        return {}
+    return env if env.get("uh_ab") == "1" else {}
+
+
+def env_in(chip: bytes, sizes=ENV_SIZES) -> dict[str, str]:
+    """The boot settings of a chip or of its saved boot area ({} when no block at 0x40000 has a matching CRC). Two copies
+    of the firmware and settings that do not know of them = they were lost, and U-Boot may have saved its built-in ones,
+    without the MAC and the memory sizes: the camera's own copy counts then, as at the camera's own start."""
+    env = next(filter(None, (parse_env(chip[ENV_ADDR : ENV_ADDR + size]) for size in sizes)), {})
+    return env if env.get("uh_ab") == "1" else env_copy(chip) or env
 
 
 def build_env(values: dict[str, str], size: int = ENV_SIZE) -> bytes:
@@ -185,7 +208,8 @@ def memory_split(old: dict[str, str]) -> tuple[str, str]:
 
 def boot_settings(old: dict[str, str], layout: Layout) -> dict[str, str]:
     """The camera's own settings with the start of Uhiles: the same words an update over the network leaves, so a camera
-    that already runs Uhiles keeps them to the letter (E3822A). Its memory split and cma are its own."""
+    that already runs Uhiles keeps them to the letter (E3822A). Its memory split and cma are its own. Two copies of the
+    firmware are one again: a word left of them would answer for this start (an unanswered «uh_probe» = never two)."""
     memlx, heap = memory_split(old)
     cma = _arg(old.get("bootargs", ""), "cma") or "2M"
     args = (
@@ -194,14 +218,14 @@ def boot_settings(old: dict[str, str], layout: Layout) -> dict[str, str]:
     )
     # U-Boot passes bootargs as they are saved: «run setargs» is what fills in their ${...}.
     fill = "setenv setargs setenv bootargs ${bootargs}; run setargs; " if "$" in args else ""
-    new = dict(old)
+    new = {name: value for name, value in old.items() if not TWO_COPIES.fullmatch(name)}
     new.update(
         {
             "baseaddr": old.get("baseaddr") or f"{LOAD_ADDR:#x}",
             "bootargs": args,
             "bootcmd": f"sf probe 0; {fill}sf read ${{baseaddr}} ${{kernaddr}} ${{kernsize}}; bootm ${{baseaddr}}",
             "kernaddr": f"{KERNEL_ADDR:#x}",
-            "kernsize": f"{layout.kernel_size:#x}",
+            "kernsize": f"{max(layout.kernel_size, MIN_KERNEL_READ):#x}",
             "rootaddr": f"{layout.rootfs_addr:#x}",
             "bootdelay": old.get("bootdelay") or "1",
         }
@@ -223,7 +247,7 @@ def compose_image(original: bytes, kernel: bytes, rootfs: bytes, extra_env: dict
     ``extra_env``: what Uhiles reads at its first start), the kernel and the root file system; the data partition is
     cleared (the firmware's first start fills it)."""
     layout = layout_for(len(original), kernel, rootfs)
-    env = parse_env(original[ENV_ADDR : ENV_ADDR + ENV_SIZE])
+    env = env_in(original, (ENV_SIZE,))
     if not env:
         raise FlashError(
             "На мікросхемі не знайшлися налаштування завантаження камери: схоже, прищепка сидить криво "

@@ -17,9 +17,13 @@ import time
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 import link_advice
+import thread_start
 import video_starved
 
 LOSS_WARN_PCT = 3.0
+# Fewer packets missing after a silence are no outage worth a word: the camera paused and one packet was lost. The shortest
+# outage (rtp_relay.OUTAGE_GAP_S) of the thinnest video, ten packets a second, takes this many.
+CUT_WARN_PACKETS = 5
 JITTER_WARN_MS = 30.0
 INTERNET_EVERY_S = 3.0
 PROBE_WHEN_LOST_EVERY_S = 2.0
@@ -135,6 +139,10 @@ def diagnose(kind, lost, stream=None, internet=None, camera_reachable=None) -> d
             "level": "warning",
             "text": f"Втрачається {loss:g}% пакетів · канал перевантажений".replace(".", ","),
         }
+    if (
+        stream.get("cutPackets") or 0
+    ) >= CUT_WARN_PACKETS:  # the hole of an outage is no loss (rtp_relay.Outages), but the pilot must know of it
+        return {"code": "cut", "level": "warning", "text": "Зв’язок щойно уривався"}
     if float(stream.get("jitterMs") or 0) >= JITTER_WARN_MS:
         return {"code": "jitter", "level": "warning", "text": "Відео приходить нерівно · можливі посмикування"}
     return {"code": "ok", "level": "ok", "text": ""}
@@ -222,7 +230,8 @@ class LinkDoctor(QObject):
         return self._starved.starved
 
     def _watch_starved(self, lost, now) -> bool:
-        if lost or self._stream is None or getattr(self._monitor, "cameraRestarting", False):
+        apart = getattr(self._monitor, "videoElsewhere", False)  # the video goes to the pilot's station, not here
+        if lost or apart or self._stream is None or getattr(self._monitor, "cameraRestarting", False):
             self._starved.reset()
             return False
         try:
@@ -238,6 +247,8 @@ class LinkDoctor(QObject):
             "internet": self._internet,
             "hasStream": self._stream is not None,
             "lossPct": stream.get("lossPct", 0.0),
+            "packets": stream.get("packets", 0),
+            "cutPackets": stream.get("cutPackets", 0),  # missing in the hole of an outage (rtp_relay.Outages)
             "jitterMs": stream.get("jitterMs", 0.0),
             "kbps": stream.get("kbps", 0),
             "codec": stream.get("codec", ""),
@@ -436,7 +447,7 @@ class LinkDoctor(QObject):
         # A loss warning stays LOSS_HOLD_S after the loss is over (no blinking around the threshold).
         if lost:
             self._loss_held = None
-        elif self._verdict["code"] == "loss":
+        elif self._verdict["code"] in ("loss", "cut"):
             self._loss_held = (dict(self._verdict), now + LOSS_HOLD_S)
         elif self._loss_held is not None and self._verdict["level"] == "ok" and now <= self._loss_held[1]:
             self._verdict = dict(self._loss_held[0])
@@ -536,7 +547,7 @@ class LinkDoctor(QObject):
             self._internetChecked.emit(ok)
 
         if self._run_async:
-            threading.Thread(target=work, name="internet-check", daemon=True).start()
+            thread_start.start(threading.Thread(target=work, name="internet-check", daemon=True))
         else:
             work()
 

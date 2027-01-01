@@ -1663,6 +1663,10 @@ def step_update(t, c):
     run_ours_update(t, c.host, c.devices, c.prep, c.add, c.marks, c.shell, c.login, c.pump)
 
 
+def step_two_copies(t, c):
+    run_ours_two_copies(t, c)
+
+
 def step_lost(t, c):
     import camera_lost
 
@@ -2063,11 +2067,11 @@ def takes_check(t, agent, actions, msp_bytes, fly):
 
 def run_ours_handover(t, host, devices, connections, agent, fc, telemetry, shell_for, fly):
     """12п. Two stations of a group see the drone (owner 2026-12-11, «А»): the second one only reads; the pilot hands the
-    drone over and it is taken from the next frame; nobody takes it while the pilot talks; after 10 s of the pilot's
+    drone over and it is taken from the next frame; nobody takes it while the pilot talks; after 20 s of the pilot's
     silence the other station takes it. The SAME agent all along (its pid unchanged), the channels never stop."""
     import camera_agent
 
-    t.log("12п. Дві станції групи: одна керує, друга читає; передача, перехоплення після 10 с тиші")
+    t.log("12п. Дві станції групи: одна керує, друга читає; передача, перехоплення після 20 с тиші")
     _, Vault, _, _, Actions, _ = make_fakes()
     with shell_for(host) as session:
         _, pid = session.run(f"cat {camera_agent.PID_FILE}")
@@ -2075,6 +2079,23 @@ def run_ours_handover(t, host, devices, connections, agent, fc, telemetry, shell
         devices, connections, shell_for, fc, Actions(), telemetry, run_async=False, vault=Vault()
     )
     other._station_name = "ПК Б"
+    # The drone's data as a station has them: its own MAVLink reader over what the flight controller sends through the
+    # agent. «Disarmed» alone, as the rest of this run has it, is no station's telemetry: such a drone is refused.
+    import mavlink_runtime
+    from pymavlink.dialects.v20 import ardupilotmega as mavlink
+
+    reader = mavlink_runtime.MavlinkWorker("udpin:127.0.0.1:0", 115200)
+    parser = mavlink.MAVLink(None)
+    parser.robust_parsing = True
+    fc_bytes = bytearray()
+    known = telemetry.telemetry
+
+    def read_fc():
+        for message in parser.parse_buffer(bytes(fc_bytes)) or []:
+            reader._handle(message)
+        fc_bytes.clear()
+        telemetry.telemetry = dict(reader._snapshot(), provider="MAVLink")
+
     agent._station_name = agent._station_name or "ПК А"
 
     def tick(*stations, frames=True):
@@ -2085,7 +2106,19 @@ def run_ours_handover(t, host, devices, connections, agent, fc, telemetry, shell
         time.sleep(0.06)
         for st in stations:
             st._read_answers()
+        read_fc()
 
+    agent.fc_start(fc_bytes.extend)
+    t.check(
+        "станція читає з польотника «мотори вимкнені» і його канали",
+        t.wait(
+            lambda: tick(agent)
+            or (telemetry.telemetry.get("armed") is False and bool(telemetry.telemetry.get("rcChannels"))),
+            10,
+            0.1,
+        ),
+        telemetry.telemetry,
+    )
     other._ensure()
     t.check(
         "друга станція поставила свій ключ і читає стан (керує перша)",
@@ -2123,15 +2156,16 @@ def run_ours_handover(t, host, devices, connections, agent, fc, telemetry, shell
     t.check("канали до польотника йдуть далі (від нової станції)", st["frames"] > frames0 + 20, st)
     # Nobody takes a drone whose pilot talks: even a forced takeover is refused by the agent itself.
     agent._sock.sendto(
-        camera_agent.build_claim(agent._next_seq(), camera_agent.TAKE_KIND, agent._key), (host, camera_agent.UDP_PORT)
+        camera_agent.build_claim(agent._next_seq(), camera_agent.TAKE_KIND, agent._wire()),
+        (host, camera_agent.UDP_PORT),
     )
     tick(other, agent)
     t.check("поки пілот на зв’язку, забрати не можна", other.controlRole == "pilot" and not agent.canTakeOver)
-    # The new pilot's PC goes silent: the first station takes the drone back after 10 s.
+    # The new pilot's PC goes silent: the first station takes the drone back after 20 s.
     end = time.monotonic() + camera_agent.TAKEOVER_S + 0.8
     while time.monotonic() < end:
         tick(agent)
-    t.check("пілот мовчить ≥10 с: «Забрати керування»", agent.canTakeOver, agent.pilotSilentS)
+    t.check("пілот мовчить ≥20 с: «Забрати керування»", agent.canTakeOver, agent.pilotSilentS)
     agent.takeOver()
     t.check(
         "перша станція забрала керування",
@@ -2147,6 +2181,8 @@ def run_ours_handover(t, host, devices, connections, agent, fc, telemetry, shell
     with shell_for(host) as session:
         _, after = session.run(f"cat {camera_agent.PID_FILE}")
     t.check("той самий агент увесь час", pid.strip() and pid.strip() == after.strip(), (pid, after))
+    agent.fc_stop()
+    telemetry.telemetry = known
     stranger_station(t, agent, shell_for, after)
     other._ensure_timer.stop()
     other._stop_sending()
@@ -2158,6 +2194,7 @@ def stranger_station(t, agent, shell_for, pid):
     neither the parked one its station took back, and sees another station's «armed» beside its own «unknown»."""
     import camera_agent
     import camera_guard
+    import camera_outgoing
     from camera_touch import CameraTouch
 
     me, stranger = agent._me(), "0123456789abcdef"
@@ -2170,6 +2207,14 @@ def stranger_station(t, agent, shell_for, pid):
 
         try:
             t.check("чужа станція не зупиняє агента, що керує", refused() == "foreign" and refused(me) == "foreign")
+            read = camera_outgoing.READ_COMMAND
+            before = session.run(read)[1]
+            code, _ = session.run(camera_outgoing.set_command("udp://192.0.2.9:5600", stranger))
+            t.check(
+                "чужа станція не забирає відео в тієї, що летить",
+                code == camera_outgoing.FOREIGN_CODE and session.run(read)[1] == before,
+                (code, before),
+            )
             session.run(camera_agent.PARK)
             t.check("залишений на землі агент можна замінити", refused(me) == "", refused(me))
             code, _ = session.run(camera_agent.unpark_command(me))
@@ -3269,6 +3314,78 @@ def run_ours_update(t, host, devices, prep, add, marks, shell, login, pump):
         session.run(f"rm -f {camera_agent.CLAIM}")
 
 
+def run_ours_two_copies(t, c):
+    """10j. «Оновити» with two copies of the firmware (camera_copies): the camera is asked (one restart), the new one is
+    written beside the old one and starts on trial, «готово» only once the camera confirmed it; a new one without video
+    is given up by the camera itself and the flight stays free; a camera that cannot has today's update, said so."""
+    import camera_copies
+
+    def host_for(_device_id):
+        return c.devices.items[0].get("host") or c.host
+
+    watch = camera_copies.CopiesWatch(
+        lambda device_id, host: c.passwords.with_factory(host),
+        c.shell,
+        host_for,
+        armed=lambda device_id: False,
+        station=lambda: "0123456789abcdef",
+    )
+    said = []
+    c.reflash.copies = c.prep.copies = c.add.copies = watch
+    watch.changed.connect(c.add._update)
+    c.add.changed.connect(lambda: said.append((c.add.phase, c.reflash.stateFor(DEVICE_ID).get("text", ""))))
+
+    def update(*commands):
+        for command in commands:
+            t.admin.cmd(command)
+        said.clear()
+        c.prep.recheck_soon()
+        c.prep.check()
+        offered = c.prep.blockFor(DEVICE_ID)
+        c.add.update(DEVICE_ID)
+        c.add.confirm()
+        c.pump(lambda: c.add.phase in ("done", "failed"), 240)
+        return offered
+
+    t.log("10й. Дві копії прошивки: «Оновити», пробний старт, підтвердження")
+    boots = t.admin.state()["boots"]
+    offered = update("копії так", "копії версія 0.0-virtual")
+    t.check("стару версію запропоновано оновити", offered.get("state") == "update", offered)
+    now = t.admin.state()
+    t.check("«✓ Прошивку оновлено»", c.add.phase == "done", (c.add.phase, c.add.text, now["copies"], said[-12:]))
+    t.check(
+        "камера має дві копії, нову підтвердила сама; перезапусків два (питання завантажувачу й нова прошивка)",
+        now["copies"]["layout"] == "ab" and now["copies"]["state"] == "ok" and now["boots"] == boots + 2,
+        (now["copies"], boots, now["boots"]),
+    )
+    t.check("вікно показало перевірку нової прошивки", "trial" in [x[0] for x in said], said)
+    t.check("«ПЗ камери»: є запасна копія", watch.textFor(DEVICE_ID) == "є запасна копія", watch.textFor(DEVICE_ID))
+    t.check("політ дозволено", c.prep.blockFor(DEVICE_ID) == {}, c.prep.blockFor(DEVICE_ID))
+    t.check("ID і ключ станції лишились", now["cameraId"] == DEVICE_ID and now["authorizedKeys"] == 1, now)
+
+    t.log("10й. Нова прошивка без відео: камера сама повернулась на попередню")
+    update("копії версія 0.0-virtual", "копії погана")
+    now = t.admin.state()["copies"]
+    t.check(
+        "вікно каже, що камера працює на попередній прошивці",
+        c.add.phase == "failed" and "камера працює на попередній v0.0" in c.add.text and "немає відео" in c.add.text,
+        (c.add.phase, c.add.text, now),
+    )
+    c.prep.recheck_soon()
+    c.prep.check()
+    block = c.prep.blockFor(DEVICE_ID)
+    t.check("політ не заблоковано, оновити можна ще раз", not block.get("state") and block.get("update"), block)
+    c.add.close()
+
+    t.log("10й. Камера, що не може мати двох копій: оновлення, як досі")
+    update("копії ні", "копії версія 0.0-virtual")
+    now = t.admin.state()["copies"]
+    t.check("оновлено в єдину копію", c.add.phase == "done" and now["layout"] == "one", (c.add.phase, c.add.text, now))
+    t.check("станція сказала, що запасної копії не буде", camera_copies.TEXT["one-copy"] in [x[1] for x in said], said)
+    t.admin.cmd("копії вимк")
+    c.reflash.copies = c.prep.copies = c.add.copies = None
+
+
 # The two parts CI runs side by side, each on its own virtual camera (job «virtual-camera-e2e»), so that the longest job of
 # a pull request is half as long: «flight» = the video, the flight controller and the controls of one flight; «service» =
 # a minute without SSH logins, power off/on, the change of network, «Оновити», «Втрачено», the passwords. A step belongs to exactly one part; only what
@@ -3298,6 +3415,7 @@ PLAN = (
     ("meet", "service", step_meet),
     ("wireguard", "service", step_wireguard),
     ("update", "service", step_update),
+    ("two-copies", "service", step_two_copies),
     ("lost", "service", step_lost),
     ("stock", "service", step_stock),
     ("reset", "service", step_reset),

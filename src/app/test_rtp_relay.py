@@ -1,5 +1,6 @@
 import socket
 import struct
+import threading
 import time
 
 import pytest
@@ -153,10 +154,16 @@ def test_the_player_can_always_take_its_ports_while_the_relay_forwards(tmp_path)
     import push_video as pv
 
     for _ in range(10):
-        listen, forward = free_udp_port(), pv.free_loopback_port()
-        relay = RtpRelay(listen, forward)
-        assert relay.start()
+        # Only the relay's sender may be the one to take the player's ports. The test's own sockets took them now and then
+        # (Linux hands out ports at random; CI 2026-12-25): both have theirs before the player's is chosen and keep them.
+        # The station's own push ports are never near it (5600…).
         camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        camera.bind(("127.0.0.1", 0))
+        listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        listener.bind(("127.0.0.1", 0))
+        listen, forward = listener.getsockname()[1], pv.free_loopback_port()
+        relay = RtpRelay(listen, forward, sock=listener)
+        assert relay.start()
         try:
             for seq in range(3):
                 camera.sendto(packet(seq), ("127.0.0.1", listen))  # forwarded before the player listens
@@ -768,6 +775,117 @@ def test_received_bitrate_counts_neither_spares_nor_duplicates():
     assert window["kbps"] == round(per_frame * frames * 1220 * 8 / 1000), "≈ 4,1 Mbit/s, not ×2 or with the spares"
 
 
+def _seconds(stats, numbers, start=0.0, step=0.01):
+    """The loss of each second: `numbers` = (sequence number or None, ...), one every `step` seconds."""
+    out, per = [], round(1 / step)
+    for i, seq in enumerate(numbers):
+        if seq is not None:
+            stats.feed(packet(seq & 0xFFFF, i * 900), start + i * step)
+        if i % per == per - 1:
+            window = stats.window(start + (i + 1) * step)
+            out.append((window["lossPct"], window["cutPackets"]))
+    return out
+
+
+@pytest.mark.parametrize("cut", [60, 200, 900])
+def test_the_hole_of_an_outage_is_not_loss(cut):
+    """Starlink flights 2026-12-29: 0.5-9 s of nothing, then a good link. Counted as 60-90 % loss in the second the video
+    came back, it ended the quick way back of «Авто» on the camera."""
+    sent = [None if 200 <= n < 200 + cut else n for n in range(1500)]
+    seconds = _seconds(RtpStats(), sent)
+    assert max(loss for loss, _ in seconds) == 0.0
+    assert sum(gone for _, gone in seconds) == cut, "told apart, not forgotten"
+
+
+def test_real_loss_right_after_an_outage_is_seen():
+    sent = [None if 200 <= n < 400 or (n > 400 and n % 5 == 0) else n for n in range(1000)]
+    seconds = _seconds(RtpStats(), sent)
+    assert seconds[4][0] >= 17, "but for the first moment of the return (OUTAGE_EDGE_S)"
+    assert min(loss for loss, _ in seconds[5:]) >= 19
+
+
+def _lossy_link(on, off, seconds=20, stats=None):
+    """200 packets a second over a link that works `on` seconds, then breaks for `off`."""
+    sent = [n if (n * 0.005) % (on + off) < on else None for n in range(200 * seconds)]
+    return _seconds(stats or RtpStats(), sent, step=0.005)
+
+
+@pytest.mark.parametrize("on, off", [(1.1, 0.6), (1.5, 0.5), (1.05, 1.05), (1.7, 0.8), (4.0, 0.8)])
+def test_a_link_that_keeps_breaking_is_loss(on, off):
+    """Review 2026-12-31: every hole was told apart, so 34 % lost read as 0 % on the screen and in the link test."""
+    seen = _lossy_link(on, off)
+    everything = RtpStats()
+    everything._outages.back_from = lambda arrival: False
+    first = int(on + off) + 1  # the first hole may be one single outage
+    assert seen[first:] == _lossy_link(on, off, stats=everything)[first:], "from the second one on nothing is forgiven"
+    assert sum(1 for _, gone in seen if gone) == 1 and max(loss for loss, _ in seen) > 30
+
+
+def test_outages_far_apart_are_each_told_apart():
+    seen = _lossy_link(8.0, 0.8, seconds=30)
+    assert max(loss for loss, _ in seen) == 0.0 and sum(1 for _, gone in seen if gone) == 3
+
+
+@pytest.mark.parametrize("through_fec", [False, True])
+@pytest.mark.parametrize(
+    "stray",
+    [
+        [(4.99 + i / 10000, 600 + i) for i in range(5)],  # queued before it, first at the return
+        [(4.0, 650)],  # one came through in the middle
+        [(3.6, 640), (4.4, 800)],
+        [(4.999, 598)],  # overtaken before it
+    ],
+)
+def test_a_packet_astray_does_not_make_the_outage_loss(stray, through_fec):
+    """Review 2026-12-31: one packet out of place at the edge of an outage or in it gave 64-67 % loss."""
+    import video_fec
+
+    astray = {n for _, n in stray}
+    came = [(n * 0.005, n) for n in range(1600) if not 600 <= n < 1000 and n not in astray]
+    fec, stats, seconds, at = video_fec.FecReceiver(), RtpStats(), [], 1.0
+    for arrival, n in sorted(came + stray):
+        while arrival >= at:
+            seconds.append(stats.window(at))
+            at += 1.0
+        data = packet(n, n * 450)
+        for out, when in fec.feed(data, arrival) + fec.poll(arrival) if through_fec else [(data, arrival)]:
+            stats.feed(out, when)
+    seconds.append(stats.window(at))
+    assert max(w["lossPct"] for w in seconds) <= 1.0
+    assert sum(w["cutPackets"] for w in seconds) >= 395
+
+
+def test_packets_straying_through_for_long_are_loss():
+    """One packet every 0.6 s: an outage at first, then a link that loses nearly everything."""
+    sent = [n if n < 400 or n % 120 == 0 else None for n in range(200 * 30)]
+    seconds = _seconds(RtpStats(), sent, step=0.005)
+    assert min(loss for loss, _ in seconds[14:]) > 95
+
+
+@pytest.mark.parametrize("on, off", [(0.09, 0.5), (0.05, 0.55), (0.005, 0.6)])
+def test_a_link_that_collapses_into_short_bursts_is_loss_at_once(on, off):
+    """Second review 2026-12-31: every burst was a stray, so the loss read 0 % for 10 s and «Авто» stepped down so much later."""
+    sent = [n if n < 1000 or (n * 0.005 - 5.0) % (on + off) < on else None for n in range(200 * 15)]
+    everything = RtpStats()
+    everything._outages.back_from = lambda arrival: False
+    told, all_loss = (_seconds(stats, sent, step=0.005) for stats in (RtpStats(), everything))
+    assert told[7:] == all_loss[7:], "two seconds, then nothing is forgiven"
+    assert min(loss for loss, _ in told[7:]) > 65
+
+
+def test_a_hole_shorter_than_an_outage_is_loss():
+    sent = [None if 200 <= n < 240 else n for n in range(400)]
+    assert _seconds(RtpStats(), sent)[2] == (40.0, 0)
+
+
+def test_a_link_full_of_holes_is_loss_not_outages():
+    """Ten packets a second and nine of ten lost: silences of a second and more, and not one of them an outage."""
+    sent = [n if n % 10 == 0 else None for n in range(400)]
+    seconds = _seconds(RtpStats(), sent, step=0.1)
+    assert all(gone == 0 for _, gone in seconds)
+    assert min(loss for loss, _ in seconds[1:]) == 90.0
+
+
 def test_the_camera_switching_its_path_is_not_counted_as_loss():
     """Owner's camera, 2026-12-08: right after an update it pushed through WireGuard, then the station moved it to the
     LAN; the preflight said «втрачається до 15 % пакетів» on a plain LAN. The packets lost at the switch (and a
@@ -784,8 +902,8 @@ def test_the_camera_switching_its_path_is_not_counted_as_loss():
         stats.feed(packet(seq, seq * 1500), 11.1)
     assert stats.window(12.0)["lossPct"] == 0.0
     for seq in range(9050, 9150):  # an ordinary loss is still counted
-        if seq % 10:
-            stats.feed(packet(seq, seq * 1500), 12.1)
+        if seq % 10 != 5:
+            stats.feed(packet(seq, seq * 1500), 11.2 + (seq - 9050) * 0.005)
     assert stats.window(13.0)["lossPct"] == 10.0
 
 
@@ -985,6 +1103,11 @@ def test_the_relay_never_plays_a_second_sender():
         except TimeoutError:
             pass
         assert got and set(got) == {0x1234}, "only the camera's packets reach the player"
+        relay.errors += 2
+        first, second = relay.fec_window(), relay.fec_window()
+        assert first["refused"] == relay.senders.refused > 0 and first["failed"] == 2, "the flight's record says it"
+        assert second["refused"] == second["failed"] == 0, "each second its own"
+        assert second["sender"] == "127.0.0.1"
     finally:
         relay.stop()
         for s in (player, camera, rogue):
@@ -1212,3 +1335,77 @@ def test_a_network_error_never_ends_the_video(monkeypatch):
         relay.stop()
         player.close()
     assert not relay.alive(), "…and stop() still ends it"
+
+
+def test_the_relay_names_a_frame_before_the_player_can_have_it():
+    """The decoder may be faster than the relay's thread (a busy PC): a name written after the sending let it number every
+    later frame one too early, so the last broken picture of a pause was shown."""
+
+    class FastPlayer:
+        """Asks which frame came last at the very moment its last packet arrives."""
+
+        def __init__(self):
+            self.seen = []
+
+        def sendto(self, packet, _target):
+            if packet[1] & 0x80 and len(self.seen) < 4:
+                self.seen.append(relay.sent_ts)
+                if len(self.seen) == 4:
+                    done.set()
+
+        def close(self):
+            pass
+
+    done, player = threading.Event(), FastPlayer()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    relay = RtpRelay(port, 9, smoothing=False, sock=sock)
+    relay._sock, relay._out = sock, player
+    thread = threading.Thread(target=relay._run, daemon=True)
+    thread.start()
+    camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for n in range(4):
+            camera.sendto(struct.pack("!BBHII", 0x80, 0x80 | 97, n, n * 3000, 7) + b"\x02\x01\xaa", ("127.0.0.1", port))
+        assert done.wait(5)
+    finally:
+        relay.stop()
+        camera.close()
+    # FFmpeg's names: the first frame by its own time, each later one by the delimiter before it (frame_flush).
+    assert player.seen == [0, 1, 3001, 6001]
+
+
+def test_the_relay_names_an_unfinished_frame_before_the_next_one_goes_out():
+    """A frame's last packet is lost: the next frame's first packet hands the unfinished one to the decoder."""
+
+    class FastPlayer:
+        def __init__(self):
+            self.seen = []
+
+        def sendto(self, _packet, _target):
+            self.seen.append(relay.sent_ts)
+            if len(self.seen) == 4:
+                done.set()
+
+        def close(self):
+            pass
+
+    done, player = threading.Event(), FastPlayer()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    relay = RtpRelay(port, 9, smoothing=False, sock=sock)
+    relay._sock, relay._out = sock, player
+    threading.Thread(target=relay._run, daemon=True).start()
+    camera = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for n, (ts, last) in enumerate(((0, True), (3000, False), (6000, False), (6000, True))):
+            head = struct.pack("!BBHII", 0x80, (0x80 if last else 0) | 97, n, ts, 7)
+            camera.sendto(head + b"\x02\x01\xaa", ("127.0.0.1", port))
+        assert done.wait(5)
+    finally:
+        relay.stop()
+        camera.close()
+    # The first frame and its delimiter, the start of the second (called 1), then the third's first packet.
+    assert player.seen[:4] == [0, 0, 0, 1]

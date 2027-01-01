@@ -1,14 +1,21 @@
-"""The station's window fits any screen (audit 2.1.48, U9; universality rule 10: «any scale»).
+"""The station's size on each screen (audit 2.1.48, U9; small displays, owner 2026-12-31; universality rule 10).
 
 The screens are drawn for at least 1024×640 points (Main.qml's minimum size). Windows' scale makes a display smaller
 in points than in pixels: 1366×768 at 125 % is 1093×614, 1920×1080 at 175 % is 1097×617, at 200 % 960×540; the taskbar
 takes 40-48 more. The frameless window then stuck out under the taskbar and past the right edge, and its lowest
 buttons could not be reached.
 
-Before Qt starts, each display is asked for its free area in pixels and its scale. A display that has fewer points
-than the station needs gets a smaller scale of its own, just enough for the whole window to fit (everything on it is a
-little smaller; nothing is cut off). The other displays keep the scale Windows gave them. Nothing is asked from the
-pilot and nothing is kept: it is worked out at every start, so another monitor or another scale needs no setting.
+A small display with a big Windows scale (14 inch, 1920×1080, 150 % = 1280×672 points) fits the window, yet the bars
+and side windows leave little of the video. The owner chose everything there «помітно, на 17 %» smaller.
+
+Before Qt starts, each display is asked for its free area in pixels, its scale and its real size. Two rules, the
+second one stronger; nothing is ever larger than Windows' scale or under 1 (Qt does not draw right below it):
+1. a display with less free room than ROOM points gets a smaller scale until it has that room, but one point never
+   gets smaller than POINT_MM on the glass. Only where the real size is known and believable (REAL_INCHES): a
+   television or a projector that says nothing, or nonsense, keeps Windows' scale;
+2. the whole window (DESIGN) must fit: just enough smaller for that, whatever the point's size becomes.
+The other displays keep the scale Windows gave them. Nothing is asked from the pilot and nothing is kept: it is worked
+out at every start, so another monitor or another scale needs no setting.
 
 Qt takes the per-display scale from QT_SCREEN_SCALE_FACTORS (name=factor pairs). It names a display by its monitor's
 own name when Windows knows one («DELL P2417H») and by the device name otherwise («\\\\.\\DISPLAY1»): both are given.
@@ -24,29 +31,58 @@ import sys
 DESIGN = (1024, 640)  # Main.qml: the smallest size the screens are laid out for, in points
 ENV = "QT_SCREEN_SCALE_FACTORS"
 OWN_ENV = ("QT_SCALE_FACTOR", ENV, "QT_ENABLE_HIGHDPI_SCALING", "QT_AUTO_SCREEN_SCALE_FACTOR")
+# Free points a display should have: 1920×1080 at 125 % with its taskbar (1536×816), a few points to spare for a
+# taller taskbar (at 150 % 1008 pixels are free: 806 points at 1.25).
+ROOM = (1536, 800)
+POINT_MM = 0.20  # one point is never smaller than this on the glass for the sake of ROOM
+MM_SLACK = 1.02  # a display's size is told in whole millimetres or less: 2 % is inside that
+REAL_INCHES = (8.0, 45.0)  # a diagonal outside this is not a PC screen's own size (16×9 cm, a television's 1600×900 mm)
 
 
-def factor_for(width_px: int, height_px: int, scale: float, design=DESIGN) -> float | None:
-    """The scale a display needs for the station to fit its free area (pixels), or None when Windows' own scale
-    already leaves room. Never larger than Windows' scale and never under 1; two decimals, rounded down so that the
-    window always fits."""
+def pitch_mm(dpi_x: float, dpi_y: float, width_px: int, height_px: int) -> float:
+    """Millimetres one pixel of a display takes, from its real dots per inch and its size in pixels; 0.0 when that
+    cannot be believed (not told, not square pixels, no PC screen's diagonal)."""
+    if dpi_x <= 0 or dpi_y <= 0 or width_px <= 0 or height_px <= 0:
+        return 0.0
+    if abs(dpi_x - dpi_y) > 0.1 * max(dpi_x, dpi_y):
+        return 0.0
+    if not REAL_INCHES[0] <= math.hypot(width_px / dpi_x, height_px / dpi_y) <= REAL_INCHES[1]:
+        return 0.0
+    return 25.4 * 2 / (dpi_x + dpi_y)
+
+
+def factor_for(width_px: int, height_px: int, scale: float, design=DESIGN, pitch: float = 0.0) -> float | None:
+    """The scale for a display with this free area (pixels), Windows' scale and pixel size (mm, 0.0 = unknown), or None
+    when Windows' own scale stays. Never larger than Windows' scale and never under 1; two decimals."""
     if width_px <= 0 or height_px <= 0 or scale <= 0:
         return None
-    if width_px / scale >= design[0] and height_px / scale >= design[1]:
-        return None
-    fits = min(width_px / design[0], height_px / design[1], scale)
-    # Qt never takes a display's own factor under 1 (it does not draw right below it): a display with fewer real
-    # pixels than the station needs (1024×600, say) gets 1, and Main.qml lets the window shrink to that display.
-    factor = max(1.0, math.floor(fits * 100) / 100)
+    wanted = scale
+    if pitch > 0:
+        room = min(width_px / ROOM[0], height_px / ROOM[1])
+        smallest = POINT_MM / pitch
+        if smallest > room * MM_SLACK:
+            room = math.ceil(smallest * 100 - 1e-9) / 100
+        wanted = min(scale, room)
+    wanted = min(wanted, width_px / design[0], height_px / design[1])  # the whole window fits, whatever the point
+    # Qt never takes a display's own factor under 1: a display with fewer real pixels than the station needs
+    # (1024×600, say) gets 1, and Main.qml lets the window shrink to that display. Rounded down: never too big.
+    factor = max(1.0, math.floor(wanted * 100 + 1e-9) / 100)
     return factor if factor < scale else None
 
 
 def scale_factors(monitors, design=DESIGN) -> dict[str, float]:
-    """{display name: factor} for the displays that are too small in points ({} = nothing to change). ``monitors``:
-    [{"names": [...], "width", "height" (free area, pixels), "scale"}]. Two displays of one name take the smaller."""
+    """{display name: factor} for the displays that get their own scale ({} = nothing to change). ``monitors``:
+    [{"names": [...], "width", "height" (free area, pixels), "scale", "pitch" (mm a pixel, 0.0 = unknown)}].
+    Two displays of one name take the smaller."""
     out: dict[str, float] = {}
     for monitor in monitors or ():
-        factor = factor_for(monitor.get("width", 0), monitor.get("height", 0), monitor.get("scale", 0), design)
+        factor = factor_for(
+            monitor.get("width", 0),
+            monitor.get("height", 0),
+            monitor.get("scale", 0),
+            design,
+            monitor.get("pitch", 0.0),
+        )
         if factor is None:
             continue
         for name in monitor.get("names") or ():
@@ -56,7 +92,7 @@ def scale_factors(monitors, design=DESIGN) -> dict[str, float]:
 
 
 def apply(environ=None, monitors=None, design=DESIGN) -> str:
-    """Sets QT_SCREEN_SCALE_FACTORS for the too-small displays; returns what it set ("" = nothing). Call before
+    """Sets QT_SCREEN_SCALE_FACTORS for the small displays; returns what it set ("" = nothing). Call before
     QGuiApplication is made. Never raises: a display that cannot be asked keeps Windows' scale."""
     environ = os.environ if environ is None else environ
     if any(environ.get(name) for name in OWN_ENV):
@@ -75,7 +111,8 @@ def apply(environ=None, monitors=None, design=DESIGN) -> str:
 
 def windows_monitors() -> list[dict]:
     """Every display of this PC: its names (the device, and the monitor's own when Windows knows it), free area in
-    real pixels and Windows' scale. [] elsewhere than Windows or when it cannot be asked."""
+    real pixels, Windows' scale and the size of a pixel (pitch_mm). [] elsewhere than Windows or when it cannot be
+    asked."""
     if sys.platform != "win32":
         return []
     import ctypes
@@ -127,6 +164,10 @@ def windows_monitors() -> list[dict]:
             dpi_x, dpi_y = wintypes.UINT(0), wintypes.UINT(0)
             if shcore.GetDpiForMonitor(handle, 0, ctypes.byref(dpi_x), ctypes.byref(dpi_y)) != 0 or not dpi_x.value:
                 continue
+            raw_x, raw_y = wintypes.UINT(0), wintypes.UINT(0)  # MDT_RAW_DPI: what the display says it is
+            if shcore.GetDpiForMonitor(handle, 2, ctypes.byref(raw_x), ctypes.byref(raw_y)) != 0:
+                raw_x.value = raw_y.value = 0
+            full = info.rcMonitor
             device = str(info.szDevice)
             out.append(
                 {
@@ -134,6 +175,7 @@ def windows_monitors() -> list[dict]:
                     "width": info.rcWork.right - info.rcWork.left,
                     "height": info.rcWork.bottom - info.rcWork.top,
                     "scale": dpi_x.value / 96.0,
+                    "pitch": pitch_mm(raw_x.value, raw_y.value, full.right - full.left, full.bottom - full.top),
                 }
             )
         return out

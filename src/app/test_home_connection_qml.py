@@ -25,12 +25,15 @@ c.execute('INSERT INTO devices VALUES(?,?,?,?,?,?,?,?,?,?)', ('c1', 'Квадр�
 c.execute('INSERT INTO streams VALUES(?,?,?,?,?,?,?,?)', ('s1', 'c1', 'Основний', 'main', 554, '/stream=0', 'rtsp', 1))
 c.commit(); c.close()
 
-import backend, updater_engine, connections_runtime, station_backup, traceback
+import backend, camera_prepare, updater_engine, connections_runtime, station_backup, traceback
 # Changing a camera first makes an automatic backup, which needs the Windows secret store.
 station_backup.StationBackup._protect_change = lambda self: True
 original_station = backend.Station
 backend.Station = lambda: original_station(QSettings(str(root / 'settings.ini'), QSettings.IniFormat))
 updater_engine.Updater.check = lambda self: None
+# The station's own look at the camera (3 s after the start, half a second after a change) took the camera over in the middle
+# of the test when the runner was slow (windows runs 52295046513 and later): here the test itself plays its answers.
+camera_prepare.CameraPreparation.check = lambda self: None
 reachable = {'192.168.1.10': 7, '2001:db8::10': 55}
 runtimes = []
 original_init = connections_runtime.ConnectionsRuntime.__init__

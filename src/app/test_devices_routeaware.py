@@ -1,7 +1,7 @@
-import tempfile, unittest
+import tempfile, threading, time, unittest
 from pathlib import Path
 from unittest.mock import patch
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QCoreApplication, QObject, Signal
 import devices as devices_module
 import devices_routeaware as module
 
@@ -28,6 +28,9 @@ class ErrorState(QObject):
         self._manual_message = ""
         self._manual_worker = object()
         self._manual_requested_host = "192.168.1.50"
+
+    def _let_go(self, worker):
+        pass
 
     def _remember_host(self, *args):
         pass
@@ -56,6 +59,30 @@ class Tests(unittest.TestCase):
     def tearDown(self):
         devices_module.interfaces = self.orig
         self.temp.cleanup()
+
+    def test_rows_do_not_blink_and_a_silent_camera_is_said(self):
+        station = module.Devices()
+        found = dict(self.verified(), host='192.168.1.50')
+        station._on_done([dict(found)], False, '')
+        (row,) = station.foundRows
+        self.assertEqual(row['where'], 'Домашня мережа 192.168.1.50')
+        told = []
+        station.foundRowsChanged.connect(lambda: told.append(1))
+        with patch.object(module, 'DiscoveryWorker'):
+            station.discoverOpenIPC()
+        station._on_progress('Пошук камер', 5, 254, 0)
+        self.assertEqual((station.foundRows, told), ([row], []), 'the next search changes nothing by itself')
+        station._before[0]['mac'] = '02:00:00:00:00:05'
+        station._discovered = [dict(found)]
+        self.assertEqual(station._candidate('192.168.1.50')['mac'], '02:00:00:00:00:05', 'its MAC comes at the end')
+        station._discovered = []
+        self.assertTrue(station._candidate('192.168.1.50'), 'its button works meanwhile')
+        station._on_done([], True, '')
+        self.assertNotIn('не відповіла', station.foundRows[0]['where'], 'a search cut short did not look everywhere')
+        station._on_done([], False, '')
+        self.assertIn('не відповіла', station.foundRows[0]['where'])
+        station._on_done([dict(found)], False, '')
+        self.assertEqual(station.foundRows[0]['where'], row['where'])
 
     def verified(self):
         return {
@@ -159,6 +186,45 @@ class Tests(unittest.TestCase):
         self.assertNotIn('Unknown exception', d.scanStatus)
         self.assertNotIn('timeout', d.scanStatus)
 
+    def test_a_search_is_held_until_its_thread_has_really_ended(self):
+        # Its result came while the thread was still leaving: Python destroyed a running QThread and the whole station
+        # ended («QThread: Destroyed while thread is still running», reproduced 2026-12-28).
+        app = QCoreApplication.instance() or QCoreApplication([])
+        made = []  # held by the test too: without the repair the lost search would take the test run down
+
+        def until(ready):
+            end = time.monotonic() + 10
+            while not ready() and time.monotonic() < end:
+                app.processEvents()
+                time.sleep(0.002)
+            self.assertTrue(ready())
+
+        for name, field, ask, result in (
+            ("DiscoveryWorker", "_worker", lambda d: d.discoverOpenIPC(), ([], False, "")),
+            ("ManualWorker", "_manual_worker", lambda d: d.inspectManualIp("192.168.1.50"), ({}, "x")),
+        ):
+            leave = threading.Event()
+
+            def run(self, leave=leave, result=result):
+                self.done.emit(*result)
+                leave.wait(10)
+
+            slow = type("Slow", (getattr(module, name),), {"run": run})
+            d = module.Devices()
+
+            def make(*args, slow=slow, **kwargs):
+                made.append(slow(*args, **kwargs))
+                return made[-1]
+
+            with patch.object(module, name, make):
+                ask(d)
+            until(lambda d=d, field=field: getattr(d, field) is None)
+            self.assertFalse(d.searchesStopped())
+            leave.set()
+            until(lambda d=d: not d._leaving)
+            self.assertTrue(d.searchesStopped())
+            made[-1].wait(5000)
+
     def test_a_large_network_is_searched_in_two_parts_and_says_what_it_covered(self):
         # Audit 2.1.48, U5: this PC's /24 in full, then only the live addresses of the rest; what was left is said.
         asked, events = [], []
@@ -186,17 +252,13 @@ class Tests(unittest.TestCase):
         self.assertIn("впишіть її адресу вручну", d._scan_note)
 
     def test_this_pcs_networks_come_with_their_real_mask(self):
-        import socket
-        from types import SimpleNamespace as NS
+        import pc_adapters
 
-        import psutil
-
-        stats = {"Ethernet": NS(isup=True), "Старий": NS(isup=False)}
-        addrs = {
-            "Ethernet": [NS(family=socket.AF_INET, address="10.1.2.3", netmask="255.255.252.0")],
-            "Старий": [NS(family=socket.AF_INET, address="192.168.9.9", netmask="255.255.255.0")],
-        }
-        with patch.object(psutil, "net_if_stats", lambda: stats), patch.object(psutil, "net_if_addrs", lambda: addrs):
+        adapters = [
+            pc_adapters.Adapter("Ethernet", True, 1000, (("10.1.2.3", "255.255.252.0"),)),
+            pc_adapters.Adapter("Старий", False, 0, (("192.168.9.9", "255.255.255.0"),)),
+        ]
+        with patch.object(pc_adapters, "read", lambda: adapters):
             self.assertEqual(self.orig(), [{"name": "10.1.2.3", "address": "10.1.2.3", "network": "10.1.0.0/22"}])
 
     def test_manual_result_for_unrequested_host_fails_closed(self):

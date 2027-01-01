@@ -15,7 +15,7 @@ owner decision A) on every way the video takes (LAN, IPv6, «Адреса ста
   resizes, goes full screen and swaps with the main video like any window; closing it makes the camera stop sending it
   (camera_pip: hold=1) until the pilot opens it again.
 - The recording (dvr_runtime) gets it as its own file beside the main one: ``<main name>_thermal.mp4``, the camera's
-  own H.265 put into MP4 as it came (no re-encoding, the camera's frame times).
+  own H.265 put into MP4 as it came (no re-encoding, the camera's frame times), in step with the main file (FileTimes).
 
 NOT verified with the station on the real drone yet (the firmware's stream was: E3822A 2026-12-16).
 """
@@ -27,7 +27,7 @@ import queue
 import socket
 import threading
 import time
-from fractions import Fraction
+from collections import deque
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
@@ -36,16 +36,23 @@ import crash_mp4
 import flight_recorder
 import frame_flush
 import push_video as pv
+from crash_mp4 import CLOCK, GAP_MAX_S
 from camera_pip import PAUSE_LINK, never_paused, pause_text
+from rtp_relay import SEQ_JUMP, Outages, parse_rtp
+from video_fec import JUMP_BACK, FecReceiver
 
 THERMAL_PT = 99  # rtp_relay.THERMAL_PT: the camera's thermal stream in the video's own stream
 PLAYER_PT = 97  # what the window's SDP names (push_video: H.265)
 THERMAL_ID = "uh-thermal"  # the window's stream id (extra_windows)
+RATE_S = 4.0  # its rate shown is an average this long: a whole picture every 2 s made it jump (bench 2026-12-25)
 LIVE_S = 2.0  # a packet within this long: the stream comes
 TELL_S = 10.0  # the black box hears of a window that cannot open its stream this often at most
 LOOK_MS = 1000
-CLOCK = Fraction(1, 90000)
+OVERTAKEN = 64  # packets of one stream overtake each other by less than this many numbers
 QUEUE_MAX = 2000  # packets waiting for the recording's disk (≈ 10 s of the thermal stream)
+APART_S = 5.0  # the camera's clock this far from the station's: it was started again
+LAG_S = 10.0  # how long the least delay is looked for
+ZERO_WAIT_S = 10.0  # the main file's first picture is waited for no longer
 KEY_TYPES = (19, 20, 21)  # IDR_W_RADL, IDR_N_LP, CRA
 VPS = 32
 
@@ -152,11 +159,59 @@ def annexb(nals) -> bytes:
     return b"".join(b"\x00\x00\x00\x01" + n for n in nals)
 
 
+class FileTimes:
+    """Where a picture stands in the second file, so that it runs in step with the main one, whichever camera was away.
+
+    The main file's pictures stand where they came, counted from its first one. The second camera's own times are evener,
+    so they are kept while its clock runs, but that clock is the camera's time since its start: after a restart it begins
+    anew and the time away was lost (2.1.54-rc1: 126 s of 77 min). So its times are tied to the station's clock: again
+    after a restart, and to the least delay seen, which also takes out the drift of the two clocks."""
+
+    def __init__(self, zero: float):
+        self._zero = zero
+        self._stamp = None
+        self._camera = 0  # its clock, unwrapped, in 90 kHz ticks
+        self._shift = 0.0  # from it to the file's time
+        self._least = None
+        self._since = 0.0
+        self._last = None
+
+    def place(self, stamp: int, at: float) -> int:
+        came = (at - self._zero) * 90000.0
+        step = 0 if self._stamp is None else (stamp - self._stamp) & 0xFFFFFFFF
+        again = self._stamp is None or step >= 0x80000000  # the first one, or its clock went back
+        self._stamp = stamp
+        self._camera += 0 if again else step
+        late = came - self._camera - self._shift
+        if again or abs(late) > APART_S * 90000:
+            self._shift += late
+            self._least, self._since = None, at
+        elif late < 0:  # it cannot have come before it was taken
+            self._shift += late
+            self._least = 0.0
+        else:
+            self._least = late if self._least is None else min(self._least, late)
+            if at - self._since >= LAG_S:
+                self._shift += self._least
+                self._least, self._since = None, at
+        # The file begins with the main one: its first picture stands from there on, as the last one does over a gap.
+        last = self._last or 0
+        over = round(self._camera + self._shift) - last - round(GAP_MAX_S * 90000)
+        if over > 0:  # the file cannot say it: a shorter gap, out of step but whole
+            self._zero += over / 90000.0
+            self._shift -= over
+        pts = 0 if self._last is None else max(last + 1, round(self._camera + self._shift))
+        self._last = pts
+        return pts
+
+
 class ThermalRecorder:
     """The thermal stream into its own MP4 file, on a thread of its own (the relay never waits for the disk)."""
 
-    def __init__(self, path, av_module=None):
+    def __init__(self, path, av_module=None, zero=None):
+        """``zero()``: when the main file's first picture came (None: not yet)."""
         self.path = Path(path)
+        self._zero = zero
         self._av = av_module
         self._queue: queue.Queue = queue.Queue(maxsize=QUEUE_MAX)
         self.frames = 0
@@ -165,9 +220,9 @@ class ThermalRecorder:
         self._thread = threading.Thread(target=self._work, name="thermal-recording", daemon=True)
         self._thread.start()
 
-    def feed(self, packet: bytes):
+    def feed(self, packet: bytes, at: float):
         try:
-            self._queue.put_nowait(packet)
+            self._queue.put_nowait((packet, at))
         except queue.Full:
             self.dropped += 1
 
@@ -190,16 +245,27 @@ class ThermalRecorder:
         if av is None:
             import av  # noqa: PLC0415 - PyAV only when a recording runs
         depack = Depacketizer()
-        out = stream = disk = None
-        last_pts = None
-        unwrapped = 0
-        prev_ts = None
+        out = stream = disk = times = None
+        held = []  # until the main file's zero is known
+        going = True
         try:
-            while True:
-                packet = self._queue.get()
-                if packet is None:
-                    break
-                for ts, nals, key in depack.feed(packet):
+            while going:
+                item = self._queue.get()
+                going = item is not None
+                if going:
+                    packet, at = item
+                    held += [(at, *unit) for unit in depack.feed(packet)]
+                if not held:
+                    continue
+                if times is None:
+                    zero = self._zero() if self._zero is not None and going else None
+                    if zero is None:
+                        if self._zero is not None and going and held[-1][0] - held[0][0] < ZERO_WAIT_S:
+                            continue
+                        zero = held[0][0]
+                    times = FileTimes(zero)
+                ready, held = held, []
+                for at, ts, nals, key in ready:
                     if out is None:
                         if not key or not any(((n[0] >> 1) & 0x3F) == VPS for n in nals):
                             continue  # the file starts at a full frame with its parameter sets
@@ -209,20 +275,14 @@ class ThermalRecorder:
                             disk = crash_mp4.DiskFile(self.path)
                             out = crash_mp4.open_output(av, disk)
                             stream = out.add_stream_from_template(template.streams.video[0])
+                            # Its own is 1/1200000: no picture could last over 30 min (31 bits), nor a gap (GAP_MAX_S).
+                            stream.time_base = CLOCK
                         finally:
                             template.close()
-                        prev_ts = ts
-                    delta = (ts - prev_ts) & 0xFFFFFFFF
-                    unwrapped += delta if delta < 0x80000000 else 0
-                    prev_ts = ts
-                    pts = unwrapped
-                    if last_pts is not None and pts <= last_pts:
-                        pts = last_pts + 1
-                    last_pts = pts
                     frame = av.Packet(annexb(nals))
                     frame.stream = stream
                     frame.time_base = CLOCK
-                    frame.pts = frame.dts = pts
+                    frame.pts = frame.dts = times.place(ts, at)
                     frame.is_keyframe = key
                     out.mux(frame)
                     self.frames += 1
@@ -279,14 +339,21 @@ class ThermalRuntime(QObject):
         self._packets = 0
         self._live = False
         self._bytes = 0  # since the last look: the station's own figures of what really arrives
+        self._spans = deque()  # (bytes, seconds) of the last looks, RATE_S of them
         self._frames = 0
         self._counted_at = None
         self._kbps = 0
         self._fps = 0.0
         # Its own losses and unevenness (owner 2026-12-16: each stream's row and chart lines): RTP numbers and times.
-        self._seq_last = None  # the newest sequence number seen (16 bits)
+        self._order = FecReceiver()  # its packets back in their order for the window and the file (_see)
+        self._ordered_seq = None  # the newest packet's number
+        self._ordered = {}  # the last JUMP_BACK of them: number and hash (_began_again)
+        self._seq_last = None  # the newest sequence number seen (16 bits); None = counted afresh from the next one
+        self._outages = Outages()  # the hole of an outage is not its loss
+        self._ssrc = None  # the stream those numbers are of
         self._seq_expected = 0  # packets the numbers say were sent since the last look
         self._seq_got = 0  # packets that came since the last look
+        self._sent = 0  # the packets its loss is of (packets_sent)
         self._jitter = 0.0  # RFC 3550 interarrival jitter, in 90 kHz ticks
         self._transit = None
         self._loss_pct = 0.0
@@ -329,6 +396,11 @@ class ThermalRuntime(QObject):
     def lossPct(self):
         """Its packets lost on the way over the last second (%): the gaps in the RTP numbers."""
         return self._loss_pct if self._live else 0.0
+
+    @property
+    def packets_sent(self) -> int:
+        """How many packets its loss of the last second is of (the camera's «Авто»: video_presets.link_loss)."""
+        return self._sent if self._live else 0
 
     @Property(float, notify=changed)
     def jitterMs(self):
@@ -391,6 +463,8 @@ class ThermalRuntime(QObject):
             self._relay, self._device = relay, device
             self._hooked_at = self._clock() if relay is not None else None
             self._last_at = None
+            self._seq_last = None  # another way or another drone: the step between their numbers is no loss
+            self._order, self._ordered_seq, self._ordered = FecReceiver(), None, {}
             if relay is not None:
                 self._open_output(device)
                 relay.on_thermal = self._see
@@ -400,12 +474,19 @@ class ThermalRuntime(QObject):
         live = self._last_at is not None and now - self._last_at < LIVE_S
         if self._counted_at is not None and now > self._counted_at:
             span = now - self._counted_at
-            kbps, fps = round(self._bytes * 8 / 1000 / span), round(self._frames / span, 1)
+            self._spans.append((self._bytes, span))
+            while sum(s for _b, s in self._spans) - self._spans[0][1] >= RATE_S - 0.05:
+                self._spans.popleft()
+            total = sum(s for _b, s in self._spans)
+            kbps, fps = round(sum(b for b, _s in self._spans) * 8 / 1000 / total), round(self._frames / span, 1)
         else:
             kbps, fps = 0, 0.0
+        if not live:
+            self._spans.clear()  # back after a break: counted anew
         self._bytes, self._frames, self._counted_at = 0, 0, now
         expected, got = self._seq_expected, self._seq_got
         self._seq_expected = self._seq_got = 0
+        self._sent = expected
         loss = round(max(0.0, 100.0 * (expected - got) / expected), 1) if expected > 0 else 0.0
         jitter = round(self._jitter / 90.0, 1)
         if self._live and not live and self.available:
@@ -474,44 +555,88 @@ class ThermalRuntime(QObject):
             _forget_sdp(old)
             self.changed.emit()
 
-    def _see(self, packet: bytes, now: float):
-        """In the relay's thread: never waits."""
-        self._last_at = self._clock()
-        self._packets += 1
-        self._bytes += len(packet) + 28  # with its IP/UDP header, as the link carries it
-        if len(packet) > 1 and packet[1] & 0x80:
-            self._frames += 1  # a picture's last packet
-        if len(packet) >= 8:
-            self._count(packet, self._clock())
-        dest, sock = self._dest, self._sock
-        if dest is not None and sock is not None:
-            for piece in self._flush.out(for_player(packet)):
-                try:
-                    sock.sendto(piece, dest)
-                except OSError:
-                    pass
-        rec = self._rec
-        if rec is not None:
-            rec.feed(packet)
+    def _see(self, packet: bytes | None, now: float) -> float | None:
+        """In the relay's thread: never waits. A packet that came before its turn is kept a moment for the ones it
+        overtook (video_fec.FecReceiver, as the main video): the file drops everything up to the next key frame at a
+        break of the numbers, and the window's decoder breaks its picture. Returns in how many seconds the relay calls
+        again with None when nothing came (no packet is kept: None)."""
+        came = self._clock()
+        order = self._order
+        if packet is None:
+            ready = order.poll(now)
+        else:
+            self._last_at = came
+            self._packets += 1
+            self._bytes += len(packet) + 28  # with its IP/UDP header, as the link carries it
+            if len(packet) > 1 and packet[1] & 0x80:
+                self._frames += 1  # a picture's last packet
+            self._count(packet, came)
+            if len(packet) < 12:
+                return None
+            ready = []
+            if self._began_again(packet):
+                ready = order.poll(float("inf"))
+                order = self._order = FecReceiver()
+            ready += order.feed(packet, now)
+        dest, sock, rec = self._dest, self._sock, self._rec
+        for data, arrival in ready:
+            if dest is not None and sock is not None:
+                for piece in self._flush.out(for_player(data)):
+                    try:
+                        sock.sendto(piece, dest)
+                    except OSError:
+                        pass
+            if rec is not None:
+                rec.feed(data, came - max(0.0, now - arrival))
+        deadline = order.next_deadline(now)
+        return None if deadline is None else max(0.0, deadline - now)
+
+    def _began_again(self, packet: bytes) -> bool:
+        """The camera's program starts with the same SSRC and numbers each time: begun again within JUMP_BACK packets, its
+        new ones look late and would all be dropped, and the old numbers would then go on without a break over a lost key
+        frame. A doubled packet is the same to the last byte; another packet under a number that has come is a new stream,
+        and so is one under a number that never came, farther back than packets overtake each other."""
+        seq, mark = int.from_bytes(packet[2:4], "big"), hash(packet)
+        newest, known = self._ordered_seq, self._ordered.get(seq % JUMP_BACK)
+        back = 0 if newest is None else (newest - seq) & 0xFFFF
+        late = newest is not None and back < JUMP_BACK
+        if known is not None and known[0] == seq:
+            again = late and known[1] != mark
+        else:
+            again = late and back > OVERTAKEN
+        # From farther back, or far ahead, FecReceiver itself starts anew: the old stream's packets are forgotten too.
+        if again or JUMP_BACK <= back <= 0x10000 - SEQ_JUMP:
+            self._ordered.clear()
+        if again or not late:
+            self._ordered_seq = seq
+        self._ordered[seq % JUMP_BACK] = (seq, mark)
+        return again
 
     def _count(self, packet: bytes, at: float):
-        """Its loss (the RTP numbers' gaps) and jitter (RFC 3550) from one packet; a jump of over 1000 or a step back
-        is a restart of the camera's stream, not a loss."""
-        seq = int.from_bytes(packet[2:4], "big")
-        stamp = int.from_bytes(packet[4:8], "big")
+        """Its loss (the RTP numbers' gaps) and jitter (RFC 3550) from one packet, by the main video's rules
+        (rtp_relay.RtpStats.feed): a late packet fills its own gap and moves nothing back. Another SSRC, a jump no real
+        loss makes or a step far back (the camera's program starts with the same SSRC and numbers each time) is the
+        camera's stream started again, not a loss."""
+        header = parse_rtp(packet)
+        if header is None:
+            return
+        seq, stamp, ssrc, _ = header
+        back = self._outages.back_from(at)
         last = self._seq_last
-        step = 1 if last is None else (seq - last) & 0xFFFF
-        if last is not None and step == 0:
+        step = 0 if last is None else (seq - last) & 0xFFFF
+        if last is None or ssrc != self._ssrc or SEQ_JUMP <= step <= 0x10000 - JUMP_BACK:
+            self._seq_last, self._ssrc, self._transit = seq, ssrc, None
+            self._seq_expected += 1
+        elif step == 0:
             return  # a duplicate
-        if step > 1000:
-            step = 1  # a restart (or a packet from far back): counted as one
-        self._seq_last = seq
-        self._seq_expected += step
+        elif step < SEQ_JUMP:
+            self._seq_last = seq
+            self._seq_expected += 1 if back else step
         self._seq_got += 1
         transit = at * 90000.0 - stamp
         if self._transit is not None:
             d = abs(transit - self._transit)
-            if d < 90000.0 * 10:  # a restart's new clock is not jitter
+            if d < 90000.0 * 10:  # a jump of the clock is not jitter
                 self._jitter += (d - self._jitter) / 16.0
         self._transit = transit
 
@@ -527,7 +652,7 @@ class ThermalRuntime(QObject):
         path = dvr.current_path() if dvr is not None and dvr.recording and wanted else None
         if path and self._rec is None:
             label = str(getattr(self.pip, "deviceName", "") or "") if self.pip is not None else ""
-            self._rec = self._recorder_factory(recording_path(path, label))
+            self._rec = self._recorder_factory(recording_path(path, label), zero=dvr.first_picture_at)
         elif not path and self._rec is not None:
             rec, self._rec = self._rec, None
             rec.stop()

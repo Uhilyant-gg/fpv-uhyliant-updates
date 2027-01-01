@@ -70,6 +70,8 @@ AUDIO_PIECE_US = 20_000  # one Opus frame: it came this long after its first sam
 AUDIO_LATE_US = 150_000  # the camera's sound is waited for this long, then silence stands in
 AUDIO_OVERLAP_US = 60_000  # sound this far behind what is already written: its start is dropped (no echo, no drift)
 SILENCE_MAX_SAMPLES = AUDIO_RATE // 2  # silence goes in pieces of at most 0.5 s
+SILENCE_LONG_SAMPLES = AUDIO_RATE * 2  # a longer hole (the video was away, the PC slept) is only named: the recorder
+# fills it little by little (record_writer). An hour of silence in the line held the pictures up.
 
 
 def _local_path(value) -> str:
@@ -405,6 +407,11 @@ class DvrRuntime(QObject):
     def current_path(self):
         """The file being recorded now (camera_thermal puts its own beside it); None when nothing is."""
         return self._path if self._recording else None
+
+    def first_picture_at(self):
+        """When this recording's first picture came (time.monotonic): the zero of its times; None before it."""
+        first = self._first_frame_us
+        return None if first is None else first / 1_000_000
 
     @Property(bool, notify=changed)
     def canStart(self):
@@ -1046,12 +1053,16 @@ class DvrRuntime(QObject):
     def _audio_silence_until(self, samples):
         if not self._sound or self._pipeline is None or not hasattr(self._pipeline, "send_audio"):
             return
+        if samples - self._audio_samples > SILENCE_LONG_SAMPLES:
+            self._audio_samples = samples
+            self._audio_send(b"", ends=True)
         while self._audio_samples < samples:
             n = min(samples - self._audio_samples, SILENCE_MAX_SAMPLES)
             self._audio_send(bytes(2 * n))
 
-    def _audio_send(self, pcm):
-        if not pcm:
+    def _audio_send(self, pcm, ends=False):
+        """``ends``: silence up to here (no bytes)."""
+        if not pcm and not ends:
             return
         start_us = self._audio_samples * 1_000_000 // AUDIO_RATE
         self._audio_samples += len(pcm) // 2

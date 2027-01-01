@@ -57,6 +57,7 @@ import time
 
 import frame_flush
 import stream_sync
+import thread_start
 import udp_probes
 import video_fec
 
@@ -163,6 +164,51 @@ CLOCK_RATE_SPAN_S = 5.0
 CLOCK_RATE_SNAP = 0.1
 
 
+# The hole of an outage is not loss (Starlink flights of 2026-12-29: a handover cuts the video for 0.5–9 s, then the link is
+# as good as before). Counted as loss it read 60–90 % in the second the video came back, and «Авто» on the camera gave up
+# its quick way back for it. Not shorter: one lost frame at 10 a second is 0.2 s of silence already.
+OUTAGE_GAP_S = 0.5
+# Only after packets came this long without such a hole: when the video begins, and after another hole. A link that breaks
+# every few seconds is a bad link: only its first hole is told apart, the rest is loss, so neither the pilot nor «Авто»
+# reads 0 % there (review 2026-12-31: 1.1 s on, 0.6 s off = 34 % lost and 0 % said).
+OUTAGE_AFTER_S = 1.0
+OUTAGE_APART_S = 5.0
+# The edges of an outage are not clean: a few packets queued before it, or overtaken, may come first when the link returns
+# (what is missing within this time of the return is still the outage's), and one may stray through in the middle (packets
+# for no longer than this end no outage). Only so many strays an outage, and only this long after it began: a link that has
+# collapsed into short bursts loses packets, and «Авто» must hear of it at once (second review: 0 % for its first 10 s).
+OUTAGE_EDGE_S = 0.1
+OUTAGE_STRAYS = 2
+OUTAGE_STRAY_S = 10.0
+
+
+class Outages:
+    """Tells the hole of an outage from the holes of a lossy link, packet by packet (both cameras' counters)."""
+
+    def __init__(self):
+        self._last = self._from = None  # the newest packet; the first one since the last silence
+        self._needed = OUTAGE_AFTER_S  # packets must have come this long for a silence to be an outage
+        self._began = None  # the last packet before the outage that this packet ends, or has just ended
+        self._strays = 0  # bursts that came through in that outage
+
+    def back_from(self, arrival: float) -> bool:
+        """Packets missing right before this one were cut off by an outage, not lost."""
+        last, self._last = self._last, arrival
+        if last is None:
+            self._from = arrival
+            return False
+        if arrival - last >= OUTAGE_GAP_S:
+            came = last - self._from
+            if came >= self._needed:
+                self._began, self._strays = last, 0
+            elif self._began is not None:
+                self._strays += 1
+                if came >= OUTAGE_EDGE_S or self._strays > OUTAGE_STRAYS or arrival - self._began > OUTAGE_STRAY_S:
+                    self._began = None
+            self._from, self._needed = arrival, OUTAGE_APART_S
+        return self._began is not None and arrival - self._from < OUTAGE_EDGE_S
+
+
 class RtpStats:
     """Counts one window (normally a second) at a time; jitter follows RFC 3550."""
 
@@ -174,6 +220,7 @@ class RtpStats:
         self._jitter = 0.0
         self._transit = None
         self._last_at = None
+        self._outages = Outages()
         # Frame sizes (payload bytes by RTP timestamp): a key frame much smaller than the ordinary ones is the
         # encoder starving it (Waybeam's qpDelta -12): the picture blurs once per key frame.
         self._frame_ts = None
@@ -221,6 +268,7 @@ class RtpStats:
         self._packets = 0
         self._bytes = 0
         self._expected = 0
+        self._cut = 0  # packets missing in the hole of an outage: told apart, not loss
         self._restarted = False
 
     def feed(self, data: bytes, arrival: float):
@@ -229,6 +277,7 @@ class RtpStats:
             return
         seq, ts, ssrc, _ = header
         self._last_at = arrival
+        back = self._outages.back_from(arrival)
         key = starts_keyframe(data[12 + 4 * (data[0] & 0x0F) :], self._codec)
         if key:
             self._keyframes = (self._keyframes + [arrival])[-6:]
@@ -250,7 +299,8 @@ class RtpStats:
             return
         delta = (seq - self._max_seq) & 0xFFFF
         if 0 < delta < 0x8000:  # newer packet; a late duplicate or reordering adds nothing
-            self._expected += delta
+            self._expected += 1 if back else delta
+            self._cut += delta - 1 if back else 0
             self._max_seq = seq
         self._follow_clock(ts, arrival)
         transit = arrival * CLOCK_HZ - ts * self._scale
@@ -285,6 +335,7 @@ class RtpStats:
         result = {
             "packets": self._packets,
             "lossPct": round(100.0 * lost / self._expected, 1) if self._expected else 0.0,
+            "cutPackets": self._cut,
             "jitterMs": round(self._jitter * 1000 / CLOCK_HZ, 1),
             # Per second of the window really counted: a late reader (the screen busy for a few seconds) must not
             # show several seconds' bytes as one (2.0.62 on our firmware: «26,1 Мбіт/с» at 4 Mbit/s).
@@ -318,7 +369,8 @@ KEY_ASK_MAX_S = 30.0
 START_ASK_S = 0.2
 JOIN_ASK_S = START_ASK_S
 # A player opened again mid-stream (FrameGate.join): the screen waits for the full frame at most this long, then
-# the picture goes on (the camera is still asked).
+# the picture goes on (the camera is still asked). One limit for both of the player's questions (_put): the relay's own
+# hold and FFmpeg's «corrupt» mark. Up to 2.1.53 the second pause began where the first ended: 6 s, measured 2026-12-25.
 JOIN_MAX_S = 3.0
 TS_MASK = 0xFFFFFFFF
 FREEZE_MAX_S = 1.5  # the longest the picture waits for a clean key frame (the player gives up at 2 s)
@@ -380,7 +432,11 @@ class FrameGate:
         # still opening (audit 2.1.48 V2), so the camera is asked until player_decodes().
         self._player_waits = False
         self.restarts = 0  # the camera's stream started again this many times (a new source id or a jump)
+        # The player's new decoder waits for its first full frame since then (join); None: it had one, or the wait is over.
+        self._joined_at = None
+        self._packet_at = None  # the stream's last packet
         self._corrupt_since = None  # the decoder hands out only «corrupt» frames since then (decoder_frame)
+        self._corrupt_until = 0.0  # and the screen waits for a clean one until then
         self._corrupt_counted = 0.0  # up to when that pause is in counts["frozenMs"]
         self.corrupt_runs = 0  # how many times that began (tests, the flight log)
         self._reset_window()
@@ -398,21 +454,23 @@ class FrameGate:
         return (now - (self.frozen_since if self._frozen_counted is None else self._frozen_counted)) * 1000
 
     def _corrupt_pause(self, now) -> float:
-        """Seconds of the corrupt run's pause not counted yet (the screen waits at most CORRUPT_HIDE_MAX_S)."""
-        end = min(now, self._corrupt_since + CORRUPT_HIDE_MAX_S)
+        """Seconds of the corrupt run's pause not counted yet (the screen waits until _corrupt_until)."""
+        end = min(now, self._corrupt_until)
         took = max(0.0, end - self._corrupt_counted)
         self._corrupt_counted = max(self._corrupt_counted, end)
         return took
 
     def corrupt_hidden(self, now) -> bool:
         """The screen keeps the last clean frame because the decoder hands out only corrupt ones (see decoder_frame)."""
-        return self._corrupt_since is not None and now - self._corrupt_since <= CORRUPT_HIDE_MAX_S
+        return self._corrupt_since is not None and now <= self._corrupt_until
 
     def decoder_frame(self, corrupt, now) -> tuple[bool, bool]:
         """The player decoded a frame (FFmpeg's own «corrupt» mark): (hide it, ask the camera for a full frame now).
 
         A corrupt frame without any gap the gate saw is a reference the decoder lost some other way (owner's drone
-        2026-12-10: grey haze at 0 % loss until a preset change): treated as damage, like a lost packet."""
+        2026-12-10: grey haze at 0 % loss until a preset change): treated as damage, like a lost packet. The first ones
+        of a player that joined are no new damage: they wait only for what is left of the join's own limit."""
+        joined, self._joined_at = self._joined_at, None
         if not corrupt:
             if self._corrupt_since is not None:
                 if self.frozen_since is None:
@@ -423,15 +481,16 @@ class FrameGate:
         ask = False
         if self._corrupt_since is None:
             self._corrupt_since = self._corrupt_counted = now
+            self._corrupt_until = now + CORRUPT_HIDE_MAX_S if joined is None else joined + JOIN_MAX_S
             self.corrupt_runs += 1
-            if self.frozen_since is None:
+            if self.frozen_since is None and now <= self._corrupt_until:
                 self.counts["freezes"] += 1
         if self._key_wanted is None:
             # At once (also when a full frame came and the decoder still hands out corrupt ones); the gate asks
             # again every KEY_ASK_S while it waits.
             self._key_wanted, self._key_asked = now, now
             ask = True
-        hide = now - self._corrupt_since <= CORRUPT_HIDE_MAX_S
+        hide = now <= self._corrupt_until
         if hide:
             self.counts["hiddenFrames"] += 1
         return hide, ask
@@ -453,6 +512,11 @@ class FrameGate:
         header = parse_rtp(packet)
         seq, ts, ssrc, _ = header
         out, hidden = [], False
+        joined, before, self._packet_at = self._joined_at, self._packet_at, now
+        if joined is not None and (before is None or before <= joined) and now - joined > FLOW_GAP_S:
+            # The first video since the join: the camera can answer only from here on. A pause later on, or a full frame
+            # that takes long to come, moves nothing: the camera had its chance to answer.
+            self._joined_at = now
         step = 0 if self._last_seq is None else _seq_after(seq, self._last_seq)
         if ssrc != self._ssrc or step >= SEQ_JUMP or step <= -video_fec.JUMP_BACK:
             # A new stream: whatever was gathered is dropped, the picture waits for nothing old.
@@ -494,6 +558,7 @@ class FrameGate:
         before the player listens). With intra refresh the screen waits for it (the wave never cleans a decoder)
         and shows the decoder's pictures only when none came in JOIN_MAX_S: never stuck."""
         self._join_until = now + JOIN_MAX_S
+        self._joined_at = now
         self._key_wanted, self._key_asked = now, None
         self._player_waits = self._player_waits or player
         self._clean = False
@@ -512,17 +577,25 @@ class FrameGate:
         """The camera's intra refresh became known (camera_refresh asks the agent, often seconds after the player
         opened). The player then lets the decoder hand out «corrupt» frames: while no whole key frame reached it since
         it opened, those are the grey haze of P-frames over nothing («Тести 2.1.13» item 10, ≈1 s at the first
-        connection). So the screen waits for the full frame from now, as at a join (≤ JOIN_MAX_S, asked at once)."""
+        connection). So the screen waits for the full frame from now, as at a join (≤ JOIN_MAX_S, asked at once); a join
+        that still waits keeps its own limit."""
         frames = frames if frames and frames > 0 else None
         was, self.refresh_frames = self.refresh_frames, frames
         if frames and not was and not self._clean:
-            self._join_until = now + JOIN_MAX_S
+            if self._join_until is None or now > self._join_until:
+                self._join_until = now + JOIN_MAX_S
+                self._joined_at = now
             if self._key_wanted is None:
                 self._key_wanted = now
             self._key_asked = None
             if self.frozen_since is None:
                 self.frozen_since = now
                 self.counts["freezes"] += 1
+            # The pause ends with the join's limit (_finish_healing measures it from its start), but only what is a pause
+            # from now on is counted as one.
+            if self._frozen_counted is None:
+                self._frozen_counted = self.frozen_since
+            self.frozen_since = min(self.frozen_since, self._join_until - JOIN_MAX_S)
 
     @property
     def joining(self) -> bool:
@@ -542,7 +615,7 @@ class FrameGate:
         if key and not bad:
             if not self._clean:
                 _note_first_key(self._key_wanted, now)
-            self._join_until = None
+            self._join_until = self._joined_at = None
             self._clean = True
             if self._player_waits and self._key_wanted is not None:
                 self._key_asked = now  # it passed; whether the player got it is known in a moment
@@ -551,6 +624,9 @@ class FrameGate:
             return False
         if self._join_until is not None and now > self._join_until:
             self._join_until = None
+            # The limit is over for a decoder that is behind too: its pictures from before it are held no longer.
+            self._held.clear()
+            self._held_set.clear()
         if bad and self._key_wanted is None:
             self._key_wanted, self._key_asked = now, None
         if self._key_wanted is None:
@@ -674,7 +750,7 @@ class _PacedSender:
         self._cv = threading.Condition()
         self._stopped = False
         self._thread = threading.Thread(target=self._run, name="rtp-pacer", daemon=True)
-        self._thread.start()
+        thread_start.start(self._thread)
 
     def busy(self) -> bool:
         """Packets are still waiting: a new one must queue behind them, never overtake them."""
@@ -716,7 +792,7 @@ class _PacedSender:
         with self._cv:
             self._stopped = True
             self._cv.notify()
-        self._thread.join(timeout=1)
+        thread_start.join(self._thread, 1)
 
 
 def plain_ip(address) -> str:
@@ -780,8 +856,11 @@ class RtpRelay:
         self.on_packet = None
         # Optional: the camera's microphone (Opus, RTP type 98 on the video's port; camera_audio).
         self.on_audio = None
-        # Optional: the USB camera's own stream (H.265, RTP type 99 on the next port; camera_thermal).
+        # Optional: the USB camera's own stream (H.265, RTP type 99 on the next port; camera_thermal). It answers in how
+        # many seconds it wants to be called with None if nothing came till then (a packet kept for a late one).
         self.on_thermal = None
+        # Optional: every packet from the camera as it came, with its arrival (link_recorder, a test day's tool): never waits.
+        self.tape = None
         self._side = None  # the socket on the next port (the second stream)
         self._side_thread = None
         self.side_refused = 0  # packets on the next port not from the camera or not its stream
@@ -793,6 +872,7 @@ class RtpRelay:
         self._gate = FrameGate(codec, clock=clock)
         self.errors = 0  # packets whose handling failed (skipped; the video goes on)
         self.resets = 0  # Windows «connection reset» answers on the video socket (ignored; the video goes on)
+        self._told = (0, 0)  # refused and failed packets already said by fec_window
         self.sent_ts = None  # FFmpeg's RTP time of the last frame handed to the player whole (frame_flush)
         self._codec = codec if codec in CODEC_NAMES else "h265"
         # Each frame to the player's decoder at its last packet, not one frame later (frame_flush, 2026-12-17).
@@ -836,7 +916,7 @@ class RtpRelay:
             self._sock, self._given_sock = self._given_sock, None
             frame_flush.register(self.forward_port, self.flush)
             self._thread = threading.Thread(target=self._run, name="rtp-relay", daemon=True)
-            self._thread.start()
+            thread_start.start(self._thread)
             return True
         # All interfaces on purpose: the camera pushes from the internet to this PC's public
         # address (the router forwards the port here), exactly like the pre-flight listener.
@@ -848,12 +928,12 @@ class RtpRelay:
         self._sock = sock
         frame_flush.register(self.forward_port, self.flush)
         self._thread = threading.Thread(target=self._run, name="rtp-relay", daemon=True)
-        self._thread.start()
+        thread_start.start(self._thread)
         side = self._bind(self.listen_port + THERMAL_PORT_STEP)
         if side is not None:  # no second stream without it; the video never waits for it
             self._side = side
             self._side_thread = threading.Thread(target=self._run_side, args=(side,), name="rtp-side", daemon=True)
-            self._side_thread.start()
+            thread_start.start(self._side_thread)
         return True
 
     def _bind(self, port=None):
@@ -892,7 +972,7 @@ class RtpRelay:
 
     def alive(self) -> bool:
         """The relay's thread still forwards (False: never started or ended, e.g. its socket closed under it)."""
-        return self._thread is not None and self._thread.is_alive()
+        return thread_start.up(self._thread)
 
     def punch(self, host, port=9):
         """A tiny packet from the video port (and the second stream's) toward the camera: opens the routers' IPv6
@@ -913,9 +993,14 @@ class RtpRelay:
     def _run_side(self, sock):
         """The next port: the camera's second stream only (from the address its video comes from, or one of its own)."""
         senders = self.senders
+        due = None  # when on_thermal wants its word again, packet or not
         while True:
+            data = None
             try:
+                sock.settimeout(None if due is None else max(0.001, due - self._clock()))
                 data, sender = sock.recvfrom(65536)
+            except TimeoutError:
+                pass
             except ConnectionResetError:
                 continue  # Windows: an ICMP «port unreachable» answer to our own punch, not a closed socket
             except OSError:
@@ -924,17 +1009,24 @@ class RtpRelay:
                 self.errors += 1
                 time.sleep(ERROR_PAUSE_S)
                 continue
-            if sender is None:
-                return  # Linux: the socket was shut down under us (stop)
-            ip = plain_ip(sender[0])
-            if not is_thermal(data) or not (ip == senders.ip or ip in senders.expected):
-                self.side_refused += 1
-                continue
-            see = self.on_thermal
+            if data is not None:
+                if sender is None:
+                    return  # Linux: the socket was shut down under us (stop)
+                ip = plain_ip(sender[0])
+                if not is_thermal(data) or not (ip == senders.ip or ip in senders.expected):
+                    self.side_refused += 1
+                    if due is None or self._clock() < due:
+                        continue
+                    data = None  # refused packets never put off what is due
+                else:
+                    self._tape(data, self._clock())
+            see, due = self.on_thermal, None
             if see is None:
                 continue
             try:
-                see(data, self._clock())
+                now = self._clock()
+                wait = see(data, now)
+                due = None if wait is None else now + wait
             except Exception:  # noqa: BLE001 - the second stream never breaks the video
                 self.on_thermal = None
 
@@ -949,13 +1041,17 @@ class RtpRelay:
         def send(data):
             if data[1] & 0x7F != payload:
                 data = bytes((data[0], (data[1] & 0x80) | payload)) + data[2:]
-            for piece in flush.out(data):
+            pieces = flush.out(data)
+            # Said BEFORE the packet goes out: the player may decode the frame before this thread runs again, and with
+            # the frame before it still named here DisplayHold counted one frame too early for the rest of the stream
+            # (main red 2026-12-28, test_video_rejoin). With every packet: a frame whose last one was lost is handed
+            # over by the first packet of the next frame (frame_flush).
+            self.sent_ts = flush.sent_ts
+            for piece in pieces:
                 try:
                     out.sendto(piece, target)
                 except OSError:
                     pass
-            if data[1] & 0x80:  # a frame's last packet: the player can have this frame now (DisplayHold)
-                self.sent_ts = flush.sent_ts
 
         pacer = _PacedSender(send, self._clock)
         last_at = 0.0
@@ -997,6 +1093,8 @@ class RtpRelay:
                     continue
                 failed = 0
                 now = self._clock()
+                if data is not None:
+                    self._tape(data, now)
                 try:
                     last_at = self._take(data, now, fec, pacer, send, last_at)
                 except Exception:  # noqa: BLE001 - code audit 2.1.26 (C4): one bad packet never ends the video
@@ -1004,6 +1102,14 @@ class RtpRelay:
         finally:
             pacer.stop()
             out.close()
+
+    def _tape(self, data, now):
+        tape = self.tape
+        if tape is not None:
+            try:
+                tape(data, now)
+            except Exception:  # noqa: BLE001 - a recording never breaks the video
+                self.tape = None
 
     def _take(self, data, now, fec, pacer, send, last_at):
         """One received packet (None: the FEC's wait ran out): rebuilt, gated, passed on; the new last release time."""
@@ -1181,9 +1287,17 @@ class RtpRelay:
         return held, held or recent
 
     def fec_window(self) -> dict:
-        """The spares' counters since the last call: what came, what was lost on the way, what was rebuilt."""
+        """The spares' counters since the last call: what came, what was lost on the way, what was rebuilt.
+        «refused» (another sender) and «failed»: packets that did reach this socket and the relay itself dropped; «sender»: whose video it is."""
         with self._lock:
-            return self._fec.window()
+            now, before = (self.senders.refused, self.errors), self._told
+            self._told = now
+            return {
+                **self._fec.window(),
+                "refused": now[0] - before[0],
+                "failed": now[1] - before[1],
+                "sender": self.senders.ip,
+            }
 
     def window(self) -> dict:
         with self._lock:
@@ -1208,7 +1322,7 @@ class RtpRelay:
                 pass
             side.close()
             if self._side_thread is not None:
-                self._side_thread.join(timeout=1)
+                thread_start.join(self._side_thread, 1)
                 self._side_thread = None
         with self._rebinding:
             sock, self._sock = self._sock, None
@@ -1219,7 +1333,7 @@ class RtpRelay:
                 pass
             sock.close()
         if self._thread is not None:
-            self._thread.join(timeout=1)
+            thread_start.join(self._thread, 1)
             self._thread = None
         out, self._out = self._out, None
         if out is not None:

@@ -90,6 +90,7 @@ Item {
   return /^Відео немає/.test(t) ? t : "Проблема: " + root.lowerFirst(t)
  }
  readonly property string verdictLine: {
+  if (headLevel === "ok" && check.videoElsewhere) return "Лише перегляд: відео з камери йде станції, що керує"
   if (headLevel === "ok") return "Відео йде через " + root.throughName + (root.delayNow >= 0 ? " · затримка " + root.delayNow + " мс" : "")
   return root.headParts.length > 1 ? check.cap(root.headParts.slice(1).join(" → ")) : ""
  }
@@ -248,6 +249,8 @@ Item {
   anchors.top: header.bottom; anchors.topMargin: 8
   contentWidth: width - theme.scrollGutter
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+  // Stays while something is below the fold, as in the camera's ⚙.
+  ScrollBar.vertical.policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
   ColumnLayout {
    id: content
    width: scroll.width - theme.scrollGutter // scroll.width, never availableWidth: the bar showing must not change the width (a wrap → height → bar loop hung 2.1.26)

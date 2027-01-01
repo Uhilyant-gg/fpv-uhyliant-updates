@@ -164,6 +164,8 @@ Item {
    Layout.fillHeight: true
    contentWidth: width - theme.scrollGutter
    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+   // Stays while something is below the fold, as in the camera's ⚙.
+   ScrollBar.vertical.policy: settingsScroll.contentHeight > settingsScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
    clip: true
    ColumnLayout {
     id: cards

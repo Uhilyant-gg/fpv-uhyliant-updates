@@ -59,7 +59,9 @@ Item {
  readonly property bool armByRestart: typeof armBlock !== "undefined" && armBlock !== null && armBlock.zone === "restart"
  readonly property var readiness: typeof armBlock !== "undefined" && armBlock !== null && !check.setup ? (armBlock.checklist || []) : []
  readonly property string trendWarning: trends !== null ? (trends.warning || "") : ""
- readonly property bool armHeld: agentKnown && cameraAgent.enabled === true
+ // During a ban: the station may not know the ARM switch (arm_block.hold_note), then it never says that it holds it.
+ readonly property string holdNote: typeof armBlock !== "undefined" && armBlock !== null ? (armBlock.holdNote || "") : ""
+ readonly property bool armHeld: agentKnown && cameraAgent.enabled === true && holdNote === ""
  // «Перезавантажити камеру» (owner 2026-12-16: in the air too). In the air = as «Вийти» and Starlink ask it: armed,
  // or the flight controller was seen and its data are gone.
  readonly property bool guardKnown: typeof cameraGuard !== "undefined" && cameraGuard !== null
@@ -89,11 +91,15 @@ Item {
   if (root.armByRestart || (root.armReason === "" && check.level === "busy"))
    return {level: "busy", text: "Камера перезапускається",
            hint: "Відео й дані польотника повернуться самі, приблизно за хвилину. " + (root.armHeld ? "Доти станція тримає тумблер ARM вимкненим." : "Доти не вмикайте ARM.")}
+  // This station has just taken the drone over: the first picture is on its way.
+  if (root.armReason !== "" && armBlock.zone === "arriving")
+   return {level: "busy", text: "Відео ще відкривається",
+           hint: root.armHeld ? "Доти станція тримає тумблер ARM вимкненим." : "Доти не вмикайте ARM."}
   if (root.armReason !== "" && !root.armByDishOnly) {
    var act = check.armAction(root.armReason)
    return {level: "problem", text: "Летіти не можна · " + root.armReason,
            hint: (act ? cap(act) + ". " : "") + (root.armHeld ? "Станція тримає тумблер ARM вимкненим, поки проблема не зникне."
-                 : "Керування йде не через станцію: вона не може заборонити ARM — не вмикайте ARM.")}
+                 : root.steering ? root.holdNote : "Керування йде не через станцію: вона не може заборонити ARM — не вмикайте ARM.")}
   }
   // A warning in red that stops nothing (fc_failsafe, owner 2026-12-24): never «Летіти не можна».
   if (check.level === "problem" && check.controlOff.mayFly === true && check.first("bad").brief === check.controlOff.brief)
@@ -161,6 +167,7 @@ Item {
   if (check.setup) return "дрона немає · налаштування екрана"
   if (check.restartShown) return "перезапускається…"
   if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.lost) return "немає кадрів " + linkMonitor.lostSeconds + " с · відновлюю"
+  if (check.videoElsewhere) return check.camera.level === "ok" ? "лише перегляд" : check.camera.reason
   var parts = [facts.version || "", fpsNote ? (presetsKnown && videoPresets.fpsBrief ? videoPresets.fpsBrief : fpsNote) : fpsWord(), hasTarget ? "ціль" : ""]
   return parts.filter(function(p) { return p !== "" }).join(" · ")
  }
@@ -173,6 +180,7 @@ Item {
   else if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.frameSize) parts.push(linkMonitor.frameSize)
   if (typeof linkMonitor !== "undefined" && linkMonitor !== null && linkMonitor.fps) parts.push(linkMonitor.fps + " к/с")
   if (d.hasStream) parts.push(num(d.kbps / 1000, 1) + " Мбіт/с")
+  if (check.videoElsewhere) return "йде станції, що керує"
   var how = root.decodeText()
   if (how && parts.length) parts.push(how)
   return parts.length ? parts.join(" · ") : "немає даних"
@@ -344,29 +352,68 @@ Item {
   anchors.top: header.bottom; anchors.topMargin: 8
   contentWidth: width - theme.scrollGutter
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+  // Stays while something is below the fold, as in the camera's ⚙.
+  ScrollBar.vertical.policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
   // The position the pilot scrolled to. A refresh rebuilds the unfolded rows; for a moment the content can be shorter
   // than the window, the Flickable clamps to the top and never comes back (owner 2026-12-18: the window jumped to the
   // top, the bottom rows could not be reached). A change that only follows such a clamp is not the pilot's: ignored, and
-  // the position comes back as soon as the content is tall enough again.
+  // the position comes back as soon as the content is tall enough again. Only then: a change of the height that took
+  // nothing away put the window back in the middle of the mouse wheel's glide, which Qt reports neither as a flick nor
+  // as moving (trial 2.1.54-rc1; the scroll bar has no glide).
   property real keptY: 0
+  property bool clamped: false
+  // Any change of the height also ends the wheel's glide where it stands, so it waits for the end of the movement
+  // (not when it gives back what a collapse took).
+  contentHeight: 0
+  function takeHeight() { if (clamped || !glide.running) contentHeight = content.implicitHeight }
+  Timer { id: glide; interval: 150; onTriggered: scroll.takeHeight() }
+  // The rebuilt rows may stay a few px shorter than before (virtual camera 2026-12-28: at the very end the window stood
+  // about 270 px too high, where the clamp had left it): once the height stands, as near to the pilot's place as it goes.
+  // keptY stays: the rows grow back = his place again.
+  // putY: where it, or the clamp, put the window. More rows may come before takeY looks, and that place would pass for
+  // the pilot's.
+  property real putY: -1
+  Timer {
+   id: settle
+   interval: 200
+   onTriggered: {
+    var f = scroll.contentItem
+    if (!scroll.clamped || f.dragging || f.flicking) return
+    scroll.putY = Math.min(scroll.keptY, scroll.maxY)
+    f.contentY = scroll.putY
+   }
+  }
   readonly property real maxY: Math.max(0, contentItem.contentHeight - contentItem.height)
-  function restoreY() {
+  function lookY() {
    var f = contentItem
-   if (keptY > 0.5 && keptY <= maxY + 0.5 && Math.abs(f.contentY - keptY) > 0.5 && !f.dragging && !f.flicking) f.contentY = keptY
+   if (maxY < keptY - 0.5) {
+    clamped = true
+    if (f.contentY >= maxY - 0.5) putY = maxY
+    settle.restart()
+    return
+   }
+   if (!clamped || f.dragging || f.flicking) return
+   clamped = false
+   f.contentY = keptY
   }
   function takeY() {
    var f = contentItem
    if (f.contentY >= maxY - 0.5 && maxY < keptY - 0.5) return
-   keptY = f.contentY
+   if (clamped && Math.abs(f.contentY - putY) < 0.5) return
+   keptY = Math.max(0, Math.min(f.contentY, maxY))
+   clamped = false
   }
-  onMaxYChanged: restoreY()
+  // The end stands still: a spring past it was taken for the pilot's place.
+  Component.onCompleted: { contentItem.boundsBehavior = Flickable.StopAtBounds; takeHeight() }
+  onMaxYChanged: lookY()
   Connections {
    target: scroll.contentItem
    // Judged one step later: by then the content's new height is known (the clamp may come before it).
-   function onContentYChanged() { Qt.callLater(scroll.takeY) }
+   function onContentYChanged() { glide.restart(); Qt.callLater(scroll.takeY) }
   }
   ColumnLayout {
    id: content
+   onImplicitHeightChanged: scroll.takeHeight()
    width: scroll.width - theme.scrollGutter // scroll.width, never availableWidth: the bar showing must not change the width
    spacing: 8
    // The verdict: the most important hardware issue.

@@ -148,9 +148,9 @@ SP = make('SP', {'available': bool, 'auto': bool, 'shortLabel': str, 'presets': 
           {'choose': ((str,), bool, lambda self, k: second_chosen.append(k) or True)})
 second_chosen = []
 props['secondPresets'] = SP(available=True, auto=False, shortLabel='Високий',
-                            autoShare={'text': 'до 0,4 Мбіт/с · канал ділить з Кам 1, поступається першою'},
+                            autoShare={'text': 'до 0,4 Мбіт/с · поступається першою'},
                             autoRows=[{'key': '1', 'title': 'Авто 1', 'details': '0,1…6 Мбіт/с', 'chosen': False},
-                                      {'key': '2', 'title': 'Авто 2', 'details': '0,1…1,2 Мбіт/с · до 0,4 Мбіт/с · канал ділить з Кам 1, поступається першою', 'chosen': False}],
+                                      {'key': '2', 'title': 'Авто 2', 'details': '0,1…1,2 Мбіт/с · до 0,4 Мбіт/с · поступається першою', 'chosen': False}],
                             presets=[{'key': '2', 'name': 'Мінімум', 'size': '352x288', 'fps': 15, 'bitrateKbps': 100, 'active': False, 'nearest': ''},
                                      {'key': '7', 'name': 'Високий', 'size': '720x576', 'fps': 25, 'bitrateKbps': 4096, 'active': True, 'nearest': ''}])
 Watch = make('Watch', {'graph': 'QVariantMap', 'longGraph': 'QVariantMap', 'history': 'QVariantMap', 'worsening': bool, 'trendText': str})
@@ -1056,7 +1056,8 @@ def test_the_bitrate_shows_its_own_hint():
 
 
 def test_starlink_window_has_the_same_width_as_connection_and_hardware():
-    # Owner 2026-12-15: «Зв’язок», «Starlink» and «Обладнання» are one size: SideSheet's own width, no override.
+    # Owner 2026-12-15: «Зв’язок», «Starlink» and «Обладнання» are one frame (SideSheet). On a narrow screen Starlink is one
+    # column, as wide as the others (small screens audit F4).
     import re
 
     root = Path(__file__).resolve().parent
@@ -1064,9 +1065,9 @@ def test_starlink_window_has_the_same_width_as_connection_and_hardware():
         text = (root / name).read_text(encoding="utf-8")
         assert re.search(r"^SideSheet \{", text, re.M), name
         assert not re.search(r"^\s*(width|height|x|y)\s*:", text, re.M), (name, "own size")
-    assert "anchors.margins" not in (root / "StarlinkPopup.qml").read_text(encoding="utf-8") and "sheetWidth: 760" in (
-        root / "StarlinkPopup.qml"
-    ).read_text(encoding="utf-8")
+    assert "anchors.margins" not in (root / "StarlinkPopup.qml").read_text(
+        encoding="utf-8"
+    ) and "sheetWidth: w.width < 1400 ? 440 : 760" in (root / "StarlinkPopup.qml").read_text(encoding="utf-8")
 
 
 def test_starlink_window_scroll_stops_at_the_end():

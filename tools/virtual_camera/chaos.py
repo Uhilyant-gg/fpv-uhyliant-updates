@@ -149,7 +149,7 @@ class Watch:
             try:
                 now = self._look()
             except Exception:  # noqa: BLE001 - a look that failed is a look with nothing up
-                now = {p: False for p in self.PARTS} | {"flying": False, "camFrames": None}
+                now = {p: False for p in self.PARTS} | {"flownAt": None, "camFrames": None}
             with self._lock:
                 self.timeline.append((time.monotonic(), now))
                 del self.timeline[:-20000]
@@ -166,7 +166,7 @@ class Watch:
         self._frames = frames
         control = st.get("control") or {}
         return {
-            "flying": bool(st.get("flying")),  # that camera's flight screen is shown
+            "flownAt": st.get("flownAt"),  # when that camera's flight screen opened (time.monotonic)
             "camFrames": frames,  # control frames the camera's flight controller got so far
             "video": bool(st) and time.time() - st.get("pictureAt", 0) <= PICTURE_FRESH_S,
             "fc": bool(st.get("fcAlive")),
@@ -321,6 +321,20 @@ def settle(watch: Watch, station: Station, log, wait=60) -> bool:
 
 
 # --- the scenarios -----------------------------------------------------------------------------------------------
+def frames_before_flight(looks, t0, t1):
+    """The station crashed at t0 and was opened again at t1: (control frames the camera's flight controller got from the
+    crash until the flight screen, when that screen opened or None). The moment is the station's own, not the look that
+    first saw it: the station is busy opening the flight and says so late (CI 2026-12-31: 3 frames sent after the screen
+    opened were taken for a failsafe cut short). A look's frames were read before its time, so none is counted wrongly."""
+    flown_at = next((now["flownAt"] for t, now in looks if t >= t1 and now.get("flownAt")), None)
+    frames = [
+        now["camFrames"]
+        for t, now in looks
+        if t >= t0 + 1.5 and now.get("camFrames") is not None and (flown_at is None or t < flown_at)
+    ]
+    return (max(frames) - frames[0] if frames else 0), flown_at
+
+
 def station_crash(t, key, title, down_s, home, limit_s):
     """(a) The station's process killed in flight (a crash or closed), opened again by the pilot after ``down_s`` (owner
     2026-12-11: no automatic restart): it starts as the real station does, on the home screen (home=True). The drone
@@ -334,23 +348,19 @@ def station_crash(t, key, title, down_s, home, limit_s):
     result = Result(key, title, limit_s, back=t.watch.recovered(t0, t1, limit_s + 20))
     # Owner 2026-12-11: «головне, щоб failsafe продовжився, поки я не зайду в польотний екран» — from the crash until the
     # flight screen is shown again the drone gets NO control frame (the camera's flight controller counts them).
-    # Exact, on the station: frames it sent before its flight screen. And on the camera: its flight controller's count
-    # must not grow until 0.5 s before the first look that saw the flight screen (the station's status file is up to
-    # 0.2 s old and a look takes 0.25 s: frames sent right after the screen opened are no failsafe cut short).
+    # On the station: frames it sent before its flight screen. And on the camera: its flight controller's count must not
+    # grow until that screen opened.
     looks = t.watch._since(t0)
-    settled = [frames for t, now in looks if t >= t0 + 1.5 and (frames := now.get("camFrames")) is not None]
-    flown_at = next((t for t, now in looks if t >= t1 and now.get("flying")), None)
-    before = [now.get("camFrames") for t, now in looks if t >= t0 + 1.5 and (flown_at is None or t < flown_at - 0.5)]
-    before = [f for f in before if f is not None]
+    got, flown_at = frames_before_flight(looks, t0, t1)
     sent = t.station.status().get("sentBeforeFlight")
     if sent:
         result.broken = f"станція надіслала {sent} кадрів керування до польотного екрана (failsafe перервано)"
-    elif settled and before and max(before) > settled[0]:
-        result.broken = (
-            f"до польотного екрана дрон отримав {max(before) - settled[0]} кадрів керування (failsafe перервано)"
-        )
+    elif got > 0:
+        result.broken = f"до польотного екрана дрон отримав {got} кадрів керування (failsafe перервано)"
     elif flown_at is not None:
         result.note = f"failsafe тривав до польотного екрана (через {round(flown_at - t1, 1)} с після відкриття)"
+        said = next((at for at, now in looks if now.get("flownAt") == flown_at), flown_at)
+        result.note += f"; станція сказала про нього через {said - flown_at:.2f} с"
     return result
 
 

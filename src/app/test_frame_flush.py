@@ -49,6 +49,36 @@ def test_a_frame_whose_end_was_lost_starts_anew_without_a_delimiter():
     assert f.real_ts(4000) == 4000  # FFmpeg calls it by its own time: no delimiter came before it
 
 
+def test_a_frame_whose_end_was_lost_is_named_by_the_next_frame_s_first_packet():
+    """That packet lets FFmpeg decode the unfinished frame: named later, a fast decoder numbered all frames too early."""
+    f, base = ff.FrameFlush(), ff.TsBase()
+    f.out(rtp(0, 1000, marker=True))
+    assert base.called(f.sent_ts, 0.0) == 1000
+    f.out(rtp(1, 4000))  # FFmpeg calls it 1001; its last packet never comes
+    assert f.sent_ts == 1000  # not handed over yet
+    f.out(rtp(3, 7000))
+    assert (f.sent_ts, f.sent_real) == (1001, 4000)
+    assert base.called(f.sent_ts, 1 / 90000) == 1001  # decoded at once
+    f.out(rtp(4, 7000, marker=True))
+    assert base.called(f.sent_ts, 6000 / 90000) == 7000 and base.base == 1000
+
+
+def test_a_late_packet_of_an_older_frame_never_moves_the_name_back():
+    f = ff.FrameFlush()
+    f.out(rtp(0, 1000, marker=True))
+    f.out(rtp(3, 7000, marker=True))
+    named = f.sent_ts
+    f.out(rtp(2, 4000, marker=True))  # late, finished: called by the delimiter before it
+    assert ff.signed(f.sent_ts - named) >= 0
+    named = f.sent_ts
+    f.out(rtp(4, 10000))
+    f.out(rtp(1, 4000))  # late, in the middle of the next frame
+    f.out(rtp(5, 10000))
+    assert ff.signed(f.sent_ts - named) >= 0
+    f.out(rtp(9, 10000 - 5 * ff.HZ, marker=True))  # far back: the camera's stream began anew
+    assert f.sent_real == (10000 - 5 * ff.HZ) & ff.TS_MASK
+
+
 def test_without_it_the_packets_go_as_they_came(monkeypatch):
     monkeypatch.setattr(ff, "ENABLED", False)
     f = ff.FrameFlush()

@@ -1,5 +1,7 @@
 import struct
 
+import pytest
+
 from fc_switches import ardupilot_switches, msp_switches, parse_mode_ranges
 
 
@@ -35,13 +37,48 @@ def test_unknown_firmware_blocks_every_range():
     assert [f["block"] for f in found] == [True, True] and found[0]["name"] == "ARM"
 
 
+@pytest.mark.parametrize(
+    "variant, boxes",
+    (
+        ("INAV", (30, 34, 35, 37, 47, 48, 49, 55, 57, 58, 59, 61)),
+        ("BTFL", (30, 40, 41, 42, 43)),
+        ("INAV", (90,)),
+        ("BTFL", (90,)),
+        ("XXXX", (90,)),
+    ),
+)
+def test_a_switch_that_changes_the_flight_is_a_mode(variant, boxes):
+    """Audit 2026-12-31, K4: flaperons, coordinated turns, servo trim, the camera-angle mix; and what a newer firmware
+    has and the table does not. A handover compares them: the drone must not change how it flies in that moment."""
+    import arm_block
+
+    for box in boxes:
+        found = msp_switches(parse_mode_ranges(ranges((0, 0, 32, 48), (box, 1, 32, 48))), variant)
+        assert (found[1]["channel"], found[1]["kind"], found[1]["block"]) == (5, "mode", True)
+        drone = [1500, 1500, 1500, 1500, 2000, 2000]
+        radio = [1500, 1500, 1500, 1500, 2000, 1000]
+        assert "канал 6" in arm_block.handover_why(radio, drone, found, True)
+        assert arm_block.handover_why(list(drone), drone, found, True) == ""
+
+
+def test_lights_and_beepers_do_not_hold_a_handover_up():
+    import arm_block
+
+    for variant, boxes in (("BTFL", (13, 15, 26, 32)), ("INAV", (13, 15, 26, 39))):
+        for box in boxes:
+            found = msp_switches(parse_mode_ranges(ranges((0, 0, 32, 48), (box, 1, 32, 48))), variant)
+            drone = [1500, 1500, 1500, 1500, 2000, 2000]
+            assert found[1]["kind"] == "other"
+            assert arm_block.handover_why([1500, 1500, 1500, 1500, 2000, 1000], drone, found, True) == ""
+
+
 def test_ardupilot_params():
     assert ardupilot_switches({}) is None
     found = ardupilot_switches({"FLTMODE_CH": 5, "RC7_OPTION": 153, "RC8_OPTION": 0, "RC9_OPTION": 9})
     assert found == [
         {"channel": 4, "name": "режими польоту", "kind": "mode", "block": True},
         {"channel": 6, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1200, 2201]]},
-        {"channel": 8, "name": "функція 9", "kind": "mode", "block": True},
+        {"channel": 8, "name": "функція 9", "kind": "mode", "block": True, "ground": True},
     ]
     assert ardupilot_switches({"FLTMODE_CH": 0}) == []
 

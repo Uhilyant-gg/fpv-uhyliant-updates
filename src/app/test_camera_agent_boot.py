@@ -452,7 +452,7 @@ class _Later:
 
     def __init__(self, agent, shell):
         self.agent, self.shell, self.works = agent, shell, []
-        agent._run = self.works.append
+        agent._run = lambda work, _refused: self.works.append(work)
 
     def login(self, host="10.1.1.2"):
         """The login of the oldest work ends now: the rest of it runs."""
@@ -948,3 +948,36 @@ def test_a_failed_login_is_forgotten_once_the_same_agent_answers(tmp_path):
     agent._status_at = agent._started_at = time.monotonic() - 4
     agent._ensure()
     assert not later.works
+
+
+def test_the_other_cameras_boot_keys_stay_when_the_key_store_could_not_be_read(tmp_path):
+    vault = _boot_vault(1.0)
+    agent = make(tmp_path)[0]
+    read, agent._vault = vault.get, vault
+
+    def broken(_key):
+        raise OSError("the key store did not answer")
+
+    vault.get = broken
+    agent._boot_keep("other", {"key": "00" * 16, "made": 2.0})
+    vault.get = read
+    assert list(json.loads(bytes(read(ca.BOOT_VAULT)).decode())) == ["cam"]
+    agent._boot_keep("other", {"key": "00" * 16, "made": 2.0})
+    assert sorted(json.loads(bytes(read(ca.BOOT_VAULT)).decode())) == ["cam", "other"]
+
+
+def test_a_boot_key_that_could_not_be_read_is_not_replaced_on_the_camera(tmp_path):
+    vault = _boot_vault(time.time() - 60)
+    agent = make(tmp_path)[0]
+    agent._vault = vault
+    agent._resume_secret = lambda: b"s" * 32
+    known = agent._boot_for("cam", agent._fc_link_now())
+    read = vault.get
+
+    def broken(_key):
+        raise OSError("the key store did not answer")
+
+    vault.get = broken
+    assert agent._boot_for("cam", agent._fc_link_now()) is None, "no new key the station would not keep"
+    vault.get = read
+    assert agent._boot_for("cam", agent._fc_link_now())[2]["key"] == known[2]["key"]

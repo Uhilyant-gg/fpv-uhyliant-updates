@@ -8,6 +8,7 @@ import random
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -520,7 +521,7 @@ def test_the_flashed_package_says_which_firmware_the_camera_gets():
     assert firmware.kind_of(b"not a package") == firmware.OFFICIAL
     assert firmware.PACKAGE_OWN != firmware.PACKAGE and firmware.build(firmware.OURS) == firmware.PACKAGE_OWN
     own = firmware.info(firmware.OURS)
-    assert own["path"] == "/vcam/firmware-uhyliant.tgz" and firmware.PACKAGES[own["path"]] == firmware.PACKAGE_OWN
+    assert own["path"] == "/vcam/firmware-uhyliant.tgz" and firmware.package(firmware.OURS) == firmware.PACKAGE_OWN
     assert firmware.info()["path"] == "/vcam/firmware.tgz"
     import sys as _sys
 
@@ -529,6 +530,103 @@ def test_the_flashed_package_says_which_firmware_the_camera_gets():
 
     kernel, _ = nor_layout.unpack_firmware(firmware.PACKAGE_OWN, "ssc30kq")
     assert b"Linux-virtual-uhyliant" in kernel[:64], "the station's own package check takes it"
+
+
+class _CopiesCamera:
+    """What camera.Copies needs of the virtual camera."""
+
+    def __init__(self, tmp_path):
+        self.state, self.root, self.firmware = tmp_path, tmp_path / "rootfs", "uhyliant"
+        self.booted_at, self.flashes, self.events, self.agent = 0.0, 0, [], 1
+        for folder in ("etc/vcam", "tmp"):
+            (self.root / folder).mkdir(parents=True)
+
+    def _agent_pid(self):
+        return self.agent
+
+    def _event(self, kind, text):
+        self.events.append(text)
+
+
+def test_two_copies_the_trial_is_confirmed_or_the_camera_goes_back(tmp_path):
+    import time
+
+    from virtual_camera import firmware
+    from virtual_camera.camera import Copies
+
+    camera = _CopiesCamera(tmp_path)
+    copies = Copies(camera)
+    said = camera.root / "etc/vcam/copies"
+    assert not copies.offered and firmware.has_copies(firmware.package(firmware.OURS, True))
+    copies.command("так")
+    copies.command("версія", "0.0-virtual")
+    assert (
+        "able=0" in said.read_text() and "UHYLIANT_VERSION=0.0-virtual" in (camera.root / "etc/os-release").read_text()
+    )
+    assert copies.take("probe") and copies.now["asked"] and not copies.take("reboot")
+    for bad in (False, True):
+        copies.set(version="0.0-virtual", bad=bad)
+        assert copies.take("copies /tmp/x.tgz") and copies.version == "", "the new image runs now"
+        camera.booted_at = time.time() - 30
+        assert copies.judge() is bad
+        if not bad:
+            assert "waits=station" in said.read_text(), "nobody noted the arm state yet"
+            (camera.root / "tmp/uh_station").write_text("at=5\narmed=0\n")
+            assert not copies.judge() and "state=ok" in said.read_text()
+    assert "state=trial" in said.read_text(), "the new copy still answers: «failed» is said after the restart only"
+    copies.tell()  # the restart (VirtualCamera._place_copies)
+    assert "state=failed" in said.read_text() and "why=video" in said.read_text() and copies.version == "0.0-virtual"
+    assert Copies(camera).now == copies.now, "kept over a restart of this program"
+    copies.command("ні")
+    assert "able=1" in said.read_text() and "layout=one" in said.read_text()
+
+
+def test_the_loader_s_answer_is_in_the_command_line_after_the_next_start(tmp_path):
+    """The mounts stay from one start to the next: the line is written anew at each (e2e «two-copies», 2026-12-23)."""
+    from virtual_camera import camera as vcam
+
+    one = SimpleNamespace(root=tmp_path, copies=SimpleNamespace(now={"asked": False}), _mounts=["mounted already"])
+    one._write_cmdline = lambda: vcam.VirtualCamera._write_cmdline(one)
+    line = rootfs.inside(tmp_path, rootfs.CMDLINE_FILE)
+    vcam.VirtualCamera._mount_all(one)
+    assert line.read_text(encoding="utf-8") == rootfs.CMDLINE + "\n"
+    one.copies.now["asked"] = True
+    vcam.VirtualCamera._mount_all(one)
+    assert line.read_text(encoding="utf-8").endswith(" uhprobe=ok\n")
+
+
+@POSIX
+def test_uhupgrade_s_stand_in_says_the_real_one_s_words(tmp_path):
+    said, flag = tmp_path / "copies", tmp_path / "power"
+    script = rootfs.UHUPGRADE.replace(rootfs.COPIES, str(said)).replace(rootfs.POWER_FLAG, str(flag))
+    script = script.replace("/bin/busybox date", "date").replace("/proc/cmdline", str(tmp_path / "cmdline"))
+    script = script.replace("sleep 1", ":")
+    tool, package = tmp_path / "uhupgrade", tmp_path / "p.tgz"
+    tool.write_text(script)
+    from virtual_camera import firmware
+
+    package.write_bytes(firmware.PACKAGE_COPIES)
+
+    def run(*args):
+        flag.unlink(missing_ok=True)
+        done = subprocess.run(["sh", str(tool), *args], capture_output=True, text=True)
+        return done.returncode, done.stdout, flag.read_text().strip() if flag.exists() else ""
+
+    said.write_text("layout=one\nstarted=0\nable=1\nwhy=its loader\n")
+    (tmp_path / "cmdline").write_text("root=x\n")
+    assert "layout=one" in run("status")[1] and "up=" in run("status")[1]
+    assert run("install", str(package)) == (1, "uhu: error=cannot its loader; nothing was written\n", "")
+    said.write_text("layout=one\nstarted=0\nable=0\n")
+    assert run("install", str(package))[1:] == ("uhu: done=probe\n", "probe")
+    (tmp_path / "cmdline").write_text("root=x uhprobe=ok\n")
+    code, out, power = run("install", str(package))
+    assert code == 0 and "uhu: step=write percent=50" in out and out.endswith("uhu: done=reboot\n")
+    assert power == f"copies {package}"
+    said.write_text("layout=ab\nstate=ok\nstarted=0\n")
+    assert run("sysupgrade", f"--archive={package}", "-z")[2] == f"copies {package}", "an older station's update"
+    assert run("leave")[2] == "one-copy"
+    said.write_text("layout=ab\nstate=trial\nstarted=0\n")
+    assert run("install", str(package))[1].startswith("uhu: error=trial") and run("leave")[0] == 1
 
 
 def test_our_image_s_os_release_is_taken_only_from_a_virtual_camera():
@@ -1185,3 +1283,145 @@ def test_a_camera_left_without_uhwg_says_so(tmp_path, monkeypatch):
     said = []
     assert rootfs.install_wireguard(tmp_path / "root", tmp_path / "cache", said.append) is False
     assert "uhwg" in said[0] and "503" in said[0]
+
+
+def _flight_log():
+    """A log like the other system's: a datagram every 40 ms by the drone's clock, 10 s; second 3 lost every fourth
+    one, seconds 5 and 6 are an outage, in second 8 every other one is 20 ms late; its own video delay once a second."""
+    records, sent = {}, 5000.0
+    base = 1_700_000_000_000_000
+    for i in range(248):
+        sent += 40.3
+        second = i * 40_300 // 1_000_000
+        if (second == 3 and i % 4 == 0) or second in (5, 6):
+            continue
+        late = 20_000 if second == 8 and i % 2 else 0
+        records[str(base + i * 40_300 + late)] = {"PT": "net.tm2.event", "time": sent}
+    for second in range(10):
+        cams = [{"addr": 101, "net": {"avg": 999}}, {"addr": 100, "net": {"avg": 30 + second}}]
+        records[str(base + second * 1_000_000 + 500)] = {"PT": "IF.TM", "link": {"cams": cams}, "starinfo": {"gps": 1}}
+    return records
+
+
+def test_starlink_profile_from_a_flight_log():
+    from virtual_camera import starlink
+
+    rows = starlink.from_log(_flight_log())
+    assert len(rows) == 10
+    assert [row[0] for row in rows] == [0, 0, 0, 0, 0, 1, 1, 0, 0, 0]
+    assert rows[0][1] == rows[1][1] == rows[8][1] == 0  # nothing lost
+    assert 2000 <= rows[3][1] <= 3000  # every fourth datagram
+    assert rows[7][1] == 0  # the outage is an outage, not the loss of the second after it
+    assert [row[2] for row in rows[:4]] == [30, 31, 32, 33]  # the main camera's delay, not the second camera's
+    assert rows[1][3] == rows[7][3] == 0 and 10 <= rows[8][3] <= 20  # an even flow has no jitter, a late one has
+    about = starlink.summary(rows)
+    assert (about["outages"], about["outageSeconds"], about["longestOutage"]) == (1, 2, 2)
+    with pytest.raises(ValueError):
+        starlink.from_log({"1": {"PT": "IF.TM"}})
+    # An outage from 3.5 s to 5.4 s: seconds 3 and 5 heard a part, and only their own empty part is their loss.
+    records, sent = {}, 0.0
+    for i in range(248):
+        sent += 40.3
+        if not 3500 <= i * 40.3 < 5400:
+            records[str(i * 40_300)] = {"PT": "net.tm2.event", "time": sent}
+    rows = starlink.from_log(records)
+    assert [row[0] for row in rows] == [0, 0, 0, 0, 1, 0, 0, 0, 0, 0]
+    assert 3500 <= rows[5][1] <= 4500  # 0.4 s of that second was empty, not the whole outage
+
+
+def test_starlink_profiles_hold_four_numbers_a_second_and_nothing_of_the_flight():
+    """The repository is public: no place, no terminal, no name of the log, only what the link did."""
+    import json
+
+    from virtual_camera import starlink
+
+    assert starlink.names() == ["starlink-a", "starlink-b"]
+    for name in starlink.names():
+        whole = json.loads((starlink.PROFILES / f"{name}.json").read_text(encoding="utf-8"))
+        assert sorted(whole) == ["columns", "name", "seconds", "summary"] and whole["name"] == name
+        rows = starlink.load(name)
+        assert len(rows) > 300 and whole["summary"] == starlink.summary(rows)
+        for lost, loss100, ping, jitter in rows:
+            assert lost in (0, 1) and 0 <= loss100 <= 10000 and 0 <= ping < 5000 and 0 <= jitter < 5000
+            assert type(loss100) is type(ping) is type(jitter) is int
+        assert whole["summary"]["outages"] >= 10  # a real flight: many short outages
+    with pytest.raises(ValueError):
+        starlink.load("../camera")
+
+
+def test_starlink_profile_plays_on_the_video_link(monkeypatch):
+    import time
+
+    from virtual_camera import starlink
+    from virtual_camera.__main__ import command
+
+    assert starlink.link_settings([1, 10000, 40, 0]) == (100.0, 20.0, 0.0)
+    assert starlink.link_settings([0, 250, 60, 10]) == (2.5, 30.0, 15.0)
+    assert starlink.link_settings([0, 0, 30, 14]) == (0.0, 21.0, 21.0)  # the delay never under the spread
+
+    rows = [[0, 500, 40, 10], [1, 10000, 40, 0], [0, 0, 30, 4]]
+    monkeypatch.setattr(starlink, "load", lambda name: rows)
+    monkeypatch.setattr(starlink, "names", lambda: ["starlink-a"])
+
+    class Camera:
+        video_link = impair.Link("відео")
+        control_link = impair.Link("керування")
+
+    camera = Camera()
+    link = camera.video_link
+    seen = []  # every second the player puts on the link
+
+    class Link(impair.Link):
+        def __setattr__(self, key, value):
+            if key == "played" and "played" in self.__dict__:
+                seen.append(tuple(value))
+            super().__setattr__(key, value)
+
+    link.__class__ = Link
+    camera.link_profile = starlink.Player(link, second_s=0.02)
+    command(camera, "відео втрати 7")  # set by hand: stays its own under the profile
+    assert "обривів 1" in command(camera, "профіль starlink-a")
+    deadline = time.monotonic() + 3
+    while camera.link_profile.name and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert seen == [
+        (5.0, 20.0, 15.0),
+        (100.0, 20.0, 0.0),
+        (0.0, 15.0, 6.0),
+        (0.0, 0.0, 0.0),
+    ]  # the flight, then nothing
+    assert (link.loss, link.delay_ms, camera.control_link.loss) == (7, 0, 0)
+    command(camera, "відео втрати 0")
+
+    camera.link_profile.second_s = 5
+    command(camera, "профіль starlink-a")
+    assert camera.link_profile.describe()["name"] == "starlink-a"
+    assert "вимкнено" in command(camera, "профіль вимк")
+    assert link.played == (0.0, 0.0, 0.0) and not camera.link_profile.name
+    assert "starlink-a" in command(camera, "профіль")
+
+
+def test_a_played_link_goes_on_top_of_the_set_one():
+    """A profile and a cut, a scenario or «відео втрати 5» at once: the worse loss counts, the delays add up, and
+    neither wipes the other (a cut during a profile let the video through again; review of #1042)."""
+    link = impair.Link("test", rng=random.Random(2))
+    got = []
+    link.played = (100.0, 0.0, 0.0)  # an outage of the profile
+    for i in range(50):
+        link.send(got.append, i)
+    assert not got and link.loss == 0
+    link.played = (0.0, 0.0, 0.0)
+    link.set(100)  # a cut, while the profile says «clean»
+    for i in range(50):
+        link.send(got.append, i)
+    assert not got
+    link.set(0, 30)
+    link.played = (0.0, 40.0, 0.0)
+    import time
+
+    start = time.monotonic()
+    link.send(lambda: got.append(time.monotonic() - start))
+    deadline = time.monotonic() + 2
+    while not got and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert got and got[0] >= 0.065, got

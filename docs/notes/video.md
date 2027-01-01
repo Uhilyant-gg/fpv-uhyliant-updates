@@ -15,6 +15,16 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
   · To wire it in, first: send times from the agent, reports several times a second from the station, a station time in the
     control or status packets. Without them `ac_usable()` is 0 and today's «Авто» goes on.
   · Before anything: does a bitrate write cost a full frame on the SSC30KQ (it does on the SSC338Q, by Waybeam's notes)?
+- A REAL LINK IS RECORDED FOR THE «АВТО» BENCH (2026-12-25; NOT on the camera, NOT through the tunnel, NOT on Starlink; OFF as a
+  rule, no UI). `UH_LINK_RECORD=1` before the station starts: `link_recorder.py` writes `link.jsonl.gz` into the flight's folder,
+  `tools/link_trace.py` says what the link did and makes the «uhlink 1» traces of `tools/auto_bench`. Send times come from
+  Waybeam's «sidecar» (UDP 5602), the agent is unchanged; the age of a command is measured by clock exchanges every 20 ms, because
+  the agent's `ageMs` counts from the last command's ARRIVAL and hides a queue. Whatever hangs on the relay's `tape` only puts a
+  tuple into a deque. Found with it: today's «Авто» is unstable on a shared drop-oldest queue (LTE): of 12 seeds 6 gave a command
+  age p95 of 229–269 ms, 6 of 649–789; compare at least 12 seeds and the whole spread, never one run. What is
+  recorded, sizes, the smallest agent change: `docs/LINK_RECORD_UA.md`; `tools/auto_bench` itself is in PR 966. A camera
+  restart in a recording is cut into parts (`link_trace.parts`: its clock jumps by more than an exchange can hide); the day:
+  `docs/STARLINK_DAY_PLAN_UA.md`.
 - BENCH 2.1.52, three finds (for 2.1.53; checked off screen only, NOT on the station):
   · The small main video (swapped) has its own black backdrop: the big thermal picture showed through its bars (`mainSmallBackdrop`).
   · «камера на зв’язку: виберіть «…»» only when the camera really answered after the loss (`answerAge` = when its answer came, not
@@ -24,24 +34,61 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
     Made in a thread of its own, once for both: on the screen's thread a picture took 14 ms (up to 41, the first 252). Measured on
     Windows 2026-12-25, a really minimised window, 1920x1080, REC and the broadcast's queue together: 0.2 ms a picture on
     the screen's thread, no hole in the file (longest gap under 0.2 s); a covered window goes on at 30 a second.
-- ONE CHANNEL FOR TWO CAMERAS (owner 2026-12-24: «пріоритет має та камера, яка відкрита на ввесь екран, для маленького вікончка
-  потрібно менше бітрейту»; NOTHING of it measured on the drone). Firmware draft: https://github.com/Uhilyant-gg/fpv-uhyliant-firmware/pull/91. «Авто»'s rate is the channel: both pictures and the spares fit in it.
-  - Shares (uhagent.c `th_split`): camera 1 big: camera 2 gets min(what it can use, ¼, all over 1200 kbit/s). Camera 2 big: camera 1
-    gets 600 kbit/s or half of a smaller channel, camera 2 the rest up to what it can use (`full`: a 256x192 thermal ≈ 0,36 Mbit/s,
-    a 720x576 grabber ≈ 3). At its least camera 2 goes on at 64 kbit/s, 5 fps.
-  - Which one is big: bit 3 of the video flags of the pilot's status request (`Main.qml` cameraTwoBig → `second_presets.setBig`),
-    counts after 1 s, forgotten 3 s after the last one, never saved. A swap moves bitrates only: the one that gives lowers first, the
-    other rises 0,5 s later; no encoder is opened anew.
-  - The firmware takes `cap=N` beside `level=` (`/api/v1/pip`; unsaved, «Авто» only, gone after 15 s or by a `level=` without it) and
-    says `cap` and `full`. No `cap` in its answer (Uhiles up to 2.1.51): the nearest of the levels, coarser.
-  - A step by hand is whole. Main by hand + camera 2 «Авто»: camera 2 starts at 300, ×1,25 every 2 clean seconds (≈20 s to 3 Mbit/s),
-    halves at EVERY bad second, the first one too; a rate that failed for over 3 s waits 30 s, then twice as long.
-  - The bar, the menu and the black box get the main video's real rate (without camera 2's part); the menu of camera 2 shows its figure.
-  - A lower limit («Авто 2» 1,2) no longer forgets the rate proven before; a raised one climbs ×1,25 a second up to it, and steps back
-    at the first bad second (losses, ping or uneven arrival).
-  - NOT claimed: camera 2 at 5–17 fps after a power-on at limit 12 is another matter (the processor), not fixed by this.
-  Bench: limits 1, 2, 12; by hand 1,9 and 6; «Авто 2» → «Авто 1»; one power-on; the swap both ways on «Авто» at 2 and 12; what a
-  720x576 picture really takes at 64 kbit/s, 5 fps.
+- EACH CAMERA KEEPS ITS OWN «АВТО»'S LIMITS (owner 2026-12-25: «не має бути Авто 1 спільне для двох камер, тоді для чого взагалі
+  обирати авто 2 для другої камери?»; for 2.1.54, NOTHING of it verified on the drone). Replaces «ONE CHANNEL FOR TWO CAMERAS» of
+  2026-12-24 (`th_split`: «Авто»'s rate was both pictures and the spares, the small camera at most ¼), which 2.1.52 and 2.1.53 have.
+  - ONE controller (`au_*`), for the TOTAL of what is on «Авто»: between the sum of the lowest limits (under it only camera 2's floor
+    of 64) and the sum of the highest. `th_split` divides it from the limits alone, with no memory: each its lowest, then the camera
+    on the full screen up to its highest, then the small one. Not enough for both lowest: camera 2 goes down to 64 (5 fps), the
+    main video keeps its own. Never paused before both are there. Two controllers (a823c4ca) were tried and dropped: two reviews of
+    PR 965 found ten faults, nearly all in how the two told each other of swaps, outages and failures.
+  - A swap is only another division: nothing reset or relearned. Heat lowers the total: warm and hot shares are of one camera's highest,
+    so the two never send more on a hot chip than one was allowed.
+  - Good link: both at their own highest, so 0,3 + 0,2 = 0,5 may go out. Camera 2 takes no more than its picture can use (`full` of
+    `/api/v1/pip`: a 256x192 thermal ≈ 0,36 Mbit/s, a 720x576 grabber ≈ 3).
+  - Spares («Захист від втрат»): only camera 1 has them (RTP type 99 is never protected), and they stay inside camera 1's part.
+  - With two cameras only (one camera, or camera 2 by hand: second for second as before, 600 000 random seconds compared):
+    steps down longer where bad seconds follow each other (×0,65, then ×0,55; the total starts higher over the same link; bad seconds
+    apart, as with a steady 1 % of loss, step ×0,75 as one camera's), but first
+    only to where the small one is at its lowest; steps up ×1,3 while far under the rate that failed; a bad second on the
+    quick way back to a proven rate halves (the small one first) and waits 3 clean seconds instead of ending it; again within 10 % of the
+    same rate, or a 4th before it climbs again = ended; a second outage on that way does not lower the proven rate;
+    a failure older than 10 minutes is forgotten even if lone bad seconds never let the clean ones add up.
+  - Nothing proven yet (first start): the middle of camera 1's limits, as with one camera, not of the total's.
+  - THE LOSS is both cameras', weighed by packets (`video_presets.link_loss`, station only, to the agent only): with camera 2 big camera 1
+    sends about 15 packets a second and an overload was seen late. What the screens show stays camera 1's own.
+  - LEFT FOR THE NEW «АВТО» after the Starlink recording: the slow climb after a long weak link, the probes of a rate that failed,
+    and the regulator settling about 1 % over the link (under 2 % lost is no reason to step down; the slow reaction worst of all).
+  - By simulation: a collapse of 6144/3037 to 250…4000 kbit/s fits in 6–18 s (one shared limit: 6–34); after an outage both are back
+    in 5–10 s, also with one bad second anywhere. THE PRICE: a link that carried the old shared limit but not both cameras' highest is
+    tried from time to time, 12–36 lossy seconds in 25 minutes where it was none; on a link that never lets the big one reach its
+    highest the small one stays at its lowest (lower the big one's limit to give it more); after minutes of a really weak link
+    the way back to both highest takes 1–10 minutes (up to 7 with one shared limit, to less), the small one last.
+  - Which one is big: bit 3 of the video flags of the pilot's status request (`Main.qml` cameraTwoBig → `second_presets.setBig`), counts
+    after 1 s, never saved; a silent station changes nothing. The one that gives lowers first, the other rises 0,5 s later. No encoder
+    is opened anew.
+  - No new field: camera 1's limits come in the presets table, camera 2's (`amin` / `amax`) are in `/api/v1/pip`, the agent reads
+    them there. An older station works as before. Firmware without `cap` (Uhiles up to 2.1.51): the same order by its levels (all,
+    half, a quarter, the least). A new station with an older agent: the old sharing until the camera is updated.
+  - A step by hand is whole and no part of the total (camera 2 by hand: the main video keeps its own limits). Main by hand + camera 2
+    «Авто» (`mc_second`): starts at 300 (inside its limits), ×1,25 every 2 clean seconds, halves at every bad one; a rate that fails for
+    over 3 s, or twice right after it came to it, waits 30 clean seconds, then twice as long, up to 240.
+  - Camera 2's frames are the firmware's (`uh_usb_stream_cap`): 5 at 64 kbit/s, at most 15 under 200, all of the device from 200 on.
+    So 0,1–0,2 is 15–25 fps; it was at 5 because the old sharing gave it 64.
+  - The bar's rate of camera 2 is an average of 4 s (`camera_thermal.RATE_S`). Measured 2026-12-25 (2.1.53, LAN): at 64 asked the encoder
+    sends about 91 on average, and a whole picture every 2 s made the bar jump 46–160. The camera's part is open (firmware).
+  - F12, 158 kbit/s came of 64 asked: such a peak, not the mean. Why 91 and not 64: by reading only. At 5 fps the
+    firmware opens the encoder for 25 fps and tells it 64×25/5 = 320 kbit/s, right for ordinary frames, but asks a whole picture every
+    2 s (every 10 frames) where the encoder counts on one in 25: up to 2,5 times the whole pictures, not taken off the rate. To
+    prove: `kbpsReal` of `/api/v1/pip` at the floor beside a build with `UH_USB_KEY_US` 5 s. At 0,1–0,2 the asked rate is no longer the floor.
+  - Kept: a lower limit («Авто 2» 1,2) does not forget the main video's rate proven before; a raised one climbs ×1,25 a second.
+  - A RAISED LIMIT TAKES CAMERA 2'S SHARE (trial 2.1.54-rc1, fault 4; NOT repaired, needs the agent). `th_split` divides by the limits
+    alone: camera 1's new highest takes the whole total at once and camera 2 stays at its lowest until the total has climbed. Host build,
+    clean link, 1229 → 6144 beside 2048: camera 2 goes 2048 → 100 for 4 s, 256 for 2 s, whole after 9 s. Camera 2 on the full screen: no fall.
+    Proposal, tried on a copy (all C tests pass): while `au_raise` lasts, `th_two` gives camera 2 no less than it had when the limit was raised
+    (never more than its highest, nor under camera 1's lowest); the growth goes to camera 1. The total is the same second for second, the first
+    bad second ends it (today's division again). The price: camera 1 climbs 2048, 3072, 4352… instead of 3996 at once. Needs C tests for
+    a swap, heat and an outage during the raise, and an independent review.
 - PRESET FAULTS OF THE 2.1.51 BENCH (2026-12-24; NOTHING of it verified on the drone). «Захист від втрат» of «Авто 2» is its own
   (was «Авто 1»'s). Camera 2's choice made while another request is on its way goes with that one's answer (the last one wins); one
   without an answer goes again after 2 s; a refused one does not. «Відеопотоки»: typed numbers stay while the station's data
@@ -84,6 +131,14 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
   relay's thread (port taken anew after 20 in a row); a video card failing on the first frame falls back to software.
   DELAY on the bar: the agent's own measure of the chosen way every 5 s, older than 35 s in flight = no number.
   Found, not changed: `test_video_rejoin.py::…clean_picture_back` fails on the owner's PC also without these changes.
+
+- ONE LIMIT FOR THE FIRST PICTURE AFTER THE PLAYER OPENED AGAIN (2026-12-25, not released, not checked on the drone). A camera that
+  never answers the request for a full frame: the first picture came 6.06 s after the join, now 3.04 s (real UDP, FFmpeg, `_put`).
+  The relay's hold (JOIN_MAX_S) and the player's «corrupt» pause ran one after the other; the first corrupt pictures after a join now
+  wait only for what is left of its 3 s, and a decoder that is behind is not held longer. As before: a full frame ends the wait at
+  once; a reference lost in normal play has its own 3 s; when the first packet comes > 0.5 s after the join, the 3 s count
+  from it; a later pause or a slow broken full frame moves nothing (review of #982: 3.97–5.97 s, now 3.03).
+  A wave learnt within the limit ends with it (was up to 4.43 s); one learnt after it still begins a new 3 s («Тести 2.1.13» item 10). Tests: test_join_limit.py.
 
 - CAMERA 2 SWAPPED: CAPTURE CARD ↔ USB CAMERA (owner 2026-12-22 «камера має працювати і з uvc і з картою захоплення, оприділяти
   автоматично»; NOT released, NOT verified on the drone; firmware fpv-uhyliant-firmware#81, station PR #884). No setting, no button.
@@ -440,3 +495,76 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
   status only, pauses the video and writes /etc/uhagent.boot. Firmware unchanged: «paused from boot» would break other
   stations and the first picture. Two cameras streaming at once: only one is paused (one agent at a time).
 
+- «АВТО» ON A RECORDED STARLINK FLIGHT (2026-12-29, no drone, #1042): `python tools/auto_replay.py [starlink-a] [--seconds]` gives
+  the agent's own «Авто» (`src/agent/auto_replay.c` includes uhagent.c) a real flight second by second (profiles:
+  `starlink-network.md`), with what stands between the link and «Авто» modelled: no ping for 6 s after an outage, no figures
+  for 4 s after a video pause. «Авто» itself is unchanged. A replay, not a station: nothing below was seen on a running one.
+  TWO THINGS THE LOGS DO NOT SAY, so the replay runs each both ways: (A) is the second the video returns in clean, or does it
+  carry the outage's packets as loss? `RtpStats.feed` counts the whole sequence gap as loss (2/5/9 s gap → 80/91/95 %, only a
+  jump ≥3000 packets is forgiven), but if the station still says «lost» in that second «Авто» never sees it. (B) does the way
+  up live through the outage (camera hears «no video»: the quiet path) or die with it (after 2.2 s «no station»: the lowest at
+  once)? A profile knows only drone → pilot.
+  RESULT, THE WHOLE FLIGHT, «Авто 1» 100…6144 (run with the way up alive and the gap as loss; A changes nothing here):
+  flight a (24 min) 97 % of the time at the lowest 100 kbit/s, mean 134, 19 video pauses, under 30 fps 98 %; flight b
+  (6.5 min) 73 % at the lowest, mean 621, 6 pauses, under 30 fps 88 %. With the way up dead too: a the same, b 87 % at the
+  lowest. «Авто 2» (100…1216): 93 % / 85 % at the lowest.
+  WHY 1, LOSS: 34 % / 46 % of the seconds with a signal lose ≥2 % (mean 11.5 % / 14.3 %, in bursts, at a sender's 1 Mbit/s,
+  so not from the channel's width); every such second is «bad», a step down, and the hold after a failed climb only grows.
+  Halving the loss changes nothing. The loss taken out (one-off runs, not an option of the tool), time at the lowest a / b:
+      way up alive:      return clean 56 % / 0 %,   gap as loss 56 % / 44 %;   jitter out too: 19 % / 0 % and 40 % / 0 %
+      way up dead too:   return clean 55 % / 42 %,  gap as loss 55 % / 61 %;   jitter out too: 21 % / 1 % and 52 % / 14 %
+  So in flight a delay and jitter hold it low even without loss; in flight b what is left depends on A and B.
+  WHY 2, THE RETURN AFTER AN OUTAGE (found by the reviewer): with the gap as loss, `au_quiet_end` starts the quick climb and
+  the same `au_second` cancels it (`if (why && !back) au_fast = au_raise = 0`). Outages alone on a link clean between them,
+  time near the top a / b (mean kbit/s):
+      way up alive, return clean      99 % / 95 %  (6132 / 6029)     way up alive, gap as loss      67 % / 9 %  (5330 / 2190)
+      way up dead too, return clean   88 % / 82 %  (5606 / 5285)     way up dead too, gap as loss   16 % / 9 %  (1766 / 916)
+  SEEN ON A RUNNING STATION (2026-12-29, same day; the trial station off-screen + the virtual camera, «Авто 1» at 6144,
+  a clean link of 2–4 ms, one run, no drone): (A) THE GAP COMES AS LOSS. In the second the video returns the station
+  sends lost = 0 and loss 62 % / 75–78 % / 92 % (video-only outage of 2 / 5 / 9 s); `held` is up in that very second but
+  is not sent, the ping is hidden for 6 s. «Авто» does not step down on that one second, but its quick climb is cancelled,
+  as the replay said. 2 s: no step at all, stays 6144. 5 s (twice the same): «lost» from second 2, one step 6144 → 4608 at
+  second 5, then 10 s nothing and +10 % every 10 s: 5056, 5568, 6144 about 31 s after the return. 9 s: 4608 → 3456 → 2624
+  in the outage, 3200 after 24 s, 5184 after 70 s. (B) WHAT A CUT BOTH WAYS COSTS (`обрив увімк`, 5 s, twice): the lowest
+  100 at once, the return second again 83–85 % loss, then 128 after 11 s, 192 after 21 s, 448 more than a minute later.
+  Whether a real Starlink outage cuts the way up too, a virtual camera cannot say: read the camera's reason («no station»
+  or «no video») in the first ground test through Starlink (step 8). So of the four lines above the two «gap as loss» ones
+  are the real ones, and point (1) below is confirmed as the first thing to build: with it both returns become the quick
+  climb. THE BENCH FOR THIS: a station in Windows with the virtual camera in this PC's Linux gets no video by itself (the
+  agent sends it to 127.0.0.1, where it sees the station through its made link): a small UDP forwarder in Linux,
+  127.0.0.1:port → the PC's address, is needed. Seen by the way, not looked into: another program on UDP 5600 of the PC =
+  the station still picks 5600 and shows «camera silent».
+  SMALL LIMITS OF THE MODEL (third review, none changes a figure above but the pauses): the station also hides the ping for
+  6 s after a frozen picture (`held`), which the replay does not know: 19 pauses in flight a are an upper figure (15 with
+  every lossy second taken as held); an outage inside the 4 s after a pause is not looked at.
+  LIMIT OF THE REPLAY: a recorded second is as bad at 100 kbit/s as at 6 Mbit/s, so what a lower bitrate would have won is
+  not in it; the other system's own «Авто» sat low in the same way and its delay did not get better (7.0 % of seconds over
+  200 ms with it, 7.6 % without), which says the same: on this link lowering does not buy anything.
+  FOR THE NEW «АВТО» (step 9, not decided, not built): (1) the gap of an outage is not loss: neither the station's figure nor
+  the quick climb may take it for one; (2) judge a step down by its result: loss the same after it = not the channel's width,
+  stop lowering and go back; (3) loss of this kind is answered by repeating or spare packets, not by bitrate; (4) no video
+  pause for loss alone.
+  (1) IS BUILT (2026-12-31, no drone): `rtp_relay.Outages`: a silence of 0.5 s and more after at least 1 s of packets coming =
+  an outage, what is missing in it goes to `cutPackets`, not to the loss (camera 2 the same; a silence under 0.5 s and a link
+  full of holes stay loss; a full frame is still asked). In the agent the first figure after quiet seconds or no station does
+  not count its loss (`au_gap`, once in 4 figures), for an older station. Old and new go together both ways.
+  Near the top of the time, a / b, outages alone (mean kbit/s):
+      way up alive   both old 67 % / 9 % (5330 / 2190)   only the agent new 88 % / 66 % (5917 / 5343)   station new 99 % / 95 % (6132 / 6029)
+      way up dead    both old 16 % / 9 % (1766 / 916)    only the agent new 45 % / 30 % (3069 / 2251)   station new 88 % / 82 % (5606 / 5285)
+  AFTER THE REVIEW (same day) the station forgives less: only a hole after 5 s without another (1 s when the video begins),
+  the rest is loss. Without it a link of 1.1 s on / 0.6 s off (34 % lost) read 0 % on the screen and passed the link test.
+  Packets out of place at the edge of an outage (0.1 s) or straying through in it (two bursts at most, 10 s) no longer turn
+  it into loss (one was 64-67 %). The pilot sees it apart: «Зв'язок щойно уривався» (link doctor), a warning in the link test, `cutPackets` in the
+  black box. A link that collapses into short bursts is loss from its third second on (second review: 0 % for 10 s
+  when every burst was a stray). Fewer than 5 packets missing (`link_doctor.CUT_WARN_PACKETS`) are no word to the pilot.
+  THE PRICE: in the two flights the outages come in rows, so «Авто» gains less than the figures above, which take every outage as
+  told apart. Outages alone of the raw logs through the real counter and agent, 100…6144, mean kbit/s a / b:
+      way up alive   old 511 / 1219   only the agent new 829 / 4136    both, as built 4130 / 4583   every hole forgiven 6132 / 6048
+      way up dead    old 390 / 795    only the agent new 644 / 2158    both, as built 1122 / 2877   every hole forgiven 5579 / 5262
+  One stray instead of two: a alive only 1690. 3 s apart instead of 5: 4451 / 4583, 10 s: 4113 / 4570.
+  Left as it is: packets queued over more than 0.1 s at the return still read as loss; holes a little over 5 s apart read 0 %
+  (the message, the link test and the black box tell of them).
+  THE WHOLE FLIGHTS DO NOT CHANGE BY IT (a: 97 % at the lowest before and after, b: 73 → 72 %): there the ordinary loss holds
+  «Авто» down, which is points (2)–(4).
+  Guard: `test_agent_auto_replay.py` holds the outages alone, with a new and with an older station; the whole flights are what
+  «Авто» does today and are not held.

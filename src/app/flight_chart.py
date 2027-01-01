@@ -39,6 +39,7 @@ EVENT_WORDS = {
     "camera-action": "Дія станції на камері",
     "error": "Помилка станції",
     "video-target": "Куди камера шле відео",
+    "video-port": "Порт відео на цьому ПК",
     "pc-network": "Мережа ПК змінилась",
     "meet": "uh-meet",
     "camera-lost": "Камера зникла",
@@ -102,7 +103,7 @@ def build(path) -> str:
             "kind": EVENT_WORDS.get(e.get("ev", ""), e.get("ev", "")),
             "text": str(e.get("text") or e.get("action") or "")[:200],
         }
-        for e in events
+        for e in sorted(events, key=lambda e: e.get("t") or 0)
         if e.get("ev") not in ("dropped",)
     ][:2000]
     data = {

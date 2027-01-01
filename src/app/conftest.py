@@ -8,6 +8,7 @@ import faulthandler
 import gc
 import os
 import sys
+import threading
 
 import real_data_guard
 
@@ -52,6 +53,16 @@ def _settings_copies_only_where_asked(request, monkeypatch):
     json_store.forget_session()  # a damaged file of this test is never told in the next one (CI: test_station_db)
 
 
+@pytest.fixture(autouse=True)
+def _the_video_port_is_free(request, monkeypatch):
+    # A station or a virtual camera of another session may hold 5600 on this PC: a camera's first port must not depend
+    # on it. Only a test file with REAL_PORTS = True asks Windows.
+    import push_video
+
+    if not getattr(request.module, "REAL_PORTS", False):
+        monkeypatch.setattr(push_video, "port_free", lambda port: True)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _no_automatic_gc_in_worker_threads():
     # Automatic collection runs in whichever thread allocates next; a Qt object freed there (a timer of a past test in a
@@ -62,6 +73,16 @@ def _no_automatic_gc_in_worker_threads():
     gc.enable()
 
 
+@pytest.fixture(autouse=True)
+def _automatic_gc_stays_off():
+    # A test that ends with a plain gc.enable() takes the protection above from every test after it: a runtime with a
+    # running timer can then be freed in a worker, and a later processEvents crashes (test_wireguard_hub, 2026-12-25).
+    yield
+    if gc.isenabled():
+        gc.disable()
+        pytest.fail("this test left Python's automatic garbage collection on: put it back as it was")
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _free_qt_objects_on_the_main_thread():
     # Qt objects a test file left in reference cycles are freed here, on the main thread. Otherwise Python collects them
@@ -70,6 +91,40 @@ def _free_qt_objects_on_the_main_thread():
     # every test it would double the run time.
     yield
     gc.collect()
+
+
+# What the threads of the tests ran, a Timer and a class with its own run() too: [(thread, target, args, kwargs)].
+_ran_in_threads = []
+_thread_start = threading.Thread.start
+
+
+def _keep_what_it_runs_and_start(self):
+    _ran_in_threads.append((self, self._target, self._args, self._kwargs))
+    _thread_start(self)
+
+
+threading.Thread.start = _keep_what_it_runs_and_start
+
+
+@pytest.fixture(autouse=True)
+def _what_a_thread_ran_is_let_go_on_the_main_thread():
+    # A thread that ends lets go of its target (the last line of Thread.run). When that was the last reference to a Qt
+    # object, the thread destroys it: it has Qt's lock and waits for Python's, while the main thread connects a signal with
+    # Python's lock and waits for Qt's. Both stop for good: test_zone_tracker (run 51802489368) and test_osd_displayport
+    # (180 s) in CI; with Python 3.11 and PySide6 6.8.3 a small copy hung 12 times of 12, with this 0 of 12 (run
+    # 52379530005). So what a thread ran is kept until the test is over and is freed here.
+    yield
+    for _ in range(len(_ran_in_threads)):
+        item = _ran_in_threads.pop(0)
+        if item[0].is_alive():
+            _ran_in_threads.append(item)  # it runs on into the next test
+        del item
+
+
+@pytest.fixture
+def threads_let_go_themselves(monkeypatch):
+    """Without the guard above: for a test whose subject is in which thread the station's own object dies."""
+    monkeypatch.setattr(threading.Thread, "start", _thread_start)
 
 
 # Calls known to block (seconds on a bad network, a sleeping disk, a SYSTEM task): never on the screen's thread.
@@ -196,7 +251,11 @@ def start_local_cloud(*flags):
             with urllib.request.urlopen(url + '/__mail', timeout=10) as response:
                 return json.load(response)[-1]['text'].split(': ')[1].split('\n')[0]
 
-        yield SimpleNamespace(url=url, mail_code=mail_code)
+        def later(seconds):
+            """The cloud's clock goes on: a session grows old without the test waiting."""
+            urllib.request.urlopen(url + '/__later?s=%d' % seconds, timeout=10).close()
+
+        yield SimpleNamespace(url=url, mail_code=mail_code, later=later)
     finally:
         process.stdin.close()
         process.wait(10)

@@ -5,6 +5,7 @@ from camera_identity import normalize_chip, normalize_mac
 from device_center import device_center_fields
 import json_store
 import station_db
+import thread_start
 
 
 def camera_code(did):
@@ -58,9 +59,9 @@ class _DiskWriter:
 
     def put(self, job):
         with self._lock:
-            if self._thread is None or not self._thread.is_alive():
+            if not thread_start.up(self._thread):
                 self._thread = threading.Thread(target=self._loop, name=self._name, daemon=True)
-                self._thread.start()
+                thread_start.start(self._thread)
         self._jobs.put(job)
 
     def _loop(self):
@@ -98,18 +99,17 @@ def interfaces():
 
     out = []
     try:
-        import psutil
+        import pc_adapters
 
-        up = {name for name, stat in psutil.net_if_stats().items() if stat.isup}
-        for name, addrs in psutil.net_if_addrs().items():
-            for a in addrs:
-                if a.family != socket.AF_INET or name not in up or not valid_host(a.address):
+        for adapter in pc_adapters.read():
+            for address, mask in adapter.ipv4:
+                if not adapter.up or not valid_host(address):
                     continue
                 try:
-                    network = ipaddress.ip_network(f"{a.address}/{a.netmask or 24}", strict=False)
+                    network = ipaddress.ip_network(f"{address}/{mask or 24}", strict=False)
                 except ValueError:
-                    network = ipaddress.ip_network(a.address + '/24', strict=False)
-                out.append({'name': a.address, 'address': a.address, 'network': str(network)})
+                    network = ipaddress.ip_network(address + '/24', strict=False)
+                out.append({'name': address, 'address': address, 'network': str(network)})
     except Exception:  # noqa: BLE001 - no adapter list: the addresses the host name gives, as before
         out = []
     if out:
@@ -122,6 +122,14 @@ def interfaces():
     except OSError:
         pass
     return out
+
+
+def _but_when_looked(identity):
+    """A camera's record without the time its stations were looked at (camera_prepare._peers_step)."""
+    prepared = dict(identity.get('prepared') or {})
+    if isinstance(prepared.get('peers'), dict):
+        prepared['peers'] = {k: v for k, v in prepared['peers'].items() if k != 'at'}
+    return dict(identity, prepared=prepared)
 
 
 class Devices(QObject):
@@ -364,11 +372,21 @@ class Devices(QObject):
 
     def mark_prepared(self, did, info):
         """«Підготовка камери» done (camera_prepare): the camera goes to the home screen, with OpenIPC's main
-        video stream when no stream was confirmed yet."""
+        video stream when no stream was confirmed yet. The same record again tells nobody: everything on the screen
+        hears of a camera's change, and an open flight stood still for it every 5 minutes. When its stations were
+        looked at (peers.at: only camera_prepare asks for it) is kept, and told to nobody either."""
         with self._connect() as d:
-            identity = dict(self._identity(d, did), prepared=dict(info), onboardingState='ready')
+            before = self._identity(d, did)
+            identity = dict(before, prepared=dict(info), onboardingState='ready')
+            streams = d.execute('SELECT 1 FROM streams WHERE device_id=?', (did,)).fetchone()
+            if streams and identity == before:
+                return True
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
-            if not d.execute('SELECT 1 FROM streams WHERE device_id=?', (did,)).fetchone():
+            item = next((x for x in self._items if x['id'] == did), None)
+            if streams and item and _but_when_looked(identity) == _but_when_looked(before):
+                item['openipcIdentity'] = dict(item['openipcIdentity'], prepared=dict(info))
+                return True
+            if not streams:
                 d.execute(
                     'INSERT INTO streams(id,device_id,name,kind,port,path,protocol,enabled) VALUES(?,?,?,?,?,?,?,1)',
                     (uuid.uuid4().hex, did, 'Відео', 'main', 554, '/stream=0', 'rtsp'),
@@ -426,6 +444,18 @@ class Devices(QObject):
         self.changed.emit()
         return True
 
+    def note_seen_chip(self, did, chip):
+        """The chip a search heard from a camera already saved: only a hint whose camera it may be (camera_home)."""
+        chip = normalize_chip(chip)
+        old = next((x.get('openipcIdentity') or {} for x in self._items if x['id'] == did), None)
+        if not chip or old is None or old.get('chip') or old.get('seenChip') == chip:
+            return
+        with self._connect() as d:
+            identity = dict(self._identity(d, did), seenChip=chip)
+            d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
+        self._load()
+        self.changed.emit()
+
     def note_camera_identity(self, did, mac='', macs=(), prepared=None, chip=''):
         """What the camera itself said (camera_prepare): its MAC addresses, its chip serial, and that its id is on
         it."""
@@ -440,6 +470,7 @@ class Devices(QObject):
             chip = normalize_chip(chip)
             if chip:
                 identity['chip'] = chip
+                identity.pop('seenChip', None)
             if prepared and isinstance(identity.get('prepared'), dict):
                 identity['prepared'] = dict(identity['prepared'], **prepared)
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
@@ -711,6 +742,10 @@ class Devices(QObject):
         did = ''
         identity = dict(identity)
         seen = normalize_mac(identity.pop('seenMac', ''))
+        # What a search heard proves nothing (no licence, no recognition by it): it only says whose camera it may be.
+        chip = normalize_chip(identity.pop('seenChip', ''))
+        if chip:
+            identity['seenChip'] = chip
         identity.pop('mac', None)
         identity.pop('macs', None)
         identity.pop('chip', None)  # only what the camera itself told preparation (note_camera_identity)
@@ -724,6 +759,10 @@ class Devices(QObject):
                 for key in self.STATION_KEYS:
                     if key in old:
                         identity[key] = old[key]
+                if old.get('chip'):
+                    identity.pop('seenChip', None)
+                elif not chip and old.get('seenChip') and (not seen or seen in (old.get('macs') or ())):
+                    identity['seenChip'] = old['seenChip']
                 # The MAC a search saw counts only until the camera itself told its own (camera_prepare).
                 if seen and not old.get('macs'):
                     identity['macs'] = [seen]
@@ -821,6 +860,15 @@ class Devices(QObject):
             )
         return records
 
+    def _only_looked_at(self, did, record, identity):
+        """The group's record says of this camera what is known here, only looked at later (peers.at) by another PC: it
+        is kept, so that this PC does not ask the camera again, and told to nobody (as in mark_prepared)."""
+        own = next((x for x in self.group_records() if x['id'] == did), None)
+        if own is None or any(record.get(k) != own[k] for k in own if k != 'identity'):
+            return False
+        here = next(x for x in self._items if x['id'] == did)['openipcIdentity']
+        return _but_when_looked(identity) == _but_when_looked(here)
+
     def apply_group_record(self, record):
         """Add or update a camera of the group as another pilot left it. Returns True if stored."""
         try:
@@ -834,6 +882,13 @@ class Devices(QObject):
         archived = bool(record.get('archived'))
         if archived and self._in_flight(did):
             return False
+        if self._only_looked_at(did, record, identity):
+            with self._connect() as d:
+                d.execute(
+                    'UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did)
+                )
+            next(x for x in self._items if x['id'] == did)['openipcIdentity'] = identity
+            return True
         with self._connect() as d:
             row = d.execute('SELECT archived_at FROM devices WHERE id=?', (did,)).fetchone()
             values = (

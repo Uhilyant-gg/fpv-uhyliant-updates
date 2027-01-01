@@ -67,7 +67,7 @@ Popup {
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
  // The pilot's choice, as on the home card's chips (never automatic).
  function choose(kind) {
-  if (kind === "cloud" && hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall) wireguardHub.install()
+  if (kind === "cloud" && hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall) wireguardHub.setUpAlone()
   // «Адреса станції» not known yet: the station finds the PC's public address and opens the router's port itself.
   if (kind === "static" && (links.static || {}).state === "unconfigured") connectionsRuntime.bindThisNetwork(deviceId)
   connectionsRuntime.select(deviceId, kind)
@@ -106,7 +106,7 @@ Popup {
  function canChoose(kind) {
   var link = links[kind] || {}
   if (link.state === "unsupported" || link.blocked === true) return false
-  if (kind === "cloud" && link.state === "unconfigured") return hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall
+  if (kind === "cloud" && link.state === "unconfigured") return hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall && wireguardHub.kept !== true
   if (kind === "static") return true  // not known yet: the station determines it on the press
   return link.state !== "unconfigured"
  }
@@ -385,9 +385,9 @@ Popup {
    Layout.fillWidth: true
    spacing: 8
    readonly property var block: root.prepareKnown ? (cameraPrepare.states, devicesModel.items, cameraPrepare.blockFor(root.deviceId)) : ({})
-   readonly property bool pinned: block.state === "update"
+   readonly property bool pinned: block.state === "update" || !!block.update
    readonly property bool updating: root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId
-   readonly property string version: { var m = /\d+(\.\d+)+/.exec(String((block.update || {}).label || "")); return m ? m[0] : "" }
+   readonly property string version: { var m = /\d+(\.\d+)+(-rc\d+)?/.exec(String((block.update || {}).label || "")); return m ? m[0] : "" }
    PlainText { text: "Прошивка"; color: root.sub; font.family: theme.font; font.pixelSize: 14 }
    PlainText { objectName: "cameraFirmwareName"; text: settingsColumn.facts.firmware || ""; color: root.fg; font.family: theme.font; font.pixelSize: 14; font.weight: Font.DemiBold }
    // Beside the version (owner 2026-12-20): «актуальна» when it is the pinned one, «є нова» when the card offers an update.
@@ -712,7 +712,7 @@ Popup {
    level: "warn"
    title: "Повернути стандартну прошивку OpenIPC?"
    textName: "cameraRestoreStockWhat"
-   text: "Захист Uhiles буде знято: станція більше не керуватиме камерою, налаштування на камері зітруться. Ліцензія лишається за цією камерою — поставити Uhiles знову можна безкоштовно («Пристрої» → «Додати»). Вхід після прошивки: root, пароль задаєте самі на сторінці камери."
+   text: "Дрон має стояти на землі. Захист Uhiles буде знято: станція більше не керуватиме камерою, налаштування на камері зітруться. Ліцензія лишається за цією камерою — поставити Uhiles знову можна безкоштовно («Пристрої» → «Додати»). Вхід після прошивки: root, пароль задаєте самі на сторінці камери."
     + (root.stockCloudNote !== "" ? " " + root.stockCloudNote : "")
    RowLayout {
     spacing: 6

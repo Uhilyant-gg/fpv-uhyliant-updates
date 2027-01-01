@@ -9,14 +9,25 @@ python tools/meet_hub_id.py <key>      (any hub's WireGuard public key: its olde
 from __future__ import annotations
 
 import hashlib
-import os
 import subprocess
 import sys
 from pathlib import Path
 
-HUB_PUB = (
-    Path(os.environ.get('ProgramData') or r'C:\ProgramData') / 'FPV-Uhyliant' / 'wireguard' / 'request' / 'hub.pub'
-)
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src' / 'app'))
+
+
+def hub_pub(env=None) -> Path:
+    """Where the hub's public key lies: asked of Windows, as the station does (the environment of a .cmd may name
+    another folder). «state» since the direct tunnels (the SYSTEM task's own folder); «request» on a station set up
+    before them."""
+    from wireguard_hub import program_data
+
+    folder = program_data(env) / 'FPV-Uhyliant' / 'wireguard'
+    now = folder / 'state' / 'hub.pub'
+    try:
+        return now if now.is_file() else folder / 'request' / 'hub.pub'
+    except OSError:
+        return now  # closed to this Windows account: reading it says so
 
 
 def hub_id(public_key: str) -> str:
@@ -32,7 +43,6 @@ def secret_id(public_key: str, token: str) -> str:
 
 def kept_token() -> str:
     """The hub's write token from Windows Credential Manager ('' when there is none: an older station)."""
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src' / 'app'))
     try:
         from windows_secret_store import WindowsCredentialSecretStore
 
@@ -47,10 +57,11 @@ def main(argv) -> int:
     if key:
         print(hub_id(key))  # another hub's key: only its older public id can be told from here
         return 0
+    path = hub_pub()
     try:
-        key = HUB_PUB.read_text(encoding='ascii').strip()
+        key = path.read_text(encoding='ascii').strip()
     except OSError:
-        print('No hub on this PC (' + str(HUB_PUB) + ').')
+        print('No hub on this PC (' + str(path) + ').')
         return 1
     token = kept_token()
     if not token:

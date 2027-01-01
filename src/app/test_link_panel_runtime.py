@@ -14,6 +14,9 @@ class Monitor:
     def frame_age(self):
         return self.age, True
 
+    def video_expected(self):
+        return True
+
 
 class Doctor:
     details = {"lossPct": 0, "frozenMs": 0}
@@ -98,16 +101,22 @@ def test_what_the_camera_agent_says_about_the_commands():
         _counts: list = []
         _running_fs = "hold"
         takes = True
+        idleNote = ""
         held_seconds = staticmethod(lambda: 3.0)
         health = ("ok", "")
 
         def control_health(self):
             return self.health
 
+        def reader_watch(self):
+            return {}
+
     agent = Agent()
     got = agent.command_watch()
     assert got["controls"] and got["agentState"] == "active" and got["holdS"] == 3.0 and got["lostWhy"] == ""
-    assert 0.9 < got["silentS"] < 1.2
+    assert 0.9 < got["silentS"] < 1.2 and got["mayTake"] is False
+    agent.idleNote = "Ви не керуєте дроном"
+    assert agent.command_watch()["mayTake"] is True
     agent.health = ("lost", "пульт не відповідає")
     assert agent.command_watch()["lostWhy"] == "пульт не відповідає"
     agent.health, agent.takes = ("ok", ""), False

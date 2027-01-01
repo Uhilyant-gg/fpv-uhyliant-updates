@@ -179,17 +179,17 @@ def serial_ports():
 def local_ipv4():
     """The PC's own private IPv4 addresses with their networks."""
     try:
-        import psutil
-        import socket
-    except ImportError:
+        import pc_adapters
+
+        adapters = pc_adapters.read()
+    except (ImportError, OSError):
         return []
     out = []
-    for name, addrs in psutil.net_if_addrs().items():
-        for a in addrs:
-            if a.family == socket.AF_INET and a.address and a.netmask:
-                ip = ipaddress.ip_address(a.address)
-                if ip.is_private and not ip.is_loopback and not ip.is_link_local:
-                    out.append((name, ipaddress.ip_interface(f"{a.address}/{a.netmask}")))
+    for adapter in adapters:
+        for address, mask in adapter.ipv4:
+            ip = ipaddress.ip_address(address)
+            if mask and ip.is_private and not ip.is_loopback and not ip.is_link_local:
+                out.append((adapter.name, ipaddress.ip_interface(f"{address}/{mask}")))
     return out
 
 
@@ -684,6 +684,9 @@ class CameraFlash(QObject):
                 out = s.run(f"setenv {name} {quote(value)}")
                 if _said_error(out):
                     raise FlashError(f"Камера не прийняла налаштування «{name}»: {out.strip()[:120]}")
+        for name in self._env:
+            if name not in wanted:
+                s.run(f"setenv {name}")  # no value = removed (what two copies of the firmware kept there)
         out = s.run("saveenv", 30)
         if _said_error(out) or not (_said_ok(out) or "done" in out.lower()):
             raise FlashError(

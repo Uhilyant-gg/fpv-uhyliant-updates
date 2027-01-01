@@ -64,13 +64,13 @@ NOT_USED = ("пульт не підключено", HOME_OFF)
 NOT_USED_PREFIXES = ("на польотнику свій приймач на зв’язку", "керує ")
 # The flight screen is open, the radio is ready, but the drone does not listen to it (camera_agent.control_off): red or
 # amber in the message line, on «Обладнання» and in its «Пульт» row; ``brief`` ≤ 26 characters (HardwareCheck.shortMax).
-ARM_UP_REASON = "опустіть тумблер ARM на пульті: з увімкненим ARM керування не вмикається"
+ARM_UP_REASON = "вимкніть ARM тумблером на пульті: з увімкненим ARM керування не вмикається"
 CONTROL_ARM_UP = {
     "key": "arm",
     "level": "bad",
-    "text": "Керування вимкнено: опустіть тумблер ARM на пульті",
-    "brief": "опустіть тумблер ARM",
-    "todo": "Поки тумблер ARM угорі, дрон не слухає пульт. Опустіть його — керування ввімкнеться саме.",
+    "text": "Керування вимкнено: вимкніть ARM тумблером на пульті",
+    "brief": "вимкніть ARM на пульті",
+    "todo": "Поки ARM на пульті увімкнено, дрон не слухає пульт. Вимкніть ARM тумблером — керування ввімкнеться саме.",
 }
 # This station only watched the drone when the camera restarted, and the station that steered it did not come back.
 FORMER_READER_REASON = "дроном керувала інша станція: щоб керувати звідси, вийдіть і почніть політ знову"
@@ -104,8 +104,14 @@ CONTROL_ARM_HELD = {
     "key": "held",
     "level": "warn",
     "text": "ARM ще вимкнено станцією: тумблер ARM на пульті лишився увімкненим",
-    "brief": "опустіть тумблер ARM",
-    "todo": "Причина заборони минула. Опустіть тумблер ARM і ввімкніть знову — тоді дрон заармиться.",
+    "brief": "вимкніть ARM на пульті",
+    "todo": "Причина заборони минула. Вимкніть ARM тумблером на пульті й увімкніть знову — тоді дрон заармиться.",
+}
+CONTROL_PREARM_HELD = {  # the same, but only the PREARM switch is still up
+    **CONTROL_ARM_HELD,
+    "text": "ARM ще вимкнено станцією: тумблер PREARM на пульті лишився увімкненим",
+    "brief": "вимкніть PREARM на пульті",
+    "todo": "Причина заборони минула. Вимкніть PREARM тумблером на пульті — тоді ARM знову працюватиме.",
 }
 CONTROL_NOT_TAKEN = {
     "key": "takes",
@@ -133,6 +139,9 @@ ARM_QUIET_S = (
 ARM_ANSWER_S = 2.0  # a «disarmed» this long after a frame with ARM up: made after the controller took that frame
 ARM_WORD_S = (
     4.0  # «disarmed» may be this old when it is read (MSP / MAVLink keep it 3 s): an ARM sent since may be newer
+)
+RADIO_GAP_S = (
+    1.0  # no channels from the radio this long: an ARM switch up in the first ones may have been raised meanwhile
 )
 ARM_WORD_ASKS = 10  # the camera answers this many status requests (5 s) without the arm state: it is not known any more
 ADOPT_S = 3.0  # a station started again: the agent left steering has this long to answer with the stored key
@@ -221,6 +230,10 @@ BOOT_LOOK = (
 # agent over SSH as before (an older agent never says «uh_take»: at once).
 TAKE_EVERY_MS = 100
 TAKE_WAIT_S = 1.0
+# The agent in use named its start and is silent this long: a status request tagged with the key itself goes out beside
+# the usual one (start_key); HELLO_KEPT of their numbers are remembered for the answer.
+HELLO_AFTER_S = 0.6
+HELLO_KEPT = 8
 BOOT_PROBE_S = 1.0  # the agent in use silent this long (the camera restarts): the boot key is tried too
 BINARY = Path(__file__).resolve().parent / "agent" / "uhagent-armv7"
 FAILSAFE_MODES = ("stop", "hold", "values")  # the agent's numbering (its status answer)
@@ -421,17 +434,19 @@ def build_status_request(
     hold_ms: int | None = None,
     follow_port: int = 0,
     pause_video: bool = False,
+    flight: bool = False,
 ) -> bytes:
     """A status request: the spares for the video in % (0 = none), whether the flight controller's data are wanted
     (bit 0), for an agent started with control=2, whether the controls are on (bit 1), and whether the main video may
-    pause (bit 2: the home screen, no flight; agents from 2026-12-16 keep the pause only while these requests come). With ``video`` (the presets
+    pause (bit 2: the home screen, no flight; agents from 2026-12-16 keep the pause only while these requests come), and whether this station's flight is open (bit 3: the image's own agent does not know
+    who flies after a camera restart, agents from 2.1.54). With ``video`` (the presets
     on the camera, owner 2026-12-09): the chosen preset's number (0 none, 1 «Авто», 2…10 the keys 2…9 and 0, 11 the
     pilot's own values), the link's last second as the station saw it (losses ×100 %, uneven arrival ms, ping ms or
     0xFFFF, flags: bit 0 measured, bit 1 the video is lost, bit 3 camera 2 is on the pilot's full screen, bit 2 numbered with that second's own number 0…255 in bits
     8–15: the request goes 2×/s and on every path probed, «Авто» on the camera judges each second once — audit 2.1.37
     Є; older agents read the bits they know) and the pilot's own kbps, fps, width, height."""
     pct = max(0, min(50, int(fec_pct)))
-    flags = (1 if fc_data else 0) | (2 if control else 0) | (4 if pause_video else 0)
+    flags = (1 if fc_data else 0) | (2 if control else 0) | (4 if pause_video else 0) | (8 if flight else 0)
     if follow_port and hold_ms is None:
         hold_ms = int(HOLD_DEFAULT_S * 1000)  # value 12 comes after the hold time
     values = [pct, flags]
@@ -485,21 +500,36 @@ PRESETS_TEXT_MAX = 510  # bytes of the presets' table in one packet (255 values)
 # Group stations and ONE pilot (owner 2026-12-11, «А»): every station that opens a camera already flown by another one
 # puts a key of its own on the camera (KEYS_DIR, its own SSH login = group membership) and reads the agent's status only.
 # The drone changes hands only (a) when the pilot offers it (type 7) and that station accepts within OFFER_S (type 10),
-# or (b) when a station takes it (type 8) after the pilot said nothing for TAKEOVER_S: the AGENT checks that silence, so
-# no station can grab a drone whose pilot is alive. The failsafe meanwhile is the pilot's own one, unchanged.
+# or (b) when a station whose radio works takes it (type 8) after the pilot's station was wholly silent for TAKEOVER_S, or is
+# on the line but sent no channels for TAKEOVER_IDLE_S (audit 2026-12-31, M2; an agent before 2.1.54 knows only the silence),
+# or (c) when a station opens its flight (type 9) while the pilot's one sits on its home screen with the drone disarmed
+# (owner 2026-12-31: the pilot is who opened the flight; an older agent ignores it): the AGENT checks all of it, so no
+# station can grab a drone that is being steered. The failsafe meanwhile is the pilot's own one, unchanged.
 KEYS_DIR = "/tmp/uhagent.keys"
-OFFER_KIND, TAKE_KIND, ACCEPT_KIND = 7, 8, 10
+OFFER_KIND, TAKE_KIND, OPEN_KIND, ACCEPT_KIND = 7, 8, 9, 10
 CONTROLS_KIND = 11  # the controls to the agent the image started at boot (build_take)
 SEQ_MAX = 0xFFFFFFFF - 1_000_000  # a resumed count never wraps (the agent compares 32-bit numbers)
 OFFER_S = 15.0
 OFFER_RESEND_S = 5.0  # a cancelled offer is sent again for this long while the agent still shows it
-TAKEOVER_S = 10.0
+TAKEOVER_S = 20.0  # the owner's choice, 2026-12-31: one time for both cases (it was 10 and 30 s)
+TAKEOVER_IDLE_S = TAKEOVER_S
+PARKED_S = 10.0  # an agent its own station left parked on the ground, silent this long: another station starts its own
+PILOT_STATE_S = 3.0  # the pilot silent, or not steering, this long: said on the reader's screen
+READER_ASK_S = 3.5  # the pilot silent, or not steering, this long: a reader asks the flight controller itself (the agent: TAKEOVER_MS / 6)
+CLAIM_REPEAT_S = 0.4  # accept / take goes again with the next status request (one comes every STATUS_MS)
 ACCEPT_WAIT_S = 3.0  # accepted / taken but the agent still names another pilot after this: given up
 _PILOT_LINE = re.compile(r"^uh_pilot ([0-9a-f]{1,16}) (-?\d+) (\S+)$", re.M)
+_STEER_LINE = re.compile(r"^uh_steer (-?\d+)$", re.M)
 _READER_LINE = re.compile(r"^uh_reader ([0-9a-f]{1,16}) (-?\d+) (\S+)$", re.M)
 _OFFER_LINE = re.compile(r"^uh_offer ([0-9a-f]{1,16}) (-?\d+)$", re.M)
 _CHANGES_LINE = re.compile(r"^uh_changes (\d+)$", re.M)
 NAME_SEP = "\x1f"  # «station<SEP>pilot» in one slot name
+
+
+def taken_by_time(silent: float, idle: float | None) -> bool:
+    """The agent's rule (pilot_left in uhagent.c): may a station take the drone when the pilot's one has said nothing for
+    ``silent`` s and has not steered for ``idle`` s (None: the agent does not say it, or it does not count here)?"""
+    return silent >= TAKEOVER_S or (idle is not None and idle >= TAKEOVER_IDLE_S)
 
 
 def build_offer(seq: int, target_id: str, key: bytes) -> bytes:
@@ -511,12 +541,26 @@ def build_offer(seq: int, target_id: str, key: bytes) -> bytes:
     return body + mac(key, body)
 
 
-def build_claim(seq: int, kind: int, key: bytes) -> bytes:
-    """A reader accepts the drone offered to it (ACCEPT_KIND) or takes it from a silent pilot (TAKE_KIND)."""
-    if kind not in (TAKE_KIND, ACCEPT_KIND):
+def build_claim(seq: int, kind: int, key: bytes, hold_ms: int | None = None) -> bytes:
+    """A reader accepts the drone offered to it (ACCEPT_KIND) or takes it from a silent pilot (TAKE_KIND), or
+    says that its flight is open (OPEN_KIND). ``hold_ms``:
+    its own «Тримати» goes with it, so its very first channels are held for its time, not the former pilot's (the agent
+    reads it as in a status request: up to HOLD_OLD_MAX_S in ms, a longer one in 0.1 s; an older agent ignores both)."""
+    if kind not in (TAKE_KIND, OPEN_KIND, ACCEPT_KIND):
         raise ValueError(kind)
-    body = b"UH" + bytes([VERSION, kind]) + struct.pack("<IB", seq & 0xFFFFFFFF, 0)
+    values = []
+    if hold_ms is not None:
+        values = [_u16(hold_ms, 0, int(HOLD_OLD_MAX_S * 1000)), hold_long_ms(hold_ms) // 100]
+    body = b"UH" + bytes([VERSION, kind]) + struct.pack(f"<IB{len(values)}H", seq & 0xFFFFFFFF, len(values), *values)
     return body + mac(key, body)
+
+
+def start_key(key: bytes, nonce: str) -> bytes:
+    """The key for one start of the agent (direct tunnels, PR 3; uhagent.c «struct slot»). An agent that was told
+    ``start=1`` says its start's own number in every status answer (line «uh_start») and takes this station's packets only
+    with this key; a status request tagged with the key itself is a «hello»: answered, and nothing else. So a packet
+    recorded before the camera restarted is worth nothing after it."""
+    return hmac.new(key, b"uh-start" + nonce.encode(), hashlib.sha256).digest()[:16]
 
 
 def take_key(key: bytes, nonce: str, salt: bytes) -> bytes:
@@ -560,19 +604,30 @@ def parse_slots(metrics: str) -> dict:
     ]
     offer = _OFFER_LINE.search(metrics)
     changes = _CHANGES_LINE.search(metrics)
+    steer = _STEER_LINE.search(metrics)
     return {
         "pilot": pilot,
+        "steerMs": max(0, int(steer.group(1))) if steer else None,  # since the pilot's last channels; None: not said
         "readers": readers,
         "offer": {"to": offer.group(1), "leftMs": max(0, int(offer.group(2)))} if offer else None,
         "changes": int(changes.group(1)) if changes else 0,
     }
 
 
-def join_command(owner_id: str, key: bytes, name: str) -> str:
-    """A reader's key for the agent (KEYS_DIR, root only, read once and deleted by the agent)."""
+def node_line(node: str) -> str:
+    """«node=<the station's place in its group>» for the agent, '' when it has none: the camera names a station it
+    takes away by it (uhwg take_away), so the agent can forget that station's controls key."""
+    import re
+
+    return f"node={node}\n" if re.fullmatch(r"[0-9a-f]{10}", str(node or "")) else ""
+
+
+def join_command(owner_id: str, key: bytes, name: str, start: bool = False, node: str = "") -> str:
+    """A reader's key for the agent (KEYS_DIR, root only, read once and deleted by the agent). start: as config_text's;
+    node: see node_line."""
     import shlex
 
-    text = f"id={owner_id}\nkey={key.hex()}\nname={name}\n"
+    text = f"id={owner_id}\nkey={key.hex()}\nname={name}\n" + ("start=1\n" if start else "") + node_line(node)
     path = f"{KEYS_DIR}/{owner_id}"
     return (
         f"[ -d {KEYS_DIR} ] || exit 3; umask 077; printf %s {shlex.quote(text)} > {path}.tmp && mv -f {path}.tmp {path}"
@@ -798,6 +853,9 @@ _HEAT_LINE = re.compile(r"^uh_heat (\d) (\d+) (\d+) (\d+)$", re.M)
 _PAUSE_LINE = re.compile(r"^uh_pause ([01]) ([01]) (\d+)$", re.M)
 _HOLD_LINE = re.compile(r"^uh_hold (\d{1,9})$", re.M)
 _TAKE_LINE = re.compile(r"^uh_take ([0-9a-f]{32})$", re.M)
+_START_LINE = re.compile(r"^uh_start ([0-9a-f]{32})$", re.M)
+# «uh_armed 1|0|u»: what the flight controller itself says, read by the agent from the data it carries (u: unknown).
+_ARMED_LINE = re.compile(r"^uh_armed ([01u])$", re.M)
 
 
 def _pause_line(metrics: str) -> dict | None:
@@ -993,6 +1051,8 @@ def parse_status(data: bytes, key: bytes) -> dict | None:
         "videoPause": _pause_line(metrics),
         # The camera's own agent (started at boot) can take the controls: the number of its start (build_take).
         "take": m.group(1) if (m := _TAKE_LINE.search(metrics)) else "",
+        "start": m.group(1) if (m := _START_LINE.search(metrics)) else "",
+        "fcArmed": {"1": True, "0": False}.get(m.group(1)) if (m := _ARMED_LINE.search(metrics)) else None,
         "latency": _lat_line(metrics),
         "zoneFast": bool(_ZONE_LINE.search(metrics)),
         # «uh_zone_fast <fwd> <old> <tracker lines passed>» (agents from 2026-12-15): it passes the camera's own tracker
@@ -1047,6 +1107,8 @@ SSH_IDR_TRIES = 6
 # A full frame goes to the agent straight from the asking thread (owner's bench 2026-12-16: the first picture after
 # «▶ Політ» came at 2.5–2.8 s; the video was there at 1.1 s, but the ask waited for the station's own thread, busy
 # opening the flight screen, and then went over SSH, ≈1.3 s more). SSH only when the agent said nothing this long.
+# No status answer for so long (two lost in a row) = a cut for rc_readback: longer than its window of sent frames.
+JUDGE_CUT_S = 1.3
 IDR_SSH_AFTER_S = 3.0
 
 
@@ -1073,8 +1135,11 @@ def config_text(
     hold_ms: int = int(HOLD_DEFAULT_S * 1000),
     owner_id: str = "",
     name: str = "",
+    start: bool = False,
+    node: str = "",
 ) -> str:
-    """The agent's config. link: the flight controller's port (read on the station's request; written only with
+    """The agent's config. start: this station knows «a key of its own per start» (start_key); the station always says
+    so (camera_agent.py, boot_text), an older agent skips the line. link: the flight controller's port (read on the station's request; written only with
     control, and MSP read questions). control needs an MSP or MAVLink link. ours: a camera with our own firmware (the
     bridge to its encoder, the bitrate counted by the agent)."""
     link = fc_conf(link)
@@ -1083,9 +1148,10 @@ def config_text(
     # switchable: started with the controls OFF, switched on and off by the station's signed status request (no
     # restart: real camera 2026-12-08, every restart touched the flight controller's port and the camera hung).
     mode = 1 if control else (2 if switchable and steer else 0)
-    lines = [f"udp={UDP_PORT}", f"key={key.hex()}", f"control={mode}"]
+    lines = [f"udp={UDP_PORT}", f"key={key.hex()}", f"control={mode}"] + (["start=1"] if start else [])
     if owner_id:  # the starting station = the first pilot (group stations, owner 2026-12-11)
         lines += [f"id={owner_id}", f"name={''.join(c for c in name if c not in chr(10) + chr(13))[:60]}"]
+        lines += [node_line(node).strip()] if node_line(node) else []
     if link:
         lines += [
             f"port={link['port']}",
@@ -1163,7 +1229,7 @@ def boot_text(link, key: bytes, secret: bytes | None, station_name: str, **conf)
     """BOOT_CONF: the status-only config the image starts its agent with at boot (the flight controller's data port, never
     the channels' own one), that this station may give it the controls (take=1; older agents skip the line), and the
     owning station's lines (as in SESSION) the agent ignores."""
-    text = config_text(data_part(fc_conf(link)), key, "stop", [], control=False, switchable=False, **conf)
+    text = config_text(data_part(fc_conf(link)), key, "stop", [], control=False, switchable=False, start=True, **conf)
     return text + "take=1\n" + session_text("", key, secret, station_name)
 
 

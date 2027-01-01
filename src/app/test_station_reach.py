@@ -70,6 +70,8 @@ class FakeIgd:
             held = self.mappings.get(port)
             if held and held["client"] != arg("InternalClient"):
                 return 500, fault(718)
+            self.inside = getattr(self, "inside", {})
+            self.inside[port] = int(arg("InternalPort") or 0)
             self.mappings[port] = {
                 "client": arg("InternalClient"),
                 "description": arg("PortMappingDescription"),
@@ -687,3 +689,49 @@ def test_the_shared_steps_say_the_port_and_the_pc():
     import wireguard_hub
 
     assert wireguard_hub.forward_steps(51847, "a", "b") == sr.forward_steps(51847, "a", "b")
+
+
+# --- the tunnel's port, two stations behind one router (direct tunnels, PR 4) -----------------------------------------
+def tunnel_opener(igd, lan, tag):
+    return sr.PortOpener(igd.client(), lan, tag=tag, spare=7)
+
+
+def test_a_second_station_behind_the_same_router_takes_the_next_port():
+    igd = FakeIgd()
+    first = tunnel_opener(igd, "192.168.1.20", "aaaaaaaaaa").open(51847, 3600)
+    second = tunnel_opener(igd, "192.168.1.21", "bbbbbbbbbb").open(51847, 3600)
+    assert (first["ok"], first["externalPort"]) == (True, 51847)
+    assert (second["ok"], second["externalPort"], second["method"]) == (True, 51848, "upnp")
+    assert igd.mappings[51847]["client"] == "192.168.1.20", "the first station keeps its port"
+    assert igd.mappings[51848] == {"client": "192.168.1.21", "description": "FPV Uhyliant wg bbbbbbbbbb", "lease": 3600}
+    assert igd.inside[51848] == 51847, "to the tunnel's own port inside"
+    # asked again (every 10 min): each keeps what it has, nothing walks further
+    assert tunnel_opener(igd, "192.168.1.21", "bbbbbbbbbb").open(51847, 3600)["externalPort"] == 51848
+    assert tunnel_opener(igd, "192.168.1.20", "aaaaaaaaaa").open(51847, 3600)["externalPort"] == 51847
+    assert sorted(igd.mappings) == [51847, 51848]
+    # given back at exit by the router's port, not this PC's
+    assert tunnel_opener(igd, "192.168.1.21", "bbbbbbbbbb").close(51847, "upnp", 51848) and sorted(igd.mappings) == [
+        51847
+    ]
+
+
+def test_this_stations_own_old_mapping_is_taken_over_and_a_strangers_is_not():
+    igd = FakeIgd()
+    igd.mappings[51847] = {"client": "192.168.1.9", "description": "FPV Uhyliant wg aaaaaaaaaa", "lease": 3600}
+    assert tunnel_opener(igd, "192.168.1.20", "aaaaaaaaaa").open(51847, 3600)["externalPort"] == 51847  # this PC moved
+    assert igd.mappings[51847]["client"] == "192.168.1.20"
+    igd = FakeIgd()  # a station from before the direct tunnels: its mapping has no name, taken over as before
+    igd.mappings[51847] = {"client": "192.168.1.9", "description": "FPV Uhyliant video", "lease": 3600}
+    assert tunnel_opener(igd, "192.168.1.20", "aaaaaaaaaa").open(51847, 3600)["externalPort"] == 51847
+    igd = FakeIgd()  # every spare port held by somebody else: said plainly, with who holds the first
+    for port in range(51847, 51855):
+        igd.mappings[port] = {"client": "192.168.1.77", "description": "NAS", "lease": 0}
+    result = tunnel_opener(igd, "192.168.1.20", "aaaaaaaaaa").open(51847, 3600)
+    assert not result["ok"] and result["holder"] == "192.168.1.77"
+    assert all(m["client"] == "192.168.1.77" for m in igd.mappings.values())
+
+
+def test_a_router_that_refuses_is_not_asked_for_seven_more_ports():
+    igd = FakeIgd(refuse=606)
+    assert not tunnel_opener(igd, "192.168.1.20", "aaaaaaaaaa").open(51847, 3600)["ok"]
+    assert igd.actions.count("AddPortMapping") <= 2

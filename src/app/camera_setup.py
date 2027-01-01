@@ -12,6 +12,7 @@ so a camera record pointed at someone else's SSH never gets the station's passwo
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import os
 import re
@@ -38,6 +39,7 @@ MESSAGES = {
     "unsafe": "Камера відповіла іншим ключем, ніж раніше. З міркувань безпеки налаштування не змінено.",
     "unreachable": "Камера недоступна в локальній мережі. Налаштування застосуються, коли вона з’явиться.",
     "failed": "Камера не прийняла налаштування. Перевірте, що на ній прошивка Uhiles.",
+    "foreign": "Камерою зараз керує інша станція: її відео не чіпаю.",
     "starting": "Камера ще запускає відео — повторюю за кілька секунд.",
 }
 # camera_outgoing.set_command's exit codes that mean «Waybeam is not up yet», not a refusal (bench 2026-12-11: a
@@ -64,11 +66,11 @@ def push_target(address: str, port: int) -> str:
     return f"udp://{host}:{port}"
 
 
-def setup_commands(target: str) -> list[str]:
+def setup_commands(target: str, me: str = "") -> list[str]:
     """Waybeam's outgoing.server = the station's address, set live (camera_outgoing: never a Waybeam restart)."""
     if not re.fullmatch(camera_outgoing.TARGET_PATTERN, target):
         raise ValueError("target-invalid")
-    return [camera_outgoing.set_command(target)]
+    return [camera_outgoing.set_command(target, me)]
 
 
 READ_COMMANDS = {
@@ -225,14 +227,19 @@ BACKOFF_MAX_S = 8.0
 BACKOFF_FORGET_S = 60.0
 _streak: dict = {}  # host → (refusals in a row, clock() of the last one)
 _next_slot: dict = {}  # host → clock() the next waiting login may start
+_taken: dict = {}  # host → the mark of the key the camera took last: offered first (in memory only)
+_round = threading.local()  # .refused: a key was refused in this thread's key_round, the next key goes at once
 clock = time.monotonic
 sleep = time.sleep
 
 
 def _login_mark(host, username, secret) -> tuple:
-    """Which login this is (in memory only, like the login itself; the station's key by name)."""
-    if getattr(secret, "pkey", None) is not None:
-        return (host, username, "key")
+    """Which login this is (in memory only, like the login itself). A key by its public part: the station has several
+    (this PC's own, the account's, older ones), and one refused says nothing about the next (trial 2.1.54, 2026-12-26:
+    the PC's key was refused, the account's was then never tried and the camera could not be opened)."""
+    pkey = getattr(secret, "pkey", None)
+    if pkey is not None:
+        return (host, username, "key", pkey.get_base64())
     return (host, username, "password", secret)
 
 
@@ -251,15 +258,24 @@ def _note_refused(mark):
             _refused.clear()
         _refused[mark] = time.monotonic() + REFUSED_PAUSE_S
         host = mark[0]
+        if _taken.get(host) == mark:
+            _taken.pop(host, None)
         count, at = _streak.get(host, (0, 0.0))
         now = clock()
+        if mark[2] == "key" and getattr(_round, "refused", None) is not None:
+            if _round.refused:  # the station's several keys in one round are one refusal, not a growing wait
+                _streak[host] = (max(count, 1), now)
+                return
+            _round.refused = True
         _streak[host] = ((count if now - at <= BACKOFF_FORGET_S else 0) + 1, now)
 
 
-def _backoff(host) -> float:
+def _backoff(host, mark=None) -> float:
     """Seconds this login waits before it may try the camera (0 = at once): after refusals, one at a time."""
     if threading.current_thread() is threading.main_thread():
         return 0.0
+    if mark is not None and mark[2] == "key" and getattr(_round, "refused", None):
+        return 0.0  # the station's next key in the same round; a password always waits its turn
     with _refused_lock:
         count, at = _streak.get(host, (0, 0.0))
         now = clock()
@@ -271,8 +287,31 @@ def _backoff(host) -> float:
         return slot - now
 
 
-def _note_taken(host):
+@contextlib.contextmanager
+def key_round():
+    """One round through the logins of one camera: the station's several keys count as one refusal in it."""
+    before, _round.refused = getattr(_round, "refused", None), False
+    try:
+        yield
+    finally:
+        _round.refused = before
+
+
+def key_taken_first(host, credentials) -> list:
+    """These logins, the key this camera took last in front (which key a camera knows is proven only by a login: the
+    record's note may be older, or say only that the station lists are there)."""
+    logins = [tuple(x) for x in credentials]
     with _refused_lock:
+        taken = _taken.get(host)
+    if taken is None:
+        return logins
+    return sorted(logins, key=lambda x: _login_mark(host, x[0], x[1]) != taken)
+
+
+def _note_taken(host, mark=None):
+    with _refused_lock:
+        if mark is not None and mark[2] == "key":
+            _taken[host] = mark
         _streak.pop(host, None)
         _next_slot.pop(host, None)
 
@@ -288,6 +327,7 @@ def forget_refusals():
     """For the tests."""
     with _refused_lock:
         _refused.clear()
+        _taken.clear()
         _streak.clear()
         _next_slot.clear()
 
@@ -298,8 +338,17 @@ class CameraShell:
     and each try costs the single-core camera a whole SSH handshake (2026-12-07, our firmware)."""
 
     def __init__(
-        self, host: str, username: str, password: str, known_hosts: Path, client_factory=None, timeout=10, port=22
+        self,
+        host: str,
+        username: str,
+        password: str,
+        known_hosts: Path,
+        client_factory=None,
+        timeout=10,
+        port=22,
+        other_logins=(),
     ):
+        self.other_logins = list(other_logins)  # tried in turn when the camera refuses the first one
         self.host, self.username, self.password, self.port = host, username, password, port
         self.known_hosts = Path(known_hosts)
         self.client_factory = client_factory
@@ -307,13 +356,25 @@ class CameraShell:
         self.client = None
 
     def __enter__(self):
+        if not self.other_logins:
+            return self._enter()
+        with key_round():
+            logins = key_taken_first(self.host, [(self.username, self.password), *self.other_logins])
+            for at, (self.username, self.password) in enumerate(logins, 1):
+                try:
+                    return self._enter()
+                except SetupError as error:
+                    if error.state != "no-access" or at == len(logins):
+                        raise
+
+    def _enter(self):
         # Only cameras on the station's own networks: the local LAN or the WireGuard tunnel (private addresses).
         if not ipaddress.ip_address(self.host).is_private:
             raise SetupError("unreachable")
         mark = _login_mark(self.host, self.username, self.password)
         if not self.client_factory and _refused_recently(mark):
             raise SetupError("no-access")
-        wait = 0.0 if self.client_factory else _backoff(self.host)
+        wait = 0.0 if self.client_factory else _backoff(self.host, mark)
         if wait > 0:
             sleep(wait)
             if _refused_recently(mark):  # refused meanwhile by another poller's try of this same login
@@ -352,14 +413,16 @@ class CameraShell:
                 camera_journal.note(self.host, self._login_text(), "чужий ключ камери", answered=True)
                 raise SetupError("unsafe") from None
             if name in ("AuthenticationException", "BadAuthenticationType"):
-                camera_journal.note(self.host, self._login_text(), "вхід не прийнято", answered=True)
+                # Its thread says which of the station's tools asked (trial 2.1.54-rc1: 19 refusals nobody could name).
+                who = threading.current_thread().name
+                camera_journal.note(self.host, self._login_text(), "вхід не прийнято · " + who, answered=True)
                 if not self.client_factory:
                     _note_refused(mark)
                 raise SetupError("no-access") from None
             camera_journal.note(self.host, self._login_text(), "не відповідає: " + name)
             raise SetupError("unreachable") from None
         if not self.client_factory:
-            _note_taken(self.host)
+            _note_taken(self.host, mark)
             try:
                 self.known_hosts.parent.mkdir(parents=True, exist_ok=True)
                 client.save_host_keys(str(self.known_hosts))
@@ -489,6 +552,11 @@ def forget_host(known_hosts: Path, host: str) -> bool:
 
 def with_camera(host: str, credentials: Iterable[tuple[str, str]], shell, action) -> dict:
     """Log in with the first working credentials and run ``action(session)``. Never raises."""
+    with key_round():
+        return _with_camera(host, key_taken_first(host, credentials), shell, action)
+
+
+def _with_camera(host, credentials, shell, action) -> dict:
     last = "no-access"
     for username, password in credentials:
         if not password:
@@ -512,8 +580,10 @@ def configure_push(
     port: int,
     credentials: Iterable[tuple[str, str]],
     shell: Callable[[str, str, str], CameraShell],
+    me: str = "",
 ) -> dict:
-    """Point the camera's outgoing stream at ``address:port``. Never raises."""
+    """Point the camera's outgoing stream at ``address:port``. Never raises. ``me``: this station's id on the camera; one
+    that another station flies is left alone («foreign», camera_outgoing.guard)."""
     try:
         target = push_target(address, port)
     except ValueError:
@@ -525,10 +595,12 @@ def configure_push(
         _, outgoing = session.run(READ_COMMANDS["outgoing"])
         if camera_outgoing.parse(outgoing)["servers"] == [target]:
             return {"state": "already", "message": MESSAGES["already"], "codec": codec, "target": target}
-        for command in setup_commands(target):
+        for command in setup_commands(target, me):
             code, _ = session.run(command)
             if code in STARTING_CODES:
                 return {"state": "starting", "message": MESSAGES["starting"]}
+            if code == camera_outgoing.FOREIGN_CODE:
+                return {"state": "foreign", "message": MESSAGES["foreign"]}
             if code != 0:
                 return {"state": "failed", "message": MESSAGES["failed"]}
         return {"state": "configured", "message": MESSAGES["configured"], "codec": codec, "target": target}

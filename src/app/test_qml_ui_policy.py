@@ -7,7 +7,9 @@ from source_text import SourceText, main_qml_text, startup_text
 
 class QmlUiPolicyAuditTests(unittest.TestCase):
     def setUp(self):
-        self.qml = {path.name: path.read_text(encoding="utf-8") for path in Path(__file__).parent.glob("*.qml")}
+        # «_…_scene.qml»: another test's scene, there only while it runs beside this one (check_touched.py).
+        paths = [p for p in Path(__file__).parent.glob("*.qml") if not re.fullmatch(r"_\w+_scene\d*\.qml", p.name)]
+        self.qml = {path.name: path.read_text(encoding="utf-8") for path in paths}
         self.main = main_qml_text()
 
     def visible_literals(self, source):
@@ -39,7 +41,6 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "ControllerPanel.qml",
                 "ControlHandover.qml",
                 "ViewersButton.qml",
-                "ReadOnlyNotice.qml",
                 "ResizeHandles.qml",
                 "WindowEdge.qml",
                 "DevicesPanel.qml",
@@ -112,6 +113,7 @@ class QmlUiPolicyAuditTests(unittest.TestCase):
                 "StarlinkPopup.qml",
                 "UpdatePopup.qml",
                 "BackupFailurePopup.qml",
+                "RestartNotice.qml",
                 "MarkPainter.qml",
                 "OsdLogo.qml",
                 "RecordComposite.qml",

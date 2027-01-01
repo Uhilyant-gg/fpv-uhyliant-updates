@@ -2,7 +2,9 @@
 wind, landing zone, link test, reports, preflight check, «Заборона арму»)."""
 
 import camera_only
+import connections_runtime
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA
+from key_frame import damage_pct
 from startup_objects import publish
 from version import VERSION, WINDOW_TITLE
 
@@ -79,10 +81,16 @@ def build(rt):
         # The broadcast never opens its own connection to the camera: it encodes the main player's
         # frames (or the composed flight screen) and keeps going through a lost signal.
         # A frozen frame is never sent as live: with lost packets the viewers get «Немає сигналу з дрона».
-        broadcast.setVideoAvailable(broadcast_video_available(v.state, link_monitor.lost))
+        broadcast.setVideoAvailable(
+            broadcast_video_available(v.state, link_monitor.lost or link_monitor.videoElsewhere)
+        )
 
     v.changed.connect(sync_broadcast_video)
     link_monitor.changed.connect(sync_broadcast_video)
+
+    from video_presets import link_loss
+
+    auto_fed = {}  # what «Авто» was last given and the black box keeps: the loss it decides by, not camera 1's own
 
     def feed_auto():
         # Once a second in flight: how the link behaves, for the "Auto" video preset.
@@ -90,9 +98,18 @@ def build(rt):
         kind = connections.selected.get(device_id, '')
         status = connections.statuses.get(device_id, {}).get(kind, {})
         details = link_doctor.details
+        second = getattr(rt, 'camera_thermal', None)
+        # Both cameras go over one link: the camera's «Авто» decides by the loss of all their packets.
+        auto_fed['linkLossPct'] = link_loss(
+            details.get('lossPct', 0),
+            details.get('packets', 0),
+            getattr(second, 'lossPct', 0),
+            getattr(second, 'packets_sent', 0),
+        )
         video_preset_runtime.observe(
             {
-                'lost': link_monitor.lost,
+                'linkLossPct': auto_fed['linkLossPct'],
+                'lost': link_monitor.lost or link_monitor.videoElsewhere,  # no figures of a link the video does not use
                 'held': link_monitor.held,  # the picture paused (a short outage): see VideoPresetsRuntime.agent_report
                 'lossPct': details.get('lossPct', 0),
                 'jitterMs': details.get('jitterMs', 0),
@@ -106,7 +123,7 @@ def build(rt):
         )
         # Packets come but no picture (a new decoder waits for a full frame): ask the camera for one, every time.
         key_frame.observe(
-            0 if link_monitor.lost else details.get('lossPct', 0),
+            0 if link_monitor.lost else damage_pct(details),
             waiting=bool(link_monitor.lost and link_doctor.code == 'no-picture'),
         )
 
@@ -194,9 +211,10 @@ def build(rt):
         sample['alerts'] = {
             a['code']: {'level': a.get('level', ''), 'text': a.get('text', '')} for a in flight_alerts.alerts
         }
-        for key in ('lossPct', 'jitterMs', 'kbps', 'smoothingMs', 'internet', 'hiddenFrames', 'frozenMs'):
+        for key in ('lossPct', 'cutPackets', 'jitterMs', 'kbps', 'smoothingMs', 'internet', 'hiddenFrames', 'frozenMs'):
             if key in details:
                 sample[key] = details[key]
+        sample.update(auto_fed)
         for key in (
             'armed',
             'flightMode',
@@ -318,6 +336,8 @@ def build(rt):
         sample.update(
             {
                 'lossPct': details.get('lossPct'),
+                'cutPackets': details.get('cutPackets'),
+                'linkLossPct': auto_fed.get('linkLossPct'),
                 'jitterMs': details.get('jitterMs'),
                 'kbps': details.get('kbps'),
                 'smoothingMs': details.get('smoothingMs'),
@@ -328,6 +348,13 @@ def build(rt):
                 'fecRebuilt': fec.get('recovered'),
                 'fecUnrebuilt': fec.get('unrecovered'),
                 'fecBurst': fec.get('burst'),
+                'videoPackets': fec.get('packets'),
+                'lostRun': fec.get('run'),
+                'lostInFrame': fec.get('runInFrame'),
+                'lostGapMs': fec.get('runGapMs'),
+                'relayRefused': fec.get('refused'),
+                'relayFailed': fec.get('failed'),
+                'videoVia': connections_runtime.video_via(fec.get('sender')),
                 'fec': (video_fec.status or {}).get('state'),
                 'pingMs': status.get('latencyMs'),
                 'verdict': link_doctor.code,
@@ -385,6 +412,7 @@ def build(rt):
             record = next((x for x in d.items if x.get('id') == device_id), {})
             return camera_logs.candidates(
                 connections.control_host(device_id),
+                wireguard_hub.direct_of(device_id),
                 wireguard_hub.address_of(device_id),
                 record.get('host'),
                 d.last_seen_address(device_id),
@@ -410,6 +438,10 @@ def build(rt):
         return photo_login.fetch(host)
 
     link_monitor.photo = camera_photo_now
+    # Another station of the group flies the camera: its video goes there, no frames here is no loss. A handover either
+    # way is looked at once, not at the monitor's next look.
+    link_monitor.expected = lambda: not camera_agent.video_elsewhere(d.activeId)
+    camera_agent.changed.connect(link_monitor.pilotChanged)
 
     def flown_camera_restart():
         """Only the flown camera's own restart explains its silence, never another camera's update."""
@@ -417,8 +449,24 @@ def build(rt):
 
     link_monitor.station_restart = flight_alerts.station_restart = flown_camera_restart
 
+    link_tape = None
+    import link_recorder
+
+    if link_recorder.wanted():  # a test day's tool, off as a rule
+        link_tape = link_recorder.FlightTape(
+            camera_agent,
+            relay=lambda: connections.relay_for(d.activeId),
+            # A station that only watches, or does not know yet who flies, sends the camera nothing.
+            host=link_recorder.PilotsHost(camera_agent, lambda: d.activeId, connections.control_host),
+            dish=lambda: starlink_dish.status if starlink_dish.available else {},
+        )
     black_box = BlackBoxRuntime(
-        flight_sample, flight_header, recorder_sample=recorder_sample, after_flight=pull_camera_logs
+        flight_sample,
+        flight_header,
+        recorder_sample=recorder_sample,
+        after_flight=pull_camera_logs,
+        link_tape=link_tape,
+        armed_changes=telemetry.take_armed,
     )
     wireguard_hub.networkChanged.connect(lambda: flight_recorder.event('pc-network', 'мережа ПК змінилась'))
     from video_library import VideoLibrary
@@ -473,7 +521,7 @@ def build(rt):
             sample['reachable'] = sample['reachable'] or (not link_monitor.lost and link_monitor.fps > 0)
             if kind == 'static':
                 sample.update(latencyMs=None, pushed=True)
-            for key in ('lossPct', 'jitterMs', 'smoothingMs'):
+            for key in ('lossPct', 'cutPackets', 'jitterMs', 'smoothingMs'):
                 if key in details:
                     sample[key] = details[key]
         return sample
@@ -558,8 +606,10 @@ def build(rt):
         gps=lambda: gps_source.state,
         starlink=lambda: starlink_dish.safety,
         restarting=lambda: link_monitor.rebooting,
+        video_wait=link_monitor.video_wait,
+        switches=camera_agent.named_switches,
     )
-    camera_agent.arm_hold = ArmHold(arm_block.current)
+    camera_agent.arm_hold = ArmHold(arm_block.hold_reason)
     # The message line says when the radio's control starts, stops or is lost (owner 2026-12-16, «5Б»).
     from control_notice import ControlNotice
 

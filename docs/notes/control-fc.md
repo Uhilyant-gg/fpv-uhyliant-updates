@@ -2,6 +2,96 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- THE STATION SETS THE RADIO ITSELF (owner 2026-12-28; `radio_settings.py`, `radio_drive.py`, `radio_setup.py`, guide «Пульт» in `InstructionsPanel.qml`).
+  NOT ONE REAL RADIO YET. While an EdgeTX radio is connected as «USB Storage (SD)» the station, after the script, writes USB-VCP = LUA and one
+  global function (ON · Lua Script · uhpult) into `RADIO/radio.yml`: 2 steps instead of 5. The 3 others appear only with a reason.
+  * ALLOWED: EdgeTX 2.11.4-2.11.9 and 2.12.1-2.12.6 (the same lines, order, checksum and spare file in the source of each; x.y.0 is out, a
+    test build says the same number), boards whose firmware has a USB serial port (`BOARDS`; X7, X9, X-Lite, T8, T12, TX12, Commando 8 have none).
+    A new version: read its source, add it to `VERSIONS`.
+  * ANYTHING ELSE = nothing written, the reason and the manual steps: a wrong checksum, an unknown line, VCP used for something else, LUA on another
+    port, no free slot, a uhpult function that is off, Global Functions off, little room, two radios, a card Windows gives no number for.
+  * THE WAY: RADIO and MODELS copied to `%LOCALAPPDATA%/FPV-Uhyliant/radio-backups/<number>` and compared; the pilot's file put as the radio's own
+    spare (`radio_new.yml`); the new file written under a temporary name, read back past Windows' memory, renamed, read again; the card ejected.
+    The old checksum stays and `manuallyEdited: 1` tells the radio to take the file. A cut file WITH that mark is accepted with settings lost:
+    never write straight into `radio.yml`. The spare never has the mark: EdgeTX before 2.11.9 / 2.12.6 saves such a spare with a wrong checksum
+    and loses everything at the start after next (read in the source).
+  * THE UNDO (one button, only while the radio is there as a drive): the very same file if the radio has not read ours yet, otherwise only our lines are
+    taken out of the file as it is NOW, so later changes stay. It works for the change it was offered for, never for another radio. The script file
+    stays on the card, and the station does not set that radio up again by itself, also when the pilot took the settings away on the radio.
+    `radio_error.yml` = the radio refused our file: the whole old file is offered only while the sticks have EdgeTX's empty calibration
+    (1023 / 1008 / 1008), never over a new one; then `before.yml` in the copies is the only way back.
+  * LIMITS: a second radio with a copied card has the same volume number and looks like the first one calibrated anew: manual steps with the words
+    «після станції ці налаштування змінили». An older file named `radio_new.yml` on the card is replaced.
+  * PROVEN with EdgeTX's own reader and writer (POCKET, 2.11.4 and 2.12.6, built on the PC): our file and the undo file are accepted, calibration and
+    switches the same; missing, empty, cut or refused `radio.yml` = the spare is taken, byte for byte. ONLY READ: every other version and board,
+    the colour radios (TX16S) too. NOT TRIED: a real card, the eject, Windows' calls on a removable drive.
+  * THE CHECK ON A REAL RADIO, in this order, propellers off, the drone without power; stop at the first difference:
+    1. Write down the EdgeTX version; photos of SYS → Hardware (calibration, USB-VCP) and Global Functions.
+    2. «USB Storage», the station CLOSED: copy the whole card to the PC by hand, compare it. This copy, not the station's, is the way back.
+    3. A radio nobody flies, or an SD card copied for the test, goes first; the owner's own radio last.
+    4. The station open, «Інструкції» → «Пульт»: connect as storage. Expected: «Пульт налаштовано», the drive gone from Windows by itself.
+    5. Before unplugging: the station's copy in `radio-backups` is the same as the one of point 2 (RADIO, MODELS).
+    6. Unplug, switch the radio off and on: no warning, no «calibrate»; compare with the photos: only USB-VCP and one function are new;
+       the sticks and every switch in the channel monitor. No `radio_error.yml` on the card.
+    7. «USB Serial»: all channels in «Пульт».
+    8. Storage again: nothing is written («✓», the button is there). Change the volume on the radio, storage again, press the button, off and on:
+       USB-VCP and the function as on the photos, the volume stays changed.
+    9. Storage again: nothing written, manual steps «повернуто, як було».
+    10. Only after all that, on the test card: the cable pulled during «Не відключайте кабель», the radio must start with its calibration.
+- CROSSED STICKS ARE TOLD (radio audit 2026-12-28, fault 1; `stick_axes.py`). `rc_readback` accepts the four sticks in any order, so a radio with another
+  channel order flew with every line green. Now one stick moved alone is looked for in the controller's own channels; two answers at least 3 s apart = a red
+  line «Летіти небезпечно · крен і рискання переплутані» in «Обладнання». A warning only, on the ground only: it never touches the controls. The stick seen
+  on its own axis takes it back. Betaflight / INAV: MSP_RC is always roll, pitch, yaw, throttle. ArduPilot: only the yaw (RCMAP_YAW); roll, pitch and
+  throttle need three more parameters in the agent's list (`MAV_PARAMS`, firmware). Anything else, CRSF alone, a joystick or an old script: nothing is said.
+  LIMITS: over MSP the station gets new channels only every 3.5 s, so it is found surely only when each stick is moved for about 6 s with the others
+  still (simulated: half of the time in 18 s, at most 54 s; quick flicks or a «slow» set on the radio may stay unnamed; answers over 2 s old may rarely name a wrong pair: 5 of 120 simulated runs); quick checks of 1.5 s per stick may miss it. «Nothing said» is not «checked and right».
+- A NEW RADIO, WORDS AND LOOKS (radio package, second part, #1008, 2026-12-28; only simulated; `controller_serial.py`, `controller_actions.py`,
+  `radio_setup.py`, both windows' QML). Nothing about when the controls come on, what is sent, or ARM has changed.
+  * ARM IN WORDS: never «опустіть / вгору», always «вимкніть ARM тумблером на пульті». EdgeTX: a switch up is −100 %, so a direction told
+    some pilots to arm. `test_control_off.py` looks through every text of the station.
+  * A PORT WITHOUT OUR FRAMES: the USB id is the same for a radio and an STM32 flight controller, so the words are «якщо це пульт, він
+    підключений, але ще не налаштований: …» with the settings and «Як налаштувати пульт». No guess «це польотник».
+  * FOREIGN DATA ON A PORT (radio in CLI, a flight controller): looked at again after 7 s, for 0.5 s (the first time 2 s), only while «Пульт» or «Інструкції» is open
+    (`setWatched`), otherwise after 60 s, counted from when the port was let go: a flight controller's port should rarely be opened.
+  * A GAMEPAD no longer hides the radio's own problem («лише джойстик» + what to do on the radio); it does not tick step 4 either.
+  * TWO DEVICES: while the radio is read and a window is open, the ports are listed every 5 s in one long-lived thread
+    (`PortLister`: begun by the first such window with `start_new_thread`, which does not wait; the next windows only wake it; the quit ends it); the card says which port is read and which one is not used. The other port is never opened. LIMIT: two radios that are both joysticks are not told.
+  * THE THREAD THAT READS THE STICKS (`poll()`) starts no thread and waits for none: `Thread.start()` waits until the new thread runs, a slow start
+    of 1.5 s was 1.5 s without channels (found by the review of #1008; the second PC, 2026-12-28: `Thread.start()` held
+    the screen 1.45 s and 5.24 s in the first 20 s). The joystick's reader is begun at the station's start for the same reason. Without pyserial the same lister of the open window (`PortLister`) finds the port: never `diagnosis()` (screen).
+  * AFTER A PAUSE of the radio (> 0.3 s) the port that gave our frames last is opened first, then a port that has just come, then the others: a foreign
+    device on an earlier port was held for 2 s instead. Our port is opened again once per pause without waiting for the general look (2 s), so
+    several short pauses in a row cost nothing extra. A LONGER PAUSE: our radio's port stays open (opened anew every 10 s) for
+    as long as it is plugged in and silent, and the other ports are tried one at a time BESIDE it; the first that gives our frames is the radio. Before
+    #1008 a pause over ~2.3 s cost up to 10 s more, depending on the phase. Unplugged, or sending other data = a port like any other. PRICE: another
+    program cannot open the port of a radio whose script was switched off, until the radio is plugged in again or the station closes.
+  * THE THREAD STOOD STILL (> 0.2 s): what waited in ANY port open since before is dropped (`_Line.read`), also one that gave no frame yet, one
+    tried beside a quiet radio, one just plugged in: frames 1.9-3.1 s old came as new, an ARM lowered since could show as raised for up to 0.3 s. A
+    port just opened counts too: the thread may stand after pyserial emptied it (price: about one frame after a slow opening). If our frames were
+    dropped (`_Line.ours`), the port is known as our radio's from then on: a script that pauses after them is read at once when it sends again, not
+    left alone for 10 s. Beside a quiet radio such a port is listened to for 10 s, not 2 (price, needs three ports: a third one that really sends
+    waits up to 10 s instead of 1-2). OPEN until a real radio shows it: whether one read empties all that the driver and the radio hold.
+  * SEVERAL PORTS WITHOUT OUR FRAMES: what was wrong is kept per port and one is told: the last good one, then `TOLD_FIRST` (busy, error, silent,
+    crsf, foreign), so the words do not change by turns; a port that is gone is forgotten at the next look.
+  * THE SCRIPT (`radio_setup.py`): the drives and the copying run in one long-lived thread (as `PortLister`; the quit ends it), a cable pulled after
+    the renaming = «запис не підтверджено», not «не записано»; Qt is touched by the screen's thread only. A temporary
+    file is flushed and read back, then takes the name, and is read again; a refused write is tried 5 times, 2 s apart, then waits for the radio
+    to be plugged in again. The tick stays when the radio leaves the storage mode, until the station closes, and speaks of «пульт, який ви підключали як
+    флешку»: which radio is plugged in later cannot be known. LIMIT: the reading back may come from Windows' memory, after the flush.
+- THE DEAF CRSF RECEIVER (trial 2.1.54-rc1, 2026-12-26, 10:04:38–10:26:56: no command heard, healed by itself). CAUSE, in Betaflight itself:
+  `crsfDataReceive()` (`rx/crsf.c`; read in 4.2.11, 4.3.2, 4.4.3, 4.5.1, 4.5.2, 4.5.4, 2025.12.5; fixed in its `master`) knows a new frame by the time
+  since the last one's first byte, in SIGNED 32-bit µs. Noise whose length byte is 0 or 1, then a line silent for over 35.8 min (2^31 µs): the time
+  reads as negative, every byte is dropped until 71.6 min (2^32 µs) after the noise, and the same half of every next 71.6 min while the line stays silent.
+  Restarts of the camera do not help, power off and on does. Proof: the real 4.5.4 function with a simulated clock does exactly this; the
+  minute it healed, less two periods, falls inside the 26 s in which the camera got its power; the controls were first switched on at 10:04, 13 min into the deaf
+  half; two restarts of the camera in it changed nothing. NOT proven: what made the noise (most likely the camera's pin at power-on; nothing records it).
+  REPEATED on the real drone the same evening: deaf at the first controls an hour after power-on, healed to the second as predicted. The PC's load had no part in it.
+  FIX: the boot scan's holding process writes one zero byte to the receiver input at once and then every 5 min, with or without a station (`sc_wake`,
+  `uhagent.c`; `test_crsf_receiver_awake.py`). Its price: Betaflight counts the byte as an unfinished frame and at the third in a row (controls
+  off, every 15 min) sets that UART up again, so the first control frame may be lost; right before a frame it costs one, rarely two. It reaches a camera only with a firmware that has this agent: Uhiles 2.1.54-rc2 and later. An older one: controls on within 35 min of
+  power-on, or power off and on. LIMITS: only the port the scan named (`rc=`), so not another firmware's camera; a camera that starts anew inside the deaf half
+  cannot end it. CONFIRMED on the drone with rc2 (disarmed, 2026-12-26): no controls for 40 min 40 s after power-on, heard by the first reading 20 s after they
+  were switched on, all sticks right.
 - BUSY PC (bench 2.1.52, 2026-12-25 00:00–00:05: all of Python stood up to 6.2 s, video gone up to 7 s, controls 1–3 s, four times).
   Found: `fine_timer.raise_this_thread` never worked on a real Windows (2.1.32–2.1.52: the thread's handle cut to 32 bits, error 6;
   its test used a fake kernel32). Now: that is fixed; the whole process is «above normal» without power throttling from «Почати
@@ -11,6 +101,34 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   yes), 2x15 s each, 48 busy processes: control frames, longest gap 129 / 139 ms before, 20 / 30 ms after; over 50 ms 24 / 25 times
   before, never after; video, longest gap 527 / 958 ms before, 68 / 62 ms after. The stalls of 1–8 s themselves were NOT
   reproduced (memory was not loaded): the new figures of the PC will tell the next time.
+- BUSY PC, THE STALLS OF SECONDS (fault 6 of 2.1.54-rc1, 2026-12-26). Cause: «Мережа ПК» read the PC's adapters every 5 s of a flight through
+  `psutil.net_if_stats()`. It keeps Python's lock while a Windows service answers, and that service waits for the processor behind the
+  other programs: 11 ms on a calm PC, up to 3.9 s with 36 busy processes. All of Python stands: controls, video, radio, screen. No priority
+  of the station helps, because it is not the station that waits for the processor. Now `pc_adapters.read()` asks Windows through ctypes,
+  which gives the lock back (longest hold 3–12 ms under the same load; the asking thread itself waits up to 0.23 s, so never ask on the
+  screen's thread). A test forbids psutil's network calls in the station.
+  The whole station with the virtual camera, about 17 s of full load. Before (two runs, 36 busy processes): longest gap of the control
+  loop 0.8 / 3.4 s, of the video 1.2 / 3.5 s, camera's answer up to 1.4 / 3.9 s old. After (36, then 48): control 0.08 / 0.08 s,
+  video 0.15 / 0.09 s at 30 fps, answer up to 0.45 / 0.48 s, «answering» never lost.
+  CONFIRMED on the drone (2.1.54-rc2, 36 busy processes, twice 45 s): 12–16 fps of 15, longest video gap 0.24 s, answer at most 21 ms old. Whether the
+  controller heard every command then was not measured. NOT repaired: in the same record, 12:32:45–12:33:10, the PC's free memory fell to 0.7–350 MB, Windows took
+  the station's memory away (887 → 202 MB) and Python stood while it was read back from the disk: next entry.
+  `busy_pc.py` runs only parts of the station, without «Мережа ПК», and so never showed this fault.
+- THE PC'S MEMORY RUNS OUT (rc1 above). REPAIR BY MICROSOFT'S PROMISE, NOT PROVEN on a PC really out of memory. From «Почати політ» to «Вийти» the
+  process has a HARD minimum working set (`pc_memory`, through `pc_power.setFlying`): Windows «will not» take it below. A soft one (the
+  ordinary call) promises nothing when memory is short. No administrator. It follows what the station uses + 128 MB, every 2 s, at most a
+  quarter of the PC's memory; a refusal (1450) = a smaller step, recorded:
+  the start in `pc-hold` (`memory`: `keptMb`, `error`; -1 = could not ask, -2 = no thread), every later change as an event `pc-memory`.
+  Measured on one process (Windows 11, 16 GB): the call 0.02–0.2 ms; a maximum below what the process has empties it AT ONCE (302 → 3 MB with Windows' default), so
+  the maximum is always the whole memory, also in giving back. Not taken: `VirtualLock` (every block by itself, new ones not), memory
+  priority (cannot go above the normal one everybody has).
+  WHY NOT PROVEN: `busy_pc.py --hogs 0 --trim-s 1.7` empties the station's own process, 119 → 3 MB, seven times in 12 s: control at most 22 ms, video 34 ms, the
+  same with the repair. So losing the pages costs nothing while they are still in the PC's memory; the seconds are the disk alone, and only a PC
+  really out of memory reads from it. And an emptying on purpose (`EmptyWorkingSet`, «memory cleaners») goes past a hard minimum.
+  THE TEST THAT WOULD PROVE IT, not run: a PC where nobody works, its owner's word, no drone, no station open, about a minute:
+  `python tools/virtual_camera/busy_pc.py --hogs 0.25 --eat-mb 32000 --leave-mb 100 --seconds 25 --variants priority,flight` (`--eat-mb` = twice the PC's memory).
+  `priority` = as rc2, `flight` = the repair. Proven if in `priority` `stationMb` falls and `control` / `video` `maxMs` grow, and in `flight` they do not.
+  If `priority` does not fall either, the memory was not short enough: it says nothing.
 - ONE NAME, «ФЕЙЛСЕЙВ ДРОНА» (owner 2026-12-25, bench 2.1.53). Under «Без сигналу», for every controller: «Спрацює фейлсейв
   дрона.» No action, throttle or seconds: Betaflight's «Land» is no landing, his drone climbs on it. The reading of what the
   controller does (#946: MSP 75, FS_LONG_ACTN, FS_ACTION, Q_ENABLE) is removed; the three stay in the list of parameters, its order
@@ -21,6 +139,12 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   0.5 s; the agent's start waited among a dozen side questions, and the camera's own agent, already answering, was not asked. Now
   `camera_pace.first(host)`: the start's steps go first, the others wait (15 s at most); an agent that answers makes the start
   needless (`_repair_not_needed`). NOT measured on the drone.
+- WHEN MAY THE DRONE BE TAKEN (owner's choice 2026-12-31; needs the camera agent of 2.1.54; NOT tried on the drone): the pilot's
+  station wholly silent, or on the line but no channels taken from it (radio unplugged or dead, «Вийти» in the air) = 20 s in both cases
+  (it was 10 and 30 s for some hours). Who takes it needs a radio: the agent wants channels of theirs not older than 1 s (`ch_ms`). One rule in two places: `pilot_left` in uhagent.c (`takeover_ms`)
+  and `taken_by_time` in camera_agent_wire.py (`TAKEOVER_S`, `TAKEOVER_IDLE_S`). The agent decides; the station
+  only counts for its texts. An agent before 2.1.54 says no «uh_steer» and knows its own 10 s of silence alone: the station then speaks
+  of nothing else.
 - «ТРИМАТИ» UP TO 600 s (owner 2026-12-24: «600»; the default 3 s and the saved values stay). Needs a new camera firmware. NOT
   tried on the drone.
   * Agent: `hold_of` in uhagent.c. The old field (value 11, `hold_ms=`) never carries more than 10 s, the longer time goes in value
@@ -28,8 +152,11 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     field is at 10 s and it is ≤ 600 s; a number out of range or unreadable = the shorter time. `uh_hold <ms>` in the status = the time in use.
   * An older agent holds 10 s at most: the station says so under the choice (`holdNote`), in plain text.
   * The pilot's text under the choice is the owner's, the same for every number; no warning, question or colour (his decision).
-  * The hold and the takeover: after 10 s of silence another station of the group may take the drone although the hold goes on; its
-    first full request sets the hold to ITS OWN time; until its controls are on the agent writes nothing (as before this change).
+  * The hold and the takeover: another station of the group may take the drone although the hold goes on, after 20 s without
+    the pilot's commands (see «WHEN MAY THE DRONE BE TAKEN»).
+    THE HOLD IS THE TIME OF THE PILOT WHOSE STICKS THEY ARE: the new pilot's own time comes in its claim (types 8 and 10, two
+    values) and counts from its first channels; an older station says none = 3 s at most (and not over the former pilot's) until its
+    first full request. The former pilot's kept sticks live for his own hold, neither longer nor cut by the new one's.
   * The hold and ARM: the last sticks include the ARM switch. A drone on the ground with ARM up keeps its motors on for the whole
     hold; the ARM guard of the station works only once the station is back.
   * The same agent now also passes MSP 75 (FAILSAFE_CONFIG) and FS_LONG_ACTN / FS_ACTION / Q_ENABLE: read only.
@@ -70,6 +197,71 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     only after its station is silent ≥ 90 s (10 s on the known ground for a reader).
   * U1, THE HANDOVER compares throttle with throttle (`arm_block.drone_throttle`): MSP_RC is always roll, pitch, YAW, THROTTLE;
     MAVLink RC_CHANNELS is in the radio's own order (`ControllerActions.throttleChannel`).
+    ON THE GROUND ONLY ARM COUNTS (2026-12-31, two PCs, 2.1.54-rc9; not on hardware yet): with no pilot's radio the read-back is the
+    controller's own start value (Betaflight / INAV source: 1500 on every AUX, ARM off; ArduPilot 0), which a two-position switch never
+    meets, so nobody could take the drone. KNOWN disarmed: modes are not compared, ARM on is always refused, also when the read-back
+    says ARM on (Betaflight keeps the last pilot's switches after a lost link; the station said «увімкніть ARM» there). Why not «only
+    when the pilot gives no channels»: the reader cannot see that. A «disarmed» > 1.5 s older than the channels = not known. Read-back
+    and arm state disagree on ARM = wait for an arm state 1.1 s newer (`_arm_unsettled`, INAV stops the motors up to 1 s after the switch: the pilot may be arming or disarming this moment). ARM switch
+    not named yet (`fcSwitchesKnown`, ArduPilot: up to a minute on a reader) or never (MODE_RANGES refused, PX4): every AUX not named is compared,
+    nothing read back = refused, and said so (PX4 with no receiver, a controller that sends RC_CHANNELS_RAW only, which nothing here decodes;
+    main took it blind). OPEN: decode RC_CHANNELS_RAW; Betaflight over MAVLink not checked. «Every AUX low = take it» was tried and is wrong: ARM may be on at the low end, and a radio sends unused channels as 1500.
+    MAVLink's `rcChannelsAt` was always None until 2026-12-31 (`_rc_at` now): every rule by the age of the channels was dead on ArduPilot.
+    WHO MAY TAKE THE DRONE (`arm_block.handover_why`; every row is played from raw bytes in `test_handover_table.py`). «ARM named» =
+    `fcArmNamed`, said by the reader that knows the protocol, not «the whole list came»:
+
+    | Controller, how ARM is known | Motors | What this station saw | Answer |
+    |---|---|---|---|
+    | any, ARM named | off (≤ 1.5 s older than the channels) | - | ARM (PREARM too) low: yes, modes not compared. ARM up: no |
+    | ArduPilot, all 16 RCn_OPTION read, none is ARM | off | - | yes (the stick arms it) |
+    | ArduPilot, options still coming | off | - | an AUX not named, raised here or on the drone = as the drone's, else no (none came yet: every AUX) |
+    | ArduPilot, any other RCn_OPTION on a switch | off | - | drone shows it raised: in the same place (low / middle / high); else low |
+    | Betaflight / INAV, the list has no ARM switch, or Betaflight's ARM may also follow a linked mode | off | - | every AUX but the ARM switch as the drone's |
+    | list refused, PX4 | off | channels shown | every AUX as the drone's; no channels = no |
+    | ARM named | on | ARM read up | ARM up, modes and throttle as the drone's |
+    | any, a flight mode on the ARM switch too (`modeToo`) | on or not known | ARM read up | that switch as the drone's, not only «on» |
+    | Betaflight / INAV, ARM named | on | ARM read low (failsafe's own value) | ARM up, modes as the drone's |
+    | Betaflight / INAV, the list has no sure ARM | on | - | every AUX as the drone's, throttle too |
+    | Betaflight / INAV, the list not here yet | on or not known | - | no, «зачекайте»: it comes, or is refused, within seconds (asked again every 17 s) |
+    | ArduPilot, options still coming | on or not known | an AUX not named reads up | every AUX not named as the drone's (never «switch ARM off»); the named ones as in their rows |
+    | ArduPilot, options still coming, ARM not named | on or not known | no AUX not named reads up, or all read 0 | no, «зачекайте… або після посадки», unless ArduPilot's start by the stick was seen (`rcSinceArmed`): then as the drone's |
+    | any | on or not known | «Забрати» while the agent is still active / holds («Тримати» > 10 s) | the throttle as the drone's too |
+    | ArduPilot | on, ARM read low | «disarmed» → «armed» with ARM low all the time, no gap > 2.5 s (`rcSinceArmed`) | armed by the stick: ARM low, the rest as the drone's; ARM up: no |
+    | ArduPilot | on, ARM read low or 0 | anything else: joined later, a gap, old channels, ARM was up | no to both, and never «switch ARM off» |
+    | any | not known | ARM read low | no, «Зачекайте» |
+    | any | not known, the last word was «off» 1.5-3 s ago (later: the next row) | - | ARM up: no, «Зачекайте» |
+    | any | not known | ARM read up | as with the motors on |
+    | any | any | the channels > 8 s old, or the data are another camera's drone | no with the motors on or not known |
+    | Betaflight / INAV | off | - | throttle below 1050 too (INAV `fixed_wing_auto_arm` + MOTORSTOP arms by it from `min_check` on, 1100 by default) |
+    | ArduPilot, all read, no ARM switch | on, armed by the stick | - | the modes named in the list as the drone's, for «Прийняти» the throttle too |
+    | list refused, PX4 | on | - | every AUX as the drone's, for «Прийняти» the throttle too |
+
+    THE PILOT'S OWN FRAMES (same test file, ArduPilot's bytes; the rest in `test_arm_after_restart.py`): his radio away >= 1 s and back with ARM up =
+    nothing goes until ARM is seen down when the drone is surely disarmed (`_raised_in_gap`; PREARM alone does not count), at once when armed or not
+    known; an old hold of «Заборона арму» ends with the controls (`_ban_forget`): taken again in the air, ARM goes as it is.
+    Other functions act without ARM (ICE starter, turtle arms by the throttle, parachute, a relay on the ignition) and the new radio's first frame flips them.
+    ArduPilot's «no to both» is stricter than main (it asked for ARM up): a low value may be the receiver's failsafe (ARM low = motors stop
+    in the air) or option 165's emergency stop, where ARM up STARTS motors. Betaflight's linked ARM is an empty slot of MSP_MODE_RANGES with
+    id 0, the same bytes as an unused slot; `msp_arm_named` takes one standing before a used slot for a link.
+    OPEN: PX4 WITHOUT A RECEIVER ON THE GROUND CANNOT BE HANDED OVER (it shows neither switches nor channels; main took it blind);
+    Betaflight / INAV with no sure ARM switch and 1500 read back on every AUX: a two-position switch cannot meet it, a dead end without the
+    pilot's radio; an ArduPilot function on a channel the new radio has no switch for (it sends 1500), or read back in the middle: refused, as on main; INAV with
+    `min_check` under 1050 or REVERSIBLE_MOTORS (low = the middle) may still arm by the throttle; «Опустіть газ» before the station has learned the
+    stick order of a TAER radio (a few full throttle strokes teach it), and always with a reversed throttle output, a dead end;
+    ArduPilot in the air while its options still come: a low ARM not named yet, read low, beside another raised AUX not named is taken when all of them
+    match (refusing would lock an ArduPilot too old for RCn_OPTION even when an unused AUX is all that reads up); that ArduPilot with every AUX read low is taken only after landing, told so; an engine switch set by ICE_START_CHAN (older ArduPlane) or a plain pass-through output (SERVOn_FUNCTION)
+    is not read, as on main; turtle as one of FLTMODEn (not read, the mode switch is not compared on the ground; its motors need the throttle raised); a function
+    whose LOW acts (gripper release) still fires at the handover; a link in the very last slot (CLI) beside an ARM switch looks unused (MSP_MODE_RANGES_EXTRA, 238, is not read); an
+    ArduPilot without a receiver sends chancount 0 = `[]`, with the motors on it can be neither accepted nor taken (as on main); an ArduPilot that never answers
+    all RCn_OPTION and shows no channels is told «Зачекайте» for ever; a reversed ArduPilot ARM switch (RCn_REVERSED + RC_OPTIONS
+    ALLOW_SWITCH_REV) is not known; a stick-armed ArduPilot cannot be taken in the air by a station that joined in flight;
+    `_arm_guard` and `ArmHold.apply` use the raw `armed is False`, the handover the fresh one: no fault while the state is shown (ARM up with a stale
+    «disarmed» is refused before, a hold starts only by `_still_disarmed`); once it was gone the old word still held the drone just taken: `_claim_now` forgets it. NOT PLAYED in the virtual camera: named switches
+    and a pilot with no radio (its controller answers no RCn_OPTION), unit tests only. Motors ON or not known: the hint never says «switch ARM off»,
+    whatever the read-back shows (failsafe may show ARM low). TAKE-OVER: the pilot silent, nobody asked a Betaflight / INAV, its state was gone (3 s arm, 8 s channels) before
+    the 10 s: «Забрати» was always refused. Now a reader asks itself after 3.5 s (`_may_ask`), the agent takes its read-only questions after
+    TAKEOVER_MS / 6 (`pilot_quiet`; also from beside an idle pilot that still asks, so nothing goes stale before the 20 s): needs the new agent on the camera, an older one drops them. In the air nothing else
+    changed but the words: up to 3 switches at once with both values.
   * F3, «ЗАБОРОНА АРМУ» starts no hold after a frame that may have armed the drone until a «disarmed» ≥ 2 s newer
     (`_still_disarmed`, telemetry `armedAt`; `test_arm_hold_start.py`).
   * F4 + F5 + F9 + F11, «MAY THIS CAMERA BE TOUCHED?» = `camera_touch.CameraTouch` (own arm state, the group's flights, the notes
@@ -87,21 +279,34 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   * F12, radio frames that waited in the USB buffer during a stall > 0.2 s are dropped. F14, Alt+F4 at home with an armed drone asks.
   LEFT: a group of this PC that is not the active one is removed without knowing who flies in it; «Видалити акаунт назавжди»
   does not ask who flies; a reboot the pilot confirmed in flight goes on as before.
+- CONTROLS AUDIT 2026-12-31, repairs S1, S2, S3, M1 (tests only, no hardware): rows of the table «WHO MAY TAKE THE DRONE» and the paragraph under it.
+  KNOWN LIMITS: an ARM switch never named (PX4, MODE_RANGES refused, ArduPilot in its first minute) is not held after a radio gap: an unknown
+  switch held could keep a flying drone in its failsafe. An unnamed AUX the drone reads as 0 while others have values is let through. An ArduPilot
+  too old for RCn_OPTION never completes its list: with an AUX read up the pilot sets the AUX as the drone's; a radio that cannot drive that channel, or every AUX read low without its start
+  seen: only after landing. ARM up and refused for > 4 s, then armed without the switch moved, its data and the radio both gone in that very moment: held
+  until the controller says «armed» (`_still_disarmed`).
+  «Заборона арму» (`ArmHold.apply`) still counts PREARM as ARM: the ban over, ARM down and PREARM left up = the hold stays until
+  PREARM is lowered (ground only, older than these repairs); the hint names PREARM then (`only_prearm`), nothing arms by itself.
+  A Betaflight that names PREARM but no ARM range of its own (ARM linked to another mode): «Заборона арму» holds PREARM low, without which
+  nothing arms (`arm_block.may_arm`). It starts only on the sure ground, so with PREARM already up it does not start (ARM may have come
+  at any moment since, and the same switch may carry a mode of a flying drone); during a ban
+  «Обладнання» and the flight bar then say what is held and «Не вмикайте ARM» instead of «станція тримає ARM» (`arm_block.hold_note`; also
+  when no ARM switch is known at all).
 - BENCH 2.1.47 FIXES, CONTROLS (2026-12-22, for 2.1.48; station only; NOT verified on a real drone; tests
   `test_arm_after_restart.py`, `test_camera_agent_boot.py` (end), `test_agent_take.py` (real agent + serial line)):
   * ARM RAISED WHILE THE CAMERA RESTARTS (bug 2, safety). `camera_agent._arm_guard`, one look for every way the controls come
     back (signed request, the station's own agent, SSH repair, after a hang, the new pilot after a handover, a station opened
     again). The station remembers the controller's last word on ARM (`_arm_word`) and since when frames with ARM up went out:
-    (a) known disarmed before, ARM up now → no frame goes, red «опустіть тумблер ARM» at once (also while the camera is still
+    (a) known disarmed before, ARM up now → no frame goes, red «вимкніть ARM на пульті» at once (also while the camera is still
         away, before any controller data), the switch down → the controls go on by themselves. No time limit;
     (b) known armed → the first frame goes at once with ARM;
     (c) not known (controller data gone > 5 s before the restart, station just started, ARM raised in the last seconds before
         the camera went silent) → at once with ARM, nothing said. Why: a held frame leaves a flying drone in its failsafe
-        and «опустіть ARM» would make the pilot stop the motors in the air; on the ground the pilot raised the switch
+        and «вимкніть ARM» would make the pilot stop the motors in the air; on the ground the pilot raised the switch
         himself and the controller's own protection is still there.
     The controller says «armed» → any hold ends at that moment. ARM raised while the camera is silent ≥ `ARM_QUIET_S` (1 s) is
     held from the first frame on, also when only the link was gone. The journal says which case it was («агент: керування
-    повертається, тумблер ARM угорі: …»).
+    повертається, ARM на пульті увімкнено: …»).
     LIMITS: ARM raised in the first second of the silence counts as (c) (the frame may have been taken); a controller that
     does not name its ARM switch (PX4, CRSF telemetry only) cannot be held.
     That evening ARM was most probably held low by «Заборона арму» (`ArmHold`: the picture was gone before the arm state
@@ -158,7 +363,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   `test_control_notice.py`, `test_flight_verdict.py`):
   * CONTROLS OFF ARE NEVER GREEN: `camera_agent.controlOff` {key, level, text, brief, todo} = the radio is fine, but the
     drone does not listen to it and the pilot can change that. ARM switch up before «▶» = red in the message line,
-    «Обладнання» («Летіти не можна · опустіть тумблер ARM») and the flight bar until the switch is lowered; then the
+    «Обладнання» («Летіти не можна · вимкніть ARM на пульті») and the flight bar until the switch is lowered; then the
     controls come by themselves. The guard is stricter, not weaker: the last known switch map of the camera is kept, and the
     first frame waits for the map (≤ `ARM_MAP_WAIT_S`, MSP/MAVLink only) or for the ARM state (≤ `ARM_LOOK_S`); a drone
     known armed gets its controls at once.

@@ -117,3 +117,25 @@ def test_the_dialog_says_beforehand_when_the_cloud_keeps_the_camera_another_acco
     box["s"] = OTHER
     assert release.note_for("c1") == TEXT["before"].format(who="")
     assert release.note_for("nope") == "", "the cloud does not know it: nothing is promised"
+
+
+def test_the_release_says_which_pc_of_the_account_asks():
+    """While another PC of the account is taken out of the group the cloud frees a camera only for a PC that proves
+    itself (or right after the password): the station names itself, as in every call about its group."""
+    from camera_release import ReleaseClient
+
+    sent = []
+
+    def http(method, url, body=None, token="", headers=None):
+        sent.append(headers)
+        return 200, {"ok": True}
+
+    client = ReleaseClient("https://meet.example")
+    client._http = http
+    session = type("S", (), {"token": "a" * 32 + "." + "b" * 64})()
+    client.release(session, ["c" * 64])
+    client.station = lambda: "0123456789." + "s" * 24
+    client.release(session, ["c" * 64])
+    client.station = lambda: "not a station"
+    client.release(session, ["c" * 64])
+    assert sent == [None, {"X-Uh-Station": "0123456789." + "s" * 24}, None]

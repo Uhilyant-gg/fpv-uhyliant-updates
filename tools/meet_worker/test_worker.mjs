@@ -3,6 +3,11 @@
 import assert from "node:assert/strict";
 import { loadWorker, namespace } from "./load_worker.mjs";
 
+// The clock stands still: the reads are counted per minute of the clock, and a run that crossed one counted them in two
+// halves, neither over the limit (main, 2026-12-25 21:48:00).
+const clock = Date.now();
+Date.now = () => clock;
+
 const mod = await loadWorker();
 const WHERE = namespace(mod.Where);
 let turnCalls = 0;

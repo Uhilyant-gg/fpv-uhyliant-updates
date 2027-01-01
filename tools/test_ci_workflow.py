@@ -31,7 +31,8 @@ def test_the_one_status_is_verify_and_it_waits_for_every_job():
     assert "verify" in found, "branch protection and the release gate read the status «verify»"
     needs = re.search(r"needs: \[([^\]]+)\]", found["verify"]).group(1)
     assert {n.strip() for n in needs.split(",")} == set(found) - {"verify"}
-    assert "if: ${{ always() }}" in found["verify"], "a failed job must make «verify» red, not skipped"
+    # A skipped required check counts as passed: only a draft's run (its name is never «verify») may be skipped.
+    assert "    if: ${{ always() && !(cancelled() && github.event.pull_request.draft) }}\n" in found["verify"]
 
 
 def test_the_light_job_runs_only_on_the_short_path_and_the_rest_only_off_it():
@@ -130,9 +131,16 @@ def test_the_e2e_parts_run_every_step_exactly_once():
     assert 'VCAM_PART: "${{ matrix.part }}"' in block and "fail-fast: false" in block
     # The job's other checks: each in one part, none in a part that does not exist.
     only = [re.search(r"if: \$\{\{ matrix\.part == '([^']+)' \}\}", s) for s in steps(block)]
-    assert [m.group(1) in parts for m in only if m] == [True, True]
-    for check in ("test_virtual_camera.py", "test_day/collect.py"):
+    assert [m.group(1) in parts for m in only if m] == [True, True, True]
+    for check in ("test_virtual_camera.py", "test_day/collect.py", "test_trial_camera.py"):
         assert sum(check in s for s in steps(block)) == 1, check
+
+
+def same_plan_in_every_shard(block):
+    own = re.findall(r"UH_SHARD_OWN_S:(.*)", block)
+    assert len(own) == 1 and re.fullmatch(
+        r" '\d+,\d+,\d+'", own[0]
+    ), "plain numbers, the same in every shard, or files are lost"
 
 
 def test_the_long_suites_are_sharded_and_say_their_reruns():
@@ -140,6 +148,7 @@ def test_the_long_suites_are_sharded_and_say_their_reruns():
     for name in ("linux-tests", "windows-full-suite"):
         block = found[name]
         assert "shard: [1, 2, 3]" in block and "-p ci_pytest" in block and "rerun_summary.py" in block, name
+        same_plan_in_every_shard(block)
     assert "pull_request" in found["windows-full-suite"], "not on PRs, as before"
     assert "--reruns" not in VERIFY and "--reruns" not in OTA, "a retry only for tests marked flaky, never for all"
 
@@ -148,6 +157,7 @@ def test_the_release_waits_for_e13_and_shards_its_own_tests():
     found = jobs(OTA)
     assert "tools/release_gate.py gate" in found["verified-source"]
     assert "shard: [1, 2, 3]" in found["source-checks"] and "-p ci_pytest" in found["source-checks"]
+    same_plan_in_every_shard(found["source-checks"])
     assert "needs: [verified-source, source-checks, windows, deploy-cloud]" in found["sign-publish"]
 
 
@@ -168,7 +178,7 @@ def test_a_skipped_network_bench_fails_the_job():
     found = jobs(VERIFY)
     for job, files in (
         ("virtual-camera-net", ("test_hub_probe.py", "test_relay_nat.py", "test_net_move.py", "test_net_priority.py")),
-        ("virtual-camera-e2e", ("test_e2e.py",)),
+        ("virtual-camera-e2e", ("test_e2e.py", "test_trial_camera.py")),
     ):
         lines = found[job].splitlines()
         for name in files:
@@ -335,3 +345,20 @@ def test_green_main_lets_the_waiting_ones_go():
     package = re.search(r"^name: (.+)$", FIRST_RUN, flags=re.M).group(1)
     assert f"workflows: [{name}, {package}]" in RECOVERED and "branches: [main]" in RECOVERED
     assert "pr_gate.py rerun-waiting" in RECOVERED and "actions: write" in RECOVERED
+
+
+def test_the_release_looks_at_every_key_before_the_build_and_never_shows_the_signing_one():
+    token = jobs(OTA)["cloud-token"]
+    step = next(s for s in steps(token) if "FPV_RELEASE_PRIVATE_KEY" in s)
+    assert "if: ${{ inputs.publish }}" in step and "exit 1" in step and "::error" in step
+    assert "${{ secrets.FPV_RELEASE_PRIVATE_KEY != '' }}" in step
+    assert "secrets.FPV_RELEASE_PRIVATE_KEY }}" not in token, "only whether it is there, not the key"
+    assert "secrets.RELEASES_REPO_TOKEN" in step
+
+
+def test_the_new_cloud_answers_before_the_stations_are_published():
+    found = [s for s in steps(jobs(OTA)["deploy-cloud"])]
+    deploy = next(i for i, s in enumerate(found) if "wrangler@4 deploy" in s)
+    asks = next(i for i, s in enumerate(found) if "/v1/look/" in s)
+    assert asks > deploy and "vars.MEET_URL" in found[asks] and '"401"' in found[asks] and "exit 1" in found[asks]
+    assert "continue-on-error" not in found[asks]

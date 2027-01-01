@@ -30,6 +30,8 @@ import struct
 import threading
 import time
 
+import thread_start
+
 TS_MASK = 0xFFFFFFFF
 HZ = 90_000
 MAX_WAIT_S = 0.060  # the most camera 2 waits for the main video (owner 2026-12-17: «≤60 ms»)
@@ -85,7 +87,7 @@ class Sidecar:
             self.offset_s = None
         if host and self._thread is None:
             self._thread = threading.Thread(target=self._run, name="video-sidecar", daemon=True)
-            self._thread.start()
+            thread_start.start(self._thread)
 
     def capture_us(self, rtp_ts: int):
         with self._lock:

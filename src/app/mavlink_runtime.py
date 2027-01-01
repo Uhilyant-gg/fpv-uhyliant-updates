@@ -12,6 +12,7 @@ import job_faults
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 import fc_failsafe  # noqa: E402
+from armed_changes import ArmedChanges, SinceArmed  # noqa: E402
 from fc_switches import (  # noqa: E402
     ardupilot_rudder,
     ardupilot_switches,
@@ -125,12 +126,16 @@ RESTART_FIRST_MS = 2000
 RESTART_MAX_MS = 30000
 
 
+RC_STALE_S = 8.0  # as msp_runtime gives its channels
+
+
 class MavlinkWorker(QThread):
     telemetry = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, endpoint, baud, target_system=0, target_component=0):
+    def __init__(self, endpoint, baud, target_system=0, target_component=0, armed_changes=None):
         super().__init__()
+        self._armed_changes = armed_changes or ArmedChanges()
         self.endpoint = endpoint
         self.baud = baud
         self.target_system = target_system
@@ -140,6 +145,8 @@ class MavlinkWorker(QThread):
         self._data = {}
         self._seen = {}
         self._field_seen = {}
+        self._since_armed = SinceArmed()  # where the channels stood since the motors were off
+        self._rc_at = None  # when RC_CHANNELS last came: not in GROUP_FIELDS, the channels never go stale by themselves
         self._home = None
         self._position = None
         self._last_heartbeat = 0.0
@@ -161,7 +168,19 @@ class MavlinkWorker(QThread):
         self._vehicle = None
         self._vehicle_since = 0.0
         self._switch_params = {}
-        for field in ("fcSwitches", "fcSwitchesKnown", "armingRudder", "rudderArm", *BATTERY_PARAMS.values()):
+        self._rc_at = None
+        self._since_armed = SinceArmed()
+        self._field_seen.pop("armed", None)  # the last drone's «disarmed» says nothing of this one
+        for field in (
+            "armed",
+            "fcSwitches",
+            "fcSwitchesKnown",
+            "armingRudder",
+            "rudderArm",
+            "fcYawChannel",
+            "rcChannels",
+            *BATTERY_PARAMS.values(),
+        ):
             self._data.pop(field, None)
 
     def stop(self):
@@ -224,9 +243,18 @@ class MavlinkWorker(QThread):
                 freshness[field] = field_fresh if field_seen is not None else None
                 if not field_fresh:
                     out[field] = None
+        if out.get("fcSwitchesKnown") is None and self._data.get("autopilotType") == "ARDUPILOTMEGA":
+            out["fcSwitchesKnown"] = False  # it names them, none has come yet (a PX4 never does: not known)
         out["fcFailsafe"] = fc_failsafe.mavlink_failsafe(self._data.get("autopilotType"), self._switch_params)
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")
+        out["rcChannelsAt"] = self._rc_at
+        if self._rc_at is not None and now - self._rc_at > RC_STALE_S:
+            out["rcChannels"] = None  # the link died: where the drone's switches were then says nothing now
+        out["rcSinceArmed"] = self._since_armed.get(now)
+        if self._data.get("autopilotType") == "ARDUPILOTMEGA":
+            # Each channel says its own function: all read = every ARM switch is in the list, also when there is none.
+            out["fcArmNamed"] = out.get("fcSwitchesKnown") is True
         out["connected"] = connected
         out["heartbeat"] = connected
         out["ages"] = ages
@@ -295,6 +323,8 @@ class MavlinkWorker(QThread):
             self._last_heartbeat = time.monotonic()
             armed = bool(msg.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED)
             self._ground.note_armed(armed)
+            self._armed_changes.note(armed, self._last_heartbeat)
+            self._since_armed.note_armed(armed, self._last_heartbeat)
             try:
                 mode = mavutil.mode_string_v10(msg)
             except Exception:
@@ -339,6 +369,8 @@ class MavlinkWorker(QThread):
                 )
                 if name == "ARMING_RUDDER":
                     self._emit(armingRudder=int(value))
+                if name == "RCMAP_YAW":
+                    self._emit(fcYawChannel=int(value) - 1 if 1 <= value <= 16 else None)
                 self._emit(rudderArm=ardupilot_rudder(self._switch_params))
             if name in fc_failsafe.PARAMS and value is not None and math.isfinite(value):
                 self._switch_params[name] = int(value)
@@ -448,14 +480,16 @@ class MavlinkWorker(QThread):
         elif kind == "RC_CHANNELS":
             rssi = int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None
             other = rssi is None and self._data.get("rssiSource") == "RADIO_STATUS"  # the telemetry radio's one stays
+            self._rc_at = time.monotonic()
+            # What the autopilot takes as its channels (an override included): the station checks control over IP.
+            channels = [
+                int(getattr(msg, f"chan{i}_raw", 0)) for i in range(1, min(int(getattr(msg, "chancount", 0)), 18) + 1)
+            ]
+            self._since_armed.note_channels(channels, self._rc_at)
             self._emit(
                 "radio",
                 **({} if other else {"rssi": rssi, "rssiSource": "RC_CHANNELS"}),
-                # What the autopilot takes as its channels (an override included): the station checks control over IP.
-                rcChannels=[
-                    int(getattr(msg, f"chan{i}_raw", 0))
-                    for i in range(1, min(int(getattr(msg, "chancount", 0)), 18) + 1)
-                ],
+                rcChannels=channels,
             )
         elif kind == "HOME_POSITION":
             lat, lon = msg.latitude / 1e7, msg.longitude / 1e7
@@ -512,6 +546,7 @@ class MavlinkRuntime(QObject):
         self._enabled = str(settings.value("mavlink/enabled", "true")).lower() not in ("0", "false")
         self._target_system = int(settings.value("mavlink/system", 0))
         self._target_component = int(settings.value("mavlink/component", 0))
+        self.armed_changes = ArmedChanges()  # for the flight journal: every ARM, whatever reader heard it
         self._worker = None
         self._stopping = set()  # workers told to stop, kept until they finished
         self._error = ""
@@ -608,7 +643,9 @@ class MavlinkRuntime(QObject):
         generation = self._generation
         self._error = ""
         self._restart_timer.stop()
-        worker = MavlinkWorker(self._endpoint, self._baud, self._target_system, self._target_component)
+        worker = MavlinkWorker(
+            self._endpoint, self._baud, self._target_system, self._target_component, self.armed_changes
+        )
         self._worker = worker
         worker.telemetry.connect(lambda values, g=generation: self._on_telemetry(g, values))
         worker.failed.connect(lambda error, g=generation: self._on_error(g, error))
@@ -618,6 +655,8 @@ class MavlinkRuntime(QObject):
 
     def start_polling(self, same_controller=True):
         """A stream starts through the camera (fc_link)."""
+        if not same_controller:
+            self.armed_changes.forget()
         if self._worker is not None and not same_controller:
             self._worker.forget_controller()
 
@@ -684,3 +723,8 @@ class MavlinkRuntime(QObject):
         # The station quits: its event loop is over (no finished signal comes), so the threads are waited here, bounded.
         for worker in list(self._stopping):
             worker.wait(1500)
+
+    def stopped(self):
+        """False while a reader still runs after the bounded wait above (its port is still opening, a slow PC): Python
+        must not destroy its running QThread (as with updater.stopped)."""
+        return not any(w is not None and w.isRunning() for w in (self._worker, *self._stopping))

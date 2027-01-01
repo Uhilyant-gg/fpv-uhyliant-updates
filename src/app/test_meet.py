@@ -697,6 +697,8 @@ def test_without_a_kept_token_the_hub_stays_on_the_older_id(tmp_path):
     """A token for this run only would give the cameras an id that is dead at the next start."""
 
     class NoVault:
+        available = False
+
         def get(self, k):
             raise OSError("no Credential Manager")
 
@@ -801,3 +803,63 @@ def test_a_members_camera_is_told_the_group_hubs_secret_id(tmp_path):
     assert f"meet_hub={meet.id_for(HUB)}" in wh.camera_config("10.47.1.0", HUB, ["198.51.100.7:51847"], URL, "")
     with pytest.raises(ValueError):
         wh.camera_config("10.47.1.0", HUB, ["198.51.100.7:51847"], URL, "not-an-id")
+
+
+def test_a_record_names_the_inside_port_only_when_the_router_gave_another():
+    assert meet.hub_record(51847, lan=["192.168.1.10"], inside=51847) == {
+        "v": 1,
+        "port": 51847,
+        "lan": ["192.168.1.10"],
+    }
+    assert meet.hub_record(51849, inside=51847) == {"v": 1, "port": 51849, "in": 51847}
+    assert "in" not in meet.hub_record(51849)
+
+
+class Unread:
+    """A key store that holds the token but cannot be read for the first ``fails`` times."""
+
+    available = True
+
+    def __init__(self, items, fails):
+        self.items, self.fails, self.puts = dict(items), fails, 0
+
+    def get(self, k):
+        if self.fails > 0:
+            self.fails -= 1
+            raise OSError("the key store did not answer")
+        return self.items.get(k)
+
+    def put(self, k, v):
+        self.puts += 1
+        self.items[k] = bytes(v)
+
+
+def test_a_token_that_could_not_be_read_is_never_answered_with_a_new_one():
+    """Audit 2026-12-31: one failed read made a new token over the kept one, and with it another id of this station: its
+    group in the cloud did not know the server any more, for good."""
+    kept = b"k" * 48
+    vault = Unread({meet.TOKEN_KEY: kept}, fails=2)
+    token = meet.HubToken(vault)
+    assert token.get() == "" and token.get() == "" and not token.kept
+    assert token.get() == kept.decode() and token.kept
+    assert vault.puts == 0 and vault.items[meet.TOKEN_KEY] == kept
+    fresh = Unread({}, fails=1)
+    token = meet.HubToken(fresh)
+    assert token.get() == "" and not fresh.items
+    made = token.get()
+    assert made and fresh.items[meet.TOKEN_KEY] == made.encode(), "surely none: made once and kept"
+
+
+def test_while_the_token_cannot_be_read_the_hub_publishes_nothing_and_tells_no_camera(tmp_path):
+    server, vault = FakeMeet(), Unread({meet.TOKEN_KEY: b"k" * 48}, fails=10**6)
+    h, _ = make_hub(tmp_path, server, alive=lambda ip: True, vault=vault)
+    h.meetTick()
+    assert h.meet_id() == "" and not server.records, "not under the older public id either"
+    assert h.direct_box() == "" and h.signature() == "" and not h.settled()
+    assert h.camera_config("cam-1", key(7)) == ""
+    assert h.info()["meetHub"] == "" and h.info()["hubKey"] == HUB
+    vault.fails = 0
+    h.meetTick()
+    right = meet.hub_id_for(HUB, "k" * 48)
+    assert h.meet_id() == right and right in server.records and h.settled() and h.signature()
+    assert f"meet_hub={right}" in h.camera_config("cam-1", key(7))

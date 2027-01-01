@@ -1,0 +1,358 @@
+"""The journal of a flight on a disk that fails (audit of the recording 2026-12-31, findings 2-4 and 14)."""
+
+import json
+import threading
+import time
+
+import pytest
+
+import control_notice
+import flight_files as ff
+import flight_log as fl
+from test_flight_log import KEPT, make, settle, wait_for
+
+SECONDS, EVENTS = ff.NAMES
+
+
+@pytest.fixture(autouse=True)
+def _settled(monkeypatch):
+    monkeypatch.setattr(ff.FlightFiles.__init__, "__defaults__", (None, 0.02))
+    yield
+    settle()
+
+
+def rows(folder, name=SECONDS):
+    return [json.loads(line)["t"] for line in (folder / name).read_text(encoding="utf-8").splitlines()]
+
+
+def has(folder, count):
+    return (folder / SECONDS).exists() and len(rows(folder)) >= count
+
+
+def line(n):
+    return json.dumps({"t": n}) + "\n"
+
+
+class Disk:
+    """Refuses the writes into the folders named in ``bad``, after half a line, as a full disk does; one in ``still`` does
+    not answer until ``hold`` is set."""
+
+    def __init__(self, monkeypatch):
+        self.bad, self.still, self.hold, self.error = set(), set(), threading.Event(), OSError(28, "No space left")
+        append, put = ff._Place._append, ff._Place._put
+
+        def answer(place):
+            if place.folder in self.still:
+                self.hold.wait(20)
+
+        def slow_append(place, name, lines):
+            answer(place)
+            if place.folder in self.bad:
+                file = place._files.get(name)
+                if file is not None and len(lines) > place._written[name]:
+                    file.write(b'{"t":')
+                raise self.error
+            append(place, name, lines)
+
+        def slow_put(place, name, text):
+            answer(place)
+            if place.folder in self.bad:
+                raise self.error
+            put(place, name, text)
+
+        monkeypatch.setattr(ff._Place, "_append", slow_append)
+        monkeypatch.setattr(ff._Place, "_put", slow_put)
+
+
+def test_a_disk_that_fails_for_a_moment_loses_nothing(tmp_path, monkeypatch):
+    disk, home = Disk(monkeypatch), tmp_path / "home"
+    files = ff.FlightFiles(home, {"camera": "K"})
+    files.add(SECONDS, line(1))
+    assert wait_for(lambda: rows(home) == [1])
+    disk.bad.add(home)
+    files.add(SECONDS, line(2))
+    files.add(EVENTS, line(2))
+    assert wait_for(lambda: files.stuck)
+    disk.bad.clear()
+    assert wait_for(lambda: not files.error)
+    files.add(SECONDS, line(3))
+    assert files.finish(lambda folder: {"summary.json": "{}"}) == home
+    assert rows(home) == [1, 2, 3] and rows(home, EVENTS) == [2], "each line once, no half of one"
+    assert (home / "summary.json").read_text() == "{}"
+
+
+def test_a_lost_disk_sends_the_whole_flight_to_the_spare_folder(tmp_path, monkeypatch):
+    disk, home, spare = Disk(monkeypatch), tmp_path / "home", tmp_path / "spare" / "f"
+    files = ff.FlightFiles(home, {"camera": "K"}, spare)
+    files.add(SECONDS, line(1))
+    assert wait_for(lambda: rows(home) == [1])
+    disk.bad.add(home)
+    files.add(SECONDS, line(2))
+    assert wait_for(lambda: files.moved and has(spare, 2))
+    assert rows(spare) == [1, 2] and json.loads((spare / ff.HEADER).read_text()) == {"camera": "K"}
+    assert files.finish(lambda folder: {"summary.json": "{}"}) == spare
+
+
+def test_a_disk_that_came_back_has_the_whole_flight_at_its_end(tmp_path, monkeypatch):
+    disk, home, spare = Disk(monkeypatch), tmp_path / "home", tmp_path / "spare"
+    disk.bad.add(home)
+    files = ff.FlightFiles(home, {}, spare)
+    files.add(SECONDS, line(1))
+    assert wait_for(lambda: files.moved)
+    disk.bad.clear()
+    files.add(SECONDS, line(2))
+    assert files.finish(lambda folder: {}) == home and rows(home) == [1, 2]
+    assert not spare.exists() and not files.moved
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    monkeypatch.setattr(ff, "STALL_S", 0.15)
+    monkeypatch.setattr(ff, "END_STALL_S", 0.1)
+
+
+def test_a_disk_that_stands_still_holds_neither_the_screen_nor_the_end(tmp_path, monkeypatch, quick):
+    disk, home = Disk(monkeypatch), tmp_path / "home"
+    files = ff.FlightFiles(home, {})
+    disk.still.add(home)
+    began = time.monotonic()
+    for n in range(100):
+        files.add(SECONDS, line(n))
+    assert time.monotonic() - began < 1
+    assert wait_for(lambda: files.stuck), "no error came, and the pilot is told all the same"
+    assert files.finish(lambda folder: {"summary.json": "{}"}, timeout=0.2) is None
+    assert time.monotonic() - began < 3
+    disk.hold.set()
+    assert wait_for(lambda: (home / "summary.json").exists()) and rows(home) == list(range(100)), "it answers later"
+
+
+def test_a_disk_that_stands_still_in_flight_sends_the_flight_to_the_spare_folder(tmp_path, monkeypatch, quick):
+    disk, home, spare = Disk(monkeypatch), tmp_path / "home", tmp_path / "spare"
+    files = ff.FlightFiles(home, {}, spare)
+    disk.still.add(home)
+    files.add(SECONDS, line(1))
+    time.sleep(0.3)
+    files.add(SECONDS, line(2))
+    assert files.moved and wait_for(lambda: (spare / SECONDS).exists() and rows(spare) == [1, 2])
+    began = time.monotonic()
+    assert files.finish(lambda folder: {"summary.json": "{}"}) == spare, "its own disk still does not answer"
+    assert time.monotonic() - began < 2 and (spare / "summary.json").exists() and files.moved
+    disk.hold.set()
+
+
+def test_a_disk_that_stands_still_only_at_the_end_leaves_the_flight_in_the_spare_folder(tmp_path, monkeypatch, quick):
+    disk, home, spare = Disk(monkeypatch), tmp_path / "home", tmp_path / "spare"
+    files = ff.FlightFiles(home, {}, spare)
+    disk.still.add(home)
+    files.add(SECONDS, line(1))
+    assert files.finish(lambda folder: {"summary.json": "{}"}) == spare
+    assert rows(spare) == [1] and (spare / "summary.json").exists()
+    disk.hold.set()
+
+
+def test_a_flight_that_moves_at_the_very_moment_it_ends_is_whole_in_the_spare_folder(tmp_path, monkeypatch):
+    disk, home, spare = Disk(monkeypatch), tmp_path / "home", tmp_path / "spare"
+    files = ff.FlightFiles(home, {}, spare)
+
+    def after_the_end_began():
+        if files._home.failures >= ff.SPARE_AFTER:
+            files._home._hurry.wait(10)
+            time.sleep(0.1)
+            files._look()
+
+    look = type(files)._look
+    files._look = lambda: look(files) if threading.current_thread() is files._home._thread else None
+    files._home._failed = after_the_end_began
+    disk.bad.add(home)
+    files.add(SECONDS, line(1))
+    assert wait_for(lambda: files._home.failures >= ff.SPARE_AFTER)
+    began = time.monotonic()
+    assert files.finish(lambda folder: {"summary.json": "{}"}) == spare
+    assert time.monotonic() - began < 2 and rows(spare) == [1] and (spare / "summary.json").exists()
+
+
+def test_a_reader_that_holds_a_file_for_a_moment_does_not_send_the_flight_away(tmp_path, monkeypatch):
+    home, spare = tmp_path / "home", tmp_path / "spare"
+    files, replace, refused = ff.FlightFiles(home, {}, spare), ff.os.replace, []
+
+    def once(source, target):
+        if not refused:
+            refused.append(target)
+            raise PermissionError(13, "used by another process")
+        replace(source, target)
+
+    monkeypatch.setattr(ff.os, "replace", once)
+    assert files.finish(lambda folder: {"summary.json": "{}"}) == home and refused
+    assert (home / "summary.json").exists() and not spare.exists()
+
+
+def test_a_disk_that_came_back_without_its_last_lines_gets_the_whole_flight(tmp_path, monkeypatch):
+    disk, home, spare = Disk(monkeypatch), tmp_path / "home", tmp_path / "spare"
+    files = ff.FlightFiles(home, {}, spare)
+    for n in range(5):
+        files.add(SECONDS, line(n))
+    assert wait_for(lambda: rows(home) == [0, 1, 2, 3, 4])
+    disk.bad.add(home)
+    files.add(SECONDS, line(5))
+    assert wait_for(lambda: files.moved)
+    (home / SECONDS).write_bytes((home / SECONDS).read_bytes()[:12])
+    disk.bad.clear()
+    assert files.finish(lambda folder: {}) == home and rows(home) == [0, 1, 2, 3, 4, 5]
+
+
+def test_a_file_that_lost_its_end_is_written_again_in_flight_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(ff, "SPARE_AFTER", 1000)
+    disk, home = Disk(monkeypatch), tmp_path / "home"
+    files = ff.FlightFiles(home, {})
+    files.add(SECONDS, line(1))
+    files.add(SECONDS, line(2))
+    assert wait_for(lambda: rows(home) == [1, 2])
+    disk.bad.add(home)
+    files.add(SECONDS, line(3))
+    assert wait_for(lambda: files.stuck)
+    (home / SECONDS).write_bytes(b'{"t"')
+    disk.bad.clear()
+    assert wait_for(lambda: not files.error)
+    assert rows(home) == [1, 2, 3]
+
+
+def test_no_memory_for_a_moment_does_not_end_the_journal(tmp_path, monkeypatch):
+    disk, home = Disk(monkeypatch), tmp_path / "home"
+    disk.error = MemoryError()
+    files = ff.FlightFiles(home, {})
+    disk.bad.add(home)
+    files.add(SECONDS, line(1))
+    assert wait_for(lambda: files.stuck)
+    disk.bad.clear()
+    files.add(SECONDS, line(2))
+    assert files.finish(lambda folder: {}) == home and rows(home) == [1, 2]
+
+
+def test_a_spare_file_held_by_another_program_does_not_lose_a_saved_flight(tmp_path, monkeypatch):
+    disk, home, spare = Disk(monkeypatch), tmp_path / "home", tmp_path / "spare"
+    disk.bad.add(home)
+    files = ff.FlightFiles(home, {}, spare)
+    files.add(SECONDS, line(1))
+    assert wait_for(lambda: files.moved and has(spare, 1))
+    disk.bad.clear()
+    unlink = ff.Path.unlink
+
+    def held(path, missing_ok=False):
+        if path.parent == spare:
+            raise PermissionError(13, "used by another process")
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(ff.Path, "unlink", held)
+    assert files.finish(lambda folder: {}) == home and rows(home) == [1]
+
+
+def test_a_short_visit_does_not_come_back_when_the_disk_answers(tmp_path, monkeypatch, quick):
+    disk, home = Disk(monkeypatch), tmp_path / "home"
+    files = ff.FlightFiles(home, {})
+    disk.still.add(home)
+    files.add(SECONDS, line(1))
+    assert files.finish(lambda folder: {"summary.json": "{}"}, timeout=0.1) is None
+    began = time.monotonic()
+    files.remove()
+    assert time.monotonic() - began < 1
+    disk.hold.set()
+    assert wait_for(lambda: not home.exists())
+    time.sleep(0.2)
+    assert not home.exists()
+
+
+def test_without_a_thread_the_lines_are_still_written(tmp_path, monkeypatch):
+    def refused(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refused)
+    files = ff.FlightFiles(tmp_path / "home", {})
+    files.add(SECONDS, line(1))
+    assert rows(tmp_path / "home") == [1]
+    assert files.finish(lambda folder: {"summary.json": "{}"}) == tmp_path / "home"
+
+
+def flight(tmp_path, monkeypatch, spare):
+    disk = Disk(monkeypatch)
+    rt, clock, _ = make(tmp_path, [{"fps": 30, "lost": False, "armed": True}])
+    rt.spare_root = tmp_path / "spare" if spare else None
+    rt.setActive(True)
+    disk.bad.add(rt._log.folder)
+    return disk, rt, clock
+
+
+def test_the_flight_goes_on_in_the_spare_folder_and_both_the_screen_and_the_summary_say_so(tmp_path, monkeypatch):
+    _, rt, clock = flight(tmp_path, monkeypatch, spare=True)
+    clock.t += 1
+    rt.tick()
+    assert wait_for(lambda: rt._log.files.moved and has(rt._log.folder, 1))
+    clock.t += 1
+    rt.tick()
+    assert rt.notice == fl.JOURNAL_SPARE
+    clock.t += fl.NOTICE_S
+    rt.tick()
+    assert rt.notice == "" and rt.error == fl.JOURNAL_SPARE, "said for a moment: the flight is being kept"
+    rt.setActive(False)
+    folder = next((tmp_path / "spare").iterdir())
+    assert rt.lastSummary["folder"] == str(folder) and (folder / "summary.json").exists()
+    assert len(rows(folder)) == 4
+    assert fl.journal_moved_text(folder) in [c["text"] for c in rt.lastVerdict["causes"]]
+
+
+def test_a_flight_back_in_its_own_folder_leaves_no_warning_behind(tmp_path, monkeypatch):
+    disk, rt, clock = flight(tmp_path, monkeypatch, spare=True)
+    clock.t += 30
+    rt.tick()
+    assert wait_for(lambda: rt._log.files.moved and has(rt._log.folder, 1))
+    rt.tick()
+    assert rt.error == fl.JOURNAL_SPARE
+    disk.bad.clear()
+    rt.setActive(False)
+    assert rt.error == "" and rt.lastSummary["folder"].startswith(rt.folder)
+
+
+def test_a_moment_without_the_disk_leaves_no_warning_behind(tmp_path, monkeypatch):
+    disk, rt, clock = flight(tmp_path, monkeypatch, spare=False)
+    rt.tick()
+    assert wait_for(lambda: rt._log.files.stuck)
+    rt.tick()
+    assert rt.notice == fl.JOURNAL_WAITS
+    disk.bad.clear()
+    assert wait_for(lambda: not rt._log.files.error)
+    rt.tick()
+    assert rt.notice == "" and rt.error == ""
+
+
+class Agent:
+    health = ("ok", "")
+
+    def control_health(self):
+        return self.health
+
+
+def test_lost_controls_reach_the_screen_with_the_journals_disk_gone(tmp_path, monkeypatch):
+    disk, rt, _ = flight(tmp_path, monkeypatch, spare=False)
+    agent = Agent()
+    notice = control_notice.ControlNotice(agent, lambda: "COM1", black_box=rt.noteControl, timer=False)
+    KEPT.append(notice)
+    told = []
+    notice.changed.connect(lambda: told.append(notice.message["text"]))
+    notice.tick()
+    agent.health = ("lost", "зв’язок зник")
+    notice.tick()
+    assert told[-1] == "Керування з пульта втрачено: зв’язок зник"
+
+
+def test_the_screen_is_told_before_any_record(tmp_path):
+    agent = Agent()
+
+    def broken(*_):
+        raise OSError(28, "No space left on device")
+
+    notice = control_notice.ControlNotice(agent, lambda: "COM1", black_box=broken, timer=False)
+    KEPT.append(notice)
+    told = []
+    notice.changed.connect(lambda: told.append(notice.message["text"]))
+    with pytest.raises(OSError):
+        notice.tick()
+    assert told == ["Керування з пульта ввімкнено · COM1"]

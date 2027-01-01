@@ -75,9 +75,9 @@ def test_judge_reads_the_camera_facts():
         name: ok
         for name, ok, _value in camera.judge(facts, {"cpu_busy_pct": 40.0, "process_cpu_pct": {"uhagent": 0.5}})
     }
-    assert checks["Чип SSC30KQ"] and checks["Сенсор IMX335"] and checks["Прошивка OpenIPC"]
+    assert checks["Чип"] and checks["Сенсор"] and checks["Прошивка OpenIPC"]
     assert checks["ipcinfo --temp дає число"] and checks["/metrics має бітрейт venc"]
-    assert checks["AF_PACKET у ядрі (/proc/net/packet)"] and checks["Флеш 16 МБ (для «lite»)"]
+    assert checks["AF_PACKET у ядрі (/proc/net/packet)"] and checks["Флеш-пам’ять"]
     assert checks["majestic.yaml лише в RAM"] and checks["Місце в /tmp ≥ 12 МБ (прошивка по мережі)"]
     assert checks["Мітка «прошито нами»"] is False and checks["Агент працює"]
     assert checks["MAC eth0 = ethaddr з U-Boot"] and checks["Агент бере < 10 % процесора"]
@@ -229,7 +229,7 @@ def test_uhiles_judge_skips_majestic_rows():
         "waybeam_json": '{"outgoing": {"server": "udp://10.47.0.1:5600"}}',
     }
     checks = {name: (ok, value) for name, ok, value in camera.judge(facts, {})}
-    assert checks["Чип SSC30KQ"] == (True, "ssc30kq")
+    assert checks["Чип"] == (True, "ssc30kq")
     assert "/metrics має бітрейт venc" not in checks and "majestic.yaml лише в RAM" not in checks
     assert checks["Куди камера шле відео (Waybeam)"] == (True, "udp://10.47.0.1:5600")
 
@@ -287,6 +287,30 @@ def test_failsafe_reads_arm_flags_and_channels_from_betaflight_answers():
     parsed = failsafe.parse_status_ex(frames[0].payload)
     assert parsed == {"armed": False, "disable": 6, "names": ["FAILSAFE", "RXLOSS"]}
     assert failsafe.parse_rc(frames[1].payload)[failsafe.ARM_CHANNEL] == 1000
+
+
+def _status_ex(count: int, disable: int) -> bytes:
+    import struct
+
+    head = struct.pack("<HHHIBHBBB", 125, 0, 0x23, 0, 0, 5, 3, 0, 0)
+    return head + bytes([count]) + struct.pack("<I", disable)
+
+
+def test_failsafe_names_the_arm_switch_by_its_place_and_never_guesses_a_flag():
+    """The custom controller of 2026-12-28 has 27 flags: bit 25 was called the ARM switch, which is bit 26 there."""
+    from test_day import failsafe
+
+    def names(count, *bits):
+        return failsafe.parse_status_ex(_status_ex(count, sum(1 << b for b in bits)))["names"]
+
+    assert names(26, 2, 25) == ["RXLOSS", "ARMSWITCH"], "Betaflight 4.2 – 4.5"
+    assert names(27, 2, 24, 25, 26) == ["RXLOSS", "MOTOR_PROTO", "невідомий прапорець 25", "ARMSWITCH"]
+    assert names(30, 1, 25, 28, 29) == ["FAILSAFE", "невідомий прапорець 25", "невідомий прапорець 28", "ARMSWITCH"]
+    # Betaflight 4.0 (21 flags): bit 6 is THROTTLE there, not CRASH.
+    assert names(21, 1, 2, 6, 20) == ["FAILSAFE", "RXLOSS", "невідомий прапорець 6", "ARMSWITCH"]
+    assert names(0) == []
+    # INAV answers in 16 bytes, without the list: not known is not «none».
+    assert failsafe.parse_status_ex(_status_ex(26, 6)[:16])["names"] is None
 
 
 def test_failsafe_summary_times_the_reaction_to_the_station_gone_and_back():

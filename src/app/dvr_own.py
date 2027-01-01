@@ -256,15 +256,21 @@ class OwnRecorderPipeline(ThreadedRecorder):
 
             while True:
                 with self._cond:
-                    while not self._line and not self._stopping and not self._given_back:
-                        self._cond.wait()
-                    if self._given_back or not self._line:
+                    idle = False
+                    while not self._line and not self._stopping and not self._given_back and not idle:
+                        idle = writer is not None and writer.behind
+                        if not idle:
+                            self._cond.wait()
+                    if self._given_back or not (self._line or idle):
                         break
-                    frame, at, rest = self._line.popleft()
+                    frame, at, rest = (None, 0, None) if idle else self._line.popleft()
                     if frame is not None:
                         self._pictures -= 1
                         self._bytes -= rest
                         self._inside.append((frame, at))
+                if idle:
+                    writer.catch_up()  # nothing waits: the silence of a long break
+                    continue
                 if frame is None:
                     if writer is not None:
                         writer.sound(rest, at)

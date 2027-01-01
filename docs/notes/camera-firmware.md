@@ -2,6 +2,26 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- TWO COPIES OF THE FIRMWARE (A/B) (two DRAFT PRs, meant for 2.1.54, NOT merged; days on E3822A: 2026-12-23, the way back to one
+  copy locked the camera once and was repaired; 2026-12-25 from 2.1.53, everything passed on the camera: change, updates, three bad images,
+  22 resets at chosen places, three real power cuts, five ways back, the link lost during upload and write. The station's faults
+  found that day (the update after a failed first change, words when the link is lost) are fixed in the draft and passed a short repeat
+  on the camera the same day: the full copy to the PC is made, «нічого не записано» is gone, one press wrote once). NOT run: the
+  «Оновити» window of a station built from this branch (the repeat ran its code from a script). After the review of 2026-12-25 the
+  camera asks the flight controller itself before it writes or restarts («On the ground» in the design); NOT yet run on the camera.
+  The nine findings of the station's review are fixed (evening of 2026-12-25, PC only, NOT run on the camera): design, «No last word is no
+  answer», «Two stations», «Before the change to two copies». The camera answers 5 to new settings while it updates: written again later.
+  Design and what was built:
+  `docs/superpowers/specs/2026-12-22-camera-ab-update-design.md` («Built 2026-12»). On the camera `uhupgrade` (status, install, leave) writes
+  the copy that does not run; the loader's script tries it three times; the camera keeps it only with video, agent and a station heard.
+  In the station `camera_copies.py`: `Install` (called by `camera_reflash._with_copies`), `CopiesWatch` (the trial: ▶ and ARM wait, «Камера
+  перевіряє нову прошивку…»), `copies_text` for «ПЗ камери». It starts to work only with a firmware whose package holds `uhupgrade`: with
+  the pin of 2.1.53 nothing changes. Merged with 2.1.53: `uh.sh` rules, a note per station, `camera_touch` before `uhupgrade`.
+  Texts are all in `camera_copies.TEXT` / `ERRORS` / `MISSING`. The words of `uhupgrade` (`uhu: step=`, `done=`, `error=`,
+  `status`) are the contract of the two repositories: change both, and the virtual camera's stand-in (`rootfs.UHUPGRADE`).
+  THE PROGRAMMER AND TWO COPIES (2026-12-24, PC only): a chip written from scratch has one copy again and no name of two copies left
+  in the loader's settings (`nor_layout.TWO_COPIES`: an old `uh_probe` would have refused two copies for good); lost loader settings
+  are taken from the camera's own copy (`env_copy`); `kernsize` is never below 2 MiB. A saved copy of the chip goes back as it was.
 - FLASH BY UART OR PROGRAMMER REFUSES ANOTHER CHIP OR SENSOR (audit 2.1.48, U2 and U3, 2026-12-23; NOT verified on
   hardware): `camera_flash.check_chip` reads `soc` and `sensor` of the camera's own U-Boot settings on both ways (the
   programmer: from the copy just read, before it is saved and again before the writing) and stops with a plain text when

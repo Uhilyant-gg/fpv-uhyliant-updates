@@ -9,6 +9,11 @@ import threading
 import time
 from pathlib import Path
 
+ANSWER_S = (
+    5.0  # an answer that must come: a local one takes a millisecond, a busy CI machine may stand still for a second
+)
+SILENCE_S = 1.0  # where no answer is the right one: the test always waits this long
+
 _handed_out: set[int] = set()
 _lock = threading.Lock()
 
@@ -40,3 +45,16 @@ def wait_listening(port: int, process, seconds: float = 10.0) -> None:
                 return
         time.sleep(0.005)
     raise AssertionError(f"nobody listens on UDP port {port} after {seconds:g} s")
+
+
+def assert_silent(sock, seconds: float = SILENCE_S) -> None:
+    """Nothing may come to this socket for the given time (its own time limit is put back)."""
+    before = sock.gettimeout()
+    sock.settimeout(seconds)
+    try:
+        got = sock.recv(4096)
+    except TimeoutError:
+        return
+    finally:
+        sock.settimeout(before)
+    raise AssertionError(f"silence was expected, {len(got)} bytes came: {got[:40].hex()}")

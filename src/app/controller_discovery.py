@@ -15,12 +15,16 @@ Evidence rules:
 
 from __future__ import annotations
 
+import _thread
 import math
 import sys
 import threading
 import time
 from typing import Any, Callable, Iterable, Mapping
 from number_utils import finite_number as _finite_number
+
+import job_faults
+import thread_start
 
 TRANSPORT_USB_HID = "usb-hid"
 DEFAULT_MAX_AGE_SECONDS = 1.0
@@ -262,7 +266,7 @@ class WinMMJoystickSource:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._threaded = threaded
-        self._thread = None
+        self._begun = False
         self._wanted_at = None
         self._snapshot: tuple[float, list[dict[str, Any]]] | None = None
         self._seen = None  # the joystick handles Raw Input gave last time
@@ -421,6 +425,15 @@ class WinMMJoystickSource:
         self._wake.set()
 
     # -- the station's side -------------------------------------------------------------
+    def begin(self):
+        """The reader's thread, begun at the station's start. ``poll()`` is called by the thread the drone's controls come
+        through, so nothing here waits: ``Thread.start()`` waits until the new thread runs (up to 5.24 s, 2026-12-28)."""
+        try:
+            _thread.start_new_thread(self._run, ())
+            self._begun = True
+        except thread_start.NO_THREAD as error:  # no memory for a thread now: the next poll() tries again
+            job_faults.note("joystick", error)
+
     def poll(self) -> list[dict[str, Any]]:
         """The joysticks' last values (never older than 0.3 s); never waits for WinMM."""
         now = self._clock()
@@ -429,9 +442,8 @@ class WinMMJoystickSource:
             self._wanted_at = now
             snapshot = self._snapshot
         if self._threaded:
-            if self._thread is None:
-                self._thread = threading.Thread(target=self._run, name="joystick", daemon=True)
-                self._thread.start()
+            if not self._begun:
+                self.begin()
             elif idle:
                 self._wake.set()  # read at 20×/s from now on
         else:
@@ -505,7 +517,7 @@ class ThreadedSource:
                 if start:
                     self._thread = threading.Thread(target=self._run, name="radio", daemon=True)
             if start:
-                self._thread.start()
+                thread_start.start(self._thread)
         elif idle:
             self._wake.set()
         if snapshot is None:
@@ -525,6 +537,18 @@ class ThreadedSource:
             again()
         self._wake.set()
 
+    def setWatched(self, on):  # noqa: N802
+        """«Пульт» or the instructions are open (controller_serial.RadioSerialSource.setWatched); never waits."""
+        tell = getattr(self._inner, "setWatched", None)
+        if callable(tell):
+            tell(on)
+
+    def stopListing(self):  # noqa: N802
+        """The station quits: the look at the other USB ports ends; the radio is read on (never waits)."""
+        stop = getattr(self._inner, "stopListing", None)
+        if callable(stop):
+            stop()
+
     def diagnosis(self) -> dict[str, Any] | None:
         """Where the radio's USB port is lost (controller_serial.RadioSerialSource.diagnosis); never waits."""
         find = getattr(self._inner, "diagnosis", None)
@@ -543,6 +567,7 @@ def default_source() -> Any:
 
     try:
         joystick = WinMMJoystickSource()
+        joystick.begin()  # here, not at the first poll(): that is the thread the drone's controls come through
     except (ControllerSourceUnavailable, OSError):
         joystick = None
     try:

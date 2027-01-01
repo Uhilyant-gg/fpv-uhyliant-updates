@@ -208,7 +208,7 @@ def reflash_of(tmp_path, monkeypatch, since=99, **touch):
 @pytest.mark.parametrize("what", ["start", "restoreStock"])
 def test_a_camera_somebody_flies_is_never_flashed(tmp_path, monkeypatch, what):
     reflash, order = reflash_of(tmp_path, monkeypatch, flown_by=lambda d: "Іван")
-    getattr(reflash, what)("c1")
+    getattr(reflash, what)("c1", **({"ground": True} if what == "start" else {}))
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and state["text"] == camera_reflash.TEXT["flying"] and order == []
 
@@ -217,7 +217,7 @@ def test_a_camera_somebody_flies_is_never_flashed(tmp_path, monkeypatch, what):
 def test_the_camera_itself_says_it_flies(tmp_path, monkeypatch, since):
     """since=2: the other station armed while the firmware was on its way."""
     reflash, order = reflash_of(tmp_path, monkeypatch, since=since)
-    reflash.start("c1")
+    reflash.start("c1", ground=True)
     state = reflash.stateFor("c1")
     assert state["state"] == "failed" and state["text"] == camera_reflash.TEXT["flying"]
     assert "sysupgrade" not in order
@@ -310,12 +310,44 @@ def test_the_station_never_restarts_with_an_armed_drone(who):
     assert app.quits == 1 and args, "restarts by itself once the drone is disarmed"
 
 
+@pytest.mark.parametrize("who, says", [("account", False), ("group", True), ("cloud", True)])
+def test_a_restart_nobody_pressed_here_says_why_first(who, says):
+    class Rt:
+        account, group, cloud = Asks(), Asks(), Asks()
+        may = True
+        restart_allowed = staticmethod(lambda: Rt.may)
+
+    class App:
+        quits = 0
+
+        def quit(self):
+            self.quits += 1
+
+    app, later, said = App(), [], []
+    main.watch_restart(Rt, app, later=lambda ms, call: later.append(call), say=said.append)
+    getattr(Rt, who).emit()
+    getattr(Rt, who).emit()
+    if not says:
+        assert app.quits and not said, "the person has just pressed it"
+        return
+    assert app.quits == 0 and len(said) == 1 and "перезапуститься" in said[0] and len(later) == 1
+    Rt.may = False  # a flight opened in those seconds goes first
+    later.pop()()
+    assert app.quits == 0 and len(later) == 1
+    Rt.may = True
+    later.pop()()
+    assert app.quits == 0 and len(said) == 2, "after the landing it is said again"
+    later.pop()()
+    assert app.quits == 1
+
+
 def test_what_a_restart_waits_for():
     from test_main_startup_helpers import SOURCE
 
     tree = ast.parse(SOURCE)
     fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "restart_allowed")
     text = ast.unparse(fn)
+    assert "group.others_fly()" in text, "nor under the flight of another PC of the group"
     assert "armed" in text and "camera_reflash.busy" in text and "camera_flash.busy" in text
     assert "rt.restart_allowed = restart_allowed" in SOURCE
 
@@ -330,7 +362,30 @@ def test_the_account_says_so_before_anything_is_changed(tmp_path):
     assert "Мотори увімкнено" in account.removePerson(account.personId, "sokil-pass")
 
 
+def test_the_server_pc_is_not_moved_to_another_server_under_a_flight(tmp_path):
+    from account import AccountRuntime
+
+    account = AccountRuntime(tmp_path / "accounts.json")
+    account.createPerson("Сокіл", "s@x.com", "sokil-pass")
+    account.createAccount("local", "Сокіл", "", "", "")
+    other, here, asked, who = account.lastCreatedId, account.activeId, [], ["Орел"]
+    assert other != here
+    account.restartRequested.connect(lambda: asked.append(1))
+    account.othersFly = lambda: who[0]
+    for who[0], text in (("Орел", "летить Орел"), ("?", "Ще не відомо")):
+        assert not account.switchTo(other) and account.activeId == here and asked == []
+        assert text in account.whyNotSwitch()
+        assert text in account.switchAccount(account.personId, "") and text in account.removePerson(
+            account.personId, ""
+        )
+    who[0] = ""
+    assert account.switchTo(other) and asked == [1]
+
+
 def test_it_is_wired():
+    from test_main_startup_helpers import SOURCE as START
+
+    assert "account.othersFly = group.others_fly" in START
     from test_main_startup_helpers import SOURCE
 
     assert SOURCE.count("touch=camera_touch") == 3, "preparation, flashing and the guard ask the same helper"
@@ -338,8 +393,11 @@ def test_it_is_wired():
     assert camera_prepare.TEXT["flown"]
 
 
-# --- what the camera itself answers (firmware 2.1.49: exit 3 = somebody flies, 4 = no room) --------------------------
-@pytest.mark.parametrize("code, state, words", [(3, "armed", "зараз летять"), (4, "full", "немає вільного місця")])
+# --- what the camera itself answers (firmware 2.1.49: exit 3 = somebody flies, 4 = no room, 5 = an update) ---
+@pytest.mark.parametrize(
+    "code, state, words",
+    [(3, "armed", "зараз летять"), (4, "full", "немає вільного місця"), (5, "busy", "оновлює прошивку")],
+)
 def test_a_refusal_of_the_camera_is_said_plainly_and_nothing_else_is_written(tmp_path, code, state, words):
     from types import SimpleNamespace
 

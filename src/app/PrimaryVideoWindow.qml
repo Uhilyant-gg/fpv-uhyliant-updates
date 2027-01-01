@@ -53,6 +53,25 @@ Window {
         area: detachedPrimaryVideoOut
         pictureSettings: extraWindows.mainDisplay
     }
+    // The video goes to the station that flies the camera: the last frame of before is no live video here either.
+    Rectangle {
+        objectName: "detachedVideoElsewhereCover"
+        anchors.fill: parent
+        visible: linkMonitor.videoElsewhere
+        color: "black"
+        PlainText {
+            objectName: "detachedReadOnly"
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.topMargin: 80
+            width: parent.width - 48
+            text: "Лише перегляд · керує " + (w.readOnly && cameraAgent.pilotLabel ? cameraAgent.pilotLabel : "інша станція") + " · відео, тепловізор і звук ідуть лише їй"
+            color: theme.overlayText
+            font.pixelSize: 14
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignHCenter
+        }
+    }
     OsdOverlay {
         anchors.fill: parent
         anchors.margins: 12

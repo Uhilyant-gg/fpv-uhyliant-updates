@@ -46,7 +46,14 @@ def test_warnings_while_the_video_plays():
         == "Втрачається 8,5% пакетів · канал перевантажений"
     )
     assert diagnose("static", False, {"lossPct": 0, "jitterMs": 45})["code"] == "jitter"
-    ok = diagnose("static", False, {"lossPct": 1.0, "jitterMs": 5})
+    assert diagnose("starlink", False, {"lossPct": 0, "cutPackets": 90})["text"] == "Зв’язок щойно уривався"
+    assert (
+        diagnose("starlink", False, {"lossPct": 0, "cutPackets": 5})["code"] == "cut"
+    ), "0.5 s of ten packets a second"
+    assert (
+        diagnose("starlink", False, {"lossPct": 0, "cutPackets": 1})["code"] == "ok"
+    ), "a pause of the video, not an outage"
+    ok = diagnose("static", False, {"lossPct": 1.0, "cutPackets": 0, "jitterMs": 5})
     assert ok == {"code": "ok", "level": "ok", "text": ""}
     assert diagnose("starlink", False, None, False)["code"] == "ok", "video plays: nothing to blame"
 

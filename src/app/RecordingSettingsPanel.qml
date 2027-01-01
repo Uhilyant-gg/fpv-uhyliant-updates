@@ -22,10 +22,12 @@ Item {
  }
 
  Flickable {
+  id: pageScroll
   anchors.fill: parent
   contentWidth: width
   contentHeight: column.implicitHeight
   clip: true
+  ScrollBar.vertical: ScrollBar { policy: pageScroll.contentHeight > pageScroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
   ColumnLayout {
    id: column
    width: Math.min(parent.width, 760)

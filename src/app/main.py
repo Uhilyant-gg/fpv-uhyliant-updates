@@ -1,4 +1,4 @@
-import argparse, json, os, sys, time, traceback, types
+import argparse, json, os, sys, threading, time, traceback, types
 from pathlib import Path
 
 if __name__ == '__main__' and sys.argv[1:] == ['--recorder-helper']:
@@ -13,6 +13,11 @@ from json_store import write_json_atomic
 PROCESS_STARTED_AT = time.monotonic()
 PORTS_WAIT_S = 4.0  # the router gives the station's ports back: waited for at the very end of the closing
 RESTART_LOOK_MS = 2000  # a restart that had to wait: may it go now?
+RESTART_SAY_MS = 4000  # why it restarts stands on the screen this long (nobody pressed anything here)
+RESTART_WHY = {
+    'group': 'Налаштування групи змінились на іншому ПК: станція зараз перезапуститься.',
+    'cloud': 'Дані акаунта оновились із хмари: станція зараз перезапуститься.',
+}
 # FFmpeg in Qt Multimedia opens only whitelisted protocols. Video pushed by the camera
 # ("Static IP") arrives as RTP over UDP described by a local SDP file.
 os.environ.setdefault('QT_FFMPEG_PROTOCOL_WHITELIST', 'file,crypto,data,rtsp,rtp,udp,tcp')
@@ -34,9 +39,37 @@ def apply_restored_settings(server_dir, personal_dir, apply=None):
         return 0
 
 
+UNANSWERED = set()  # start tokens whose answer could not be written yet
+
+
 def signal_ok(t):
-    if t:
+    """The answer the launcher waits for after an update; without it a working station is closed and the old version put
+    back (audit 2026-12-31, U2). True = written, or nobody waits."""
+    if not t:
+        return True
+    try:
         write_json_atomic(DATA / 'startup-ok.json', {'status': 'ok', 'token': t, 'version': VERSION})
+        UNANSWERED.discard(t)
+        return True
+    except OSError as error:  # a full disk, the file held by another program: usually over in a moment
+        UNANSWERED.add(t)
+        print(f'startup answer not written: {error!r}', file=sys.stderr, flush=True)
+        return False
+
+
+def keep_signalling(t, later, every_ms=1000):
+    """``signal_ok`` until it is written; ``later(ms, call)`` is QTimer.singleShot."""
+    if not signal_ok(t):
+        later(every_ms, lambda: keep_signalling(t, later, every_ms))
+
+
+def signal_and_go(t, tries=20, sleep=time.sleep):
+    """The same for a start that ends at once (no event loop to come back in): some seconds, then it goes anyway."""
+    for left in range(tries, 0, -1):
+        if signal_ok(t):
+            return
+        if left > 1:
+            sleep(0.5)
 
 
 def signal_smoke(path):
@@ -199,10 +232,20 @@ def set_window_icon(app, here):
 
 
 def make_shutdown(rt, log=None):
-    """The station quits: every step runs even when one before it failed (code audit 2.1.26, C3); the recording is
-    finished and the router's ports are given back first, before anything that may wait on a camera."""
+    """The station quits: every step runs even when one before it failed (code audit 2.1.26, C3). The controls go off
+    before anything else: the recording may take JOIN_EXIT_S and longer to finish, and until 2.1.54 the sticks went to
+    the drone all that time, with the window already gone. Then the recording is finished and the router's ports are
+    given back, before anything that may wait on a camera."""
 
     closing = []  # the threads that give the router's ports back: they work beside the other steps
+    parting = []  # the one that parks or stops the camera's agent: it works beside the recording
+
+    def camera_agent_done():
+        import camera_agent_wire
+
+        for worker in parting:
+            if worker is not None:
+                worker.join(camera_agent_wire.CLOSE_STOP_S)
 
     def keep_awake_off():
         import keep_awake
@@ -216,6 +259,12 @@ def make_shutdown(rt, log=None):
                 worker.join(max(0.0, deadline - time.monotonic()))
 
     steps = (
+        ('controls', lambda: parting.append(rt.camera_agent.close(0))),  # nothing is sent to the drone from here on
+        # Both live on the agent's answers and on timers that go on while the recording is finished: the summary would tell
+        # of a link lost at the quit, and the flight controller's data would be looked for over SSH, maybe in the air.
+        ('black box', lambda: rt.black_box.setActive(False)),
+        ('fc link', lambda: rt.fc_link.setActive(False)),
+        ('camera search', lambda: rt.d.stopSearches()),  # told to stop now; main() looks at the end whether it did
         ('pc power', lambda: rt.pc_power.shutdown()),  # the PC may sleep and restart again (also quit mid-flight)
         ('recording', lambda: rt.dvr_runtime.shutdown()),
         ('thermal recording', lambda: rt.camera_thermal.shutdown()),
@@ -228,8 +277,7 @@ def make_shutdown(rt, log=None):
         ('updater asked', lambda: rt.u.shutdown(0)),  # told to stop now, waited for at the end
         ('keep awake', keep_awake_off),
         ('zone', lambda: rt.zone_runtime.shutdown()),
-        # While the camera's login still works: stop (on the ground) or forget the camera agent (waits ≤ 3 s).
-        ('camera agent', lambda: rt.camera_agent.close()),
+        ('camera agent', camera_agent_done),  # while the camera's login still works: parked or stopped (≤ 3 s)
         ('group', lambda: rt.group.shutdown()),
         ('credentials', lambda: rt.credentials.clear()),
         ('camera audio', lambda: rt.camera_audio.shutdown()),
@@ -237,9 +285,7 @@ def make_shutdown(rt, log=None):
         ('broadcast', lambda: rt.broadcast.shutdown()),
         ('connections', lambda: rt.connections.stop()),
         ('camera features', lambda: rt.camera_features.stop()),
-        ('black box', lambda: rt.black_box.setActive(False)),
         ('map tiles', lambda: rt.map_tiles.shutdown()),
-        ('fc link', lambda: rt.fc_link.setActive(False)),
         ('inspector', lambda: rt.inspector.close_all()),
         ('video', lambda: rt.video.stopAll()),
         ('links', lambda: rt.links.clear()),
@@ -249,6 +295,8 @@ def make_shutdown(rt, log=None):
         ('crsf serial', lambda: rt.crsf_serial.stop()),
         ('controller watch', lambda: rt.controller.stopIdleObservation()),
         ('controller', lambda: rt.controller.deactivate()),
+        ('radio ports', lambda: rt.controller_actions.shutdown()),
+        ('radio card', lambda: rt.radio_setup.shutdown()),  # the script being written onto the radio (≤ 1 s)
         ('updater', lambda: rt.u.shutdown(3000)),
         ('ports given back', ports_given_back),
         ('settings copies', lambda: json_store.settle()),
@@ -273,30 +321,77 @@ def make_shutdown(rt, log=None):
     return shutdown
 
 
+def still_working(rt):
+    """Something at work that Python would wait for (a pool asking the network's addresses) or destroy under itself (a
+    running QThread: Qt aborts the process then, as on a restart of 2.1.54-rc7). Every QThread of the station is asked
+    here (test_quit_at_once keeps the list)."""
+    import camera_audio
+
+    me = threading.current_thread()
+    return (
+        not rt.u.stopped()
+        or not rt.d.searchesStopped()
+        or not rt.m.stopped()
+        or not camera_audio.speakers_stopped()
+        or any(t is not me and not t.daemon and t.is_alive() for t in threading.enumerate())
+    )
+
+
+def end_process(code):
+    """The process ends now, whatever still works. The packaged station has no console: its streams are None there.
+
+    On Windows by TerminateProcess: os._exit still lets every DLL say goodbye, and with a sound output just opening that
+    never ended (3 of 4 tries): an old station stayed, without a window."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except (AttributeError, OSError, ValueError):
+            pass
+    if sys.platform == 'win32':
+        import ctypes
+
+        kernel = ctypes.windll.kernel32
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.TerminateProcess(ctypes.c_void_p(kernel.GetCurrentProcess()), ctypes.c_uint(code & 0xFFFFFFFF))
+    os._exit(code)
+
+
 def _shutdown_log(name, error):
     print(f'shutdown: {name} failed: {type(error).__name__}: {error}', file=sys.stderr)
 
 
-def watch_restart(rt, app, later=None):
-    """The arguments to start again with (filled when an account or group change needs a new start)."""
+def watch_restart(rt, app, later=None, say=None):
+    """The arguments to start again with (filled when an account or group change needs a new start). ``say(text)`` puts the reason
+    on the screen first when the change came from elsewhere (owner's two PCs, 2026-12-31: one went away with no word)."""
     restart_args = []
     waits = []
+    told = set()
     if later is None:
         from PySide6.QtCore import QTimer
 
         later = QTimer.singleShot
 
-    def look_again():
+    def look_again(who):
         waits.clear()
-        restart_for_account()
+        restart_for(who)
 
-    def restart_for_account():
+    def restart_for(who):
         # Never in flight or with an armed drone (also left at home with «Вийти»): a restart drops the video and the
         # control. It waits and comes by itself once the drone is disarmed (audit 2.1.48 F11).
         if not rt.restart_allowed():
+            told.clear()  # said again after the landing
             if not waits:
                 waits.append(True)
-                later(RESTART_LOOK_MS, look_again)
+                later(RESTART_LOOK_MS, lambda: look_again(who))
+            return
+        if say is not None and who in RESTART_WHY and waits:
+            return  # said a moment ago, or waiting for the landing: one restart is enough for both
+        if say is not None and who in RESTART_WHY and who not in told:
+            told.add(who)
+            print(f'restart: asked by the {who}', file=sys.stderr)
+            say(RESTART_WHY[who])
+            waits.append(True)
+            later(RESTART_SAY_MS, lambda: look_again(who))  # a flight opened meanwhile goes first
             return
         # Each account has its own data, opened at start: start again with the chosen one. The new
         # process starts only after this one has shut down and saved everything (see the end of main).
@@ -307,9 +402,9 @@ def watch_restart(rt, app, later=None):
         restart_args[:] = [args]
         app.quit()
 
-    rt.account.restartRequested.connect(restart_for_account)
-    rt.group.restartRequested.connect(restart_for_account)
-    rt.cloud.restartRequested.connect(restart_for_account)
+    rt.account.restartRequested.connect(lambda: restart_for('account'))
+    rt.group.restartRequested.connect(lambda: restart_for('group'))
+    rt.cloud.restartRequested.connect(lambda: restart_for('cloud'))
     return restart_args
 
 
@@ -407,7 +502,6 @@ def schedule_start(rt, x, harness, app, root):
         QTimer.singleShot(500, rt.group.start)
         QTimer.singleShot(2000, rt.cloud.start)
         QTimer.singleShot(4000, rt.licences.start)
-        import threading
 
         import desktop_shortcut
 
@@ -418,7 +512,7 @@ def schedule_start(rt, x, harness, app, root):
     if not x.first_run_acceptance_smoke:
         QTimer.singleShot(0, m.start)
         QTimer.singleShot(1500, rt.controller.startIdleObservation)
-    QTimer.singleShot(1200, lambda: signal_ok(x.startup_token))
+    QTimer.singleShot(1200, lambda: keep_signalling(x.startup_token, QTimer.singleShot))
     QTimer.singleShot(1200, lambda: harness.mark('startup-ready'))
 
 
@@ -486,7 +580,7 @@ def main():
     one_station = SingleInstance(DATA)
     if not one_station.acquire():
         harness.mark('already-running')
-        signal_ok(x.startup_token)  # the launcher's start check: the station runs (the earlier one)
+        signal_and_go(x.startup_token)  # the launcher's start check: the station runs (the earlier one)
         return 0
     # Crash reports in DATA/crash-reports, read by the developer on the pilot's PC (no button, no window).
     import crash_report
@@ -505,7 +599,11 @@ def main():
     crsf_serial = CrsfSerialTransport(crsf)
     harness.mark('protocol-runtimes-complete')
     if x.mavlink_self_test:
-        return run_mavlink_self_test(app, crashes, m, msp_serial, crsf_serial)
+        code = run_mavlink_self_test(app, crashes, m, msp_serial, crsf_serial)
+        main_thread_gc.close()
+        if not m.stopped():
+            end_process(code)  # its reader still opens the port: Qt would abort the check that passed
+        return code
     set_window_icon(app, here)
     harness.mark('application-objects-begin')
     QQuickStyle.setStyle('Basic')
@@ -539,18 +637,20 @@ def main():
         shutdown()
         raise RuntimeError('QML root object failed to load')
     app.aboutToQuit.connect(shutdown)
-    restart_args = watch_restart(rt, app)
     root = e.rootObjects()[0]
+    restart_args = watch_restart(rt, app, say=root.sayRestart)
     front = {'root': root}
     connect_main_window(rt, app, here, root, front, one_station, qt_message)
     schedule_start(rt, x, harness, app, root)
     harness.mark('event-loop-begin')
     code = app.exec()
     crashes.finish()
+    main_thread_gc.close()  # what the watching threads looked at ends here, before the Qt application does
     destroy_qml(app, e)
-    # The window is gone and everything is saved: a new start must not be turned away while this process still waits
-    # for a camera search to finish (seen for minutes, 2026-12-17).
+    # The window is gone and everything is saved: a new start must not be turned away by what still ends here.
     one_station.release()
+    if x.startup_token in UNANSWERED:  # closed between two tries: it did start, the launcher must not take it for dead
+        signal_and_go(x.startup_token, tries=6)
     root = None
     front['root'] = None
     e.deleteLater()
@@ -560,12 +660,10 @@ def main():
         from PySide6.QtCore import QProcess
 
         QProcess.startDetached(sys.executable, restart_args[0])
-    if not rt.u.stopped():
-        # An update check still blocked in the network: Python must not destroy its running QThread
-        # (Qt aborts the process then); everything is saved and shut down, so the process ends here.
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os._exit(code)
+    if still_working(rt):
+        # An update check or a camera search still in the network, the telemetry's reader or the sound output still
+        # opening its device: everything is saved and shut down, so the process ends here (a search kept it for a minute and more behind the closed window until 2.1.54).
+        end_process(code)
     return code
 
 

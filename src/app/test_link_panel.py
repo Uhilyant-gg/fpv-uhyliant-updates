@@ -125,6 +125,10 @@ def test_the_failsafe_is_named_only_as_far_as_the_station_knows_it():
     run.feed(15)
     state = run.feed(1, lostWhy="пульт не відповідає")
     assert state["message"]["text"] == "Пульт не відповідає 1 с · команди не доходять · відео є"
+    state = run.feed(1, lostWhy="пульт не відповідає", mayTake=True)  # M2: the red line hides the amber note of it
+    assert state["message"]["text"].endswith("команди не доходять · дрон може забрати інша станція")
+    state = run.feed(3, frameAge=3.0, lostWhy="пульт не відповідає", mayTake=True, videoMs=None, fps=0)
+    assert state["message"]["text"].endswith("дрон може забрати інша станція")
 
 
 def test_both_lost_is_one_message():
@@ -235,6 +239,28 @@ def test_controls_slower_than_their_normal_are_yellow():
     assert state["controls"]["level"] == "warn" and state["line"] == "warn"
     assert state["message"]["text"] == "Команди запізнюються"
     assert run.sounds == ["yellow"]
+
+
+def test_commands_a_second_late_are_told_and_stay_told():
+    """Audit 2026-12-31, M3: every command a steady second late, also from the first moment on (the link's «normal»)."""
+    for calm in (0, 15):
+        run = Run()
+        run.feed(calm)
+        for _ in range(60):
+            state = run.feed(1, rttMs=1000)
+            if _ >= 5:
+                assert state["controls"]["level"] == "warn"
+                assert state["message"]["text"] == "Команди запізнюються" and state["message"]["level"] == "warn"
+        assert run.sounds == ["yellow"], "said once, no flicker"
+
+
+def test_a_short_rise_of_the_commands_delay_is_no_alarm():
+    run = Run()
+    run.feed(15)
+    for _ in range(10):
+        assert run.feed(2, rttMs=1000)["controls"]["level"] == "ok"
+        assert run.feed(6)["controls"]["level"] == "ok"
+    assert run.sounds == []
 
 
 def test_yellow_after_red_makes_no_sound():

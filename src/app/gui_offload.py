@@ -15,14 +15,13 @@ from __future__ import annotations
 
 import _thread
 import queue
-import sys
 import threading
 import time
-import traceback
 import weakref
 from typing import Callable
 
 import job_faults
+import thread_start
 
 LIMIT_S = 180.0  # far over the longest honest job (network answers have time limits of seconds)
 LOOK_S = 5.0
@@ -66,7 +65,7 @@ class Worker:
 
     def _start(self):
         self._thread = threading.Thread(target=self._run, name=self._name, daemon=True)
-        self._thread.start()
+        thread_start.start(self._thread)
 
     def _run(self):
         me = threading.current_thread()
@@ -94,11 +93,14 @@ class Worker:
             if self._replaced < REPLACED_MAX:
                 self._replaced += 1
                 self._start()
-        frame = sys._current_frames().get(stuck.ident)
-        where = traceback.extract_stack(frame)[-1] if frame is not None else None
-        place = (
-            f" ({where.filename.replace(chr(92), '/').rsplit('/', 1)[-1]}:{where.lineno} {where.name})" if where else ""
-        )
+        place = ""
+        try:
+            from main_thread_gc import stacks
+
+            for path, line, name in stacks(stuck.ident, 1).get(stuck.ident, ()):
+                place = f" ({path.replace(chr(92), '/').rsplit('/', 1)[-1]}:{line} {name})"
+        except ImportError:
+            pass  # a tool without Qt: the job is named, not the place
         job_faults.note(self._name, JobStuck(f"stuck for {round(time.monotonic() - since)} s{place}"))
         if gave_up is not None:
             try:
@@ -123,7 +125,7 @@ class _Watch:
             self._every = min(self._every, max(0.05, limit_s / 4))
             if self._thread is None:
                 self._thread = threading.Thread(target=self._run, name="worker-watch", daemon=True)
-                self._thread.start()
+                thread_start.start(self._thread)
         self._wake.set()
 
     def _run(self):

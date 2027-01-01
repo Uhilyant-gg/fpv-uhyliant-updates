@@ -247,6 +247,8 @@ Item {
   anchors.top: header.bottom; anchors.topMargin: 12
   contentWidth: availableWidth
   ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+  // Stays while something is below the fold, as in the camera's ⚙.
+  ScrollBar.vertical.policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
   ColumnLayout {
    width: scroll.availableWidth - theme.scrollGutter
    spacing: 12

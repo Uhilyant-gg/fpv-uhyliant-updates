@@ -115,7 +115,10 @@ learns the same call).
   since 2.1.38 (`meet.hub_id_for`), now for every station and every camera. The device sends its secret and its public
   key; the Worker works the id out and refuses any other. Nobody can take a record by knowing its id, and a WireGuard key
   no longer tells where its owner is.
-- **The camera makes its secret itself** (`meet.token`, exists) and never gives it away. The second secret, the pass that a
+- **The camera makes its secret itself** and never gives it away: a file of its own, `box.token` (as built, PR 2;
+  accepted 2026-12-23). `meet.token` stays untouched for the older `/v1/where` calls, where the Worker keeps the first token
+  it saw for an id: a new secret there would lock the camera out of its own old record, which the hub path of release A
+  still needs. `meet.token` goes together with those calls in PR 11. The second secret, the pass that a
   station makes and puts on the camera (`cloud.token`, `camera_pass.py`), is dropped: one thing less, and nothing for the
   first caller to pin.
 - **The camera's entry in a group is bound to the real camera.** `camera` answers with a one-time word (10 min). The
@@ -142,6 +145,11 @@ learns the same call).
   limit is counted inside the device's own object, in memory. Today's `cam-ip` limit of 120/h **per network** would lock
   out several cameras behind one router.
 - `/v1/turn/<id>` also serves a signed-in member of a group, not only `TURN_HUBS`; with no TURN key it answers 501 as now.
+  As built: only the accounts whose e-mail the owner names in the Worker secret `TURN_ACCOUNTS` (anybody can make an
+  account and a group; the relay is paid by the owner). Empty list = no account relays. The relay itself for direct
+  peers is not built yet (section 6).
+- What a camera says it keeps is written into the group at once when the list only lost somebody, otherwise at most
+  once a minute.
 - Old calls stay for one release for 2.1.48/2.1.49 stations and older cameras.
 
 ### PR 2 — Camera (`uhwg`, `uhguard`, `uhnetwatch`, `uhkeys`, `S42uhwg`, `S50dropbear`, `S97uhagent`)
@@ -169,8 +177,9 @@ May be split in two: 2a = tunnels, 2b = access.
   older firmware reads them after a rollback.
 - **Taking away is one act:** tunnel peer, SSH key with its open sessions, control slot (PR 3), its note, and
   `/etc/uhagent.boot` when that station wrote it. Then the camera looks again at once, so the ✓ comes in seconds. The
-  camera makes a new secret at the next preparation (the removed person could have read the old one), and the camera's
-  password changes as now.
+  camera makes a new secret (`box.token`) at the next preparation (the removed person could have read the old one), and
+  the camera's password changes as now. dropbear does not tell whose session is whose, so after a removal **every** open
+  SSH session is closed (the other stations log in again by themselves); on the ground only, like the removal itself.
 - **At power-on the camera asks before it admits.** The question runs beside the rest of the start. Until the door opens there
   are no station peers in the tunnel, no SSH and no agent slot. The door opens at the first of:
   - the cloud answered and `gone` was carried out;
@@ -179,12 +188,33 @@ May be split in two: 2a = tunnels, 2b = access.
   - **the camera restarted in flight:** at once, without asking. Two signs, either is enough: the flight controller says
     «armed» (PR 3), or the mark `/etc/uhyliant/flying`, written when the drone is armed and deleted when it is disarmed (two
     small writes a flight).
+  As built, the mark and its cost (review of 2026-12-23):
+  - With the mark present the camera is «not on the ground» for everything: nobody is asked about, nobody is taken
+    away and no station's change (`apply`, `peer set`, a restart of the tunnel) is carried out, whatever the notes say.
+    So a restart in flight and a lost pilot link change nothing on the camera.
+  - A drone whose «armed» cannot be asked (video only, no flight controller on the camera's UART): the flight is «a
+    pilot holds the controls» (the agent's line `fly=1` in `/tmp/uhagent.armed`). Flown by its own radio, such a drone
+    has no mark: after a restart in the air the door asks the cloud (1–10 s, never more than 30 s), and only a station
+    that was removed can lose its access then.
+  - The mark goes when the flight controller says «disarmed», when the pilot who held the controls lets go, or 10 min
+    after the last positive word (a power cut while armed leaves the mark: at the next power-on the door opens unasked
+    and changes wait up to 10 min; a removed station is taken away at the first look after that).
+  - The mark could not be written (full or read-only `/etc`): logged once, `uhwg status` says `flying=unsaved`, tried
+    again every turn; the running camera refuses changes all the same, only a restart in that flight asks the cloud.
+  - A wrong clock at power-on fails the cloud's certificate: the look is tried again every 3 s inside the door's 10 s;
+    with no time server reachable the door opens after 10 s and the removal waits for the first station that logs in
+    (it sets the clock).
+  - An apply that changes the camera's link is kept when its writer shows up: a handshake after it, packets from it, or
+    its `uhwg kept <node>` over SSH (a station that reaches the camera only through the hub: **PR 7 must call it**).
+    It is taken back only on the ground; after a restart the wait starts again.
 - **Then every 2 min on the ground; every 10 s until the first answer.** Never armed, never in flight.
   «On the ground» = the flight controller says «disarmed»; if it cannot be asked, no fresh note says `armed=1` or `u`. The flight
   controller's own word goes before the notes *for taking away only*; for every change made by a station any fresh
   `armed=1` still refuses. Armed while the cloud was answering: nothing is done, asked again after landing.
 - Is the start slower? The agent starts late in the boot anyway, so with internet the door should be open by then **[U]**:
-  bench items 16 and 17.
+  bench items 16, 17 and 18. As built: SSH and the boot agent wait for the door, also on a camera whose station list was
+  written by 2.1.48/2.1.49 (`uhwg peer set`); a camera with no list waits for nothing. The init scripts open the door
+  themselves after 30 s, whatever the watch does.
 - Tests: the firmware repo's `uhwg` tests plus the bench of PR 5 run with `--uhwg PATH`.
 
 Dependency on «camera-ab»: its design keeps `/etc` in the part shared by both copies, so an older firmware must be able
@@ -259,6 +289,53 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
   members). Group: `settings` (`presets.json`, `video-presets.json`), `passwords` (per camera; readable by the server, scheme
   «Б», the same as the account's copy today) and `flight` (advisory). Members read them through the existing `GET /v1/group/<id>?since=`.
 
+**As built (additions to the text above; `group.js` and `box.js` headers are the reference):**
+
+- `access` answers `{ver, stations, hub: {node, ssh} | null}`: the group server's PC is the hub's end on a camera, never a
+  station line, so its SSH key comes apart. The `hub` action takes `ssh`, `meet`, `v` and `saw` (the password generation the
+  server has *seen*; `applied` stays the one it has *reached*) and refuses a key or place that is another member's station.
+- `removed` entries carry `name`, `callsign`, `gen`; `barred` entries carry `name`, `callsign` (owner's view) and keep what the
+  PC was, so `allow {approve: true}` on a barred PC puts it back as it was, with nothing asked of that PC. `allow
+  {approve: false}` on a waiting PC bars it. `unstation` bars only with `bar: true` (an older station's call only removes).
+  `station {known: true}` only says a station again and never puts one back.
+- **Which PC calls (owner 2026-12-24: old station versions are not served in a group).** A station sends
+  `X-Uh-Station: <node>.<its mailbox secret>` with every group call; the cloud checks it against the `meet` that station
+  said. Every read of a group, `access` and `data` need it. No header at all: 403 `update` for everything but the list of
+  one's groups, making a group, leaving one and freeing the account's own camera (`release`). Joining sends it too, with
+  the station's SSH key and mailbox, so the accepted PC reads the group at once. A header that does not prove a station: 403 `station` with `state`
+  (`new`: its entry has no mailbox yet, it says it with `station {known: true}` and reads again: so a PC updated to
+  this version is back in its group with nothing typed, on the ground; the group server's PC says it with `hub`, also
+  for a group just made (`none`); `other`; `none`), or 403 `barred` with `state` for an account one of whose PCs the
+  owner took off.
+- A station's mailbox and SSH key, once said, change only by a call that proves that very station (the group server's
+  the same). The first word of a PC of an account with a barred PC waits for the owner («Нові ПК чекають дозволу»).
+- There is no `group.direct` any more: every station in a group knows the tunnels. A camera is written the tunnel way
+  when its firmware has them (`uhwg status` `api=2`), the way before otherwise.
+- **«Ask now».** When a station leaves a group in any way, the cloud marks the mailboxes of the group's cameras; a look
+  that does not say what the camera holds is answered `ask: true` until one that does. The camera, on the ground, then
+  says what it holds in its next look and is told who goes; with a station connected it looks every 10 s on the ground
+  (60 s in a flight, where the mark speeds nothing up). The stations of the group help: one that sees a new removal
+  (the group is read every 5 s by the group's PC and every 10 s by the others, on the ground) runs `uhwg look` on
+  every camera it reaches (`camera_prepare.hurry`). The camera obeys only the cloud's answer.
+- **Keys with no station's name.** A camera of a cloud group that has at least one named station key keeps only named
+  ones (`uhkeys named`, at a look on the ground; the open sessions are closed once).
+- **The agent knows a station's place in the group** (`node=` in its config, in a reader's key file and in the boot
+  file): the camera names who goes by that place (`gone=<node>`), the agent's own id of a station is another one.
+- **The camera's look** carries `have` (who has a tunnel end: stations and the group's server, by key), `keys` (whose SSH key
+  it holds by name), `old` (SSH keys with no name) and `fly`. The cloud keeps it as `said` and answers `gone` only when `fly`
+  is not set and somebody with a tunnel end stays: the group's server counts, so the only member PC of a two-PC group can go.
+- Limits: changes are counted per account (300 an hour); reading (`access`, `GET`) is not; the owner's `remove`, `unstation`
+  and `allow` are never refused.
+- `said.after` is the time of the latest removal the camera's word was heard after: the station's line for a removed PC
+  goes by it (`after >= removal.at`), not by the second of `at`.
+- 403 `barred` says where that PC stands: `barred` (the owner took its access: it leaves by itself, and comes back by
+  itself when the owner gives the access back), `held` (another PC of that account: it asks for its place by itself
+  with `station`, no password), `waiting` (asked, the owner decides).
+- `access` answers `ownN`, the number of the asking station's direct address, so that two stations with the same key
+  number do not take one address on a camera.
+- A one-time word nobody said is deleted by its alarm a minute after its ten; a mailbox nobody looked into for 30 days is
+  emptied, a camera's never.
+
 ### PR 7 — Station: the list on the camera, the direct path in use
 `camera_prepare.py` (`_peers_step` takes over `_keys_step` and `_pass_step`), `camera_pass.py` (mostly deleted),
 `cloud_groups.py`, `cloud_cameras.py`, `meet.py`, `connections_runtime.py`, `key_rotation.py`, `camera_lost.py`; the tests of each.
@@ -266,6 +343,11 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
 - `_peers_step` compares the camera's list with `access` and writes only a difference. A PC with an old copy of
   the group can write somebody back; the camera's next look takes them off again.
 - `cloud_cameras.py` puts the one-time word on the camera (PR 1).
+- After every `uhwg apply` the station that wrote it confirms with `uhwg kept <its node>` over the same or the next
+  SSH session (PR 2 keeps the change by a handshake or packets too, but a station behind the hub gives neither of its
+  own). The hub PC's key is the hub's peer and is never listed as a direct station (one key = one WireGuard peer).
+- A record may carry `"in": <port>`: the tunnel's own port on the PC when the router gave another one outside. The
+  camera uses `in` for the PC's IPv6 and home addresses and `port` for the public one (PR 2, PR 4).
 - «Через WireGuard» stays one connection kind in the UI with two hosts under it: direct while its handshake is fresh,
   else the hub. The video target follows (`_video_target` uses `own_address()` of the same network). In flight the host
   changes only when the present one is silent, by the rules `link_auto` has now.
@@ -275,6 +357,83 @@ Scenarios in section 8. `rootfs.py`: the pinned commit moves to PR 2. That folde
 - «Вийти на всіх інших ПК» needs nothing of its own any more: those PCs leave the group (#893), the cameras drop them.
 - Direct mode is switched on by itself when the camera says `api=2` and every station of the group seen in the last 14
   days reports a version that knows it. Reason: section 7.
+
+**As built after review 5 (2026-12-24), replaces what differs in the review-4 text below:**
+
+- Rule (2) has no exception: an account's key stays on the cameras that belong to that account whatever the group's
+  owner does. «Забрати доступ» takes a PC's own key only; a person's own camera stays that person's and leaves the
+  group with him, his account's key on it. The owner's line for such a camera says: «це камера пілота «…», ключ його
+  акаунта лишається на ній».
+- Rule (4): for a camera the group is whole only once the account of the camera's owner has said its account key.
+- The cloud remembers as many names of an account key from before as a station keeps keys (`OLD_KEYS` in group.js,
+  `key_history.KEEP`; a test compares them). The record of a PC that was taken out keeps every such name, and «Вийти
+  на всіх інших ПК» marks its records like the removal of one PC: the line is never «✓» while any of them opens a camera.
+- What only the owner does (decide, remove, owner, delete, code, allow, service), taking another PC or another
+  person's camera out: from a PC that proved it is in the group, or right after the account's password was typed
+  (10 minutes). From a PC in the group nothing is asked.
+- A station's first word about itself after the update from a station before the tunnels: said by that PC itself, with
+  nothing asked. Only while a PC of the same account is taken out of the group is it taken right after the password
+  alone («Після оновлення цей ПК має назватися групі…»). The same for the first mailbox of the group's server.
+- The group's server that said its mailbox is spoken for by that PC alone (its address, what it has applied and seen).
+- The text about a lost server PC adds: its access ends only when the camera was on the network and the new group
+  prepared it again.
+- The table's further rows run on the camera's real scripts too: `test_camera_list_real.py`, the tests after the table.
+- A member's station learns the server's addresses from the group's cloud too (the server says them there at every
+  move): a server that moved while the member's program was closed is found at its start. A learned address is next in
+  turn after the one in use; the tunnel is pointed at it at once only when the server was not heard yet (the program
+  just started) and the station is on the ground. One missed check, a flight or an armed drone never turn the tunnel:
+  the usual change after three missed checks does. The same for an address found in the rendezvous (PR 4) while flying
+  (audit 2.1.48, S10; review 6).
+- While a PC of an account is taken out of the group and the account has not closed its other sessions («Вийти на
+  всіх інших ПК»), leaving the group and taking the account's camera out of it need a PC that proves itself or the
+  password just typed, like the owner's acts. With no PC taken out nothing is asked.
+- A PC taken out under the cloud of a station before the tunnels has its line in «Доступ забрано» too: «ще
+  відкривається ключем вашого акаунта» until «Вийти на всіх інших ПК» was done after the update.
+- A WireGuard set up by a station before the direct tunnels is set up again once (one «Так» of Windows): its scripts
+  know no end of the PC's own. The rule of 2.1.52 for versions that work the same stays (`COMPATIBLE_VERSIONS`).
+
+**As built after review 4 (2026-12-24), replaces what differs in the review-3 text below:**
+
+- Three kinds of SSH key on a camera, four rules, no rule per event: (1) a PC's own key is there exactly while that PC
+  is a station of the group or its server; (2) ONE account key per ACCOUNT in a group (kept on the member, not on a
+  PC), wanted on the cameras that belong to that account; (3) an account key from before leaves a camera only once
+  the camera itself says it holds the new one; (4) a key with no station's name stays until the group is whole and
+  the writer's own key is on the camera, and the last login is never removed.
+- Taking a PC of one's own account out removes that PC's own key only. Its line in «Доступ забрано» is never «✓»
+  while the account's key that PC knows is on a camera; it names the step that ends it («Акаунт» → «Вийти на всіх
+  інших ПК»; that step asks for the old and a new password, so it is not one click from the row).
+- A new PC of an account that is already in the group, and a PC that was taken out, get a place only right after
+  the account's password was typed on that PC (a session not older than 10 minutes).
+- The group's server: never a PC that was taken out or whose access was taken away; its mailbox and SSH key change
+  only by the server PC's own proven call. A server PC that lost its key store has no way back: the group is deleted
+  and made anew (the screen says so).
+- «Вийти на всіх інших ПК» pressed while the group's server is the account's other PC says that this PC keeps its
+  access and what to do if it is lost; it never says «done» for it.
+- The change of keys reaches a camera with station lists as a station list (every PC keeps its own key). A station's
+  list drops a key that bears a station's or an account's name and is not wanted, also on a camera with no internet.
+- The count of reads from one network refuses reads only, never a change.
+- A PC that was taken out while its program is closed is cut from the server's tunnel at the server PC's next read:
+  within 5 s when a station is at work there, else within a minute; the row shows «ПК групи ще не забрав…» until then.
+- One table of key kinds × events is one test: `test_camera_list_real.py::test_the_table_of_keys_and_events` (the real
+  cloud, the camera's real scripts, sh and BusyBox).
+
+**As built after review 3 (2026-12-24), replaces what differs above:**
+
+- Two SSH keys. Each PC has its OWN key (`station/pc-ssh-key`, made on that PC, never in the cloud account): a camera
+  with station lists holds it under the station's name. The ACCOUNT's key (the same on every PC of an account) stays
+  for cameras without lists, and as the way back into the account's own cameras: the cloud gives it to a camera of that
+  account under a name of its own (`access.own`), so a PC set up anew signs in and gets in. On anybody else's camera a PC
+  has its own key only. A PC of the account that another PC took out of the group: the account key it knew stops being
+  a way back until it is made anew («Вийти на всіх інших ПК»).
+- Logins are only added until the cloud says the group is whole (`whole`: every PC of it and its server said its own
+  key) AND the writer's own named key is already on the camera; the camera drops keys with no name by the same word, and
+  never its last login. So no step, and no power cut between steps, leaves the rightful owner outside.
+- The person whose PC is the group's server cannot be removed, leave or delete the account while others are in the
+  group (the cloud refuses with a text): the group is deleted for everybody and made anew. A camera-side rule that ends
+  the server PC's access is not built.
+- Reads of the group: the server's PC every 5 s only while another station is at work on its hub, else every 60 s; any
+  other PC every 60 s and at once after its own click. The camera's own look is unchanged.
+- One PC given back opens nothing for another: a new PC of that account waits for the owner while any PC of it is «забрано».
 
 ### PR 8 — Station: group without roles, «доступ забрано ✓»
 `cloud_groups.py`, `group_runtime.py`, `ServerPanel.qml`, `AccountPanel.qml` (all text through `PlainText.qml`);
@@ -353,7 +512,7 @@ to take away, the camera's own question to the Worker, signed with the camera's 
 | **One PC removed** | the same for that `node` only; the person's other PCs go on | the same |
 | **…and the camera is off** | «камера ще не вмикалась», without a time limit | camera on with internet: gone **before** anybody is let in. Without internet: it opens by its old list and asks every 10 s; first answer on the ground = gone |
 | **Camera to another group** | old group's cloud entry gone | next look: stations of *other* accounts go, the owner's PCs stay. The new group's are written at the next preparation. Its address stays unless it clashes |
-| **«Втрачено»** | every station drops the camera at once (today only the hub had to); cloud entry marked lost; password rotated | on next contact the camera wipes `wg.key`, `meet.token`, config, peers, as now |
+| **«Втрачено»** | every station drops the camera at once (today only the hub had to); cloud entry marked lost; password rotated | on next contact the camera wipes `wg.key`, `meet.token`, `box.token`, config, peers, as now |
 | **Stock restore** | tunnel and list go with the firmware; station clears the camera's `wg`, `meet`, `address` in the cloud, others drop the peer | Uhiles again = new key, new secret, new address, normal preparation |
 | **Member leaves / group deleted** | as «removed», for all their PCs / all other accounts | |
 
@@ -409,7 +568,7 @@ on known addresses.
 |---|---|
 | New station, old camera firmware | hub path as today; a removal reaches that camera as today, through the hub and the next preparation |
 | New camera firmware, 2.1.48 stations | hub config unchanged, works as today |
-| Group with a 2.1.48 PC | direct stays off for the group. Reason: `_wireguard_step` of an old station writes the config back when it differs, and the two would overwrite each other at every preparation. A PC unseen for 14 days does not count |
+| Group with a PC on a version before the tunnels | (owner 2026-12-24) not served: the cloud gives it no group (`update`). It goes on with the copy on its disk and with the cameras it has; nothing of the group reaches it or comes from it until it is updated, then it is back by itself |
 | Group that has admins | they become members by themselves; an old station shows them as «пілот», its «Зробити адміном» is refused |
 | Group PC still 2.1.48, members new | hub path; members' new tunnel ends keep the old hub peer |
 | Release B, camera with old firmware | only the former group PC reaches it over the internet (its key and port are the same); it, or anybody on the LAN, updates the camera |
@@ -469,6 +628,18 @@ PC 1 = the present group PC. PC 2 = a second account in the group. Two different
 15. Let PC 2 back in: approval by the owner, then as item 2. Black box and journal of both PCs saved.
 16. Armed: power the **camera** off and on. Seconds to video and sticks, against 2.1.48: not slower.
 17. Time from power-on to «▶ possible»: with internet, with the router's internet off, without a router; against 2.1.48.
+18. The door, measured on the camera (`logread`, the lines of `uhwg`): seconds from power-on until SSH answers and until
+    the agent answers, in four cases, each against 2.1.49 on the same camera. Expected: with internet 1–3 s after the
+    network is up; the cloud blocked on the router: 10 s; no route at all (cable straight into the PC): 5 s; restarted
+    armed: at once. Never more than 30 s. Also: the camera's clock at power-on (a wrong clock fails the cloud's
+    certificate, which must end as «the cloud is silent», 10 s).
+19. Armed (no propellers): `uhwg status` says `flying=yes`; restart the camera: nobody is asked (`logread`), every
+    station is back; disarm: the mark is gone within 3 s and the next look is in ≤ 2 min.
+20. A camera with no flight controller on its UART, controls held from the station: the same as 19 with «hold the
+    controls / let go» in place of arm / disarm.
+21. Two PCs behind one router, both with a tunnel: the second one's record shows another outside port; the camera at
+    home reaches both.
+22. A PC with a company or VPN network inside 10.0.0.0/8: «Зв’язок» says so in one sentence.
 
 Repeat 1, 3 and 5 on the ArduPilot drone. After release B: 1, 3, 5, 7, 10, 16.
 
@@ -499,6 +670,13 @@ A group read by a station costs 3 object requests (session, limit, group), an ac
 side, `access` one call per preparation. Rows written stay below about 10,000: mostly the group limit counter, one row per
 request. **[U]**: the GB-s figure, to be read on the dashboard after release A, and what the daily backup of #892 adds. The
 three-fold cost of a group read can go (no `limited` for a signed-in member) if ever needed. Paid plan: not needed at this size.
+
+**After review 3:** the reads of a group are counted in memory, not in a stored counter; the paces are those of «As built
+after review 3» (PR 7). 5 PCs around the clock then read the group 4 × 1,440 + 1,440 (server PC, nobody at work on its hub)
+= 7,200 times a day instead of about 52,000; with a station at work on the hub all day the server PC alone adds up to
+17,280. When the daily limit is hit, group reads fail until 00:00 UTC: a flight in progress goes on (tunnel, video and
+controls need no cloud); finding a camera again after its address changed needs the mailbox (`/v1/look`, `/v1/where`),
+which fails with it; removals wait.
 
 TURN: Cloudflare's pages say 1,000 GB a month are free, then $0.05/GB, but its overview page reads as if that held only
 together with its SFU. Not needed for this plan.
@@ -534,8 +712,9 @@ together with its SFU. Not needed for this plan.
   the camera refuses changes while armed. Protection: two-step sign-in before release A.
 - **Stolen camera:** holds public keys and rendezvous ids of the group's stations, and can reach their tunnel ends. Every
   station drops it at «Втрачено». Better than today: no forwarding, so it no longer reaches other PCs through the hub.
-- **Removed member:** the camera's id they know leads to its internet address only while the old `GET /v1/where` exists
-  and only until the camera makes its new secret, at the next preparation. PR 11 closes that call.
+- **Removed member:** the camera's id they know leads to its internet address while the old `GET /v1/where` exists. The
+  id made from the camera's key stays the same after a new secret (it changes only with a new key), so this holds until
+  PR 11 closes that call, not «until the next preparation».
 
 ## 11. Dependencies, order of start, owner decisions
 

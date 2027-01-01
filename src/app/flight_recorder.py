@@ -29,11 +29,13 @@ in all; older flights keep their summary (flight_log's own files) only.
 from __future__ import annotations
 
 import gzip
+import io
 import json
 import queue
 import shutil
 import threading
 import time
+import zlib
 from pathlib import Path
 
 FORMAT = "uh-flight-recorder"
@@ -56,6 +58,8 @@ FIELDS = {
     "lost": "1 = no video now (outage)",
     "held": "1 = the picture is held on the last clean frame after a lost packet («⏸ втрати»)",
     "lossPct": "video packets lost, % (last second)",
+    "cutPackets": "video packets missing in the hole of an outage (last second), not in lossPct",
+    "linkLossPct": "packets of both cameras lost, % (last second): what «Авто» decided by",
     "jitterMs": "video packet arrival unevenness, ms",
     "kbps": "video bitrate received, kbit/s",
     "smoothingMs": "the relay's smoothing hold, ms",
@@ -70,6 +74,13 @@ FIELDS = {
     "fecRebuilt": "packets rebuilt from the spares (last second)",
     "fecUnrebuilt": "lost packets the spares could not rebuild (last second)",
     "fecBurst": "packets lost in runs of 3 and more (last second)",
+    "videoPackets": "video packets that came (last second, before the spares)",
+    "lostRun": "the biggest gap of the last second: its packets that never came",
+    "lostInFrame": "1 = that gap was inside one frame, 0 = it touched a frame's edge (may still be one frame)",
+    "lostGapMs": "the silence before the packet after that gap, ms, as the relay read them (its own thread late = wrong: guiLagMs, pcCpuPct)",
+    "relayRefused": "packets on the video port the relay did not take: not from the camera (last second)",
+    "relayFailed": "packets or network calls that failed in the relay, both streams (last second)",
+    "videoVia": "the way the video itself came: tunnel (WireGuard) / direct",
     "fec": "«Захист від втрат» state",
     "pingMs": "the connection's own probe round trip, ms",
     "verdict": "the link doctor's verdict code",
@@ -140,11 +151,12 @@ _current: Recorder | None = None
 _MISSING = object()
 
 
-def event(kind: str, text: str = "", **data):
-    """An event of the flight being recorded, from any thread; nothing while no flight is recorded."""
+def event(kind: str, text: str = "", ago: float = 0.0, **data):
+    """An event of the flight being recorded, from any thread; nothing while no flight is recorded. ago: it happened
+    this many seconds before now."""
     recorder = _current
     if recorder is not None:
-        recorder.event(kind, text, **data)
+        recorder.event(kind, text, ago, **data)
 
 
 def current():
@@ -166,6 +178,23 @@ def _round(value):
     return value
 
 
+def _open_packed(path):
+    """gzip.open(path, "wt"), but nothing is left on the disk when it fails: Python 3.11's keeps the file open when its
+    compressor gets no memory, and Windows does not delete an open file."""
+    raw = open(path, "wb")
+    try:
+        packed = gzip.GzipFile(str(path), "wb", 6, raw)
+        packed.myfileobj = raw  # closed together with it, as in gzip.open
+        return io.TextIOWrapper(packed, encoding="utf-8")
+    except (OSError, MemoryError):
+        for step in (raw.close, path.unlink):
+            try:
+                step()
+            except OSError:
+                pass
+        raise
+
+
 class Recorder:
     """One flight's recorder: ``sample()``/``event()`` from anywhere, the writer thread does the rest."""
 
@@ -183,6 +212,7 @@ class Recorder:
         self._start = clock()
         self._flush_s = flush_s
         self._queue: queue.Queue = queue.Queue(QUEUE_MAX)
+        self._given_up = False  # nobody waits for the writer any more: it ends when its disk answers
         self.dropped = 0
         self.lines = 0
         self.writer_cpu_s = 0.0
@@ -190,7 +220,7 @@ class Recorder:
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             self.path = self.folder / FILE
-            self._file = gzip.open(self.path, "wt", encoding="utf-8", compresslevel=6)
+            self._file = _open_packed(self.path)
         except OSError as error:
             if self._spare is None:
                 raise
@@ -209,16 +239,28 @@ class Recorder:
             **(header or {}),
         }
         self._head = head
-        self._write(json.dumps(head, ensure_ascii=False) + "\n")
-        self._thread = threading.Thread(target=self._run, name="flight-recorder", daemon=True)
-        self._thread.start()
+        try:
+            self._write(json.dumps(head, ensure_ascii=False) + "\n")
+            self._thread = threading.Thread(target=self._run, name="flight-recorder", daemon=True)
+            self._thread.start()
+        except (OSError, RuntimeError, MemoryError):  # e.g. no memory for a thread: no empty file is left as a record
+            self._discard()
+            raise
+
+    def _discard(self):
+        for step in (self._file.close, self.path.unlink, self._spare.rmdir if self.moved else None):
+            try:  # each on its own: a full disk refuses the close, the file must go all the same
+                if step is not None:
+                    step()
+            except (OSError, MemoryError):
+                pass
 
     def _open_spare(self, error):
         """Open the file in the spare folder (raises OSError when that cannot be written either)."""
         self._spare.mkdir(parents=True, exist_ok=True)
         self.error = f"{type(error).__name__}: {error}"
         self.path = self._spare / FILE
-        self._file = gzip.open(self.path, "wt", encoding="utf-8", compresslevel=6)
+        self._file = _open_packed(self.path)
         self.moved = str(self._spare)
 
     def _move(self, error) -> bool:
@@ -265,17 +307,37 @@ class Recorder:
     def sample(self, values: dict):
         self._put(("s", round(self.elapsed(), 2), values))
 
-    def event(self, kind: str, text: str = "", **data):
-        self._put(("e", round(self.elapsed(), 2), (str(kind), str(text or ""), data)))
+    def event(self, kind: str, text: str = "", ago: float = 0.0, **data):
+        self._put(("e", round(max(0.0, self.elapsed() - ago), 2), (str(kind), str(text or ""), data)))
 
     def close(self, timeout: float = 5.0) -> dict:
-        self._queue.put(None)
-        self._thread.join(timeout)
-        result = {"lines": self.lines, "dropped": self.dropped, "bytes": self.size(), "writerCpuS": self.writer_cpu_s}
+        """Never longer than ``timeout``: with the disk and the spare folder gone the writer has ended and its line is
+        full, and waiting for a place in it froze the station for good on «Вийти» (audit 2026-12-31, finding 4)."""
+        until, told = time.monotonic() + timeout, False
+        while self._thread.is_alive() and time.monotonic() < until:
+            try:
+                self._queue.put(None, timeout=0.1)
+                told = True
+                break
+            except queue.Full:
+                continue
+        self._thread.join(max(0.0, until - time.monotonic()))
+        late = self._thread.is_alive()  # it writes the rest as soon as the disk answers
+        if late:
+            self._given_up = not told
+            self.error = self.error or "TimeoutError: the disk does not answer"
+        result = {
+            "lines": self.lines,
+            "dropped": self.dropped,
+            "bytes": 0 if late else self.size(),
+            "writerCpuS": self.writer_cpu_s,
+        }
         if self.moved:
             result["movedTo"] = self.moved
         if self.error:
             result["error"] = self.error
+        if late and told:
+            result["late"] = True
         return result
 
     def size(self) -> int:
@@ -298,7 +360,7 @@ class Recorder:
                     item = self._queue.get(timeout=self._flush_s)
                 except queue.Empty:
                     item = ()
-                if item is None:
+                if item is None or self._given_up:
                     break
                 if item:
                     kind, t, payload = item
@@ -353,10 +415,10 @@ def start(folder, header: dict | None = None, **kwargs) -> Recorder:
     return _current
 
 
-def stop() -> dict:
+def stop(timeout: float = 5.0) -> dict:
     global _current
     recorder, _current = _current, None
-    return recorder.close() if recorder is not None else {}
+    return recorder.close(timeout) if recorder is not None else {}
 
 
 # --- reading it back -------------------------------------------------------------------------------------------------
@@ -376,26 +438,52 @@ def breathe():
         _turn.since = time.perf_counter()
 
 
-def read_lines(path):
-    """Every JSON line of a recorder file; a file cut by a power loss gives what was flushed."""
-    out = []
+def _unpacked(path):
+    """The bytes of a gzip file piece by piece, up to the very place where it is cut or damaged. (gzip.open reads ahead
+    and drops all of that when its end is damaged: a short flight was lost whole.)"""
+    unpack = zlib.decompressobj(31)
     try:
-        with gzip.open(path, "rt", encoding="utf-8") as handle:
-            while True:
-                breathe()
+        with open(path, "rb") as file:
+            while not unpack.eof and (piece := file.read(65536)):
+                before = unpack.copy()
                 try:
-                    line = handle.readline()
-                except (EOFError, OSError):
-                    break
-                if not line:
-                    break
-                try:
-                    out.append(json.loads(line))
-                except ValueError:
-                    break  # the last, half-written line
-    except OSError:
-        pass
-    return out
+                    yield unpack.decompress(piece)
+                except zlib.error:
+                    for at in range(len(piece)):  # again, byte by byte, up to the damage
+                        yield before.decompress(piece[at : at + 1])
+                    return
+    except (OSError, zlib.error):
+        return
+
+
+def read_lines(path):
+    """Every JSON line of a recorder file; a file cut by a power loss, or with zeros or rubbish at its end, gives what was
+    flushed before that. Rubbish may also unpack into real lines said again: no time, time that goes back, or a sample said
+    twice in one moment (the writer leaves out a sample in which nothing changed), is not this flight any more. A line or
+    two that rubbish makes up with a later time cannot be told from real ones."""
+    out, rest, said, at = [], b"", set(), 0.0  # said: the lines of the moment ``at``
+    for data in _unpacked(path):
+        *lines, rest = (rest + data).split(b"\n") if b"\n" in data else (rest + data,)
+        for line in lines:
+            breathe()
+            try:
+                entry = json.loads(line.decode("utf-8", errors="replace"))
+            except ValueError:
+                return out  # rubbish
+            if not isinstance(entry, dict) or (out and not isinstance(entry.get("t"), (int, float))):
+                return out  # only the header has no time
+            if "ev" in entry:
+                if line in said:
+                    continue
+            elif out:
+                if line in said or entry["t"] < at:
+                    return out
+                if entry["t"] > at:
+                    said.clear()
+                at = entry["t"]
+            said.add(line)
+            out.append(entry)
+    return out  # ``rest`` has no end of line: half of one
 
 
 def load(path) -> tuple[dict, list[dict], list[dict]]:

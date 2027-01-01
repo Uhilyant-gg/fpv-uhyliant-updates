@@ -121,7 +121,7 @@ class Pc:
             StationSshKey(self.vault),
             FlashRegistry(self.vault, self.root / "flash-marks.json"),
         )
-        self.cloud.on_logout_others = self.rotation.start
+        self.cloud.on_logout_others, self.cloud.sign_out = self.rotation.start, self.rotation
         self.node = getattr(self, "node", "")
         self.cloud.this_station = lambda: self.node
 
@@ -561,6 +561,150 @@ def test_another_password_in_the_cloud_stops_and_asks(pcs):
     assert not two.cloud.busy and two.cloud.state == "off", "not retried by itself"
 
 
+def create(pc, callsign, email, password):
+    """«Створити акаунт» in the wizard: how it ended."""
+    said = []
+    pc.use()
+    pc.cloud.created.connect(lambda *a: said.append(a))
+    pc.cloud.create(callsign, email, password)
+    assert len(said) == 1, "the window waits for exactly one answer"
+    return said[0]
+
+
+def test_a_used_email_is_said_at_once_and_nothing_is_made(pcs):
+    """Owner 2026-12-31: the wizard asks the cloud before it makes an account on this PC."""
+    first_pc(pcs)
+    sent = letters(pcs.cloud)
+    two = pcs.make("two")
+    result, why = create(two, "Інший", EMAIL, "not the same one")
+    assert result == "taken" and "вже є акаунт" in why and "У мене вже є акаунт" in why
+    assert two.account.personId == "" and letters(pcs.cloud) == sent and not two.cloud.busy
+    # the same password: that account comes here instead of a second one
+    assert create(two, "Інший", EMAIL.upper(), PASSWORD) == ("arrived", "")
+    assert two.restarts == 1 and letters(pcs.cloud) == sent
+    two.boot()
+    two.sync()
+    assert two.account.callsign == "Сокіл" and two.names() == ["Ніс"]
+
+
+def test_a_free_email_gets_one_letter_and_a_wrong_form_none(pcs):
+    one = pcs.make("one")
+    sent = letters(pcs.cloud)
+    assert create(one, "", EMAIL, PASSWORD) == ("error", "Вкажіть позивний.")
+    assert letters(pcs.cloud) == sent and one.account.personId == ""
+    assert create(one, "Сокіл", EMAIL, PASSWORD) == ("made", "")
+    assert one.cloud.confirming and "Лист із кодом" in one.cloud.message
+    assert letters(pcs.cloud) == sent + 1, "one letter, not two"
+    one.cloud.confirm(pcs.cloud.mail_code())
+    assert one.cloud.state == "on" and one.cloud.message == ""
+
+
+def test_a_second_account_with_a_free_or_a_used_email(pcs):
+    """«＋ Додати акаунт» beside another account: the code of the one letter is asked after the restart into it."""
+    one = first_pc(pcs)
+    first = one.account.personId
+    result, why = create(one, "Яструб", EMAIL, "not the same one")
+    assert result == "taken" and "іншу пошту" in why, "signing in there brings only the first account of a station"
+    assert one.account.personId == first and one.cloud.state == "on"
+    assert one.account.person_problem("Яструб", EMAIL, PASSWORD) == "", "no such account was made"
+    sent = letters(pcs.cloud)
+    assert create(one, "Яструб", "two@example.com", PASSWORD) == ("made", "")
+    assert one.account.personId == first and one.cloud.state == "on" and not one.cloud.confirming
+    assert letters(pcs.cloud) == sent + 1
+    assert not one.account.switchAccount(one.account.lastCreatedId, PASSWORD)
+    one.boot()
+    one.cloud.syncNow()
+    assert one.account.callsign == "Яструб" and one.cloud.confirming and letters(pcs.cloud) == sent + 1
+    one.cloud.confirm(pcs.cloud.mail_code())
+    assert one.cloud.state == "on"
+
+
+def test_a_new_account_without_internet_is_made_here_as_before(pcs):
+    one = pcs.make("one")
+    one.url = "http://127.0.0.1:1"
+    one.boot()
+    assert create(one, "Сокіл", EMAIL, PASSWORD) == ("made", "")
+    assert one.account.callsign == "Сокіл" and not one.cloud.confirming and one.cloud.message == ""
+    assert "Немає інтернету" in one.cloud.status
+    one.url = pcs.cloud.url
+    one.boot()
+    one.cloud.syncNow()
+    assert one.cloud.confirming, "it goes to the cloud by itself once online"
+
+
+def refuse_with(monkeypatch, pc, action, failure):
+    """The cloud refuses ``action`` so; the list grows with every try."""
+    import cloud_api
+
+    tries = []
+
+    def refuse(*_):
+        tries.append(1)
+        raise failure if isinstance(failure, Exception) else cloud_api.CloudError(failure)
+
+    monkeypatch.setattr(pc.cloud._client, action, refuse)
+    return tries
+
+
+@pytest.mark.parametrize("action", ["login", "signup"])
+@pytest.mark.parametrize("failure", [ValueError("not an answer"), "server", "closed", "mail"])
+def test_a_cloud_that_fails_never_holds_a_new_account(pcs, monkeypatch, action, failure):
+    one = pcs.make("one")
+    tries = refuse_with(monkeypatch, one, action, failure)
+    assert create(one, "Сокіл", EMAIL, PASSWORD) == ("made", "")
+    assert one.account.callsign == "Сокіл" and not one.cloud.busy and one.cloud.message
+    assert len(tries) == 1, "not asked the same twice in a row"
+
+
+@pytest.mark.parametrize("action", ["login", "signup"])
+def test_too_many_tries_make_no_account(pcs, monkeypatch, action):
+    """The cloud does not say then whether the e-mail is used: a wrong password typed ten times made a second one."""
+    one = pcs.make("one")
+    refuse_with(monkeypatch, one, action, "too many")
+    result, why = create(one, "Сокіл", EMAIL, PASSWORD)
+    assert result == "error" and "пізніше" in why and one.account.personId == ""
+
+
+def test_a_pc_that_cannot_save_still_answers_the_window(pcs, monkeypatch):
+    first_pc(pcs)
+
+    def full(*_):
+        raise OSError("disk full")
+
+    two = pcs.make("two")
+    monkeypatch.setattr(two.cloud, "_new_link", full)
+    assert create(two, "Інший", EMAIL, PASSWORD) == ("arrived", "") and two.restarts == 1
+    three = pcs.make("three")
+    monkeypatch.setattr(three.cloud, "_arrive", full)
+    result, why = create(three, "Інший", EMAIL, PASSWORD)
+    assert result == "error" and "Не вдалося зберегти" in why and three.account.personId == ""
+
+
+def test_a_cloud_that_hangs_lets_the_window_go_and_a_late_answer_changes_nothing(pcs, monkeypatch):
+    import time
+
+    import cloud_runtime
+
+    one, jobs, said = pcs.make("one"), [], []
+    one.use()
+    monkeypatch.setattr(cloud_runtime, "ASK_MS", 50)
+    monkeypatch.setattr(one.cloud, "_run_async", True)
+    monkeypatch.setattr(one.cloud, "_worker", SimpleNamespace(submit=lambda job, gave_up=None: jobs.append(job)))
+    one.cloud.created.connect(lambda *a: said.append(a))
+    one.cloud.create("Сокіл", EMAIL, PASSWORD)
+    assert said == [] and one.cloud.busy
+    until = time.monotonic() + 5
+    while not said and time.monotonic() < until:
+        QCoreApplication.processEvents()
+    assert said == [("made", "")] and not one.cloud.busy and one.account.callsign == "Сокіл"
+    person = one.account.personId
+    sent = letters(pcs.cloud)
+    jobs[0]()  # the thread comes back
+    assert letters(pcs.cloud) == sent, "no letter whose code would soon be replaced"
+    QCoreApplication.processEvents()
+    assert said == [("made", "")] and one.account.personId == person and not one.cloud.busy
+
+
 def test_logout_on_all_other_pcs(pcs):
     """«Вийти на всіх інших ПК»: the other PC is signed out, a new password, new station keys and cameras' password
     for every PC of the account (the other PC gets them after the new password)."""
@@ -606,10 +750,20 @@ def in_the_group(pcs, monkeypatch):
     two.use()
     two.cloud.signIn(EMAIL, PASSWORD)
     two.boot()
+    import meet
+
     client, session = GroupClient(pcs.cloud.url), one.cloud.current_session()
+    # the test's own calls come as the first PC: the cloud gives a group only to a station that says which one it is
+    secret = "s" * 40
+    client.station = lambda: f"{wg_node(twh.key(1))}.{secret}"
     gid = client.create(session, "Альфа", "Сокіл")["id"]
     for n in (1, 2):
-        client.act(session, gid, "station", {"node": wg_node(twh.key(n)), "wgKey": twh.key(n), "name": "ПК %d" % n})
+        said = {"node": wg_node(twh.key(n)), "wgKey": twh.key(n), "name": "ПК %d" % n}
+        if n == 1:
+            said.update(
+                ssh="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI" + "K" * 43, meet=meet.hub_id_for(twh.key(1), secret)
+            )
+        client.act(session, gid, "station", said)
     hub = {"node": wg_node(twh.key(9)), "key": twh.key(9), "endpoints": ["203.0.113.5:51847"], "addresses": {}}
     client.act(session, gid, "hub", hub)
 
@@ -705,6 +859,9 @@ def test_deleting_the_account_for_good_asks_the_password_and_clears_the_cloud_an
     one.account.setInFlight(False)
     one.idle = False
     assert "завершіть" in one.cloud.deleteAccount(PASSWORD)
+    one.account.othersFly = lambda: "Орел"  # over this PC, the group's server
+    assert "летить Орел" in one.cloud.deleteAccount(PASSWORD), "before the cloud deletes anything"
+    one.account.othersFly = lambda: ""
     one.idle = True
     one.cloud._client.url, url = "http://127.0.0.1:1", one.cloud._client.url
     assert one.cloud.deleteAccount(PASSWORD) == "" and "Немає зв’язку з хмарою" in one.cloud.message
@@ -953,3 +1110,179 @@ def test_a_damaged_settings_file_is_not_sent_and_the_clouds_copy_comes_back(pcs,
     two.sync()
     assert json.loads(one.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
     assert json.loads(two.marks().read_text(encoding="utf-8")) == [{"name": "База"}]
+
+
+def lose(monkeypatch, name, arrives=True):
+    """From now on this request's answer does not come. arrives: the cloud did it. → put it back as it was."""
+    import cloud_api
+
+    real = getattr(cloud_api.CloudClient, name)
+
+    def lost(self, *a, **k):
+        if arrives:
+            real(self, *a, **k)
+        raise cloud_api.Offline()
+
+    monkeypatch.setattr(cloud_api.CloudClient, name, lost)
+    return lambda: monkeypatch.setattr(cloud_api.CloudClient, name, real)
+
+
+def follow(pc, client):
+    """The key change over the station's real reading of its groups, as startup_cameras wires it."""
+    from cloud_groups import CloudGroup
+
+    pc.groups = CloudGroup(pc.url, pc.cloud.current_session, pc.root / "cloud-group.json", run_async=False)
+    pc.groups._client = client
+    pc.groups.this_station = lambda: {"node": pc.node}
+    pc.rotation.follow(
+        pc.groups.settled, lambda: pc.account.inFlight, lambda: pc.account.personId, pc.groups.unfinished
+    )
+
+
+def test_a_lost_answer_to_the_sign_out_is_finished_by_the_station_itself(pcs, monkeypatch):
+    """The cloud signed the other PCs out and its answer did not come; the program is even started anew. The person
+    only signs in with the new password: the keys change by themselves, once, after the group's server did its part."""
+    one, two, client, gid, hub, nodes = in_the_group(pcs, monkeypatch)
+    one.use()
+    follow(one, client)
+    old_key = one.vault.get("station/ssh-key")
+    back = lose(monkeypatch, "change_password")
+    assert one.cloud.logoutOthers(PASSWORD, "brand new words") == ""
+    back()
+    said = one.cloud.message
+    assert "невідомо, чи змінився пароль" in said and "вона змінить сама" in said and "ще раз" not in said
+    assert "brand" not in (one.root / "key-rotation.json").read_text(encoding="utf-8"), "no password is kept"
+    one.boot()
+    follow(one, client)
+    assert "введіть новий пароль" in one.rotation.state["waits"]
+    one.cloud.syncNow()
+    assert one.cloud.state == "password"
+    one.cloud.enable(PASSWORD)
+    assert one.cloud.state == "password" and "введіть новий пароль" in one.rotation.state["waits"], "it is not that one"
+    one.cloud.enable("brand new words")
+    assert one.cloud.state == "on"
+    QCoreApplication.processEvents()
+    one.rotation._look()
+    assert one.vault.get("station/ssh-key") == old_key and "прибирає" in one.rotation.state["waits"]
+    assert nodes() == [one.node]
+    # The group's server says it did its part. (Only that PC itself may say so: test_group_worker.mjs checks its word.)
+    read = client.read
+
+    def done(session, gid, since=-1):
+        version, group = read(session, gid)
+        group["hub"]["applied"] = group["passwordGen"]
+        return version, group
+
+    monkeypatch.setattr(client, "read", done)
+    one.rotation._look()
+    new_key = one.vault.get("station/ssh-key")
+    assert new_key != old_key and one.rotation.state["waits"].startswith("УВАГА"), "its server is an own PC elsewhere"
+    one.rotation._look()
+    assert one.vault.get("station/ssh-key") == new_key and not one.rotation._timer.isActive(), "once"
+
+
+def test_a_sign_out_that_never_reached_the_cloud_changes_nothing(pcs, monkeypatch):
+    one = first_pc(pcs)
+    old_key = one.vault.get("station/ssh-key")
+    now = [1000]
+    one.rotation._clock = lambda: now[0]
+    back = lose(monkeypatch, "change_password", arrives=False)
+    assert one.cloud.logoutOthers(PASSWORD, "brand new words") == ""
+    back()
+    one.cloud.syncNow()
+    assert one.rotation.state["waits"], "the request may still be on its way"
+    now[0] += 200
+    one.cloud.syncNow()
+    assert "не змінився" in one.cloud.message and one.rotation.state["waits"] == ""
+    # … or the old password still opens the account
+    back = lose(monkeypatch, "change_password", arrives=False)
+    one.cloud.logoutOthers(PASSWORD, "brand new words")
+    back()
+    one.cloud.enable(PASSWORD)
+    QCoreApplication.processEvents()
+    assert one.rotation.state["waits"] == "" and one.vault.get("station/ssh-key") == old_key
+
+
+def test_a_refused_sign_out_leaves_no_mark(pcs, monkeypatch):
+    import cloud_api
+
+    one = first_pc(pcs)
+    for error in (cloud_api.CloudError("auth"), cloud_api.Offline(sent=False)):
+
+        def refuse(self, *a, error=error, **k):
+            assert one.rotation.state["waits"], "noted before the request goes out"
+            raise error
+
+        monkeypatch.setattr(cloud_api.CloudClient, "change_password", refuse)
+        one.cloud.logoutOthers(PASSWORD, "brand new words")
+        assert one.rotation.state["waits"] == ""
+
+
+@pytest.mark.parametrize("letter_here", (True, False))
+def test_the_old_password_set_anew_does_not_hide_a_done_sign_out(pcs, monkeypatch, letter_here):
+    """The cloud signed the others out, its answer was lost, and the person sets the old password again by a letter."""
+    import cloud_api
+
+    one = first_pc(pcs)
+    old_key = one.vault.get("station/ssh-key")
+    back = lose(monkeypatch, "change_password")
+    one.cloud.logoutOthers(PASSWORD, "brand new words")
+    back()
+    one.cloud.syncNow()
+    assert one.cloud.state == "password"
+    if letter_here:
+        one.cloud.forgotPassword()
+        one.cloud.newPassword(pcs.cloud.mail_code(), PASSWORD)
+    else:
+        client = cloud_api.CloudClient(pcs.cloud.url)
+        client.forgot(EMAIL)
+        client.reset(EMAIL, pcs.cloud.mail_code(), PASSWORD, "")
+        one.cloud.enable(PASSWORD)
+    QCoreApplication.processEvents()
+    assert one.cloud.state == "on" and one.vault.get("station/ssh-key") != old_key
+    assert one.rotation.state["waits"] == ""
+
+
+def test_a_lost_letter_answer_with_the_known_password_is_finished_when_the_session_was_over(pcs, monkeypatch):
+    import cloud_api
+
+    one = first_pc(pcs)
+    old_key = one.vault.get("station/ssh-key")
+    client = cloud_api.CloudClient(pcs.cloud.url)
+    client.change_password(client.login(EMAIL, PASSWORD), PASSWORD, "set on another pc")
+    one.cloud.syncNow()
+    assert one.cloud.state == "password"
+    one.cloud.forgotPassword()
+    back = lose(monkeypatch, "reset")
+    one.cloud.newPassword(pcs.cloud.mail_code(), PASSWORD)
+    back()
+    one.cloud.enable(PASSWORD)
+    QCoreApplication.processEvents()
+    assert one.cloud.state == "on" and one.vault.get("station/ssh-key") != old_key
+
+
+def test_a_lost_answer_to_a_password_by_letter_is_finished_too(pcs, monkeypatch):
+    one = first_pc(pcs)
+    old_key = one.vault.get("station/ssh-key")
+    one.cloud.forgotPassword()
+    back = lose(monkeypatch, "reset")
+    one.cloud.newPassword(pcs.cloud.mail_code(), "brand new words")
+    back()
+    assert "невідомо, чи змінився пароль" in one.cloud.message
+    one.cloud.enable("brand new words")
+    QCoreApplication.processEvents()
+    assert one.cloud.state == "on" and one.vault.get("station/ssh-key") != old_key
+    # An answer that came with no group to leave changes no keys, as before.
+    key = one.vault.get("station/ssh-key")
+    one.cloud.forgotPassword()
+    one.cloud.newPassword(pcs.cloud.mail_code(), "newer words here")
+    QCoreApplication.processEvents()
+    assert one.cloud.message.startswith("✓") and one.vault.get("station/ssh-key") == key
+    assert one.rotation.state["waits"] == ""
+
+
+def test_a_lost_answer_to_a_changed_password_is_not_said_as_nothing_changed(pcs, monkeypatch):
+    one = first_pc(pcs)
+    lose(monkeypatch, "change_password")
+    assert one.cloud.changePassword(PASSWORD, "newer words here") == ""
+    assert "невідомо, чи змінився пароль" in one.cloud.message and one.rotation.state["waits"] == ""

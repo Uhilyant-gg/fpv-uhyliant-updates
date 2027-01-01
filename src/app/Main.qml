@@ -62,7 +62,10 @@ ApplicationWindow {
             return s !== sheet;
         });
         order.push(sheet);
-        var fits = Math.floor((w.width - 32) / 2) >= 420 ? 2 : 1;
+        var pair = order.slice(-2);
+        var fits = Math.floor((w.width - 32) / 2) >= Math.max.apply(null, pair.map(function (s) {
+            return s.needWidth || 420;
+        })) ? 2 : 1;
         var older = order.slice(0, Math.max(0, order.length - fits));
         sideSheets = order.slice(order.length - Math.min(order.length, fits));
         for (var i = 0; i < older.length; i++)
@@ -121,7 +124,8 @@ ApplicationWindow {
     // Alt+F4 / «Закрити» on the taskbar in flight must not drop the control: ask first (the «Вийти» button of
     // QuitConfirm sets closingDown itself and then closes for real). The same with an armed drone left at home (F14).
     onClosing: function (close) {
-        if (!closingDown && (connected || (t.connected === true && t.armed === true))) {
+        var real = telemetryRuntime.fields;  // not «t»: its sample numbers in «Налаштування екрана» are of an armed drone
+        if (!closingDown && (connected || (real.connected === true && real.armed === true))) {
             close.accepted = false;
             quitConfirm.open();
             return;
@@ -305,6 +309,9 @@ ApplicationWindow {
     }
     // «▶ Політ» on the home screen and «Підключитися знову» in «Підсумок польоту»: the same start, the same rules.
     function startFlight(deviceId) {
+        // The second click of a double click: the home page is still drawn for a moment (pageStack), the flight is open.
+        if (connected)
+            return;
         if (groupServer.flights[deviceId] || updater.updateRequired || !homePanel.canFly(deviceId))
             return;
         setupScreen.stop();
@@ -643,6 +650,10 @@ ApplicationWindow {
                 dvrNoticeTimer.restart();
             }
         }
+    }
+    // The station restarts by itself (main.watch_restart): never without a word why.
+    function sayRestart(text) {
+        restartNotice.say(text);
     }
     // «Мало місця для запису» (owner 2026-12-10): said once at «Почати політ», only when the recording disk is really
     // short of space (dvr_runtime.lowSpace: under about half an hour left); never an OSD warning in flight.
@@ -1108,10 +1119,22 @@ ApplicationWindow {
         enabled: pages.currentIndex === 1 && w.canFillVideo && !w.osdMoving
         onActivated: w.setVideoFill(!w.videoFill)
     }
-    StackLayout {
+    // Which page it is, for everything that asks: at once. Drawn a moment later (pageStack): laying the other page out takes
+    // 30-40 ms, beside the 0.1 s everything connected to the camera needs in the same call, and the screen stood for both.
+    QtObject {
         id: pages
+        readonly property int currentIndex: !connected && !setupMode ? 0 : 1
+        onCurrentIndexChanged: pageTimer.restart()
+    }
+    Timer {
+        id: pageTimer
+        interval: 16
+        onTriggered: pageStack.currentIndex = pages.currentIndex
+    }
+    StackLayout {
+        id: pageStack
         objectName: "mainPages"
-        currentIndex: !connected && !setupMode ? 0 : 1
+        Component.onCompleted: currentIndex = pages.currentIndex
         anchors.fill: parent
         HomePanel {
             id: homePanel
@@ -1178,7 +1201,8 @@ ApplicationWindow {
                 allowed: !w.setupMode
                 z: 41
                 anchors.top: flightBar.bottom
-                anchors.topMargin: 6
+                // Below the OSD's top line (the compass tape, the battery): it lay over them on a small screen.
+                anchors.topMargin: 80
                 anchors.horizontalCenter: parent.horizontalCenter
             }
             // «Чистий екран» hides the bar, never its signal (owner 2026-12-23): the same line at the top edge.
@@ -1330,7 +1354,7 @@ ApplicationWindow {
                     z: -2
                 }
                 // Setting up the flight screen (owner, 2026-12-05): a still photo stands in for the camera's video (a
-                // field from a drone, tools/build_setup_background.py).
+                // river gorge from a drone, tools/build_setup_background.py).
                 Image {
                     id: setupPicture
                     objectName: "setupVideo"
@@ -1430,7 +1454,7 @@ ApplicationWindow {
                         enabled: !w.setupMode
                         // Every window over the video keeps its clicks and wheel (owner 2.1.25): popups and side windows
                         // are found by VideoZoom itself, these panels of the flight screen are listed here.
-                        blockers: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard, targetZoom]
+                        blockers: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, videoProblemCard, targetZoom]
                         // A RIGHT click captures the target, or releases the held one (owner 2026-12-16; the left
                         // button captures nothing), in any position of the radio's switch (camera_zone.click).
                         // Not while swapped into a window (the camera that is big then captures), nor while the OSD is arranged, nor with «Захват цілі»
@@ -1462,6 +1486,14 @@ ApplicationWindow {
                         asynchronous: true
                         // Not darkened (owner, 2026-12-05): the last frame as the camera saw it.
                     }
+                    // The video goes to the station that flies the camera: the frame that stood here when this one gave
+                    // the drone over is no live video and is not shown as one (two PCs, 2026-12-31).
+                    Rectangle {
+                        objectName: "videoElsewhereCover"
+                        anchors.fill: parent
+                        visible: linkMonitor.videoElsewhere
+                        color: "black"
+                    }
                 }
                 // The held target's frame over the main video, never inside its layer.
                 TargetFrame {
@@ -1489,7 +1521,7 @@ ApplicationWindow {
                     // (from 29.5): Qt gives the hover only to the topmost item, so under them the zoom window never knew of
                     // the mouse and its lock and ✕ never showed (bench 2.1.45, bug 7).
                     z: 29.2
-                    obstacles: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, readOnlyNotice, videoProblemCard,
+                    obstacles: [flightBar, streamsSidebar, controlHandover, mainVideoTools.buttons, videoProblemCard,
                         extraRepeater.count > 0 && extraRepeater.itemAt(0) ? extraRepeater.itemAt(0).box : null,
                         extraRepeater.count > 1 && extraRepeater.itemAt(1) ? extraRepeater.itemAt(1).box : null,
                         extraRepeater.count > 2 && extraRepeater.itemAt(2) ? extraRepeater.itemAt(2).box : null]
@@ -1529,19 +1561,10 @@ ApplicationWindow {
                     displayNotice: w.displayFallbackNotice
                     lostSeconds: flightBar.linkLostSeconds
                 }
-                // A station that only looks (owner 2026-12-11): said in the middle of the screen, where the video is.
-                ReadOnlyNotice {
-                    id: readOnlyNotice
-                    objectName: "readOnlyNotice"
-                    visible: w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width - 48, 560)
-                    pilot: w.readOnly ? cameraAgent.pilotLabel : ""
-                }
                 // Only the state: the station starts and restarts the video by itself; no key for it (owner 2026-12-25).
                 Column {
                     objectName: "videoStartOverlay"
-                    visible: !w.setupMode && !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state !== "error"
+                    visible: !w.setupMode && !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.videoElsewhere && !linkMonitor.lost && videoRuntime.state !== "error"
                     anchors.centerIn: parent
                     spacing: 8
                     PlainText {
@@ -1557,7 +1580,7 @@ ApplicationWindow {
                 ProblemCard {
                     id: videoProblemCard
                     objectName: "videoProblemCard"
-                    visible: !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.lost && videoRuntime.state === "error"
+                    visible: !w.readOnly && player.playbackState !== MediaPlayer.PlayingState && !primaryDetached && !linkMonitor.videoElsewhere && !linkMonitor.lost && videoRuntime.state === "error"
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 48, 560)
                     what: "Не вдалося підключитися до камери."
@@ -1880,7 +1903,7 @@ ApplicationWindow {
     // «Інструкції», with one of them opened (from «Пульт»: the radio one).
     property string instructionsGuide: ""
     property int instructionsStep: 0
-    // openInstructions("radio", 5): opens that instruction and jumps to its step (the verdict that sent you there).
+    // openInstructions("radio", 1): opens that instruction and jumps to its step (the verdict that sent you there).
     function openInstructions(key, step) {
         instructionsGuide = key;
         instructionsStep = step || 0;
@@ -2077,5 +2100,13 @@ ApplicationWindow {
     }
     BackupFailurePopup {
         id: backupFailurePopup
+    }
+    // Over every page: the station restarts from its home screen as well.
+    RestartNotice {
+        id: restartNotice
+        z: 1000
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottomMargin: 24
     }
 }

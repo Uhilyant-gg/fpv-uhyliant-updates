@@ -111,7 +111,7 @@ def test_the_ports_and_the_update_check_are_waited_for_together(monkeypatch):
             for n in (
                 "pc_power dvr_runtime camera_thermal timeline zone_runtime camera_agent group credentials camera_audio "
                 "link_panel broadcast connections camera_features black_box map_tiles fc_link inspector video links "
-                "pairing m msp_serial crsf_serial controller u"
+                "pairing m msp_serial crsf_serial controller controller_actions radio_setup u"
             ).split()
         }
     )
@@ -119,6 +119,8 @@ def test_the_ports_and_the_update_check_are_waited_for_together(monkeypatch):
     rt.wireguard_hub = types.SimpleNamespace(shutdown=slow("hub"))
     asked = []
     rt.u = types.SimpleNamespace(shutdown=lambda timeout_ms=3000: asked.append(timeout_ms))
+    rt.d = types.SimpleNamespace(stopSearches=lambda: None)
+    rt.camera_agent = types.SimpleNamespace(close=lambda wait_s: None)
     failed = []
     started = time.monotonic()
     main.make_shutdown(rt, log=lambda name, error: failed.append((name, error)))()

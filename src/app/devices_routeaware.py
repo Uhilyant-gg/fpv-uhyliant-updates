@@ -1,8 +1,11 @@
 import ipaddress
 import threading
+import time
 from PySide6.QtCore import Property, QThread, Signal, Slot
+import found_rows
 from devices import Devices as LegacyDevices, interfaces
 from camera_onboarding import camera_onboarding
+from connections_runtime import in_tunnel
 from camera_identity import chip_of, match_saved, normalize_chip
 from openipc_device import normalize_openipc_identity
 from route_discovery import (
@@ -37,9 +40,10 @@ def _safe_private_host(value):
 
 
 def _seen(identity, found):
-    """The MAC the search saw for this camera goes with its record (devices keeps the camera's own list)."""
-    mac = (found or {}).get("mac", "")
-    return dict(identity, seenMac=mac) if mac else identity
+    """The MAC the search saw for this camera goes with its record (devices keeps the camera's own list), and its chip:
+    a hint only, for whose camera it is (camera_home)."""
+    seen = {"seenMac": (found or {}).get("mac", ""), "seenChip": (found or {}).get("chip", "")}
+    return dict(identity, **{k: v for k, v in seen.items() if v})
 
 
 class DiscoveryWorker(QThread):
@@ -118,18 +122,67 @@ class RouteAwareDevices(LegacyDevices):
     manualChanged = Signal()
     scanStateChanged = Signal()
     firmwarePreparationRequested = Signal(str)
+    foundRowsChanged = Signal()
+    own_station = None  # () -> this station's id on a camera (camera_agent.own_id)
 
     def __init__(self):
         super().__init__()
+        self._rows = []
+        self._before, self._ended_at = [], 0.0  # the last search's cameras, shown while the next one looks
+        self._silent, self._count_silent = set(), False  # waiting records the last whole search did not hear
         self._manual_busy = False
         self._manual_result = {}
         self._manual_error = ""
         self._manual_status = "idle"
         self._manual_message = ""
         self._manual_worker = None
+        self._leaving = []  # searches that gave their result; their threads may still be ending
         self._manual_requested_host = ""
         self.discoveryChanged.connect(self.scanStateChanged)
+        self.discoveryChanged.connect(self._refresh_rows)
+        self.changed.connect(self._refresh_rows)
         self._init_discovery_history()
+
+    BEFORE_S = 60
+
+    def _seen_now(self):
+        """What the search found; while it looks again (every 10 s in the open window) also what the one just before it
+        did, so the rows do not blink."""
+        if not self._scanning:
+            return self._discovered
+        before, hosts = {x.get("host"): x for x in self._before}, {x.get("host") for x in self._discovered}
+        # The MACs come at the end of a search (attach_macs): until then the one seen at this address a moment ago.
+        found = [
+            x if x.get("mac") or not before.get(x.get("host"), {}).get("mac") else dict(x, mac=before[x["host"]]["mac"])
+            for x in self._discovered
+        ]
+        return found + [x for x in self._before if x.get("host") not in hosts]
+
+    def _candidate(self, address):
+        """The found camera at this address, or the one «Вказати IP» checked."""
+        found = next((x for x in self._seen_now() if _safe_private_host(x.get("host", "")) == address), None)
+        if not found and _safe_private_host(self._manual_result.get("host", "")) == address:
+            found = self._manual_result
+        return found
+
+    @Property("QVariantList", notify=foundRowsChanged)
+    def foundRows(self):
+        """«Пристрої»: one row a camera (found_rows)."""
+        return self._rows
+
+    def _refresh_rows(self):
+        seen = self._seen_now()
+        me = self.own_station() if self.own_station and any(x.get("pilot") for x in seen) else ""
+        rows = found_rows.rows(self._items, seen, self._saved_for, me)
+        unheard = {r["id"] for r in rows if not r["seen"]}
+        self._silent = unheard if self._count_silent else self._silent & unheard
+        self._count_silent = False
+        for row in rows:
+            if row["id"] in self._silent:
+                row["where"] += " · на останній пошук не відповіла"
+        if rows != self._rows:
+            self._rows = rows
+            self.foundRowsChanged.emit()
 
     def _init_discovery_history(self):
         with self._connect() as db:
@@ -173,10 +226,13 @@ class RouteAwareDevices(LegacyDevices):
                 return None
         return match
 
-    def _follow(self, existing, item):
+    def _follow(self, existing, item, tunnel=True):
         """The camera said its id (our firmware, after the station's key login) at a new address: its record goes
-        there, whatever the record says otherwise (owner, 2026-12-08: the search showed the old address)."""
+        there, whatever the record says otherwise (owner, 2026-12-08: the search showed the old address).
+        ``tunnel`` False: a tunnel address is its second way, not where it moved (a search finds one camera at both)."""
         host = str(item.get("host") or "")
+        if not tunnel and in_tunnel(host):
+            return False
         if (
             existing
             and not existing.get("archived")
@@ -238,6 +294,7 @@ class RouteAwareDevices(LegacyDevices):
             return
         # Тести 2.1.3: system_routes (`route print`) on the screen's thread stood 0.4-2.5 s at start and «Вийти»:
         # the plan is made in the worker.
+        self._before = self._discovered if time.monotonic() - self._ended_at < self.BEFORE_S else []
         self._discovered = []
         self._scanning = True
         self._stage = "Планування"
@@ -253,6 +310,7 @@ class RouteAwareDevices(LegacyDevices):
         worker.live.connect(self._on_live)
         worker.found_one.connect(self._on_found_one)
         worker.done.connect(self._on_done)
+        worker.finished.connect(self._search_ended)
         worker.start()
 
     def _on_progress(self, stage, done, total, found):
@@ -277,9 +335,9 @@ class RouteAwareDevices(LegacyDevices):
             self._found = len(self._discovered)
             self.discoveryChanged.emit()
 
-    def _take(self, item):
+    def _take(self, item, tunnel=False):
         """Saves one found camera (a «found» record, or the saved one updated); its id when the firmware must be
-        prepared, else ''."""
+        prepared, else ''. ``tunnel``: found nowhere else, so its record may take a tunnel address (_follow)."""
         self._remember_host(item.get("host", ""), item.get("openipc", False))
         if item.get("camera") is True:
             self.markObserved(item.get("host", ""))
@@ -289,9 +347,12 @@ class RouteAwareDevices(LegacyDevices):
         item["identity"] = identity
         readiness = camera_onboarding({**item, "identity": identity})
         existing = self._saved_for(item)
-        self._follow(existing, item)
+        self._follow(existing, item, tunnel)
         if existing and item.get("ours") and item.get("cameraId") == existing.get("id"):
-            return ""  # our camera, known by its id: only its address follows (its record is the station's)
+            # Our camera, known by its id: only its address follows (its record is the station's), and the hint a record
+            # of an earlier version does not have yet.
+            self.note_seen_chip(existing["id"], item.get("chip", ""))
+            return ""
         # An archived camera (a lost one too) is never changed by a search: it stays as the archive says.
         if (
             readiness["stageable"]
@@ -310,14 +371,28 @@ class RouteAwareDevices(LegacyDevices):
                 return did
         return ""
 
+    def _let_go(self, worker):
+        """The result is here, the thread may still be ending: a running QThread that Python destroys ends the whole
+        station («QThread: Destroyed while thread is still running»), so it is held until it has finished."""
+        if worker is not None and worker.isRunning():
+            self._leaving.append(worker)
+
+    def _search_ended(self):
+        self._leaving = [w for w in self._leaving if w.isRunning()]
+
     def _on_done(self, items, cancelled, error):
         firmware_device = ""
+        # The same camera answers in the LAN and in the tunnel: the record keeps the LAN one, and a search that was cut
+        # short did not look everywhere.
+        near = {x.get("cameraId") for x in items if not in_tunnel(x.get("host"))}
         for item in items:
-            did = self._take(item)
+            did = self._take(item, tunnel=not cancelled and not error and item.get("cameraId") not in near)
             firmware_device = firmware_device or did
         note = getattr(self._worker, "note", "")
         self._discovered = items
         self._scanning = False
+        self._ended_at, self._count_silent = time.monotonic(), not cancelled and not error
+        self._let_go(self._worker)
         self._worker = None
         self._stage = "Скасовано" if cancelled else ("Помилка" if error else "Готово")
         self._status = DISCOVERY_ERROR_MESSAGE if error else ("Пошук скасовано" if cancelled else "Пошук завершено")
@@ -340,6 +415,17 @@ class RouteAwareDevices(LegacyDevices):
             self._manual_requested_host = ""
             self._set_manual("idle", "", "")
 
+    def stopSearches(self):
+        """The station quits: the camera searches stop asking (what is already asked ends within PROBE_TIMEOUT). Nobody
+        told them, and the process stayed over a minute behind its closed window (trial 2.1.54-rc1, 2026-12-26)."""
+        for worker in (self._worker, self._manual_worker):
+            if worker is not None:
+                worker.cancel.set()
+
+    def searchesStopped(self):
+        """False while a search still runs: Python must not destroy its running QThread (as with updater.stopped)."""
+        return not any(w is not None and w.isRunning() for w in (self._worker, self._manual_worker, *self._leaving))
+
     @Slot(str)
     def inspectManualIp(self, value):
         if self._manual_busy:
@@ -359,11 +445,13 @@ class RouteAwareDevices(LegacyDevices):
         worker = ManualWorker(address)
         self._manual_worker = worker
         worker.done.connect(self._on_manual_done)
+        worker.finished.connect(self._search_ended)
         worker.start()
 
     def _on_manual_done(self, result, error):
         requested = self._manual_requested_host
         self._manual_busy = False
+        self._let_go(self._manual_worker)
         self._manual_worker = None
         if error:
             self._manual_result = {}
@@ -400,7 +488,7 @@ class RouteAwareDevices(LegacyDevices):
         if not result.get("openipc") or not result.get("identityVerified"):
             self._set_manual("error", "", "Невірний логін/пароль або OpenIPC не підтверджено")
             return ""
-        seen = next((x for x in self._discovered if x.get("host") == address), None) or self._manual_result or {}
+        seen = next((x for x in self._seen_now() if x.get("host") == address), None) or self._manual_result or {}
         if seen.get("host") == address and seen.get("mac"):
             result["mac"] = seen["mac"]
         self._manual_result = result
@@ -420,9 +508,7 @@ class RouteAwareDevices(LegacyDevices):
         if not address:
             self._set_manual("error", "", "Некоректна адреса камери")
             return ""
-        candidate = next((x for x in self._discovered if _safe_private_host(x.get("host", "")) == address), None)
-        if not candidate and _safe_private_host(self._manual_result.get("host", "")) == address:
-            candidate = self._manual_result
+        candidate = self._candidate(address)
         identity = (
             normalize_openipc_identity(candidate.get("identity", {}), candidate.get("evidence", []))
             if candidate
@@ -471,7 +557,7 @@ class RouteAwareDevices(LegacyDevices):
         self._manual_result = candidate
         if not self._added(did):
             # «Додавання камери» (owner, 2026-12-05): the window takes it from here (QML opens it for this id).
-            self._set_manual("found", "Знайдено нову камеру")
+            self._set_manual("found", "Камеру знайдено")
             return did
         if assessed["state"] == "ready":
             self._set_manual("added", "✓ Камеру додано на головний екран")
@@ -484,11 +570,7 @@ class RouteAwareDevices(LegacyDevices):
     @Slot(str, result="QVariantMap")
     def onboardingReadiness(self, host):
         address = _safe_private_host(host)
-        candidate = next(
-            (item for item in self._discovered if _safe_private_host(item.get("host", "")) == address), None
-        )
-        if not candidate and _safe_private_host(self._manual_result.get("host", "")) == address:
-            candidate = self._manual_result
+        candidate = self._candidate(address)
         if not candidate:
             return camera_onboarding(None)
         identity = normalize_openipc_identity(candidate.get("identity", {}), candidate.get("evidence", []))
@@ -497,11 +579,7 @@ class RouteAwareDevices(LegacyDevices):
     @Slot(str)
     def stageDiscovered(self, host):
         address = _safe_private_host(host)
-        candidate = next(
-            (item for item in self._discovered if _safe_private_host(item.get("host", "")) == address), None
-        )
-        if not candidate and _safe_private_host(self._manual_result.get("host", "")) == address:
-            candidate = self._manual_result
+        candidate = self._candidate(address)
         if not candidate:
             return
         identity = normalize_openipc_identity(candidate.get("identity", {}), candidate.get("evidence", []))

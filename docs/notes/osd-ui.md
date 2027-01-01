@@ -2,6 +2,11 @@
 
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
 
+- SMALL DISPLAY = SMALLER SCALE BY ITSELF (owner 2026-12-31, «Помітно, на 17 %»; `screen_fit.py`, no setting). Less free room than
+  1536×800 points = the scale goes down until there is that much, but a point stays ≥0.20 mm by the display's real size (EDID,
+  `GetDpiForMonitor` raw; unknown or senseless = Windows' scale). «The window fits 1024×640» is stronger. 14″ 1920×1080 150 % →
+  1.25; 1080p 100 % and 15.6″ 125 % unchanged; never under 1. Recording and broadcast are grabbed in display pixels: same size.
+  PC 2: 1.25, seen on its real screen with rc11 (2027-01-01). Text that says something: 11–12 points, not 8–10.
 - ITEMS MOVED BY A «parent: <id>» BINDING LIE IN THE REVERSE ORDER (bench 2.1.53, F11). The target's zoom window was all black since
   #929: its black rectangle lay on top. Now real children of `recorded`. The map had the same: the trail over the drone's arrow,
   the weather over home and the points; each item has its own `z` now. Several such items in one place: always a `z`. Only a test of
@@ -295,6 +300,11 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   routers/PCs fold into «Є ще N пристроїв, не схожих на камеру ▸»; the search frame = one line («Шукаю…» /
   «Знайдено камер: N») + «Шукати ще раз»; no subtitle; «Вказати IP вручну», «Прошити через адаптер» and the
   camera-simulator are small links at the bottom.
+- «Пристрої», what was found (owner, 2027-01-01, «повний рядок»; replaces «no technical line» of 2026-12-23): ONE row a camera
+  (`found_rows.py`, property `devicesModel.foundRows`): its own code, chip · sensor · firmware, LAN address and «також через
+  тунель», its group, the other station on it. Joined by chip serial, then the id on the camera, then the MAC (a MAC joins
+  only LAN + tunnel: factory MACs repeat). «у польоті» only when the flight controller says armed: the camera keeps naming a
+  station as its pilot after its flight screen is closed, so otherwise «на зв’язку». Unknown = not said.
 - "+ Додати камеру" with automatic flashing and built-in checks; camera ⚙ (FC port/baud, plugins later).
 - Імовірна зона приземлення: read-only OSD-картка (кнопка в лівій панелі, off за замовчуванням,
   стан зберігається). Оцінка області за виміряним вектором швидкості, вертикальною швидкістю, висотою
@@ -332,3 +342,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   screen opens, so «Камера 2 · USB» is not restored with the session but later. Every window's last place is now kept
   per stream on each change (extra-windows.json «closed») and a late or reconnected window comes back from it (with
   zoom and full screen). Not run in the real app window.
+- SMALL SCREEN, what was cut or covered (audit 2026-12-31): two side windows only where each gets its `needWidth` (else the newer
+  one); Starlink is one column under 1400 points; a long side window shows its scroll bar while something is below. LEFT: long camera
+  names are still cut on the home cards (F7): the compact 370 px card is the owner's (2026-12-16, a test holds it). LEFT: a new window still opens in the top right corner over the OSD
+  satellites (owner's corner, 2026-12-10).

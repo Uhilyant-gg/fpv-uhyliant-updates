@@ -26,8 +26,8 @@ class Agent(QObject):
     def __init__(self):
         super().__init__()
         self.v = {"controlRole": "reader", "pilotLabel": "станція «ПК А» (Іван)", "stations": [], "offer": {},
-                  "offerFrom": "", "pilotSilentS": 0, "canTakeOver": False, "message": "", "roleNote": "",
-                  "handoverHint": ""}
+                  "offerFrom": "", "pilotState": "", "canTakeOver": False, "message": "", "roleNote": "",
+                  "handoverHint": "", "radioReady": True}
         self.calls = []
 
     def set(self, **kw):
@@ -39,10 +39,11 @@ class Agent(QObject):
     stations = Property("QVariantList", lambda s: s.v["stations"], notify=changed)
     offer = Property("QVariantMap", lambda s: s.v["offer"], notify=changed)
     offerFrom = Property(str, lambda s: s.v["offerFrom"], notify=changed)
-    pilotSilentS = Property(int, lambda s: s.v["pilotSilentS"], notify=changed)
+    pilotState = Property(str, lambda s: s.v["pilotState"], notify=changed)
     canTakeOver = Property(bool, lambda s: s.v["canTakeOver"], notify=changed)
     message = Property(str, lambda s: s.v["message"], notify=changed)
     roleNote = Property(str, lambda s: s.v["roleNote"], notify=changed)
+    radioReady = Property(bool, lambda s: s.v["radioReady"], notify=changed)
     handoverHint = Property(str, lambda s: s.v["handoverHint"], notify=changed)
 
     @Slot(str)
@@ -71,7 +72,6 @@ ApplicationWindow {
  Rectangle { id: bar; anchors.left: parent.left; anchors.right: parent.right; height: 48; color: "#101820" }
  ControlHandover { id: handover; objectName: "handover"; anchors.top: bar.bottom; anchors.topMargin: 6; anchors.horizontalCenter: parent.horizontalCenter }
  ViewersButton { objectName: "viewers"; anchors.right: bar.right; anchors.rightMargin: 60; anchors.verticalCenter: bar.verticalCenter }
- ReadOnlyNotice { objectName: "notice"; anchors.centerIn: parent; width: 520; visible: cameraAgent.controlRole === "reader"; pilot: cameraAgent.pilotLabel }
 }
 '''.encode('utf-8'), QUrl.fromLocalFile(str(Path.cwd() / "probe.qml")))
 assert engine.rootObjects(), "loads"
@@ -103,9 +103,23 @@ assert find("handover").property("visible"), "a reader always sees who steers"
 assert find("controlWho").property("text") == "Лише перегляд · керує станція «ПК А» (Іван)"
 assert not find("takeOverButton").property("visible"), "the pilot is alive: no takeover"
 assert not find("viewers").property("visible"), "the eye is the pilot's"
-assert find("notice").property("visible"), "a reader is told it only looks, where the video would be"
-assert find("readOnlyPilot").property("text") == "Дроном керує станція «ПК А» (Іван)."
-assert "лише станції, що керує" in find("readOnlyVideo").property("text"), "and that the video goes to the pilot only"
+assert not find("controlVideo").property("visible"), "its video is here"
+find("handover").setProperty("videoElsewhere", True)
+pump()
+assert find("controlVideo").property("visible")
+assert find("controlVideo").property("text") == "відео, тепловізор і звук ідуть лише їй"
+if os.environ.get("STRIP_SHOT"):
+    w.grabWindow().save(os.environ["STRIP_SHOT"])
+agent.set(canTakeOver=True, radioReady=False)
+pump()
+assert find("takeOverButton").property("visible") and not find("takeOverButton").property("enabled")
+assert find("takeOverRadio").property("visible") and find("takeOverRadio").property("text") == "Підключіть пульт"
+agent.set(radioReady=True)
+pump()
+assert find("takeOverButton").property("enabled") and not find("takeOverRadio").property("visible")
+agent.set(canTakeOver=False)
+find("handover").setProperty("videoElsewhere", False)
+pump()
 
 # Offered: the question opens by itself; «Прийняти» calls the agent.
 agent.set(offerFrom="станція «ПК А» (Іван)")
@@ -119,6 +133,24 @@ agent.set(handoverHint=hint)
 pump(0.3)
 assert find("offerMatch").property("visible") and find("offerMatch").property("text") == hint
 assert not find("acceptOffer").property("enabled")
+# The longest hint (an ARM switch not known yet, three switches named) stays inside the window, buttons too.
+import arm_block
+
+radio, drone = [1500] * 4 + [988] * 12, [1500] * 16
+raised = [1500] * 4 + [2012] * 12
+# In the air: a part of the list only, and the ARM switch to be left on.
+flying = dict(flying=[1500] * 4 + [1000] * 11 + [2012], switches=None, armed=None, whole=False, kept=True)
+air = arm_block.handover_why(raised, **flying)
+assert "лишіть увімкненим" in air and "ще раз" in air
+unseen = arm_block.handover_why(raised, [1500] * 4 + [1000] * 12, None, None, whole=False)
+assert "після посадки" in unseen
+for longest in (air, unseen, arm_block.handover_why(radio, drone, None, False, whole=False)):
+    agent.set(handoverHint=longest)
+    pump(0.3)
+    button, body = find("acceptOffer"), popup.property("contentItem")
+    bottom = button.mapToItem(body, 0, button.height()).y()
+    assert find("offerMatch").height() >= find("offerMatch").property("implicitHeight") and bottom <= body.height() + 1, (
+        bottom, body.height())
 shot = os.environ.get("SHOT")
 if shot:
     pump(0.3)
@@ -134,28 +166,48 @@ assert not popup.property("opened")
 assert ("declineOffer",) not in agent.calls, "closed because it was accepted, not declined"
 
 # The pilot silent ≥10 s: «Забрати керування» with its confirmation.
-agent.set(pilotSilentS=12, canTakeOver=True)
+agent.set(pilotState="мовчить 12 с", canTakeOver=True)
 pump()
 assert find("controlSilent").property("text") == "мовчить 12 с"
 assert find("takeOverButton").property("visible")
 find("takeOverButton").clicked.emit(); pump(0.4)
 assert find("takeOverText").property("text") == "Станція «ПК А» (Іван) мовчить 12 с. Забрати керування?"
-agent.set(handoverHint="Тумблер «ANGLE» (канал 6) стоїть не так, як у дрона: поставте його як у пілота.")
+linked = arm_block.handover_why(radio, drone, [], False, take=True)
+assert "прив’язаний" in linked
+starter = [{"channel": 5, "name": "функція 179", "kind": "mode", "ground": True}]
+starter = arm_block.handover_why(radio, [1500] * 4 + [1900] * 12, starter, False, arm_named=True)
+assert "як у дрона" in starter
+for hint in (arm_block.handover_why(radio, drone, None, False, take=True, whole=False), linked, arm_block.ARM_NOT_SEEN, starter,
+             arm_block.handover_why(raised, take=True, **flying)):
+    agent.set(handoverHint=hint)
+    pump(0.3)
+    button, body = find("confirmTakeOver"), find("takeOverPopup").property("contentItem")
+    bottom = button.mapToItem(body, 0, button.height()).y()
+    match = find("takeOverMatch")
+    assert match.height() >= match.property("implicitHeight") and bottom <= body.height() + 1, hint
+agent.set(handoverHint="Тумблери стоять не так, як у дрона: «ANGLE» (канал 6): у дрона 1900, у вас 988. Перемикайте, доки цей напис не зникне.")
 pump(0.2)
 assert find("takeOverMatch").property("visible") and not find("confirmTakeOver").property("enabled")
 agent.set(handoverHint="")
 pump(0.2)
 # П7 (audit 2.1.52): the pilot came back while the question was open: it goes by itself, nothing is taken.
-agent.set(pilotSilentS=0, canTakeOver=False); pump(0.4)
+agent.set(pilotState="", canTakeOver=False); pump(0.4)
 assert not find("takeOverPopup").property("opened") and ("takeOver",) not in agent.calls
-agent.set(pilotSilentS=12, canTakeOver=True); pump()
+agent.set(pilotState="мовчить 12 с", canTakeOver=True); pump()
 find("takeOverButton").clicked.emit(); pump(0.4)
 find("confirmTakeOver").clicked.emit(); pump(0.4)
 assert agent.calls[-1] == ("takeOver",) and not find("takeOverPopup").property("opened")
 
+# On the line but not steering (audit 2026-12-31, M2): said as such, never «мовчить».
+agent.set(pilotState="не керує 31 с", canTakeOver=True); pump()
+assert find("controlSilent").property("visible") and find("controlSilent").property("text") == "не керує 31 с"
+find("takeOverButton").clicked.emit(); pump(0.4)
+assert find("takeOverText").property("text") == "Станція «ПК А» (Іван) не керує 31 с. Забрати керування?"
+agent.set(pilotState="", canTakeOver=False); pump(0.4)
+assert not find("controlSilent").property("visible") and not find("takeOverPopup").property("opened")
+
 # The pilot: nothing over the video; an eye on the bar only while another station watches.
 agent.set(controlRole="pilot", stations=[], canTakeOver=False)
-assert not find("notice").property("visible"), "the pilot station sees its video, no notice"
 pump()
 eye, listed = find("viewers"), find("viewersList")
 assert not find("handover").property("visible") and not eye.property("visible"), "alone: nothing to show"
@@ -167,6 +219,14 @@ assert eye.property("visible") and find("viewersCount").property("text") == "2"
 eye.clicked.emit(); pump(0.4)
 assert listed.property("opened") and find("viewersTitle").property("text") == "Дивляться: 2"
 assert find("viewersNote").property("text") == "Кому передати керування?" and not find("cancelOfferButton").property("visible")
+
+# A long station name is read whole, on two lines (small screens audit F9: it was cut with «…»).
+long = "станція «Ноутбук біля майданчика запуску» (Олександр)"
+agent.set(stations=[{"id": "bbbb", "label": long}, {"id": "cccc", "label": "станція «ПК В» (Іван)"}])
+pump()
+name = find("viewerName_bbbb")
+assert name.property("lineCount") >= 2 and not name.property("truncated"), (name.property("lineCount"), name.width())
+assert name.height() >= name.property("implicitHeight") - 1
 find("handOverTo_cccc").clicked.emit(); pump(0.2)
 assert agent.calls[-1] == ("offerTo", "cccc")
 agent.set(offer={"station": "ПК В", "label": "станція «ПК В» (Іван)", "leftS": 12}); pump()
@@ -199,6 +259,8 @@ del w, engine
 
 def test_the_strip_and_its_windows():
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", PYTHONIOENCODING="utf-8")
+    if sys.platform == "win32":
+        env.setdefault("QT_QPA_FONTDIR", r"C:\Windows\Fonts")  # else no text has any size there
     result = subprocess.run(
         [sys.executable, "-"],
         input=SCRIPT,

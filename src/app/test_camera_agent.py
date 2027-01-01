@@ -17,7 +17,7 @@ from PySide6.QtCore import QCoreApplication, QObject, Signal
 
 import camera_agent as ca
 import fc_link as fl
-from udp_ports import free_udp_port, wait_listening
+from udp_ports import ANSWER_S, assert_silent, free_udp_port, wait_listening
 
 app = QCoreApplication.instance() or QCoreApplication([])
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,7 +59,7 @@ def start(
     wait_listening(port, proc)
     time.sleep(0.2)
     sock = QuietSocket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.settimeout(1)
+    sock.settimeout(ANSWER_S)
     return proc, sock, ("127.0.0.1", port), out
 
 
@@ -172,7 +172,7 @@ def test_control_is_switched_by_the_status_request_without_a_restart(tmp_path, a
         for seq in range(4, 9):
             sock.sendto(ca.build_frame(seq, [1600] * 4, KEY), addr)
             time.sleep(0.02)
-        assert msp_frames(out.read_bytes())[-1] == [1600] * 4
+        assert wait_until(lambda: (msp_frames(out.read_bytes()) or [None])[-1] == [1600] * 4)
         st = ask(9, False)
         assert not st["control"] and st["state"] == "idle", "off: from idle, no failsafe positions either"
         size = len(out.read_bytes())
@@ -198,8 +198,7 @@ def test_wrong_key_and_old_frames_are_refused(tmp_path, agent_binary):
         assert st and st["frames"] == 1 and st["rejected"] == 2
         assert wait_until(lambda: (msp_frames(out.read_bytes()) or [None])[-1] == [1500] * 4)
         sock.sendto(ca.build_frame(seq(), [1500] * 4, bytes(16), kind=2), addr)
-        with pytest.raises(socket.timeout):
-            sock.recv(64)  # no status without the key
+        assert_silent(sock)  # no status without the key
     finally:
         proc.kill()
 
@@ -222,8 +221,7 @@ def test_the_key_never_goes_on_the_wire_and_old_frames_never_come_back(tmp_path,
         st = status(sock, addr, 4)
         assert st["frames"] == 2 and st["rejected"] == 3
         sock.sendto(ca.build_frame(4, [], KEY, kind=2), addr)  # a replayed status request: no answer
-        with pytest.raises(socket.timeout):
-            sock.recv(64)
+        assert_silent(sock)
         assert ca.parse_status(b"UH" + bytes([ca.VERSION, 0x82]) + bytes(59 + ca.MAC_LEN), KEY) is None  # untagged
     finally:
         proc.kill()
@@ -245,8 +243,7 @@ def test_a_status_request_that_overtook_a_channel_frame_never_drops_it(tmp_path,
         assert st and st["rejected"] == 1 and st["copies"] == 1
         assert wait_until(lambda: (msp_frames(out.read_bytes()) or [None])[-1] == [1600] * 4)
         sock.sendto(ca.build_frame(7, [], KEY, kind=2), addr)  # an old status request: no answer
-        with pytest.raises(socket.timeout):
-            sock.recv(64)
+        assert_silent(sock)
     finally:
         proc.kill()
 
@@ -341,6 +338,34 @@ def test_the_hold_time_changes_live_from_the_status_request(tmp_path, agent_bina
         proc.kill()
 
 
+def test_a_hold_that_ended_does_not_come_back_when_the_hold_time_grows(tmp_path, agent_binary):
+    """The failsafe stays until new channels come: a longer hold asked later never sends the old sticks again."""
+    proc, sock, addr, out = start(tmp_path, agent_binary, failsafe="hold", hold_ms=3000)
+
+    def ask(seq, hold):
+        sock.sendto(ca.build_status_request(seq, 0, KEY, hold_ms=hold), addr)
+        return ca.parse_status(sock.recv(2048), KEY)
+
+    try:
+        seq = Numbers(1)
+        ask(seq(), 300)
+        sock.sendto(ca.build_frame(seq(), [1600] * 4, KEY), addr)
+        assert wait_until(lambda: ask(seq(), 300)["state"] == "failsafe", 3.0)
+        time.sleep(0.1)
+        size = out.stat().st_size
+        assert ask(seq(), 20000)["holdMs"] == 20000
+        time.sleep(0.3)
+        assert ask(seq(), 20000)["state"] == "failsafe", "the hold that ended stays ended"
+        assert out.stat().st_size == size, "the old sticks do not go to the flight controller again"
+        sock.sendto(ca.build_frame(seq(), [1200] * 4, KEY), addr)
+        assert ask(seq(), 20000)["state"] == "active", "new channels: the controls are back"
+        time.sleep(1.0)
+        assert ask(seq(), 20000)["state"] == "hold", "and these are held for the new time"
+        assert msp_frames(out.read_bytes())[-1][:4] == [1200] * 4
+    finally:
+        proc.kill()
+
+
 def _asks(sock, addr, seq, *tail, hold=None):
     """A status request with values 11… given by hand (a newer, older or broken station)."""
     values = [0] * 11 + list(tail)
@@ -402,8 +427,11 @@ def test_a_long_hold_goes_past_ten_seconds_with_the_last_sticks_and_new_ones_end
         assert frames and all(f[:4] == [1600, 1700, 1300, 1450] for f in frames)
         assert status(sock, addr, 10)["state"] == "hold"
         sock.sendto(ca.build_frame(11, [1200, 1200, 1200, 1200], KEY), addr)
-        time.sleep(0.1)
-        assert msp_frames(out.read_bytes())[-1][:4] == [1200, 1200, 1200, 1200], "the station is back: its fresh sticks"
+        assert status(sock, addr, 12)["state"] == "active"  # answered after them: the agent has the new sticks
+        size = out.stat().st_size - out.stat().st_size % 14
+        wait_until(lambda: len(msp_frames(out.read_bytes()[size:])) >= 10)
+        frames = msp_frames(out.read_bytes()[size:])
+        assert len(frames) >= 10 and all(f[:4] == [1200] * 4 for f in frames[1:]), "at once: its fresh sticks"
     finally:
         proc.kill()
 
@@ -461,7 +489,7 @@ def test_hold_then_nothing(tmp_path, agent_binary):
         sock.sendto(ca.build_frame(1, [1600] * 4, KEY), addr)
         seq = Numbers(2)
         assert state_becomes(sock, addr, seq, "hold") == "hold"
-        assert msp_frames(out.read_bytes())[-1] == [1600] * 4
+        assert wait_until(lambda: (msp_frames(out.read_bytes()) or [None])[-1] == [1600] * 4)
         assert state_becomes(sock, addr, seq, "failsafe") == "failsafe"
         size = len(out.read_bytes())
         time.sleep(0.2)
@@ -476,11 +504,11 @@ def test_mavlink_override_parses(tmp_path, agent_binary):
     proc, sock, addr, out = start(tmp_path, agent_binary, protocol="MAVLink")
     try:
         sock.sendto(ca.build_frame(1, [1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2000], KEY), addr)
-        time.sleep(0.1)
+        # a busy machine wrote its first frame later than the 0.1 s waited here (CI 2026-12-31)
+        wait_until(lambda: b"\xfd" in out.read_bytes() and mav.MAVLink(None).parse_buffer(out.read_bytes()))
     finally:
         proc.kill()
-    parser = mav.MAVLink(None)
-    msgs = [m for m in parser.parse_buffer(out.read_bytes()) or []]
+    msgs = mav.MAVLink(None).parse_buffer(out.read_bytes()) or []
     assert msgs, "valid MAVLink 2 frames (CRC with CRC_EXTRA)"
     m = msgs[-1]
     assert m.get_type() == "RC_CHANNELS_OVERRIDE" and m.target_system == 1
@@ -847,6 +875,8 @@ def test_status_parse_roundtrip():
         "heat": {},
         "videoPause": None,
         "take": "",
+        "start": "",
+        "fcArmed": None,
         "latency": {},
         "zoneFast": False,
         "cameraTracker": False,
@@ -1197,12 +1227,15 @@ def test_a_silent_agent_is_started_again(tmp_path):
     agent._started_at -= ca.RETRY_FAILED_S
     agent._ensure()
     assert any("start-stop-daemon" in c for c in shell.ran), "no answer for long: the camera may have restarted"
-    # It answered once and then went silent: started again after SILENT_S.
-    agent._status_at = agent._started_at + 1
-    agent._started_at = agent._status_at - 1
-    agent._status_at -= ca.SILENT_S + 1
+    # It answered once and then went silent: started again after SILENT_S. A second to either side of the limit: exactly
+    # on it (as here up to 2026-12-25) the rounding of (t + 1) - (SILENT_S + 1) decided, when the clock had not moved.
+    agent._status_at = time.monotonic() - (ca.SILENT_S - 1)
     agent._started_at = agent._status_at - 1
     shell.ran.clear()
+    agent._ensure()
+    assert not shell.ran, "not silent for long enough yet"
+    agent._status_at = time.monotonic() - (ca.SILENT_S + 1)
+    agent._started_at = agent._status_at - 1
     agent._ensure()
     assert any("start-stop-daemon" in c for c in shell.ran)
 
@@ -1232,7 +1265,9 @@ def test_a_copy_of_a_control_frame_is_dropped_quietly_and_never_applied_twice(tm
         time.sleep(0.1)
         st = status(sock, addr, 3)
         assert st["frames"] == 2 and st["copies"] == 2 and st["rejected"] == 1
-        assert msp_frames(out.read_bytes())[-1] == [1600] * 4
+        assert wait_until(lambda: (msp_frames(out.read_bytes()) or [None])[-1] == [1600] * 4)
+        frames = msp_frames(out.read_bytes())
+        assert [1500] * 4 not in frames[frames.index([1600] * 4) :], "the late copy of the older frame"
     finally:
         proc.kill()
 
@@ -1249,7 +1284,7 @@ def test_spares_for_the_video_match_the_station_and_rebuild_lost_packets(tmp_pat
 
     station = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     station.bind(("127.0.0.1", 0))
-    station.settimeout(1)
+    station.settimeout(ANSWER_S)
     video_port = free_port()
     extra = f"fec_test={video_port}\nfec_to=127.0.0.1:{station.getsockname()[1]}\n"
     proc, sock, addr, out = start(tmp_path, agent_binary, control=False, extra=extra)
@@ -1284,8 +1319,7 @@ def test_spares_for_the_video_match_the_station_and_rebuild_lost_packets(tmp_pat
         st = ca.parse_status(sock.recv(2048), KEY)
         assert st["fec"]["pct"] == 0 and st["fec"]["data"] == 20 and st["fec"]["spares"] == 6
         camera.sendto(rtp_packet(1, 10000, marker=True), ("127.0.0.1", video_port))
-        with pytest.raises(socket.timeout):
-            station.recv(4096)
+        assert_silent(station)
     finally:
         proc.kill()
         camera.close()
@@ -3250,7 +3284,7 @@ def start_crsf(tmp_path, binary, failsafe="stop", control=True, switchable=False
     wait_listening(port, proc)
     time.sleep(0.2)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    sock.settimeout(1)
+    sock.settimeout(ANSWER_S)
     return proc, sock, ("127.0.0.1", port), telemetry, receiver
 
 
@@ -3259,11 +3293,11 @@ def test_the_crsf_frame_matches_known_vectors(tmp_path, agent_binary):
     proc, sock, addr, telemetry, receiver = start_crsf(tmp_path, agent_binary)
     try:
         sock.sendto(ca.build_frame(1, [1500] * 16, KEY), addr)
-        time.sleep(0.1)
+        assert wait_until(lambda: len(receiver.read_bytes()) >= 26)
         first = receiver.read_bytes()[:26]
         assert first.hex() == "c81816e0031ff8c0073ef0810f7ce0031ff8c0073ef0810f7cad"
         sock.sendto(ca.build_frame(2, [1000, 2000, 1500, 1234, 988, 2012, 900, 2100], KEY), addr)
-        time.sleep(0.1)
+        assert wait_until(lambda: receiver.read_bytes()[-26:] != first)
     finally:
         proc.kill()
     last = receiver.read_bytes()[-26:]
@@ -3284,15 +3318,23 @@ def test_crsf_channels_go_to_the_receiver_port_then_stop_at_failsafe(tmp_path, a
         assert st["fc"]["rcCrsf"] and not st["rcBad"]
         assert receiver.read_bytes() == b"", "nothing on the wire before the station sends"
         channels = [1500, 1600, 1000, 1400, 1000, 1500, 1500, 1500]
-        for seq in range(2, 22):
-            sock.sendto(ca.build_frame(seq, channels, KEY), addr)
-            time.sleep(0.02)
-        assert status(sock, addr, 22)["state"] == "active"
-        frames = crsf_channels(receiver.read_bytes())
-        assert len(frames) >= 15, "≈50 a second"
+        seq, rate = Numbers(2), 0
+        # Counted against the time that really passed; a machine that stood still meanwhile gets another look, an agent
+        # that is slow is slow in every one.
+        for _ in range(8):
+            before, began = len(crsf_channels(receiver.read_bytes())), time.monotonic()
+            for _ in range(20):
+                sock.sendto(ca.build_frame(seq(), channels, KEY), addr)
+                time.sleep(0.02)
+            assert status(sock, addr, seq())["state"] == "active"
+            frames = crsf_channels(receiver.read_bytes())
+            rate = max(rate, (len(frames) - before) / (time.monotonic() - began))
+            if rate >= 35:
+                break
+        assert rate >= 35, f"≈50 a second, not {rate:.0f}"
         assert all(abs(betaflight_us(v) - us) <= 1.5 for v, us in zip(frames[-1], channels)), frames[-1]
         time.sleep(0.8)
-        assert status(sock, addr, 23)["state"] == "failsafe"
+        assert status(sock, addr, seq())["state"] == "failsafe"
         size = len(receiver.read_bytes())
         time.sleep(0.3)
         assert len(receiver.read_bytes()) == size, "«Без сигналу»: nothing is sent, the receiver's failsafe on the FC"
@@ -3304,12 +3346,22 @@ def test_crsf_channels_go_to_the_receiver_port_then_stop_at_failsafe(tmp_path, a
 def test_crsf_hold_keeps_the_last_frame_then_stops(tmp_path, agent_binary):
     proc, sock, addr, _telemetry, receiver = start_crsf(tmp_path, agent_binary, failsafe="hold")
     try:
+        seq, sent, held = Numbers(2), time.monotonic(), None
         sock.sendto(ca.build_frame(1, [1600] * 4, KEY), addr)
-        time.sleep(0.8)
-        assert status(sock, addr, 2)["state"] == "hold"
-        assert crsf_channels(receiver.read_bytes())[-1][:4] == [1152] * 4
-        time.sleep(1.0)
-        assert status(sock, addr, 3)["state"] == "failsafe"
+        status(sock, addr, seq())
+        got = time.monotonic()  # the agent has the sticks since some moment between these two
+        while time.monotonic() < got + 10:
+            asked = time.monotonic()
+            state = status(sock, addr, seq())["state"]
+            if state == "failsafe":
+                break
+            held = asked if state == "hold" else held
+            time.sleep(0.03)
+        ended = time.monotonic()
+        # 0.5 s of its own + hold_ms: an answer asked for later than that never says «hold», one before it never «failsafe».
+        assert state == "failsafe" and ended - sent >= 1.4, f"held only {ended - sent:.2f} s"
+        assert held and held - got <= 1.6, "held longer than hold_ms, or never"
+        assert wait_until(lambda: (crsf_channels(receiver.read_bytes()) or [[]])[-1][:4] == [1152] * 4)
         size = len(receiver.read_bytes())
         time.sleep(0.2)
         assert len(receiver.read_bytes()) == size
@@ -3333,7 +3385,7 @@ def test_crsf_control_is_switched_by_the_status_request(tmp_path, agent_binary):
         for seq in range(4, 9):
             sock.sendto(ca.build_frame(seq, [1600] * 4, KEY), addr)
             time.sleep(0.02)
-        assert crsf_channels(receiver.read_bytes())[-1][:4] == [1152] * 4
+        assert wait_until(lambda: (crsf_channels(receiver.read_bytes()) or [[]])[-1][:4] == [1152] * 4)
     finally:
         proc.kill()
 
@@ -3530,7 +3582,7 @@ def test_agent_forwards_the_zone_target_to_uh_zone(tmp_path, agent_binary):
     newer target never makes a control/status frame «old»."""
     zone = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     zone.bind(("127.0.0.1", 0))
-    zone.settimeout(1)
+    zone.settimeout(ANSWER_S)
     proc, sock, addr, _ = start(tmp_path, agent_binary, extra=f"zone=127.0.0.1:{zone.getsockname()[1]}\n")
     try:
         sock.sendto(ca.build_zone_target(1000, 5120, 4300, -200, 35, KEY), addr)
@@ -3548,9 +3600,7 @@ def test_agent_forwards_the_zone_target_to_uh_zone(tmp_path, agent_binary):
         st = status(sock, addr, 2)
         assert st["zoneFast"] is True, "the status says the agent takes type 6"
         assert st["rejected"] == 1, "only the untagged one"
-        zone.settimeout(0.3)
-        with pytest.raises(socket.timeout):
-            zone.recv(200)
+        assert_silent(zone, 0.3)
     finally:
         proc.kill()
         proc.wait()
@@ -3575,7 +3625,7 @@ def test_agent_passes_the_camera_tracker_both_ways(tmp_path, agent_binary):
     """Lock / arm reach uh_zone as its query text; uh_zone's «trk» lines come back to the station tagged (0x86)."""
     zone = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     zone.bind(("127.0.0.1", 0))
-    zone.settimeout(1)
+    zone.settimeout(ANSWER_S)
     proc, sock, addr, _ = start(tmp_path, agent_binary, extra=f"zone=127.0.0.1:{zone.getsockname()[1]}\n")
     try:
         sock.sendto(ca.build_zone_target(10, 4000, 6000, 0, 0, KEY, flags=ca.ZONE_LOCK, age_ms=160), addr)
@@ -3584,7 +3634,6 @@ def test_agent_passes_the_camera_tracker_both_ways(tmp_path, agent_binary):
         sock.sendto(ca.build_zone_target(11, 0, 0, 0, 0, KEY, flags=ca.ZONE_ARM), addr)
         assert zone.recv(200) == b"arm=1"
         zone.sendto(b"trk s=1 x=4100 y=6000 q=87 n=1", agent_addr)
-        sock.settimeout(1)
         got = None
         for _ in range(5):
             data = sock.recv(400)
@@ -3881,31 +3930,23 @@ def test_the_agent_calls_the_station_on_every_path_when_it_hears_nothing(tmp_pat
     sock.hellos = True
     other = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     stranger = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    for s in (other, stranger):
-        s.settimeout(0.2)
+    other.settimeout(ANSWER_S)
     try:
         assert status(sock, addr, 1) is not None
         other.sendto(ca.build_frame(2, [], KEY, kind=2), addr)
         assert ca.parse_status(other.recv(2048), KEY) is not None
         stranger.sendto(ca.build_frame(3, [], bytes(16), kind=2), addr)  # not our key: no answer, no path
-        sock.settimeout(4)
         hello = ca.parse_hello(sock.recv(2048), KEY)
         assert hello is not None and hello["quietMs"] >= 1900 and hello["uptimeS"] >= 0
-        assert ca.parse_hello(other.recv(2048) if _wait(other, 2) else b"", KEY) is not None, "the other path too"
+        assert ca.parse_hello(other.recv(2048), KEY) is not None, "the other path too"
         assert ca.parse_hello(sock.recv(2048), KEY)["seq"] > hello["seq"], "again a second later"
-        with pytest.raises(socket.timeout):
-            stranger.recv(2048)
+        assert_silent(stranger, 0.2)
         st = status(sock, addr, 10)
         assert st["roam"]["level"] >= 1 and st["roam"]["hellos"] >= 2  # the line is refreshed once a second
     finally:
         proc.kill()
         other.close()
         stranger.close()
-
-
-def _wait(s, seconds):
-    s.settimeout(seconds)
-    return True
 
 
 def test_the_video_follows_the_station_only_on_a_signed_request_that_asks_for_it(tmp_path, agent_binary):
@@ -3918,7 +3959,7 @@ def test_the_video_follows_the_station_only_on_a_signed_request_that_asks_for_it
 
     class Encoder(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - the http.server name
-            if self.path not in ("/metrics", "/api/v1/pip"):  # the agent's own polls
+            if self.path not in ("/metrics", "/api/v1/pip", "/api/v1/get?outgoing.server"):  # the agent's own polls
                 seen.append(self.path)
             self.send_response(200)
             self.end_headers()
@@ -3976,6 +4017,66 @@ def test_the_video_follows_the_station_only_on_a_signed_request_that_asks_for_it
     finally:
         proc.kill()
         moved.close()
+        server.shutdown()
+
+
+def test_the_agent_puts_the_pilots_video_back_when_another_station_moved_it(tmp_path, agent_binary):
+    """Owner 2026-12-31: nobody breaks the video of the station that flies. An older station still writes its own address
+    into Waybeam over SSH at its start: read once a second, put back while the pilot asks for the video."""
+    import http.server
+    import json
+    import threading
+    import urllib.parse
+
+    now = {"server": "", "sets": 0}
+
+    class Waybeam(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - the http.server name
+            path, _, query = self.path.partition("?")
+            body = {"ok": True}
+            if path == "/api/v1/set" and "outgoing.server" in query:
+                now["server"] = dict(urllib.parse.parse_qsl(query))["outgoing.server"]
+                now["sets"] += 1
+            elif path == "/api/v1/get":
+                body = {"ok": True, "data": {"field": query, "value": now["server"]}}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(body, separators=(",", ":")).encode())
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Waybeam)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    extra = f"encoder=127.0.0.1:{server.server_address[1]}\nmetrics=127.0.0.1:{server.server_address[1]}\n"
+    proc, sock, addr, _ = start(tmp_path, agent_binary, control=False, extra=extra)
+    mine, other = "udp://127.0.0.1:5600", "udp://192.0.2.9:5600"
+    seq = iter(range(1, 10000))
+
+    def ask(seconds, port=5600, pause=False, until=lambda: False):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not until():
+            sock.sendto(
+                ca.build_status_request(next(seq), 0, KEY, hold_ms=1000, follow_port=port, pause_video=pause), addr
+            )
+            time.sleep(0.2)
+        return until()
+
+    try:
+        assert ask(4, until=lambda: now["server"] == mine)
+        now["server"] = other
+        assert ask(5, until=lambda: now["server"] == mine), "back at the pilot's within a couple of seconds"
+        sets = now["sets"]
+        ask(2.5)
+        assert now["sets"] == sets, "in place: nothing is written"
+        for kw in ({"port": 0}, {"pause": True}):  # it pushes by itself, or its home screen: nobody flies
+            ask(0.6, **kw)
+            now["server"] = other
+            ask(2.5, **kw)
+            assert now["server"] == other, kw
+            now["server"] = mine
+    finally:
+        proc.kill()
         server.shutdown()
 
 
@@ -4376,25 +4477,25 @@ ARM5 = [{"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1
 
 def test_the_controls_never_switch_on_with_the_arm_switch_up(tmp_path):
     """Audit 2.1.26 A6: switching the controls on sends the radio's ARM as it is; Betaflight usually refuses to arm
-    then, other firmwares may not. The station waits: «опустіть тумблер ARM»."""
+    then, other firmwares may not. The station waits: «вимкніть ARM»."""
     agent, shell, sock, telemetry, actions = make(tmp_path, auto=True)
     agent._ensure()
     agent._status = {"switchable": True}
     telemetry.telemetry = {"armed": False, "fcSwitches": ARM5}
     actions.channels = [1500, 1500, 1000, 1500, 2000]
-    assert "тумблер ARM" in agent.auto_reason()
+    assert "вимкніть ARM тумблером" in agent.auto_reason()
     agent._auto()
     assert not agent.enabled
     agent._held_off = True
     agent.setEnabled(True)
-    assert not agent.enabled and "тумблер ARM" in agent.message
+    assert not agent.enabled and "Вимкніть ARM тумблером" in agent.message
     actions.channels = [1500, 1500, 1000, 1500, 1000]
     assert agent.auto_reason() == ""
     agent.setEnabled(True)
     assert agent.enabled
     telemetry.telemetry = {"armed": False}  # a poll without them: the ones it named before stand (bench 2.1.45, bug 2)
     actions.channels = [1500, 1500, 1000, 1500, 2000]
-    assert "тумблер ARM" in agent.auto_reason()
+    assert "вимкніть ARM тумблером" in agent.auto_reason()
     agent._arm_map = ("", None)  # the controller's switches never known: nothing to compare, as before
     actions.channels = [1500, 1500, 1000, 1500, 2000]
     assert "ARM" not in agent.auto_reason()
@@ -4498,79 +4599,87 @@ class TwoCameras:
         self.waybeam.close()
 
 
-@pytest.mark.parametrize(
-    "top, small, big",
-    [(1000, (936, 64), (500, 500)), (2000, (1500, 500), (600, 1400)), (12000, (9000, 3000), (8963, 3037))],
-)
-def test_the_two_cameras_share_the_limit_and_the_big_one_comes_first(tmp_path, agent_binary, top, small, big):
-    """Bench 2.1.51 (E3822A) at the limits 1, 2 and 12: camera 2 on «Авто» took the main video's budget. Owner
-    2026-12-24: the camera on the full screen comes first, the small one gets less. The swap both ways: only bitrates
-    move, and the two never carry more than the limit together."""
-    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(), top)
+@pytest.mark.parametrize("top, top2", [(300, 200), (300, 300), (2000, 450)])
+def test_each_camera_keeps_its_own_limits(tmp_path, agent_binary, top, top2):
+    """Owner 2026-12-25: «не має бути Авто 1 спільне для двох камер». A good link: each at the highest of the «Авто» it is
+    on, whichever is big; the swap moves nothing then."""
+    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(full=top2), top)
     try:
-        video = cams.run(4)
-        assert (cams.main, cams.two.kbps) == small
-        assert video["bitrateKbps"] == small[0], "the station is told what the main video really gets"
-        before = [entry for entry in cams.waybeam.log if entry[0] in ("video0.size",)]
-        sums = []
+        video = cams.run(8)
+        assert (cams.main, cams.two.kbps) == (top, top2)
+        assert video["bitrateKbps"] == top, "the station is told what the main video really gets"
+        seen = set()
         cams.big = True
-        cams.run(4, watch=lambda one, two: sums.append(one + two))
-        assert (cams.main, cams.two.kbps) == big
+        cams.run(3, watch=lambda one, two: seen.add((one, two)))
         cams.big = False
-        cams.run(4, watch=lambda one, two: sums.append(one + two))
-        assert (cams.main, cams.two.kbps) == small
-        assert max(sums) <= top, "the camera that gives lowers first"
-        assert [entry for entry in cams.waybeam.log if entry[0] in ("video0.size",)] == before
+        cams.run(3, watch=lambda one, two: seen.add((one, two)))
+        assert seen == {(top, top2)}
     finally:
         cams.close()
 
 
-def test_a_small_thermal_leaves_the_rest_to_the_main_video(tmp_path, agent_binary):
-    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(full=360), 2000)
+def test_a_weak_link_the_small_one_gives_first_and_a_swap_turns_it(tmp_path, agent_binary):
+    """Owner 2026-12-24, still so: the camera on the full screen first. A link short of both: camera 2 small gives, the main
+    video stays; after the swap camera 2 gets the rate, the one that gives lowering first; no picture size moves."""
+    room = 1100
+    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(full=600), 1000)
+    lossy = {"lossPct": 5, "jitterMs": 2, "latencyMs": 20}
+    pairs = []
+
+    def weak(seconds, watch=None):
+        for _ in range(int(seconds * 2)):
+            cams.run(0.4, lossy if cams.main + cams.two.kbps > room else None, watch)
+
     try:
+        weak(12)
+        assert cams.main == 1000 and cams.two.kbps <= 300, "the main video whole"
+        before = [entry for entry in cams.waybeam.log if entry[0] == "video0.size"]
+        had = cams.main + cams.two.kbps
         cams.big = True
-        cams.run(5)
-        assert (cams.main, cams.two.kbps) == (1640, 360), "big, but it has no use for more"
-        cams.big = False
-        cams.run(1.5)
-        for _ in range(4):  # swapped to and fro quicker than a second: nothing moves meanwhile
-            cams.big = not cams.big
-            cams.run(0.5)
-        assert (cams.main, cams.two.kbps) == (1640, 360)
+        weak(10, watch=lambda one, two: pairs.append((one, two)))
+        swapped = next(i for i, (_one, two) in enumerate(pairs) if two == 600)
+        assert pairs[swapped][0] <= had * 1.1 - 600, "what both had goes to the big one first"
+        assert max(one + two for one, two in pairs[: swapped + 1]) <= had * 1.1, "the camera that gives lowers first"
+        assert {two for _one, two in pairs[swapped:]} == {600}, "the big one keeps it while the other looks for its own"
+        assert cams.main < 1000, "a weak link: the main video does not go back to its highest"
+        assert [entry for entry in cams.waybeam.log if entry[0] == "video0.size"] == before
     finally:
         cams.close()
 
 
-def test_the_station_silent_or_gone_lowers_both_and_the_main_camera_is_first_again(tmp_path, agent_binary):
-    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(), 2000)
+def test_the_station_silent_or_gone_lowers_both_and_both_come_back(tmp_path, agent_binary):
+    cams = TwoCameras(tmp_path, agent_binary, CameraTwo(full=450), 2000)
     try:
         cams.big = True
-        cams.run(4)
-        assert cams.two.kbps == 1400
-        assert wait_until(lambda: (cams.main, cams.two.kbps) == (64, 64), 8.0), "no station: both at their least"
+        cams.run(8)
+        assert (cams.main, cams.two.kbps) == (2000, 450)
+        assert wait_until(lambda: (cams.main, cams.two.kbps) == (100, 64), 8.0), "no station: both at their least"
         cams.big = False  # the next pilot's station with camera 1 big
-        cams.run(6)
-        assert cams.main == 1500 and cams.two.kbps == 500
+        cams.run(12)
+        assert (cams.main, cams.two.kbps) == (2000, 450)
     finally:
         cams.close()
 
 
-def test_an_older_firmware_is_shared_by_levels(tmp_path, agent_binary):
-    """No «cap» in its answer: it is never sent one (it would refuse the level too), the nearest level that fits."""
+def test_an_older_firmware_gives_way_by_levels(tmp_path, agent_binary):
+    """No «cap» in its answer: it is never sent one (it would refuse the level too); its own levels give way."""
     cams = TwoCameras(tmp_path, agent_binary, CameraTwo(cap=False, amax=1229), 4000)
     try:
         cams.run(5)
-        assert cams.two.level == 2 and cams.two.kbps == 614 and cams.main == 4000 - 614
-        cams.big = True
-        cams.run(4)
-        assert cams.two.level == 3 and cams.main == 4000 - 1229
+        assert cams.two.level == 3 and cams.two.kbps == 1229 and cams.main == 4000, "each its own limits"
+        seen = []
+        cams.run(
+            8, {"lossPct": 5, "jitterMs": 2, "latencyMs": 20}, lambda one, _two: seen.append((one, cams.two.level))
+        )
+        first = next(i for i, pair in enumerate(seen) if pair[0] < 4000)
+        assert {level for _one, level in seen[first - 5 : first]} <= {1, 2}, "camera 2 small gives first"
     finally:
         cams.close()
 
 
 def test_a_step_by_hand_stays_as_chosen(tmp_path, agent_binary):
     """Main by hand: whole, camera 2 on «Авто» climbs beside it and halves at the first bad second. Camera 2 by hand:
-    whole, the main video gets the rest; both by hand: both as chosen."""
+    whole, the main video keeps its own limits; both by hand: both as chosen."""
     cams = TwoCameras(tmp_path, agent_binary, CameraTwo(), 12000, number=7)  # the table's step 7: 2560
     step = int([line for line in TABLE.splitlines() if line.startswith("7=")][0].split()[-1])
     try:
@@ -4587,7 +4696,7 @@ def test_a_step_by_hand_stays_as_chosen(tmp_path, agent_binary):
         assert (cams.main, cams.two.kbps) == (step, 2560)
         cams.number = 1
         cams.run(4)
-        assert cams.two.kbps == 2560 and cams.main == 12000 - 2560
+        assert cams.two.kbps == 2560 and cams.main == 12000
     finally:
         cams.close()
 
@@ -4599,7 +4708,7 @@ def test_a_camera_without_the_second_one_gives_the_main_video_everything(tmp_pat
     try:
         cams.run(4)
         assert cams.main == 2000, "camera 2 not sent now"
-        assert two.cap == 500, "…its share is told beforehand: no burst when its window opens"
+        assert two.cap == 300, "…its rate is told beforehand: no burst when its window opens"
         cams.waybeam.pip = None
         cams.run(3)
         assert cams.main == 2000, "no second device's module at all"
@@ -5096,7 +5205,7 @@ def test_the_real_agent_writes_nothing_after_the_control_bit_goes_off(tmp_path, 
         for seq in range(2, 12):
             sock.sendto(ca.build_frame(seq, [1600, 1700, 1300, 1450, 2000], KEY), addr)
             time.sleep(0.02)
-        assert out.stat().st_size > 0
+        assert wait_until(lambda: out.stat().st_size > 0)
         sock.sendto(ca.build_status_request(20, 0, KEY, control=False, hold_ms=10000), addr)
         answer = ca.parse_status(sock.recv(4096), KEY)
         assert answer["seq"] == 20 and not answer["control"] and answer["state"] == "idle"
@@ -5110,7 +5219,8 @@ def test_the_real_agent_writes_nothing_after_the_control_bit_goes_off(tmp_path, 
         time.sleep(0.3)
         assert out.stat().st_size == size, "on again: nothing until new sticks come"
         sock.sendto(ca.build_frame(31, [1200, 1200, 1200, 1200, 1000], KEY), addr)
-        time.sleep(0.2)
+        # The agent repeats them for its 0.5 s: ten in a row are looked at, not the first alone.
+        wait_until(lambda: len(msp_frames(out.read_bytes()[size:])) >= 10)
         frames = msp_frames(out.read_bytes()[size:])
         assert frames and all(list(f)[:1] == [1200] for f in frames), frames[:1]
     finally:
@@ -5180,3 +5290,97 @@ def test_the_home_camera_never_follows_off_the_home_screen(tmp_path):
     agent._devices.items = [{"id": "cam", "openipcIdentity": {"prepared": {"ours": True}}}]
     agent._home_follow()
     assert agent._home == "cam"
+
+
+# --- trial 2.1.54-rc1, faults 7 and 8 -------------------------------------------------------------------------------
+def in_worker(call):
+    import threading
+
+    out = {}
+    worker = threading.Thread(target=lambda: out.update(r=call()))
+    worker.start()
+    worker.join(5)
+    return out.get("r")
+
+
+def two_way_agent(tmp_path):
+    """Our camera reached at 10.1.1.2 (LAN) and at 10.47.0.5 (tunnel); another camera of the station at 10.1.1.9."""
+    sock = PathSock(answering={"10.1.1.2", "10.47.0.5"})
+    agent, _noted = path_agent(tmp_path, sock)
+    ours = {"prepared": {"ours": True}}
+    agent._devices.items = [
+        {"id": "cam", "host": "10.1.1.2", "openipcIdentity": ours},
+        {"id": "other", "host": "10.1.1.9", "openipcIdentity": ours},
+    ]
+    control = agent._connections.control_host
+    agent._connections.control_host = lambda d: control(d) if d == "cam" else "10.1.1.9"
+    agent._status_at = time.monotonic()
+    return agent, sock
+
+
+def test_a_full_frame_reaches_the_agent_after_the_session_moved_to_another_path(tmp_path):
+    """The path went LAN -> tunnel after a cut while the asker still named the LAN address: the agent of the same
+    camera was asked nothing and the picture came 4 s after the controls."""
+    for asked, session in (("10.1.1.2", "10.47.0.5"), ("10.47.0.5", "10.1.1.2")):
+        agent, sock = two_way_agent(tmp_path)
+        agent._host = session
+        shell = agent._shell_for(asked)
+        shell.ran.clear()
+        sock.sent.clear()
+        assert in_worker(lambda: agent.encoder_call(asked, "/request/idr")) == {"state": "applied"}
+        assert [(a[0], d[3]) for d, a in sock.sent] == [(session, 3)], "to the path the agent answers on"
+        assert agent.idr_direct == 1 and shell.ran == [], "no slow SSH login instead"
+
+
+def test_a_full_frame_for_another_camera_never_goes_to_this_session(tmp_path):
+    agent, sock = two_way_agent(tmp_path)
+    agent._host = "10.47.0.5"
+    sock.sent.clear()
+    in_worker(lambda: agent.encoder_call("10.1.1.9", "/request/idr"))
+    assert agent.idr_direct == 0 and not [d for d, _a in sock.sent if d[3] == 3]
+
+
+def test_a_reader_asks_nothing_at_any_address_of_the_camera(tmp_path):
+    agent, sock = two_way_agent(tmp_path)
+    agent._host = "10.47.0.5"
+    agent._reader = {"name": "ПК А"}
+    shell = agent._shell_for("10.1.1.2")
+    shell.ran.clear()
+    sock.sent.clear()
+    assert in_worker(lambda: agent.encoder_call("10.1.1.2", "/request/idr"))["state"] == "failed"
+    assert not sock.sent and shell.ran == [], "neither the agent nor an SSH login"
+
+
+def test_the_controllers_old_channels_are_no_fault_of_the_drone(tmp_path):
+    """The controller's answers stopped (a cut); its last channels stay in the telemetry for 8 s while ARM moved."""
+    agent, _shell, _sock, telemetry, _actions = make(tmp_path)
+    agent._enabled = True
+    telemetry.telemetry = {"rcChannels": [1500, 1500, 1000, 1500, 1000], "rcChannelsAt": 99.9}
+    agent._judge.note_sent(99.5, [1500, 1500, 1000, 1500, 1000])
+    agent._judge_read(100.0)
+    for k in range(1, 16):
+        now = 100.0 + k * 0.5
+        agent._judge.note_sent(now, [1500, 1500, 1000, 1500, 2000])
+        agent._judge_read(now)
+    assert agent.takes is None and agent.fixHint == ""
+
+
+def test_a_cut_is_told_to_the_judge_during_it_and_once_after_it(tmp_path):
+    agent, _shell, _sock, _telemetry, _actions = make(tmp_path)
+    agent._enabled = True
+    cuts = []
+    agent._judge.cut = lambda: cuts.append(1)
+    agent._status_at = agent._judge_heard = time.monotonic()
+    agent._judge_read()
+    assert cuts == []
+    agent._status_at -= 1.0  # one status answer lost
+    agent._judge_heard = agent._status_at
+    agent._judge_read()
+    assert cuts == [], "one lost answer is no cut"
+    agent._status_at -= 1.0
+    agent._judge_read()
+    assert len(cuts) == 1, "silent now"
+    agent._status_at = time.monotonic()
+    agent._judge_read()
+    agent._judge_read()
+    assert len(cuts) == 2, "just back: once"

@@ -48,6 +48,8 @@ Item {
         anchors.top: header.bottom; anchors.topMargin: 8
         contentWidth: width - theme.scrollGutter
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        // Stays while something is below the fold, as in the camera's ⚙.
+        ScrollBar.vertical.policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
         ColumnLayout {
             id: content
             width: scroll.width - theme.scrollGutter

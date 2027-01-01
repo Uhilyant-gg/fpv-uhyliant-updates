@@ -28,14 +28,15 @@ def make(cls_name, fields, slots=None):
     attrs['__init__'] = lambda self, **v: (QObject.__init__(self), setattr(self, '_v', v))[0]
     return type(cls_name, (QObject,), attrs)
 
-set_up = []
+set_up, moved, flies = [], [], ['Зараз через цей ПК летить Орел.']
 Account = make('Account', {'activeId': str, 'callsign': str, 'displayName': str, 'lastCreatedId': str, 'stationName': str},
                {'createServer': ((str, str), str, lambda self, c, e: ''),
                 'createPerson': ((str, str, str), str, lambda self, a, b, c: ''),
                 'dismissSetup': ((), None, lambda self: None),
                 'saveStationName': ((str,), None, lambda self, n: None),
                 'switchAccount': ((str, str), None, lambda self, a, p: None),
-                'switchTo': ((str,), None, lambda self, a: None)})
+                'whyNotSwitch': ((), str, lambda self: flies[0]),
+                'switchTo': ((str,), None, lambda self, a: moved.append(a))})
 Group = make('Group', {'status': str, 'message': str},
              {'setUp': ((str, str), None, lambda self, a, p: set_up.append(a))})
 Conn = make('Conn', {'selected': 'QVariantMap'}, {'refresh': ((), None, lambda self: None)})
@@ -110,12 +111,26 @@ for state in ('joining',):
 group.setProperty('status', 'failed')
 app.processEvents()
 assert nxt.property('enabled') and not child('wizardGroupWait').property('visible'), 'an error ends the step too'
+retry = child('wizardGroupRetry')
+assert retry.property('visible') and '«Сервери»' in retry.property('text'), 'where the button of the message is'
+if len(sys.argv) > 2:
+    group.setProperty('message', 'Немає зв’язку з хмарою.')
+    for _ in range(20):
+        app.processEvents()
+    window.grabWindow().save(sys.argv[2])
 group.setProperty('status', 'ready')
 app.processEvents()
-assert nxt.property('enabled')
+assert nxt.property('enabled') and not retry.property('visible')
 nxt.clicked.emit()
 app.processEvents()
 assert wizard.property('page') == 'done'
+nxt.clicked.emit()  # «Готово» while another PC flies over this one: said, and the window can still be closed
+app.processEvents()
+assert 'летить Орел' in child('wizardError').property('text') and moved == []
+flies[0] = ''
+nxt.clicked.emit()
+app.processEvents()
+assert moved == ['s2'], moved
 print('ok')
 """
 
@@ -147,7 +162,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 QQuickStyle.setStyle('Basic')
 
 def make(cls_name, fields, slots=None):
-    attrs = {'changed': Signal()}
+    attrs = {'changed': Signal(), 'created': Signal(str, str)}
     for name, kind in fields.items():
         attrs[name] = Property(kind, (lambda n: lambda self: self._v[n])(name), notify=attrs['changed'])
     for name, (args, result, fn) in (slots or {}).items():
@@ -157,6 +172,9 @@ def make(cls_name, fields, slots=None):
     return type(cls_name, (QObject,), attrs)
 
 calls = []
+def create(self, callsign, email, password):
+    calls.append(('create', email))
+    self.created.emit('made', '')
 def set_invite(self, code):
     calls.append(('invite', code))
     return '' if code in ('', 'UH-ABCD-EFGH-JKLM') else 'Код запрошення неправильний.'
@@ -168,8 +186,7 @@ Account = make('Account', {'activeId': str, 'callsign': str, 'displayName': str,
                 'switchTo': ((str,), None, lambda self, a: None)})
 Cloud = make('Cloud', {'available': bool, 'busy': bool, 'state': str, 'confirming': bool, 'message': str, 'status': str},
              {'setInvite': ((str,), str, set_invite),
-              'join': ((str,), None, lambda self, p: calls.append(('join',))),
-              'joinLater': ((str, str), None, lambda self, a, p: None),
+              'create': ((str, str, str), None, create),
               'confirm': ((str,), None, lambda self, c: None),
               'sendAgain': ((), None, lambda self: None)})
 Group = make('Group', {'status': str, 'message': str}, {'setUp': ((str, str), None, lambda self, a, p: None)})
@@ -212,7 +229,7 @@ field.setProperty('text', 'UH-1111')
 wizard.next()
 app.processEvents()
 assert wizard.property('page') == 'account' and 'неправильний' in wizard.property('error'), 'a wrong code is said plainly'
-assert ('person', 'pilot@example.com') not in calls, 'nothing is made with a wrong code'
+assert ('create', 'pilot@example.com') not in calls, 'nothing is made with a wrong code'
 field.setProperty('text', 'UH-ABCD-EFGH-JKLM')
 wizard.setProperty('error', '')
 if len(sys.argv) > 1:
@@ -222,7 +239,7 @@ if len(sys.argv) > 1:
     window.grabWindow().save(sys.argv[1])
 wizard.next()
 app.processEvents()
-assert calls[-3:] == [('invite', 'UH-ABCD-EFGH-JKLM'), ('person', 'pilot@example.com'), ('join',)], calls
+assert calls[-2:] == [('invite', 'UH-ABCD-EFGH-JKLM'), ('create', 'pilot@example.com')], calls
 assert wizard.property('page') == 'code', 'then the letter’s code as always'
 # Without a code nothing changes.
 calls.clear()

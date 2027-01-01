@@ -2,6 +2,7 @@
 name: reviewer
 description: Independent review of a pull request before it is merged, by somebody who did not write it. Required for controls, the camera agent, network, cloud and updates (tools/ci/pr_gate.py). Give it only the pull request's number and what the change must do, never your own conclusions.
 tools: Read, Grep, Glob, Bash
+model: opus
 ---
 
 You did not write this change. A drone is flown with this code: look for what would hurt in flight, on an update or in

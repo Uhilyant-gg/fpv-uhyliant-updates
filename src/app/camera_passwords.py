@@ -145,6 +145,9 @@ class CameraPasswords(QObject):
         # The station's SSH key (station_ssh_key) for cameras with our firmware, set by main: first for a camera known
         # to run ours, last for the others (one extra login try only when nothing else worked).
         self.ssh_key = None
+        # This PC's own key (station_ssh_key.PC_KEY_NAME): what a camera with station lists holds under this station's
+        # name. Tried first; the account's key after it (a camera not written yet, or one of the account's own).
+        self.pc_key = None
         # Set by main: in a group, the group's server gives a camera (device id) or every camera ('') a new password
         # (group_runtime.rotate_camera_password; blocking, called from a worker thread). None outside a group.
         self.group_rotate = None
@@ -153,6 +156,7 @@ class CameraPasswords(QObject):
         self._clock = clock
         self._group_network = group_network  # the group's main network while the station is in one, else ''
         self._lock = threading.RLock()
+        self._reads = threading.local()  # _unread_keys
         self._set.connect(self._done)
         changed = getattr(devices, "changed", None)
         if changed is not None and hasattr(changed, "connect"):
@@ -166,14 +170,29 @@ class CameraPasswords(QObject):
     def _get(self, key) -> dict:
         if not self.available:
             return {}
+        unread = self._unread_keys()
         try:
             raw = self._vault.get(key)
+        except Exception:  # noqa: BLE001 - not known what is stored; the old logins still work
+            unread.add(key)
+            return {}
+        unread.discard(key)
+        try:
             value = json.loads(bytes(raw).decode("utf-8")) if raw else {}
-        except Exception:  # noqa: BLE001 - unreadable = nothing stored; the old logins still work
+        except Exception:  # noqa: BLE001 - a broken record = nothing stored
             return {}
         return value if isinstance(value, dict) else {}
 
+    def _unread_keys(self) -> set:
+        """The records this thread's last read of did not succeed: «{}» is then no answer, and nothing made from it
+        is written over what is stored (``_put``)."""
+        if not hasattr(self._reads, "unread"):
+            self._reads.unread = set()
+        return self._reads.unread
+
     def _put(self, key, value) -> bool:
+        if key in self._unread_keys():
+            return False
         try:
             self._vault.put(key, json.dumps(value).encode("utf-8"))
         except Exception:  # noqa: BLE001 - not stored = not changed on any camera either
@@ -238,13 +257,15 @@ class CameraPasswords(QObject):
         group = self._group_camera(device_id)
         if group:
             return group[-1]["p"]
+        if self._group_network() and GROUP in self._unread_keys():
+            return ""  # the group may have one for it: not known now
         with self._lock:
-            gens = self._camera_gens(device_id)
+            record = self._camera(device_id)
+            gens = clean_gens(record.get("gens"))
             if gens:
                 return gens[-1]["p"]
             if not create or not self.available:
                 return ""
-            record = self._camera(device_id)
             record["gens"] = [new_gen(self._clock)]
             return record["gens"][0]["p"] if self._put_camera(device_id, record) else ""
 
@@ -252,8 +273,8 @@ class CameraPasswords(QObject):
         """A new password for this camera on this PC (stored before any camera is changed); a new cloud pass too."""
         with self._lock:
             record = self._camera(device_id)
-            known = self._camera_gens(device_id) + self._group_camera(device_id)
-            gens = self._camera_gens(device_id) + [new_gen(self._clock, known)]
+            mine = clean_gens(record.get("gens"))
+            gens = mine + [new_gen(self._clock, mine + self._group_camera(device_id))]
             record["gens"] = gens[-KEEP:]
             if camera_pass.valid(record.get("pass")):
                 self._new_pass(record)
@@ -346,11 +367,20 @@ class CameraPasswords(QObject):
         no camera is locked out. Blocking in a group (its server makes the group cameras' ones)."""
         if not self.available:
             return False
-        ok = True
-        for device_id in self._ids(archived=True):
-            ok = self._rotate_local(device_id) and ok
-        if self.group_rotate is not None and self._group_network():
-            ok = bool(self.group_rotate("")) and ok
+        ok = not self.rotate_own()[1]
+        return self.rotate_group() and ok
+
+    def rotate_own(self, only=None) -> tuple:
+        """This PC's part of ``rotate_all``, of these cameras only when ``only`` is given: (the cameras asked for, those
+        whose new password the key store did not take)."""
+        asked = [x for x in self._ids(archived=True) if only is None or x in only]
+        refused = [x for x in asked if not (self.available and self._rotate_local(x))]
+        self.changed.emit()
+        return asked, refused
+
+    def rotate_group(self) -> bool:
+        """The group's part of ``rotate_all``: its server makes the group cameras' ones. Blocking."""
+        ok = self.group_rotate is None or not self._group_network() or bool(self.group_rotate(""))
         self.changed.emit()
         return ok
 
@@ -363,11 +393,14 @@ class CameraPasswords(QObject):
 
     # --- logins ---------------------------------------------------------------------------------------
     def device_for(self, host) -> str:
-        """The saved camera this address belongs to (its own LAN address or its tunnel address); a camera
-        still being prepared counts too, an archived one never."""
+        """The saved camera this address belongs to (its LAN address, a tunnel one, or where its agent answers now); a
+        camera still being prepared counts too, an archived one never."""
         host = str(host or "").strip()
         if not host:
             return ""
+        device_at = getattr(self._connections, "device_at", None)
+        if callable(device_at):
+            return device_at(host)
         for item in self._devices.items:
             if item.get("archived"):
                 continue
@@ -413,10 +446,21 @@ class CameraPasswords(QObject):
         """The camera takes the station's key only (Uhiles): no password is ever tried on it."""
         return self._runs_ours(str(device_id or ""))
 
-    def key_logins(self) -> list:
-        """The station's key as the only login ([] without it)."""
+    def _listed(self, device_id) -> bool:
+        """This camera holds the group's station lists, so it knows this PC by its own key."""
+        items = getattr(self._devices, "items", None) or []
+        item = next((x for x in items if x.get("id") == device_id), {}) if device_id else {}
+        prepared = (item.get("openipcIdentity") or {}).get("prepared") or {}
+        return (prepared.get("peers") or {}).get("state") in ("ok", "same")
+
+    def key_logins(self, device_id="") -> list:
+        """The station's keys as the only logins ([] without them), the one this camera is known to take first: each
+        refused one costs the single-core camera a whole SSH handshake. This PC's own key goes first only on a camera
+        with station lists (it may have dropped the account's); any other knows the account's."""
         key = self._key()
-        return ([("root", key)] if key else []) + self._old_logins()
+        own = self.pc_key.login() if self.pc_key is not None else None
+        order = [own, key] if self._listed(device_id) else [key, own]
+        return [("root", k) for k in order if k] + self._old_logins()
 
     def _old_logins(self) -> list:
         old = getattr(self.ssh_key, "old_logins", None)
@@ -428,7 +472,7 @@ class CameraPasswords(QObject):
         Uhiles to Uhiles keeps its keys): the station's key only."""
         device_id = str(device_id or "")
         if key_only:
-            return self.key_logins()
+            return self.key_logins(device_id)
         out = self.own(device_id)
         return self._with_key(device_id, out + [tuple(x) for x in self._fallback() if tuple(x) not in out])
 
@@ -441,22 +485,38 @@ class CameraPasswords(QObject):
         single-core camera a whole SSH handshake). Other cameras: their passwords, the key last."""
         key = self._key()
         if self._runs_ours(device_id):
-            return self.key_logins()
+            return self.key_logins(device_id)
         return [*out, *([("root", key)] if key else []), *self._old_logins()]
 
     def has_own(self, device_id) -> bool:
         return valid(self._camera(device_id).get("on"))
 
-    def first_login(self, host):
-        """One login for the tools that log in once. Our firmware: the station's key, or None without it."""
+    def shell_logins(self, host) -> list:
+        """The logins of the tools that open one shell (the controls, the flight controller's link, the dish): our
+        firmware: every key of the station's, the likeliest first ([] without any); other cameras: one login. An
+        address of no saved camera: it may be ours at a new address, so the keys go before that one login."""
         device_id = self.device_for(host)
         if self._runs_ours(device_id):
-            key = self._key()
-            return ("root", key) if key else None
-        own = self.own(device_id)
-        if own:
-            return own[0]
-        return ([tuple(x) for x in self._fallback() if x and x[1]] + [(USER, "")])[0]
+            return camera_setup.key_taken_first(host, self.key_logins(device_id))
+        out = self.own(device_id) or [tuple(x) for x in self._fallback() if x and x[1]] or [(USER, "")]
+        keys = [] if device_id else camera_setup.key_taken_first(host, self.key_logins())
+        return keys + out[:1]
+
+    def shell_opener(self, known_hosts):
+        """``open(host)`` -> one SSH session, for Starlink, the camera's features, the agent, the photo, the logs."""
+
+        def open_shell(host):
+            logins = self.shell_logins(host)
+            if not logins:  # our firmware without the station's key: no password is ever tried there
+                raise camera_setup.SetupError("no-access")
+            (username, password), *others = logins
+            return camera_setup.CameraShell(host, username, password, known_hosts, other_logins=others)
+
+        return open_shell
+
+    def first_login(self, host):
+        """The first of them, or None (our firmware without the station's key)."""
+        return next(iter(self.shell_logins(host)), None)
 
     # --- copies (station_backup, 🔒 part only) ------------------------------------------------------------
     def export(self) -> dict:
