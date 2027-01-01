@@ -612,6 +612,11 @@ def build(rt):
         vault=WindowsCredentialSecretStore(),
     )
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
+    # Another station flies the camera: this one logs in to it only for what it cannot watch without.
+    camera_agent.group_flown = group.flying_now
+    camera_guard.pilot_notes = camera_agent.pilot_notes
+    starlink_dish.flown_elsewhere = camera_features.flown_elsewhere = camera_agent.flown_elsewhere
+    starlink_dish.flyer_unknown = camera_features.flyer_unknown = camera_agent.flyer_unknown
     camera_agent.station_node = camera_prepare.own_node  # the name a camera takes this station away by
     # One pilot among the group's stations: only it gets the camera's video; the others see «Керує станція X».
     connections.video_owner = camera_agent.video_mine

@@ -57,7 +57,7 @@ broadcast_toggles = []
 SkyControl = make('SkyControl', {'targets': 'QVariantList', 'actions': 'QVariantList', 'target': str},
                   {'question': ((str, 'QVariant'), 'QVariantMap', lambda self, k, v: {}), 'run': ((str, 'QVariant'), None, lambda self, k, v: None),
                    'setTarget': ((str,), None, lambda self, t: None)})
-Dish = make('Dish', {'control': QObject, 'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap',
+Dish = make('Dish', {'control': QObject, 'elsewhere': bool, 'available': bool, 'status': 'QVariantMap', 'reason': str, 'lastOutageCause': str, 'safety': 'QVariantMap',
                     'position': 'QVariantMap', 'skyMap': 'QVariantMap', 'skyReset': 'QVariantMap', 'mount': 'QVariantMap', 'quality': 'QVariantMap',
                     'positionState': 'QVariantMap', 'dishHeading': float, 'droneHeading': float, 'events': 'QVariantList', 'details': 'QVariantMap'},
             {'poll': ((), None, lambda self: polled.append(1)), 'refreshSkyMap': ((), None, lambda self: polled.append('sky'))})
@@ -132,7 +132,7 @@ props = dict(
                                   {'open': False, 'kind': 'video', 'streamId': '', 'number': 0, 'name': ''}],
                          sources=[{'id': 'thermal', 'channel': -1}]),
     groupServer=Group(serverPingMs=41),
-    starlinkDish=Dish(control=SkyControl(targets=[{'side': 'drone'}], target='drone', actions=[{'key': 'skyMap', 'kind': 'button', 'title': 'Скинути мапу неба', 'button': 'Скинути', 'hint': 'Антена збере мапу заново', 'state': '', 'busy': False, 'locked': False, 'danger': False, 'result': '', 'reason': ''}]), available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена'], 'alertsShort': ['гаряча, повільно']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0}, quality={}, events=[],
+    starlinkDish=Dish(control=SkyControl(targets=[{'side': 'drone'}], target='drone', actions=[{'key': 'skyMap', 'kind': 'button', 'title': 'Скинути мапу неба', 'button': 'Скинути', 'hint': 'Антена збере мапу заново', 'state': '', 'busy': False, 'locked': False, 'danger': False, 'result': '', 'reason': ''}]), elsewhere=False, available=True, status={'stateText': 'на зв’язку', 'latencyMs': 42, 'dropPct': 0.5, 'obstructedPct': 3.1, 'currentlyObstructed': False, 'downMbps': 85.3, 'upMbps': 12.4, 'alerts': ['антена перегріта, швидкість знижена'], 'alertsShort': ['гаряча, повільно']}, reason='', lastOutageCause='перешкода в небі (дерева, будівлі, корпус дрона)', safety={'blocked': False, 'text': '', 'progress': 0}, quality={}, events=[],
                      position={}, positionState={}, dishHeading=-1.0, droneHeading=-1.0, details={}, skyMap={'rows': 2, 'cols': 2, 'snr': [1.0, 0.1, -1.0, 0.8]}, skyReset={}, mount={}),
     cameraFeatures=Features(features={'usb': {'device': 'P2 Pro', 'enabled': True}, 'health': {'videoService': True, 'tempC': 61}}, healthText='відеосервіс працює · чип 61 °C · процесор 40 %', usbText='P2 Pro: камера кодує, потік на бічній панелі',
                             softwareText='', softwareUpdate=False),
@@ -358,6 +358,9 @@ props['starlinkDish'].changed.emit(); app.processEvents()
 assert _sl_block.property('visible') is True and _sl_block.property('level') == 'unknown', (
     _sl_block.property('visible'), _sl_block.property('level'))
 assert 'антена не відповідає' in _sl_block.property('value'), _sl_block.property('value')
+# Another station flies the drone and reads its dish: no data here is no fault of the dish (2027-01-01).
+props['starlinkDish']._v['elsewhere'] = True; props['starlinkDish'].changed.emit(); app.processEvents()
+assert _sl_block.property('value') == 'дані в того, хто керує' and _sl_block.property('level') == 'unknown', _sl_block.property('value')
 props['starlinkDish']._v.clear(); props['starlinkDish']._v.update(_sl_was)
 props['starlinkDish'].changed.emit(); app.processEvents()
 props['starlinkDish']._v['safety'] = {'blocked': True, 'text': 'Антена оновлюється', 'short': 'оновлення', 'progress': 40}
@@ -780,6 +783,15 @@ assert child(sl, 'starlinkAdvice').property('text').startswith('Антена п�
 assert sl.property('statusText') == 'На зв’язку · антена перегріта, швидкість знижена', 'the state and the reason, as before'
 assert sl.property('adviceText').startswith('Летіти можна. Дайте антені охолонути')
 assert sl.property('statusLevel') == 'attention'
+# A viewer: the dish is read by the station that flies; no fault, nothing to do (2027-01-01).
+_was = dict(props['starlinkDish']._v)
+props['starlinkDish']._v.update(available=False, elsewhere=True, reason='Антену на дроні читає станція, що керує')
+props['starlinkDish'].changed.emit(); app.processEvents()
+assert child(sl, 'starlinkState').property('text') == 'Антену дрона видно станції, що керує', child(sl, 'starlinkState').property('text')
+assert sl.property('statusText') == 'Антену на дроні читає станція, що керує' and sl.property('statusLevel') != 'problem'
+assert child(sl, 'starlinkAdvice').property('text').startswith('Робити нічого не треба')
+props['starlinkDish']._v.clear(); props['starlinkDish']._v.update(_was)
+props['starlinkDish'].changed.emit(); app.processEvents()
 _tiles = sl.property('tiles').toVariant()
 assert [t['label'] for t in _tiles] == ['Якість', 'Затримка антени', 'Втрати', 'Обриви', 'Вниз', 'Вгору', 'Температура', 'Живлення'], _tiles
 assert _tiles[6]['value'] == 'гаряча', 'the dish says only hot / not hot, never degrees'

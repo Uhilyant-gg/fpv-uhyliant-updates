@@ -583,3 +583,23 @@ def test_a_join_without_the_cloud_says_only_that(tmp_path):
     group._start_join(account.activeId, account.server_info(), '')
     assert group.status == 'failed' and group.message.startswith('Немає зв’язку з хмарою.')
     assert 'копією' not in group.message
+
+
+def test_an_old_list_of_who_flies_keeps_no_station_from_its_own_dish(tmp_path, monkeypatch):
+    """The group's server went away: its last list says «Орел flies» for ever. A deletion still heeds it, the camera's side
+    readers only as long as the server's own lock on a flight lasts."""
+    import group_runtime as gr
+
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    account.createAccount('member', 'Сокіл', 'o@x.com', '', CODE)
+    group = GroupRuntime(account, tmp_path / 'g.json', serve=False, run_async=False)
+    now = [1000.0]
+    monkeypatch.setattr(gr.time, 'monotonic', lambda: now[0])
+    monkeypatch.setattr(group, '_in_group', lambda: True)
+    group._sync = type('S', (), {'apply': lambda *a, **k: None, 'drop': lambda *a, **k: None, 'sent': None})()
+    group._on_synced({'cameras': [{'id': 'c1', 'flyingBy': 'Орел', 'flyingNode': 'n2'}]})
+    assert group.flying_now('c1') == group.flown_by('c1') == 'Орел' and group.flying_now('c2') == ''
+    now[0] += gr.FLIGHT_HOLD + gr.FLIGHTS_LATE_S + 1
+    assert group.flying_now('c1') == '' and group.flown_by('c1') == 'Орел'
+    group._on_synced({'cameras': [{'id': 'c1', 'flyingBy': 'Орел', 'flyingNode': 'n2'}]})
+    assert group.flying_now('c1') == 'Орел'
