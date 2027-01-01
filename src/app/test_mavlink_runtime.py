@@ -185,6 +185,26 @@ class Tests(unittest.TestCase):
         self.assertTrue(snapshot['freshness']['current'])
         self.assertEqual(snapshot['current'], 1.0)
 
+    def test_a_second_battery_is_not_mixed_with_the_first(self):
+        def status(number, mah):
+            return SimpleNamespace(
+                get_type=lambda: 'BATTERY_STATUS',
+                id=number,
+                voltages=[4000] * 4,
+                current_battery=1000,
+                battery_remaining=80 - number,
+                current_consumed=mah,
+            )
+
+        worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+        worker._account = lambda *_: True
+        for message in (status(1, 7), status(0, 500), status(1, 8)):
+            worker._handle(message)
+        self.assertEqual((worker._data['consumedMah'], worker._data['batteryRemaining']), (500, 80))
+        worker.forget_controller()
+        worker._handle(status(1, 9))
+        self.assertEqual(worker._data['consumedMah'], 9, 'a drone whose only battery has another number')
+
     def test_battery_status_gives_cells_and_consumed(self):
         worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
         msg = SimpleNamespace(

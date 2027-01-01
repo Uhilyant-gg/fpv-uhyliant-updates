@@ -284,6 +284,57 @@ def test_an_ardupilot_without_a_receiver(clock, story, more, low, up, kind):
     check(answer(read, "MAVLink", A_UP, kind), up)
 
 
+def given(aux):
+    """Armed by the switch, only some AUX ever given to the drone (0 = never)."""
+    return [(1, OFF), (0.3, [LOW, *aux[1:]]), (0.3, aux), (0.5, ON), (0.2, aux), (0.8, ON), (0.2, aux)]
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+@pytest.mark.parametrize("receiver", [True, False])
+@pytest.mark.parametrize(
+    "aux, more, mine, expected",
+    [
+        ([UP, 0, 0, 0], {}, A_UP, "«режими польоту» (канал 6): у дрона 0"),  # the mode channel was never given
+        ([UP, 0, 0, 0], {}, [UP, LOW, LOW, LOW], "після посадки"),
+        ([UP, UP, 0, 0], {"more": {8: 4}}, [UP, UP, LOW, UP], "(канал 8): у дрона 0"),  # RTL on the last channel
+        ([UP, UP, 0, 0], {}, A_UP, ""),  # nothing stands on the channels that were not given
+        ([UP, 0, UP, 0], {}, [UP, UP, UP, LOW], "канал 6"),  # a hole in the middle
+        ([UP, 0, 0, 0], {}, A_LOW, "увімкніть"),
+    ],
+)
+def test_a_channel_never_given_to_the_drone_still_counts(clock, aux, more, mine, expected, receiver, kind):
+    check(answer(mavlink(given(aux), clock, receiver=receiver, **more), "MAVLink", mine, kind), expected)
+
+
+def test_a_mode_on_a_channel_this_radio_does_not_have(clock):
+    read = mavlink(given([UP, UP, 0, 0]), clock, receiver=False, more={12: 4})
+    check(answer(read, "MAVLink", A_UP, TAKE), "")  # not sent, so not changed; eight channels here, sixteen there
+
+
+def test_the_channels_not_given_are_shown_as_zeros(clock):
+    for raw, shown in (
+        ([1500] * 5, [1500] * 5 + [0] * 11),
+        ([1500] * 4 + [65535] * 4, [1500] * 4 + [0] * 12),
+        ([1500] * 17, [1500] * 17),
+        ([65535] * 18, []),
+    ):
+        drone = Ardu()
+        drone.heartbeat(False)
+        drone.send(drone.out.rc_channels_encode(0, 0, *raw, *[0] * (18 - len(raw)), 255))
+        assert drone.telemetry()["rcChannels"] == shown
+
+
+def test_the_rssi_of_a_drone_without_a_receiver_is_no_receivers(clock):
+    """RSSI_TYPE may take it from a channel or a pin: with no receiver's channel ever heard it is not a receiver's."""
+    for count, heard, shown in ((0, "", 90), (8, "RSSI 200", 200)):
+        drone = Ardu()
+        drone.heartbeat(False)
+        drone.send(drone.out.radio_status_encode(90, 80, 100, 0, 0, 0, 0))
+        drone.send(drone.out.rc_channels_encode(0, count, *[1500] * 16, 0, 0, 200))
+        read = drone.telemetry()
+        assert ca.own_receiver(read) == heard and read["rssi"] == shown
+
+
 def test_an_ardupilot_that_got_no_channels_at_all_shows_none(clock):
     drone = Ardu()
     drone.heartbeat(False)

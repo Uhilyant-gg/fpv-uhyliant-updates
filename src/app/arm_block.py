@@ -703,6 +703,12 @@ def handover_why(
     modes = modes + [(s["channel"], str(s.get("name") or "ARM")) for s in shared]
     apart = _switches_apart(mine, flying, modes)
     if apart:
+        both = range(min(len(mine), len(flying)))
+        if any(ch in both and flying[ch] < REAL_US and mine[ch] - flying[ch] > MATCH_US for ch, _ in modes):
+            return (
+                f"Тумблери стоять не так, як у дрона: {apart}. Де в дрона 0, цей канал йому ніхто не давав: "
+                "взяти дрон можна буде після посадки."
+            )
         return f"Тумблери стоять не так, як у дрона: {apart}. Перемикайте, доки цей напис не зникне."
     if not whole:
         unnamed = _unnamed_apart(mine, flying, switches, take, kept, since if armed is True else None)

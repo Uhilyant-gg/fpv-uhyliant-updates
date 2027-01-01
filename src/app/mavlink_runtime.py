@@ -146,6 +146,7 @@ class MavlinkWorker(QThread):
         self._seen = {}
         self._field_seen = {}
         self._since_armed = SinceArmed()  # where the channels stood since the motors were off
+        self._battery_id = None  # the lowest battery number heard: the others' figures are not mixed into it
         self._no_receiver = False  # an ArduPilot's RC_CHANNELS counts none: its channels came over IP only
         self._rc_at = None  # when RC_CHANNELS last came: not in GROUP_FIELDS, the channels never go stale by themselves
         self._home = None
@@ -164,12 +165,22 @@ class MavlinkWorker(QThread):
         self._vehicle_since = 0.0  # its first heartbeat: «only heartbeats since then» = it sends no data (fc_advice)
         self._switch_params = {}  # FLTMODE_CH / RCn_OPTION as they went by (fc_switches)
 
+    def _other_battery(self, msg) -> bool:
+        """A second battery's message (their mAh and percent would take turns in one field): the lowest number counts, 0 on
+        nearly every drone, and another one only where no lower is ever sent."""
+        number = int(getattr(msg, "id", 0) or 0)
+        if self._battery_id is not None and number > self._battery_id:
+            return True
+        self._battery_id = number
+        return False
+
     def forget_controller(self):
         """Another drone's data come from now on: who the last controller was and its settings go."""
         self._vehicle = None
         self._vehicle_since = 0.0
         self._switch_params = {}
         self._rc_at = None
+        self._battery_id = None
         self._no_receiver = False
         self._since_armed = SinceArmed()
         self._field_seen.pop("armed", None)  # the last drone's «disarmed» says nothing of this one
@@ -400,6 +411,8 @@ class MavlinkWorker(QThread):
                     & 0x10000
                 ),
             )
+        elif kind == "BATTERY_STATUS" and self._other_battery(msg):
+            self.telemetry.emit(self._snapshot())
         elif kind == "BATTERY_STATUS":
             cells = getattr(msg, "voltages", None) or []
             valid = [v for v in cells if 0 < v < 65535]
@@ -491,8 +504,13 @@ class MavlinkWorker(QThread):
             self._no_receiver = count == 0 and self._data.get("autopilotType") == "ARDUPILOTMEGA"
             if self._no_receiver:
                 # ArduPilot counts only what a receiver gave (RC_Channels::get_valid_channel_count); the values are the
-                # ones it flies on, the station's own channels too (get_radio_in). 0 = nothing ever came there.
-                count = max((i for i, v in enumerate(channels, 1) if 0 < v < 65535), default=0)
+                # ones it flies on, the station's own channels too (get_radio_in). 0 = nothing ever came there: kept, so a
+                # mode switch on such a channel is still compared at a handover (review of PR 1085).
+                channels = [v if v < 65535 else 0 for v in channels]
+                count = max((i for i, v in enumerate(channels, 1) if v), default=0)
+                count = max(count, 16) if count else 0
+                rssi = None  # no receiver's: RSSI_TYPE may read it from a channel, this station's own one
+                other = self._data.get("rssiSource") == "RADIO_STATUS"
             channels = channels[:count]
             self._since_armed.note_channels(channels, self._rc_at)
             self._emit(
