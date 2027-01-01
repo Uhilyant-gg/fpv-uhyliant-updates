@@ -60,6 +60,12 @@ SENSOR = "imx335"
 # taken as SSC30KQ when the search had not learned it, and a wrong chip's image can brick a board). U-Boot's «soc»
 # first, as camera_inspect reads it; ipcinfo may name only the family («ssc33x»), which proves nothing.
 CHIP_COMMAND = "fw_printenv -n soc 2>/dev/null | grep . || ipcinfo --chip-name 2>/dev/null"
+# The sensor: U-Boot's own setting and the driver that runs («sensor_imx335_mipi»). Never `ipcinfo --short-sensor`: it
+# hung the real camera (camera_inspect).
+SENSOR_COMMAND = (
+    'echo "env $(fw_printenv -n sensor 2>/dev/null)"; '
+    "sed -n 's/^sensor_\\([a-z0-9]*\\)_.*/driver \\1/p' /proc/modules 2>/dev/null; true"
+)
 PACKAGE = "/tmp/uh-firmware.tgz"
 LOG = "/tmp/uh-sysupgrade.log"
 UPGRADE = f"sysupgrade --archive={PACKAGE} -n --force_ver -z"
@@ -109,6 +115,8 @@ TEXT = {
     "chip": "Ця камера не SSC30KQ: прошивка по мережі для неї не підтримується. Скористайтеся адаптером.",
     "same": "На камері вже стоїть ця сама прошивка Uhiles {version}: нічого не записано, станція камеру не чіпала.",
     "chip-other": "Чип цієї камери — {chip}: прошивки Uhiles для нього немає, нічого не записано.",
+    "sensor-other": "Сенсор цієї камери — {sensor}: прошивка Uhiles поки лише для IMX335, нічого не записано. З іншим "
+    "сенсором камера лишилася б без відео.",
     "chip-unknown": "Станція не змогла визначити чип камери, тому нічого не записала: чужа прошивка може зіпсувати "
     "плату. Спробуйте ще раз або прошийте через адаптер.",
     "failed": "Не вдалося прошити камеру по мережі. Спробуйте ще раз або через адаптер.",
@@ -157,6 +165,17 @@ def chip_of(text) -> str:
     lines = str(text or "").strip().splitlines()
     value = lines[0].strip().lower() if lines else ""
     return value if re.fullmatch(r"[a-z0-9_.-]{2,32}", value) else ""
+
+
+def other_sensor(text) -> str:
+    """The sensor the camera named (SENSOR_COMMAND) when Uhiles is not built for it, else "". Nothing or «auto» proves
+    nothing (camera_flash.check_chip); of several drivers one of ours is enough."""
+    named = re.findall(r"(?m)^(env|driver) ([a-z]+\d{3,})", str(text or "").lower())
+    loader = [name for kind, name in named if kind == "env"]
+    drivers = [name for kind, name in named if kind == "driver"]
+    if SENSOR in drivers:
+        drivers = []
+    return next((name for name in loader + drivers if name != SENSOR), "")
 
 
 def partition_sizes(text: str) -> dict:
@@ -716,6 +735,11 @@ class CameraReflash(QObject):
                 return {"state": "failed", "text": TEXT["chip-other"].format(chip=chip.upper())}
             if known != PLATFORM:  # nothing or only the family here, and the search did not learn the chip either
                 return {"state": "failed", "text": TEXT["chip-unknown"], "adapter": True}
+        if not stock:  # the stock firmware takes any sensor of this chip
+            _, out = session.run(SENSOR_COMMAND)
+            other = other_sensor(out)
+            if other:
+                return {"state": "failed", "text": TEXT["sensor-other"].format(sensor=other.upper())}
         _, out = session.run(camera_identity.READ_COMMAND)
         seen = camera_identity.parse_read(out)
         macs = seen["macs"]

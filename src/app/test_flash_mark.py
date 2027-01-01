@@ -191,6 +191,7 @@ class Camera:
         self.files, self.ran = {}, []
         self.env = {}  # U-Boot's settings (fw_printenv / fw_setenv): a flash never wipes them
         self.soc = "ssc30kq"  # what the camera names as its chip (camera_reflash.CHIP_COMMAND)
+        self.sensor = "env imx335"  # what the loader and the running driver say
         # sysupgrade: None = it flashes and the camera reboots (the session drops); a text = it refuses with it
         self.upgrade_log = upgrade_log
 
@@ -234,6 +235,8 @@ class Camera:
                     return 0, camera.release
                 if command == camera_reflash.CHIP_COMMAND:
                     return 0, camera.soc
+                if "sensor" in command and "fw_printenv" in command:
+                    return 0, camera.sensor
                 if command.startswith("fw_printenv -n ethaddr"):
                     camera.env.setdefault("ethaddr", command.split("fw_setenv ethaddr ")[1].split()[0])
                     return 0, ""
@@ -520,6 +523,28 @@ def test_network_reflash_asks_the_camera_its_chip_and_never_assumes_one(tmp_path
     assert flash("ssc33x", known="ssc30kq")[0]["state"] == "done", "the family here, the chip learned by the search"
     assert flash("SSC30KQ\n")[0]["state"] == "done"
     assert flash("ssc338q", known="ssc30kq")[1] is False, "the camera's own word wins over an old record"
+
+
+def test_network_reflash_asks_the_camera_its_sensor_and_refuses_another_one(tmp_path):
+    """O48: Uhiles is built for the IMX335. The loader's own word and the driver that runs are asked before anything is
+    sent, as the adapter and the programmer do (camera_flash.check_chip)."""
+
+    def flash(said):
+        camera = Camera(release=OFFICIAL_RELEASE)
+        camera.sensor = said
+        reflash, marks = make_reflash(tmp_path, camera)
+        reflash.start("c1", ground=True)
+        wrote = bool(camera.files) or any("sysupgrade --" in c or "fw_setenv" in c for c in camera.ran)
+        return reflash.stateFor("c1"), wrote, marks.pending_for("c1", [MAC])
+
+    for said in ("env imx415", "env IMX307_mipi", "env \ndriver imx415", "env imx335\ndriver gc4653"):
+        state, wrote, pending = flash(said)
+        name = said.split()[-1].split("_")[0].upper()
+        assert state["state"] == "failed" and name in state["text"] and "IMX335" in state["text"], said
+        assert not wrote and not pending, "nothing sent, nothing written, no flash noted"
+    for said in ("", "env ", "env auto", "env imx335", "env imx335_mipi\ndriver imx335", "env \ndriver config"):
+        assert flash(said)[0]["state"] == "done", said  # nothing named proves nothing: today's way
+    assert flash("env \ndriver imx415\ndriver imx335")[0]["state"] == "done", "several drivers, ours among them"
 
 
 # --- the adapter path and the camera's old SSH key --------------------------------------------------------
