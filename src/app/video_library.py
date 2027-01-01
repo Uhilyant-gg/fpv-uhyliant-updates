@@ -258,8 +258,8 @@ class VideoLibrary(QObject):
         self._dvr = dvr_runtime
         self._box = black_box
         self._cache = Path(cache) if cache else app_paths.ACCOUNT_DATA / "video-thumbs"
-        shared = getattr(dvr_runtime, "asks", None) if run_async else None  # one memory of the disks that hang
-        self._asks = shared or FolderAsks(None if run_async else lambda job: job())
+        # One memory of the disks that hang; a test reads them at once.
+        self._asks = dvr_runtime.asks if run_async else FolderAsks(lambda job: job())
         self._reload = None  # the newest reload
         self._today = today
         self._items: list[dict] = []

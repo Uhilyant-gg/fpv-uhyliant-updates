@@ -42,13 +42,13 @@ US = Fraction(1, 1_000_000)
 
 @dataclass
 class Result:
-    """How a join ended: ``done`` (one file, the parts are gone), ``empty`` (no whole part: nothing to keep),
+    """How a join ended: ``done`` (one file, the parts are gone), ``empty`` (no part with a byte: nothing to keep),
     ``cancelled`` / ``timeout`` / ``no-space`` / ``busy`` (another station writes it) / ``failed`` (the parts stay as they were)."""
 
     status: str
     path: Path | None = None
     parts: int = 0  # the parts that hold a picture
-    left_out: int = 0  # parts that do not open (cut by a crash): not in the file
+    left_out: int = 0  # parts that do not open (cut by a crash, or not read): they stay in their folder
     seconds: float = 0.0  # how long the join took
     reason: str = ""
 
@@ -167,21 +167,51 @@ def _remove(path: Path) -> None:
         pass
 
 
-def clear(directory: Path | str) -> None:
-    """The station's own files of a parts folder go, then the folder (a file somebody else put there keeps it)."""
+def clear(directory: Path | str, joined=()) -> int:
+    """The parts that are in the ``joined`` file go, then the station's other files and the folder. A part with bytes
+    that is not in it stays with the journal, whatever is wrong with it: a disk that reads badly for a moment looks the
+    same as a part cut by a crash. Returns how many stay."""
     directory = Path(directory)
     try:
         inside = list(directory.iterdir())
     except OSError:
-        return
+        return 0
+    kept = 0
     for path in inside:
-        name = path.name
-        if name in (JOURNAL, JOINED) or (path.suffix.lower() == ".mp4" and path.stem.isdigit()):
-            _remove(path)
+        if path.suffix.lower() == ".mp4" and path.stem.isdigit():
+            try:
+                goes = path in joined or not path.stat().st_size
+            except OSError:
+                goes = False
+            if goes:
+                _remove(path)
+            else:
+                kept += 1
+    for name in (JOINED,) if kept else (JOINED, JOURNAL):
+        _remove(directory / name)
     try:
         directory.rmdir()
     except OSError:
         pass
+    return kept
+
+
+def _place(source: Path, final: Path) -> Path:
+    """``source`` under the first free name from ``final`` on. The name is taken by making the file: a recording that is
+    there already is never replaced, whatever the disk said of it before."""
+    first, number = final, 2
+    while True:
+        try:
+            open(final, "xb").close()
+            break
+        except FileExistsError:
+            final, number = first.with_name(f"{first.stem}_{number}{first.suffix}"), number + 1
+    try:
+        os.replace(source, final)
+    except OSError:
+        _remove(final)  # the empty one made here
+        raise
+    return final
 
 
 class _Part:
@@ -301,26 +331,27 @@ def _join(av, directory, final, cancel, deadline, free, clock) -> Result:
     ):
         return Result("failed", reason="no-journal")  # lost, or the disk does not read it: the parts stay
     journal = [item for item in entries if _has_bytes(item[1])]
-    whole, left_out = [], 0
+    whole = []
     try:
         for number, path, start_us in journal:
             try:
                 whole.append(_Part(av, number, path, start_us))
             except OSError:
                 raise  # the disk does not read: that says nothing of the part, and nothing is removed
-            except Exception:  # noqa: BLE001 - cut short by a crash or a power loss: it has no index, it does not open
-                left_out += 1
+            except Exception:  # noqa: BLE001, S110 - cut by a crash, or its index was not read: it stays (clear)
+                pass
+        left_out = len(journal) - len(whole)
         if not whole:
-            clear(directory)
-            return Result("empty", left_out=left_out)
+            left_out = clear(directory)
+            if not left_out:
+                return Result("empty")
+            return Result("failed", parts=left_out, left_out=left_out, reason="unreadable")
         if len(whole) == 1:
             # One part is the record as it is: it only moves to its name (no second copy, no time).
             part = whole[0]
             part.close()
-            target = _free_name(final)
-            os.replace(part.path, target)
-            clear(directory)
-            return Result("done", path=target, parts=1, left_out=left_out)
+            target = _place(part.path, final)
+            return Result("done", path=target, parts=1, left_out=clear(directory))
         for part in whole[1:]:
             problem = _mismatch(whole[0], part)
             if problem:
@@ -345,9 +376,8 @@ def _join(av, directory, final, cancel, deadline, free, clock) -> Result:
             part.close()
     # The file says when the flight was recorded, not when it was joined (the flight summary finds it by that).
     os.utime(directory / JOINED, (newest, newest))
-    target = _free_name(final)
-    os.replace(directory / JOINED, target)
-    clear(directory)
+    target = _place(directory / JOINED, final)
+    left_out = clear(directory, [part.path for part in whole])
     return Result("done", path=target, parts=len(whole), left_out=left_out)
 
 
@@ -357,10 +387,6 @@ def _has_bytes(path: Path) -> bool:
         return path.stat().st_size > 0
     except FileNotFoundError:
         return False
-
-
-def _free_name(final: Path) -> Path:
-    return final if not final.exists() else dvr.unique_path(final.parent, final.name)
 
 
 def _copy(av, target, whole, numbers, cancel, deadline, clock):

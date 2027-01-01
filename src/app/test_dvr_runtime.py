@@ -1088,14 +1088,22 @@ def test_whatever_the_disks_do_the_record_goes_on(make, tmp_path, disks, monkeyp
             assert not runtime.left_behind(runtime.current_path())
 
     # REC off, and several records one after another
+    began, now = FakePipeline.instances[0].path, runtime.current_path()
     rec_off(runtime, disks)
-    assert runtime.status.startswith("Запис збережено")
+    said, level = "Запис збережено: " + now.name, "info"
+    if when == "in flight" and chosen == "full":
+        said = "Запис збережено частинами (2): " + began.name
+    elif when == "in flight" and chosen != "well":
+        said += f" у папці {good}. Ще частина запису на диску, який не відповідає: {began.parent}."
+        level = "error"
+    assert (runtime.status, runtime.statusLevel) == (said, level), "where the pictures are"
     for _ in range(7):
         assert runtime.start() and disks.until(lambda: runtime.recording)
         assert runtime.current_path().parent == good
         disks.ticks(runtime, sink, 2)
+        now = runtime.current_path()
         rec_off(runtime, disks)
-        assert runtime.status.startswith("Запис збережено")
+        assert (runtime.status, runtime.statusLevel) == ("Запис збережено: " + now.name, "info")
 
     # «Відео», opened again and again
     library = videos_window(runtime, tmp_path, monkeypatch)
@@ -1244,10 +1252,45 @@ def test_a_video_on_a_disk_that_hangs_is_not_opened_or_deleted_by_the_screens_th
     runtime.deleteRecording(str(video))
     assert disks.until(lambda: runtime.status == dvr.SILENT_DISK_TEXT)
     assert len(runtime.opened) == 1
+    lanes = runtime.asks._lanes.values()
+    assert disks.until(lambda: all(lane.silent for lane in lanes if lane.running)), "both were given up"
     disks.state["usb"] = "well"
     assert disks.until(lambda: disks.standing == 0)
     disks.until(lambda: False, 0.1)
     assert video.exists(), "not deleted behind the pilot's back after «does not answer»"
+
+
+def test_a_delete_that_takes_long_does_not_move_the_recording(make, tmp_path, disks, monkeypatch):
+    """Third review of PR 1086: the size of the recording's file waited behind the recycle bin."""
+    runtime, sink = on_three_disks(make, tmp_path, disks)
+    (tmp_path / "usb").mkdir()
+    old = tmp_path / "usb" / "old.mp4"
+    old.write_bytes(b"v")
+    assert runtime.start() and disks.until(lambda: runtime.recording)
+    disks.ticks(runtime, sink, 6)
+    over = threading.Event()
+    monkeypatch.setattr(dvr_runtime, "_to_bin", lambda *_: over.wait(20))
+    runtime.deleteRecording(str(old))
+    disks.ticks(runtime, sink, 35)
+    over.set()
+    assert runtime.current_path().parent == tmp_path / "usb" and len(FakePipeline.instances) == 1
+
+
+def test_a_record_whose_last_file_hangs_names_the_one_before_it(make, tmp_path, disks):
+    runtime, sink = on_three_disks(make, tmp_path, disks)
+    assert runtime.start() and disks.until(lambda: runtime.recording)
+    disks.ticks(runtime, sink, 8)
+    disks.state["usb"] = "full"
+    disks.ticks(runtime, sink, 12)
+    assert runtime.current_path().parent == tmp_path / "second"
+    disks.state["second"] = "hangs"
+    rec_off(runtime, disks)
+    name = FakePipeline.instances[0].path.name
+    assert runtime.status == (
+        f"Запис збережено: {name} у папці {tmp_path / 'usb'}. "
+        f"Ще частина запису на диску, який не відповідає: {tmp_path / 'second'}."
+    )
+    assert runtime.statusLevel == "error"
 
 
 def test_the_start_finds_cut_records_on_the_disks_that_answer(make, tmp_path, disks):
@@ -1407,7 +1450,7 @@ class FakeJoin:
             return dvr_join.Result(self.answer, parts=len(parts))
         final = dvr_join.final_path(directory)
         final.write_bytes(b"".join(p.read_bytes() for p in parts))
-        dvr_join.clear(directory)
+        dvr_join.clear(directory, parts)
         return dvr_join.Result("done", path=final, parts=len(parts), left_out=self.left_out)
 
 
@@ -1496,7 +1539,11 @@ def test_after_a_crash_in_flight_the_next_start_joins_what_is_whole(make, tmp_pa
     assert runtime.joinLeftovers() == 2
     assert (folder / "FPV_cam_2026-11-26_09-00-00.mp4").read_bytes() == b"frameframe"
     assert (tmp_path / "old folder" / "FPV_cam_2026-11-25_09-00-00.mp4").exists(), "found by the settings' list"
-    assert runtime.status.startswith("Запис відновлено: FPV_cam_2026-11-25_09-00-00.mp4. Остання хвилина не збереглася")
+    assert runtime.status == (
+        "Запис відновлено: FPV_cam_2026-11-25_09-00-00.mp4. Не прочитано частин: 1, вони лишилися в папці "
+        + str(elsewhere)
+        + "."
+    )
     assert not runtime.settings_store.value("dvr/unjoined")
 
 

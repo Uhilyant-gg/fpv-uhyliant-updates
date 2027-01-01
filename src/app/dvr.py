@@ -85,7 +85,7 @@ def belongs_to(path: Path | str, mains) -> bool:
         if path.parent == main.parent and (
             path.name == main.name
             or path.suffix == main.suffix  # not the half-made copy of one being mended (crash_mp4.MENDED)
-            and path.name.startswith((main.stem + "_thermal.", main.stem + " — "))
+            and path.name.startswith((main.stem + "_thermal.", main.stem + "_thermal_", main.stem + " — "))
         ):
             return True
     return False
