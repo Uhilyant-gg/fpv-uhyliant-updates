@@ -488,6 +488,9 @@ def _gui_freeze(run: dict, stalls: list[tuple[float, float]]) -> float:
     return worst
 
 
+LINK_BROKE = "зв’язок коротко обривався, картинка зупинялась"
+
+
 def _disturbed(samples: list[dict]) -> list[dict]:
     """Stretches where lost packets really spoiled the picture (frames hidden, the picture paused)."""
     stretches: list[dict] = []
@@ -501,13 +504,14 @@ def _disturbed(samples: list[dict]) -> list[dict]:
         t = _number(sample.get("t")) or 0.0
         last = stretches[-1] if stretches else None
         if last is None or t - last["end"] > DISTURBED_GAP_S:
-            last = {"start": t, "end": t, "frozenMs": 0.0, "worstMs": 0.0, "hidden": 0.0, "lossPct": 0.0}
+            last = {"start": t, "end": t, "frozenMs": 0.0, "worstMs": 0.0, "hidden": 0.0, "lossPct": 0.0, "cut": 0.0}
             stretches.append(last)
         last["end"] = t
         last["frozenMs"] += frozen
         last["worstMs"] = max(last["worstMs"], frozen)
         last["hidden"] += hidden
         last["lossPct"] = max(last["lossPct"], _number(sample.get("lossPct")) or 0.0)
+        last["cut"] += _number(sample.get("cutPackets")) or 0.0
     return [
         s
         for s in stretches
@@ -747,6 +751,8 @@ def build(samples: list[dict], events: list[dict], started: str, duration: float
         # so it is not «канал не встигав»; a broken frame came from the camera or the PC.
         if stretch["lossPct"] > 0:
             text = "канал не встигав, картинка зупинялась"
+        elif stretch["cut"] > 0:  # a short break of the link: its packets are no loss (rtp_relay.Outages)
+            text = LINK_BROKE
         else:
             text = "картинка зупинялась, хоча втрат у мережі не було"
         group = groups.get(text)

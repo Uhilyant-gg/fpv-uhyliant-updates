@@ -775,6 +775,117 @@ def test_received_bitrate_counts_neither_spares_nor_duplicates():
     assert window["kbps"] == round(per_frame * frames * 1220 * 8 / 1000), "≈ 4,1 Mbit/s, not ×2 or with the spares"
 
 
+def _seconds(stats, numbers, start=0.0, step=0.01):
+    """The loss of each second: `numbers` = (sequence number or None, ...), one every `step` seconds."""
+    out, per = [], round(1 / step)
+    for i, seq in enumerate(numbers):
+        if seq is not None:
+            stats.feed(packet(seq & 0xFFFF, i * 900), start + i * step)
+        if i % per == per - 1:
+            window = stats.window(start + (i + 1) * step)
+            out.append((window["lossPct"], window["cutPackets"]))
+    return out
+
+
+@pytest.mark.parametrize("cut", [60, 200, 900])
+def test_the_hole_of_an_outage_is_not_loss(cut):
+    """Starlink flights 2026-12-29: 0.5-9 s of nothing, then a good link. Counted as 60-90 % loss in the second the video
+    came back, it ended the quick way back of «Авто» on the camera."""
+    sent = [None if 200 <= n < 200 + cut else n for n in range(1500)]
+    seconds = _seconds(RtpStats(), sent)
+    assert max(loss for loss, _ in seconds) == 0.0
+    assert sum(gone for _, gone in seconds) == cut, "told apart, not forgotten"
+
+
+def test_real_loss_right_after_an_outage_is_seen():
+    sent = [None if 200 <= n < 400 or (n > 400 and n % 5 == 0) else n for n in range(1000)]
+    seconds = _seconds(RtpStats(), sent)
+    assert seconds[4][0] >= 17, "but for the first moment of the return (OUTAGE_EDGE_S)"
+    assert min(loss for loss, _ in seconds[5:]) >= 19
+
+
+def _lossy_link(on, off, seconds=20, stats=None):
+    """200 packets a second over a link that works `on` seconds, then breaks for `off`."""
+    sent = [n if (n * 0.005) % (on + off) < on else None for n in range(200 * seconds)]
+    return _seconds(stats or RtpStats(), sent, step=0.005)
+
+
+@pytest.mark.parametrize("on, off", [(1.1, 0.6), (1.5, 0.5), (1.05, 1.05), (1.7, 0.8), (4.0, 0.8)])
+def test_a_link_that_keeps_breaking_is_loss(on, off):
+    """Review 2026-12-31: every hole was told apart, so 34 % lost read as 0 % on the screen and in the link test."""
+    seen = _lossy_link(on, off)
+    everything = RtpStats()
+    everything._outages.back_from = lambda arrival: False
+    first = int(on + off) + 1  # the first hole may be one single outage
+    assert seen[first:] == _lossy_link(on, off, stats=everything)[first:], "from the second one on nothing is forgiven"
+    assert sum(1 for _, gone in seen if gone) == 1 and max(loss for loss, _ in seen) > 30
+
+
+def test_outages_far_apart_are_each_told_apart():
+    seen = _lossy_link(8.0, 0.8, seconds=30)
+    assert max(loss for loss, _ in seen) == 0.0 and sum(1 for _, gone in seen if gone) == 3
+
+
+@pytest.mark.parametrize("through_fec", [False, True])
+@pytest.mark.parametrize(
+    "stray",
+    [
+        [(4.99 + i / 10000, 600 + i) for i in range(5)],  # queued before it, first at the return
+        [(4.0, 650)],  # one came through in the middle
+        [(3.6, 640), (4.4, 800)],
+        [(4.999, 598)],  # overtaken before it
+    ],
+)
+def test_a_packet_astray_does_not_make_the_outage_loss(stray, through_fec):
+    """Review 2026-12-31: one packet out of place at the edge of an outage or in it gave 64-67 % loss."""
+    import video_fec
+
+    astray = {n for _, n in stray}
+    came = [(n * 0.005, n) for n in range(1600) if not 600 <= n < 1000 and n not in astray]
+    fec, stats, seconds, at = video_fec.FecReceiver(), RtpStats(), [], 1.0
+    for arrival, n in sorted(came + stray):
+        while arrival >= at:
+            seconds.append(stats.window(at))
+            at += 1.0
+        data = packet(n, n * 450)
+        for out, when in fec.feed(data, arrival) + fec.poll(arrival) if through_fec else [(data, arrival)]:
+            stats.feed(out, when)
+    seconds.append(stats.window(at))
+    assert max(w["lossPct"] for w in seconds) <= 1.0
+    assert sum(w["cutPackets"] for w in seconds) >= 395
+
+
+def test_packets_straying_through_for_long_are_loss():
+    """One packet every 0.6 s: an outage at first, then a link that loses nearly everything."""
+    sent = [n if n < 400 or n % 120 == 0 else None for n in range(200 * 30)]
+    seconds = _seconds(RtpStats(), sent, step=0.005)
+    assert min(loss for loss, _ in seconds[14:]) > 95
+
+
+@pytest.mark.parametrize("on, off", [(0.09, 0.5), (0.05, 0.55), (0.005, 0.6)])
+def test_a_link_that_collapses_into_short_bursts_is_loss_at_once(on, off):
+    """Second review 2026-12-31: every burst was a stray, so the loss read 0 % for 10 s and «Авто» stepped down so much later."""
+    sent = [n if n < 1000 or (n * 0.005 - 5.0) % (on + off) < on else None for n in range(200 * 15)]
+    everything = RtpStats()
+    everything._outages.back_from = lambda arrival: False
+    told, all_loss = (_seconds(stats, sent, step=0.005) for stats in (RtpStats(), everything))
+    assert told[7:] == all_loss[7:], "two seconds, then nothing is forgiven"
+    assert min(loss for loss, _ in told[7:]) > 65
+
+
+def test_a_hole_shorter_than_an_outage_is_loss():
+    sent = [None if 200 <= n < 240 else n for n in range(400)]
+    assert _seconds(RtpStats(), sent)[2] == (40.0, 0)
+
+
+def test_a_link_full_of_holes_is_loss_not_outages():
+    """Ten packets a second and nine of ten lost: silences of a second and more, and not one of them an outage."""
+    sent = [n if n % 10 == 0 else None for n in range(400)]
+    seconds = _seconds(RtpStats(), sent, step=0.1)
+    assert all(gone == 0 for _, gone in seconds)
+    assert min(loss for loss, _ in seconds[1:]) == 90.0
+
+
 def test_the_camera_switching_its_path_is_not_counted_as_loss():
     """Owner's camera, 2026-12-08: right after an update it pushed through WireGuard, then the station moved it to the
     LAN; the preflight said «втрачається до 15 % пакетів» on a plain LAN. The packets lost at the switch (and a
@@ -791,8 +902,8 @@ def test_the_camera_switching_its_path_is_not_counted_as_loss():
         stats.feed(packet(seq, seq * 1500), 11.1)
     assert stats.window(12.0)["lossPct"] == 0.0
     for seq in range(9050, 9150):  # an ordinary loss is still counted
-        if seq % 10:
-            stats.feed(packet(seq, seq * 1500), 12.1)
+        if seq % 10 != 5:
+            stats.feed(packet(seq, seq * 1500), 11.2 + (seq - 9050) * 0.005)
     assert stats.window(13.0)["lossPct"] == 10.0
 
 

@@ -10,6 +10,9 @@ notes file of the task (index below), never all of them.
 - **Universality** (owner, 2026-12-17): everything works on any drone with any configuration; detect and adapt, never build for the
   bench drone only («Universality rule», `DEVELOPMENT_GUIDE.md`).
 - The drone is steered only from the flight screen. ARM, motors and the CH341A programmer: only in the owner's hands, on his word.
+- **Коли летить якась станція, ніяка інша не може перебити її відео та керування** (owner, 2026-12-31). The pilot is who opened the
+  flight; the drone changes hands only by the pilot's own handover, or by a person's «Забрати керування» with a radio connected after
+  20 s without the pilot's commands.
 - A station release only on the owner's explicit word for that version. Something of his is unanswered or announced = no merge
   of it and no release: remind him in one line.
 - Never push to `main`, never merge past a red check, never skip a test to get green.

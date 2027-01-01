@@ -9,6 +9,7 @@ import pytest
 
 import flight_keep as fk
 import flight_recorder as fr
+import link_recorder
 from test_flight_log import APP as fl_app
 from test_flight_log import _settled, fly, make, wait_for  # noqa: F401 - the fixture ends the flights' threads
 
@@ -251,10 +252,11 @@ def test_a_flight_whose_arm_nobody_knows_stays_like_an_armed_one(tmp_path):
     assert days(tmp_path) == [1, 2, 4, 5]
 
 
-def test_a_film_put_into_a_flights_folder_neither_goes_nor_costs_other_flights(tmp_path):
+@pytest.mark.parametrize("name", ("film.mp4", link_recorder.FILE))  # the second: a test day's recording of the link
+def test_a_film_put_into_a_flights_folder_neither_goes_nor_costs_other_flights(tmp_path, name):
     for day in range(1, 5):
         flight(tmp_path, day, armed=True)
-    film = tmp_path / "2026-01-01_10-00-00 Квадрик" / "film.mp4"
+    film = tmp_path / "2026-01-01_10-00-00 Квадрик" / name
     film.write_bytes(bytes(90_000))
     os.utime(film, (OLD, OLD))
     fk.tidy(tmp_path, cap=5000)

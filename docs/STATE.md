@@ -1,4 +1,4 @@
-# Current state (2026-12-31)
+# Current state (2027-01-01)
 
 One page: what is out, what is in work, what waits for whom. Finished things leave it; details are in the notes. Changed by the coordinator
 session and by whoever finishes something named here.
@@ -39,14 +39,17 @@ session and by whoever finishes something named here.
    On the real drone too, except the busy port (not tried there); leaving a flight is not clearly faster (0.23–0.27 s).
 2. A new trial 2.1.54-rcN on the drone at home: done (rc6). 3. Two PCs, part 1: half done with rc7, rc9 and rc10, see below. 4. Release 2.1.54 on the owner's word. 5. Two PCs, part 2 (direct tunnels, access
    taken away): AFTER the release, a trial cannot do it. 6. 2.1.55 with «Супровід об’єкта» (#987). 7. The second drone (ArduPilot + StabX).
-   8. Starlink on the ground. 9. New «Авто» (input: `video.md`, «Авто on a recorded Starlink flight»). 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
+   8. Starlink on the ground. 9. New «Авто»: from 2.1.55 it only records its decisions beside today's, never steers (input: `video.md`). 10. Full audit. 11. Full ground check through Starlink. 12. First short flight.
 
 Step 3, 2.1.54-rc7 on the second PC (2026-12-31; «TWO PCS, PART 1» in `testing.md`): joining the group, one camera on two PCs and one of them closing: good. Two faults:
 the station crashes while closing at the second restart of a join (5 of 7; the new one is already there), repaired in #1052 (rc8 = rc7 + it: 0 of 5); after «Пізніше» the home screen had no way to sign in (#1050).
 Both confirmed repaired with rc9 (main 817faa95) the same day: 6 restarts of a join without a crash; the owner signed in on a clean PC by the new button.
 Since rc9 in main: the audits' repairs of the cloud (#1058, #1059), what a reader sees (#1055), the handover on the ground without a radio (#1056), the controls (#1060, #1061: a takeover after 10 s when the pilot's station
 is silent, 30 s when it is online without commands). rc10 has it all and passed on both PCs without a drone («TWO PCS, 2.1.54-rc10» in `testing.md`). The camera agent and the Worker changed: the release's firmware and Worker carry them.
-Left before the release, by the owner's hand, disarmed, rc10 on both PCs: the new agent on the camera, a flight on both PCs, the handover and back, the takeover after 10 and after 30 s; a used and a free e-mail (#1051).
+Since rc10 in main: the pilot is who opened the flight, a takeover after 20 s and only with a radio connected (#1070), small screens (#1064, #1065), the test mode opens a flight (#1066), two repairs of
+the updates (#1067, #1068), the flight's journal (#1072), a long pause no longer splits a record (#1073), the trial's own agent keys (#1076). **2.1.54-rc11** has it all and stands on both PCs, looked at without a drone («TWO PCS, 2.1.54-rc11» in `testing.md`).
+Left before the release, disarmed, rc11 on both PCs (owner, 2027-01-01; the new agent on E3822A allowed by them): «A flies, B starts, restarts, looks, A notices nothing»; then by the owner's hand the
+handover and back, the takeover after 20 s, a used and a free e-mail (#1051). The drone: «later» (owner, 2027-01-01).
 
 Before any flight, all open:
 - a PC whose MEMORY runs out: repaired (`pc_memory`, `thread_start`), not proven on a real shortage; the one-minute test on a PC nobody uses is left
@@ -87,6 +90,7 @@ Before any flight, all open:
 
 ## Decided, not to be asked again
 
+- New «Авто» goes into 2.1.55 and there only records what it would do beside today's «Авто» (2026-12-31); then a ground check through Starlink. Switching it on is a separate decision.
 - The viewer's PC in a group also gets video, the thermal camera and sound, after 2.1.54 (2026-12-31). Open, technical: the camera sends more, or the pilot's PC passes it on; measure the camera's load
   and heat first, mind the Starlink uplink.
 - «Супровід об’єкта» (#987) stays in 2.1.55, not moved behind the first flight (2026-12-28).
@@ -101,6 +105,8 @@ Before any flight, all open:
 
 ## Known, not fixed
 
+- Two stations on ONE PC share the video port: one left open on its home screen can leave the other with controls and no picture. They also share the WireGuard task (repair for trials: #1077, merged only after 2.1.54).
+  So a trial is closed before the installed station starts.
 - Camera 2 at 5–17 fps for long after power-on at the limit of 12 Mbit/s.
 - The e2e step `10г-WG` failed once with 0 packets, cause not found.
 - Small screens (audit 2026-12-31, drawn offscreen only; nothing needed in flight is off the screen): at about 1024 two side windows cut «Відеопотоки» on the right; the reader's strip «Забрати керування»

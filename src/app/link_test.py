@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+from link_doctor import CUT_WARN_PACKETS
+
 DURATION_S = 20
 TARGET_MS = 150  # camera to screen, agreed with the owner
 DECODE_MS = 60  # encoder, decoder and screen, as in the "Авто" preset
@@ -98,6 +100,12 @@ def judge(samples: list[dict]) -> dict:
             causes.setdefault("bad" if lost >= 3 else "warning", f"відео зникало {lost} с")
         if fps:
             lines.append(f"Кадрів за секунду: у середньому {_num(round(_avg(fps), 1))}, найменше {_num(min(fps))}.")
+        if any(
+            (s.get("cutPackets") or 0) >= CUT_WARN_PACKETS for s in video
+        ):  # its packets are not in the loss (rtp_relay.Outages)
+            lines.append("Зв’язок уривався на пів секунди чи довше: відео завмирало.")
+            level = "warning" if level == "ok" else level
+            causes.setdefault("warning", "зв’язок уривався")
         if loss and max(loss) >= 1:
             lines.append(
                 f"Втрачається до {_num(round(max(loss), 1))}% пакетів відео: радимо «Авто» або слабший пресет."
@@ -121,7 +129,7 @@ class LinkTestRuntime(QObject):
 
     def __init__(self, sample, probe=lambda: None, duration_s=DURATION_S, interval_ms=1000):
         super().__init__()
-        self._sample = sample  # () -> dict: reachable, latencyMs, video, fps, lost, lossPct, smoothingMs
+        self._sample = sample  # () -> dict: reachable, latencyMs, video, fps, lost, lossPct, cutPackets, smoothingMs
         self._probe = probe  # () -> None: ask the link once more
         self._duration = duration_s
         self._samples: list[dict] = []

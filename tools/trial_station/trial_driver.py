@@ -87,23 +87,23 @@ STEERED = (
 )
 
 OTHER_STATION = (
-    "на цьому комп’ютері працює ще одна станція (або програма, що слухає MAVLink): для камери вони одна й та сама станція, "
-    "і керування могло б перерватися. Закрийте її або відкрийте політ самі"
+    "на цьому комп’ютері працює ще одна станція (або програма, що слухає MAVLink): можливо, вона зараз летить. "
+    "Закрийте її або відкрийте політ самі"
 )
 RADIO_HERE = "до цього комп’ютера підключено пульт (або порт, схожий на нього): політ відкриває й залишає лише людина"
 
 
 def _other_station() -> bool:
-    """Another station of this computer runs. To the camera both are the same one (one secret in Windows' store): asking
-    its agent from here takes the session, and with it the controls, from the station that may be flying. Seen by the
-    name it is brought to the front with, which is only looked for (a connection would show its window), and by the port
-    where every station hears its drone's MAVLink."""
+    """Another station of this computer runs, and may be flying. To the camera it is another one (trial_main.another_station),
+    but the network, the video's and the MAVLink's ports of this computer are shared: a flight beside it is a person's
+    choice. Seen by the name it is brought to the front with, in whatever case Windows lists it, which is only looked for
+    (a connection would show its window), and by the port where every station hears its drone's MAVLink."""
     import psutil
     import single_instance
 
     name = single_instance.server_name().removesuffix("-trial")
     folder = PIPES if os.name == "nt" else QDir.tempPath()
-    if name in os.listdir(folder):
+    if name.lower() in (found.lower() for found in os.listdir(folder)):
         return True
     held = [c for c in psutil.net_connections("udp") if c.laddr and c.laddr.port == MAVLINK_PORT]
     return any(c.pid != os.getpid() for c in held)

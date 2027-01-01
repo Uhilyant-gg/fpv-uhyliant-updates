@@ -108,6 +108,39 @@ static void test_handover_forgiven_loss_kept(void) {
     CHECK("losses 10 % for 6 s: steps down", au_kbps < start && au_reason == AR_DOWN && (au_why & 2));
 }
 
+/* The station up to 2.1.54 counts an outage's missing packets as loss in the second the video returns in. */
+static void test_an_outages_own_packets_are_no_loss(void) {
+    fresh(4096);
+    clean(12);
+    au_good_note();
+    int proven = au_kbps;
+    for (int i = 0; i < 9; i++) figures(0, 20, 1);
+    int low = au_kbps;
+    figures(9200, 20, 0);
+    CHECK("the return second at 92 % loss: the quick climb goes on, no step", au_fast == 1 && au_kbps == low);
+    clean(3);
+    CHECK("…and 3 clean seconds later it is back", low < proven && au_kbps == proven);
+    for (int i = 0; i < 9; i++) figures(0, 20, 1);
+    low = au_kbps;
+    figures(9200, 20, 0);
+    figures(1000, 20, 0);
+    CHECK("real loss in the next second ends the quick climb", au_fast == 0);
+    for (int i = 0; i < 5; i++) figures(1000, 20, 0);
+    CHECK("…and steps down as usual", au_kbps < low && au_reason == AR_DOWN);
+    /* A link that comes and goes every other second, the quick reaction: only one figure in four is forgiven. */
+    fresh(4096);
+    lim_react = 2;
+    clean(3);
+    int start = au_kbps;
+    for (int i = 0; i < 8; i++) { figures(0, 20, 1); figures(6000, 20, 0); }
+    CHECK("a link that comes and goes still steps down", au_kbps < start);
+    fresh(4096);
+    clean(12);
+    figures(0, 20, 1);
+    figures(0, 400, 0);
+    CHECK("the ping of that second is not forgiven", au_bad == 1);
+}
+
 static void test_ping_and_limits(void) {
     fresh(2048);
     clean(12);
@@ -948,6 +981,7 @@ int main(void) {
     test_figures_back_climb_quickly();
     test_figures_stop();
     test_handover_forgiven_loss_kept();
+    test_an_outages_own_packets_are_no_loss();
     test_ping_and_limits();
     test_heat();
     test_fps_table();

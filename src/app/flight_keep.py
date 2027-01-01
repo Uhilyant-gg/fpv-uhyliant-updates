@@ -27,6 +27,8 @@ NAME = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
 GOING = "~removing "
 WRITTEN_S = 3600.0
 SILENT_MOST = 20  # s without a word of ARM; of the owner's 172 bench runs 141 have less
+# Not here on purpose: link_recorder.FILE (up to 200 MB, a test day's tool somebody switched on). Like a film of the pilot's it
+# is not counted and keeps its flight: ten of them would push every real flight out.
 OWN = (HEADER, "seconds.jsonl", "events.jsonl", "summary.json", "Підсумок.txt", "recorder-errors.txt")
 OWN += (flight_recorder.FILE, flight_recorder.CHART, flight_recorder.CAMERA_LOGS, "desktop.ini", "Thumbs.db")
 

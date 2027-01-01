@@ -4,6 +4,7 @@ wind, landing zone, link test, reports, preflight check, «Заборона ар
 import camera_only
 import connections_runtime
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA
+from key_frame import damage_pct
 from startup_objects import publish
 from version import VERSION, WINDOW_TITLE
 
@@ -122,7 +123,7 @@ def build(rt):
         )
         # Packets come but no picture (a new decoder waits for a full frame): ask the camera for one, every time.
         key_frame.observe(
-            0 if link_monitor.lost else details.get('lossPct', 0),
+            0 if link_monitor.lost else damage_pct(details),
             waiting=bool(link_monitor.lost and link_doctor.code == 'no-picture'),
         )
 
@@ -210,7 +211,7 @@ def build(rt):
         sample['alerts'] = {
             a['code']: {'level': a.get('level', ''), 'text': a.get('text', '')} for a in flight_alerts.alerts
         }
-        for key in ('lossPct', 'jitterMs', 'kbps', 'smoothingMs', 'internet', 'hiddenFrames', 'frozenMs'):
+        for key in ('lossPct', 'cutPackets', 'jitterMs', 'kbps', 'smoothingMs', 'internet', 'hiddenFrames', 'frozenMs'):
             if key in details:
                 sample[key] = details[key]
         sample.update(auto_fed)
@@ -335,6 +336,7 @@ def build(rt):
         sample.update(
             {
                 'lossPct': details.get('lossPct'),
+                'cutPackets': details.get('cutPackets'),
                 'linkLossPct': auto_fed.get('linkLossPct'),
                 'jitterMs': details.get('jitterMs'),
                 'kbps': details.get('kbps'),
@@ -447,11 +449,23 @@ def build(rt):
 
     link_monitor.station_restart = flight_alerts.station_restart = flown_camera_restart
 
+    link_tape = None
+    import link_recorder
+
+    if link_recorder.wanted():  # a test day's tool, off as a rule
+        link_tape = link_recorder.FlightTape(
+            camera_agent,
+            relay=lambda: connections.relay_for(d.activeId),
+            # A station that only watches, or does not know yet who flies, sends the camera nothing.
+            host=link_recorder.PilotsHost(camera_agent, lambda: d.activeId, connections.control_host),
+            dish=lambda: starlink_dish.status if starlink_dish.available else {},
+        )
     black_box = BlackBoxRuntime(
         flight_sample,
         flight_header,
         recorder_sample=recorder_sample,
         after_flight=pull_camera_logs,
+        link_tape=link_tape,
         armed_changes=telemetry.take_armed,
     )
     wireguard_hub.networkChanged.connect(lambda: flight_recorder.event('pc-network', 'мережа ПК змінилась'))
@@ -507,7 +521,7 @@ def build(rt):
             sample['reachable'] = sample['reachable'] or (not link_monitor.lost and link_monitor.fps > 0)
             if kind == 'static':
                 sample.update(latencyMs=None, pushed=True)
-            for key in ('lossPct', 'jitterMs', 'smoothingMs'):
+            for key in ('lossPct', 'cutPackets', 'jitterMs', 'smoothingMs'):
                 if key in details:
                     sample[key] = details[key]
         return sample

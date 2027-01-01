@@ -88,6 +88,7 @@ MAIN_QML_FILES = (
     'StarlinkPopup.qml',
     'UpdatePopup.qml',
     'BackupFailurePopup.qml',
+    'RestartNotice.qml',
 )
 
 

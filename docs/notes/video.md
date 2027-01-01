@@ -3,6 +3,16 @@
 Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order. Split 2026-12-25: «Зона», the target lock and the zoom
 window are in `video-target.md`; recording, broadcast and sound in `video-recording.md`.
 
+- A REAL LINK IS RECORDED FOR THE «АВТО» BENCH (2026-12-25; NOT on the camera, NOT through the tunnel, NOT on Starlink; OFF as a
+  rule, no UI). `UH_LINK_RECORD=1` before the station starts: `link_recorder.py` writes `link.jsonl.gz` into the flight's folder,
+  `tools/link_trace.py` says what the link did and makes the «uhlink 1» traces of `tools/auto_bench`. Send times come from
+  Waybeam's «sidecar» (UDP 5602), the agent is unchanged; the age of a command is measured by clock exchanges every 20 ms, because
+  the agent's `ageMs` counts from the last command's ARRIVAL and hides a queue. Whatever hangs on the relay's `tape` only puts a
+  tuple into a deque. Found with it: today's «Авто» is unstable on a shared drop-oldest queue (LTE): of 12 seeds 6 gave a command
+  age p95 of 229–269 ms, 6 of 649–789; compare at least 12 seeds and the whole spread, never one run. What is
+  recorded, sizes, the smallest agent change: `docs/LINK_RECORD_UA.md`; `tools/auto_bench` itself is in PR 966. A camera
+  restart in a recording is cut into parts (`link_trace.parts`: its clock jumps by more than an exchange can hide); the day:
+  `docs/STARLINK_DAY_PLAN_UA.md`.
 - BENCH 2.1.52, three finds (for 2.1.53; checked off screen only, NOT on the station):
   · The small main video (swapped) has its own black backdrop: the big thermal picture showed through its bars (`mainSmallBackdrop`).
   · «камера на зв’язку: виберіть «…»» only when the camera really answered after the loss (`answerAge` = when its answer came, not
@@ -522,5 +532,27 @@ window are in `video-target.md`; recording, broadcast and sound in `video-record
   the quick climb may take it for one; (2) judge a step down by its result: loss the same after it = not the channel's width,
   stop lowering and go back; (3) loss of this kind is answered by repeating or spare packets, not by bitrate; (4) no video
   pause for loss alone.
-  Guard: `test_agent_auto_replay.py` holds only «outages alone, way up alive, clean return: the video stays high»; the rest
-  is what «Авто» does today and is not held.
+  (1) IS BUILT (2026-12-31, no drone): `rtp_relay.Outages`: a silence of 0.5 s and more after at least 1 s of packets coming =
+  an outage, what is missing in it goes to `cutPackets`, not to the loss (camera 2 the same; a silence under 0.5 s and a link
+  full of holes stay loss; a full frame is still asked). In the agent the first figure after quiet seconds or no station does
+  not count its loss (`au_gap`, once in 4 figures), for an older station. Old and new go together both ways.
+  Near the top of the time, a / b, outages alone (mean kbit/s):
+      way up alive   both old 67 % / 9 % (5330 / 2190)   only the agent new 88 % / 66 % (5917 / 5343)   station new 99 % / 95 % (6132 / 6029)
+      way up dead    both old 16 % / 9 % (1766 / 916)    only the agent new 45 % / 30 % (3069 / 2251)   station new 88 % / 82 % (5606 / 5285)
+  AFTER THE REVIEW (same day) the station forgives less: only a hole after 5 s without another (1 s when the video begins),
+  the rest is loss. Without it a link of 1.1 s on / 0.6 s off (34 % lost) read 0 % on the screen and passed the link test.
+  Packets out of place at the edge of an outage (0.1 s) or straying through in it (two bursts at most, 10 s) no longer turn
+  it into loss (one was 64-67 %). The pilot sees it apart: «Зв'язок щойно уривався» (link doctor), a warning in the link test, `cutPackets` in the
+  black box. A link that collapses into short bursts is loss from its third second on (second review: 0 % for 10 s
+  when every burst was a stray). Fewer than 5 packets missing (`link_doctor.CUT_WARN_PACKETS`) are no word to the pilot.
+  THE PRICE: in the two flights the outages come in rows, so «Авто» gains less than the figures above, which take every outage as
+  told apart. Outages alone of the raw logs through the real counter and agent, 100…6144, mean kbit/s a / b:
+      way up alive   old 511 / 1219   only the agent new 829 / 4136    both, as built 4130 / 4583   every hole forgiven 6132 / 6048
+      way up dead    old 390 / 795    only the agent new 644 / 2158    both, as built 1122 / 2877   every hole forgiven 5579 / 5262
+  One stray instead of two: a alive only 1690. 3 s apart instead of 5: 4451 / 4583, 10 s: 4113 / 4570.
+  Left as it is: packets queued over more than 0.1 s at the return still read as loss; holes a little over 5 s apart read 0 %
+  (the message, the link test and the black box tell of them).
+  THE WHOLE FLIGHTS DO NOT CHANGE BY IT (a: 97 % at the lowest before and after, b: 73 → 72 %): there the ordinary loss holds
+  «Авто» down, which is points (2)–(4).
+  Guard: `test_agent_auto_replay.py` holds the outages alone, with a new and with an older station; the whole flights are what
+  «Авто» does today and are not held.

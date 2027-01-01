@@ -558,6 +558,30 @@ def test_waybeam_still_starting_is_tried_every_two_seconds_then_the_usual_minute
     assert len(rt.calls) == tries + 1 and rt.cameraSetup["c1"]["state"] == "configured"
 
 
+def test_a_camera_another_station_has_is_asked_again_within_seconds_then_every_minute(setup_runtime):
+    """After a power-on the agent names the former pilot for its first 20 s; the minute's wait was a minute without video."""
+    rt = setup_runtime
+    rt.result = {"state": "foreign", "message": "інша станція"}
+    rt.refresh()
+    rt.clock.now += 2
+    rt.refresh()
+    assert len(rt.calls) == 1, "not at every look"
+    for _ in range(int(cr.SETUP_STARTING_FAST_S / cr.SETUP_FOREIGN_RETRY_S) + 1):
+        rt.clock.now += cr.SETUP_FOREIGN_RETRY_S
+        rt.refresh()
+    tries = len(rt.calls)
+    assert tries >= 7
+    rt.clock.now += cr.SETUP_FOREIGN_RETRY_S * 3
+    rt.refresh()
+    assert len(rt.calls) == tries, "the camera of a flying station is not logged into every 5 s for ever"
+    rt.takeVideo("c1")  # this station became the pilot; the camera's note still names the former one
+    assert len(rt.calls) == tries + 1
+    rt.result = {"state": "configured", "message": "ok", "codec": "h265"}
+    rt.clock.now += cr.SETUP_FOREIGN_RETRY_S + 0.1
+    rt.refresh()
+    assert len(rt.calls) == tries + 2 and rt.cameraSetup["c1"]["state"] == "configured"
+
+
 def test_starting_is_shown_as_waiting_not_as_a_failure(setup_runtime):
     rt = setup_runtime
     rt.result = {"state": "starting", "message": "запускає"}

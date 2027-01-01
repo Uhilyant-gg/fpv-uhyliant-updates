@@ -366,7 +366,8 @@ def test_the_pilot_is_forgotten_on_the_ground_and_a_reader_may_take_the_drone_at
     assert cam.ask(KEY, wait=SILENCE_S) is None, "slot 0 too: the key of the config is worth nothing now"
     status = cam.ask(reader)
     assert status["slots"]["pilot"]["id"] == "0" and not status["control"], "no pilot, the controls off"
-    cam.seq += 1
+    cam.seq += 2
+    cam.sock.sendto(ca.build_frame(cam.seq - 1, [1500] * 8, reader), cam.addr)  # who takes it has a radio
     cam.sock.sendto(ca.build_claim(cam.seq, ca.TAKE_KIND, reader), cam.addr)
     assert wait_until(lambda: (cam.ask(reader) or {}).get("slots", {}).get("pilot", {}).get("id") == READER_ID, 3)
 

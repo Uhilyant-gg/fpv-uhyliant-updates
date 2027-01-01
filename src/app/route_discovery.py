@@ -7,6 +7,7 @@ from concurrent.futures.thread import ThreadPoolExecutor
 from html import unescape
 
 import camera_identity
+import camera_outgoing
 import firmware_pin
 import own_firmware
 
@@ -486,7 +487,8 @@ OURS_PROBE = None
 _OURS_SPLIT = "#uh-split#"
 OURS_COMMAND = (
     f"{firmware_pin.RELEASE_COMMAND}; echo '{_OURS_SPLIT}'; {camera_identity.READ_COMMAND}; echo '{_OURS_SPLIT}'; "
-    "fw_printenv -n soc 2>/dev/null; echo; fw_printenv -n sensor 2>/dev/null"
+    f"fw_printenv -n soc 2>/dev/null; echo; fw_printenv -n sensor 2>/dev/null; echo; echo '{_OURS_SPLIT}'; "
+    f"{camera_outgoing.PILOT_COMMAND}"
 )
 
 
@@ -503,8 +505,9 @@ def _ssh_banner(host, cancel) -> str:
 
 
 def parse_ours(text) -> dict:
-    """OURS_COMMAND's answer → {} (not our firmware) or {cameraId, mac, macs, release, version, soc, sensor}."""
-    parts = (str(text or "").split(_OURS_SPLIT) + ["", "", ""])[:3]
+    """OURS_COMMAND's answer → {} (not our firmware) or {cameraId, mac, macs, release, version, soc, sensor,
+    pilot}."""
+    parts = (str(text or "").split(_OURS_SPLIT) + ["", "", "", ""])[:4]
     release = firmware_pin.parse_release(parts[0])
     if not own_firmware.is_ours(release):
         return {}
@@ -521,6 +524,7 @@ def parse_ours(text) -> dict:
         "version": str(release.get("UHYLIANT_VERSION") or ""),
         "soc": soc,
         "sensor": sensor,
+        "pilot": camera_outgoing.parse_pilot(parts[3]),
     }
 
 
@@ -544,6 +548,8 @@ def _ours_into(host, result, cancel):
         result["mac"] = ours["mac"]
     if ours.get("chip"):
         result["chip"] = ours["chip"]  # matched to a saved camera by its chip serial first (camera_identity)
+    if ours.get("pilot"):
+        result["pilot"] = ours["pilot"]
     result["services"].append("SSH (ключ станції)")
     result["evidence"].append("Uhiles: /etc/os-release через SSH-ключ станції")
     identity["verified"] = True
