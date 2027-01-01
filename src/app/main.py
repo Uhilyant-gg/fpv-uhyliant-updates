@@ -584,7 +584,7 @@ def main():
         harness.mark('already-running')
         signal_and_go(x.startup_token)  # the launcher's start check: the station runs (the earlier one)
         if old_station and not one_station.answered:
-            station_exit.tell(station_exit.STILL_CLOSING)
+            station_exit.tell(station_exit.NOT_RESTARTED)
         return 0
     # Crash reports in DATA/crash-reports, read by the developer on the pilot's PC (no button, no window).
     import crash_report
@@ -640,22 +640,23 @@ def main():
         harness.mark('launch', 'error', {'reasonCode': 'qml-root-not-created'})
         shutdown()
         raise RuntimeError('QML root object failed to load')
-    app.aboutToQuit.connect(shutdown)
     root = e.rootObjects()[0]
     restart_args = watch_restart(rt, app, say=root.sayRestart)
-    session_end = station_exit.SessionEnd(app)
+
+    def why_it_closes():
+        return station_exit.reason(restart_args, rt.u, root, x.first_run_acceptance_smoke), bool(restart_args)
+
+    last_words = station_exit.LastWords(app, harness, why_it_closes)
+    app.aboutToQuit.connect(shutdown)
     front = {'root': root}
     connect_main_window(rt, app, here, root, front, one_station, qt_message)
     schedule_start(rt, x, harness, app, root)
     harness.mark('event-loop-begin')
     code = app.exec()
-    why = station_exit.reason(restart_args, rt.u, root, session_end, check=x.first_run_acceptance_smoke)
-    station_exit.last_words(harness, 'exit', detail={'reason': why, 'code': code, 'restart': bool(restart_args)})
     crashes.finish()
+    last_words.settle()
     main_thread_gc.close()  # what the watching threads looked at ends here, before the Qt application does
     destroy_qml(app, e)
-    # The window is gone and everything is saved: a new start must not be turned away by what still ends here.
-    one_station.release()
     if x.startup_token in UNANSWERED:  # closed between two tries: it did start, the launcher must not take it for dead
         signal_and_go(x.startup_token, tries=6)
     root = None
@@ -664,7 +665,11 @@ def main():
     app.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
     del e
     if restart_args:
+        # The lock of the data goes with this process, at once: nothing here writes beside the new station, which waits.
         station_exit.start_again(restart_args[0], harness)
+        end_process(code)
+    # The window is gone and everything is saved: a new start must not be turned away by what still ends here.
+    one_station.release()
     if still_working(rt):
         # An update check or a camera search still in the network, the telemetry's reader or the sound output still
         # opening its device: everything is saved and shut down, so the process ends here (a search kept it for a minute and more behind the closed window until 2.1.54).

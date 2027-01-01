@@ -138,7 +138,7 @@ def test_the_restart_starts_the_new_process_only_after_this_one_shut_down():
     text = ast.unparse(body)
     assert 'start_again' not in ast.unparse(fn)
     began = text.index('station_exit.start_again(restart_args[0], harness)')
-    assert began > text.index('one_station.release()') > text.index('code = app.exec()')
+    assert text.index('code = app.exec()') < began < text.index('one_station.release()'), 'it keeps the data to its end'
 
 
 def test_the_installed_station_leaves_its_program_folder(tmp_path):

@@ -4,12 +4,16 @@ Twice a station was gone with no crash: it had left by its normal exit, and noth
 process of a restart had come up. Now ``startup-stages.jsonl`` (startup_harness: append-only, 2 MB and one old part)
 has, beside the ``main-entry`` of every start:
 
-    exit            reason (REASONS below or ``restart-account`` / ``-group`` / ``-cloud``), code, restart due or not
+    exit            one line of every exit, written as the closing begins: reason (see ``reason``), restart due or not
+    windows-asked   Windows asked the programs to end. No ``exit`` after it = Windows ended the station by itself
     restart-child   what Windows answered to the start of the new process: started, childPid, attempt
     main-entry      of the new process: its own pid = childPid, and restartedFrom = the old one's
 
 ``restart-child`` with no ``main-entry`` of that pid = the new process died before its first line. Nothing of the pilot's
-is written here (no arguments, folders, accounts)."""
+is written here (no arguments, folders, accounts).
+
+The old station keeps the lock of the data until its process is gone: what its threads still do can never write beside
+the new station, which waits for that lock (single_instance)."""
 
 from __future__ import annotations
 
@@ -21,14 +25,13 @@ import time
 RESTARTED_FROM = "UH_RESTARTED_FROM"  # the old process's pid, for the new one only
 WRITE_S = 2.0  # a disk that hangs must not hold the exit
 AGAIN_S = 1.0
-SESSION_END_S = 60.0
-REASONS = ("window-closed", "update", "windows-ending", "check", "unknown")
-NOT_STARTED = "Станція мала перезапуститися, але Windows не відкрила її знову. Відкрийте станцію самі."
-STILL_CLOSING = "Попередня станція ще не закрилася. Зачекайте хвилину й відкрийте станцію самі."
+TELL_S = 60.0  # the window closes by itself: until then the station's files and data are held
+NOT_RESTARTED = "Станція не змогла перезапуститися. Натисніть «OK», зачекайте хвилину й відкрийте її самі."
+SM_SHUTTINGDOWN = 0x2000
 
 
-def last_words(harness, stage, status="ok", detail=None, wait_s=WRITE_S):
-    """A line of the journal that can neither stop nor hold the exit."""
+def write_later(harness, stage, status="ok", detail=None):
+    """A line of the journal, written beside what goes on: it can neither stop nor hold the exit."""
 
     def write():
         try:
@@ -36,31 +39,50 @@ def last_words(harness, stage, status="ok", detail=None, wait_s=WRITE_S):
         except Exception:  # noqa: BLE001 - only the record is lost
             pass
 
+    writer = threading.Thread(target=write, name="last-words", daemon=True)
     try:
-        writer = threading.Thread(target=write, name="last-words", daemon=True)
         writer.start()
-        writer.join(wait_s)
     except RuntimeError:  # no thread can be started any more
-        pass
+        return None
+    return writer
 
 
-class SessionEnd:
-    """Windows asked the programs to end (sign-out, shutdown, restart)."""
+class LastWords:
+    """``why()`` -> (reason, restart due) is asked as the closing begins. Made before the closing itself is connected to
+    aboutToQuit: an update ends the process 8 s later whatever still closes, and the line must be there by then."""
 
-    def __init__(self, app, clock=time.monotonic):
-        self._clock, self._at = clock, None
-        app.commitDataRequest.connect(self._asked)
+    def __init__(self, app, harness, why):
+        self._harness, self._why, self._writer = harness, why, None
+        app.commitDataRequest.connect(self._windows_asks)
+        app.aboutToQuit.connect(self._closing)
 
-    def _asked(self, *_):
-        self._at = self._clock()
+    def _windows_asks(self, *_):
+        # Maybe the last thing this process does; maybe called off. So it is not the ``exit`` line.
+        writer = write_later(self._harness, "windows-asked")
+        if writer is not None:
+            writer.join(WRITE_S)
 
-    def now(self) -> bool:
-        # The pilot may have called it off («Іде політ»): a question of long ago explains nothing.
-        return self._at is not None and self._clock() - self._at < SESSION_END_S
+    def _closing(self):
+        why, restart = self._why()
+        self._writer = write_later(self._harness, "exit", detail={"reason": why, "restart": restart})
+
+    def settle(self, wait_s=WRITE_S):
+        """Called when nothing else is left to save: the line had the whole closing to be written."""
+        if self._writer is not None:
+            self._writer.join(wait_s)
 
 
-def reason(restart, updater, root, session_end=None, check=False) -> str:
-    """Why app.exec() returned. ``restart``: watch_restart's list (arguments, who asked)."""
+def windows_is_ending() -> bool:
+    """True only while this Windows session really ends, never after a shutdown that was called off."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+
+    return bool(ctypes.windll.user32.GetSystemMetrics(SM_SHUTTINGDOWN))
+
+
+def reason(restart, updater, root, check=False, ending=windows_is_ending) -> str:
+    """Why the station closes. ``restart``: watch_restart's list (arguments, who asked)."""
     try:
         if restart:
             return f"restart-{restart[1]}"
@@ -68,7 +90,7 @@ def reason(restart, updater, root, session_end=None, check=False) -> str:
             return "check"
         if updater.state == "installing":
             return "update"
-        if session_end is not None and session_end.now():
+        if ending():
             return "windows-ending"
         if root.property("closingDown"):  # Main.qml onClosing, QuitConfirm
             return "window-closed"
@@ -84,22 +106,40 @@ def restarted_from(env=os.environ) -> int:
     return int(value) if value.isascii() and value.isdigit() else 0
 
 
-def tell(text) -> None:
-    """A plain window of Windows' own: the station's windows are gone already."""
+def message_box(text, seconds=TELL_S) -> None:
+    """A plain window of Windows' own, closed by itself after ``seconds``: the station's windows are gone already."""
     if sys.platform != "win32":
         return
-    try:
-        import ctypes
+    import ctypes
 
-        topmost_to_the_front_warning = 0x40000 | 0x10000 | 0x30
-        ctypes.windll.user32.MessageBoxW(None, text, "FPV Uhyliant", topmost_to_the_front_warning)
-    except Exception:  # noqa: BLE001 - no desktop
-        pass
+    topmost_to_the_front_warning = 0x40000 | 0x10000 | 0x30
+    ctypes.windll.user32.MessageBoxTimeoutW(
+        None, text, "FPV Uhyliant", topmost_to_the_front_warning, 0, int(seconds * 1000)
+    )
+
+
+def tell(text, box=message_box) -> None:
+    """Never on Qt's thread: a message window turns Windows' messages there, and with them every Qt timer and queued
+    signal of a station that has closed already. This thread only waits."""
+
+    def show():
+        try:
+            box(text)
+        except Exception:  # noqa: BLE001 - no desktop
+            pass
+
+    window = threading.Thread(target=show, name="exit-message", daemon=True)
+    try:
+        window.start()
+    except RuntimeError:
+        return
+    window.join(TELL_S + 5)
 
 
 def start_again(args, harness, start=None, sleep=time.sleep, say=tell) -> bool:
-    """The new process in place of this one, called when this one let the data go. Refused = once more, then the person is
-    told: until 2.1.54 the answer was not looked at, and the station was simply gone."""
+    """The new process in place of this one. Called when everything is saved, and this process ends right after.
+    Refused = once more, then the person is told: until 2.1.54 the answer was not looked at, and the station was simply
+    gone."""
     if start is None:
         from PySide6.QtCore import QProcess
 
@@ -111,10 +151,12 @@ def start_again(args, harness, start=None, sleep=time.sleep, say=tell) -> bool:
         except Exception:  # noqa: BLE001 - as a refusal
             started, pid = False, 0
         answer = {"started": bool(started), "childPid": int(pid) if started else 0, "attempt": attempt}
-        last_words(harness, "restart-child", "ok" if started else "error", answer)
+        writer = write_later(harness, "restart-child", "ok" if started else "error", answer)
+        if writer is not None:
+            writer.join(WRITE_S)
         if started:
             return True
         if attempt == 1:
             sleep(AGAIN_S)
-    say(NOT_STARTED)
+    say(NOT_RESTARTED)
     return False
