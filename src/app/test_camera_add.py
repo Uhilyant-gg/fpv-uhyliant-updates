@@ -835,7 +835,7 @@ def test_an_own_camera_taken_out_of_the_group_can_be_flashed_over_the_network(co
 
 @pytest.mark.parametrize("sensor, known", [("", False), ("auto", False), ("imx335", True), ("IMX335_mipi", True)])
 def test_an_unknown_sensor_is_said_before_the_flash(sensor, known):
-    """No picture after it is possible; the camera itself stays reachable over the network."""
+    """No picture after it is possible, and with an empty word in the loader's settings even a camera that hangs."""
     add, devices, prepare, reflash, now = make()
     devices.items[0]["openipcIdentity"] = {"sensor": sensor}
     add.start("c1")
@@ -847,7 +847,7 @@ def test_an_unknown_sensor_is_said_before_the_flash(sensor, known):
     add.update("c1")
     assert add.phase == "confirm" and (camera_add.NO_SENSOR not in add.text) == known
     assert add.text.startswith(camera_add.UPDATE_TEXT)
-    for word in ("невідомий", "IMX335", "картинки", "по мережі"):
+    for word in ("невідомий", "IMX335", "картинки", "не вийде на зв’язок", "програматор"):
         assert word in camera_add.NO_SENSOR
 
 

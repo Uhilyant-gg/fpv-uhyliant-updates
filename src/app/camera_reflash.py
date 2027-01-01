@@ -548,8 +548,8 @@ class CameraReflash(QObject):
                     answer = {"state": "rebooting", "copies": asks, "log": answer["log"], "text": text}
                     break
                 if back.get("busy"):  # it answers and still works: no restart to wait for here
-                    text = camera_copies.ERRORS["busy"] + give_back(back.get("host") or host, back)
-                    answer = {"state": "failed", "text": text}
+                    # «sensor» stays corrected: the driver it runs with, and the update may still finish and need it
+                    answer = {"state": "failed", "text": camera_copies.ERRORS["busy"]}
                     break
                 if not back:
                     answer = {"state": "failed", "text": TEXT["not-back"] + give_back(host, back)}

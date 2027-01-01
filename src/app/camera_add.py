@@ -133,8 +133,8 @@ UPDATE_TEXT = (
 )
 # Nothing named the camera's sensor, and Uhiles starts only the one driver (camera_sensor.to_correct).
 NO_SENSOR = (
-    "Сенсор цієї камери невідомий, а прошивка Uhiles лише для IMX335. Після прошивки може не бути картинки, але по мережі "
-    "камера лишиться доступною."
+    "Сенсор цієї камери невідомий, а прошивка Uhiles лише для IMX335. Після прошивки може не бути картинки, а в рідкому "
+    "випадку камера не вийде на зв’язок, і знадобиться програматор."
 )
 UPDATE_STEPS = {"flash": "Оновлення прошивки", "home": "Камера готова до польоту"}
 # The window's steps while the station flashes over the network (owner, 2026-12-10, option «А»: plain Ukrainian, each

@@ -1431,7 +1431,7 @@ def test_a_refused_change_to_two_copies_puts_the_sensor_back(tmp_path, how):
 
 
 @pytest.mark.parametrize("how", ("busy", "busy on trial", "not-back"))
-def test_a_camera_still_busy_or_not_back_after_the_question_gets_its_sensor_back(tmp_path, monkeypatch, how):
+def test_a_camera_not_back_gets_its_sensor_back_and_a_busy_one_keeps_ours(tmp_path, monkeypatch, how):
     camera = Camera("", asked=True)
     camera.sensor = "env imx307\ndriver imx335"
     reflash, _ = reflash_of(tmp_path, camera)
@@ -1444,4 +1444,4 @@ def test_a_camera_still_busy_or_not_back_after_the_question_gets_its_sensor_back
     got = reflash.stateFor("c1")
     assert (got["state"], got["text"]) == ("failed", TEXT["not-back"] if not back else camera_copies.ERRORS["busy"])
     wrote, restored = index(camera, "fw_setenv sensor imx335"), index(camera, "fw_setenv sensor imx307")
-    assert wrote > 0 and (restored == -1 if how == "busy on trial" else restored > wrote), "its new firmware needs ours"
+    assert wrote > 0 and (restored > wrote if how == "not-back" else restored == -1), "the update may still finish"
