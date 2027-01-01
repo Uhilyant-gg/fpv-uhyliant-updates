@@ -673,3 +673,32 @@ def test_a_camera_switched_on_while_the_station_is_open_is_not_told_as_a_closed_
     report = read_report(reports)
     assert "закрито" not in report["summary"] and report["reason"] == "power-on"
     assert report["unwatched"] is True and report["problem"] is False, "still nothing to worry about"
+
+
+@pytest.mark.parametrize("word, logins", [("flown", 0), ("soon free", 1), ("free", 1)])
+def test_why_a_camera_restarted_is_not_read_while_another_station_flies_it(tmp_path, monkeypatch, word, logins):
+    """Review of PR 1089: a new boot time made this station log in to a camera another one was flying."""
+    clock, opened = Clock(), []
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    camera_pace.reset()
+    session = FakeSession(lastboot="format=1\nreason=watchdog\n---\n")
+    box, reports, _c = make_box(tmp_path, session, [True])
+    box._clock, shell_for = clock, box._shell_for
+    box._shell_for = lambda host: opened.append(host) or shell_for(host)
+    held = [word != "free"]
+    box.leave_alone = lambda host: held[0]
+    camera_pace.note_uptime(HOST, 600)
+    box.tick()
+    clock.t += 60
+    camera_pace.note_uptime(HOST, 20)
+    box.tick()
+    assert len(opened) == (word == "free")
+    clock.t += 5
+    held[0] = word == "flown"
+    box.tick()
+    clock.t += 12
+    box.tick()
+    box.tick()
+    report = read_report(reports)
+    assert len(opened) == logins and report["kind"] == "camera-restart"
+    assert ("керує інша станція" in json.dumps(report, ensure_ascii=False)) == (word == "flown")

@@ -549,6 +549,12 @@ def build(rt):
     from camera_blackbox import CameraBlackBox
 
     camera_black_box = CameraBlackBox(station_reports, dish_shell, boots_file=DATA / 'camera-boots.json')
+
+    def flown_from_another_station(host):
+        device_id = rt.connections.device_at(host)
+        return camera_agent.flown_elsewhere(device_id) or camera_agent.leave_alone(device_id)
+
+    camera_black_box.leave_alone = flown_from_another_station
     starlink_dish.outageSeen.connect(black_box.noteStarlink)  # the dishes' outages in «Підсумок польоту» (p2)
     # The dish's update / reboot-required ban (owner 2026-12-16): the station's events and the flight's black box.
     starlink_dish.safetyChanged.connect(black_box.noteStarlinkSafety)

@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import camera_agent as ca
+import who_flies
 from test_camera_agent import Fc, Obj, Shell, Vault, status_bytes, wait_until
 from udp_ports import ANSWER_S, assert_silent, free_udp_port, wait_listening
 
@@ -982,6 +983,7 @@ class FakeAgent:
         self.pilot = values["id"]
         self.steer = clock()  # the pilot's last channels taken
         self.steered = False  # this pilot has steered through this agent, or took the drone to do so
+        self.says_who = True  # False: no note of who flies (an agent before 2.1.54)
         self.says_steer = True  # False: an agent before 2.1.54 (any packet of the pilot's counts, and no «uh_steer»)
         self.offer = None
         self.changes = 0
@@ -1063,6 +1065,8 @@ class FakeAgent:
         ]
         if self.offer and now < self.offer[1]:
             out.append(f"uh_offer {self.offer[0]} {int((self.offer[1] - now) * 1000)}")
+        if self.says_who:
+            out.append(f"uh_pause {int(self.home)} {int(self.home)} 0")
         return "\n".join(out + [f"uh_changes {self.changes}"]) + "\n"
 
 
@@ -1133,6 +1137,13 @@ class CamShell(Shell):
                 if world.agent.heard is not None:
                     text += f"heard={world.uptime(world.agent.heard)}\n"
             return (0, text + f"now={world.uptime(world.now)}\n")
+        if command == who_flies.COMMAND:
+            agent, now = world.agent, world.uptime(world.now)
+            if agent is None or not agent.says_who:
+                return (0, f"w_now={now}\n")
+            heard = agent.pilot and world.now - agent.slots[agent.pilot]["heard"] < ca.TAKEOVER_S
+            note = f"w_armed={int(agent.armed)}\nw_at={now}\nw_fly=0\nw_pilot={agent.pilot if heard else ''}\n"
+            return (0, f"w_now={now}\n{note}" + ("w_paused=1\n" if agent.home else ""))
         if command == ca.PARK:
             world.session_file = re.sub(r"(?m)^control=.*$", "control=0", world.session_file)
             return (0, "")

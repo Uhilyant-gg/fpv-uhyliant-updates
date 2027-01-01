@@ -77,6 +77,7 @@ import fc_link as fc_link_mod
 import rc_readback
 import stick_axes
 import thread_start
+import who_flies
 from rate_log import RateLog
 from json_store import read_json
 
@@ -449,6 +450,7 @@ class CameraAgent(QObject):
     # of that camera is opened by itself (QML: connectDevice). Its id.
     resumeFlight = Signal(str)
     _done = Signal(str, object)
+    _flyer_told = Signal(str)  # a camera has said who flies it
 
     _encoder_out = Signal(str, object)  # (path, waiter) from any thread: sent on the station's own thread
     arm_hold = None  # arm_block.ArmHold: set by the station («Заборона арму»)
@@ -520,8 +522,6 @@ class CameraAgent(QObject):
         # in Credential Manager, not on the camera: an agent started by 2.1.15 or older): nobody can talk to it; it is
         # never killed while the drone may fly, and the pilot is told to restart the camera.
         self._orphan = ""
-        self._home_asked: dict[str, float] = {}  # camera -> when the home screen first waited to hear who flies it
-        self._foreign_at = ("", 0.0)  # (camera, when) its session file first named another station's agent
         self.group_unsure = lambda: False  # … and whether, right after the start, the group has not said it yet
         self.group_flown = (
             lambda device_id: ""
@@ -651,6 +651,8 @@ class CameraAgent(QObject):
         self._take_timer.setInterval(TAKE_EVERY_MS)
         self._take_timer.timeout.connect(self._take_tick)
         self._done.connect(self._finish)
+        self._flyer_told.connect(self._on_flyer_told, Qt.ConnectionType.QueuedConnection)
+        self._who = who_flies.WhoFlies(self._way_to, self._ask_flyer)
         # The control frames go from their own thread (ControlLoop), never paced by the screen's thread: a 1-s screen
         # stall held them 983 ms (bench 2026-12-10). The lock keeps the numbers, the sent frames and the judge whole.
         self._ctl_lock = threading.Lock()
@@ -2160,7 +2162,13 @@ class CameraAgent(QObject):
 
     def _read_session(self, device, host):
         """No key in Credential Manager (or it went unanswered): the running agent's own session file is read from the
-        camera (read-only, one SSH login), and the same agent is resumed with it; never restarted."""
+        camera (read-only, one SSH login), and the same agent is resumed with it; never restarted. The home screen's camera
+        is asked first who flies it: a flown one is only joined, with what that same login has read."""
+        if self._use_told_session(device, host):
+            return
+        if self._only_at_home(device) and self.leave_alone(device):
+            self._use_told_session(device, host)  # (it may have answered at once)
+            return
         self._adopt_read = device
         self._busy = True
         self.changed.emit()
@@ -2168,15 +2176,58 @@ class CameraAgent(QObject):
         def work():
             try:
                 with camera_pace.first(host), self._shell_for(host) as shell:
-                    code, out = shell.run(READ_SESSION)
-                # Its last line is the camera's clock: without it the answer is cut off.
-                read = code == 0 and any(x.startswith("now=") for x in str(out or "").splitlines())
-                result = (device, host, out if read else None)
+                    out = self._session_of(shell)
             except Exception:  # noqa: BLE001 - the camera does not answer now: looked at again
-                result = (device, host, None)
-            self._done.emit("session", result)
+                out = None
+            self._done.emit("session", (device, host, out))
 
         self._run(work, lambda: self._done.emit("session", (device, host, None)))
+
+    @staticmethod
+    def _session_of(shell) -> str | None:
+        code, out = shell.run(READ_SESSION)
+        # Its last line is the camera's clock: without it the answer is cut off.
+        return out if code == 0 and any(x.startswith("now=") for x in str(out or "").splitlines()) else None
+
+    def _only_at_home(self, device) -> bool:
+        """Nobody here opened this camera or its ⚙, nor left it steering: it is only the one used last."""
+        return not (self._is_mine(device) or self._steering or self._watch or self._resume or self.trial)
+
+    def _way_to(self, device) -> str:
+        return str(self._control_host(device) or "")
+
+    def _ask_flyer(self, device, host):
+        """who_flies asks: somebody of this station wants to log in to a camera not opened here."""
+
+        def work():
+            try:
+                with camera_pace.first(host), self._shell_for(host) as shell:
+                    session = self._session_of(shell)
+                    flown, up = who_flies.judge(shell.run(who_flies.COMMAND)[1], self.own_id())
+                self._who.heard(device, flown, up, session or "")
+            except Exception as error:  # noqa: BLE001 - the camera does not answer now: asked again
+                if getattr(error, "state", "") == "no-access":
+                    self._who.heard(device, None)  # it answers and lets nobody in: nothing to wait for
+                else:
+                    self._who.missed(device)
+            self._flyer_told.emit(device)
+
+        self._run(work, lambda: self._who.missed(device))
+
+    def _on_flyer_told(self, device):
+        if device == self._wanted() and not self._session and self._ensure_timer.isActive():
+            self._ensure()  # the agent's own work has waited for it too
+
+    def _use_told_session(self, device, host) -> bool:
+        """The login that asked who flies has read the other station's session too: joined with no second reading."""
+        text = self._who.take_text(device)
+        record = session_record(text, self._wall(), self._resume_secret(create=False)) if text else None
+        if not record or record["mine"]:
+            return False
+        self._adopt_read = device
+        self._busy = True
+        self._done.emit("session", (device, host, text))
+        return True
 
     def _run(self, work, refused):
         """``refused`` tells the job's usual failure when the PC has no memory for its thread: none of these jobs waits
@@ -2479,6 +2530,8 @@ class CameraAgent(QObject):
                     # state comes only through the agent that has the port. Known armed: left as it is.
                     if self._boot_agent and self._yield_to_pilot(device):
                         return  # this station only read the camera: its pilot puts the controls back first (A5)
+                    if self._only_at_home(device) and self.leave_alone(device):
+                        return  # an old key is only being tried, or the image's agent answers, and another station flies
                     if self._boot_current(device, link) and self._take_ask(link, control=False):
                         return  # the camera's own agent takes them itself: no login, no restart
                     self._install(link, control=False, kill=True)
@@ -2516,10 +2569,13 @@ class CameraAgent(QObject):
                         },
                     )
                     return
-            if not (self._steering or self._watch or self._resume or self.trial) and self._group_leaves(device):
-                return  # only the home screen's camera, and another station flies it (or it is not known yet): no login
+            if self._only_at_home(device) and self._group_leaves(device):
+                return  # another station flies it (or the group has not said yet who does): no login
             if self._adopt_read != device:
                 self._read_session(device, host)
+                return
+            if self._only_at_home(device) and self.leave_alone(device):
+                self._adopt_read = ""  # no agent there, but it is flown (it restarted): read again, nothing put there
                 return
         if self._yield_to_pilot(device):
             return
@@ -2881,8 +2937,6 @@ class CameraAgent(QObject):
                 if self._foreign.get(device) != record["ownerName"]:
                     camera_journal.note(host, f"агент: керує інша станція («{record['ownerName']}»), не чіпаю", "так")
                 self._foreign[device] = record["ownerName"]
-                if self._foreign_at[0] != device:  # once: a camera that lets nobody join it is not left alone for ever
-                    self._foreign_at = (device, time.monotonic())
                 self._adopt_read = ""
                 self._next_try = time.monotonic() + RETRY_RUNNING_S
                 self._join(device, host, record)  # its state read-only, with a key of this station's own
@@ -4267,46 +4321,52 @@ class CameraAgent(QObject):
 
     def leave_alone(self, device_id) -> bool:
         """For what the home screen does on a camera by itself (its video's address, its facts, the guard's notes, the
-        check after a start, the search of its flight controller): another station flies it, or this one has just started
-        and the group has not said yet who does (bench 2.1.54-rc14: a viewer's start alone took the pilot's second video
-        down to 1-9 fps). Never for the camera opened here or the one whose agent answers to this station."""
-        return not self._is_mine(device_id) and (
-            self._group_leaves(device_id) or self._home_unsure(device_id) or self._agent_flown(device_id)
-        )
+        check after a start, the search of its flight controller): another station flies it, or it is not known yet, from
+        the group (after a start) or from the camera itself (bench 2.1.54-rc14/rc15: a station's start alone took the
+        pilot's second video down to 1-9 fps). Asked only right before a login: it may make one of its own. Never for the
+        camera opened here or the one whose agent answers to this station."""
+        if self._is_mine(device_id):
+            return False
+        return self._group_leaves(device_id) or self._camera_says(device_id) is not False
 
     def _is_mine(self, device_id) -> bool:
         """Opened in the flight screen here, or its agent answers to this station as its own (no camera at all counts)."""
         if not device_id or device_id == (getattr(self._devices, "activeId", "") or ""):
             return True
-        return device_id == self._device and (self._enabled or (self._has_answer() and not self._reader))
+        if device_id != self._device or self._boot_of_flown(device_id):
+            return False
+        return self._enabled or (self._has_answer() and not self._reader)
+
+    def _boot_of_flown(self, device_id) -> bool:
+        """A camera another station flies has restarted, and the agent its image started answers to this one (it prepared
+        the camera): that is no word about who flies."""
+        opened = device_id == (getattr(self._devices, "activeId", "") or "")
+        return self._boot_agent and not self._enabled and not opened and self._who.flown(device_id)
 
     def _group_leaves(self, device_id) -> bool:
-        """The group's part of leave_alone: with it even the agent's first login, which asks the camera itself, waits."""
-        return not self._is_mine(device_id) and (self.listed_elsewhere(device_id) or bool(self.group_unsure()))
+        return self.listed_elsewhere(device_id) or bool(self.group_unsure())
 
-    def _home_unsure(self, device_id) -> bool:
-        """Right after the start the camera itself is asked who flies it, with one login (_read_session): all the other
-        logins wait for that word, at most WHO_WAIT_S. A station outside the group has no list to ask (bench 2.1.54-rc15:
-        its start, 9 logins in 5 s, took the pilot's second video down to 1-6 fps for 10 s)."""
-        if device_id != self._home_known() or self._who_read == device_id:
-            return False
-        if not self._ensure_timer.isActive() or not self._runs_ours(device_id):
-            return False
-        now = time.monotonic()
-        return now - self._home_asked.setdefault(device_id, now) < WHO_WAIT_S
+    def _camera_says(self, device_id):
+        """Does another station fly it, as the camera itself says: its agent's answers while this station reads them, else
+        one login for all who want to know (who_flies). None: being asked."""
+        if self._reader and device_id == self._device and time.monotonic() - self._status_at <= ANSWER_MAX_AGE:
+            said = self._heard_flown()
+            if said is not None:
+                return said
+        if not self._ensure_timer.isActive():
+            return self._who.flown(device_id)
+        return self._who.word(device_id)
 
-    def _agent_flown(self, device_id) -> bool:
-        """The camera's agent says another station flies it now: no home screen asks for the video's pause, and its
-        pilot is heard. (Paused without being asked = «Авто» on a weak link, in flight.) An agent that does not say tells
-        nothing here."""
-        now = time.monotonic()
-        if not (self._reader and device_id == self._device):
-            # Just read: another station's agent runs there, and this one is still joining it to hear the rest.
-            return device_id == self._foreign_at[0] and now - self._foreign_at[1] < WHO_WAIT_S
-        if not self._status:
-            return now - self._started_at < WHO_WAIT_S
-        pause = self._status.get("videoPause") or {}
-        return pause.get("asked") is False and self._pilot_silence() < TAKEOVER_S
+    def _heard_flown(self):
+        """The last answer of the agent this station reads: flown by another one? None: it does not say. No home screen asks
+        for the video's pause = a flight screen is open (paused without being asked = «Авто» on a weak link, in flight).
+        Remembered: it holds when the link falls silent."""
+        asked = (self._status.get("videoPause") or {}).get("asked")
+        if asked is None:
+            return None
+        flown = asked is False and (self._pilot().get("silentMs") or 0) < TAKEOVER_S * 1000
+        self._who.heard(self._device, flown, at=self._status_at)
+        return flown
 
     def listed_elsewhere(self, device_id) -> bool:
         """The group says another station flies this camera, and its agent does not answer to this one as its own."""
@@ -4430,6 +4490,7 @@ class CameraAgent(QObject):
             self._former["from"] = self._former["seq"]
         if self._claim or self._enabled:
             self._stop_claim()
+        self._heard_flown()
         self._stop_sending()
         self._reader = False
         self._claim = None

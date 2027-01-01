@@ -1,0 +1,377 @@
+"""While one station flies a camera, the logins of any other station to it are counted here, second by second (bench
+2.1.54-rc15: a station outside the group was started, and its 9 logins in 5 s took the pilot's second video to 1-6 fps)."""
+
+import json
+import time
+
+import camera_agent as ca
+import pytest
+import who_flies
+from camera_setup import SetupError
+from PySide6.QtCore import QCoreApplication
+from test_control_handover import CamShell, World, pilot_and_reader, station
+
+JOBS = ("address", "facts", "guard", "check", "controller")  # what the home screen does on a camera by itself
+
+
+class Camera:
+    """A camera on the network: its logins by time, and its pilot's station, which goes on talking to its agent."""
+
+    def __init__(self, world):
+        self.world, self.logins, self.boot = world, [], 995.0
+        self.reachable = self.lets_in = self.pilot_talks = True
+        world.uptime = lambda at: int(at - self.boot)
+
+    def shell(self, make, who):
+        if not self.reachable:
+            raise SetupError("unreachable")
+        self.logins.append((self.world.now, who))
+        if not self.lets_in:
+            raise SetupError("no-access")
+        return make()
+
+    def tick(self, now):
+        self.world.now = now
+        agent = self.world.agent
+        if agent is not None and self.pilot_talks and agent.pilot in agent.slots:
+            agent.slots[agent.pilot]["heard"] = now
+
+    def since(self, at):
+        return [who for when, who in self.logins if when >= at]
+
+
+class Bench:
+    def __init__(self, tmp_path, monkeypatch):
+        self.tmp, self.now, self.cameras, self.stations = tmp_path, 1000.0, {}, 0
+        monkeypatch.setattr(ca.time, "monotonic", lambda: self.now)
+
+    def flown(self, device):
+        """A camera station A flies; B has watched it. → (camera, A, B)"""
+        folder = self.tmp / device
+        folder.mkdir()
+        world, (a, *_), (b, *_) = pilot_and_reader(folder)
+        self.cameras[device] = Camera(world)
+        return self.cameras[device], a, b
+
+    def empty(self, device):
+        """A camera with no agent of ours running."""
+        self.cameras[device] = Camera(World())
+        return self.cameras[device]
+
+    def start(self, vault=None, active="", secret=b"b" * 32):
+        """A station's start, by its real start(), with what the last one kept. Nothing of it is opened."""
+        self.stations += 1
+        folder = self.tmp / f"start{self.stations}"
+        folder.mkdir()
+        first = next(iter(self.cameras.values()))
+        c, *_ = station(folder, first.world, "ПК Б", secret, 0x40 + 9 * self.stations)
+        shells = {}
+
+        def shell_for(host, who="agent"):
+            camera = self.cameras[host]
+            if host not in shells:
+                shells[host] = CamShell(camera.world)
+            return camera.shell(lambda: shells[host], who)
+
+        c._shell_for, c.shell_for = shell_for, shell_for
+        c._connections.control_host = lambda d: d if d in self.cameras and self.cameras[d].reachable else ""
+        c._devices.activeId = active
+        if vault is not None:
+            c._vault = vault
+        c.start()
+        c.done = set()
+        self.run(c, 0)
+        return c
+
+    def run(self, c, seconds, every=1):
+        """The station's own rounds: the agent's look (5 s), its questions, and each job of the home screen once."""
+        end = self.now + seconds
+        while True:
+            for camera in self.cameras.values():
+                camera.tick(self.now)
+            if c._reader or c._session:
+                c._ask_status()
+                c._read_answers()
+            if round(self.now) % 5 == 0:
+                c._ensure()
+            for device, camera in self.cameras.items():
+                for job in JOBS:
+                    if (device, job) in c.done or not camera.reachable or c.leave_alone(device):
+                        continue
+                    c.done.add((device, job))
+                    try:
+                        c.shell_for(device, job)
+                    except SetupError:
+                        pass
+            QCoreApplication.processEvents()
+            if self.now >= end:
+                return
+            self.now += every
+
+
+@pytest.fixture
+def bench(tmp_path, monkeypatch):
+    return Bench(tmp_path, monkeypatch)
+
+
+def test_a_station_that_never_saw_the_camera_asks_once(bench):
+    cam, *_ = bench.flown("cam")
+    c = bench.start(secret=b"n" * 32)
+    bench.run(c, 30)
+    assert cam.since(0) == ["agent"] and c.done == set()
+
+
+def test_a_viewer_started_three_times_in_a_row(bench):
+    """Review of 2318d7a7, 1: a viewer keeps no home camera, so nothing asked and nothing waited."""
+    cam, _a, c = bench.flown("cam")
+    vault = c._vault
+    counts = []
+    for _ in range(3):
+        c.close()
+        at = bench.now = bench.now + 10
+        c = bench.start(vault)
+        bench.run(c, 30)
+        assert c.done == set()
+        counts.append(len(cam.since(at)))
+    assert counts == [1, 1, 1]
+
+
+def test_a_station_that_flew_it_once_started_three_times_in_a_row(bench):
+    """Its parked key is tried first, without a login; the second and the third start no longer have it."""
+    cam, _a, b = bench.flown("cam")
+    record = {"device": "cam", "host": "cam", "key": "33" * 16, "epoch": 1, "parked": True, "control": "0"}
+    b._vault.put(ca.VAULT_KEY, json.dumps(record).encode())
+    vault, counts, c = b._vault, [], None
+    for _ in range(3):
+        if c is not None:
+            c.close()
+        at = bench.now = bench.now + 10
+        c = bench.start(vault)
+        bench.run(c, 30)
+        assert c.done == set()
+        counts.append(len(cam.since(at)))
+    assert counts == [2, 1, 1], "the question, and its own key put there to read on without logins"
+
+
+def test_two_cameras_and_only_one_is_flown(bench):
+    """Review of 2318d7a7, 2: any camera the station knows, not only the one it used last."""
+    cam, _a, b = bench.flown("cam")
+    other = bench.empty("other")
+    c = bench.start(b._vault)
+    bench.run(c, 30)
+    assert cam.since(0) == ["agent"]
+    assert sorted(x for x in other.since(0) if x != "agent") == sorted(JOBS), "the free one is prepared as ever"
+    assert other.since(0)[0] == "agent" and len(other.since(0)) == 1 + len(JOBS)
+
+
+def test_the_camera_settings_of_another_camera_are_open(bench):
+    cam, _a, b = bench.flown("cam")
+    bench.empty("other")
+    c = bench.start(b._vault)
+    c._watch = "other"
+    bench.run(c, 30)
+    assert cam.since(0) == ["agent"]
+
+
+def reader_at_home(bench):
+    cam, a, b = bench.flown("cam")
+    record = {"device": "cam", "host": "cam", "key": "33" * 16, "epoch": 1, "parked": True, "control": "0"}
+    b._vault.put(ca.VAULT_KEY, json.dumps(record).encode())
+    c = bench.start(b._vault)
+    bench.run(c, 30)
+    assert c._reader and c._device == "cam"
+    return cam, a, c
+
+
+def test_this_stations_link_falls_silent_for_long_and_returns(bench):
+    """Review of 2318d7a7, 3: all held logins went off the moment the link was back, in mid-flight."""
+    cam, _a, c = reader_at_home(bench)
+    bench.run(c, 300)  # a long flight: the word comes with the agent's answers, without logins
+    at = bench.now
+    cam.reachable = False
+    cam.world.cut[id(c._sock)] = True
+    bench.run(c, 40)
+    assert not c._reader and cam.since(at) == []
+    cam.reachable = True
+    cam.world.cut.clear()
+    bench.run(c, 30)
+    assert cam.since(at) == [] and c.done == set()
+    bench.run(c, 170)
+    assert cam.since(at) == ["agent", "agent"] and c._reader, "asked again, and joined again"
+
+
+def test_a_silence_longer_than_the_word_holds(bench):
+    cam, _a, c = reader_at_home(bench)
+    at, cam.reachable = bench.now, False
+    cam.world.cut[id(c._sock)] = True
+    bench.run(c, 400)
+    cam.reachable = True
+    bench.run(c, 30)
+    assert 1 <= len(cam.since(at)) <= 2 and set(cam.since(at)) == {"agent"} and c.done == set()
+
+
+def test_the_camera_restarts_in_flight(bench):
+    cam, _a, c = reader_at_home(bench)
+    agent, session, at = cam.world.agent, cam.world.session_file, bench.now
+    cam.world.agent, cam.world.session_file, cam.reachable = None, "", False
+    bench.run(c, 15)
+    cam.reachable, cam.boot = True, bench.now - 10
+    bench.run(c, 30)  # nobody is named there until the pilot's station has put its agent back
+    assert cam.since(at) == [] and c.done == set()
+    cam.world.agent, cam.world.session_file = agent, session
+    bench.run(c, 200)
+    assert set(cam.since(at)) <= {"agent"} and len(cam.since(at)) <= 2 and c.done == set()
+
+
+def test_the_word_is_asked_while_the_camera_has_just_restarted_in_flight(bench):
+    """The word has run out, and the camera asked names nobody: it restarted after it was last seen flown."""
+    cam, *_ = bench.flown("cam")
+    c = bench.start(secret=b"n" * 32)
+    bench.run(c, 145)
+    agent, session = cam.world.agent, cam.world.session_file
+    cam.boot, cam.world.agent, cam.world.session_file = bench.now, None, ""
+    bench.run(c, 30)
+    cam.world.agent, cam.world.session_file = agent, session
+    bench.run(c, 100)
+    assert c.done == set() and set(cam.since(0)) == {"agent"} and len(cam.since(0)) <= 4
+
+
+def test_a_way_that_appears_after_half_a_minute(bench):
+    """Review of 2318d7a7, 4: the wait is counted from when the camera became reachable."""
+    cam, _a, b = bench.flown("cam")
+    cam.reachable = False
+    c = bench.start(b._vault)
+    bench.run(c, 30)
+    cam.reachable = True
+    bench.run(c, 30)
+    assert cam.since(0) == ["agent"] and c.done == set()
+
+
+def test_a_camera_that_does_not_answer_the_question_is_waited_for_12_s(bench):
+    cam = bench.empty("cam")
+    cam.reachable = False
+    c, tries = bench.start(), []
+    cam.reachable = True
+
+    def dead(host, who="agent"):
+        tries.append(bench.now)
+        raise SetupError("unreachable")
+
+    c._shell_for, began = dead, bench.now
+    while c.leave_alone("cam"):
+        bench.now += 1
+        assert bench.now - began <= who_flies.WAIT_S
+    assert bench.now - began == who_flies.WAIT_S and len(tries) <= 5
+    bench.now += 1
+    assert not c.leave_alone("cam"), "not held again"
+
+
+def test_nobody_flies(bench):
+    """The pilot's station sits on its home screen, or is gone."""
+    for name, home, talks in (("home", True, True), ("gone", False, False)):
+        cam, a, _b = bench.flown(name)
+        cam.world.agent.home, cam.pilot_talks = home, talks
+        if not talks:
+            cam.world.agent.slots[cam.world.agent.pilot]["heard"] = bench.now - ca.TAKEOVER_S - 1
+    c = bench.start(secret=b"n" * 32)
+    bench.run(c, 1)
+    assert c.done == {(d, j) for d in ("home", "gone") for j in JOBS}, "no delay"
+
+
+@pytest.mark.parametrize("what", ("foreign", "older", "no-access"))
+def test_a_camera_that_cannot_say_is_looked_at_as_before(bench, what):
+    """Review of 2318d7a7, 5: another firmware, an agent before 2.1.54, a password that does not fit."""
+    if what == "older":
+        cam, *_ = bench.flown("cam")
+        cam.world.agent.says_who = False
+    else:
+        cam = bench.empty("cam")
+        cam.lets_in = what != "no-access"
+    cam.boot = bench.now - 500
+    c = bench.start(secret=b"n" * 32)
+    bench.run(c, 1)
+    assert c.done == {("cam", j) for j in JOBS}
+    bench.run(c, 120)
+    assert len([x for x in cam.since(0) if x == "agent"]) <= 4
+
+
+def test_the_camera_opened_here_and_this_stations_own_agent_are_never_held(bench):
+    cam, a, b = bench.flown("cam")
+    assert not a.leave_alone("cam"), "its pilot"
+    c = bench.start(b._vault)
+    bench.run(c, 10)
+    assert c.leave_alone("cam")
+    at = bench.now
+    c._devices.activeId = "cam"
+    c._active_changed()
+    assert not c.leave_alone("cam")
+    c._ensure()
+    assert c._reader and len(cam.since(at)) <= 2, "joined at once, as ever"
+
+
+def test_the_images_own_agent_of_a_flown_camera_is_no_word_about_who_flies(bench):
+    """This station prepared the camera, so the agent its image starts after a restart in flight answers to it."""
+    cam, _a, c = reader_at_home(bench)
+    c._end_reader()
+    c._session, c._reader, c._boot_agent, c._adopting_until = True, False, True, 0.0
+    assert c._has_answer() and c.leave_alone("cam")
+    bench.now += who_flies.FLOWN_S
+    c._who.heard("cam", False, 500)
+    assert not c.leave_alone("cam")
+
+
+def test_who_took_the_drone_over_is_not_held(bench):
+    """Its former pilot's station goes on; this one is the pilot now and its own camera is never «flown by another»."""
+    cam, _a, c = reader_at_home(bench)
+    assert c.leave_alone("cam")
+    c._devices.activeId = "cam"
+    c._active_changed()
+    cam.world.agent._to(c.own_id())
+    for _ in range(4):
+        bench.now += 0.5
+        cam.tick(bench.now)
+        c._ask_status()
+        c._read_answers()
+    assert not c._reader and not c.leave_alone("cam")
+    c._devices.activeId = ""
+    c._active_changed()
+    assert not c.leave_alone("cam"), "nor on the home screen afterwards"
+
+
+# --- what the camera's note means ---------------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "note, flown",
+    [
+        ("w_armed=1\nw_at=99\nw_fly=1\nw_pilot=a", True),
+        ("w_armed=0\nw_at=99\nw_fly=0\nw_pilot=a", True),  # its flight screen is open
+        ("w_armed=0\nw_at=99\nw_fly=0\nw_pilot=a\nw_paused=1", False),  # its home screen
+        ("w_armed=u\nw_at=99\nw_fly=1\nw_pilot=a\nw_paused=1", True),  # «Авто»'s pause on a weak link
+        ("w_armed=1\nw_at=99\nw_fly=0\nw_pilot=", True),  # in the air, its pilot silent
+        ("w_armed=0\nw_at=99\nw_fly=0\nw_pilot=", False),
+        ("w_armed=1\nw_at=99\nw_fly=1\nw_pilot=me", False),
+        ("w_armed=1\nw_at=80\nw_fly=1\nw_pilot=a", False),  # an agent that no longer runs
+        ("w_armed=1\nw_at=99", None),  # before 2.1.54
+        ("", None),
+    ],
+)
+def test_the_note(note, flown):
+    assert who_flies.judge(f"w_now=100\n{note}\n", "me") == (flown, 100)
+
+
+def test_an_answer_cut_off_says_nothing():
+    assert who_flies.judge("", "me") == (None, None)
+    assert who_flies.judge("w_now=20\n", "me") == (False, 20), "just started: its agent has not written yet"
+
+
+def test_one_question_for_all_who_want_to_know(monkeypatch):
+    now, asked = [0.0], []
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    w = who_flies.WhoFlies(lambda d: "h", lambda d, h: asked.append(d))
+    assert [w.word("a") for _ in range(9)] == [None] * 9 and asked == ["a"]
+    w.heard("a", True, 500)
+    now[0] = who_flies.FLOWN_S - 1
+    assert w.word("a") is True and asked == ["a"]
+    now[0] += 2
+    assert w.word("a") is None and w.word("a") is None and asked == ["a", "a"], "renewed once, still held meanwhile"
+    w.heard("a", False, 700)
+    assert w.word("a") is False and not w.flown("a") and w.word("b") is None

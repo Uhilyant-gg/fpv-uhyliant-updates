@@ -627,6 +627,22 @@ def test_a_camera_left_alone_gets_its_address_as_soon_as_it_is_free(setup_runtim
     assert len(looks) == 1
 
 
+def test_who_flies_is_asked_only_when_the_station_has_something_to_log_in_for(setup_runtime):
+    """The question may cost the camera a login of its own: at home it must not become one every 30 s (PR 1089)."""
+    rt = setup_runtime
+    looks, asked = [], []
+    rt._camera_inspect = lambda host: looks.append(host) or {"state": "failed"}
+    rt.leave_alone = lambda device_id: bool(asked.append(device_id))
+    rt.refresh()
+    done = (len(rt.calls), len(looks))
+    assert done == (1, 1) and len(asked) == 2
+    for _ in range(4):
+        rt.clock.now += 1
+        rt._note_packet(5600)
+        rt.auto_tick()
+    assert (len(rt.calls), len(looks)) == done and len(asked) == 2, "nothing is due: nobody is asked"
+
+
 def test_a_viewer_who_opens_a_flown_camera_does_not_log_in_for_its_video(setup_runtime):
     rt = setup_runtime
     flown = [True]

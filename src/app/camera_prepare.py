@@ -499,11 +499,6 @@ class CameraPreparation(QObject):
             device_id, host = item.get("id", ""), self._host(item)
             if not self._rechecks(item) or self._touch.why(device_id):
                 continue  # only cameras on the home screen, never one that somebody flies
-            if self._skip_alone(device_id):
-                self._later.add(device_id)
-                if self._await.pop(device_id, None) is not None:
-                    self.changed.emit()  # its check comes after the start's rush: «▶» is free meanwhile
-                continue
             if device_id in self._later and self._flying(device_id):
                 continue  # opened before that check: after the flight
             since = now - self._checked.get(device_id, -1e9)
@@ -515,6 +510,11 @@ class CameraPreparation(QObject):
             elif camera_journal.device_up_for(device_id, since):
                 # Its agent answers and has run since the last check: not reset, reflashed or updated by hand (each
                 # restarts the camera), nothing to log in for (owner's camera, 2026-12-09: logins with the agent on).
+                continue
+            if self._skip_alone(device_id):  # only now: the question may cost the camera a login of its own
+                self._later.add(device_id)
+                if self._await.pop(device_id, None) is not None:
+                    self.changed.emit()  # its check comes after the start's rush: «▶» is free meanwhile
                 continue
             self._busy = device_id
             self._checked[device_id] = now
@@ -544,11 +544,13 @@ class CameraPreparation(QObject):
                 continue
             if item.get("onboardingState", "ready") != "ready" or not _private(host):
                 continue
-            if now < self._wg_next.get(device_id, 0) or self._touch.why(device_id) or self._skip_alone(device_id):
+            if now < self._wg_next.get(device_id, 0) or self._touch.why(device_id):
                 continue
             hub_due = bool(signature) and (prepared.get("wireguard") or {}).get("sig") != signature
             later, peers_due = prepared.get("keysLater"), bool(signature) and self._peers_due(device_id, prepared)
             if not hub_due and not later and not peers_due and not self._pass_due(device_id, prepared):
+                continue
+            if self._skip_alone(device_id):
                 continue
             self._busy = device_id
             self._wg_next[device_id] = now + RECHECK_S

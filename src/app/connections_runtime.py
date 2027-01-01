@@ -1689,8 +1689,7 @@ class ConnectionsRuntime(QObject):
         if callable(owner) and not owner(device_id):
             return
         # A handover or a takeover (_urgent) goes first: the group's list may still name the former pilot.
-        flown = device_id not in self._urgent and self.listed_elsewhere(device_id)
-        if flown or self.leave_alone(device_id):
+        if device_id not in self._urgent and self.listed_elsewhere(device_id):
             self._left_alone.add(device_id)  # auto_tick comes back to it at once
             return
         addresses = self._addresses.get(device_id, {})
@@ -1728,6 +1727,9 @@ class ConnectionsRuntime(QObject):
             self._starting_since.pop(device_id, None)  # a new boot: its own quick tries
         wait = self._setup_wait(device_id, last.get("state"))
         if last.get("target") == target and since < wait and not restarted:
+            return
+        if self.leave_alone(device_id):  # right before the login: the question may cost the camera one of its own
+            self._left_alone.add(device_id)
             return
         self._setup_busy.add(device_id)
         self._setup[device_id] = {
@@ -1895,7 +1897,7 @@ class ConnectionsRuntime(QObject):
     # --- read facts from the camera itself ------------------------------------------
     def _auto_inspect(self, device_id):
         """Read the camera's IDs and facts whenever it is reachable, so nobody types them."""
-        if self._camera_inspect is None or device_id in self._inspect_busy or self.leave_alone(device_id):
+        if self._camera_inspect is None or device_id in self._inspect_busy:
             return
         # While the video plays the station leaves the camera alone (pauseListening) — but our firmware's video is
         # always pushed, so it plays from the start: what was never read (firmware version, video settings) is read
@@ -1919,7 +1921,7 @@ class ConnectionsRuntime(QObject):
             # Our camera's agent answers: it has not restarted, what was read stays true (a full SSH login every 5 s
             # was the rest of the load on the owner's camera, 2026-12-08). Read again once a minute.
             every = OURS_INSPECT_EVERY_S
-        if self._clock() - at < every - 0.5:
+        if self._clock() - at < every - 0.5 or self.leave_alone(device_id):
             return
         self._inspect_busy.add(device_id)
         self._inspect_at[device_id] = (self._clock(), False)

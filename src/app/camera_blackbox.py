@@ -42,6 +42,8 @@ from camera_journal import (
     restarting,
 )
 
+HELD_S = 15.0  # why a camera restarted is not read from one another station flies; to hear who flies takes seconds
+ELSEWHERE = "нею керує інша станція"
 RESTART_SLACK_S = 10.0  # a boot time later than the one known by more than this = the camera restarted
 KEEP_BOOTS = 50  # cameras whose boot time is kept on disk
 PLANNED_KEY = "_planned"  # in the boots file: wall-clock boots of planned restarts already told (any address)
@@ -118,6 +120,8 @@ class CameraBlackBox(QObject):
         self._watch: dict[str, dict] = {}  # host -> {"agent": last agent answer seen, "busy": bool, lost...}
         self._boots: dict[str, float] = {}  # host -> its boot time (camera_pace clock) last looked at
         self._restarting: set[str] = set()  # addresses the station itself is updating or rebooting now
+        self.leave_alone = lambda host: False  # another station flies that camera, or it is being asked: no login
+        self._held: list[tuple] = []  # restarts told when that is known: (since, host, boot, before, unwatched)
         self._told: list[float] = []  # boot times already told (one camera has a LAN and a WireGuard address)
         self._restart_found.connect(self._tell_restart)
         self._probed.connect(self._after_probe)
@@ -169,6 +173,9 @@ class CameraBlackBox(QObject):
                 else:
                     lost["probed"] = now
                     self._probe(host)
+        held, self._held = self._held, []
+        for since, host, boot, before, unwatched in held:
+            self._restarted(host, boot, before, unwatched, since)
         self._look_at_boots()
 
     # --- the boot times kept on disk -----------------------------------------------------------------------------
@@ -257,8 +264,22 @@ class CameraBlackBox(QObject):
             for a in recent(host)
         )
 
-    def _restarted(self, host, boot, before, unwatched=False):
+    def _may_read(self, host, since) -> bool | None:
+        """May this station log in to read why? None: not known yet, asked again at the next tick."""
+        try:
+            if not self.leave_alone(host):
+                return True
+        except Exception:  # noqa: BLE001 - not known: read as ever
+            return True
+        return None if self._clock() - since < HELD_S else False
+
+    def _restarted(self, host, boot, before, unwatched=False, since=None):
         """before: the boot known until now."""
+        since = self._clock() if since is None else since
+        may = self._may_read(host, since)
+        if may is None:
+            self._held.append((since, host, boot, before, unwatched))
+            return
         uptime = max(0, round(camera_pace.clock() - boot))  # camera_pace's clock: the boot times are on it
         expected = (
             host in self._restarting
@@ -269,6 +290,10 @@ class CameraBlackBox(QObject):
         def work():
             found = {"uptimeS": uptime, "expected": expected, "unwatched": unwatched, "boot": boot}
             found["closed"] = unwatched and boot < self._opened
+            if not may:
+                found["readError"] = ELSEWHERE
+                self._restart_found.emit(host, found)
+                return
             try:
                 with self._shell_for(host) as shell:
                     _code, text = shell.run(f"cat {LASTBOOT} 2>/dev/null | head -c {LOG_BYTES}")
@@ -411,12 +436,19 @@ class CameraBlackBox(QObject):
         lost = w["lost"]
         if lost is None or lost.get("reading"):
             return
+        may = self._may_read(host, lost.setdefault("returned", self._clock()))
+        if may is None:
+            return  # asked again at the next tick
         lost["reading"] = True
-        gap = round(self._clock() - lost["at"], 1)
+        gap = round(lost["returned"] - lost["at"], 1)
         w["busy"] = True
 
         def work():
             found = {"gapSeconds": gap}
+            if not may:
+                found["readError"] = ELSEWHERE
+                self._came_back.emit(host, found)
+                return
             try:
                 with self._shell_for(host) as shell:
                     _code, up = shell.run("cut -d' ' -f1 /proc/uptime")
