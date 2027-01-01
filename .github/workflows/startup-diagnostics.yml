@@ -10,6 +10,7 @@ on:
       - 'src/requirements.txt'
       - 'src/requirements-windows.lock'
       - '.github/workflows/startup-diagnostics.yml'
+      - 'packaging/**'
 permissions:
   contents: read
 jobs:
@@ -55,4 +56,89 @@ jobs:
             dist/FPV-Uhyliant-Diagnostics/**
             ${{ runner.temp }}/fpv-startup-stages.jsonl
           if-no-files-found: error
+          retention-days: 7
+  installer:
+    # The installer's [Code] is compiled by nothing else before a release. Small stand-ins take the programs' places; the
+    # installer, the uninstaller and Windows are real. Only on GitHub's own machine: it installs, removes, sets rules.
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - name: Build the installer with stand-ins
+        shell: powershell
+        run: |
+          python -m pip install pillow==13.0.0; python tools\build_icon.py; if ($LASTEXITCODE -ne 0) { throw 'No icon' }
+          # With any argument it stays open, as a station does.
+          $code = 'class P { static void Main(string[] a) { if (a.Length > 0) System.Threading.Thread.Sleep(600000); } }'
+          foreach ($name in 'FPV-Uhyliant', 'FPV-Uhyliant-Launcher', 'FPV-Uhyliant-Update') {
+            New-Item -ItemType Directory -Force "dist\$name" | Out-Null
+            Add-Type -TypeDefinition $code -OutputType WindowsApplication -OutputAssembly "$PWD\dist\$name\$name.exe"
+          }
+          if (-not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) { choco install innosetup --no-progress -y }
+          & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' '/DMyAppVersion=0.0.1' packaging\FPV-Uhyliant.iss
+          if ($LASTEXITCODE -ne 0) { throw 'The installer does not compile' }
+      - name: Install, uninstall, look at what is left
+        shell: powershell
+        run: |
+          if (-not $env:GITHUB_ACTIONS) { throw 'Only on a machine of GitHub' }
+          $ErrorActionPreference = 'Stop'
+          $app = "$env:LOCALAPPDATA\Programs\FPV Uhyliant"; $exe = "$app\app\current\FPV-Uhyliant.exe"
+          $data = "$env:LOCALAPPDATA\FPV-Uhyliant"; $video = "$env:USERPROFILE\Videos\FPV Uhyliant"
+          $ours = 'FPV Uhyliant - camera flashing (TFTP)', 'FPV Uhyliant - camera video (UDP)'
+          $script = "$app\uninstall-windows.ps1"
+          function Install {
+            $p = Start-Process (Resolve-Path 'installer-output\FPV-Uhyliant-Setup-0.0.1.exe') '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+            if ($p.ExitCode -ne 0 -or -not (Test-Path $exe)) { throw "Not installed: $($p.ExitCode)" }
+            New-Item -ItemType Directory -Force "$app\updates" | Out-Null; Set-Content "$app\updates\package.zip" 'x'
+          }
+          function Uninstall($log) {
+            $p = Start-Process "$app\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`"$env:RUNNER_TEMP\$log.log`"" -PassThru -Wait
+            Write-Output "$log : the uninstaller ended with $($p.ExitCode)"
+          }
+          function Rules { @(Get-NetFirewallRule -DisplayName $ours -ErrorAction SilentlyContinue | Get-NetFirewallApplicationFilter | Where-Object Program -eq $exe).Count }
+          function Stays($why) { if (-not (Test-Path $exe) -or -not (Test-Path "$app\updates\package.zip") -or (Rules) -ne 2) { throw "Something was removed: $why" } }
+
+          Install
+          New-Item -ItemType Directory -Force "$data\flights", $video | Out-Null
+          Set-Content "$data\settings.json" '{}'; Set-Content "$data\flights\one.json" '{}'; Set-Content "$video\one.mp4" 'x'
+          foreach ($name in $ours) { New-NetFirewallRule -DisplayName $name -Direction Inbound -Action Allow -Protocol UDP -LocalPort 5600 -Program $exe | Out-Null }
+          New-NetFirewallRule -DisplayName $ours[1] -Direction Inbound -Action Allow -Protocol UDP -LocalPort 5600 -Program 'C:\elsewhere\FPV-Uhyliant.exe' | Out-Null
+          Stays 'before anything'
+
+          $open = Start-Process $exe 'stay' -PassThru
+          Uninstall 'station-open'
+          Stays 'the station was open'
+          Stop-Process -Id $open.Id -Force; $open.WaitForExit()
+
+          # Opened between the first look and the removal: the script's place is taken by answers, 10 first and 20 then.
+          $real = [IO.File]::ReadAllBytes($script)
+          Set-Content -Encoding ascii $script "param(`$Program, `$Data, [switch]`$Look)`nif (Test-Path '$env:RUNNER_TEMP\asked') { exit 20 }`nSet-Content '$env:RUNNER_TEMP\asked' 1`nexit 10"
+          Uninstall 'station-opened-later'
+          if (-not (Test-Path "$env:RUNNER_TEMP\asked")) { throw 'The script was not asked' }
+          Stays 'a station was opened after the first look'
+
+          # A script somebody has changed never runs as administrator; the program goes all the same, the rules stay.
+          Set-Content -Encoding ascii $script "param(`$Program, `$Data, [switch]`$Look)`nif (-not `$Look) { Set-Content '$env:RUNNER_TEMP\stranger' 1 }`nexit 10"
+          Uninstall 'script-changed'
+          if (Test-Path "$env:RUNNER_TEMP\stranger") { throw 'A changed script ran as administrator' }
+          if ((Test-Path $exe) -or (Rules) -ne 2) { throw 'The changed script: the program stayed or the rules went' }
+
+          Install
+          if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($script)) -ne [Convert]::ToBase64String($real)) { throw 'Not the script of this build' }
+          Stays 'installed again'
+          Uninstall 'whole'
+          if (Test-Path $app) { Get-ChildItem -Recurse $app | ForEach-Object FullName; throw 'Files of the program are left' }
+          if (Rules) { throw 'The firewall rules are left' }
+          if (@(Get-NetFirewallRule -DisplayName $ours[1]).Count -ne 1) { throw "Another program's rule is gone" }
+          if (Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs", ([Environment]::GetFolderPath('Desktop')) -Filter 'FPV Uhyliant.lnk') { throw 'A shortcut is left' }
+          foreach ($kept in "$data\settings.json", "$data\flights\one.json", "$video\one.mp4") { if (-not (Test-Path $kept)) { throw "Gone: $kept" } }
+          Write-Output 'The program and its rules are gone; the settings, the flights and the recordings are there'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: uninstaller-logs-${{ github.sha }}
+          path: ${{ runner.temp }}/*.log
+          if-no-files-found: warn
           retention-days: 7
