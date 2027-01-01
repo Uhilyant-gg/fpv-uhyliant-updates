@@ -28,6 +28,7 @@ class VideoPortDesk:
         self._connections, self._in_flight, self._desks, self._cameras = connections, in_flight, desks, flown
         self._sock = None
         self.port = 0
+        self.kept = False  # the last ask(): a station that flies that camera keeps the port
         self._silent: dict[int, float] = {}  # desk -> when its station did not answer
         self._given: set[int] = set()  # ports let go, not listened on again yet
         self._flown = False
@@ -112,13 +113,16 @@ class VideoPortDesk:
         """The flight's video opened (ConnectionsRuntime.push_url_for); before it the port asked of another station."""
         connections, device_id = self._connections, device.get("id", "")
         port = connections.pushPortFor(device_id)
+        self.kept = False
         if port and not connections.push_port_held(device_id) and not pv.port_free(port):
             self.ask(port)
+        connections.port_keeper = port if self.kept else 0
         return connections.push_url_for(device)
 
     def ask(self, port: int) -> bool:
         """Every other station of this PC asked to let the port go; True as soon as it is free."""
         number = str(int(port)).encode()
+        self.kept = False
         taken = [desk for desk in self._desks if desk != self.port and not _empty(desk)]
         now = time.monotonic()
         waited = {desk for desk in taken if now - self._silent.get(desk, -SILENT_S) >= SILENT_S}
@@ -140,7 +144,9 @@ class VideoPortDesk:
                     continue
                 waited.discard(sender[1])
                 self._silent.pop(sender[1], None)
+                self.kept = self.kept or answer == KEPT + number
                 if answer == GIVEN + number and pv.port_free(port):
+                    self.kept = False
                     return True
         self._silent.update(dict.fromkeys(waited, now))
         return False

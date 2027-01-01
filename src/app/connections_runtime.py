@@ -214,6 +214,7 @@ class ConnectionsRuntime(QObject):
         # Pushed video passes through the station on its way to the player (see rtp_relay).
         self._relay_factory = relay
         self._relays: dict[str, object] = {}
+        self.port_keeper = 0  # a video port another station of this PC keeps for its own flight (video_port_desk)
         self._port_told: dict[str, str] = {}  # what the journal of this flight knows of the video's port
         self._camera_inspect = camera_inspect
         self._camera_inspect_close = camera_inspect_close
@@ -1244,7 +1245,12 @@ class ConnectionsRuntime(QObject):
     def _tell_video_port(self, device_id, port, held, relayed):
         """The flight's journal: at the opening of the video its port was another program's, or the relay did not start.
         The same is told once a flight, however often the video is opened. A port taken later is not seen here."""
-        if port in held:
+        if port in held and port == self.port_keeper:
+            text = (
+                f"Картинку цієї камери тримає інша станція FPV Uhyliant на цьому ПК (порт {port}): там триває політ або "
+                "дрон озброєний. Щоб відео було тут, закрийте ту станцію після посадки"
+            )
+        elif port in held:
             text = f"Порт відео {port} зайняла інша програма на цьому ПК: відео може не дійти до станції"
         elif not relayed:
             text = f"Відео з порту {port} йде без перевірки: втрати не рахуються, зіпсовані кадри не ховаються"

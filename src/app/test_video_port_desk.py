@@ -101,6 +101,40 @@ def test_the_one_in_flight_gives_the_port_of_another_camera():
         one.communicate()
 
 
+def test_the_journal_names_the_station_that_keeps_the_picture(tmp_path, monkeypatch):
+    """Fourth review, N5: «інша програма» sent the person to look for a program; it is another station of this PC."""
+    import threading
+    from types import SimpleNamespace
+
+    import flight_recorder
+    from connections_runtime import ConnectionsRuntime
+
+    base, told = _ports(), []
+    monkeypatch.setattr(flight_recorder, "event", lambda kind, text, **data: told.append(text))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+        other.bind(("127.0.0.1", base + 2))
+
+        def answers():
+            for answer in (video_port_desk.KEPT, None, video_port_desk.KEPT):
+                data, sender = other.recvfrom(64)
+                if answer:
+                    other.sendto(answer + str(base).encode(), sender)
+
+        threading.Thread(target=answers, daemon=True).start()
+        connections = SimpleNamespace(pushPortFor=lambda device: base, push_port_held=lambda device: False, _port_told={})
+        connections.push_url_for = lambda device: ConnectionsRuntime._tell_video_port(
+            connections, device["id"], base, [base], True
+        )
+        monkeypatch.setattr(pv, "port_free", lambda port: port != base)
+        desk = video_port_desk.VideoPortDesk(connections, lambda: False, (base + 2, base + 3))
+        for _ in range(3):
+            connections._port_told, desk._silent = {}, {}
+            desk.url_for({"id": "c1"})
+    kept, silent, again = told
+    assert kept == again and "інша станція FPV Uhyliant" in kept and "закрийте" in kept and str(base) in kept
+    assert "інша програма" in silent, "nobody said it keeps it"
+
+
 def _ports():
     start = 24600 + os.getpid() % 200 * 20
     return next(p for p in range(start, start + 1000, 10) if all(pv.port_free(p + n) for n in range(6)))
