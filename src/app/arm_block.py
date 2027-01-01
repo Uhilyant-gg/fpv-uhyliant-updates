@@ -17,6 +17,8 @@ back and stable. Like every other reason it only holds the switch of a drone KNO
 
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from fc_switches import ARDU_ARM_US
 from number_utils import number_or_none as _number
@@ -441,13 +443,15 @@ def drone_throttle(protocol, mine) -> int:
 
 
 REAL_US = 800  # a channel below it is no switch's place: 0 = nothing came
-MATCH_US = 100  # the throttle, and on the ground a switch nobody named, is «the same» within ~10 % of the travel
+MATCH_US = 100  # the throttle, and a switch nobody named, is «the same» within ~10 % of the travel
 NEAR_US = 25  # two radios' same place of a switch, a little over an edge between two places
 # ArduPilot's places of a switch: RC_Channel::read_3pos_switch, and read_6pos_switch for the flight modes.
 AUX_STEPS_US = (1200, 1801)
 MODE_STEPS_US = (1231, 1361, 1491, 1621, 1750)
+PX4_STEPS_US = (1107, 1282, 1457, 1632, 1807)  # PX4's six (rc_update.cpp, mode_slot) on a channel set to 1000…2000
 NO_SWITCH_US = (1480, 1520)  # a radio sends about 1500 on a channel it has no switch for
-SWITCH_ENDS_US = (988, 2012)  # where every real switch can be set; in the middle only some can
+SWITCH_ENDS_US = (988, 2012)  # where a real switch can be set; in the middle only some can
+SHORT_ENDS_US = (1200 + NEAR_US, 1800 - NEAR_US)  # a radio with short end points has its very ends about here
 
 
 class Ask(str):
@@ -476,13 +480,32 @@ def _six(value) -> int:
     return sum(value >= us for us in MODE_STEPS_US)
 
 
-def _same_place(a, b, item=None, kept=False) -> bool:
-    """Both values are one place of the switch ``item`` of fcSwitches. The flight modes' six places also for a channel nobody
-    named and for a Betaflight / INAV, whose modes may begin anywhere: three would let another mode through."""
-    steps = AUX_STEPS_US if kept and item and not item.get("six") else MODE_STEPS_US
-    ranges = (item or {}).get("armUs") or []
-    near = abs(a - b) <= NEAR_US or sum(a >= us for us in steps) == sum(b >= us for us in steps)
-    return near and _in(a, ranges) == _in(b, ranges)
+def _turns_on(value, ranges) -> set:
+    """The modes a Betaflight / INAV has on with its switch there (onUs); beyond its 900…2099 it takes the nearest."""
+    return {box for box, lo, hi in ranges if lo <= min(max(value, 900), 2099) < hi}
+
+
+def _same_place(a, b, item=None, kept=False, sure=False, far=MATCH_US) -> bool:
+    """The drone does the same with both values of the switch ``item`` of fcSwitches. A Betaflight / INAV that named its ARM
+    (``sure``): the same modes are on. An ArduPilot's function (``kept``): the same of its three places, of the flight modes'
+    six, or both where both stand on it. Nobody said what is there, or ARM may be linked to it: the same by every one of
+    those, and within ``far`` too, since an edge may be anywhere."""
+    item = item or {}
+    if min(a, b) < REAL_US:
+        return False
+    modes, arms = item.get("onUs") or [], item.get("armUs") or []
+    if _turns_on(a, modes) != _turns_on(b, modes) or _in(a, arms) != _in(b, arms):
+        return False
+    if modes and sure:
+        return True
+    named = kept and item
+    steps = () if named and not item.get("six") else MODE_STEPS_US
+    if not named or not steps or item.get("ground") or item.get("kind") == "arm":
+        steps = (*steps, *AUX_STEPS_US)
+    if not named:
+        steps = (*steps, *PX4_STEPS_US)
+    near = abs(a - b) <= NEAR_US or all((a >= us) == (b >= us) for us in steps)
+    return near and bool(named or abs(a - b) <= far)
 
 
 def _at(value, item=None) -> str:
@@ -496,11 +519,8 @@ def _at(value, item=None) -> str:
 
 def unmoved(before, now) -> bool:
     """No AUX switch was moved in between: a person's answer holds only so long (camera_agent)."""
-    steps = {REAL_US, *AUX_STEPS_US, *MODE_STEPS_US}
     a, b = list(before or [])[4:], list(now or [])[4:]
-    return len(a) == len(b) and all(
-        abs(x - y) <= NEAR_US or sum(x >= us for us in steps) == sum(y >= us for us in steps) for x, y in zip(a, b)
-    )
+    return len(a) == len(b) and all(abs(x - y) <= NEAR_US for x, y in zip(a, b))
 
 
 def _switches_apart(mine, flying, targets, items=None) -> str:
@@ -633,9 +653,10 @@ def _listed(channels, mine, seen, items) -> str:
     rows: dict[tuple, list[int]] = {}
     for ch in sorted(channels):
         item = items.get(ch)
-        if seen[ch] and _at(seen[ch], item) == _at(mine[ch], item) and _six(seen[ch]) != _six(mine[ch]):
-            item = {**(item or {}), "six": True}  # «у дрона посередині, у вас посередині» would say nothing
-        rows.setdefault((str((item or {}).get("name") or ""), _at(seen[ch], item), _at(mine[ch], item)), []).append(ch)
+        theirs, ours = _at(seen[ch], item), _at(mine[ch], item)
+        if theirs == ours and abs(seen[ch] - mine[ch]) > NEAR_US:  # «у дрона вгорі, у вас вгорі» would say nothing
+            theirs, ours = f"{theirs} ({seen[ch]:.0f})", f"{ours} ({mine[ch]:.0f})"
+        rows.setdefault((str((item or {}).get("name") or ""), theirs, ours), []).append(ch)
     return "; ".join(
         (f"«{name}» ({_numbers(chs)})" if name else f"{_numbers(chs)} (для чого — невідомо)")
         + f": у дрона {theirs}, у вас {ours}"
@@ -664,18 +685,27 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
     by_stick = kept and armed is True and _low_since_armed(more["since"], [(ch, ranges[ch]) for ch in arms])
     # ARM reads low with the motors on and nobody saw why: a receiver's own low value, or a start by the stick.
     unsure = set() if by_stick or any(_in(seen[ch], ranges[ch]) for ch in arms) else set(arms)
-    other = {ch for ch in watch if not _same_place(mine[ch], seen[ch], items.get(ch), kept)}  # or never seen: 0
+
+    def same(ch, a, b, **far):
+        return _same_place(a, b, items.get(ch), kept, bool(arm_named), **far)
+
+    other = {ch for ch in watch if not same(ch, mine[ch], seen[ch])}  # or never seen: 0
     if kept:  # the middle of an ArduPilot's ARM switch does nothing (do_aux_function_armdisarm), a reversed one's too
         calm = range(AUX_STEPS_US[0], AUX_STEPS_US[1])
         other -= {ch for ch in main if int(mine[ch]) in calm and not items[ch].get("six")}
     apart = [ch for ch in watch if ch in other and ch not in unsure and seen[ch]]
 
-    def can_be_set(ch):
-        """An end of the switch is the drone's place (for ARM: keeps it on or off), and ours does not stand there yet."""
-        ends = [end for end in SWITCH_ENDS_US if _six(end) != _six(mine[ch])]
+    def can_be_set(ch, surely=True):
+        """An end of the switch is the drone's place (for ARM: keeps it on or off), and ours does not stand there yet. Ours
+        past SHORT_ENDS_US may be that very end of a radio with short end points, for which a refusal would never end: then it
+        is not sure, and a question."""
+        ends = [end for end in SWITCH_ENDS_US if not same(ch, end, mine[ch])]
+        if surely:
+            short = (mine[ch] <= SHORT_ENDS_US[0], mine[ch] >= SHORT_ENDS_US[1])
+            ends = [end for end, there in zip(SWITCH_ENDS_US, short) if end in ends and not there]
         if ch in main:
             return any(_in(end, main[ch]) == _in(seen[ch], main[ch]) for end in ends)
-        return any(_same_place(end, seen[ch], items.get(ch), kept) for end in ends)
+        return any(same(ch, end, seen[ch], far=math.inf) for end in ends)
 
     # About 1500: this radio plainly has no such switch, or it stands in the middle. Not for ARM: that stops the motors.
     absent = [ch for ch in apart if ch not in main and NO_SWITCH_US[0] <= mine[ch] <= NO_SWITCH_US[1]]
@@ -731,8 +761,8 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
         )
     if not take:
         return " ".join(say) + " Поки що дрон лишається в пілота."
-    if any(map(can_be_set, absent)):
-        say.append("Якщо такий тумблер на пульті є, спершу поставте його, як у дрона.")
+    if any(can_be_set(ch, surely=False) for ch in apart):
+        say.append("Якщо ваш тумблер може стати так, спершу поставте його, як у дрона.")
     return Ask(" ".join(say) + " Усе одно взяти дрон — натисніть ще раз.")
 
 

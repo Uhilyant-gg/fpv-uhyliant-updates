@@ -17,7 +17,8 @@ The result, ``fcSwitches`` in the telemetry: a list of {channel (0-based), name,
 (one entry per channel, names joined), or None while nothing is known. ``modeToo``: a flight mode shares the ARM switch.
 An "arm" entry also has ``armUs``: the
 [from, to) µs ranges in which that switch arms (or pre-arms) the drone — «Заборона арму» (arm_block) holds it outside
-them, and a handover compares it (audit 2.1.26 A1, A3). ArduPilot's ARM option arms at the top: anything not at the
+them, and a handover compares it (audit 2.1.26 A1, A3). A Betaflight / INAV entry has ``onUs``: [mode's id, from, to) of every
+range on that channel, so a handover can tell what each place of the switch turns on. ArduPilot's ARM option arms at the top: anything not at the
 bottom (< 1200 µs, its «low») counts as «may arm».
 """
 
@@ -253,12 +254,14 @@ MODE_CHANNELS = ("FLTMODE_CH", "MODE_CH")  # Copter, Plane; Rover (Parameters.cp
 ARDU_ARM_US = (1200, 2201)  # ArduPilot's switch is «low» below 1200 µs: the rest may arm
 
 
-def _merge(found: dict[int, dict], channel: int, name: str, kind: str, arm_us=None) -> None:
+def _merge(found: dict[int, dict], channel: int, name: str, kind: str, arm_us=None, on=None) -> None:
     entry = found.setdefault(channel, {"channel": channel, "names": [], "kind": "other", "arm_us": []})
     if name not in entry["names"]:
         entry["names"].append(name)
     if arm_us is not None and list(arm_us) not in entry["arm_us"]:
         entry["arm_us"].append(list(arm_us))
+    if on is not None:
+        entry.setdefault("onUs", []).append(list(on))
     entry["mode"] = entry.get("mode", False) or kind == "mode"
     rank = {"other": 0, "mode": 1, "arm": 2}
     if rank[kind] > rank[entry["kind"]]:
@@ -279,7 +282,7 @@ def _finish(found: dict[int, dict]) -> list[dict]:
             item["armUs"] = sorted(entry["arm_us"])
             if entry["mode"]:
                 item["modeToo"] = True  # its places differ in the air: «on» alone is not «as the drone's»
-        for key in ("ground", "six"):
+        for key in ("ground", "six", "onUs"):
             if key in entry:
                 item[key] = entry[key]
         out.append(item)
@@ -293,15 +296,16 @@ def msp_switches(ranges, variant: str) -> list[dict]:
     for box, aux, start, end in ranges:
         channel = AUX_BASE + aux
         us = (MIN_US + start * STEP_US, MIN_US + end * STEP_US)
+        on = (box, *us)
         if table is None:
             # A firmware whose ids the station does not know: id 0 is ARM everywhere, the rest is «a mode».
             arm = box == 0
-            _merge(found, channel, "ARM" if arm else f"режим {box}", "arm" if arm else "mode", us if arm else None)
+            _merge(found, channel, "ARM" if arm else f"режим {box}", "arm" if arm else "mode", us if arm else None, on)
             continue
         names, arm, modes = table
         # An id the table does not have (a newer firmware) may be a mode: as in a firmware that is not known at all.
         kind = "arm" if box in arm else ("mode" if box in modes or box not in names else "other")
-        _merge(found, channel, names.get(box, f"функція {box}"), kind, us if kind == "arm" else None)
+        _merge(found, channel, names.get(box, f"функція {box}"), kind, us if kind == "arm" else None, on)
     return _finish(found)
 
 
