@@ -1,4 +1,4 @@
-import argparse, errno, json, os, shutil, subprocess, sys, time, zipfile
+import argparse, errno, json, os, shutil, subprocess, sys, threading, time, zipfile
 from pathlib import Path
 from app.tool_refresh import LAUNCHER, refresh_tool
 from app.update_package import extract_verified_zip, verify_package
@@ -123,12 +123,49 @@ def message(text):
         pass
 
 
+WAITING_TITLE = 'FPV Uhyliant: оновлення'
+WAITING_TEXT = 'Станція оновлюється до {version}. Це може тривати кілька хвилин.\n\nВона відкриється сама, не вимикайте ПК.'
+QUICK_S = 3  # an update that is over by then shows nothing
+over = threading.Event()
+
+
+def _waiting():
+    if over.wait(QUICK_S):
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, WAITING_TEXT.format(version=x.version), WAITING_TITLE, 0x40)
+    except Exception:  # noqa: BLE001 - not Windows / no desktop
+        pass
+
+
+waiting = threading.Thread(target=_waiting, daemon=True)  # the pilot may close the window: the update goes on
+
+
+def waited():
+    """The update is over: its window goes (at the latest with this program)."""
+    over.set()
+    end = time.monotonic() + 1
+    try:
+        import ctypes
+
+        while waiting.is_alive() and time.monotonic() < end:
+            window = ctypes.windll.user32.FindWindowW(None, WAITING_TITLE)
+            if window:
+                ctypes.windll.user32.PostMessageW(window, 0x10, 0, 0)  # WM_CLOSE
+            waiting.join(0.05)
+    except Exception:  # noqa: BLE001 - not Windows / no desktop
+        pass
+
+
 def detached(args, cwd):
     return subprocess.Popen(args, cwd=cwd, creationflags=getattr(subprocess, 'DETACHED_PROCESS', 0))
 
 
 def start_station():
     """The launcher, or — when it is gone or an antivirus blocks it (owner, 2026-12-06) — the station itself."""
+    waited()
     launcher = r / LAUNCHER[0]
     blocked = None
     if launcher.is_file():
@@ -157,6 +194,10 @@ def start_station():
 need = 0
 try:
     note('begin version=' + x.version)
+    try:
+        waiting.start()
+    except RuntimeError:  # no memory for a thread: the update goes on without a word
+        pass
     if not wait_exit(x.wait_pid, timeout=30.0):
         # The pilot chose to restart: a program that hangs while closing is ended here.
         note('application still running after 30 s; ending it')

@@ -8,6 +8,7 @@ import os
 import runpy
 import subprocess
 import sys
+import threading
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +21,7 @@ NEW = '2.1.54'
 pytestmark = pytest.mark.skipif(os.name != 'nt', reason='the update helper is a Windows program')
 
 
-def _update(tmp_path, answer=None, extract=None, free=10**12):
+def _update(tmp_path, answer=None, extract=None, free=10**12, slow=False):
     """One run of the helper: {code, started, shown, staging, current, timeout of the self-test}."""
     inst = tmp_path / 'inst'
     cur = inst / 'app' / 'current'
@@ -32,12 +33,31 @@ def _update(tmp_path, answer=None, extract=None, free=10**12):
     with zipfile.ZipFile(pkg, 'w') as z:
         z.writestr('FPV-Uhyliant.exe', 'new')
         z.writestr('big.bin', b'0' * 200_000)
-    out = {'started': [], 'shown': []}
+    out = {'started': [], 'shown': [], 'waiting': []}
+    seen, closed = threading.Event(), threading.Event()
+
+    def box(owner, text, title, kind):
+        if 'оновлення' not in title:  # the last word of the update; the other one says that it goes on
+            out['shown'].append(text)
+            return
+        out['waiting'].append((title, text))
+        seen.set()
+        closed.wait(20)
+
+    def post(window, what, *a):
+        if (window, what) == (7, 0x10):  # WM_CLOSE
+            closed.set()
+
+    def start(args, **k):
+        out['started'].append(args)
+        out['closed before the start'] = closed.is_set()
 
     def run(args, **k):
         if 'current' in Path(args[0]).parts:
             return subprocess.CompletedProcess(args, 0, '{"version": "2.1.53"}', '')
         out['timeout'] = k['timeout']
+        if slow:
+            out['told while it works'] = seen.wait(20)
         if answer is not None:
             raise answer
         return subprocess.CompletedProcess(args, 0, '{"version": "%s"}' % NEW, '')
@@ -50,9 +70,11 @@ def _update(tmp_path, answer=None, extract=None, free=10**12):
         mock.patch.object(sys, 'argv', [*argv, '--wait-pid', '999999']),
         mock.patch.dict(os.environ, LOCALAPPDATA=str(tmp_path / 'data')),
         mock.patch('subprocess.run', run),
-        mock.patch('subprocess.Popen', lambda a, **k: out['started'].append(a)),
+        mock.patch('subprocess.Popen', start),
         mock.patch('shutil.disk_usage', lambda p: SimpleNamespace(free=free)),
-        mock.patch.object(ctypes.windll.user32, 'MessageBoxW', lambda *a: out['shown'].append(a[1])),
+        mock.patch.object(ctypes.windll.user32, 'MessageBoxW', box),
+        mock.patch.object(ctypes.windll.user32, 'FindWindowW', lambda _, title: 7 if (title,) in [w[:1] for w in out['waiting']] else 0),
+        mock.patch.object(ctypes.windll.user32, 'PostMessageW', post),
         mock.patch('process_wait.wait_exit', lambda *a, **k: True),
         mock.patch('process_wait.alive', lambda pid: False),
         mock.patch.object(package, 'extract_verified_zip', extract or package.extract_verified_zip),
@@ -103,3 +125,13 @@ def test_a_slow_pc_gets_two_minutes_for_the_first_start(tmp_path):
     out = _update(tmp_path)
     assert out['code'] == 0 and out['current'] == 'new' and out['shown'] == []
     assert out['timeout'] >= 120
+
+
+@pytest.mark.parametrize('answer', [None, subprocess.TimeoutExpired('x', 1)])
+def test_a_long_update_is_seen_on_the_screen(tmp_path, answer):
+    """The station is closed already: two minutes of nothing on the screen look like a station that is gone."""
+    out = _update(tmp_path, answer, slow=True)
+    assert out['told while it works'] and len(out['waiting']) == 1
+    assert NEW in out['waiting'][0][1] and 'сама' in out['waiting'][0][1]
+    assert out['closed before the start'], 'the window goes before the station comes'
+    assert len(out['started']) == 1 and len(out['shown']) == (answer is not None)
