@@ -520,6 +520,8 @@ class CameraAgent(QObject):
         # in Credential Manager, not on the camera: an agent started by 2.1.15 or older): nobody can talk to it; it is
         # never killed while the drone may fly, and the pilot is told to restart the camera.
         self._orphan = ""
+        self._home_asked: dict[str, float] = {}  # camera -> when the home screen first waited to hear who flies it
+        self._foreign_at = ("", 0.0)  # (camera, when) its session file first named another station's agent
         self.group_unsure = lambda: False  # … and whether, right after the start, the group has not said it yet
         self.group_flown = (
             lambda device_id: ""
@@ -2514,7 +2516,7 @@ class CameraAgent(QObject):
                         },
                     )
                     return
-            if not (self._steering or self._watch or self._resume or self.trial) and self.leave_alone(device):
+            if not (self._steering or self._watch or self._resume or self.trial) and self._group_leaves(device):
                 return  # only the home screen's camera, and another station flies it (or it is not known yet): no login
             if self._adopt_read != device:
                 self._read_session(device, host)
@@ -2879,6 +2881,8 @@ class CameraAgent(QObject):
                 if self._foreign.get(device) != record["ownerName"]:
                     camera_journal.note(host, f"агент: керує інша станція («{record['ownerName']}»), не чіпаю", "так")
                 self._foreign[device] = record["ownerName"]
+                if self._foreign_at[0] != device:  # once: a camera that lets nobody join it is not left alone for ever
+                    self._foreign_at = (device, time.monotonic())
                 self._adopt_read = ""
                 self._next_try = time.monotonic() + RETRY_RUNNING_S
                 self._join(device, host, record)  # its state read-only, with a key of this station's own
@@ -4266,11 +4270,43 @@ class CameraAgent(QObject):
         check after a start, the search of its flight controller): another station flies it, or this one has just started
         and the group has not said yet who does (bench 2.1.54-rc14: a viewer's start alone took the pilot's second video
         down to 1-9 fps). Never for the camera opened here or the one whose agent answers to this station."""
+        return not self._is_mine(device_id) and (
+            self._group_leaves(device_id) or self._home_unsure(device_id) or self._agent_flown(device_id)
+        )
+
+    def _is_mine(self, device_id) -> bool:
+        """Opened in the flight screen here, or its agent answers to this station as its own (no camera at all counts)."""
         if not device_id or device_id == (getattr(self._devices, "activeId", "") or ""):
+            return True
+        return device_id == self._device and (self._enabled or (self._has_answer() and not self._reader))
+
+    def _group_leaves(self, device_id) -> bool:
+        """The group's part of leave_alone: with it even the agent's first login, which asks the camera itself, waits."""
+        return not self._is_mine(device_id) and (self.listed_elsewhere(device_id) or bool(self.group_unsure()))
+
+    def _home_unsure(self, device_id) -> bool:
+        """Right after the start the camera itself is asked who flies it, with one login (_read_session): all the other
+        logins wait for that word, at most WHO_WAIT_S. A station outside the group has no list to ask (bench 2.1.54-rc15:
+        its start, 9 logins in 5 s, took the pilot's second video down to 1-6 fps for 10 s)."""
+        if device_id != self._home_known() or self._who_read == device_id:
             return False
-        if device_id == self._device and (self._enabled or (self._has_answer() and not self._reader)):
+        if not self._ensure_timer.isActive() or not self._runs_ours(device_id):
             return False
-        return self.listed_elsewhere(device_id) or bool(self.group_unsure())
+        now = time.monotonic()
+        return now - self._home_asked.setdefault(device_id, now) < WHO_WAIT_S
+
+    def _agent_flown(self, device_id) -> bool:
+        """The camera's agent says another station flies it now: no home screen asks for the video's pause, and its
+        pilot is heard. (Paused without being asked = «Авто» on a weak link, in flight.) An agent that does not say tells
+        nothing here."""
+        now = time.monotonic()
+        if not (self._reader and device_id == self._device):
+            # Just read: another station's agent runs there, and this one is still joining it to hear the rest.
+            return device_id == self._foreign_at[0] and now - self._foreign_at[1] < WHO_WAIT_S
+        if not self._status:
+            return now - self._started_at < WHO_WAIT_S
+        pause = self._status.get("videoPause") or {}
+        return pause.get("asked") is False and self._pilot_silence() < TAKEOVER_S
 
     def listed_elsewhere(self, device_id) -> bool:
         """The group says another station flies this camera, and its agent does not answer to this one as its own."""
