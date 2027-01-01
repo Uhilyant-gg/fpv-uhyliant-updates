@@ -3,8 +3,10 @@
 One formula, three ways to know how fast the battery empties (best first):
 
 * «current»: the flight controller's current sensor (A, averaged over AVERAGE_S) against what is left of the
-  battery. What is left: the controller's own percent; the capacity behind it is found from the mAh used so far
-  (capacity = used / (1 − percent)), so the pilot types nothing.
+  battery. What is left: the controller's own percent; the capacity behind it is found from the mAh used while the
+  percent fell (capacity = mAh used / percent fallen), both since the motors were last off, so the pilot types nothing.
+  Counted from the plug, a false sensor (12 A on a standing drone) filled that capacity on the ground, and a battery
+  plugged in half full looked like a small one. A station opened in flight takes the battery for full at first.
 * «percent»: no current sensor, but the controller gives a percent: how fast the percent drops (a straight line
   through the last SLOPE_S).
 * «voltage»: neither: the charge read from the voltage per cell on a LiPo curve, how fast it drops. Rough: a
@@ -35,6 +37,8 @@ MIN_CURRENT_A = 1.0  # below this the drone is on the ground: no estimate
 RETURN_SPEED_MIN = 3.0  # m/s; slower (hovering) = RETURN_SPEED_DEFAULT is assumed for the way home
 RETURN_SPEED_DEFAULT = 10.0  # m/s, 36 km/h
 HOME_MARGIN = 1.25  # the way home takes a quarter longer than the straight line at that speed (wind, turns)
+MIN_DROP = 3.0  # the percent fell at least this much since the motors were off: the capacity can be told
+MIN_DROP_JOINED = 10.0  # opened in flight: until the seen fall is this big, the battery is taken for full at the plug
 LANDING_S = 20.0  # to come down and land at home
 WARN_S = 120.0
 BAD_S = 45.0
@@ -112,9 +116,13 @@ class TimeLeftEstimator:
         self._consumed = self._percent_now = self._home_m = self._armed = None
         self._cells_guess = 0  # the most cells the voltage ever showed for this battery (no count from the controller)
         self._fed_at = None
+        self._start = None  # (percent, mAh): the last ones with the motors off, or the first ones seen
+        self._mah_before = None
+        self._stood = False  # the motors were seen off (or the mAh count started anew): _start is the flight's own
 
     def reset(self):
         self._samples.clear()
+        self._start, self._stood, self._mah_before = None, False, None
         self._cells_guess, self._fed_at = 0, None
 
     def _guess_cells(self, volts) -> int:
@@ -161,9 +169,30 @@ class TimeLeftEstimator:
         self._percent_now = percent
         self._home_m = fresh_num("homeDistance")
         self._armed = tel.get("armed")
+        self._note_start()
         keep = max(SLOPE_S, SPEED_S, AVERAGE_S) + 2
         while self._samples and self._samples[0][0] < now - keep:
             self._samples.popleft()
+
+    def _note_start(self):
+        standing = self._armed is False
+        self._stood = self._stood or standing
+        if self._percent_now is None or self._consumed is None:
+            return
+        if self._mah_before is not None and self._consumed < self._mah_before - 10:
+            self._start, self._stood = None, True  # the controller counts anew
+        self._mah_before = self._consumed
+        if self._start is None or standing:
+            self._start = (self._percent_now, self._consumed)
+
+    def _capacity(self):
+        """The battery's mAh by the controller's own figures, None while too little was used."""
+        if self._start is None or self._percent_now is None or self._consumed is None:
+            return None
+        fell, used = self._start[0] - self._percent_now, self._consumed - self._start[1]
+        if not self._stood and fell < MIN_DROP_JOINED:
+            fell, used = 100.0 - self._percent_now, self._consumed
+        return used * 100.0 / fell if fell >= MIN_DROP and used >= 30 else None
 
     def _recent(self, index, seconds, now):
         return [(s[0], s[index]) for s in self._samples if s[0] >= now - seconds and s[index] is not None]
@@ -188,11 +217,10 @@ class TimeLeftEstimator:
         detail = ""
         if currents:
             amps = sum(currents) / len(currents)
-            consumed = self._consumed
+            capacity = self._capacity()
             if amps < MIN_CURRENT_A:
                 return _unavailable("дрон не летить (струм менший за 1 А)")
-            if percent is not None and consumed is not None and consumed >= 30 and percent <= 97:
-                capacity = consumed * 100.0 / (100.0 - percent)
+            if capacity is not None:
                 usable_mah = capacity * max(0.0, percent - floor) / 100.0
                 flight_s = usable_mah / (amps * 1000.0 / 3600.0)
                 basis = "current"
@@ -200,7 +228,7 @@ class TimeLeftEstimator:
             elif percent is None:
                 missing.append("є струм, але польотник не дає відсоток заряду")
             else:
-                return _unavailable("рахую (витрачено ще замало)")
+                missing.append("витрачено ще замало, щоб рахувати за струмом")
         else:
             missing.append("немає датчика струму")
         if flight_s is None:

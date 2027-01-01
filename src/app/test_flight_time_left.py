@@ -147,6 +147,47 @@ class FormulaTests(unittest.TestCase):
         est, now = flight(20, current=20.0, batteryRemaining=50, consumedMah=1000, freshness={"current": False})
         self.assertNotEqual(est.estimate(now, 0, 0)["basis"], "current")
 
+    def fly(self, seconds, percent, current, ground=0, before=0.0):
+        """``ground`` s disarmed, then ``seconds`` armed; the controller's mAh is the sum of its own current."""
+        est, mah = TimeLeftEstimator(), before
+        for t in range(ground + seconds + 1):
+            armed = t >= ground
+            flown = max(0, t - ground)
+            mah += current(armed) / 3.6
+            tel = {"connected": True, "armed": armed, "freshness": {}, "current": current(armed)}
+            est.feed(tel | {"batteryRemaining": round(percent(flown)), "consumedMah": int(mah)}, float(t))
+        return est.estimate(float(ground + seconds), 0, 0)
+
+    def test_a_false_current_while_standing_does_not_lengthen_the_flight(self):
+        """O44: the sensor says 12 A whatever the drone does (bench 2026-12-30); the percent comes from the voltage."""
+        for ground in (0, 600, 3600):
+            r = self.fly(120, lambda s: 95 - 0.2 * s, lambda armed: 12.0, ground)
+            self.assertAlmostEqual(r["seconds"], (95 - 24) / 0.2, delta=25, msg=ground)
+
+    def test_a_battery_that_was_not_full_is_not_a_small_one(self):
+        r = self.fly(120, lambda s: 60 - 0.2 * s, lambda armed: 20.0 if armed else 1.0, 60)
+        self.assertEqual(r["basis"], "current")
+        self.assertAlmostEqual(r["seconds"], (60 - 24) / 0.2, delta=15)
+
+    def test_a_true_sensor_gives_the_same_as_before(self):
+        # 5000 mAh, 20 A: 0.111 %/s; 300 s flown = 1667 mAh, 3333 left.
+        r = self.fly(300, lambda s: 100 - 20 / 3.6 * s / 50, lambda armed: 20.0 if armed else 1.0, 60)
+        self.assertEqual(r["basis"], "current")
+        self.assertAlmostEqual(r["seconds"], 3333 / (20 / 3.6), delta=30)
+
+    def test_no_mah_from_the_controller_or_its_count_started_anew(self):
+        est, now = flight(60, current=12.0, batteryRemaining=lambda t: 80 - 0.1 * t)
+        r = est.estimate(now, 20, 0)
+        self.assertEqual(r["basis"], "percent")
+        self.assertAlmostEqual(r["seconds"], (74 - 20) / 0.1, delta=5)
+        est, now = flight(
+            60,
+            current=12.0,
+            batteryRemaining=lambda t: 80 - 0.1 * t,
+            consumedMah=lambda t: (t if t < 50 else t - 50) * 3,
+        )
+        self.assertEqual(est.estimate(now, 20, 0)["basis"], "percent", "another count: not compared with the old one")
+
 
 if __name__ == "__main__":
     unittest.main()
