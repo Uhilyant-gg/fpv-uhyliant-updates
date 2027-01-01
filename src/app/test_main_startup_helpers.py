@@ -136,7 +136,9 @@ def test_the_restart_starts_the_new_process_only_after_this_one_shut_down():
     assert 'startDetached' not in ast.unparse(fn), 'never two stations at once'
     body = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'main')
     text = ast.unparse(body)
-    assert text.index('startDetached(sys.executable, restart_args[0])') > text.index('code = app.exec()')
+    assert 'start_again' not in ast.unparse(fn)
+    began = text.index('station_exit.start_again(restart_args[0], harness)')
+    assert began > text.index('one_station.release()') > text.index('code = app.exec()')
 
 
 def test_the_installed_station_leaves_its_program_folder(tmp_path):

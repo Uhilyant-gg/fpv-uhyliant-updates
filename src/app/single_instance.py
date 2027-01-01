@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import getpass
 import re
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QLockFile, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 SHOW = b"show\n"
+OLD_STATION_S = 30.0  # a restarted station waits this long for the one it takes the place of
 
 
 def server_name() -> str:
@@ -54,16 +56,31 @@ class SingleInstance(QObject):
         self._lock.setStaleLockTime(0)  # only a lock whose process is gone is stale, never an old one that runs
         self._name = name or server_name()
         self._server = None
+        self.answered = False  # the running station was there to come to the front
 
-    def acquire(self) -> bool:
-        if not self._lock.tryLock(500):
-            ask_to_show(self._name)
+    def acquire(self, after: int = 0, wait_s: float = OLD_STATION_S) -> bool:
+        """``after``: the pid of the old station when this start is its restart. The old one lets the lock go first, but
+        Windows may keep the file a moment longer (an antivirus reading it), and with the old process still ending the
+        lock looked like a running station's: the new one left at once and no station was left (fault O2)."""
+        if not self._lock.tryLock(500) and not (after and self._after(after, wait_s)):
+            self.answered = ask_to_show(self._name)
             return False
         QLocalServer.removeServer(self._name)  # a pipe left by a station that died
         self._server = QLocalServer(self)
         self._server.newConnection.connect(self._on_connection)
         self._server.listen(self._name)
         return True
+
+    def _after(self, old: int, wait_s: float) -> bool:
+        """Only for the old station's own lock; the lock still decides, so there are never two on the same data."""
+        until = time.monotonic() + wait_s
+        while time.monotonic() < until:
+            if self._lock.tryLock(250):
+                return True
+            info = self._lock.getLockInfo()  # (pid, computer, program); nothing while the file is not there
+            if info and info[0] and info[0] != old:
+                return False  # another station was opened meanwhile
+        return False
 
     def _on_connection(self):
         # Any connection is a later start of the station (only it knows this name): come to the front.

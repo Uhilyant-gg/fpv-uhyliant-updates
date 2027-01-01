@@ -8,6 +8,7 @@ if __name__ == '__main__' and sys.argv[1:] == ['--recorder-helper']:
     recorder_helper.main()
 import closing_notice
 import json_store
+import station_exit
 from json_store import write_json_atomic
 
 PROCESS_STARTED_AT = time.monotonic()
@@ -361,7 +362,7 @@ def _shutdown_log(name, error):
 
 
 def watch_restart(rt, app, later=None, say=None):
-    """The arguments to start again with (filled when an account or group change needs a new start). ``say(text)`` puts the reason
+    """The arguments to start again with and who asked (filled when an account or group change needs a new start). ``say(text)`` puts the reason
     on the screen first when the change came from elsewhere (owner's two PCs, 2026-12-31: one went away with no word)."""
     restart_args = []
     waits = []
@@ -399,7 +400,7 @@ def watch_restart(rt, app, later=None, say=None):
         if '--startup-token' in args:
             i = args.index('--startup-token')
             del args[i : i + 2]
-        restart_args[:] = [args]
+        restart_args[:] = [args, who]
         app.quit()
 
     rt.account.restartRequested.connect(lambda: restart_for('account'))
@@ -536,7 +537,8 @@ def main():
         report = read_startup_acceptance(harness.path)
         print(json.dumps(report, ensure_ascii=False, separators=(',', ':')))
         return 0 if report['status'] == 'accepted' else 1
-    harness.mark('main-entry')
+    old_station = station_exit.restarted_from()  # this start is a restart: the process it takes the place of
+    harness.mark('main-entry', detail={'restartedFrom': old_station} if old_station else None)
     harness.mark('launch', detail={'phase': 'process-started'})
     code = run_check_mode(x, harness, here)
     if code is not None:
@@ -578,9 +580,11 @@ def main():
     from single_instance import SingleInstance
 
     one_station = SingleInstance(DATA)
-    if not one_station.acquire():
+    if not one_station.acquire(after=old_station):
         harness.mark('already-running')
         signal_and_go(x.startup_token)  # the launcher's start check: the station runs (the earlier one)
+        if old_station and not one_station.answered:
+            station_exit.tell(station_exit.STILL_CLOSING)
         return 0
     # Crash reports in DATA/crash-reports, read by the developer on the pilot's PC (no button, no window).
     import crash_report
@@ -639,11 +643,14 @@ def main():
     app.aboutToQuit.connect(shutdown)
     root = e.rootObjects()[0]
     restart_args = watch_restart(rt, app, say=root.sayRestart)
+    session_end = station_exit.SessionEnd(app)
     front = {'root': root}
     connect_main_window(rt, app, here, root, front, one_station, qt_message)
     schedule_start(rt, x, harness, app, root)
     harness.mark('event-loop-begin')
     code = app.exec()
+    why = station_exit.reason(restart_args, rt.u, root, session_end, check=x.first_run_acceptance_smoke)
+    station_exit.last_words(harness, 'exit', detail={'reason': why, 'code': code, 'restart': bool(restart_args)})
     crashes.finish()
     main_thread_gc.close()  # what the watching threads looked at ends here, before the Qt application does
     destroy_qml(app, e)
@@ -657,9 +664,7 @@ def main():
     app.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
     del e
     if restart_args:
-        from PySide6.QtCore import QProcess
-
-        QProcess.startDetached(sys.executable, restart_args[0])
+        station_exit.start_again(restart_args[0], harness)
     if still_working(rt):
         # An update check or a camera search still in the network, the telemetry's reader or the sound output still
         # opening its device: everything is saved and shut down, so the process ends here (a search kept it for a minute and more behind the closed window until 2.1.54).
