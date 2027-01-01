@@ -40,7 +40,15 @@ never the owner's mouse or main screen. Build: `gh workflow run trial-build.yml 
 2. `python tools/trial_ctl.py state`, then `items` (`+` may be pressed, `-` may not), `open station:osd`, `press homeThemeToggle`,
    `wheel hardwareScroll 3`, `escape`, `close devices`, `picture file.png`. A wrong name prints the list; exit code 1 = refused, with the reason.
 3. It refuses, and must: motors on or not known (also a flight whose flight controller tells nothing, and after a flight left so: until its data say «off» or a person starts the trial station again), this station's radio steering the drone, also disarmed (until the control is switched off or the flight is left), a button of the mouse held, a button under another window, everything that changes the
-   drone, the camera, passwords, controls or the flight. Refused = the owner does it by hand. Never get it done another way, never widen
+   drone, the camera, passwords or controls, and offering, accepting or taking over a handover. Refused = the owner does it by hand. Never get it done another way, never widen
    `tools/trial_station/trial_rules.py` in passing.
-4. Put back what you switched (theme, folded rows, the flight bar) and close what you opened.
-5. `items` and pictures may show addresses, mail, coordinates and names: keep them on this PC, never in the public repository.
+4. A flight (owner, 2026-12-31): `press cameraFly` opens it, `press flightBarLeave` leaves it. Opening takes up to 15 s: that camera's
+   agent is asked first, and it goes on only when its flight controller says «off». Refused with a radio on that PC, when the button leads
+   to an update of the camera, when the controller tells nothing (a CRSF-only one never does), and while another station runs on that
+   PC. **Never use the trial on a PC whose installed station is flying:** they share its network and ports. Up to rc10 both were also
+   one station to the camera, so opening the camera's ⚙ in the trial could take the controls away; from rc11 the trial has the
+   agent's keys of its own («PC-trial» on the other screens), proven by tests only, not on a real camera yet.
+   The trial keeps its session on the camera after «Вийти» too: close it before the installed station is started there. One trial at a time.
+   **No radio may be plugged into that PC while the flight is open:** the station would switch its controls on by itself.
+5. Put back what you switched (theme, folded rows, the flight bar) and close what you opened.
+6. `items` and pictures may show addresses, mail, coordinates and names: keep them on this PC, never in the public repository.

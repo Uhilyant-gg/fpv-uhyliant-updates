@@ -62,6 +62,13 @@ def fly(rt, clock, seconds):
     rt.setActive(False)
 
 
+def wait_for(ready, seconds=10):
+    until = time.monotonic() + seconds
+    while not ready() and time.monotonic() < until:
+        time.sleep(0.01)
+    return ready()
+
+
 def test_each_flight_gets_its_own_folder_with_seconds_events_and_summary(tmp_path):
     good = {
         "fps": 30,
@@ -154,8 +161,19 @@ def test_unwritable_folder_is_told_not_crashed(tmp_path):
     blocker.write_text("x")
     rt, clock, _ = make(tmp_path, [{"fps": 30}])
     rt._folder = str(blocker / "box")
+    seen = []
+    rt.finished.connect(lambda: seen.append(1))
     rt.setActive(True)
-    assert not rt.active and "не можуть писати" in rt.error
+    assert rt.active
+    clock.t += 30
+    rt.tick()
+    assert wait_for(lambda: rt._log.files.stuck)
+    rt.tick()
+    assert rt.notice == fl.JOURNAL_WAITS == rt.error, "said in flight, not only in «Звіти»"
+    rt.setActive(False)
+    assert seen == [1] and rt.notice == "", "the summary window opens after every flight"
+    assert rt.lastSummary["durationS"] == 30 and rt.lastSummary["folder"] == ""
+    assert fl.JOURNAL_LOST in [c["text"] for c in rt.lastVerdict["causes"]] and rt.error == fl.JOURNAL_LOST
 
 
 def test_durations_in_plain_words():

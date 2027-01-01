@@ -122,15 +122,15 @@ class ControlNotice(QObject):
             if key
             else {}
         )
+        self.changed.emit()
         if key:
             self._note(off["level"], off["text"])
-        self.changed.emit()
 
     def _say(self, level, text, keep=False):
         self._message = {"level": level, "text": text}
         self._until = None if keep else self._clock() + NOTE_S
+        self.changed.emit()  # the pilot first: a record that fails must never keep it from the screen
         self._note(level, text)
-        self.changed.emit()
 
     def _note(self, level, text):
         if self._record is not None:

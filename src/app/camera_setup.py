@@ -39,6 +39,7 @@ MESSAGES = {
     "unsafe": "Камера відповіла іншим ключем, ніж раніше. З міркувань безпеки налаштування не змінено.",
     "unreachable": "Камера недоступна в локальній мережі. Налаштування застосуються, коли вона з’явиться.",
     "failed": "Камера не прийняла налаштування. Перевірте, що на ній прошивка Uhiles.",
+    "foreign": "Камерою зараз керує інша станція: її відео не чіпаю.",
     "starting": "Камера ще запускає відео — повторюю за кілька секунд.",
 }
 # camera_outgoing.set_command's exit codes that mean «Waybeam is not up yet», not a refusal (bench 2026-12-11: a
@@ -65,11 +66,11 @@ def push_target(address: str, port: int) -> str:
     return f"udp://{host}:{port}"
 
 
-def setup_commands(target: str) -> list[str]:
+def setup_commands(target: str, me: str = "") -> list[str]:
     """Waybeam's outgoing.server = the station's address, set live (camera_outgoing: never a Waybeam restart)."""
     if not re.fullmatch(camera_outgoing.TARGET_PATTERN, target):
         raise ValueError("target-invalid")
-    return [camera_outgoing.set_command(target)]
+    return [camera_outgoing.set_command(target, me)]
 
 
 READ_COMMANDS = {
@@ -579,8 +580,10 @@ def configure_push(
     port: int,
     credentials: Iterable[tuple[str, str]],
     shell: Callable[[str, str, str], CameraShell],
+    me: str = "",
 ) -> dict:
-    """Point the camera's outgoing stream at ``address:port``. Never raises."""
+    """Point the camera's outgoing stream at ``address:port``. Never raises. ``me``: this station's id on the camera; one
+    that another station flies is left alone («foreign», camera_outgoing.guard)."""
     try:
         target = push_target(address, port)
     except ValueError:
@@ -592,10 +595,12 @@ def configure_push(
         _, outgoing = session.run(READ_COMMANDS["outgoing"])
         if camera_outgoing.parse(outgoing)["servers"] == [target]:
             return {"state": "already", "message": MESSAGES["already"], "codec": codec, "target": target}
-        for command in setup_commands(target):
+        for command in setup_commands(target, me):
             code, _ = session.run(command)
             if code in STARTING_CODES:
                 return {"state": "starting", "message": MESSAGES["starting"]}
+            if code == camera_outgoing.FOREIGN_CODE:
+                return {"state": "foreign", "message": MESSAGES["foreign"]}
             if code != 0:
                 return {"state": "failed", "message": MESSAGES["failed"]}
         return {"state": "configured", "message": MESSAGES["configured"], "codec": codec, "target": target}

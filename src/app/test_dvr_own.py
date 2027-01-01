@@ -213,7 +213,7 @@ def cut_record(tmp_path_factory):
     return on_its_own_thread(lambda: unfinished_record(tmp_path_factory.mktemp("record")))
 
 
-def unfinished_record(folder):
+def unfinished_record(folder, away_us=0, away_from=95):
     disk = crash_mp4.DiskFile(folder / "a.mp4")
     out = crash_mp4.open_output(av, disk)
     name = next(iter(own_encoder.Picker(None).names(320, 180, 30, 1_000_000)))
@@ -224,7 +224,7 @@ def unfinished_record(folder):
     packets = []
     for number in range(100):
         frame = dvr_own.to_av(av, np, picture(number))
-        frame.pts, frame.time_base = number * 25_000, own_encoder.US
+        frame.pts, frame.time_base = number * 25_000 + (away_us if number >= away_from else 0), own_encoder.US
         packets += context.encode(frame)
     for packet in packets + context.encode(None):
         packet.stream = video
@@ -277,6 +277,270 @@ def test_without_room_the_cut_file_stays_as_it_was(tmp_path):
     assert dvr_join.join(path, free=lambda _: 100).status == "no-space"
     assert dvr_join.join(path, free=lambda _: None).status in ("failed", "empty")
     assert path.read_bytes() == before and list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize(
+    "away_from, reached", ((95, 95), (75, 95)), ids=("nothing after it on the disk", "half a second after it")
+)
+def test_a_cut_soon_after_a_long_break_is_mended_too(tmp_path, away_from, reached):
+    """The picture before the break is as long as the break: that was taken for a damaged copy. The last pictures, under
+    half a second, were still waiting for their fragment and are not in the file, as in every cut."""
+    away = 600_000_000
+    data, _ = on_its_own_thread(lambda: unfinished_record(tmp_path, away_us=away, away_from=away_from))
+    path = tmp_path / "a.mp4"
+    path.write_bytes(data)
+    before, _ = numbers(path)
+    assert before == list(range(len(before))) and len(before) >= reached
+    assert dvr_join.join(path).status == "done"
+    found, times = numbers(path)
+    assert found == before and times == [n * 25_000 + (away if n >= away_from else 0) for n in found]
+
+
+@pytest.mark.parametrize("ends", (True, False), ids=("finished meanwhile", "grows"))
+def test_a_file_another_station_writes_is_left_alone(tmp_path, monkeypatch, ends):
+    """The installed and the trial station share the Videos folder. A record finished between the copy and the replace
+    became the short copy: 600 pictures -> 255 (audit 2026-12-31)."""
+    path = tmp_path / "FPV_a.mp4"
+    data, _ = on_its_own_thread(lambda: unfinished_record(tmp_path))
+    path.write_bytes(data)
+    later = (b"\0\0\0\x1cftyp" + bytes(500)) if ends else data + bytes(9)
+    real = crash_mp4._copy_whole
+
+    def copy(*args):
+        result = real(*args)
+        path.write_bytes(later)
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(crash_mp4, "_copy_whole", copy)
+        assert dvr_join.join(path).status == "busy"
+    assert path.read_bytes() == later and not list(tmp_path.glob("*.tmp"))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows tells that a file is open")
+def test_a_file_that_is_open_elsewhere_is_not_even_copied(tmp_path, monkeypatch):
+    data, _ = on_its_own_thread(lambda: unfinished_record(tmp_path))
+    path = tmp_path / "FPV_a.mp4"
+    with open(path, "wb") as other:
+        other.write(data)
+        other.flush()
+        with monkeypatch.context() as patch:
+            patch.setattr(crash_mp4, "_copy_whole", lambda *_: pytest.fail("copied"))
+            assert dvr_join.join(path).status == "busy"
+    assert dvr_join.join(path).ok, "the other station is gone: its cut file is mended"
+
+
+def loud_at(path, after_s):
+    """When the sound after ``after_s`` is first loud (seconds), and the longest step between two sound packets."""
+    with av.open(str(path)) as file:
+        track = file.streams.audio[0]
+        packets = [p for p in file.demux(track) if p.pts is not None]
+        steps = [float((b.pts - a.pts) * track.time_base) for a, b in zip(packets, packets[1:])]
+        assert min(steps) > 0
+        for packet in packets:
+            if packet.pts * track.time_base < after_s:
+                continue
+            for frame in packet.decode():
+                wave = np.abs(frame.to_ndarray().reshape(-1))
+                if wave.max() > 0.1:
+                    return float(frame.pts * frame.time_base) + int(np.argmax(wave > 0.1)) / 48000, max(steps)
+    return None, max(steps)
+
+
+TONE = (np.sin(np.arange(960) * 2 * np.pi * 1000 / 48000) * 20000).astype("<i2").tobytes()
+
+
+@pytest.mark.parametrize("away", (45, 180, 300, 900, 3600, 7 * 3600))
+def test_a_long_break_in_the_video_stays_in_one_file_with_the_sound_in_step(make, tmp_path, away):
+    """Audit 2026-12-31: the silence of the whole break went into the line at once, the pictures waited behind it, and a
+    healthy encoder was given up as too slow: a second file, lost pictures."""
+    clock, shift = FineClock(), [0.0]
+    runtime = make(clock=lambda: clock() + shift[0])
+    assert on_its_own_thread(lambda: dvr_own.picker().warm(320, 180, 60, 12_000_000))
+    assert runtime.start()
+    shown = fly(runtime, 0, 40)
+    shift[0] += away
+    began = time.perf_counter()
+    shown.update(fly(runtime, 40, 1))
+    assert time.perf_counter() - began < 0.2, "the screen's thread does not make the silence"
+    shown.update(fly(runtime, 41, 60))
+    heard = runtime._last_sent_us / 1e6
+    base = runtime._first_frame_us / 1e6
+    for piece in range(15):
+        runtime.pushAudio(TONE, base + heard + 0.02 * (piece + 1) - 0.3 + 0.001)
+    shown.update(fly(runtime, 101, 60))
+    runtime.shutdown()
+    files = list((tmp_path / "rec").iterdir())
+    assert len(files) == 1 and runtime._spares == 0 and runtime.status == "Запис збережено: " + files[0].name
+    assert not crash_mp4.is_unfinished(files[0])
+    found, times = numbers(files[0])
+    assert found == list(range(161)) == list(shown)
+    kept = min(away, crash_mp4.GAP_MAX_S)  # longer than the file can say: the clock steps, pictures and sound together
+    cut = shown[40] - shown[39] - kept * 1e6 if kept < away else 0
+    for number, at in enumerate(times):
+        # FFmpeg may close its fragment before the last picture of the break came: that one stands a frame's length off.
+        assert abs(at - (shown[number] - (cut if number >= 40 else 0))) <= (17_000 if number == 39 else 100), number
+    tone, step = loud_at(files[0], times[40] / 1e6 + 0.1)
+    assert tone is not None and abs(tone - (heard - 0.3 - cut / 1e6)) < 0.2, (tone, heard)
+    if away <= 60:
+        assert step < 0.03, "the sound's track has no holes"
+
+
+class Owner:
+    """What a Writer asks of its recorder."""
+
+    came_out = staticmethod(lambda at: True)
+
+    def __init__(self, path, name=None):
+        self._options, self._disk = {"rate": 50}, crash_mp4.DiskFile(path)
+        self._picker = (
+            own_encoder.Picker(None, names=[name], tester=lambda *a: "") if name else own_encoder.Picker(None)
+        )
+
+
+@pytest.mark.parametrize("away", (900, 7200))
+def test_a_crash_soon_after_a_long_break_keeps_the_pictures(tmp_path, away):
+    """FFmpeg holds the pictures until the sound has caught up: with hours of silence to write, seconds of flight were
+    only in memory (review of PR 1073: 9 s lost after an hour's break)."""
+    import record_writer
+
+    owner = Owner(tmp_path / "a.mp4")
+
+    def job():
+        writer = record_writer.Writer(owner, av, np, dvr_own.to_av(av, np, picture(0)), 0)
+        for number in range(300):  # 2 s, the break, 4 s; one turn of silence with each picture and each piece of sound
+            at = number * 20_000 + (away * 1_000_000 if number >= 100 else 0)
+            writer.picture(dvr_own.to_av(av, np, picture(number)), at)
+            writer.sound(TONE, at)
+        assert not writer.behind
+        for _ in range(100):
+            if not owner._disk._waiting:
+                break
+            time.sleep(0.02)
+        data = (tmp_path / "a.mp4").read_bytes()
+        writer.close()
+        return data
+
+    data = on_its_own_thread(job)
+    assert owner._disk.finish(10)
+    cut = tmp_path / "cut.mp4"
+    cut.write_bytes(data)
+    assert dvr_join.join(cut).ok
+    found, times = numbers(cut)
+    assert found == list(range(len(found))) and len(found) >= 240, len(found)
+    assert abs(times[-1] - ((len(found) - 1) * 20_000 + away * 1_000_000)) < 100
+
+
+@pytest.mark.parametrize("name, away", (("mpeg4", 3600), (None, 7 * 3600)))
+def test_sound_that_returns_before_the_picture_after_a_very_long_break_goes_on(tmp_path, name, away):
+    """The sound counted the whole break, the picture then stepped the clock back: no sound for the difference (review of
+    PR 1073: 10 min to an hour)."""
+    import record_writer
+
+    owner = Owner(tmp_path / "a.mp4", name)
+
+    def job():
+        writer = record_writer.Writer(owner, av, np, dvr_own.to_av(av, np, picture(0)), 0)
+        for number in range(50):
+            writer.picture(dvr_own.to_av(av, np, picture(number)), number * 20_000)
+            writer.sound(TONE if number < 40 else bytes(1920), number * 20_000)
+        for number in range(50, 200):  # the sound is back 1 s before the picture; loud from picture 150 on
+            at = number * 20_000 + away * 1_000_000
+            writer.sound(TONE if number >= 150 else bytes(1920), at)
+            if number >= 100:
+                writer.picture(dvr_own.to_av(av, np, picture(number)), at)
+        return writer.close()
+
+    assert on_its_own_thread(job) and owner._disk.finish(10)
+    found, times = numbers(tmp_path / "a.mp4")
+    assert found == [*range(50), *range(100, 200)]
+    tone, _ = loud_at(tmp_path / "a.mp4", times[50] / 1e6 - 0.5)
+    assert tone is not None and abs(tone - times[100] / 1e6) < 0.1, (tone, times[100])
+
+
+@pytest.mark.parametrize("step", (8_300, 33_300))
+def test_an_encoder_that_holds_pictures_keeps_their_times_before_a_break(tmp_path, monkeypatch, step):
+    """Main red 2026-12-31: Windows' own encoder gives a picture out some pictures later. The silence of a break closed the
+    fragments meanwhile, and FFmpeg guessed the length of each one's last picture: up to 25 ms off."""
+    from types import SimpleNamespace
+
+    import record_writer
+
+    real, held, holds = record_writer.Writer._put, [], [10]
+
+    def put(writer, packets):
+        held.extend(packets)
+        ready = max(0, len(held) - holds[0])
+        out, held[:] = held[:ready], held[ready:]
+        real(writer, out)
+
+    monkeypatch.setattr(record_writer.Writer, "_put", put)
+    disk = crash_mp4.DiskFile(tmp_path / "a.mp4")
+    owner = SimpleNamespace(
+        _options={"rate": 60}, _disk=disk, _picker=own_encoder.Picker(None), came_out=lambda at: True
+    )
+
+    def job():
+        writer, at, given = record_writer.Writer(owner, av, np, dvr_own.to_av(av, np, picture(0)), 0), 0, []
+        for number in range(160):
+            if (
+                number
+            ):  # the first picture is the record's zero, as in the station (PyAV 18 rounds another start to 1 ms)
+                at += 180_000_000 if number == 90 else step
+            writer.picture(dvr_own.to_av(av, np, picture(number)), at)
+            if number != 90:
+                writer.sound(bytes(2 * (step * 48 // 1000)), at)
+            given.append(at)
+        holds[0] = 0
+        return writer.close() and given
+
+    given = on_its_own_thread(job)
+    assert given and disk.finish(10)
+    found, times = numbers(tmp_path / "a.mp4")
+    assert found == list(range(160))
+    assert {n: a - b for n, (a, b) in enumerate(zip(times, given)) if abs(a - b) > 100} == {}
+
+
+def test_the_rescuer_and_the_recorder_never_meet_in_the_sounds_encoder(tmp_path):
+    """The stop came while an hour of silence was still being written: a second thread in the same encoder took the whole
+    program down (found while this was repaired)."""
+    from types import SimpleNamespace
+
+    import record_writer
+
+    disk = crash_mp4.DiskFile(tmp_path / "a.mp4")
+    names = own_encoder.Picker(None)
+    owner = SimpleNamespace(_options={"rate": 60}, _disk=disk, _picker=names, came_out=lambda at: True)
+
+    def job():
+        writer = record_writer.Writer(owner, av, np, dvr_own.to_av(av, np, picture(0)), 0)
+        for number in range(40):
+            writer.picture(dvr_own.to_av(av, np, picture(number)), number * 20_000)
+        encodes, real = [], writer._piece
+
+        def piece(pcm):
+            encodes.append(1)
+            assert len(encodes) == 1, "two at once"
+            real(pcm)
+            encodes.pop()
+
+        writer._piece = piece
+        writer.sound(b"", 3_600_000_000)
+        with writer._ears, ThreadPoolExecutor(1) as rescuer:  # the recorder's thread is inside
+            assert rescuer.submit(writer.close, False).result(10)
+        writer.catch_up()  # and goes on: the file takes no more
+        writer._copy_silence(1)  # each way into the file, whichever the clock let catch_up() take
+        real(bytes(2 * record_writer.SOUND_PIECE))
+        writer.picture(dvr_own.to_av(av, np, picture(40)), 800_000)
+        writer.sound(b"\1\0" * 4800, 3_601_000_000)
+        writer._put(writer._context.encode(None))
+        assert not writer.close(False), "the rescuer did it"
+        return writer._shut
+
+    assert on_its_own_thread(job) and disk.finish(10)
+    found = numbers(tmp_path / "a.mp4")[0]
+    assert found == list(range(len(found))) and len(found) >= 30, "all but those still inside the picture encoder"
+    assert not crash_mp4.is_unfinished(tmp_path / "a.mp4")
 
 
 def broken(monkeypatch, after, how):

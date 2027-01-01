@@ -85,7 +85,12 @@ Popup {
   else finish()
  }
  function signIn() { error = ""; clearPasswords(); signInFrom = page; flow = "cloud"; page = "signin" }
+ property bool told: false
  function finish() {
+  // Somebody flies over this PC: what was made is opened later. Said once, the next press closes.
+  var opens = (flow === "account" && addMode) || (flow === "server" && account.lastCreatedId !== "" && account.lastCreatedId !== account.activeId)
+  var why = opens && !told && typeof account.whyNotSwitch === "function" ? account.whyNotSwitch() : ""
+  if (why !== "") { told = true; error = why + " Створене вже є у списку на головному екрані."; return }
   close()
   if (flow === "account" && addMode) {
    var password = newPassword
@@ -137,7 +142,7 @@ Popup {
   if (server) groupServer.setUp(account.lastCreatedId, "")
   page = server ? "network" : "done"
  }
- onClosed: newPassword = ""
+ onClosed: { newPassword = ""; told = false }
  contentItem: ColumnLayout {
   spacing: 16
   RowLayout {

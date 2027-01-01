@@ -20,8 +20,13 @@ import os
 import threading
 import time
 from collections import deque
+from fractions import Fraction
 from pathlib import Path
 
+# The pictures' clock in the file. A picture's length must fit in 31 bits of it (6.6 h); at 1/1000000 that was 35 min, and
+# after a longer break every later picture stood at the same place.
+CLOCK = Fraction(1, 90_000)
+GAP_MAX_S = 6 * 3600.0
 FRAGMENT_S = 0.5
 SYNC_S = 1.0
 WAITING_MAX = 64 * 1024 * 1024  # bytes waiting for the disk (about 40 s of a record): more = the disk is gone
@@ -223,6 +228,18 @@ def readable_end(path) -> int:
     return end
 
 
+def is_held(path) -> bool:
+    """Somebody has the file open: another station on this PC still writes it (they share the Videos folder). Windows does
+    not rename a file that is open, not even to its own name; elsewhere this is not known."""
+    for wait_s in (0.2, 0.3, 0.5, 0):  # an antivirus looks into a file that was just closed: not for long
+        try:
+            os.rename(path, path)
+            return False
+        except OSError:
+            time.sleep(wait_s)
+    return True
+
+
 class _Upto:
     """A file read as if it ended at ``end``."""
 
@@ -243,14 +260,25 @@ class _Upto:
         self._file.close()
 
 
+def _state_of(stat):
+    return stat.st_size, stat.st_mtime_ns
+
+
+def _state(path):
+    return _state_of(os.stat(path))
+
+
 def mend(path, cancel=lambda: False, deadline=None, clock=time.monotonic, free=None, av=None):
     """The cut file becomes an ordinary MP4 of the same name. Returns (status, frames): 'done', 'whole' (nothing to do),
-    'empty' (no picture in it), 'cancelled', 'timeout', 'no-space', 'failed' (the file stays as it was)."""
+    'empty' (no picture in it), 'cancelled', 'timeout', 'no-space', 'failed', 'busy' (another station writes it, or did
+    while it was copied): the file stays as it was."""
     path = Path(path)
     if not is_unfinished(path):
         return "whole", 0
     if av is None:
         import av  # noqa: PLC0415
+    if is_held(path):
+        return "busy", 0
     stat = path.stat()
     if free is not None and free < stat.st_size + 50 * 1024 * 1024:
         return "no-space", 0
@@ -262,7 +290,9 @@ def mend(path, cancel=lambda: False, deadline=None, clock=time.monotonic, free=N
             with av.open(str(temp)) as made:
                 video = made.streams.video[0]
                 good = video.frames == frames and abs((made.duration or 0) / 1e6 - last) < 1.0
-            if good:
+            if good and (is_held(path) or not is_unfinished(path) or _state(path) != _state_of(stat)):
+                status = "busy"
+            elif good:
                 os.utime(temp, (stat.st_mtime, stat.st_mtime))  # when it was recorded, not when it was mended
                 os.replace(temp, path)
             else:
@@ -303,9 +333,10 @@ def _copy_whole(av, path, temp, cancel, deadline, clock):
                         video_over = True  # what comes after a broken picture leans on it
                         continue
                     frames += 1
-                    last = float(packet.pts * packet.time_base)
                 elif packet.is_corrupt or not any(bytes(packet)):
                     continue
+                # Where the file ends: a picture before a long gap is as long as the gap, the sound may go on without one.
+                last = max(last, float((packet.pts + (packet.duration or 0)) * packet.time_base))
                 packet.stream = copies[packet.stream.index]
                 out.mux(packet)
     return ("done" if frames else "empty"), frames, last

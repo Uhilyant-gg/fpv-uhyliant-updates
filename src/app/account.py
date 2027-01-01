@@ -96,6 +96,7 @@ class AccountRuntime(QObject):
         self._dismissed = False
         self._last_created = ''
         self._in_flight = False
+        self.othersFly = lambda: ''  # who else flies over this PC, its group's server ('?' = not known yet)
         self.droneArmed = lambda: False  # known armed, also when left at home with «Вийти» (startup_cameras)
         self.this_hub_key = lambda: ''  # this PC's WireGuard public key (set by main)
         self._registry = self._load()
@@ -451,6 +452,18 @@ class AccountRuntime(QObject):
         self.changed.emit()
         return ''
 
+    @Slot(result=str)
+    def whyNotSwitch(self):
+        """Why another account or server cannot be opened now ('' = it can): the station starts anew for it."""
+        if self._in_flight:
+            return 'Спершу завершіть політ.'
+        if self.droneArmed():
+            return 'Мотори увімкнено. Спершу посадіть його й вимкніть мотори.'
+        who = self.othersFly()
+        if who == '?':
+            return 'Ще не відомо, чи хтось із групи летить через цей ПК. Спробуйте за хвилину.'
+        return f'Зараз через цей ПК летить {who}. Спробуйте після посадки.' if who else ''
+
     @Slot(str, str, result=str)
     def switchAccount(self, person_id, password):
         """Move to another account (its password is asked); restarts. Returns '' or a reason."""
@@ -458,12 +471,9 @@ class AccountRuntime(QObject):
         me = self._person()
         if person is None:
             return 'Немає такого акаунта.'
-        if self._in_flight or self.droneArmed():
-            return (
-                'Спершу завершіть політ.'
-                if self._in_flight
-                else 'Мотори увімкнено. Спершу посадіть його й вимкніть мотори.'
-            )
+        busy = self.whyNotSwitch()
+        if busy:
+            return busy
         if me is not None and person['id'] == me['id']:
             return ''
         if person.get('password') and not check_password(password, person['password']):
@@ -502,12 +512,9 @@ class AccountRuntime(QObject):
         person = self._person(person_id)
         if person is None:
             return 'Немає такого акаунта.'
-        if self._in_flight or self.droneArmed():
-            return (
-                'Спершу завершіть політ.'
-                if self._in_flight
-                else 'Мотори увімкнено. Спершу посадіть його й вимкніть мотори.'
-            )
+        busy = self.whyNotSwitch()
+        if busy:
+            return busy
         if person.get('password') and not check_password(password, person['password']):
             return 'Пароль неправильний.'
         current = self._person()
@@ -725,7 +732,7 @@ class AccountRuntime(QObject):
     def switchTo(self, server_id):
         """Move to another server; restarts. A server of another account with a password is reached
         with switchAccount (its password) instead."""
-        if self._in_flight or server_id == self._active:
+        if server_id == self._active or self.whyNotSwitch():
             return False
         owner = self._owner_of(server_id)
         if owner is None:
