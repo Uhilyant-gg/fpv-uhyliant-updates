@@ -240,7 +240,9 @@ def test_in_the_air_or_unknown_the_modes_are_compared_as_before():
     for armed in (True, None):
         for take in (False, True):
             why = ab.handover_why(other, flying, ANGLE6, armed, take)
-            assert "«ANGLE» (канал 6): у дрона вгорі (1900), у вас внизу (988)" in why and "пілот" not in why
+            values = ("", "") if take else (" (1900)", " (988)")  # «Забрати» asks: it is no ARM
+            assert "«ANGLE» (канал 6): у дрона вгорі{}, у вас внизу{}".format(*values) in why and "пілот" not in why
+            assert isinstance(why, ab.Ask) is take
 
 
 def test_a_drone_that_may_fly_is_never_told_to_switch_arm_off():

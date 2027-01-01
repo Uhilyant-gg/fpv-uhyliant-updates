@@ -209,23 +209,25 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     MAVLink's `rcChannelsAt` was always None until 2026-12-31 (`_rc_at` now): every rule by the age of the channels was dead on ArduPilot.
     WHO MAY TAKE THE DRONE (`arm_block.handover_why`; every row is played from raw bytes in `test_handover_table.py`). «ARM named» =
     `fcArmNamed`, said by the reader that knows the protocol, not «the whole list came».
-    IN THE AIR (motors on or not known; coordinator, 2027-01-01, fifth review of PR 1085), every switch in this order:
-    1. The drone is seen to hold it in another place: NO, for both presses, and the hint names the place where the DRONE holds it («у дрона внизу
-       (988), у вас вгорі (2012)»). Never «up», «down» or «switch ARM on» by what a function means: a switch may be reversed (RCn_REVERSED), and
-       the station does not know. Two exceptions, for «Забрати» only, go to 3: this radio sends 1480-1520 (it has no such switch) and it is
-       neither ARM nor the mode channel; ARM reads low with the motors on and nobody saw why.
+    IN THE AIR (motors on or not known; coordinator, 2027-01-01, fifth and sixth review of PR 1085), every switch in this order:
+    1. Read, and in another place than ours. «Прийняти»: NO. «Забрати»: ONE QUESTION naming both places and the mode now; NO only for what is or
+       may be ARM, and only while an end of this radio's switch (988 / 2012) keeps ARM as the drone has it (`can_be_set`; a channel without a
+       name where we send 1480-1520 has no switch: a question). The place named is always the drone's («у дрона внизу (988), у вас вгорі
+       (2012)»), never «up», «down» or «switch ARM on» by what a function means: a switch may be reversed (RCn_REVERSED), and the station does not
+       know. ArduPilot's ARM with OUR switch in the middle = the same as the drone's: `do_aux_function_armdisarm` does nothing on MIDDLE
+       (4.0.7, 4.6.3, Rover 4.5.7), reversed too. The drone in the middle and ours high = «Прийняти» no, «Забрати» a question: reversed, high stops the motors.
     2. «Disarmed» was the last word, under 60 s ago, and this radio's ARM (named, or what may be it, not as the drone's) could start the motors: NO
        for both, never a question.
     3. Something is not known (a channel never seen, a name not read, no channels, no arm state, ARM read low): «Прийняти» NO, the pilot flies on;
        «Забрати» ONE QUESTION (`arm_block.Ask`): each such channel, its function, the drone's place or «невідомо», ours, what ARM may do, the
        flight mode now. Names still coming: «зачекайте», 5 s at most. «Прийняти» passes where all that was read is equal and only the name of ARM is missing.
-    The second press counts for the same question, camera and kind, with every switch of both radios in the same place, 1-15 s after the first;
-    the window closed or «Ні» = asked anew (`_ask_key`, `forgetAsked`).
+    The second press counts for the same question, camera and kind, with every switch of both radios in the same place (or within 25 µs of it: a pot trembling on an edge), 1-15 s after the first;
+    the window closed or «Ні» = asked anew (`_ask_key`, `_same_ask`, `forgetAsked`).
     PLACES: three for an ArduPilot's named function (1200, 1800), its six for the mode channel, for a channel without a name and for Betaflight / INAV
     (their modes may begin anywhere); 25 µs over an edge is the same place. The throttle and the ground: 100 µs.
     «THE DRONE HAS» = `arm_block.stands`: the value read now, else the last real one (800–2200) of this start of this controller (`rcHeld`, MAVLink),
     else never seen. ArduPilot's RC_Channel::read_3pos_switch / read_6pos_switch refuse a value outside (800, 2200) (4.0: 900) and read_aux returns:
-    the switch keeps its place after the last pilot's overrides end (3 s; «Забрати» comes after 20 s). No channels for 3 s = nothing is known,
+    the switch keeps its place after the last pilot's overrides end (3 s; «Забрати» comes after 20 s). No channels for 3 s (Betaflight / INAV 8 s, `MSP_RC_HELD_S`: MSP_RC is asked once in 3.5 s and one answer may be lost) = nothing is known,
     also afterwards; the controller's clock against ours tells a restart inside a gap. `read_mode_switch` sets a mode only when the place CHANGES
     (4.0.7, 4.6.3): an equal place leaves a failsafe's RTL on. FLTMODEn are not read, so the question names the present mode and the place only.
 
@@ -242,13 +244,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     | any, ARM named | on | ARM read low, why was not seen (a failsafe's own value, joined later, a gap) | not known |
     | ArduPilot | on, ARM read low | «disarmed» → «armed» with ARM low all the time, no gap > 2.5 s (`rcSinceArmed`) | armed by the stick: ARM low, the rest as the drone's |
     | Betaflight / INAV with no sure ARM; list refused; PX4; ArduPilot, options still coming | on or not known | every AUX as the drone's, one of them up | «Прийняти» yes, «Забрати» question |
-    | the same | on or not known | an AUX apart | no, and which |
+    | the same | on or not known | an AUX apart, or never seen | «Прийняти» no; «Забрати» no while this radio can set it so, else a question |
     | the same | on or not known | every AUX low, or never seen | not known |
     | Betaflight / INAV, the list not here yet | on or not known | - | not known: it comes, or is refused, within seconds |
     | ArduPilot, a switch of the list | on or not known | never seen with a value | not known |
     | any | on or not known | «Забрати» while the agent is still active / holds («Тримати» > 10 s) | the throttle as the drone's too |
     | any | not known | - | as with the motors on, and «Забрати» is a question; the last word «off» ≤ 60 s ago and ARM up: no |
-    | any | on or not known | no channels for 3 s, or the data are another camera's drone | not known |
+    | any | on or not known | no channels for 3 s (MSP 8 s), or the data are another camera's drone | not known |
     | Betaflight / INAV | off | - | throttle below 1050 too (INAV `fixed_wing_auto_arm` + MOTORSTOP arms by it from `min_check` on, 1100 by default) |
     | ArduPilot, all read, no ARM switch | on, armed by the stick | - | the modes named in the list as the drone's, for «Прийняти» the throttle too |
 
@@ -260,7 +262,7 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     id 0, the same bytes as an unused slot; `msp_arm_named` takes one standing before a used slot for a link.
     OPEN: PX4 WITHOUT A RECEIVER ON THE GROUND CANNOT BE HANDED OVER (it shows neither switches nor channels; main took it blind);
     Betaflight / INAV with no sure ARM switch and 1500 read back on every AUX: a two-position switch cannot meet it, a dead end without the
-    pilot's radio; an ArduPilot function on a channel the new radio has no switch for (it sends 1500), or read back in the middle: refused, as on main; INAV with
+    pilot's radio; on the ground an ArduPilot function on a channel the new radio has no switch for (it sends 1500), or read back in the middle: refused, as on main; in the air a radio with no ARM switch at all against a Betaflight / INAV ARM that is on: refused, its first frame would stop the motors; PX4 in the air: every switch low = «Прийняти» no, «Забрати» always asks; a claim lost on the way needs another press; INAV with
     `min_check` under 1050 or REVERSIBLE_MOTORS (low = the middle) may still arm by the throttle; «Опустіть газ» before the station has learned the
     stick order of a TAER radio (a few full throttle strokes teach it), and always with a reversed throttle output, a dead end;
     an engine switch set by ICE_START_CHAN (older ArduPlane) or a plain pass-through output (SERVOn_FUNCTION)

@@ -4652,8 +4652,11 @@ class CameraAgent(QObject):
     def _ask_key(self, kind, why):
         """A press answers this question only: this drone, and every switch on both radios where it stands now."""
         drone = self._this_drone()
-        sides = self._channels_now(), drone.get("rcChannels"), drone.get("rcHeld")
-        return kind, self._device, str(why), *map(arm_block.places, sides)
+        return (kind, self._device, str(why)), (self._channels_now(), drone.get("rcChannels"), drone.get("rcHeld"))
+
+    @staticmethod
+    def _same_ask(before, now) -> bool:
+        return before[0] == now[0] and all(map(arm_block.unmoved, before[1], now[1]))
 
     def _ready_to_steer(self, kind=ACCEPT_KIND) -> str:
         """Why this station cannot take the drone now ("" = it can): its radio must give the channels already, and its
@@ -4672,7 +4675,9 @@ class CameraAgent(QObject):
         now = arm_block.armed_now(telemetry.get("armed"), said, came)
         partly = telemetry.get("fcSwitchesKnown") is False
         self._unnamed_at = (self._unnamed_at or clock) if partly else None
-        lost = now is not False and came is not None and clock - came > arm_block.RC_HELD_S
+        kept = telemetry.get("provider") == "MAVLink"  # there only an ArduPilot names its switches
+        held = arm_block.RC_HELD_S if kept else arm_block.MSP_RC_HELD_S
+        lost = now is not False and came is not None and clock - came > held
         learned = getattr(self._actions, "throttleChannel", None)
         throttle = learned() if callable(learned) else None
         throttle = arm_block.THROTTLE if throttle is None else throttle
@@ -4685,7 +4690,7 @@ class CameraAgent(QObject):
             throttle=throttle,
             drone_throttle=arm_block.drone_throttle(telemetry.get("provider"), throttle),
             whole=not partly,
-            kept=telemetry.get("provider") == "MAVLink",  # there only an ArduPilot names its switches
+            kept=kept,
             arm_named=telemetry.get("fcArmNamed"),
             since=telemetry.get("rcSinceArmed"),
             received=telemetry.get("rcReceived"),
@@ -4709,7 +4714,7 @@ class CameraAgent(QObject):
         else:
             self._arm_apart_at = None  # the next offer looks anew
         old = self._asked and (
-            self._asked[0] != self._ask_key(kind, hint) or time.monotonic() - self._asked[1] > ASKED_S
+            not self._same_ask(self._asked[0], self._ask_key(kind, hint)) or time.monotonic() - self._asked[1] > ASKED_S
         )
         if old:
             self._asked = None  # something changed, or it was long ago: asked anew
@@ -4747,7 +4752,7 @@ class CameraAgent(QObject):
         why, now = self._ready_to_steer(kind), time.monotonic()
         key = self._ask_key(kind, why)
         if isinstance(why, arm_block.Ask):
-            if self._asked is None or self._asked[0] != key or now - self._asked[1] > ASKED_S:
+            if self._asked is None or not self._same_ask(self._asked[0], key) or now - self._asked[1] > ASKED_S:
                 self._asked, self._match_hint = (key, now), why
                 return False
             if now - self._asked[1] < ASK_READ_S:
@@ -4810,7 +4815,7 @@ class CameraAgent(QObject):
         else:
             allowed = self._may_be_taken()
         why = self._ready_to_steer(claim["kind"]) if allowed else None
-        if why == "" or (why and self._ask_key(claim["kind"], why) == claim["agreed"]):
+        if why == "" or (why and self._same_ask(claim["agreed"], self._ask_key(claim["kind"], why))):
             self._claim_send()
 
     @Property(str, notify=changed)

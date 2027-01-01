@@ -447,6 +447,7 @@ NEAR_US = 25  # two radios' same place of a switch, a little over an edge betwee
 AUX_STEPS_US = (1200, 1801)
 MODE_STEPS_US = (1231, 1361, 1491, 1621, 1750)
 NO_SWITCH_US = (1480, 1520)  # a radio sends about 1500 on a channel it has no switch for
+SWITCH_ENDS_US = (988, 2012)  # where every real switch can be set; in the middle only some can
 
 
 class Ask(str):
@@ -454,6 +455,9 @@ class Ask(str):
 
 
 RC_HELD_S = 3.0  # no channels for longer: in the air nobody knows where the drone's switches stand now
+MSP_RC_HELD_S = (
+    8.0  # … a Betaflight / INAV is asked for them once in 3.5 s, and one answer may be lost (FIELD_STALE_SECONDS)
+)
 NAMED_AT_ONCE = 3  # switches named in one hint (the window is small)
 # «Disarmed» older than the channels by more than this is not the ground any more: the drone may have taken off since
 # (Betaflight / INAV are asked every 0.5 s, ArduPilot says it once a second).
@@ -465,6 +469,11 @@ def armed_now(armed, armed_at, channels_at):
     if armed is False and armed_at is not None and channels_at is not None and channels_at - armed_at > ARMED_BEHIND_S:
         return None
     return armed
+
+
+def _six(value) -> int:
+    """Which of the flight modes' six places (RC_Channel::read_6pos_switch), 0-5."""
+    return sum(value >= us for us in MODE_STEPS_US)
 
 
 def _same_place(a, b, item=None, kept=False) -> bool:
@@ -481,14 +490,17 @@ def _at(value, item=None) -> str:
     if value < REAL_US:
         return "невідомо"
     if (item or {}).get("six"):
-        return f"місце {1 + sum(value >= us for us in MODE_STEPS_US)} із 6"
+        return f"місце {1 + _six(value)} із 6"
     return ("внизу", "посередині", "вгорі")[sum(value >= us for us in AUX_STEPS_US)]
 
 
-def places(values) -> tuple:
-    """The place of every AUX channel: a person's answer holds only while none of them changed (camera_agent)."""
-    steps = sorted({REAL_US, *AUX_STEPS_US, *MODE_STEPS_US})
-    return tuple(sum(v >= us for us in steps) for v in list(values or [])[4:])
+def unmoved(before, now) -> bool:
+    """No AUX switch was moved in between: a person's answer holds only so long (camera_agent)."""
+    steps = {REAL_US, *AUX_STEPS_US, *MODE_STEPS_US}
+    a, b = list(before or [])[4:], list(now or [])[4:]
+    return len(a) == len(b) and all(
+        abs(x - y) <= NEAR_US or sum(x >= us for us in steps) == sum(y >= us for us in steps) for x, y in zip(a, b)
+    )
 
 
 def _switches_apart(mine, flying, targets, items=None) -> str:
@@ -621,6 +633,8 @@ def _listed(channels, mine, seen, items) -> str:
     rows: dict[tuple, list[int]] = {}
     for ch in sorted(channels):
         item = items.get(ch)
+        if seen[ch] and _at(seen[ch], item) == _at(mine[ch], item) and _six(seen[ch]) != _six(mine[ch]):
+            item = {**(item or {}), "six": True}  # «у дрона посередині, у вас посередині» would say nothing
         rows.setdefault((str((item or {}).get("name") or ""), _at(seen[ch], item), _at(mine[ch], item)), []).append(ch)
     return "; ".join(
         (f"«{name}» ({_numbers(chs)})" if name else f"{_numbers(chs)} (для чого — невідомо)")
@@ -630,9 +644,10 @@ def _listed(channels, mine, seen, items) -> str:
 
 
 def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle, whole, kept, arm_named, more) -> str:
-    """handover_why with the motors on or not known. 1. A switch the drone is seen to hold in another place: no, and the
-    place named is the drone's, so that the first frame changes nothing, whatever the switch does. 2. Something is not
-    known: «Прийняти» refuses (the pilot flies on), «Забрати» asks (Ask): a drone nobody may take is the worst."""
+    """handover_why with the motors on or not known. «Прийняти»: a switch the drone is seen to hold in another place, or
+    anything not known = no (the pilot flies on); the place named is always the drone's, whatever the switch does. «Забрати»
+    asks (Ask): a drone nobody may take is the worst. It refuses only for what may be ARM, and only while this radio's
+    switch can be set as the drone holds it."""
     seen = stands(flying, last if kept else None, len(mine))
     items = {int(s.get("channel", -1)): s for s in switches or [] if isinstance(s, dict)}
     main = {ch: r for ch, r in arm_switches(main_entries(switches)) if ch < len(mine)}
@@ -644,26 +659,37 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
     ]
     # Where ARM is, or may be while nobody named it (an ArduPilot's named function is not it, a Betaflight's may be linked).
     arms = list(main) or [ch for ch in watch if not arm_named and not (kept and ch in items)]
-    ranges = {ch: main.get(ch, [ARDU_ARM_US]) for ch in arms}
-    by_stick = kept and armed is True and _low_since_armed(more["since"], ranges.items())
+    maybe = set(main) | {ch for ch in watch if not arm_named and not (kept and ch in items)}
+    ranges = {ch: main.get(ch, [ARDU_ARM_US]) for ch in maybe | set(arms)}
+    by_stick = kept and armed is True and _low_since_armed(more["since"], [(ch, ranges[ch]) for ch in arms])
     # ARM reads low with the motors on and nobody saw why: a receiver's own low value, or a start by the stick.
-    unsure = set() if by_stick or any(_in(seen[ch], r) for ch, r in ranges.items()) else set(arms)
+    unsure = set() if by_stick or any(_in(seen[ch], ranges[ch]) for ch in arms) else set(arms)
     other = {ch for ch in watch if not _same_place(mine[ch], seen[ch], items.get(ch), kept)}  # or never seen: 0
+    if kept:  # the middle of an ArduPilot's ARM switch does nothing (do_aux_function_armdisarm), a reversed one's too
+        calm = range(AUX_STEPS_US[0], AUX_STEPS_US[1])
+        other -= {ch for ch in main if int(mine[ch]) in calm and not items[ch].get("six")}
     apart = [ch for ch in watch if ch in other and ch not in unsure and seen[ch]]
-    fixed = {ch for ch in apart if take and NO_SWITCH_US[0] <= mine[ch] <= NO_SWITCH_US[1]}
-    fixed = {ch for ch in fixed if not (items.get(ch) or {}).get("six") and (items.get(ch) or {}).get("kind") != "arm"}
-    if set(apart) - fixed:
-        names = [(ch, str((items.get(ch) or {}).get("name") or "AUX")) for ch in apart if ch not in fixed]
+
+    def can_be_set(ch):
+        """An end of the switch keeps ARM as the drone has it, and this radio's does not stand there yet."""
+        if ch not in main and NO_SWITCH_US[0] <= mine[ch] <= NO_SWITCH_US[1]:
+            return False  # no such switch on this radio
+        like = (lambda us: _in(us, main[ch])) if ch in main else _six
+        return any(like(end) == like(seen[ch]) and _six(end) != _six(mine[ch]) for end in SWITCH_ENDS_US)
+
+    refused = [ch for ch in apart if not take or (ch in maybe and can_be_set(ch))]
+    if refused:
+        names = [(ch, str((items.get(ch) or {}).get("name") or "AUX")) for ch in refused]
         return f"Поставте тумблери так, як їх тримає дрон: {_switches_apart(mine, seen, names, items)}."
     if more["grounded"]:
-        up = [ch for ch in arms if _in(mine[ch], ranges[ch])]
-        starts = [ch for ch in arms if (ch in up if ch in main else ch in other and (ch in up or whole or not kept))]
+        up = [ch for ch in maybe if _in(mine[ch], ranges[ch])]
+        starts = [ch for ch in maybe if (ch in up if ch in main else ch in other and (ch in up or whole or not kept))]
         if starts:
             return (
                 "Щойно мотори були вимкнені, а свіжих даних немає: ваш ARM може їх запустити. Зачекайте (до хвилини) "
                 f"або поставте тумблер, як у дрона: {_listed(starts, mine, seen, items)}."
             )
-    unknown = unsure | fixed | {ch for ch in watch if not seen[ch] and (take or not whole or ch in items)}
+    unknown = unsure | {ch for ch in watch if not seen[ch]}
     if (take and (armed is None or not (main or arm_named))) or not (whole or kept):
         unknown |= set(arms)
     say = [] if any(seen) else ["Немає даних польотника про канали дрона."]
@@ -674,20 +700,23 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
             than = "більше" if mine[throttle] > seen[drone_throttle] else "менше"
             then = "забирайте керування" if take else "«Прийняти»"
             return f"Газ на вашому пульті {than}, ніж у дрона: виставте його так само (±10 %), тоді {then}."
-    if not unknown and not say:
+    if not unknown and not apart and not say:
         return ""
     if not whole and more["reading"]:
         return "Станція ще читає з дрона, що вмикають ваші тумблери: зачекайте кілька секунд."
     if armed is None:
         say.append("Немає даних польотника: не видно, чи увімкнені мотори.")
+    if apart:
+        say.append(f"Тумблери стоять не так, як у дрона, а діятимуть ваші: {_listed(apart, mine, seen, items)}.")
     if unknown:
         say.append(f"Станція не знає всього про тумблери: {_listed(unknown, mine, seen, items)}.")
-    if unknown & set(arms):
+    asked = unknown | set(apart)
+    if asked & maybe:
         say.append(
             "Якщо дрон летить, а ваш ARM стоїть не там, мотори зупиняться і він упаде; якщо дрон стоїть, мотори запустяться."
         )
-    six = next((ch for ch in unknown if (items.get(ch) or {}).get("six")), None)
-    if more["mode"] and (six is not None or (unknown and not whole)):
+    six = next((ch for ch in asked if (items.get(ch) or {}).get("six")), None)
+    if more["mode"] and asked - set(main):
         say.append(
             f"Зараз режим {more['mode']}: дрон може перейти на режим вашого тумблера"
             + (f" ({_at(mine[six], items[six])})." if six is not None else ".")

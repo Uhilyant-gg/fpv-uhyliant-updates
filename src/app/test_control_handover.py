@@ -2422,6 +2422,82 @@ def test_a_question_is_answered_by_a_second_press(tmp_path):
     assert b.controlRole == "pilot" and b.enabled
 
 
+class AskedByMsp:
+    """A Betaflight / INAV behind the station's own round of questions: one every 250 ms, its channels once in 3.5 s."""
+
+    def __init__(self, world, b, monkeypatch, ranges, aux):
+        import msp_runtime as mr
+
+        begun, start = time.monotonic(), world.now
+        monkeypatch.setattr(ca.time, "monotonic", lambda: begun + world.now - start)
+        self.world, self.b, self.mr, self.lose = world, b, mr, 0
+        self.msp = mr.MspRuntime(clock=time.monotonic)
+        self.msp.start_polling()
+        self.answers = {
+            mr.MSP_FC_VARIANT: b"BTFL",
+            mr.MSP_STATUS: struct.pack("<HHHIB", 250, 0, 1, 1, 0),
+            mr.MSP_RC: struct.pack("<8H", 1500, 1500, 1500, 1000, *aux),
+            mr.MSP_MODE_RANGES: b"".join(bytes(r) for r in ranges).ljust(80, b"\0"),
+        }
+
+    def go(self, seconds):
+        from test_msp_runtime import response_v1
+
+        for _ in range(round(seconds * 4)):
+            self.world.now += 0.25
+            command = self.msp.next_question()
+            if command == self.mr.MSP_RC and self.lose:
+                self.lose -= 1
+            elif command in self.answers:
+                self.msp.feed(response_v1(command, self.answers[command]))
+            self.b._telemetry.telemetry = {**self.msp.telemetry, "provider": "MSP"}
+            self.b._ask_status()
+            self.b._read_answers()
+            yield
+
+
+ARM_ANGLE = [(0, 0, 32, 48), (1, 1, 32, 48)]
+
+
+@pytest.mark.parametrize("lost", [0, 1])
+@pytest.mark.parametrize("wait", [2, 5, 10])
+@pytest.mark.parametrize("phase", [0, 1, 2, 3])
+def test_the_second_press_outlives_a_round_of_msp_questions(tmp_path, monkeypatch, phase, wait, lost):
+    """Sixth review of PR 1085: the channels were «not known» after 3 s, the next ones come after 3.5."""
+    world, (_a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
+    drone = AskedByMsp(world, b, monkeypatch, ARM_ANGLE, [988, 2012, 1500, 1500])  # a failsafe: its ARM reads low
+    b._actions.channels = [1500, 1500, 1000, 1500, 2012, 1988, 1488, 1500]
+    world.cut[id(link_a)] = True
+    list(drone.go(25 + phase))
+    question = b.handoverHint
+    assert b.handoverAsk and "«ARM» (канал 5): у дрона внизу" in question
+    assert {b.handoverHint for _ in drone.go(15)} == {question}, "no flicker"
+    b.takeOver()
+    assert b.handoverAsked and b._claim is None
+    drone.lose = lost
+    for n, _ in enumerate(drone.go(wait)):
+        b._actions.channels[6] = 1488 + n % 2 * 5  # a radio trembles over the edge of a place (1491)
+        assert b.handoverAsked and b.handoverHint == question, n
+    b.takeOver()
+    assert b._claim is not None
+
+
+@pytest.mark.parametrize("lost", [0, 1])
+def test_a_round_of_msp_questions_never_changes_the_answer(tmp_path, monkeypatch, lost):
+    world, _a, (b, *_) = pilot_and_reader(tmp_path)
+    linked = [ARM_ANGLE[0], (0, 0, 0, 0), ARM_ANGLE[1]]
+    drone = AskedByMsp(world, b, monkeypatch, linked, [2012, 2012, 1500, 1500])
+    b._actions.channels = [1500, 1500, 1000, 1500, 2012, 2012, 1500, 1500]
+    list(drone.go(30))
+    for aux6, kinds in ((2012, {ca.ACCEPT_KIND: ""}), (988, {ca.ACCEPT_KIND: "(канал 6)", ca.TAKE_KIND: "(канал 6)"})):
+        b._actions.channels[5] = aux6
+        for kind, words in kinds.items():
+            drone.lose = lost
+            for _ in drone.go(20):
+                why = b._ready_to_steer(kind)
+                assert (words in why if words else why == "") and not isinstance(why, ca.arm_block.Ask), why
+
+
 def test_another_drones_disarmed_is_forgotten_by_both_readers():
     from types import SimpleNamespace as N
     from unittest.mock import patch
