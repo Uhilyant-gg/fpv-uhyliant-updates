@@ -352,11 +352,16 @@ def test_a_part_of_the_list_in_the_air_never_says_switch_arm_off():
     assert "увімкніть ARM" in ab.handover_why(flying, flying, named, True, whole=False), "named: as with a whole list"
 
 
-def test_a_channel_the_drone_was_never_given_does_not_refuse_for_ever():
-    """The last pilot's radio gave fewer channels: ArduPilot says 0 there, which no switch can be set to."""
+def test_a_channel_the_drone_was_never_given():
+    """The last pilot's radio gave fewer channels: ArduPilot says 0 there, which no switch can be set to. Until its name is
+    here it may be RTL, and the first frame would start it (second review of PR 1085): no, and when it may be taken. Once
+    the list is whole, or for a channel that is not read back at all, it does not refuse."""
     mine = [1500, 1500, 1500, 1500, 1300, 1500, 1500, 1900, 1000, 2000]
-    for flying in (mine[:8] + [0, 0], mine[:8]):
-        assert ab.handover_why(mine, flying, [ARDU_MODE], True, whole=False, kept=True) == ""
+    zeros = mine[:8] + [0, 0]
+    why = ab.handover_why(mine, zeros, [ARDU_MODE], True, whole=False, kept=True)
+    assert "зачекайте" in why and "після посадки" in why
+    assert ab.handover_why(mine, zeros, [ARDU_MODE], True, arm_named=True, kept=True) == ""
+    assert ab.handover_why(mine, mine[:8], [ARDU_MODE], True, whole=False, kept=True) == ""
 
 
 def test_a_hold_is_forgotten_with_the_controls():

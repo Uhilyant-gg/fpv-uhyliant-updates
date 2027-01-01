@@ -16,6 +16,7 @@ from armed_changes import ArmedChanges, SinceArmed  # noqa: E402
 from fc_switches import (  # noqa: E402
     ardupilot_rudder,
     ardupilot_switches,
+    ardupilot_arm_known,
     ardupilot_switches_known,
     is_switch_param,
 )
@@ -269,7 +270,7 @@ class MavlinkWorker(QThread):
         out["rcSinceArmed"] = self._since_armed.get(now)
         if self._data.get("autopilotType") == "ARDUPILOTMEGA":
             # Each channel says its own function: all read = every ARM switch is in the list, also when there is none.
-            out["fcArmNamed"] = out.get("fcSwitchesKnown") is True
+            out["fcArmNamed"] = ardupilot_arm_known(self._switch_params)
         out["connected"] = connected
         out["heartbeat"] = connected
         out["ages"] = ages

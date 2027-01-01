@@ -1880,7 +1880,7 @@ class CameraAgent(QObject):
         a moment, or they would come on with the ARM switch up. A controller that never says gets them after
         ARM_MAP_WAIT_S; one that says it has no such list, at once."""
         self._switch_map()
-        if self._map_whole() or telemetry.get("fcSwitchesKnown") is True:
+        if self._map_whole() or telemetry.get("fcSwitchesKnown") is True or telemetry.get("fcArmNamed") is True:
             return False
         if str((self._fc_link_now() or {}).get("protocol") or "").upper() not in SWITCH_MAP_PROTOCOLS:
             return False  # CRSF telemetry never names them: nothing to wait for

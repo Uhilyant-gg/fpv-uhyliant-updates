@@ -532,7 +532,7 @@ def _unnamed_arm(mine, flying, switches, whole, take) -> str:
     more = " Якщо ваш тумблер так не стає, передати цей дрон на землі не можна." if stuck else ""
     if whole:
         return f"Дрон не каже, який тумблер вмикає мотори (ARM). Поставте тумблери, як у дрона: {apart}.{more}"
-    again = "" if take else " Не встигли — хай пілот передасть дрон ще раз."
+    again = "" if take else " Не встигли — хай пілот передасть ще раз."
     return (
         f"Станція ще читає з дрона, який тумблер вмикає мотори (ARM): зачекайте.{again} "
         f"Або поставте тумблери, як у дрона: {apart}.{more}"
@@ -578,24 +578,28 @@ def _low_since_armed(since, targets) -> bool:
 
 def _unnamed_apart(mine, flying, switches, take, kept, since) -> str:
     """Motors on or not known, a part of the list only: an AUX not named yet may be the ARM switch (off = the motors stop
-    in the air) or a mode, so each must stand as the drone's ("" = they do). A channel without a value of the drone's
-    (beyond the read-back, or 0) was never given to it: nothing to compare. No ARM named and none of them read up: ARM
+    in the air) or a mode, so each must stand as the drone's ("" = they do). One the drone reads as 0 was never given to it:
+    whatever this radio sends there, low too, may start its function (RTL) or change the mode with the first frame, so wait
+    for its name, with a receiver or without. Beyond the read-back: nothing to compare. No ARM named and none of them read up: ARM
     reads low (a failsafe's own value, or a start by the stick), and unless that start was seen (``since``, None = motors not
     known on) that is the case of ARM_NOT_SEEN: wait for the names. An ArduPilot (``kept``) too old for RCn_OPTION never says
     them, so the answer tells what is left then, and one AUX read up is enough to compare. Betaflight / INAV give the whole
     list or a refusal (then ``whole``) within seconds: always wait. Never «switch ARM off» here."""
     named = {int(s.get("channel", -1)) for s in switches or [] if isinstance(s, dict)}
-    aux = [ch for ch in range(4, min(len(mine), len(flying))) if ch not in named and flying[ch] >= REAL_US]
-    again = "" if take else " Не встигли — хай пілот передасть дрон ще раз."
+    aux = [ch for ch in range(4, min(len(mine), len(flying))) if ch not in named]
+    again = "" if take else " Не встигли — хай пілот передасть ще раз."
     wait = f"Станція ще читає з дрона, що вмикають ваші тумблери: зачекайте.{again}"
+    if any(flying[ch] < REAL_US <= mine[ch] for ch in aux):
+        return f"{wait} Не зникає — візьмете дрон після посадки."
+    aux = [ch for ch in aux if flying[ch] >= REAL_US]
     if not arm_switches(switches) and (not kept or all(flying[ch] < ARDU_ARM_US[0] for ch in aux)):
         if not kept or not aux or not _low_since_armed(since, [(ch, [ARDU_ARM_US]) for ch in aux]):
-            return f"{wait} Якщо напис не зникає, дрон можна буде взяти після посадки."
+            return f"{wait} Не зникає — візьмете дрон після посадки."
     apart = _switches_apart(mine, flying, [(ch, "AUX") for ch in aux])
     if not apart:
         return ""
     raised = any(mine[ch] >= ARDU_ARM_US[0] > flying[ch] and mine[ch] - flying[ch] > MATCH_US for ch in aux)
-    keep = " А ввімкнений ARM лишіть увімкненим: тоді лише зачекайте." if raised else ""
+    keep = " Увімкнений ARM лишіть увімкненим." if raised else ""
     return f"{wait} Або поставте їх, як у дрона: {apart}.{keep}"
 
 
@@ -706,8 +710,8 @@ def handover_why(
         both = range(min(len(mine), len(flying)))
         if any(ch in both and flying[ch] < REAL_US and mine[ch] - flying[ch] > MATCH_US for ch, _ in modes):
             return (
-                f"Тумблери стоять не так, як у дрона: {apart}. Де в дрона 0, цей канал йому ніхто не давав: "
-                "взяти дрон можна буде після посадки."
+                f"Тумблери стоять не так, як у дрона: {apart}. 0 — цього каналу дрону ніхто не давав: "
+                "візьмете його після посадки."
             )
         return f"Тумблери стоять не так, як у дрона: {apart}. Перемикайте, доки цей напис не зникне."
     if not whole:

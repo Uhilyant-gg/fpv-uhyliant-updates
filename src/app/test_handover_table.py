@@ -11,7 +11,7 @@ import camera_agent as ca
 import pytest
 from armed_changes import SinceArmed
 from fc_switches import msp_arm_named
-from mavlink_runtime import MavlinkWorker
+from mavlink_runtime import MavlinkRuntime, MavlinkWorker
 from msp_runtime import MspRuntime
 from pymavlink.dialects.v20 import ardupilotmega as mav
 from PySide6.QtCore import QObject, Signal
@@ -166,7 +166,7 @@ NEITHER = "не бачила"
 WAIT = "що вмикають ваші тумблери: зачекайте"
 
 
-def mavlink(story, clock, options=16, arm=5, autopilot=3, more=None, receiver=True):
+def mavlink(story, clock, options=16, arm=5, autopilot=3, more=None, receiver=True, mode=b"FLTMODE_CH"):
     """``story``: (seconds after the one before, OFF / ON = a heartbeat, a list = the AUX channels, None = only time)."""
     worker, sender, reader = MavlinkWorker("udpin:127.0.0.1:0", 115200), mav.MAVLink(None, 1, 1), mav.MAVLink(None)
 
@@ -180,8 +180,8 @@ def mavlink(story, clock, options=16, arm=5, autopilot=3, more=None, receiver=Tr
     def names():
         for n in range(1, options + 1):
             feed(sender.param_value_encode(b"RC%d_OPTION" % n, float({arm: 153, **(more or {})}.get(n, 0)), 9, 1, 1))
-        if options == 16:
-            feed(sender.param_value_encode(b"FLTMODE_CH", 6.0, 9, 1, 1))
+        if options == 16 and mode:
+            feed(sender.param_value_encode(mode, 6.0, 9, 1, 1))
 
     named = False
     for wait, what in story:
@@ -304,6 +304,48 @@ def given(aux):
 )
 def test_a_channel_never_given_to_the_drone_still_counts(clock, aux, more, mine, expected, receiver, kind):
     check(answer(mavlink(given(aux), clock, receiver=receiver, **more), "MAVLink", mine, kind), expected)
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+@pytest.mark.parametrize("receiver", [True, False])
+@pytest.mark.parametrize(
+    "options, aux, mine, expected",
+    [
+        (7, [UP, UP, 0, 0], [UP, UP, LOW, UP], WAIT),  # RTL on channel 8, not read yet: the first frame would start it
+        (6, [UP, UP, 0, 0], [UP, UP, LOW, UP], WAIT),
+        (3, [UP, 0, 0, 0], [UP, UP, LOW, LOW], WAIT),
+        (0, [UP, 0, 0, 0], [UP, UP, LOW, UP], WAIT),
+        (7, [UP, UP, LOW, 0], [UP, UP, LOW, LOW], "після посадки"),  # low is a place too (a flight mode)
+        (7, [UP, UP, LOW, 0], [UP, UP, LOW, 0], ""),  # this radio gives none either: nothing changes
+        (7, [UP, UP, LOW, LOW], [UP, UP, LOW, LOW], ""),
+    ],
+)
+def test_a_channel_never_given_and_not_named_yet(clock, options, aux, mine, expected, receiver, kind):
+    """Second review of PR 1085: a 0 was skipped as «nothing to compare», and the function behind it ran at once."""
+    read = mavlink(given(aux), clock, options=options, receiver=receiver, more={8: 4})
+    check(answer(read, "MAVLink", mine, kind), expected)
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+@pytest.mark.parametrize("receiver", [True, False])
+def test_the_answer_about_the_mode_channel_was_lost(clock, receiver, kind):
+    """Every RCn_OPTION is here, the mode channel is not: any AUX without a name may be it."""
+    for aux, mine, expected in (
+        ([UP, 0, 0, 0], A_UP, WAIT),
+        (A_UP, [UP, LOW, LOW, LOW], "канал 6"),
+        (A_UP, A_UP, ""),
+    ):
+        read = mavlink(given(aux), clock, receiver=receiver, mode=None)
+        assert read["fcSwitchesKnown"] is False and read["fcArmNamed"] is True
+        # fc_link asks again for what did not come
+        assert MavlinkRuntime.switches_known.fget(N(_telemetry={**read, "fcFailsafe": "ok"})) is False
+        check(answer(read, "MAVLink", mine, kind), expected)
+        rover = mavlink(given(aux), clock, receiver=receiver, mode=b"MODE_CH")
+        assert MavlinkRuntime.switches_known.fget(N(_telemetry={**rover, "fcFailsafe": "ok"})) is True
+        check(answer(rover, "MAVLink", [UP, LOW, LOW, LOW], kind), "«режими польоту» (канал 6)")
+    ground = mavlink([(1, OFF), (0.2, A_LOW)], clock, receiver=receiver, mode=None)
+    check(answer(ground, "MAVLink", A_LOW, kind), "")  # a mode does nothing there, and ARM is named
+    check(answer(ground, "MAVLink", A_UP, kind), "вимкніть його")
 
 
 def test_a_mode_on_a_channel_this_radio_does_not_have(clock):

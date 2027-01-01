@@ -78,7 +78,7 @@ Item {
         id: offerPopup
         objectName: "offerPopup"
         maxWidth: 480
-        maxHeight: 260
+        maxHeight: Math.max(260, contentItem.implicitHeight + topPadding + bottomPadding)  // the hint is read whole
         readonly property string from: root.agent ? root.agent.offerFrom : ""
         onFromChanged: if (from !== "") open(); else close()
         onClosed: if (from !== "" && root.agent) root.agent.declineOffer()
@@ -120,7 +120,7 @@ Item {
         id: takePopup
         objectName: "takeOverPopup"
         maxWidth: 480
-        maxHeight: 250
+        maxHeight: Math.max(250, contentItem.implicitHeight + topPadding + bottomPadding)
         // The pilot steers again (or the drone is ours already): nothing to take, the question goes by itself.
         readonly property bool possible: root.role === "reader" && root.agent !== null && root.agent.canTakeOver === true
         onPossibleChanged: if (!possible) close()

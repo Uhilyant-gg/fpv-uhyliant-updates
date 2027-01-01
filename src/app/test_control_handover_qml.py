@@ -144,7 +144,14 @@ air = arm_block.handover_why(raised, **flying)
 assert "лишіть увімкненим" in air and "ще раз" in air
 unseen = arm_block.handover_why(raised, [1500] * 4 + [1000] * 12, None, None, whole=False)
 assert "після посадки" in unseen
-for longest in (air, unseen, arm_block.handover_why(radio, drone, None, False, whole=False)):
+# Channels the drone reads as 0: not named yet, and modes that are.
+nobody = [1500] * 4 + [2012] + [0] * 11
+zeros = arm_block.handover_why(raised, **{**flying, "flying": nobody})
+modes = [{"channel": 4, "name": "ARM", "kind": "arm", "armUs": [[1200, 2201]]}]
+modes += [{"channel": ch, "name": "функція 153", "kind": "mode"} for ch in range(5, 16)]
+given = arm_block.handover_why(raised, nobody, modes, True, kept=True)
+assert "після посадки" in zeros and "після посадки" in given and "ще 8" in given
+for longest in (air, unseen, zeros, given, arm_block.handover_why(radio, drone, None, False, whole=False)):
     agent.set(handoverHint=longest)
     pump(0.3)
     button, body = find("acceptOffer"), popup.property("contentItem")
@@ -178,7 +185,7 @@ starter = [{"channel": 5, "name": "функція 179", "kind": "mode", "ground"
 starter = arm_block.handover_why(radio, [1500] * 4 + [1900] * 12, starter, False, arm_named=True)
 assert "як у дрона" in starter
 for hint in (arm_block.handover_why(radio, drone, None, False, take=True, whole=False), linked, arm_block.ARM_NOT_SEEN, starter,
-             arm_block.handover_why(raised, take=True, **flying)):
+             arm_block.handover_why(raised, take=True, **flying), given):
     agent.set(handoverHint=hint)
     pump(0.3)
     button, body = find("confirmTakeOver"), find("takeOverPopup").property("contentItem")

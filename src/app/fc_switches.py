@@ -244,6 +244,7 @@ def msp_arm_named(payload: bytes, variant: str) -> bool:
     return not any(box == 0 and start >= end for box, _aux, start, end in slots[: used[-1]])
 
 
+MODE_CHANNELS = ("FLTMODE_CH", "MODE_CH")  # Copter, Plane; Rover (Parameters.cpp: mode_channel)
 ARDU_ARM_US = (1200, 2201)  # ArduPilot's switch is «low» below 1200 µs: the rest may arm
 
 
@@ -299,10 +300,10 @@ def msp_switches(ranges, variant: str) -> list[dict]:
 
 
 def ardupilot_switches(params: dict) -> list[dict] | None:
-    """ArduPilot: FLTMODE_CH and RCn_OPTION as seen. None while neither was seen."""
+    """ArduPilot: the mode channel (MODE_CHANNELS) and RCn_OPTION as seen. None while neither was seen."""
     found: dict[int, dict] = {}
     seen = False  # "ground": a function that may act with the motors off too (arm_block._ground_switch)
-    mode_ch = params.get("FLTMODE_CH")
+    mode_ch = next((params[name] for name in MODE_CHANNELS if name in params), None)
     if mode_ch is not None:
         seen = True
         ch = int(mode_ch)
@@ -324,15 +325,19 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
     return _finish(found) if seen else None
 
 
-def ardupilot_switches_known(params: dict) -> bool:
-    """Every RCn_OPTION was read: an ARM switch not among them does not exist. Before that the list is only a part (the
-    mode channel comes in one answer, the ARM switch in another)."""
+def ardupilot_arm_known(params: dict) -> bool:
+    """Every RCn_OPTION was read: an ARM switch not among them does not exist."""
     return all(f"RC{n}_OPTION" in params for n in range(1, 17))
+
+
+def ardupilot_switches_known(params: dict) -> bool:
+    """The list is whole: every RCn_OPTION and the mode channel too. Each comes in an answer of its own that may get lost."""
+    return ardupilot_arm_known(params) and any(name in params for name in MODE_CHANNELS)
 
 
 def is_switch_param(name: str) -> bool:
     """A PARAM_VALUE the switches are read from (ARMING_RUDDER too: the stick arms without any switch)."""
-    return name in ("FLTMODE_CH", "ARMING_RUDDER", "RCMAP_YAW") or (
+    return name in (*MODE_CHANNELS, "ARMING_RUDDER", "RCMAP_YAW") or (
         name.startswith("RC") and name.endswith(("_OPTION", "_REVERSED"))
     )
 
@@ -344,7 +349,8 @@ MAV_PARAM_NAMES = (
     + tuple(f"RC{n}_OPTION" for n in range(1, 17))
     + tuple(f"RC{n}_REVERSED" for n in range(1, 17))
     + fc_failsafe.PARAMS
-    + fc_failsafe.ACTION_PARAMS  # new ones only at the end: an older agent refuses an index it does not have
+    + fc_failsafe.ACTION_PARAMS
+    + MODE_CHANNELS[1:]  # new ones only at the end: an older agent refuses an index it does not have
 )
 
 
