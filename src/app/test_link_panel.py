@@ -406,3 +406,51 @@ def test_the_networks_delay_turns_yellow_where_the_whole_delay_did():
             total, base = now_ms + 50, normal + 50
             was = total > 150 or total > base + max(40, base * 0.5)
             assert got == ("warn" if was else "ok"), (normal, now_ms)
+
+
+def _red_seconds_after(run, limit=3.0, **back):
+    """How long the red stays once the samples say the controls are back."""
+    stayed = 0.0
+    while run.feed(TICK_S, **back)["controlsRed"] and stayed < limit:
+        stayed += TICK_S
+    return stayed
+
+
+def test_the_red_of_the_commands_goes_once_the_camera_confirms_them_again():
+    """Bench 2.1.54 (testing note, fault 9): the red line outlived the return of the controls by 1-2 s."""
+    for lost in (dict(agentState="failsafe"), dict(silentS=4.0), dict(lostWhy="пульт не відповідає", agentState="hold")):
+        run = Run()
+        run.feed(15)
+        run.feed(5, **lost)
+        stayed = _red_seconds_after(run)
+        # «active» in fresh answers over a whole answer's pace (2×/s): two of them, not one.
+        assert 0.4 <= stayed <= 0.61, (lost, stayed)
+        assert run.state["message"] == {} and run.state["line"] == "ok"
+
+
+def test_the_red_of_the_commands_stays_as_long_as_before_without_that_confirmation():
+    def stayed(lost, **back):
+        run = Run()
+        run.feed(15)
+        run.feed(5, **lost)
+        return _red_seconds_after(run, **back)
+
+    assert stayed(dict(silentS=4.0), silentS=0.3) >= 0.99  # the answers still come late
+    assert stayed(dict(agentState="failsafe"), agentState="idle") >= 0.99  # the camera does not say «active»
+    # The flight controller did not take the channels: «active» of the camera says nothing of that.
+    assert stayed(dict(lostWhy="польотник не бере команди")) >= 0.99
+    # One fresh «active» between two bad looks does not end it, and the red is the same one: one sound.
+    run = Run()
+    run.feed(15)
+    run.feed(5, agentState="failsafe")
+    for _ in range(5):
+        assert run.feed(0.4)["controlsRed"]
+        assert run.feed(0.4, agentState="hold")["controlsRed"]
+    assert run.sounds == ["red"]
+
+
+def test_a_short_break_of_the_commands_is_still_shown_for_two_seconds():
+    run = Run()
+    run.feed(15)
+    run.feed(0.4, agentState="hold")
+    assert _red_seconds_after(run) >= 1.4

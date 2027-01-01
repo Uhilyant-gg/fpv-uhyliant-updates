@@ -42,6 +42,10 @@ BASE_S = 10.0  # the link's own normal = the median of its first seconds
 ENTER_S = 3.0  # the worse state must hold this long (80 % of the samples)
 LEAVE_S = 3.0  # and be gone this long
 RED_LEAVE_S = 1.0
+# The red of the commands goes sooner when the camera itself confirms them again: its fresh answers say «active» for
+# longer than their own pace (2×/s), so at least two of them did (bench 2.1.54: the red outlived the return by 1-2 s).
+CONFIRM_S = 0.6
+CONFIRM_LATE_S = 0.1  # an answer later than its pace by more is not «fresh»
 HOLD_S = 2.0  # a colour is shown at least this long
 EASE = 0.85  # while yellow the thresholds are a little lower: no flicker on the edge
 # The video's delay here is the network's alone, one way (link_advice.delay_split «channel»; owner 2026-12-24). The
@@ -99,7 +103,7 @@ class _Channel:
         self.red_seconds = 0
         self.unknown = False  # the camera does not answer: whether the commands arrive cannot be known
         self.cause = "link"  # of the red: «radio», «fc», «camera» or «link» (PLACE); kept until the red is gone
-        self._clear_from = None
+        self._clear_from = self._confirmed_from = None
         self.new_normal()
 
     def new_normal(self):
@@ -111,7 +115,7 @@ class _Channel:
 
     def off(self, now):
         """Not this station's any more (or not yet): nothing is held, nothing learnt."""
-        self.red_start = self._clear_from = None
+        self.red_start = self._clear_from = self._confirmed_from = None
         self.level, self.since = "off", now
         self.new_normal()
 
@@ -154,19 +158,25 @@ class _Channel:
             self.red_end = now
         self.level, self.since = wanted, now
 
-    def red(self, now, lost) -> bool:
-        """Is it red now; keeps the red a moment after the cause is gone."""
+    def red(self, now, lost, confirmed=False) -> bool:
+        """Is it red now; keeps the red a moment after the cause is gone, a shorter one while ``confirmed`` says the
+        return itself."""
         if lost:
             if self.red_start is None:
                 self.red_start = now
-            self._clear_from = None
+            self._clear_from = self._confirmed_from = None
             return True
         if self.red_start is None:
             return False
         if self._clear_from is None:
             self._clear_from = now
-        if now - self._clear_from >= RED_LEAVE_S and now - self.since >= HOLD_S:
-            self.red_start = self._clear_from = None
+        if not confirmed:
+            self._confirmed_from = None
+        elif self._confirmed_from is None:
+            self._confirmed_from = now
+        sure = self._confirmed_from is not None and now - self._confirmed_from >= CONFIRM_S - TICK_S / 2
+        if (sure or now - self._clear_from >= RED_LEAVE_S) and now - self.since >= HOLD_S:
+            self.red_start = self._clear_from = self._confirmed_from = None
             return False
         return True
 
@@ -285,7 +295,9 @@ class LinkPanel:
                 why = TEXT_COMMANDS_LOST
             yellow = ch.judge_yellow(now, why)
             ch.learn(now, {"ms": ms})
-        if ch.red(now, lost):
+        # Not for the flight controller's own refusal: «active» says only that the camera has the commands.
+        confirmed = not late and state == "active" and silent <= CONFIRM_LATE_S and ch.cause != "fc"
+        if ch.red(now, lost, confirmed):
             if lost:
                 # Only the way back may be cut, the commands still arriving (bench 2.1.53, F10).
                 ch.unknown = silent >= SILENT_RED_S and not s.get("lostWhy")
