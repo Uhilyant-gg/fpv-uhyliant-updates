@@ -859,3 +859,44 @@ def test_the_second_stream_counts_its_own_losses_and_unevenness(tmp_path):
     rt._see(rtp(40001, 900, b"\0" * 100), 0.0)
     rt._look()
     assert rt.lossPct == 0.0
+
+
+def _in_step(pictures, times, since=0, worst=0.05):
+    """Each picture stands where the camera took it (its clock: 5 s at the file's start)."""
+    for (_, own), seconds in list(zip(pictures, times))[since:]:
+        assert abs(seconds - (own - 5)) < worst, (own - 5, seconds)
+
+
+@pytest.mark.parametrize("stop_s", (4.2, 7.7, 30.0))
+@pytest.mark.parametrize("quicker", (12, 3), ids=("in a flash", "three times as fast"))
+@pytest.mark.parametrize("before", (9.96, 10.0, 14.0))
+def test_pictures_the_link_held_stand_where_they_were_taken(tmp_path, stop_s, quicker, before):
+    """Virtual camera, 2026-12-28: after 7.7 s about 175 pictures were squeezed into 0.6 s of the file."""
+    pictures, now = [], 0.0
+    for n in range(round((before + stop_s * 2 + 30) * 25)):
+        taken = n / 25
+        stands = before < taken <= before + stop_s
+        now = max(taken, before + stop_s if stands else 0.0, now + 1 / 25 / quicker if now > taken else 0.0)
+        pictures.append((100 + now, 5 + taken))
+    _in_step(pictures, _file_times(tmp_path, pictures, zero=lambda: 100.0))
+
+
+def test_held_pictures_with_a_part_lost_and_a_second_stop_stay_in_step(tmp_path):
+    pictures = [(100 + n / 25, 5 + n / 25) for n in range(250)]
+    pictures += [(122 + (n - 400) / 300, 5 + n / 25) for n in range(400, 450)]  # the oldest 6 s are lost
+    pictures += [(125 + (n - 450) / 300, 5 + n / 25) for n in range(450, 625)]  # it stood again for 3 s
+    pictures += [(100 + n / 25, 5 + n / 25) for n in range(640, 1400)]
+    _in_step(pictures, _file_times(tmp_path, pictures, zero=lambda: 100.0))
+
+
+def test_a_restart_whose_clock_lands_ahead_is_not_taken_for_held_pictures(tmp_path):
+    """Away for 40 s, and its new clock is 5 s past the old one: late by 35 s, but it comes no faster than it is taken."""
+    before = [(100 + n / 25, 5 + n / 25) for n in range(250)]
+    after = [(150 + n / 25 + n % 3 * 0.02, 20 + n / 25) for n in range(500)]
+    times = _file_times(tmp_path, before + after, zero=lambda: 100.0)
+    assert all(abs(t - (at - 100)) < 0.07 for (at, _), t in zip(before + after, times))
+
+
+def test_a_record_stopped_right_after_a_long_stop_of_the_link_keeps_its_last_pictures(tmp_path):
+    pictures = [(100 + n / 25, 5 + n / 25) for n in range(250)] + [(118 + n / 999, 15 + n / 25) for n in range(5)]
+    assert len(_file_times(tmp_path, pictures, zero=lambda: 100.0)) == 255
