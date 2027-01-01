@@ -16,6 +16,13 @@ KEPT = []  # the runtimes of the test that runs now
 def settle():
     """The journal is read in a thread that holds its runtime. Let go of earlier, the runtime (a Qt object) would be
     destroyed from that thread while the next test runs its events. The station keeps its one runtime until it ends."""
+    until = time.monotonic() + 10
+    while (
+        any(lane.running for rt in KEPT if hasattr(rt, "_asks") for lane in rt._asks._lanes.values())
+        and time.monotonic() < until
+    ):
+        APP.processEvents()  # a deletion ends, and the list is read again, in the test that asked for it
+        time.sleep(0.01)
     for thread in threading.enumerate():
         if thread.name in ("flights-list", "flight-after"):
             thread.join(10)
@@ -213,6 +220,7 @@ def test_the_journal_lists_flights_newest_first_grouped_by_day(tmp_path):
     assert not rt.deleteFlight(str(root / "not a flight"))
     assert rt.deleteFlight(flights[2]["path"])
     assert len(rt.flights) == 2 and (root / "not a flight").exists()
+    assert wait_for(lambda: not Path(flights[2]["path"]).exists()), "its files go in a thread"
     rt.openFlight(rt.flights[0]["path"])
     assert opened == [rt.flights[0]["path"]]
 

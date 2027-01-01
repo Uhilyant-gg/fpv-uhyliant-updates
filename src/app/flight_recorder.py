@@ -32,8 +32,10 @@ import gzip
 import io
 import json
 import math
+import os
 import queue
 import shutil
+import stat
 import threading
 import time
 import zlib
@@ -522,15 +524,41 @@ def load(path) -> tuple[dict, list[dict], list[dict]]:
 
 
 # --- rotation ---------------------------------------------------------------------------------------------------------
+LINKS = (
+    0xA0000003,
+    0xA000000C,
+)  # reparse tags: a junction (mount point), a symbolic link; OneDrive's folders have others
+
+
+def _leads_elsewhere(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) in LINKS
+
+
+def is_link(path: Path) -> bool:
+    """A junction or a symbolic link: what is behind it is not the station's to delete."""
+    try:
+        return _leads_elsewhere(os.lstat(path))
+    except OSError:
+        return False
+
+
 def _detail_paths(folder: Path) -> list[Path]:
-    return [p for p in (folder / FILE, folder / CHART, folder / CAMERA_LOGS) if p.exists()]
+    import camera_logs  # it imports this module
+
+    if is_link(folder):
+        return []
+    paths = [p for p in (folder / FILE, folder / CHART) if p.exists() and not is_link(p)]
+    logs = folder / CAMERA_LOGS
+    return paths + [logs] if logs.is_dir() and camera_logs.own(logs) else paths
 
 
 def _size(path: Path) -> int:
+    """With everything in it; no link is followed."""
     try:
-        if path.is_dir():
-            return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
-        return path.stat().st_size
+        info = os.lstat(path)
+        if _leads_elsewhere(info):
+            return 0
+        return sum(_size(child) for child in path.iterdir()) if stat.S_ISDIR(info.st_mode) else info.st_size
     except OSError:
         return 0
 

@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import time
 from datetime import date
@@ -12,7 +13,7 @@ import flight_keep as fk
 import flight_recorder as fr
 import link_recorder
 from test_flight_log import APP as fl_app
-from test_flight_log import _settled, fly, make, wait_for  # noqa: F401 - the fixture ends the flights' threads
+from test_flight_log import _settled, fly, make, settle, wait_for  # noqa: F401 - the fixture ends the flights' threads
 
 OLD = time.time() - 7 * 86400
 TODAY = date(2026, 11, 28)
@@ -338,3 +339,368 @@ def test_an_infinite_value_does_not_end_the_record(tmp_path):
     assert "error" not in recorder.close()
     _, rows, events = fr.load(tmp_path / fr.FILE)
     assert [row.get("alt") for row in rows] == [None, 5.0] and rows[-1]["fps"] == 31.0 and len(events) == 1
+
+
+# --- third review of PR 1074 ------------------------------------------------------------------------------------------
+def entries(folder):
+    return sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*"))
+
+
+def link(at, to, kind="junction"):
+    """A folder that is only a pointer to another one."""
+    if kind == "junction":
+        if sys.platform != "win32":
+            pytest.skip("junctions are of Windows")
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(at), str(to)], check=True, stdout=subprocess.DEVNULL)
+        return
+    try:
+        os.symlink(to, at, target_is_directory=to.is_dir())
+    except OSError:
+        pytest.skip("this account may not make symbolic links")
+
+
+LINKS = pytest.mark.parametrize("kind", ("junction", "symlink"))
+
+
+@pytest.mark.parametrize("when", ("at the looks at ARM", "between two removals"))
+def test_two_stations_that_trim_together_delete_no_flight_with_arm(tmp_path, monkeypatch, when):
+    for day in range(1, 17):
+        flight(tmp_path, day, armed=day <= 10)
+    real_look, real_remove, other = fk.was_armed, fk._remove, []
+
+    def other_station():
+        if not other:
+            other.append(1)
+            for day in range(11, 17):
+                assert real_remove(tmp_path / f"2026-01-{day:02d}_10-00-00 Квадрик")
+
+    def look(folder):
+        if when == "at the looks at ARM":
+            other_station()
+        return real_look(folder)
+
+    monkeypatch.setattr(fk, "was_armed", look)
+    if when == "between two removals":
+        monkeypatch.setattr(fk, "_remove", lambda folder: other_station() or real_remove(folder))
+    stay = fk.tidy(tmp_path, cap=10_100)
+    assert days(tmp_path) == list(range(1, 11)) and len(stay) == 10
+    order = json.loads((tmp_path / fk.ORDER_FILE).read_text("utf-8"))["flights"]
+    assert len(order) == 10, "those that are gone are not in the order"
+
+
+def test_a_flight_that_is_gone_is_not_one_with_arm(tmp_path):
+    folder = flight(tmp_path, 1)
+    folder.rename(tmp_path / "away")
+    assert not fk.was_armed(folder)
+
+
+@LINKS
+def test_a_flight_that_is_a_link_is_left_alone_with_all_behind_it(tmp_path, kind):
+    root, outside = tmp_path / "box", tmp_path / "other disk"
+    far = flight(outside, 1)
+    (far / fr.FILE).write_bytes(b"x")
+    os.utime(far / fr.FILE, (OLD, OLD))
+    for day in (2, 3, 4):
+        (flight(root, day, armed=True) / fr.FILE).write_bytes(b"x")
+        os.utime(root / f"2026-01-{day:02d}_10-00-00 Квадрик" / fr.FILE, (OLD, OLD))
+    link(root / far.name, far, kind)
+    (outside / "left").mkdir()
+    (outside / "left" / "film.mp4").write_bytes(b"x")
+    link(root / (fk.GOING + far.name), outside / "left", kind)
+    before = entries(outside)
+    for _ in range(2):
+        fr.prune_detail(fk.tidy(root, cap=2100), keep=1)
+    fr.prune_detail([root / far.name], keep=0)
+    assert entries(outside) == before and (root / far.name / fk.HEADER).exists()
+    assert days(root) == [1, 3, 4], "it is in the journal, and not in the 2 GB"
+
+
+@LINKS
+def test_nothing_is_followed_inside_a_flights_folder(tmp_path, kind):
+    root, films = tmp_path / "box", tmp_path / "films"
+    films.mkdir()
+    (films / "logread.txt").write_bytes(bytes(90_000))
+    linked = flight(root, 1)
+    link(linked / fr.CAMERA_LOGS, films, kind)
+    flight(root, 2)
+    assert fk.size(linked) < 2000, "what lies behind it is not of this folder"
+    fr.prune_detail([linked], keep=0)
+    fk.tidy(root, cap=1100)
+    assert linked.exists() and (linked / fr.CAMERA_LOGS).exists() and entries(films) == ["logread.txt"]
+
+
+@pytest.mark.parametrize(
+    "name", ("preflight.json", "my summary.json.mp4", "Графік.html.mp4", "summary.json.copy", "camera-logs/my film.mp4")
+)
+def test_a_file_named_like_the_stations_own_is_still_somebodys(tmp_path, name):
+    folder = flight(tmp_path, 1)
+    (folder / name).parent.mkdir(exist_ok=True)
+    (folder / name).write_bytes(b"film")
+    for path in folder.rglob("*"):
+        os.utime(path, (OLD, OLD))
+    flight(tmp_path, 2)
+    fr.prune_detail([folder], keep=0)
+    fk.tidy(tmp_path, cap=1100)
+    assert (folder / name).exists()
+
+
+def test_the_cameras_logs_and_a_file_being_put_in_place_are_the_stations_own(tmp_path):
+    import camera_logs
+
+    folder = flight(tmp_path, 1)
+    (folder / "summary.json.tmp").write_text("{")
+    (folder / fr.CAMERA_LOGS).mkdir()
+    for name in ("README.txt", *(name for name, _ in camera_logs.COMMANDS)):
+        (folder / fr.CAMERA_LOGS / name).write_text("x")
+    for path in folder.rglob("*"):
+        os.utime(path, (OLD, OLD))
+    fk.tidy(tmp_path, cap=1)
+    assert not folder.exists()
+
+
+@pytest.mark.parametrize("hours", (-3, 3))
+def test_a_clock_that_jumps_after_the_flight_does_not_make_it_old(tmp_path, monkeypatch, hours):
+    """The PC set its clock by the internet just after the flight: its files looked hours old (or not written yet)."""
+    rt, clock, _ = make(tmp_path, [{"fps": 30, "armed": False}])
+    fly(rt, clock, 30)
+    settle()
+    mine, other = fk.flights(tmp_path / "box")[0], flight(tmp_path / "box", 1)
+    for path in mine.iterdir():
+        os.utime(path, (time.time() + hours * 3600,) * 2)
+    fk.tidy(tmp_path / "box", cap=1)
+    assert mine.exists() and not other.exists()
+    later = time.monotonic() + fk.WRITTEN_S + 1
+    monkeypatch.setattr(fk.time, "monotonic", lambda: later)
+    fk.tidy(tmp_path / "box", cap=1)
+    assert not mine.exists(), "an hour later it is like any other"
+
+
+def test_a_trimming_that_hangs_gathers_no_threads(tmp_path, monkeypatch):
+    import threading
+
+    disk, real, inside = threading.Event(), fk._in_order, []
+
+    def hangs(*args):
+        inside.append(1)
+        assert disk.wait(30)
+        return real(*args)
+
+    monkeypatch.setattr(fk, "_in_order", hangs)
+    rt, clock, _ = make(tmp_path, [{"fps": 30, "armed": False}])
+    try:
+        for _ in range(4):
+            fly(rt, clock, 30)
+        assert wait_for(lambda: inside)
+
+        def waiting():
+            return sum(thread.name == "flight-after" for thread in threading.enumerate())
+
+        assert wait_for(lambda: waiting() == 1), f"{waiting()} threads wait for the disk"
+        assert fk.tidy(tmp_path / "box") == [] and len(inside) == 1, "one at a time, the next is skipped"
+    finally:
+        disk.set()
+
+
+def test_a_journal_that_cannot_be_read_gathers_no_threads(tmp_path, monkeypatch):
+    import threading
+
+    import flight_log
+
+    disk, real = threading.Event(), flight_log.list_flights
+    monkeypatch.setattr(flight_log, "list_flights", lambda *a: disk.wait(30) and real(*a))
+    rt, _, _ = make(tmp_path, [{}])
+    flight(tmp_path / "box", 1)
+    try:
+        for _ in range(5):
+            rt.reload()
+        assert sum(thread.name == "flights-list" for thread in threading.enumerate()) == 1
+        other = tmp_path / "other"
+        flight(other, 2), flight(other, 3)
+        rt._folder = str(other)
+        rt.reload()
+        assert sum(thread.name == "flights-list" for thread in threading.enumerate()) == 2, "another folder is read"
+    finally:
+        disk.set()
+    settle()
+    fl_app.processEvents()
+    assert len(rt.flights) == 2, "the folder chosen last is the one shown"
+
+
+def test_the_late_chart_does_not_wait_for_a_trimming_that_hangs(tmp_path, monkeypatch):
+    import threading
+
+    import flight_chart
+
+    disk, real = threading.Event(), fk._in_order
+    monkeypatch.setattr(fk, "_in_order", lambda *a: disk.wait(30) and real(*a))
+    monkeypatch.setattr(flight_chart, "write", lambda folder: (folder / fr.CHART).write_text("x"))
+    writer = threading.Thread(target=lambda: None)
+    writer.start()
+    monkeypatch.setattr(fr, "_late", writer)
+    rt, _, opened = make(tmp_path, [{}])
+    folder = flight(tmp_path / "box", 1)
+    rt._summary = {"folder": str(folder)}
+    rt._after(folder, {}, {"late": True, "error": "x"})
+    rt.openLastChart()
+
+    def shown():
+        fl_app.processEvents()
+        return opened == [str(folder / fr.CHART)]
+
+    try:
+        assert wait_for(shown, 5)
+    finally:
+        disk.set()
+
+
+def delete(rt, folder):
+    began = time.monotonic()
+    taken = rt.deleteFlight(str(folder))
+    return taken, time.monotonic() - began
+
+
+def events_until(ready):
+    def look():
+        fl_app.processEvents()
+        return ready()
+
+    return wait_for(look)
+
+
+def test_deleting_a_flight_asks_no_disk_on_the_screens_thread(tmp_path, monkeypatch):
+    import threading
+
+    import flight_log
+
+    root, disk, real = tmp_path / "box", threading.Event(), flight_log.shutil.rmtree
+    for day in range(1, 5):
+        flight(root, day)
+    rt, _, _ = make(tmp_path, [{}])
+    rt.refresh()
+    screen, asked, resolve = threading.current_thread(), [], type(root).resolve
+
+    def resolved(path, *args, **kwargs):
+        if threading.current_thread() is screen:
+            asked.append(path)
+        return resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(type(root), "resolve", resolved)
+    monkeypatch.setattr(flight_log.shutil, "rmtree", lambda *a, **k: disk.wait(30) and real(*a, **k))
+    gone = root / "2026-01-02_10-00-00 Квадрик"
+    try:
+        taken, took = delete(rt, gone)
+        assert taken and took < 1 and asked == []
+        rt.refresh()  # read before the deletion ended
+        assert len(rt.flights) == 3, "it does not come back into the list meanwhile"
+    finally:
+        disk.set()
+    assert events_until(lambda: not gone.exists()) and len(rt.flights) == 3 and rt.error == ""
+
+
+def test_a_flight_that_could_not_be_deleted_is_in_the_list_again(tmp_path, monkeypatch):
+    import flight_log
+
+    root = tmp_path / "box"
+    folder = flight(root, 1)
+    rt, _, _ = make(tmp_path, [{}])
+    rt.refresh()
+    monkeypatch.setattr(flight_log.shutil, "rmtree", lambda *a, **k: None)
+    assert rt.deleteFlight(str(folder))
+    assert events_until(lambda: rt.error) and "не видалено" in rt.error and len(rt.flights) == 1
+
+
+def test_a_deletion_the_disk_did_not_answer_is_not_carried_out_later(tmp_path, monkeypatch):
+    import threading
+
+    import folder_asks
+
+    root, disk = tmp_path / "box", threading.Event()
+    folder = flight(root, 1)
+    rt, _, _ = make(tmp_path, [{}])
+    rt.refresh()
+    monkeypatch.setattr(folder_asks, "ASK_S", 0.2)
+    rt._asks.ask(rt.folder, lambda: disk.wait(30), lambda _: None, slow=True)
+    try:
+        assert rt.deleteFlight(str(folder))
+        assert events_until(lambda: rt.error) and "не відповідає" in rt.error and len(rt.flights) == 1
+    finally:
+        disk.set()
+    assert events_until(lambda: not rt._asks._lanes[(folder_asks.folder_key(rt.folder), True)].running)
+    assert folder.exists()
+
+
+@LINKS
+def test_a_linked_flight_is_not_deleted_by_the_button_either(tmp_path, kind):
+    root, far = tmp_path / "box", flight(tmp_path / "other disk", 1)
+    root.mkdir()
+    link(root / far.name, far, kind)
+    rt, _, _ = make(tmp_path, [{}])
+    rt.refresh()
+    before = entries(far)
+    rt.deleteFlight(str(root / far.name))
+    assert events_until(lambda: rt.error) and entries(far) == before and (root / far.name).exists()
+
+
+def test_the_flight_that_runs_is_not_deleted_and_neither_is_anything_else(tmp_path):
+    rt, _, _ = make(tmp_path, [{}])
+    rt.setActive(True)
+    assert not rt.deleteFlight(str(rt._running)) and rt._running.exists()
+    assert not rt.deleteFlight(str(flight(tmp_path, 1))), "not of this black box"
+    rt.setActive(False)
+
+
+@pytest.mark.parametrize(
+    "end, armed",
+    (
+        ({"fps": 0, "lost": True}, True),
+        ({"fps": 30, "lost": False, "fcOk": False}, True),
+        ({"fps": 30, "lost": False, "fcOk": True}, False),
+    ),
+)
+def test_a_record_that_ends_in_silence_of_a_lost_link_does_not_say_the_motors_stayed_off(tmp_path, end, armed):
+    folder = flight(tmp_path, 1)
+    off, silent = json.dumps({"armed": False, "lost": False}) + "\n", json.dumps(end) + "\n"
+    (folder / "seconds.jsonl").write_text(off * 60 + silent * 3)
+    assert fk.was_armed(folder) is armed
+    (folder / "seconds.jsonl").write_text(off * 60 + silent * 3 + off)
+    assert fk.was_armed(folder) is False, "it came back and said «off»"
+
+
+def test_what_is_left_of_a_deletion_counts_and_is_tried_again(tmp_path, monkeypatch):
+    left = flight(tmp_path, 9, size=1000)
+    (left / "film.mp4").write_bytes(bytes(1000))
+    left = left.rename(tmp_path / (fk.GOING + left.name))
+    for day in (1, 2, 3):
+        flight(tmp_path, day, armed=True)
+    real = fk.shutil.rmtree
+    monkeypatch.setattr(fk.shutil, "rmtree", lambda path, **k: None if path == left else real(path, **k))
+    fk.tidy(tmp_path, cap=4200)
+    assert days(tmp_path) == [2, 3] and left.exists(), "2000 of the leftover and two flights"
+    monkeypatch.setattr(fk.shutil, "rmtree", real)
+    fk.tidy(tmp_path, cap=4200)
+    assert days(tmp_path) == [2, 3] and not left.exists()
+
+
+@pytest.mark.parametrize("bad", ("nested", "bytes", "folder", "numbers"))
+def test_no_damage_of_the_order_file_stops_the_trimming(tmp_path, bad):
+    for day in (1, 2, 3):
+        flight(tmp_path, day)
+    order = tmp_path / fk.ORDER_FILE
+    if bad == "folder":
+        order.mkdir()
+    else:
+        broken = {"nested": b"[" * 200_000, "bytes": b"\xff\xfe\x00", "numbers": b'{"flights": [[[], 1], [{}, null]]}'}
+        order.write_bytes(broken[bad])
+    fk.tidy(tmp_path, cap=2100)
+    assert days(tmp_path) == [2, 3]
+
+
+def test_a_deleted_flight_hides_no_copy_of_it_in_another_folder(tmp_path):
+    folder, copy = flight(tmp_path / "box", 1), flight(tmp_path / "other", 1)
+    rt, _, _ = make(tmp_path, [{}])
+    rt.refresh()
+    assert rt.deleteFlight(str(folder)) and events_until(lambda: not folder.exists())
+    settle()
+    rt._folder = str(tmp_path / "other")
+    rt.refresh()
+    assert [flight["path"] for flight in rt.flights] == [str(copy)]

@@ -18,6 +18,7 @@ import app_paths
 import itertools
 import json
 import math
+import os
 import re
 import shutil
 import threading
@@ -36,6 +37,7 @@ import flight_verdict
 import job_faults
 import thread_start
 from armed_changes import FRESH_S, ArmedChange
+from folder_asks import NO_ANSWER, FolderAsks, folder_key
 from json_store import read_json_dict, write_json_atomic
 from local_path import local_path
 
@@ -444,6 +446,8 @@ def recorder_trouble_text(recorded: dict) -> str:
     return "Детальний запис цього польоту (чорна скринька) обірвався: диск заповнений або недоступний."
 
 
+NOT_DELETED = "Політ не видалено: його файли відкриті в іншій програмі або диск їх не віддає."
+NOT_DELETED_SILENT = "Політ не видалено: диск із польотами не відповідає."
 JOURNAL_LOST = (
     "Журнал цього польоту не збережено: диск заповнений або недоступний. Підсумок пораховано з пам’яті станції."
 )
@@ -475,6 +479,14 @@ def _show_in_explorer(path: Path) -> bool:
         return True
     except OSError:
         return False
+
+
+def _delete_flight(folder: Path, given_up) -> bool:
+    """In a thread, on the pilot's press. A folder that is a link to another place is not the station's to delete."""
+    if flight_recorder.is_link(folder) or not (folder / HEADER).exists() or given_up.is_set():
+        return False
+    shutil.rmtree(folder, ignore_errors=True)
+    return not folder.exists()
 
 
 class BlackBoxRuntime(QObject):
@@ -541,16 +553,34 @@ class BlackBoxRuntime(QObject):
         self._timer.timeout.connect(self.tick)
         self._flightsRead.connect(self._flights_read)
         self._reading, self._shown_reading = itertools.count(1), 0
+        self._lists: dict = {}  # folder -> (turn, today) asked for while it is being read, None = nothing more
+        self._lists_lock = threading.Lock()
+        self._asks = FolderAsks(timer=QTimer(self)) if run_async else FolderAsks(lambda job: job())
+        self._deleted: set[str] = set()  # deleted or being deleted: not in the list whatever was read
         self._ended: Path | None = None  # the flight that ended last
         self._chart_late: Path | None = None  # its recorder still writes; the thread draws its chart then
         self._chart_wanted: Path | None = None  # «Графік» was pressed meanwhile
         self._chartDrawn.connect(self._chart_drawn)
 
-    def _read_flights(self, root, today):
+    def _read_flights(self, root, today, turn=None):
         """In a thread. Two may read at once after a flight (the list, and the trimming after its deletions): the reading
-        that began last is the one shown, whichever ends last, or a deleted flight comes back into the journal."""
-        turn = next(self._reading)
+        asked for last is the one shown, whichever ends last, or a deleted flight comes back into the journal."""
+        turn = turn or next(self._reading)
         self._flightsRead.emit((turn, list_flights(root, today)))
+
+    def _read_list(self, root):
+        """One thread for a folder, however often it is asked for: a disk that hangs must not gather threads."""
+        while True:
+            with self._lists_lock:
+                asked = self._lists[root]
+                if asked is None:
+                    del self._lists[root]
+                    return
+                self._lists[root] = None
+            try:
+                self._read_flights(root, asked[1], asked[0])
+            except Exception as error:  # noqa: BLE001 - the next reading still runs
+                job_faults.note("flights-list", error)
 
     @Slot(object)
     def _flights_read(self, read):
@@ -567,9 +597,11 @@ class BlackBoxRuntime(QObject):
         if not self._run_async:
             self._read_flights(root, today)
             return
-        thread_start.start(
-            threading.Thread(target=self._read_flights, args=(root, today), name="flights-list", daemon=True)
-        )
+        with self._lists_lock:
+            reads = root in self._lists
+            self._lists[root] = (next(self._reading), today)
+        if not reads:
+            thread_start.start(threading.Thread(target=self._read_list, args=(root,), name="flights-list", daemon=True))
 
     # --- what QML shows -------------------------------------------------------
     @Property(bool, notify=changed)
@@ -723,7 +755,7 @@ class BlackBoxRuntime(QObject):
     # --- the flights journal --------------------------------------------------
     @Property("QVariantList", notify=changed)
     def flights(self):
-        return list(self._flights)
+        return [flight for flight in self._flights if folder_key(flight["path"]) not in self._deleted]
 
     @Slot()
     def reload(self):
@@ -779,16 +811,31 @@ class BlackBoxRuntime(QObject):
 
     @Slot(str, result=bool)
     def deleteFlight(self, path):
-        folder = self._own(path)
-        if folder is None or (self._log is not None and self._log.folder.resolve() == folder):
+        """Out of the list at once, the files in a thread (folder_asks). False: it is no flight of this box, or it runs."""
+        folder = Path(os.path.normpath(str(path)))
+        names = {place.name for place in (self._running, self._log and self._log.folder) if place}
+        if folder_key(folder.parent) != folder_key(self.folder) or not _NAME.match(folder.name) or folder.name in names:
             return False
-        shutil.rmtree(folder, ignore_errors=True)
-        gone = not folder.exists()
-        if gone:  # at once; reading all the others (2 GB is over a thousand flights) would hold the screen
-            self._flights = [flight for flight in self._flights if Path(flight["path"]).resolve() != folder]
+        given_up = threading.Event()
+
+        def done(gone):
+            if gone is True:
+                self._deleted.add(folder_key(folder))  # also when the answer came after all
+            else:
+                self._deleted.discard(folder_key(folder))
+            if gone is NO_ANSWER:
+                given_up.set()  # the pilot is told that it stays: it is not begun later
+            if gone is True or not given_up.is_set():
+                self._error = "" if gone is True else NOT_DELETED
+            else:
+                self._error = NOT_DELETED_SILENT
+            self.changed.emit()
+            self._read_flights_later()
+
+        self._deleted.add(folder_key(folder))
         self.changed.emit()
-        self._read_flights_later()  # a list read before the deletion may still be on its way
-        return gone
+        self._asks.ask(self.folder, lambda: _delete_flight(folder, given_up), done, slow=True, late=done)
+        return True
 
     # --- a flight -------------------------------------------------------------
     @Slot(bool)
@@ -859,6 +906,7 @@ class BlackBoxRuntime(QObject):
         camera = safe_name(header.get("camera", ""))
         folder = Path(self.folder) / (f"{name} {camera}" if camera else name)
         self._running = folder
+        self._deleted.discard(folder_key(folder))
         self._chart_wanted = None  # a browser that opens by itself would cover the flight
         spare = self.spare_root / folder.name if self.spare_root else None
         self._error, self._notice, self._notice_until = "", "", None
@@ -930,6 +978,7 @@ class BlackBoxRuntime(QObject):
             self._link_tape.stop()
         left = until - flight_files.CLOSE_S / 2 - time.monotonic()
         recorded = flight_recorder.stop(max(0.0, left)) if flight_recorder.recording() else {}
+        flight_keep.ended(self._running)
         log, self._log, self._running = self._log, None, None
         self._notice = ""
         summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"), until - time.monotonic())
@@ -970,36 +1019,34 @@ class BlackBoxRuntime(QObject):
             self._after(Path(saved), dict(log.header), recorded)
 
     def _after(self, folder: Path, header: dict, recorded: dict):
-        """Once the flight is written: its chart, older flights trimmed; the camera's own logs meanwhile (the pilot may
-        unplug it, and a camera that does not answer is asked for minutes)."""
+        """Once the flight is written: its chart, older flights trimmed, the camera's own logs; none waits for another (a
+        disk that hangs, a camera that does not answer is asked for minutes)."""
         root = Path(self.folder)
         self._ended = folder
         late = flight_recorder.late_writer() if recorded.get("late") else None
         self._chart_late = folder if late else None
 
         def draw():
+            if late is not None:  # the whole flight, not the part its slow disk had taken by then
+                late.join()
             try:
                 import flight_chart
 
                 flight_chart.write(folder)
             except Exception as error:  # noqa: BLE001
                 flight_log_error(folder, f"chart: {type(error).__name__}: {error}")
+            if late is not None:
+                self._chartDrawn.emit(folder)
 
-        def work():
-            if recorded and late is None:
-                draw()
+        def trim():
             try:
-                before = flight_keep.flights(root)
-                stay = flight_keep.tidy(root, newest=self._ended, running=lambda: self._running)
-                if set(before) - set(stay):  # the list was read before they went
+                went = []
+                stay = flight_keep.tidy(root, newest=self._ended, running=lambda: self._running, went=went)
+                if went:  # the list was read before they went
                     self._read_flights(root, self._now().date())
                 flight_recorder.prune_detail(stay, skip=self._running)
             except Exception as error:  # noqa: BLE001 - a flight too many is no trouble
                 job_faults.note("flight-keep", error)
-            if late is not None:  # the whole flight, not the part its slow disk had taken by then
-                late.join()
-                draw()
-                self._chartDrawn.emit(folder)
 
         def logs():
             try:
@@ -1007,7 +1054,8 @@ class BlackBoxRuntime(QObject):
             except Exception as error:  # noqa: BLE001
                 flight_log_error(folder, f"camera logs: {type(error).__name__}: {error}")
 
-        jobs = [work] + ([logs] if recorded and self._after_flight is not None else [])
+        jobs = ([draw] if recorded else []) + [trim]
+        jobs += [logs] if recorded and self._after_flight is not None else []
         for job in jobs:
             if self._run_async:
                 thread_start.start(threading.Thread(target=job, name="flight-after", daemon=True))
