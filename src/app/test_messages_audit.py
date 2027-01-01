@@ -134,6 +134,32 @@ def test_a_camera_at_the_threshold_is_called_hot_once(tmp_path):
     log.close("")
 
 
+def test_the_heat_of_one_camera_is_not_remembered_for_another():
+    """79 °C after 80 °C is still hot on the same camera, and nothing yet on the next one."""
+    from PySide6.QtCore import QCoreApplication, QObject, Signal
+
+    from camera_features import CameraFeaturesRuntime
+    from flight_alerts_runtime import FlightAlertsRuntime
+    from test_flight_alerts_runtime import Settings, Station, Telemetry
+
+    class Devices(QObject):
+        changed = Signal()
+        activeId = "one"
+
+    QCoreApplication.instance() or QCoreApplication([])
+    devices = Devices()
+    camera = CameraFeaturesRuntime(devices, None, None, run_async=False)
+    runtime = FlightAlertsRuntime(Telemetry(), Station(Settings()))
+    runtime.attach(camera=camera)
+    for temp in (80, 79):
+        camera._apply(devices.activeId, {"health": {"tempC": temp}})
+        assert [a["code"] for a in runtime.alerts] == ["camera-hot"], temp
+    devices.activeId = "two"
+    devices.changed.emit()
+    camera._apply("two", {"health": {"tempC": 79}})
+    assert runtime.alerts == []
+
+
 def test_the_end_of_the_motors_off_note_ends_nothing_else():
     from PySide6.QtCore import QCoreApplication
 
