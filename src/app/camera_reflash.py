@@ -169,15 +169,12 @@ def _sensor_left(press) -> str:
     """Said when nothing was flashed and the camera's own setting could not be put back: the link was lost."""
     if not press["set"]:
         return ""
-    was, now = press["sensor"]
-    if now:
-        return f" Налаштування сенсора в ній виправлено на {now.upper()}, з яким вона працює: це їй не шкодить."
-    return f" Налаштування сенсора в ній очищено (було «{was}»)."
+    return f" Налаштування сенсора в ній виправлено на {SENSOR.upper()}, з яким вона працює: це їй не шкодить."
 
 
 def _sensor_of(press):
-    """What U-Boot's «sensor» is corrected to for Uhiles ("" = cleared), None = it is right."""
-    return press["sensor"][1] if press["sensor"] is not None else None
+    """What U-Boot's «sensor» is corrected to for Uhiles, "" = it stays as it is."""
+    return SENSOR if press["sensor"] is not None else ""
 
 
 def other_sensor(text) -> str:
@@ -492,9 +489,20 @@ class CameraReflash(QObject):
         # one write at most); later = a step of it changed the camera already; root, saved = where the full copy of the
         # flash goes and went to; test = the virtual camera's own package; ground = the window said «на землі»;
         # unanswered = the loader restarted with the question and said nothing; wrote = an update was seen writing;
-        # writing = the one copy's write was started; sensor = U-Boot's own «sensor» and the right one, when it is to be
-        # corrected; set = that was done.
+        # writing = the one copy's write was started; sensor = U-Boot's own «sensor» when it is to be corrected
+        # (camera_sensor.to_correct); set = that was done.
         press = dict(PRESS, ground=bool(ground))
+
+        def give_back(address, back) -> str:
+            """Nothing was flashed: its own «sensor» again, with a new login. What the person is told if it did not go.
+            On a trial start the new firmware runs already, with the setting it needs."""
+            if back.get("state") == "trial" or back.get("refused") == camera_copies.ERRORS["trial"]:
+                return ""
+            if press["set"]:
+                creds = self._passwords.with_factory(address)
+                camera_setup.with_camera(address, creds, self._shell, lambda s: self._put_back(s, press) or {})
+            return _sensor_left(press)
+
         try:
             ours = bool(ours)
             test = self._test_package(host, ours)
@@ -532,31 +540,19 @@ class CameraReflash(QObject):
                 back = self._back(device_id, host, answer["text"], bool(asks), answer.get("log", ""))
                 if back.get("refused"):
                     self._marks.drop_pending(self._marks.pending_for(device_id))
-                    answer = {"state": "failed", "text": back["refused"]}
-                    # On a trial start the new firmware runs already, with the setting it needs.
-                    if (
-                        press["set"]
-                        and back.get("state") != "trial"
-                        and back["refused"] != camera_copies.ERRORS["trial"]
-                    ):
-                        host = back.get("host") or host
-                        camera_setup.with_camera(
-                            host,
-                            self._passwords.with_factory(host),
-                            self._shell,
-                            lambda s: self._put_back(s, press) or {},
-                        )
-                        answer["text"] += _sensor_left(press)
+                    text = back["refused"] + give_back(back.get("host") or host, back)
+                    answer = {"state": "failed", "text": text}
                     break
                 if answer["state"] == "lost":  # it goes on without the station: how it ended is the watch's to say
                     text = camera_copies.TEXT["late" if back.get("busy") else "back" if back else "lost"]
                     answer = {"state": "rebooting", "copies": asks, "log": answer["log"], "text": text}
                     break
                 if back.get("busy"):  # it answers and still works: no restart to wait for here
-                    answer = {"state": "failed", "text": camera_copies.ERRORS["busy"]}
+                    text = camera_copies.ERRORS["busy"] + give_back(back.get("host") or host, back)
+                    answer = {"state": "failed", "text": text}
                     break
                 if not back:
-                    answer = {"state": "failed", "text": TEXT["not-back"]}
+                    answer = {"state": "failed", "text": TEXT["not-back"] + give_back(host, back)}
                     break
                 if asks and (back["state"] == "trial" or back["version"] == asks["to"]):
                     # no question's restart: the update itself, and the camera is back from it already
@@ -743,6 +739,8 @@ class CameraReflash(QObject):
             answer = self._flash(session, *args)
         except Exception:  # noqa: BLE001 - the link; anything else is said as before
             if _answers(session):
+                if not press["writing"]:
+                    self._put_back(session, press)
                 raise
             if press["writing"]:  # it may be flashed
                 return {"state": "failed", "text": TEXT["write-lost"]}
@@ -759,7 +757,7 @@ class CameraReflash(QObject):
         if not press["set"]:
             return
         try:
-            code, _ = session.run(f"fw_setenv sensor {shlex.quote(press['sensor'][0])}")
+            code, _ = session.run(f"fw_setenv sensor {shlex.quote(press['sensor'])}")
         except Exception:  # noqa: BLE001 - the link: no memory of it, _sensor_left says how the setting is
             return
         press["set"] = code != 0

@@ -62,10 +62,11 @@ def found(text) -> str:
     return of(text).upper()
 
 
-def to_correct(text) -> tuple[str, str] | None:
-    """(U-Boot's setting, what Uhiles needs there), None = nothing to do. Uhiles starts the driver this setting names, and
-    knows only the bare name: with «imx307», «imx335_mipi» or «auto» an IMX335 is left without video. Where nothing names
-    the sensor, a word that is no sensor is cleared (""): Uhiles then looks for it itself."""
+def to_correct(text) -> str | None:
+    """U-Boot's setting when it is not the bare name of our sensor, which the camera works with; None = nothing to do.
+    Uhiles starts the driver this setting names, and knows only the bare name: with «imx307», «imx335_mipi» or «auto»
+    an IMX335 is left without video. Where nothing names the sensor, its word is left as it is, never cleared: with an
+    empty one the loader runs `ipcinfo -s`, which hung the real camera (see COMMAND). Without a picture a camera is
+    still reached over the network, a hung one only with the programmer."""
     setting, _ = _named(text)
-    right = of(text)
-    return (setting, right) if right in (SENSOR, "") and setting != right else None
+    return setting if of(text) == SENSOR and setting != SENSOR else None

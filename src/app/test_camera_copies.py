@@ -1428,3 +1428,20 @@ def test_a_refused_change_to_two_copies_puts_the_sensor_back(tmp_path, how):
     assert reflash.stateFor("c1")["state"] == "failed"
     wrote = index(camera, "fw_setenv sensor imx335")
     assert wrote > 0 and index(camera, "fw_setenv sensor imx307") > wrote
+
+
+@pytest.mark.parametrize("how", ("busy", "busy on trial", "not-back"))
+def test_a_camera_still_busy_or_not_back_after_the_question_gets_its_sensor_back(tmp_path, monkeypatch, how):
+    camera = Camera("", asked=True)
+    camera.sensor = "env imx307\ndriver imx335"
+    reflash, _ = reflash_of(tmp_path, camera)
+    again = {"state": "again", "text": "", "asks": {"to": NEW, "from": OLD}, "log": "", "wrote": False}
+    monkeypatch.setattr(camera_copies.Install, "step", lambda self, package: again)
+    back = {"busy": True, "state": "trial" if "trial" in how else "", "version": OLD, "host": "192.168.1.10"}
+    back = {} if how == "not-back" else back
+    monkeypatch.setattr(reflash, "_back", lambda *a, **k: back)
+    reflash.start("c1", True, ground=True)
+    got = reflash.stateFor("c1")
+    assert (got["state"], got["text"]) == ("failed", TEXT["not-back"] if not back else camera_copies.ERRORS["busy"])
+    wrote, restored = index(camera, "fw_setenv sensor imx335"), index(camera, "fw_setenv sensor imx307")
+    assert wrote > 0 and (restored == -1 if how == "busy on trial" else restored > wrote), "its new firmware needs ours"

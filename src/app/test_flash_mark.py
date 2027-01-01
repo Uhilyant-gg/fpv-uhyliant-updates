@@ -632,16 +632,33 @@ def test_the_link_lost_after_the_correction_is_said_honestly(tmp_path):
     assert "сенсор" not in state["text"], "nothing of it was touched"
 
 
-def test_a_word_the_loader_does_not_know_is_cleared_when_no_driver_is_seen(tmp_path):
-    """Uhiles then looks for the sensor itself."""
-    for word in ("auto", "default"):
-        camera, state = sensor_press(tmp_path, f"env {word}\ndriver config")
-        wrote = next(c for c in camera.ran if c.startswith("fw_setenv uh_keys"))
-        assert "fw_setenv sensor &&" in wrote and '[ -z "$(fw_printenv -n sensor 2>/dev/null)" ]' in wrote
-        assert f"fw_setenv sensor {word}" in camera.ran, "refused: its own word again"
-    for said in ("env ", "env imx335"):
+def test_an_unknown_sensor_is_left_as_it_is_when_no_driver_is_seen(tmp_path):
+    """With an empty word the loader probes the sensor itself, which hung the real camera (2026-12-08, 2026-12-09)."""
+    for said in ("env auto\ndriver config", "env default", "env ", "env imx335"):
         camera, _ = sensor_press(tmp_path, said)
+        assert any(c.startswith("fw_setenv uh_keys") for c in camera.ran), said
         assert not any("fw_setenv sensor" in c for c in camera.ran), said
+
+
+def test_any_other_fault_before_the_write_puts_the_sensor_back_too(tmp_path, monkeypatch):
+    """The camera answers and something else went wrong after its settings were written."""
+
+    def broken(*_):
+        raise ValueError("not the link")
+
+    monkeypatch.setattr(camera_refind, "write", broken)
+    camera, state = sensor_press(tmp_path, "env imx307\ndriver imx335")
+    assert state["state"] == "failed" and "fw_setenv sensor imx307" in camera.ran
+    assert not any("sysupgrade --" in c for c in camera.ran)
+
+
+def test_a_fault_once_the_write_began_leaves_the_sensor_corrected(tmp_path, monkeypatch):
+    def broken(*_):
+        raise ValueError("not the link")
+
+    monkeypatch.setattr(camera_reflash.CameraReflash, "_upgrade", broken)
+    camera, state = sensor_press(tmp_path, "env imx307\ndriver imx335")
+    assert state["state"] == "failed" and "fw_setenv sensor imx307" not in camera.ran
 
 
 # --- the adapter path and the camera's old SSH key --------------------------------------------------------
