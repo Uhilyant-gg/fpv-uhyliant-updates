@@ -956,10 +956,70 @@ def test_the_pilots_own_confirmed_restart_always_goes(bench, armed):
     kept, secrets = crashed(cam, a)
     agent.slots[agent.pilot]["heard"] = bench.now - 25
     assert restart(a, cam, confirmed=True, armed=armed), "the camera has not heard them for 25 s"
-    steering, a._steering, a._enabled = (a._steering, a._enabled), False, False
+    a._steering = a._enabled = False
     assert restart(a, cam, confirmed=True, armed=armed), "... and they fly with a radio of their own"
-    a._steering, a._enabled = steering
     bench.now += 1
     own = bench.start(secrets, active="cam", kept=kept, done={("cam", j) for j in JOBS})
     agent.slots[agent.pilot]["heard"] = bench.now - 25
     assert restart(own, cam, confirmed=True, armed=armed), "their station has restarted"
+    radio = bench.start(secrets, active="cam", kept=dict(kept, steering=False), done={("cam", j) for j in JOBS})
+    bench.run(radio, 10)
+    assert radio._status and not radio._reader
+    radio._steering = radio._enabled = False
+    agent.slots[agent.pilot]["heard"] = bench.now - 25
+    assert restart(radio, cam, confirmed=True, armed=armed), "... and its agent has answered, a radio of their own"
+
+
+def old_agent(cam, monkeypatch):
+    """An agent before 2.1.54: neither its answers nor its note name the pilot."""
+    cam.world.agent.says_who = False
+    cam.boot = 500.0
+    run = CamShell.run
+    no_keys = f"[ -d {ca.KEYS_DIR} ]"
+    monkeypatch.setattr(CamShell, "run", lambda self, x: (3, "") if x.startswith(no_keys) else run(self, x))
+
+
+@pytest.mark.parametrize("opened", (True, False))
+def test_a_camera_flown_through_an_older_agent_is_not_restarted_by_another_station(bench, monkeypatch, opened):
+    """Seventh review, 1: nothing there names the pilot, but another station's agent runs on it."""
+    cam, a, _b = bench.flown("cam")
+    cam.world.agent.armed = cam.world.agent.steered = True
+    old_agent(cam, monkeypatch)
+    c = bench.start(secret=b"n" * 32, active="cam", done={("cam", j) for j in JOBS})
+    bench.run(c, 30)
+    assert "cam" in c._foreign and not c._reader
+    if not opened:
+        c._devices.activeId = ""
+    assert c.restartWhy("cam") != ""
+    assert not opened or not restart(c, cam, confirmed=True)
+    a._devices.activeId = "cam"
+    for steering in (True, False):
+        a._steering = a._enabled = steering
+        assert a.restartWhy("cam") == "" and restart(a, cam, confirmed=True, armed=True), "its own pilot"
+
+
+@pytest.mark.parametrize("job", ("flash", "restart"))
+@pytest.mark.parametrize("armed", (True, None))
+def test_an_own_session_is_no_proof_before_the_agent_has_answered(bench, tmp_path, monkeypatch, armed, job):
+    """Seventh review, 2: B took the controls over, could not write its name on the camera, and is silent now. A starts
+    again and takes up its old session: until the agent names the pilot it says nothing of who flies."""
+    cam, a, _b = bench.flown("cam")
+    agent = cam.world.agent
+    kept, secrets = crashed(cam, a)
+    agent.pilot = next(x for x in agent.slots if x != agent.pilot)
+    agent.armed, agent.steered, cam.pilot_talks = armed, True, False
+    agent.slots[agent.pilot]["heard"] = bench.now - 25
+
+    def refused(c, name):
+        agent.slots[agent.pilot]["heard"] = bench.now - 25
+        if job == "flash":
+            return not flash(tmp_path, monkeypatch, cam, c, name)
+        return not restart(c, cam, confirmed=True, armed=armed)
+
+    with monkeypatch.context() as link:
+        link.setattr(ca.CameraAgent, "_read_answers", lambda _self: None)  # the first answer is still on its way
+        c = bench.start(secrets, active="cam", kept=dict(kept, steering=False), done={("cam", j) for j in JOBS})
+        assert c._answers_as_own("cam") and not c._status
+        assert refused(c, "before")
+    bench.run(c, 5)
+    assert c._reader and refused(c, "after")

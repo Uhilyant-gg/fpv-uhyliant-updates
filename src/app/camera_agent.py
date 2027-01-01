@@ -2243,12 +2243,14 @@ class CameraAgent(QObject):
     def _left_steering(self, device, session) -> bool:
         """This station steered this very camera when it stopped. The camera's session alone is no proof: it names who
         started the agent, also after the drone was handed over when the new pilot could not write there. The mark and
-        the kept key both go when the drone is given away or taken. Still running, its own agent session is the proof:
-        the drone may be flown with a radio of its own."""
+        the kept key both go when the drone is given away or taken. Still running, its own agent session is the proof
+        once the agent has named this station as the pilot: the drone may be flown with a radio of its own."""
         record = session_record(session, self._wall(), self._resume_secret(create=False)) if session else None
         if not (record and record["mine"]):
             return False
-        return self._answers_as_own(device) or (self._steering and self._stored_session().get("device") == device)
+        return (self._answers_as_own(device) and self._pilot_seen == self._me()) or (
+            self._steering and self._stored_session().get("device") == device
+        )
 
     def _on_flyer_told(self, device, release):
         if release:
@@ -4400,7 +4402,8 @@ class CameraAgent(QObject):
                 return said
             if self._status.get("fcArmed") is True:
                 return True  # an older agent does not say who flies, but the motors run
-        return self._who.flown(device_id)
+        # An agent before 2.1.54 names no pilot: another station's on a camera not read here counts, landed or not.
+        return self._who.flown(device_id) or (not self._reader and device_id in self._foreign)
 
     def _answers_as_own(self, device_id) -> bool:
         """Steered from here, or its agent answers to this station as its own (the one the camera's image starts names
