@@ -357,8 +357,11 @@ def build(rt):
             and not any(camera_reflash.busy(item['id']) for item in d.items)
         )
 
-    def drone_armed():
-        return (telemetry.telemetry or {}).get('armed') is True
+    from armed_memory import ArmedMemory
+
+    armed_drone = ArmedMemory(telemetry, lambda: d.activeId, group.flown_by)
+    telemetry.changed.connect(armed_drone.note)
+    drone_armed = armed_drone.flies
 
     def restart_allowed():
         # An account or a group change starts the station again: never in flight, with an armed drone (also one left at
@@ -864,15 +867,19 @@ def build(rt):
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
     # Another station of this PC lets the video port go for a flight (O9). An armed drone left with «Вийти» is flown too
-    # (as in restart_allowed): its pilot opens the flight again and needs his picture.
+    # (as in restart_allowed): its pilot opens the flight again and needs his picture. Only the flown camera's port is kept.
     from video_port_desk import VideoPortDesk
 
-    video_port_desk = VideoPortDesk(connections, lambda: rt.account.inFlight or rt.account.droneArmed())
+    video_port_desk = VideoPortDesk(
+        connections,
+        lambda: rt.account.inFlight or drone_armed(),
+        flown=lambda: ([d.activeId] if rt.account.inFlight else []) + ([armed_drone.device()] if drone_armed() else []),
+    )
     video_port_desk.open()
     v.push_resolver = video_port_desk.url_for
     dvr_runtime.recordingChanged.connect(lambda: s.setRecordingActive(dvr_runtime.recording))
     # An update restarts the station: never on an armed drone, during a broadcast, or while a camera is flown.
-    s.addUpdateBlocker('автопілот озброєний', lambda: (telemetry.telemetry or {}).get('armed') is True)
+    s.addUpdateBlocker('автопілот озброєний', drone_armed)
     s.addUpdateBlocker('активна трансляція', lambda: rt.broadcast.active)
     s.addUpdateBlocker('триває політ', lambda: rt.account.inFlight)
     # The camera would stay half written (O18); «working» is one step's state, both end by their own time limits.

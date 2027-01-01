@@ -2,7 +2,7 @@
 
 A station at rest listens on the video port of its cameras, and another station that opens a flight then got controls
 without a picture. So every station has a small desk on this PC only (127.0.0.1): the one that opens the video asks there
-for the port, one at rest lets it go, one that flies keeps it: nobody takes the video from who flies. The one that let
+for the port, one at rest lets it go, one that flies keeps its camera's: nobody takes the video from who flies. The one that let
 it go listens there again by itself once nobody flies and the port is free.
 A station older than this has no desk: the journal says its port is held, as before."""
 
@@ -23,8 +23,9 @@ FLIES, YES = b"uh-video-flies?", b"uh-video-flies yes"
 
 
 class VideoPortDesk:
-    def __init__(self, connections, in_flight: Callable[[], bool], desks=DESKS):
-        self._connections, self._in_flight, self._desks = connections, in_flight, desks
+    def __init__(self, connections, in_flight: Callable[[], bool], desks=DESKS, flown=lambda: []):
+        """flown() -> the cameras this station flies now; an empty id or none while in flight = not known which."""
+        self._connections, self._in_flight, self._desks, self._cameras = connections, in_flight, desks, flown
         self._sock = None
         self.port = 0
         self._silent: dict[int, float] = {}  # desk -> when its station did not answer
@@ -67,10 +68,15 @@ class VideoPortDesk:
             if not data.startswith(ASK) or not data[len(ASK) :].isdigit():
                 continue
             number = data[len(ASK) :]
-            kept = self._in_flight()
+            kept = self._in_flight() and self._needs(int(number))
             if not kept:
                 self._let_go(int(number))
             self._sock.writeDatagram((KEPT if kept else GIVEN) + number, asked.senderAddress(), asked.senderPort())
+
+    def _needs(self, port: int) -> bool:
+        """The video of a flown camera comes on this port (its relay, or the picture its pilot comes back to)."""
+        cameras = [*self._cameras(), *self._connections._relays]
+        return not all(cameras or [""]) or port in {self._connections.pushPortFor(camera) for camera in cameras}
 
     def _let_go(self, port: int):
         """Only this port: the other cameras are listened to as before."""

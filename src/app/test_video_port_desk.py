@@ -42,7 +42,7 @@ store = cp.ConnectionStore(tmp / "c.json")
 store.save({"c1": {"static": "93.170.12.5", "pushPort": port}, "c2": {"static": "93.170.12.5", "pushPort": port + 4}})
 rt = ConnectionsRuntime(Devices(), store, run_async=False, sdp_folder=tmp, relay=rtp_relay.RtpRelay)
 rt._selected["c1"] = "static"
-desk = VideoPortDesk(rt, lambda: role == "flies", desks)
+desk = VideoPortDesk(rt, lambda: role == "flies", desks, flown=lambda: ["c1"])
 assert desk.open()
 if role == "flies":
     desk.url_for({"id": "c1"})
@@ -78,6 +78,24 @@ def test_the_station_at_rest_gives_the_port_and_the_one_in_flight_keeps_it(first
         two = _station(base, "opens", desks)
         assert two.communicate(timeout=60)[0].strip() == second_gets
         assert one.poll() is None and not (first == "flies" and pv.port_free(base)), "the first keeps its own"
+    finally:
+        one.kill()
+        one.communicate()
+
+
+def test_the_one_in_flight_gives_the_port_of_another_camera():
+    """It does not need it: the other station may fly its own drone meanwhile."""
+    base = _ports()
+    one = _station(base, "flies", f"{base + 2},{base + 3}")
+    try:
+        assert one.stdout.readline().strip() == "ready"
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+            other.bind(("127.0.0.1", base + 3))
+            other.settimeout(15)
+            for port, answer in ((base + 4, video_port_desk.GIVEN), (base, video_port_desk.KEPT)):
+                other.sendto(video_port_desk.ASK + str(port).encode(), ("127.0.0.1", base + 2))
+                assert other.recvfrom(64)[0] == answer + str(port).encode()
+        assert pv.port_free(base + 4) and not pv.port_free(base)
     finally:
         one.kill()
         one.communicate()
@@ -141,8 +159,19 @@ def test_the_screen_waits_for_nobody_and_for_a_silent_station_once():
         assert hung.recv(64) == hung.recv(64) == video_port_desk.ASK + str(base).encode(), "but it is asked"
 
 
-@pytest.mark.parametrize("in_flight, armed, keeps", ((True, False, True), (False, True, True), (False, False, False)))
-def test_startup_asks_the_desk_and_an_armed_drone_keeps_the_port(in_flight, armed, keeps):
+@pytest.mark.parametrize(
+    "in_flight, armed, active, left, keeps",
+    (
+        (True, False, "c1", "", True),
+        (False, True, "", "c1", True),  # left with «Вийти», armed
+        (False, True, "", "", True),  # armed, whose camera is not known: nothing is given
+        (False, False, "", "", False),
+        (True, False, "c2", "", False),  # another camera's port
+        (True, True, "c2", "c1", True),
+        (True, False, "lan", "", False),  # the flown one needs no port at all
+    ),
+)
+def test_startup_asks_the_desk_and_an_armed_drone_keeps_the_port(in_flight, armed, active, left, keeps):
     """«Вийти» with the motors on: the pilot opens the flight again, so the picture stays his (as restart_allowed)."""
     import ast
     from types import SimpleNamespace
@@ -157,10 +186,20 @@ def test_startup_asks_the_desk_and_an_armed_drone_keeps_the_port(in_flight, arme
         if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "VideoPortDesk"
     )
     rt = SimpleNamespace(account=SimpleNamespace(inFlight=in_flight, droneArmed=lambda: armed))
-    flies = eval(compile(ast.Expression(made.args[1]), "startup", "eval"), {"rt": rt})
+    names = {
+        "rt": rt,
+        "d": SimpleNamespace(activeId=active),
+        "armed_drone": SimpleNamespace(device=lambda: left),
+        "drone_armed": lambda: armed,
+    }
+    flies = eval(compile(ast.Expression(made.args[1]), "startup", "eval"), names)
+    flown = eval(compile(ast.Expression(made.keywords[0].value), "startup", "eval"), names)
     asked, said, closed = [video_port_desk.ASK + b"5600", video_port_desk.FLIES], [], []
     listener = SimpleNamespace(close=lambda: closed.append(1))
-    desk = video_port_desk.VideoPortDesk(SimpleNamespace(_sockets={5600: listener}), flies)
+    connections = SimpleNamespace(
+        _sockets={5600: listener}, _relays={}, pushPortFor={"c1": 5600, "c2": 5601, "lan": 0, "": 0}.get
+    )
+    desk = video_port_desk.VideoPortDesk(connections, flies, flown=flown)
     desk._look = SimpleNamespace(start=lambda: None)
     desk._sock = SimpleNamespace(
         hasPendingDatagrams=lambda: bool(asked),
@@ -173,4 +212,5 @@ def test_startup_asks_the_desk_and_an_armed_drone_keeps_the_port(in_flight, arme
     if keeps:
         assert said == [video_port_desk.KEPT + b"5600", video_port_desk.YES] and not closed
     else:
-        assert said == [video_port_desk.GIVEN + b"5600"] and closed
+        yes = [video_port_desk.YES] if in_flight or armed else []
+        assert said == [video_port_desk.GIVEN + b"5600"] + yes and closed
