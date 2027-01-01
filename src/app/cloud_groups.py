@@ -75,8 +75,7 @@ TEXT = {
     'Видалити групу для всіх може її власник.',
     'update': 'Цей ПК ще не може працювати з групою: увімкніть тунель станції (WireGuard) або оновіть станцію.',
     # this PC could not say its mailbox and SSH key to the group: both are kept in the Windows key store
-    'key store': 'Станція не може прочитати свій ключ зі сховища паролів Windows, тому приєднатися не вийшло. '
-    'Перезавантажте ПК і спробуйте ще раз.',
+    'key store': 'Станція не може прочитати свій ключ зі сховища паролів Windows, тому приєднатися не вийшло.',
 }
 
 
@@ -447,6 +446,11 @@ def owner_callsign(group) -> str:
     return ''
 
 
+def said_all(said) -> bool:
+    """This PC's station says its SSH key and mailbox: the cloud gives the group only to a PC that said them."""
+    return bool(said.get('meet') and said.get('ssh'))
+
+
 class CloudJoin:
     """Joining a group by its cloud code (runs in a worker thread; the same interface as group_client.WireGuardJoin):
     the request goes to the cloud with this station's WireGuard key; the owner approves it on any of their
@@ -458,6 +462,12 @@ class CloudJoin:
         self.station = station
         self.cancelled = False
 
+    def _said(self) -> dict:
+        try:
+            return dict(self.station() or {}) if callable(self.station) else {}
+        except Exception:  # noqa: BLE001 - no key store: said without it
+            return {}
+
     def run(self, code, profile, report, request_id=''):
         from group_client import no_wireguard_text
         from group_server import wg_node
@@ -468,7 +478,9 @@ class CloudJoin:
             return {'status': 'failed'}
         session = self.session()
         if session is None:
-            report('failed', TEXT['session'])
+            # no session and no SSH key or mailbox either: the key store itself cannot be read
+            said = self._said()
+            report('failed', TEXT['key store' if said.get('node') and not said_all(said) else 'session'])
             return {'status': 'failed'}
         report('joining', 'Налаштовую WireGuard на цьому ПК (Windows може попросити дозвіл — натисніть «Так»)…')
         if self.hub is None or not self.hub.ensure_ready():
@@ -477,10 +489,13 @@ class CloudJoin:
         own_key = self.hub.own_key()
         node = wg_node(own_key)
         station = {'node': node, 'wgKey': own_key, 'name': str(profile.get('stationName') or '')[:40]}
-        try:
-            said = dict(self.station() or {}) if callable(self.station) else {}
-        except Exception:  # noqa: BLE001 - no key store: said without it
-            said = {}
+        said = self._said()
+        # this PC has no mailbox or SSH key to say: both are kept in the Windows key store
+        unread = said.get('node') == node and not said_all(said)
+
+        def why(error):
+            return TEXT['key store'] if unread and error == 'update' else text(error)
+
         if said.get('node') == node and said.get('wgKey') == own_key:
             # its SSH key and mailbox: the cloud gives the group only to a PC that said them
             station.update({k: said[k] for k in ('v', 'ssh', 'meet', 'acc') if said.get(k)})
@@ -504,7 +519,7 @@ class CloudJoin:
                     away = error.code == 'offline'
                     report('failed', TEXT['cloud off' if away else 'cloud no'])
                     return {'status': 'failed', 'error': 'offline' if away else 'busy'}
-                report('failed', text(error.code))
+                report('failed', why(error.code))
                 return {'status': 'failed'}
             gid = str(answer.get('id') or '')
             # «member»: this account is in the group already (another of its PCs): nobody has to agree
@@ -526,7 +541,7 @@ class CloudJoin:
                 elif error.code in PASSES:
                     say(last[0], TEXT[PASSES[error.code]])
                 elif error.code not in ('barred', 'station', 'update'):
-                    report('failed', text(error.code))  # signed out meanwhile, no such group: asking on is no use
+                    report('failed', why(error.code))  # signed out meanwhile, no such group: asking on is no use
                     return {'status': 'failed'}
                 if error.code == 'barred' and state in ('waiting', 'held'):
                     # the owner took off another PC of this account: this one's place is the owner's to give back
@@ -539,7 +554,7 @@ class CloudJoin:
                             begged = True
                         except cloud_api.CloudError as refusal:
                             if refusal.code not in PASSES:
-                                report('failed', text(refusal.code))
+                                report('failed', why(refusal.code))
                                 return {'status': 'failed'}
                             say(last[0], TEXT[PASSES[refusal.code]])
                     else:
@@ -547,12 +562,10 @@ class CloudJoin:
                     self.sleep(JOIN_POLL_S)
                     continue
                 if error.code in ('update', 'barred') or (error.code == 'station' and state == 'other'):
-                    report('failed', text(error.code if error.code != 'station' else 'update'))
+                    report('failed', why(error.code if error.code != 'station' else 'update'))
                     return {'status': 'failed'}
                 if error.code == 'station' and told:
-                    # said, and still not known: this PC has no mailbox or SSH key
-                    unread = said.get('node') == node and not (said.get('meet') and said.get('ssh'))
-                    report('failed', TEXT['key store'] if unread else text('update'))
+                    report('failed', why('update'))  # said, and still not known
                     return {'status': 'failed'}
                 if error.code == 'station':
                     told = True
@@ -564,7 +577,7 @@ class CloudJoin:
                         )
                     except cloud_api.CloudError as refusal:
                         if refusal.code not in PASSES:
-                            report('failed', text(refusal.code))
+                            report('failed', why(refusal.code))
                             return {'status': 'failed'}
                         told = False  # it was not heard: said again
                         say(last[0], TEXT[PASSES[refusal.code]])
@@ -579,7 +592,7 @@ class CloudJoin:
                         self.client.act(session, gid, 'station', station)
                     except cloud_api.CloudError as refusal:
                         if refusal.code not in PASSES:
-                            report('failed', text(refusal.code))
+                            report('failed', why(refusal.code))
                             return {'status': 'failed'}
                         away = TEXT[PASSES[refusal.code]]
                 wg = member_wg(group, node)

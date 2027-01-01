@@ -57,7 +57,7 @@ TEXT = {
     "session": "Вхід на цьому ПК завершено з іншого ПК (новий пароль) — введіть новий пароль акаунта.",
     "too big": "Дані акаунта завеликі для хмари.",
     # No session on this PC although nobody ended it: the Windows key store cannot be read, or holds nothing.
-    "no store": "Windows не дає прочитати сховище паролів, тому станція не бачить входу в акаунт. Перезавантажте ПК.",
+    "no store": "Windows не дає прочитати сховище паролів, тому станція не бачить входу в акаунт.",
     "no token": "На цьому ПК немає збереженого входу в акаунт — введіть пароль акаунта.",
     "gone": "Хмара більше не має цього акаунта. Введіть пароль станції — вона створить його знову зі своєї копії "
     "(код прийде на пошту).",
@@ -319,7 +319,7 @@ class CloudAccount(QObject):
         if self.confirming or self.forgotten:
             return "Хмара: введіть код із листа, надісланого на " + self._account.email + "."
         if state == "password" and self._store_trouble() == "no store":  # a password typed now would not be kept
-            return "Хмара: Windows не відкриває сховище паролів. Перезавантажте ПК."
+            return "Хмара: Windows не відкриває сховище паролів."
         if state == "password" or (state == "off" and (self._stuck or not self._pending())):
             return "Хмара: введіть пароль акаунта в «Акаунті»."
         return ""

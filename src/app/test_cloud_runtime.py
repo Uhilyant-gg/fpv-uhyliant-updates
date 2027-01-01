@@ -309,7 +309,7 @@ def test_a_key_store_that_is_empty_or_unreadable_is_not_called_a_new_password(pc
     one.vault._api.get = broken
     assert one.cloud.state == "password"
     for said in (one.cloud.status, one.cloud.note):
-        assert "сховище паролів" in said and "Перезавантажте" in said and "іншого ПК" not in said, said
+        assert "сховище паролів" in said and "іншого ПК" not in said, said
 
 
 def test_a_forgotten_password_by_letter_on_a_new_pc_brings_everything_back(pcs):

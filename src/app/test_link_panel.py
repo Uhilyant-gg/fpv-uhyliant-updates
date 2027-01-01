@@ -428,7 +428,7 @@ def test_the_red_of_the_commands_goes_once_the_camera_confirms_them_again():
         run.feed(5, **lost)
         stayed = _red_seconds_after(run)
         # «active» in fresh answers over a whole answer's pace (2×/s): two of them, not one.
-        assert 0.4 <= stayed <= 0.61, (lost, stayed)
+        assert 0.6 <= stayed <= 0.81, (lost, stayed)
         assert run.state["message"] == {} and run.state["line"] == "ok"
 
 
@@ -451,6 +451,15 @@ def test_the_red_of_the_commands_stays_as_long_as_before_without_that_confirmati
         assert run.feed(0.4)["controlsRed"]
         assert run.feed(0.4, agentState="hold")["controlsRed"]
     assert run.sounds == ["red"]
+
+
+def test_one_answer_of_the_camera_does_not_end_the_red_of_the_commands():
+    """One «active» answer reads fresh for its whole pace and a bit more: STATUS_MS 0.5 s + CONFIRM_LATE_S."""
+    run = Run()
+    run.feed(15)
+    run.feed(5, silentS=4.0)
+    for silent in (0.0, 0.0, 0.0, 0.1):  # that one answer, 0 – 0.6 s old; nothing after it
+        assert run.feed(TICK_S, silentS=silent)["controlsRed"], silent
 
 
 def test_a_short_break_of_the_commands_is_still_shown_for_two_seconds():

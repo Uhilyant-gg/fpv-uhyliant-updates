@@ -43,8 +43,9 @@ ENTER_S = 3.0  # the worse state must hold this long (80 % of the samples)
 LEAVE_S = 3.0  # and be gone this long
 RED_LEAVE_S = 1.0
 # The red of the commands goes sooner when the camera itself confirms them again: its fresh answers say «active» for
-# longer than their own pace (2×/s), so at least two of them did (bench 2.1.54: the red outlived the return by 1-2 s).
-CONFIRM_S = 0.6
+# longer than one answer can read fresh (its pace, 0.5 s, and CONFIRM_LATE_S), so at least two of them did
+# (bench 2.1.54: the red outlived the return by 1-2 s).
+CONFIRM_S = 0.8
 CONFIRM_LATE_S = 0.1  # an answer later than its pace by more is not «fresh»
 HOLD_S = 2.0  # a colour is shown at least this long
 EASE = 0.85  # while yellow the thresholds are a little lower: no flicker on the edge

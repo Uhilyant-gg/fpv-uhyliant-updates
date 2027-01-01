@@ -1055,6 +1055,36 @@ def test_a_key_store_that_cannot_be_read_is_named_when_the_group_refuses_the_pc(
     assert reports[-1][1] == cloud_groups.TEXT['update' if read else 'key store']
 
 
+@pytest.mark.parametrize('where', ['join', 'read', 'act', 'no session'])
+@pytest.mark.parametrize('read', [True, False])
+def test_the_key_store_is_named_however_the_join_is_refused(where, read):
+    """The worker answers «update» to a PC that said no mailbox or SSH key; with the whole store unreadable there is
+    no session to ask with at all."""
+    from group_server import wg_node
+
+    hub, client = FakeHub(), FakeClient()
+    me = {'node': wg_node(hub.own_key()), 'wgKey': hub.own_key()}
+    if read:
+        me.update(v='2.1.54', ssh='ssh-ed25519 ' + 'A' * 68, meet='b' * 32)
+
+    def refuse(code, state=''):
+        def call(*a, **k):
+            raise refusal(code, state)
+
+        return call
+
+    client.join = refuse('update') if where == 'join' else lambda *a, **k: {'id': 'g' * 32, 'state': 'member'}
+    client.read = refuse('update') if where == 'read' else refuse('station', 'none')
+    client.act = refuse('update')
+    session = None if where == 'no session' else cloud_api.Session('p@x.com', 't')
+    reports = []
+    join = CloudJoin(hub, client, lambda: session, sleep=lambda s: None)
+    join.station = lambda: dict(me)
+    assert join.run(CODE, {}, lambda *a: reports.append(a)) == {'status': 'failed'}
+    old = cloud_groups.TEXT['session' if where == 'no session' else 'update']
+    assert reports[-1][1] == (old if read else cloud_groups.TEXT['key store'])
+
+
 def test_a_group_whose_server_pc_was_never_on_says_so():
     group = a_group(station(3))
     group['hub'] = None
