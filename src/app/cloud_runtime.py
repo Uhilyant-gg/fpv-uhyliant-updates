@@ -230,14 +230,15 @@ class CloudAccount(QObject):
 
     def _new_link(self, session) -> None:
         old = self._link()
-        self._keep_session(session)
+        stored = self._keep_session(session) and not self._held
         # The same account again (a new password, here or on another PC): what was agreed still holds.
         same = old.get("email") == session.email
         link = dict(old, version=-1) if same else {"email": session.email, "version": -1, "state": {}}
         self._save_link(link)
         # The first sync after this pulls everything: a cloud that holds nothing gets this PC's whole copy.
         self._session_over, self._gone = False, False
-        self._drop_pending()
+        if stored:  # a password still waiting is not thrown away while its sign-in is not on the disk
+            self._drop_pending()
         self.signedIn.emit()
 
     def _keep(self) -> str:

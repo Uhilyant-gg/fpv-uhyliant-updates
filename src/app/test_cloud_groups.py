@@ -1086,6 +1086,35 @@ def test_the_key_store_is_named_however_the_join_is_refused(where, read):
     assert reports[-1][1] == (old if read else cloud_groups.TEXT['key store'])
 
 
+def test_a_key_store_that_reads_but_does_not_write_is_named_rightly():
+    """The station has no key of its own yet and cannot keep one: «не може прочитати» was not true."""
+    from group_server import wg_node
+    from station_ssh_key import PC_KEY_NAME, StationSshKey
+
+    class ReadOnly:
+        available = True
+
+        def get(self, name):
+            return None
+
+        def put(self, name, value):
+            raise OSError('1312')
+
+    hub, client = FakeHub(), FakeClient()
+    me = {'node': wg_node(hub.own_key()), 'wgKey': hub.own_key()}
+    me['ssh'] = StationSshKey(ReadOnly(), PC_KEY_NAME).public_line()
+    assert me['ssh'] == ''
+
+    def refuse(*a, **k):
+        raise refusal('update')
+
+    client.join = refuse
+    reports = []
+    join = CloudJoin(hub, client, lambda: cloud_api.Session('p@x.com', 't'), station=lambda: dict(me))
+    assert join.run(CODE, {}, lambda *a: reports.append(a)) == {'status': 'failed'}
+    assert 'сховищ' in reports[-1][1] and 'зберегти чи прочитати' in reports[-1][1], reports[-1][1]
+
+
 def test_a_group_whose_server_pc_was_never_on_says_so():
     group = a_group(station(3))
     group['hub'] = None
