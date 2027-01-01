@@ -217,6 +217,7 @@ class RtpStats:
         self._keyframes: list[float] = []
         self._ssrc = None
         self._max_seq = None
+        self._far_back = None  # the packet before this one, when it came from far behind (_began_far_back)
         self._jitter = 0.0
         self._transit = None
         self._last_at = None
@@ -271,6 +272,20 @@ class RtpStats:
         self._cut = 0  # packets missing in the hole of an outage: told apart, not loss
         self._restarted = False
 
+    def _began_far_back(self, seq) -> int:
+        """Numbers far behind the newest one that go on from there: the stream itself is there now, nothing is late. So it is
+        when more than half of the 16-bit round went by unheard (the drone handed to another station for two minutes and
+        given back: 2 % of loss read 0 % for minutes, review 2027-01-01) or the camera counts from its start again. One
+        packet alone may be just very late, so the next one has to follow it. The step between the two, 0 = no."""
+        before, self._far_back = self._far_back, None
+        if not 0x8000 <= (seq - self._max_seq) & 0xFFFF <= 0x10000 - video_fec.JUMP_BACK:
+            return 0
+        step = 0 if before is None else (seq - before) & 0xFFFF
+        if 0 < step < video_fec.JUMP_BACK:
+            return step
+        self._far_back = seq
+        return 0
+
     def feed(self, data: bytes, arrival: float):
         header = parse_rtp(data)
         if header is None:
@@ -285,7 +300,8 @@ class RtpStats:
         self._packets += 1
         self._bytes += len(data)
         jump = self._max_seq is not None and SEQ_JUMP <= (seq - self._max_seq) & 0xFFFF < 0x8000
-        if ssrc != self._ssrc or self._rebase or jump:
+        begun = self._began_far_back(seq) if self._max_seq is not None else 0
+        if ssrc != self._ssrc or self._rebase or jump or begun:
             # A new stream (the encoder started again), a new path or a jump no real loss makes: not counted as loss.
             if self._ssrc is not None:
                 self._restarted = True
@@ -295,7 +311,8 @@ class RtpStats:
             self._max_seq = seq
             self._transit = None
             self._rate_ref = self._rate_ts = None
-            self._expected += 1
+            self._far_back = None
+            self._expected += begun or 1
             return
         delta = (seq - self._max_seq) & 0xFFFF
         if 0 < delta < 0x8000:  # newer packet; a late duplicate or reordering adds nothing

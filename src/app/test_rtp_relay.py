@@ -886,6 +886,77 @@ def test_a_link_full_of_holes_is_loss_not_outages():
     assert min(loss for loss, _ in seconds[1:]) == 90.0
 
 
+def _after_silence(missed, stats, per_second=300, seconds=8):
+    """The loss of each second after `missed` packets went by unheard: every 50th packet of the link is lost."""
+    for n in range(per_second * 2):
+        stats.feed(packet(n, n * 300), n / per_second)
+    stats.window(2.0)
+    start, out = 2.0 + missed / per_second, []
+    for n in range(per_second * seconds):
+        if n % 50 != 25:
+            stats.feed(packet(per_second * 2 + missed + n, n * 300), start + n / per_second)
+        if n % per_second == per_second - 1:
+            out.append(stats.window(start + (n + 1) / per_second)["lossPct"])
+    return out
+
+
+@pytest.mark.parametrize("silence", [8, 20, 109, 110, 120, 150, 200, 216, 300, 330, 400])
+def test_loss_is_seen_after_a_silence_of_any_length(silence):
+    """Review 2027-01-01: the drone handed over for 120 s and given back = 36000 packets unheard. The new numbers looked
+    late, the newest one stayed behind and 2 % of loss read 0 % until they caught up with it, minutes later."""
+    seconds = _after_silence(silence * 300, RtpStats())
+    assert seconds[0] <= 2.0, "the silence itself is no loss"
+    assert all(1.9 <= loss <= 2.1 for loss in seconds[1:]), seconds
+
+
+class _NoPacer:
+    def busy(self):
+        return False
+
+    def schedule(self, *_):
+        pass
+
+
+def test_the_relay_of_a_flight_counts_right_after_the_drone_came_back():
+    """The same relay lives as long as the flight screen is open, a handover there and back included: its whole way."""
+    now = [0.0]
+    relay = RtpRelay(0, 0, clock=lambda: now[0])
+
+    class Through:
+        def feed(self, data, arrival):
+            now[0] = arrival
+            relay._take(data, arrival, relay._fec, _NoPacer(), lambda _: None, 0.0)
+
+        def window(self, at):
+            now[0] = at
+            return relay.window()
+
+    seconds = _after_silence(120 * 300, Through())
+    assert seconds[0] <= 2.0 and all(1.9 <= loss <= 2.1 for loss in seconds[1:]), seconds
+
+
+def test_a_silence_of_almost_a_whole_round_of_numbers_is_over_within_two_seconds():
+    """The new numbers stand right behind the old ones, like packets that are only late: they pass them by themselves."""
+    seconds = _after_silence(0x10000 - 500, RtpStats())
+    assert all(1.9 <= loss <= 2.1 for loss in seconds[2:]), seconds
+
+
+@pytest.mark.parametrize("behind", [1, 400, 511, 512, 700, 2000, 20000])
+def test_one_very_late_packet_moves_nothing_back(behind):
+    stats = RtpStats()
+    for n in range(30000, 30300):
+        stats.feed(packet(n, n * 300), n / 300)
+        if n % 100 == 50:
+            stats.feed(packet(n - behind, (n - behind) * 300), n / 300)
+    window = stats.window(101.0)
+    assert window["lossPct"] == 0.0 and window["cutPackets"] == 0
+    for n in range(30300, 30600):  # and the loss after it is counted as ever
+        if n % 50 != 25:
+            stats.feed(packet(n, n * 300), n / 300)
+    window = stats.window(102.0)
+    assert window["lossPct"] == 2.0 and not window["restarted"]
+
+
 def test_the_camera_switching_its_path_is_not_counted_as_loss():
     """Owner's camera, 2026-12-08: right after an update it pushed through WireGuard, then the station moved it to the
     LAN; the preflight said «втрачається до 15 % пакетів» on a plain LAN. The packets lost at the switch (and a
