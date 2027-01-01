@@ -3308,7 +3308,9 @@ class CameraAgent(QObject):
             asked = self._pings.pop(status["seq"], None)
             self._start_from(status, status["seq"], asked is not None)
             if asked is not None:
-                at, sent, path = asked
+                at, sent, path, *twin = asked
+                if twin:
+                    continue  # a probe whose delay its plain twin measures
                 rtt = round((time.perf_counter() - at) * 1000)  # perf_counter: monotonic steps 15.6 ms on Windows
                 self._path_answered(path or source, rtt)
                 if path and path != self._host:
@@ -3451,7 +3453,13 @@ class CameraAgent(QObject):
     def _probe_paths(self, video):
         """The other paths get a status request too: every request while the one in use is silent, else every
         PATH_PROBE_S (their delay). Same flags as the one in use (never switches the controls or the FC's data off),
-        never the video's port (the pilot's type is never changed by a probe)."""
+        never the video's port (the pilot's type is never changed by a probe).
+
+        A probe of a SLOWER path comes after the next request on the one in use, and the agent refuses its number as
+        old: it was never answered, the tunnel's delay stayed «—» while the agent was asked over the LAN (2026-12-31).
+        So the delay is measured by a request tagged with the key itself (as _hello): the agent answers it whenever it
+        comes and takes nothing from it, its check of the numbers stays as it is. The numbered one goes too: the agent
+        learns from it that the path works. An agent that names no start: only the numbered one, as before."""
         if not self._session or self._sock is None or not self._key:
             return
         now = time.monotonic()
@@ -3461,9 +3469,19 @@ class CameraAgent(QObject):
         if not others:
             return
         self._probe_at = now
+        start = self._start
+        plain = bool(start) and start[0] == self._key and self._silent_for() < PATH_SILENT_S
         for host in others:
+            if plain:
+                seq = self._next_seq()
+                self._hello_seqs = (self._hello_seqs + [seq])[-HELLO_KEPT:]
+                self._pings[seq] = (time.perf_counter(), self._sent_count, host)
+                try:
+                    self._sock.sendto(build_status_request(seq, 0, self._key, fc_data=self._fc_on), (host, UDP_PORT))
+                except OSError:
+                    pass
             seq = self._next_seq()
-            self._pings[seq] = (time.perf_counter(), self._sent_count, host)
+            self._pings[seq] = (time.perf_counter(), self._sent_count, host, *(("plain",) if plain else ()))
             if self._reader:  # as on the path in use: only the wish for the flight controller's data
                 request = build_status_request(
                     seq, 0, self._wire(), fc_data=self._fc_on, control=self._enabled and self._live
