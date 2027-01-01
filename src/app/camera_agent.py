@@ -584,6 +584,7 @@ class CameraAgent(QObject):
         # seq -> (asked at by time.perf_counter, frames sent by then, the path asked). Not time.monotonic: on Windows
         # (Python 3.11) it steps by 15.6 ms, the delay read 0 or 16 ms and the agent moved paths on that noise.
         self._pings: dict[int, tuple] = {}
+        self.tape = None  # link_recorder's recording of a test day (off as a rule)
         self._rtt_ms = None
         # The paths to the camera the agent answered on (or called the station from): host -> {"rtt": [ms...],
         # "at": last answer, "hello": last call}; owner 2026-12-11, «завжди відновлюватись»: whichever works, quickest.
@@ -3100,6 +3101,9 @@ class CameraAgent(QObject):
             sock.sendto(frame, (host, UDP_PORT))
             with self._ctl_lock:
                 self._sent_count += 1
+            tape = self.tape
+            if tape is not None:
+                tape.control(seq)
         except (OSError, ValueError) as error:
             control_log.warn("control-send", "control frame not sent", error)
         self._copy = (sock, host, frame)
@@ -3327,6 +3331,8 @@ class CameraAgent(QObject):
             self._former = None  # the key in use is answered
             if self._quiet and self._quiet[0] == self._device:
                 self._quiet = None
+            if self.tape is not None and asked is not None:
+                self.tape.status(at, sent, status)
             if self._off_seq and status["seq"] >= self._off_seq and not status.get("control"):
                 self._off_done()
             self._start_lost = False  # the key in use works: no agent of ours is lost
@@ -4162,6 +4168,18 @@ class CameraAgent(QObject):
         # The reading ended by silence and nothing has answered since: one outage, one alarm (reader_watch).
         fell_silent = bool(self._quiet and self._quiet[0] == device_id and self._quiet[2])
         return awaited or fell_silent or device_id in self._foreign
+
+    def pilot_here(self, device_id) -> bool:
+        """The agent of this camera answered just now, and it takes its controls from this station (an older agent names
+        no pilot: it has only the station that started it). An old answer says nothing: another one may fly since."""
+        if not device_id or device_id != self._device or not self._session or self._reader or not self._status:
+            return False
+        if time.monotonic() - self._status_at > ANSWER_MAX_AGE:
+            return False
+        if self._boot_agent and not self._enabled:
+            return False  # the image's own agent names the station that prepared the camera, whoever flies it
+        pilot = self._pilot()
+        return (not pilot or pilot.get("id") == self._me()) and not self.video_elsewhere(device_id)
 
     def _pilot(self) -> dict:
         return (self._status.get("slots") or {}).get("pilot") or {}

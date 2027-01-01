@@ -509,9 +509,11 @@ class BlackBoxRuntime(QObject):
         after_flight=None,
         run_async=True,
         show_file=None,
+        link_tape=None,
         armed_changes=None,
     ):
         super().__init__()
+        self._link_tape = link_tape  # link_recorder.FlightTape on a test day, None as a rule
         self._armed_changes = armed_changes  # () -> armed_changes.take(): every ARM, however short; None = the samples
         # The full flight recorder (flight_recorder): recorder_sample(slow) -> dict, 10×/s; after_flight(folder,
         # header) runs in a thread once the flight is written (the camera's own logs).
@@ -848,7 +850,9 @@ class BlackBoxRuntime(QObject):
                 else:
                     self._fast_n, self._fast_at, self._slow = 0, None, {}
                     self._fast.start()
-                    self.record()
+            if self._link_tape is not None:
+                self._link_tape.start(self._log.folder)  # never raises: no memory for its threads = no recording
+            self.record()
 
     @Slot()
     def record(self):
@@ -869,6 +873,8 @@ class BlackBoxRuntime(QObject):
             flight_recorder.event("recorder-error", f"{type(error).__name__}: {error}")
         if slow:
             self._slow = {k: v for k, v in values.items() if k in _SLOW_KEYS}
+            if self._link_tape is not None:
+                self._link_tape.slow(values)
         if lag is not None:
             values["guiLagMs"] = round(lag) if lag >= 20 else 0
             self._lag_max = max(self._lag_max, lag)
@@ -881,10 +887,14 @@ class BlackBoxRuntime(QObject):
         self._fast.stop()
         if self._armed_changes is not None:
             self._log.write_armed(*self._take_armed())  # an ARM of the last second, for the recorder too
-        # The screen's thread waits for the disks CLOSE_S at most, both writers together: «controls off» is said again and
+        # The screen's thread waits for the disks CLOSE_S at most, all writers together: «controls off» is said again and
         # again for 5 s by the same thread (camera_agent.OFF_WAIT_S), and a disk that does not answer must leave it room.
+        # The recording of the link shares the flight recorder's half: the journal keeps its own.
         until = time.monotonic() + flight_files.CLOSE_S
-        recorded = flight_recorder.stop(flight_files.CLOSE_S / 2) if flight_recorder.recording() else {}
+        if self._link_tape is not None:
+            self._link_tape.stop()
+        left = until - flight_files.CLOSE_S / 2 - time.monotonic()
+        recorded = flight_recorder.stop(max(0.0, left)) if flight_recorder.recording() else {}
         log, self._log = self._log, None
         self._notice = ""
         summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"), until - time.monotonic())
@@ -971,6 +981,8 @@ class BlackBoxRuntime(QObject):
         if self._lag_max >= 20:
             sample["guiLagMs"] = round(self._lag_max)
         self._lag_max = 0.0
+        if self._link_tape is not None and self._link_tape.recorder is not None and not flight_recorder.recording():
+            self._link_tape.slow(sample)  # the flight recorder did not start: record() feeds it no more
         if self._armed_changes is not None:
             self._log.write_armed(*self._take_armed())
         self._log.write(sample)

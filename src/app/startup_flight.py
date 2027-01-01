@@ -449,11 +449,23 @@ def build(rt):
 
     link_monitor.station_restart = flight_alerts.station_restart = flown_camera_restart
 
+    link_tape = None
+    import link_recorder
+
+    if link_recorder.wanted():  # a test day's tool, off as a rule
+        link_tape = link_recorder.FlightTape(
+            camera_agent,
+            relay=lambda: connections.relay_for(d.activeId),
+            # A station that only watches, or does not know yet who flies, sends the camera nothing.
+            host=link_recorder.PilotsHost(camera_agent, lambda: d.activeId, connections.control_host),
+            dish=lambda: starlink_dish.status if starlink_dish.available else {},
+        )
     black_box = BlackBoxRuntime(
         flight_sample,
         flight_header,
         recorder_sample=recorder_sample,
         after_flight=pull_camera_logs,
+        link_tape=link_tape,
         armed_changes=telemetry.take_armed,
     )
     wireguard_hub.networkChanged.connect(lambda: flight_recorder.event('pc-network', 'мережа ПК змінилась'))

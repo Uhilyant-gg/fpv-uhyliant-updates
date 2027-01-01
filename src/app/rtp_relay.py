@@ -859,6 +859,8 @@ class RtpRelay:
         # Optional: the USB camera's own stream (H.265, RTP type 99 on the next port; camera_thermal). It answers in how
         # many seconds it wants to be called with None if nothing came till then (a packet kept for a late one).
         self.on_thermal = None
+        # Optional: every packet from the camera as it came, with its arrival (link_recorder, a test day's tool): never waits.
+        self.tape = None
         self._side = None  # the socket on the next port (the second stream)
         self._side_thread = None
         self.side_refused = 0  # packets on the next port not from the camera or not its stream
@@ -1016,6 +1018,8 @@ class RtpRelay:
                     if due is None or self._clock() < due:
                         continue
                     data = None  # refused packets never put off what is due
+                else:
+                    self._tape(data, self._clock())
             see, due = self.on_thermal, None
             if see is None:
                 continue
@@ -1089,6 +1093,8 @@ class RtpRelay:
                     continue
                 failed = 0
                 now = self._clock()
+                if data is not None:
+                    self._tape(data, now)
                 try:
                     last_at = self._take(data, now, fec, pacer, send, last_at)
                 except Exception:  # noqa: BLE001 - code audit 2.1.26 (C4): one bad packet never ends the video
@@ -1096,6 +1102,14 @@ class RtpRelay:
         finally:
             pacer.stop()
             out.close()
+
+    def _tape(self, data, now):
+        tape = self.tape
+        if tape is not None:
+            try:
+                tape(data, now)
+            except Exception:  # noqa: BLE001 - a recording never breaks the video
+                self.tape = None
 
     def _take(self, data, now, fec, pacer, send, last_at):
         """One received packet (None: the FEC's wait ran out): rebuilt, gated, passed on; the new last release time."""
