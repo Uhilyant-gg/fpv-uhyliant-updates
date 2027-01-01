@@ -24,10 +24,19 @@ def settle():
         APP.processEvents()  # a deletion ends, and the list is read again, in the test that asked for it
         time.sleep(0.01)
     for thread in threading.enumerate():
-        if thread.name in ("flights-list", "flight-after"):
+        if thread.name in ("flights-list", "flight-after", "flights-recount"):
             thread.join(10)
             assert not thread.is_alive(), thread.name
     KEPT.clear()
+
+
+def recounted(rt):
+    """The older figures of the list are counted again in a thread, after the list is shown."""
+    until = time.monotonic() + 10
+    while rt._recounts and time.monotonic() < until:
+        APP.processEvents()
+        time.sleep(0.005)
+    assert not rt._recounts
 
 
 @pytest.fixture(autouse=True)
@@ -326,7 +335,7 @@ def test_an_old_summary_loses_its_sleep_once(tmp_path):
     old = {"v": 4, "started": "2026-12-31 10:00:00", "ended": "2026-12-31 10:23:20", "durationS": 1400}
     for _ in range(2):  # the second time as a later version would count it
         (folder / "summary.json").write_text(json.dumps(old), encoding="utf-8")
-        old = {**fl.read_summary(folder), "v": 4}
+        old = {**fl.recount(folder), "v": 4}
         assert old["durationS"] == 200, old
 
 
@@ -359,3 +368,21 @@ def test_the_average_loss_is_of_the_time_with_a_link():
     for s in samples[100:200]:
         s.update(lost=True, lossPct=100)
     assert fl.summarize(samples, [], "2026-12-31 10:00:00", "", 300)["lossAvgPct"] == 0
+
+
+def test_the_loss_that_broke_the_video_is_the_largest_one_and_contradicts_nothing():
+    """Review of PR 1094: 70 % in the break became 0 %; «0 % · макс 70» would look like an error."""
+    import flight_journal
+
+    def told(samples):
+        summary = fl.summarize(samples, [], "", "", 60)
+        tile = next(t for t in flight_journal.tiles(summary) if t["label"] == "Втрати, середні")
+        return summary["lossAvgPct"], summary["lossMaxPct"], f"{tile['value']} {tile['unit']}"
+
+    samples = rows_of(60, lossPct=0)
+    assert told(samples) == (0, 0, "0 % · макс 0")
+    samples[20].update(lossPct=6)
+    assert told(samples) == (0.1, 6, "0,1 % · макс 6")
+    samples[30].update(lossPct=70, lost=True)
+    assert told(samples) == (0.1, 70, "0,1 % · в обриві до 70")
+    assert told([dict(s, lossPct=None) for s in samples])[2].strip() == "—"

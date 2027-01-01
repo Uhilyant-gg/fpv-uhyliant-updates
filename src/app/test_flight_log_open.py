@@ -9,7 +9,7 @@ import pytest
 
 import flight_keep
 import flight_log as fl
-from test_flight_log import APP, fly, make, settle
+from test_flight_log import APP, fly, make, recounted, settle
 
 OLD = time.time() - 7200
 
@@ -62,6 +62,7 @@ def test_a_flight_closed_by_a_crash_gets_its_summary_and_says_its_end_is_unknown
     rt, _, _ = make(tmp_path, [{}])
     folder = left_open(tmp_path / "box")
     rt.refresh()
+    recounted(rt)
     (flight,) = rt.flights
     assert (flight["duration"], flight["finished"], flight["running"]) == ("2 хв 05 с", False, False)
     summary = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
@@ -72,7 +73,7 @@ def test_a_flight_closed_by_a_crash_gets_its_summary_and_says_its_end_is_unknown
     assert details["tiles"][0]["unit"] == "кінець невідомий"
     # A later version counts it anew: the end stays unknown.
     (folder / "summary.json").write_text(json.dumps({**summary, "v": 1}), encoding="utf-8")
-    assert fl.read_summary(folder)["verdict"]["title"] == fl.END_UNKNOWN
+    assert fl.recount(folder)["verdict"]["title"] == fl.END_UNKNOWN
 
 
 def test_without_gps_battery_or_arm_state_and_with_strange_rows_it_is_counted_too(tmp_path):
@@ -141,7 +142,7 @@ def test_choosing_a_flight_reads_nothing_on_the_screens_thread(tmp_path, monkeyp
     fly(rt, clock, 30)
     folder = flight_keep.flights(tmp_path / "box")[0]
     readers, real = [], fl.read_jsonl
-    monkeypatch.setattr(fl, "read_jsonl", lambda path: readers.append(threading.current_thread()) or real(path))
+    monkeypatch.setattr(fl, "read_jsonl", lambda *a: readers.append(threading.current_thread()) or real(*a))
     details, _ = ask(rt, folder)
     assert details["tiles"][0]["value"] == "30 с"
     assert readers and threading.main_thread() not in readers
@@ -153,7 +154,7 @@ def test_a_disk_that_does_not_answer_is_told_and_its_flight_shown_when_it_does(t
     monkeypatch.setattr(folder_asks, "ASK_S", 0.05)
     rt, _, _ = make(tmp_path, [{}])
     folder, gate, real = left_open(tmp_path / "box"), threading.Event(), fl.read_flight
-    monkeypatch.setattr(fl, "read_flight", lambda *a: gate.wait(10) and real(*a))
+    monkeypatch.setattr(fl, "read_flight", lambda *a: (a[2].asks(), gate.wait(10), real(*a))[2])
     got = []
     rt.detailsRead.connect(lambda _, details: got.append(details))
     rt.askFlight(str(folder), "")
@@ -168,3 +169,225 @@ def test_a_disk_that_does_not_answer_is_told_and_its_flight_shown_when_it_does(t
     assert until(1) and got[0]["card"]["title"] == fl.SILENT_BOX
     gate.set()
     assert until(2) and got[1]["tiles"][0]["value"] == "2 хв 5 с"
+
+
+# --- review of PR 1094 ------------------------------------------------------------------------------------------------
+def old_flights(root, count):
+    """Flights an older station ended, the newest last."""
+    folders = [left_open(root, 30, name=f"2026-12-{day:02d}_10-45-34 CDA2F2") for day in range(1, count + 1)]
+    for folder in folders:
+        old = {"v": 4, "started": "2026-12-16 10:45:34", "durationS": 99, "breaks": 7}
+        (folder / "summary.json").write_text(json.dumps(old), encoding="utf-8")
+    return folders
+
+
+def version(folder):
+    return json.loads((folder / "summary.json").read_text(encoding="utf-8"))["v"]
+
+
+def wait(ready, seconds=10):
+    until = time.monotonic() + seconds
+    while not ready() and time.monotonic() < until:
+        APP.processEvents()
+        time.sleep(0.005)
+    return ready()
+
+
+def test_the_list_is_there_before_anything_is_counted_again(tmp_path, monkeypatch):
+    """200 flights: «Польотів ще немає…» for 86 s."""
+    folders, gate, real = old_flights(tmp_path / "box", 4), threading.Event(), fl.recount
+    monkeypatch.setattr(fl, "recount", lambda *a: (gate.wait(10), real(*a))[1])
+    rt, _, _ = make(tmp_path, [{}])
+    assert rt.flights == [] and rt.flightsNote == fl.READING_BOX
+    rt.reload()
+    assert wait(lambda: rt.flights)
+    assert [f["path"] for f in rt.flights] == [str(f) for f in reversed(folders)] and rt.flights[0]["breaks"] == 7
+    gate.set()
+    recounted(rt)
+    assert [f["breaks"] for f in rt.flights] == [0] * 4 and {version(f) for f in folders} == {fl.SUMMARY_VERSION}
+
+
+def test_an_empty_list_says_why_it_is_empty(tmp_path, monkeypatch):
+    rt, _, _ = make(tmp_path, [{}])
+    rt.refresh()
+    assert rt.flightsNote == fl.NO_FLIGHTS, "the folder is not made yet"
+    (tmp_path / "box").mkdir()
+    rt.refresh()
+    assert rt.flightsNote == fl.NO_FLIGHTS
+
+    def refuses(path):
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(fl.os, "scandir", refuses)
+    rt.refresh()
+    assert rt.flightsNote == fl.CLOSED_BOX
+
+
+def test_a_flight_stops_the_recount_which_goes_on_after_it(tmp_path, monkeypatch):
+    folders, counted, real = old_flights(tmp_path / "box", 4), [], fl.recount
+    second, gate = threading.Event(), threading.Event()
+
+    def recount(folder, reading):
+        counted.append(folder.name)
+        if len(counted) == 2:
+            second.set()
+            gate.wait(10)
+        return real(folder, reading)
+
+    monkeypatch.setattr(fl, "recount", recount)
+    rt, clock, _ = make(tmp_path, [{"fps": 30, "armed": True}])
+    rt.reload()
+    assert wait(second.is_set)
+    rt.setActive(True)
+    gate.set()
+    recounted(rt)
+    rt.reload()  # the list may be opened in flight too: nothing is counted
+    settle_list()
+    assert len(counted) == 2 and [version(f) for f in folders] == [4, 4, 4, fl.SUMMARY_VERSION]
+    clock.t += 30
+    rt.setActive(False)
+    assert wait(lambda: {version(f) for f in folders} == {fl.SUMMARY_VERSION})
+    recounted(rt)
+    assert counted.count(folders[-1].name) == 1, "what is done is not repeated"
+
+
+def settle_list():
+    for thread in threading.enumerate():
+        if thread.name == "flights-list":
+            thread.join(10)
+    APP.processEvents()
+
+
+def exclusive(path):
+    """Opened as some antiviruses do: nobody else may open it meanwhile."""
+    import ctypes
+
+    create = ctypes.WinDLL("kernel32").CreateFileW
+    create.restype = ctypes.c_void_p
+    return create(str(path), 0x80000000, 0, None, 3, 0, None)
+
+
+@pytest.mark.parametrize("how", ["read", "read alone"])
+def test_a_reader_of_a_closed_flight_is_no_station(tmp_path, how):
+    """An antivirus or a cloud's sync had its file open: «політ триває» for ever."""
+    if how == "read alone" and os.name != "nt":
+        pytest.skip("only Windows opens a file for one alone")
+    folder = left_open(tmp_path / "box")
+    if how == "read":
+        with open(folder / "seconds.jsonl", "rb"):
+            assert not flight_keep.being_written(folder)
+            assert fl.read_summary(folder)["ended"] == "2026-12-16 10:47:39"
+        return
+    import ctypes
+
+    handle = exclusive(folder / "seconds.jsonl")
+    try:
+        assert not flight_keep.being_written(folder)
+    finally:
+        ctypes.WinDLL("kernel32").CloseHandle(ctypes.c_void_p(handle))
+
+
+def test_a_disk_that_is_gone_is_waited_for_once_at_the_start_of_a_flight(tmp_path, monkeypatch):
+    """The screen's thread waited twice (1 to 2 s, 2.1 to 4.1 s)."""
+    from pathlib import Path
+
+    asked, real, me = [], Path.mkdir, threading.main_thread()
+
+    def mkdir(path, *a, **k):
+        if (tmp_path / "box") in (path, *path.parents) and threading.current_thread() is me:
+            asked.append(path)
+            raise OSError(21, "not ready")
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    rt, _, _ = make(tmp_path, [{}])
+    rt.setActive(True)
+    assert len(asked) == 1, asked
+    monkeypatch.undo()
+    rt.setActive(False)
+
+
+def test_our_own_flight_that_went_to_the_spare_folder_still_runs(tmp_path):
+    rt, clock, _ = make(tmp_path, [{"fps": 30, "armed": True}])
+    rt.spare_root = tmp_path / "spare"
+    rt.setActive(True)
+    for _ in range(5):
+        clock.t += 1
+        rt.tick()
+    files, home = rt._log.files, rt._running
+    assert wait(lambda: fl.read_jsonl(home / "seconds.jsonl"))
+    files._move()
+    assert wait(lambda: files.moved and fl.read_jsonl(tmp_path / "spare" / home.name / "seconds.jsonl"))
+    files._home._close()
+    os.utime(home / "seconds.jsonl", (OLD, OLD))
+    rt.refresh()
+    recounted(rt)
+    assert rt.flights[0]["running"] and rt.flightDetails(str(home))["card"]["title"] == "Політ триває"
+    assert fl.read_summary(home) == {} and not (home / "summary.json").exists()
+    clock.t += 30
+    rt.setActive(False)
+    assert flight_keep.folder_key(home) not in flight_keep._flying and version(home) == fl.SUMMARY_VERSION
+
+
+@pytest.mark.parametrize("kind", ["older", "left open"])
+def test_nothing_is_written_into_a_flight_that_is_gone(tmp_path, monkeypatch, kind):
+    import shutil
+
+    folder = old_flights(tmp_path / "box", 1)[0] if kind == "older" else left_open(tmp_path / "box")
+    real = fl.summarize
+    monkeypatch.setattr(fl, "summarize", lambda *a: (shutil.rmtree(folder), real(*a))[1])
+    fl.recount(folder)
+    assert not folder.exists()
+
+
+def test_a_flight_is_deleted_while_it_is_counted_again(tmp_path, monkeypatch):
+    folder, reads, real = old_flights(tmp_path / "box", 1)[0], threading.Event(), fl.read_jsonl
+
+    def slowly(path, reading=None):
+        with open(path, "rb"):
+            reads.set()
+            for _ in range(500):
+                time.sleep(0.01)
+                reading.asks()
+        return real(path, reading)
+
+    monkeypatch.setattr(fl, "read_jsonl", slowly)
+    rt, _, _ = make(tmp_path, [{}])
+    rt.reload()
+    assert wait(reads.is_set)
+    assert rt.deleteFlight(str(folder)) and rt.flights == []
+    assert wait(lambda: not folder.exists(), 4)
+    recounted(rt)
+    settle()
+    assert rt.error == "" and rt.flights == [] and not folder.exists()
+
+
+def test_a_read_only_flight_is_counted_once_and_leaves_nothing_behind(tmp_path, monkeypatch):
+    folder, counted, real = old_flights(tmp_path / "box", 1)[0], [], fl.recount
+    monkeypatch.setattr(fl, "recount", lambda *a: counted.append(a) or real(*a))
+    (folder / "summary.json").chmod(0o444)
+    if os.name != "nt":
+        folder.chmod(0o555)
+    try:
+        rt, _, _ = make(tmp_path, [{}])
+        for _ in range(3):
+            rt.refresh()
+            recounted(rt)
+            assert rt.flights[0]["breaks"] == 0
+        assert len(counted) == 1 and version(folder) == 4 and not (folder / "summary.json.tmp").exists()
+    finally:
+        folder.chmod(0o755)
+        (folder / "summary.json").chmod(0o644)
+
+
+def test_a_long_flight_on_a_disk_that_works_is_no_silent_disk(tmp_path, monkeypatch):
+    import folder_asks
+
+    monkeypatch.setattr(folder_asks, "ASK_S", 0.3)
+    folder, real = left_open(tmp_path / "box"), fl.Reading.asks
+    monkeypatch.setattr(fl.Reading, "asks", lambda self: (time.sleep(0.005), real(self))[1])
+    rt, _, _ = make(tmp_path, [{}])
+    got = []
+    rt.detailsRead.connect(lambda _, details: got.append(details))
+    rt.askFlight(str(folder), "")
+    assert wait(lambda: got) and got[0]["card"]["title"] == "Станцію закрито під час польоту"

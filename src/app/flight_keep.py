@@ -13,6 +13,7 @@ Two stations may trim one folder at once: what is there is looked at anew before
 
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import shutil
@@ -44,6 +45,18 @@ _turn = threading.Lock()  # the thread of the flight before may still be at it
 _mine: dict[
     str, float
 ] = {}  # this process's own flights: folder -> time.monotonic() of the end (the PC's clock may jump)
+
+_flying: set[str] = set()  # this process's flights between begun() and closed(), by their own folder
+
+
+def begun(folder):
+    """This station writes the flight from now on, also when its journal goes on in the spare folder."""
+    _flying.add(folder_key(folder))
+
+
+def closed(folder):
+    """The files of its end are written (or nobody waits for them any more)."""
+    _flying.discard(folder_key(folder))
 
 
 def ended(folder):
@@ -141,18 +154,39 @@ def _lately(folder: Path) -> bool:
 
 
 def being_written(folder) -> bool:
-    """A station, this one or another, writes this flight now. Windows lets nobody rename a file that is open for
-    writing, and the file of a station that is gone is open no more; elsewhere its last second tells."""
+    """A station, this one or another, writes this flight now: its last second is fresh, or (Windows) the file is open for
+    writing. Who only reads it (an antivirus, a cloud's sync) writes nothing, and a folder without rights tells nothing."""
+    if folder_key(folder) in _flying:
+        return True
     seconds = Path(folder) / "seconds.jsonl"
     try:
         if abs(time.time() - seconds.stat().st_mtime) < WRITING_S:
             return True
-        os.rename(seconds, seconds)
-    except FileNotFoundError:
-        return False
     except OSError:
-        return True
-    return False
+        return False
+    return os.name == "nt" and not _opens(seconds, writers=False) and _opens(seconds, writers=True)
+
+
+_READ, _SHARE_READ, _SHARE_WRITE, _SHARE_DELETE, _OPEN_EXISTING = 0x80000000, 1, 2, 4, 3
+_NO_HANDLE = ctypes.c_void_p(-1).value
+
+
+def _opens(path: Path, writers: bool) -> bool:
+    """Windows opens the file for reading; without ``writers`` only while nobody has it open for writing. One that opens
+    with them and not without them has a writer; one that opens neither way is somebody's who shares nothing: no station's."""
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CreateFileW.argtypes = (wintypes.LPCWSTR, *(wintypes.DWORD,) * 2, wintypes.LPVOID, *(wintypes.DWORD,) * 2)
+    kernel.CreateFileW.argtypes += (wintypes.HANDLE,)
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    share = _SHARE_READ | _SHARE_DELETE | (_SHARE_WRITE if writers else 0)
+    handle = kernel.CreateFileW(str(path), _READ, share, None, _OPEN_EXISTING, 0, None)
+    if handle == _NO_HANDLE:
+        return False
+    kernel.CloseHandle(handle)
+    return True
 
 
 def _read_only(path: Path) -> bool:

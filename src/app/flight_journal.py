@@ -74,6 +74,7 @@ def tiles(summary: dict) -> list[dict]:
     latency, latency_max = summary.get("latencyAvgMs"), summary.get("latencyMaxMs")
     fps, fps_min = summary.get("fpsAvg"), summary.get("fpsMin")
     loss, loss_max = summary.get("lossAvgPct"), summary.get("lossMaxPct")
+    most = "в обриві до" if summary.get("lossMaxInBreak") else "макс"  # «0 % · макс 79»: the mean is without the breaks
     n = summary.get("breaks", summary.get("outages"))
     longest = summary.get("longestBreakS", summary.get("longestOutageS", 0)) or 0
     known = bool(summary)
@@ -105,7 +106,7 @@ def tiles(summary: dict) -> list[dict]:
             "obj": "flightTileLoss",
             "label": "Втрати, середні",
             "value": _text(loss),
-            "unit": "" if loss is None else f"% · макс {_text(loss_max)}",
+            "unit": "" if loss is None else f"% · {most} {_text(loss_max)}",
         },
         {
             "obj": "flightTileBreaks",

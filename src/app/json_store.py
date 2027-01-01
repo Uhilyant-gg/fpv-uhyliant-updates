@@ -91,14 +91,23 @@ def _replace(tmp, path) -> None:
             time.sleep(RETRY_S)
 
 
-def write_bytes_atomic(path, data: bytes, tmp=None) -> None:
-    """Whole file or the old one. ``tmp`` names another waiting file (e.g. one per thread)."""
+def write_bytes_atomic(path, data: bytes, tmp=None, new_folder: bool = True) -> None:
+    """Whole file or the old one. ``tmp`` names another waiting file (e.g. one per thread). Without ``new_folder`` a folder
+    deleted meanwhile is not made again. What does not get into place (a read-only file) leaves no waiting file."""
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if new_folder:
+        path.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tmp) if tmp is not None else temp_path(path)
     with file_lock(path):
-        tmp.write_bytes(data)
-        _replace(tmp, path)
+        try:
+            tmp.write_bytes(data)
+            _replace(tmp, path)
+        except OSError:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         _copy_later(path, data)
 
 

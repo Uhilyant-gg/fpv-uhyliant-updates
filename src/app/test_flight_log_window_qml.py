@@ -81,6 +81,31 @@ assert folder.exists() and not panel.property("closeBlocked")
 click("flightLogDelete")
 click("flightLogDelete")
 assert not folder.exists() and box.flights == []
+for day in range(1, 29):
+    flight = tmp / "box" / f"2026-11-{day:02d}_10-00-00 CDA2F2"
+    flight.mkdir(parents=True)
+    (flight / "summary.json").write_text('{"v": %d}' % fl.SUMMARY_VERSION, encoding="utf-8")
+    (flight / fl.HEADER).write_text("{}")
+box.refresh()
+QTest.qWait(100)
+rows = get("flightLogList")
+def top():
+    # the flight at the upper edge, and how much of it is scrolled away
+    seen = [i for i in rows.property("contentItem").childItems() if i.objectName() == "flightLogItem" and i.isVisible()]
+    edge = rows.property("contentY")
+    first = min((i for i in seen if i.y() + i.height() > edge), key=lambda i: i.y())
+    return first.property("modelData")["path"], round(edge - first.y())
+assert rows.property("count") == 28, (rows.property("count"), len(box.flights))
+rows.setProperty("contentY", 760)
+QTest.qWait(50)
+before = top()
+flight = tmp / "box" / "2026-12-30_10-00-00 CDA2F2"  # a new one, above
+flight.mkdir()
+(flight / "summary.json").write_text('{"v": %d}' % fl.SUMMARY_VERSION, encoding="utf-8")
+(flight / fl.HEADER).write_text("{}")
+box.refresh()
+QTest.qWait(50)
+assert rows.property("count") == 29 and top() == before, f"the list stays where the pilot scrolled it: {before} {top()}"
 print("OK")
 sys.stdout.flush()
 os._exit(0)
