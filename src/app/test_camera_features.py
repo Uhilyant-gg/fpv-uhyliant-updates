@@ -132,6 +132,26 @@ class RuntimeTests(unittest.TestCase):
         self.runtime._timer.timeout.emit()
         self.assertTrue(self.session.sent and self.runtime.features)
 
+    def test_a_camera_is_not_asked_before_it_is_known_who_flies_it(self):
+        unknown = {self.did}
+        self.runtime.flyer_unknown = lambda device: device in unknown
+        self.runtime.start()
+        self.assertEqual(self.session.sent, [])
+        self.assertTrue(self.runtime._who.isActive())
+        unknown.clear()
+        self.runtime._who.timeout.emit()
+        self.assertTrue(self.session.sent and self.runtime.features)
+
+    def test_a_station_that_watches_still_shows_the_heat_the_agent_tells(self):
+        report = {"tempC": 71, "cpuBusy": 40}
+        self.runtime.take_agent_report(report)
+        self.assertFalse(self.runtime.features, "a pilot's features come whole")
+        self.runtime.flown_elsewhere = lambda device: True
+        self.runtime.take_agent_report(report)
+        self.assertEqual(self.runtime.features["health"]["tempC"], 71)
+        self.assertEqual(self.runtime.usbText, "ще не перевірено")
+        self.assertEqual(self.session.sent, [])
+
     def test_a_no_of_the_video_service_is_asked_again_soon(self):
         """Bench 2.1.53, F1: «відеосервіс камери впав» stood in red for a minute while the video ran."""
         import camera_journal

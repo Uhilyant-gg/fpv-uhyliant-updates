@@ -296,10 +296,16 @@ def build(rt):
             'gDishOutage': status.get('outageText') or None,
         }
 
+    import camera_logs
+
+    seat = camera_logs.Seat(camera_agent.flown_elsewhere)
+
     def recorder_sample(slow):
         device_id = d.activeId
         link = camera_agent.link
         tel = telemetry.telemetry or {}
+        if device_id:
+            seat.note(device_id, tel.get('armed'))
         age = controller_actions.channelsAge()
         sample = {
             'fps': link_monitor.fps,
@@ -400,8 +406,6 @@ def build(rt):
 
     def pull_camera_logs(folder, header):
         # After the flight: the camera's own logs, read-only, over the station's key login (when it answers).
-        import camera_logs
-
         # The camera may have come back at another address after a hang (2026-12-09): by its id, the live connection
         # first, then its tunnel address, the record's address (a search keeps it current) and where it was seen last.
         device_id = header.get('cameraId') or ''
@@ -418,7 +422,7 @@ def build(rt):
                 d.last_seen_address(device_id),
             )
 
-        camera_logs.pull(folder, hosts, dish_shell, elsewhere=lambda: camera_agent.flown_elsewhere(device_id))
+        camera_logs.pull(folder, hosts, dish_shell, elsewhere=lambda: seat.leave_alone(device_id))
 
     import camera_journal
     import camera_photo

@@ -46,6 +46,9 @@ def candidates(*hosts) -> list[str]:
     return seen
 
 
+OWN_FLIGHT_S = 60  # the flight's chart is drawn first
+
+
 def _hosts(host_for) -> list[str]:
     try:
         found = host_for()
@@ -96,6 +99,26 @@ def pull(
     except OSError:
         pass
     return False
+
+
+class Seat:
+    """Who flew when the flight screen was left. The pilot who leaves while another station looks on loses the drone to it
+    within a second, and would never read the logs of its own flight: on the known ground it still reads them for
+    OWN_FLIGHT_S. In the air, and later (the other one may have taken off), the camera is the other station's."""
+
+    def __init__(self, elsewhere, clock=time.monotonic):
+        self._elsewhere, self._clock = elsewhere, clock
+        self._last = ("", False, 0.0)  # (camera, this station flew it and it stood on the known ground, when)
+
+    def note(self, device, armed) -> None:
+        """Many times a second in flight."""
+        self._last = (device, armed is False and not self._elsewhere(device), self._clock())
+
+    def leave_alone(self, device) -> bool:
+        last, own, at = self._last
+        if last == device and own and self._clock() - at <= OWN_FLIGHT_S:
+            return False
+        return bool(self._elsewhere(device))
 
 
 def leave(folder, why: str) -> None:

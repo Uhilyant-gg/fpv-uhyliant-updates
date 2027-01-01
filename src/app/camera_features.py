@@ -153,6 +153,8 @@ def usb_text(features: dict) -> str:
     usb = features.get("usb") or {}
     if not features:
         return "ще не перевірено"
+    if "usb" not in features:
+        return "ще не перевірено"  # a station that only watches: the camera's health alone is known
     if not usb.get("device"):
         return "не підключено"
     modes = ", ".join(f"{m['size']} {m['fps']} к/с" for m in usb.get("modes") or [])
@@ -229,6 +231,9 @@ def software_text(features: dict) -> str:
     return f"{firmware_pin.OWN_NAME} {short} · " + ("перевірена" if soft.get("trusted") else "не перевірена")
 
 
+WHO_AGAIN_MS = 500
+
+
 class CameraFeaturesRuntime(QObject):
     changed = Signal()
     _read = Signal(str, object)
@@ -260,6 +265,7 @@ class CameraFeaturesRuntime(QObject):
         # (camera id) -> True while another station flies it: nothing is asked. Every login costs the camera's one core a
         # second or two, and the pilot's second video falls from 25 to 5 fps (bench, 2027-01-01).
         self.flown_elsewhere = lambda device_id: False
+        self.flyer_unknown = lambda device_id: False  # True: who flies it is being read, asked again in a moment
         self.copies_text = None  # camera_copies.CopiesWatch.textFor: «є запасна копія»
         self._read_at = self._asked_at = self._answer_from = -1e9
         self._cpu_high_since = None
@@ -271,6 +277,10 @@ class CameraFeaturesRuntime(QObject):
         self._again.setSingleShot(True)
         self._again.setInterval(int(SERVICE_AGAIN_S * 1000))
         self._again.timeout.connect(self.poll)
+        self._who = QTimer(self)
+        self._who.setSingleShot(True)
+        self._who.setInterval(WHO_AGAIN_MS)
+        self._who.timeout.connect(self.poll)
         for name in ("changed",):
             signal = getattr(devices, name, None)
             if signal is not None:
@@ -335,6 +345,7 @@ class CameraFeaturesRuntime(QObject):
     def stop(self):
         self._timer.stop()
         self._again.stop()
+        self._who.stop()
         self._close_soon()
 
     def _camera_changed(self):
@@ -350,9 +361,9 @@ class CameraFeaturesRuntime(QObject):
         device_id = getattr(self._devices, "activeId", "") or ""
         return self._connections.control_host(device_id) if device_id else ""
 
-    def _flown_there(self, device) -> bool:
+    def _told(self, question, device) -> bool:
         try:
-            return bool(self.flown_elsewhere(device))
+            return bool(question(device))
         except Exception:  # noqa: BLE001 - not known: asked as ever
             return False
 
@@ -416,7 +427,13 @@ class CameraFeaturesRuntime(QObject):
     def _ask(self):
         host = self._host()
         device = getattr(self._devices, "activeId", "") or ""
-        if self._busy or not host or not device or self._flown_there(device):
+        if self._busy or not host or not device:
+            return
+        if self._told(self.flyer_unknown, device):
+            if self._timer.isActive():
+                self._who.start()
+            return
+        if self._told(self.flown_elsewhere, device):
             return  # (a station that becomes the pilot asks with the timer's next tick)
         self._busy, self._asked_at = True, self._clock()
 
@@ -433,9 +450,11 @@ class CameraFeaturesRuntime(QObject):
     def take_agent_report(self, report):
         """Our agent on the camera sends the chip's temperature and the real CPU busy % 2×/s: «Обладнання» and
         the warnings follow them between the slower SSH readings. «Перевантажена» only after CPU_WARN_S seconds
-        at ≥ CPU_WARN_PCT %; an agent without the CPU figure (older build) never makes it."""
+        at ≥ CPU_WARN_PCT %; an agent without the CPU figure (older build) never makes it. A station that only
+        watches has nothing but this report: it comes without a login."""
         report = report or {}
-        if not self._features or (report.get("tempC") is None and report.get("cpuBusy") is None):
+        watches = not self._features and bool(self._device) and self._told(self.flown_elsewhere, self._device)
+        if not (self._features or watches) or (report.get("tempC") is None and report.get("cpuBusy") is None):
             return
         health = dict(self._features.get("health") or {})
         busy = report.get("cpuBusy")

@@ -659,3 +659,48 @@ def test_the_dish_next_to_a_viewers_pc_is_read_as_ever():
     rt.flown_elsewhere = lambda device_id: True
     rt.poll()
     assert rt._ground_available and Shell.opened == 0
+
+
+def test_while_who_flies_is_being_read_the_dish_waits_and_says_nothing():
+    rt = make()
+    unknown = {"c1"}
+    rt.flyer_unknown = lambda device_id: device_id in unknown
+    rt.setActive(True)
+    assert Shell.opened == 0 and not rt.elsewhere and rt.reason != sd_runtime.DISH_ELSEWHERE
+    unknown.clear()
+    rt.poll()
+    assert rt.available
+
+
+def handed_over(**status):
+    """This station flew, its dish said ``status``, then another station took the drone."""
+    rt = make()
+    there, told = set(), []
+    rt.flown_elsewhere = lambda device_id: device_id in there
+    rt.poll()
+    rt._position = {"lat": 1.0, "lon": 2.0}
+    rt._gate.observe(True, {**rt._data, **status})
+    rt._safety, rt._safety_device = rt._gate.observe(True, {**rt._data, **status}), "c1"
+    rt.safetyChanged.connect(told.append)
+    there.add("c1")
+    rt.poll()
+    return rt, there, told
+
+
+def test_after_a_handover_the_old_position_is_not_shown_as_the_drones():
+    rt, _there, _told = handed_over()
+    assert rt.elsewhere and rt.position == {}
+    rt._apply_location({"lat": 1.0, "lon": 2.0})
+    assert rt.position == {}, "an answer that was on its way"
+
+
+def test_a_dish_s_ban_does_not_stay_with_the_station_that_watches():
+    rt, there, told = handed_over(softwareUpdateState=3)
+    assert not rt.safety["blocked"] and not told, "nobody said that the update is over"
+    there.clear()
+    Shell.fail = True
+    rt.poll()
+    assert rt.safety["blocked"], "back here and the dish is silent: it may still be restarting"
+    Shell.fail = False
+    rt.poll()
+    assert rt.available and not rt.safety["blocked"], "it answers, and it is fine: no minute more"

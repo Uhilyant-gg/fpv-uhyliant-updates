@@ -17,7 +17,7 @@ import test_flight_bar_top_line_qml as top
 from camera_agent import STATUS_MS
 from link_monitor import LOST_AFTER_S, PHOTO_EVERY_S, STARTUP_GRACE_S
 from link_panel import READER_SILENT_S
-from test_control_handover import pilot_and_reader
+from test_control_handover import pilot_and_reader, station
 from test_link_monitor import make
 from test_link_panel import Run
 
@@ -424,8 +424,76 @@ def test_startup_wires_the_side_readers():
     text = (HERE / "startup_cameras.py").read_text(encoding="utf-8")
     assert "camera_agent.group_flown = group.flown_by" in text
     assert "starlink_dish.flown_elsewhere = camera_features.flown_elsewhere = camera_agent.flown_elsewhere" in text
+    assert "starlink_dish.flyer_unknown = camera_features.flyer_unknown = camera_agent.flyer_unknown" in text
     flight = (HERE / "startup_flight.py").read_text(encoding="utf-8")
-    assert "elsewhere=lambda: camera_agent.flown_elsewhere(device_id)" in flight
+    assert "elsewhere=lambda: seat.leave_alone(device_id)" in flight
+    assert "seat = camera_logs.Seat(camera_agent.flown_elsewhere)" in flight and "seat.note(device_id" in flight
+
+
+def opened_fresh(tmp_path, ours=True):
+    world, (a, *_), _b = pilot_and_reader(tmp_path)
+    c, *_ = station(tmp_path, world, "ПК В", b"c" * 32, 0x33)
+    c._connections.oursFor = lambda device: ours
+    c._ensure_timer.start(10**6)
+    return a, c
+
+
+def test_a_station_outside_the_group_waits_for_the_first_word_about_who_flies(tmp_path):
+    """Opened first thing after the start, with no group's list: «not known yet» is not «nobody»."""
+    a, c = opened_fresh(tmp_path)
+    assert c.flyer_unknown("cam") and not c.flown_elsewhere("cam")
+    assert not a.flyer_unknown("cam") and not c.flyer_unknown("another") and not c.flyer_unknown("")
+    c._ensure()
+    assert not c.flyer_unknown("cam") and c.flown_elsewhere("cam")
+
+
+def test_the_wait_for_who_flies_ends(tmp_path, monkeypatch):
+    _a, c = opened_fresh(tmp_path)
+    now = [1000.0]
+    monkeypatch.setattr(ca.time, "monotonic", lambda: now[0])
+    assert c.flyer_unknown("cam")
+    now[0] += ca.WHO_WAIT_S + 0.1
+    assert not c.flyer_unknown("cam"), "a camera that tells nothing is read as ever"
+    c._devices.activeId = ""
+    c._active_changed()
+    c._devices.activeId = "cam"
+    c._active_changed()
+    assert c.flyer_unknown("cam"), "opened again: somebody may have taken it since"
+
+
+def test_a_camera_without_our_firmware_is_not_waited_for(tmp_path):
+    _a, c = opened_fresh(tmp_path, ours=False)
+    assert not c.flyer_unknown("cam")
+
+
+def test_the_pilot_who_leaves_while_another_looks_reads_the_logs_of_its_flight(tmp_path):
+    import camera_logs
+
+    world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    now = [0.0]
+    seats = {x: camera_logs.Seat(x.flown_elsewhere, clock=lambda: now[0]) for x in (a, b)}
+    for agent, seat in seats.items():
+        seat.note("cam", False)
+    assert seats[b].leave_alone("cam") and not seats[a].leave_alone("cam")
+    a._home, a._devices.activeId = "cam", ""
+    a._active_changed()
+    for _ in range(6):
+        world.now += 1
+        for agent in (a, b):
+            if agent is b and agent._reader:
+                agent._open_at = -1e9
+            agent._ask_status()
+            agent._read_answers()
+    assert a.flown_elsewhere("cam"), "the drone went to the one who looks"
+    assert not seats[a].leave_alone("cam"), "its own flight, on the ground"
+    now[0] = camera_logs.OWN_FLIGHT_S + 1
+    assert seats[a].leave_alone("cam"), "the other one may have taken off"
+    for armed in (True, None):
+        now[0] = 0.0
+        flown = camera_logs.Seat(lambda device: now[0] > 0, clock=lambda: now[0])
+        flown.note("cam", armed)
+        now[0] = 1.0
+        assert flown.leave_alone("cam"), "maybe in the air: the video of who flies comes first"
 
 
 def test_startup_wires_the_monitor_to_the_pilot():
