@@ -442,6 +442,11 @@ ARM_SETTLES_S = 1.1
 WHO_WAIT_S = 12  # the side readers of a camera just opened wait this long at most to hear who flies it
 
 
+def _switches_partly(telemetry) -> bool:
+    """An ARM switch may still come: a Rover's mode channel, which an older agent never asks for, is none (fcArmNamed)."""
+    return telemetry.get("fcSwitchesKnown") is False and telemetry.get("fcArmNamed") is not True
+
+
 class CameraAgent(QObject):
     changed = Signal()
     cameraTarget = Signal(object)  # the camera's own tracker, a line a tracked frame (parse_camera_target)
@@ -1858,7 +1863,7 @@ class CameraAgent(QObject):
     def _switch_map(self):
         """The controller's switches (fc_switches); while its data come without them, the ones it named last."""
         telemetry = getattr(self._telemetry, "telemetry", None) or {}
-        switches, whole = telemetry.get("fcSwitches"), telemetry.get("fcSwitchesKnown") is not False
+        switches, whole = telemetry.get("fcSwitches"), not _switches_partly(telemetry)
         source = getattr(self._fc_link, "stream_device", None)
         if source is not None and source != self._device:
             switches = None  # the last camera's controller: its data are still the ones read
@@ -1880,7 +1885,7 @@ class CameraAgent(QObject):
         a moment, or they would come on with the ARM switch up. A controller that never says gets them after
         ARM_MAP_WAIT_S; one that says it has no such list, at once."""
         self._switch_map()
-        if self._map_whole() or telemetry.get("fcSwitchesKnown") is True or telemetry.get("fcArmNamed") is True:
+        if self._map_whole() or telemetry.get("fcSwitchesKnown") is True:
             return False
         if str((self._fc_link_now() or {}).get("protocol") or "").upper() not in SWITCH_MAP_PROTOCOLS:
             return False  # CRSF telemetry never names them: nothing to wait for
@@ -3071,7 +3076,7 @@ class CameraAgent(QObject):
             self._armed_at_seen = telemetry.get("armedAt")
             self._note_word(self._armed_seen)
             self._switches_seen = telemetry.get("fcSwitches")
-            self._switches_part = telemetry.get("fcSwitchesKnown") is False
+            self._switches_part = _switches_partly(telemetry)
             if "rudderArm" in telemetry:
                 self._rudder_seen = telemetry.get("rudderArm") or {}  # {} = off, or not read yet
             self._rudder_known = self._rudder_known or "armingRudder" in telemetry

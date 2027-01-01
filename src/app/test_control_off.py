@@ -149,6 +149,26 @@ def test_a_part_of_the_switches_is_not_the_whole_list(tmp_path):
     assert agent.enabled and agent.controlOff == {}
 
 
+def test_a_rover_whose_mode_channel_is_never_told_still_has_its_arm_switch(tmp_path):
+    """Third review of PR 1085: an older agent does not ask for MODE_CH, so the list never becomes whole. Every ARM switch is
+    in it all the same: the controls do not wait, and the first names after a restart do not replace it."""
+    modes = [{"channel": 5, "name": "режими польоту", "kind": "mode", "block": True}]
+    agent, _, telemetry, actions = flight(tmp_path, switches=AUX1, protocol="MAVLink")
+    agent._map_wait_s = ca.ARM_MAP_WAIT_S
+    actions.channels[4] = 1000
+    telemetry.telemetry |= {"fcSwitchesKnown": False, "fcArmNamed": True}
+    agent._ask_status()
+    assert agent.enabled
+    telemetry.telemetry |= {"fcSwitches": modes, "fcArmNamed": False}  # named one by one again
+    agent._ask_status()
+    agent._armed_for_hold()
+    assert agent.named_switches() == AUX1 and agent._switches_or_last(modes) == AUX1
+    telemetry.telemetry |= {"fcSwitches": AUX8_LOW, "fcArmNamed": True}  # all of them: these are the ones now
+    agent._ask_status()
+    agent._armed_for_hold()
+    assert agent.named_switches() == AUX8_LOW and agent._switches_or_last(AUX8_LOW) == AUX8_LOW
+
+
 def test_a_controller_that_says_it_has_no_such_list_gets_the_controls_at_once(tmp_path):
     agent, _, telemetry, _ = flight(tmp_path, switches=None)
     agent._map_wait_s = ca.ARM_MAP_WAIT_S
