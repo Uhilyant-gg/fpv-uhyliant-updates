@@ -917,22 +917,73 @@ class _NoPacer:
         pass
 
 
+class _ThroughRelay:
+    """The counter at the end of the relay's whole way (FecReceiver holds and orders the packets before it)."""
+
+    def __init__(self):
+        self.now = 0.0
+        self.relay = RtpRelay(0, 0, clock=lambda: self.now)
+
+    def feed(self, data, arrival):
+        self.now = arrival
+        self.relay._take(data, arrival, self.relay._fec, _NoPacer(), lambda _: None, 0.0)
+
+    def window(self, at):
+        self.now = at
+        return self.relay.window()
+
+
 def test_the_relay_of_a_flight_counts_right_after_the_drone_came_back():
     """The same relay lives as long as the flight screen is open, a handover there and back included: its whole way."""
-    now = [0.0]
-    relay = RtpRelay(0, 0, clock=lambda: now[0])
-
-    class Through:
-        def feed(self, data, arrival):
-            now[0] = arrival
-            relay._take(data, arrival, relay._fec, _NoPacer(), lambda _: None, 0.0)
-
-        def window(self, at):
-            now[0] = at
-            return relay.window()
-
-    seconds = _after_silence(120 * 300, Through())
+    seconds = _after_silence(120 * 300, _ThroughRelay())
     assert seconds[0] <= 2.0 and all(1.9 <= loss <= 2.1 for loss in seconds[1:]), seconds
+
+
+@pytest.mark.parametrize("counter", [RtpStats, _ThroughRelay])
+@pytest.mark.parametrize("outage", [0, 300])
+@pytest.mark.parametrize(
+    "late, behind, between",
+    [(2, 600, 1), (10, 600, 1), (30, 600, 0), (300, 840, 0), (300, 2500, 0), (200, 600, 1)],
+)
+def test_a_stretch_of_old_packets_is_no_loss(counter, outage, late, behind, between):
+    """Review of PR 1081: two and more old packets in a live stream moved the count back, and the next live one gave 20-90 %
+    of loss that never was. Old ones in one go or between the live ones, also right after an outage."""
+    stats, rate, at, seconds = counter(), 300, 11.0, []
+    sent = [(n / rate, n) for n in range(3000, 7500) if not 4500 <= n < 4500 + outage]
+    begin = 4500 + outage + 30
+    sent += [((begin + i * between) / rate + 0.0001 + i * 1e-6, begin - behind + i) for i in range(late)]
+    for when, n in sorted(sent):
+        while when >= at:
+            seconds.append(stats.window(at))
+            at += 1.0
+        stats.feed(packet(n, n * 300), when)
+    seconds.append(stats.window(at))
+    assert max(w["lossPct"] for w in seconds[1:]) == 0.0
+    assert not any(w["restarted"] for w in seconds[1:])
+
+
+def test_a_loss_right_after_the_silence_is_not_hidden():
+    """Review of PR 1081: the first packet after it was not expected, so the first lost one was not missed."""
+    stats = RtpStats()
+    for n in range(100):
+        stats.feed(packet(n, n * 1800), n / 50)
+    stats.window(2.0)
+    for n in range(50):
+        if n != 20:
+            stats.feed(packet(40100 + n, n * 1800), 800.0 + n / 50)
+    assert stats.window(801.0)["lossPct"] == 2.0
+
+
+def test_a_camera_that_counts_from_its_start_again_without_a_silence_is_followed():
+    stats = RtpStats()
+    for n in range(20000, 20300):
+        stats.feed(packet(n, n * 300), n / 300)
+    for n in range(900):
+        if n % 50 != 25:
+            stats.feed(packet(n, n * 300), 20300 / 300 + n / 300)
+        if n % 300 == 299:
+            window = stats.window(20300 / 300 + (n + 1) / 300)
+    assert window["lossPct"] == 2.0
 
 
 def test_a_silence_of_almost_a_whole_round_of_numbers_is_over_within_two_seconds():
