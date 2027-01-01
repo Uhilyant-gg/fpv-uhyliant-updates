@@ -109,12 +109,12 @@ class Writer:
                     # Its true length, for when a fragment ends with it (the silence of a break closes them while the encoder
                     # holds its newest pictures): FFmpeg would guess 1/60 s, and the next picture would stand off its time.
                     packet.duration = round((self._times[0][1] - pts) * own_encoder.US / packet.time_base)
-                packet.stream = self._video
-                self._mux(packet)
+                self._mux(packet, self._video)
 
-    def _mux(self, packet):
+    def _mux(self, packet, stream):
         with self._file:
             if not self._shut:
+                packet.stream = stream  # only here: PyAV refuses a stream of a file that a rescuer has closed
                 self._out.mux(packet)
 
     def sound(self, pcm, at):
@@ -186,8 +186,7 @@ class Writer:
             packet.pts = packet.dts = at
             packet.duration, packet.time_base = SOUND_PIECE, Fraction(1, SOUND_RATE)
             packet.is_keyframe = True
-            packet.stream = self._audio
-            self._mux(packet)
+            self._mux(packet, self._audio)
         self._hush = data, at
 
     def _pieces(self):
@@ -208,7 +207,7 @@ class Writer:
             packet.pts += self._apart
             packet.dts = packet.pts
             self._hush = bytes(packet), packet.pts
-            self._mux(packet)
+            self._mux(packet, self._audio)
 
     def close(self, flush=True) -> bool:
         """The file gets its end. False when somebody else did it, or its thread hangs in the file itself."""

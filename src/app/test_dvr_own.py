@@ -529,6 +529,10 @@ def test_the_rescuer_and_the_recorder_never_meet_in_the_sounds_encoder(tmp_path)
         with writer._ears, ThreadPoolExecutor(1) as rescuer:  # the recorder's thread is inside
             assert rescuer.submit(writer.close, False).result(10)
         writer.catch_up()  # and goes on: the file takes no more
+        writer._copy_silence(1)  # each way into the file, whichever the clock let catch_up() take
+        real(bytes(2 * record_writer.SOUND_PIECE))
+        writer.picture(dvr_own.to_av(av, np, picture(40)), 800_000)
+        writer._put(writer._context.encode(None))
         return writer._shut
 
     assert on_its_own_thread(job) and disk.finish(10)
