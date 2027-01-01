@@ -88,3 +88,21 @@ def test_a_record_still_in_parts_is_one_line_with_a_plain_note(tmp_path):
     ], "the record being written now is not listed"
     assert used == 9000, "the parts take room on the disk too"
     assert vl.scan(str(videos), str(box), date(2026, 12, 16))[0][0]["note"] == "запис у 3 частинах"
+
+
+def test_a_recording_that_went_to_a_spare_folder_is_listed_with_its_flight(tmp_path):
+    """Audit 2026-12-31, finding 15. Camera 2's file goes with it; what else lies there is not shown."""
+    videos, spare, box = tmp_path / "usb", tmp_path / "spare", tmp_path / "box"
+    for folder in (videos, spare, box):
+        folder.mkdir()
+    moved = recording(spare, "2026-12-16_10-46-00", "2026-12-16 10:50:00")
+    second = moved.with_name(moved.stem + " — USB.mp4")
+    second.write_bytes(b"v")
+    recording(spare, "2026-12-16_10-46-00_2", "2026-12-16 10:50:00")
+    recording(spare, "2026-12-15_09-00-00", "2026-12-15 09:05:00")
+    own = flight(box, "2026-12-16_10-45-34 Крило", "2026-12-16 10:56:10", 1)
+    lists = [str(moved), str(tmp_path / "gone" / "a.mp4")]
+    items, used = vl.scan(str(videos), str(box), date(2026, 12, 16), moved=lists)
+    assert {i["path"] for i in items} == {str(moved), str(second)} and used == 1001
+    assert next(i for i in items if i["path"] == str(moved))["flight"] == str(own)
+    assert len(vl.scan(str(spare), str(box), date(2026, 12, 16), moved=lists)[0]) == 4, "each once"

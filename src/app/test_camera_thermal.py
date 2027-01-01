@@ -314,6 +314,7 @@ class Dvr(QObject):
 
 class Recorder:
     made = []
+    error, frames, working = "", 0, False
 
     def __init__(self, path, zero):
         self.path, self.packets, self.stopped, self.zero = path, [], False, zero
@@ -900,3 +901,38 @@ def test_a_restart_whose_clock_lands_ahead_is_not_taken_for_held_pictures(tmp_pa
 def test_a_record_stopped_right_after_a_long_stop_of_the_link_keeps_its_last_pictures(tmp_path):
     pictures = [(100 + n / 25, 5 + n / 25) for n in range(250)] + [(118 + n / 999, 15 + n / 25) for n in range(5)]
     assert len(_file_times(tmp_path, pictures, zero=lambda: 100.0)) == 255
+
+
+@pytest.mark.parametrize("when", ("recording", "closing"))
+def test_the_pilot_is_told_once_that_camera_twos_file_broke(tmp_path, when):
+    """Audit 2026-12-31, finding 15: the error was kept in the recorder and shown nowhere."""
+    rt = ThermalRuntime(Devices(), Connections(), tmp_path, look_ms=0, recorder=Recorder)
+    dvr, told = Dvr(), []
+    dvr.second_failed = lambda: told.append(1)
+    rt.attach_dvr(dvr)
+    dvr.recording, dvr.path = True, tmp_path / "f.mp4"
+    dvr.recordingChanged.emit()
+    rec = Recorder.made[-1]
+    rec.working = True
+    rt._look()
+    assert not told
+    if when == "closing":
+        dvr.recording = False
+        dvr.recordingChanged.emit()
+        rt._look()
+    rec.error, rec.working = "disk", False
+    rt._look()
+    rt._look()
+    dvr.recording = False
+    dvr.recordingChanged.emit()
+    rt._look()
+    assert told == [1]
+
+
+def test_a_disk_that_takes_no_more_is_the_recorders_error(tmp_path):
+    rec = ThermalRecorder(tmp_path / "no such folder" / "t.mp4")
+    import test_dvr_own
+
+    test_dvr_own.feed_thermal(rec, lambda n: (50 + n * 0.04, n * 0.04))
+    rec.stop(wait_s=5)
+    assert rec.error and not rec.working

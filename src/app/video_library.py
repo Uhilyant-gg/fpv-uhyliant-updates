@@ -95,11 +95,11 @@ def match_flight(spans: list[dict], start: datetime, end: datetime) -> dict | No
 
 
 def scan(
-    folder: str, box_folder: str, today: date, skip: str = "", states: dict | None = None
+    folder: str, box_folder: str, today: date, skip: str = "", states: dict | None = None, moved=()
 ) -> tuple[list[dict], int]:
     """(recordings newest first, their total size). A record still in parts (dvr_join) is one line too, with a note:
     «запис збирається…» while the station joins it (``states``: dvr_runtime.parts_states), «запис у N частинах» when
-    it could not; the one being recorded now is not listed."""
+    it could not; the one being recorded now is not listed. ``moved``: recordings that went to a spare folder."""
     found, used = [], 0
     waiting = []
     for directory in dvr_join.leftovers([folder]):
@@ -113,6 +113,8 @@ def scan(
         files = [p for p in Path(folder).iterdir() if p.suffix.lower() in (".mp4", ".mkv") and p.is_file()]
     except OSError:
         files = []
+    here = {os.path.normcase(str(path)) for path in files}
+    files += [p for p in dvr.files_of(moved) if os.path.normcase(str(p)) not in here]
     stats = []
     for path in files:
         try:
@@ -274,8 +276,10 @@ class VideoLibrary(QObject):
         today = self._today()
         states = self._dvr.parts_states() if hasattr(self._dvr, "parts_states") else {}
 
+        moved = self._dvr.moved_recordings() if hasattr(self._dvr, "moved_recordings") else []
+
         def work():
-            items, used = scan(folder, box, today, writing, states)
+            items, used = scan(folder, box, today, writing, states, moved)
             place = Path(folder)
             while not place.exists() and place.parent != place:
                 place = place.parent

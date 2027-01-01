@@ -32,6 +32,7 @@ _MOVED = {
     "disk-full": "На диску закінчується місце: запис продовжено в запасній папці ",
     "not-growing": "Файл запису перестав рости (диск зник?): запис продовжено в запасній папці ",
 }
+FILE_LIMIT_TEXT = "Цей диск не вміє зберігати файли, більші за 4 ГБ: запис іде далі в новому файлі."
 
 
 def moved_text(code: str, folder) -> str:
@@ -89,6 +90,29 @@ def unique_path(folder: Path | str, name: str) -> Path:
         candidate = folder / f"{stem}_{counter}{suffix}"
         counter += 1
     return candidate
+
+
+def belongs_to(path: Path | str, mains) -> bool:
+    """``path`` is one of these recordings or camera 2's file beside one (camera_thermal.recording_path)."""
+    path = Path(os.path.normcase(str(path)))
+    for main in mains:
+        main = Path(os.path.normcase(str(main)))
+        if path.parent == main.parent and (
+            path.name == main.name or path.name.startswith((main.stem + "_thermal.", main.stem + " — "))
+        ):
+            return True
+    return False
+
+
+def files_of(mains) -> list[Path]:
+    """What is on the disk of these recordings, camera 2's files too."""
+    found = []
+    for folder in dict.fromkeys(Path(main).parent for main in mains):
+        try:
+            found += [p for p in folder.iterdir() if p.is_file() and belongs_to(p, mains)]
+        except OSError:
+            continue  # that disk is not here now
+    return found
 
 
 def free_bytes(folder: Path | str) -> int | None:

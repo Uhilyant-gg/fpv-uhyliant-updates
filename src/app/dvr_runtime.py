@@ -28,6 +28,7 @@ from PySide6.QtCore import (
     QCoreApplication,
     QEventLoop,
     QObject,
+    QStorageInfo,
     QTimer,
     QUrl,
     Signal,
@@ -65,6 +66,11 @@ RESUME_WAIT_S = 15.0  # no place for the next file within this: the record stops
 SPARES_MAX = 4  # spare recorders one after another in one record; then it stops and says so
 JOIN_EXIT_S = 20.0  # closing the station waits this long for the record to become one file; else the next start joins
 UNJOINED_KEY = "dvr/unjoined"
+MOVED_KEY = "dvr/moved"  # the videos that went to a spare folder: «Відео» shows them and finds their flights
+MOVED_MAX = 200
+# FAT32 (most USB sticks) takes no file over 4 GB: the record goes on in a new file a little before that.
+FILE_LIMIT = 4 * 1024**3 - 128 * 1024**2
+FAT_NAMES = ("fat", "fat16", "fat32", "vfat", "msdos")
 AUDIO_RATE = 48000  # camera_audio.RATE
 AUDIO_PIECE_US = 20_000  # one Opus frame: it came this long after its first sample
 AUDIO_LATE_US = 150_000  # the camera's sound is waited for this long, then silence stands in
@@ -227,8 +233,8 @@ class DvrRuntime(QObject):
     changed = Signal()
     recordingChanged = Signal()
     recordingsChanged = Signal()
-    _freeLooked = Signal(object)  # free bytes (or None), from the disk worker
-    _sizeLooked = Signal(object, object)  # (the file, its size or None), from the disk worker
+    _freeLooked = Signal(object, object)  # (which look, free bytes or None), from the disk worker
+    _sizeLooked = Signal(object, object, bool)  # (the file, its size or None, it cannot grow much more), from there too
     _diskDone = Signal(object, object)  # (what to do with the answer, the answer), from the disk worker
     _joinDone = Signal(object, object)  # (the parts folder, dvr_join.Result), from the join worker
 
@@ -240,6 +246,7 @@ class DvrRuntime(QObject):
         default_folder=None,
         open_url=QDesktopServices.openUrl,
         disk=None,
+        spare_disk=None,
         fallbacks=None,
         joiner=dvr_join.join,
         join_worker=None,
@@ -314,9 +321,14 @@ class DvrRuntime(QObject):
         # Code audit 2.1.26 (C7): the free space is read off the screen's thread (a sleeping USB disk or a network folder
         # may answer in seconds) and kept; the bindings read the kept value (before: two disk reads every second).
         self._disk = disk or gui_offload.Worker('dvr-disk').submit
+        # A disk that is gone may hold its worker for minutes (gui_offload.LIMIT_S): the way to the spare folder is looked
+        # for by this one, which then goes on with the looks.
+        self._spare_disk = spare_disk or disk or gui_offload.Worker('dvr-disk-2').submit
+        self._size_asked = None  # the file whose size is being looked at
+        self._second_failed = False  # camera 2's own file broke
         self._free_bytes = None
         self._free_asked = False
-        self._free_looking = False
+        self._free_looking = None  # the look that has no answer yet
         self._free_again = False
         self._freeLooked.connect(self._free_done)
         self._sizeLooked.connect(self._size_done)
@@ -356,9 +368,15 @@ class DvrRuntime(QObject):
 
         self._off_gui(lambda: list_recordings(folder), done)
 
+    def moved_recordings(self):
+        """The videos that went to a spare folder, as their paths (some may be gone by now)."""
+        value = self._settings.value(MOVED_KEY, [])
+        return [str(item) for item in ([value] if isinstance(value, str) else value or []) if item]
+
     def _inside(self, path):
         try:
-            return Path(path).resolve().parent == Path(self.folder).resolve() and Path(path).is_file()
+            ours = Path(path).resolve().parent == Path(self.folder).resolve()
+            return (ours or dvr.belongs_to(path, self.moved_recordings())) and Path(path).is_file()
         except OSError:
             return False
 
@@ -465,10 +483,10 @@ class DvrRuntime(QObject):
     def _look_free(self):
         """Read the free space of the folder (the recording's while recording) in the disk worker."""
         self._free_asked = True
-        if self._free_looking:
+        if self._free_looking is not None:
             self._free_again = True  # the folder may have changed meanwhile: read again after this answer
             return
-        self._free_looking = True
+        look = self._free_looking = object()
         target = str(self._path.parent) if self._path is not None else self.folder
 
         def job():
@@ -479,12 +497,14 @@ class DvrRuntime(QObject):
                     folder = folder.parent
                 free = dvr.free_bytes(folder)
             finally:
-                self._freeLooked.emit(free)
+                self._freeLooked.emit(look, free)
 
         self._disk(job)
 
-    def _free_done(self, free):
-        self._free_looking = False
+    def _free_done(self, look, free):
+        if look is not self._free_looking:
+            return  # of a disk the recording has left
+        self._free_looking = None
         if self._recording and free is not None and free < dvr.STOP_FREE_BYTES:
             self._free_bytes = free
             self._move("disk-full")
@@ -746,6 +766,8 @@ class DvrRuntime(QObject):
 
     def _begin(self, path, options):
         self._before, self._spares, self._unfit = [], 0, set()
+        self._second_failed = False
+        self._spare_disk(lambda: None)  # its thread is there before it is needed in flight
         try:
             pipeline = self._open(path, options)
         except Exception:
@@ -850,11 +872,18 @@ class DvrRuntime(QObject):
         now = self._path
         here = str(now.parent) if now is not None else ''
         name = now.name if now is not None else 'FPV.mp4'
-        spare = [f for f in self._fallbacks if os.path.normcase(f) != os.path.normcase(here)]
+        folders = [f for f in self._fallbacks if os.path.normcase(f) != os.path.normcase(here)]
+        # A folder on the disk that does not answer is the last one asked.
+        folders.sort(key=lambda f: os.path.normcase(Path(f).anchor) == os.path.normcase(Path(here).anchor))
+        if reason == "file-limit":
+            folders.insert(0, here)  # the disk is well, only the file is too big for it
+        if self._size_asked is not None or self._free_looking is not None:
+            self._disk, self._spare_disk = self._spare_disk, self._disk  # this one may stand on the disk that is gone
+            self._size_asked = self._free_looking = None
         self._moving = True
 
         def work():
-            usable, _ = dvr.first_usable(spare)
+            usable, _ = dvr.first_usable(folders)
             return dvr_join.unique_final(usable, name) if usable else None
 
         def done(path):
@@ -862,8 +891,11 @@ class DvrRuntime(QObject):
             if not self._recording:
                 return
             if path is not None and self._switch(path):
-                self._set_status(dvr.moved_text(reason, path.parent), "error")
-            else:
+                if str(path.parent) == here:
+                    self._set_status(dvr.FILE_LIMIT_TEXT, "info")
+                else:
+                    self._set_status(dvr.moved_text(reason, path.parent), "error")
+            elif reason != "file-limit":  # else it goes on while the file takes it
                 self._stop(reason)
 
         self._off_gui(work, done)
@@ -950,21 +982,34 @@ class DvrRuntime(QObject):
 
     def _look_size(self):
         path = self._path
+        if self._size_asked == path:
+            self._judge_size(None)  # no answer since the last look: the disk may hang
+            return
+        self._size_asked = path
 
         def job():
-            size = None
+            size, limit = None, False
             try:
                 size = path.stat().st_size
+                limit = size > FILE_LIMIT and _on_fat(path.parent)
             except OSError:
                 pass
             finally:
-                self._sizeLooked.emit(path, size)
+                self._sizeLooked.emit(path, size, limit)
 
         self._disk(job)
 
-    def _size_done(self, path, size):
+    def _size_done(self, path, size, limit):
+        if path == self._size_asked:
+            self._size_asked = None
         if not self._recording or path != self._path:
             return
+        if limit:
+            self._move("file-limit")
+        else:
+            self._judge_size(size)
+
+    def _judge_size(self, size):
         now = self._clock()
         if size is not None and size > self._seen_size:
             self._seen_size, self._grew_at, self._grew_frames = size, now, self._frames
@@ -1076,9 +1121,12 @@ class DvrRuntime(QObject):
             return
         self._elapsed = max(0.0, self._clock() - self._started)
         self._ticks += 1
-        if self._ticks % DISK_CHECK_EVERY_TICKS == 0 and self._path is not None:
+        looks = (
+            self._path is not None and not self._moving
+        )  # not at a disk that is being left: it would hang this worker too
+        if looks and self._ticks % DISK_CHECK_EVERY_TICKS == 0:
             self._look_free()  # a full disk moves or stops the recording when the answer comes (_free_done)
-        if self._ticks % SIZE_CHECK_EVERY_TICKS == 0 and self._path is not None:
+        if looks and self._ticks % SIZE_CHECK_EVERY_TICKS == 0:
             self._look_size()
         self._look_trouble()  # an encoder that hangs is seen also when no picture comes
         if not self._recording:
@@ -1136,8 +1184,22 @@ class DvrRuntime(QObject):
             self._set_status(f"Запис збережено частинами ({parts}): {first.name}", "info")
         else:
             self._set_status("Запис збережено: " + path.name, "info")
+        self._say_second()
         self.refreshRecordings()
         self._kick_join()
+
+    def second_failed(self):
+        """camera_thermal: camera 2's own file broke; the main one goes on."""
+        self._second_failed = True
+        if self._recording:
+            self._set_status("Камера 2 більше не записується. Основне відео записується далі.", "error")
+        elif not self._finishing:  # else with the line of the whole record
+            self._say_second()
+
+    def _say_second(self):
+        """After «Запис збережено: …»; a trouble of the main record is the more important line."""
+        if self._second_failed and self._status_level == "info":
+            self._set_status((self._status + ". Відео камери 2 записано не повністю.").lstrip(". "), "error")
 
     # --- cut files are mended, parts of older versions become one file ---------------
     def _wait_join(self, directory, note):
@@ -1228,6 +1290,9 @@ class DvrRuntime(QObject):
         known = self._unjoined()
         if str(directory) not in known:
             self._settings.setValue(UNJOINED_KEY, known + [str(directory)])
+        if os.path.normcase(str(Path(directory).parent)) != os.path.normcase(str(Path(self.folder))):
+            moved = [item for item in self.moved_recordings() if item != str(directory)]
+            self._settings.setValue(MOVED_KEY, (moved + [str(directory)])[-MOVED_MAX:])
 
     def _forget(self, directory):
         known = self._unjoined()
@@ -1283,6 +1348,10 @@ def _picture_size(frame):
     except (AttributeError, TypeError, ValueError):
         return ()
     return (width, height) if width > 0 and height > 0 else ()
+
+
+def _on_fat(folder) -> bool:
+    return bytes(QStorageInfo(str(folder)).fileSystemType().data()).decode("ascii", "ignore").lower() in FAT_NAMES
 
 
 def _non_empty(path: Path) -> bool:

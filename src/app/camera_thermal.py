@@ -263,6 +263,10 @@ class ThermalRecorder:
         except queue.Full:
             self.dropped += 1
 
+    @property
+    def working(self) -> bool:
+        return self._thread.is_alive()
+
     def stop(self, wait_s: float | None = None):
         """No more packets; the file is closed on the recorder's thread (wait_s: wait for it, e.g. at the app's end)."""
         while True:
@@ -402,6 +406,8 @@ class ThermalRuntime(QObject):
         self._jitter_ms = 0.0
         self._breaks = 0  # times it stopped coming while it was asked for (the black box, «Обладнання»)
         self._rec = None
+        self._rec_told = None  # the one whose error the pilot knows
+        self._rec_closing = None  # the last one until its file is closed: it may break there too
         self._dvr = None
         self._timer = QTimer(self)
         self._timer.setInterval(look_ms)
@@ -491,6 +497,7 @@ class ThermalRuntime(QObject):
     # --- the relay --------------------------------------------------------------------------------
     @Slot()
     def _look(self):
+        self._look_recorder()
         device = str(getattr(self._devices, "activeId", "") or "")
         relay = None
         if device:
@@ -695,9 +702,29 @@ class ThermalRuntime(QObject):
         if path and self._rec is None:
             label = str(getattr(self.pip, "deviceName", "") or "") if self.pip is not None else ""
             self._rec = self._recorder_factory(recording_path(path, label), zero=dvr.first_picture_at)
+            self._rec_closing = None
         elif not path and self._rec is not None:
             rec, self._rec = self._rec, None
+            self._rec_closing = None if rec is self._rec_told else rec
             rec.stop()
+
+    def _look_recorder(self):
+        """Camera 2's file broke (its disk is gone or full, a picture it cannot take): the pilot is told once."""
+        rec = self._rec or self._rec_closing
+        if rec is None or rec is self._rec_told:
+            return
+        over = not rec.working  # asked first: its error is there when it is through
+        if rec.error:
+            self._rec_told, self._rec_closing = rec, None
+            flight_recorder.event(
+                "record-second-failed",
+                "запис камери 2 зламався, основний іде далі",
+                error=str(rec.error).split(": '", 1)[0][:160],  # without the file's path: it names the PC's user
+                frames=rec.frames,
+            )
+            self._dvr.second_failed()
+        elif over and rec is self._rec_closing:
+            self._rec_closing = None
 
     def shutdown(self):
         rec, self._rec = self._rec, None

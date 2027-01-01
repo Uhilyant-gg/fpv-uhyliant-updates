@@ -1,16 +1,19 @@
 """DvrRuntime logic with a fake encoder; the real encoders are in test_dvr_recording_qt."""
 
 import shutil
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from PySide6.QtCore import QObject, QSettings, Signal
+from PySide6.QtCore import QByteArray, QObject, QSettings, Signal
 
 import camera_only
 import dvr
 import dvr_join
+import dvr_runtime
 from dvr_runtime import FOLDER_KEY, DvrRuntime
 
 
@@ -796,6 +799,137 @@ def test_without_a_spare_folder_the_recording_stops_and_says_why(make, tmp_path)
     assert not runtime.recording and first.stopped
     first.finish()
     assert runtime.status == dvr.problem_text("not-growing")
+
+
+def on_a_usb_disk(make, tmp_path, **kwargs):
+    runtime, sink = recording(make, tmp_path, **kwargs)
+    runtime._folder = str(tmp_path / "usb")
+    return runtime, sink, tmp_path / "Videos" / "FPV Uhyliant"
+
+
+def test_a_disk_that_hangs_does_not_hold_back_the_way_to_the_spare_folder(make, tmp_path, monkeypatch):
+    """Audit 2026-12-31, finding 15: the look at the spare folder waited behind the hanging one, for up to 180 s."""
+    from PySide6.QtCore import QCoreApplication
+
+    app = QCoreApplication.instance() or QCoreApplication([])
+    hangs, goes_on, looked = threading.Event(), threading.Event(), []
+    real = dvr.free_bytes
+
+    def free_bytes(path):
+        looked.append(Path(path))
+        if hangs.is_set() and Path(path).name == "usb":
+            goes_on.wait(20)
+        return real(path)
+
+    monkeypatch.setattr(dvr, "free_bytes", free_bytes)
+    runtime, sink, spare = on_a_usb_disk(make, tmp_path, disk=None)
+
+    def until(true, seconds=5.0):
+        end = time.monotonic() + seconds
+        while not true() and time.monotonic() < end:
+            app.processEvents()
+            time.sleep(0.005)
+        return true()
+
+    try:
+        runtime.start()
+        assert until(lambda: runtime.recording and runtime._free_looking is None)
+        hangs.set()
+        runtime._look_free()
+        for _ in range(30):  # its size is asked behind the look that hangs
+            runtime.clock.value += 1.0
+            for _ in range(5):
+                sink.videoFrameChanged.emit(FakeFrame())
+            slow = time.monotonic()
+            runtime._tick()
+            assert time.monotonic() - slow < 1.0, "the screen's thread never waits for the disk"
+        assert until(lambda: len(FakePipeline.instances) == 2), "moved while the old disk still hangs"
+        assert runtime.recording and runtime.current_path().parent == spare
+        assert runtime.status == dvr.moved_text("not-growing", spare)
+        looked.clear()
+        assert until(lambda: runtime._free_looking is None)
+        runtime._look_free()
+        assert until(lambda: spare in looked), "the new disk is watched meanwhile"
+        assert until(lambda: runtime._free_looking is None)
+        runtime._free_done(object(), 0)  # the old disk's late answer
+        assert runtime.recording and len(FakePipeline.instances) == 2
+    finally:
+        goes_on.set()
+
+
+def test_a_disk_that_takes_no_file_over_4_gb_gets_the_next_one(make, tmp_path, monkeypatch):
+    """Audit 2026-12-31, finding 15: FAT32, about 45 min of a record; it read «диск зник?» and went to another folder."""
+    monkeypatch.setattr(dvr_runtime, "FILE_LIMIT", 20)
+    monkeypatch.setattr(dvr_runtime, "_on_fat", lambda folder: True)
+    runtime, sink, _ = on_a_usb_disk(make, tmp_path)
+    assert runtime.start()
+    first = FakePipeline.instances[0]
+    for number in range(10):
+        sink.videoFrameChanged.emit(FakeFrame())
+        runtime._tick()
+    second = FakePipeline.instances[1]
+    assert runtime.recording and first.stopped and second.path.parent == first.path.parent
+    assert runtime.status == dvr.FILE_LIMIT_TEXT and runtime.statusLevel == "info" and runtime.trouble == ""
+    assert len(first.frames) + len(second.frames) == 10, "no picture is lost between them"
+    assert runtime.moved_recordings() == []
+
+
+def test_a_big_file_on_an_ordinary_disk_stays_one(make, tmp_path, monkeypatch):
+    monkeypatch.setattr(dvr_runtime, "FILE_LIMIT", 20)
+    monkeypatch.setattr(dvr_runtime, "_on_fat", lambda folder: False)
+    runtime, sink, _ = on_a_usb_disk(make, tmp_path)
+    assert runtime.start()
+    for _ in range(20):
+        sink.videoFrameChanged.emit(FakeFrame())
+        runtime._tick()
+    assert len(FakePipeline.instances) == 1
+
+
+def test_which_disks_have_the_limit(monkeypatch, tmp_path):
+    assert dvr_runtime._on_fat(tmp_path) is False, "the real question to the system works"
+    for name, limited in ((b"FAT32", True), (b"vfat", True), (b"exFAT", False), (b"NTFS", False), (b"", False)):
+        monkeypatch.setattr(
+            dvr_runtime,
+            "QStorageInfo",
+            lambda folder, name=name: SimpleNamespace(fileSystemType=lambda: QByteArray(name)),
+        )
+        assert dvr_runtime._on_fat(tmp_path) is limited, name
+
+
+def test_a_video_in_a_spare_folder_is_remembered_and_can_be_played(make, tmp_path):
+    runtime, sink, spare = on_a_usb_disk(make, tmp_path)
+    (tmp_path / "usb").write_text("x")  # no folder can be there
+    assert runtime.start()
+    path = runtime.current_path()
+    sink.videoFrameChanged.emit(FakeFrame())
+    runtime.stop()
+    FakePipeline.instances[0].finish()
+    assert path.parent == spare and runtime.moved_recordings() == [str(path)]
+    other = spare / "holiday.mp4"
+    other.write_bytes(b"v")
+    again = make()
+    again._folder = str(tmp_path / "usb")
+    assert again.moved_recordings() == [str(path)], "after the next start too"
+    assert again.playRecording(str(path)) and not again.playRecording(str(other))
+    assert not again.deleteRecording(str(other)) and other.exists()
+
+
+def test_camera_twos_broken_file_is_said_in_flight_and_after_it(make, tmp_path):
+    runtime, sink = recording(make, tmp_path)
+    assert runtime.start()
+    sink.videoFrameChanged.emit(FakeFrame())
+    runtime.second_failed()
+    assert runtime.recording and runtime.trouble == runtime.status and "Камера 2" in runtime.status
+    runtime.stop()
+    FakePipeline.instances[0].finish()
+    assert runtime.status.startswith("Запис збережено: ") and "камери 2" in runtime.status
+    assert runtime.start()  # the next record is a new one
+    sink.videoFrameChanged.emit(FakeFrame())
+    runtime.stop()
+    FakePipeline.instances[1].finish()
+    assert "камери 2" not in runtime.status
+    runtime.second_failed()  # it broke while its file was being closed
+    assert runtime.status.startswith("Запис збережено: ") and "камери 2" in runtime.status
 
 
 # --- parts an older version left become one file by themselves ----------------------------------------------------------
