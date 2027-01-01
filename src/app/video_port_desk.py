@@ -2,7 +2,8 @@
 
 A station at rest listens on the video port of its cameras, and another station that opens a flight then got controls
 without a picture. So every station has a small desk on this PC only (127.0.0.1): the one that opens the video asks there
-for the port, one at rest lets it go, one that flies keeps it: nobody takes the video from who flies.
+for the port, one at rest lets it go, one that flies keeps it: nobody takes the video from who flies. The one that let
+it go listens there again by itself once nobody flies and the port is free.
 A station older than this has no desk: the journal says its port is held, as before."""
 
 from __future__ import annotations
@@ -14,8 +15,11 @@ from collections.abc import Callable
 import push_video as pv
 
 DESKS = (23571, 23572, 23573, 23574)  # as many stations of one PC hear each other
-ASK_S = 0.3  # asked only when the port is held: the opening of the video waits no longer
+ASK_S = 0.3  # the longest wait, on the screen's thread: the port is held and a station that sits at a desk is silent
+SILENT_S = 60  # such a station is still asked, but not waited for again so long
+LOOK_MS, ANSWER_MS = 5000, 1000  # a port let go is looked at so often; who flies has so long to say it
 ASK, GIVEN, KEPT = b"uh-video-port? ", b"uh-video-port given ", b"uh-video-port kept "
+FLIES, YES = b"uh-video-flies?", b"uh-video-flies yes"
 
 
 class VideoPortDesk:
@@ -23,10 +27,18 @@ class VideoPortDesk:
         self._connections, self._in_flight, self._desks = connections, in_flight, desks
         self._sock = None
         self.port = 0
+        self._silent: dict[int, float] = {}  # desk -> when its station did not answer
+        self._given: set[int] = set()  # ports let go, not listened on again yet
+        self._flown = False
+        self._look = None
 
     def open(self) -> bool:
+        from PySide6.QtCore import QTimer
         from PySide6.QtNetwork import QHostAddress, QUdpSocket
 
+        self._look = QTimer(self._connections)
+        self._look.setInterval(LOOK_MS)
+        self._look.timeout.connect(self._ask_who_flies)
         for port in self._desks:
             sock = QUdpSocket(self._connections)
             if sock.bind(QHostAddress(QHostAddress.LocalHost), port, QUdpSocket.DontShareAddress):
@@ -37,6 +49,9 @@ class VideoPortDesk:
         return False
 
     def close(self):
+        self._given.clear()
+        if self._look is not None:
+            self._look.stop()
         if self._sock is not None:
             self._sock.close()
             self._sock, self.port = None, 0
@@ -45,13 +60,47 @@ class VideoPortDesk:
         while self._sock is not None and self._sock.hasPendingDatagrams():
             asked = self._sock.receiveDatagram(64)
             data = bytes(asked.data())
+            if data == YES:
+                self._flown = True
+            if data == FLIES and self._in_flight():
+                self._sock.writeDatagram(YES, asked.senderAddress(), asked.senderPort())
             if not data.startswith(ASK) or not data[len(ASK) :].isdigit():
                 continue
             number = data[len(ASK) :]
             kept = self._in_flight()
             if not kept:
-                self._connections._close_listeners()  # they come back at the next look, when the port is free again
+                self._let_go(int(number))
             self._sock.writeDatagram((KEPT if kept else GIVEN) + number, asked.senderAddress(), asked.senderPort())
+
+    def _let_go(self, port: int):
+        """Only this port: the other cameras are listened to as before."""
+        listener = self._connections._sockets.pop(port, None)
+        if listener is not None:
+            listener.close()
+            self._given.add(port)
+            self._look.start()
+
+    def _ask_who_flies(self):
+        """The port is free for a moment also in flight, when the video is opened anew: never taken from who flies."""
+        from PySide6.QtCore import QTimer
+        from PySide6.QtNetwork import QHostAddress
+
+        self._flown = False
+        for desk in self._desks:
+            if desk != self.port and self._sock is not None:
+                self._sock.writeDatagram(FLIES, QHostAddress(QHostAddress.LocalHost), desk)
+        QTimer.singleShot(ANSWER_MS, self._connections, self._listen_again)
+
+    def _listen_again(self):
+        if self._flown:
+            return
+        connections = self._connections
+        if any(pv.port_free(port) for port in self._given):
+            connections._sync_listeners()  # nothing while this station flies: the end of its flight does it
+        wanted = {connections.pushPortFor(d) for d in connections._statuses}
+        self._given = {port for port in self._given if port in wanted and port not in connections._sockets}
+        if not self._given:
+            self._look.stop()
 
     def url_for(self, device) -> str:
         """The flight's video opened (ConnectionsRuntime.push_url_for); before it the port asked of another station."""
@@ -64,23 +113,38 @@ class VideoPortDesk:
     def ask(self, port: int) -> bool:
         """Every other station of this PC asked to let the port go; True as soon as it is free."""
         number = str(int(port)).encode()
+        taken = [desk for desk in self._desks if desk != self.port and not _empty(desk)]
+        now = time.monotonic()
+        waited = {desk for desk in taken if now - self._silent.get(desk, -SILENT_S) >= SILENT_S}
         until = time.monotonic() + ASK_S
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.bind(("127.0.0.1", 0))
-            for desk in self._desks:
-                if desk != self.port:
-                    try:
-                        sock.sendto(ASK + number, ("127.0.0.1", desk))
-                    except OSError:  # Windows tells here that nobody sits at the desk before
-                        pass
-            while (left := until - time.monotonic()) > 0:
+            for desk in taken:
+                try:
+                    sock.sendto(ASK + number, ("127.0.0.1", desk))
+                except OSError:  # Windows tells here that nobody sits at the desk before
+                    pass
+            while waited and (left := until - time.monotonic()) > 0:
                 sock.settimeout(left)
                 try:
-                    answer = sock.recvfrom(64)[0]
+                    answer, sender = sock.recvfrom(64)
                 except TimeoutError:
                     break
                 except OSError:
                     continue
+                waited.discard(sender[1])
+                self._silent.pop(sender[1], None)
                 if answer == GIVEN + number and pv.port_free(port):
                     return True
+        self._silent.update(dict.fromkeys(waited, now))
         return False
+
+
+def _empty(desk: int) -> bool:
+    """Nobody sits at this desk: there is no answer to wait for."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", desk))
+        except OSError:
+            return False
+    return True

@@ -2,13 +2,16 @@
 never does. Two real processes and real sockets on ports of their own."""
 
 import os
+import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 import push_video as pv
+import video_port_desk
 
 REAL_PORTS = True
 
@@ -25,6 +28,7 @@ class Devices(QObject):
     changed = Signal()
     streamsChanged = Signal()
     items = [{"id": "c1", "host": "192.168.1.10", "onboardingState": "ready"}]
+    items += [{"id": "c2", "host": "192.168.1.11", "onboardingState": "ready"}]
     streams = []
     @property
     def homeItems(self):
@@ -35,7 +39,7 @@ desks = tuple(int(d) for d in sys.argv[3].split(","))
 app = QCoreApplication(sys.argv)
 tmp = Path(tempfile.mkdtemp())
 store = cp.ConnectionStore(tmp / "c.json")
-store.save({"c1": {"static": "93.170.12.5", "pushPort": port}})
+store.save({"c1": {"static": "93.170.12.5", "pushPort": port}, "c2": {"static": "93.170.12.5", "pushPort": port + 4}})
 rt = ConnectionsRuntime(Devices(), store, run_async=False, sdp_folder=tmp, relay=rtp_relay.RtpRelay)
 rt._selected["c1"] = "static"
 desk = VideoPortDesk(rt, lambda: role == "flies", desks)
@@ -66,8 +70,7 @@ def _station(port, role, desks):
 
 @pytest.mark.parametrize("first, second_gets", [("rests", "picture"), ("flies", "no picture")])
 def test_the_station_at_rest_gives_the_port_and_the_one_in_flight_keeps_it(first, second_gets):
-    start = 24600 + os.getpid() % 200 * 20
-    base = next(p for p in range(start, start + 1000, 10) if all(pv.port_free(p + n) for n in range(6)))
+    base = _ports()
     desks = f"{base + 2},{base + 3}"
     one = _station(base, first, desks)
     try:
@@ -78,6 +81,64 @@ def test_the_station_at_rest_gives_the_port_and_the_one_in_flight_keeps_it(first
     finally:
         one.kill()
         one.communicate()
+
+
+def _ports():
+    start = 24600 + os.getpid() % 200 * 20
+    return next(p for p in range(start, start + 1000, 10) if all(pv.port_free(p + n) for n in range(6)))
+
+
+def _until(true, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if true():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_only_the_asked_port_is_given_and_it_is_listened_on_again_when_nobody_flies():
+    base = _ports()
+    one = _station(base, "rests", f"{base + 2},{base + 3},{base + 5}")  # nobody at the last one
+    other = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)  # the desk of the station that flies
+    other.bind(("127.0.0.1", base + 3))
+    other.settimeout(15)
+    try:
+        assert one.stdout.readline().strip() == "ready"
+        assert not pv.port_free(base) and not pv.port_free(base + 4)
+        other.sendto(video_port_desk.ASK + str(base).encode(), ("127.0.0.1", base + 2))
+        assert other.recvfrom(64)[0] == video_port_desk.GIVEN + str(base).encode()
+        assert pv.port_free(base), "the asked one is free"
+        assert not pv.port_free(base + 4), "the other camera is listened to as before"
+        # The port is free for a moment in flight too (its video is opened anew): never taken then.
+        data, sender = other.recvfrom(64)
+        assert data == video_port_desk.FLIES
+        other.sendto(video_port_desk.YES, sender)
+        assert not _until(lambda: not pv.port_free(base), 2)
+        # The flight is over.
+        assert other.recvfrom(64)[0] == video_port_desk.FLIES
+        assert _until(lambda: not pv.port_free(base), 5), "listens again by itself"
+    finally:
+        other.close()
+        one.kill()
+        one.communicate()
+
+
+def test_the_screen_waits_for_nobody_and_for_a_silent_station_once():
+    base = _ports()
+    desk = video_port_desk.VideoPortDesk(None, lambda: False, (base + 2, base + 3))
+
+    def took():
+        begun = time.monotonic()
+        assert desk.ask(base) is False
+        return time.monotonic() - begun
+
+    assert took() < 0.1, "no other station is open"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as hung:
+        hung.bind(("127.0.0.1", base + 2))
+        assert took() < 1
+        assert took() < 0.1, "a station that hangs is not waited for at every opening"
+        assert hung.recv(64) == hung.recv(64) == video_port_desk.ASK + str(base).encode(), "but it is asked"
 
 
 def test_startup_asks_the_desk():
