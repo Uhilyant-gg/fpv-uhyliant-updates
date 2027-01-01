@@ -374,7 +374,7 @@ def test_a_look_alike_never_takes_the_mark_while_the_drone_yaws():
     ground = _ground(seed=3)
     tracker = ot.TargetTracker()
     tracker.aim((W / 2 + 6) / W, (H / 2 - 4) / H)
-    target, twin = (650.0, 601.0, 3.5, 235.0), (631.0, 596.0)
+    target, twin = (606.0, 596.0), (631.0, 596.0)
     for i in range(240):
         angle = np.radians(0.3 * i)
         full = _turned(ground, angle, [twin] if 60 <= i < 210 else [twin, target])
