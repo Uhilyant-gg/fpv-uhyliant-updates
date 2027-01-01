@@ -4186,12 +4186,39 @@ class CameraAgent(QObject):
         who flies, the group's list does; an agent that answers to this station knows better than the list."""
         if self.video_elsewhere(device_id):
             return True
-        if not device_id or self._enabled or (self._session and device_id == self._device):
+        if not device_id or self._enabled or (self._has_answer() and device_id == self._device):
             return False
         try:
             return bool(self.group_flown(device_id))
         except Exception:  # noqa: BLE001 - not known: read as ever
             return False
+
+    def _has_answer(self) -> bool:
+        """This station has an agent session, and not one it only tries: a parked or boot key that nothing has answered yet
+        says nothing about who flies (review of PR 1082: a viewer that flew this camera before logged in meanwhile)."""
+        return self._session and not (self._adopting_until and self._adopt_parked)
+
+    def pilot_notes(self, device_id) -> bool:
+        """For camera_guard: the pilot's own station leaves the camera its notes, so this one, which only watches, does not
+        log in for them. Without notes a camera last known disarmed restarts its network, later itself: so only while the
+        pilot's station is heard by the agent, never by the group's list alone on the camera opened here."""
+        if not device_id or self._enabled:
+            return False
+        if device_id != (getattr(self._devices, "activeId", "") or ""):
+            return self.flown_elsewhere(device_id)  # not flown from here: the home screen after watching
+        if self._reader and device_id == self._device and self._status:
+            return time.monotonic() - self._status_at <= ANSWER_MAX_AGE and self._pilot_silence() < TAKEOVER_S
+        # Just opened: who flies is not read yet, or this station is only joining the pilot's agent.
+        joining = device_id in self._foreign or (self._reader and device_id == self._device)
+        if self._has_answer() and not self._reader:
+            return False
+        return self.flyer_unknown(device_id) or (joining and self._just_opened(device_id))
+
+    def _just_opened(self, device_id) -> bool:
+        now = time.monotonic()
+        if self._who_asked[0] != device_id:
+            self._who_asked = (device_id, now)
+        return now - self._who_asked[1] < WHO_WAIT_S
 
     def flyer_unknown(self, device_id) -> bool:
         """The flight screen has just opened this camera and its agent was not read yet, so somebody may be flying it: the
@@ -4199,16 +4226,13 @@ class CameraAgent(QObject):
         WHO_WAIT_S. A camera without our firmware has no agent to ask: never."""
         if not device_id or device_id != (getattr(self._devices, "activeId", "") or ""):
             return False
-        if self._enabled or ((self._session or self._reader) and device_id == self._device):
+        if self._enabled or ((self._has_answer() or self._reader) and device_id == self._device):
             return False
         if self._who_read == device_id or device_id in self._foreign:
             return False
         if not self._ensure_timer.isActive() or not self._runs_ours(device_id):
             return False
-        now = time.monotonic()
-        if self._who_asked[0] != device_id:
-            self._who_asked = (device_id, now)
-        return now - self._who_asked[1] < WHO_WAIT_S
+        return self._just_opened(device_id)
 
     def pilot_here(self, device_id) -> bool:
         """The agent of this camera answered just now, and it takes its controls from this station (an older agent names

@@ -152,6 +152,15 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.runtime.usbText, "ще не перевірено")
         self.assertEqual(self.session.sent, [])
 
+    def test_a_no_of_the_video_service_goes_away_with_the_controls(self):
+        self.session.replies["videoService"] = (1, "")
+        self.runtime.poll()
+        self.assertTrue(self.runtime.video_service_down())
+        self.runtime.flown_elsewhere = lambda device: True
+        self.runtime.poll()
+        self.assertFalse(self.runtime.video_service_down(), "nobody corrects it here any more")
+        self.assertIn("usb", self.runtime.features, "the rest is as it was read")
+
     def test_a_no_of_the_video_service_is_asked_again_soon(self):
         """Bench 2.1.53, F1: «відеосервіс камери впав» stood in red for a minute while the video ran."""
         import camera_journal

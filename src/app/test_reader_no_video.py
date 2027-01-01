@@ -2,6 +2,7 @@
 on two PCs on 2026-12-31: a red bar «Відео немає 120 с», red «Обладнання», a photo from the pilot's camera every 10 s in
 place of «Лише перегляд», and «Відео зникло» in the black box."""
 
+import json
 import os
 import subprocess
 import sys
@@ -422,7 +423,8 @@ def test_the_side_readers_know_who_flies_before_the_agent_has_told(tmp_path):
 
 def test_startup_wires_the_side_readers():
     text = (HERE / "startup_cameras.py").read_text(encoding="utf-8")
-    assert "camera_agent.group_flown = group.flown_by" in text
+    assert "camera_agent.group_flown = group.flying_now" in text
+    assert "camera_guard.pilot_notes = camera_agent.pilot_notes" in text
     assert "starlink_dish.flown_elsewhere = camera_features.flown_elsewhere = camera_agent.flown_elsewhere" in text
     assert "starlink_dish.flyer_unknown = camera_features.flyer_unknown = camera_agent.flyer_unknown" in text
     flight = (HERE / "startup_flight.py").read_text(encoding="utf-8")
@@ -445,6 +447,43 @@ def test_a_station_outside_the_group_waits_for_the_first_word_about_who_flies(tm
     assert not a.flyer_unknown("cam") and not c.flyer_unknown("another") and not c.flyer_unknown("")
     c._ensure()
     assert not c.flyer_unknown("cam") and c.flown_elsewhere("cam")
+
+
+@pytest.mark.parametrize("kept", ["boot", "parked"])
+def test_a_key_that_is_only_tried_does_not_make_this_station_the_pilot(tmp_path, kept):
+    """The one who looks prepared or flew this camera before: its old key is tried first, nothing answers it."""
+    _a, c = opened_fresh(tmp_path)
+    if kept == "boot":
+        c._boot_record = lambda device: {"key": "33" * 16, "made": 1.0, "fc": None}
+    else:
+        record = {"device": "cam", "key": "33" * 16, "parked": True, "control": "0", "epoch": 1.0}
+        c._vault.put(ca.VAULT_KEY, json.dumps(record).encode())
+    c._ensure()
+    assert c._session and not c._reader and c._adopting_until, "the key is being tried"
+    assert c.flyer_unknown("cam") and c.pilot_notes("cam")
+    c.group_flown = lambda device: "Пілот А"
+    assert c.flown_elsewhere("cam")
+    c._adopt_failed()
+    c._ensure()
+    assert c._reader and c.flown_elsewhere("cam") and c.pilot_notes("cam")
+
+
+def test_only_a_pilot_who_is_heard_leaves_the_notes_for_all(tmp_path, monkeypatch):
+    """Nobody's notes = a camera last known disarmed restarts itself: the one who looks writes them when in doubt."""
+    _world, (a, *_), (b, *_) = pilot_and_reader(tmp_path)
+    assert b.pilot_notes("cam") and not a.pilot_notes("cam")
+    status = b._status
+    monkeypatch.setattr(b, "_pilot_silence", lambda: ca.TAKEOVER_S + 1)
+    assert not b.pilot_notes("cam"), "the pilot's station is gone, maybe with the drone in the air"
+    monkeypatch.undo()
+    assert b.pilot_notes("cam")
+    b._status_at -= ca.ANSWER_MAX_AGE + 1
+    b.group_flown = lambda device: "Пілот А"
+    assert b._status is status and not b.pilot_notes(
+        "cam"
+    ), "the agent is silent; the list alone is not enough in flight"
+    b._devices.activeId = ""
+    assert b.pilot_notes("another") and not b.pilot_notes(""), "the home screen: nothing is flown from here"
 
 
 def test_the_wait_for_who_flies_ends(tmp_path, monkeypatch):

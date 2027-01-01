@@ -86,6 +86,7 @@ class CameraGuard(QObject):
         memory=None,
         touch=None,
         station=lambda: "",
+        pilot_notes=lambda device_id: False,
     ):
         super().__init__()
         self._devices, self._connections, self._shell_for = devices, connections, shell_for
@@ -96,6 +97,9 @@ class CameraGuard(QObject):
         # Does another station fly this camera (camera_touch)? This station's own arm state is judged in _reboot.
         self._touch = touch or CameraTouch(armed=armed)
         self._station, self._station_id = station, ""  # this station's id on the cameras (the agent's owner id)
+        # Another station flies this camera and leaves the notes itself (camera_agent.pilot_notes): a login of this one
+        # would only take the camera's one core from the pilot's video.
+        self.pilot_notes = pilot_notes
         self._report_for = ""  # the camera the last reboot was about
         self._reboot_at = None
         self._run_async = run_async
@@ -246,6 +250,9 @@ class CameraGuard(QObject):
         host, device = self._host()
         if self._busy or not host:
             return
+        if self._left_to_pilot(device):
+            self._noted = "none"  # this station's turn again: noted within WATCH_ARMED_MS
+            return
         self._busy = True
         armed = self._armed_now()
         # The scripts are put on the camera only by «Підготовка камери» (camera_prepare); here, once per camera,
@@ -267,6 +274,12 @@ class CameraGuard(QObject):
             self._done.emit("note", result)
 
         self._run(work)
+
+    def _left_to_pilot(self, device) -> bool:
+        try:
+            return bool(self.pilot_notes(device))
+        except Exception:  # noqa: BLE001 - not known: noted as ever
+            return False
 
     @Slot()
     def reboot(self):

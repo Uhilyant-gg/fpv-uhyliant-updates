@@ -434,6 +434,10 @@ class CameraFeaturesRuntime(QObject):
                 self._who.start()
             return
         if self._told(self.flown_elsewhere, device):
+            if self._service_no():  # the former pilot's last answer: nobody corrects it here any more
+                health = {k: v for k, v in self._features["health"].items() if k != "videoService"}
+                self._features = {**self._features, "health": health}
+                self.changed.emit()
             return  # (a station that becomes the pilot asks with the timer's next tick)
         self._busy, self._asked_at = True, self._clock()
 

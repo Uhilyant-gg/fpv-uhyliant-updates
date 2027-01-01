@@ -152,7 +152,7 @@ class StarlinkRuntime(QObject):
         # core a second or two, and the pilot's second video falls from 25 to 5 fps (bench, 2027-01-01).
         self.flown_elsewhere = lambda device_id: False
         self.flyer_unknown = lambda device_id: False  # True: who flies it is being read, the next poll looks again
-        self._elsewhere = False
+        self._elsewhere, self._elsewhere_for = False, ""
         self._ban_kept = False  # the ban from before the drone was away: until its dish answers here again
         # () -> True while the drone has no GPS fix: the dish's position is the drone's (startup: gps_source).
         self.fast_location = lambda: False
@@ -561,6 +561,9 @@ class StarlinkRuntime(QObject):
     def setActive(self, active):
         self._active = bool(active)
         if self._active:
+            if self._elsewhere and self._elsewhere_for != self._device_id():
+                self._elsewhere, self._reason = False, ""  # said about the camera watched before
+                self._back_here()
             self._flight_bytes, self._traffic_at = 0.0, None
             self._dish_seen, self._no_dish_at = False, -1e9
             self._ground_seen, self._no_ground_at = False, -1e9
@@ -816,6 +819,7 @@ class StarlinkRuntime(QObject):
             return
         was, self._elsewhere = self._elsewhere, self._flown_there(self._device_id())
         if self._elsewhere:
+            self._elsewhere_for = self._device_id()
             if not was or self._available:
                 self._gone_there()
             return

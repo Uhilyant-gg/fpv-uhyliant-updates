@@ -661,6 +661,18 @@ def test_the_dish_next_to_a_viewers_pc_is_read_as_ever():
     assert rt._ground_available and Shell.opened == 0
 
 
+def test_what_was_said_about_the_camera_watched_before_is_not_said_about_the_next():
+    rt = make()
+    rt.flown_elsewhere = lambda device_id: device_id == "c1"
+    rt.setActive(True)
+    assert rt.elsewhere and rt.reason == sd_runtime.DISH_ELSEWHERE
+    rt.setActive(False)
+    rt._devices.activeId = "c2"
+    rt.flyer_unknown = lambda device_id: True  # who flies it is not read yet
+    rt.setActive(True)
+    assert not rt.elsewhere and rt.reason != sd_runtime.DISH_ELSEWHERE
+
+
 def test_while_who_flies_is_being_read_the_dish_waits_and_says_nothing():
     rt = make()
     unknown = {"c1"}
