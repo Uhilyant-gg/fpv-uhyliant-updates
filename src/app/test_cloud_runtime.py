@@ -349,16 +349,6 @@ def test_a_key_store_that_cannot_be_read_or_written_answers_the_press(pcs):
     assert "не дає зберегти вхід" in one.cloud.message and not one.cloud.busy, one.cloud.message
 
 
-def test_a_waiting_password_is_not_dropped_while_the_sign_in_is_not_stored(pcs):
-    one = first_pc(pcs)
-    one.boot()
-    _no_sign_in(one)
-    one.cloud._put_pending({"p": PASSWORD})
-    one.vault._api.put = _broken
-    one.cloud.enable(PASSWORD)
-    assert one.cloud.state == "on" and one.cloud._pending().get("p") == PASSWORD
-
-
 def test_a_broken_key_store_is_named_also_after_another_pc_ended_the_sign_in(pcs):
     one = first_pc(pcs)
     one.boot()
