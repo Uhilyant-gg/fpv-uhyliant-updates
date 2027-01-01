@@ -175,6 +175,76 @@ class FormulaTests(unittest.TestCase):
         self.assertEqual(r["basis"], "current")
         self.assertAlmostEqual(r["seconds"], 3333 / (20 / 3.6), delta=30)
 
+    def flights(self, *parts, period=1):
+        """Parts (seconds, armed, A, % per s[, changes of the sent telemetry by the second of the part])."""
+        est, t, percent, mah, out = TimeLeftEstimator(), 0, 100.0, 0.0, []
+        for seconds, armed, amps, rate, *rest in parts:
+            for s in range(seconds):
+                mah += amps / 3.6
+                percent -= rate
+                tel = {"connected": True, "armed": armed, "freshness": {}, "current": amps}
+                tel |= {"batteryRemaining": round(percent), "consumedMah": int(mah)}
+                est.feed(tel | (rest[0](s, tel) if rest else {}), float(t))
+                out.append((armed, s, percent, est.estimate(float(t), 0, 0)))
+                t += 1
+        return out
+
+    def test_standing_before_the_start_does_not_lengthen_the_estimate(self):
+        """Samples from before the ARM made the percent seem to fall slowly: 20-30 s of far too much after every ARM."""
+        for stood in (30, 120):
+            for armed, s, percent, r in self.flights((stood, False, 1.0, 0.0), (60, True, 20.0, 0.2)):
+                if armed and r["available"]:
+                    self.assertLess(r["seconds"], percent / 0.2 * 1.35, (stood, s))
+
+    def test_a_nearly_empty_battery_is_amber_in_time(self):
+        out = self.flights((200, True, 20.0, 0.4), (60, False, 1.0, 0.0), (20, True, 20.0, 0.4))
+        for _, s, percent, r in out[-20:]:
+            self.assertTrue(r["available"], s)
+            self.assertAlmostEqual(r["seconds"], percent / 0.4, delta=8, msg=s)
+            self.assertIn(r["level"], ("warn", "bad"))
+
+    def test_the_first_flight_on_a_nearly_empty_battery(self):
+        out = self.flights((1, False, 1.0, 75.0), (60, False, 1.0, 0.0), (25, True, 20.0, 0.3))
+        self.assertTrue(all(r["level"] in ("warn", "bad") for _, _, _, r in out if r["available"]))
+        self.assertTrue(out[-1][3]["available"])
+
+    def test_the_capacity_is_forgotten_with_the_battery(self):
+        # Another, half as big battery: the drone was off in between, or the count started anew.
+        est, now = TimeLeftEstimator(), 0.0
+        tel = {"connected": True, "freshness": {}, "current": 20.0}
+
+        def part(n, armed, percent, mah):
+            nonlocal now
+            for s in range(n):
+                now += 1
+                est.feed(tel | {"armed": armed, "batteryRemaining": percent(s), "consumedMah": mah(s)}, now)
+
+        part(200, True, lambda s: 100 - 0.2 * s, lambda s: 5.55 * s)
+        part(5, False, lambda s: 60, lambda s: 1110)
+        part(1, True, lambda s: 60, lambda s: 1110)
+        self.assertEqual(est.estimate(now, 0, 0)["basis"], "current", "the same battery: known at once")
+        part(5, False, lambda s: 60, lambda s: 1110)
+        now += 30
+        part(5, False, lambda s: 100, lambda s: 0)
+        part(5, True, lambda s: 100 - 0.4 * s, lambda s: 5.55 * s)
+        self.assertFalse(est.estimate(now, 0, 0)["available"], "another battery: measured anew")
+
+    def test_one_wrong_mah_sample_changes_nothing(self):
+        """A lost byte, another battery's message: one sample low (or high) is not a count that started anew."""
+        clean = self.flights((30, False, 1.0, 0.0), (150, True, 20.0, 0.2))
+        for at in (29, 60, 100):
+            for wrong in (0, 5, 60000):
+                for held in (1, 3):  # the message comes more seldom than the estimate looks at it
+
+                    def odd(s, tel, at=at, wrong=wrong, held=held):
+                        return {"consumedMah": wrong} if at <= s < at + held else {}
+
+                    parts = [(30, False, 1.0, 0.0), (150, True, 20.0, 0.2)]
+                    parts[0 if at == 29 else 1] += (odd,)
+                    for a, b in list(zip(clean, self.flights(*parts)))[-45:]:
+                        self.assertEqual(a[3]["basis"], b[3]["basis"])
+                        self.assertAlmostEqual(a[3]["seconds"], b[3]["seconds"], delta=10, msg=(at, wrong, held))
+
     def test_no_mah_from_the_controller_or_its_count_started_anew(self):
         est, now = flight(60, current=12.0, batteryRemaining=lambda t: 80 - 0.1 * t)
         r = est.estimate(now, 20, 0)

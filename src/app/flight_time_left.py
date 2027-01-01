@@ -6,7 +6,8 @@ One formula, three ways to know how fast the battery empties (best first):
   battery. What is left: the controller's own percent; the capacity behind it is found from the mAh used while the
   percent fell (capacity = mAh used / percent fallen), both since the motors were last off, so the pilot types nothing.
   Counted from the plug, a false sensor (12 A on a standing drone) filled that capacity on the ground, and a battery
-  plugged in half full looked like a small one. A station opened in flight takes the battery for full at first.
+  plugged in half full looked like a small one. A station opened in flight takes the battery for full at first; the
+  next flight on the same battery starts with the capacity the last one gave.
 * «percent»: no current sensor, but the controller gives a percent: how fast the percent drops (a straight line
   through the last SLOPE_S).
 * «voltage»: neither: the charge read from the voltage per cell on a LiPo curve, how fast it drops. Rough: a
@@ -38,7 +39,11 @@ RETURN_SPEED_MIN = 3.0  # m/s; slower (hovering) = RETURN_SPEED_DEFAULT is assum
 RETURN_SPEED_DEFAULT = 10.0  # m/s, 36 km/h
 HOME_MARGIN = 1.25  # the way home takes a quarter longer than the straight line at that speed (wind, turns)
 MIN_DROP = 3.0  # the percent fell at least this much since the motors were off: the capacity can be told
-MIN_DROP_JOINED = 10.0  # opened in flight: until the seen fall is this big, the battery is taken for full at the plug
+SURE_DROP = (
+    10.0  # until the fall is this big: the last flight's capacity, or (opened in flight) a battery full at the plug
+)
+MAH_PER_S = 100.0  # 360 A: no drone draws more
+JUMP_SAMPLES = 3
 LANDING_S = 20.0  # to come down and land at home
 WARN_S = 120.0
 BAD_S = 45.0
@@ -116,13 +121,14 @@ class TimeLeftEstimator:
         self._consumed = self._percent_now = self._home_m = self._armed = None
         self._cells_guess = 0  # the most cells the voltage ever showed for this battery (no count from the controller)
         self._fed_at = None
-        self._start = None  # (percent, mAh): the last ones with the motors off, or the first ones seen
-        self._mah_before = None
-        self._stood = False  # the motors were seen off (or the mAh count started anew): _start is the flight's own
+        # _start: (percent, mAh), the last ones with the motors off, or the first ones seen. _stood: the motors were seen off
+        # (or the mAh count started anew), so _start is the flight's own. _mah_before: the last mAh taken, _jump: those not
+        # yet. _flown: this flight's _measured(), _learned: the capacity the flights before it on this battery gave.
+        self._forget_battery()
 
     def reset(self):
         self._samples.clear()
-        self._start, self._stood, self._mah_before = None, False, None
+        self._forget_battery()
         self._cells_guess, self._fed_at = 0, None
 
     def _guess_cells(self, volts) -> int:
@@ -142,6 +148,11 @@ class TimeLeftEstimator:
             return
         if self._fed_at is None or now - self._fed_at > CELLS_FORGET_S or tel.get("armed") is False:
             self._cells_guess = 0  # the drone was off or stands disarmed: maybe another battery
+        passed = 0.0 if self._fed_at is None else now - self._fed_at
+        if passed > CELLS_FORGET_S and False in (self._armed, tel.get("armed")):
+            self._forget_battery()  # maybe another one; a gap in the air is the same one
+        if self._armed is False and tel.get("armed") is not False:
+            self._samples.clear()  # what the drone drew standing says nothing of the flight
         self._fed_at = now
         fresh = tel.get("freshness") or {}
 
@@ -165,7 +176,7 @@ class TimeLeftEstimator:
         if speed is not None and tel.get("provider") == "CRSF":
             speed /= 3.6  # CRSF sends km/h, the others m/s
         self._samples.append((now, current, percent, None if cell is None else lipo_percent(cell), speed))
-        self._consumed = fresh_num("consumedMah")
+        self._consumed = self._mah(fresh_num("consumedMah"), passed)
         self._percent_now = percent
         self._home_m = fresh_num("homeDistance")
         self._armed = tel.get("armed")
@@ -174,25 +185,60 @@ class TimeLeftEstimator:
         while self._samples and self._samples[0][0] < now - keep:
             self._samples.popleft()
 
+    def _mah(self, value, passed):
+        """The controller's mAh without a lone wrong sample: one that went down, or up faster than any drone draws, counts
+        only after JUMP_SAMPLES different ones in a row (the same message is looked at more than once)."""
+        if value is None or self._mah_before is None or -10 <= value - self._mah_before <= MAH_PER_S * (passed + 1):
+            self._jump = []
+            self._mah_before = self._mah_before if value is None else value
+            return value
+        self._jump += [value] if value not in self._jump[-1:] else []
+        if len(self._jump) < JUMP_SAMPLES:
+            return self._mah_before
+        if value < self._mah_before:
+            self._forget_battery()  # the controller counts anew
+            self._stood = True
+        self._start, self._mah_before, self._jump = None, value, []
+        return value
+
+    def _forget_battery(self):
+        self._start, self._stood, self._mah_before, self._jump = None, False, None, []
+        self._flown = self._learned = None
+
     def _note_start(self):
         standing = self._armed is False
         self._stood = self._stood or standing
+        if standing and self._flown is not None:
+            if self._learned is None or self._flown[1] >= SURE_DROP:
+                self._learned = self._flown[0]  # the same battery's next flight
+            self._flown = None
         if self._percent_now is None or self._consumed is None:
             return
-        if self._mah_before is not None and self._consumed < self._mah_before - 10:
-            self._start, self._stood = None, True  # the controller counts anew
-        self._mah_before = self._consumed
+        if standing and self._start is not None and self._percent_now > self._start[0] + 20:
+            self._learned = None  # charged on the ground: another battery
         if self._start is None or standing:
             self._start = (self._percent_now, self._consumed)
+        else:
+            self._flown = self._measured() or self._flown
+
+    def _measured(self):
+        """(the battery's mAh, the fall of the percent it was measured on), None while too little was used."""
+        fell, used = self._start[0] - self._percent_now, self._consumed - self._start[1]
+        if fell < (MIN_DROP if self._stood else SURE_DROP) or used < 30:
+            return None
+        return used * 100.0 / fell, fell
 
     def _capacity(self):
-        """The battery's mAh by the controller's own figures, None while too little was used."""
+        """The battery's mAh by the controller's own figures, None while not known."""
         if self._start is None or self._percent_now is None or self._consumed is None:
             return None
-        fell, used = self._start[0] - self._percent_now, self._consumed - self._start[1]
-        if not self._stood and fell < MIN_DROP_JOINED:
-            fell, used = 100.0 - self._percent_now, self._consumed
-        return used * 100.0 / fell if fell >= MIN_DROP and used >= 30 else None
+        measured = self._measured()
+        if self._learned is not None and (measured is None or measured[1] < SURE_DROP):
+            return self._learned
+        if measured is not None:
+            return measured[0]
+        fell, used = 100.0 - self._percent_now, self._consumed
+        return used * 100.0 / fell if not self._stood and fell >= MIN_DROP and used >= 30 else None
 
     def _recent(self, index, seconds, now):
         return [(s[0], s[index]) for s in self._samples if s[0] >= now - seconds and s[index] is not None]
