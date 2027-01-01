@@ -4,14 +4,12 @@ video presets, key frames, «Захист від втрат», night, picture-in
 
 import camera_inspect
 import camera_setup
-import time
 
 import low_latency_player
 import push_video
 import video_presets
 import video_starved
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA
-from camera_agent_wire import PATH_PROBE_S
 from connection_profiles import ConnectionStore
 from connections_runtime import ConnectionsRuntime
 from link_doctor import LinkDoctor
@@ -625,14 +623,12 @@ def build(rt):
     def agent_path_ms(device_id, host):
         # The agent measures every way to the camera each 5 s, also the ones it does not use (bench 2.1.48, bug 4: the
         # chosen one was knocked once in 5 minutes and its number stood still).
-        path = camera_agent._paths.get(host) if device_id == camera_agent._device else None
-        fresh = path is not None and path['rtt'] and time.monotonic() - path['at'] <= 2.5 * PATH_PROBE_S
-        return path['rtt'][-1] if fresh else None
+        return camera_agent.path_ms(device_id, host)
 
     connections.agent_path_ms = agent_path_ms
 
     def agent_path_age(_device_id, host):
-        return max(0.0, time.monotonic() - (camera_agent._paths.get(host) or {}).get('at', 0.0))
+        return camera_agent.path_age(host)
 
     connections.agent_path_age = agent_path_age
     camera_agent.pilot_name = lambda: account.displayName

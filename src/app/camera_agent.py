@@ -3291,6 +3291,13 @@ class CameraAgent(QObject):
             if plain:
                 # tagged with the key itself: the agent's answer to a «hello» (it started again, or this is the first)
                 status = parse_status(data, self._key)
+                asked = self._pings.get(status["seq"]) if status is not None else None
+                if asked is not None and len(asked) > 3:  # a slower path's delay: for the eyes only, nothing else of it
+                    self._pings.pop(status["seq"])
+                    path = self._path(asked[2])
+                    path["shownAt"] = time.monotonic()
+                    path["shown"] = (path["shown"] + [round((time.perf_counter() - asked[0]) * 1000)])[-PATH_SAMPLES:]
+                    continue
                 if status is not None and status["seq"] not in getattr(self, "_hello_seqs", ()):
                     continue
             if status is None:
@@ -3308,7 +3315,7 @@ class CameraAgent(QObject):
             asked = self._pings.pop(status["seq"], None)
             self._start_from(status, status["seq"], asked is not None)
             if asked is not None:
-                at, sent, path = asked
+                at, sent, path = asked[:3]
                 rtt = round((time.perf_counter() - at) * 1000)  # perf_counter: monotonic steps 15.6 ms on Windows
                 self._path_answered(path or source, rtt)
                 if path and path != self._host:
@@ -3397,7 +3404,7 @@ class CameraAgent(QObject):
 
     # --- whichever path works, the quickest (owner 2026-12-11, «камера сама знаходить станцію») ---------------------
     def _path(self, host) -> dict:
-        return self._paths.setdefault(host, {"rtt": [], "at": 0.0, "hello": 0.0})
+        return self._paths.setdefault(host, {"rtt": [], "at": 0.0, "hello": 0.0, "shown": [], "shownAt": 0.0})
 
     def _path_answered(self, host, rtt):
         if not host:
@@ -3451,7 +3458,15 @@ class CameraAgent(QObject):
     def _probe_paths(self, video):
         """The other paths get a status request too: every request while the one in use is silent, else every
         PATH_PROBE_S (their delay). Same flags as the one in use (never switches the controls or the FC's data off),
-        never the video's port (the pilot's type is never changed by a probe)."""
+        never the video's port (the pilot's type is never changed by a probe).
+
+        A probe of a SLOWER path comes after the next request on the one in use, and the agent refuses its number as
+        old: it was never answered, the tunnel's delay stayed «—» while the agent was asked over the LAN (2026-12-31).
+        So its delay is also asked by a request tagged with the key itself (as _hello): the agent answers it whenever it
+        comes and takes nothing from it, its check of the numbers stays as it is. That delay is only SHOWN (pathsFor):
+        _choose_path goes by the numbered probes as ever. Its samples are 15 s old beside the 1.5 s of the path in use, so
+        a short stall of the LAN would send the controls through the tunnel, and they would stay there. An agent that
+        names no start: only the numbered one, as before."""
         if not self._session or self._sock is None or not self._key:
             return
         now = time.monotonic()
@@ -3461,7 +3476,16 @@ class CameraAgent(QObject):
         if not others:
             return
         self._probe_at = now
+        start = self._start
+        plain = bool(start) and start[0] == self._key and self._silent_for() < PATH_SILENT_S
         for host in others:
+            if plain:
+                seq = self._next_seq()
+                self._pings[seq] = (time.perf_counter(), self._sent_count, host, "shown")
+                try:
+                    self._sock.sendto(build_status_request(seq, 0, self._key, fc_data=self._fc_on), (host, UDP_PORT))
+                except OSError:
+                    pass
             seq = self._next_seq()
             self._pings[seq] = (time.perf_counter(), self._sent_count, host)
             if self._reader:  # as on the path in use: only the wish for the flight controller's data
@@ -3544,14 +3568,30 @@ class CameraAgent(QObject):
         except Exception:  # noqa: BLE001 - not known = never moved
             return 0
 
+    def path_ms(self, device_id, host):
+        """The last delay of this path to the camera for the screen, None when there is none of the last probes'."""
+        at, delays = self._path_shown(host) if device_id == self._device else (0.0, [])
+        return delays[-1] if delays and time.monotonic() - at <= 2.5 * PATH_PROBE_S else None
+
+    def path_age(self, host) -> float:
+        """Seconds since the answer path_ms is from."""
+        return max(0.0, time.monotonic() - self._path_shown(host)[0])
+
+    def _path_shown(self, host):
+        path = self._paths.get(host)
+        if path is None:
+            return 0.0, []
+        return max((path["at"], path["rtt"]), (path["shownAt"], path["shown"]), key=lambda one: one[0])
+
     def pathsFor(self, device_id) -> dict:
         """The paths to the camera and their last delays (Зв’язок / tests)."""
         if device_id != self._device:
             return {}
-        return {
-            h: {"rttMs": _median(p["rtt"]) if p["rtt"] else None, "inUse": h == self._host}
-            for h, p in self._paths.items()
-        }
+        out = {}
+        for host, path in self._paths.items():
+            delays = path["rtt"] or path["shown"]
+            out[host] = {"rttMs": _median(delays) if delays else None, "inUse": host == self._host}
+        return out
 
     # --- the camera's encoder through the agent (our own firmware) ---------------------------
     def _answering(self, host) -> bool:
