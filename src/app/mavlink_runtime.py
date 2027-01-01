@@ -129,6 +129,10 @@ RESTART_MAX_MS = 30000
 RC_STALE_S = 8.0  # as msp_runtime gives its channels
 
 
+# What both BATTERY_STATUS and SYS_STATUS tell of a battery: our field, theirs, the scale (-1 = it does not know).
+BATTERY_FIGURES = (("current", "current_battery", 100.0), ("batteryRemaining", "battery_remaining", 1.0))
+
+
 class MavlinkWorker(QThread):
     telemetry = Signal(object)
     failed = Signal(str)
@@ -146,6 +150,8 @@ class MavlinkWorker(QThread):
         self._seen = {}
         self._field_seen = {}
         self._since_armed = SinceArmed()  # where the channels stood since the motors were off
+        self._battery_says = set()  # the BATTERY_FIGURES its message gives: SYS_STATUS's are not used any more
+        self._battery_id = None  # the lowest battery number heard: the others' figures are not mixed into it
         self._rc_at = None  # when RC_CHANNELS last came: not in GROUP_FIELDS, the channels never go stale by themselves
         self._home = None
         self._position = None
@@ -163,12 +169,23 @@ class MavlinkWorker(QThread):
         self._vehicle_since = 0.0  # its first heartbeat: «only heartbeats since then» = it sends no data (fc_advice)
         self._switch_params = {}  # FLTMODE_CH / RCn_OPTION as they went by (fc_switches)
 
+    def _other_battery(self, msg) -> bool:
+        """A second battery's message (their mAh and percent would take turns in one field): the lowest number counts, 0 on
+        nearly every drone, and another one only where no lower is ever sent."""
+        number = int(getattr(msg, "id", 0) or 0)
+        if self._battery_id is not None and number > self._battery_id:
+            return True
+        self._battery_id = number
+        return False
+
     def forget_controller(self):
         """Another drone's data come from now on: who the last controller was and its settings go."""
         self._vehicle = None
         self._vehicle_since = 0.0
         self._switch_params = {}
         self._rc_at = None
+        self._battery_id = None
+        self._battery_says = set()
         self._since_armed = SinceArmed()
         self._field_seen.pop("armed", None)  # the last drone's «disarmed» says nothing of this one
         for field in (
@@ -381,8 +398,11 @@ class MavlinkWorker(QThread):
             self._emit(
                 "battery",
                 batteryVoltage=_num(msg.voltage_battery, 1000.0, 65535),
-                current=_num(msg.current_battery, 100.0, -1),
-                batteryRemaining=_num(msg.battery_remaining, 1.0, -1),
+                **{
+                    field: _num(getattr(msg, name), scale, -1)
+                    for field, name, scale in BATTERY_FIGURES
+                    if field not in self._battery_says  # it may be another battery's here (PX4)
+                },
                 controllerLoad=_num(getattr(msg, "load", None), 10.0, 65535),
                 communicationErrors=int(getattr(msg, "errors_comm", 0)),
                 # MAV_SYS_STATUS_SENSOR_GPS (0x20) among the sensors the controller has.
@@ -396,13 +416,14 @@ class MavlinkWorker(QThread):
                     & 0x10000
                 ),
             )
+        elif kind == "BATTERY_STATUS" and self._other_battery(msg):
+            self.telemetry.emit(self._snapshot())
         elif kind == "BATTERY_STATUS":
             cells = getattr(msg, "voltages", None) or []
             valid = [v for v in cells if 0 < v < 65535]
-            values = {
-                "current": _num(getattr(msg, "current_battery", None), 100.0, -1),
-                "batteryRemaining": _num(getattr(msg, "battery_remaining", None), 1.0, -1),
-            }
+            values = {f: _num(getattr(msg, name, None), scale, -1) for f, name, scale in BATTERY_FIGURES}
+            values = {f: v for f, v in values.items() if v is not None or f in self._battery_says}
+            self._battery_says.update(values)
             if valid:
                 values["batteryVoltage"] = sum(valid) / 1000.0
             # Per-cell voltages only when the controller gives each cell (one value is the pack total).
