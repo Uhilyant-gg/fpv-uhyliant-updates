@@ -204,11 +204,19 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     when the pilot gives no channels»: the reader cannot see that. A «disarmed» > 1.5 s older than the channels = not known. Read-back
     and arm state disagree on ARM = wait for an arm state 1.1 s newer (`_arm_unsettled`, INAV stops the motors up to 1 s after the switch: the pilot may be arming or disarming this moment). ARM switch
     not named yet (`fcSwitchesKnown`, ArduPilot: up to a minute on a reader) or never (MODE_RANGES refused, PX4): every AUX not named is compared,
-    nothing read back = refused, and said so (PX4 with no receiver, a controller that sends RC_CHANNELS_RAW only, which nothing here decodes;
+    nothing read back = refused on the ground, a question in the air (PX4 with no receiver, a controller that sends RC_CHANNELS_RAW only, which nothing here decodes;
     main took it blind). OPEN: decode RC_CHANNELS_RAW; Betaflight over MAVLink not checked. «Every AUX low = take it» was tried and is wrong: ARM may be on at the low end, and a radio sends unused channels as 1500.
     MAVLink's `rcChannelsAt` was always None until 2026-12-31 (`_rc_at` now): every rule by the age of the channels was dead on ArduPilot.
     WHO MAY TAKE THE DRONE (`arm_block.handover_why`; every row is played from raw bytes in `test_handover_table.py`). «ARM named» =
-    `fcArmNamed`, said by the reader that knows the protocol, not «the whole list came»:
+    `fcArmNamed`, said by the reader that knows the protocol, not «the whole list came».
+    IN THE AIR NOBODY IS LOCKED OUT (coordinator, 2027-01-01): motors on or not known, a refusal names the place of a switch that ends it; what no
+    place can answer is a QUESTION (`arm_block.Ask`): what is not known, what this radio's place would do, and a second press («Так, усе одно»,
+    1–15 s after the first, the same question still standing) takes the drone. Never «after landing», never an endless «wait».
+    «THE DRONE HAS» = `arm_block.stands`: the value read now, else the last real one (800–2200) of this start of this controller (`rcHeld`, MAVLink),
+    else never seen. ArduPilot's RC_Channel::read_3pos_switch / read_6pos_switch refuse a value outside (800, 2200) (4.0: 900) and read_aux returns:
+    the switch keeps its place after the last pilot's overrides end (3 s; «Забрати» comes after 20 s).
+    A SWITCH NEVER SEEN acts by its first value, low too (switch_state starts at -1; only 4.6 records ARM's and the parachute's first place silently):
+    the harmless first place of every RCn_OPTION with its source function is the table `fc_switches.FIRST_IN_FLIGHT`; not in it = a question.
 
     | Controller, how ARM is known | Motors | What this station saw | Answer |
     |---|---|---|---|
@@ -222,16 +230,17 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     | any, a flight mode on the ARM switch too (`modeToo`) | on or not known | ARM read up | that switch as the drone's, not only «on» |
     | Betaflight / INAV, ARM named | on | ARM read low (failsafe's own value) | ARM up, modes as the drone's |
     | Betaflight / INAV, the list has no sure ARM | on | - | every AUX as the drone's, throttle too |
-    | Betaflight / INAV, the list not here yet | on or not known | - | no, «зачекайте»: it comes, or is refused, within seconds (asked again every 17 s) |
+    | Betaflight / INAV, the list not here yet | on or not known | - | question: it comes, or is refused, within seconds (asked again every 17 s) |
     | ArduPilot, options still coming | on or not known | an AUX not named reads up | every AUX not named as the drone's (never «switch ARM off»); the named ones as in their rows |
-    | ArduPilot, options still coming, ARM not named | on or not known | no AUX not named reads up, or all read 0 | no, «зачекайте… або після посадки», unless ArduPilot's start by the stick was seen (`rcSinceArmed`): then as the drone's |
+    | ArduPilot, options still coming, ARM not named | on or not known | an AUX not named reads low, or was never seen | question («там може бути ARM»; those read up as the drone's), unless ArduPilot's start by the stick was seen (`rcSinceArmed`): then as the drone's |
+    | ArduPilot, a switch of the list | on or not known | never seen with a value | in its harmless first place, else no and which; the mode channel: question with the number of the mode it will set |
     | any | on or not known | «Забрати» while the agent is still active / holds («Тримати» > 10 s) | the throttle as the drone's too |
     | ArduPilot | on, ARM read low | «disarmed» → «armed» with ARM low all the time, no gap > 2.5 s (`rcSinceArmed`) | armed by the stick: ARM low, the rest as the drone's; ARM up: no |
-    | ArduPilot | on, ARM read low or 0 | anything else: joined later, a gap, old channels, ARM was up | no to both, and never «switch ARM off» |
-    | any | not known | ARM read low | no, «Зачекайте» |
+    | ArduPilot | on, ARM read low or 0 | anything else: joined later, a gap, old channels, ARM was up | ARM up (every ARM switch): on an armed drone it does nothing, low stops the motors. Option 165: question, its low place may be the motors' stop |
+    | any | not known | ARM read low | question: what this radio's ARM would do |
     | any | not known, the last word was «off» 1.5-3 s ago (later: the next row) | - | ARM up: no, «Зачекайте» |
     | any | not known | ARM read up | as with the motors on |
-    | any | any | the channels > 8 s old, or the data are another camera's drone | no with the motors on or not known |
+    | any | any | the channels > 8 s old, or the data are another camera's drone | motors on or not known: question, after the switches last seen stand as the drone's |
     | Betaflight / INAV | off | - | throttle below 1050 too (INAV `fixed_wing_auto_arm` + MOTORSTOP arms by it from `min_check` on, 1100 by default) |
     | ArduPilot, all read, no ARM switch | on, armed by the stick | - | the modes named in the list as the drone's, for «Прийняти» the throttle too |
     | list refused, PX4 | on | - | every AUX as the drone's, for «Прийняти» the throttle too |
@@ -240,23 +249,22 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
     nothing goes until ARM is seen down when the drone is surely disarmed (`_raised_in_gap`; PREARM alone does not count), at once when armed or not
     known; an old hold of «Заборона арму» ends with the controls (`_ban_forget`): taken again in the air, ARM goes as it is.
     Other functions act without ARM (ICE starter, turtle arms by the throttle, parachute, a relay on the ignition) and the new radio's first frame flips them.
-    ArduPilot's «no to both» is stricter than main (it asked for ARM up): a low value may be the receiver's failsafe (ARM low = motors stop
-    in the air) or option 165's emergency stop, where ARM up STARTS motors. Betaflight's linked ARM is an empty slot of MSP_MODE_RANGES with
+    Betaflight's linked ARM is an empty slot of MSP_MODE_RANGES with
     id 0, the same bytes as an unused slot; `msp_arm_named` takes one standing before a used slot for a link.
     OPEN: PX4 WITHOUT A RECEIVER ON THE GROUND CANNOT BE HANDED OVER (it shows neither switches nor channels; main took it blind);
     Betaflight / INAV with no sure ARM switch and 1500 read back on every AUX: a two-position switch cannot meet it, a dead end without the
     pilot's radio; an ArduPilot function on a channel the new radio has no switch for (it sends 1500), or read back in the middle: refused, as on main; INAV with
     `min_check` under 1050 or REVERSIBLE_MOTORS (low = the middle) may still arm by the throttle; «Опустіть газ» before the station has learned the
     stick order of a TAER radio (a few full throttle strokes teach it), and always with a reversed throttle output, a dead end;
-    ArduPilot in the air while its options still come: a low ARM not named yet, read low, beside another raised AUX not named is taken when all of them
-    match (refusing would lock an ArduPilot too old for RCn_OPTION even when an unused AUX is all that reads up); that ArduPilot with every AUX read low is taken only after landing, told so; an engine switch set by ICE_START_CHAN (older ArduPlane) or a plain pass-through output (SERVOn_FUNCTION)
+    an engine switch set by ICE_START_CHAN (older ArduPlane) or a plain pass-through output (SERVOn_FUNCTION)
     is not read, as on main; turtle as one of FLTMODEn (not read, the mode switch is not compared on the ground; its motors need the throttle raised); a function
     whose LOW acts (gripper release) still fires at the handover; a link in the very last slot (CLI) beside an ARM switch looks unused (MSP_MODE_RANGES_EXTRA, 238, is not read); an
     ArduPilot without a receiver sends chancount 0 with real values: they are read. An ArduPilot's 16 channels are kept whatever chancount says: it counts only the receiver's
     (`rcReceived`), a switch above them counts in the air too. On the ground only the receiver's own channels are switches: what the last pilot
-    sent over IP is not. A switch on a channel never given to it (0) cannot be met in the air: taken only after landing, told so; an ArduPilot that never answers
+    sent over IP is not. A radio with no switch on a channel sends 1500 there for ever: a named switch the drone has elsewhere stays refused; the last value read
+    while the receiver was in its failsafe counts as the switch's place; an ArduPilot that never answers
     all RCn_OPTION and shows no channels stays refused on the ground, with the reason and the channels to switch low (PR 1085); a reversed ArduPilot ARM switch (RCn_REVERSED + RC_OPTIONS
-    ALLOW_SWITCH_REV) is not known; a stick-armed ArduPilot cannot be taken in the air by a station that joined in flight;
+    ALLOW_SWITCH_REV) is not known; armed by the stick and joined in flight: ARM has to be up, and is still up after the landing;
     `_arm_guard` and `ArmHold.apply` use the raw `armed is False`, the handover the fresh one: no fault while the state is shown (ARM up with a stale
     «disarmed» is refused before, a hold starts only by `_still_disarmed`); once it was gone the old word still held the drone just taken: `_claim_now` forgets it. NOT PLAYED in the virtual camera: named switches
     and a pilot with no radio (its controller answers no RCn_OPTION), unit tests only. Motors ON or not known: the hint never says «switch ARM off»,
@@ -283,9 +291,8 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
   does not ask who flies; a reboot the pilot confirmed in flight goes on as before.
 - CONTROLS AUDIT 2026-12-31, repairs S1, S2, S3, M1 (tests only, no hardware): rows of the table «WHO MAY TAKE THE DRONE» and the paragraph under it.
   KNOWN LIMITS: an ARM switch never named (PX4, MODE_RANGES refused, ArduPilot in its first minute) is not held after a radio gap: an unknown
-  switch held could keep a flying drone in its failsafe. An unnamed AUX the drone reads as 0 while others have values is let through. An ArduPilot
-  too old for RCn_OPTION never completes its list: with an AUX read up the pilot sets the AUX as the drone's; a radio that cannot drive that channel, or every AUX read low without its start
-  seen: only after landing. ARM up and refused for > 4 s, then armed without the switch moved, its data and the radio both gone in that very moment: held
+  switch held could keep a flying drone in its failsafe. An ArduPilot
+  too old for RCn_OPTION never completes its list: always the question in the air, unless its start was seen. ARM up and refused for > 4 s, then armed without the switch moved, its data and the radio both gone in that very moment: held
   until the controller says «armed» (`_still_disarmed`).
   «Заборона арму» (`ArmHold.apply`) still counts PREARM as ARM: the ban over, ARM down and PREARM left up = the hold stays until
   PREARM is lowered (ground only, older than these repairs); the hint names PREARM then (`only_prearm`), nothing arms by itself.

@@ -2,12 +2,15 @@
 controller's own bytes through the real readers and the provider's list of fields to «Прийняти» / «Забрати», and to the
 pilot's own frames when his radio comes back."""
 
+import itertools
+import re
 import struct
 import time
 from types import SimpleNamespace as N
 
 import arm_block
 import camera_agent as ca
+import fc_switches
 import pytest
 from armed_changes import SinceArmed
 from fc_switches import msp_arm_named
@@ -45,8 +48,20 @@ def answer(raw, provider, aux, kind, throttle=1000, stream="cam", state="failsaf
     return ca.CameraAgent._ready_to_steer(station, kind)
 
 
+class Q(str):
+    """An expected answer that is a question: the second press takes the drone (arm_block.Ask)."""
+
+
 def check(why, expected):
     assert (why == "") if expected == "" else (expected in why), why
+    assert isinstance(why, arm_block.Ask) is isinstance(expected, Q), why
+    assert "після посадки" not in why and "ніхто не давав" not in why
+
+
+MODES = Q("там може бути перемикач режимів")
+UNKNOWN = Q("там може бути ARM")
+NO_CHANNELS = Q("Немає даних польотника про канали дрона")
+NOT_TOLD = Q("Немає даних польотника: не видно, чи увімкнені мотори")
 
 
 # --- Betaflight / INAV --------------------------------------------------------------------------------------------------
@@ -115,21 +130,21 @@ MSP_ROWS = [
     ("air, linked to BEEPER", [LINK, BEEPER], True, [1500, 1500, UP, 1500], [1500, 1500, LOW, 1500], "канал 7"),
     ("air, linked, as the drone", [LINK, BEEPER], True, [1500, 1500, UP, 1500], [1500, 1500, UP, 1500], ""),
     ("air, list refused", REFUSED, True, [UP, LOW, LOW, LOW], [LOW, LOW, LOW, LOW], "канал 5"),
-    ("air, list not here yet", NO_ANSWER, True, [UP, LOW, LOW, LOW], [LOW, LOW, LOW, LOW], "зачекайте"),
-    ("air, list not here yet, as the drone", NO_ANSWER, True, [UP, LOW, LOW, LOW], [UP, LOW, LOW, LOW], "зачекайте"),
+    ("air, list not here yet", NO_ANSWER, True, [UP, LOW, LOW, LOW], [LOW, LOW, LOW, LOW], UNKNOWN),
+    ("air, list not here yet, as the drone", NO_ANSWER, True, [UP, LOW, LOW, LOW], [UP, LOW, LOW, LOW], UNKNOWN),
     (
         "air, list not here yet, an unused AUX in the middle",
         NO_ANSWER,
         True,
         [LOW, 1500, LOW, LOW],
         [LOW, 1500, LOW, LOW],
-        "зачекайте",
+        UNKNOWN,
     ),
-    ("air, list not here yet, failsafe reads all low", NO_ANSWER, True, [LOW] * 4, [LOW] * 4, "після посадки"),
-    ("air, the same, ARM up", NO_ANSWER, True, [LOW] * 4, [UP, LOW, LOW, LOW], "після посадки"),
-    ("not known, list not here yet, all low", NO_ANSWER, None, [LOW] * 4, [LOW] * 4, "зачекайте"),
-    ("air, list refused, all low", REFUSED, True, [LOW] * 4, [LOW] * 4, ""),  # no name will ever come
-    ("not known, ARM low", [ARM, ANGLE], None, [LOW, LOW, 1500, 1500], [LOW, LOW, LOW, LOW], "Зачекайте"),
+    ("air, list not here yet, failsafe reads all low", NO_ANSWER, True, [LOW] * 4, [LOW] * 4, UNKNOWN),
+    ("air, the same, ARM up", NO_ANSWER, True, [LOW] * 4, [UP, LOW, LOW, LOW], UNKNOWN),
+    ("not known, list not here yet, all low", NO_ANSWER, None, [LOW] * 4, [LOW] * 4, UNKNOWN),
+    ("air, list refused, all low", REFUSED, True, [LOW] * 4, [LOW] * 4, UNKNOWN),  # no name will ever come
+    ("not known, ARM low", [ARM, ANGLE], None, [LOW, LOW, 1500, 1500], [LOW, LOW, LOW, LOW], NOT_TOLD),
 ]
 
 
@@ -162,8 +177,7 @@ def test_the_ranges_name_arm(ranges, variant, named):
 
 # --- ArduPilot / PX4 ----------------------------------------------------------------------------------------------------
 OFF, ON = "motors off", "motors on"
-NEITHER = "не бачила"
-WAIT = "що вмикають ваші тумблери: зачекайте"
+RAISE = "увімкніть ARM"  # on an armed ArduPilot a raised ARM does nothing, a low one stops the motors
 
 
 def mavlink(story, clock, options=16, arm=5, autopilot=3, more=None, receiver=True, mode=b"FLTMODE_CH"):
@@ -212,28 +226,28 @@ MAV_ROWS = [
     ("ground, options still coming", [(1, OFF), (0.2, ZERO)], {"options": 3}, "ще читає", "ще читає"),
     ("ground, PX4 shows no channels", [(1, OFF)], {"options": 0, "autopilot": 12}, "не каже", "не каже"),
     ("air, by the switch", BY_SWITCH, {}, "увімкніть", ""),
-    ("air, by the switch, then low", [*BY_SWITCH, (0.2, A_LOW), (0.6, ON), (0.2, A_LOW)], {}, NEITHER, NEITHER),
-    ("air, by the switch, then zeros", [*BY_SWITCH, (0.2, ZERO), (0.6, ON), (0.2, ZERO)], {}, NEITHER, NEITHER),
+    ("air, by the switch, then low", [*BY_SWITCH, (0.2, A_LOW), (0.6, ON), (0.2, A_LOW)], {}, RAISE, ""),
+    ("air, by the switch, then zeros", [*BY_SWITCH, (0.2, ZERO), (0.6, ON), (0.2, ZERO)], {}, RAISE, ""),
     ("air, by the stick", BY_STICK, {}, "", "вимкніть його"),
-    ("air, by the stick, then zeros", [*BY_STICK, (0.2, ZERO)], {}, NEITHER, NEITHER),
-    ("air, joined later", BY_STICK[3:], {}, NEITHER, NEITHER),
+    ("air, by the stick, then zeros", [*BY_STICK, (0.2, ZERO)], {}, "", "вимкніть його"),
+    ("air, joined later", BY_STICK[3:], {}, RAISE, ""),
     ("air, joined later, ARM up", BY_SWITCH[3:], {}, "увімкніть", ""),
-    ("air, no channels before the start", [(1, OFF), (0.5, ON), (0.2, A_LOW)], {}, NEITHER, NEITHER),
-    ("air, a gap before the start", [(1, A_LOW), (3, OFF), (0.5, ON), (0.2, A_LOW)], {}, NEITHER, NEITHER),
-    ("air, a gap in the channels", [*BY_STICK, (1, ON), (1, ON), (0.6, A_LOW)], {}, NEITHER, NEITHER),
-    ("air, the channels are old", [*BY_STICK, (1, ON), (1, ON), (0.6, ON)], {}, NEITHER, NEITHER),
-    ("air, no channels since the start", BY_STICK[:4], {}, NEITHER, NEITHER),
-    ("another drone, its own start not seen", [*BY_STICK, (0.1, "other drone"), *BY_STICK[3:]], {}, NEITHER, NEITHER),
+    ("air, no channels before the start", [(1, OFF), (0.5, ON), (0.2, A_LOW)], {}, RAISE, ""),
+    ("air, a gap before the start", [(1, A_LOW), (3, OFF), (0.5, ON), (0.2, A_LOW)], {}, RAISE, ""),
+    ("air, a gap in the channels", [*BY_STICK, (1, ON), (1, ON), (0.6, A_LOW)], {}, RAISE, ""),
+    ("air, the channels are old", [*BY_STICK, (1, ON), (1, ON), (0.6, ON)], {}, RAISE, ""),
+    ("air, no channels since the start", BY_STICK[:4], {}, RAISE, ""),
+    ("another drone, its own start not seen", [*BY_STICK, (0.1, "other drone"), *BY_STICK[3:]], {}, RAISE, ""),
     ("air, options still coming, ARM read up", BY_SWITCH, {"options": 3}, "у дрона 2012, у вас 988", ""),
-    ("air, options still coming, by the stick", BY_STICK, {"options": 3}, "", "лишіть увімкненим"),
-    ("air, options still coming, joined later", BY_STICK[3:], {"options": 3}, "", "лишіть увімкненим"),
-    ("air, options still coming, zeros", [(1, ON), (0.2, ZERO)], {"options": 3}, WAIT, WAIT),
+    ("air, options still coming, by the stick", BY_STICK, {"options": 3}, "", "(канал 5): у дрона 988"),
+    ("air, options still coming, joined later", BY_STICK[3:], {"options": 3}, UNKNOWN, UNKNOWN),
+    ("air, options still coming, zeros", [(1, ON), (0.2, ZERO)], {"options": 3}, UNKNOWN, UNKNOWN),
     ("air, options still coming, ARM came", BY_SWITCH, {"options": 5}, "увімкніть ARM", ""),
-    ("not known, options still coming, ARM read up", [(1, ON), (3, A_UP)], {"options": 3}, "канал 5", ""),
-    ("not known, options still coming, ARM read low", [(1, ON), (3, A_LOW)], {"options": 3}, "", "лишіть увімкненим"),
+    ("not known, options still coming, ARM read up", [(1, ON), (3, A_UP)], {"options": 3}, "канал 5", UNKNOWN),
+    ("not known, options still coming, ARM read low", [(1, ON), (3, A_LOW)], {"options": 3}, UNKNOWN, UNKNOWN),
     ("not known, ARM read up", [(1, OFF), (0.2, A_UP), (1.6, A_UP)], {}, "увімкніть", "Зачекайте"),
     ("not known, first word, ARM read up", [(0.2, A_UP)], {"options": 0}, "канал 5", ""),
-    ("arm state not known", [(1, ON), (3, A_LOW)], {}, "Зачекайте", "Зачекайте"),
+    ("arm state not known", [(1, ON), (3, A_LOW)], {}, NOT_TOLD, NOT_TOLD),
 ]
 
 
@@ -249,9 +263,9 @@ def test_ardupilot(clock, story, more, low, up, kind):
 @pytest.mark.parametrize(
     "story, low",
     [
-        ([(1, ON), (0.2, [LOW] * 4)], WAIT),  # joined later: why ARM reads low was not seen
-        ([(1, OFF), (0.3, [UP, LOW, LOW, LOW]), (0.5, ON), (0.2, [LOW] * 4)], WAIT),  # a receiver's own low value
-        ([(1, ON), (3, [LOW] * 4)], WAIT),  # the arm state is gone
+        ([(1, ON), (0.2, [LOW] * 4)], UNKNOWN),  # joined later: why ARM reads low was not seen
+        ([(1, OFF), (0.3, [UP, LOW, LOW, LOW]), (0.5, ON), (0.2, [LOW] * 4)], UNKNOWN),  # a receiver's own low value
+        ([(1, ON), (3, [LOW] * 4)], UNKNOWN),  # the arm state is gone
         ([(1, [LOW] * 4), (0.5, OFF), (0.5, [LOW] * 4), (0.5, ON), (0.2, [LOW] * 4)], ""),  # by the stick, seen
     ],
 )
@@ -259,18 +273,18 @@ def test_no_name_yet_and_no_switch_up_is_an_arm_read_low(clock, story, low, kind
     """Whichever AUX is ARM, it reads low: the row «anything else» of the named one, until the names are here."""
     drone = mavlink(story, clock, options=3)
     check(answer(drone, "MAVLink", [LOW] * 4, kind), low)
-    check(answer(drone, "MAVLink", [UP, LOW, LOW, LOW], kind), WAIT)
+    check(answer(drone, "MAVLink", [UP, LOW, LOW, LOW], kind), low or "(канал 5): у дрона 988")
 
 
 NO_RECEIVER_ROWS = [  # the same answers as with a receiver: the values are in the message, only their count is 0
     ("ground, named", [(1, OFF), (0.2, A_LOW)], {}, "", "вимкніть його"),
     ("air, by the switch", BY_SWITCH, {}, "увімкніть", ""),
-    ("air, by the switch, then low", [*BY_SWITCH, (0.2, A_LOW), (0.6, ON), (0.2, A_LOW)], {}, NEITHER, NEITHER),
+    ("air, by the switch, then low", [*BY_SWITCH, (0.2, A_LOW), (0.6, ON), (0.2, A_LOW)], {}, RAISE, ""),
     ("air, by the stick", [(1, OFF), *BY_STICK], {}, "", "вимкніть його"),
-    ("air, joined later", BY_STICK[3:], {}, NEITHER, NEITHER),
-    ("air, options still coming, ARM read up", BY_SWITCH, {"options": 3}, "у дрона 2012, у вас 988", ""),
-    ("not known, ARM read low", [(1, ON), (3, A_LOW)], {}, "Зачекайте", "Зачекайте"),
-    ("air, PX4 counts its channels itself", BY_SWITCH, {"options": 0, "autopilot": 12}, "Зачекайте", "Зачекайте"),
+    ("air, joined later", BY_STICK[3:], {}, RAISE, ""),
+    ("air, options still coming", [(1, OFF), *BY_SWITCH], {"options": 3}, "у дрона 2012, у вас 988", ""),
+    ("not known, ARM read low", [(1, ON), (3, A_LOW)], {}, NOT_TOLD, NOT_TOLD),
+    ("air, PX4 counts its channels itself", BY_SWITCH, {"options": 0, "autopilot": 12}, NO_CHANNELS, NO_CHANNELS),
 ]
 
 
@@ -294,11 +308,22 @@ def given(aux):
 @pytest.mark.parametrize(
     "aux, more, mine, expected",
     [
-        ([UP, 0, 0, 0], {}, A_UP, "«режими польоту» (канал 6): у дрона 0"),  # the mode channel was never given
-        ([UP, 0, 0, 0], {}, [UP, LOW, LOW, LOW], "після посадки"),
-        ([UP, UP, 0, 0], {"more": {8: 4}}, [UP, UP, LOW, UP], "(канал 8): у дрона 0"),  # RTL on the last channel
+        (
+            [UP, 0, 0, 0],
+            {},
+            A_UP,
+            Q("«режими польоту» (канал 6): станція не знає, який режим зараз. Дрон увімкне режим №6 із 6"),
+        ),  # the mode channel was never given
+        ([UP, 0, 0, 0], {}, [UP, LOW, LOW, LOW], Q("режим №1 із 6")),
+        (
+            [UP, UP, 0, 0],
+            {"more": {8: 4}},
+            [UP, UP, LOW, UP],
+            "«RTL» (канал 8) спрацює, щойно ви візьмете дрон: опустіть",
+        ),
+        ([UP, UP, 0, 0], {"more": {8: 4}}, A_UP, ""),  # a low RTL acts only in RTL itself
         ([UP, UP, 0, 0], {}, A_UP, ""),  # nothing stands on the channels that were not given
-        ([UP, 0, UP, 0], {}, [UP, UP, UP, LOW], "канал 6"),  # a hole in the middle
+        ([UP, 0, UP, 0], {}, [UP, UP, UP, LOW], Q("канал 6")),  # a hole in the middle
         ([UP, 0, 0, 0], {}, A_LOW, "увімкніть"),
     ],
 )
@@ -311,11 +336,11 @@ def test_a_channel_never_given_to_the_drone_still_counts(clock, aux, more, mine,
 @pytest.mark.parametrize(
     "options, aux, mine, expected",
     [
-        (7, [UP, UP, 0, 0], [UP, UP, LOW, UP], WAIT),  # RTL on channel 8, not read yet: the first frame would start it
-        (6, [UP, UP, 0, 0], [UP, UP, LOW, UP], WAIT),
-        (3, [UP, 0, 0, 0], [UP, UP, LOW, LOW], WAIT),
-        (0, [UP, 0, 0, 0], [UP, UP, LOW, UP], WAIT),
-        (7, [UP, UP, LOW, 0], [UP, UP, LOW, LOW], "після посадки"),  # low is a place too (a flight mode)
+        (7, [UP, UP, 0, 0], [UP, UP, LOW, UP], MODES),  # RTL on channel 8, not read yet: the first frame would start it
+        (6, [UP, UP, 0, 0], [UP, UP, LOW, UP], MODES),
+        (3, [UP, 0, 0, 0], [UP, UP, LOW, LOW], UNKNOWN),
+        (0, [UP, 0, 0, 0], [UP, UP, LOW, UP], UNKNOWN),
+        (7, [UP, UP, LOW, 0], [UP, UP, LOW, LOW], Q("для чого канал 8")),  # low is a place too (a flight mode)
         (7, [UP, UP, LOW, 0], [UP, UP, LOW, 0], ""),  # this radio gives none either: nothing changes
         (7, [UP, UP, LOW, LOW], [UP, UP, LOW, LOW], ""),
     ],
@@ -331,7 +356,7 @@ def test_a_channel_never_given_and_not_named_yet(clock, options, aux, mine, expe
 def test_the_answer_about_the_mode_channel_was_lost(clock, receiver, kind):
     """Every RCn_OPTION is here, the mode channel is not: any AUX without a name may be it."""
     for aux, mine, expected in (
-        ([UP, 0, 0, 0], A_UP, WAIT),
+        ([UP, 0, 0, 0], A_UP, MODES),
         (A_UP, [UP, LOW, LOW, LOW], "канал 6"),
         (A_UP, A_UP, ""),
     ):
@@ -342,7 +367,8 @@ def test_the_answer_about_the_mode_channel_was_lost(clock, receiver, kind):
         check(answer(read, "MAVLink", mine, kind), expected)
         rover = mavlink(given(aux), clock, receiver=receiver, mode=b"MODE_CH")
         assert MavlinkRuntime.switches_known.fget(N(_telemetry={**rover, "fcFailsafe": "ok"})) is True
-        check(answer(rover, "MAVLink", [UP, LOW, LOW, LOW], kind), "«режими польоту» (канал 6)")
+        named = "«режими польоту» (канал 6)"
+        check(answer(rover, "MAVLink", [UP, LOW, LOW, LOW], kind), Q(named) if 0 in aux else named)
     ground = mavlink([(1, OFF), (0.2, A_LOW)], clock, receiver=receiver, mode=None)
     check(answer(ground, "MAVLink", A_LOW, kind), "")  # a mode does nothing there, and ARM is named
     check(answer(ground, "MAVLink", A_UP, kind), "вимкніть його")
@@ -358,7 +384,7 @@ CHANNEL_12 = {  # the RCn_OPTION read, the functions, the mode channel
     "not read": (7, {}, 6),
     "no options": (0, {}, 6),
 }
-ANY, NEVER, MATCH = "++++++++", "--------", "--+----+"
+ANY = "++++++++"
 LOW_ONLY = "+-+-+-+-"  # on the ground a low switch starts nothing, and what the last pilot sent over IP is no switch
 AS_READ = "+-+----+"  # … its own receiver's raised one is: the same place
 GROUND = {
@@ -369,37 +395,48 @@ GROUND = {
     "not read": (LOW_ONLY, LOW_ONLY, AS_READ),
     "no options": (LOW_ONLY, LOW_ONLY, AS_READ),
 }
-AIR = {name: (MATCH,) * 3 for name in GROUND} | {"nothing": (ANY,) * 3}
-# Before PR 1085: GROUND the same; in the air no receiver = NEVER, 8 = ANY (the fault), 16 = as here, but «not read» and
-# «no options» "+++----+" (a low switch on a channel that reads 0 went through).
+# In the air the same for every receiver, and when the last pilot's own channels have ended («ended»): «?» asks.
+AIR = {
+    "RTL": "+-+----+",
+    "relay": "??+----+",  # its first value switches it, whichever way
+    "modes": "??+----+",
+    "nothing": ANY,
+    "not read": "??+----+",
+    "no options": "????---?",  # ARM may be one of those read low
+}
+# Before PR 1085: GROUND the same; in the air no receiver = never, 8 = always (the fault), 16 = a refusal where «?» is now.
 
 
 @pytest.mark.parametrize("kind", [ACCEPT, TAKE])
 @pytest.mark.parametrize("name", CHANNEL_12)
 @pytest.mark.parametrize("received", [0, 8, 16])
-@pytest.mark.parametrize("armed", [False, True])
-def test_one_switch_in_every_combination(clock, armed, received, name, kind):
+@pytest.mark.parametrize("armed, ended", [(False, False), (True, False), (True, True)])
+def test_one_switch_in_every_combination(clock, armed, ended, received, name, kind):
     """On the ground nothing is harder than on main; in the air a channel the receiver does not give counts too (third
-    review of PR 1085: RTL on channel 12 of a drone with a receiver of 8 started with the first frame)."""
+    review of PR 1085: RTL on channel 12 of a drone with a receiver of 8 started with the first frame), also when it reads 0
+    because the last pilot is silent: «Забрати» comes after 20 s, his channels end after 3 (fourth review)."""
     options, more, mode = CHANNEL_12[name]
     arm, answers = UP if armed else LOW, ""
     for value in (0, LOW, 1500, UP):
         drone = Ardu()
         drone.heartbeat(False)
         drone.names({5: 153, **more}, options, mode)
-        drone.channels([1500, 1500, 1000, 1500, arm, *[LOW] * 6, value, *[LOW] * 4], received)
+        flown = [1500, 1500, 1000, 1500, arm, *[LOW] * 6, value, *[LOW] * 4]
+        drone.channels(flown, received)
         drone.heartbeat(armed)
+        if ended:
+            drone.channels(flown[:received], received)
         for mine in (LOW, UP):
             why = answer(drone.telemetry(), "MAVLink", [arm, *[LOW] * 6, mine, *[LOW] * 4], kind)
-            answers += "-" if why else "+"
-    assert answers == (AIR if armed else GROUND)[name][(0, 8, 16).index(received)]
+            answers += "?" if isinstance(why, arm_block.Ask) else "-" if why else "+"
+    assert answers == (AIR[name] if armed else GROUND[name][(0, 8, 16).index(received)])
 
 
 @pytest.mark.parametrize("kind", [ACCEPT, TAKE])
 @pytest.mark.parametrize(
     "more, mode, channel, read, mine, words",
     [
-        ({12: 4}, 6, 12, 0, UP, "«RTL» (канал 12): у дрона 0"),
+        ({12: 4}, 6, 12, 0, UP, "«RTL» (канал 12) спрацює, щойно ви візьмете дрон: опустіть"),
         ({10: 4}, 6, 10, UP, LOW, "«RTL» (канал 10): у дрона 2012"),  # the last pilot holds it up over IP
         ({}, 9, 9, LOW, UP, "«режими польоту» (канал 9)"),
         ({}, 9, 9, UP, UP, ""),
@@ -420,7 +457,7 @@ def test_a_px4_that_tells_eight_channels(clock):
     """It gives the count of whoever flies it, and never what stands on a channel: one more of ours is not known."""
     read = mavlink([(1, ON), (0.2, A_UP)], clock, options=0, autopilot=12)
     check(answer(read, "MAVLink", A_UP, TAKE), "")
-    check(answer(read, "MAVLink", [*A_UP, LOW], TAKE), "(канал 9): у дрона 0")
+    check(answer(read, "MAVLink", [*A_UP, LOW], TAKE), Q("для чого канал 9"))
 
 
 def test_a_mode_on_a_channel_this_radio_does_not_have(clock):
@@ -458,7 +495,7 @@ def test_an_ardupilot_that_got_no_channels_at_all_shows_none(clock):
     drone.send(drone.out.rc_channels_encode(0, 0, *[0] * 18, 255))
     assert not drone.telemetry()["rcChannels"]
     drone.heartbeat(True)
-    check(answer(drone.telemetry(), "MAVLink", A_UP, TAKE), "у повітрі")
+    check(answer(drone.telemetry(), "MAVLink", A_UP, TAKE), NO_CHANNELS)
 
 
 def test_the_stations_own_channels_are_not_a_receiver(clock):
@@ -486,7 +523,7 @@ def test_the_stations_own_channels_are_not_a_receiver(clock):
         # a part of the names and no channels: a low switch arms nothing, so these two are the way out
         (lambda c: mavlink([(1, OFF)], c, options=6), [LOW, LOW, UP, 1500], "на каналах 7, 8: вимкніть"),
         # nothing read back in the air
-        (lambda c: mavlink([(1, ON)], c), A_UP, "у повітрі"),
+        (lambda c: mavlink([(1, ON)], c), A_UP, NO_CHANNELS),
     ],
 )
 def test_a_refusal_that_stays_says_why_and_does_not_wait_for_ever(clock, read, mine, words):
@@ -546,8 +583,9 @@ def test_an_inav_wing_that_arms_by_the_throttle(clock, throttle, expected):
 def test_another_cameras_drone_and_a_dead_link_say_nothing(clock, aux):
     drone = mavlink(BY_SWITCH, clock)
     check(answer(drone, "MAVLink", A_UP, ACCEPT), "")
-    check(answer(drone, "MAVLink", aux, ACCEPT, stream="the last one"), "Зачекайте даних")
-    check(answer(mavlink([*BY_SWITCH, (9, None)], clock), "MAVLink", aux, TAKE), "Зачекайте даних")
+    check(answer(drone, "MAVLink", aux, ACCEPT, stream="the last one"), NO_CHANNELS)
+    dead = answer(mavlink([*BY_SWITCH, (9, None)], clock), "MAVLink", aux, TAKE)
+    check(dead, NO_CHANNELS if aux is A_UP else RAISE)  # its ARM was up when last heard
 
 
 def test_an_engine_switch_without_a_channel_read_back(clock):
@@ -590,7 +628,10 @@ def test_old_channels_do_not_lock_a_named_drone_on_the_ground(clock):
     drone = mavlink([(1, OFF), (0.2, A_UP), (60, OFF)], clock)
     check(answer(drone, "MAVLink", A_LOW, ACCEPT), "")
     check(answer(drone, "MAVLink", A_UP, ACCEPT), "вимкніть")
-    check(answer(mavlink([*BY_SWITCH, (9, ON)], clock, options=3), "MAVLink", A_UP, TAKE), "Зачекайте даних")
+    check(answer(mavlink([*BY_SWITCH, (9, ON)], clock, options=3), "MAVLink", A_UP, TAKE), NO_CHANNELS)
+    # old, but this drone's: the last ones still tell what is apart
+    check(answer(mavlink([*BY_SWITCH, (9, ON)], clock), "MAVLink", A_LOW, TAKE), RAISE)
+    check(answer(mavlink([*BY_SWITCH, (9, ON)], clock), "MAVLink", [UP, LOW, LOW, LOW], TAKE), "канал 6")
 
 
 def test_the_next_flight_starts_a_new_history():
@@ -732,3 +773,142 @@ def test_an_old_ban_does_not_outlive_the_controls(ardu, tmp_path, monkeypatch):
     fly.agent._ask_status()
     fly.agent._control_on(live=True)
     assert fly.frame() is True, "ARM as it is: low here stops the motors in the air"
+
+
+# --- In the air nobody is locked out: every refusal names the place of a switch that ends it ------------------------------
+TUMBLER = re.compile(r"\(канал (\d+)\)|на каналі (\d+)")
+
+
+def told(why, aux):
+    """The radio's switches after the pilot did what the refusal says."""
+    aux, apart = list(aux), re.findall(r"\(канал (\d+)\): у дрона (\d+)", why)
+    for channel, value in apart:
+        aux[int(channel) - 5] = int(value)
+    if not apart:
+        channel = next(int(a or b) for a, b in TUMBLER.findall(why))
+        ups, downs = ("увімкніть ARM", "підніміть"), ("вимкніть його", "опустіть")
+        assert any(w in why for w in ups) is not any(w in why for w in downs), why
+        aux[channel - 5] = UP if any(w in why for w in ups) else LOW
+    return aux
+
+
+def taken(read, provider, aux, kind):
+    """The answers until the drone may be taken, at once or by the second press on the same question."""
+    for _ in range(8):
+        why = answer(read, provider, aux, kind)
+        if why == "" or isinstance(why, arm_block.Ask) and why == answer(read, provider, aux, kind):
+            return aux, why
+        aux = told(why, aux)
+    raise AssertionError(why)
+
+
+AIR_ROWS = {name: story_more for name, *story_more, _low, _up in MAV_ROWS + NO_RECEIVER_ROWS if "ground" not in name}
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+@pytest.mark.parametrize("ended", [False, True])
+@pytest.mark.parametrize("receiver", [True, False])
+@pytest.mark.parametrize("name", AIR_ROWS)
+def test_every_refusal_in_the_air_has_its_way_out(clock, name, receiver, ended, kind):
+    story, more = AIR_ROWS[name]
+    read = mavlink([*story, *([(0.2, ZERO)] if ended else [])], clock, receiver=receiver, **more)
+    if read["armed"] is False:
+        read["armed"] = None  # an «off» of a moment ago: the station waits until it is old, 3 s
+    for aux in itertools.product((LOW, 1500, UP), repeat=4):
+        taken(read, "MAVLink", aux, kind)
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+@pytest.mark.parametrize("row", [r for r in MSP_ROWS if "ground" not in r[0]], ids=lambda r: r[0])
+def test_every_refusal_in_the_air_has_its_way_out_on_betaflight(clock, row, kind):
+    _name, ranges, armed, read, _mine, _expected = row
+    said = msp(ranges, armed, read, clock)
+    for aux in itertools.product((LOW, 1500, UP), repeat=4):
+        taken(said, "MSP", aux, kind)
+
+
+def test_rtl_on_channel_12_after_the_pilots_station_died(clock):
+    """Fourth review of PR 1085: a receiver of 8 that goes on, the overrides over, and every press was refused."""
+    drone = Ardu()
+    drone.heartbeat(False)
+    drone.names({5: 153, 12: 4})
+    flown = [1500, 1500, 1000, 1500, UP, LOW, *[LOW] * 10]
+    drone.channels(flown, 8)
+    drone.heartbeat(True)
+    clock[0] += 20
+    drone.channels(flown[:8], 8)
+    drone.heartbeat(True)
+    assert drone.telemetry()["rcChannels"][8:] == [0] * 8 and drone.telemetry()["rcHeld"] == flown
+    check(answer(drone.telemetry(), "MAVLink", flown[4:], TAKE), "")
+    raised = [*flown[4:11], UP, *flown[12:]]
+    check(answer(drone.telemetry(), "MAVLink", raised, TAKE), "«RTL» (канал 12): у дрона 988, у вас 2012")
+
+
+def test_what_the_channels_held_is_of_this_drone_and_this_start(clock):
+    drone = Ardu()
+    drone.heartbeat(True)
+
+    def channels(boot, *values):
+        drone.send(drone.out.rc_channels_encode(boot, 8, *values, *[0] * (18 - len(values)), 255))
+        return drone.telemetry()["rcHeld"]
+
+    assert channels(60000, *[1500] * 9) == [1500] * 9 + [0] * 7
+    assert channels(60020, *[1600] * 8, 700) == [1600] * 8 + [1500] + [0] * 7  # below 800 a switch keeps its place
+    assert channels(59900, *[1600] * 8)[8] == 1500  # a packet that came late
+    assert channels(1000, *[1600] * 8)[8] == 0  # the controller started anew
+    drone.worker.forget_controller()
+    assert drone.telemetry()["rcHeld"] is None
+
+
+PLACES = {"low": LOW, "middle": 1500, "high": UP}
+ALL_CODES = sorted(
+    {code for _place, _why, codes in fc_switches.FIRST_IN_FLIGHT for code in codes} | {28, 47, 85, 96, 300, 999}
+)
+
+
+@pytest.mark.parametrize("code", ALL_CODES)
+def test_the_first_place_of_every_function(clock, code):
+    """A channel never seen, on a drone in the air: the harmless place goes, the other one is refused and told, and a
+    function without such a place, or not known, is asked about, never let through silently."""
+    first = fc_switches.first_in_flight(code)
+    drone = Ardu()
+    drone.heartbeat(True)
+    drone.names({5: 153, 9: code})
+    drone.channels([1500, 1500, 1000, 1500, UP, *[LOW] * 3], 8)
+    read = drone.telemetry()
+    for at, value in PLACES.items():
+        aux = [UP, LOW, LOW, LOW, value]
+        why = answer(read, "MAVLink", aux, TAKE)
+        if at == first or code in fc_switches.ARDU_ARM and value >= 1200:
+            assert why == "", (at, why)
+        elif first in ("low", "high"):
+            assert why and not isinstance(why, arm_block.Ask) and "(канал 9)" in why, (at, why)
+        else:
+            check(why, Q("(канал 9): станція не знає, як цей тумблер стоїть у дрона"))
+        end, why = taken(read, "MAVLink", aux, TAKE)
+        assert end[4] == (PLACES[first] if first in ("low", "high") and aux != end else value)
+
+
+def test_every_function_is_once_in_the_table():
+    codes = [code for _place, _why, codes in fc_switches.FIRST_IN_FLIGHT for code in codes]
+    assert len(codes) == len(set(codes)) and {place for place, *_ in fc_switches.FIRST_IN_FLIGHT} == set(PLACES)
+    assert fc_switches.first_in_flight(28) == fc_switches.first_in_flight(999) == "ask"  # a relay; not in the table
+    assert {fc_switches.first_in_flight(code) for code in fc_switches.ARDU_ARM} == {"high"}
+
+
+def test_an_arm_that_is_a_motor_stop_too_is_asked_about(clock):
+    """Option 165 read low with «armed»: standing with the stop on, a raised switch starts the motors."""
+    read = mavlink(BY_SWITCH[3:] + [(0.2, A_LOW)], clock, arm=None, more={5: 165})
+    check(answer(read, "MAVLink", A_LOW, TAKE), RAISE)
+    check(answer(read, "MAVLink", A_UP, TAKE), Q("стоп моторів"))
+
+
+@pytest.mark.parametrize("kind", [ACCEPT, TAKE])
+def test_a_rover_armed_by_the_stick_with_todays_agent(clock, kind):
+    """Its agent does not ask for MODE_CH: the list is never whole, but every switch that arms is in it."""
+    read = mavlink(BY_STICK, clock, arm=None, mode=None)
+    assert read["fcArmNamed"] is True and read["fcSwitchesKnown"] is False
+    check(answer(read, "MAVLink", A_LOW, kind), "")
+    check(answer(read, "MAVLink", [LOW] * 4, kind), "(канал 6): у дрона 2012")
+    joined = mavlink([(1, ON), (0.2, [LOW] * 4)], clock, arm=None, mode=None)
+    check(answer(joined, "MAVLink", [LOW] * 4, kind), "")

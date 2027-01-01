@@ -205,7 +205,113 @@ INAV_MODES = {
 
 # ArduPilot RCn_OPTION: arming and what stops the motors; every other function on a switch is shown and kept off too.
 ARDU_ARM = {41, 153, 154, 165}
+ARDU_STOP = 165  # its low place is the motors' emergency stop
 ARDU_NAMES = {41: "ARM", 153: "ARM", 154: "ARM", 165: "ARM / стоп моторів", 31: "стоп моторів", 4: "RTL", 18: "LAND"}
+ARDU_NAMES |= {19: "захват вантажу", 32: "робота моторів", 44: "лебідка", 45: "рух лебідки", 46: "керування зі станції"}
+ARDU_NAMES |= {85: "генератор", 172: "живлення від сонця", 179: "запуск двигуна"}
+ARDU_NAMES |= {code: f"реле {n}" for n, code in enumerate((28, 34, 35, 36, 66, 67), 1)}
+ARDU_NAMES |= {code: f"скрипт {code - 299}" for code in range(300, 308)}
+
+# A switch ArduPilot never had a value on acts at once by the first one, whatever it is: RC_Channel's switch_state starts at
+# -1 and read_aux takes the first place for a change (only Copter / Plane 4.6 record it silently, and only for ARM and the
+# parachute: init_position_on_first_radio_read). So which place is harmless as the FIRST one on a drone in the air; read in
+# Copter 4.0.7, Rover 4.5.7, Copter and Plane 4.6.3. (place, the function in the source and why, the RCn_OPTION codes.)
+# Every code not here («ask»): no place is, or nobody knows: the person decides (arm_block.Ask).
+FIRST_IN_FLIGHT = (
+    (
+        "high",
+        "RC_Channel::do_aux_function_armdisarm: low = disarm; AP_Arming::arm on an armed drone = nothing",
+        (41, 153, 154),
+    ),
+    ("high", "RC_Channel::do_aux_function (ARM_EMERGENCY_STOP): low = SRV_Channels::set_emergency_stop(true)", (165,)),
+    ("high", "RC_Channel_Copter::do_aux_function (MOTOR_INTERLOCK): low = the motors off", (32,)),
+    ("high", "RC_Channel::do_aux_function_rc_override_enable: low = no controls over IP", (46,)),
+    ("high", "RC_Channel::do_aux_function_gripper: low = release; WINCH_ENABLE: low = the winch runs free", (19, 44)),
+    ("high", "RC_Channel::do_aux_function (BATTERY_MPPT_ENABLE): low = the power off", (172,)),
+    ("middle", "RC_Channel::do_aux_function (WINCH_CONTROL): low and high turn it", (45,)),
+    ("middle", "AP_ICEngine::update: low = stop, high = start", (179,)),
+    (
+        "low",
+        "RC_Channel::do_aux_function_change_mode: low acts only in that very mode",
+        (4, 16, 17, 18, 33, 37, 42, *range(51, 58), 59, 60, *range(68, 74), 77, 92, 98, 99, 108, 150, 151, 170),
+    ),
+    (
+        "low",
+        "RC_Channel(_Copter, _Plane, _Rover)::do_aux_function: low = off, the default of init_aux_function, or nothing",
+        # fmt: off
+        (
+            2,
+            3,
+            5,
+            7,
+            *range(9, 16),
+            *range(21, 28),
+            29,
+            30,
+            31,
+            38,
+            39,
+            40,
+            43,
+            50,
+            58,
+            62,
+            64,
+            65,
+            74,
+            75,
+            76,
+            78,
+            79,
+            80,
+            81,
+            82,
+            83,
+            84,
+            *range(86, 92),
+            93,
+            94,
+            95,
+            100,
+            101,
+            102,
+            105,
+            106,
+            107,
+            109,
+            110,
+            111,
+            112,
+            113,
+            152,
+            *range(155, 165),
+            166,
+            167,
+            168,
+            169,
+            171,
+            173,
+            174,
+            175,
+            176,
+            177,
+            178,
+            180,
+            181,
+            184,
+            208,
+            209,
+            210,
+            *range(212, 218),
+        ),
+        # fmt: on
+    ),
+)
+
+
+def first_in_flight(option: int) -> str:
+    """The harmless first place of this RCn_OPTION on a drone in the air: "low", "middle", "high" or "ask"."""
+    return next((place for place, _why, codes in FIRST_IN_FLIGHT if option in codes), "ask")
 
 
 def _variant_table(variant: str):
@@ -274,8 +380,9 @@ def _finish(found: dict[int, dict]) -> list[dict]:
             item["armUs"] = sorted(entry["arm_us"])
             if entry["mode"]:
                 item["modeToo"] = True  # its places differ in the air: «on» alone is not «as the drone's»
-        if "ground" in entry:
-            item["ground"] = entry["ground"]
+        for key in ("ground", "first", "stop"):
+            if key in entry:
+                item[key] = entry[key]
         out.append(item)
     return out
 
@@ -309,6 +416,7 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
         ch = int(mode_ch)
         if 1 <= ch <= 16:
             _merge(found, ch - 1, "режими польоту", "mode")
+            found[ch - 1]["first"] = "mode"  # its first value always sets a mode (arm_block._first_time)
     for n in range(1, 17):
         option = params.get(f"RC{n}_OPTION")
         if option is None:
@@ -322,6 +430,9 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
         _merge(found, n - 1, name, "arm" if arm else "mode", ARDU_ARM_US if arm else None)
         if not arm:
             found[n - 1]["ground"] = True
+            found[n - 1].setdefault("first", first_in_flight(option))
+        elif option == ARDU_STOP:
+            found[n - 1]["stop"] = True
     return _finish(found) if seen else None
 
 

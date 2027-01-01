@@ -12,6 +12,7 @@ import job_faults
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 import fc_failsafe  # noqa: E402
+from arm_block import stands  # noqa: E402
 from armed_changes import ArmedChanges, SinceArmed  # noqa: E402
 from fc_switches import (  # noqa: E402
     ardupilot_rudder,
@@ -127,6 +128,7 @@ RESTART_FIRST_MS = 2000
 RESTART_MAX_MS = 30000
 
 
+RC_REBOOT_MS = 2000  # the controller's clock went back by more: no late packet, it started anew
 RC_STALE_S = 8.0  # as msp_runtime gives its channels
 
 
@@ -147,6 +149,8 @@ class MavlinkWorker(QThread):
         self._seen = {}
         self._field_seen = {}
         self._since_armed = SinceArmed()  # where the channels stood since the motors were off
+        self._rc_held = []  # the last real value of every channel: a switch keeps its place when they end
+        self._rc_boot = 0  # the controller's own clock (ms) of the last RC_CHANNELS
         self._rc_at = None  # when RC_CHANNELS last came: not in GROUP_FIELDS, the channels never go stale by themselves
         self._home = None
         self._position = None
@@ -170,6 +174,7 @@ class MavlinkWorker(QThread):
         self._vehicle_since = 0.0
         self._switch_params = {}
         self._rc_at = None
+        self._rc_held, self._rc_boot = [], 0
         self._since_armed = SinceArmed()
         self._field_seen.pop("armed", None)  # the last drone's «disarmed» says nothing of this one
         for field in (
@@ -253,6 +258,7 @@ class MavlinkWorker(QThread):
         out["rcChannelsAt"] = self._rc_at
         if self._rc_at is not None and now - self._rc_at > RC_STALE_S:
             out["rcChannels"] = None  # the link died: where the drone's switches were then says nothing now
+        out["rcHeld"] = list(self._rc_held) or None
         out["rcSinceArmed"] = self._since_armed.get(now)
         if self._data.get("autopilotType") == "ARDUPILOTMEGA":
             # Each channel says its own function: all read = every ARM switch is in the list, also when there is none.
@@ -497,7 +503,13 @@ class MavlinkWorker(QThread):
                 rssi = None  # no receiver's: RSSI_TYPE may read it from a channel, this station's own one
                 other = self._data.get("rssiSource") == "RADIO_STATUS"
             channels = channels[:count]
-            self._since_armed.note_channels(channels, self._rc_at)
+            boot = int(getattr(msg, "time_boot_ms", 0))
+            if boot + RC_REBOOT_MS < self._rc_boot:
+                self._rc_held = []  # it started anew, its switches too
+            self._rc_boot = boot
+            held = stands(channels, self._rc_held, max(len(channels), len(self._rc_held)))
+            self._rc_held = [int(v) for v in held]
+            self._since_armed.note_channels(self._rc_held if channels or received == 0 else [], self._rc_at)
             self._emit(
                 "radio",
                 **({} if other else {"rssi": rssi, "rssiSource": "RC_CHANNELS"}),

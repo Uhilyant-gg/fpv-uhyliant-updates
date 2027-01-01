@@ -253,7 +253,9 @@ def test_a_drone_that_may_fly_is_never_told_to_switch_arm_off():
         assert ab.handover_why(up, flying, ANGLE6, True, take) == ""
         assert "увімкніть ARM" in ab.handover_why(down, flying, ANGLE6, True, take)
         for mine in (up, down):
-            assert "Зачекайте" in ab.handover_why(mine, flying, ANGLE6, None, take), "not known: wait"
+            why = ab.handover_why(mine, flying, ANGLE6, None, take)
+            assert isinstance(why, ab.Ask) and "не видно, чи увімкнені мотори" in why, "not known: the person decides"
+            assert ("мотори запустяться" if mine is up else "він упаде") in why, "what each place of its ARM would do"
 
 
 def test_a_prearm_switch_let_go_in_flight_is_not_the_arm_switch():
@@ -330,8 +332,7 @@ def test_a_part_of_the_list_in_the_air_compares_every_aux_not_named():
             for part in ([ARDU_MODE], [], None):
                 why = ab.handover_why(off, flying, part, armed, take, whole=False, kept=True)
                 assert "канал 8" in why and "у дрона 1900, у вас 1000" in why, "the channel and the value to set"
-                assert "ачекайте" in why and "вимкніть" not in why
-                assert ("ще раз" in why) is not take
+                assert "вимкніть" not in why and not isinstance(why, ab.Ask)
                 assert (
                     ab.handover_why(flying, flying, part, armed, take, whole=False, kept=True) == ""
                 ), "never whole: it may be set"
@@ -347,24 +348,28 @@ def test_a_part_of_the_list_in_the_air_never_says_switch_arm_off():
     flying = [1500, 1500, 1500, 1500, 1300, 1500, 1500, 1000]
     for armed in (True, None):
         why = ab.handover_why(flying[:7] + [1900], flying, [ARDU_MODE], armed, whole=False, kept=True)
-        assert "ARM лишіть увімкненим" in why and "вимкніть" not in why
+        assert isinstance(why, ab.Ask) and "ваш ARM має бути увімкнений" in why and "вимкніть" not in why
     named = [ARDU_MODE, {"channel": 7, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1200, 2201]]}]
     assert "увімкніть ARM" in ab.handover_why(flying, flying, named, True, whole=False), "named: as with a whole list"
 
 
 def test_a_channel_the_drone_was_never_given():
     """The last pilot's radio gave fewer channels: ArduPilot says 0 there, which no switch can be set to. Until its name is
-    here it may be RTL, and the first frame would start it (second review of PR 1085): no, and when it may be taken. Once
-    the list is whole it does not refuse. A channel the message does not tell is the same: not known, never fine."""
+    here it may be ARM or RTL, and the first frame would act on it (second review of PR 1085): asked. Once the list is whole
+    it does not refuse. A channel the message does not tell is the same: not known, never fine."""
     mine = [1500, 1500, 1500, 1500, 1300, 1500, 1500, 1900, 1000, 2000]
     zeros = mine[:8] + [0, 0]
     why = ab.handover_why(mine, zeros, [ARDU_MODE], True, whole=False, kept=True)
-    assert "зачекайте" in why and "після посадки" in why
+    assert isinstance(why, ab.Ask) and "канали 9–10: там може бути ARM" in why
     assert ab.handover_why(mine, zeros, [ARDU_MODE], True, arm_named=True, kept=True) == ""
-    why = ab.handover_why(mine, mine[:8], [ARDU_MODE], True, whole=False, kept=True)
-    assert "зачекайте" in why and "після посадки" in why
-    rtl = [ARDU_MODE, {"channel": 9, "name": "RTL", "kind": "mode"}]
-    assert "(канал 10): у дрона 0" in ab.handover_why(mine, mine[:8], rtl, True, arm_named=True, kept=True)
+    assert ab.handover_why(mine, mine[:8], [ARDU_MODE], True, whole=False, kept=True) == why
+    rtl = [ARDU_MODE, {"channel": 9, "name": "RTL", "kind": "mode", "first": "low"}]
+    why = ab.handover_why(mine, mine[:8], rtl, True, arm_named=True, kept=True)
+    assert "«RTL» (канал 10) спрацює" in why and "опустіть" in why and not isinstance(why, ab.Ask)
+    last = mine[:9] + [1000]  # the last pilot's value, now gone, is where the drone's switch stands
+    why = ab.handover_why(mine, mine[:8], rtl, True, arm_named=True, kept=True, last=last)
+    assert "«RTL» (канал 10): у дрона 1000, у вас 2000" in why
+    assert ab.handover_why(last, zeros, rtl, True, arm_named=True, kept=True, last=last) == ""
     assert ab.handover_why(mine, mine[:8], [ARDU_MODE], True, arm_named=True, kept=True) == ""
 
 

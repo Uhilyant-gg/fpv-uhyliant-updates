@@ -76,9 +76,9 @@ def test_ardupilot_params():
     assert ardupilot_switches({}) is None
     found = ardupilot_switches({"FLTMODE_CH": 5, "RC7_OPTION": 153, "RC8_OPTION": 0, "RC9_OPTION": 9})
     assert found == [
-        {"channel": 4, "name": "режими польоту", "kind": "mode", "block": True},
+        {"channel": 4, "name": "режими польоту", "kind": "mode", "block": True, "first": "mode"},
         {"channel": 6, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1200, 2201]]},
-        {"channel": 8, "name": "функція 9", "kind": "mode", "block": True, "ground": True},
+        {"channel": 8, "name": "функція 9", "kind": "mode", "block": True, "ground": True, "first": "low"},
     ]
     assert ardupilot_switches({"FLTMODE_CH": 0}) == []
 
@@ -119,7 +119,7 @@ def test_mavlink_param_values_tell_the_switches():
         msg.pack(mav)  # gives it a header (system, component, sequence) as if it came over the wire
         worker._handle(msg)
     assert out[-1]["fcSwitches"] == [
-        {"channel": 5, "name": "режими польоту", "kind": "mode", "block": True},
+        {"channel": 5, "name": "режими польоту", "kind": "mode", "block": True, "first": "mode"},
         {"channel": 6, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1200, 2201]]},
     ]
     assert out[-1]["armingRudder"] == 2, "the rudder-stick arming is read as it goes by (audit 2.1.37)"

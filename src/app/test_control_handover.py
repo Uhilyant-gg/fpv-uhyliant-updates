@@ -2012,8 +2012,9 @@ def claims(link):
     return [d for d in link.sent if d[3] in (ca.ACCEPT_KIND, ca.TAKE_KIND)]
 
 
+@pytest.mark.parametrize("question", (False, True))
 @pytest.mark.parametrize("kind", (ca.ACCEPT_KIND, ca.TAKE_KIND))
-def test_a_lost_claim_is_sent_again_and_never_after_it_was_given_up(tmp_path, kind):
+def test_a_lost_claim_is_sent_again_and_never_after_it_was_given_up(tmp_path, kind, question):
     """Audit 2026-12-31, K3."""
     world, (a, _sa, link_a), (b, _sb, link_b) = pilot_and_reader(tmp_path)
     if kind == ca.ACCEPT_KIND:
@@ -2025,6 +2026,10 @@ def test_a_lost_claim_is_sent_again_and_never_after_it_was_given_up(tmp_path, ki
     b._read_answers()
     real, lost = world.agent.handle, []
     world.agent.handle = lambda d: lost.append(d) if d[3] == kind else real(d)
+    if question:  # taken by a second press: the question still stands, and holds nothing up
+        b._telemetry.telemetry = {"armed": None, "rcChannels": None, "fcSwitches": None, "provider": "MAVLink"}
+        b._claim_now(kind)
+        b._asked = (b._asked[0], b._asked[1] - 2)
     b._claim_now(kind)
     b._read_answers()
     assert len(claims(link_b)) == 1, "not twice in the same moment"
@@ -2351,8 +2356,54 @@ def test_an_ardupilots_own_messages_say_the_motors_may_have_just_changed(tmp_pat
     assert "вимкніть його" in look((100, False), [(100.1, 1000)], 2000, 100.5)
     # Joined with the motors on, the ARM switch read low: nobody here saw why (the stick's case: test_handover_table.py).
     for kind in (ca.ACCEPT_KIND, ca.TAKE_KIND):
-        for mine in (1000, 2000):
-            assert "не бачила" in look((103, True), [(103.5, 1000)], mine, 103.9, kind=kind, apart=100)
+        joined = (103, True), [(103.5, 1000)]
+        assert "увімкніть ARM" in look(*joined, 1000, 103.9, kind=kind, apart=100)
+        assert look(*joined, 2000, 103.9, kind=kind, apart=100) == "", "a raised ARM does nothing to motors already on"
+
+
+@pytest.mark.parametrize("act, kind", [("acceptOffer", ca.ACCEPT_KIND), ("takeOver", ca.TAKE_KIND)])
+def test_a_question_is_answered_by_a_second_press(tmp_path, act, kind):
+    """Fourth review of PR 1085: what nobody can know must not lock the drone out; the person decides, by two presses."""
+    world, (a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
+    b._telemetry.telemetry = {"armed": None, "rcChannels": None, "fcSwitches": None, "provider": "MAVLink"}
+    b._actions.channels = [1500, 1500, 1000, 1500, 1900, 1300]
+
+    def look():
+        b._ask_status()
+        b._read_answers()
+
+    def later(seconds):
+        b._asked = (b._asked[0], b._asked[1] - seconds)
+        look()
+
+    if kind == ca.ACCEPT_KIND:
+        a._ask_status()
+        a._read_answers()
+        a.offerTo(a.stations[0]["id"])
+    else:
+        world.cut[id(link_a)] = True
+        world.now += 21
+    look()
+    press, question = getattr(b, act), b.handoverHint
+    assert b.handoverAsk and not b.handoverAsked and "ще раз" in question
+    press()
+    assert b.handoverAsked and b.controlRole == "reader" and b._claim is None
+    press()
+    assert b._claim is None, "a double click is no answer"
+    b._actions.channels = [1500, 1500, 1000, 1500, 1000, 1300]
+    later(1.2)
+    assert not b.handoverAsked and b.handoverHint != question, "the switches moved: another question"
+    press()
+    later(1.2)
+    assert b.handoverAsked
+    later(ca.ASKED_S)
+    assert not b.handoverAsked, "pressed once long ago"
+    press()
+    later(1.2)
+    press()
+    assert not b.handoverAsked
+    look()
+    assert b.controlRole == "pilot" and b.enabled
 
 
 def test_another_drones_disarmed_is_forgotten_by_both_readers():
