@@ -60,9 +60,9 @@ RISKY = (
             "mavlink_runtime.py msp_runtime.py "
             "pc_memory.py pc_power.py pc_priority.py radio_drive.py radio_settings.py radio_setup.py rc_readback.py stick_order.py "
             # the camera: agent, firmware, flash
-            "camera_agent*.py camera_flash*.py camera_guard.py camera_prepare.py camera_reflash.py camera_setup.py "
+            "camera_agent*.py camera_blackbox.py camera_flash*.py camera_guard.py camera_prepare.py camera_reflash.py camera_setup.py "
             "ch341a.py "
-            "firmware_download.py flash_*.py own_firmware.py tftp_server.py uboot_console.py "
+            "firmware_download.py flash_*.py own_firmware.py tftp_server.py uboot_console.py who_flies.py "
             # network
             "camera_outgoing.py camera_peers.py connection_profiles.py connections_runtime.py direct_*.py firewall_rule.py group_*.py hub_probe.py link_auto*.py "
             "local_path.py meet.py nat_pmp.py push_video.py route_discovery.py rtp_relay.py "

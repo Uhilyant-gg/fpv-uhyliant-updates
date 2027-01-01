@@ -171,6 +171,75 @@ def test_a_prepared_camera_is_checked_after_the_group_has_said_who_flies_and_the
     assert asked == ["c1"]
 
 
+@pytest.mark.parametrize("word", ("free", "flown"))
+def test_a_camera_back_after_a_new_battery_is_checked_before_the_flight_while_it_is_asked_who_flies(word):
+    """Review of PR 1089: «being asked» was taken for «flown»: «▶» opened at once and the check came up to 300 s later,
+    so an outdated camera could fly."""
+    asked, clock, online, state = [], [1000.0], ["online"], [""]
+
+    class Own(Passwords):
+        def has_own(self, device_id):
+            return True
+
+        def own_state(self, device_id, host):
+            asked.append(clock[0])
+            return "ok"
+
+    item = camera_item(openipcIdentity={"prepared": {"v": VERSION, "id": "x"}})
+    prep, _devices = make(
+        Camera(),
+        items=[item],
+        passwords=Own(),
+        presence=lambda d: online[0],
+        flying=lambda d: False,
+        clock=lambda: clock[0],
+    )
+    prep.look()
+    prep.check()
+    assert len(asked) == 1
+    clock[0] += 60
+    online[0] = "off"
+    prep.look()
+    clock[0] += 30
+    online[0], state[0] = "online", "asked"
+    prep.leave_alone = lambda d: state[0] != "free"
+    prep.flown_by_other = lambda d: state[0] == "flown"
+    prep.being_asked = lambda d: state[0] == "asked"
+    prep.look()
+    assert prep.blockFor("c1")["state"] == "waiting"
+    prep.check()
+    assert prep.blockFor("c1")["state"] == "waiting" and len(asked) == 1
+    clock[0] += camera_prepare.PREPARED_WAIT_S - 1
+    assert prep.blockFor("c1")["state"] == "waiting"
+    state[0] = word
+    if word == "flown":
+        prep.check()
+        assert prep.blockFor("c1") == {} and len(asked) == 1, "it may only be watched"
+        clock[0] += 100
+        state[0] = "free"
+    else:
+        clock[0] += 2  # a second later than «▶» waits
+    soon = []
+    prep._soon = lambda: soon.append(1)
+    prep._look_if_free()
+    assert soon == [1]
+    prep.check()
+    assert len(asked) == 2 and prep.blockFor("c1") == {}, "checked at once, not 5 minutes later"
+
+
+def test_looking_whether_a_camera_is_free_never_asks_the_camera():
+    asks = []
+    prep, _devices = make(Camera())
+    prep.leave_alone = lambda d: bool(asks.append(d)) or True
+    prep.flown_by_other, prep.being_asked = lambda d: True, lambda d: False
+    prep.check()
+    assert asks == ["c1"]
+    for _ in range(60):
+        prep._look_if_free()
+        prep.blockFor("c1")
+    assert asks == ["c1"]
+
+
 def test_a_camera_not_prepared_waits_too_but_not_the_one_being_added():
     camera = Camera()
     prep, devices = make(camera)

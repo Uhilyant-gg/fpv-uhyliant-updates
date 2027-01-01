@@ -441,6 +441,7 @@ class CameraBlackBox(QObject):
             return  # asked again at the next tick
         lost["reading"] = True
         gap = round(lost["returned"] - lost["at"], 1)
+        held = self._clock() - lost["returned"]  # waited to hear who flies: the camera has been up that much longer
         w["busy"] = True
 
         def work():
@@ -457,7 +458,7 @@ class CameraBlackBox(QObject):
                         camera_pace.note_uptime(host, found["uptimeS"])
                     except (ValueError, IndexError):
                         pass
-                    restarted = found.get("uptimeS") is not None and found["uptimeS"] < gap + 5
+                    restarted = found.get("uptimeS") is not None and found["uptimeS"] < gap + held + 5
                     found["restarted"] = restarted
                     if restarted:
                         _code, text = shell.run(f"cat {LASTBOOT} 2>/dev/null | head -c {LOG_BYTES}")

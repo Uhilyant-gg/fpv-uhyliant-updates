@@ -269,3 +269,29 @@ def test_the_cameras_wireguard_handshake_is_read():
     answers[ci.READ_ONLY_COMMANDS["wg"]] = "state=up\nhandshake=-1\n"
     assert ci.read_facts(Session(answers), wall=lambda: 1000.0)["wgHandshakeAt"] == -1
     assert "wgHandshakeAt" not in ci.read_facts(Session(full()))
+
+
+def test_a_question_goes_through_the_open_session_and_a_dead_one_is_closed(monkeypatch):
+    """PR 1089: who flies is asked with no login of its own where the station has a session open."""
+    import threading
+
+    opened, closed, gate = [], [], threading.Event()
+
+    class Open:
+        def __enter__(self):
+            opened.append(self)
+            return self
+
+        def __exit__(self, *a):
+            closed.append(self)
+
+    monkeypatch.setattr(ci, "read_facts", lambda session: {})
+    monkeypatch.setattr(ci, "OPEN_WAIT_S", 0.05)
+    pool = ci.InspectorPool(lambda host: [("root", "x")], lambda h, u, p: Open())
+    assert pool.through_open("h", lambda s: "said") is None and opened == [], "none is opened for a question"
+    pool.inspect("h")
+    assert pool.through_open("h", lambda s: "said") == "said" and len(opened) == 1 and closed == []
+    assert pool.through_open("h", lambda s: gate.wait(5)) is None and len(closed) == 1, "a broken link: not for long"
+    gate.set()
+    pool.inspect("h")
+    assert pool.through_open("h", lambda s: 1 / 0) is None and pool.open_sessions == 0

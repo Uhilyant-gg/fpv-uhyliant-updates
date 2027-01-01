@@ -1066,7 +1066,7 @@ class FakeAgent:
         if self.offer and now < self.offer[1]:
             out.append(f"uh_offer {self.offer[0]} {int((self.offer[1] - now) * 1000)}")
         if self.says_who:
-            out.append(f"uh_pause {int(self.home)} {int(self.home)} 0")
+            out += [f"uh_armed {int(self.armed)}", f"uh_pause {int(self.home)} {int(self.home)} 0"]
         return "\n".join(out + [f"uh_changes {self.changes}"]) + "\n"
 
 
@@ -1107,6 +1107,7 @@ class World:
         self.agent = None
         self.cut = {}
         self.session_file = ""
+        self.ours = False  # our firmware with no agent running
         self.notes = {}  # station id -> its fresh note's «armed» (/tmp/uh_station.<id>)
 
     def clock(self):
@@ -1139,11 +1140,12 @@ class CamShell(Shell):
             return (0, text + f"now={world.uptime(world.now)}\n")
         if command == who_flies.COMMAND:
             agent, now = world.agent, world.uptime(world.now)
+            ours = "w_ours=1\n" if agent is not None or world.ours else ""
             if agent is None or not agent.says_who:
-                return (0, f"w_now={now}\n")
+                return (0, f"w_now={now}\n{ours}")
             heard = agent.pilot and world.now - agent.slots[agent.pilot]["heard"] < ca.TAKEOVER_S
             note = f"w_armed={int(agent.armed)}\nw_at={now}\nw_fly=0\nw_pilot={agent.pilot if heard else ''}\n"
-            return (0, f"w_now={now}\n{note}" + ("w_paused=1\n" if agent.home else ""))
+            return (0, f"w_now={now}\n{ours}{note}" + ("w_paused=1\n" if agent.home else ""))
         if command == ca.PARK:
             world.session_file = re.sub(r"(?m)^control=.*$", "control=0", world.session_file)
             return (0, "")

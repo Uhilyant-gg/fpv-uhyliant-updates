@@ -216,12 +216,16 @@ class CameraPreparation(QObject):
         self._presence, self._flying = presence, flying
         self._online = set()  # device ids online at the last look
         # camera_agent.leave_alone: another station flies it, or the group has not said yet who does (after the start).
+        # It may ask the camera (a login): only right before a login. The two after it read memory alone: another station
+        # flies it (or the group has not said yet) / the camera is being asked, for some seconds.
         self.leave_alone = lambda device_id: False
+        self.flown_by_other = lambda device_id: self.leave_alone(device_id)
+        self.being_asked = lambda device_id: False
         self._free_timer = QTimer(self)
         self._free_timer.setInterval(1000)
         self._free_timer.timeout.connect(self._look_if_free)
         self._waiting = set()  # cameras left alone at the last check: checked within a second once they are free
-        self._later = set()  # prepared cameras whose first check waits for that; «▶» does not wait for it
+        self._later = set()  # prepared cameras whose check waits for that: due as soon as they are free
         self._await = {}  # device id -> since when it is online and not checked
         self._answered = {}  # device id -> when a check last got a real answer from it
         self._gone = {}  # device id -> when it was last seen going away
@@ -346,8 +350,8 @@ class CameraPreparation(QObject):
         """{} = checked since it came online, not online, or no waiting for it; else what blockFor says."""
         if not self._is_online(device_id) or (device_id in self._online and device_id not in self._await):
             return {}
-        if wait == PREPARED_WAIT_S and self._left_alone(device_id):
-            return {}  # a prepared camera whose check waits until the group has said who flies
+        if wait == PREPARED_WAIT_S and device_id not in self._driven and self.flown_by_other(device_id):
+            return {}  # a prepared camera whose check waits until nobody else flies it («being asked» is not that)
         if self._armed() is True:
             return {}  # never checked while armed: waiting would lock the pilot out of a flying drone
         since = self._await.get(device_id)  # None: just came back, ``look`` has not run yet
@@ -505,7 +509,7 @@ class CameraPreparation(QObject):
             waited = now - self._await.get(device_id, now)
             if device_id in self._await and waited < PREPARED_WAIT_S and not self._flying(device_id):
                 pass  # it came back: looked at now, «▶» waits for it
-            elif since < RECHECK_S:
+            elif since < RECHECK_S and device_id not in self._later:
                 continue
             elif camera_journal.device_up_for(device_id, since):
                 # Its agent answers and has run since the last check: not reset, reflashed or updated by hand (each
@@ -513,9 +517,9 @@ class CameraPreparation(QObject):
                 continue
             if self._skip_alone(device_id):  # only now: the question may cost the camera a login of its own
                 self._later.add(device_id)
-                if self._await.pop(device_id, None) is not None:
-                    self.changed.emit()  # its check comes after the start's rush: «▶» is free meanwhile
-                continue
+                if self.flown_by_other(device_id) and self._await.pop(device_id, None) is not None:
+                    self.changed.emit()  # its check comes after the other one's flight: «▶» is free meanwhile
+                continue  # only being asked: «▶» goes on waiting for the check, PREPARED_WAIT_S at most
             self._busy = device_id
             self._checked[device_id] = now
             self._later.discard(device_id)
@@ -570,8 +574,9 @@ class CameraPreparation(QObject):
         return True
 
     def _look_if_free(self):
-        """Only memory is read while they wait."""
-        free = {d for d in self._waiting if not self._left_alone(d)}
+        """Only memory is read while they wait: ``check`` asks the camera again, when it has to log in."""
+        held = lambda d: d not in self._driven and (self.flown_by_other(d) or self.being_asked(d))  # noqa: E731
+        free = {d for d in self._waiting if not held(d)}
         self._waiting -= free
         if not self._waiting:
             self._free_timer.stop()

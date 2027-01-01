@@ -643,6 +643,25 @@ def test_who_flies_is_asked_only_when_the_station_has_something_to_log_in_for(se
     assert (len(rt.calls), len(looks)) == done and len(asked) == 2, "nothing is due: nobody is asked"
 
 
+def test_an_address_that_waits_is_looked_at_without_asking_the_camera(setup_runtime):
+    """Review of PR 1089: looked at every 0.5 s, it renewed the question for the whole flight of another station."""
+    rt = setup_runtime
+    asked, known = [], ["flown"]
+    rt.leave_alone = lambda device_id: bool(asked.append(device_id)) or known[0] != "free"
+    rt.flown_by_other = lambda device_id: known[0] == "flown"
+    rt.being_asked = lambda device_id: known[0] == "asked"
+    rt.refresh()
+    before = len(asked)
+    assert before and rt.calls == [] and rt._left_alone == {"c1"}
+    for known[0] in ("flown", "asked"):
+        for _ in range(50):
+            rt._look_again()
+    assert len(asked) == before
+    known[0] = "free"
+    rt._look_again()
+    assert len(asked) == before + 1 and len(rt.calls) == 1
+
+
 def test_a_viewer_who_opens_a_flown_camera_does_not_log_in_for_its_video(setup_runtime):
     rt = setup_runtime
     flown = [True]

@@ -191,6 +191,9 @@ class ConnectionsRuntime(QObject):
         # camera_agent.leave_alone: on the home screen no login to a camera another station flies, nor right after the
         # start, until the group has said who flies.
         self.leave_alone = lambda device_id: False
+        # The same from memory alone, for what is looked at many times a second: flown, or the camera is being asked.
+        self.flown_by_other = lambda device_id: self.leave_alone(device_id)
+        self.being_asked = lambda device_id: False
         self.listed_elsewhere = lambda device_id: False  # … open here or not: the group says another station flies it
         self._left_alone: set[str] = set()  # cameras whose video's address waits for that
         self._opened = ""  # the camera open in the flight screen at the last look
@@ -1782,8 +1785,10 @@ class ConnectionsRuntime(QObject):
         return str(getattr(self._devices, "activeId", "") or "")
 
     def _look_again(self):
-        """A camera left alone until now, or refused on the home screen and just opened: its video's address at once."""
-        for device_id in [d for d in self._left_alone if not (self.leave_alone(d) or self.listed_elsewhere(d))]:
+        """A camera left alone until now, or refused on the home screen and just opened: its video's address at once.
+        Looked at twice a second, so it never asks the camera itself: ``_auto_setup`` does, when it has to log in."""
+        held = lambda d: self.flown_by_other(d) or self.being_asked(d) or self.listed_elsewhere(d)  # noqa: E731
+        for device_id in [d for d in self._left_alone if not held(d)]:
             self._left_alone.discard(device_id)
             self._auto_setup(device_id)
         opened, before = self._active_id(), self._opened

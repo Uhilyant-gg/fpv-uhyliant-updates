@@ -675,6 +675,32 @@ def test_a_camera_switched_on_while_the_station_is_open_is_not_told_as_a_closed_
     assert report["unwatched"] is True and report["problem"] is False, "still nothing to worry about"
 
 
+@pytest.mark.parametrize("wait", (0, 12))
+def test_a_restart_is_a_restart_however_long_who_flies_was_asked(tmp_path, monkeypatch, wait):
+    """Review of PR 1089: the camera had been up 12 s longer by then, and its restart was told as a broken link."""
+    session = FakeSession(lastboot="format=1\nreason=watchdog\n---\n")
+    box, _reports, clock = make_box(tmp_path, session, [False])
+    box._knock = lambda host: False
+    monkeypatch.setattr(camera_pace, "clock", clock)
+    camera_pace.reset()
+    told = []
+    box.cameraEvent.connect(lambda kind, data: told.append((kind, data.get("restarted"))))
+    agent_answers(clock)
+    box.tick()
+    boot = clock.t + 4
+    for _ in range(25):
+        clock.t += 1
+        box.tick()
+    back = clock.t
+    box.leave_alone = lambda host: clock.t - back <= wait
+    for _ in range(18):
+        clock.t += 1
+        session.uptime = f"{clock.t - boot} 1"
+        cj.heard(HOST, agent=True, state={}, clock=clock)
+        box.tick()
+    assert ("back", True) in told and ("back", False) not in told
+
+
 @pytest.mark.parametrize("word, logins", [("flown", 0), ("soon free", 1), ("free", 1)])
 def test_why_a_camera_restarted_is_not_read_while_another_station_flies_it(tmp_path, monkeypatch, word, logins):
     """Review of PR 1089: a new boot time made this station log in to a camera another one was flying."""

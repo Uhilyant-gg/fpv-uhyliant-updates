@@ -18,13 +18,13 @@ from dataclasses import dataclass
 from camera_outgoing import PILOT_FRESH_S, PILOT_NOTE
 
 WAIT_S = 12  # the longest wait for the word, from when the camera became reachable
-FLOWN_S = (
-    150  # «another station flies» holds this long; less than the 180 s after which a camera without notes restarts
-)
-FREE_S = 30  # «nobody flies» holds this long: somebody may take off meanwhile
-MUTE_S = 600  # a camera that has nothing to say (another firmware, an older agent, no way in) is not asked again sooner
+# «Another station flies» holds this long, and longer each time a login hears it again at once: a flight takes minutes.
+FLOWN_S = (150, 300, 600)
+FREE_S = 35  # «nobody flies»: somebody may take off meanwhile. Over the 30 s round of the flight controller's search
+MUTE_S = 600  # a camera that never has a word (another firmware, no way in) is not asked again sooner
+SILENT_S = 45  # ... with our firmware: its agent does not run now, or is an old one the next pilot will replace
 BACK_S = 90  # a camera that restarted in flight names nobody until its pilot's station has put its agent back
-FLIGHT_S = 600  # ... when it was flown this recently
+FLIGHT_S = 1200  # ... when it was flown this recently
 RETRY_S = 3  # a login that failed is tried again within the wait
 LATER_S = 30  # ... and after it, when nobody waits for it any more
 TEXT_S = 10  # the session file read in the same login is as good as read now for this long
@@ -32,21 +32,38 @@ SETTLED_S = 60  # the agent of a camera up this long has written its note, if it
 
 PAUSED = "/tmp/uhvideo.paused"  # the main video is paused: every station sits on its home screen (or a weak link)
 COMMAND = (
-    f"echo w_now=$(cut -d. -f1 /proc/uptime); sed -e 's/^/w_/' {PILOT_NOTE} 2>/dev/null; "
+    "echo w_now=$(cut -d. -f1 /proc/uptime); [ -x /usr/bin/uhagent ] && echo w_ours=1; "
+    f"sed -e 's/^/w_/' {PILOT_NOTE} 2>/dev/null; "
     f"[ -e {PAUSED} ] && echo w_paused=1; true"
 )
 
 
-def judge(text, me: str):
-    """COMMAND's answer → (does another station fly it; None = the camera cannot say, its uptime or None).
+def flies(armed, heard, screen_open, steered=False) -> bool:
+    """The one rule, for the note and for the answers of an agent this station reads: an armed drone is flown, even when
+    its pilot's station has fallen silent; else a station that is heard flies while it steers or has its flight screen open
+    (only its home screen pauses the video)."""
+    return armed is True or bool(heard and (steered or screen_open))
 
-    An agent's note names its pilot while that station is heard. It flies when the drone is armed or steered; with the
-    drone on the ground (or not known) while its flight screen is open, which is when the video is not paused."""
+
+def _said(text) -> dict:
     said = {}
     for line in str(text or "").splitlines():
         name, sep, value = line.strip().partition("=")
         if sep:
             said.setdefault(name, value.strip())
+    return said
+
+
+def may_say_soon(text) -> bool:
+    """COMMAND's answer has no word about who flies, but the next one may: our firmware, or an answer cut off."""
+    said = _said(text)
+    return "w_now" not in said or "w_ours" in said or "w_at" in said
+
+
+def judge(text, me: str):
+    """COMMAND's answer → (does another station fly it; None = the camera cannot say, its uptime or None). An agent's note
+    names its pilot while that station is heard."""
+    said = _said(text)
     try:
         up = int(said["w_now"])
     except (KeyError, ValueError):
@@ -60,9 +77,7 @@ def judge(text, me: str):
     pilot = said["w_pilot"]
     if not -1 <= age <= PILOT_FRESH_S or (me and pilot == me):
         return False, up
-    if said.get("w_armed") == "1":
-        return True, up  # in the air, even when its pilot's station has just fallen silent
-    return bool(pilot) and (said.get("w_fly") == "1" or "w_paused" not in said), up
+    return flies(said.get("w_armed") == "1", pilot, "w_paused" not in said, said.get("w_fly") == "1"), up
 
 
 @dataclass
@@ -74,6 +89,7 @@ class _Camera:
     asking: bool = False
     next_ask: float = 0.0
     flown_at: float | None = None  # when it was last known to be flown
+    times: int = 0  # logins in a row that heard «flown»
     text: str = ""  # the camera's session file, read in the same login
     text_at: float = 0.0
 
@@ -117,12 +133,21 @@ class WhoFlies:
             c = self._cameras.get(device)
             return bool(c and c.flown and time.monotonic() < c.until)
 
-    def heard(self, device, flown, up=None, text="", at=None):
-        """The answer (``judge``); ``at``: when it was true, for one that came without a login."""
+    def asking(self, device) -> bool:
+        """The question is out and its answer is waited for; asks nothing."""
+        now = time.monotonic()
+        with self._lock:
+            c = self._cameras.get(device)
+            return bool(c and now >= c.until and c.since is not None and now - c.since < WAIT_S)
+
+    def heard(self, device, flown, up=None, text="", at=None, soon=False):
+        """The answer (``judge``); ``at``: when it was true, for one that came without a login; ``soon``: a camera that
+        cannot say now may say so soon (``may_say_soon``)."""
         now = time.monotonic()
         with self._lock:
             c = self._cameras.setdefault(device, _Camera())
-            if at is None:
+            asked = at is None
+            if asked:
                 c.asking = False
             at = now if at is None else at
             restarted = (
@@ -136,10 +161,14 @@ class WhoFlies:
             if restarted:
                 c.flown, c.until = True, now + BACK_S - up
             elif flown:
-                c.flown, c.until, c.flown_at = True, at + FLOWN_S, at
+                again = c.flown and now - c.until < FLOWN_S[0]
+                c.times = (c.times if again else 0) + asked
+                hold = FLOWN_S[min(max(c.times, 1), len(FLOWN_S)) - 1]
+                c.flown, c.until, c.flown_at = True, at + hold, at
                 c.text, c.text_at = text, at
             else:
-                c.flown, c.until, c.flown_at = False, at + (MUTE_S if flown is None else FREE_S), None
+                hold = FREE_S if flown is not None else SILENT_S if soon else MUTE_S
+                c.flown, c.until, c.flown_at, c.times = False, at + hold, None, 0
             c.since = None
 
     def missed(self, device):
