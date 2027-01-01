@@ -19,7 +19,7 @@ Out of `video.md` verbatim (2026-12-25). Record in parts (nothing writes parts s
   A flight with `link.jsonl.gz` (the link recording of a test day, `UH_LINK_RECORD=1`) is never deleted and that file is not counted: by hand only.
   Third review 2027-01-01: two stations trimming one folder look anew before every deletion; a junction or a symbolic link is neither
   counted, pruned nor deleted; only exact names are the station's own; this process's flights stay an hour by `time.monotonic()`;
-  a trimming that hangs is not joined by a second one; what is left of a deletion (`~removing …`) is counted and tried again.
+  a trimming that hangs is not joined by a second one; what is left of a deletion (`~removing …`) is not counted, only tried again. «Видалити» renames first too: all of the flight or nothing. A read-only file keeps its flight from the trimming, not from «Видалити».
 - THE SPARE RECORDER RUNS IN A PROCESS OF ITS OWN, QT'S RECORDER IS GONE (2026-12-25, for 2.1.54; NOT flown, NOT on the drone).
   Up to 2.1.53 a record whose encoder failed went on in Qt's recorder inside the station, and that one can crash its process
   (CI job 159766229047, exit −11; «The crash» below): the end of the controls. Now (`dvr_spare.py` in the station, `recorder_helper.py` in the helper):

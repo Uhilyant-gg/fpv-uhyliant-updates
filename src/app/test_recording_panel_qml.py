@@ -120,6 +120,24 @@ for note, button in (("запис збирається…", "Відкрити п
     if note:
         rec("recordingPlay").clicked.emit()
         assert opened[-1] == str(parts_dir)
+# The names of the flights come after the recordings: the list keeps its place (second check of PR 1074).
+records.setProperty("width", 900)
+records.setProperty("height", 500)
+library.rows = [dict(row, key=str(i), note="", day=f"{30 - i // 4} грудня", path=f"v{i}") for i in range(60)]
+library.changed.emit()
+app.processEvents()
+shown = rec("recordingList")
+shown.setProperty("contentY", 1500.0)
+app.processEvents()
+for step in range(3):
+    library.rows = [dict(one, flight=f"f{step}") for one in library.rows]
+    library.changed.emit()
+    app.processEvents()
+    assert abs(shown.property("contentY") - 1500) < 1, shown.property("contentY")
+library.rows = library.rows[:2]
+library.changed.emit()
+app.processEvents()
+assert shown.property("contentY") <= max(0, shown.property("contentHeight") - shown.property("height")), "a shorter list"
 print("ok")
 """
 

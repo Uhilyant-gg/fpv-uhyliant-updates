@@ -303,6 +303,7 @@ class VideoLibrary(QObject):
         this = self._reload = object()
         names = {"": folder, **{key: str(Path(paths[0]).parent) for key, paths in moved.items()}}
         answers = {}  # by folder; "" is the chosen one
+        anew = []  # the flights read now
 
         def chosen():
             rows, used = look(folder, states)
@@ -321,6 +322,7 @@ class VideoLibrary(QObject):
             if key == "flights":
                 if isinstance(answer, list):
                     self._spans = {folder_key(box): answer}
+                    anew.append(True)
             else:
                 answers[key] = answer
             if len(answers) == len(names):  # the recordings do not wait for the flights: those are added when they come
@@ -329,7 +331,8 @@ class VideoLibrary(QObject):
         def compose():
             known = [answer for answer in answers.values() if isinstance(answer, tuple)]
             silent = [name for key, name in names.items() if answers[key] is NO_ANSWER]
-            spans = self._spans.get(folder_key(box), [])
+            # One remembered without its summary has ended since, nobody knows yet when: it would take the next one's videos.
+            spans = [span for span in self._spans.get(folder_key(box), []) if anew or span["breaks"] != -1]
             rows = [row for answer in known for row in answer[0]]
             used = sum(answer[1] for answer in known)
             own = answers[""] if isinstance(answers[""], tuple) else (None, 0, None, None)

@@ -1081,6 +1081,33 @@ def test_the_recordings_do_not_wait_for_the_list_of_flights(make, tmp_path, disk
         read.set()
 
 
+def test_a_flight_read_while_it_ran_names_no_recording_of_the_next_one(make, tmp_path, disks, monkeypatch):
+    """Second check of PR 1074: without its summary it ends «3 hours later», over the flights after it."""
+    import video_library
+
+    runtime, _ = on_three_disks(make, tmp_path, disks)
+    (tmp_path / "usb").mkdir(exist_ok=True)
+    (tmp_path / "usb" / "FPV_K_2026-12-16_10-46-00.mp4").write_bytes(b"v")
+    library = videos_window(runtime, tmp_path, monkeypatch)
+    monkeypatch.setattr(video_library, "FOLDER_S", 20.0)
+    read, wide = threading.Event(), {"start": datetime(2000, 1, 1), "end": datetime(2100, 1, 1), "camera": "К"}
+    read.set()
+    spans = [{"path": "ran", "breaks": -1, **wide}]
+    monkeypatch.setattr(video_library, "flight_spans", lambda box: read.wait(20) and list(spans))
+    library.reload()
+    assert disks.until(lambda: library.items and library.items[0]["flight"] == "ran"), "read anew: it is used"
+    spans[:] = [{"path": "the next", "breaks": 0, **wide}]
+    read.clear()
+    seen = []
+    library.changed.connect(lambda: seen.append(library.items[0]["flight"]))
+    try:
+        library.reload()
+        assert disks.until(lambda: seen) and seen == [""]
+    finally:
+        read.set()
+    assert disks.until(lambda: library.items[0]["flight"] == "the next")
+
+
 @pytest.mark.parametrize("when", ("before REC", "in flight"))
 @pytest.mark.parametrize("second", ("well", "hangs"))
 @pytest.mark.parametrize("chosen", ("well", "hangs", "gone", "full"))

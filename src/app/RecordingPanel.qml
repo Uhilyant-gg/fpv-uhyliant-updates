@@ -94,7 +94,9 @@ Item {
    Layout.fillHeight: true
    clip: true
    spacing: 6
-   model: root.items
+   // A new list (the flights' names come after the recordings) keeps the place of the old one.
+   readonly property var rows: root.items
+   onRowsChanged: { const y = contentY; model = rows; if (y > 0) { forceLayout(); contentY = y; returnToBounds() } }
    ScrollBar.vertical: ScrollBar { policy: list.contentHeight > list.height ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded }
    section.property: "day"
    section.delegate: PlainText {

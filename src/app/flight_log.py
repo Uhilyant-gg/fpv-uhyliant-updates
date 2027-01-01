@@ -20,7 +20,6 @@ import json
 import math
 import os
 import re
-import shutil
 import threading
 import time
 from datetime import datetime, timedelta
@@ -482,11 +481,12 @@ def _show_in_explorer(path: Path) -> bool:
 
 
 def _delete_flight(folder: Path, given_up) -> bool:
-    """In a thread, on the pilot's press. A folder that is a link to another place is not the station's to delete."""
-    if flight_recorder.is_link(folder) or not (folder / HEADER).exists() or given_up.is_set():
-        return False
-    shutil.rmtree(folder, ignore_errors=True)
-    return not folder.exists()
+    """In a thread, on the pilot's press: True when it is gone, whoever deleted it. All of it or nothing (another station
+    may be flying it). A folder that is a link to another place is not the station's to delete."""
+    if not given_up.is_set() and not flight_recorder.is_link(folder) and (folder / HEADER).exists():
+        if flight_keep._remove(folder):
+            return True
+    return not os.path.lexists(folder) and folder.parent.is_dir()
 
 
 class BlackBoxRuntime(QObject):
@@ -556,7 +556,8 @@ class BlackBoxRuntime(QObject):
         self._lists: dict = {}  # folder -> (turn, today) asked for while it is being read, None = nothing more
         self._lists_lock = threading.Lock()
         self._asks = FolderAsks(timer=QTimer(self)) if run_async else FolderAsks(lambda job: job())
-        self._deleted: set[str] = set()  # deleted or being deleted: not in the list whatever was read
+        # Not in the list whatever was read. Being deleted: None; deleted: its turn, until a later reading is without it.
+        self._deleted: dict[str, int | None] = {}
         self._ended: Path | None = None  # the flight that ended last
         self._chart_late: Path | None = None  # its recorder still writes; the thread draws its chart then
         self._chart_wanted: Path | None = None  # «Графік» was pressed meanwhile
@@ -589,6 +590,8 @@ class BlackBoxRuntime(QObject):
             return
         self._shown_reading = turn
         self._flights = list(flights)
+        there = {folder_key(flight["path"]) for flight in flights}
+        self._deleted = {key: at for key, at in self._deleted.items() if at is None or at > turn or key in there}
         self.changed.emit()
 
     def _read_flights_later(self):
@@ -764,8 +767,7 @@ class BlackBoxRuntime(QObject):
 
     @Slot()
     def refresh(self):
-        self._flights = list_flights(Path(self.folder), self._now().date())
-        self.changed.emit()
+        self._flights_read((next(self._reading), list_flights(Path(self.folder), self._now().date())))
 
     def _own(self, path) -> Path | None:
         """A flight folder of this black box, never anything else."""
@@ -820,19 +822,21 @@ class BlackBoxRuntime(QObject):
 
         def done(gone):
             if gone is True:
-                self._deleted.add(folder_key(folder))  # also when the answer came after all
+                self._deleted[folder_key(folder)] = next(self._reading)  # also when the answer came after all
+                self._error = ""
             else:
-                self._deleted.discard(folder_key(folder))
-            if gone is NO_ANSWER:
-                given_up.set()  # the pilot is told that it stays: it is not begun later
-            if gone is True or not given_up.is_set():
-                self._error = "" if gone is True else NOT_DELETED
-            else:
-                self._error = NOT_DELETED_SILENT
+                self._deleted.pop(folder_key(folder), None)
+                if gone is NO_ANSWER:
+                    given_up.set()  # the pilot is told that it stays: it is not begun later
+                    self._error = NOT_DELETED_SILENT
+                elif not given_up.is_set():
+                    self._error = NOT_DELETED
+                elif self._error == NOT_DELETED_SILENT:
+                    self._error = ""  # the disk answers again
             self.changed.emit()
             self._read_flights_later()
 
-        self._deleted.add(folder_key(folder))
+        self._deleted[folder_key(folder)] = None
         self.changed.emit()
         self._asks.ask(self.folder, lambda: _delete_flight(folder, given_up), done, slow=True, late=done)
         return True
@@ -906,7 +910,7 @@ class BlackBoxRuntime(QObject):
         camera = safe_name(header.get("camera", ""))
         folder = Path(self.folder) / (f"{name} {camera}" if camera else name)
         self._running = folder
-        self._deleted.discard(folder_key(folder))
+        self._deleted.pop(folder_key(folder), None)
         self._chart_wanted = None  # a browser that opens by itself would cover the flight
         spare = self.spare_root / folder.name if self.spare_root else None
         self._error, self._notice, self._notice_until = "", "", None

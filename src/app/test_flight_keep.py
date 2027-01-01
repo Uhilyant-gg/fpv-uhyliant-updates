@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 import subprocess
 import sys
 import time
@@ -570,9 +571,7 @@ def events_until(ready):
 def test_deleting_a_flight_asks_no_disk_on_the_screens_thread(tmp_path, monkeypatch):
     import threading
 
-    import flight_log
-
-    root, disk, real = tmp_path / "box", threading.Event(), flight_log.shutil.rmtree
+    root, disk, real = tmp_path / "box", threading.Event(), fk.shutil.rmtree
     for day in range(1, 5):
         flight(root, day)
     rt, _, _ = make(tmp_path, [{}])
@@ -585,7 +584,7 @@ def test_deleting_a_flight_asks_no_disk_on_the_screens_thread(tmp_path, monkeypa
         return resolve(path, *args, **kwargs)
 
     monkeypatch.setattr(type(root), "resolve", resolved)
-    monkeypatch.setattr(flight_log.shutil, "rmtree", lambda *a, **k: disk.wait(30) and real(*a, **k))
+    monkeypatch.setattr(fk.shutil, "rmtree", lambda *a, **k: disk.wait(30) and real(*a, **k))
     gone = root / "2026-01-02_10-00-00 Квадрик"
     try:
         taken, took = delete(rt, gone)
@@ -598,13 +597,11 @@ def test_deleting_a_flight_asks_no_disk_on_the_screens_thread(tmp_path, monkeypa
 
 
 def test_a_flight_that_could_not_be_deleted_is_in_the_list_again(tmp_path, monkeypatch):
-    import flight_log
-
     root = tmp_path / "box"
     folder = flight(root, 1)
     rt, _, _ = make(tmp_path, [{}])
     rt.refresh()
-    monkeypatch.setattr(flight_log.shutil, "rmtree", lambda *a, **k: None)
+    monkeypatch.setattr(fk, "_remove", lambda folder: False)
     assert rt.deleteFlight(str(folder))
     assert events_until(lambda: rt.error) and "не видалено" in rt.error and len(rt.flights) == 1
 
@@ -627,6 +624,103 @@ def test_a_deletion_the_disk_did_not_answer_is_not_carried_out_later(tmp_path, m
         disk.set()
     assert events_until(lambda: not rt._asks._lanes[(folder_asks.folder_key(rt.folder), True)].running)
     assert folder.exists()
+
+
+def idle(rt):
+    """Nothing is being deleted or read any more."""
+    return events_until(lambda: not any(lane.running for lane in rt._asks._lanes.values()) and not rt._lists)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere an open file does not hold its folder")
+def test_deleting_a_flight_with_an_open_file_takes_nothing_of_it(tmp_path):
+    """Second check of PR 1074: all but the open file was gone, and the station said «не видалено»."""
+    folder = flight(tmp_path / "box", 1)
+    rt, _, _ = make(tmp_path, [{}])
+    rt.refresh()
+    before = entries(folder)
+    with open(folder / "seconds.jsonl", "rb"):
+        assert rt.deleteFlight(str(folder)) and idle(rt)
+    assert "не видалено" in rt.error and entries(folder) == before
+    assert [flight["path"] for flight in rt.flights] == [str(folder)]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere an open file does not hold its folder")
+def test_a_flight_another_station_flies_is_not_destroyed_by_the_button(tmp_path):
+    here, _, _ = make(tmp_path, [{}])
+    other, clock, _ = make(tmp_path, [{"fps": 30, "armed": True}])
+    other.setActive(True)
+    folder = other._running
+    clock.t += 1
+    other.tick()
+    assert wait_for(lambda: (folder / "seconds.jsonl").exists() and (folder / fk.HEADER).exists())
+    here.refresh()
+    before = {path.name for path in folder.iterdir()}
+    assert here.deleteFlight(str(folder)) and idle(here)
+    assert "не видалено" in here.error and before <= {path.name for path in folder.iterdir()}
+    assert [flight["path"] for flight in here.flights] == [str(folder)]
+    other.setActive(False)
+
+
+def test_the_button_deletes_a_flight_with_a_read_only_file_whole(tmp_path):
+    folder = flight(tmp_path / "box", 1)
+    rt, _, _ = make(tmp_path, [{}])
+    rt.refresh()
+    (folder / "seconds.jsonl").chmod(stat.S_IREAD)
+    assert rt.deleteFlight(str(folder)) and idle(rt)
+    try:
+        assert rt.error == "" and rt.flights == [] and list((tmp_path / "box").iterdir()) == []
+    finally:
+        for left in (tmp_path / "box").rglob("seconds.jsonl"):
+            left.chmod(stat.S_IWRITE | stat.S_IREAD)
+
+
+def test_a_flight_that_is_gone_already_is_deleted_without_an_error(tmp_path):
+    first, second = flight(tmp_path / "box", 1), flight(tmp_path / "box", 2)
+    rt, _, _ = make(tmp_path, [{}])
+    rt.refresh()
+    assert rt.deleteFlight(str(first)) and rt.deleteFlight(str(first)) and idle(rt)
+    assert rt.error == "" and len(rt.flights) == 1, "pressed twice"
+    fk.shutil.rmtree(second)
+    assert rt.deleteFlight(str(second)) and idle(rt)
+    assert rt.error == "" and rt.flights == [], "the other station deleted it"
+
+
+def test_a_flight_on_a_disk_that_is_gone_is_not_called_deleted(tmp_path):
+    folder = flight(tmp_path / "box", 1)
+    rt, _, _ = make(tmp_path, [{}])
+    rt.refresh()
+    (tmp_path / "box").rename(tmp_path / "pulled out")
+    assert rt.deleteFlight(str(folder)) and idle(rt)
+    assert "не видалено" in rt.error
+
+
+def test_the_words_of_a_silent_disk_go_when_it_answers_again(tmp_path, monkeypatch):
+    import threading
+
+    import folder_asks
+
+    disk = threading.Event()
+    folder = flight(tmp_path / "box", 1)
+    rt, _, _ = make(tmp_path, [{}])
+    rt.refresh()
+    monkeypatch.setattr(folder_asks, "ASK_S", 0.2)
+    rt._asks.ask(rt.folder, lambda: disk.wait(30), lambda _: None, slow=True)
+    try:
+        assert rt.deleteFlight(str(folder)) and events_until(lambda: "не відповідає" in rt.error)
+    finally:
+        monkeypatch.setattr(folder_asks, "ASK_S", 10)
+        disk.set()
+    assert idle(rt) and rt.error == "" and folder.exists() and len(rt.flights) == 1
+
+
+def test_a_deleted_flight_put_back_by_hand_is_in_the_list(tmp_path):
+    folder = flight(tmp_path / "box", 1)
+    rt, _, _ = make(tmp_path, [{}])
+    rt.refresh()
+    assert rt.deleteFlight(str(folder)) and idle(rt) and rt.flights == []
+    flight(tmp_path / "box", 1)
+    rt.refresh()
+    assert len(rt.flights) == 1
 
 
 @LINKS
@@ -666,19 +760,42 @@ def test_a_record_that_ends_in_silence_of_a_lost_link_does_not_say_the_motors_st
     assert fk.was_armed(folder) is False, "it came back and said «off»"
 
 
-def test_what_is_left_of_a_deletion_counts_and_is_tried_again(tmp_path, monkeypatch):
-    left = flight(tmp_path, 9, size=1000)
-    (left / "film.mp4").write_bytes(bytes(1000))
+def test_what_is_left_of_a_deletion_is_tried_again_and_costs_no_flight(tmp_path, monkeypatch):
+    left = flight(tmp_path, 9, size=5000)
     left = left.rename(tmp_path / (fk.GOING + left.name))
     for day in (1, 2, 3):
         flight(tmp_path, day, armed=True)
     real = fk.shutil.rmtree
     monkeypatch.setattr(fk.shutil, "rmtree", lambda path, **k: None if path == left else real(path, **k))
     fk.tidy(tmp_path, cap=4200)
-    assert days(tmp_path) == [2, 3] and left.exists(), "2000 of the leftover and two flights"
+    assert days(tmp_path) == [1, 2, 3] and left.exists(), "nobody can free that space: no flight pays for it"
     monkeypatch.setattr(fk.shutil, "rmtree", real)
     fk.tidy(tmp_path, cap=4200)
-    assert days(tmp_path) == [2, 3] and not left.exists()
+    assert days(tmp_path) == [1, 2, 3] and not left.exists()
+
+
+@pytest.mark.parametrize("where", ("seconds.jsonl", "a camera's log"))
+def test_trimming_keeps_a_flight_with_a_read_only_file_whole(tmp_path, where):
+    """Second check of PR 1074: it ended as «~removing …» with one file in it, for ever."""
+    kept = flight(tmp_path, 1)
+    file = kept / where
+    if where != "seconds.jsonl":
+        file = kept / fr.CAMERA_LOGS / sorted(fk.camera_logs.NAMES)[0]
+        file.parent.mkdir()
+        file.write_bytes(b"log")
+        os.utime(file, (OLD, OLD))
+        os.utime(file.parent, (OLD, OLD))
+    for day in (2, 3):
+        flight(tmp_path, day)
+    before = entries(kept)
+    file.chmod(stat.S_IREAD)
+    try:
+        fk.tidy(tmp_path, cap=1100)
+        assert days(tmp_path)[0] == 1 and entries(kept) == before
+        assert not list(tmp_path.glob("~*"))
+    finally:
+        for left in tmp_path.rglob(file.name):
+            left.chmod(stat.S_IWRITE | stat.S_IREAD)
 
 
 @pytest.mark.parametrize("bad", ("nested", "bytes", "folder", "numbers"))

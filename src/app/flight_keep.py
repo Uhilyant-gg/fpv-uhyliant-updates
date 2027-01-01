@@ -13,8 +13,10 @@ Two stations may trim one folder at once: what is there is looked at anew before
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import stat
 import threading
 import time
 from pathlib import Path
@@ -137,9 +139,19 @@ def _lately(folder: Path) -> bool:
         return True
 
 
+def _read_only(path: Path) -> bool:
+    return path.is_file() and not path.stat().st_mode & stat.S_IWRITE
+
+
 def _stays(folder: Path) -> bool:
+    """A file made read-only is somebody's wish to keep it: the whole flight stays."""
     try:
-        return flight_recorder.is_link(folder) or _lately(folder) or not all(_own(path) for path in folder.iterdir())
+        return (
+            flight_recorder.is_link(folder)
+            or _lately(folder)
+            or not all(_own(path) for path in folder.iterdir())
+            or any(_read_only(path) for path in (*folder.iterdir(), *(folder / flight_recorder.CAMERA_LOGS).glob("*")))
+        )
     except OSError:
         return True
 
@@ -151,19 +163,26 @@ def _remove(folder: Path) -> bool:
         folder.rename(going)
     except OSError:
         return False
-    shutil.rmtree(going, ignore_errors=True)
+    shutil.rmtree(going, onerror=_read_only_too)
     return True
 
 
-def _left(root: Path) -> int:
-    """Deletions that did not end (the station was closed, a file was open) are tried again: the size of what is left."""
-    size = 0
+def _read_only_too(remove, path, _error):
+    """Windows deletes no read-only file; what does not go even so is tried again after the next flight."""
+    try:
+        if remove in (os.unlink, os.rmdir) and not flight_recorder.is_link(Path(path)):
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+            remove(path)
+    except OSError:
+        pass
+
+
+def _end_deletions(root: Path):
+    """Those that did not end (the station was closed, a file was open) are tried again."""
     for folder in root.iterdir():
         if folder.name.startswith(GOING) and NAME.match(folder.name[len(GOING) :]):
             if not flight_recorder.is_link(folder):
-                shutil.rmtree(folder, ignore_errors=True)
-                size += flight_recorder._size(folder)
-    return size
+                shutil.rmtree(folder, onerror=_read_only_too)
 
 
 def _here(root: Path, order):
@@ -189,18 +208,18 @@ def tidy(
 
 
 def _tidy(root, newest, running, cap, went):
-    left = _left(root)
+    _end_deletions(root)
     seen = order = _in_order(root, newest)
     # Not ended yet: its place in the order and its ARM are told after its end.
     open_yet = {f for f, _ in order if not (f / "summary.json").exists() and _lately(f)}
     sizes = {folder: size(folder) for folder, _ in order}
-    if left + sum(sizes.values()) > cap:
+    if sum(sizes.values()) > cap:
         order = [(folder, was_armed(folder) if armed is None else armed) for folder, armed in order]
         passed = set()
         for folder, _ in sorted(order, key=lambda entry: entry[1] is not False):  # keeps the order inside both kinds
             order = _here(root, order)  # another station may trim too: what it took is not taken twice
             there = {f for f, _ in order}
-            if left + sum(sizes[f] for f in there - passed) <= cap:
+            if sum(sizes[f] for f in there - passed) <= cap:
                 break
             if folder in there and folder != newest and folder != running() and not _stays(folder):
                 _remove(folder)
