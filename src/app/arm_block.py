@@ -645,9 +645,9 @@ def _listed(channels, mine, seen, items) -> str:
 
 def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle, whole, kept, arm_named, more) -> str:
     """handover_why with the motors on or not known. «Прийняти»: a switch the drone is seen to hold in another place, or
-    anything not known = no (the pilot flies on); the place named is always the drone's, whatever the switch does. «Забрати»
-    asks (Ask): a drone nobody may take is the worst. It refuses only for what may be ARM, and only while this radio's
-    switch can be set as the drone holds it."""
+    anything not known = no (the pilot flies on); the place named is always the drone's, whatever the switch does. «Забрати»:
+    no while this radio's switch can be set as the drone holds it, whatever the function is called: no list of dangerous
+    ones, the next one would be missing there. Else it asks (Ask), a fall first: a drone nobody may take is the worst."""
     seen = stands(flying, last if kept else None, len(mine))
     items = {int(s.get("channel", -1)): s for s in switches or [] if isinstance(s, dict)}
     main = {ch: r for ch, r in arm_switches(main_entries(switches)) if ch < len(mine)}
@@ -671,13 +671,15 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
     apart = [ch for ch in watch if ch in other and ch not in unsure and seen[ch]]
 
     def can_be_set(ch):
-        """An end of the switch keeps ARM as the drone has it, and this radio's does not stand there yet."""
-        if ch not in main and NO_SWITCH_US[0] <= mine[ch] <= NO_SWITCH_US[1]:
-            return False  # no such switch on this radio
-        like = (lambda us: _in(us, main[ch])) if ch in main else _six
-        return any(like(end) == like(seen[ch]) and _six(end) != _six(mine[ch]) for end in SWITCH_ENDS_US)
+        """An end of the switch is the drone's place (for ARM: keeps it on or off), and ours does not stand there yet."""
+        ends = [end for end in SWITCH_ENDS_US if _six(end) != _six(mine[ch])]
+        if ch in main:
+            return any(_in(end, main[ch]) == _in(seen[ch], main[ch]) for end in ends)
+        return any(_same_place(end, seen[ch], items.get(ch), kept) for end in ends)
 
-    refused = [ch for ch in apart if not take or (ch in maybe and can_be_set(ch))]
+    # About 1500: this radio plainly has no such switch, or it stands in the middle. Not for ARM: that stops the motors.
+    absent = [ch for ch in apart if ch not in main and NO_SWITCH_US[0] <= mine[ch] <= NO_SWITCH_US[1]]
+    refused = [ch for ch in apart if not take or (ch not in absent and can_be_set(ch))]
     if refused:
         names = [(ch, str((items.get(ch) or {}).get("name") or "AUX")) for ch in refused]
         return f"Поставте тумблери так, як їх тримає дрон: {_switches_apart(mine, seen, names, items)}."
@@ -711,7 +713,13 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
     if unknown:
         say.append(f"Станція не знає всього про тумблери: {_listed(unknown, mine, seen, items)}.")
     asked = unknown | set(apart)
-    if asked & maybe:
+    plain = {ch for ch, item in items.items() if item.get("six") and item["kind"] == "mode" and not item.get("ground")}
+    only_mode = asked and asked <= plain  # the flight modes' channel with no other function on it
+    if take and not only_mode:
+        say.insert(0, "Мотори можуть зупинитися, і дрон упаде.")
+        if asked & maybe:
+            say.append("Якщо дрон стоїть на землі, мотори можуть запуститися.")
+    elif asked & maybe:
         say.append(
             "Якщо дрон летить, а ваш ARM стоїть не там, мотори зупиняться і він упаде; якщо дрон стоїть, мотори запустяться."
         )
@@ -723,6 +731,8 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
         )
     if not take:
         return " ".join(say) + " Поки що дрон лишається в пілота."
+    if any(map(can_be_set, absent)):
+        say.append("Якщо такий тумблер на пульті є, спершу поставте його, як у дрона.")
     return Ask(" ".join(say) + " Усе одно взяти дрон — натисніть ще раз.")
 
 
