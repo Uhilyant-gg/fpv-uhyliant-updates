@@ -205,6 +205,35 @@ class Tests(unittest.TestCase):
         worker._handle(status(1, 9))
         self.assertEqual(worker._data['consumedMah'], 9, 'a drone whose only battery has another number')
 
+    def test_sys_status_of_another_battery_does_not_take_turns_with_battery_status(self):
+        """PX4 with two batteries (second review of PR 1085): the percent jumped 80 → 40 → 80, with one battery's mAh."""
+
+        def system(percent):
+            return SimpleNamespace(
+                get_type=lambda: 'SYS_STATUS', voltage_battery=15000, current_battery=900, battery_remaining=percent
+            )
+
+        def battery(percent, amps=1000):
+            return SimpleNamespace(
+                get_type=lambda: 'BATTERY_STATUS',
+                id=0,
+                voltages=[4000] * 4,
+                current_battery=amps,
+                battery_remaining=percent,
+                current_consumed=500,
+            )
+
+        worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+        worker._account = lambda *_: True
+        seen = []
+        for message in (system(40), battery(-1, -1), system(40), battery(80), system(40), battery(79), system(40)):
+            worker._handle(message)
+            seen.append((worker._data['batteryRemaining'], worker._data['current']))
+        self.assertEqual(seen, [(40, 9), (40, 9), (40, 9), (80, 10), (80, 10), (79, 10), (79, 10)])
+        worker.forget_controller()
+        worker._handle(system(40))
+        self.assertEqual(worker._data['batteryRemaining'], 40, 'a drone that sends only this one')
+
     def test_battery_status_gives_cells_and_consumed(self):
         worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
         msg = SimpleNamespace(
