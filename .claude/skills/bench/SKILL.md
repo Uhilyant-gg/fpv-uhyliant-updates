@@ -45,8 +45,9 @@ never the owner's mouse or main screen. Build: `gh workflow run trial-build.yml 
 4. A flight (owner, 2026-12-31): `press cameraFly` opens it, `press flightBarLeave` leaves it. Opening takes up to 15 s: that camera's
    agent is asked first, and it goes on only when its flight controller says «off». Refused with a radio on that PC, when the button leads
    to an update of the camera, when the controller tells nothing (a CRSF-only one never does), and while another station runs on that
-   PC. **Never use the trial on a PC whose installed station is flying:** to the camera both are one station, so also opening the camera's ⚙
-   in the trial may take the controls away from it.
+   PC. **Never use the trial on a PC whose installed station is flying:** they share its network and ports. Up to rc10 both were also
+   one station to the camera, so opening the camera's ⚙ in the trial could take the controls away; from rc11 the trial has the
+   agent's keys of its own («PC-trial» on the other screens), proven by tests only, not on a real camera yet.
    The trial keeps its session on the camera after «Вийти» too: close it before the installed station is started there. One trial at a time.
    **No radio may be plugged into that PC while the flight is open:** the station would switch its controls on by itself.
 5. Put back what you switched (theme, folded rows, the flight bar) and close what you opened.

@@ -485,13 +485,6 @@ assert red_texts() == [] and bar.property('hasBad') is False, red_texts()
 assert part('flightBarHardware').property('level') != 'problem', part('flightBarHardware').property('value')
 assert part('flightBarLinkOpen').property('level') == 'ready', part('flightBarLinkOpen').property('level')
 assert js(check.property('camera'))['level'] == 'ok', js(check.property('camera'))
-if os.environ.get('UH_READER_SHOT'):
-    notice = load('ReadOnlyNotice.qml', pilot='станція «ПК А» (Пілот А)')
-    big = QQuickWindow(); big.resize(1366, 620); big.setColor('black'); big.show()
-    bar.setProperty('parent', big.contentItem()); notice.setProperty('parent', big.contentItem())
-    notice.setProperty('width', 560); app.processEvents()
-    notice.setX((1366 - notice.width()) / 2); notice.setY((620 - notice.height()) / 2)
-    settle(); big.grabWindow().save(os.environ['UH_READER_SHOT'])
 # A real trouble of a reader stays: the battery's alarm, and the camera itself not answering.
 critical = {'code': 'cell-voltage-low', 'level': 'critical', 'text': 'Батарея розряджена'}
 emit(alerts, active=True, level='critical', text=critical['text'], alerts=[critical]); settle()
@@ -532,15 +525,17 @@ print('ok')
     run_scene(script)
 
 
-def test_the_notice_and_the_cover_go_by_the_frames_not_by_the_player():
+def test_the_words_and_the_cover_go_by_the_frames_not_by_the_player():
     """LowLatencyPlayer says «playing» over UDP while it only waits for packets: the notice never came."""
     text = (HERE / "Main.qml").read_text(encoding="utf-8")
-    assert "visible: linkMonitor.videoElsewhere && !primaryDetached" in text
+    strip = (HERE / "ControlHandover.qml").read_text(encoding="utf-8")
+    assert "linkMonitor.videoElsewhere === true" in strip
+    assert "ReadOnlyNotice" not in text, "nothing in the middle of the screen (owner 2026-12-31)"
     cover = text.split('objectName: "videoElsewhereCover"', 1)[1][:200]
     assert "visible: linkMonitor.videoElsewhere" in cover and 'color: "black"' in cover
 
 
-def test_the_notice_names_all_that_goes_to_the_pilot():
+def test_the_strip_names_all_that_goes_to_the_pilot():
     """The owner asked why a reader has no thermal picture and no sound either (two PCs, 2026-12-31)."""
-    text = (HERE / "ReadOnlyNotice.qml").read_text(encoding="utf-8")
-    assert "Відео, тепловізор і звук із камери йдуть лише станції, що керує." in text
+    text = (HERE / "ControlHandover.qml").read_text(encoding="utf-8")
+    assert "відео, тепловізор і звук ідуть лише їй" in text

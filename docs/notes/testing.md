@@ -809,7 +809,7 @@ the group's server = the INSTALLED 2.1.53 on PC 1; the cloud as deployed (2.1.53
 - FAULT, repaired in #1050 after rc7 was built, not seen on a PC yet: after «Пізніше», Esc or a click beside the welcome window nothing on the home screen leads to «У мене вже є акаунт»: the list of accounts has only
   «＋ Додати акаунт», which makes a NEW one (`FirstRunWizard.qml`, `addMode`). Starting the station again brings the window back. The owner met it.
 - On the virtual camera, from the SOURCE of the same main (e2e step 12п, CI run 52922967159, green), not on the drone: a second station only reads; the handover within a tick, the controls never stop;
-  no taking while the pilot talks; after 10 s of silence the first one takes them back; the same agent all along.
+  no taking while the pilot talks; after 10 s of silence (20 s since) the first one takes them back; the same agent all along.
 - NOT CHECKED: the clean first sign-in on a PC without an account (nobody typed the password); a flight on two PCs, the reader's data, the handover, back, and the takeover on the drone
   (the trial refuses these buttons by command, rightly); #1048 (no stop every 5 minutes) and #1049 (the other PC's look) in a flight; the repair #1014: with rc6 the decoder's check was quick
   (17 ms), so the slow way that crashed rc4 was not taken; a PC that is new to the group; PC 1's own station as a rc7 server.
@@ -838,6 +838,18 @@ The same two PCs, the installed station of PC 1 as the group's server. The drone
   the old agent back: during the check both PCs run rc10, and PC 1's installed station is only the group's server.
 - NOT CHECKED, needs the drone and the owner's hand: a flight on both PCs, the handover and back (also without a radio on one PC, #1056), the takeover after 10 s of silence and after 30 s without commands
   (#1061), the radio's pause and the switches at a handover (#1060), what a reader is told (#1055); a used and a free e-mail (#1051). Not on the real cloud: #1059, two new steps of the release workflow.
+
+TWO PCS, 2.1.54-rc11, WITHOUT A DRONE (2027-01-01, night; rc11 = main 6be77ec7 (#1070, #1076 in it) + the firmware pin (Uhiles 2.1.54-rc2, as on E3822A, no flashing), run 53041278372, branch never
+merged; sha256 of the exe 7eb2ae52…724f). Only a start and a look: no drone, no flight, no radio.
+- PC 2: 2424 files compared, started on a copy of rc10's data, signed in, no crash. Its real screen: 1536 points of 1920, so the scale is 1.25 as planned (#1064), the home screen is whole.
+- PC 1: the first start failed, «QML root object failed to load»: Windows could not load `qtquickcontrols2basicstyleimplplugin.dll`, «The filename or extension is too long». The folder's fault (its path was 252
+  characters long, in the notes folder), not the program's: the same files in `Desktop\FPV-Uhyliant\trial-2.1.54-rc11` start well. Keep a trial in a short folder.
+- PC 1 is to have rc11 too (owner, 2027-01-01). Beside the installed 2.1.53 a trial has no group network, and no MAVLink while the installed one is open (it holds UDP 127.0.0.1:14550). Never «Спробувати ще» or
+  «Налаштувати WireGuard» in it. The mixed pair 2.1.53 + 2.1.54 on the real drone is therefore NOT planned: tests and the virtual camera only.
+- Seen on PC 1: «Камера проходить перевірку» on the home screen when the camera is simply not reached, or the group network is missing: the words do not name the real reason. Not repaired.
+- NOT EXPLAINED: rc10 on PC 1 was gone at about 17:09:47 on 2026-12-31 without a crash event in Windows.
+- Flaky under load, once each: `test_record_composite_qml.py::test_the_target_zoom_shows_its_picture_and_label_on_the_screen_and_in_the_recording` (hung), `test_push_listener_qt.py`.
+- NOT CHECKED: everything that needs the drone (the list of rc10 above, with 20 s in both cases of a takeover in place of 10 and 30), the new agent on a real camera, the trial's own keys on a real camera (#1076), #1070 on two real PCs.
 
 ASK THE NEXT DRONE CHECK, new since rc4 (the local network part: done, above; left is the camera through the tunnel):
 - #1020: a link stall over 5 s while recording

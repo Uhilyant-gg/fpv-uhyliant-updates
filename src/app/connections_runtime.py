@@ -68,11 +68,15 @@ SETUP_UNREACHABLE_RETRY_S = 3.0
 # (bench 2026-12-11: the minute's wait made the picture come 73 s after the camera was back instead of ≤5 s).
 SETUP_STARTING_RETRY_S = 2.0
 SETUP_STARTING_FAST_S = 40.0
+# Another station is named as the camera's pilot (camera_setup «foreign»): after a power-on the agent names the former one
+# for its first 20 s, and a handover may come while the write is on its way. Tried again soon for the same first 40 s.
+SETUP_FOREIGN_RETRY_S = 5.0
 SETUP_LABELS = {
     "starting": "камера запускає відео",
     "no-access": "потрібен пароль камери",
     "unsafe": "ключ камери змінився",
     "failed": "камера не налаштувалась",
+    "foreign": "камерою керує інша станція",
 }
 BIND_LABELS = {"grey": "сіра адреса", "no-internet": "немає інтернету"}
 
@@ -212,7 +216,9 @@ class ConnectionsRuntime(QObject):
         self._camera_setup = camera_setup
         self._setup: dict[str, dict] = {}
         self._setup_busy: set[str] = set()
-        self._starting_since: dict[str, float] = {}  # device → clock() of the first «Waybeam not up yet» in a row
+        self._starting_since: dict[
+            str, float
+        ] = {}  # device → clock() of the first «not yet» (starting, foreign) in a row
         self._setupDone.connect(self._apply_setup)
         self._listen = listen
         self._listening_paused = False
@@ -1734,16 +1740,19 @@ class ConnectionsRuntime(QObject):
     def takeVideo(self, device_id):
         """This station became the camera's pilot (a handover or a takeover): its video comes here at once."""
         self._urgent.add(device_id)
+        if self._setup.get(device_id, {}).get("state") == "foreign":
+            self._setup.pop(device_id)  # refused while the other station had it: not waited out now
+        self._starting_since.pop(device_id, None)  # its quick tries from now (a write may be on its way, refused yet)
         self._auto_setup(device_id)
 
     def _setup_wait(self, device_id, state) -> float:
         """How long after a write that ended in ``state`` it is tried again."""
         if state == "unreachable":
             return SETUP_UNREACHABLE_RETRY_S
-        if state == "starting":
+        if state in ("starting", "foreign"):
             since = self._starting_since.get(device_id)
             if since is not None and self._clock() - since < SETUP_STARTING_FAST_S:
-                return SETUP_STARTING_RETRY_S
+                return SETUP_STARTING_RETRY_S if state == "starting" else SETUP_FOREIGN_RETRY_S
         return SETUP_RETRY_S
 
     def _retry_setup_soon(self, device_id, seconds):
@@ -1943,14 +1952,14 @@ class ConnectionsRuntime(QObject):
             self._force_setup.discard(device_id)
             if result.get("state") in ("configured", "already"):
                 self._note(device_id, "done", f"о {self._wall()} камеру переналаштовано на нову адресу ПК")
-            else:
+            elif result.get("state") != "foreign":
                 self._note(
                     device_id,
                     "failed",
                     "IP ПК змінилась, а камеру не вдалося переналаштувати: вона шле на стару адресу",
                 )
         self._setup[device_id] = dict(result, at=self._clock())
-        if result.get("state") == "starting":
+        if result.get("state") in ("starting", "foreign"):
             self._starting_since.setdefault(device_id, self._clock())
         else:
             self._starting_since.pop(device_id, None)
