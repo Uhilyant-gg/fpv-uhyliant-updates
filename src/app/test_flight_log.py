@@ -16,6 +16,13 @@ KEPT = []  # the runtimes of the test that runs now
 def settle():
     """The journal is read in a thread that holds its runtime. Let go of earlier, the runtime (a Qt object) would be
     destroyed from that thread while the next test runs its events. The station keeps its one runtime until it ends."""
+    until = time.monotonic() + 10
+    while (
+        any(lane.running for rt in KEPT if hasattr(rt, "_asks") for lane in rt._asks._lanes.values())
+        and time.monotonic() < until
+    ):
+        APP.processEvents()  # a deletion ends, and the list is read again, in the test that asked for it
+        time.sleep(0.01)
     for thread in threading.enumerate():
         if thread.name in ("flights-list", "flight-after"):
             thread.join(10)
@@ -140,18 +147,14 @@ def test_a_short_armed_flight_is_kept_and_shows_its_summary(tmp_path):
     assert finished == [1] and len(list((tmp_path / "box").iterdir())) == 1 and "short" not in rt.lastSummary
 
 
-def test_own_folder_setting_and_oldest_flights_removed(tmp_path):
+def test_own_folder_setting(tmp_path):
     rt, clock, _ = make(tmp_path, [{"fps": 30}])
     assert rt.folderIsDefault and rt.folder == str(tmp_path / "box")
     assert rt.setFolder(str(tmp_path / "mine"))
     assert not rt.folderIsDefault
     root = tmp_path / "mine"
-    for i in range(5):
-        (root / f"2026-01-0{i + 1}_00-00-00").mkdir(parents=True)
-        (root / f"2026-01-0{i + 1}_00-00-00" / fl.HEADER).write_text("{}")
-    (root / "my notes").mkdir()
-    fl.prune(root, keep=2)
-    assert sorted(p.name for p in root.iterdir()) == ["2026-01-04_00-00-00", "2026-01-05_00-00-00", "my notes"]
+    fly(rt, clock, 30)
+    assert [p.parent for p in root.glob("*/summary.json")] and not (tmp_path / "box").exists()
     rt.resetFolder()
     assert rt.folderIsDefault
 
@@ -217,6 +220,7 @@ def test_the_journal_lists_flights_newest_first_grouped_by_day(tmp_path):
     assert not rt.deleteFlight(str(root / "not a flight"))
     assert rt.deleteFlight(flights[2]["path"])
     assert len(rt.flights) == 2 and (root / "not a flight").exists()
+    assert wait_for(lambda: not Path(flights[2]["path"]).exists()), "its files go in a thread"
     rt.openFlight(rt.flights[0]["path"])
     assert opened == [rt.flights[0]["path"]]
 

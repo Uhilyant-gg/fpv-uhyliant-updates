@@ -46,6 +46,19 @@ def candidates(*hosts) -> list[str]:
     return seen
 
 
+NAMES = frozenset((*(name for name, _command in COMMANDS), "README.txt"))
+
+
+def own(out: Path) -> bool:
+    """A real folder with nothing in it but what is written here: no film of the pilot's, nothing that leads elsewhere."""
+    try:
+        return not flight_recorder.is_link(out) and all(
+            path.name in NAMES and path.is_file() and not flight_recorder.is_link(path) for path in out.iterdir()
+        )
+    except OSError:
+        return False
+
+
 OWN_FLIGHT_S = 60  # the flight's chart is drawn first
 
 

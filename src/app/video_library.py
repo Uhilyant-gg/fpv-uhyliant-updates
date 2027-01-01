@@ -261,6 +261,7 @@ class VideoLibrary(QObject):
         # One memory of the disks that hang; a test reads them at once.
         self._asks = dvr_runtime.asks if run_async else FolderAsks(lambda job: job())
         self._reload = None  # the newest reload
+        self._spans: dict[str, list] = {}  # black box folder -> its flights as read last
         self._today = today
         self._items: list[dict] = []
         self._previews: dict[str, dict] = {}
@@ -301,7 +302,8 @@ class VideoLibrary(QObject):
                 moved.setdefault(folder_key(Path(path).parent), []).append(path)
         this = self._reload = object()
         names = {"": folder, **{key: str(Path(paths[0]).parent) for key, paths in moved.items()}}
-        answers = {}  # by folder; "" is the chosen one, "flights" the black box
+        answers = {}  # by folder; "" is the chosen one
+        anew = []  # the flights read now
 
         def chosen():
             rows, used = look(folder, states)
@@ -317,14 +319,20 @@ class VideoLibrary(QObject):
         def take(key, answer):
             if this is not self._reload:
                 return
-            answers[key] = answer
-            if len(answers) == len(names) + 1:
+            if key == "flights":
+                if isinstance(answer, list):
+                    self._spans = {folder_key(box): answer}
+                    anew.append(True)
+            else:
+                answers[key] = answer
+            if len(answers) == len(names):  # the recordings do not wait for the flights: those are added when they come
                 compose()
 
         def compose():
             known = [answer for answer in answers.values() if isinstance(answer, tuple)]
             silent = [name for key, name in names.items() if answers[key] is NO_ANSWER]
-            spans = answers["flights"] if isinstance(answers["flights"], list) else []
+            # One remembered without its summary has ended since, nobody knows yet when: it would take the next one's videos.
+            spans = [span for span in self._spans.get(folder_key(box), []) if anew or span["breaks"] != -1]
             rows = [row for answer in known for row in answer[0]]
             used = sum(answer[1] for answer in known)
             own = answers[""] if isinstance(answers[""], tuple) else (None, 0, None, None)
