@@ -626,7 +626,7 @@ def build(rt):
     camera_prepare.ask_who_flies = camera_agent.ask_who_flies
     camera_reflash.flown_by_other = camera_agent.flown_by_other  # nobody flashes a drone in the air
     camera_guard.flown_by_other = camera_agent.flown_by_other  # ... or restarts its camera
-    camera_guard.flown_elsewhere = camera_agent.flown_elsewhere
+    camera_guard.restart_held = camera_agent.restart_held
     camera_reflash.note_flown = camera_guard.note_flown = camera_agent.note_flown
     camera_guard.pilot_notes = camera_agent.pilot_notes
     starlink_dish.flown_elsewhere = camera_features.flown_elsewhere = camera_agent.flown_elsewhere

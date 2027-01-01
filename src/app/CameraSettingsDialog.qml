@@ -755,7 +755,7 @@ Popup {
    title: "Відео зникне приблизно на хвилину. Перезапустити?"
    RowLayout {
     spacing: 6
-    WindowButton { objectName: "cameraRebootYes"; text: "Так"; primary: true; onClicked: { root.confirmReboot = false; cameraGuard.rebootFor(root.deviceId) } }
+    WindowButton { objectName: "cameraRebootYes"; text: "Так"; primary: true; enabled: root.flyingBy === "" && root.rebootHeld === ""; onClicked: { root.confirmReboot = false; cameraGuard.rebootFor(root.deviceId) } }
     WindowButton { text: "Скасувати"; onClicked: root.confirmReboot = false }
     Item { Layout.fillWidth: true }
    }

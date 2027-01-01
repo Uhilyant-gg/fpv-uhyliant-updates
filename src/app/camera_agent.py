@@ -2243,9 +2243,12 @@ class CameraAgent(QObject):
     def _left_steering(self, device, session) -> bool:
         """This station steered this very camera when it stopped. The camera's session alone is no proof: it names who
         started the agent, also after the drone was handed over when the new pilot could not write there. The mark and
-        the kept key both go when the drone is given away or taken."""
+        the kept key both go when the drone is given away or taken. Still running, its own agent session is the proof:
+        the drone may be flown with a radio of its own."""
         record = session_record(session, self._wall(), self._resume_secret(create=False)) if session else None
-        return bool(record and record["mine"]) and self._steering and self._stored_session().get("device") == device
+        if not (record and record["mine"]):
+            return False
+        return self._answers_as_own(device) or (self._steering and self._stored_session().get("device") == device)
 
     def _on_flyer_told(self, device, release):
         if release:
@@ -4381,8 +4384,30 @@ class CameraAgent(QObject):
     @Slot(str, result=str)
     def restartWhy(self, device_id):
         """Why this camera is not restarted from here ("" = it may be): said in place of the button. Asks nothing."""
-        flown = self.flown_elsewhere(device_id) or self.flown_word(device_id)
-        return "Дроном керує інша станція: перезапустити камеру може лише вона." if flown else ""
+        held = self.restart_held(device_id)
+        return "Дроном керує інша станція: перезапустити камеру може лише вона." if held else ""
+
+    def restart_held(self, device_id) -> bool:
+        """The same for the restart itself. Only memory is read: another station flies this camera, the one opened here
+        too. A station that merely reads its agent hears there when the pilot has landed: then anybody may restart it."""
+        if not device_id or self._answers_as_own(device_id):
+            return False
+        if self.listed_elsewhere(device_id):
+            return True
+        if self._reader and device_id == self._device:
+            said = self._heard_flown()
+            if said is not None:
+                return said
+            if self._status.get("fcArmed") is True:
+                return True  # an older agent does not say who flies, but the motors run
+        return self._who.flown(device_id)
+
+    def _answers_as_own(self, device_id) -> bool:
+        """Steered from here, or its agent answers to this station as its own (the one the camera's image starts names
+        whoever prepared the camera: no proof)."""
+        if device_id != self._device:
+            return False
+        return self._enabled or (self._has_answer() and not self._reader and not self._boot_agent)
 
     def flown_word(self, device_id) -> str:
         """Only memory is read: the camera itself has said that another station flies it: "fresh" / "old"; "" = no."""

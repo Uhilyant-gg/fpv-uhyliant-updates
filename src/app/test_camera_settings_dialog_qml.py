@@ -251,9 +251,13 @@ for gone in ('cameraFirmware', 'cameraCheck', 'cameraPrepareAgain', 'fcUartAudit
 assert not any(t in ('Зберегти', 'Перевірити камеру', 'Задати порт вручну…') for t in texts), texts
 assert visible('cameraArchive') and visible('cameraReboot') and visible('cameraNameField')
 assert not visible('cameraRebootHeld') and item('cameraReboot').property('enabled')
+item('cameraReboot').clicked.emit(); app.processEvents()
+assert visible('cameraRebootRow') and item('cameraRebootYes').property('enabled')
 HELD[0] = 'Дроном керує інша станція'; objs['cameraAgent']._v['report'] = {'x': 1}; objs['cameraAgent'].changed.emit(); app.processEvents()
 assert visible('cameraRebootHeld') and item('cameraRebootHeld').property('text') == HELD[0]
 assert not item('cameraReboot').property('enabled')
+assert not item('cameraRebootYes').property('enabled'), 'another one took off while it asked'
+dialog.setProperty('confirmReboot', False)
 HELD[0] = ''; objs['cameraAgent']._v['report'] = {}; objs['cameraAgent'].changed.emit(); app.processEvents()
 assert not visible('cameraRebootHeld') and item('cameraReboot').property('enabled')
 assert item('cameraArchive').property('text') == 'Прибрати пристрій' and item('cameraArchive').property('danger')

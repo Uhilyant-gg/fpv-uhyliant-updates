@@ -791,8 +791,8 @@ def wired(c, job):
     """What startup_cameras gives to the flash and to the restart."""
     job.flown_by_other = lambda _device: c.flown_by_other("cam")
     job.note_flown = lambda _device, shell: c.note_flown("cam", shell)
-    if hasattr(job, "flown_elsewhere"):
-        job.flown_elsewhere = c.flown_elsewhere
+    if hasattr(job, "restart_held"):
+        job.restart_held = c.restart_held
     return job
 
 
@@ -818,11 +818,18 @@ def flash(tmp_path, monkeypatch, cam, c, name):
     return written
 
 
-def restart(c, cam, confirmed=False, armed=None):
+def restart(c, cam, confirmed=False, armed=None, note=None):
     """«Перезапустити камеру»: from the ⚙ of the home screen, or confirmed in «Обладнання». → (sent, the guard)"""
     shell = CamShell(cam.world)
     run, ran = shell.run, []
-    shell.run = lambda command: (0, "") if ran.append(command) or "reboot" in command else run(command)
+
+    def answer(command):
+        ran.append(command)
+        if note and command == who_flies.COMMAND:
+            return note()
+        return (0, "") if "reboot" in command else run(command)
+
+    shell.run = answer
     guard = camera_guard.CameraGuard(
         c._devices, c._connections, lambda h: shell, lambda: armed, run_async=False, on_ground=lambda: True
     )
@@ -888,3 +895,71 @@ def test_a_camera_nobody_flies_is_restarted_as_ever(bench):
     cam = bench.empty("cam")
     c = bench.start(done={("cam", j) for j in JOBS})
     assert restart(c, cam) and c.restartWhy("cam") == ""
+
+
+def may_restart(c, cam):
+    """The button and what stands behind it must say the same: «Обладнання» for the camera opened here, else its ⚙."""
+    button = c.restartWhy("cam") == ""
+    assert restart(c, cam, confirmed=c._devices.activeId == "cam") == button, f"the button says {button}"
+    return button
+
+
+@pytest.mark.parametrize("opened", (False, True))
+@pytest.mark.parametrize("pilot", ("at home", "gone"))
+def test_a_reader_restarts_the_camera_once_its_pilot_has_landed(bench, pilot, opened):
+    """Sixth review, 1: the button stayed off, with an untrue line, for everyone who only read the camera's agent."""
+    cam, _a, c = reader_at_home(bench)
+    agent = cam.world.agent
+    agent.armed = agent.steered = True
+    if opened:
+        c._devices.activeId = "cam"
+    bench.run(c, 30)
+    assert c._reader and not may_restart(c, cam), "still flying"
+    agent.armed = False
+    agent.home, cam.pilot_talks = pilot == "at home", pilot == "at home"
+    bench.run(c, 40)
+    assert may_restart(c, cam), "landed, motors off"
+    if opened and pilot == "at home":
+        assert not c._reader, "the drone went to the one who looks, as ever"
+        return
+    assert c._reader
+    agent.armed, agent.home, cam.pilot_talks = True, False, True
+    bench.run(c, 30)
+    assert not may_restart(c, cam), "took off again"
+
+
+def test_a_confirmed_restart_in_the_first_seconds_asks_the_camera(bench):
+    """Sixth review, 2: the flight screen has just opened, no answer of the agent yet: nothing is known here."""
+    cam, _a, _b = bench.flown("cam")
+    cam.world.agent.armed = cam.world.agent.steered = True
+    c = bench.start(secret=b"n" * 32, done={("cam", j) for j in JOBS})
+    c._who._cameras.clear()
+    c._foreign.clear()
+    c._devices.activeId = "cam"
+    assert c.restartWhy("cam") == "", "nothing is known before"
+    assert not restart(c, cam, confirmed=True)
+
+
+@pytest.mark.parametrize("armed", (True, None))
+def test_the_pilots_own_confirmed_restart_always_goes(bench, armed):
+    cam, a, _b = bench.flown("cam")
+    agent = cam.world.agent
+    agent.armed, agent.steered = armed, True
+    a._devices.activeId = "cam"
+
+    def broken():
+        raise OSError("no note")
+
+    for note in (None, broken, lambda: (1, ""), lambda: (0, "w_now=5000\nw_ours=1\nw_at=4999\nw_armed=1\n")):
+        assert restart(a, cam, confirmed=True, armed=armed, note=note)
+    cam.pilot_talks = False
+    kept, secrets = crashed(cam, a)
+    agent.slots[agent.pilot]["heard"] = bench.now - 25
+    assert restart(a, cam, confirmed=True, armed=armed), "the camera has not heard them for 25 s"
+    steering, a._steering, a._enabled = (a._steering, a._enabled), False, False
+    assert restart(a, cam, confirmed=True, armed=armed), "... and they fly with a radio of their own"
+    a._steering, a._enabled = steering
+    bench.now += 1
+    own = bench.start(secrets, active="cam", kept=kept, done={("cam", j) for j in JOBS})
+    agent.slots[agent.pilot]["heard"] = bench.now - 25
+    assert restart(own, cam, confirmed=True, armed=armed), "their station has restarted"

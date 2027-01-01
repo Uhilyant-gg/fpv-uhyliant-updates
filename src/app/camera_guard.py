@@ -102,8 +102,8 @@ class CameraGuard(QObject):
         # would only take the camera's one core from the pilot's video.
         self.pilot_notes = pilot_notes
         # camera_agent: nobody restarts the camera of a drone another station flies (known / its note in the same login),
-        # nor one this station only watches, a confirmed restart included.
-        self.flown_by_other = self.flown_elsewhere = lambda device_id: False
+        # a confirmed restart included.
+        self.flown_by_other = self.restart_held = lambda device_id: False
         self.note_flown = lambda device_id, shell: who_flies.says_flown(shell, self._me())
         self._report_for = ""  # the camera the last reboot was about
         self._reboot_at = None
@@ -305,6 +305,14 @@ class CameraGuard(QObject):
         if not self.rebooting:
             self._reboot(*self._host(), ground=False, confirmed=True)
 
+    def _noted_flown(self, device, shell, confirmed):
+        try:
+            return self.note_flown(device, shell)
+        except Exception:  # noqa: BLE001 - a note that cannot be read does not stop the pilot's own confirmed restart
+            if confirmed:
+                return False
+            raise
+
     def _reboot(self, host, device, ground, confirmed=False):
         # A confirmed reboot is never dropped because a note to the camera is on its way.
         if self._busy and not confirmed:
@@ -318,7 +326,7 @@ class CameraGuard(QObject):
         elif not host:
             self._message = "Камера не підключена"
         elif (
-            self.flown_elsewhere(device)
+            self.restart_held(device)
             if confirmed
             else self._touch.why(device) == "flying" or self.flown_by_other(device)
         ):
@@ -334,9 +342,11 @@ class CameraGuard(QObject):
             def work():
                 try:
                     with self._shell_for(host) as shell:
-                        # The camera's own notes last: a station outside the group may fly it. (Confirmed: this pilot
-                        # restarts the camera of the drone they fly themselves, its note says «armed».)
-                        held = not confirmed and (self._touch.look(shell) or self.note_flown(device, shell))
+                        # The camera's own notes last: a station outside the group may fly it. Confirmed: «armed» is
+                        # no obstacle, this pilot may restart the camera of the drone they fly themselves.
+                        held = (not confirmed and self._touch.look(shell)) or self._noted_flown(
+                            device, shell, confirmed
+                        )
                         result = "flown" if held else True
                         if result is True:
                             # Answer first, then reboot, so the command comes back before the camera goes.

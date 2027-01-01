@@ -437,7 +437,7 @@ def test_startup_wires_the_side_readers():
     assert "camera_prepare.ask_who_flies = camera_agent.ask_who_flies" in text
     assert "camera_reflash.flown_by_other = camera_agent.flown_by_other" in text
     assert "camera_guard.flown_by_other = camera_agent.flown_by_other" in text
-    assert "camera_guard.flown_elsewhere = camera_agent.flown_elsewhere" in text
+    assert "camera_guard.restart_held = camera_agent.restart_held" in text
     assert "camera_reflash.note_flown = camera_guard.note_flown = camera_agent.note_flown" in text
     assert "camera_guard.pilot_notes = camera_agent.pilot_notes" in text
     assert "starlink_dish.flown_elsewhere = camera_features.flown_elsewhere = camera_agent.flown_elsewhere" in text
