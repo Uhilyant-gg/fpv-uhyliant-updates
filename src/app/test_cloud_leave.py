@@ -319,6 +319,31 @@ def test_while_nobody_said_whose_the_group_is_nothing_is_offered(world):
     assert b.group.leaveView['action'] == 'leave'
 
 
+def test_a_silent_drone_is_told_before_and_after_the_cloud(world):
+    """Fourth review of PR 1088, N4: last seen armed and heard no more. The pilot is told how to go on."""
+    import armed_memory
+
+    a, b, c, gid = handed_over(world)
+    b.sent.clear()
+    b.account.droneArmed = b.account.droneSilent = lambda: True
+    for leave in (b.group.leaveServer, b.group.deleteGroupForAll, b.group.leaveAllServers):
+        b.group._leave_error = ''
+        assert leave() and b.group.leaveError == armed_memory.SILENT + '.'
+    b.group._leave_error = ''
+    assert b.group.removeServer('another') and b.group.leaveError == armed_memory.SILENT + '.'
+    assert b.sent == [] and b.restarts == 0 and not b.group.leaving
+    b.account.droneArmed = b.account.droneSilent = lambda: False
+    act = b.group.cloud._client.act
+
+    def then_silent(*args):
+        b.account.droneArmed = b.account.droneSilent = lambda: True
+        return act(*args)
+
+    b.group.cloud._client.act = then_silent
+    assert b.group.leaveServer() and b.hub.left == 0 and b.restarts == 0
+    assert b.group.leaveError == armed_memory.SILENT + '.'
+
+
 def test_nothing_of_it_runs_in_flight(world):
     a, b, c, gid = handed_over(world)
     b.sent.clear()

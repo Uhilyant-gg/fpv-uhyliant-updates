@@ -357,9 +357,9 @@ def build(rt):
             and not any(camera_reflash.busy(item['id']) for item in d.items)
         )
 
-    from armed_memory import ArmedMemory
+    import armed_memory
 
-    armed_drone = ArmedMemory(telemetry, lambda: d.activeId, group.flown_by)
+    armed_drone = armed_memory.ArmedMemory(telemetry, lambda: d.activeId, group.flown_by)
     telemetry.changed.connect(armed_drone.note)
     drone_armed = armed_drone.flies
 
@@ -377,6 +377,7 @@ def build(rt):
 
     rt.restart_allowed = restart_allowed
     account.droneArmed = drone_armed
+    account.droneSilent = armed_drone.silent
     account.othersFly = group.others_fly
     cloud = CloudAccount(
         account,
@@ -595,6 +596,7 @@ def build(rt):
         may_probe=not_armed,
     )
     link_doctor._fc_link = fc_link
+    armed_drone.whose = lambda: fc_link.stream_device or d.activeId
     if not x.first_run_acceptance_smoke:
         fc_link.startSurvey()  # on the ground: finds each home-screen camera's flight controller by itself
     from fc_port_bridge import FcPortBridge
@@ -879,7 +881,8 @@ def build(rt):
     v.push_resolver = video_port_desk.url_for
     dvr_runtime.recordingChanged.connect(lambda: s.setRecordingActive(dvr_runtime.recording))
     # An update restarts the station: never on an armed drone, during a broadcast, or while a camera is flown.
-    s.addUpdateBlocker('автопілот озброєний', drone_armed)
+    s.addUpdateBlocker('автопілот озброєний', lambda: drone_armed() and not armed_drone.silent())
+    s.addUpdateBlocker(armed_memory.SILENT, armed_drone.silent)
     s.addUpdateBlocker('активна трансляція', lambda: rt.broadcast.active)
     s.addUpdateBlocker('триває політ', lambda: rt.account.inFlight)
     # The camera would stay half written (O18); «working» is one step's state, both end by their own time limits.
