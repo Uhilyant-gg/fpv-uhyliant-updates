@@ -61,6 +61,11 @@ for way in ("uart", "clip"):
             scroll.setProperty("contentY", 100)
 wiz._message = ""
 v.resize(760, 720)
+wiz._step = 5
+wiz._message, wiz._ok, wiz._sensor_asked = "Запис може бути старим", False, True
+wiz.changed.emit(); app.processEvents()
+assert find(v.rootObject(), "flashNext").property("text") == "Все одно прошити"
+wiz._message, wiz._ok, wiz._sensor_asked = "", True, False
 import flash_copies
 wiz._copies = [flash_copies.SavedCopy(Path("x"), "23.12.2026 18:50 · E3822A")]
 wiz._step = 5; wiz.changed.emit()

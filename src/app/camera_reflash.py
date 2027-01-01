@@ -53,6 +53,7 @@ import flash_mark
 import nor_layout as nl
 import own_firmware
 import upgrade_progress
+from camera_sensor import COMMAND as SENSOR_COMMAND
 from camera_sensor import SENSOR
 from camera_touch import CameraTouch
 
@@ -61,12 +62,6 @@ PLATFORM = "ssc30kq"  # the one chip a Uhiles image is pinned for today; never a
 # taken as SSC30KQ when the search had not learned it, and a wrong chip's image can brick a board). U-Boot's «soc»
 # first, as camera_inspect reads it; ipcinfo may name only the family («ssc33x»), which proves nothing.
 CHIP_COMMAND = "fw_printenv -n soc 2>/dev/null | grep . || ipcinfo --chip-name 2>/dev/null"
-# The sensor: U-Boot's own setting and the driver that runs («sensor_imx335_mipi»). Never `ipcinfo --short-sensor`: it
-# hung the real camera (camera_inspect).
-SENSOR_COMMAND = (
-    'echo "env $(fw_printenv -n sensor 2>/dev/null)"; '
-    "sed -n 's/^sensor_\\([a-z0-9]*\\)_.*/driver \\1/p' /proc/modules 2>/dev/null; true"
-)
 PACKAGE = "/tmp/uh-firmware.tgz"
 LOG = "/tmp/uh-sysupgrade.log"
 UPGRADE = f"sysupgrade --archive={PACKAGE} -n --force_ver -z"
@@ -169,15 +164,8 @@ def chip_of(text) -> str:
 
 
 def other_sensor(text) -> str:
-    """The sensor the camera named (SENSOR_COMMAND) when Uhiles is not built for it, else "". Nothing or «auto» proves
-    nothing (camera_flash.check_chip). The running driver is the proof (of several one of ours is enough); the loader's
-    setting, which may be left from another sensor, counts only when no driver names one."""
-    named = re.findall(r"(?m)^(env|driver) (\S+)", str(text or "").lower())
-    drivers = [name for kind, name in named if kind == "driver"]
-    if any(name.startswith(SENSOR) for name in drivers):
-        return ""
-    loader = [name for kind, name in named if kind == "env"]
-    return next(filter(None, map(camera_sensor.other, drivers + loader)), "")
+    """The sensor the camera works with (camera_sensor.of) when Uhiles is not built for it, else ""."""
+    return camera_sensor.other(camera_sensor.of(text))
 
 
 def partition_sizes(text: str) -> dict:

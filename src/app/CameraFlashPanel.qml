@@ -75,6 +75,7 @@ Item {
  Component.onDestruction: if (known) cameraFlash.close()
 
  function actionText(key) {
+  if (known && cameraFlash.sensorAsked) return "Все одно прошити"
   if (known && !cameraFlash.messageOk && cameraFlash.message !== "") return "Спробувати ще раз"
   var t = {wires: "Готово, далі", boot: "Почати", network: "Перевірити зв’язок", backup: "Зберегти копію",
            flash: "Прошити", driver: "Перевірити", clip: "Перевірити прищепку", done: "Знайти камеру"}

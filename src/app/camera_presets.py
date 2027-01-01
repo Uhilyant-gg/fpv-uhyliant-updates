@@ -3,6 +3,8 @@
 from copy import deepcopy
 from PySide6.QtCore import QObject, Property, Signal, Slot
 
+import camera_sensor
+
 PRESETS = {
     "ssc30kq-imx335-fpv-v1": {
         "key": "ssc30kq-imx335-fpv-v1",
@@ -31,7 +33,7 @@ def compatible(preset, identity):
         and identity
         and identity.get("verified") is True
         and identity.get("platform", "").lower() == preset["platform"]
-        and identity.get("sensor", "").lower() == preset["sensor"]
+        and camera_sensor.plain(identity.get("sensor")) == preset["sensor"]
     )
 
 
