@@ -4,9 +4,10 @@ in plain words and the flight's video recordings (owner, 2026-12-16). The counti
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
+import dvr
 import flight_verdict
 
 CHART_POINTS = 360  # a long flight is shrunk to this many points; each keeps its worst second
@@ -81,6 +82,7 @@ def tiles(summary: dict) -> list[dict]:
             "obj": "flightTileDuration",
             "label": "Тривалість",
             "value": flight_verdict.short_duration(summary.get("durationS", 0)) if known else "—",
+            "unit": "кінець невідомий" if summary.get("endUnknown") else "",
         },
         {
             "obj": "flightTileNoVideo",
@@ -229,17 +231,22 @@ def recording_span(path: Path, written: datetime) -> tuple[datetime, datetime] |
     return start, max(start, written)
 
 
-def videos(folder: str, started: str, ended: str) -> list[dict]:
-    """[{path, name}]: recordings that overlap the flight (the start from the file's name, the end = its last write)."""
+def video_time(video: dict) -> tuple:
+    """Recordings of several folders and cameras by the time in their names."""
+    match = _VIDEO_NAME.search(video["name"])
+    return match.group(1) if match else "", video["name"]
+
+
+def videos(folder: str, started: str, ended: str, moved=None) -> list[dict]:
+    """[{path, name}]: recordings that overlap the flight (the start from the file's name, the end = its last write).
+    ``moved``: only these recordings, which went to ``folder`` as a spare one. No video when an end is not known: a
+    guessed one joined a film made an hour later."""
     try:
         begin = datetime.strptime(started, "%Y-%m-%d %H:%M:%S")
-        files = sorted(Path(folder).iterdir())
+        end = datetime.strptime(ended, "%Y-%m-%d %H:%M:%S")
+        files = sorted(Path(folder).iterdir() if moved is None else dvr.files_of(moved))
     except (OSError, TypeError, ValueError):
         return []
-    try:
-        end = datetime.strptime(ended, "%Y-%m-%d %H:%M:%S")
-    except (TypeError, ValueError):
-        end = begin + timedelta(hours=3)  # the station was closed in flight
     found = []
     for path in files:
         try:

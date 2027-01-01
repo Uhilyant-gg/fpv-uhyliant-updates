@@ -32,6 +32,7 @@ ORDER_FILE = "order.json"  # {"flights": [[folder's name, armed or null = not lo
 NAME = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
 GOING = "~removing "
 WRITTEN_S = 3600.0
+WRITING_S = 10.0  # a flight that runs gets a line every second
 SILENT_MOST = 20  # s without a word of ARM; of the owner's 172 bench runs 141 have less
 # Not here on purpose: link_recorder.FILE (up to 200 MB, a test day's tool somebody switched on). Like a film of the pilot's it
 # is not counted and keeps its flight: ten of them would push every real flight out.
@@ -137,6 +138,21 @@ def _lately(folder: Path) -> bool:
         return abs(time.time() - max(f.lstat().st_mtime for f in folder.iterdir())) < WRITTEN_S
     except (OSError, ValueError):
         return True
+
+
+def being_written(folder) -> bool:
+    """A station, this one or another, writes this flight now. Windows lets nobody rename a file that is open for
+    writing, and the file of a station that is gone is open no more; elsewhere its last second tells."""
+    seconds = Path(folder) / "seconds.jsonl"
+    try:
+        if abs(time.time() - seconds.stat().st_mtime) < WRITING_S:
+            return True
+        os.rename(seconds, seconds)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
 
 
 def _read_only(path: Path) -> bool:

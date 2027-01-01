@@ -29,8 +29,9 @@ Item {
  function choose(path) {
   selected = path
   confirmDelete = false
-  details = path ? blackBox.flightDetails(path) : ({})
-  videos = path && typeof dvrRuntime !== "undefined" && dvrRuntime ? blackBox.flightVideos(path, dvrRuntime.folder) : []
+  details = ({})
+  videos = []
+  if (path) blackBox.askFlight(path, typeof dvrRuntime !== "undefined" && dvrRuntime ? dvrRuntime.folder : "")
  }
  function chooseFirst() {
   var list = blackBox.flights
@@ -55,7 +56,12 @@ Item {
   blackBox.reload()
   chooseFirst()
  }
- Connections { target: blackBox; function onChanged() { root.chooseFirst() } }
+ Connections {
+  target: blackBox
+  function onChanged() { root.chooseFirst() }
+  function onDetailsRead(path, details) { if (path === root.selected) root.details = details }
+  function onVideosRead(path, videos) { if (path === root.selected) root.videos = videos }
+ }
 
  ColumnLayout {
   anchors.fill: parent
@@ -146,7 +152,7 @@ Item {
         }
         PlainText {
          objectName: "flightLogItemLine"
-         text: row.modelData.finished ? [row.modelData.duration, row.modelData.reach].filter(function(x) { return !!x }).join(" · ") : "станцію закрито під час польоту"
+         text: [row.modelData.running ? "політ триває" : row.modelData.finished ? "" : "станцію закрито під час польоту", row.modelData.duration, row.modelData.reach].filter(function(x) { return !!x }).join(" · ")
          color: row.modelData.finished ? theme.winText2 : theme.winWarnText
          font.family: theme.font; font.pixelSize: 13; wrapMode: Text.Wrap; Layout.fillWidth: true
         }
