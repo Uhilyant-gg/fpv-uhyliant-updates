@@ -17,11 +17,12 @@ from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
+import camera_sensor
 import flash_copies
 import nor_layout as nl
 from nor_layout import FlashError
 
-PLATFORM, SENSOR = "ssc30kq", "imx335"
+PLATFORM = "ssc30kq"
 BACKUP_BOOT_SIZE = 0x50000  # the boot loader and its settings: what the console can save in ~2 minutes
 
 UART_STEPS = [
@@ -854,8 +855,8 @@ def check_chip(env) -> None:
             f"Чип цієї камери — {soc.upper()}: прошивки Uhiles для нього немає, нічого не записано. "
             "Цей спосіб розрахований лише на SSC30KQ."
         )
-    sensor = str((env or {}).get("sensor", "")).strip().lower()
-    if re.match(r"[a-z]+\d{3,}", sensor) and not sensor.startswith(SENSOR):
+    sensor = camera_sensor.other((env or {}).get("sensor"))
+    if sensor:
         raise FlashError(
             f"Сенсор цієї камери — {sensor.upper()}: прошивка Uhiles поки лише для IMX335, нічого не записано. "
             "З іншим сенсором камера лишилася б без відео."

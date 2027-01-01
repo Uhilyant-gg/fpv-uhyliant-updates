@@ -46,16 +46,17 @@ import camera_flash_backup
 import camera_identity
 import camera_journal
 import camera_refind
+import camera_sensor
 import camera_setup
 import firmware_pin
 import flash_mark
 import nor_layout as nl
 import own_firmware
 import upgrade_progress
+from camera_sensor import SENSOR
 from camera_touch import CameraTouch
 
 PLATFORM = "ssc30kq"  # the one chip a Uhiles image is pinned for today; never assumed for a camera (see chip_of)
-SENSOR = "imx335"
 # The camera's own word about its chip, asked on the camera right before anything is sent (audit 2.1.37: the chip was
 # taken as SSC30KQ when the search had not learned it, and a wrong chip's image can brick a board). U-Boot's «soc»
 # first, as camera_inspect reads it; ipcinfo may name only the family («ssc33x»), which proves nothing.
@@ -170,12 +171,12 @@ def chip_of(text) -> str:
 def other_sensor(text) -> str:
     """The sensor the camera named (SENSOR_COMMAND) when Uhiles is not built for it, else "". Nothing or «auto» proves
     nothing (camera_flash.check_chip); of several drivers one of ours is enough."""
-    named = re.findall(r"(?m)^(env|driver) ([a-z]+\d{3,})", str(text or "").lower())
+    named = re.findall(r"(?m)^(env|driver) (\S+)", str(text or "").lower())
     loader = [name for kind, name in named if kind == "env"]
     drivers = [name for kind, name in named if kind == "driver"]
-    if SENSOR in drivers:
+    if any(name.startswith(SENSOR) for name in drivers):
         drivers = []
-    return next((name for name in loader + drivers if name != SENSOR), "")
+    return next(filter(None, map(camera_sensor.other, loader + drivers)), "")
 
 
 def partition_sizes(text: str) -> dict:

@@ -764,6 +764,8 @@ def test_the_console_stops_when_u_boot_names_another_chip():
         ({"soc": "ssc338q"}, "SSC338Q"),
         ({"soc": "ssc30kq", "sensor": "imx415"}, "IMX415"),
         ({"sensor": "gc4653"}, "GC4653"),
+        ({"sensor": "os04a10"}, "OS04A10"),
+        ({"sensor": "jxf37"}, "JXF37"),
     ],
 )
 def test_the_programmer_refuses_another_chip_or_sensor(tmp_path, named, said):
@@ -812,3 +814,16 @@ def test_the_console_stops_when_u_boot_names_another_sensor(tmp_path):
 def test_a_sensor_that_is_ours_or_not_named_is_no_reason_to_refuse():
     for sensor in ("imx335", "IMX335_fpv", "", "auto", "unknown"):
         cf.check_chip({"soc": "ssc30kq", "sensor": sensor})
+
+
+def test_every_way_of_flashing_knows_the_same_sensors():
+    import camera_reflash
+    import camera_sensor
+
+    for name in ("os04a10", "jxf37", "jxf23", "sc3336", "IMX415", "gc4653_mipi"):
+        plain = name.lower().split("_")[0]
+        assert camera_sensor.other(name) == plain and camera_reflash.other_sensor(f"env {name}") == plain
+        with pytest.raises(FlashError, match=plain.upper()):
+            cf.check_chip({"sensor": name})
+    for name in ("imx335", "imx335_mipi", "", "auto", "unknown", "config", "sensor0"):
+        assert camera_sensor.other(name) == "" == camera_reflash.other_sensor(f"env {name}")
