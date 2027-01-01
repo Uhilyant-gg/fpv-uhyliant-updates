@@ -121,9 +121,21 @@ ApplicationWindow {
         if (!w.setupMode && ui.mainDetached === true && Qt.application.screens.length > 1)
             w.primaryDetached = true;
     }
+    // A camera left half written comes back only with the programmer (O18): while one is being written the station stays
+    // open. The longest way, the programmer's, takes 10-15 min; after twice that the work hangs and holds nobody.
+    readonly property bool cameraWritten: cameraFlash?.busy === true || Object.values(cameraReflash?.states ?? {}).some(s => s.state === "working")
+    readonly property int cameraWrittenLimit: 30 * 60 * 1000
+    property double cameraWrittenSince: 0
+    onCameraWrittenChanged: cameraWrittenSince = Date.now()
     // Alt+F4 / «Закрити» on the taskbar in flight must not drop the control: ask first (the «Вийти» button of
     // QuitConfirm sets closingDown itself and then closes for real). The same with an armed drone left at home (F14).
     onClosing: function (close) {
+        if (cameraWritten && Date.now() - cameraWrittenSince < cameraWrittenLimit) {
+            close.accepted = false;
+            closingDown = false;
+            sayRestart("Камера зараз прошивається. Станцію можна закрити, коли прошивку буде завершено.");
+            return;
+        }
         var real = telemetryRuntime.fields;  // not «t»: its sample numbers in «Налаштування екрана» are of an armed drone
         if (!closingDown && (connected || (real.connected === true && real.armed === true))) {
             close.accepted = false;

@@ -874,6 +874,8 @@ def build(rt):
     s.addUpdateBlocker('автопілот озброєний', lambda: (telemetry.telemetry or {}).get('armed') is True)
     s.addUpdateBlocker('активна трансляція', lambda: rt.broadcast.active)
     s.addUpdateBlocker('триває політ', lambda: rt.account.inFlight)
+    # The camera would stay half written (O18); «working» is one step's state, both end by their own time limits.
+    s.addUpdateBlocker('прошивається камера', lambda: rt.camera_flash.busy or camera_reflash.writing())
     # Their drone's link and the handover go over this PC (audit 2026-12-31, U1).
     s.addUpdateBlocker('летить інша станція групи (або це ще перевіряється)', group.others_fly)
     publish(rt, locals())

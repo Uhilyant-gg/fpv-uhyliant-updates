@@ -305,6 +305,10 @@ class CameraReflash(QObject):
     def busy(self, device_id) -> bool:
         return (self._states.get(device_id) or {}).get("state") == "working"
 
+    def writing(self) -> bool:
+        """Any camera is being flashed over the network now."""
+        return any(s.get("state") == "working" for s in list(self._states.values()))
+
     def _host(self, device_id, item) -> str:
         host = self._host_for(device_id) if self._host_for is not None else ""
         return host or str(item.get("host", "")).strip()
