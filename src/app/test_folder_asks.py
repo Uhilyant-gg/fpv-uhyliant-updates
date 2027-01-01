@@ -152,3 +152,23 @@ def test_an_error_is_an_answer_and_a_thread_that_does_not_start_is_not_the_folde
     asks = FolderAsks(none_left, QTimer())
     asks.ask("E:/rec", lambda: 1, got.append)
     assert got[-1] is NO_ANSWER and not asks.silent("E:/rec")
+
+
+def test_a_question_without_a_thread_is_asked_again_by_itself(until, monkeypatch):
+    """NEW 10 of 2.1.54: nobody else asked that folder, so its records were not shown until the next start."""
+    monkeypatch.setattr(folder_asks, "THREAD_AGAIN_S", 0.1, raising=False)
+    tries, got, late = [], [], []
+
+    def submit(job):
+        tries.append(time.monotonic())
+        if len(tries) < 4:
+            raise RuntimeError("can't start new thread")
+        threading.Thread(target=job).start()
+
+    timer = QTimer()
+    asks = FolderAsks(submit, timer)
+    asks.ask("E:/rec", lambda: "videos", got.append, 5, slow=True, late=late.append, name="videos")
+    assert got == [NO_ANSWER]
+    assert until(lambda: late == ["videos"]) and got == [NO_ANSWER]
+    assert len(tries) == 4 and tries[-1] - tries[0] >= 0.25, "not at every look"
+    assert until(lambda: not timer.isActive())
