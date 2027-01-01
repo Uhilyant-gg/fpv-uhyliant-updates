@@ -164,6 +164,51 @@ CLOCK_RATE_SPAN_S = 5.0
 CLOCK_RATE_SNAP = 0.1
 
 
+# The hole of an outage is not loss (Starlink flights of 2026-12-29: a handover cuts the video for 0.5–9 s, then the link is
+# as good as before). Counted as loss it read 60–90 % in the second the video came back, and «Авто» on the camera gave up
+# its quick way back for it. Not shorter: one lost frame at 10 a second is 0.2 s of silence already.
+OUTAGE_GAP_S = 0.5
+# Only after packets came this long without such a hole: when the video begins, and after another hole. A link that breaks
+# every few seconds is a bad link: only its first hole is told apart, the rest is loss, so neither the pilot nor «Авто»
+# reads 0 % there (review 2026-12-31: 1.1 s on, 0.6 s off = 34 % lost and 0 % said).
+OUTAGE_AFTER_S = 1.0
+OUTAGE_APART_S = 5.0
+# The edges of an outage are not clean: a few packets queued before it, or overtaken, may come first when the link returns
+# (what is missing within this time of the return is still the outage's), and one may stray through in the middle (packets
+# for no longer than this end no outage). Only so many strays an outage, and only this long after it began: a link that has
+# collapsed into short bursts loses packets, and «Авто» must hear of it at once (second review: 0 % for its first 10 s).
+OUTAGE_EDGE_S = 0.1
+OUTAGE_STRAYS = 2
+OUTAGE_STRAY_S = 10.0
+
+
+class Outages:
+    """Tells the hole of an outage from the holes of a lossy link, packet by packet (both cameras' counters)."""
+
+    def __init__(self):
+        self._last = self._from = None  # the newest packet; the first one since the last silence
+        self._needed = OUTAGE_AFTER_S  # packets must have come this long for a silence to be an outage
+        self._began = None  # the last packet before the outage that this packet ends, or has just ended
+        self._strays = 0  # bursts that came through in that outage
+
+    def back_from(self, arrival: float) -> bool:
+        """Packets missing right before this one were cut off by an outage, not lost."""
+        last, self._last = self._last, arrival
+        if last is None:
+            self._from = arrival
+            return False
+        if arrival - last >= OUTAGE_GAP_S:
+            came = last - self._from
+            if came >= self._needed:
+                self._began, self._strays = last, 0
+            elif self._began is not None:
+                self._strays += 1
+                if came >= OUTAGE_EDGE_S or self._strays > OUTAGE_STRAYS or arrival - self._began > OUTAGE_STRAY_S:
+                    self._began = None
+            self._from, self._needed = arrival, OUTAGE_APART_S
+        return self._began is not None and arrival - self._from < OUTAGE_EDGE_S
+
+
 class RtpStats:
     """Counts one window (normally a second) at a time; jitter follows RFC 3550."""
 
@@ -175,6 +220,7 @@ class RtpStats:
         self._jitter = 0.0
         self._transit = None
         self._last_at = None
+        self._outages = Outages()
         # Frame sizes (payload bytes by RTP timestamp): a key frame much smaller than the ordinary ones is the
         # encoder starving it (Waybeam's qpDelta -12): the picture blurs once per key frame.
         self._frame_ts = None
@@ -222,6 +268,7 @@ class RtpStats:
         self._packets = 0
         self._bytes = 0
         self._expected = 0
+        self._cut = 0  # packets missing in the hole of an outage: told apart, not loss
         self._restarted = False
 
     def feed(self, data: bytes, arrival: float):
@@ -230,6 +277,7 @@ class RtpStats:
             return
         seq, ts, ssrc, _ = header
         self._last_at = arrival
+        back = self._outages.back_from(arrival)
         key = starts_keyframe(data[12 + 4 * (data[0] & 0x0F) :], self._codec)
         if key:
             self._keyframes = (self._keyframes + [arrival])[-6:]
@@ -251,7 +299,8 @@ class RtpStats:
             return
         delta = (seq - self._max_seq) & 0xFFFF
         if 0 < delta < 0x8000:  # newer packet; a late duplicate or reordering adds nothing
-            self._expected += delta
+            self._expected += 1 if back else delta
+            self._cut += delta - 1 if back else 0
             self._max_seq = seq
         self._follow_clock(ts, arrival)
         transit = arrival * CLOCK_HZ - ts * self._scale
@@ -286,6 +335,7 @@ class RtpStats:
         result = {
             "packets": self._packets,
             "lossPct": round(100.0 * lost / self._expected, 1) if self._expected else 0.0,
+            "cutPackets": self._cut,
             "jitterMs": round(self._jitter * 1000 / CLOCK_HZ, 1),
             # Per second of the window really counted: a late reader (the screen busy for a few seconds) must not
             # show several seconds' bytes as one (2.0.62 on our firmware: «26,1 Мбіт/с» at 4 Mbit/s).

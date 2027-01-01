@@ -107,6 +107,19 @@ def test_a_pause_with_no_packet_lost_is_not_blamed_on_the_link():
     assert "втрат у мережі не було" in verdict["causes"][0]["text"]
 
 
+def test_a_short_break_of_the_link_is_named_and_not_blamed_on_the_camera():
+    """Its packets are in cutPackets, lossPct stays 0 (rtp_relay.Outages): the summary said «втрат у мережі не було»."""
+    broke = flight(**{"47": {"lossPct": 0.0, "cutPackets": 126, "frozenMs": 250, "hiddenFrames": 6}})
+    verdict = fv.build(broke, [], STARTED, 480)
+    assert verdict["level"] == "warn"
+    assert verdict["causes"][0]["text"] == "21:00 — зв’язок коротко обривався, картинка зупинялась (пауз 0,2 с)"
+    after = {"48": {"lossPct": 0.0, "frozenMs": 250, "hiddenFrames": 6}}  # the picture stood in the second after it
+    first = {"47": {"lossPct": 0.0, "cutPackets": 126, "frozenMs": 0, "hiddenFrames": 1}}
+    assert "зв’язок коротко обривався" in fv.build(flight(**first, **after), [], STARTED, 480)["causes"][0]["text"]
+    lossy = flight(**{"47": {"lossPct": 9.0, "cutPackets": 126, "frozenMs": 250, "hiddenFrames": 6}})
+    assert "канал не встигав" in fv.build(lossy, [], STARTED, 480)["causes"][0]["text"]
+
+
 def test_the_video_gone_after_landing_is_not_counted():
     landed = lost(flight(armed=False), 470, 10)
     assert fv.build(landed, [], STARTED, 480)["level"] == "ok"

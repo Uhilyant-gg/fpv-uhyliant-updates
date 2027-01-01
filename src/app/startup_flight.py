@@ -4,6 +4,7 @@ wind, landing zone, link test, reports, preflight check, «Заборона ар
 import camera_only
 import connections_runtime
 from app_paths import ACCOUNT_DATA, PERSONAL_DATA
+from key_frame import damage_pct
 from startup_objects import publish
 from version import VERSION, WINDOW_TITLE
 
@@ -122,7 +123,7 @@ def build(rt):
         )
         # Packets come but no picture (a new decoder waits for a full frame): ask the camera for one, every time.
         key_frame.observe(
-            0 if link_monitor.lost else details.get('lossPct', 0),
+            0 if link_monitor.lost else damage_pct(details),
             waiting=bool(link_monitor.lost and link_doctor.code == 'no-picture'),
         )
 
@@ -210,7 +211,7 @@ def build(rt):
         sample['alerts'] = {
             a['code']: {'level': a.get('level', ''), 'text': a.get('text', '')} for a in flight_alerts.alerts
         }
-        for key in ('lossPct', 'jitterMs', 'kbps', 'smoothingMs', 'internet', 'hiddenFrames', 'frozenMs'):
+        for key in ('lossPct', 'cutPackets', 'jitterMs', 'kbps', 'smoothingMs', 'internet', 'hiddenFrames', 'frozenMs'):
             if key in details:
                 sample[key] = details[key]
         sample.update(auto_fed)
@@ -335,6 +336,7 @@ def build(rt):
         sample.update(
             {
                 'lossPct': details.get('lossPct'),
+                'cutPackets': details.get('cutPackets'),
                 'linkLossPct': auto_fed.get('linkLossPct'),
                 'jitterMs': details.get('jitterMs'),
                 'kbps': details.get('kbps'),
@@ -507,7 +509,7 @@ def build(rt):
             sample['reachable'] = sample['reachable'] or (not link_monitor.lost and link_monitor.fps > 0)
             if kind == 'static':
                 sample.update(latencyMs=None, pushed=True)
-            for key in ('lossPct', 'jitterMs', 'smoothingMs'):
+            for key in ('lossPct', 'cutPackets', 'jitterMs', 'smoothingMs'):
                 if key in details:
                     sample[key] = details[key]
         return sample

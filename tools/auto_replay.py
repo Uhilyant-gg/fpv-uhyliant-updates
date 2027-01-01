@@ -70,9 +70,9 @@ def build(folder: Path) -> list[str]:
     return [*wsl, out]
 
 
-def replay(run: list[str], rows, low, high, ping_limit=150, react=1, gap_as_loss=True, both_ways=False) -> list[dict]:
+def replay(run: list[str], rows, low, high, ping_limit=150, react=1, gap_as_loss=False, both_ways=False) -> list[dict]:
     """One dict a second: kbps, fps, reason, why, pause. gap_as_loss: the second the video returns in carries the
-    outage's packets as loss, as the station's counter does. both_ways: the way up dies with the video, so the camera
+    outage's packets as loss, as a station up to 2.1.54-rc10 counted them (rtp_relay.Outages tells them apart now). both_ways: the way up dies with the video, so the camera
     stops hearing the station (auto_replay.c says why each of the two has both ways)."""
     text = "".join(f"{a} {b} {c} {d}\n" for a, b, c, d in rows)
     args = [low, high, ping_limit, react, int(gap_as_loss), int(both_ways)]
@@ -156,7 +156,7 @@ def main(argv=None) -> int:
                 seconds = replay(run, rows, low, high, react=args.react)
                 print(f"  {label} ({low}…{high}): {said(judge(rows, seconds, low, high))}")
                 for both, way in ((False, "станцію чути"), (True, "станцію теж не чути")):
-                    for gap, word in ((False, "повернення чисте"), (True, "пакети обриву як втрати")):
+                    for gap, word in ((False, "повернення чисте"), (True, "стара станція: пакети обриву як втрати")):
                         only = replay(run, alone, low, high, react=args.react, gap_as_loss=gap, both_ways=both)
                         print(f"    лише обриви, {way}, {word}: {said(judge(alone, only, low, high))}")
                 if args.seconds:

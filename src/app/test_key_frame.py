@@ -1,6 +1,6 @@
 """The station asks the camera for a full frame when the video is damaged (owner, 2026-12-05)."""
 
-from key_frame import KeyFrameRequester
+from key_frame import KeyFrameRequester, damage_pct
 
 
 def make(host="10.0.0.2"):
@@ -83,3 +83,10 @@ def test_an_unreadable_bitrate_changes_nothing():
     req, calls, texts, now = make_firm(bitrate_answer="not json")
     assert req.damaged(3.0) and texts == ["/api/v1/get?video0.bitrate"] and calls == ["/request/idr"]
     assert req.nudges == 0
+
+
+def test_after_an_outage_a_full_frame_is_asked_though_nothing_counts_as_loss():
+    req, calls, _ = make()
+    assert not req.observe(damage_pct({"lossPct": 0.0, "cutPackets": 0}))
+    assert req.observe(damage_pct({"lossPct": 0.0, "cutPackets": 40})) and calls == [("10.0.0.2", "/request/idr")]
+    assert damage_pct({"lossPct": 2.5}) == 2.5 and damage_pct({}) == 0

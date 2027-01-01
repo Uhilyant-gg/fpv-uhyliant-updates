@@ -576,6 +576,40 @@ def _second_of(rt, clock, numbers, ssrc=0x7E57):
     return rt.packets_sent, rt.lossPct
 
 
+def test_the_hole_of_an_outage_is_not_its_loss():
+    """By the main video's rule (rtp_relay.Outages)."""
+    rt, clock = _counting()
+
+    def come(numbers):
+        for n in numbers:
+            clock[0] = 100.0 + n * 0.066
+            rt._see(rtp(n, n * 3600, TRAIL), 0.0)
+
+    come(range(20))
+    come(range(60, 70))  # 2.6 s of nothing, 40 packets cut off
+    clock[0] += 0.01
+    rt._look()
+    assert (rt.packets_sent, rt.lossPct) == (30, 0.0)
+    come(range(71, 90, 2))  # and ordinary loss right after it
+    clock[0] += 0.01
+    rt._look()
+    assert 44 <= rt.lossPct <= 50.0  # the first moment of the return is still the outage's (OUTAGE_EDGE_S)
+
+
+def test_a_link_that_keeps_breaking_is_its_loss():
+    rt, clock = _counting()
+    seen = []
+    for n in range(15 * 20):
+        if n % 25 < 16:  # 1.1 s come, 0.6 s do not
+            clock[0] = 100.0 + n * 0.066
+            rt._see(rtp(n, n * 3600, TRAIL), 0.0)
+        if n % 15 == 14:
+            clock[0] = 100.0 + (n + 0.5) * 0.066
+            rt._look()
+            seen.append(rt.lossPct)
+    assert sum(seen[4:]) / len(seen[4:]) > 25
+
+
 def _counting(connections=None, devices=None):
     clock = [100.0]
     rt = ThermalRuntime(devices or Devices(), connections or Connections(), None, clock=lambda: clock[0], look_ms=0)

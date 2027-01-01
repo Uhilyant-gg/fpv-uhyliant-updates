@@ -38,7 +38,7 @@ import frame_flush
 import push_video as pv
 from crash_mp4 import CLOCK, GAP_MAX_S
 from camera_pip import PAUSE_LINK, never_paused, pause_text
-from rtp_relay import SEQ_JUMP, parse_rtp
+from rtp_relay import SEQ_JUMP, Outages, parse_rtp
 from video_fec import JUMP_BACK, FecReceiver
 
 THERMAL_PT = 99  # rtp_relay.THERMAL_PT: the camera's thermal stream in the video's own stream
@@ -349,6 +349,7 @@ class ThermalRuntime(QObject):
         self._ordered_seq = None  # the newest packet's number
         self._ordered = {}  # the last JUMP_BACK of them: number and hash (_began_again)
         self._seq_last = None  # the newest sequence number seen (16 bits); None = counted afresh from the next one
+        self._outages = Outages()  # the hole of an outage is not its loss
         self._ssrc = None  # the stream those numbers are of
         self._seq_expected = 0  # packets the numbers say were sent since the last look
         self._seq_got = 0  # packets that came since the last look
@@ -620,6 +621,7 @@ class ThermalRuntime(QObject):
         if header is None:
             return
         seq, stamp, ssrc, _ = header
+        back = self._outages.back_from(at)
         last = self._seq_last
         step = 0 if last is None else (seq - last) & 0xFFFF
         if last is None or ssrc != self._ssrc or SEQ_JUMP <= step <= 0x10000 - JUMP_BACK:
@@ -629,7 +631,7 @@ class ThermalRuntime(QObject):
             return  # a duplicate
         elif step < SEQ_JUMP:
             self._seq_last = seq
-            self._seq_expected += step
+            self._seq_expected += 1 if back else step
         self._seq_got += 1
         transit = at * 90000.0 - stamp
         if self._transit is not None:

@@ -3,9 +3,9 @@ the agent's own loop gets the outages, losses and delays of a recorded flight se
 
 What is held here: the outages of a real Starlink flight alone (a few seconds of nothing, then a clean link) do not
 leave the video low, WHEN the way up lives through them and the second the video returns in comes to «Авто» clean.
+An older station counts the outages' packets as loss in the return second: held too, less strictly.
 What is NOT held, because «Авто» does not do it yet (docs/notes/video.md, «Авто on a recorded Starlink flight»): the
-same outages with their packets counted as loss in the return second, or with the way up dead too, and the losses of
-the real flight. The new «Авто» has to change these, and then this file gets their numbers."""
+losses of the real flight. The new «Авто» has to change these, and then this file gets their numbers."""
 
 import sys
 from pathlib import Path
@@ -45,6 +45,17 @@ def test_outages_alone_do_not_keep_the_video_low_when_the_return_is_clean(run, n
     assert about["back_counted"] >= 10 and about["back_never"] == 0 and about["back_median"] <= 3, about
 
 
+@pytest.mark.parametrize("name", ["starlink-a", "starlink-b"])
+def test_an_older_station_does_not_end_the_quick_way_back(run, name):
+    """A station up to 2.1.54-rc10 sends the outage's packets as 60-90 % loss in the return second. Before the agent knew
+    that (au_gap) it was near the top 67 % / 9 % of these flights, and 16 % / 9 % with the way up dead too."""
+    rows = [[lost, 10000 if lost else 0, 30, 0] for lost, *_ in starlink.load(name)]
+    top = lambda both: auto_replay.judge(  # noqa: E731
+        rows, auto_replay.replay(run, rows, 100, 6144, gap_as_loss=True, both_ways=both), 100, 6144
+    )["top"]
+    assert top(False) >= 60 and top(True) >= 25
+
+
 def test_the_station_and_the_loop_stand_between_the_link_and_auto(run):
     """auto_replay.c: no ping for 6 s after an outage, the outage's packets as loss on the return (asked for), and no
     figures for 4 s after «Авто» asked for a video pause."""
@@ -55,8 +66,9 @@ def test_the_station_and_the_loop_stand_between_the_link_and_auto(run):
     seconds = auto_replay.replay(run, rows, 100, 6144, gap_as_loss=False)
     assert seconds[45]["kbps"] >= seconds[39]["kbps"]
     assert auto_replay.replay(run, [calm] * 40 + [late] * 5, 100, 6144)[-1]["kbps"] < seconds[39]["kbps"]
-    # The packets of a 4 s outage as loss in the return second: the bitrate is lower than with a clean return.
-    rows = [calm] * 40 + [[1, 10000, 30, 0]] * 4 + [calm] * 6
+    # The packets of a second outage as loss in its return second, right after the first one's were forgiven: the
+    # bitrate is lower than with a clean return.
+    rows = [calm] * 40 + ([[1, 10000, 30, 0]] * 4 + [calm]) * 2 + [calm] * 6
     clean = auto_replay.replay(run, rows, 100, 6144, gap_as_loss=False)
     lossy = auto_replay.replay(run, rows, 100, 6144, gap_as_loss=True)
     assert lossy[-1]["kbps"] < clean[-1]["kbps"]
