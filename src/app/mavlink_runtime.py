@@ -12,7 +12,7 @@ import job_faults
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 import fc_failsafe  # noqa: E402
-from arm_block import stands  # noqa: E402
+from arm_block import RC_HELD_S, stands
 from armed_changes import ArmedChanges, SinceArmed  # noqa: E402
 from fc_switches import (  # noqa: E402
     ardupilot_rudder,
@@ -128,7 +128,7 @@ RESTART_FIRST_MS = 2000
 RESTART_MAX_MS = 30000
 
 
-RC_REBOOT_MS = 2000  # the controller's clock went back by more: no late packet, it started anew
+RC_REBOOT_MS = 2000  # the controller's clock is behind ours by more: no late packet, it started anew
 RC_STALE_S = 8.0  # as msp_runtime gives its channels
 
 
@@ -255,6 +255,7 @@ class MavlinkWorker(QThread):
         out["fcFailsafe"] = fc_failsafe.mavlink_failsafe(self._data.get("autopilotType"), self._switch_params)
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")
+        out["armedSaid"] = self._data.get("armed") if out["armedAt"] is not None else None
         out["rcChannelsAt"] = self._rc_at
         if self._rc_at is not None and now - self._rc_at > RC_STALE_S:
             out["rcChannels"] = None  # the link died: where the drone's switches were then says nothing now
@@ -488,7 +489,7 @@ class MavlinkWorker(QThread):
         elif kind == "RC_CHANNELS":
             rssi = int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None
             other = rssi is None and self._data.get("rssiSource") == "RADIO_STATUS"  # the telemetry radio's one stays
-            self._rc_at = time.monotonic()
+            before, self._rc_at = self._rc_at, time.monotonic()
             # What the autopilot takes as its channels (an override included): the station checks control over IP.
             count = min(int(getattr(msg, "chancount", 0)), 18)
             channels = [int(getattr(msg, f"chan{i}_raw", 0)) for i in range(1, 19)]
@@ -504,8 +505,9 @@ class MavlinkWorker(QThread):
                 other = self._data.get("rssiSource") == "RADIO_STATUS"
             channels = channels[:count]
             boot = int(getattr(msg, "time_boot_ms", 0))
-            if boot + RC_REBOOT_MS < self._rc_boot:
-                self._rc_held = []  # it started anew, its switches too
+            passed = self._rc_at - before if before is not None else 0.0
+            if passed > RC_HELD_S or boot + RC_REBOOT_MS < self._rc_boot + passed * 1000:
+                self._rc_held = []  # what was in between nobody saw, or it started anew, its switches too
             self._rc_boot = boot
             held = stands(channels, self._rc_held, max(len(channels), len(self._rc_held)))
             self._rc_held = [int(v) for v in held]

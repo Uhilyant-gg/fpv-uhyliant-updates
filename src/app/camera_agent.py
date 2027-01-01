@@ -219,6 +219,8 @@ from camera_agent_wire import (  # noqa: F401 - the whole moved part stays reach
     ACCEPT_WAIT_S,
     ASK_READ_S,
     ASKED_S,
+    GROUND_WORD_S,
+    NAMES_WAIT_S,
     CLAIM_REPEAT_S,
     _PILOT_LINE,
     _READER_LINE,
@@ -564,7 +566,8 @@ class CameraAgent(QObject):
         self._was_reader = ""  # that camera, until this pilot opens its flight anew: no controls by themselves (F7)
         # _arm_unsettled: when the read-back's ARM switch was first seen to disagree with «armed»
         self._arm_apart_at = None
-        self._asked = None  # (the question of arm_block.Ask the person pressed on once, when)
+        self._asked = None  # (_ask_key of the question the person pressed on once, when)
+        self._unnamed_at = None  # since when the drone's switches are waited for (_ready_to_steer)
         self._match_hint = ""  # handoverHint: this radio vs the drone's channels while an offer / a takeover waits
         self._pilot_seen = None  # the pilot the agent named last (a change goes to «Звіти»)
         self._claimed = ("", 0)  # (camera, kind) of the last «Прийняти» / «Забрати» the agent has not settled yet
@@ -4640,6 +4643,18 @@ class CameraAgent(QObject):
             self._arm_apart_at = read
         return said <= self._arm_apart_at + ARM_SETTLES_S
 
+    def _this_drone(self) -> dict:
+        """The telemetry, {} while it is still the last camera's controller (_switch_map)."""
+        if (getattr(self._fc_link, "stream_device", "") or self._device) != self._device:
+            return {}
+        return getattr(self._telemetry, "telemetry", None) or {}
+
+    def _ask_key(self, kind, why):
+        """A press answers this question only: this drone, and every switch on both radios where it stands now."""
+        drone = self._this_drone()
+        sides = self._channels_now(), drone.get("rcChannels"), drone.get("rcHeld")
+        return kind, self._device, str(why), *map(arm_block.places, sides)
+
     def _ready_to_steer(self, kind=ACCEPT_KIND) -> str:
         """Why this station cannot take the drone now ("" = it can): its radio must give the channels already, and its
         ARM / mode switches and throttle must be where the drone flies on (arm_block.handover_why, audit 2.1.26 A1); on
@@ -4649,48 +4664,53 @@ class CameraAgent(QObject):
         channels = self._channels_now()
         if channels is None:
             return "Пульт не дає каналів: увімкніть його й перевірте підключення."
-        telemetry = getattr(self._telemetry, "telemetry", None) or {}
-        if (getattr(self._fc_link, "stream_device", "") or self._device) != self._device:
-            telemetry = {}  # the last camera's controller: its data are still the ones read (_switch_map)
+        telemetry = self._this_drone()
+        said = telemetry.get("armedAt")
         if self._arm_unsettled(telemetry):
             return "Станція перевіряє, чи працюють мотори. Зачекайте секунду."
-        armed, switches = telemetry.get("armed"), telemetry.get("fcSwitches")
-        now = arm_block.armed_now(armed, telemetry.get("armedAt"), telemetry.get("rcChannelsAt"))
-        if armed is False and now is None and arm_block.arm_on(channels, arm_block.main_entries(switches)):
-            return "Немає свіжих даних польотника: не видно, чи увімкнені мотори. Зачекайте даних."  # a lost heartbeat
+        clock, came = time.monotonic(), telemetry.get("rcChannelsAt")
+        now = arm_block.armed_now(telemetry.get("armed"), said, came)
+        partly = telemetry.get("fcSwitchesKnown") is False
+        self._unnamed_at = (self._unnamed_at or clock) if partly else None
+        lost = now is not False and came is not None and clock - came > arm_block.RC_HELD_S
         learned = getattr(self._actions, "throttleChannel", None)
         throttle = learned() if callable(learned) else None
         throttle = arm_block.THROTTLE if throttle is None else throttle
         return arm_block.handover_why(
             channels,
-            telemetry.get("rcChannels"),
-            switches,
+            None if lost else telemetry.get("rcChannels"),
+            telemetry.get("fcSwitches"),
             now,
             take=kind == TAKE_KIND,
             throttle=throttle,
             drone_throttle=arm_block.drone_throttle(telemetry.get("provider"), throttle),
-            whole=telemetry.get("fcSwitchesKnown") is not False,
+            whole=not partly,
             kept=telemetry.get("provider") == "MAVLink",  # there only an ArduPilot names its switches
             arm_named=telemetry.get("fcArmNamed"),
             since=telemetry.get("rcSinceArmed"),
             received=telemetry.get("rcReceived"),
-            last=telemetry.get("rcHeld"),
+            last=None if lost else telemetry.get("rcHeld"),
+            grounded=telemetry.get("armedSaid") is False and said is not None and clock - said <= GROUND_WORD_S,
+            reading=partly and clock - self._unnamed_at < NAMES_WAIT_S,
+            mode=telemetry.get("flightMode"),
             # «Тримати» longer than the pilot's silence: the drone still flies on the old pilot's throttle.
             held=self._status.get("state") in ("active", "hold"),
         )
 
     def _match_look(self):
         """«Прийняти» / «Забрати» waits: the live hint whether this radio matches the drone (with every status answer)."""
-        hint = ""
+        hint, kind = "", ACCEPT_KIND if self.offerFrom else TAKE_KIND
         if self._reader and not self._claim and (self.offerFrom or self.canTakeOver):
-            hint = self._ready_to_steer(ACCEPT_KIND if self.offerFrom else TAKE_KIND)
+            hint = self._ready_to_steer(kind)
         elif self._claim:
             # Watched on while the claim waits: begun anew with every answer it would never settle, and a lost «Забрати»
             # would not be sent again on a drone in its failsafe (its ARM reads low while the motors run).
             self._arm_unsettled(getattr(self._telemetry, "telemetry", None) or {})
         else:
             self._arm_apart_at = None  # the next offer looks anew
-        old = self._asked and (self._asked[0] != hint or time.monotonic() - self._asked[1] > ASKED_S)
+        old = self._asked and (
+            self._asked[0] != self._ask_key(kind, hint) or time.monotonic() - self._asked[1] > ASKED_S
+        )
         if old:
             self._asked = None  # something changed, or it was long ago: asked anew
         if old or hint != self._match_hint:
@@ -4717,11 +4737,18 @@ class CameraAgent(QObject):
         """Pressed once on that question: the next press takes the drone."""
         return self._asked is not None
 
+    @Slot()
+    def forgetAsked(self):
+        """The window closed, «Ні» too: the first press counts no more."""
+        self._asked = None
+        self.changed.emit()
+
     def _claim_now(self, kind):
         why, now = self._ready_to_steer(kind), time.monotonic()
+        key = self._ask_key(kind, why)
         if isinstance(why, arm_block.Ask):
-            if self._asked is None or self._asked[0] != why or now - self._asked[1] > ASKED_S:
-                self._asked, self._match_hint = (why, now), why
+            if self._asked is None or self._asked[0] != key or now - self._asked[1] > ASKED_S:
+                self._asked, self._match_hint = (key, now), why
                 return False
             if now - self._asked[1] < ASK_READ_S:
                 return False  # a double click is no answer
@@ -4733,7 +4760,7 @@ class CameraAgent(QObject):
         # The channels go out first (the agent drops a reader's), so the agent takes them from the very next frame: no
         # gap the flight controller would see.
         self._claimed = (self._device, kind)
-        self._claim = {"kind": kind, "until": time.monotonic() + ACCEPT_WAIT_S, "seq": 0, "at": 0.0, "agreed": why}
+        self._claim = {"kind": kind, "until": time.monotonic() + ACCEPT_WAIT_S, "seq": 0, "at": 0.0, "agreed": key}
         self._asked = None
         if (getattr(self._telemetry, "telemetry", None) or {}).get("armed") is None:
             # «disarmed» of before says nothing: the station that flew it may have armed it since.
@@ -4782,7 +4809,8 @@ class CameraAgent(QObject):
             allowed = bool(offer) and offer["to"] == self._me()
         else:
             allowed = self._may_be_taken()
-        if allowed and self._ready_to_steer(claim["kind"]) in ("", claim["agreed"]):
+        why = self._ready_to_steer(claim["kind"]) if allowed else None
+        if why == "" or (why and self._ask_key(claim["kind"], why) == claim["agreed"]):
             self._claim_send()
 
     @Property(str, notify=changed)

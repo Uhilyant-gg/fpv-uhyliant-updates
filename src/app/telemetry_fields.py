@@ -18,6 +18,7 @@ NORMALIZED_FIELDS = (
     # When the controller said so (time.monotonic, stamped by the thread that read it): «Заборона арму» tells an answer
     # from before the pilot's ARM from one after it (camera_agent, arm_block).
     "armedAt",
+    "armedSaid",  # the last word on ARM, also once it is old and ``armed`` says None
     "flightMode",
     "batteryVoltage",
     "current",

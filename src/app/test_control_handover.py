@@ -2012,8 +2012,10 @@ def claims(link):
     return [d for d in link.sent if d[3] in (ca.ACCEPT_KIND, ca.TAKE_KIND)]
 
 
-@pytest.mark.parametrize("question", (False, True))
-@pytest.mark.parametrize("kind", (ca.ACCEPT_KIND, ca.TAKE_KIND))
+@pytest.mark.parametrize(
+    "kind, question",
+    [(ca.ACCEPT_KIND, False), (ca.TAKE_KIND, False), (ca.TAKE_KIND, True)],  # «Прийняти» never asks
+)
 def test_a_lost_claim_is_sent_again_and_never_after_it_was_given_up(tmp_path, kind, question):
     """Audit 2026-12-31, K3."""
     world, (a, _sa, link_a), (b, _sb, link_b) = pilot_and_reader(tmp_path)
@@ -2096,6 +2098,8 @@ def test_a_lost_takeover_of_a_drone_in_its_failsafe_is_sent_again(tmp_path):
     polled()
     b._arm_apart_at = time.monotonic() - 5
     world.cut[id(link_b)] = True
+    assert not b._claim_now(ca.TAKE_KIND) and b.handoverAsked  # its ARM reads low: a question, and a second press
+    b._asked = (b._asked[0], b._asked[1] - 2)
     assert b._claim_now(ca.TAKE_KIND), b.message
     world.cut[id(link_b)] = False
     polled()
@@ -2252,22 +2256,24 @@ def test_a_disarmed_drone_whose_pilot_has_no_radio_changes_hands(tmp_path, provi
 def test_an_old_disarmed_is_not_the_ground(tmp_path):
     """The read-back goes on, the arm state stopped coming: the drone may have taken off since."""
     world, _a, (b, *_) = pilot_and_reader(tmp_path)
+    base = time.monotonic() - 102
     telemetry = {
         "armed": False,
         "rcChannels": [1500, 1500, 1500, 1400, 1900, 1900],
         "fcSwitches": ARM5 + [MODE6],
         "provider": "MSP",
-        "armedAt": 100.0,
-        "rcChannelsAt": 98.8,
+        "armedAt": base + 100.0,
+        "armedSaid": False,
+        "rcChannelsAt": base + 98.8,
     }
     b._actions.channels = [1500, 1500, 988, 1500, 988, 988]
     b._telemetry.telemetry = telemetry
     assert b._ready_to_steer() == ""
-    b._telemetry.telemetry = {**telemetry, "rcChannelsAt": 100.5}
+    b._telemetry.telemetry = {**telemetry, "rcChannelsAt": base + 100.5}
     assert b._ready_to_steer() == ""
-    b._telemetry.telemetry = {**telemetry, "rcChannelsAt": 102.0}
+    b._telemetry.telemetry = {**telemetry, "rcChannelsAt": base + 102.0}
     assert "ARM" in b._ready_to_steer()
-    b._actions.channels = [1500, 1500, 1400, 1500, 1900, 988]
+    b._actions.channels = [1500, 1500, 1400, 1500, 1900, 1900]
     assert "Зачекайте" in b._ready_to_steer(), "the last word was «off»: a raised ARM waits for a new one"
 
 
@@ -2346,7 +2352,8 @@ def test_an_ardupilots_own_messages_say_the_motors_may_have_just_changed(tmp_pat
         assert b._telemetry.telemetry["fcSwitchesKnown"] is True and b._telemetry.telemetry["armed"] is armed
         b._actions.channels = [1500, 1500, 1000, 1500, mine, 1000, 1000, 1000]
         b._arm_apart_at = apart
-        return b._ready_to_steer(kind)
+        with patch("camera_agent.time.monotonic", return_value=now):
+            return b._ready_to_steer(kind)
 
     assert "Зачекайте" in look((100, True), [(100.1, 2000), (100.4, 1000)], 2000, 100.5), "landed: B's ARM is up"
     assert "Зачекайте" in look((100, False), [(100.1, 1000), (100.6, 2000)], 1000, 100.7), "the pilot arms"
@@ -2357,16 +2364,17 @@ def test_an_ardupilots_own_messages_say_the_motors_may_have_just_changed(tmp_pat
     # Joined with the motors on, the ARM switch read low: nobody here saw why (the stick's case: test_handover_table.py).
     for kind in (ca.ACCEPT_KIND, ca.TAKE_KIND):
         joined = (103, True), [(103.5, 1000)]
-        assert "увімкніть ARM" in look(*joined, 1000, 103.9, kind=kind, apart=100)
-        assert look(*joined, 2000, 103.9, kind=kind, apart=100) == "", "a raised ARM does nothing to motors already on"
+        for mine in (1000, 2000):
+            assert "«ARM» (канал 5): у дрона внизу" in look(*joined, mine, 103.9, kind=kind, apart=100)
 
 
-@pytest.mark.parametrize("act, kind", [("acceptOffer", ca.ACCEPT_KIND), ("takeOver", ca.TAKE_KIND)])
-def test_a_question_is_answered_by_a_second_press(tmp_path, act, kind):
-    """Fourth review of PR 1085: what nobody can know must not lock the drone out; the person decides, by two presses."""
-    world, (a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
-    b._telemetry.telemetry = {"armed": None, "rcChannels": None, "fcSwitches": None, "provider": "MAVLink"}
-    b._actions.channels = [1500, 1500, 1000, 1500, 1900, 1300]
+def test_a_question_is_answered_by_a_second_press(tmp_path):
+    """Fourth review of PR 1085: what nobody can know must not lock the drone out; the person decides, by two presses. Fifth:
+    the first one counts while the same window is open and no switch has moved, on this radio or on the drone."""
+    world, (_a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
+    read = {"armed": None, "rcChannels": None, "fcSwitches": None, "provider": "MAVLink"}
+    mine = [1500, 1500, 1000, 1500, 1900, 1300]
+    b._telemetry.telemetry, b._actions.channels = read, mine
 
     def look():
         b._ask_status()
@@ -2376,31 +2384,39 @@ def test_a_question_is_answered_by_a_second_press(tmp_path, act, kind):
         b._asked = (b._asked[0], b._asked[1] - seconds)
         look()
 
-    if kind == ca.ACCEPT_KIND:
-        a._ask_status()
-        a._read_answers()
-        a.offerTo(a.stations[0]["id"])
-    else:
-        world.cut[id(link_a)] = True
-        world.now += 21
+    world.cut[id(link_a)] = True
+    world.now += 21
     look()
-    press, question = getattr(b, act), b.handoverHint
+    question = b.handoverHint
     assert b.handoverAsk and not b.handoverAsked and "ще раз" in question
-    press()
+    b.takeOver()
     assert b.handoverAsked and b.controlRole == "reader" and b._claim is None
-    press()
+    b.takeOver()
     assert b._claim is None, "a double click is no answer"
-    b._actions.channels = [1500, 1500, 1000, 1500, 1000, 1300]
-    later(1.2)
-    assert not b.handoverAsked and b.handoverHint != question, "the switches moved: another question"
-    press()
-    later(1.2)
-    assert b.handoverAsked
+    held = {**read, "rcHeld": [0] * 5 + [1300]}
+    for telemetry, channels, why in (
+        (read, [*mine[:4], 1000, 1300], "another switch on this radio"),
+        (read, [*mine[:5], 1400], "a flight mode, in the same third of its way"),
+        (held, mine, "the drone's"),
+    ):
+        b._telemetry.telemetry, b._actions.channels = telemetry, channels
+        later(1.2)
+        assert not b.handoverAsked, why
+        b.takeOver()
+        assert b.handoverAsked and b._claim is None
+        b._telemetry.telemetry, b._actions.channels = read, mine
+        b._asked = (b._asked[0], b._asked[1] - 1.2)
+        b.takeOver()  # moved, and pressed before the next status answer
+        assert b.handoverAsked and b._claim is None, why
+    b.forgetAsked()  # «Ні», or the window closed
+    assert not b.handoverAsked
+    b.takeOver()
+    assert b.handoverAsked and b._claim is None, "opened anew: asked anew"
     later(ca.ASKED_S)
     assert not b.handoverAsked, "pressed once long ago"
-    press()
+    b.takeOver()
     later(1.2)
-    press()
+    b.takeOver()
     assert not b.handoverAsked
     look()
     assert b.controlRole == "pilot" and b.enabled
@@ -2448,14 +2464,16 @@ def test_a_drone_that_may_have_disarmed_this_moment_is_not_the_air(tmp_path):
     a.offerTo(ca.owner_of(b"b" * 32))
     b._actions.channels = [1500, 1500, 1000, 1500, 1900, 1500]
 
+    base = time.monotonic() - 102.6
+
     def look(armed, arm, said, read):
         b._telemetry.telemetry = {
             "armed": armed,
             "rcChannels": [1500, 1500, 1500, 1000, arm, 1500],
             "fcSwitches": ARM5 + [MODE6],
             "provider": "MSP",
-            "armedAt": said,
-            "rcChannelsAt": read,
+            "armedAt": base + said,
+            "rcChannelsAt": base + read,
         }
         b._ask_status()
         b._read_answers()
@@ -2467,7 +2485,7 @@ def test_a_drone_that_may_have_disarmed_this_moment_is_not_the_air(tmp_path):
     assert look(True, 1900, 101.0, 101.2) == "" and "Зачекайте" in look(True, 1000, 101.0, 101.4)
     assert "Зачекайте" in look(True, 1000, 101.5, 101.4), "the motors stop a moment after the switch"
     assert "Зачекайте" in look(True, 1000, 102.4, 102.4)
-    assert look(True, 1000, 102.6, 102.6) == "", "still armed long after it: the failsafe's own low value"
+    assert "не знає" in look(True, 1000, 102.6, 102.6), "still armed long after it: nobody saw why; the pilot flies on"
 
 
 def test_a_reader_asks_the_flight_controller_itself_once_the_pilot_is_silent(tmp_path):
