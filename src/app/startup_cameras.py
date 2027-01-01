@@ -863,7 +863,12 @@ def build(rt):
     )
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
-    v.push_resolver = connections.push_url_for
+    # Another station of this PC lets the video port go for a flight (O9).
+    from video_port_desk import VideoPortDesk
+
+    video_port_desk = VideoPortDesk(connections, lambda: rt.account.inFlight)
+    video_port_desk.open()
+    v.push_resolver = video_port_desk.url_for
     dvr_runtime.recordingChanged.connect(lambda: s.setRecordingActive(dvr_runtime.recording))
     # An update restarts the station: never on an armed drone, during a broadcast, or while a camera is flown.
     s.addUpdateBlocker('автопілот озброєний', lambda: (telemetry.telemetry or {}).get('armed') is True)
