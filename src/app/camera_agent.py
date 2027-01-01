@@ -4200,14 +4200,21 @@ class CameraAgent(QObject):
 
     def pilot_notes(self, device_id) -> bool:
         """For camera_guard: the pilot's own station leaves the camera its notes, so this one, which only watches, does not
-        log in for them. Without notes a camera last known disarmed restarts its network, later itself: so only while the
-        pilot's station is heard by the agent, never by the group's list alone on the camera opened here."""
+        log in for them. Without notes a camera last known disarmed restarts its network (3 min), later itself (15 min):
+        so only while the pilot's station was heard by the agent within TAKEOVER_S (a gap in this station's own link counts
+        as silence too), never by the group's list alone on the camera opened here."""
         if not device_id or self._enabled:
             return False
-        if device_id != (getattr(self._devices, "activeId", "") or ""):
-            return self.flown_elsewhere(device_id)  # not flown from here: the home screen after watching
         if self._reader and device_id == self._device and self._status:
-            return time.monotonic() - self._status_at <= ANSWER_MAX_AGE and self._pilot_silence() < TAKEOVER_S
+            return self._pilot_silence() < TAKEOVER_S  # (the home screen goes on reading the camera watched last)
+        quiet = self._quiet
+        if quiet and quiet[0] == device_id and quiet[2] and time.monotonic() - quiet[1] < TAKEOVER_S:
+            return True  # the reading ended by that gap a moment ago and is being joined again
+        if device_id != (getattr(self._devices, "activeId", "") or ""):
+            try:
+                return bool(self.group_flown(device_id)) and not (self._has_answer() and device_id == self._device)
+            except Exception:  # noqa: BLE001 - not known: noted as ever
+                return False
         # Just opened: who flies is not read yet, or this station is only joining the pilot's agent.
         joining = device_id in self._foreign or (self._reader and device_id == self._device)
         if self._has_answer() and not self._reader:

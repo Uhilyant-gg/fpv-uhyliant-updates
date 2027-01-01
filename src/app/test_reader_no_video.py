@@ -477,13 +477,26 @@ def test_only_a_pilot_who_is_heard_leaves_the_notes_for_all(tmp_path, monkeypatc
     assert not b.pilot_notes("cam"), "the pilot's station is gone, maybe with the drone in the air"
     monkeypatch.undo()
     assert b.pilot_notes("cam")
-    b._status_at -= ca.ANSWER_MAX_AGE + 1
+    b._status_at -= 10
+    assert b._status is status and b.pilot_notes("cam"), "a gap in this station's own link brings no login"
     b.group_flown = lambda device: "Пілот А"
-    assert b._status is status and not b.pilot_notes(
-        "cam"
-    ), "the agent is silent; the list alone is not enough in flight"
+    b._status_at -= ca.TAKEOVER_S
+    assert not b.pilot_notes("cam"), "the agent is silent for long; the list alone is not enough in flight"
     b._devices.activeId = ""
+    assert not b.pilot_notes("cam"), "nor on the home screen, for the camera still read"
     assert b.pilot_notes("another") and not b.pilot_notes(""), "the home screen: nothing is flown from here"
+
+
+def test_a_gap_that_ends_the_reading_brings_no_login_for_the_notes(tmp_path):
+    _world, _a, (b, *_) = pilot_and_reader(tmp_path)
+    b._status_at = b._started_at = time.monotonic() - ca.SILENT_S - 0.1
+    b._shell_for = None  # the camera does not answer now
+    b._ensure()
+    assert not b._reader and b.pilot_notes("cam")
+    device, since, read = b._quiet
+    b._quiet = (device, since - ca.TAKEOVER_S, read)
+    b._who_asked = ("cam", time.monotonic() - ca.WHO_WAIT_S)  # opened long ago
+    assert not b.pilot_notes("cam"), "silent for long: this station notes again"
 
 
 def test_the_wait_for_who_flies_ends(tmp_path, monkeypatch):
