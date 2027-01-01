@@ -418,7 +418,11 @@ def _red_seconds_after(run, limit=3.0, **back):
 
 def test_the_red_of_the_commands_goes_once_the_camera_confirms_them_again():
     """Bench 2.1.54 (testing note, fault 9): the red line outlived the return of the controls by 1-2 s."""
-    for lost in (dict(agentState="failsafe"), dict(silentS=4.0), dict(lostWhy="пульт не відповідає", agentState="hold")):
+    for lost in (
+        dict(agentState="failsafe"),
+        dict(silentS=4.0),
+        dict(lostWhy="пульт не відповідає", agentState="hold"),
+    ):
         run = Run()
         run.feed(15)
         run.feed(5, **lost)

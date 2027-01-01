@@ -41,11 +41,16 @@ CHECK = r"""    def check():
 def seen(state):
     """state: the one camera's onboardingState, None = no device at all. A password newer than any copy in both."""
     script = HEAD.replace(
-        "import firmware_pin", "import camera_passwords, firmware_pin\ncamera_passwords.CameraPasswords.newest_change = lambda self: 2**40"
+        "import firmware_pin",
+        "import camera_passwords, firmware_pin\ncamera_passwords.CameraPasswords.newest_change = lambda self: 2**40",
     )
     if state is None:
-        script = script.replace("c.execute('INSERT INTO devices VALUES", "(lambda *a: None)('INSERT INTO devices VALUES")
-        script = script.replace("c.execute('INSERT INTO streams VALUES", "(lambda *a: None)('INSERT INTO streams VALUES")
+        script = script.replace(
+            "c.execute('INSERT INTO devices VALUES", "(lambda *a: None)('INSERT INTO devices VALUES"
+        )
+        script = script.replace(
+            "c.execute('INSERT INTO streams VALUES", "(lambda *a: None)('INSERT INTO streams VALUES"
+        )
     else:
         script = script.replace("'onboardingState': 'ready'", f"'onboardingState': '{state}'")
     script += CHECK + TAIL
