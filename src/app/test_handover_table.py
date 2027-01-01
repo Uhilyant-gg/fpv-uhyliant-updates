@@ -268,13 +268,27 @@ NAMED_ROWS = [r for r in MAV_ROWS if not r[2] and "zeros" not in r[0] and "PX4" 
 
 
 @pytest.mark.parametrize("kind", [ACCEPT, TAKE])
-@pytest.mark.parametrize("story, more, low, up", [r[1:] for r in NAMED_ROWS], ids=[r[0] for r in NAMED_ROWS])
-def test_an_ardupilot_without_a_receiver_is_compared_as_any_other(clock, story, more, low, up, kind):
+@pytest.mark.parametrize("name, story, more, low, up", NAMED_ROWS, ids=[r[0] for r in NAMED_ROWS])
+def test_an_ardupilot_without_a_receiver_is_compared_as_any_other(clock, name, story, more, low, up, kind):
     if story[0][1] not in (OFF, ON):
         story = [(1, OFF), *story]  # whose channels they are is known from its first heartbeat on
     read = mavlink(story, clock, receiver=0, **more)
+    if kind == TAKE and not name.startswith("ground"):
+        # Main's answers to these rows: the channels of a gone pilot stay as he left them, and say nothing.
+        low, up = NO_DATA, "Зачекайте" if up == "Зачекайте" else NO_DATA  # a lost heartbeat comes before the channels
     check(answer(read, "MAVLink", A_LOW, kind), low)
     check(answer(read, "MAVLink", A_UP, kind), up)
+
+
+@pytest.mark.parametrize("left", [1500, UP])
+def test_on_the_ground_only_the_live_pilots_switches_are_compared(clock, left):
+    """A relay's knob the pilot left up: «Забрати» as on main, nothing is read back. «Прийняти» as with a receiver: a raised
+    function must stand as his."""
+    drone = mavlink([(1, OFF), (0.2, [LOW, UP, left, LOW])], clock, receiver=0, more={7: RELAY})
+    check(answer(drone, "MAVLink", [LOW, UP, LOW, LOW], TAKE), "")
+    check(answer(drone, "MAVLink", [LOW, UP, left, LOW], TAKE), "спрацює")
+    check(answer(drone, "MAVLink", [LOW, UP, LOW, LOW], ACCEPT), "як у дрона")
+    check(answer(drone, "MAVLink", [LOW, UP, left, LOW], ACCEPT), "")
 
 
 def test_a_live_pilot_hands_over_a_drone_without_a_receiver(clock):
@@ -305,20 +319,34 @@ RTL = 4
 )
 def test_without_a_receiver_nothing_is_missed(clock, aux, more, mine, expected, kind):
     story = [(1, OFF), (0.3, [LOW, *aux[1:]]), (0.3, aux), (0.5, ON), (0.2, aux), (0.8, ON), (0.2, aux)]
-    check(answer(mavlink(story, clock, receiver=0, **more), "MAVLink", mine, kind), expected)
+    check(
+        answer(mavlink(story, clock, receiver=0, **more), "MAVLink", mine, kind), NO_DATA if kind == TAKE else expected
+    )
 
 
-def test_the_pilots_station_is_gone_and_the_drone_has_no_receiver(clock):
-    """His channels end and the drone shows zeros: refused as before (PR 1085 is for that)."""
+@pytest.mark.parametrize("state", ["failsafe", "hold", "active"])
+@pytest.mark.parametrize("release", [None, 0])
+@pytest.mark.parametrize("throttle", [1600, 1000, 1400])
+def test_the_pilots_station_is_gone_and_the_drone_has_no_receiver(clock, throttle, release, state):
+    """ArduPilot does not clear the channels when they end: RC_Channels::read_input returns at once, and RC_CHANNELS shows the
+    last ones for ever. With FS_THR_ENABLE 0 the copter flies on at 1600, and a throttle at 1000 would drop it. Refused, as
+    on main (PR 1085 is for that); a release (0 on every channel) gives zeros on a Copter 4.0: the same."""
     drone = Ardu()
     drone.names({5: 153})
-    for armed, arm in ((False, LOW), (True, UP)):
-        drone.send(drone.out.rc_channels_encode(0, 0, 1500, 1500, 1000, 1500, arm, *[LOW] * 11, 0, 0, 255))
-        drone.heartbeat(armed)
-    drone.send(drone.out.rc_channels_encode(0, 0, *[0] * 18, 255))
+    drone.heartbeat(False)
+    last = [1500, 1500, 1000, 1500, LOW, UP, *[LOW] * 10, 0, 0]
+    drone.send(drone.out.rc_channels_encode(0, 0, *last, 255))
+    last[2], last[4] = 1600, UP
+    for second in range(26):
+        clock[0] += 1
+        shown = [0] * 18 if second and release == 0 else last
+        drone.heartbeat(True)
+        drone.send(drone.out.rc_channels_encode(0, 0, *shown, 255))
     read = drone.telemetry()
-    assert read["rcChannels"] == [] and read["rcReceived"] == 0
-    check(answer(read, "MAVLink", [UP, LOW, LOW, LOW], TAKE), NO_DATA)
+    assert read["armed"] is True and read["rcReceived"] == 0
+    assert read["rcChannels"] == ([] if release == 0 else last[:16])
+    for aux in ([UP, UP, *[LOW] * 10], [LOW] * 12):
+        check(answer(read, "MAVLink", aux, TAKE, throttle=throttle, state=state), NO_DATA)
 
 
 @pytest.mark.parametrize(
