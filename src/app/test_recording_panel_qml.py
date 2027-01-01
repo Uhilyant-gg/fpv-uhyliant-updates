@@ -136,3 +136,61 @@ def test_folder_setting_through_panel():
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "ok" in result.stdout
+
+
+# 2027-01-01: «Як на екрані» was not stored on the second PC. A real press of the mouse, in a wide and in a small window.
+CLICKS = r"""
+import sys, tempfile
+from pathlib import Path
+from PySide6.QtCore import QPointF, QSettings, Qt, QUrl
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQuick import QQuickView
+from PySide6.QtTest import QTest
+from dvr_runtime import DvrRuntime
+
+app = QGuiApplication(sys.argv)
+for size in ((1000, 800), (640, 500)):
+    tmp = Path(tempfile.mkdtemp())
+    settings = QSettings(str(tmp / "s.ini"), QSettings.IniFormat)
+    runtime = DvrRuntime(settings=settings, default_folder=str(tmp), disk=lambda job: job(), open_url=lambda url: True)
+    view = QQuickView()
+    view.rootContext().setContextProperty("dvrRuntime", runtime)
+    view.setResizeMode(QQuickView.SizeRootObjectToView)
+    view.setSource(QUrl.fromLocalFile(str(Path("RecordingSettingsPanel.qml").resolve())))
+    view.resize(*size)
+    view.show()
+    QTest.qWait(200)
+
+    def find(name):
+        stack = [view.rootObject()]
+        while stack:
+            item = stack.pop()
+            if item.objectName() == name:
+                return item
+            stack += item.childItems()
+        raise AssertionError(name)
+
+    for value in ("screen", "custom", "clean", "screen"):
+        button = find("dvrOption-content-" + value)
+        QTest.mouseClick(view, Qt.LeftButton, Qt.NoModifier, button.mapToScene(QPointF(button.width() / 2, button.height() / 2)).toPoint())
+        QTest.qWait(50)
+        assert runtime.options["content"] == value and find("dvrOption-content-" + value).property("on"), (size, value)
+    settings.sync()
+    assert QSettings(str(tmp / "s.ini"), QSettings.IniFormat).value("dvr/content") == "screen", "kept for the next start"
+    view.close()
+print("ok")
+"""
+
+
+def test_a_press_of_the_mouse_keeps_what_is_recorded():
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", PYTHONIOENCODING="utf-8")
+    result = subprocess.run(
+        [sys.executable, "-c", CLICKS],
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert result.returncode == 0 and "ok" in result.stdout, result.stdout + result.stderr
