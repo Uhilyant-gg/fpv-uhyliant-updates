@@ -180,7 +180,7 @@ def test_a_camera_without_md5sum_is_said_before_anything_is_read(tmp_path):
 
 def test_a_lasting_reason_of_the_second_try_is_the_one_that_is_said(tmp_path, monkeypatch):
     reflash, camera, order = _update_of_ours(tmp_path, monkeypatch)
-    errors = [cfb.BackupError("камера замовкла", again=True), cfb.BackupError(cfb.TEXT["room"].format(mb=33))]
+    errors = [cfb.BackupError("камера замовкла", again=True), cfb.BackupError(cfb.TEXT["room"].format(mb=33, older=""))]
 
     def fails(*_):
         raise errors.pop(0)
@@ -190,56 +190,42 @@ def test_a_lasting_reason_of_the_second_try_is_the_one_that_is_said(tmp_path, mo
     assert "потрібно 33 МБ: звільніть місце й повторіть" in reflash.stateFor("c1")["text"]
 
 
-def _copies(root):
-    return sorted(p.name for p in root.iterdir())
+def test_no_copy_is_ever_deleted_by_the_station(tmp_path):
+    """One may be open elsewhere or be the only way back (review of PR 1088): the person decides."""
+    made = []
+    for n in range(4):
+        parts = flash() | {"mtd4": bytes([n]) * SIZES["mtd4"]}  # the camera wrote to its settings since
+        clock = lambda n=n: 1_800_000_000 + n * 60  # noqa: E731
+        made.append(Path(cfb.read_flash(Session(parts), tmp_path, "Дрон c1", clock=clock)["folder"]).name)
+    assert sorted(p.name for p in tmp_path.iterdir()) == made
 
 
-def _press(root, n, parts=None, camera="Дрон c1"):
-    """One more press: the camera wrote to its settings since."""
-    parts = dict(parts or flash())
-    parts["mtd4"] = bytes([n]) * SIZES["mtd4"]
-    return Path(cfb.read_flash(Session(parts), root, camera, clock=lambda: 1_800_000_000 + n * 60)["folder"]).name
+@pytest.mark.parametrize("full", ("before", "meanwhile"))
+def test_a_full_disk_says_what_the_older_copies_take_and_where(tmp_path, monkeypatch, full):
+    import errno
+    from types import SimpleNamespace
 
+    monkeypatch.setattr(cfb.Path, "home", staticmethod(lambda: tmp_path))
+    root = tmp_path / "Documents" / "FPV Uhyliant" / cfb.FOLDER
+    for name in ("c1 2026-12-01_10-00-00", "c2 2026-12-02_10-00-00"):
+        (root / name).mkdir(parents=True)
+        (root / name / "flash-all.bin").write_bytes(bytes(3 * 1024 * 1024))
+    if full == "before":
+        monkeypatch.setattr(cfb.shutil, "disk_usage", lambda place: SimpleNamespace(free=5 * 1024 * 1024))
+    else:
 
-def test_repeated_presses_keep_the_first_copy_and_the_last_two(tmp_path):
-    made = [_press(tmp_path, n) for n in range(5)]
-    assert _copies(tmp_path) == [made[0], made[3], made[4]]
+        def no_room(self, data):
+            raise OSError(errno.ENOSPC, "No space left on device")
 
-
-def test_copies_that_may_be_the_only_one_of_something_stay(tmp_path):
-    other = flash() | {"mtd3": b"o" * SIZES["mtd3"]}
-    firmware = [_press(tmp_path, n, other) for n in range(2)]
-    neighbour = [_press(tmp_path, n, camera="Дрон c2") for n in range(2, 4)]
-    mine = [_press(tmp_path, n) for n in range(4, 8)]
-    (tmp_path / mine[2] / "нотатка.txt").write_text("моє", "utf-8")
-    (tmp_path / "Дрон c1 моя тека").mkdir()
-    (tmp_path / mine[3] / cfb.WHOLE).write_bytes(b"spoilt")
-    last = [_press(tmp_path, n) for n in range(8, 10)]
-    here = _copies(tmp_path)
-    assert set(firmware + neighbour + ["Дрон c1 моя тека"]) <= set(here), "another firmware, another camera, not a copy"
-    assert mine[2] in here, "a person's file inside"
-    assert mine[0] in here and last[0] in here and last[1] in here
-    assert cfb.hashlib.md5((tmp_path / last[1] / cfb.WHOLE).read_bytes()).hexdigest() in (
-        (tmp_path / last[1] / "md5.txt").read_text("utf-8")
+        monkeypatch.setattr(Path, "write_bytes", no_room)
+    with pytest.raises(cfb.BackupError) as error:
+        cfb.read_flash(Session(), root, "c1")
+    where = str(Path("Documents") / "FPV Uhyliant" / cfb.FOLDER)
+    assert str(error.value) == (
+        f"на диску ПК бракує місця, потрібно 33 МБ, а старіші копії займають 6 МБ у теці «{where}»: "
+        "звільніть місце й повторіть"
     )
-
-
-def test_a_spoilt_first_copy_is_not_the_one_that_is_kept(tmp_path):
-    made = [_press(tmp_path, n) for n in range(3)]
-    (tmp_path / made[0] / cfb.WHOLE).write_bytes(b"spoilt")
-    _press(tmp_path, 3)
-    assert made[1] in _copies(tmp_path), "the oldest whole one"
-
-
-def test_a_name_cut_short_or_another_mac_is_not_taken_for_the_same_camera(tmp_path, monkeypatch):
-    long = "д" * 45
-    made = [_press(tmp_path, n, camera=long + str(n)) for n in range(5)]
-    assert _copies(tmp_path) == made, "two cameras may have the same cut name"
-    import flash_copies
-
-    monkeypatch.setattr(flash_copies, "same_camera", lambda one, two: False)
-    made = [_press(tmp_path / "mac", n) for n in range(5)]
-    assert _copies(tmp_path / "mac") == made
+    assert len(list(root.iterdir())) == 2, "both are still there"
 
 
 # The owner's E3822A on Uhiles 2.1.43 (2026-12-22): «firmware» lies over kernel + rootfs + rootfs_data.

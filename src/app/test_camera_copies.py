@@ -260,7 +260,7 @@ def test_a_full_disk_is_said_at_once_with_the_room_it_takes(tmp_path):
 
     def fails(*_):
         tries.append(1)
-        raise BackupError(WORDS["room"].format(mb=33))
+        raise BackupError(WORDS["room"].format(mb=33, older=""))
 
     reflash._save_flash = fails
     reflash.start("c1", True, ground=True)

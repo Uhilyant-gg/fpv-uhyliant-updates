@@ -36,9 +36,6 @@ LAYOUT_COMMAND = (
     'echo "offset ${d##*/} $(cat $d/offset)"; done; grep mtd /proc/mounts; true'
 )
 MD5_COMMAND = "echo | md5sum"  # 127 = the camera has no such program
-WHOLE = "flash-all.bin"
-NAME_MAX = 40
-KEPT = 2  # of one camera's copies with the same firmware: the first ever made and so many of the last (2 or more)
 SNAPSHOT = "/tmp/uh-flash-copy"  # each station's own (camera_copies.mine)
 ROOM_COMMAND = "df -k /tmp | tail -n 1; grep MemAvailable /proc/meminfo"
 KEEP_FREE = 12 * 1024 * 1024  # of the camera's memory, left to the running camera
@@ -54,7 +51,8 @@ TEXT = {
     "mismatch": "розділ {name} на ПК не збігається з камерою (MD5)",
     "no-md5": "камера не порахувала MD5 розділу {name}",
     "no-md5sum": "на камері немає програми md5sum, звірити копію нічим: прошийте камеру через адаптер",
-    "room": "на диску ПК бракує місця, потрібно {mb} МБ: звільніть місце й повторіть",
+    "room": "на диску ПК бракує місця, потрібно {mb} МБ{older}: звільніть місце й повторіть",
+    "older": ", а старіші копії займають {mb} МБ у теці «{folder}»",
     "disk": "не вдалося записати копію на диск ПК ({why}): перевірте, чи доступна тека «" + FOLDER + "»",
     "read-error": "камера перестала віддавати флешку: {why}",
 }
@@ -207,7 +205,7 @@ def default_root(black_box_folder: str | Path | None) -> Path:
 
 def _safe(text: str) -> str:
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", str(text or "")).strip(" .")
-    return re.sub(r"\s+", " ", cleaned)[:NAME_MAX] or "камера"
+    return re.sub(r"\s+", " ", cleaned)[:40] or "камера"
 
 
 def _md5_line(out: str) -> str:
@@ -223,6 +221,22 @@ def _free(folder: Path) -> int:
         except OSError:
             continue
     return MAX_FLASH * 4
+
+
+def _no_room(root: Path, needs: int) -> BackupError:
+    """No copy is ever deleted by the station: the person is told what the older ones take and where they are (without
+    the name in the Windows account's folder: the text goes to the journal too)."""
+    taken = 0
+    try:
+        for file in root.rglob("*"):
+            taken += file.stat().st_size if file.is_file() else 0
+    except OSError:
+        pass
+    mb = taken // (1024 * 1024)
+    home = Path.home()
+    folder = root.relative_to(home) if root.is_relative_to(home) else root
+    older = TEXT["older"].format(mb=mb, folder=folder) if mb else ""
+    return BackupError(TEXT["room"].format(mb=needs // (1024 * 1024), older=older))
 
 
 def read_flash(
@@ -251,7 +265,7 @@ def read_flash(
         raise BackupError(TEXT["too-big"].format(mb=total // (1024 * 1024)))
     needs = 2 * total + 1024 * 1024  # each partition, and all of them once more in one file
     if _free(Path(root)) < needs:
-        raise BackupError(TEXT["room"].format(mb=needs // (1024 * 1024)))
+        raise _no_room(Path(root), needs)
     if session.run(MD5_COMMAND)[0] == 127:
         raise BackupError(TEXT["no-md5sum"])
     live = live_parts(out, listed, offsets(out))
@@ -294,58 +308,9 @@ def read_flash(
     except OSError as error:
         shutil.rmtree(work, ignore_errors=True)
         if error.errno == errno.ENOSPC:
-            raise BackupError(TEXT["room"].format(mb=needs // (1024 * 1024))) from None
+            raise _no_room(Path(root), needs) from None
         raise BackupError(TEXT["disk"].format(why=error.strerror or type(error).__name__)) from None
-    _drop_repeats(final, camera, live | {dev for dev, _, name in parts if "env" in name.lower()})
     return {"folder": str(final), "size": total, "md5": whole.hexdigest(), "parts": len(parts)}
-
-
-def _sums(folder: Path) -> dict[str, str]:
-    """md5.txt of a copy → {file: MD5}; {} when the folder is not a copy made here or holds anything else."""
-    try:
-        sums = {
-            file: md5
-            for md5, file in re.findall(r"(?m)^([0-9a-f]{32})  (.+)$", (folder / "md5.txt").read_text("utf-8"))
-        }
-        return sums if {f.name for f in folder.iterdir()} == {*sums, "md5.txt", README} and WHOLE in sums else {}
-    except (OSError, UnicodeDecodeError):
-        return {}
-
-
-def _drop_repeats(new: Path, camera: str, changing: set[str]) -> None:
-    """Every press makes a copy of 2 × the chip. Of this camera's whole copies with the same firmware (all but its
-    settings) the first and the last KEPT stay. Another firmware, another camera, a spoilt or a foreign folder: never
-    touched. new was just checked, so a good copy of this firmware always stays."""
-    import flash_copies
-
-    def firmware(sums):
-        return {f: md5 for f, md5 in sums.items() if f != WHOLE and f.split("-")[0] not in changing}
-
-    def head(folder):
-        with open(folder / WHOLE, "rb") as file:
-            return file.read(flash_copies.HEAD)
-
-    name = _safe(camera)
-    mine = re.compile(re.escape(name) + r" \d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}")
-    if len(name) >= NAME_MAX:
-        return  # cut: two cameras may share it
-    try:
-        ours, boot = firmware(_sums(new)), head(new)
-        same = []
-        for folder in sorted(new.parent.iterdir(), key=lambda p: p.name):
-            sums = _sums(folder) if folder != new and mine.fullmatch(folder.name) else {}
-            if (
-                sums
-                and ours
-                and firmware(sums) == ours
-                and flash_copies.same_camera(boot, head(folder))
-                and hashlib.md5((folder / WHOLE).read_bytes()).hexdigest() == sums[WHOLE]
-            ):
-                same.append(folder)
-        for folder in same[1 : 1 - KEPT]:
-            shutil.rmtree(folder, ignore_errors=True)
-    except OSError:
-        pass  # the copy itself is made; an old one more is no reason to stop
 
 
 def _readme(camera, stamp, parts, sums, live=()) -> str:
