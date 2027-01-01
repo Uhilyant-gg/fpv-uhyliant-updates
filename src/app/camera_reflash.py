@@ -534,10 +534,17 @@ class CameraReflash(QObject):
                     self._marks.drop_pending(self._marks.pending_for(device_id))
                     answer = {"state": "failed", "text": back["refused"]}
                     # On a trial start the new firmware runs already, with the setting it needs.
-                    if press["set"] and back.get("state") != "trial" and back["refused"] != camera_copies.ERRORS["trial"]:
+                    if (
+                        press["set"]
+                        and back.get("state") != "trial"
+                        and back["refused"] != camera_copies.ERRORS["trial"]
+                    ):
                         host = back.get("host") or host
                         camera_setup.with_camera(
-                            host, self._passwords.with_factory(host), self._shell, lambda s: self._put_back(s, press) or {}
+                            host,
+                            self._passwords.with_factory(host),
+                            self._shell,
+                            lambda s: self._put_back(s, press) or {},
                         )
                         answer["text"] += _sensor_left(press)
                     break
@@ -905,9 +912,7 @@ class CameraReflash(QObject):
             answer = self._upgrade(session, device_id, UPGRADE_KEEP, host)
             if answer.get("state") != "refused" or not _no_room(answer.get("log", "")):
                 return (
-                    self._refused(session, device_id, answer["log"], later)
-                    if answer["state"] == "refused"
-                    else answer
+                    self._refused(session, device_id, answer["log"], later) if answer["state"] == "refused" else answer
                 )
             # Image + settings do not fit (sysupgrade wrote nothing): once more, wiping the settings.
         press["writing"] = False

@@ -53,9 +53,7 @@ def of_station(telemetry, account, devices, group, clock=time.monotonic):
     def name(camera):
         return next((str(x.get("name") or "") for x in devices.items if x.get("id") == camera), "")
 
-    return ArmedMemory(
-        telemetry, lambda: devices.activeId, Elsewhere(account, devices, group, clock), clock, name=name
-    )
+    return ArmedMemory(telemetry, lambda: devices.activeId, Elsewhere(account, devices, group, clock), clock, name=name)
 
 
 class ArmedMemory:

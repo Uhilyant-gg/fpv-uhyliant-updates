@@ -44,6 +44,5 @@ def env_command(public_keys, device_id: str, sensor: str | None = None) -> str:
         also = ' && fw_setenv sensor && [ -z "$(fw_printenv -n sensor 2>/dev/null)" ]'
     return (
         f"fw_setenv uh_keys '{keys}' && fw_setenv uh_id '{device_id}'"
-        f" && [ \"$(fw_printenv -n uh_keys)\" = '{keys}' ]"
-        + also
+        f" && [ \"$(fw_printenv -n uh_keys)\" = '{keys}' ]" + also
     )
