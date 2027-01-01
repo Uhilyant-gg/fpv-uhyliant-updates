@@ -47,7 +47,7 @@ def test_the_black_box_keeps_the_loss_auto_decided_by(monkeypatch, tmp_path):
     rt.telemetry.telemetry, rt.extra_windows.windows, rt.flight_alerts.alerts = {}, [], []
     rt.starlink_dish.available, rt.starlink_dish.ground = False, {}
     rt.group.serverPingMs, rt.controller_actions.channelsAge.return_value = 0, None
-    rt.link_doctor.details = {'lossPct': 0.0, 'packets': 15}
+    rt.link_doctor.details = {'lossPct': 0.0, 'cutPackets': 40, 'packets': 15}
     rt.camera_thermal.lossPct, rt.camera_thermal.packets_sent = 10.0, 285
     with monkeypatch.context() as build, pytest.raises(EnoughBuilt):
         build.setattr(threading, 'Thread', MagicMock())  # its reader of the PC's load never ends
@@ -67,6 +67,7 @@ def test_the_black_box_keeps_the_loss_auto_decided_by(monkeypatch, tmp_path):
     given = rt.video_preset_runtime.observe.call_args.args[0]
     rt.camera_thermal.lossPct = 0.0  # the next second already: the record keeps what was given
     for row in (sample(), recorder_sample(True)):
+        assert row['cutPackets'] == 40, 'the summary must know of a short break of the link'
         assert (row['lossPct'], row['linkLossPct']) == (0.0, 9.5) == (given['lossPct'], given['linkLossPct'])
     assert 'linkLossPct' in flight_recorder.FIELDS and 'linkLossPct' in flight_log._SLOW_KEYS
     recorder = flight_recorder.Recorder(tmp_path, clock=lambda: 5.0)  # a record of an older station, without it
