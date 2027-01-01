@@ -138,9 +138,9 @@ if ($Look) {
 $script:left = 0
 function Invoke-Step([scriptblock]$Step) { try { & $Step } catch { $script:left = 30 } }
 
-$rules = @()
+$script:rules = @()
 Invoke-Step { $script:rules = @(Get-OwnRules) }
-foreach ($rule in $rules) { Invoke-Step { $rule | Remove-NetFirewallRule } }
+foreach ($rule in $script:rules) { Invoke-Step { $rule | Remove-NetFirewallRule } }
 if ($tunnel) {
   # The task first: it would build the tunnel again.
   Invoke-Step { if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $task -Confirm:$false } }

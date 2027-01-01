@@ -396,7 +396,14 @@ def test_as_administrator_only_the_uninstallers_own_script_runs(pc):
     own.write_bytes(own.read_bytes() + b"\n# changed")
     assert pc.run(script=own, FAKE_COMMAND=elevated_command(), FAKE_SHA=sha) == (15, []) and pc.safe.exists()
     shutil.copyfile(SCRIPT, own)
-    assert pc.run(script=own, FAKE_COMMAND=elevated_command(), FAKE_SHA=sha)[0] == 0 and not pc.safe.exists()
+    code, did = pc.run(script=own, FAKE_COMMAND=elevated_command(), FAKE_SHA=sha)
+    assert code == 0 and not pc.safe.exists()
+    # Run as a text and not as a file, its variables live elsewhere: everything must go all the same.
+    assert [x for x in did if x.startswith("rule ")] == [
+        f"rule {firewall_rule.RULE} {pc.program}",
+        f"rule {firewall_rule.VIDEO_RULE} {pc.program}",
+        *(f"rule {name} Any" for name in TUNNEL),
+    ]
 
 
 def test_the_uninstaller_looks_again_when_it_begins_and_stops_under_an_open_station():
