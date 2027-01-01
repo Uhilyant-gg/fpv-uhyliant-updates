@@ -150,8 +150,13 @@ class RouteAwareDevices(LegacyDevices):
         did, so the rows do not blink."""
         if not self._scanning:
             return self._discovered
-        hosts = {x.get("host") for x in self._discovered}
-        return self._discovered + [x for x in self._before if x.get("host") not in hosts]
+        before, hosts = {x.get("host"): x for x in self._before}, {x.get("host") for x in self._discovered}
+        # The MACs come at the end of a search (attach_macs): until then the one seen at this address a moment ago.
+        found = [
+            x if x.get("mac") or not before.get(x.get("host"), {}).get("mac") else dict(x, mac=before[x["host"]]["mac"])
+            for x in self._discovered
+        ]
+        return found + [x for x in self._before if x.get("host") not in hosts]
 
     def _candidate(self, address):
         """The found camera at this address, or the one «Вказати IP» checked."""

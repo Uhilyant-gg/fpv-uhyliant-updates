@@ -72,6 +72,10 @@ class Tests(unittest.TestCase):
             station.discoverOpenIPC()
         station._on_progress('Пошук камер', 5, 254, 0)
         self.assertEqual((station.foundRows, told), ([row], []), 'the next search changes nothing by itself')
+        station._before[0]['mac'] = '02:00:00:00:00:05'
+        station._discovered = [dict(found)]
+        self.assertEqual(station._candidate('192.168.1.50')['mac'], '02:00:00:00:00:05', 'its MAC comes at the end')
+        station._discovered = []
         self.assertTrue(station._candidate('192.168.1.50'), 'its button works meanwhile')
         station._on_done([], True, '')
         self.assertNotIn('не відповіла', station.foundRows[0]['where'], 'a search cut short did not look everywhere')

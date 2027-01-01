@@ -15,10 +15,10 @@ import found_rows
 
 MAC = "00:11:22:aa:bb:cc"
 
-SAVED = {"id": "s1", "host": "192.168.1.20", "name": "Камера 1", "displayName": "Камера 1", "onboardingState": "ready",
+SAVED = {"id": "s1", "host": "192.168.1.20", "name": "Камера 1", "displayName": "Камера 1", "onboardingState": "ready", "deviceGroup": "01",
          "archived": False, "lost": False, "active": True, "openipcIdentity": {"platform": "ssc30kq"}}
 FOUND = {"id": "f1", "host": "192.168.1.21", "name": "OpenIPC 192.168.1.21", "displayName": "Камера · 852560",
-         "onboardingState": "found", "archived": False, "lost": False,
+         "onboardingState": "found", "deviceGroup": "01", "archived": False, "lost": False,
          "openipcIdentity": {"platform": "ssc30kq", "sensor": "imx335", "firmware": "2.6.06.17", "mac": "00:11:22:aa:bb:cc"}}
 NEW = {"host": "192.168.1.50", "name": "192.168.1.50", "openipc": False, "identityVerified": False, "authRequired": True,
        "identity": {"platform": "ssc30kq"}, "mac": "02:aa:bb:cc:dd:ee"}
@@ -32,7 +32,7 @@ class Devices(QObject):
         dict(SAVED, openipc=True), dict(FOUND, openipc=True, identityVerified=True, cameraId="e3822a" + "0" * 26, mac=MAC,
              identity={"soc": "ssc30kq", "sensor": "imx335", "firmware": "Uhiles 2.1.54"}, pilot={"id": "b" * 16, "name": "Ноутбук", "armed": False}),
         dict(FOUND, host="10.47.1.1", openipc=True, identityVerified=True, cameraId="e3822a" + "0" * 26, mac=MAC),
-        NEW, ROUTER], lambda found: None, "a" * 16), notify=changed)
+        NEW, ROUTER], lambda found: next((x for x in (SAVED, FOUND) if x["host"] == found["host"]), None), "a" * 16), notify=changed)
     items = Property("QVariant", lambda self: [SAVED, FOUND], notify=changed)
     homeItems = Property("QVariant", lambda self: [SAVED], notify=changed)
     discovered = Property("QVariant", lambda self: [dict(SAVED), dict(FOUND), NEW, ROUTER, dict(ROUTER, host="192.168.1.5")], notify=changed)

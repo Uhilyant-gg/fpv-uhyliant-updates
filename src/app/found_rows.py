@@ -18,14 +18,24 @@ def _id(item) -> str:
     return value if valid_id(value) else ""
 
 
-def same_camera(a, b) -> bool:
-    """Two found addresses are one camera: by the chip's serial, else by the id the station wrote on it, else by the MAC.
-    A MAC alone joins only an address of the LAN with one of the tunnel: cameras leave the factory with one and the same
-    MAC, so two of them in one network are two cameras."""
+def _told(a, b):
+    """What the two addresses themselves say: True one camera, False two, None when neither chip nor id can be compared."""
     for read in (lambda x: normalize_chip(x.get("chip")), _id):
         one, two = read(a), read(b)
         if one and two:
             return one == two
+    return None
+
+
+def same_camera(a, b) -> bool:
+    """Two found addresses are one camera: by the chip's serial, else by the id the station wrote on it, else by the MAC.
+    Cameras leave the factory with one and the same MAC, so a MAC alone joins only an address of the LAN with one of the
+    tunnel, both with the same kind of firmware and neither saying more about itself than the other."""
+    told = _told(a, b)
+    if told is not None:
+        return told
+    if any(normalize_chip(x.get("chip")) or _id(x) for x in (a, b)) or bool(a.get("ours")) != bool(b.get("ours")):
+        return False
     mac = normalize_mac(a.get("mac"))
     return bool(mac) and mac == normalize_mac(b.get("mac")) and in_tunnel(a.get("host")) != in_tunnel(b.get("host"))
 
@@ -63,10 +73,14 @@ def busy(pilot, me) -> str:
     return ("зараз у польоті на іншій станції" if pilot.get("armed") else "зараз на зв’язку з іншою станцією") + name
 
 
+def _joins(item, group) -> bool:
+    return any(same_camera(item, x) for x in group) and not any(_told(item, x) is False for x in group)
+
+
 def _groups(discovered) -> list:
     groups: list = []
     for item in discovered:
-        home = next((g for g in groups if any(same_camera(item, x) for x in g)), None)
+        home = next((g for g in groups if _joins(item, g)), None)
         if home is None:
             groups.append([item])
         else:
@@ -106,17 +120,20 @@ def _row(saved, members, me) -> dict:
 def rows(items, discovered, saved_for, me="") -> list:
     """The records that wait for «Додати», then the cameras with no record yet. saved_for(found) → its saved record or
     None (devices_routeaware); me: this station's id on a camera ('' = it has none)."""
-    hosts = {x.get("host"): x for x in items}
+    # A device of another kind (not a camera) at this address, or the archive's camera: no row, as before.
+    hidden = {x.get("host") for x in items if x.get("archived") or x.get("deviceGroup") != "01"}
     waiting = {x["id"]: [] for x in items if x.get("onboardingState") in WAITING and not x.get("archived")}
     fresh = []
     for group in _groups([x for x in discovered if camera_like(x)]):
         group.sort(key=lambda x: (not x.get("identityVerified"), in_tunnel(x.get("host"))))
-        owners = [hosts[x["host"]] for x in group if x.get("host") in hosts]
-        owners += [s for s in map(saved_for, group) if s and not s.get("archived")]
-        record = next((s for s in owners if s["id"] in waiting), None)
-        if record:
-            waiting[record["id"]].extend(group)
-        elif not owners:  # else on the home screen, or in the archive at this very address
+        # saved_for knows the address too, and when another camera has taken it: an address alone decides nothing here.
+        owners = [s for s in map(saved_for, group) if s]
+        record = next((s["id"] for s in owners if s["id"] in waiting), "")
+        if any(s["id"] not in waiting and not s.get("archived") for s in owners):
+            continue  # on the home screen
+        if record and not waiting[record]:  # a second one under the same record did not join the first: another camera
+            waiting[record] = group
+        elif not any(x.get("host") in hidden for x in group):
             fresh.append(group)
     saved = {x["id"]: x for x in items}
     return [_row(saved[did], members, me) for did, members in waiting.items()] + [_row(None, g, me) for g in fresh]
