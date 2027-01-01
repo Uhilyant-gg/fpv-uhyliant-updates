@@ -6,6 +6,7 @@ next one (it was fed until the next encoder ran)."""
 
 import os
 from fractions import Fraction
+from pathlib import Path
 
 import av
 import numpy as np
@@ -159,16 +160,86 @@ def test_after_a_crash_the_whole_parts_are_joined_and_the_broken_last_one_is_lef
     got = frame_times(result.path)
     assert len(got) == 65, "parts 1 and 2 whole: the tail of part 2 is kept, nothing follows it"
     assert max(abs(a - b) for a, b in zip(got, times)) <= 100
-    assert not directory.exists(), "the part that does not open is not kept as a file that does not play"
+    left = sorted(path.name for path in directory.iterdir())
+    assert left == [
+        "0003.mp4",
+        dvr_join.JOURNAL,
+    ], "a part that does not open may be one the disk did not read: it stays"
 
 
-def test_a_crash_in_the_first_minute_leaves_nothing_to_join(tmp_path):
+def test_a_crash_in_the_first_minute_leaves_its_part_where_it_is(tmp_path):
     directory, _ = record(tmp_path, frames=20, starts=(0,))
     part = dvr_join.part_file(directory, 1)
     part.write_bytes(part.read_bytes()[:200])
     result = dvr_join.join(directory)
-    assert result.status == "empty" and result.left_out == 1 and not directory.exists()
+    assert result.status == "failed" and result.left_out == 1 and part.stat().st_size == 200
     assert not dvr_join.final_path(directory).exists()
+    part.write_bytes(b"")  # without a byte there is nothing to keep
+    assert dvr_join.join(directory).status == "empty" and not directory.exists()
+
+
+@pytest.mark.parametrize("which", ((1,), (2,), (3,), (2, 3), (1, 2, 3)))
+def test_a_part_whose_index_the_disk_did_not_read_stays_and_its_pictures_come_back(tmp_path, monkeypatch, which):
+    """Third review of PR 1086: FFmpeg calls it «invalid data» (a ValueError), and the part went with its pictures."""
+    directory, _ = record(tmp_path)
+    bad = {str(dvr_join.part_file(directory, number)) for number in which}
+    real = av.open
+
+    def unreadable(path, *args, **kwargs):
+        if str(path) in bad:
+            raise av.error.InvalidDataError(1094995529, "Invalid data found when processing input", str(path))
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(av, "open", unreadable)
+    result = dvr_join.join(directory)
+    monkeypatch.undo()
+    assert result.left_out == len(which) and result.status == ("failed" if len(which) == 3 else "done")
+    assert {str(path) for path in directory.glob("*.mp4")} == bad
+    again = dvr_join.join(directory)
+    assert again.ok and not directory.exists(), "the next start: the disk reads"
+    frames = sum(len(frame_times(path)) for path in tmp_path.glob("*.mp4"))
+    assert frames >= 90, "no picture of the record is missing (a tail beside a hole is there twice)"
+
+
+@pytest.mark.parametrize("starts", ((0,), (0, 30, 60)), ids=("one part", "three parts"))
+def test_a_joined_record_never_takes_the_place_of_one_that_is_there(tmp_path, monkeypatch, starts):
+    directory, _ = record(tmp_path, starts=starts)
+    other = dvr_join.final_path(directory)
+    other.write_bytes(b"another flight")
+    real = Path.exists
+    monkeypatch.setattr(Path, "exists", lambda self, **kwargs: self != other and real(self, **kwargs))  # a wrong answer
+    result = dvr_join.join(directory)
+    assert result.ok and result.path.name == other.stem + "_2.mp4" and len(frame_times(result.path)) == 90
+    assert other.read_bytes() == b"another flight"
+
+
+@pytest.mark.parametrize("what", ("the sizes", "the parts", "the journal"))
+def test_a_disk_that_does_not_read_removes_no_part(tmp_path, monkeypatch, what):
+    """Second review of PR 1086: a part whose ``stat`` failed was «empty», and a record of such parts was removed."""
+    directory, _ = record(tmp_path)
+    before = {path.name: path.stat().st_size for path in directory.iterdir()}
+
+    def fails(real, whose):
+        def ask(self, *args, **kwargs):
+            if whose(Path(self)):
+                raise OSError(1117, "the device gave an input/output error")
+            return real(self, *args, **kwargs)
+
+        return ask
+
+    def part(path):
+        return path.parent == directory and path.suffix == ".mp4"
+
+    if what == "the sizes":
+        monkeypatch.setattr(Path, "stat", fails(Path.stat, part))
+    elif what == "the parts":
+        monkeypatch.setattr(av, "open", fails(av.open, part))
+    else:
+        monkeypatch.setattr(Path, "read_text", fails(Path.read_text, lambda path: path.name == dvr_join.JOURNAL))
+    assert dvr_join.join(directory).status == "failed"
+    monkeypatch.undo()
+    assert {path.name: path.stat().st_size for path in directory.iterdir()} == before
+    assert dvr_join.join(directory).ok, "the next time the disk reads: joined"
 
 
 def test_a_hole_where_a_middle_part_is_broken_keeps_the_times_of_the_rest(tmp_path):
@@ -286,5 +357,5 @@ def test_names_and_the_folders_left_to_join(tmp_path):
     assert dvr_join.describe(directory)["parts"] == 1 and dvr_join.describe(directory)["bytes"] == 5
     assert dvr_join.parts_text(20) == "запис у 20 частинах"
     (directory / "keep.txt").write_text("somebody's file")
-    dvr_join.clear(directory)
+    dvr_join.clear(directory, [dvr_join.part_file(directory, 1)])
     assert [p.name for p in directory.iterdir()] == ["keep.txt"], "only the station's own files go"
