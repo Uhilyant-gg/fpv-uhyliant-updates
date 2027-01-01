@@ -200,9 +200,11 @@ class Writer:
         frame = self._av.AudioFrame.from_ndarray(samples, format="s16", layout="mono")
         frame.sample_rate, frame.pts, frame.time_base = SOUND_RATE, self._samples, Fraction(1, SOUND_RATE)
         self._samples += samples.shape[1]
-        self._put_sound(self._audio.encode(frame))
+        self._encode_sound(frame)
 
-    def _put_sound(self, packets):
+    def _encode_sound(self, frame):
+        with self._file:  # PyAV's encoder of a closed file refuses too, so a rescuer may not close it in between
+            packets = [] if self._shut else self._audio.encode(frame)
         for packet in packets:
             packet.pts += self._apart
             packet.dts = packet.pts
@@ -220,7 +222,7 @@ class Writer:
                 if self._pcm:
                     self._piece(bytes(self._pcm))
                     self._pcm.clear()
-                self._put_sound(self._audio.encode(None))
+                self._encode_sound(None)
             finally:
                 self._ears.release()
         if not self._file.acquire(timeout=1.0):
