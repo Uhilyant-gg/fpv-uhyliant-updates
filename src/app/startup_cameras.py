@@ -863,10 +863,11 @@ def build(rt):
     )
     v.host_resolver = connections.host_for
     secondary.host_resolver = connections.host_for
-    # Another station of this PC lets the video port go for a flight (O9).
+    # Another station of this PC lets the video port go for a flight (O9). An armed drone left with «Вийти» is flown too
+    # (as in restart_allowed): its pilot opens the flight again and needs his picture.
     from video_port_desk import VideoPortDesk
 
-    video_port_desk = VideoPortDesk(connections, lambda: rt.account.inFlight)
+    video_port_desk = VideoPortDesk(connections, lambda: rt.account.inFlight or rt.account.droneArmed())
     video_port_desk.open()
     v.push_resolver = video_port_desk.url_for
     dvr_runtime.recordingChanged.connect(lambda: s.setRecordingActive(dvr_runtime.recording))

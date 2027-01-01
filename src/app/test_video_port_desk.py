@@ -141,9 +141,36 @@ def test_the_screen_waits_for_nobody_and_for_a_silent_station_once():
         assert hung.recv(64) == hung.recv(64) == video_port_desk.ASK + str(base).encode(), "but it is asked"
 
 
-def test_startup_asks_the_desk():
+@pytest.mark.parametrize("in_flight, armed, keeps", ((True, False, True), (False, True, True), (False, False, False)))
+def test_startup_asks_the_desk_and_an_armed_drone_keeps_the_port(in_flight, armed, keeps):
+    """«Вийти» with the motors on: the pilot opens the flight again, so the picture stays his (as restart_allowed)."""
+    import ast
+    from types import SimpleNamespace
+
     from source_text import startup_text
 
     source = startup_text()
     assert "v.push_resolver = video_port_desk.url_for" in source
-    assert "VideoPortDesk(connections, lambda: rt.account.inFlight)" in source
+    made = next(
+        n
+        for n in ast.walk(ast.parse(source))
+        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "VideoPortDesk"
+    )
+    rt = SimpleNamespace(account=SimpleNamespace(inFlight=in_flight, droneArmed=lambda: armed))
+    flies = eval(compile(ast.Expression(made.args[1]), "startup", "eval"), {"rt": rt})
+    asked, said, closed = [video_port_desk.ASK + b"5600", video_port_desk.FLIES], [], []
+    listener = SimpleNamespace(close=lambda: closed.append(1))
+    desk = video_port_desk.VideoPortDesk(SimpleNamespace(_sockets={5600: listener}), flies)
+    desk._look = SimpleNamespace(start=lambda: None)
+    desk._sock = SimpleNamespace(
+        hasPendingDatagrams=lambda: bool(asked),
+        receiveDatagram=lambda size: SimpleNamespace(
+            data=lambda data=asked.pop(0): data, senderAddress=lambda: "", senderPort=lambda: 0
+        ),
+        writeDatagram=lambda data, address, port: said.append(data),
+    )
+    desk._answer()
+    if keeps:
+        assert said == [video_port_desk.KEPT + b"5600", video_port_desk.YES] and not closed
+    else:
+        assert said == [video_port_desk.GIVEN + b"5600"] and closed
