@@ -25,7 +25,9 @@ windows = pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell
 
 FAKES = r"""
 # Never this PC's own folders (Windows sets ProgramFiles anew for every process, so it is set here).
-if (-not (Test-Path "$env:FAKE_DIR\pf")) { exit 99 }
+if (-not $env:FAKE_DIR -or -not (Test-Path "$env:FAKE_DIR\pf")) { exit 99 }
+# In a 32-bit PowerShell the script starts a 64-bit one of its own, without these fakes: on the PC itself.
+if (-not [Environment]::Is64BitProcess) { exit 98 }
 $env:ProgramFiles = "$env:FAKE_DIR\pf"
 $env:ProgramData = "$env:FAKE_DIR\data"
 function Remove-Item { param($LiteralPath, [switch]$Recurse, [switch]$Force)
@@ -46,9 +48,13 @@ function Get-NetFirewallRule { param($DisplayName, $ErrorAction) $pc.rules | Whe
 function Get-NetFirewallApplicationFilter { param([Parameter(ValueFromPipeline)]$Rule)
   process { [pscustomobject]@{ Program = $Rule.program } } }
 function Remove-NetFirewallRule { param([Parameter(ValueFromPipeline)]$Rule) process { did "rule $($Rule.name) $($Rule.program)" } }
-if ($env:FAKE_LOOK) { & $env:FAKE_SCRIPT -Program $env:FAKE_PROGRAM -Look } else { & $env:FAKE_SCRIPT -Program $env:FAKE_PROGRAM }
+$at = @{ Program = $env:FAKE_PROGRAM; Data = $env:FAKE_DATA; Look = [bool]$env:FAKE_LOOK }
+& $env:FAKE_SCRIPT @at
 exit $LASTEXITCODE
 """
+
+
+KEYS = [c * 43 + "=" for c in "ABC"]
 
 
 class Pc:
@@ -72,8 +78,18 @@ class Pc:
         ):
             (self.base / name).parent.mkdir(parents=True, exist_ok=True)
             (self.base / name).write_text("0123456789abcdef")
+        # The tunnel holds the cameras of this station's own books: that is how it is known to be its own.
+        (self.base / "request/peers.txt").write_text(f"peer {KEYS[0]} 10.47.1.0\npeer {KEYS[1]} 10.47.1.1 1.2.3.4:5\n")
+        self.data = tmp_path / "me/AppData/Local/FPV-Uhyliant"
+        self.book("wireguard-peers.json", KEYS[0])
+        self.book("accounts/one/wireguard-group-peers.json", KEYS[1])
 
-    def run(self, look=False):
+    def book(self, name, key):
+        path = self.data / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"peers": {"c1": {"key": key, "ip": "10.47.1.0"}}}), encoding="utf-8")
+
+    def run(self, look=False, shell=None, script=SCRIPT):
         (self.dir / "pc.json").write_text(json.dumps(self.state), encoding="utf-8")
         (self.dir / "fakes.ps1").write_text(FAKES, encoding="ascii")
         log = self.dir / "log.txt"
@@ -83,11 +99,12 @@ class Pc:
             "FAKE_PC": str(self.dir / "pc.json"),
             "FAKE_LOG": str(log),
             "FAKE_LOOK": "1" if look else "",
-            "FAKE_SCRIPT": str(SCRIPT),
+            "FAKE_SCRIPT": str(script),
             "FAKE_PROGRAM": self.program,
+            "FAKE_DATA": str(self.data),
             "FAKE_DIR": str(self.dir),
         }
-        shell = shutil.which("powershell")
+        shell = shell or shutil.which("powershell")
         args = [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", self.dir / "fakes.ps1"]
         done = subprocess.run(args, env=env, capture_output=True, timeout=120)
         assert not done.stderr.strip(), done.stderr
@@ -143,9 +160,59 @@ def test_anothers_tunnel_stays_and_only_this_programs_rules_go(pc, whose):
         pc.state["profiles"].append(str(pc.dir / "other"))
         pc.state["rules"][1]["program"] = str(other)
     code, did = pc.run()
-    assert code == 0 and pc.safe.exists() and (pc.base / "state/version.txt").exists()
+    assert code == 40 and pc.safe.exists() and (pc.base / "state/version.txt").exists()
     assert did and all(line.startswith("rule FPV Uhyliant - ") and line.endswith(pc.program) for line in did)
     assert len(did) == (1 if whose == "account" else 2)
+
+
+@windows
+@pytest.mark.parametrize("why", ["no list", "empty", "another key", "no books", "join", "trial folder", "another program"])
+def test_a_tunnel_whose_owner_cannot_be_told_stays_and_it_is_said(pc, why):
+    """A trial station's tunnel made before the trials' mark looks exactly like the installed station's."""
+    peers = pc.base / "request/peers.txt"
+    if why == "no list":
+        peers.unlink()
+    elif why == "empty":
+        peers.write_text("")
+    elif why == "another key":
+        peers.write_text(peers.read_text() + f"peer {KEYS[2]} 10.47.1.2\n")
+    elif why == "no books":
+        shutil.rmtree(pc.data)
+    elif why == "join":
+        peers.write_text(f"join {KEYS[0]} {KEYS[1]} 1.2.3.4:5\n")
+    elif why == "trial folder":
+        (pc.data.parent / "FPV-Uhyliant-Trial").mkdir()
+    else:
+        other = pc.dir / "elsewhere/FPV-Uhyliant.exe"
+        other.parent.mkdir()
+        other.write_text("x")
+        pc.state["rules"].append({"name": firewall_rule.VIDEO_RULE, "program": str(other)})
+    files = sorted(p for p in pc.base.rglob("*"))
+    assert pc.run(look=True) == (10, [])
+    code, did = pc.run()
+    assert (code, len(did)) == (40, 2) and all(line.endswith(pc.program) for line in did)
+    assert pc.safe.exists() and sorted(p for p in pc.base.rglob("*")) == files
+    pc.state["rules"] = pc.state["rules"][2:]  # only the tunnel is left: no question of Windows for nothing
+    assert pc.run(look=True) == (40, [])
+
+
+@windows
+def test_a_member_stations_tunnel_is_known_by_the_groups_hub(pc):
+    (pc.base / "request/peers.txt").write_text(f"hub {KEYS[2]} 1.2.3.4:5 10.47.0.2\n")
+    assert pc.run()[0] == 40
+    (pc.data / "wireguard-group.json").write_text(json.dumps({"hub": KEYS[2]}))
+    assert pc.run()[0] == 0 and not pc.safe.exists()
+
+
+@windows
+def test_the_fakes_never_let_the_script_start_a_powershell_without_them(pc):
+    old = Path(os.environ["windir"]) / "SysWOW64/WindowsPowerShell/v1.0/powershell.exe"
+    if not old.exists():
+        pytest.skip("no 32-bit PowerShell")
+    # Should the guard be gone, a script that only says it was reached takes the real one's place.
+    fake = pc.dir / "reached.ps1"
+    fake.write_text("param($Program, $Data, [switch]$Look)\nexit 7")
+    assert pc.run(look=True, shell=old, script=fake) == (98, [])
 
 
 @windows
@@ -170,5 +237,7 @@ def test_the_names_are_the_ones_the_station_makes():
 def test_the_uninstaller_runs_it_and_never_deletes_the_pilots_data():
     assert 'Source: "uninstall-windows.ps1"; DestDir: "{app}"' in SETUP
     assert "'{app}\\uninstall-windows.ps1'" in SETUP and "ShellExec('runas'" in SETUP and "WindowsPart <> 20" in SETUP
+    assert "' + ExpandConstant('{localappdata}\\FPV-Uhyliant') + '" in SETUP.replace("\r", "")
+    assert "(WindowsPart <> 0) and (WindowsPart <> 40)" in SETUP and "Тунель WireGuard залишено" in SETUP
     gone = re.search(r"\[UninstallDelete\](.*?)\n\[", SETUP, re.S).group(1)
     assert re.findall(r'Name: "([^"]+)"', gone) == [r"{app}\app"] and "DelTree" not in SETUP

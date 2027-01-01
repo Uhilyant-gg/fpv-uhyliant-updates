@@ -1,17 +1,20 @@
 # Removal of the program: what the station had set up in Windows itself (the uninstaller, FPV-Uhyliant.iss, runs it).
-#   -Look   changes nothing and needs no rights: 0 = nothing to remove, 10 = something is there, 20 = a station is open
-#   without it (as administrator, one Windows question): removes it; 0 = done, 30 = something stayed
+#   -Look   changes nothing and needs no rights: 0 = nothing to remove, 10 = something is there, 20 = a station is open,
+#           40 = only a tunnel that is not known to be this station's: it stays
+#   without it (as administrator, one Windows question): removes it; 0 = done, 30 = something stayed, 40 = done, but
+#           that tunnel was left
+#   -Data   this station's own data folder: its books of cameras tell whose the tunnel is
 # Only things with the station's own names go (src/app/wireguard_hub.py and firewall_rule.py make them). Flights,
 # recordings, settings and this PC's tunnel key stay: with the key a station installed again finds its cameras as they
 # are. The program WireGuard stays too: the person may use it for something else.
 # ASCII only: Windows PowerShell 5.1 reads a file without a mark in the PC's own code page.
-param([string]$Program, [switch]$Look)
+param([string]$Program, [string]$Data, [switch]$Look)
 $ErrorActionPreference = 'Stop'
 # The uninstaller is a 32-bit program, and a 32-bit PowerShell sees another "Program Files".
 if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
   $more = @()
   if ($Look) { $more = @('-Look') }
-  & "$env:windir\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Program $Program @more
+  & "$env:windir\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -Program $Program -Data $Data @more
   exit $LASTEXITCODE
 }
 # A station that is open may fly over the tunnel: another Windows account's one too.
@@ -37,15 +40,39 @@ function Test-OthersTunnel {
     $other = Join-Path $p.ProfileImagePath 'AppData\Local\Programs\FPV Uhyliant\app\current\FPV-Uhyliant.exe'
     if ($other -ne $Program -and (Test-Path -LiteralPath $other -ErrorAction SilentlyContinue)) { return $true }
   }
+  # A trial station beside it, or a station in another folder: an older trial's tunnel bears no mark of its own.
+  foreach ($p in $profiles) {
+    if ($p.ProfileImagePath -and (Test-Path -LiteralPath (Join-Path $p.ProfileImagePath 'AppData\Local\FPV-Uhyliant-Trial') -ErrorAction SilentlyContinue)) { return $true }
+  }
+  foreach ($other in (Get-StationRules | Get-NetFirewallApplicationFilter).Program) {
+    if ($other -and $other -ne $Program -and $other -like '*\*' -and (Test-Path -LiteralPath $other -ErrorAction SilentlyContinue)) { return $true }
+  }
   return $false
+}
+
+function Test-OwnTunnel {
+  # Nothing says who set a tunnel up, so it is this station's only when it holds somebody and every one of them is in
+  # this station's own books. Not known = not removed: a drone of another station may be flown over it.
+  if (Test-OthersTunnel) { return $false }
+  $list = @(Get-Content -LiteralPath (Join-Path $base 'request\peers.txt') -ErrorAction SilentlyContinue)
+  $keys = @($list | Where-Object { $_ -match '^(peer|hub|join) ' } | ForEach-Object { if ($_ -match '^(peer|hub) ([A-Za-z0-9+/]{43}=)( |$)') { $Matches[2] } else { '?' } })
+  if (-not $keys -or -not $Data -or -not (Test-Path -LiteralPath $Data)) { return $false }
+  $books = @(Get-ChildItem -LiteralPath $Data -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { 'wireguard-peers.json', 'wireguard-group-peers.json', 'wireguard-group.json', 'direct-tunnels.json' -contains $_.Name } |
+    ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName -ErrorAction SilentlyContinue }) -join ' '
+  foreach ($key in $keys) { if (-not $books.Contains($key)) { return $false } }
+  return $true
+}
+
+function Get-StationRules {
+  foreach ($name in 'FPV Uhyliant - camera flashing (TFTP)', 'FPV Uhyliant - camera video (UDP)') {
+    Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue
+  }
 }
 
 function Get-OwnRules {
   # By the name and by the program: the same name may belong to a station in another folder.
-  foreach ($name in 'FPV Uhyliant - camera flashing (TFTP)', 'FPV Uhyliant - camera video (UDP)') {
-    Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue |
-      Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq $Program }
-  }
+  Get-StationRules | Where-Object { ($_ | Get-NetFirewallApplicationFilter).Program -eq $Program }
 }
 
 function Get-TunnelRules {
@@ -54,15 +81,17 @@ function Get-TunnelRules {
   }
 }
 
-$tunnel = -not (Test-OthersTunnel)
+function Test-Tunnel {
+  [bool]((Get-Service -Name $service -ErrorAction SilentlyContinue) -or
+    (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) -or
+    (Test-Path -LiteralPath $safe) -or (Get-TunnelRules))
+}
+
+$tunnel = Test-OwnTunnel
+$others = -not $tunnel -and (Test-Tunnel)
 if ($Look) {
-  if (Get-OwnRules) { exit 10 }
-  if ($tunnel) {
-    if (Get-Service -Name $service -ErrorAction SilentlyContinue) { exit 10 }
-    if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) { exit 10 }
-    if (Test-Path -LiteralPath $safe) { exit 10 }
-    if (Get-TunnelRules) { exit 10 }
-  }
+  if ((Get-OwnRules) -or ($tunnel -and (Test-Tunnel))) { exit 10 }
+  if ($others) { exit 40 }
   exit 0
 }
 
@@ -98,4 +127,5 @@ if ($tunnel) {
     }
   }
 }
+if ($others -and -not $script:left) { exit 40 }
 exit $script:left

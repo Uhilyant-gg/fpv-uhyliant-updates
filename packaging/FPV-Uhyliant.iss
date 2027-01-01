@@ -71,7 +71,7 @@ begin
   PowerShell := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
   Params := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
     ExpandConstant('{app}\uninstall-windows.ps1') + '" -Program "' +
-    ExpandConstant('{app}\app\current\FPV-Uhyliant.exe') + '"';
+    ExpandConstant('{app}\app\current\FPV-Uhyliant.exe') + '" -Data "' + ExpandConstant('{localappdata}\FPV-Uhyliant') + '"';
   if Look then
   begin
     if Exec(PowerShell, Params + ' -Look', '', SW_HIDE, ewWaitUntilTerminated, Code) then
@@ -96,16 +96,18 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Text: String;
 begin
-  if (CurUninstallStep = usUninstall) and (WindowsPart <> 0) then
+  if (CurUninstallStep = usUninstall) and (WindowsPart <> 0) and (WindowsPart <> 40) then
   begin
-    SuppressibleMsgBox('Зараз Windows попросить дозволу: станція прибере свій тунель WireGuard і свої правила брандмауера. Натисніть «Так».', mbInformation, MB_OK, IDOK);
+    SuppressibleMsgBox('Зараз Windows попросить дозволу: станція прибере те, що сама там налаштувала. Натисніть «Так».', mbInformation, MB_OK, IDOK);
     WindowsPart := WindowsPartOf(False);
   end;
   if CurUninstallStep = usPostUninstall then
   begin
     Text := 'Польоти й налаштування станції залишено в теці ' + ExpandConstant('{localappdata}\FPV-Uhyliant') +
       '. Записи відео теж на місці. Програму WireGuard, якщо вона вже не потрібна, видаліть окремо.';
-    if WindowsPart <> 0 then
+    if WindowsPart = 40 then
+      Text := 'Тунель WireGuard залишено: ним може користуватися інша станція на цьому ПК.' + #13#10#13#10 + Text
+    else if WindowsPart <> 0 then
       Text := 'Тунель WireGuard або правила брандмауера станції прибрано не повністю: Windows не дала цього зробити.' + #13#10#13#10 + Text;
     SuppressibleMsgBox(Text, mbInformation, MB_OK, IDOK);
   end;
