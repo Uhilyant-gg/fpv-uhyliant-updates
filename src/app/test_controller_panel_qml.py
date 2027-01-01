@@ -163,6 +163,16 @@ assert find("agentHoldNote").property("visible") and "триматиме 10 с" 
 assert find("agentHoldNote").property("color") == colour
 agent._session, agent._status = False, {}
 agent.changed.emit(); app.processEvents()
+# Bench 2.1.54: «1 разів».
+def failsafe_tile(count):
+    actions._failsafes = count
+    actions.ageChanged.emit(); actions.changed.emit(); app.processEvents()
+    tiles = find("controllerNumbers").property("items")
+    tiles = tiles.toVariant() if hasattr(tiles, "toVariant") else tiles
+    tile = [t for t in tiles if t["obj"] == "controllerFailsafe"][0]
+    return tile["value"] + " " + tile["unit"]
+said = [failsafe_tile(n) for n in (0, 1, 2, 4, 5, 11, 12, 21, 22)]
+assert said == ["0 разів", "1 раз", "2 рази", "4 рази", "5 разів", "11 разів", "12 разів", "21 раз", "22 рази"], ascii(said)
 runtime.startWizard()
 app.processEvents()
 assert "центр" in text("wizardPrompt")

@@ -1,15 +1,16 @@
 """«Польотні логи» → «Відео» (owner, 2026-12-16): the recordings by day, each with its first frame, length, size and
 the flight it belongs to (its breaks, «Відкрити політ»), and how long the disk still lasts.
 
-The folder and the flights are read in a thread. The first frame and the length are taken once per file by Qt's own
+The folders and the flights are read off the screen's thread, each by itself (folder_asks): a disk that hangs hides only its
+own recordings. The first frame and the length are taken once per file by Qt's own
 player (it decodes in its own threads), one file at a time, and kept in a cache folder."""
 
 from __future__ import annotations
 
 import hashlib
 import shutil
-import threading
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, Qt, QTimer, QUrl, Signal, Slot
@@ -22,11 +23,13 @@ import dvr_join
 import flight_journal
 import flight_log
 from dvr_runtime import BITRATES, LOW_SPACE_BYTES
+from folder_asks import NO_ANSWER, FolderAsks, folder_key
 from json_store import read_json_dict, write_json_atomic
 
 AUDIO_BITRATE = 128_000
 THUMB_WIDTH = 192
 PREVIEW_TIMEOUT_MS = 8000
+FOLDER_S = 5.0  # a folder that gives no list within this is named, and the others are shown
 
 
 def size_text(size: int) -> str:
@@ -51,6 +54,14 @@ def disk_estimate(used: int, free: int | None, total: int | None, quality: str) 
         "low": free < LOW_SPACE_BYTES,
         "filled": round(1 - free / total, 3) if total else 0.0,
     }
+
+
+def with_silent(disk: dict, folders: list[str]) -> dict:
+    """The line over the list names the folders whose disk gives no answer: their recordings are not in it now."""
+    if not folders:
+        return disk
+    which = ", ".join(folders)
+    return {**disk, "low": True, "text": f"Диск не відповідає, його записів тут зараз немає: {which}. {disk['text']}"}
 
 
 def flight_spans(box_folder: Path) -> list[dict]:
@@ -95,36 +106,47 @@ def match_flight(spans: list[dict], start: datetime, end: datetime) -> dict | No
 
 
 def scan(
-    folder: str, box_folder: str, today: date, skip: str = "", states: dict | None = None
+    folder: str, box_folder: str, today: date, skip: str = "", states: dict | None = None, moved=()
 ) -> tuple[list[dict], int]:
     """(recordings newest first, their total size). A record still in parts (dvr_join) is one line too, with a note:
     «запис збирається…» while the station joins it (``states``: dvr_runtime.parts_states), «запис у N частинах» when
-    it could not; the one being recorded now is not listed."""
-    found, used = [], 0
-    waiting = []
-    for directory in dvr_join.leftovers([folder]):
-        state = (states or {}).get(os.path.normcase(str(directory)), "")
-        info = dvr_join.describe(directory)
-        used += info["bytes"]
-        if state != "recording" and info["parts"]:
-            note = "запис збирається…" if state == "joining" else dvr_join.parts_text(info["parts"])
-            waiting.append((directory, info, note))
-    try:
-        files = [p for p in Path(folder).iterdir() if p.suffix.lower() in (".mp4", ".mkv") and p.is_file()]
-    except OSError:
-        files = []
-    stats = []
+    it could not; the one being recorded now is not listed. ``moved``: recordings that went to a spare folder."""
+    rows, used = look(folder, states, moved)
+    return listing(rows, flight_spans(Path(box_folder)), today, skip), used
+
+
+def look(folder: str | None, states: dict | None = None, moved=()) -> tuple[list, int]:
+    """What is on the disk of ``folder`` and of the ``moved`` recordings: ([(time, path, size, its time in ns, note)],
+    their total size)."""
+    rows, used, files = [], 0, []
+    if folder is not None:
+        for directory in dvr_join.leftovers([folder]):
+            state = (states or {}).get(os.path.normcase(str(directory)), "")
+            info = dvr_join.describe(directory)
+            used += info["bytes"]
+            if state != "recording" and info["parts"]:
+                note = "запис збирається…" if state == "joining" else dvr_join.parts_text(info["parts"])
+                rows.append((info["mtime"], directory, info["bytes"], int(info["mtime"] * 1e9), note))
+        try:
+            files = [p for p in Path(folder).iterdir() if p.suffix.lower() in (".mp4", ".mkv") and p.is_file()]
+        except OSError:
+            files = []
+    here = {os.path.normcase(str(path)) for path in files}
+    files += [p for p in dvr.files_of(moved) if os.path.normcase(str(p)) not in here]
     for path in files:
         try:
-            stats.append((path, path.stat()))
+            stat = path.stat()
         except OSError:
             continue
-    spans = flight_spans(Path(box_folder))
-    rows = [(stat.st_mtime, path, stat.st_size, stat.st_mtime_ns, "") for path, stat in stats]
-    rows += [(info["mtime"], d, info["bytes"], int(info["mtime"] * 1e9), note) for d, info, note in waiting]
+        rows.append((stat.st_mtime, path, stat.st_size, stat.st_mtime_ns, ""))
+        used += stat.st_size
+    return rows, used
+
+
+def listing(rows: list, spans: list[dict], today: date, skip: str = "") -> list[dict]:
+    """The rows of ``look`` as «Відео» shows them (no disk is asked)."""
+    found = []
     for mtime, path, size, mtime_ns, note in sorted(rows, key=lambda row: row[0], reverse=True):
-        if not note:
-            used += size
         if str(path) == skip or len(found) >= 500:
             continue
         written = datetime.fromtimestamp(mtime)
@@ -148,7 +170,7 @@ def scan(
                 "note": note,  # '' for a video file; a record in parts says what it waits for (its path is the folder)
             }
         )
-    return found, used
+    return found
 
 
 class Previewer(QObject):
@@ -230,14 +252,16 @@ class Previewer(QObject):
 class VideoLibrary(QObject):
     changed = Signal()
     previewsChanged = Signal()
-    _scanned = Signal(object)  # from the worker thread
 
     def __init__(self, dvr_runtime, black_box, cache=None, previewer=None, run_async=True, today=date.today):
         super().__init__()
         self._dvr = dvr_runtime
         self._box = black_box
         self._cache = Path(cache) if cache else app_paths.ACCOUNT_DATA / "video-thumbs"
-        self._run_async = run_async
+        # One memory of the disks that hang; a test reads them at once.
+        self._asks = dvr_runtime.asks if run_async else FolderAsks(lambda job: job())
+        self._reload = None  # the newest reload
+        self._spans: dict[str, list] = {}  # black box folder -> its flights as read last
         self._today = today
         self._items: list[dict] = []
         self._previews: dict[str, dict] = {}
@@ -245,7 +269,6 @@ class VideoLibrary(QObject):
         self._opened = False
         self._previewer = previewer or Previewer(self._cache)
         self._previewer.done.connect(self._previewed)
-        self._scanned.connect(self._show)
         dvr_runtime.recordingsChanged.connect(self._follow)
 
     @Property("QVariantList", notify=changed)
@@ -273,23 +296,64 @@ class VideoLibrary(QObject):
         writing = str(self._dvr._path or "") if self._dvr.recording else ""
         today = self._today()
         states = self._dvr.parts_states() if hasattr(self._dvr, "parts_states") else {}
+        moved = {}  # the spare folders, each with the recordings that went there
+        for path in self._dvr.moved_recordings() if hasattr(self._dvr, "moved_recordings") else []:
+            if folder_key(Path(path).parent) != folder_key(folder):
+                moved.setdefault(folder_key(Path(path).parent), []).append(path)
+        this = self._reload = object()
+        names = {"": folder, **{key: str(Path(paths[0]).parent) for key, paths in moved.items()}}
+        answers = {}  # by folder; "" is the chosen one
+        anew = []  # the flights read now
 
-        def work():
-            items, used = scan(folder, box, today, writing, states)
+        def chosen():
+            rows, used = look(folder, states)
             place = Path(folder)
             while not place.exists() and place.parent != place:
                 place = place.parent
             try:
                 usage = shutil.disk_usage(str(place))
-                free, total = usage.free, usage.total
             except OSError:
-                free = total = None
-            self._scanned.emit((items, disk_estimate(used, free, total, quality)))
+                return rows, used, None, None
+            return rows, used, usage.free, usage.total
 
-        if self._run_async:
-            threading.Thread(target=work, name="video-library", daemon=True).start()
-        else:
-            work()
+        def take(key, answer):
+            if this is not self._reload:
+                return
+            if key == "flights":
+                if isinstance(answer, list):
+                    self._spans = {folder_key(box): answer}
+                    anew.append(True)
+            else:
+                answers[key] = answer
+            if len(answers) == len(names):  # the recordings do not wait for the flights: those are added when they come
+                compose()
+
+        def compose():
+            known = [answer for answer in answers.values() if isinstance(answer, tuple)]
+            silent = [name for key, name in names.items() if answers[key] is NO_ANSWER]
+            # One remembered without its summary has ended since, nobody knows yet when: it would take the next one's videos.
+            spans = [span for span in self._spans.get(folder_key(box), []) if anew or span["breaks"] != -1]
+            rows = [row for answer in known for row in answer[0]]
+            used = sum(answer[1] for answer in known)
+            own = answers[""] if isinstance(answers[""], tuple) else (None, 0, None, None)
+
+            def work():
+                return listing(rows, spans, today, writing), disk_estimate(used, *own[2:], quality)
+
+            def done(result):
+                if this is self._reload and isinstance(result, tuple):
+                    self._show((result[0], with_silent(result[1], silent)))
+
+            self._asks.ask("", work, done, slow=True)  # hundreds of rows: not on the screen's thread
+
+        def ask(key, place, work):
+            one = partial(take, key)
+            self._asks.ask(place, work, one, FOLDER_S, slow=True, late=one, name="videos")
+
+        ask("flights", box, lambda: flight_spans(Path(box)))
+        ask("", folder, chosen)
+        for key, paths in moved.items():
+            ask(key, names[key], partial(look, None, None, paths))
 
     @Slot(object)
     def _show(self, result):

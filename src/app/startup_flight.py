@@ -494,7 +494,9 @@ def build(rt):
     from flight_time_left import FlightTimeLeftRuntime
     from osd_compass import OsdCompassRuntime
 
-    flight_time_left = FlightTimeLeftRuntime(telemetry, lambda: rt.s.alertThresholds)
+    flight_time_left = FlightTimeLeftRuntime(
+        telemetry, lambda: rt.s.alertThresholds, source=lambda: rt.fc_link.stream_device
+    )
     osd_compass = OsdCompassRuntime(telemetry, map_marks)
     osd_compass.wind_forecast = lambda: wind_runtime.wind  # the controller's own wind (ArduPilot WIND) comes first
     osd_compass.landing = lambda: landing_zone_runtime.prediction

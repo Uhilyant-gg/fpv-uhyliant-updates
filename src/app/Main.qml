@@ -8,8 +8,9 @@ import Uhyliant.Video
 
 ApplicationWindow {
     id: w
-    visible: true
-    visibility: Window.Maximized
+    // Not shown by itself: main.py shows it where the pilot left it (window_memory); shown here first it flashed on the
+    // main display (bench 2.1.54).
+    visible: false
     flags: Qt.Window | Qt.FramelessWindowHint
     // Laid out for 1024×640 points. A display with fewer gets its own scale before Qt starts (screen_fit.py: Windows
     // scale 125–200 %); one with fewer real pixels than that still gets the whole window: it shrinks to the display.

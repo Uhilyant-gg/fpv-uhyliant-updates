@@ -247,34 +247,64 @@ def _volts(value: float) -> str:
     return f"{value:.1f} В".replace(".", ",")
 
 
+def battery_cell_volts(battery: Mapping, cells) -> float | None:
+    """Volts a cell of a battery that is not the first one. ``cells``: the first one's, when its own are not told; a figure
+    no flying pack has means that it is another pack (a 3S beside a 6S) or nothing at all (an unused monitor). The most
+    it ever showed (voltageMost) tells it: an emptied pack of the same size sinks under that figure too."""
+    volts, own, cells = _number(battery.get("batteryVoltage")), _number(battery.get("cellCount")), _number(cells)
+    if volts is None or volts <= 0 or not (own or cells or 0) > 0:
+        return None
+    cell = volts / (own or cells)
+    return cell if own or _most(battery, volts) / cells >= EMPTY_CELL_V else None
+
+
+def _most(battery: Mapping, volts: float) -> float:
+    return max(volts, _number(battery.get("voltageMost")) or 0.0)
+
+
 def _battery_alert(telemetry, limits, session) -> list[dict[str, str]]:
+    """The emptiest battery's: a drone may fly on two."""
+    found = [_one_battery_alert(telemetry, limits, session)]
+    for other in telemetry.get("otherBatteries") or ():
+        battery = {**telemetry, "batteryVoltage": None, **other, "freshness": {}}
+        found.append(_one_battery_alert(battery, limits, session, None if other.get("cellCount") else EMPTY_CELL_V))
+    found = [f for f in found if f]
+    return [min(found, key=lambda f: f[0])[1]] if found else []
+
+
+def _one_battery_alert(telemetry, limits, session, cell_least=None):
+    """((rule, how low), alert) or None. ``cell_least``: its cells are not its own count, fewer volts a cell, at the
+    most it ever showed, mean that they are not its (battery_cell_volts)."""
     voltage = _fresh(telemetry, "batteryVoltage")
     left = _fresh(telemetry, "batteryRemaining")
     # 0 is what a controller with no capacity set sends: not «empty».
     if telemetry.get("armed") is True and left is not None and 0 < left < EMPTY_PCT:
-        return [{"code": "cell-voltage-low", "level": "critical", "text": f"Батарея розряджена: {left:.0f}%"}]
+        return (0, left), {"code": "cell-voltage-low", "level": "critical", "text": f"Батарея розряджена: {left:.0f}%"}
     if not limits["cellVoltageMin"] or voltage is None or voltage <= 0:
-        return []
+        return None
     # An uncharged battery is told on the ground only before the first arm (owner 2026-12-23).
     if telemetry.get("armed") is False and session.get("armedSeen"):
-        return []
+        return None
     # On the ground (disarmed) only amber (owner 2026-12-21); in flight it stays critical.
     level = "warning" if telemetry.get("armed") is False else "critical"
+    most = _most(telemetry, voltage) if cell_least else voltage
     cells = int(_number(telemetry.get("cellCount")) or 0) or limits["cellCount"]  # the controller's own count first
     guessed = ""
     if not 0 < cells <= MAX_CELLS:
         pack = _number(telemetry.get("fcLowVolt"))
         if pack is not None and pack > 0:  # the controller's own threshold for the whole pack: no cells needed
-            if voltage >= pack:
-                return []
+            if voltage >= pack or (cell_least and most / pack * limits["cellVoltageMin"] < cell_least):
+                return None
             text = f"Низька напруга: {_volts(voltage)} (поріг польотника {_volts(pack)})"
-            return [{"code": "cell-voltage-low", "level": level, "text": text}]
+            return (1, voltage / pack), {"code": "cell-voltage-low", "level": level, "text": text}
         cells = int(_number(session.get("cellsGuess")) or 0)
         guessed = f" ({cells}S за напругою)"
     if not 0 < cells <= MAX_CELLS or voltage / cells >= limits["cellVoltageMin"]:
-        return []
+        return None
+    if cell_least and most / cells < cell_least:
+        return None
     text = f"Низька напруга: {voltage / cells:.2f}".replace(".", ",") + f" В на банку{guessed}"
-    return [{"code": "cell-voltage-low", "level": level, "text": text}]
+    return (1, voltage / cells), {"code": "cell-voltage-low", "level": level, "text": text}
 
 
 def cells_from_voltage(volts) -> int:
