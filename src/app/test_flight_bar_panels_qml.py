@@ -1067,6 +1067,52 @@ def test_the_bitrate_shows_its_own_hint():
     assert "ok" in result.stdout
 
 
+OPEN_LIST = r"""
+from PySide6.QtQuick import QQuickWindow
+from PySide6.QtCore import QPointF, QPoint, Qt
+from PySide6.QtTest import QTest
+import time
+win = QQuickWindow(); win.resize(1366, 500)
+bar.setProperty("parent", win.contentItem()); bar.setProperty("height", 60); win.show()
+def pump(seconds):
+    end = time.time() + seconds
+    while time.time() < end: app.processEvents(); time.sleep(0.02)
+def tips():
+    parts = (child(bar, 'flightBarStreamHint1'), child(bar, 'flightBarStreamKbps1'))
+    return [o.property('text') for part in parts for o in part.findChildren(QObject)
+            if 'ToolTip' in o.metaObject().className() and o.property('visible')]
+pump(0.5)
+row = child(bar, 'flightBarStream1')
+p = row.mapToScene(QPointF(row.property('width') * 0.9, row.property('height') / 2))
+at = QPoint(int(p.x()), int(p.y()))
+QTest.mouseMove(win, QPoint(5, 400)); pump(0.2); QTest.mouseMove(win, at); pump(1.3)
+assert tips(), 'the row shows its hint'
+QTest.mouseClick(win, Qt.LeftButton, Qt.NoModifier, at); pump(1.3)
+assert child(bar, 'flightBarPresetMenu').property('visible')
+assert not tips(), ('the open list of presets is not covered', tips())
+print('ok')
+"""
+
+
+def test_the_open_list_of_presets_has_no_hint_over_it():
+    # Bench 2.1.54: the preset button's hint lay over two rows of its open list.
+    script = SCRIPT[: SCRIPT.index("link = child(bar, 'flightBarLink')")] + OPEN_LIST
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", PYTHONIOENCODING="utf-8")
+    result = subprocess.run(
+        # Through stdin: the script is longer than a Windows command line takes.
+        [sys.executable, "-"],
+        input=script,
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "ok" in result.stdout
+
+
 def test_starlink_window_has_the_same_width_as_connection_and_hardware():
     # Owner 2026-12-15: «Зв’язок», «Starlink» and «Обладнання» are one frame (SideSheet). On a narrow screen Starlink is one
     # column, as wide as the others (small screens audit F4).

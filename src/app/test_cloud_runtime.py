@@ -9,14 +9,19 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QCoreApplication
 
+import cloud_groups
 import devices as devices_module
+import meet
 from account import AccountRuntime
 from camera_passwords import CameraPasswords
 from cloud_runtime import CloudAccount
 from cloud_station import StationData
 from flash_mark import FlashRegistry
+from group_runtime import GroupRuntime
 from key_rotation import KeyRotation
-from station_ssh_key import StationSshKey
+from station_ssh_key import PC_KEY_NAME, StationSshKey
+from test_cloud_groups import FakeHub
+from pairing import SecretStoreUnavailable
 from windows_secret_store import WindowsCredentialSecretStore
 
 EMAIL = "pilot@example.com"
@@ -290,6 +295,90 @@ def test_a_password_changed_on_one_pc_is_asked_on_the_other(pcs):
     assert two.cloud.message == "" and two.cloud.state == "on"
     assert two.account.password_ok("another long one")
     assert two.account.server_key() == one.account.server_key()
+
+
+def test_a_key_store_that_is_empty_or_unreadable_is_not_called_a_new_password(pcs):
+    """Bench 2.1.54: both said «Вхід на цьому ПК завершено з іншого ПК (новий пароль)»."""
+    one = first_pc(pcs)
+    one.boot()
+    for name in [n for n in one.vault._api.items if "cloud/token-" in n]:
+        del one.vault._api.items[name]
+    assert one.cloud.state == "password"
+    assert "іншого ПК" not in one.cloud.status and "немає збереженого входу" in one.cloud.status, one.cloud.status
+    assert "пароль" in one.cloud.note
+
+    def broken(target):
+        raise SecretStoreUnavailable("Windows Credential Manager read failed (1312)")
+
+    one.vault._api.get = broken
+    assert one.cloud.state == "password"
+    for said in (one.cloud.status, one.cloud.note):
+        assert "сховище паролів" in said and "іншого ПК" not in said, said
+
+
+def _no_sign_in(one):
+    for name in [n for n in one.vault._api.items if "cloud/token-" in n]:
+        del one.vault._api.items[name]
+
+
+def _broken(*a):
+    raise SecretStoreUnavailable("Windows Credential Manager failed (1312)")
+
+
+def test_a_key_store_that_only_cannot_be_written_keeps_the_sign_in_until_the_station_closes(pcs):
+    """The cloud took the right password, nothing was said and it was asked for ever."""
+    one = first_pc(pcs)
+    one.boot()
+    _no_sign_in(one)
+    one.vault._api.put = _broken
+    one.cloud.enable(PASSWORD)
+    assert one.cloud.state == "on" and one.cloud.current_session() is not None, one.cloud.status
+    for said in (one.cloud.status, one.cloud.note):
+        assert "не дає зберегти вхід" in said and "перезапуску" in said, said
+    one.boot()  # the station started again: nothing was kept
+    assert one.cloud.state == "password"
+
+
+def test_a_key_store_that_cannot_be_read_or_written_answers_the_press(pcs):
+    one = first_pc(pcs)
+    one.boot()
+    _no_sign_in(one)
+    one.vault._api.put = one.vault._api.get = _broken
+    one.cloud.enable(PASSWORD)
+    assert one.cloud.state == "password" and one.cloud.current_session() is None
+    assert "не дає зберегти вхід" in one.cloud.message and not one.cloud.busy, one.cloud.message
+
+
+def test_a_broken_key_store_is_named_also_after_another_pc_ended_the_sign_in(pcs):
+    one = first_pc(pcs)
+    one.boot()
+    one.cloud._session_over = True
+    one.vault._api.get = one.vault._api.put = _broken
+    for said in (one.cloud.status, one.cloud.note):
+        assert "сховище паролів" in said, said
+
+
+@pytest.mark.parametrize("when", ["from the start", "after the keys were read", "no WireGuard yet"])
+def test_joining_a_group_with_a_broken_key_store_says_so(pcs, when):
+    """The station's own parts: CloudAccount's session, StationSshKey, HubToken, GroupRuntime's word of itself."""
+    one = first_pc(pcs)
+    one.boot()
+    hub = FakeHub()
+    if when == "no WireGuard yet":
+        hub.own_key = lambda: ""
+    pc_key, token = StationSshKey(one.vault, PC_KEY_NAME), meet.HubToken(one.vault)
+    hub.direct_box = lambda: "b" * 32 if token.get() else ""
+    runtime = SimpleNamespace(wireguard_hub=hub, _account=one.account, pc_key=pc_key, ssh_key=None)
+    runtime._pc_ssh_key = lambda: GroupRuntime._pc_ssh_key(runtime)
+    runtime._own_ssh_key = lambda: GroupRuntime._own_ssh_key(runtime)
+    if when == "after the keys were read":
+        assert pc_key.public_line() and token.get()
+    one.vault._api.get = one.vault._api.put = _broken
+    group = cloud_groups.CloudGroup("", one.cloud.current_session, None, run_async=False)
+    group.this_station = lambda: GroupRuntime._this_station(runtime)
+    reports = []
+    assert group.joiner(hub).run("UH-ABCD-EFGH-JKLM", {}, lambda *a: reports.append(a)) == {"status": "failed"}
+    assert reports[-1][1] == cloud_groups.TEXT["key store"], reports
 
 
 def test_a_forgotten_password_by_letter_on_a_new_pc_brings_everything_back(pcs):
