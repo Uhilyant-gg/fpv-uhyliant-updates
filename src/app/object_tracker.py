@@ -350,7 +350,13 @@ class Moves:
             if self.seen <= MOVES_CLICK and max(abs(ax - px + off), abs(ay - py + off)) <= (1.0 - MOVES_SAME) * side:
                 got = self._changed(cur, old, ax - px, ay - py, hole, self._skip(others, self.seen), True)
                 self.them += self._skip(others, self.seen)
-            if got is None:
+            if got is False:
+                # the ground's way is not known for the moment (a jolt nobody told of, the mark put elsewhere: the old
+                # picture is looked for a sample or two around where it should be, not farther). Nothing is read at
+                # the click's place in this frame — shifted wrongly, all of it «changed» — and the picture is KEPT:
+                # the shorter comparisons below put the way right within a few frames
+                pass
+            elif got is None:
                 # that ground is out of the picture (or long ago), or the camera has come so much closer, gone so far
                 # away or rolled so far since then that the old picture can not be laid onto the new one: the next
                 # picture is the new first one. Compared all the same, shifted only, the ground all around «changed»
@@ -469,7 +475,9 @@ class Moves:
         2–4 samples at the picture's edge) — so after the shift its turn and growth are worked out and the old picture
         is taken turned. A turn or a growth beyond TURN_MOST is not worked out: the old picture is then laid on by the
         shift alone — or, `whole`, it is said not to lie on the new one at all (None): what differs then is the
-        camera's doing everywhere, and says nothing about a place."""
+        camera's doing everywhere, and says nothing about a place; or False: the two could not be laid together
+        because the ground's way between them is not known just now (a jolt, the mark put elsewhere), which a later
+        picture may put right."""
         h, w = cur.shape
         H, W = old.shape
         r = MOVES_FIT + 1
@@ -522,6 +530,7 @@ class Moves:
         top, side = big.shape[0] - 2, big.shape[1] - 2
         flat = big.reshape(-1)
         bw = big.shape[1]
+        known = True
         for turn in range(TURN_FITS):
             if turn == 0:
                 gx = tries[r + sy, r + sx + 1] - tries[r + sy, r + sx - 1]
@@ -545,22 +554,21 @@ class Moves:
             try:
                 d = np.linalg.solve(a, jw @ gap.reshape(-1))
             except np.linalg.LinAlgError:
-                whole = False
+                known = False
                 p = None
                 break
             p = p + d
             if max(abs(p[0]), abs(p[1])) > TURN_SHIFT or max(abs(p[2]), abs(p[3])) > TURN_MOST:
-                # (`whole`: only a turn or a growth too big, around a middle that WAS found — the shift inside what
-                # was tried — is the camera's doing; a shift at the edge of that, or beyond it, is the ground's way
-                # not known for the moment, and says nothing about the camera)
-                whole = whole and max(abs(p[0]), abs(p[1])) <= TURN_SHIFT and max(abs(sy), abs(sx)) < f
+                # (a turn or a growth too big around a middle that WAS found — the shift inside what was tried — is
+                # the camera's doing; a shift at the edge of that, or beyond it, is the ground's way not known)
+                known = max(abs(p[0]), abs(p[1])) <= TURN_SHIFT and max(abs(sy), abs(sx)) < f
                 p = None
                 break
             if max(abs(d[0]), abs(d[1])) + far * math.hypot(d[2], d[3]) < TURN_DONE:
                 break
         if p is None:
             if whole:
-                return None
+                return None if known else False
             p = np.zeros(4)
         if max(abs(p[0]), abs(p[1])) + far * math.hypot(p[2], p[3]) < 0.5:
             rows = big[r + sy - 1 : r + sy + h + 1, r + sx - 1 : r + sx + w + 1]
