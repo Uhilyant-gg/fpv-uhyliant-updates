@@ -1,6 +1,8 @@
 """«Скільки ще летіти»: the estimate from current, percent or voltage, the trip home, the warning colours."""
 
+import itertools
 import unittest
+from collections import deque
 
 import flight_time_left as ftl
 from flight_time_left import TimeLeftEstimator, clock_text, lipo_percent
@@ -248,7 +250,7 @@ class FormulaTests(unittest.TestCase):
     def test_no_mah_from_the_controller_or_its_count_started_anew(self):
         est, now = flight(60, current=12.0, batteryRemaining=lambda t: 80 - 0.1 * t)
         r = est.estimate(now, 20, 0)
-        self.assertEqual(r["basis"], "percent")
+        self.assertEqual(r["basis"], "current")
         self.assertAlmostEqual(r["seconds"], (74 - 20) / 0.1, delta=5)
         est, now = flight(
             60,
@@ -256,11 +258,110 @@ class FormulaTests(unittest.TestCase):
             batteryRemaining=lambda t: 80 - 0.1 * t,
             consumedMah=lambda t: (t if t < 50 else t - 50) * 3,
         )
-        self.assertEqual(est.estimate(now, 20, 0)["basis"], "percent", "another count: not compared with the old one")
+        self.assertAlmostEqual(est.estimate(now, 20, 0)["seconds"], (74 - 20) / 0.1, delta=5, msg="another count")
 
 
-if __name__ == "__main__":
-    unittest.main()
+
+
+def sweep_flight(mah, amps, start, sag, arm_known, join, wrong, standing, punches, seconds=450):
+    """One flight, a sample a second: (t, the true seconds left at the draw of the last 10 s, the estimate).
+
+    The controller's percent is whole: the charge left, less ``sag`` % for every ampere (made from the voltage).
+    ``join``: the second the station is opened at (-30: 30 s before the take-off, standing with ``standing`` A).
+    ``wrong``: (the second, how much is added to that one sample of the mAh). ``punches``: 3 s of 2.5x every 40 s."""
+    est, charge, used = TimeLeftEstimator(), mah * start / 100, 0.0
+    seen = deque(maxlen=11)
+    for t in range(min(join, 0), seconds):
+        draw = amps * (2.5 if punches and t % 40 < 3 else 1) if t >= 0 else standing
+        used += draw / 3.6
+        if t >= 0:
+            charge -= draw / 3.6
+        if t == 0:
+            seen.clear()
+        percent = 100 * charge / mah
+        if percent <= sag * draw:
+            return
+        if t < join:
+            continue
+        seen.append(draw)
+        tel = {"connected": True, "armed": t >= 0 if arm_known else None, "freshness": {}, "current": draw}
+        tel["batteryRemaining"] = round(percent - sag * draw)
+        tel["consumedMah"] = int(used) + (wrong[1] if t == wrong[0] else 0)
+        est.feed(tel, float(t))
+        if t >= 0:
+            mean = sum(seen) / len(seen)
+            yield t, max(0.0, percent - sag * mean) / 100 * mah * 3.6 / mean, est.estimate(float(t), 0, 0)
+
+
+class SweepTests(unittest.TestCase):
+    """Second review of PR 1085: never much too long, never amber or red too late, whatever the battery and the draw."""
+
+    def check(self, *flight):
+        shown = 0
+        for t, true, r in sweep_flight(*flight):
+            if r["available"]:
+                shown += 1
+                where = (flight, t, round(true), r["seconds"])
+                if true > 10:
+                    self.assertLessEqual(r["seconds"], 1.5 * true, where)
+                if true < 120:
+                    self.assertIn(r["level"], ("warn", "bad"), where)
+                if true < 45:
+                    self.assertEqual(r["level"], "bad", where)
+        return shown
+
+    def test_batteries_currents_and_percents(self):
+        grid = itertools.product(
+            (1000, 1500, 5000, 10000, 16000, 20000),  # mAh
+            (5, 10, 20, 35, 60),  # A
+            (100, 80.4, 50.2, 30.5, 15.4, 8, 5.3, 3.4),  # % at the take-off
+            (0.0, 0.1, 0.3),  # sag, % per A; 0: the percent is counted from the mAh
+            (True, False),  # the arm state is known (CRSF: never)
+            (-30, 20, 41),  # opened on the ground, in flight, in a punch
+            ((9999, 0), (60, 190), (25, -50)),  # one wrong mAh sample
+            (0.5, 12.0),  # A while standing: true, and a false sensor
+            (False, True),  # punches
+        )
+        shown = [self.check(*flight) for flight in itertools.islice(grid, 0, None, 101)]
+        self.assertGreater(len(shown), 500)
+        self.assertGreater(sum(map(bool, shown)), len(shown) / 2, "a rule that never shows anything proves nothing")
+
+    def test_the_cases_of_the_review(self):
+        never = (9999, 0)
+        for flight in (
+            (16000, 10, 100, 0, True, -30, never, 0.5, False),  # 28126 s shown, 5645 true
+            (16000, 10, 3.4, 0, True, -30, never, 0.5, False),  # 574 s shown, 115 true, no amber
+            (1500, 15, 80, 0.5, True, 41, never, 0.5, True),  # opened in a punch, the percent from the voltage
+            (1500, 20, 100, 0, True, -30, (60, 150), 0.5, False),
+            (1500, 20, 100, 0, True, -30, (36, 190), 0.5, False),
+        ):
+            self.check(*flight)
+
+    def test_standing_long_with_the_arm_state_never_known(self):
+        """CRSF telemetry only, a false 12 A: 6276 s shown, 455 true."""
+        est = TimeLeftEstimator()
+        for t in range(750):
+            percent = 95 - 0.2 * max(0, t - 600)
+            tel = {"connected": True, "armed": None, "freshness": {}, "current": 12.0, "consumedMah": int(t * 12 / 3.6)}
+            est.feed(tel | {"batteryRemaining": round(percent)}, float(t))
+            r = est.estimate(float(t), 0, 0)
+            if r["available"]:
+                self.assertLess(r["seconds"], 1.1 * percent / 0.2, t)
+        self.assertTrue(r["available"])
+
+    def test_the_second_take_off_on_the_battery_is_not_falsely_red(self):
+        est, t, charge, seen = TimeLeftEstimator(), 0, 100.0, []
+        for seconds, armed, amps in ((20, False, 0.5), (100, True, 20.0), (20, False, 0.5), (60, True, 20.0)):
+            for _ in range(seconds):
+                charge -= amps / 3.6 / 15
+                tel = {"connected": True, "armed": armed, "freshness": {}, "current": amps}
+                est.feed(tel | {"batteryRemaining": round(charge - 0.8 * amps)}, float(t))
+                seen.append((armed, (charge - 0.8 * amps) / (20 / 3.6 / 15), est.estimate(float(t), 0, 0)))
+                t += 1
+        for armed, true, r in seen[-60:]:
+            self.assertTrue(armed and r["available"])
+            self.assertAlmostEqual(r["seconds"], true, delta=0.15 * true)
+            self.assertNotEqual(r["level"], "bad")
 
 
 class BigPackTests(unittest.TestCase):
@@ -270,3 +371,7 @@ class BigPackTests(unittest.TestCase):
             est = TimeLeftEstimator()
             est.feed({"connected": True, "armed": True, "freshness": {}, "batteryVoltage": cells * 4.2}, 0.0)
             self.assertEqual(est._cells_guess, cells)
+
+
+if __name__ == "__main__":
+    unittest.main()
