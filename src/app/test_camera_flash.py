@@ -697,7 +697,11 @@ def test_console_backup_needs_an_ok_read_and_the_boot_settings(tmp_path):
 
 
 def test_console_flash_resets_only_after_the_settings_are_saved_and_read_back(tmp_path, monkeypatch):
+    import firewall_rule
     import tftp_server
+
+    # The real one asks this PC's own firewall and, when that is slow to answer, its owner for administrator rights.
+    monkeypatch.setattr(firewall_rule, "ensure_tftp_allowed", lambda: "ok")
 
     class Server:
         def __init__(self, *a, **k):
