@@ -2,6 +2,7 @@
 is on the home screen; any other firmware is «needs-flash»."""
 
 import gc
+import re
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QObject, Signal
@@ -225,6 +226,38 @@ def test_a_camera_back_after_a_new_battery_is_checked_before_the_flight_while_it
     assert soon == [1]
     prep.check()
     assert len(asked) == 2 and prep.blockFor("c1") == {}, "checked at once, not 5 minutes later"
+
+
+@pytest.mark.parametrize("v", (VERSION, VERSION - 1))
+def test_an_outdated_camera_another_station_flies_does_not_fly_from_here_before_its_check(v):
+    """Third review of PR 1089, 2: «▶» opened without the check for up to 10 minutes after another's flight."""
+    old = re.sub(r"(?m)^(UHYLIANT_VERSION=).*$", r"\g<1>2.1.1", OURS_RELEASE)
+    assert firmware_pin.update_for(old) and not firmware_pin.update_for(OURS_RELEASE)
+    camera, flown, clock = Camera(release=old), [True], [1000.0]
+    item = camera_item(openipcIdentity={"prepared": {"v": v, "id": "x"}})
+    prep, _devices = make(
+        camera, items=[item], presence=lambda d: "online", flying=lambda d: False, clock=lambda: clock[0]
+    )
+    prep.leave_alone = prep.flown_by_other = lambda d: flown[0]
+    prep.look()
+    prep.check()
+    prep.release_told("c1", OURS_RELEASE)
+    assert prep.blockFor("c1").get("state") != "update"
+    prep.release_told("c1", "")
+    assert prep.updateFor("c1") == {}, "not read: not known"
+    prep.release_told("c1", old)
+    for _ in range(60):
+        block = prep.blockFor("c1")
+        assert block["state"] == "update" and "Оновити" in block["text"] and prep.armBlockFor("c1") == {}
+        clock[0] += 10
+        prep.check()
+    assert camera.ran == [], "not one login more"
+    prep.release_told("c1", OURS_RELEASE)
+    assert prep.updateFor("c1") == {} and prep.blockFor("c1").get("state") != "update", "updated by its pilot meanwhile"
+    prep.release_told("c1", old)
+    flown[0] = False
+    prep.check()
+    assert camera.ran, "the full check, as soon as it is free"
 
 
 def test_looking_whether_a_camera_is_free_never_asks_the_camera():

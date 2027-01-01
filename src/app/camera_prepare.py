@@ -1505,6 +1505,27 @@ class CameraPreparation(QObject):
         self._flash[device_id] = {"way": "network", "reason": FLASH_REASON["update"], "code": "update"}
         self._next[device_id] = float("inf") if device_id in self._driven else self._clock() + RECHECK_S
 
+    def release_told(self, device_id, text):
+        """Its /etc/os-release, read by the login that asked who flies it: a camera on an older build says «Оновити» at
+        once, though its full check waits for the end of another station's flight."""
+        item = next((x for x in self._devices.items if x.get("id") == device_id), {})
+        prepared = (item.get("openipcIdentity") or {}).get("prepared")
+        if not text or not prepared or self._busy == device_id or not self._on_home(device_id):
+            return
+        update = firmware_pin.update_for(text)
+        if update and self._is_virtual(self._host(item)):
+            update = firmware_pin.update_for(text, virtual=True)
+        if (update or {}) == self._updates.get(device_id, {}):
+            return
+        if update:
+            self._note_update(device_id, update)
+        else:
+            self._updates.pop(device_id)  # its pilot's station has updated it
+            self._flash.pop(device_id, None)
+            self._states.pop(device_id, None)
+        self._next.pop(device_id, None)  # the full check: as soon as the camera is free
+        self.changed.emit()
+
     def _on_home(self, device_id) -> bool:
         """The station added this camera (it is on the home screen) and no window drives it now: it never leaves the
         home screen by itself (owner, 2026-12-08), only a proven other firmware on the same camera sends it back."""

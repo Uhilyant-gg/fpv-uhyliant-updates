@@ -23,8 +23,9 @@ FLOWN_S = (150, 300, 600)
 FREE_S = 35  # «nobody flies»: somebody may take off meanwhile. Over the 30 s round of the flight controller's search
 MUTE_S = 600  # a camera that never has a word (another firmware, no way in) is not asked again sooner
 SILENT_S = 45  # ... with our firmware: its agent does not run now, or is an old one the next pilot will replace
+SILENT_TIMES = 3  # ... and after this many such answers in a row it is not asked sooner than any other (MUTE_S)
 BACK_S = 90  # a camera that restarted in flight names nobody until its pilot's station has put its agent back
-FLIGHT_S = 1200  # ... when it was flown this recently
+FLIGHT_S = 1200  # ... when it was flown this recently. A pilot silent this long flies no more, unless known armed
 RETRY_S = 3  # a login that failed is tried again within the wait
 LATER_S = 30  # ... and after it, when nobody waits for it any more
 TEXT_S = 10  # the session file read in the same login is as good as read now for this long
@@ -40,9 +41,10 @@ COMMAND = (
 
 def flies(armed, heard, screen_open, steered=False) -> bool:
     """The one rule, for the note and for the answers of an agent this station reads: an armed drone is flown, even when
-    its pilot's station has fallen silent; else a station that is heard flies while it steers or has its flight screen open
-    (only its home screen pauses the video)."""
-    return armed is True or bool(heard and (steered or screen_open))
+    its pilot's station has fallen silent, and so is one that was steered until then and cannot say whether it is armed
+    (None: CRSF, or MSP, which the silent pilot was the one to ask); else a station that is heard flies while it steers
+    or has its flight screen open (only its home screen pauses the video)."""
+    return armed is True or bool((armed is None and steered) or (heard and (steered or screen_open)))
 
 
 def _said(text) -> dict:
@@ -58,6 +60,20 @@ def may_say_soon(text) -> bool:
     """COMMAND's answer has no word about who flies, but the next one may: our firmware, or an answer cut off."""
     said = _said(text)
     return "w_now" not in said or "w_ours" in said or "w_at" in said
+
+
+def _armed(said):
+    return {"1": True, "0": False}.get(said.get("w_armed"))
+
+
+def pilot_silent(text) -> bool:
+    """The agent's note names no pilot: the last one's station is not heard."""
+    return _said(text).get("w_pilot") == ""
+
+
+def unsure(text) -> bool:
+    """... and the note cannot say whether the drone is armed: «flown» then ends FLIGHT_S after the pilot was last heard."""
+    return pilot_silent(text) and _armed(_said(text)) is None
 
 
 def judge(text, me: str):
@@ -77,7 +93,7 @@ def judge(text, me: str):
     pilot = said["w_pilot"]
     if not -1 <= age <= PILOT_FRESH_S or (me and pilot == me):
         return False, up
-    return flies(said.get("w_armed") == "1", pilot, "w_paused" not in said, said.get("w_fly") == "1"), up
+    return flies(_armed(said), pilot, "w_paused" not in said, said.get("w_fly") == "1"), up
 
 
 @dataclass
@@ -89,7 +105,10 @@ class _Camera:
     asking: bool = False
     next_ask: float = 0.0
     flown_at: float | None = None  # when it was last known to be flown
+    told_at: float = 0.0  # when «flown» was last said, a restart in flight included
+    pilot_at: float | None = None  # when its pilot was last heard (or the drone known to be armed)
     times: int = 0  # logins in a row that heard «flown»
+    mute: int = 0  # answers in a row without a word, from our firmware
     text: str = ""  # the camera's session file, read in the same login
     text_at: float = 0.0
 
@@ -133,6 +152,12 @@ class WhoFlies:
             c = self._cameras.get(device)
             return bool(c and c.flown and time.monotonic() < c.until)
 
+    def stale(self, device) -> bool:
+        """«Flown» was last said longer ago than a camera without notes may be left; asks nothing."""
+        with self._lock:
+            c = self._cameras.get(device)
+            return bool(c and c.flown and time.monotonic() - c.told_at >= FLOWN_S[0])
+
     def asking(self, device) -> bool:
         """The question is out and its answer is waited for; asks nothing."""
         now = time.monotonic()
@@ -140,9 +165,10 @@ class WhoFlies:
             c = self._cameras.get(device)
             return bool(c and now >= c.until and c.since is not None and now - c.since < WAIT_S)
 
-    def heard(self, device, flown, up=None, text="", at=None, soon=False):
+    def heard(self, device, flown, up=None, text="", at=None, soon=False, unsure=None):
         """The answer (``judge``); ``at``: when it was true, for one that came without a login; ``soon``: a camera that
-        cannot say now may say so soon (``may_say_soon``)."""
+        cannot say now may say so soon (``may_say_soon``); ``unsure``: flown only as far as is known, by a pilot silent for
+        this many seconds (0: not known how long). → flown, or not any more: FLIGHT_S after he was last heard."""
         now = time.monotonic()
         with self._lock:
             c = self._cameras.setdefault(device, _Camera())
@@ -150,6 +176,14 @@ class WhoFlies:
             if asked:
                 c.asking = False
             at = now if at is None else at
+            if flown and unsure is None:
+                c.pilot_at = at
+            elif flown:
+                c.pilot_at = at - unsure if unsure or c.pilot_at is None else c.pilot_at
+                flown = now < c.pilot_at + FLIGHT_S
+            else:
+                c.pilot_at = None
+            c.mute = c.mute + 1 if flown is None and soon else 0
             restarted = (
                 not flown
                 and up is not None
@@ -159,17 +193,20 @@ class WhoFlies:
                 and now - c.flown_at < FLIGHT_S
             )
             if restarted:
-                c.flown, c.until = True, now + BACK_S - up
+                c.flown, c.until, c.told_at = True, now + BACK_S - up, at
             elif flown:
                 again = c.flown and now - c.until < FLOWN_S[0]
                 c.times = (c.times if again else 0) + asked
                 hold = FLOWN_S[min(max(c.times, 1), len(FLOWN_S)) - 1]
-                c.flown, c.until, c.flown_at = True, at + hold, at
+                c.flown, c.until, c.flown_at, c.told_at = True, at + hold, at, at
+                if unsure is not None:
+                    c.until = min(c.until, c.pilot_at + FLIGHT_S)
                 c.text, c.text_at = text, at
             else:
-                hold = FREE_S if flown is not None else SILENT_S if soon else MUTE_S
+                hold = FREE_S if flown is not None else SILENT_S if 0 < c.mute < SILENT_TIMES else MUTE_S
                 c.flown, c.until, c.flown_at, c.times = False, at + hold, None, 0
             c.since = None
+            return flown
 
     def missed(self, device):
         """The camera did not answer the login."""

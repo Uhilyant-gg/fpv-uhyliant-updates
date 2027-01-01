@@ -620,6 +620,7 @@ def build(rt):
     connections.flown_by_other = camera_prepare.flown_by_other = camera_agent.flown_by_other
     connections.being_asked = camera_prepare.being_asked = camera_agent.being_asked
     camera_agent.through_open_session = inspector.through_open
+    camera_agent.release_told = camera_prepare.release_told
     camera_guard.pilot_notes = camera_agent.pilot_notes
     starlink_dish.flown_elsewhere = camera_features.flown_elsewhere = camera_agent.flown_elsewhere
     starlink_dish.flyer_unknown = camera_features.flyer_unknown = camera_agent.flyer_unknown

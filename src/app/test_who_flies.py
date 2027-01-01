@@ -358,6 +358,115 @@ def test_an_armed_drone_whose_pilot_fell_silent_is_still_flown_and_can_be_taken_
     assert not c.leave_alone("cam"), "known on the ground and nobody is there: free"
 
 
+@pytest.mark.parametrize("read", (True, False))
+def test_a_silent_pilot_of_a_drone_whose_arm_state_is_not_known_still_flies_for_20_minutes(bench, read):
+    """Third review, 1: CRSF never says «armed», and MSP says it only while the pilot asks. Who reads the agent, and who
+    reads only the camera's note, take it for flown; a crashed station does not hold the camera for ever."""
+    if read:
+        cam, _a, c = reader_at_home(bench)
+    else:
+        cam, *_ = bench.flown("cam")
+        c = bench.start(secret=b"n" * 32)
+        c._watch = "x"  # another camera's ⚙ is open: nobody here joins this one's agent
+    agent = cam.world.agent
+    agent.armed, agent.steered = None, True
+    bench.run(c, 20)
+    at, cam.pilot_talks = bench.now, False
+    bench.run(c, 60)
+    assert c.done == set() and c.flown_by_other("cam")
+    assert cam.since(at) == ([] if read else cam.since(at)[:1]) and set(cam.since(at)) <= {"agent"}
+    if read:
+        assert c.pilot_notes("cam") and c.canTakeOver, "a person may take it, as ever"
+    if not read:  # opened by a person who wants to take it: joined and taken as ever
+        d = bench.start(secret=b"m" * 32, active="cam", done={("cam", j) for j in JOBS})
+        bench.run(d, 30)
+        assert d._reader and d.canTakeOver and not d.leave_alone("cam")
+        del cam.logins[-len(cam.since(at)) :]
+    last = at if read else 1000  # when this station last knew him heard: the note was read at the start
+    bench.run(c, last + who_flies.FLIGHT_S - 10 - bench.now, 5)
+    assert c.done == set() and len(cam.since(at)) <= (0 if read else 3)
+    bench.run(c, 200, 5)
+    assert c.done == {("cam", j) for j in JOBS}, "the end: looked at as ever"
+    if read:
+        assert c.canTakeOver
+        c._devices.activeId = "cam"
+        c._active_changed()
+        assert c.canTakeOver and not c.leave_alone("cam")
+
+
+def test_a_pilot_who_left_the_controls_off_and_closed_the_station_does_not_fly(bench):
+    cam, _a, c = reader_at_home(bench)
+    agent = cam.world.agent
+    agent.armed, agent.steered, cam.pilot_talks = None, True, False
+    agent.slots[agent.pilot]["heard"] = bench.now - 25
+    c._ask_status()
+    c._read_answers()
+    assert c._heard_flown()
+    c._status["control"] = False
+    assert not c._heard_flown(), "as the camera's note: fly=0"
+
+
+@pytest.mark.parametrize("armed", (True, None))
+def test_the_silent_pilot_is_this_very_station(bench, armed):
+    """Closed by a crash in flight and started again: its own drone is not «flown by another»."""
+    cam, a, _b = bench.flown("cam")
+    agent = cam.world.agent
+    agent.armed, agent.steered, cam.pilot_talks = armed, True, False
+    a.close()
+    agent.slots[agent.pilot]["heard"] = bench.now - 25
+    c = bench.start(secret=b"a" * 32)
+    assert not c.leave_alone("cam")
+    other = bench.start(secret=b"n" * 32)
+    assert other.leave_alone("cam")
+
+
+def test_the_notes_come_back_soon_after_a_long_flight_of_another(bench):
+    """Third review, 3: the word holds for 10 minutes then, and a camera without notes restarts its network in 3."""
+    from camera_guard import RESTART_NET_S
+
+    cam, *_ = bench.flown("cam")
+    c = bench.start(secret=b"n" * 32)
+    c._watch = "x"
+    bench.run(c, 451)
+    assert c.pilot_notes("cam")
+    at, cam.pilot_talks = bench.now, False
+    cam.world.agent.home = True
+    while c.pilot_notes("cam"):
+        bench.now += 5
+        cam.tick(bench.now)
+        assert bench.now - at < RESTART_NET_S
+    assert c.flown_by_other("cam"), "the other jobs go by the word"
+
+
+def test_an_older_agent_is_not_asked_every_45_s(bench):
+    """Third review, 4."""
+    cam, *_ = bench.flown("cam")
+    cam.world.agent.says_who, cam.boot = False, 500.0
+    c = bench.start(secret=b"n" * 32, done={("cam", j) for j in JOBS})
+    c._watch = "x"
+    for _ in range(120):
+        bench.run(c, 5)
+        c.leave_alone("cam")
+    assert cam.since(0) == ["agent"] * 3
+
+
+@pytest.mark.parametrize("through", ("login", "open session"))
+def test_the_login_that_asks_who_flies_reads_the_version_too(bench, through):
+    """Third review, 2."""
+    cam, *_ = bench.flown("cam")
+    cam.world.release = "UHYLIANT_VERSION=2.1.1"
+    c = bench.start(secret=b"n" * 32, done={("cam", j) for j in JOBS})
+    c._who._cameras.clear()
+    at, told = len(cam.logins), []
+    c.release_told = lambda device, text: told.append((device, text, c.flown_by_other(device)))
+    if through == "open session":
+        c.through_open_session = lambda host, work: work(CamShell(cam.world))
+    c.leave_alone("cam")
+    QCoreApplication.processEvents()
+    assert told == [("cam", "UHYLIANT_VERSION=2.1.1", True)]
+    assert len(cam.logins) - at == (1 if through == "login" else 0)
+
+
 def test_our_camera_without_a_word_is_asked_again_soon_another_firmware_is_not(bench):
     """Review of 68c8be22, 5: its agent did not run for a moment, and for 10 minutes nobody looked who flies it."""
     for name, ours in (("ours", True), ("foreign", False)):
@@ -393,13 +502,14 @@ def test_the_jobs_wait_for_the_word_but_being_asked_is_not_being_flown(bench):
 class Home:
     """What the home screen does by itself, at its real periods, second by second."""
 
-    def __init__(self, bench, c, monkeypatch):
+    def __init__(self, bench, c, monkeypatch, kept=True):
         self.bench, self.c, self.last, self.guard = bench, c, next(iter(bench.cameras)), False
         self.pending, self.looked, self.checked, self.searched = set(bench.cameras), {}, {}, {}
         self.later = set()
         monkeypatch.setattr(camera_inspect, "read_facts", lambda session: {})
         self.pool = camera_inspect.InspectorPool(lambda h: [("root", "x")], lambda h, u, p: c.shell_for(h, "facts"))
-        c.through_open_session = self.pool.through_open
+        if kept:
+            c.through_open_session = self.pool.through_open
 
     def free(self, device):
         return not (self.c.flown_by_other(device) or self.c.being_asked(device))
@@ -437,11 +547,12 @@ JOBS_10_MIN = {"address": 1, "facts": 1, "guard": 1, "check": 2, "controller": 1
 @pytest.mark.parametrize(
     "case, flown, free",
     [
-        ("flown", {"agent": 3}, None),
+        ("flown", {"agent": 3, "guard": 1}, None),
         ("flown, read by this station", {"agent": 2}, None),
         ("free", None, {"agent": 1, **JOBS_10_MIN}),
-        ("flown and free", {"agent": 3}, {"agent": 1, **JOBS_10_MIN, "guard": 0}),
+        ("flown and free", {"agent": 3, "guard": 1}, {"agent": 1, **JOBS_10_MIN, "guard": 0}),
         ("free and free", None, {"agent": 1, **JOBS_10_MIN}),
+        ("free, its open session not used", None, {"agent": 18, **JOBS_10_MIN}),  # what the reviewer's probe counted
     ],
 )
 def test_the_logins_of_ten_minutes(bench, monkeypatch, case, flown, free):
@@ -458,7 +569,7 @@ def test_the_logins_of_ten_minutes(bench, monkeypatch, case, flown, free):
         cam.world.agent.home = True  # its pilot's station sits on the home screen
     once = {(d, j) for d in bench.cameras for j in JOBS}  # these run below, at their real periods
     c = bench.start(vault, secret=b"b" * 32 if vault else b"n" * 32, done=once)
-    home = Home(bench, c, monkeypatch)
+    home = Home(bench, c, monkeypatch, kept="not used" not in case)
     for t in range(600):
         home.second(t)
         bench.run(c, 1)
@@ -481,6 +592,9 @@ def test_the_logins_of_ten_minutes(bench, monkeypatch, case, flown, free):
         ("w_armed=u\nw_at=99\nw_fly=1\nw_pilot=a\nw_paused=1", True),  # «Авто»'s pause on a weak link
         ("w_armed=1\nw_at=99\nw_fly=0\nw_pilot=", True),  # in the air, its pilot silent
         ("w_armed=0\nw_at=99\nw_fly=0\nw_pilot=", False),
+        ("w_armed=u\nw_at=99\nw_fly=1\nw_pilot=", True),  # not known, and he was steering when he fell silent
+        ("w_armed=u\nw_at=99\nw_fly=0\nw_pilot=", False),
+        ("w_armed=u\nw_at=80\nw_fly=1\nw_pilot=", False),
         ("w_armed=1\nw_at=99\nw_fly=1\nw_pilot=me", False),
         ("w_armed=1\nw_at=80\nw_fly=1\nw_pilot=a", False),  # an agent that no longer runs
         ("w_armed=1\nw_at=99", None),  # before 2.1.54
@@ -499,7 +613,8 @@ def test_an_answer_cut_off_says_nothing():
 def test_the_rule_is_one_for_the_note_and_for_the_agents_answers():
     assert who_flies.flies(True, False, False), "armed: whatever the silence"
     assert who_flies.flies(None, True, True) and who_flies.flies(False, True, False, steered=True)
-    assert not who_flies.flies(False, False, True) and not who_flies.flies(None, True, False)
+    assert who_flies.flies(None, False, False, steered=True), "not known, and steered until the silence"
+    assert not who_flies.flies(False, False, True, steered=True) and not who_flies.flies(None, True, False)
 
 
 def test_a_long_flight_is_asked_about_ever_more_seldom(monkeypatch):
