@@ -627,6 +627,25 @@ def test_a_camera_left_alone_gets_its_address_as_soon_as_it_is_free(setup_runtim
     assert len(looks) == 1
 
 
+def test_a_viewer_who_opens_a_flown_camera_does_not_log_in_for_its_video(setup_runtime):
+    rt = setup_runtime
+    flown = [True]
+    rt.listed_elsewhere = lambda device_id: flown[0]
+    rt.leave_alone = lambda device_id: rt._devices.activeId != device_id
+    rt._devices.activeId = ""
+    rt.refresh()
+    rt._devices.activeId = "c1"
+    rt.auto_tick()
+    rt.refresh()
+    assert rt.calls == []
+    rt.takeVideo("c1")
+    assert len(rt.calls) == 1, "this station became the pilot: the group's list is late"
+    rt._setup.clear()
+    flown[0] = False
+    rt.auto_tick()
+    assert len(rt.calls) == 2
+
+
 def test_starting_is_shown_as_waiting_not_as_a_failure(setup_runtime):
     rt = setup_runtime
     rt.result = {"state": "starting", "message": "запускає"}

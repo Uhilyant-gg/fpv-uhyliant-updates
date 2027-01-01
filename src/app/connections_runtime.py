@@ -191,6 +191,7 @@ class ConnectionsRuntime(QObject):
         # camera_agent.leave_alone: on the home screen no login to a camera another station flies, nor right after the
         # start, until the group has said who flies.
         self.leave_alone = lambda device_id: False
+        self.listed_elsewhere = lambda device_id: False  # … open here or not: the group says another station flies it
         self._left_alone: set[str] = set()  # cameras whose video's address waits for that
         self._opened = ""  # the camera open in the flight screen at the last look
         self._publicRead.connect(self._apply_public)
@@ -1687,7 +1688,9 @@ class ConnectionsRuntime(QObject):
         owner = self.video_owner
         if callable(owner) and not owner(device_id):
             return
-        if self.leave_alone(device_id):
+        # A handover or a takeover (_urgent) goes first: the group's list may still name the former pilot.
+        flown = device_id not in self._urgent and self.listed_elsewhere(device_id)
+        if flown or self.leave_alone(device_id):
             self._left_alone.add(device_id)  # auto_tick comes back to it at once
             return
         addresses = self._addresses.get(device_id, {})
@@ -1778,7 +1781,7 @@ class ConnectionsRuntime(QObject):
 
     def _look_again(self):
         """A camera left alone until now, or refused on the home screen and just opened: its video's address at once."""
-        for device_id in [d for d in self._left_alone if not self.leave_alone(d)]:
+        for device_id in [d for d in self._left_alone if not (self.leave_alone(d) or self.listed_elsewhere(d))]:
             self._left_alone.discard(device_id)
             self._auto_setup(device_id)
         opened, before = self._active_id(), self._opened

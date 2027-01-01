@@ -2514,6 +2514,8 @@ class CameraAgent(QObject):
                         },
                     )
                     return
+            if not (self._steering or self._watch or self._resume or self.trial) and self.leave_alone(device):
+                return  # only the home screen's camera, and another station flies it (or it is not known yet): no login
             if self._adopt_read != device:
                 self._read_session(device, host)
                 return
@@ -4268,7 +4270,15 @@ class CameraAgent(QObject):
             return False
         if device_id == self._device and (self._enabled or (self._has_answer() and not self._reader)):
             return False
-        return bool(self.group_flown(device_id)) or bool(self.group_unsure())
+        return self.listed_elsewhere(device_id) or bool(self.group_unsure())
+
+    def listed_elsewhere(self, device_id) -> bool:
+        """The group says another station flies this camera, and its agent does not answer to this one as its own."""
+        if not device_id or (
+            device_id == self._device and (self._enabled or (self._has_answer() and not self._reader))
+        ):
+            return False
+        return bool(self.group_flown(device_id))
 
     def _just_opened(self, device_id) -> bool:
         now = time.monotonic()

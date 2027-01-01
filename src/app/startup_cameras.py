@@ -615,6 +615,7 @@ def build(rt):
     # Another station flies the camera: this one logs in to it only for what it cannot watch without.
     camera_agent.group_flown = group.flying_now
     camera_agent.group_unsure = group.flyer_unknown
+    connections.listed_elsewhere = camera_agent.listed_elsewhere
     connections.leave_alone = fc_link.leave_alone = camera_prepare.leave_alone = camera_agent.leave_alone
     camera_guard.pilot_notes = camera_agent.pilot_notes
     starlink_dish.flown_elsewhere = camera_features.flown_elsewhere = camera_agent.flown_elsewhere

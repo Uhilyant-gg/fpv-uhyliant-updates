@@ -425,6 +425,7 @@ def test_startup_wires_the_side_readers():
     text = (HERE / "startup_cameras.py").read_text(encoding="utf-8")
     assert "camera_agent.group_flown = group.flying_now" in text
     assert "camera_agent.group_unsure = group.flyer_unknown" in text
+    assert "connections.listed_elsewhere = camera_agent.listed_elsewhere" in text
     home = "connections.leave_alone = fc_link.leave_alone = camera_prepare.leave_alone = camera_agent.leave_alone"
     assert home in text
     assert "camera_guard.pilot_notes = camera_agent.pilot_notes" in text
@@ -449,6 +450,21 @@ def test_the_home_screen_leaves_a_flown_camera_alone_and_waits_to_hear_who_flies
     assert a.leave_alone("another") and b.leave_alone("cam")
     a._enabled = False
     assert not a.leave_alone("cam"), "its agent answers to this station, whatever the list says"
+
+
+def test_the_last_used_camera_is_not_read_at_the_start_while_another_station_flies_it(tmp_path):
+    a, c = opened_fresh(tmp_path)
+    c._devices.activeId, c._home, flown, read = "", "cam", ["Пілот А"], []
+    c.group_flown = lambda device: flown[0]
+    c._read_session = lambda device, host: read.append(device)
+    c._ensure()
+    assert read == [] and not c._session
+    c._steering = True
+    c._ensure()
+    assert read == ["cam"], "left steering (a crash in flight): its own drone is looked for at once"
+    c._steering, flown[0] = False, ""
+    c._ensure()
+    assert read == ["cam", "cam"]
 
 
 def opened_fresh(tmp_path, ours=True):

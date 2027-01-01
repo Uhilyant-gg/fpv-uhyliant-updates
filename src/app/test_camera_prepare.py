@@ -174,9 +174,18 @@ def test_a_prepared_camera_is_checked_after_the_group_has_said_who_flies_and_the
 def test_a_camera_not_prepared_waits_too_but_not_the_one_being_added():
     camera = Camera()
     prep, devices = make(camera)
-    prep.leave_alone = lambda device_id: True
+    alone, soon = [True], []
+    prep.leave_alone = lambda device_id: alone[0]
     prep.check()
     assert camera.ran == []
+    prep._soon = lambda: soon.append(1)
+    prep._look_if_free()
+    assert not soon
+    alone[0] = False
+    prep._look_if_free()
+    assert soon == [1], "checked within a second once it is free, not at the next round"
+    del prep._soon
+    alone[0] = True
     prep.drive("c1")
     prep.check()
     assert camera.ran and "c1" in devices.prepared
