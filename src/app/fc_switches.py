@@ -212,6 +212,10 @@ ARDU_NAMES |= {22: "викид парашута", 23: "парашут", 81: "в�
 ARDU_NAMES |= {85: "генератор", 172: "живлення від сонця", 179: "запуск двигуна"}
 ARDU_NAMES |= {code: f"реле {n}" for n, code in enumerate((28, 34, 35, 36, 66, 67), 1)}
 ARDU_NAMES |= {code: f"скрипт {code - 299}" for code in range(300, 308)}
+# … and those ArduPilot reads as a slider: every value between counts, not the three places alone (find_channel_for_option in
+# Copter / Plane 4.5-4.7, Rover, Sub): the interlock (a helicopter's rotor speed), the winch, 200-220 (flaps, sail, forward motor,
+# gimbal, tuning knobs), a script's own. A number without a name here may be one too (``slide``).
+ARDU_SLIDERS = {32, 45, *range(200, 221), *range(300, 316)}
 
 
 def _variant_table(variant: str):
@@ -282,7 +286,7 @@ def _finish(found: dict[int, dict]) -> list[dict]:
             item["armUs"] = sorted(entry["arm_us"])
             if entry["mode"]:
                 item["modeToo"] = True  # its places differ in the air: «on» alone is not «as the drone's»
-        for key in ("ground", "six", "onUs"):
+        for key in ("ground", "six", "slide", "onUs"):
             if key in entry:
                 item[key] = entry[key]
         out.append(item)
@@ -336,6 +340,8 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
         _merge(found, n - 1, name, "arm" if arm else "mode", ARDU_ARM_US if arm else None)
         if not arm:
             found[n - 1]["ground"] = True
+            if option in ARDU_SLIDERS or option not in ARDU_NAMES:
+                found[n - 1]["slide"] = True  # compared by its value too (arm_block._same_place)
     return _finish(found) if seen else None
 
 

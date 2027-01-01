@@ -4661,13 +4661,17 @@ class CameraAgent(QObject):
         return getattr(self._telemetry, "telemetry", None) or {}
 
     def _ask_key(self, kind, why):
-        """A press answers this question only: this drone, and every switch on both radios where it stands now."""
+        """A press answers this question only: this drone, every switch on both radios where it stands now, and the throttle
+        as far from the drone's as now."""
         drone = self._this_drone()
-        return (kind, self._device, str(why)), (self._channels_now(), drone.get("rcChannels"), drone.get("rcHeld"))
+        switches = self._channels_now(), drone.get("rcChannels"), drone.get("rcHeld")
+        return (kind, self._device, str(why)), switches, getattr(why, "gap", 0.0)
 
     @staticmethod
     def _same_ask(before, now) -> bool:
-        return before[0] == now[0] and all(map(arm_block.unmoved, before[1], now[1]))
+        """Nearer to the drone's throttle, or a stick that trembles, is the same question; MATCH_US further is a new one."""
+        further = now[2] - before[2] > arm_block.MATCH_US
+        return before[0] == now[0] and not further and all(map(arm_block.unmoved, before[1], now[1]))
 
     def _ready_to_steer(self, kind=ACCEPT_KIND) -> str:
         """Why this station cannot take the drone now ("" = it can): its radio must give the channels already, and its

@@ -2448,6 +2448,50 @@ def test_the_question_about_the_last_throttle_outlives_a_trembling_stick(tmp_pat
     assert b.controlRole == "pilot" and b.enabled
 
 
+def test_a_throttle_moved_further_away_is_asked_about_again(tmp_path):
+    """Ninth review: agreed at 1450 against the drone's 1600, and taken at 1000. Further away is a new question, once; nearer
+    or trembling is the same one."""
+    world, (_a, _sa, link_a), (b, *_) = pilot_and_reader(tmp_path)
+    channels = [1500, 1500, 1600, 1500, 2012] + [988] * 11
+    arm = [{"channel": 4, "name": "ARM", "kind": "arm", "block": True, "armUs": [(1200, 2201)]}]
+    b._telemetry.telemetry = {
+        **{"armed": True, "rcChannels": channels, "rcHeld": channels, "rcReceived": 0, "provider": "MAVLink"},
+        **{"fcSwitches": arm, "fcSwitchesKnown": True, "fcArmNamed": True, "fcFailsafe": "fs-thr"},
+    }
+    world.cut[id(link_a)] = True
+    world.now += 21
+
+    def press(throttle, look=True):
+        b._actions.channels = [1500, 1500, throttle, 1500, *channels[4:]]
+        if look:
+            b._ask_status()
+            b._read_answers()
+        if b._asked:
+            b._asked = (b._asked[0], b._asked[1] - 1.2)
+        b.takeOver()
+        return b._claim is not None
+
+    assert not press(1450)
+    for look, throttle in ((True, 1000), (False, 880)):  # also pressed before the next status answer
+        assert not press(throttle, look) and b.handoverAsked, throttle
+    b._actions.channels[2] = 892
+    assert b._same_ask(b._asked[0], b._ask_key(ca.TAKE_KIND, b._ready_to_steer(ca.TAKE_KIND)))
+    assert press(1300), "nearer: the same question, answered"
+
+
+@pytest.mark.parametrize("step", [-60, 60])
+def test_a_throttle_that_creeps_is_measured_from_the_press(tmp_path, step):
+    """Small steps away add up; towards the drone's they never ask again."""
+    _world, _pilot, (b, *_) = pilot_and_reader(tmp_path)
+    b._telemetry.telemetry, b._actions.channels = {"rcChannels": None}, [1500] * 5
+    keys = []
+    for gap in (200, 200 - step, 200 - 2 * step):
+        why = ca.arm_block.Ask("?")
+        why.gap = gap
+        keys.append(b._ask_key(ca.TAKE_KIND, why))
+    assert b._same_ask(keys[0], keys[1]) and b._same_ask(keys[0], keys[2]) is (step > 0)
+
+
 @pytest.mark.parametrize("named", [False, True])
 def test_a_claim_that_waits_looks_at_the_same_channels_as_the_press(tmp_path, named):
     """«Прийняти» without a receiver looks at the values only when every switch is named: while the claim waits, too."""

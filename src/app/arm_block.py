@@ -461,7 +461,10 @@ SHORT_ENDS_US = (1200 + NEAR_US, 1800 - NEAR_US)  # a radio with short end point
 
 
 class Ask(str):
-    """No refusal: what the station cannot know, told to the person, who takes the drone by one more press (camera_agent)."""
+    """No refusal: what the station cannot know, told to the person, who takes the drone by one more press (camera_agent).
+    ``gap``: how far (µs) this radio's throttle is from the drone's last one, when it asks about that; else 0."""
+
+    gap = 0.0
 
 
 RC_HELD_S = 3.0  # no channels for longer: in the air nobody knows where the drone's switches stand now
@@ -494,8 +497,8 @@ def _turns_on(value, ranges) -> set:
 def _same_place(a, b, item=None, kept=False, sure=False, far=MATCH_US) -> bool:
     """The drone does the same with both values of the switch ``item`` of fcSwitches. A Betaflight / INAV that named its ARM
     (``sure``): the same modes are on. An ArduPilot's function (``kept``): the same of its three places, of the flight modes'
-    six, or both where both stand on it. Nobody said what is there, or ARM may be linked to it: the same by every one of
-    those, and within ``far`` too, since an edge may be anywhere."""
+    six, or both where both stand on it; a slider (``slide``) also within ``far``. Nobody said what is there, or ARM may be
+    linked to it: the same by every one of those, and within ``far`` too, since an edge may be anywhere."""
     item = item or {}
     if min(a, b) < REAL_US:
         return False
@@ -511,7 +514,7 @@ def _same_place(a, b, item=None, kept=False, sure=False, far=MATCH_US) -> bool:
     if not named:
         steps = (*steps, *PX4_STEPS_US)
     near = abs(a - b) <= NEAR_US or all((a >= us) == (b >= us) for us in steps)
-    return near and bool(named or abs(a - b) <= far)
+    return near and bool((named and not item.get("slide")) or abs(a - b) <= far)
 
 
 def _at(value, item=None) -> str:
@@ -660,7 +663,9 @@ def _listed(channels, mine, seen, items) -> str:
     for ch in sorted(channels):
         item = items.get(ch)
         theirs, ours = _at(seen[ch], item), _at(mine[ch], item)
-        if theirs == ours and abs(seen[ch] - mine[ch]) > NEAR_US:  # «у дрона вгорі, у вас вгорі» would say nothing
+        # «у дрона вгорі, у вас вгорі» would say nothing, and a slider is set by its value
+        exact = theirs == ours or (seen[ch] and (item or {}).get("slide"))
+        if exact and abs(seen[ch] - mine[ch]) > NEAR_US:
             theirs, ours = f"{theirs} ({seen[ch]:.0f})", f"{ours} ({mine[ch]:.0f})"
         rows.setdefault((str((item or {}).get("name") or ""), theirs, ours), []).append(ch)
     return "; ".join(
@@ -775,9 +780,11 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
         )
     if not take:
         return " ".join(say) + " Поки що дрон лишається в пілота."
-    if any(can_be_set(ch, surely=False) for ch in apart):
+    if any(can_be_set(ch, surely=False) or (items.get(ch) or {}).get("slide") for ch in apart):
         say.append("Якщо ваш тумблер може стати так, спершу поставте його, як у дрона.")
-    return Ask(" ".join(say) + " Усе одно взяти дрон — натисніть ще раз.")
+    ask = Ask(" ".join(say) + " Усе одно взяти дрон — натисніть ще раз.")
+    ask.gap = abs(mine[throttle] - seen[drone_throttle]) if jump else 0.0
+    return ask
 
 
 def handover_why(

@@ -91,7 +91,7 @@ def test_ardupilot_params():
     assert found == [
         {"channel": 4, "name": "режими польоту", "kind": "mode", "block": True, "six": True},
         {"channel": 6, "name": "ARM", "kind": "arm", "block": True, "armUs": [[1200, 2201]]},
-        {"channel": 8, "name": "функція 9", "kind": "mode", "block": True, "ground": True},
+        {"channel": 8, "name": "функція 9", "kind": "mode", "block": True, "ground": True, "slide": True},
     ]
     assert ardupilot_switches({"FLTMODE_CH": 0}) == []
 

@@ -225,9 +225,13 @@ Moved verbatim from CLAUDE.md «Open items» (2026-12-15). Order = old order.
        «Забрати» ONE QUESTION (`arm_block.Ask`): each such channel, its function, the drone's place or «невідомо», ours, what ARM may do, the
        flight mode now. Names still coming: «зачекайте», 5 s at most. «Прийняти» passes where all that was read is equal and only the name of ARM is missing.
     The second press counts for the same question, camera and kind, with every switch of both radios within 25 µs of where it stood, 1-15 s after the first;
+    a question about the throttle: as long as ours is not over 100 µs further from the drone's than at that press (`Ask.gap`; nearer or trembling = the same);
     the window closed or «Ні» = asked anew (`_ask_key`, `_same_ask`, `forgetAsked`).
     PLACES (`_same_place`): three for an ArduPilot's named function (1200, 1800), six for its mode channel, both where a function stands on it too; 25 µs
-    over an edge is the same place. Betaflight / INAV with its list: the same SET OF MODES is on (`onUs`, each mode's own range), however far
+    over an edge is the same place. A slider (`slide`, `ARDU_SLIDERS`) AND within 100 µs: every value between moves something. Looked up in ArduPilot master,
+    Copter 4.0-4.6, Plane, Rover, Sub (who reads `find_channel_for_option` by its value, not `read_3pos_switch`): 200-220, 45 winch, 32 interlock (a
+    helicopter's rotor speed with H_RSC_MODE 1), a script's 300-315; an option without a name here counts as one too. OPEN: what has no
+    RCn_OPTION at all is not seen: Copter's knob on channel 6 (TUNE, up to 4.6), Plane's ICE_START_CHAN up to 4.5, a script that reads a channel by its number. Betaflight / INAV with its list: the same SET OF MODES is on (`onUs`, each mode's own range), however far
     apart. Nobody said what is there (PX4, list refused, ARM may be linked): by every one of those edges and PX4's six the same, AND within 100 µs, as
     main. The throttle and the ground: 100 µs. Two places called alike («вгорі» / «вгорі») are shown with their µs. Our switch already past 1225 / 1775
     toward the end that is the drone's place = maybe a radio with short end points: «Забрати» asks there, a refusal would never end.

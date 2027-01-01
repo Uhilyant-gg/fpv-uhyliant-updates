@@ -902,9 +902,13 @@ def boxes(ranges, aux, us):
     return {box for box, n, lo, hi in ranges if n == aux and 900 + 25 * lo <= max(900, min(2099, us)) < 900 + 25 * hi}
 
 
+# ArduPilot's options that the station names and that are plain switches, by its sources: read_3pos_switch and nothing else.
+SWITCHES = {41, 153, 154, 165, 31, 4, 18, 19, 44, 46, 22, 23, 81, 85, 172, 179, 28, 34, 35, 36, 66, 67}
+
+
 def alike(read, n, a, b, far=100):
     """Does the drone do the same with both values on AUX ``n`` (0 = channel 5)? Where nothing told the station what is there,
-    they must be no further apart than main allowed (100 µs)."""
+    they must be no further apart than main allowed (100 µs); so too what ArduPilot reads as a slider, or may."""
     who, what, more = read["truth"]
     if min(a, b) < 800:
         return a == b
@@ -920,6 +924,7 @@ def alike(read, n, a, b, far=100):
         n + 5 != more["modes"] or six_position(a) == six_position(b)
     )
     told = more["read"] >= 16 if n + 5 == more["modes"] else n + 5 <= more["read"] and n + 5 in what
+    told = told and what.get(n + 5) in (None, *SWITCHES)
     return same and (told or near)
 
 
@@ -1337,7 +1342,7 @@ def test_a_switch_that_stops_the_motors_is_never_just_a_question(clock, variant,
 
 
 EVERY = {  # every number the station knows, and one it does not
-    "ArduPilot": [*sorted({*fc_switches.ARDU_NAMES} | fc_switches.ARDU_ARM), 250],
+    "ArduPilot": [*sorted({*fc_switches.ARDU_NAMES} | fc_switches.ARDU_ARM), 208, 250],
     b"BTFL": [*fc_switches.BTFL_BOXES, 99],
     b"INAV": [*fc_switches.INAV_BOXES, 99],
 }
@@ -1437,6 +1442,7 @@ READS = {  # channel 7: what stands there, and how much of it the station was to
     "Betaflight, a linked ARM": lambda c, us: (msp([LINK, (1, 2, 32, 48)], True, [UP, UP, us, LOW], c), "MSP"),
     "Betaflight, refused": lambda c, us: (msp(REFUSED, True, [UP, UP, us, LOW], c), "MSP"),
     "ArduPilot, RTL": lambda c, us: (mavlink(given([UP, UP, us, LOW]), c, more={7: 4}), "MAVLink"),
+    "ArduPilot, flaps": lambda c, us: (mavlink(given([UP, UP, us, LOW]), c, more={7: 208}), "MAVLink"),
     "ArduPilot, not read": lambda c, us: (mavlink(given([UP, UP, us, LOW]), c, more={7: 31}, options=5), "MAVLink"),
     "PX4": lambda c, us: (mavlink(given([UP, UP, us, LOW]), c, options=0, autopilot=12), "MAVLink"),
 }
@@ -1532,3 +1538,36 @@ def test_the_switches_of_a_pilot_who_is_gone_stay_where_he_left_them(clock):
     check(answer(read, "MAVLink", aux, TAKE, throttle=1000), "")
     stop = [*aux[:7], UP, *aux[8:]]
     check(answer(read, "MAVLink", stop, TAKE, throttle=1000), "(канал 12): у дрона внизу (988), у вас вгорі (2012)")
+
+
+# --- Ninth review of PR 1085 --------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("kind, receiver", [(ACCEPT, True), (TAKE, False)])
+@pytest.mark.parametrize("function", [32, 45, 201, 208, 209, 213, 219, 220, 250, 300, 311])
+def test_a_slider_is_compared_by_its_value(clock, function, kind, receiver):
+    """ArduPilot moves the flaps, the forward motor or the winch by every value: 1400 and 1790 are 40 % apart, though they are
+    one place of a switch."""
+    drone = mavlink(given([UP, UP, 1400, LOW]), clock, more={7: function}, receiver=receiver)
+    for ours, place in ((1790, "посередині (1790)"), (1280, "посередині (1280)"), (UP, "вгорі (2012)")):
+        why = answer(drone, "MAVLink", [UP, UP, ours, LOW], kind)
+        words = f"(канал 7): у дрона посередині (1400), у вас {place}"
+        check(why, words if kind == ACCEPT else Q(words), kind)
+        assert kind == ACCEPT or "спершу поставте його, як у дрона" in why, why
+    for ours in (1310, 1400, 1490):
+        assert answer(drone, "MAVLink", [UP, UP, ours, LOW], kind) == ""
+
+
+@pytest.mark.parametrize("kind, receiver", [(ACCEPT, True), (TAKE, False)])
+def test_a_switch_is_still_compared_by_its_place(clock, kind, receiver):
+    """RTL and the motor stop, 1400 and 1790; also together with the flight modes, where a slider may stand too."""
+    drone = mavlink(given([UP, UP, 1400, 1100]), clock, more={7: 4, 8: 31}, receiver=receiver)
+    assert answer(drone, "MAVLink", [UP, UP, 1790, LOW], kind) == ""
+    for function, same in ((31, True), (208, False)):
+        clock[0] += 100
+        drone = mavlink(given([UP, 1240, LOW, LOW]), clock, more={6: function}, receiver=receiver)
+        assert (answer(drone, "MAVLink", [UP, 1355, LOW, LOW], kind) == "") is same
+
+
+def test_every_named_option_is_a_switch_or_a_slider():
+    """A new name in ARDU_NAMES must be looked up in ArduPilot: silent is only what was."""
+    assert SWITCHES.isdisjoint(fc_switches.ARDU_SLIDERS)
+    assert {*fc_switches.ARDU_NAMES} <= SWITCHES | fc_switches.ARDU_SLIDERS
