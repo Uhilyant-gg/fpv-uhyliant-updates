@@ -585,6 +585,65 @@ def test_network_reflash_corrects_the_sensor_uhiles_starts(tmp_path, setting):
     assert "fw_setenv sensor " + (setting or "''") in commands
 
 
+def sensor_press(tmp_path, said, **answers):
+    """One press «Оновити»/«Прошити» of a camera that refuses; answers: a part of a command → its code, or an error."""
+    camera = Camera(release=OFFICIAL_RELEASE, upgrade_log=SPLIT_REFUSAL)
+    camera.sensor = said
+    gone = []
+    shell = camera.shell
+
+    def over(host, user, password):
+        session = shell(host, user, password)
+        run = session.run
+
+        def answer(command):
+            if gone:
+                raise ConnectionError("the link")
+            for part, code in answers.items():
+                if part in command:
+                    camera.ran.append(command)
+                    if code == "lost":
+                        gone.append(1)
+                        raise ConnectionError("the link")
+                    return code, ""
+            return run(command)
+
+        session.run = answer
+        return session
+
+    camera.shell = over
+    reflash, _ = make_reflash(tmp_path, camera)
+    reflash.start("c1", ground=True)
+    return camera, reflash.stateFor("c1")
+
+
+def test_a_failed_settings_step_puts_the_sensor_back(tmp_path):
+    """Fifth review: the setting stayed corrected though nothing was flashed."""
+    camera, state = sensor_press(tmp_path, "env imx307\ndriver imx335", uh_keys=1)
+    assert state == {"state": "failed", "text": camera_reflash.TEXT["env"]}
+    assert "fw_setenv sensor imx307" in camera.ran and not any("sysupgrade --" in c for c in camera.ran)
+
+
+def test_the_link_lost_after_the_correction_is_said_honestly(tmp_path):
+    camera, state = sensor_press(tmp_path, "env imx307\ndriver imx335", **{camera_refind.VAR: "lost"})
+    assert state["state"] == "failed" and "не записано" in state["text"]
+    assert "сенсор" in state["text"] and "IMX335" in state["text"]
+    _, state = sensor_press(tmp_path, "env imx335\ndriver imx335", **{camera_refind.VAR: "lost"})
+    assert "сенсор" not in state["text"], "nothing of it was touched"
+
+
+def test_a_word_the_loader_does_not_know_is_cleared_when_no_driver_is_seen(tmp_path):
+    """Uhiles then looks for the sensor itself."""
+    for word in ("auto", "default"):
+        camera, state = sensor_press(tmp_path, f"env {word}\ndriver config")
+        wrote = next(c for c in camera.ran if c.startswith("fw_setenv uh_keys"))
+        assert "fw_setenv sensor &&" in wrote and '[ -z "$(fw_printenv -n sensor 2>/dev/null)" ]' in wrote
+        assert f"fw_setenv sensor {word}" in camera.ran, "refused: its own word again"
+    for said in ("env ", "env imx335"):
+        camera, _ = sensor_press(tmp_path, said)
+        assert not any("fw_setenv sensor" in c for c in camera.ran), said
+
+
 # --- the adapter path and the camera's old SSH key --------------------------------------------------------
 def test_uart_install_erases_the_old_settings_partition():
     layout = nl.layout_for(16 * nl.MIB, b"k" * 10, b"r" * 10)

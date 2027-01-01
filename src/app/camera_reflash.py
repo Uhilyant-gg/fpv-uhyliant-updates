@@ -153,6 +153,7 @@ PRESS = {
     "wrote": False,
     "writing": False,
     "sensor": None,
+    "set": False,
 }
 STARTS = 6  # one update restarts the camera in between at most so often (camera_copies: the question, one copy again)
 
@@ -164,9 +165,19 @@ def chip_of(text) -> str:
     return value if re.fullmatch(r"[a-z0-9_.-]{2,32}", value) else ""
 
 
-def _sensor_of(press) -> str:
-    """What U-Boot's «sensor» is corrected to for Uhiles, "" = it is right."""
-    return SENSOR if press["sensor"] is not None else ""
+def _sensor_left(press) -> str:
+    """Said when nothing was flashed and the camera's own setting could not be put back: the link was lost."""
+    if not press["set"]:
+        return ""
+    was, now = press["sensor"]
+    if now:
+        return f" Налаштування сенсора в ній виправлено на {now.upper()}, з яким вона працює: це їй не шкодить."
+    return f" Налаштування сенсора в ній очищено (було «{was}»)."
+
+
+def _sensor_of(press):
+    """What U-Boot's «sensor» is corrected to for Uhiles ("" = cleared), None = it is right."""
+    return press["sensor"][1] if press["sensor"] is not None else None
 
 
 def other_sensor(text) -> str:
@@ -481,7 +492,8 @@ class CameraReflash(QObject):
         # one write at most); later = a step of it changed the camera already; root, saved = where the full copy of the
         # flash goes and went to; test = the virtual camera's own package; ground = the window said «на землі»;
         # unanswered = the loader restarted with the question and said nothing; wrote = an update was seen writing;
-        # writing = the one copy's write was started; sensor = U-Boot's own «sensor» when it is to be corrected.
+        # writing = the one copy's write was started; sensor = U-Boot's own «sensor» and the right one, when it is to be
+        # corrected; set = that was done.
         press = dict(PRESS, ground=bool(ground))
         try:
             ours = bool(ours)
@@ -521,6 +533,13 @@ class CameraReflash(QObject):
                 if back.get("refused"):
                     self._marks.drop_pending(self._marks.pending_for(device_id))
                     answer = {"state": "failed", "text": back["refused"]}
+                    # On a trial start the new firmware runs already, with the setting it needs.
+                    if press["set"] and back.get("state") != "trial" and back["refused"] != camera_copies.ERRORS["trial"]:
+                        host = back.get("host") or host
+                        camera_setup.with_camera(
+                            host, self._passwords.with_factory(host), self._shell, lambda s: self._put_back(s, press) or {}
+                        )
+                        answer["text"] += _sensor_left(press)
                     break
                 if answer["state"] == "lost":  # it goes on without the station: how it ended is the watch's to say
                     text = camera_copies.TEXT["late" if back.get("busy") else "back" if back else "lost"]
@@ -560,7 +579,12 @@ class CameraReflash(QObject):
             elif state == "no-backup":
                 result = {"state": "failed", "text": answer["text"], "backup": True}
             elif state in ("no-access", "unreachable"):
-                result = {"state": "failed", "text": TEXT[state], "adapter": state == "no-access"}
+                unwritten = " Нову прошивку не записано." if press["set"] and not press["wrote"] else ""
+                result = {
+                    "state": "failed",
+                    "text": TEXT[state] + unwritten + _sensor_left(press),
+                    "adapter": state == "no-access",
+                }
             elif answer.get("text"):
                 result = {"state": "failed", "text": answer["text"]}
                 if answer.get("adapter"):
@@ -685,6 +709,7 @@ class CameraReflash(QObject):
                 if asked:
                     # Its settings go along; should they be lost, the camera still knows its station by these (as after
                     # a wipe).
+                    press["set"] = press["sensor"] is not None
                     session.run(own_firmware.env_command([key_line], device_id, _sensor_of(press)))
         except Exception:  # noqa: BLE001 - the link, before the update began
             if _answers(session):
@@ -708,12 +733,29 @@ class CameraReflash(QObject):
         something was written."""
         press["writing"] = False
         try:
-            return self._flash(session, *args)
+            answer = self._flash(session, *args)
         except Exception:  # noqa: BLE001 - the link; anything else is said as before
             if _answers(session):
                 raise
-            text = "write-lost" if press["writing"] else "send-lost" + ("-later" if press["later"] else "")
-            return {"state": "failed", "text": TEXT[text]}
+            if press["writing"]:  # it may be flashed
+                return {"state": "failed", "text": TEXT["write-lost"]}
+            text = TEXT["send-lost" + ("-later" if press["later"] else "")]
+            return {"state": "failed", "text": text + _sensor_left(press)}
+        if answer.get("state") == "failed":  # nothing was flashed, whichever step refused
+            self._put_back(session, press)
+            answer = dict(answer, text=answer["text"] + _sensor_left(press))
+        return answer
+
+    @staticmethod
+    def _put_back(session, press):
+        """U-Boot's «sensor» as the camera had it: it was corrected for Uhiles that did not come."""
+        if not press["set"]:
+            return
+        try:
+            code, _ = session.run(f"fw_setenv sensor {shlex.quote(press['sensor'][0])}")
+        except Exception:  # noqa: BLE001 - the link: no memory of it, _sensor_left says how the setting is
+            return
+        press["set"] = code != 0
 
     def _flash(
         self,
@@ -847,6 +889,7 @@ class CameraReflash(QObject):
         # keeps its MAC when it has none of its own (camera_refind).
         if key_line:
             # Our image has no password: its first start takes the station's key and the id from U-Boot's settings.
+            press["set"] = press["sensor"] is not None
             code, _ = session.run(own_firmware.env_command([key_line], device_id, _sensor_of(press)))
             if code != 0:
                 session.run("rm -f " + " ".join((PACKAGE, *(p for p, _ in sent))))
@@ -862,7 +905,7 @@ class CameraReflash(QObject):
             answer = self._upgrade(session, device_id, UPGRADE_KEEP, host)
             if answer.get("state") != "refused" or not _no_room(answer.get("log", "")):
                 return (
-                    self._refused(session, device_id, answer["log"], later, press["sensor"])
+                    self._refused(session, device_id, answer["log"], later)
                     if answer["state"] == "refused"
                     else answer
                 )
@@ -873,7 +916,7 @@ class CameraReflash(QObject):
         press["writing"] = True
         answer = self._upgrade(session, device_id, UPGRADE_PARTS if old else UPGRADE, host)
         if answer["state"] == "refused":
-            return self._refused(session, device_id, answer["log"], later, press["sensor"])
+            return self._refused(session, device_id, answer["log"], later)
         return dict(answer, backupFolder=saved) if saved else answer
 
     def _cloud(self, what, device_id) -> str:
@@ -984,15 +1027,12 @@ class CameraReflash(QObject):
         finally:
             conn.close()
 
-    def _refused(self, session, device_id, log, later="", sensor=None):
-        """sysupgrade wrote nothing: the pending flash is dropped and the camera's own reason is said. sensor: the
-        camera's own setting, corrected for Uhiles that did not come."""
+    def _refused(self, session, device_id, log, later=""):
+        """sysupgrade wrote nothing: the pending flash is dropped and the camera's own reason is said."""
         self._marks.drop_pending(self._marks.pending_for(device_id))
         try:
             if self._old_bootargs:  # nothing was written: U-Boot's settings as they were
                 session.run(f"fw_setenv bootargs {shlex.quote(self._old_bootargs)}")
-            if sensor is not None:
-                session.run(f"fw_setenv sensor {shlex.quote(sensor)}")
             session.run(f"rm -f {flash_mark.FLASHING_FILE} {PACKAGE} {KERNEL_FILE} {ROOTFS_FILE}")
         except Exception:  # noqa: BLE001 - the reason is what matters
             pass

@@ -1405,3 +1405,26 @@ def test_a_one_copy_camera_that_took_off_during_its_backup_is_not_written(tmp_pa
     reflash.start("c1", True, ground=True)
     assert reflash.stateFor("c1") == {"state": "failed", "text": TEXT["flying"]}
     assert index(camera, UPGRADE_KEEP) == -1 and index(camera, "fw_setenv") == -1 and not marks.pending_for("c1")
+
+
+@pytest.mark.parametrize("how", ("said", "never restarted"))
+def test_a_refused_change_to_two_copies_puts_the_sensor_back(tmp_path, how):
+    """Fifth review of PR 1088: U-Boot's «sensor» was corrected for a firmware that did not come."""
+    camera = Camera("", asked=how == "said")
+    camera.sensor = "env imx307\ndriver imx335"
+    camera.logs = ["uhu: error=room no room"] if how == "said" else ["uhu: done=probe"]
+    reflash, _ = reflash_of(tmp_path, camera)
+    if how != "said":
+        reflash._back = lambda *a, **k: {"refused": camera_copies.ERRORS[""]}
+        camera.asked = True  # its settings were written; the command then ended without a restart
+        reflash_step = camera_copies.Install.step
+        answer = {"state": "lost", "text": "", "copies": {"to": NEW, "from": OLD}, "log": ""}
+        camera_copies.Install.step = lambda self, package: answer
+    try:
+        reflash.start("c1", True, ground=True)
+    finally:
+        if how != "said":
+            camera_copies.Install.step = reflash_step
+    assert reflash.stateFor("c1")["state"] == "failed"
+    wrote = index(camera, "fw_setenv sensor imx335")
+    assert wrote > 0 and index(camera, "fw_setenv sensor imx307") > wrote
