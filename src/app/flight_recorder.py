@@ -35,6 +35,7 @@ import queue
 import shutil
 import threading
 import time
+import zlib
 from pathlib import Path
 
 FORMAT = "uh-flight-recorder"
@@ -211,6 +212,7 @@ class Recorder:
         self._start = clock()
         self._flush_s = flush_s
         self._queue: queue.Queue = queue.Queue(QUEUE_MAX)
+        self._given_up = False  # nobody waits for the writer any more: it ends when its disk answers
         self.dropped = 0
         self.lines = 0
         self.writer_cpu_s = 0.0
@@ -309,13 +311,33 @@ class Recorder:
         self._put(("e", round(max(0.0, self.elapsed() - ago), 2), (str(kind), str(text or ""), data)))
 
     def close(self, timeout: float = 5.0) -> dict:
-        self._queue.put(None)
-        self._thread.join(timeout)
-        result = {"lines": self.lines, "dropped": self.dropped, "bytes": self.size(), "writerCpuS": self.writer_cpu_s}
+        """Never longer than ``timeout``: with the disk and the spare folder gone the writer has ended and its line is
+        full, and waiting for a place in it froze the station for good on «Вийти» (audit 2026-12-31, finding 4)."""
+        until, told = time.monotonic() + timeout, False
+        while self._thread.is_alive() and time.monotonic() < until:
+            try:
+                self._queue.put(None, timeout=0.1)
+                told = True
+                break
+            except queue.Full:
+                continue
+        self._thread.join(max(0.0, until - time.monotonic()))
+        late = self._thread.is_alive()  # it writes the rest as soon as the disk answers
+        if late:
+            self._given_up = not told
+            self.error = self.error or "TimeoutError: the disk does not answer"
+        result = {
+            "lines": self.lines,
+            "dropped": self.dropped,
+            "bytes": 0 if late else self.size(),
+            "writerCpuS": self.writer_cpu_s,
+        }
         if self.moved:
             result["movedTo"] = self.moved
         if self.error:
             result["error"] = self.error
+        if late and told:
+            result["late"] = True
         return result
 
     def size(self) -> int:
@@ -338,7 +360,7 @@ class Recorder:
                     item = self._queue.get(timeout=self._flush_s)
                 except queue.Empty:
                     item = ()
-                if item is None:
+                if item is None or self._given_up:
                     break
                 if item:
                     kind, t, payload = item
@@ -393,10 +415,10 @@ def start(folder, header: dict | None = None, **kwargs) -> Recorder:
     return _current
 
 
-def stop() -> dict:
+def stop(timeout: float = 5.0) -> dict:
     global _current
     recorder, _current = _current, None
-    return recorder.close() if recorder is not None else {}
+    return recorder.close(timeout) if recorder is not None else {}
 
 
 # --- reading it back -------------------------------------------------------------------------------------------------
@@ -416,26 +438,52 @@ def breathe():
         _turn.since = time.perf_counter()
 
 
-def read_lines(path):
-    """Every JSON line of a recorder file; a file cut by a power loss gives what was flushed."""
-    out = []
+def _unpacked(path):
+    """The bytes of a gzip file piece by piece, up to the very place where it is cut or damaged. (gzip.open reads ahead
+    and drops all of that when its end is damaged: a short flight was lost whole.)"""
+    unpack = zlib.decompressobj(31)
     try:
-        with gzip.open(path, "rt", encoding="utf-8") as handle:
-            while True:
-                breathe()
+        with open(path, "rb") as file:
+            while not unpack.eof and (piece := file.read(65536)):
+                before = unpack.copy()
                 try:
-                    line = handle.readline()
-                except (EOFError, OSError):
-                    break
-                if not line:
-                    break
-                try:
-                    out.append(json.loads(line))
-                except ValueError:
-                    break  # the last, half-written line
-    except OSError:
-        pass
-    return out
+                    yield unpack.decompress(piece)
+                except zlib.error:
+                    for at in range(len(piece)):  # again, byte by byte, up to the damage
+                        yield before.decompress(piece[at : at + 1])
+                    return
+    except (OSError, zlib.error):
+        return
+
+
+def read_lines(path):
+    """Every JSON line of a recorder file; a file cut by a power loss, or with zeros or rubbish at its end, gives what was
+    flushed before that. Rubbish may also unpack into real lines said again: no time, time that goes back, or a sample said
+    twice in one moment (the writer leaves out a sample in which nothing changed), is not this flight any more. A line or
+    two that rubbish makes up with a later time cannot be told from real ones."""
+    out, rest, said, at = [], b"", set(), 0.0  # said: the lines of the moment ``at``
+    for data in _unpacked(path):
+        *lines, rest = (rest + data).split(b"\n") if b"\n" in data else (rest + data,)
+        for line in lines:
+            breathe()
+            try:
+                entry = json.loads(line.decode("utf-8", errors="replace"))
+            except ValueError:
+                return out  # rubbish
+            if not isinstance(entry, dict) or (out and not isinstance(entry.get("t"), (int, float))):
+                return out  # only the header has no time
+            if "ev" in entry:
+                if line in said:
+                    continue
+            elif out:
+                if line in said or entry["t"] < at:
+                    return out
+                if entry["t"] > at:
+                    said.clear()
+                at = entry["t"]
+            said.add(line)
+            out.append(entry)
+    return out  # ``rest`` has no end of line: half of one
 
 
 def load(path) -> tuple[dict, list[dict], list[dict]]:

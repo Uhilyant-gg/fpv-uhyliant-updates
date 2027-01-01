@@ -10,6 +10,7 @@ never stored.
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
@@ -19,7 +20,7 @@ import gui_offload
 import job_faults
 import cloud_groups
 from group_client import WireGuardJoin, http_json, no_wireguard_text
-from group_server import MIN_PASSWORD, PORT, WIREGUARD, GroupServerState, start_http, wg_node
+from group_server import FLIGHT_HOLD, MIN_PASSWORD, PORT, WIREGUARD, GroupServerState, start_http, wg_node
 from group_sync import ASK, GONE, MINE, GroupSync, RemovedCameras
 from plain_names import plain_texts
 from qml_safe import plain
@@ -27,6 +28,11 @@ from settings_sync import GROUP, PERSONAL, FileSet
 
 WG_TIMEOUT_S = 45  # the hub applies a key through its SYSTEM task (up to ~30 s)
 WG_PING_EVERY_MS = 15000  # a WireGuard group: is the hub (the group server) answering?
+# This station has just started: the members' stations say who flies every 5 s (_sync_timer), on a bad link later. As
+# long as a flight holds (FLIGHT_HOLD), «nobody flies» is not said. While this PC's server is not open nobody can say
+# it at all: not known either, but not for ever.
+FLIGHTS_HEARD_S = FLIGHT_HOLD
+SERVER_LATE_S = 300
 WG_SWITCH_AFTER = 3  # failed checks before the station tries the hub's next address
 STATE_TEXT = {
     '': '',
@@ -118,6 +124,8 @@ class GroupRuntime(QObject):
         self._name_sent = None  # the station name the group last took (None: not sent in this run)
         self._my_node = ''
         self._restart_pending = False
+        self._clock = time.monotonic
+        self._listening_from = self._clock()
         self._probe = probe or reachable
         self._ping = round_trip_ms
         self._ping_ms = -1
@@ -280,6 +288,17 @@ class GroupRuntime(QObject):
     def _in_air(self):
         """In flight, or home with a drone known to be armed: its link and this station stay as they are."""
         return bool(self._flying or self._account.inFlight or self._account.droneArmed())
+
+    def others_fly(self) -> str:
+        """Who else of this PC's own group flies now: the link of their drone goes over this hub, so its tunnel is not
+        built anew (audit 2026-12-31, U1). '' = nobody, '?' = not known yet, right after the start. Any thread."""
+        if self._account.mode != 'owner':
+            return ''
+        names = self._state.others_flying()
+        if names or not self._state.has_stations():
+            return names
+        wait = SERVER_LATE_S if self._serve and self._server is None else FLIGHTS_HEARD_S
+        return '?' if self._clock() - self._listening_from < wait else ''
 
     def _others_fly(self, **who) -> bool:
         """Somebody else of this PC's own group flies: their drone's link goes over this hub, nothing is taken off it."""
@@ -777,6 +796,7 @@ class GroupRuntime(QObject):
         if self._serve and self._server is None:
             try:
                 self._server = start_http(self._state)
+                self._listening_from = self._clock()
             except OSError:
                 self._message = 'Не вдалося відкрити сервер групи на цьому комп’ютері.'
         self._timer.start()

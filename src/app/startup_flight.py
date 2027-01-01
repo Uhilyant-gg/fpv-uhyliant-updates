@@ -211,7 +211,7 @@ def build(rt):
         sample['alerts'] = {
             a['code']: {'level': a.get('level', ''), 'text': a.get('text', '')} for a in flight_alerts.alerts
         }
-        for key in ('lossPct', 'jitterMs', 'kbps', 'smoothingMs', 'internet', 'hiddenFrames', 'frozenMs'):
+        for key in ('lossPct', 'cutPackets', 'jitterMs', 'kbps', 'smoothingMs', 'internet', 'hiddenFrames', 'frozenMs'):
             if key in details:
                 sample[key] = details[key]
         sample.update(auto_fed)

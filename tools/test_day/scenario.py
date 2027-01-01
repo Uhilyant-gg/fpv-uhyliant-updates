@@ -8,7 +8,7 @@
     python tools/test_day/scenario.py virtual --host VCAM         the same checks on a virtual camera, no drone
 
 Every PC of the settings file (pcs.py) is measured over the same time. A check ends as good, a fault, or not checked with
-the reason. Nothing here sends ARM, sticks or a setting to anything, and a flight is opened by a person only.
+the reason. Nothing here sends ARM, sticks or a setting to anything, and no flight is opened here.
 Exit code: 0 good, 1 a fault, 2 no fault but a PC or the camera could not be checked at all.
 """
 
@@ -49,15 +49,14 @@ LIMITS = {
     "closeMs": 5_000,
     "overlapS": 1.0,
     "bothS": 2.0,  # two pilots at once: the clocks of two PCs and the black box's one second
-    "nobodyS": 15.0,  # a takeover is allowed after 10 s when the pilot's station is wholly silent
-    "idleS": 35.0,  # and after 30 s when it is on the line but sends no commands
+    "nobodyS": 25.0,  # a takeover is allowed after 20 s without the pilot's commands
 }
 SECONDS = {"watch": 40, "windows": 40, "handover": 240, "virtual": 25, "start": 0}
 HANDS = (
     "увійти в акаунт, пароль, пошта (пароль вводиться лише в станції)",
-    "«Політ»: відкрити й залишити політ на кожному ПК",
+    "«Політ» на ПК з пультом: відкрити й залишити (без пульта це робить пробна станція за командою)",
     "передати керування й забрати його назад (на обох ПК має працювати свій пульт)",
-    "перехопити: через 10 с, коли станція пілота мовчить зовсім, і через 30 с, коли вона на зв’язку без команд",
+    "перехопити (з підключеним пультом): через 20 с, коли станція пілота мовчить або вона на зв’язку без команд",
     "ARM, мотори, пульт, живлення, кабелі",
     "дозволи Windows («Так») і видалення чогось на другому ПК",
 )
@@ -273,12 +272,6 @@ def judge_together(results, offsets, handover=False) -> list[dict]:
             gap = b[0] - a[1]
             said = f"{a[2]} → {b[2]}: без керування {max(0.0, gap):.1f} с"
             ok = gap <= LIMITS["nobodyS"]
-            if not ok and gap <= LIMITS["idleS"]:
-                # Which of the two rules counted is not in the answers: the person at the PCs knows it.
-                ok, said = (
-                    UNKNOWN,
-                    said + "; так має бути лише тоді, коли станція пілота була на зв’язку, але не керувала",
-                )
             out.append(row("Передача керування", ok, said))
     return out
 

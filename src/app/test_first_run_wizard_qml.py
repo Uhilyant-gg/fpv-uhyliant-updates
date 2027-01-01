@@ -28,14 +28,15 @@ def make(cls_name, fields, slots=None):
     attrs['__init__'] = lambda self, **v: (QObject.__init__(self), setattr(self, '_v', v))[0]
     return type(cls_name, (QObject,), attrs)
 
-set_up = []
+set_up, moved, flies = [], [], ['Зараз через цей ПК летить Орел.']
 Account = make('Account', {'activeId': str, 'callsign': str, 'displayName': str, 'lastCreatedId': str, 'stationName': str},
                {'createServer': ((str, str), str, lambda self, c, e: ''),
                 'createPerson': ((str, str, str), str, lambda self, a, b, c: ''),
                 'dismissSetup': ((), None, lambda self: None),
                 'saveStationName': ((str,), None, lambda self, n: None),
                 'switchAccount': ((str, str), None, lambda self, a, p: None),
-                'switchTo': ((str,), None, lambda self, a: None)})
+                'whyNotSwitch': ((), str, lambda self: flies[0]),
+                'switchTo': ((str,), None, lambda self, a: moved.append(a))})
 Group = make('Group', {'status': str, 'message': str},
              {'setUp': ((str, str), None, lambda self, a, p: set_up.append(a))})
 Conn = make('Conn', {'selected': 'QVariantMap'}, {'refresh': ((), None, lambda self: None)})
@@ -123,6 +124,13 @@ assert nxt.property('enabled') and not retry.property('visible')
 nxt.clicked.emit()
 app.processEvents()
 assert wizard.property('page') == 'done'
+nxt.clicked.emit()  # «Готово» while another PC flies over this one: said, and the window can still be closed
+app.processEvents()
+assert 'летить Орел' in child('wizardError').property('text') and moved == []
+flies[0] = ''
+nxt.clicked.emit()
+app.processEvents()
+assert moved == ['s2'], moved
 print('ok')
 """
 

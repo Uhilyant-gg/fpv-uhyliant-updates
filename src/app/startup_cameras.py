@@ -83,6 +83,8 @@ def build(rt):
         # SSH: the camera's own password only once it has one (camera_passwords), else the station's old logins.
         return camera_passwords.logins(host)
 
+    station_id = {'of': lambda: ''}  # this station's id on a camera: known once the camera agent is built (below)
+
     def configure_camera(host, address, port):
         return camera_setup.configure_push(
             host,
@@ -90,6 +92,7 @@ def build(rt):
             port,
             logins_for(host),
             lambda h, u, p: camera_setup.CameraShell(h, u, p, ACCOUNT_DATA / 'camera_known_hosts'),
+            me=station_id['of'](),
         )
 
     inspector = camera_inspect.InspectorPool(
@@ -198,6 +201,7 @@ def build(rt):
 
     # A changed tunnel address re-creates the Windows tunnel (seconds without any link): never while a drone is flown.
     wireguard_hub.flying = lambda: bool(armed_or_unknown_in_flight()) or bool(rt.account.inFlight)
+    wireguard_hub.others_fly = group.others_fly  # … by any PC of this group: their link goes over this hub
 
     from camera_touch import CameraTouch
 
@@ -360,9 +364,11 @@ def build(rt):
 
     def restart_allowed():
         # An account or a group change starts the station again: never in flight, with an armed drone (also one left at
-        # home with «Вийти») or while a camera is being written.
+        # home with «Вийти») or while a camera is being written. Nor while another PC of the group flies over this one:
+        # the hub, the group's server and the router's port go away with the station.
         return not (
             account.inFlight
+            or group.others_fly()
             or drone_armed()
             or rt.camera_flash.busy
             or any(camera_reflash.busy(item['id']) for item in d.items)
@@ -370,6 +376,7 @@ def build(rt):
 
     rt.restart_allowed = restart_allowed
     account.droneArmed = drone_armed
+    account.othersFly = group.others_fly
     cloud = CloudAccount(
         account,
         StationData(account, d, s, camera_passwords, cloud_vault, invite=lambda: group.inviteCode),
@@ -610,6 +617,8 @@ def build(rt):
     camera_agent.station_node = camera_prepare.own_node  # the name a camera takes this station away by
     # One pilot among the group's stations: only it gets the camera's video; the others see «Керує станція X».
     connections.video_owner = camera_agent.video_mine
+    station_id['of'] = camera_agent.own_id
+    d.own_station = camera_agent.own_id  # «Пристрої»: another station on the camera is said, this one is not
     # The camera's video paused on the home screen (camera_agent.pause_video): its chips stay green meanwhile.
     connections.video_paused = camera_agent.video_paused
 
@@ -856,4 +865,6 @@ def build(rt):
     s.addUpdateBlocker('автопілот озброєний', lambda: (telemetry.telemetry or {}).get('armed') is True)
     s.addUpdateBlocker('активна трансляція', lambda: rt.broadcast.active)
     s.addUpdateBlocker('триває політ', lambda: rt.account.inFlight)
+    # Their drone's link and the handover go over this PC (audit 2026-12-31, U1).
+    s.addUpdateBlocker('летить інша станція групи (або це ще перевіряється)', group.others_fly)
     publish(rt, locals())

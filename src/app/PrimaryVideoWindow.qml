@@ -59,10 +59,17 @@ Window {
         anchors.fill: parent
         visible: linkMonitor.videoElsewhere
         color: "black"
-        ReadOnlyNotice {
-            anchors.centerIn: parent
-            width: Math.min(parent.width - 48, 560)
-            pilot: w.readOnly ? cameraAgent.pilotLabel : ""
+        PlainText {
+            objectName: "detachedReadOnly"
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.top: parent.top
+            anchors.topMargin: 80
+            width: parent.width - 48
+            text: "Лише перегляд · керує " + (w.readOnly && cameraAgent.pilotLabel ? cameraAgent.pilotLabel : "інша станція") + " · відео, тепловізор і звук ідуть лише їй"
+            color: theme.overlayText
+            font.pixelSize: 14
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignHCenter
         }
     }
     OsdOverlay {
