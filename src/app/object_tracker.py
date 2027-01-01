@@ -1665,7 +1665,6 @@ class ObjectTracker:
         # whatever its look says. (Carried only when the look was in doubt or far from the motion, a slow walker and a
         # small car stayed behind on ground that looks the same: m-walker 97 → 72 %, m-small 88 → 76 %.)
         self.carried = self._born is not None
-        seen = (x, y) if best >= GOOD else None  # where its look is surely found, whatever its motion says
         at = (x - self._over[0], y - self._over[1])  # (over the ground)
         if self.carried or went or self._held == 0:
             self._held, self._held_at = (0 if self.carried or went else 1), at
@@ -1724,17 +1723,7 @@ class ObjectTracker:
                 hop = math.hypot(own[0] - self.rel[0], own[1] - self.rel[1])
                 f = 0.3 * min(1.0, JUMP * k / hop) if hop > 0 else 0.0
                 self.rel = (self.rel[0] + f * (own[0] - self.rel[0]), self.rel[1] + f * (own[1] - self.rel[1]))
-            # Its look is renewed where the LOOK is — surely found within its own body of where its motion is —, not at
-            # the motion's strongest place: that one hops about inside the object from frame to frame, and a look taken
-            # in a quarter at every hop is the object smeared over its hops. Nothing shows while the motion carries the
-            # mark; the frame the judge falls silent (the ground's motion not known for a frame: no judge for the next
-            # WATCHED) the smeared look matches the ground 10 working px away as well as the object, and the mark
-            # stays behind for good (640, fox, a 5-px car from standing at 0.2 px a frame, the camera trembling: 40 %
-            # held, 92 % with no judge at all). A look not found there is renewed where the motion is, as before.
-            at = (x, y)
-            if seen is not None and math.hypot(seen[0] - x, seen[1] - y) <= (0.5 * self.size * self.scale + BORN_REACH) * k:
-                at = seen
-            self.look.learn(sample(img, *at, self.step, self.look.n), LEARN)
+            self.look.learn(sample(img, x, y, self.step, self.look.n), LEARN)
         elif best >= GOOD:
             # only a sure frame says how it moves (an unsure one may be a little off: its place is taken, the motion
             # it would show is not)

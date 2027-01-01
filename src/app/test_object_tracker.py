@@ -1,7 +1,6 @@
 """«Супровід об'єкта» (object_tracker.py): the mark follows a thing that MOVES over the ground, and still ground is
 followed exactly as before (zone_tracker.ZoneTracker)."""
 
-import math
 import os
 
 import numpy as np
@@ -776,44 +775,3 @@ def test_a_jolt_nobody_told_of_is_neither_the_thing_leaving_nor_the_camera_turni
     assert max(value for value in read if value is not None) < 0.25 * left, read
     assert read[13] is not None and read[15] is not None, read
 
-
-
-# «It stood and then drove off», the class PR #987 waited for (640, real ground, a 4–5-px car at 0.2 px a frame, the
-# camera trembling: 40 and 47 % held with the judge of motion, 92 and 95 % without it). While its motion carries the
-# mark, the mark is where that motion is strongest, and that place hops a pixel or two inside the object from frame to
-# frame. The look was renewed THERE: a quarter of it each frame from another corner of the object, soon the object
-# smeared over its hops. The frame the judge fell silent, that look matched the ground beside as well as the object.
-class _Hopping(ot.ObjectTracker):
-    """Its motion is seen every frame, strongest somewhere else inside it each time; its look at the click is not
-    found any more (it has turned since)."""
-
-    HOPS = ((2.0, 0.0), (-1.0, 2.0), (0.0, -2.0), (-2.0, 1.0), (1.0, -1.0))  # working px off its middle
-
-    def _search(self, *args, **kwargs):
-        found = super()._search(*args, **kwargs)
-        self.frames = getattr(self, "frames", 0) + 1
-        hop = self.HOPS[self.frames % len(self.HOPS)]
-        self._born = (self.middle[0] + hop[0] * self.k, self.middle[1] + hop[1] * self.k)
-        return found
-
-
-@pytest.mark.parametrize("size", [3.0, 4.0, 6.0])
-def test_carried_by_its_motion_the_look_is_renewed_where_the_look_is_not_where_the_motion_hops(size):
-    img = _full(_ground(seed=5), 520, 520, thing=(520.0, 520.0, size, 230))
-    h, w = img.shape
-    t = _Hopping()
-    assert t.start(img, 0.5, 0.5, size, K)
-    t.middle = (0.5 * w, 0.5 * h)
-    t.first = ot.Look(ot.sample(img, 0.2 * w, 0.2 * h, t.step, t.look.n))
-    for _ in range(40):
-        t.update(img, moved=(0.0, 0.0))
-        assert t.carried and math.hypot(t.pos[0] - t.middle[0], t.pos[1] - t.middle[1]) > 0  # (the mark does hop)
-    # the look is still the object's: it matches the object, and nothing else in the frame nearly as well
-    score = t.look.scores(img)
-    n = t.look.n
-    iy, ix = np.unravel_index(int(np.argmax(score)), score.shape)
-    assert abs(ix + n / 2 - t.middle[0]) <= 1 and abs(iy + n / 2 - t.middle[1]) <= 1, (ix, iy)
-    assert score[iy, ix] > 0.95, score[iy, ix]
-    rest = score.copy()
-    rest[max(0, iy - 3 * n) : iy + 3 * n, max(0, ix - 3 * n) : ix + 3 * n] = -1.0
-    assert rest.max() < score[iy, ix] - ot.DISTINCT, (rest.max(), score[iy, ix])
