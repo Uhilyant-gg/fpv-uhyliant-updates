@@ -824,3 +824,13 @@ def test_the_part_another_station_flew_is_named():
     verdict = fv.build(samples, [], STARTED, 300)
     assert verdict["level"] == "ok"
     assert [c["text"] for c in verdict["causes"]] == ["21:01 — дроном керувала інша станція (тривало 2 хв 30 с)"]
+
+
+def test_a_long_stutter_that_ends_in_an_outage_is_told():
+    """Review of PR 1094: 300 s of pauses were dropped whole for one lost second at their end."""
+    samples = lost(flight(), 400, 1, verdictCode="no-packets")
+    for i in range(100, 400):
+        samples[i].update(frozenMs=500, lossPct=0)
+    texts = [c["text"] for c in fv.build(samples, [], STARTED, 480)["causes"]]
+    assert any("хоча втрат у мережі не було (пауз 2 хв 29 с)" in text for text in texts), texts
+    assert any("без відео 1 с" in text for text in texts), texts

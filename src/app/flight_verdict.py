@@ -40,6 +40,7 @@ DISTURBED_HIDDEN = 3  # or this many broken frames hidden
 # «пауз 0,1 с», yellow again). Short ones that come in a row still count by DISTURBED_FROZEN_MS.
 DISTURBED_SEEN_MS = 200
 DISTURBED_GAP_S = 5  # stretches of disturbed picture closer than this are one
+EDGE_S = 2  # the picture's pause before and after an outage; farther away pauses are as rare as anywhere (200 flights)
 CAMERA_BEFORE_S = 5  # «Камера зникла» is noted ~10 s after the camera's last answer: it matches an outage that
 CAMERA_AFTER_S = 20  # began up to this long before it and ended up to this long after it
 CAMERA2_MIN_S = 3  # camera 2 (USB) asked for and shown in its window, yet no picture this many seconds = a cause
@@ -527,8 +528,9 @@ LINK_BROKE = "зв’язок коротко обривався, картинк�
 
 
 def _disturbed(samples: list[dict], outages: list[dict] = ()) -> list[dict]:
-    """Stretches where lost packets really spoiled the picture (frames hidden, the picture paused). A pause without a
-    packet lost right beside one of the ``outages`` is that outage's own edge, told by its line."""
+    """Stretches where lost packets really spoiled the picture (frames hidden, the picture paused). In one without a packet
+    lost the seconds right beside one of the ``outages`` are that outage's own edge, told by its line: only they are left
+    out, a long stutter that ends in an outage is told."""
     stretches: list[dict] = []
     for sample in timed(samples):
         if sample.get("lost") or sample["slept"]:
@@ -540,25 +542,22 @@ def _disturbed(samples: list[dict], outages: list[dict] = ()) -> list[dict]:
         t = _number(sample.get("t")) or 0.0
         last = stretches[-1] if stretches else None
         if last is None or t - last["end"] > DISTURBED_GAP_S:
-            last = {"start": t, "end": t, "frozenMs": 0.0, "worstMs": 0.0, "hidden": 0.0, "lossPct": 0.0, "cut": 0.0}
+            last = {"end": t, "seconds": [], "lossPct": 0.0, "cut": 0.0}
             stretches.append(last)
         last["end"] = t
-        last["frozenMs"] += frozen
-        last["worstMs"] = max(last["worstMs"], frozen)
-        last["hidden"] += hidden
+        last["seconds"].append((t, frozen, hidden))
         last["lossPct"] = max(last["lossPct"], _number(sample.get("lossPct")) or 0.0)
         last["cut"] += _number(sample.get("cutPackets")) or 0.0
-    return [
-        s
-        for s in stretches
-        if s["frozenMs"] >= DISTURBED_FROZEN_MS
-        or (s["hidden"] >= DISTURBED_HIDDEN and s["worstMs"] >= DISTURBED_SEEN_MS)
-        if s["lossPct"] > 0
-        or s["cut"] > 0
-        or not any(
-            o["start"] - DISTURBED_GAP_S <= s["end"] and s["start"] <= o["end"] + DISTURBED_GAP_S for o in outages
-        )
-    ]
+    found = []
+    for s in stretches:
+        seconds = s["seconds"]
+        if not s["lossPct"] and not s["cut"]:
+            seconds = [x for x in seconds if not any(o["start"] - EDGE_S <= x[0] < o["end"] + EDGE_S for o in outages)]
+        frozen, hidden = sum(x[1] for x in seconds), sum(x[2] for x in seconds)
+        worst = max((x[1] for x in seconds), default=0.0)
+        if frozen >= DISTURBED_FROZEN_MS or (hidden >= DISTURBED_HIDDEN and worst >= DISTURBED_SEEN_MS):
+            found.append({**s, "start": seconds[0][0], "end": seconds[-1][0], "frozenMs": frozen})
+    return found
 
 
 PARTS = (("video", "відео"), ("fc", "дані польотника"), ("control", "керування"))
