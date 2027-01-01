@@ -487,16 +487,13 @@ def test_only_a_pilot_who_is_heard_leaves_the_notes_for_all(tmp_path, monkeypatc
     assert b.pilot_notes("another") and not b.pilot_notes(""), "the home screen: nothing is flown from here"
 
 
-def test_a_gap_that_ends_the_reading_brings_no_login_for_the_notes(tmp_path):
+def test_after_a_gap_that_ended_the_reading_this_station_notes_again(tmp_path):
     _world, _a, (b, *_) = pilot_and_reader(tmp_path)
+    b._who_asked = ("cam", time.monotonic() - ca.WHO_WAIT_S)  # opened long ago
     b._status_at = b._started_at = time.monotonic() - ca.SILENT_S - 0.1
     b._shell_for = None  # the camera does not answer now
     b._ensure()
-    assert not b._reader and b.pilot_notes("cam")
-    device, since, read = b._quiet
-    b._quiet = (device, since - ca.TAKEOVER_S, read)
-    b._who_asked = ("cam", time.monotonic() - ca.WHO_WAIT_S)  # opened long ago
-    assert not b.pilot_notes("cam"), "silent for long: this station notes again"
+    assert not b._reader and not b.pilot_notes("cam"), "nobody was heard for 20 s: the camera must not go without notes"
 
 
 def test_the_wait_for_who_flies_ends(tmp_path, monkeypatch):

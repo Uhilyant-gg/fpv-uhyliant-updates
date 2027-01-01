@@ -4207,9 +4207,6 @@ class CameraAgent(QObject):
             return False
         if self._reader and device_id == self._device and self._status:
             return self._pilot_silence() < TAKEOVER_S  # (the home screen goes on reading the camera watched last)
-        quiet = self._quiet
-        if quiet and quiet[0] == device_id and quiet[2] and time.monotonic() - quiet[1] < TAKEOVER_S:
-            return True  # the reading ended by that gap a moment ago and is being joined again
         if device_id != (getattr(self._devices, "activeId", "") or ""):
             try:
                 return bool(self.group_flown(device_id)) and not (self._has_answer() and device_id == self._device)
