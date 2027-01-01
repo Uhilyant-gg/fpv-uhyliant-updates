@@ -1345,7 +1345,10 @@ class DvrRuntime(QObject):
                     result = joiner(directory, cancel=cancel.is_set)
             except Exception as error:  # noqa: BLE001 - the parts are as they were
                 result = dvr_join.Result("failed", reason=str(error) or type(error).__name__)
-            if result.left_out or result.status not in ("done", "empty", "whole", "cancelled"):
+            missing = _missing(directory) if result.status not in ("done", "cancelled") else ""
+            if missing:  # whatever the joiner made of a path that is not there
+                result = dvr_join.Result(missing)
+            elif result.left_out or result.status not in ("done", "empty", "whole", "cancelled"):
                 result.left = dvr_join.parts_mark(directory)
             self._joinDone.emit(directory, result)
 
@@ -1361,9 +1364,13 @@ class DvrRuntime(QObject):
         key = str(directory)
         if result.status == "cancelled":
             self._wait_join(directory, {})  # after the recording that interrupted it
+        elif result.status == "away":
+            self._join_notes.pop(key, None)
+            self._keep(directory)
+            self._look_later(Path(directory).parent)
         else:
             note = self._join_notes.pop(key, {})
-            if result.status in ("done", "empty", "whole"):
+            if result.status in ("done", "empty", "whole", "gone"):
                 self._forget(directory)
                 self._say_joined(directory, result, note)
             else:
@@ -1473,10 +1480,8 @@ class DvrRuntime(QObject):
             if answer is NO_ANSWER or answer is None:
                 return 0
             found, over, away = answer
-            if away and known and not self._closed:
-                self._away[folder_key(folder)] = folder
-                if not self._away_timer.isActive():
-                    self._away_timer.start()
+            if away and known:
+                self._look_later(folder)
             busy = self.parts_states()
             writing = [p for p in [self._path] + [item[1] for item in self._closing] if p is not None]
             for directory in found:
@@ -1496,6 +1501,14 @@ class DvrRuntime(QObject):
 
         name = "leftovers"
         return int(self.asks.ask(folder, work, done, LEFTOVERS_S, slow=True, late=done, name=name))
+
+    def _look_later(self, folder):
+        """The disk of ``folder`` is not there and has a record to be mended."""
+        if self._closed:
+            return
+        self._away[folder_key(folder)] = folder
+        if not self._away_timer.isActive():
+            self._away_timer.start()
 
     def _look_away(self):
         """Is a disk back that had a record to be mended? (Never while a record runs: nothing is mended then.)"""
@@ -1547,6 +1560,24 @@ def _names(files) -> str:
 
 def _with_folders(files) -> str:
     return "; ".join(f"{file.name} у папці {file.parent}" for file in files)
+
+
+def _missing(path) -> str:
+    """"" = ``path`` is there; "gone" = its folder is there without it; "away" = its disk does not show even the folder."""
+    for _ in range(2):  # a disk that comes back just between the two looks has not lost it
+        try:
+            os.stat(path)
+            return ""
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return "away"
+        try:
+            with os.scandir(Path(path).parent):
+                pass
+        except OSError:
+            return "away"
+    return "gone"
 
 
 def _is_over(item) -> bool:

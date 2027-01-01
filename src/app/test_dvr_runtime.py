@@ -88,7 +88,7 @@ def make(tmp_path):
         opened = []
         runtime = DvrRuntime(
             settings=settings,
-            own_factory=FakePipeline,
+            own_factory=kwargs.pop("own_factory", FakePipeline),
             clock=clock,
             now=lambda: datetime(2026, 11, 27, 12, 0, 0),
             default_folder=str(tmp_path / "Videos" / "FPV Uhyliant"),
@@ -1424,6 +1424,101 @@ def test_a_cut_record_on_a_disk_that_is_not_there_waits_for_it(make, tmp_path, d
     rec_off(runtime, disks)
     assert disks.until(lambda: seen == [parts] and str(parts) not in runtime._unjoined()), "found by itself"
     assert disks.until(lambda: not runtime._away_timer.isActive())
+
+
+@pytest.fixture(scope="module")
+def cut(tmp_path_factory):
+    """A real record of the own recorder that a power cut ended in the middle of its third half a second."""
+    import test_dvr_own as own
+
+    data, fragments = own.on_its_own_thread(lambda: own.unfinished_record(tmp_path_factory.mktemp("cut")))
+    return data[: fragments[2][0]]
+
+
+def really_joining(make, **kwargs):
+    kwargs.setdefault("join_worker", lambda job: job())
+    return make(joiner=dvr_join.join, **kwargs)
+
+
+def test_a_stick_pulled_out_in_flight_has_its_record_mended_when_it_is_back(make, tmp_path, cut):
+    """Review of PR 1095: the record went on in the spare folder, REC off «mended» a path that was not there, and the
+    cut file was forgotten for good."""
+
+    class Cut(FakePipeline):
+        whole, packets = False, 5
+
+        def start(self):
+            self.path.write_bytes(cut)
+
+        def send(self, frame):
+            return True
+
+    runtime, sink, spare = on_a_usb_disk(
+        make, tmp_path, joiner=dvr_join.join, join_worker=lambda job: job(), own_factory=Cut
+    )
+    assert runtime.start()
+    sink.videoFrameChanged.emit(FakeFrame())
+    first = runtime.current_path()
+    (tmp_path / "usb").rename(tmp_path / "pocket")
+    runtime._move("not-growing")
+    sink.videoFrameChanged.emit(FakeFrame())
+    FakePipeline.instances[0].finish(failed=True)
+    second = FakePipeline.instances[1]
+    second.whole = True
+    runtime.stop()
+    second.finish()
+    assert runtime._unjoined() == [str(first)] and runtime._away_timer.isActive()
+    (tmp_path / "pocket").rename(tmp_path / "usb")
+    runtime.resetFolder()
+    after = really_joining(make)  # the next start, and the chosen folder is another one
+    after.joinLeftovers()
+    assert dvr_join.join(first).status == "whole" and first.stat().st_size > 1000 and after._unjoined() == []
+
+
+@pytest.mark.parametrize("kind", ("a cut file", "parts"))
+def test_a_stick_pulled_out_before_its_record_is_mended_is_waited_for(make, tmp_path, cut, kind):
+    """Review of PR 1095: «nothing to do» was said of a path that was not there."""
+    stick, jobs = tmp_path / "usb", []
+    stick.mkdir()
+    if kind == "parts":
+        record = left_in_parts(stick)
+        for part in record.glob("0*.mp4"):
+            shutil.copy(clip_of(tmp_path), part)
+        made = record.with_suffix(".mp4")
+    else:
+        record = made = stick / "FPV_2026-11-26_09-00-00.mp4"
+        record.write_bytes(cut)
+    runtime = really_joining(make, join_worker=jobs.append)
+    runtime._settings.setValue(dvr_runtime.UNJOINED_KEY, [str(record)])
+    runtime.joinLeftovers()
+    stick.rename(tmp_path / "pocket")
+    jobs.pop()()
+    assert runtime._unjoined() == [str(record)] and runtime._away_timer.isActive() and runtime.status == ""
+    runtime._look_away()
+    assert runtime._unjoined() == [str(record)] and runtime._away_timer.isActive() and not jobs
+    (tmp_path / "pocket").rename(stick)
+    runtime._look_away()  # a minute later
+    jobs.pop()()
+    assert runtime._unjoined() == [] and not runtime._away_timer.isActive()
+    assert dvr_join.join(made).status == "whole"
+
+
+def test_a_record_deleted_before_it_is_mended_is_not_waited_for(make, tmp_path, cut):
+    record, jobs = videos(tmp_path) / "FPV_2026-11-26_09-00-00.mp4", []
+    record.parent.mkdir(parents=True)
+    record.write_bytes(cut)
+    runtime = really_joining(make, join_worker=jobs.append)
+    runtime.joinLeftovers()
+    record.unlink()
+    jobs.pop()()
+    assert runtime._unjoined() == [] and not runtime._away_timer.isActive()
+
+
+def clip_of(tmp_path):
+    from test_video_library import clip
+
+    path = tmp_path / "clip.mp4"
+    return path if path.exists() else clip(path)
 
 
 def test_a_found_record_is_kept_in_the_list_and_a_deleted_one_leaves_it(make, tmp_path, monkeypatch):
