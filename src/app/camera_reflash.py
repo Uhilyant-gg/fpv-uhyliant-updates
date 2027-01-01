@@ -614,7 +614,7 @@ class CameraReflash(QObject):
         return camera_copies.mine(PACKAGE, self._station()) if two else PACKAGE
 
     def _copy_first(self, session, device_id, press) -> str:
-        """The change to two copies is the one time the whole chip changes hands: before anything is written the old
+        """The change to two copies is the time the whole chip changes hands: before anything is written the old
         flash is on the PC, whole and checked. Why it is not, or ""."""
         if press["test"] or press["copied"]:
             return ""
@@ -631,6 +631,14 @@ class CameraReflash(QObject):
             except Exception as error:  # noqa: BLE001 - the link: the second try says the same
                 why = why or camera_flash_backup.TEXT["read-error"].format(why=type(error).__name__)
         return why
+
+    def _copy_of_one(self, session, device_id, press) -> str:
+        """The same before «Оновити» of a camera with one copy: nothing else brings its old firmware back. A camera whose
+        flash can never be copied is updated as it was before: it would stay on its old version for ever."""
+        why = self._copy_first(session, device_id, press)
+        words = camera_flash_backup.TEXT
+        never = (words["no-table"], words["layout"], words["too-big"].split("{")[0])
+        return "" if why.startswith(never) else why
 
     def _with_copies(self, session, device_id, host, macs, seen, tool, key_line, press) -> dict | None:
         """«Оновити» into the camera's second copy (camera_copies); None: this camera is updated in its one copy."""
@@ -782,6 +790,10 @@ class CameraReflash(QObject):
                 return {"state": "failed", "text": TEXT["no-fit"]}
             keep = False  # an older sysupgrade's camera is never ours: flashed from scratch
         saved = ""
+        if backup is not None and keep and not two:
+            why = self._copy_of_one(session, device_id, press)
+            if why:
+                return {"state": "failed", "text": TEXT["backup-first"].format(why=why)}
         if backup is not None and not keep:
             # Before anything is written (owner, 2026-12-16): the whole old flash on the PC, checked by MD5; a copy that
             # fails stops here and the window asks («Прошити без копії» / «Скасувати»).
@@ -814,6 +826,15 @@ class CameraReflash(QObject):
             answer = self._with_copies(session, device_id, host, macs, copies, two, key_line, press)
             if answer is not None:
                 return answer
+            if backup is not None:  # one copy after all, and it is written over
+                why = self._copy_of_one(session, device_id, press)
+                text = TEXT["backup-first"].format(why=why) if why else ""
+                if not why:
+                    why = self._touch.now(device_id, session)  # that took minutes: they may have taken off meanwhile
+                    text = TEXT[why] if why else ""
+                if why:
+                    session.run(f"rm -f {PACKAGE}")
+                    return {"state": "failed", "text": text}
             later = "-later" if press["later"] else ""
         press["later"] = True  # the loader's settings from here on
         try:

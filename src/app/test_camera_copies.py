@@ -308,6 +308,7 @@ def test_a_camera_that_cannot_is_updated_in_its_one_copy_and_that_is_said(tmp_pa
     state = reflash.stateFor("c1")
     assert state["state"] == "done" and "copies" not in state
     assert index(camera, UPGRADE_KEEP) > 0, "today's update, its settings kept"
+    assert camera.ran.count("BACKUP") == 1 and index(camera, "BACKUP") < index(camera, UPGRADE_KEEP)
     assert (index(camera, f"{camera_copies.SENT_TOOL} install") == -1) == (how == "status")
     assert camera_copies.TEXT["one-copy"] in reflash.said and "без запасної" in camera_copies.TEXT["one-copy"]
     assert marks.pending_for("c1").get("token"), "found again by its token, as today"
@@ -1393,3 +1394,14 @@ def test_the_agent_of_a_trial_camera_is_asked_though_nobody_flies_it():
     assert wanted(agent) == "c1" and agent._next_try == 0.0
     agent._devices.activeId = "flown"
     assert wanted(agent) == "flown"
+
+
+def test_a_one_copy_camera_that_took_off_during_its_backup_is_not_written(tmp_path):
+    camera = Camera("", able="1")
+    reflash, marks = reflash_of(tmp_path, camera)
+    flown = []
+    reflash._save_flash = lambda session, device_id, root: flown.append("flying")
+    reflash._touch.look = lambda session: "".join(flown)
+    reflash.start("c1", True, ground=True)
+    assert reflash.stateFor("c1") == {"state": "failed", "text": TEXT["flying"]}
+    assert index(camera, UPGRADE_KEEP) == -1 and index(camera, "fw_setenv") == -1 and not marks.pending_for("c1")

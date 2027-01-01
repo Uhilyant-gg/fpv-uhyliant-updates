@@ -363,11 +363,41 @@ def test_a_failed_copy_stops_the_flash_and_says_why(tmp_path, monkeypatch):
     assert reflash.stateFor("c1")["state"] == "done" and not any(x.startswith("read ") for x in order)
 
 
-def test_an_update_of_ours_makes_no_copy(tmp_path, monkeypatch):
+def _update_of_ours(tmp_path, monkeypatch, **more):
     import test_own_firmware as tof
 
     release = tof.OURS_RELEASE.replace("0.1.0-x", "0.2.0-y")
-    reflash, camera, order = reflash_with_copy(tmp_path, monkeypatch, tmp_path / "Копії камер", release=release)
+    return reflash_with_copy(tmp_path, monkeypatch, tmp_path / "Копії камер", release=release, **more)
+
+
+def test_an_update_of_a_one_copy_camera_saves_the_old_flash_first(tmp_path, monkeypatch):
+    """O47: a camera with one copy of the firmware has no way back but the copy on the PC."""
+    reflash, camera, order = _update_of_ours(tmp_path, monkeypatch)
     reflash.start("c1", True, ground=True)
-    assert reflash.stateFor("c1")["state"] == "done"
-    assert not any(x.startswith("read ") for x in order)
+    state = reflash.stateFor("c1")
+    assert state["state"] == "done", state
+    assert order[: len(SIZES)] == [f"read {d}" for d in SIZES] and len([x for x in order if x.startswith("read ")]) == 5
+    assert (Path(state["backupFolder"]) / "flash-all.bin").stat().st_size == 16 * 1024 * 1024
+
+
+def test_an_update_whose_copy_failed_twice_writes_nothing(tmp_path, monkeypatch):
+    reflash, camera, order = _update_of_ours(tmp_path, monkeypatch, broken="mtd3")
+    reflash.start("c1", True, ground=True)
+    state = reflash.stateFor("c1")
+    assert state["state"] == "failed" and not state.get("backup")
+    assert "Копію флешки камери не збережено" in state["text"] and "нічого не змінено" in state["text"]
+    assert order.count("read mtd3") == 2 and not any(x.startswith("put ") or x == "sysupgrade" for x in order)
+    assert not any(c.startswith("fw_setenv") for c in camera.ran)
+
+
+@pytest.mark.parametrize("why", ("no-table", "layout", "too-big"))
+def test_a_camera_whose_flash_can_never_be_copied_is_still_updated(tmp_path, monkeypatch, why):
+    """Else it would stay on its old version for ever, and an old version does not fly."""
+    reflash, camera, order = _update_of_ours(tmp_path, monkeypatch)
+
+    def never(*_):
+        raise camera_flash_backup.BackupError(camera_flash_backup.TEXT[why].format(mb=128))
+
+    reflash._save_flash = never
+    reflash.start("c1", True, ground=True)
+    assert reflash.stateFor("c1")["state"] == "done" and "sysupgrade" in order
