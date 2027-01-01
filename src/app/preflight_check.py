@@ -64,6 +64,8 @@ def problems(
     t = dict(telemetry or {})
     if t.get("connected") is True and t.get("health") != "stale":
         cell, left = _number(t.get("cellVoltage")), _number(t.get("batteryRemaining"))
+        others = [_number(b.get("batteryRemaining")) for b in t.get("otherBatteries") or ()]
+        left = min((x for x in [left, *others] if x is not None and x >= 0), default=left)
         if cell is not None and 0 < cell < cell_low:
             volts = f"{cell:.2f} В/банку".replace(".", ",")
             text = volts + " — низька"

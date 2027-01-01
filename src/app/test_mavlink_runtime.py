@@ -1,8 +1,10 @@
+import itertools
 import unittest
 import time
 from types import SimpleNamespace
 from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication
+from flight_alerts import evaluate_alerts
 from mavlink_runtime import MavlinkRuntime, MavlinkWorker, _bearing_deg
 
 _app = QCoreApplication.instance() or QCoreApplication([])
@@ -233,6 +235,60 @@ class Tests(unittest.TestCase):
         worker.forget_controller()
         worker._handle(system(40))
         self.assertEqual(worker._data['batteryRemaining'], 40, 'a drone that sends only this one')
+
+    def battery_drone(self, messages):
+        """One sample a second of ("sys" or a battery's number, percent, volts a cell[, function]); the last snapshot."""
+        worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)
+        worker._account = lambda *_: True
+        for at, (who, percent, cell, *function) in enumerate(messages, 1000):
+            common = {'battery_remaining': percent, 'current_battery': 1000}
+            if who == 'sys':
+                msg = SimpleNamespace(get_type=lambda: 'SYS_STATUS', voltage_battery=int(cell * 4000), **common)
+            else:
+                msg = SimpleNamespace(
+                    get_type=lambda: 'BATTERY_STATUS',
+                    id=who,
+                    voltages=[int(cell * 1000)] * 4,
+                    current_consumed=500,
+                    battery_function=function[0] if function else 0,
+                    **common,
+                )
+            with patch('mavlink_runtime.time.monotonic', return_value=float(at)):
+                worker._last_heartbeat = float(at)
+                worker._handle(msg)
+                worker._data['armed'] = True
+                worker._field_seen['armed'] = worker._seen['heartbeat'] = float(at)
+                snapshot = worker._snapshot()
+        return snapshot
+
+    def battery_alarm(self, messages):
+        alerts = evaluate_alerts(self.battery_drone(messages), {'cellVoltageMin': 3.5})
+        return [a['text'] for a in alerts if a['code'] == 'cell-voltage-low']
+
+    def test_the_alarm_hears_the_weaker_of_two_batteries(self):
+        """First review of PR 1091: the second battery's own figures went nowhere, and the alarm was silent."""
+        px4 = [('sys', 8, 3.8), (0, 60, 3.8), (1, 8, 3.6)] * 3
+        ardupilot = [('sys', 60, 3.8), (0, 60, 3.8), (1, 40, 3.3)] * 3
+        for turn in range(3):  # whatever comes last
+            self.assertEqual(self.battery_alarm(px4[turn:]), ['Батарея розряджена: 8%'], turn)
+            self.assertEqual(self.battery_alarm(ardupilot[turn:]), ['Низька напруга: 3,30 В на банку'], turn)
+            self.assertEqual(self.battery_drone(px4[turn:])['batteryRemaining'], 60, 'one battery for the time left')
+        self.assertEqual(self.battery_alarm([(0, 60, 3.8), (1, 12, 3.6), (2, 5, 3.6)]), ['Батарея розряджена: 5%'])
+        self.assertEqual(self.battery_alarm([(0, 7, 3.6), (1, 12, 3.6)]), ['Батарея розряджена: 7%'])
+        self.assertEqual(self.battery_alarm([(0, 60, 3.8), (1, 5, 3.2, 4)]), [], "the payload's own battery")
+
+    def test_no_order_of_the_battery_messages_loses_the_alarm(self):
+        for weak, order in itertools.product(('sys', 0, 1), itertools.permutations(('sys', 0, 1))):
+            messages = [(who, 8 if who == weak else 60, 3.8) for who in order] * 2
+            self.assertEqual(self.battery_alarm(messages), ['Батарея розряджена: 8%'], (weak, order))
+
+    def test_battery_status_that_stops_gives_way_to_sys_status(self):
+        both = [('sys', 50, 3.8), (0, 50, 3.8)] * 3
+        self.assertEqual(self.battery_drone(both + [('sys', 9, 3.6)] * 3)['batteryRemaining'], 50, 'not for 5 s')
+        later = self.battery_drone(both + [('sys', 9, 3.6)] * 8)
+        self.assertEqual((later['batteryRemaining'], later['current']), (9, 10))
+        # The first battery fell silent, the second did not.
+        self.assertEqual(self.battery_drone([(0, 60, 3.8)] * 3 + [(1, 40, 3.7)] * 8)['batteryRemaining'], 40)
 
     def test_battery_status_gives_cells_and_consumed(self):
         worker = MavlinkWorker('udpin:0.0.0.0:14550', 115200)

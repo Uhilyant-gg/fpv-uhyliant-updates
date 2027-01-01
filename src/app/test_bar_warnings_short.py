@@ -33,6 +33,8 @@ def test_preflight_problems_have_a_short_line():
     assert next(p for p in found if p["label"] == "Зв’язок")["text"].endswith(preflight_check.RETESTING)
     left = preflight_check.problems({}, {"connected": True, "batteryRemaining": 12}, {})
     assert [p["short"] for p in left] == ["Батарея: 12 %"]
+    two = {"connected": True, "batteryRemaining": 60, "otherBatteries": [{"batteryRemaining": 12}]}
+    assert [p["short"] for p in preflight_check.problems({}, two, {})] == ["Батарея: 12 %"]
 
 
 def test_a_long_link_cause_falls_back_to_short_words():
