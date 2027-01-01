@@ -244,6 +244,7 @@ class MavlinkWorker(QThread):
             "rudderArm",
             "fcYawChannel",
             "rcChannels",
+            "rcReceived",
             *BATTERY_PARAMS.values(),
         ):
             self._data.pop(field, None)
@@ -563,11 +564,19 @@ class MavlinkWorker(QThread):
             channels = [
                 int(getattr(msg, f"chan{i}_raw", 0)) for i in range(1, min(int(getattr(msg, "chancount", 0)), 18) + 1)
             ]
+            received = len(channels) if self._data.get("autopilotType") == "ARDUPILOTMEGA" else None
+            if received == 0:
+                # ArduPilot counts only what its receiver gives (RC_Channels::get_valid_channel_count), and always sends the
+                # values of its 16 channels, the ones that came over IP too (get_radio_in). 0 = nothing comes there.
+                values = [int(getattr(msg, f"chan{i}_raw", 0)) for i in range(1, 17)]
+                values = [v if v < 65535 else 0 for v in values]
+                channels = values if any(values) else []
             self._since_armed.note_channels(channels, self._rc_at)
             self._emit(
                 "radio",
                 **({} if other else {"rssi": rssi, "rssiSource": "RC_CHANNELS"}),
                 rcChannels=channels,
+                rcReceived=received,
             )
         elif kind == "HOME_POSITION":
             lat, lon = msg.latitude / 1e7, msg.longitude / 1e7

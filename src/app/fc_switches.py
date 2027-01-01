@@ -298,6 +298,9 @@ def msp_switches(ranges, variant: str) -> list[dict]:
     return _finish(found)
 
 
+MODE_CHANNEL = "режими польоту"  # the name of the switch on FLTMODE_CH
+
+
 def ardupilot_switches(params: dict) -> list[dict] | None:
     """ArduPilot: FLTMODE_CH and RCn_OPTION as seen. None while neither was seen."""
     found: dict[int, dict] = {}
@@ -307,7 +310,7 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
         seen = True
         ch = int(mode_ch)
         if 1 <= ch <= 16:
-            _merge(found, ch - 1, "режими польоту", "mode")
+            _merge(found, ch - 1, MODE_CHANNEL, "mode")
     for n in range(1, 17):
         option = params.get(f"RC{n}_OPTION")
         if option is None:
