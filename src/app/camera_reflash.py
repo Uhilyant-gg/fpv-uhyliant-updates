@@ -52,6 +52,7 @@ import flash_mark
 import nor_layout as nl
 import own_firmware
 import upgrade_progress
+import who_flies
 from camera_touch import CameraTouch
 
 PLATFORM = "ssc30kq"  # the one chip a Uhiles image is pinned for today; never assumed for a camera (see chip_of)
@@ -273,6 +274,8 @@ class CameraReflash(QObject):
         self._prepare_again = prepare_again
         # Never while this drone may be armed or somebody else flies the camera (camera_touch).
         self._touch = touch or CameraTouch(armed=armed, flown_by=flying)
+        # camera_agent.flown_by_other: ... one outside the group too, whether its drone is known armed or not.
+        self.flown_by_other = lambda device_id: False
         # The virtual camera's own test firmware (virtual_camera_link), official or ours: test_package(host, ours).
         self._test_package = test_package
         self._station = station  # this station's id on the cameras: its own files there (camera_copies.mine)
@@ -310,11 +313,20 @@ class CameraReflash(QObject):
         return host or str(item.get("host", "")).strip()
 
     def _refuses(self, device_id) -> bool:
-        why = self._touch.why(device_id)
+        why = self._touch.why(device_id) or ("flying" if self.flown_by_other(device_id) else "")
         if why:
             self._states[device_id] = {"state": "failed", "text": TEXT[why]}
             self.changed.emit()
         return bool(why)
+
+    def _flown_now(self, device_id, session) -> str:
+        """Right before the step that matters, in its own login: camera_touch's answer, then whether the camera's agent
+        has a pilot now (who_flies), whatever is known about the arm state."""
+        why = self._touch.now(device_id, session)
+        if why or self.flown_by_other(device_id):
+            return why or "flying"
+        text = session.run(who_flies.COMMAND)[1]
+        return "flying" if who_flies.judge(text, self._station())[0] and not who_flies.unsure(text) else ""
 
     def start(self, device_id, keep=False, no_backup=False, *, ground):
         """Flash this camera from scratch with Uhiles (our pinned image). keep: «Оновити» — Uhiles again with the
@@ -646,7 +658,7 @@ class CameraReflash(QObject):
                 if why:
                     drop()
                     return {"state": "failed", "text": TEXT["backup-first"].format(why=why)}
-                why = self._touch.now(device_id, session)  # that took minutes: they may have taken off meanwhile
+                why = self._flown_now(device_id, session)  # that took minutes: they may have taken off meanwhile
                 if why:
                     drop()
                     return {"state": "failed", "text": TEXT[why]}
@@ -699,7 +711,7 @@ class CameraReflash(QObject):
     ):
         press = press if press is not None else dict(PRESS)
         later = "-later" if press["later"] else ""  # «нічого не змінено» is true only before the first restart
-        why = self._touch.now(device_id, session)  # the camera's own notes too: a station outside the group
+        why = self._flown_now(device_id, session)  # the camera's own notes too: a station outside the group
         if why:
             return {"state": "failed", "text": TEXT[why]}
         # The chip, from the camera itself: only the chip the image is built for is flashed, an unknown one never.
@@ -778,7 +790,7 @@ class CameraReflash(QObject):
             if str(out).strip() != _md5(data):
                 session.run("rm -f " + " ".join(p for p, _ in sent))
                 return {"state": "failed", "text": TEXT["corrupt"]}
-        why = self._touch.now(device_id, session)  # they may have taken off while the firmware was on its way
+        why = self._flown_now(device_id, session)  # they may have taken off while the firmware was on its way
         if why:
             session.run("rm -f " + " ".join(p for p, _ in sent))
             return {"state": "failed", "text": TEXT[why]}

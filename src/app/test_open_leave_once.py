@@ -152,6 +152,54 @@ QtObject {
     assert window.property("opened") == 2, "the next flight opens as before"
 
 
+def test_fly_on_an_outdated_camera_waits_for_its_word_and_then_opens():
+    """Fourth review of PR 1089, 2: the same function starts the flight when the answer has come (flyNow)."""
+    from PySide6.QtCore import QCoreApplication, QUrl
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+
+    app = QCoreApplication.instance() or QCoreApplication([])  # noqa: F841
+    main = Path(__file__).with_name("Main.qml").read_text(encoding="utf-8")
+    start = re.search(r"^    function startFlight\(deviceId\) \{.*?^    \}", main, re.S | re.M).group(0)
+    answer = re.search(r"^    Connections \{\s+target: [^\n]*cameraPrepare[^\n]*\n.*?^    \}", main, re.S | re.M).group(
+        0
+    )
+    scene = """
+import QtQuick
+Item {
+    id: w
+    property bool connected: false
+    property bool setupMode: false
+    property int opened: 0
+    property QtObject cameraPrepare: QtObject {
+        property bool old: true
+        signal flyNow(string id)
+        function askFirst(id) { return old; }
+    }
+    property QtObject groupServer: QtObject { property var flights: ({}) }
+    property QtObject updater: QtObject { property bool updateRequired: false }
+    property QtObject homePanel: QtObject { function canFly(id) { return true; } }
+    property QtObject setupScreen: QtObject { function stop() {} }
+    property QtObject preflightCheck: QtObject { function start() {} }
+    function sayLowSpaceOnce() {}
+    function connectDevice(id) { opened++; connected = true; }
+    function click() { startFlight("one"); }
+    function answered() { cameraPrepare.old = false; cameraPrepare.flyNow("one"); }
+%s
+%s
+}
+""" % (start, answer)
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(scene.encode("utf-8"), QUrl())
+    window = component.create()
+    assert window is not None, component.errorString()
+    window.click()
+    assert window.property("opened") == 0
+    window.answered()
+    window.answered()
+    assert window.property("opened") == 1
+
+
 def test_the_same_record_of_a_camera_is_not_told_again(station):
     """The look at a camera every 5 minutes found the same and told it twice: the picture of an open flight stood for
     0.07-0.2 s each time (the owner's drone, 2026-12-30)."""

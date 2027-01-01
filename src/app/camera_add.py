@@ -166,6 +166,7 @@ NOT_BACK = (
     "адресах."
 )
 ARMED = "Дрон може бути в польоті: оновлювати прошивку можна лише на землі."
+FLOWN = "На цій камері зараз летять: оновити прошивку можна після посадки."
 ACTION = {"retry": "Спробувати ще раз", "adapter": "Прошити через адаптер", "close": "Закрити"}
 # Before «Прошивка з нуля» the station saves the whole old flash on the PC (camera_flash_backup, owner 2026-12-16).
 BACKUP_SAVED = "Копію старої флешки камери збережено на ПК: {folder}"
@@ -638,8 +639,7 @@ class CameraAdd(QObject):
             return
         self._begin(item, True, str(update.get("label") or ""))
         self._shown = True
-        if self._armed():
-            self._fail("flash", ARMED, "close")
+        if self._in_the_air():
             return
         self._set("confirm")
 
@@ -653,6 +653,18 @@ class CameraAdd(QObject):
         place = self.belongs(item) or {}
         self._access, self._where = (str(place.get(k) or "") for k in ("access", "where"))
         return str(place.get("why") or "") if code in ("foreign", "forged", "unsafe") else ""
+
+    def _in_the_air(self) -> bool:
+        """No update now, and the window says why: this station's drone, or another station flies this camera."""
+        flown = getattr(self._prepare, "flown_by_other", None)
+        if self._armed():
+            self._fail("flash", ARMED, "close")
+        elif callable(flown) and flown(self._id):
+            self._fail("flash", FLOWN, "close")
+            self._prepare.ask_who_flies(self._id)  # landed meanwhile: the next press knows
+        else:
+            return False
+        return True
 
     def _armed(self) -> bool:
         armed_now = getattr(self._prepare, "armed_now", None)
@@ -669,8 +681,7 @@ class CameraAdd(QObject):
             return
         if self._updating:
             # The family already on the camera; never while the drone may be flying (checked again here).
-            if self._armed():
-                self._fail("flash", ARMED, "close")
+            if self._in_the_air():
                 return
             self._flash()
             return
@@ -746,8 +757,7 @@ class CameraAdd(QObject):
         action = self.action
         if action == "retry":
             if self._failed_at in ("flash",) + FLASH_STEPS and not self._flashed:
-                if self._updating and self._armed():
-                    self._fail("flash", ARMED, "close")
+                if self._updating and self._in_the_air():
                     return
                 self._flash()
             elif self._updating and self._flashed:

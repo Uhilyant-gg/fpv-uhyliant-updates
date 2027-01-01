@@ -657,6 +657,7 @@ class CameraAgent(QObject):
         # camera_inspect.InspectorPool.through_open: what the work says, None = no session of ours is open there.
         self.through_open_session = lambda host, work: None
         self.release_told = lambda device, text: None  # camera_prepare: the version read in the same login
+        self.flyer_told = lambda device: None  # camera_prepare: that login is over, whatever it has heard
         # The control frames go from their own thread (ControlLoop), never paced by the screen's thread: a 1-s screen
         # stall held them 983 ms (bench 2026-12-10). The lock keeps the numbers, the sent frames and the judge whole.
         self._ctl_lock = threading.Lock()
@@ -2206,7 +2207,7 @@ class CameraAgent(QObject):
 
         def question(shell):
             text = shell.run(who_flies.COMMAND)[1]
-            return self._session_of(shell), text, shell.run(firmware_pin.RELEASE_COMMAND)[1]
+            return self._session_of(shell), text, firmware_pin.whole_release(*shell.run(firmware_pin.RELEASE_WHOLE))
 
         def work():
             release = ""
@@ -2217,7 +2218,7 @@ class CameraAgent(QObject):
                         told = question(shell)
                 session, text, release = told
                 flown, up = who_flies.judge(text, self.own_id())
-                if flown and who_flies.pilot_silent(text) and self._owned(session):
+                if flown and who_flies.pilot_silent(text) and self._left_steering(device, session):
                     flown = False  # the silent pilot is this very station: closed by a crash in flight, started again
                 soon, unsure = who_flies.may_say_soon(text), 0 if who_flies.unsure(text) else None
                 self._who.heard(device, flown, up, session or "", soon=soon, unsure=unsure)
@@ -2230,13 +2231,17 @@ class CameraAgent(QObject):
 
         self._run(work, lambda: self._who.missed(device))
 
-    def _owned(self, session) -> bool:
+    def _left_steering(self, device, session) -> bool:
+        """This station steered this very camera when it stopped. The camera's session alone is no proof: it names who
+        started the agent, also after the drone was handed over when the new pilot could not write there. The mark and
+        the kept key both go when the drone is given away or taken."""
         record = session_record(session, self._wall(), self._resume_secret(create=False)) if session else None
-        return bool(record and record["mine"])
+        return bool(record and record["mine"]) and self._steering and self._stored_session().get("device") == device
 
     def _on_flyer_told(self, device, release):
         if release:
             self.release_told(device, release)
+        self.flyer_told(device)
         if device == self._wanted() and not self._session and self._ensure_timer.isActive():
             self._ensure()  # the agent's own work has waited for it too
 
@@ -4363,6 +4368,16 @@ class CameraAgent(QObject):
         if self._is_mine(device_id):
             return False
         return self._group_leaves(device_id) or self._who.flown(device_id)
+
+    def flown_word(self, device_id) -> str:
+        """Only memory is read: the camera itself has said that another station flies it: "fresh" / "old"; "" = no."""
+        if self._is_mine(device_id) or not self._who.flown(device_id):
+            return ""
+        return "old" if self._who.stale(device_id) else "fresh"
+
+    def ask_who_flies(self, device_id) -> bool:
+        """The person has pressed «▶»: an old word is asked again. → ``flyer_told`` comes with the answer."""
+        return not self._is_mine(device_id) and self._who.ask_again(device_id)
 
     def being_asked(self, device_id) -> bool:
         """Only memory is read: the camera was asked who flies it and its word is waited for (seconds); nobody is known to."""

@@ -158,6 +158,28 @@ class WhoFlies:
             c = self._cameras.get(device)
             return bool(c and c.flown and time.monotonic() - c.told_at >= FLOWN_S[0])
 
+    def ask_again(self, device) -> bool:
+        """A person wants in: an old «flown» is asked again now, though it still holds for everybody else until the
+        answer. → a question is out (its end is told by whoever makes the login)."""
+        now = time.monotonic()
+        try:
+            host = self._way(device)
+        except Exception:  # noqa: BLE001 - no address now
+            host = ""
+        with self._lock:
+            c = self._cameras.get(device)
+            held = bool(c and now < c.until)
+            if held:
+                if not c.flown or now - c.told_at < FLOWN_S[0]:
+                    return False
+                if c.asking or not host:
+                    return c.asking
+                c.asking = True
+        if not held:
+            return self.word(device) is None
+        self._ask(device, host)
+        return True
+
     def asking(self, device) -> bool:
         """The question is out and its answer is waited for; asks nothing."""
         now = time.monotonic()

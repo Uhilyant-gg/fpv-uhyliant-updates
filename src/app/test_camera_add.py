@@ -831,3 +831,29 @@ def test_an_own_camera_taken_out_of_the_group_can_be_flashed_over_the_network(co
     add.start("c1")
     prepare.say("c1", "needs-flash")
     assert add.phase == "confirm" and add.text.startswith("Ця камера вже була у вашому акаунті.")
+
+
+@pytest.mark.parametrize("when", ("update", "confirm", "retry"))
+def test_a_camera_another_station_flies_is_not_updated(when):
+    """Fourth review of PR 1089, 2: also when nobody can say whether its drone is armed."""
+    add, devices, prepare, reflash, now = make_update(armed=False)
+    flown, asked = [when == "update"], []
+    prepare.flown_by_other = lambda d: d == "c1" and flown[0]
+    prepare.ask_who_flies = asked.append
+    add.update("c1")
+    if when != "update":
+        assert add.phase == "confirm"
+        if when == "retry":
+            add.confirm()
+            reflash.finish(state="failed", text="Немає зв’язку")
+            reflash.started.clear()
+            assert add.action == "retry"
+        flown[0] = True
+        add.confirm() if when == "confirm" else add.act()
+    assert reflash.started == [] and add.phase == "failed" and add.text == camera_add.FLOWN
+    assert add.action == "close" and "летять" in add.text and asked == ["c1"]
+    add.close()
+    flown[0] = False
+    add.update("c1")
+    add.confirm()
+    assert reflash.started == ["c1"], "after the landing as ever"

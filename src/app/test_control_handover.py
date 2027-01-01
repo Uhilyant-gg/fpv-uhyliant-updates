@@ -1112,6 +1112,7 @@ class World:
         self.cut = {}
         self.session_file = ""
         self.release = ""  # its /etc/os-release
+        self.cut_release = None  # ... its answer as it is, when it came in part
         self.ours = False  # our firmware with no agent running
         self.notes = {}  # station id -> its fresh note's «armed» (/tmp/uh_station.<id>)
 
@@ -1143,8 +1144,8 @@ class CamShell(Shell):
                 if world.agent.heard is not None:
                     text += f"heard={world.uptime(world.agent.heard)}\n"
             return (0, text + f"now={world.uptime(world.now)}\n")
-        if command == firmware_pin.RELEASE_COMMAND:
-            return (0, world.release)
+        if command == firmware_pin.RELEASE_WHOLE:
+            return world.cut_release or (0, f"{world.release}\n\n{firmware_pin.RELEASE_END}\n")
         if command == who_flies.COMMAND:
             agent, now = world.agent, world.uptime(world.now)
             ours = "w_ours=1\n" if agent is not None or world.ours else ""

@@ -621,6 +621,10 @@ def build(rt):
     connections.being_asked = camera_prepare.being_asked = camera_agent.being_asked
     camera_agent.through_open_session = inspector.through_open
     camera_agent.release_told = camera_prepare.release_told
+    camera_agent.flyer_told = camera_prepare.flyer_told
+    camera_prepare.flown_word = camera_agent.flown_word
+    camera_prepare.ask_who_flies = camera_agent.ask_who_flies
+    camera_reflash.flown_by_other = camera_agent.flown_by_other  # nobody flashes a drone in the air
     camera_guard.pilot_notes = camera_agent.pilot_notes
     starlink_dish.flown_elsewhere = camera_features.flown_elsewhere = camera_agent.flown_elsewhere
     starlink_dish.flyer_unknown = camera_features.flyer_unknown = camera_agent.flyer_unknown

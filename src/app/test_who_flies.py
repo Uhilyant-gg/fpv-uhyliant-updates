@@ -2,10 +2,12 @@
 2.1.54-rc15: a station outside the group was started, and its 9 logins in 5 s took the pilot's second video to 1-6 fps)."""
 
 import json
+import re
 import time
 
 import camera_agent as ca
 import camera_inspect
+import firmware_pin
 import pytest
 import who_flies
 from camera_setup import SetupError
@@ -59,7 +61,7 @@ class Bench:
         self.cameras[device] = Camera(World())
         return self.cameras[device]
 
-    def start(self, vault=None, active="", secret=b"b" * 32, done=()):
+    def start(self, vault=None, active="", secret=b"b" * 32, done=(), kept=None):
         """A station's start, by its real start(), with what the last one kept. Nothing of it is opened."""
         self.stations += 1
         folder = self.tmp / f"start{self.stations}"
@@ -79,6 +81,9 @@ class Bench:
         c._devices.activeId = active
         if vault is not None:
             c._vault = vault
+        if kept is not None:
+            c._settings_path.write_text(json.dumps(kept), encoding="utf-8")
+            c._load()
         c.start()
         c.done = set(done)
         self.run(c, 0)
@@ -406,18 +411,56 @@ def test_a_pilot_who_left_the_controls_off_and_closed_the_station_does_not_fly(b
     assert not c._heard_flown(), "as the camera's note: fly=0"
 
 
+def crashed(cam, a):
+    """Station A stops with no goodbye: its settings and its key store stay as they are. → its next start's vault"""
+    a._ensure_timer.stop()
+    kept, secrets = json.loads(a._settings_path.read_text(encoding="utf-8")), a._vault
+    return kept, secrets
+
+
 @pytest.mark.parametrize("armed", (True, None))
 def test_the_silent_pilot_is_this_very_station(bench, armed):
     """Closed by a crash in flight and started again: its own drone is not «flown by another»."""
     cam, a, _b = bench.flown("cam")
     agent = cam.world.agent
     agent.armed, agent.steered, cam.pilot_talks = armed, True, False
-    a.close()
+    kept, secrets = crashed(cam, a)
+    assert kept["steering"] is True and secrets.get(ca.VAULT_KEY)
     agent.slots[agent.pilot]["heard"] = bench.now - 25
-    c = bench.start(secret=b"a" * 32)
+    c = bench.start(secrets, kept=kept)
     assert not c.leave_alone("cam")
     other = bench.start(secret=b"n" * 32)
     assert other.leave_alone("cam")
+
+
+@pytest.mark.parametrize("armed", (True, None))
+@pytest.mark.parametrize("then", ("nothing", "flew another camera"))
+def test_a_station_that_gave_the_drone_away_and_was_restarted_leaves_its_silent_pilot_alone(bench, armed, then):
+    """Fourth review, 1: the camera's session still named the station that had started the agent."""
+    cam, a, b = bench.flown("cam")
+    agent, me = cam.world.agent, a._me()
+    a.offerTo(b._me())
+    b._ask_status()
+    b._read_answers()
+    b.acceptOffer()
+    b._read_answers()
+    a._ask_status()
+    a._read_answers()
+    assert a.controlRole == "reader" and agent.pilot == b._me()
+    cam.world.session_file = re.sub(r"(?m)^owner=.*$", "owner=" + me, cam.world.session_file)  # B could not write it
+    kept, secrets = crashed(cam, a)
+    assert not kept.get("steering")
+    if then != "nothing":
+        kept["steering"] = True
+        record = {"device": "other", "host": "other", "key": "33" * 16, "epoch": 1}
+        secrets.put(ca.VAULT_KEY, json.dumps(record).encode())
+    agent.armed, agent.steered, cam.pilot_talks = armed, True, False
+    agent.slots[agent.pilot]["heard"] = bench.now - 25
+    at = len(cam.logins)
+    c = bench.start(secrets, secret=b"a" * 32, kept=kept)
+    bench.run(c, 30)
+    assert c.leave_alone("cam") and c.done == set()
+    assert set(who for _when, who in cam.logins[at:]) == {"agent"} and len(cam.logins) - at <= 2
 
 
 def test_the_notes_come_back_soon_after_a_long_flight_of_another(bench):
@@ -454,7 +497,7 @@ def test_an_older_agent_is_not_asked_every_45_s(bench):
 def test_the_login_that_asks_who_flies_reads_the_version_too(bench, through):
     """Third review, 2."""
     cam, *_ = bench.flown("cam")
-    cam.world.release = "UHYLIANT_VERSION=2.1.1"
+    cam.world.release = "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION=2.1.1"
     c = bench.start(secret=b"n" * 32, done={("cam", j) for j in JOBS})
     c._who._cameras.clear()
     at, told = len(cam.logins), []
@@ -463,7 +506,7 @@ def test_the_login_that_asks_who_flies_reads_the_version_too(bench, through):
         c.through_open_session = lambda host, work: work(CamShell(cam.world))
     c.leave_alone("cam")
     QCoreApplication.processEvents()
-    assert told == [("cam", "UHYLIANT_VERSION=2.1.1", True)]
+    assert told == [("cam", cam.world.release, True)]
     assert len(cam.logins) - at == (1 if through == "login" else 0)
 
 
@@ -654,3 +697,89 @@ def test_one_question_for_all_who_want_to_know(monkeypatch):
     assert w.word("a") is None and w.word("a") is None and asked == ["a", "a"], "renewed once, still held meanwhile"
     w.heard("a", False, 700)
     assert w.word("a") is False and not w.flown("a") and w.word("b") is None
+
+
+@pytest.mark.parametrize(
+    "answer",
+    (
+        (0, "BUILD_OPTION=uhyliant\nUHYLIANT_VERSION=2.1.5"),  # of 2.1.54: the link broke in the middle of a number
+        (1, f"BUILD_OPTION=uhyliant\nUHYLIANT_VERSION=2.1.1\n\n{firmware_pin.RELEASE_END}\n"),
+        (0, ""),
+    ),
+)
+def test_a_version_that_came_in_part_is_not_believed(bench, answer):
+    """Fourth review, 3."""
+    cam, *_ = bench.flown("cam")
+    cam.world.cut_release = answer
+    c, told = bench.start(secret=b"n" * 32, done={("cam", j) for j in JOBS}), []
+    c._who._cameras.clear()
+    c.release_told = lambda device, text: told.append(text)
+    assert c.leave_alone("cam")
+    QCoreApplication.processEvents()
+    assert told == [] and c.flown_by_other("cam"), "who flies is believed all the same"
+
+
+def home_card(bench, cam, c):
+    """The home screen's card of an outdated camera, with the real answers of the agent side (startup_cameras)."""
+    import test_camera_prepare as t
+
+    cam.world.release = t.OLD_RELEASE
+    item = t.camera_item(id="cam", openipcIdentity={"prepared": {"v": t.VERSION, "id": "x"}})
+    prep, _devices = t.make(
+        t.Camera(release=t.OLD_RELEASE), items=[item], presence=lambda d: "online", flying=lambda d: False
+    )
+    for name in ("leave_alone", "flown_by_other", "being_asked", "flown_word", "ask_who_flies"):
+        setattr(prep, name, getattr(c, name))
+    c.release_told, c.flyer_told = prep.release_told, prep.flyer_told
+    c._who._cameras.clear()
+    prep.look()
+    return prep
+
+
+@pytest.mark.parametrize("armed", (True, None))
+@pytest.mark.parametrize("gone", (0, 60, 149, 151, 300))
+def test_a_person_outside_the_group_opens_the_outdated_camera_and_takes_the_drone(bench, armed, gone):
+    """Fourth review, 2: the pilot's station is gone, his drone is in the air, and nobody else could even look."""
+    cam, *_ = bench.flown("cam")
+    agent = cam.world.agent
+    agent.armed, agent.steered = armed, True
+    c = bench.start(secret=b"n" * 32, done={("cam", j) for j in JOBS})
+    prep = home_card(bench, cam, c)
+    prep.check()
+    QCoreApplication.processEvents()
+    assert prep.updateFor("cam") and not prep.blockFor("cam").get("state")
+    bench.run(c, 5)
+    cam.pilot_talks = gone == 0
+    for _ in range(gone):  # nobody asks the camera meanwhile
+        bench.now += 1
+        cam.tick(bench.now)
+        assert not prep.blockFor("cam").get("state"), "«▶» is never shut meanwhile"
+    at, flights = len(cam.logins), []
+    prep.flyNow.connect(flights.append)
+    waits = prep.askFirst("cam")
+    QCoreApplication.processEvents()
+    assert waits is (gone > 145) and flights == (["cam"] if waits else []) and len(cam.logins) - at == waits
+    c._devices.activeId = "cam"
+    c._ready_to_steer = lambda kind=None: ""
+    bench.run(c, 10)
+    assert c.controlRole == "reader" and c.canTakeOver is (gone > 0)
+    c.takeOver()
+    bench.run(c, 2)
+    assert (agent.pilot == c._me()) is (gone > 0) and c.enabled is (gone > 0)
+
+
+def test_the_press_hears_that_the_drone_has_landed(bench):
+    cam, *_ = bench.flown("cam")
+    agent = cam.world.agent
+    agent.armed, agent.steered = True, True
+    c = bench.start(secret=b"n" * 32, done={("cam", j) for j in JOBS})
+    prep, flights = home_card(bench, cam, c), []
+    prep.flyNow.connect(flights.append)
+    prep.check()
+    QCoreApplication.processEvents()
+    agent.armed, agent.steered, cam.pilot_talks = False, False, False
+    bench.now += 200
+    cam.tick(bench.now)
+    assert prep.askFirst("cam") is True
+    QCoreApplication.processEvents()
+    assert flights == [] and prep.blockFor("cam")["state"] == "update"
