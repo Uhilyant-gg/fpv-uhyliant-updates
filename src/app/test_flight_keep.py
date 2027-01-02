@@ -470,10 +470,14 @@ def test_a_clock_that_jumps_after_the_flight_does_not_make_it_old(tmp_path, monk
         os.utime(path, (time.time() + hours * 3600,) * 2)
     fk.tidy(tmp_path / "box", cap=1)
     assert mine.exists() and not other.exists()
-    later = time.monotonic() + fk.WRITTEN_S + 1
-    monkeypatch.setattr(fk.time, "monotonic", lambda: later)
-    fk.tidy(tmp_path / "box", cap=1)
-    assert not mine.exists(), "an hour later it is like any other"
+    now = time.monotonic
+    monkeypatch.setattr(fk.time, "monotonic", lambda: now() + fk.WRITTEN_S + 1)
+
+    def gone():
+        fk.tidy(tmp_path / "box", cap=1)  # Windows renames no folder whose writer has not let go of a file yet
+        return not mine.exists()
+
+    assert wait_for(gone), "an hour later it is like any other"
 
 
 def test_a_trimming_that_hangs_gathers_no_threads(tmp_path, monkeypatch):
