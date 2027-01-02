@@ -18,6 +18,7 @@ import app_paths
 import itertools
 import json
 import math
+import ntpath
 import os
 import re
 import threading
@@ -29,6 +30,7 @@ from pathlib import Path
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
+import dvr
 import flight_files
 import flight_journal
 import flight_keep
@@ -43,6 +45,7 @@ from local_path import local_path
 
 FOLDER_KEY = "blackbox/folder"
 MOVED_VIDEOS = "dvr/moved"  # dvr_runtime.MOVED_KEY: recordings that went to a spare folder
+SPARE = "black-box-spare"
 NOTICE_S = 10.0  # the flight screen says that long that the journal goes on in the spare folder
 JOURNAL_WAITS = "Журнал польоту не записується: диск заповнений або недоступний"
 JOURNAL_SPARE = "Журнал польоту пишеться в запасну папку: основна недоступна"
@@ -482,11 +485,17 @@ def _box_note(root: Path) -> str:
         return CLOSED_BOX
 
 
+def other_spares(spare_root) -> list[str]:
+    """Spare folders on the other disks inside this PC with room for a flight; never on the screen's thread."""
+    roots = [Path(folder) / SPARE for folder in dvr.other_disks([spare_root])]
+    return [str(root) for root in roots if (dvr.free_bytes(root) or 0) >= dvr.MIN_FREE_BYTES]
+
+
 class FlightLog:
     """One flight. Its files (flight_files) stay valid line by line even if the PC loses power; a disk that takes nothing
     never raises here: the picture, the controls' messages and the flight's numbers do not depend on it."""
 
-    def __init__(self, folder: Path, header: dict, clock=time.monotonic, spare: Path | None = None, new: bool = False):
+    def __init__(self, folder: Path, header: dict, clock=time.monotonic, spare=None, new: bool = False):
         self._clock = clock
         self._start = clock()
         self._last: dict = {}
@@ -757,7 +766,10 @@ class BlackBoxRuntime(QObject):
         self._default_folder = default_folder or system_default_folder()
         # Where the detailed record goes on when the logs' disk fills up or vanishes in flight (flight_recorder). A
         # caller that names the folder itself (a test) gets no folder it did not name.
-        self.spare_root = None if default_folder else app_paths.BASE / "black-box-spare"
+        self.spare_root = None if default_folder else app_paths.BASE / SPARE
+        # ... and the same on the PC's other disks: «Документи» are mostly on the one where that folder is (fault O23).
+        self._other_disks = None if default_folder else other_spares
+        self._other_roots: list[str] = []
         self._clock = clock
         self._now = now
         self._open_url = open_url
@@ -784,6 +796,7 @@ class BlackBoxRuntime(QObject):
         self._lists: dict = {}  # folder -> (turn, today) asked for while it is being read, None = nothing more
         self._lists_lock = threading.Lock()
         self._asks = FolderAsks(timer=QTimer(self)) if run_async else FolderAsks(lambda job: job())
+        self._look_disks()
         # Not in the list whatever was read. Being deleted: None; deleted: its turn, until a later reading is without it.
         self._deleted: dict[str, int | None] = {}
         self._ended: Path | None = None  # the flight that ended last
@@ -1218,6 +1231,23 @@ class BlackBoxRuntime(QObject):
             text = f"Перед польотом: {problem.get('label', '')} — {problem.get('text', '')}"
             self._log.event(text, "preflight", {"label": problem.get("label", ""), "text": problem.get("text", "")})
 
+    def _look_disks(self):
+        """The disks may hold whoever asks them, so they are asked before a flight needs them and not by the screen."""
+        if self._other_disks is not None:
+
+            def found(roots):
+                if isinstance(roots, list):  # else no answer: as known before
+                    self._other_roots = roots
+
+            self._asks.ask("other disks", partial(self._other_disks, self.spare_root), found, late=found, name="disks")
+
+    def _spares(self, name) -> list[Path]:
+        """Where the flight ``name`` goes on when its own folder fails: a folder on another disk first."""
+        roots = [Path(root) for root in (self.spare_root, *self._other_roots) if root]
+        here = ntpath.splitdrive(self.folder)[0].lower()
+        roots.sort(key=lambda root: ntpath.splitdrive(str(root))[0].lower() == here)
+        return [root / name for root in roots]
+
     def _begin(self):
         header = dict(self._header() or {})
         started = self._now()
@@ -1227,11 +1257,11 @@ class BlackBoxRuntime(QObject):
         camera = safe_name(header.get("camera", ""))
         name = f"{name} {camera}" if camera else name
         self._chart_wanted = None  # a browser that opens by itself would cover the flight
-        spare = self.spare_root / name if self.spare_root else None
+        spare = self._spares(name)
         self._error, self._notice, self._notice_until = "", "", None
         self._log = FlightLog(Path(self.folder) / name, header, clock=self._clock, spare=spare, new=True)
         folder = self._running = self._log.files.home  # «name (2)» beside another station that began in the same second
-        spare = spare and spare.with_name(folder.name)
+        spare = [place.with_name(folder.name) for place in spare]
         flight_keep.begun(folder)
         self._deleted.pop(folder_key(folder), None)
         self.changed.emit()
@@ -1257,8 +1287,9 @@ class BlackBoxRuntime(QObject):
                     self._fast_n, self._fast_at, self._slow = 0, None, {}
                     self._fast.start()
             if self._link_tape is not None:
-                self._link_tape.start(self._log.folder)  # never raises: no memory for its threads = no recording
+                self._link_tape.start(folder)  # never raises: no memory for its threads = no recording
             self.record()
+        self._look_disks()  # for the next flight
 
     @Slot()
     def record(self):
@@ -1307,6 +1338,8 @@ class BlackBoxRuntime(QObject):
         try:
             summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"), until - time.monotonic())
         finally:
+            if log.files.cut:
+                flight_keep.elsewhere(log.files.home, lambda files=log.files: files.cut)
             flight_keep.closed(log.files.home)
         saved = summary["folder"]
         short = summary.get("durationS", 0) < SHORT_FLIGHT_S and not (

@@ -15,8 +15,8 @@ The cloud's answer may be lost after it signed the other PCs out. So it is noted
 and settled later without a question: this account still signs in with the old password or its old session = the cloud did
 nothing; with the new one = it did, and the station reads the groups itself and goes on as above.
 
-Kept in ``key-rotation.json`` beside the station's data (no secrets): when, the groups waited for, the cameras not
-reached yet, and for each account the sign-out not confirmed yet (``unsure``) and what is still to change (``again``: tried
+Kept in ``key-rotation.json`` beside the station's data (no secrets): when (``times``: for each account of this PC), the
+groups waited for, the cameras not reached yet, and for each account the sign-out not confirmed yet (``unsure``) and what is still to change (``again``: tried
 again by itself). No key changes before the file says so: a file that cannot be written would have them changed over and
 over. A camera taken out of the station (archived or deleted) leaves the list.
 """
@@ -148,10 +148,19 @@ class KeyRotation(QObject):
         self._put(
             "again",
             {"keys": left, "cameras": refused} if left or refused else None,
-            **({"at": int(self._clock()), "cameras": sorted(self._cameras())} if done else {}),
+            **(self._changed_now() if done else {}),
         )
         self._wait_on()
         return not left and not refused
+
+    def _changed_now(self) -> dict:
+        """Every camera of this account waits for the new keys. Another account of this PC has its own cameras: one that
+        still waits there goes on waiting."""
+        data, mine, now = self._load(), self._cameras(), int(self._clock())
+        others = {x for x in data.get("cameras") or [] if x not in mine}
+        times = dict(data.get("times") or {})
+        times[self._who() or ""] = now
+        return {"at": now, "times": times, "cameras": sorted(set(mine) | others)}
 
     # --- after the groups' servers ----------------------------------------------------------------------
     def follow(self, ask, flying, who, read=None) -> None:
@@ -354,7 +363,10 @@ class KeyRotation(QObject):
         data = self._load()
         cameras = self._cameras()
         left = [cameras[x] for x in data.get("cameras") or [] if x in cameras]
-        return {"at": int(data.get("at") or 0), "left": sorted(left), "waits": self._waits_text()}
+        times = data.get("times")
+        # (a file from before ``times`` does not say whose change it was)
+        at = (times or {}).get(self._who() or "") or (data.get("at") if left or times is None else 0)
+        return {"at": int(at or 0), "left": sorted(left), "waits": self._waits_text()}
 
     @Slot()
     def refresh(self):

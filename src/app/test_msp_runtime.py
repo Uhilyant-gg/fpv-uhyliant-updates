@@ -1,3 +1,4 @@
+import math
 import struct
 import unittest
 from msp_runtime import (
@@ -184,6 +185,140 @@ class MspRuntimeTests(unittest.TestCase):
         runtime._values['armed'] = None
         runtime.feed(response_v1(MSP_ALTITUDE, struct.pack('<i', 150)))
         self.assertEqual(runtime.telemetry.get('altitude'), 1.5)
+
+    def test_the_height_over_the_sea_is_not_shown_after_the_landing(self):
+        """Betaflight with GPS (position.c of 4.2–2025.12) answers MSP_ALTITUDE with the height over the sea whenever its
+        motors are off, also after a flight; the height asked just before the status that tells the landing too."""
+
+        def feed(runtime, *, sea, height, armed, status_first=True):
+            status = response_v1(MSP_STATUS, struct.pack('<HHHIB', 125, 0, 0x0B, int(armed), 0))
+            runtime.feed(response_v1(MSP_RAW_GPS, struct.pack('<BBiihHH', 2, 11, 500000000, 300000000, sea, 0, 0)))
+            shown = []
+            frames = [status, response_v1(MSP_ALTITUDE, struct.pack('<i', round(height * 100)))]
+            for frame in frames if status_first else reversed(frames):
+                runtime.feed(frame)
+                shown.append(runtime.telemetry.get('relativeAltitude'))
+            self.assertEqual(shown[-1], runtime.telemetry.get('altitude'))
+            return shown
+
+        for connected_in_the_air in (False, True):
+            for status_first in (True, False):
+                with self.subTest(connected_in_the_air=connected_in_the_air, status_first=status_first):
+                    runtime = MspRuntime()
+                    if not connected_in_the_air:
+                        feed(runtime, sea=181, height=181.0, armed=False)
+                        feed(runtime, sea=181, height=0.0, armed=True)
+                    else:  # climbing: the two heights are asked a second apart
+                        feed(runtime, sea=201, height=30.0, armed=True)
+                    self.assertEqual(feed(runtime, sea=211, height=30.0, armed=True)[-1], 30.0)
+                    self.assertEqual(feed(runtime, sea=182, height=1.0, armed=True)[-1], 1.0)
+                    self.assertEqual(
+                        set(feed(runtime, sea=182, height=181.6, armed=False, status_first=status_first)) - {1.0}, {0.0}
+                    )
+                    self.assertEqual(feed(runtime, sea=182, height=181.9, armed=False), [0.0, 0.0], 'and it stays so')
+                    self.assertEqual(feed(runtime, sea=184, height=2.5, armed=True)[-1], 2.5, 'the next flight')
+        # Disarmed in the air or on a roof: the real height over the place it took off from, not 0 and not the sea's.
+        runtime = MspRuntime()
+        feed(runtime, sea=181, height=181.0, armed=False)
+        feed(runtime, sea=181, height=0.0, armed=True)
+        feed(runtime, sea=211, height=30.0, armed=True)
+        self.assertEqual(feed(runtime, sea=209, height=209.0, armed=False)[-1], 28.0)
+        # In flight the controller's own height is never changed, whatever the GPS says (a start just over the sea).
+        runtime = MspRuntime()
+        feed(runtime, sea=8, height=8.0, armed=False)
+        feed(runtime, sea=8, height=0.0, armed=True)
+        for height in (110.0, 118.0, 126.0):
+            self.assertEqual(feed(runtime, sea=118, height=height, armed=True, status_first=False)[-1], height)
+
+    def test_a_start_the_link_did_not_see_is_not_taken_in_the_air(self):
+        """The link is lost on the ground, the drone takes off, and the first answer after that is the GPS's: its height in
+        the air became the start, and the OSD showed −100 m after the landing."""
+        for away in (4.0, 60.0):
+            for sensors, in_the_air, landed in ((0x0B, 100.0, 0.0), (0x09, 100.0, 0.0)):
+                with self.subTest(away=away, sensors=sensors):
+                    now = [100.0]
+                    runtime = MspRuntime(clock=lambda now=now: now[0])
+                    own = sensors & 0x02  # else a Betaflight without a height of its own: from the GPS
+
+                    def feed(sea, height, armed, runtime=runtime, own=own, sensors=sensors, now=now):
+                        now[0] += 0.5
+                        place = struct.pack('<BBiihHH', 2, 11, 500000000, 300000000, sea, 0, 0)
+                        runtime.feed(response_v1(MSP_RAW_GPS, place))
+                        runtime.feed(response_v1(MSP_STATUS, struct.pack('<HHHIB', 125, 0, sensors, int(armed), 0)))
+                        runtime.feed(response_v1(MSP_ALTITUDE, struct.pack('<i', round(height * 100) if own else 0)))
+                        runtime.feed(response_v1(MSP_RAW_GPS, place))
+                        return runtime.telemetry.get('relativeAltitude')
+
+                    for _ in range(3):
+                        self.assertEqual(feed(181, 181.0, False), 0)
+                    now[0] += away
+                    self.assertEqual(feed(281, 100.0, True), in_the_air)
+                    self.assertEqual(feed(201, 20.0, True), 20.0)
+                    self.assertEqual(feed(181, 181.0, False), landed)
+                    self.assertEqual(feed(181, 0.0, True), 0.0, 'the next flight')
+                    self.assertEqual(feed(191, 10.0, True), 10.0)
+
+    def _battery_on_the_schedule(self, volts_at, *, armed, seconds):
+        """A Betaflight asked as the station asks it: [(time, voltage shown, cell voltage shown)], the longest wait for
+        MSP_STATUS."""
+        now = [0.0]
+        runtime = MspRuntime(clock=lambda: now[0])
+        seen, status_at, longest = [], 0.0, 0.0
+        for _ in range(int(seconds * 4)):
+            now[0] += 0.25
+            command, volts = runtime.next_question(), volts_at(now[0])
+            payload = struct.pack('<hhh', 0, 0, 0)
+            if command == MSP_STATUS:
+                payload = struct.pack('<HHHIB', 125, 0, 0x01, int(armed), 0)
+                status_at, longest = now[0], max(longest, now[0] - status_at)
+            elif command == MSP_ANALOG:
+                payload = struct.pack('<BHHHH', 255, 100, 0, 200, round(volts * 100))
+            elif command == MSP_BATTERY_STATE:
+                payload = struct.pack('<BHBHHBH', 12, 0, 255, 100, 200, 0, round(volts * 100))
+            else:
+                command = MSP_ATTITUDE
+            runtime.feed(response_v1(command, payload))
+            t = runtime.telemetry
+            seen.append((now[0], t.get('batteryVoltage'), t.get('cellVoltage')))
+        return [s for s in seen if s[1] is not None], longest
+
+    def test_a_single_odd_battery_reading_is_not_shown(self):
+        """Owner's 12S drone, motors off: 57,44 V for 3 s beside a steady 48,8 V, sinking back by the controller's filter."""
+        for peak in (57.44, 44.84):
+            for phase in range(28):  # wherever in the round (3.5 s) it falls
+                start = 20 + phase / 8
+
+                def volts(t, start=start, peak=peak):
+                    return 48.8 + ((peak - 48.8) * math.exp((start - t) / 0.54) if t >= start else 0)
+
+                seen, longest = self._battery_on_the_schedule(volts, armed=False, seconds=32)
+                worst = max(seen, key=lambda s: abs(s[1] - 48.8))
+                self.assertLess(abs(worst[1] - 48.8), 0.8, (peak, phase, worst))
+                self.assertLess(max(abs(cell - 48.8 / 12) for *_, cell in seen if cell), 0.07, (peak, phase))
+                self.assertLessEqual(longest, 1.0, 'the arm state is asked as before')
+
+    def test_a_real_change_of_the_battery_voltage_is_shown(self):
+        """In flight a fall at its first reading; with the motors off it waits for one more question at most."""
+
+        def first_shown(armed, step, new):
+            seen, _ = self._battery_on_the_schedule(lambda t: new if t >= step else 48.0, armed=armed, seconds=32)
+            return next(t for t, volts, _ in seen if abs(volts - new) < 0.1) - step
+
+        for phase in range(14):
+            step = 20 + phase / 4
+            # Two voltage questions stand 0.5 s apart in the round of 3.5 s: the next one is at most 3 s away.
+            self.assertLessEqual(first_shown(True, step, 44.0), 3.25, phase)
+            for armed, new in ((False, 44.0), (False, 50.4), (True, 50.4), (True, 0.0)):
+                self.assertLessEqual(first_shown(armed, step, new), 4.0, (phase, armed, new))
+        runtime = MspRuntime()
+        for armed, first in ((True, 44.0), (False, 48.0)):
+            runtime.start_polling(same_controller=False)
+            runtime.feed(response_v1(MSP_STATUS, struct.pack('<HHHIB', 125, 0, 1, int(armed), 0)))
+            for volts in (48.0, 44.0):
+                runtime.feed(response_v1(MSP_ANALOG, struct.pack('<BHHHH', 255, 100, 0, 200, round(volts * 100))))
+            self.assertEqual(runtime.telemetry['batteryVoltage'], first)
+        runtime.feed(response_v1(MSP_ANALOG, struct.pack('<BHHHH', 255, 100, 0, 200, 4390)))
+        self.assertEqual(runtime.telemetry['batteryVoltage'], 43.9, 'said twice')
 
     def test_armed_never_goes_unknown_on_a_live_link_with_the_real_schedule(self):
         # Safety (owner 2026-12-11): «armed» drives the controls over IP and the ground-only rules. MSP_STATUS was asked
