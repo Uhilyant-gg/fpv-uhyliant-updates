@@ -13,7 +13,11 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 
-SCENE = r"""
+STACKS_AFTER_S, LIMIT_S = 90, 120  # a stuck child says where every thread stands before it is ended
+
+SCENE = (
+    f"import faulthandler; faulthandler.dump_traceback_later({STACKS_AFTER_S})"
+    + r"""
 import os, sys, time
 from pathlib import Path
 from PySide6.QtCore import Property, QObject, QPoint, QUrl, Signal, Slot, Qt
@@ -22,6 +26,20 @@ from PySide6.QtMultimedia import QVideoFrame
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickItem, QQuickWindow, QSGRendererInterface
 from PySide6.QtTest import QTest
+
+
+def leave(word):
+    # The process ends at once, as the station does (main.end_process). By os._exit it sometimes stayed for ever: Windows
+    # ends the other threads first, then Qt6Core's farewell stops the timer of the animations and waits (timeKillEvent) for
+    # the call of a thread that is gone. Seen in the stack of a hung run, 2027-01-02.
+    print(word, flush=True)
+    if sys.platform == "win32":
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.TerminateProcess(ctypes.c_void_p(kernel.GetCurrentProcess()), 0)
+    os._exit(0)
+
 
 app = QGuiApplication(sys.argv[:1])
 import low_latency_player  # noqa: F401 - Uhyliant.Video
@@ -48,6 +66,9 @@ Windows = model("Windows", {"windows": "QVariantList", "demo": bool, "mainDispla
     ("fitPicture", (int, float), None, nothing), ("setWindowZoom", (int, float, float, float), None, nothing),
     ("reportTransport", (int, str), None, nothing), ("reportFps", (int, int), None, nothing),
     ("markPlaying", (int,), None, nothing), ("playbackError", (int, str), None, nothing)])
+Tiles = model("Tiles", {"baseMap": str, "baseChoices": "QVariantList", "layers": "QVariantList", "layerChoices": "QVariantList",
+    "overlays": "QVariant", "dim": int, "showTrail": bool, "trailMinutes": int, "detailZoom": int, "credit": str, "offline": bool,
+    "downloading": bool, "text": str}, [("prefetchView", (float,) * 5, None, nothing)])
 
 WINDOWS = [
     dict(open=True, kind="stream", streamKind="thermal", number=2, name="2", x=0.70, y=0.05, w=0.25, h=0.25, locked=True, display={}),
@@ -64,10 +85,14 @@ if os.environ.get("UH_REC"):  # the real recorder instead
     dvr_own._picker = own_encoder.Picker(None)
     dvr = DvrRuntime(settings=QSettings(str(folder / "s.ini"), QSettings.IniFormat), default_folder=str(folder / "rec"))
     dvr.setOption("content", "screen"); dvr.setOption("sound", "0"); dvr.setVideoAvailable(True)
+# A map without pictures: only its own dark background. Without this look the map takes real ones from the internet, and
+# they came between two compared pictures (10 of 360 runs, 2027-01-02).
+tiles = Tiles(baseMap="none", baseChoices=[], layers=[], layerChoices=[], overlays=None, dim=0, showTrail=True, trailMinutes=0,
+    detailZoom=19, credit="© test", offline=False, downloading=False, text="")
 wins = Windows(windows=[dict(w) for w in WINDOWS], demo=False, mainDisplay={})
 engine = QQmlApplicationEngine()
 ctx = engine.rootContext()
-for key, value in {"dvrRuntime": dvr, "broadcastRuntime": air, "extraWindows": wins, "osdLogo": None}.items():
+for key, value in {"dvrRuntime": dvr, "broadcastRuntime": air, "extraWindows": wins, "mapTiles": tiles, "osdLogo": None}.items():
     ctx.setContextProperty(key, value)
 ctx.setContextProperty("station", {"videoSharpen": False, "osdSourceMode": "station", "osdFontColor": "white",
     "osdOutline": True, "alertThresholds": {}, "osdElements": {}, "osdEnabledElements": [], "osdPosition": "",
@@ -136,10 +161,12 @@ def find(name):
 
 pump(0.3)
 if window.rendererInterface().graphicsApi() == QSGRendererInterface.GraphicsApi.Software:
-    print("software", flush=True); os._exit(0)
+    leave("software")
 end = time.monotonic() + 30
 while (find("extraMap2") is None or find("extraMap2").property("item") is None) and time.monotonic() < end:
     pump(0.05)
+assert find("flightMapItems") is not None, "the map is there"
+assert not [i.objectName() for i in items(window.contentItem()) if i.objectName().startswith("flightMapLayer_")], "nothing from the internet"
 
 
 def show(name, colour, w=1280, h=720):
@@ -152,6 +179,8 @@ show("mainOut", "#ff0000"); show("extraVideoOutput0", "#00ff00"); show("extraVid
 
 def seen(image, x, y):
     c = image.pixelColor(int(x * image.width() / 1280), int(y * image.height() / 720))
+    if c.name() == "#0b1420":
+        return "map"  # its background exactly: a picture that is missing is black
     for name, want in {"main": (255, 0, 0), "cam2": (0, 255, 0), "stream": (0, 0, 255), "osd": (255, 255, 0), "black": (0, 0, 0), "mark": (255, 0, 255), "close": (0, 255, 255)}.items():
         if all(abs(a - b) < 40 for a, b in zip((c.red(), c.green(), c.blue()), want)):
             return name
@@ -202,8 +231,9 @@ def same_as_the_screen():
 
 
 def quit_ok():
-    print("ok", flush=True); os._exit(0)
+    leave("ok")
 """
+)
 
 
 def backdrop():
@@ -221,21 +251,39 @@ def run(case, scene=SCENE, **more):
         env.update(QT_ENABLE_HIGHDPI_SCALING="0")
     else:
         env.setdefault("QT_QPA_PLATFORM", "offscreen")
-    out = subprocess.run(
-        [sys.executable, "-c", scene + case],
-        cwd=HERE,
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=120,
-    )
+    try:
+        out = subprocess.run(
+            [sys.executable, "-c", scene + case],
+            cwd=HERE,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=LIMIT_S,
+        )
+    except subprocess.TimeoutExpired as stuck:
+        said = [t.decode("utf-8", "replace") if isinstance(t, bytes) else t or "" for t in (stuck.stdout, stuck.stderr)]
+        pytest.fail(f"the scene hung ({LIMIT_S} s); it said {said[0][-3000:]!r}, its threads:\n{said[1][-6000:]}")
     if "software" in out.stdout:
         pytest.skip("no graphics card here: the pictures cannot be made")
     if "UH_REC" in more:
         assert "killed" in out.stdout, out.stdout[-3000:] + out.stderr[-3000:]
         return
+    assert "farewell" not in out.stdout, "the scene must end at once (see leave)"
     assert out.returncode == 0 and "ok" in out.stdout, out.stdout[-3000:] + out.stderr[-3000:]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows runs the libraries' farewell")
+def test_the_scene_ends_without_the_farewell_of_the_libraries():
+    """The farewell is where it hung (see leave), once in about a hundred runs: here Windows itself tells whether it ran."""
+    run("""
+import ctypes
+kernel = ctypes.windll.kernel32
+told = ctypes.WINFUNCTYPE(None, ctypes.c_void_p)(lambda _: os.write(1, b"farewell"))
+slot = kernel.FlsAlloc(told)
+assert slot != 0xFFFFFFFF and kernel.FlsSetValue(slot, ctypes.c_void_p(1))
+quit_ok()
+""")
 
 
 def test_without_a_swap_the_recording_is_the_screen():
@@ -273,7 +321,7 @@ dvr.set(recording=True); pump(0.3)
 swap(2)
 image = last(dvr)
 assert seen(image, *W2) == "main", "the main video in the map's window"
-assert seen(image, *BIG) == "#0b1420" or seen(image, *BIG) != "main", seen(image, *BIG)
+assert seen(image, *BIG) == "map", seen(image, *BIG)
 assert same_as_the_screen() == [], same_as_the_screen()[:20]
 quit_ok()
 """)
@@ -415,13 +463,13 @@ def test_a_map_hidden_from_the_viewers_stays_in_the_recording():
     """The switch «Показувати мапу глядачам» off (on by default, owner 2026-12-24)."""
     run("""
 dvr.set(recording=True); air.set(needsFrames=True); pump(0.3)
-assert seen(last(air), *W2) == "main" and seen(last(dvr), *W2) != "main", "a window: hidden from the viewers only"
+assert seen(last(air), *W2) == "main" and seen(last(dvr), *W2) == "map", "a window: hidden from the viewers only"
 assert look(air) == ["main", "cam2", "stream", "osd"], look(air)
 swap(2)
 assert look(air) == ["main", "cam2", "stream", "osd"], ("the map is big: camera 1 for the viewers", look(air))
-assert seen(last(air), *W2) == "main" and seen(last(dvr), *BIG) != "main"
+assert seen(last(air), *W2) == "main" and seen(last(dvr), *BIG) == "map"
 air.set(withMap=True); pump(0.2)
-assert seen(last(air), *BIG) != "main" and seen(last(air), *W2) == "main", "shown at once, also while on air"
+assert seen(last(air), *BIG) == "map" and seen(last(air), *W2) == "main", "shown at once, also while on air"
 quit_ok()
 """)
 
