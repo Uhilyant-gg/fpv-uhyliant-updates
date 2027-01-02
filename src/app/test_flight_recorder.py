@@ -231,6 +231,115 @@ def test_a_viewer_who_leaves_takes_no_logs_from_the_pilots_camera(tmp_path):
     assert not pull(tmp_path / "b", lambda: there.pop(0)) and len(tries) == 1, "somebody took the drone between tries"
 
 
+def test_the_logs_of_an_own_flight_without_telemetry_wait_until_nobody_flies(tmp_path):
+    """A viewer looked on as the pilot left: the drone is his within a second, and armed or not was never known."""
+    now, mine, tries = [0.0], [True], []
+    seat = camera_logs.Seat(lambda device: not mine[0], clock=lambda: now[0])
+    seat.note("c1", None)
+    mine[0] = False
+    assert seat.waits("c1") and not seat.waits("c2") and not seat.waits("") and seat.leave_alone("c1")
+
+    @contextmanager
+    def shell_for(host):
+        tries.append(now[0])
+        yield Shell(0, [])
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    def pull(name, free, folder=True):
+        now[0] = 0.0
+        tries.clear()
+        path = tmp_path / name
+        if folder:
+            path.mkdir()
+        elsewhere = lambda: seat.leave_alone("c1")  # noqa: E731
+        done = camera_logs.pull(path, lambda: "192.0.2.10", shell_for, sleep=sleep, elsewhere=elsewhere, free=free)
+        return done, path
+
+    done, path = pull("a", lambda: now[0] >= 300)
+    assert done and tries == [300.0], "not one login before"
+    assert (path / fr.CAMERA_LOGS / "logread.txt").exists()
+    done, path = pull("b", lambda: False)
+    assert not done and tries == [] and now[0] == camera_logs.LATER_S, "not for ever"
+    assert "не стало відомо" in (path / fr.CAMERA_LOGS / "README.txt").read_text(encoding="utf-8")
+
+    def deleted():
+        import shutil
+
+        shutil.rmtree(tmp_path / "c")
+        return False
+
+    done, path = pull("c", deleted)
+    assert not done and not path.exists(), "a deleted flight does not come back"
+
+
+def test_a_failed_try_and_a_moment_of_not_known_do_not_end_the_wait(tmp_path):
+    """Review of PR 1098: after one failed try «being asked» counted as another pilot, and the logs were given up."""
+    now, tries = [0.0], []
+
+    @contextmanager
+    def shell_for(host):
+        tries.append(now[0])
+        if len(tries) < 3:
+            raise OSError("no answer")
+        yield Shell(0, [])
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    free = lambda: now[0] >= 120 and now[0] not in (150.0, 180.0)  # noqa: E731 - asked again for two looks
+    done = camera_logs.pull(tmp_path, lambda: "192.0.2.10", shell_for, sleep=sleep, elsewhere=lambda: True, free=free)
+    assert done and tries == [120.0, 210.0, 240.0]
+    assert "logread.txt" in [p.name for p in (tmp_path / fr.CAMERA_LOGS).iterdir()]
+
+
+def test_waiting_for_the_logs_asks_only_what_is_known_already():
+    now, told = [1000.0], [None]
+    known = {"flown_by_other": False, "being_asked": False, "flown_unsure": False}
+
+    class Agent:
+        def __getattr__(self, name):
+            return lambda _device: known[name]  # leave_alone, which may log in, is not there
+
+    free = camera_logs.Free(Agent(), lambda _c, since: told[0] is not None and told[0] > since, lambda: now[0])
+    assert not free("c1"), "no word of anybody is not «nobody»"
+    told[0] = 1001.0
+    assert free("c1")
+    for word in known:
+        known[word] = True
+        now[0] += 10
+        assert not free("c1")
+        known[word] = False
+        assert not free("c1"), "the group's word is from before it"
+        told[0] = now[0] + 1
+        assert free("c1")
+
+
+def test_a_pilot_alone_without_telemetry_gets_his_logs_at_once(tmp_path):
+    """As ever: nobody else flew the camera, so nothing is waited for."""
+    seat = camera_logs.Seat(lambda device: False)
+    seat.note("c1", None)
+
+    def never(*_a):
+        raise AssertionError("waited")
+
+    @contextmanager
+    def shell_for(host):
+        yield Shell(0, [])
+
+    assert seat.waits("c1")
+    elsewhere = lambda: seat.leave_alone("c1")  # noqa: E731
+    assert camera_logs.pull(tmp_path, lambda: "192.0.2.10", shell_for, sleep=never, elsewhere=elsewhere, free=never)
+
+
+def test_only_an_own_flight_waits_for_its_logs():
+    for armed, theirs in ((None, True), (True, False), (False, False)):
+        seat = camera_logs.Seat(lambda device, t=theirs: t)
+        seat.note("c1", armed)
+        assert not seat.waits("c1")
+
+
 def test_black_box_records_ten_times_a_second_and_offers_the_chart(tmp_path):
     clock = Clock()
     shown, opened = [], []

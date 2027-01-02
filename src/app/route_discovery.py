@@ -710,6 +710,15 @@ def discover_targets(targets, cancel, progress=None, on_found=None):
     return sorted(found, key=lambda item: int(ipaddress.ip_address(item["host"])))
 
 
+def still_there(host, macs, cancel, read=None) -> bool:
+    """A camera that did not let the search in is at ``host`` all the same: its SSH port answers and the address is of its
+    own network card. One TCP connect, no login."""
+    if not macs or not _tcp_open(host, 22, cancel):
+        return False
+    table = camera_identity.unique_neighbours((read or camera_identity.neighbour_macs)())
+    return table.get(str(host), "") in macs
+
+
 def attach_macs(items, read=None):
     """Each found camera's network card address from this PC's neighbour table (camera_identity): read once, in
     the search's thread, after the camera answered; no login and nothing more sent to the camera."""

@@ -60,6 +60,7 @@ def own(out: Path) -> bool:
 
 
 OWN_FLIGHT_S = 60  # the flight's chart is drawn first
+LATER_S = 20 * 60  # the logs of an own flight wait this long until nobody flies the camera (who_flies.FLIGHT_S)
 
 
 def _hosts(host_for) -> list[str]:
@@ -80,20 +81,34 @@ def pull(
     wait_s: float = WAIT_S,
     sleep=time.sleep,
     elsewhere=lambda: False,
+    free=None,
 ) -> bool:
     """Reads the camera's logs into ``folder/camera-logs``; host_for() is asked each try (it may have moved) and may
     give one address or several (the live connection, the tunnel address, the record's, where it was seen last):
     each is tried in turn. elsewhere() True = another station flies the camera: its one core is the pilot's, no login
-    (bench, 2027-01-01: a viewer who left took the pilot's second video from 25 to 5 fps). Asked before every try."""
+    (bench, 2027-01-01: a viewer who left took the pilot's second video from 25 to 5 fps). Asked before every try. free() True = the camera and the group say that
+    nobody flies it: given for a flight of this station's own, whose logs are then read later instead of never. It is asked
+    before each later try too; «not known» only makes the try wait, LATER_S in all."""
     out = Path(folder) / flight_recorder.CAMERA_LOGS
     last_error = ""
     tried: list[str] = []
+    waits, rounds = False, int(LATER_S // max(wait_s, 1))
     for attempt in range(max(1, tries)):
         if attempt:
             sleep(wait_s)
-        if elsewhere():
-            leave(folder, "дроном керує інша станція, його логи читає вона.")
-            return False
+        if not free() if waits else elsewhere():
+            if free is None:
+                leave(folder, "дроном керує інша станція, його логи читає вона.")
+                return False
+            waits = True
+            if not Path(folder).is_dir():
+                return False  # the flight was deleted meanwhile
+            leave(folder, "дроном керує інша станція. Прочитаю, коли ніхто не летітиме.")
+            rounds = _wait_free(folder, free, rounds, wait_s, sleep)
+            if not rounds:
+                if Path(folder).is_dir():
+                    leave(folder, "так і не стало відомо, що дроном уже ніхто не керує.")
+                return False
         hosts = _hosts(host_for)
         if not hosts:
             last_error = last_error or "адреса камери невідома"
@@ -114,18 +129,56 @@ def pull(
     return False
 
 
+def _wait_free(folder, free, rounds, wait_s, sleep) -> int:
+    """How many rounds of waiting are left when nobody flies (at least 1), 0 = not any more."""
+    for left in range(rounds, 0, -1):
+        sleep(wait_s)
+        if not Path(folder).is_dir():
+            return 0  # the flight was deleted meanwhile
+        if free():
+            return left
+    return 0
+
+
+class Free:
+    """Nobody flies the camera, by what the station knows already: no login of its own on a camera another pilot may be
+    flying (review of PR 1098). The group (without one: the camera itself) says «nobody» after the last moment the camera
+    or the group named a pilot, and nothing known now says otherwise; not known is never «free»."""
+
+    def __init__(self, agent, nobody_flies_since, clock=time.monotonic):
+        self._agent, self._nobody_since, self._clock = agent, nobody_flies_since, clock
+        self._flown_at = {}
+
+    def __call__(self, device) -> bool:
+        now = self._clock()
+        since = self._flown_at.setdefault(device, now)
+        agent = self._agent
+        if agent.flown_by_other(device) or agent.being_asked(device) or agent.flown_unsure(device):
+            self._flown_at[device] = now
+            return False
+        return bool(self._nobody_since(device, since))
+
+
 class Seat:
     """Who flew when the flight screen was left. The pilot who leaves while another station looks on loses the drone to it
     within a second, and would never read the logs of its own flight: on the known ground it still reads them for
-    OWN_FLIGHT_S. In the air, and later (the other one may have taken off), the camera is the other station's."""
+    OWN_FLIGHT_S. In the air, and later (the other one may have taken off), the camera is the other station's. Armed or not
+    was never known (no telemetry): the logs wait until nobody flies (``waits``)."""
 
     def __init__(self, elsewhere, clock=time.monotonic):
         self._elsewhere, self._clock = elsewhere, clock
         self._last = ("", False, 0.0)  # (camera, this station flew it and it stood on the known ground, when)
+        self._unknown = ""  # the camera this station flew last without knowing whether it was armed
 
     def note(self, device, armed) -> None:
         """Many times a second in flight."""
-        self._last = (device, armed is False and not self._elsewhere(device), self._clock())
+        own = not self._elsewhere(device)
+        self._last = (device, armed is False and own, self._clock())
+        self._unknown = device if armed is None and own else ""
+
+    def waits(self, device) -> bool:
+        """Asked when the flight has ended, before the next one."""
+        return bool(device) and device == self._unknown
 
     def leave_alone(self, device) -> bool:
         last, own, at = self._last

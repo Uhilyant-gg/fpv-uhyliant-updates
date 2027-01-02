@@ -21,6 +21,7 @@ import re
 import threading
 import time
 
+import encoder_access
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 AE = "/api/v1/ae"
@@ -103,7 +104,7 @@ class CameraGain(QObject):
         except Exception:  # noqa: BLE001 - no address yet
             host = ""
         text_of = getattr(self._agent, "encoder_text", None)
-        if not host or text_of is None or not self._agent.runs_ours_at(host):
+        if text_of is None or not encoder_access.may_ask(self._agent, host):
             return
         self._busy = True
 

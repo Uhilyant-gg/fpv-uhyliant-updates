@@ -136,6 +136,8 @@ class CloudAccount(QObject):
         self.on_logout_others = None
         self.sign_out = None  # main: key_rotation, which finishes a sign-out whose answer was lost
         self.this_station = None  # main: () -> this PC's node in its group ('' none), read in the worker thread
+        self.before_delete = lambda: ""  # main: who flies in the account's groups ('' = nobody; blocking)
+        self.before_leave = lambda: ""  # main: ... and who flies now over this PC or from it; quick
         self.on_delete = None  # main: () -> the job that takes this PC out of the account's groups (group_runtime)
         self.on_invite = None  # main: a group invitation code typed at the first start → the join request (once)
         self._invite = ""
@@ -971,20 +973,33 @@ class CloudAccount(QObject):
         leave = self.on_delete() if self.on_delete is not None else None
 
         def job():
+            why = self.before_delete()
+            if why:
+                return why, ""
             client.delete_account(session, password)
+            kept = self.before_leave()  # a flight that began meanwhile keeps its network on this PC
+            if kept:
+                return "", kept
             if leave is not None:
                 try:
-                    leave()
+                    kept = leave() or ""  # a flight that began, or the hub did not let the stations go
                 except Exception:  # noqa: BLE001 - the account is gone already: this PC lets it go too
                     pass
+            return "", kept
 
-        def finish(_):
+        def finish(said):
+            why, kept = said
+            if why:
+                self._message = why
+                return
             for name in ("token-", "pending-"):
                 try:
                     self._vault.delete("cloud/" + name + person)
                 except Exception:  # noqa: BLE001 - nothing stored
                     pass
-            self._message = self._account.removePerson(person, password) or "✓ Акаунт видалено."
+            kept = kept or self._account.remove_now(person)
+            # The rest is «прибрати з цього ПК» in the same window, after the landing.
+            self._message = f"Акаунт у хмарі видалено, а з цього ПК ще ні. {kept}" if kept else "✓ Акаунт видалено."
 
         self._run(job, finish)
         return ""

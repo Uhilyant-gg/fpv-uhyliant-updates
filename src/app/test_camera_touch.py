@@ -388,7 +388,7 @@ def test_what_a_restart_waits_for():
     tree = ast.parse(SOURCE)
     fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "restart_allowed")
     text = ast.unparse(fn)
-    assert "group.others_fly()" in text, "nor under the flight of another PC of the group"
+    assert "group.why_others()" in text, "nor under the flight of another PC of the group"
     assert "armed" in text and "camera_reflash.busy" in text and "camera_flash.busy" in text
     assert "rt.restart_allowed = restart_allowed" in SOURCE
 
@@ -426,7 +426,7 @@ def test_the_server_pc_is_not_moved_to_another_server_under_a_flight(tmp_path):
 def test_it_is_wired():
     from test_main_startup_helpers import SOURCE as START
 
-    assert "account.othersFly = group.others_fly" in START
+    assert "account.othersFly = group.why_others" in START
     from test_main_startup_helpers import SOURCE
 
     assert SOURCE.count("touch=camera_touch") == 3, "preparation, flashing and the guard ask the same helper"
