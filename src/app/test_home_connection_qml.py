@@ -12,6 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QSettings, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlEngine
+import shiboken6
 
 root = Path(sys.argv[1])
 db = root / 'FPV-Uhyliant' / 'station.db'
@@ -149,6 +150,11 @@ def single_shot(delay, *call):  # with or without the object it belongs to
         app.processEvents()
         assert not one(window, 'cameraPrepareState').property('visible')
         assert fly.property('enabled')
+        # A flight opened and left, and the same news of the connections: the very same card stays, it is not built anew.
+        cameras = QQmlEngine.contextForObject(fly).contextProperty('devicesModel')
+        cameras.setActive('c1'); cameras.clearActive(); runtime.changed.emit()
+        app.processEvents()
+        assert shiboken6.isValid(fly) and one(window, 'cameraFly') == fly, (shiboken6.isValid(fly), 'the same cameras keep their cards')
         # Audit 2.1.48, A1: an added camera that refuses the station: the card offers a place for its password.
         prep._updates['c1'] = {'label': 'Uhiles'}; prep._driven.add('c1')  # it has to be prepared again…
         prep._states['c1'] = 'no-access'; prep.changed.emit()  # …and no password the station knows lets it in

@@ -132,8 +132,19 @@ def _but_when_looked(identity):
     return dict(identity, prepared=prepared)
 
 
+# Not news of the list: which camera flies is told by activeId and activeName, when one was seen last is asked for
+# (seenAt), and it is another number at every look.
+_TOLD_APART = ('active', 'lastObservedAt', 'lastSeenAddress')
+
+
 class Devices(QObject):
+    # For the station's own parts: something about the cameras was read again. The screen listens to the next three, sent
+    # only for what differs (_tell): «Почати політ» and «Вийти» change which camera flies, not the list, and every
+    # «changed» built all cards of the home screen anew (17-29 ms of the screen's thread).
     changed = Signal()
+    itemsChanged = Signal()
+    activeChanged = Signal()
+    listedStreamsChanged = Signal()
     streamsChanged = Signal()
     discoveryChanged = Signal()
     deviceAdded = Signal()
@@ -169,6 +180,9 @@ class Devices(QObject):
         # aside and the last good copy takes its place. `storage` says how the file was found (station_db).
         self._db = DB
         self.storage, self._db = station_db.open_checked(DB, self._open)
+        # What the screen was told last (_tell).
+        self._told_items, self._told_streams = self._items, self._streams
+        self._told_active = (self.activeId, self.activeName)
         if self.storage == 'ok':
             # The last good copy, made here at the start beside the read above (a few ms for this small file): in a
             # thread it could meet the first write of the session.
@@ -295,6 +309,27 @@ class Devices(QObject):
         ]
         self._items, self._active = items, active
 
+    def _tell(self):
+        """The cameras were read again. What is the same for the screen stays silent there."""
+        self.changed.emit()
+        if self._screen_items(self._items) != self._screen_items(self._told_items):
+            self._told_items = self._items
+            self.itemsChanged.emit()
+        active = (self.activeId, self.activeName)
+        if active != self._told_active:
+            self._told_active = active
+            self.activeChanged.emit()
+
+    def _tell_streams(self):
+        self.streamsChanged.emit()
+        if self._streams != self._told_streams:
+            self._told_streams = self._streams
+            self.listedStreamsChanged.emit()
+
+    @staticmethod
+    def _screen_items(items):
+        return [{k: v for k, v in x.items() if k not in _TOLD_APART} for x in items]
+
     def _in_flight(self, did) -> bool:
         """Its flight screen is open. Only the pilot ends that («Вийти», another camera, «Втрачено»): leaving ends the
         controls at once, armed or not (camera_agent._leave_control), so nothing else takes the record away or
@@ -302,17 +337,17 @@ class Devices(QObject):
         would do so is refused here and comes again after the flight, or is stored and seen then."""
         return bool(did) and did == self._active
 
-    @Property('QVariantList', notify=changed)
+    @Property('QVariantList', notify=itemsChanged)
     def items(self):
         return self._items
 
-    @Property('QVariantList', notify=changed)
+    @Property('QVariantList', notify=itemsChanged)
     def homeItems(self):
         # Only ready cameras (owner, 2026-12-07: «на головний екран камера попадає тільки після того як вона вже
         # повністю прошита та готова до роботи»): one being added stays in «Пристрої» / «Додавання камери».
         return [item for item in self._items if item.get('onboardingState') == 'ready' and not item.get('archived')]
 
-    @Property('QVariantList', notify=changed)
+    @Property('QVariantList', notify=itemsChanged)
     def archivedItems(self):
         # Newest first (owner, 2026-12-05: the archive holds many cameras); the archiving time, then the date.
         return sorted(
@@ -327,7 +362,7 @@ class Devices(QObject):
         standing screen, 2026-12-24). A method's answer is read once."""
         return self.archivedItems
 
-    @Property(int, notify=changed)
+    @Property(int, notify=itemsChanged)
     def pendingCount(self):
         return sum(item.get('onboardingState') != 'ready' and not item.get('archived') for item in self._items)
 
@@ -366,8 +401,8 @@ class Devices(QObject):
                 (json.dumps(identity, ensure_ascii=False), did),
             )
         self._load()
-        self.changed.emit()
-        self.streamsChanged.emit()
+        self._tell()
+        self._tell_streams()
         return True
 
     def mark_prepared(self, did, info):
@@ -392,8 +427,8 @@ class Devices(QObject):
                     (uuid.uuid4().hex, did, 'Відео', 'main', 554, '/stream=0', 'rtsp'),
                 )
         self._load()
-        self.changed.emit()
-        self.streamsChanged.emit()
+        self._tell()
+        self._tell_streams()
         return True
 
     def set_onboarding(self, did, state):
@@ -412,7 +447,7 @@ class Devices(QObject):
                 (json.dumps(identity, ensure_ascii=False), did),
             )
         self._load()
-        self.changed.emit()
+        self._tell()
         return True
 
     def unprepare(self, did):
@@ -425,7 +460,7 @@ class Devices(QObject):
             identity.pop('prepared')
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
         self._load()
-        self.changed.emit()
+        self._tell()
         return True
 
     def note_firmware(self, did, name):
@@ -441,7 +476,7 @@ class Devices(QObject):
             identity['firmwareNow'] = name
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
         self._load()
-        self.changed.emit()
+        self._tell()
         return True
 
     def note_seen_chip(self, did, chip):
@@ -454,7 +489,7 @@ class Devices(QObject):
             identity = dict(self._identity(d, did), seenChip=chip)
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
         self._load()
-        self.changed.emit()
+        self._tell()
 
     def note_camera_identity(self, did, mac='', macs=(), prepared=None, chip=''):
         """What the camera itself said (camera_prepare): its MAC addresses, its chip serial, and that its id is on
@@ -475,7 +510,7 @@ class Devices(QObject):
                 identity['prepared'] = dict(identity['prepared'], **prepared)
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
         self._load()
-        self.changed.emit()
+        self._tell()
         return True
 
     def take_host(self, did, host, other_id):
@@ -490,8 +525,8 @@ class Devices(QObject):
             if other_id in rows and other_id != did and rows[other_id] == host:
                 d.execute('UPDATE devices SET host=?,last_observed_at=0 WHERE id=?', (rows[did], other_id))
         self._load()
-        self.changed.emit()
-        self.streamsChanged.emit()
+        self._tell()
+        self._tell_streams()
         return True
 
     def adopt_id(self, did, new_id):
@@ -506,8 +541,8 @@ class Devices(QObject):
             d.execute('UPDATE devices SET id=? WHERE id=?', (new_id, did))
             d.execute('UPDATE streams SET device_id=? WHERE device_id=?', (new_id, did))
         self._load()
-        self.changed.emit()
-        self.streamsChanged.emit()
+        self._tell()
+        self._tell_streams()
         self.deviceUpdated.emit()
         return True
 
@@ -520,7 +555,7 @@ class Devices(QObject):
             identity['archive'] = dict(identity['archive'], **values)
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(identity, ensure_ascii=False), did))
         self._load()
-        self.changed.emit()
+        self._tell()
         return True
 
     @Slot(str, result=bool)
@@ -549,11 +584,11 @@ class Devices(QObject):
                     (json.dumps(identity, ensure_ascii=False), did),
                 )
         self._load()
-        self.changed.emit()
-        self.streamsChanged.emit()
+        self._tell()
+        self._tell_streams()
         return len(wanted)
 
-    @Property('QVariantList', notify=streamsChanged)
+    @Property('QVariantList', notify=listedStreamsChanged)
     def streams(self):
         return self._streams
 
@@ -561,15 +596,15 @@ class Devices(QObject):
     def activeStreams(self):
         return [x for x in self._streams if x['device_id'] == self._active and x['enabled']]
 
-    @Property(int, notify=changed)
+    @Property(int, notify=itemsChanged)
     def count(self):
         return len(self._items)
 
-    @Property(str, notify=changed)
+    @Property(str, notify=activeChanged)
     def activeId(self):
         return self._active if any(x['id'] == self._active for x in self._items) else ''
 
-    @Property(str, notify=changed)
+    @Property(str, notify=activeChanged)
     def activeName(self):
         return next((x['displayName'] for x in self._items if x['id'] == self._active), '')
 
@@ -618,7 +653,7 @@ class Devices(QObject):
                 ),
             )
         self._load()
-        self.changed.emit()
+        self._tell()
         self.deviceAdded.emit()
         return did
 
@@ -661,8 +696,8 @@ class Devices(QObject):
             self._seen.pop(did, None)
             self._seen_stored.pop(did, None)
         self._load()
-        self.changed.emit()
-        self.streamsChanged.emit()
+        self._tell()
+        self._tell_streams()
         self.deviceRemoved.emit()
         for did in ids:
             self.deviceForgotten.emit(did)
@@ -677,8 +712,8 @@ class Devices(QObject):
             d.execute('DELETE FROM streams WHERE device_id=?', (did,))
             d.execute('DELETE FROM devices WHERE id=?', (did,))
         self._load()
-        self.changed.emit()
-        self.streamsChanged.emit()
+        self._tell()
+        self._tell_streams()
         if existed:
             self.deviceRemoved.emit()
 
@@ -692,16 +727,16 @@ class Devices(QObject):
             d.execute('UPDATE devices SET active=0')
             d.execute('UPDATE devices SET active=1 WHERE id=?', (did,))
         self._load()
-        self.changed.emit()
-        self.streamsChanged.emit()
+        self._tell()
+        self._tell_streams()
 
     @Slot()
     def clearActive(self):
         with self._connect() as d:
             d.execute('UPDATE devices SET active=0')
         self._load()
-        self.changed.emit()
-        self.streamsChanged.emit()
+        self._tell()
+        self._tell_streams()
 
     def fillIdentity(self, did, values):
         """Hardware facts the station read from the camera itself (chip, sensor): only fills gaps."""
@@ -723,7 +758,7 @@ class Devices(QObject):
             stored.update(missing)
             d.execute('UPDATE devices SET identity_json=? WHERE id=?', (json.dumps(stored, ensure_ascii=False), did))
         self._load()
-        self.changed.emit()
+        self._tell()
         return True
 
     def _save_identity(self, did, identity):
@@ -825,8 +860,8 @@ class Devices(QObject):
                         (uuid.uuid4().hex, did, str(stream.get('name') or 'Відео'), 'main', port, path, protocol),
                     )
         self._load()
-        self.changed.emit()
-        self.streamsChanged.emit()
+        self._tell()
+        self._tell_streams()
         if row:
             self.deviceUpdated.emit()
         else:
@@ -938,8 +973,8 @@ class Devices(QObject):
                         ),
                     )
         self._load()
-        self.changed.emit()
-        self.streamsChanged.emit()
+        self._tell()
+        self._tell_streams()
         return True
 
     @Slot(str, result=bool)
@@ -954,7 +989,7 @@ class Devices(QObject):
             ).rowcount
         if changed:
             self._load()
-            self.changed.emit()
+            self._tell()
         return changed > 0
 
     def noteSeen(self, did, address='', now=None):
@@ -999,7 +1034,8 @@ class Devices(QObject):
             for x in self._items
         }
 
-    def seenAt(self, did) -> int:
+    @Slot(str, result=float)
+    def seenAt(self, did):
         """When the camera answered last (time.time(), this run or stored); 0 = never."""
         item = next((x for x in self._items if x.get('id') == did), {})
         return max(int(item.get('lastObservedAt') or 0), self._seen.get(did, (0, ''))[0])
@@ -1031,7 +1067,7 @@ class Devices(QObject):
                 ),
             )
         self._load()
-        self.streamsChanged.emit()
+        self._tell_streams()
         return sid
 
     @Slot(str)
@@ -1041,7 +1077,7 @@ class Devices(QObject):
         with self._connect() as d:
             d.execute('DELETE FROM streams WHERE id=?', (sid,))
         self._load()
-        self.streamsChanged.emit()
+        self._tell_streams()
 
     @Slot(result='QVariantMap')
     def exportSnapshot(self):
@@ -1176,8 +1212,8 @@ class Devices(QObject):
         except (sqlite3.Error, KeyError, TypeError, ValueError):
             return False
         self._load()
-        self.changed.emit()
-        self.streamsChanged.emit()
+        self._tell()
+        self._tell_streams()
         self.deviceListRestored.emit()
         return True
 

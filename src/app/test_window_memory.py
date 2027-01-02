@@ -182,4 +182,7 @@ def test_the_station_window_is_first_shown_where_it_was_left(tmp_path):
         text=True,
         timeout=120,
     )
-    assert result.returncode == 0 and "ok" in result.stdout, result.stdout[-3000:] + result.stderr[-3000:]
+    # Not by the script's last word: the station ends its process at once while something still works in the network
+    # (main.still_working). This file is written only after the checks.
+    told = result.stdout[-3000:] + result.stderr[-3000:]
+    assert result.returncode == 0 and (tmp_path / "home-connection-tested").is_file(), told

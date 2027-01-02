@@ -162,6 +162,7 @@ SEQ_JUMP = video_fec.JUMP  # packets: ≈6 s of 4 Mbit/s video at once is no los
 CLOCK_RATE_FROM_S = 0.5
 CLOCK_RATE_SPAN_S = 5.0
 CLOCK_RATE_SNAP = 0.1
+CLOCK_RATE_FINE_S = 2.0  # measured over this long, the rate is exact enough for the smoother's schedule
 
 
 # The hole of an outage is not loss (Starlink flights of 2026-12-29: a handover cuts the video for 0.5–9 s, then the link is
@@ -235,6 +236,7 @@ class RtpStats:
         self._restarted = False
         self._rebase = False
         self._scale = 1.0  # real 90 kHz ticks per camera tick (CLOCK_RATE_*)
+        self.clock_rate = 1.0  # the same, kept exact for the smoother
         self._rate_ref = None  # (arrival, timestamp) of the frame the rate is measured from
         self._rate_ts = None
 
@@ -256,6 +258,9 @@ class RtpStats:
             if abs(rate - self._scale) > CLOCK_RATE_SNAP * self._scale:
                 # Another clock (or the first measure): what was counted with the old one is no unevenness.
                 self._scale, self._jitter, self._transit = rate, 0.0, None
+                self.clock_rate = rate
+            elif span >= CLOCK_RATE_FINE_S:
+                self.clock_rate = rate
         if span >= CLOCK_RATE_SPAN_S or not 0 < ticks < CLOCK_HZ * 60:
             self._rate_ref = (arrival, ts)
 
@@ -734,9 +739,21 @@ class Smoother:
         self.max_ms = max_ms
         self.delay_ms = 0.0
         self._base = None  # (arrival, rtp timestamp, source id)
+        self._rate = 1.0  # real 90 kHz ticks per camera tick (RtpStats.clock_rate)
+        self._last = None  # (ideal, rtp timestamp) of the newest packet
+        self._least_late = None  # of the packets since the last set_rate
 
     def set_jitter(self, jitter_ms: float):
         self.delay_ms = max(0.0, min(self.max_ms, 2.0 * float(jitter_ms)))
+
+    def set_rate(self, rate: float):
+        """Every second. A camera whose clock runs slow (firmware before 99: half of real time at 30 frames of a 60-frame
+        sensor) was «late» at every frame: one was held, the next was not, and the picture came twice as uneven as the
+        link brought it. A measured rate is never quite exact: the schedule goes on from the newest packet and follows
+        the quickest one of the last second."""
+        if self._base is not None and self._last is not None and (rate != 1.0 or self._rate != 1.0):
+            self._base = (self._last[0] + (self._least_late or 0.0), self._last[1], self._base[2])
+        self._rate, self._least_late = rate, None
 
     def release_at(self, arrival: float, ts: int, ssrc: int) -> float:
         delay = self.delay_ms / 1000
@@ -744,7 +761,7 @@ class Smoother:
             self._base = (arrival, ts, ssrc)
         base_at, base_ts, _ = self._base
         offset = ((ts - base_ts + 0x80000000) & 0xFFFFFFFF) - 0x80000000
-        ideal = base_at + offset / CLOCK_HZ
+        ideal = base_at + offset * self._rate / CLOCK_HZ
         if arrival < ideal:
             # Earlier than the schedule: the first packet itself was late. The schedule follows the quickest
             # way through, else that first lateness stays as a hidden extra delay for the whole stream.
@@ -754,6 +771,9 @@ class Smoother:
             # The camera's clock and ours drifted apart, or a long gap: start again from here.
             self._base = (arrival, ts, ssrc)
             ideal = arrival
+        self._last = (ideal, ts)
+        late = arrival - ideal
+        self._least_late = late if self._least_late is None else min(self._least_late, late)
         return max(arrival, ideal + delay)
 
 
@@ -1344,6 +1364,7 @@ class RtpRelay:
             result["refreshS"] = round(frames * step / CLOCK_HZ, 2) if frames and step else None
             # The hold follows the unevenness measured over the last second.
             self._smoother.set_jitter(result["jitterMs"])
+            self._smoother.set_rate(self._stats.clock_rate)
             result["smoothingMs"] = round(self._smoother.delay_ms)
             return result
 

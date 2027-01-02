@@ -126,6 +126,39 @@ def test_a_deletion_cut_in_the_middle_is_ended_next_time(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == [fk.GOING + "my own"]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows does not rename a folder with an open file")
+def test_a_flight_the_list_reads_at_that_moment_goes_too(tmp_path):
+    import threading
+
+    for day in (1, 2):
+        flight(tmp_path, day, size=20_000)
+    held = next(p for p in fk.flights(tmp_path)[0].iterdir() if p.is_file()).open("rb")
+    threading.Timer(0.1, held.close).start()
+    fk.tidy(tmp_path, cap=30_000)
+    assert days(tmp_path) == [2]
+
+
+def test_a_flight_locked_while_its_file_was_open_stays(tmp_path, monkeypatch):
+    for day in (1, 2):
+        flight(tmp_path, day, size=20_000)
+    remove, tries = fk._remove, []
+
+    def held(folder):
+        tries.append(folder)
+        if len(tries) > 1:
+            return remove(folder)
+        next(p for p in folder.iterdir() if p.is_file()).chmod(stat.S_IREAD)  # the person keeps it
+        return False
+
+    monkeypatch.setattr(fk, "_remove", held)
+    fk.tidy(tmp_path, cap=30_000)
+    try:
+        assert 1 in days(tmp_path) and len([f for f in tries if f.name[8:10] == "01"]) == 1
+    finally:
+        for path in tmp_path.glob("*/*"):
+            path.chmod(stat.S_IWRITE | stat.S_IREAD)
+
+
 def test_the_station_trims_after_a_flight_off_the_screens_thread(tmp_path, monkeypatch):
     import threading
 
