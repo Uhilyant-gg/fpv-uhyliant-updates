@@ -10,6 +10,7 @@ text again. What only reads runs straight over SSH.
 
 from __future__ import annotations
 
+import ast
 import base64
 import ipaddress
 import json
@@ -26,12 +27,22 @@ from pathlib import Path
 from test_day import pc, probe
 
 TOOLS = Path(__file__).resolve().parents[1]
-KIT = (
-    TOOLS / "test_day" / "probe.py",
-    TOOLS / "trial_ctl.py",
-    TOOLS / "trial_station" / "trial_rules.py",
-    TOOLS.parent / "src" / "app" / "flight_recorder.py",
-)
+PLACES = (TOOLS / "test_day", TOOLS, TOOLS / "trial_station", TOOLS.parent / "src" / "app")
+
+
+def _with_its_modules(first) -> tuple[Path, ...]:
+    """``first`` and every file of the project it needs to start, whatever those modules import later on."""
+    found = [first]
+    for file in found:
+        for node in ast.parse(file.read_text(encoding="utf-8")).body:
+            names = [a.name for a in node.names] if isinstance(node, ast.Import) else []
+            names += [node.module or ""] if isinstance(node, ast.ImportFrom) else []
+            own = (next((p / f"{n}.py" for p in PLACES if (p / f"{n}.py").is_file()), None) for n in names)
+            found += [f for f in dict.fromkeys(own) if f and f not in found]
+    return tuple(found)
+
+
+KIT = _with_its_modules(TOOLS / "test_day" / "probe.py")
 SPARE_S = 150  # a job's own waits beside its measuring: the late look into Windows' log, closing, copying
 
 
