@@ -412,3 +412,29 @@ def test_a_thread_that_never_started_holds_nobody_back():
     done = threading.Event()
     thread_start.start(threading.Thread(target=done.set, daemon=True))
     assert done.wait(1)
+
+
+def test_the_controls_wait_for_no_other_thread(monkeypatch):
+    """Review of PR 1112: also the thread that sends the sticks waited up to 20 ms for the one started before it."""
+    import controller_discovery
+    import fc_link
+
+    monkeypatch.setattr(thread_start, "TURN_S", 5)  # a wait for another thread would be seen
+    thread_start.lets_go(threading.Thread(target=lambda: None))  # Windows refused it: it never begins
+    sent = threading.Event()
+    loop = camera_agent.ControlLoop(sent.set, lambda: None)
+    try:
+        loop.start()
+        assert sent.wait(2)
+    finally:
+        loop.stop()
+    for name in sorted(thread_start.CONTROLS):
+        begun = threading.Event()
+        thread_start.start(threading.Thread(target=begun.set, name=name, daemon=True))
+        assert begun.wait(2), name
+    # The list keeps up with the code: every thread these three modules start through here steers, but for the key frame.
+    started = set()
+    for module in (camera_agent, controller_discovery, fc_link):
+        text = Path(module.__file__).read_text(encoding="utf-8")
+        started |= set(re.findall(r'threading\.Thread\(target=[\w.]+,(?: args=\([^)]*\),)? name="([\w-]+)"', text))
+    assert started - {"key-frame-ssh", "agent-park", "agent-stop"} == thread_start.CONTROLS

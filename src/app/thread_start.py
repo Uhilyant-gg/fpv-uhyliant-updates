@@ -27,6 +27,8 @@ import job_faults
 RETRY_MS = 500
 LET_GO_S = 0.001
 TURN_S = 0.02  # a thread waits at most this long for the one started before it (that one may never have started)
+# Threads that steer: what sends the sticks, the camera agent's and the flight controller's sessions, the radio's reader.
+CONTROLS = frozenset({"control", "camera-agent", "fc-agent", "fc-link", "radio"})
 NO_THREAD = (RuntimeError, MemoryError)  # what Thread.start() raises when there is no memory for a new thread
 
 _pending: set = set()  # threads Windows refused, waiting for their next try
@@ -70,17 +72,20 @@ def _again_if_wanted(thread) -> None:
 
 def lets_go(thread: threading.Thread) -> threading.Thread:
     """Before its start: started by the screen's thread, it gives Python's lock back for LET_GO_S, then works.
-    They begin in the order they were started: Windows wakes two sleepers as it likes."""
+    They begin in the order they were started: Windows wakes two sleepers as it likes. CONTROLS are outside that order:
+    they wait for no other thread and none waits for them."""
     global _before
     if threading.current_thread() is threading.main_thread() and "run" not in vars(thread):
         run = thread.run
-        before, begun = _before, threading.Event()
-        _before = begun
+        before, begun = None, threading.Event()
+        if thread.name not in CONTROLS:
+            before, _before = _before, begun
 
         def soon():
             del thread.run  # its own again
             time.sleep(LET_GO_S)
-            before.wait(TURN_S)
+            if before is not None:
+                before.wait(TURN_S)
             begun.set()
             run()
 
