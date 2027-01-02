@@ -452,10 +452,14 @@ class MspRuntime(QObject):
             sensors = struct.unpack_from('<H', payload, 4)[0]
             self._baro = bool(sensors & 0x02)
             armed = bool(flags & 1)
-            if not armed or self._values.get('armed') is False:
+            was_off = self._values.get('armed') is False
+            # An old «off» says nothing: the link was lost meanwhile and the drone may be high in the air by now.
+            seen_off = was_off and self._clock() - self._updated.get('armed', -1e9) <= self.STALE_SECONDS
+            if not armed or seen_off:
                 self._sea_start = self._sea  # on the ground: where the flight starts
-            if armed and self._values.get('armed') is False:
-                self._flown_from, self._seen_start = self._sea_start, self._sea_start is not None
+            if armed and was_off:
+                self._seen_start = seen_off and self._sea_start is not None
+                self._flown_from = self._sea_start if seen_off else None
             self._ground.note_armed(armed)
             self.armed_changes.note(armed, self._clock())
             self._set({'armed': armed, 'gpsPresent': bool(sensors & 0x08), 'magPresent': bool(sensors & 0x04)})

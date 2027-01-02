@@ -230,6 +230,34 @@ class MspRuntimeTests(unittest.TestCase):
         for height in (110.0, 118.0, 126.0):
             self.assertEqual(feed(runtime, sea=118, height=height, armed=True, status_first=False)[-1], height)
 
+    def test_a_start_the_link_did_not_see_is_not_taken_in_the_air(self):
+        """The link is lost on the ground, the drone takes off, and the first answer after that is the GPS's: its height in
+        the air became the start, and the OSD showed −100 m after the landing."""
+        for away in (4.0, 60.0):
+            for sensors, in_the_air, landed in ((0x0B, 100.0, 0.0), (0x09, 100.0, 0.0)):
+                with self.subTest(away=away, sensors=sensors):
+                    now = [100.0]
+                    runtime = MspRuntime(clock=lambda now=now: now[0])
+                    own = sensors & 0x02  # else a Betaflight without a height of its own: from the GPS
+
+                    def feed(sea, height, armed, runtime=runtime, own=own, sensors=sensors, now=now):
+                        now[0] += 0.5
+                        place = struct.pack('<BBiihHH', 2, 11, 500000000, 300000000, sea, 0, 0)
+                        runtime.feed(response_v1(MSP_RAW_GPS, place))
+                        runtime.feed(response_v1(MSP_STATUS, struct.pack('<HHHIB', 125, 0, sensors, int(armed), 0)))
+                        runtime.feed(response_v1(MSP_ALTITUDE, struct.pack('<i', round(height * 100) if own else 0)))
+                        runtime.feed(response_v1(MSP_RAW_GPS, place))
+                        return runtime.telemetry.get('relativeAltitude')
+
+                    for _ in range(3):
+                        self.assertEqual(feed(181, 181.0, False), 0)
+                    now[0] += away
+                    self.assertEqual(feed(281, 100.0, True), in_the_air)
+                    self.assertEqual(feed(201, 20.0, True), 20.0)
+                    self.assertEqual(feed(181, 181.0, False), landed)
+                    self.assertEqual(feed(181, 0.0, True), 0.0, 'the next flight')
+                    self.assertEqual(feed(191, 10.0, True), 10.0)
+
     def _battery_on_the_schedule(self, volts_at, *, armed, seconds):
         """A Betaflight asked as the station asks it: [(time, voltage shown, cell voltage shown)], the longest wait for
         MSP_STATUS."""
