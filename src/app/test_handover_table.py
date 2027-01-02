@@ -32,7 +32,7 @@ def clock(monkeypatch):
     return now
 
 
-def answer(raw, provider, aux, kind, throttle=1000, stream="cam", state="failsafe", waited=10.0):
+def answer(raw, provider, aux, kind, throttle=1000, stream="cam", state="failsafe", waited=10.0, link=None):
     """The station's word to a pilot whose radio gives ``aux`` from channel 5 on; ``state``: the agent's, ``waited``: for the
     names of the drone's switches."""
     telemetry = {**{key: raw.get(key) for key in NORMALIZED_FIELDS}, "provider": provider}
@@ -47,6 +47,8 @@ def answer(raw, provider, aux, kind, throttle=1000, stream="cam", state="failsaf
         _channels_now=lambda: [1500, 1500, throttle, 1500, *aux],
     )
     station._this_drone = lambda: ca.CameraAgent._this_drone(station)
+    station._fc_link_now = lambda: link
+    station._fc_notices = lambda t: ca.CameraAgent._fc_notices(station, t)
     station._arm_unsettled = lambda t: ca.CameraAgent._arm_unsettled(station, t)
     return ca.CameraAgent._ready_to_steer(station, kind)
 
@@ -95,16 +97,18 @@ def frame(cmd, payload, sign=b">"):
     return b"$M" + sign + bytes([len(payload), cmd]) + payload + bytes([check_sum])
 
 
-def msp(ranges, armed, aux, clock, variant=b"BTFL"):
+def msp(ranges, armed, aux, clock, variant=b"BTFL", version=(), throttle=1000):
     reader = MspRuntime(clock=lambda: clock[0])
     reader.feed(frame(2, variant))
+    if version:
+        reader.feed(frame(3, bytes(version)))
     if ranges == REFUSED:
         reader.feed(frame(34, b"", b"!"))
     elif ranges != NO_ANSWER:
         reader.feed(frame(34, b"".join(bytes(r) for r in ranges).ljust(80, b"\0")))
     if armed is not None:
         reader.feed(frame(101, struct.pack("<HHHIB", 250, 0, 1, int(armed), 0) + b"\0" * 5))
-    reader.feed(frame(105, struct.pack("<8H", 1500, 1500, 1500, 1000, *aux)))
+    reader.feed(frame(105, struct.pack("<8H", 1500, 1500, 1500, throttle, *aux)))
     return {**reader.telemetry, "truth": ("MSP", ranges if isinstance(ranges, list) else None, {})}
 
 
@@ -1509,6 +1513,54 @@ def test_the_last_throttle_of_a_pilot_who_is_gone(clock, failsafe, release):
         # Somebody still gives it those values («Тримати»): a throttle that can be met is asked for, as on main.
         for state in ("hold", "active"):
             check(answer(read, "MAVLink", aux, TAKE, throttle=mine, state=state), word and "Газ на вашому пульті")
+
+
+OVERRIDE, OVERRIDE_ALWAYS, OVERRIDE_LINKED = (
+    (50, 3, 32, 48),
+    (50, 0, 0, 48),
+    (50, 0, 0, 0),
+)  # on channel 8; always; a link
+
+
+@pytest.mark.parametrize(
+    "variant, version, box, asked",
+    [
+        (b"BTFL", (4, 3, 2), OVERRIDE, True),
+        (b"BTFL", (4, 5, 1), OVERRIDE, True),
+        (b"BTFL", (25, 12, 5), OVERRIDE_ALWAYS, True),
+        (b"BTFL", (), OVERRIDE, True),  # the version is not read yet
+        (b"BTFL", (4, 5, 1), OVERRIDE_LINKED, True),  # on or not: nobody says
+        (b"EMUF", (0, 4, 3), OVERRIDE, True),  # a firmware nobody knows
+        (b"BTFL", (26, 6, 1), OVERRIDE, False),  # rxMspIsRcChannelFresh drops them after 300 ms
+        (b"BTFL", (4, 5, 1), ANGLE, False),  # no such mode: its failsafe acts
+        (b"INAV", (8, 0, 1), OVERRIDE, False),
+    ],
+)
+def test_the_last_throttle_a_betaflight_keeps_by_msp_override(clock, variant, version, box, asked):
+    """NEW 12: rxMspOverrideReadRawRc gives the last MSP value whatever its age: the drone flies on at 1600."""
+    aux = [UP, LOW, LOW, UP]
+    drone = msp([ARM, box, ANGLE], True, aux, clock, variant, version, throttle=1600)
+    for mine, word in ((1000, "менше"), (1520, ""), (1690, ""), (1800, "більше")):
+        why = answer(drone, "MSP", aux, TAKE, throttle=mine)
+        check(why, Q(GAS) if word and asked else "")
+        assert not (word and asked) or (why.startswith(FALL) and word in why), why
+        # As on main: «Прийняти», and «Забрати» while the camera still gives the drone the last frame.
+        check(answer(drone, "MSP", aux, ACCEPT, throttle=mine), word and "Газ на вашому пульті", ACCEPT)
+        check(answer(drone, "MSP", aux, TAKE, throttle=mine, state="hold"), word and "Газ на вашому пульті")
+
+
+def test_msp_override_says_nothing_where_the_channels_go_by_crsf(clock):
+    """The same drone, its sticks through its CRSF input: a receiver that fell silent, its failsafe acts."""
+    aux = [UP, LOW, LOW, UP]
+    drone = msp([ARM, OVERRIDE, ANGLE], True, aux, clock, version=(4, 5, 1), throttle=1600)
+    by_crsf = {
+        "port": "/dev/ttyS3",
+        "baud": 115200,
+        "protocol": "MSP",
+        "rc": {"port": "/dev/ttyS2", "baud": 420000, "protocol": "CRSF"},
+    }
+    check(answer(drone, "MSP", aux, TAKE, link=by_crsf), "")
+    check(answer(drone, "MSP", aux, TAKE, link={**by_crsf, "rc": None}), Q(GAS))
 
 
 def test_the_last_throttle_is_asked_about_after_the_switches(clock):

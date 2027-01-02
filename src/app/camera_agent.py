@@ -4978,6 +4978,10 @@ class CameraAgent(QObject):
         learned = getattr(self._actions, "throttleChannel", None)
         throttle = learned() if callable(learned) else None
         throttle = arm_block.THROTTLE if throttle is None else throttle
+        if kept:
+            keeps_gas = telemetry.get("rcReceived") == 0 and telemetry.get("fcFailsafe") != fc_failsafe.OK
+        else:  # a Betaflight before 2026.6.1 with MSP OVERRIDE: the last frame's throttle counts for ever (fc_failsafe)
+            keeps_gas = telemetry.get("provider") == "MSP" and self._fc_notices(telemetry) not in (None, fc_failsafe.OK)
         return arm_block.handover_why(
             channels,
             None if lost else telemetry.get("rcChannels"),
@@ -4995,7 +4999,7 @@ class CameraAgent(QObject):
             grounded=telemetry.get("armedSaid") is False and said is not None and clock - said <= GROUND_WORD_S,
             reading=partly and clock - self._unnamed_at < NAMES_WAIT_S,
             mode=telemetry.get("flightMode"),
-            last_gas=telemetry.get("rcReceived") == 0 and telemetry.get("fcFailsafe") != fc_failsafe.OK,
+            last_gas=keeps_gas,
             # «Тримати» longer than the pilot's silence: the drone still flies on the old pilot's throttle.
             held=self._status.get("state") in ("active", "hold"),
         )

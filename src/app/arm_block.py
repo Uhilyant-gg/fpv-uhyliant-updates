@@ -815,7 +815,8 @@ def handover_why(
     the throttle is not compared, unless the agent still gives the drone the old pilot's channels (``held``: «Тримати»
     may be longer than the silence): then it would jump. ``last_gas``: an ArduPilot with no receiver that may not be in its
     failsafe: with FS_THR_ENABLE 0 a copter and a rover fly on with the pilot's last throttle, which RC_CHANNELS goes on
-    showing (RC_Channels::read_input returns before it touches anything), so another one is a question.
+    showing (RC_Channels::read_input returns before it touches anything), so another one is a question. Or a Betaflight
+    before 2026.6.1 with MSP OVERRIDE (rx/msp_override.c gives the last MSP value whatever its age).
     On a drone KNOWN disarmed only the ARM switch counts, and it
     must be off: a flight mode does nothing while the motors are off, and with no pilot's radio the read-back is nobody's switch but the
     controller's own value (Betaflight / INAV: 1500 on every AUX, ArduPilot: 0), which a two-position switch never meets
