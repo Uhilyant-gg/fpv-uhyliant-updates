@@ -503,6 +503,9 @@ def test_a_pc_that_slept_does_not_use_up_the_wait(tmp_path, monkeypatch):
         def getLockInfo(self):
             return 512, "", ""
 
+        def fileName(self):
+            return str(tmp_path)  # cannot be deleted, as a file that a station holds
+
         def isLocked(self):
             return False
 
