@@ -989,6 +989,80 @@ def test_a_stretch_of_old_packets_is_no_loss(counter, outage, late, behind, betw
     assert not any(w["restarted"] for w in seconds[1:])
 
 
+def _with_copies(lost, behind, rate=1250, seconds=4):
+    """A live stream in which exact copies of packets `behind` numbers old came in place of the `lost` ones."""
+    relay, at, out = _ThroughRelay(), 1.0, []
+    for n in range(rate * seconds + 8000):
+        when = n / rate
+        while when >= at:
+            out.append({**relay.window(at), "fec": relay.relay.fec_window()})
+            at += 1.0
+        number = n - behind if n in lost else n
+        relay.feed(packet(number, number * 72), when)
+    return out
+
+
+@pytest.mark.parametrize("behind", [10, 300, 600, 2500, 4599, 7257])
+def test_an_old_copy_in_place_of_a_lost_packet_is_still_a_loss(behind):
+    """Owner's bench 2027-01-02: ten packets were lost and exact copies of ones 5.8 s old came in their places. The copies
+    were counted as arrived: 412 ms without a picture at 0 % of loss, also for «Авто» and the spares."""
+    lost = set(range(8200, 8205)) | set(range(8300, 8305))  # both in the second from 6 to 7
+    seconds = _with_copies(lost, behind)
+    assert seconds[6]["lossPct"] == round(100 * 10 / 1250, 1)
+    assert (seconds[6]["packets"], seconds[6]["fec"]["lost"]) == (1240, 10)
+    assert not seconds[6]["restarted"]
+    others = seconds[1:6] + seconds[7:]
+    assert max(w["lossPct"] for w in others) == 0.0 and not any(w["fec"]["lost"] for w in others)
+
+
+def test_copies_beside_a_whole_stream_change_nothing():
+    relay = _ThroughRelay()
+    for n in range(10000):
+        relay.feed(packet(n, n * 72), n / 1250)
+        if n > 7000 and n % 100 < 10:
+            relay.feed(packet(n - 6000, (n - 6000) * 72), n / 1250)
+        if n == 7499:
+            relay.window(6.0), relay.relay.fec_window()
+    window, fec = relay.window(8.0), relay.relay.fec_window()
+    assert (window["lossPct"], window["packets"], window["restarted"]) == (0.0, 2500, False)
+    assert (fec["lost"], fec["unrecovered"]) == (0, 0)
+
+
+def test_a_late_packet_that_fills_its_gap_is_no_loss():
+    relay = _ThroughRelay()
+    for n in range(1250):
+        if n != 600:
+            relay.feed(packet(n, n * 72), n / 1250)
+        if n == 603:  # within REORDER_S
+            relay.feed(packet(600, 600 * 72), n / 1250)
+    window = relay.window(1.0)
+    assert (window["lossPct"], window["packets"]) == (0.0, 1250)
+
+
+def test_a_stream_begun_again_byte_for_byte_is_followed():
+    """A source that plays the same packets again (a file, a simulator) is no copy of the network: nothing else comes."""
+    relay, rate = _ThroughRelay(), 300
+    for n in range(rate * 4):
+        relay.feed(packet(n, n * 300), n / rate)
+    relay.window(4.0)
+    for n in range(rate * 3):
+        relay.feed(packet(n, n * 300), 4.0 + n / rate)
+        if n % rate == rate - 1:
+            window = relay.window(5.0 + n // rate)
+    assert window["packets"] == rate and window["lossPct"] == 0.0
+
+
+def test_camera_2_and_the_sound_get_no_old_copies():
+    """Each stream by itself: the same number in another one is no copy."""
+    relay, heard = _ThroughRelay(), []
+    relay.relay.on_audio = lambda data, now: heard.append(parse_rtp(data)[0])
+    for n in (1, 2, 3, 2, 4):
+        relay.feed(packet(n, n * 960, payload=98, size=100), n / 50)
+        relay.feed(packet(n, n * 960), n / 50)
+    assert heard == [1, 2, 3, 4]
+    assert relay.window(1.0)["packets"] == 4
+
+
 def test_a_loss_right_after_the_silence_is_not_hidden():
     """Review of PR 1081: the first packet after it was not expected, so the first lost one was not missed."""
     stats = RtpStats()
