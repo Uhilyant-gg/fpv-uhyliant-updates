@@ -9,6 +9,7 @@ import pytest
 from rtp_relay import SEQ_JUMP, FrameGate, RtpRelay, RtpStats, parse_rtp
 
 import frame_flush
+import video_fec
 
 
 def as_sent(packets):
@@ -987,6 +988,139 @@ def test_a_stretch_of_old_packets_is_no_loss(counter, outage, late, behind, betw
     seconds.append(stats.window(at))
     assert max(w["lossPct"] for w in seconds[1:]) == 0.0
     assert not any(w["restarted"] for w in seconds[1:])
+
+
+def _with_copies(lost, behind, rate=1250, seconds=4):
+    """A live stream in which exact copies of packets `behind` numbers old came in place of the `lost` ones."""
+    relay, at, out = _ThroughRelay(), 1.0, []
+    for n in range(rate * seconds + 8000):
+        when = n / rate
+        while when >= at:
+            out.append({**relay.window(at), "fec": relay.relay.fec_window()})
+            at += 1.0
+        number = n - behind if n in lost else n
+        relay.feed(packet(number, number * 72), when)
+    return out
+
+
+@pytest.mark.parametrize("behind", [10, 300, 600, 2500, 4599, 7257])
+def test_an_old_copy_in_place_of_a_lost_packet_is_still_a_loss(behind):
+    """Owner's bench 2027-01-02: ten packets were lost and exact copies of ones 5.8 s old came in their places. The copies
+    were counted as arrived: 412 ms without a picture at 0 % of loss, also for «Авто» and the spares."""
+    lost = set(range(8200, 8205)) | set(range(8300, 8305))  # both in the second from 6 to 7
+    seconds = _with_copies(lost, behind)
+    assert seconds[6]["lossPct"] == round(100 * 10 / 1250, 1)
+    assert (seconds[6]["packets"], seconds[6]["fec"]["lost"]) == (1240, 10)
+    assert not seconds[6]["restarted"]
+    others = seconds[1:6] + seconds[7:]
+    assert max(w["lossPct"] for w in others) == 0.0 and not any(w["fec"]["lost"] for w in others)
+
+
+@pytest.mark.parametrize("copied", ["all", "ends"])
+@pytest.mark.parametrize("hole", [0.7, 1.5])
+def test_copies_in_a_longer_pause_are_no_stream_begun_again(hole, copied):
+    """Review of PR 1120: half a second of nothing but copies was taken for a file played again; a pause of Starlink is longer."""
+    first, last = 8200, 8200 + round(hole * 1250) - 1
+    lost, relay, bare = set(range(first, last + 1)), _ThroughRelay(), _ThroughRelay()
+    for n in range(11000):
+        if n == 8000:
+            relay.window(6.4), bare.window(6.4)
+        if n not in lost:
+            relay.feed(packet(n, n * 72), n / 1250), bare.feed(packet(n, n * 72), n / 1250)
+        elif copied == "all" or n in (first, last):
+            relay.feed(packet(n - 7257, (n - 7257) * 72), n / 1250)
+    window, without = relay.window(8.8), bare.window(8.8)
+    figures = ("packets", "lossPct", "cutPackets", "restarted", "kbps")
+    assert {k: window[k] for k in figures} == {k: without[k] for k in figures}, "the same as with no copies at all"
+    assert window["packets"] == 3000 - len(lost) and relay.relay.stream_restarts == bare.relay.stream_restarts == 0
+    fec, without = relay.relay.fec_window(), bare.relay.fec_window()
+    assert fec["copies"] == (len(lost) if copied == "all" else 2) and without["copies"] == 0
+    assert {**fec, "copies": 0} == without
+    assert relay.relay.fec_window()["copies"] == 0, "each second its own"
+
+
+def test_an_old_copy_of_a_spare_rebuilds_nothing():
+    """Review of PR 1120: the spare of a one-packet frame is that packet: its copy brought a packet 5.8 s old back."""
+    relay, spare_of = _ThroughRelay(), {}
+    for n in range(9000):
+        live = packet(n, n * 72)
+        relay.feed(live, n / 1250)
+        if n % 10 == 0:
+            spare_of[n] = video_fec.encode([live], 1)[0]
+            relay.feed(spare_of[n], n / 1250)
+        if n in (8005, 8015, 8025):
+            relay.feed(spare_of[n - 7005], n / 1250)
+    fec = relay.relay.fec_window()
+    assert (fec["lost"], fec["recovered"], fec["copies"]) == (0, 0, 3)
+    assert relay.relay.stream_restarts == 0 and relay.window(7.2)["lossPct"] == 0.0
+
+
+def test_a_camera_that_starts_anew_with_the_same_first_packets_loses_none_of_them():
+    relay = _ThroughRelay()
+    for n in range(300):
+        relay.feed(packet(n, n * 300), n / 300)
+    relay.window(1.0)
+    for n in range(300):
+        relay.feed(packet(n, n * 300 if n < 5 else 7 + n * 300), 30.0 + n / 300)
+    assert relay.relay.fec_window()["copies"] == 0
+
+
+def test_a_copy_by_another_way_does_not_move_the_video():
+    """Only a packet that is new says that the camera changed its way: a change forgives the loss around it."""
+    relay = _ThroughRelay()
+    live, spare = packet(7, 7), video_fec.encode([packet(7, 7)], 1)[0]
+    assert not relay.relay._copied(live) and not relay.relay._copied(spare)
+    relay.feed(live, 1.0), relay.feed(spare, 1.0)
+    relay.now = 6.8
+    assert relay.relay._copied(live) and relay.relay._copied(spare) and not relay.relay._copied(packet(8, 8))
+
+
+def test_copies_beside_a_whole_stream_change_nothing():
+    relay = _ThroughRelay()
+    for n in range(10000):
+        relay.feed(packet(n, n * 72), n / 1250)
+        if n > 7000 and n % 100 < 10:
+            relay.feed(packet(n - 6000, (n - 6000) * 72), n / 1250)
+        if n == 7499:
+            relay.window(6.0), relay.relay.fec_window()
+    window, fec = relay.window(8.0), relay.relay.fec_window()
+    assert (window["lossPct"], window["packets"], window["restarted"]) == (0.0, 2500, False)
+    assert (fec["lost"], fec["unrecovered"]) == (0, 0)
+
+
+def test_a_late_packet_that_fills_its_gap_is_no_loss():
+    relay = _ThroughRelay()
+    for n in range(1250):
+        if n != 600:
+            relay.feed(packet(n, n * 72), n / 1250)
+        if n == 603:  # within REORDER_S
+            relay.feed(packet(600, 600 * 72), n / 1250)
+    window = relay.window(1.0)
+    assert (window["lossPct"], window["packets"]) == (0.0, 1250)
+
+
+def test_a_stream_begun_again_byte_for_byte_is_followed():
+    """A source that plays the same packets again (a file, a simulator) is no copy of the network: nothing else comes."""
+    relay, rate = _ThroughRelay(), 300
+    for n in range(rate * 4):
+        relay.feed(packet(n, n * 300), n / rate)
+    relay.window(4.0)
+    for n in range(rate * 3):
+        relay.feed(packet(n, n * 300), 4.0 + n / rate)
+        if n % rate == rate - 1:
+            window = relay.window(5.0 + n // rate)
+    assert window["packets"] == rate and window["lossPct"] == 0.0
+
+
+def test_camera_2_and_the_sound_get_no_old_copies():
+    """Each stream by itself: the same number in another one is no copy."""
+    relay, heard = _ThroughRelay(), []
+    relay.relay.on_audio = lambda data, now: heard.append(parse_rtp(data)[0])
+    for n in (1, 2, 3, 2, 4):
+        relay.feed(packet(n, n * 960, payload=98, size=100), n / 50)
+        relay.feed(packet(n, n * 960), n / 50)
+    assert heard == [1, 2, 3, 4]
+    assert relay.window(1.0)["packets"] == 4
 
 
 def test_a_loss_right_after_the_silence_is_not_hidden():

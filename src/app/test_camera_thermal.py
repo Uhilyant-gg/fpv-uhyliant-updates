@@ -114,6 +114,10 @@ def test_the_second_stream_comes_on_the_next_port_from_the_camera_only():
         cam.sendto(rtp(1, 1, TRAIL, pt=97), ("127.0.0.1", port + 1))  # main video on the side port: never
         cam.sendto(packet, ("127.0.0.1", port + 1))
         assert _wait(lambda: seen == [packet]) and relay.side_refused == 2
+        newer = rtp(2, 1, TRAIL, marker=True)
+        for data in (packet, newer):  # the first one again, to the last byte: an old copy on the way (rtp_relay.Copies)
+            cam.sendto(data, ("127.0.0.1", port + 1))
+        assert _wait(lambda: seen[1:] == [newer])
         cam.close()
     finally:
         relay.stop()

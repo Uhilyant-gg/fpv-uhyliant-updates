@@ -47,6 +47,7 @@ socket of its own. The relay listens there too and hands those packets, from the
 
 from __future__ import annotations
 
+import array
 import collections
 import heapq
 import errno
@@ -208,6 +209,70 @@ class Outages:
                     self._began = None
             self._from, self._needed = arrival, OUTAGE_APART_S
         return self._began is not None and arrival - self._from < OUTAGE_EDGE_S
+
+
+# An exact copy of a packet that came less than this ago is the network's (seen: 5.8-6.1 s). An older one is the source's own:
+# a camera that started anew sends the same parameter sets under the same numbers.
+COPY_AGE_S = 15.0
+# Nothing but copies for this long, one number after another: no network repeats a stream so, the source itself plays the same
+# packets again (a file). Longer than a pause of Starlink in which copies come in the places of the lost ones.
+REPLAY_S = 2.0
+REPLAY_STEP = 64  # numbers and...
+REPLAY_GAP_S = 0.3  # ...seconds from one to the next at most
+
+
+class Copies:
+    """Knows a packet that has come already, to the last byte, whatever its age within one round of the numbers.
+
+    Owner's bench 2027-01-02: ten packets were lost and exact copies of ones 5.8 s old came in their places (the camera, the
+    router or the PC's Wi-Fi card, not known). Counted as arrived they hid the loss: 0 % on the screen, for «Авто» and for the
+    spares while the picture stood for 412 ms; and a number thousands back looks like a stream begun again to everybody
+    behind. So a copy goes no further than here. A packet that is only late never came before: it is not one."""
+
+    def __init__(self, numbered: bool = True):
+        self._numbered = (
+            numbered  # False: packets without a number of their own (the spares), known by their hash alone
+        )
+        self._marks = self._came = None
+        self._replay = None  # (since when, the last number, when it came) while nothing but copies comes
+        self.dropped = 0
+
+    def _slot(self, packet: bytes, mark: int) -> int:
+        return (packet[2] << 8) | packet[3] if self._numbered else mark & 0xFFFF
+
+    def knows(self, packet: bytes, now: float) -> bool:
+        """The same question without taking note of the packet."""
+        if self._marks is None or len(packet) < 12:
+            return False
+        mark = hash(packet)
+        slot = self._slot(packet, mark)
+        return self._marks[slot] == mark and now - self._came[slot] < COPY_AGE_S
+
+    def again(self, packet: bytes, now: float) -> bool:
+        if len(packet) < 12:
+            return False
+        if self._marks is None:
+            self._marks = array.array("q", bytes(8 * 0x10000))  # by number: the hash of the last packet under it...
+            self._came = array.array("d", bytes(8 * 0x10000))  # ...and when it came
+        mark = hash(packet)
+        slot = self._slot(packet, mark)
+        if self._marks[slot] == mark and now - self._came[slot] < COPY_AGE_S and not self._played_again(slot, now):
+            self.dropped += 1
+            return True
+        self._marks[slot], self._came[slot], self._replay = mark, now, None
+        return False
+
+    def _played_again(self, seq: int, now: float) -> bool:
+        if not self._numbered:
+            return False
+        since, last, at = self._replay or (now, seq, now)
+        if (seq - last) & 0xFFFF > REPLAY_STEP or now - at > REPLAY_GAP_S:
+            since = now
+        self._replay = (since, seq, now)
+        if now - since < REPLAY_S:
+            return False
+        self._marks = array.array("q", bytes(8 * 0x10000))  # all that follows is the stream
+        return True
 
 
 class RtpStats:
@@ -909,13 +974,15 @@ class RtpRelay:
         self.side_refused = 0  # packets on the next port not from the camera or not its stream
         self._clock = clock
         self._stats = RtpStats(codec)
+        self._copies, self._side_copies, self._audio_copies = Copies(), Copies(), Copies()  # numbers of its own each
+        self._spare_copies = Copies(numbered=False)
         # Pulled video had no smoothing before the station's own RTSP client: it keeps none (no added delay).
         self._smoother = Smoother() if smoothing else Smoother(max_ms=0.0)
         self._fec = video_fec.FecReceiver()
         self._gate = FrameGate(codec, clock=clock)
         self.errors = 0  # packets whose handling failed (skipped; the video goes on)
         self.resets = 0  # Windows «connection reset» answers on the video socket (ignored; the video goes on)
-        self._told = (0, 0)  # refused and failed packets already said by fec_window
+        self._told = (0, 0, 0)  # refused, failed and copied packets already said by fec_window
         self.sent_ts = None  # FFmpeg's RTP time of the last frame handed to the player whole (frame_flush)
         self._codec = codec if codec in CODEC_NAMES else "h265"
         self._tape_codec = codec if codec in CODEC_NAMES else ""  # for the recording: unknown stays unknown
@@ -1074,6 +1141,10 @@ class RtpRelay:
                     data = None  # refused packets never put off what is due
                 else:
                     self._tape(data, self._clock())
+                    if self._side_copies.again(data, self._clock()):
+                        if due is None or self._clock() < due:
+                            continue
+                        data = None  # nor do copies
             see, due = self.on_thermal, None
             if see is None:
                 continue
@@ -1120,7 +1191,7 @@ class RtpRelay:
                     data, sender = sock.recvfrom(65536)
                     if data[:5] != b"UHUDP" and not self.senders.accept(sender[0], data, self._clock()):
                         continue  # not the camera (audit B3): never played, never counted
-                    if sender[0] != last_sender:
+                    if sender[0] != last_sender and not self._copied(data):  # a copy by another way moves no video
                         if last_sender is not None:
                             with self._lock:
                                 self._stats.path_changed()
@@ -1157,6 +1228,10 @@ class RtpRelay:
             pacer.stop()
             out.close()
 
+    def _copied(self, data):
+        copies = self._spare_copies if data[:2] == video_fec.MAGIC else self._copies
+        return copies.knows(data, self._clock())
+
     def _tape(self, data, now):
         tape = self.tape
         if tape is not None:
@@ -1171,11 +1246,12 @@ class RtpRelay:
             if data is None:
                 ready = fec.poll(now)
             elif data[:2] == video_fec.MAGIC:
-                ready = fec.spare(data, now)
+                # An old one rebuilds an old packet, which looks like a stream begun again.
+                ready = fec.poll(now) if self._spare_copies.again(data, now) else fec.spare(data, now)
             elif is_audio(data):
                 # The microphone's sound in the video's own stream: never in the video's figures or gate.
                 hear = self.on_audio
-                if hear is not None:
+                if hear is not None and not self._audio_copies.again(data, now):
                     try:
                         hear(data, now)
                     except Exception:  # noqa: BLE001 - the sound never breaks the video
@@ -1189,6 +1265,8 @@ class RtpRelay:
                 if data[:5] == b"UHUDP":
                     udp_probes.note_probe(data)
                 return last_at  # the port is open to the internet: only RTP video goes on to the player
+            elif self._copies.again(data, now):
+                ready = fec.poll(now)  # never counted, never shown; what waits behind a gap still goes on in time
             else:
                 self._note_flow(now)
                 ready = fec.feed(data, now)
@@ -1342,14 +1420,17 @@ class RtpRelay:
 
     def fec_window(self) -> dict:
         """The spares' counters since the last call: what came, what was lost on the way, what was rebuilt.
-        «refused» (another sender) and «failed»: packets that did reach this socket and the relay itself dropped; «sender»: whose video it is."""
+        «refused» (another sender) and «failed»: packets that did reach this socket and the relay itself dropped; «copies»: old
+        packets that came once more, both streams (Copies); «sender»: whose video it is."""
         with self._lock:
-            now, before = (self.senders.refused, self.errors), self._told
+            copies = (self._copies, self._side_copies, self._audio_copies, self._spare_copies)
+            now, before = (self.senders.refused, self.errors, sum(c.dropped for c in copies)), self._told
             self._told = now
             return {
                 **self._fec.window(),
                 "refused": now[0] - before[0],
                 "failed": now[1] - before[1],
+                "copies": now[2] - before[2],
                 "sender": self.senders.ip,
             }
 
