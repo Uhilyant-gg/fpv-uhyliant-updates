@@ -54,6 +54,18 @@ def _disable(winmm):
                 pass
 
 
+# How long a thread that needs Python waits before the one that computes must let it in. Python's own 5 ms is waited by
+# every single value QML reads from Python, and by every control frame: 24 values took 225 ms beside one busy thread, 62 ms
+# with 1 ms (owner's PC, 2027-01-02). Never below 1 ms: Windows rounds that to no wait at all, and every waiting thread then
+# burns a whole processor core.
+SWITCH_S = 0.001
+
+
+def share_python():
+    """After enable(): without the 1-ms timer Windows makes a whole tick, 15.6 ms, of this wait as well."""
+    sys.setswitchinterval(SWITCH_S)
+
+
 def sleep_until(
     deadline: float, stop: threading.Event | None = None, clock=time.perf_counter, sleep=time.sleep
 ) -> bool:

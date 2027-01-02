@@ -46,6 +46,15 @@ def test_windows_timer_is_set_once_and_only_on_windows(monkeypatch):
     assert calls == [1, -1]
 
 
+def test_threads_share_python_every_millisecond():
+    before = sys.getswitchinterval()
+    try:
+        fine_timer.share_python()
+        assert sys.getswitchinterval() == pytest.approx(0.001)
+    finally:
+        sys.setswitchinterval(before)
+
+
 def test_control_frames_go_every_20_ms_and_their_copy_5_ms_later(monkeypatch):
     """The frames' own timing (D1): Event.wait rounded 5 ms up to 15.9 ms and 20 ms to 31 ms on Windows.
 

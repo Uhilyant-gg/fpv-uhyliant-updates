@@ -71,6 +71,55 @@ def open_direct(host, port, timeout=GROUND_TIMEOUT_S):
 
 class StarlinkRuntime(QObject):
     changed = Signal()
+    # One for every value QML reads, sent by _tell only when that value is another one. With a single signal for all, each
+    # answer of a dish made the whole screen read every value anew, and a read from QML waits for Python's lock up to
+    # fine_timer.SWITCH_S while another thread computes: 60-150 ms of a standing picture every 3 s (O7, 2027-01-02).
+    availableTold = Signal()
+    statusTold = Signal()
+    reasonTold = Signal()
+    elsewhereTold = Signal()
+    positionTold = Signal()
+    positionStateTold = Signal()
+    locationAccessTold = Signal()
+    locationHelpTold = Signal()
+    mountTold = Signal()
+    droneHeadingTold = Signal()
+    dishHeadingTold = Signal()
+    skyMapTold = Signal()
+    skyResetTold = Signal()
+    safetyTold = Signal()
+    qualityTold = Signal()
+    lastOutageCauseTold = Signal()
+    groundTold = Signal()
+    eventsTold = Signal()
+    detailsTold = Signal()
+    chartHistoryTold = Signal()
+    flightOutagesTold = Signal()
+    clientsTold = Signal()
+    TOLD = (
+        "available",
+        "status",
+        "reason",
+        "elsewhere",
+        "position",
+        "positionState",
+        "locationAccess",
+        "locationHelp",
+        "mount",
+        "droneHeading",
+        "dishHeading",
+        "skyMap",
+        "skyReset",
+        "safety",
+        "quality",
+        "lastOutageCause",
+        "ground",
+        "events",
+        "details",
+        "chartHistory",
+        "flightOutages",
+        "clients",
+    )
     _status = Signal(object)
     _cause = Signal(str)
     _located = Signal(object)
@@ -195,46 +244,65 @@ class StarlinkRuntime(QObject):
         from starlink_control import StarlinkControl
 
         self._control = StarlinkControl(self)
+        self._told_values: dict = {}
+        self._strayed: set = set()  # read as something else than was told (_read)
+        self.changed.connect(self._tell)
+
+    def _tell(self):
+        """Something changed: QML hears only of the values that are others now."""
+        for name in self.TOLD:
+            value = getattr(self, name)
+            if name in self._strayed or name not in self._told_values or self._told_values[name] != value:
+                self._told_values[name] = value
+                self._strayed.discard(name)
+                getattr(self, name + "Told").emit()
+
+    def _read(self, name, value):
+        """A value that hangs on more than the dish (ARM, the chosen drone) may be read between two tellings as something
+        else: then it is told next time even if it is the old one again, or that reader keeps the other."""
+        if name in self._told_values and self._told_values[name] != value:
+            self._strayed.add(name)
+        return value
 
     # --- properties ------------------------------------------------------------
     @Property(QObject, constant=True)
     def control(self):
         return self._control
 
-    @Property(bool, notify=changed)
+    @Property(bool, notify=availableTold)
     def available(self):
         return self._available
 
-    @Property("QVariantMap", notify=changed)
+    @Property("QVariantMap", notify=statusTold)
     def status(self):
         return plain(self._data)
 
-    @Property(str, notify=changed)
+    @Property(str, notify=reasonTold)
     def reason(self):
         """Why there is no dish data, in plain words."""
         return self._reason
 
-    @Property(bool, notify=changed)
+    @Property(bool, notify=elsewhereTold)
     def elsewhere(self):
         """Another station flies the drone and reads its dish: no data here is no fault of the dish."""
         return self._elsewhere
 
-    @Property("QVariantMap", notify=changed)
+    @Property("QVariantMap", notify=positionTold)
     def position(self):
         """The dish's (the drone's) position when Starlink gives it: {lat, lon, alt}; else empty."""
         return plain(self._position)
 
-    @Property("QVariantMap", notify=changed)
+    @Property("QVariantMap", notify=positionStateTold)
     def positionState(self):
         """{word, level, source} of «Позиція»; empty while the drone's dish does not answer."""
         return plain(sd.position_state(self._position, self._data) if self._available else {})
 
-    @Property(str, notify=changed)
+    @Property(str, notify=locationAccessTold)
     def locationAccess(self):
         """The station allowing the drone dish's location by itself: «» / «enabling» / «enabled» / «refused»."""
         return self._location_access
 
-    @Property(str, notify=changed)
+    @Property(str, notify=locationHelpTold)
     def locationHelp(self):
         """How to let the dish give its position, when it gives none and the station could not allow it; else «»."""
         if self._position or not self._available:
@@ -244,38 +312,39 @@ class StarlinkRuntime(QObject):
         )
         return LOCATION_HELP if local is False and self._location_access != "enabling" else ""
 
-    @Property("QVariantMap", notify=changed)
+    @Property("QVariantMap", notify=mountTold)
     def mount(self):
         """How the dish is turned to the drone's nose: {angle (-1 unknown), source manual|auto|"", autoAngle,
         samples, needed}."""
         saved = self._mount_store.get(self._device_id())
         angle, source = (saved['manual'], 'manual') if saved['manual'] is not None else (saved['auto'], 'auto')
-        return plain(
+        return self._read(
+            'mount',
             {
                 'angle': -1 if angle is None else angle,
                 'source': source if angle is not None else '',
                 'autoAngle': -1 if saved['auto'] is None else saved['auto'],
                 'samples': max(e.samples for e in self._estimators.values()),
                 'needed': sm.MIN_SAMPLES,
-            }
+            },
         )
 
-    @Property(float, notify=changed)
+    @Property(float, notify=droneHeadingTold)
     def droneHeading(self):
         """The drone's heading from the dish (its heading less the mount angle); -1 when not known."""
         if not self._available:
             return -1.0
         heading = sm.drone_heading_from_dish(self._data, self._mount_store.get(self._device_id()))
-        return -1.0 if heading is None else float(heading)
+        return self._read('droneHeading', -1.0 if heading is None else float(heading))
 
-    @Property(float, notify=changed)
+    @Property(float, notify=dishHeadingTold)
     def dishHeading(self):
         """The dish's own heading (the reading the drone's heading is taken from), degrees; -1 when not known.
         «Азимут» in the Starlink window: the compass shows this less the mount angle."""
         if not self._available:
             return -1.0
         source = sm.heading_source(self._data, self._mount_store.get(self._device_id()))
-        return -1.0 if source is None else float(sm.dish_headings(self._data)[source])
+        return self._read('dishHeading', -1.0 if source is None else float(sm.dish_headings(self._data)[source]))
 
     @Slot(int)
     def setMountAngle(self, angle):
@@ -293,17 +362,17 @@ class StarlinkRuntime(QObject):
             self._mount_store.set(device_id, 'manual', None)
             self.changed.emit()
 
-    @Property("QVariantMap", notify=changed)
+    @Property("QVariantMap", notify=skyMapTold)
     def skyMap(self):
         """The dish's sky map: {rows, cols, snr: [-1 not seen yet | 0…1 how clear]}; empty until it sends one."""
         return plain(self._sky_map)
 
-    @Property("QVariantMap", notify=changed)
+    @Property("QVariantMap", notify=skyResetTold)
     def skyReset(self):
         """After «Скинути мапу неба»: {state, text} (waiting for the dish to refill it / still the old map); else empty."""
         return plain(self._sky_reset)
 
-    @Property("QVariantMap", notify=changed)
+    @Property("QVariantMap", notify=safetyTold)
     def safety(self):
         """The dish's update ban (starlink_safety) plus ``message``: the message line's text, which says the arm ban on
         the ground and only tells in the air (nothing is changed then)."""
@@ -313,7 +382,7 @@ class StarlinkRuntime(QObject):
         out['message'] = safety_message(out, armed)
         out['deviceId'] = self._safety_device  # whose dish
         out['live'] = bool(self._active)  # False: the last state seen on the flight screen (the dish is not read now)
-        return out
+        return self._read('safety', out)
 
     def _armed(self):
         """The drone's arm state from fresh telemetry; None when not known."""
@@ -326,7 +395,7 @@ class StarlinkRuntime(QObject):
         armed = tel.get('armed')
         return armed if isinstance(armed, bool) else None
 
-    @Property("QVariantMap", notify=changed)
+    @Property("QVariantMap", notify=qualityTold)
     def quality(self):
         """The link quality: pct (last minute), series (5 min), traffic; empty until the dish answers."""
         if not self._quality:
@@ -447,11 +516,11 @@ class StarlinkRuntime(QObject):
             self._flight_bytes += mbps * 1e6 / 8 * (now - self._traffic_at)
         self._traffic_at = now
 
-    @Property(str, notify=changed)
+    @Property(str, notify=lastOutageCauseTold)
     def lastOutageCause(self):
         return self._last_cause
 
-    @Property("QVariantMap", notify=changed)
+    @Property("QVariantMap", notify=groundTold)
     def ground(self):
         """The dish next to the PC: {available, same (the drone's own dish), reason, status}."""
         return plain(
@@ -464,7 +533,7 @@ class StarlinkRuntime(QObject):
             }
         )
 
-    @Property("QVariantList", notify=changed)
+    @Property("QVariantList", notify=eventsTold)
     def events(self):
         """Both dishes' outages and troubles, newest first: [{time, text, seconds, side, kind}] (M2)."""
         same = self._same_dish()
@@ -489,7 +558,7 @@ class StarlinkRuntime(QObject):
         rows.sort(key=lambda r: r["at"], reverse=True)
         return plain(rows[:EVENTS_SHOWN])
 
-    @Property("QVariantMap", notify=changed)
+    @Property("QVariantMap", notify=detailsTold)
     def details(self):
         """The dish the Starlink window tells about (the drone's, else the PC's): model, firmware, boots, uptime,
         settings, power and self-test (M6–M9, p10)."""
@@ -508,20 +577,20 @@ class StarlinkRuntime(QObject):
             }
         )
 
-    @Property("QVariantMap", notify=changed)
+    @Property("QVariantMap", notify=chartHistoryTold)
     def chartHistory(self):
         """The last 15 minutes of the dish the window tells about, 5-s points: {quality, latency, down, power, lost}
         (empty until the dish gave its history)."""
         side = "drone" if self._available else ("ground" if self._ground_available else "")
         return plain(self._charts.get(side) or {}) if side else {}
 
-    @Property(int, notify=changed)
+    @Property(int, notify=flightOutagesTold)
     def flightOutages(self):
         """Outages the dishes reported during this flight (since the flight screen opened)."""
         since = None if self._flight_wall is None else self._flight_wall - FLIGHT_EVENT_SLACK_S
         return sum(1 for e in self.events if e.get("kind") == "outage" and (since is None or e["at"] >= since))
 
-    @Property("QVariantList", notify=changed)
+    @Property("QVariantList", notify=clientsTold)
     def clients(self):
         """Who is connected to the Starlink router next to the PC (M10)."""
         return plain(self._clients)

@@ -716,3 +716,42 @@ def test_a_dish_s_ban_does_not_stay_with_the_station_that_watches():
     Shell.fail = False
     rt.poll()
     assert rt.available and not rt.safety["blocked"], "it answers, and it is fine: no minute more"
+
+
+def test_an_answer_of_the_dish_tells_the_screen_only_what_is_new():
+    """O7: one signal for all made the screen read 24 values anew every 3 s, the picture stood 60-150 ms."""
+    import fine_timer
+
+    assert fine_timer.SWITCH_S >= 0.001, "less is no wait at all on Windows: waiting threads burn a core each"
+    rt = make()
+    rt.setActive(True)
+    told = []
+    for name in StarlinkRuntime.TOLD:
+        getattr(rt, name + "Told").connect(lambda name=name: told.append(name))
+    rt.changed.emit()
+    told.clear()
+    rt._apply(dict(rt._data))
+    assert told == [], "the same answer again"
+    rt._apply({**rt._data, "latencyMs": 77})
+    assert told == ["status"] and rt.status["latencyMs"] == 77
+
+
+def test_every_value_for_qml_has_its_own_signal():
+    meta = StarlinkRuntime.staticMetaObject
+    names = [meta.property(i) for i in range(meta.propertyOffset(), meta.propertyCount())]
+    told = {p.name(): p.notifySignal().name().data().decode() for p in names if p.hasNotifySignal()}
+    assert told == {name: name + "Told" for name in StarlinkRuntime.TOLD}
+
+
+def test_a_value_read_in_between_is_told_again():
+    """«armed» in the ban's message comes from the telemetry: on, read by one window, off again before the next answer."""
+    rt = make()
+    rt._telemetry = type("T", (), {"telemetry": {"connected": True, "armed": False}})()
+    rt.changed.emit()
+    told = []
+    rt.safetyTold.connect(lambda: told.append(rt.safety["armed"]))
+    rt._telemetry.telemetry = {"connected": True, "armed": True}
+    assert rt.safety["armed"] is True
+    rt._telemetry.telemetry = {"connected": True, "armed": False}
+    rt.changed.emit()
+    assert told == [False]

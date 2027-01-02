@@ -559,6 +559,7 @@ def main():
     import fine_timer
 
     fine_timer.enable()  # Windows' 1-ms timer: even control frames and video pacing (code audit 2.1.26, D1/D2)
+    fine_timer.share_python()  # the screen and the controls wait less for the other threads (O7)
     harness.mark('qt-imports-begin')
     from PySide6.QtCore import QEvent, QUrl
     from PySide6.QtQml import QQmlApplicationEngine
