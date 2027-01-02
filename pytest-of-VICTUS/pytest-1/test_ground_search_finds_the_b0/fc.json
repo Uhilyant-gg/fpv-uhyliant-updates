@@ -1,0 +1,1 @@
+{"far": {}, "cam": {"ports": ["/dev/ttyS1", "/dev/ttyS2", "/dev/ttyS3"], "found": {"port": "/dev/ttyS3", "baud": 115200, "protocol": "MSP", "detail": "Betaflight"}, "streams": []}}

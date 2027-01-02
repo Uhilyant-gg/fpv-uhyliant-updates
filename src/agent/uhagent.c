@@ -4604,6 +4604,8 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
  *   3. Every speed change is noted in the camera's log on the flash BEFORE it is made (PROBE_LOG, the station's
  *      format «<boot id> <time> begin|end <port> <speed>»): a watchdog reset in the middle leaves a «begin» from an
  *      earlier boot; that port/speed goes to the avoid list and is never tried again (the state says «hung=»).
+ *      The saved flight controller silent at the scan: its ports are left at its speeds
+ *      («waiting=» in the state), so it is read when it comes.
  *   4. /tmp/uhfc.state (status, port, baud, protocol, variant, everything found, how long), /etc/uhfc.conf (only when
  *      found and changed), /tmp/uh-uart-boot («<port> <speed>» of every port held: the station never opens these to
  *      read or set their speed).
@@ -5059,13 +5061,14 @@ static int sc_main(int argc, char **argv) {
     }
 
     /* 1. The saved flight controller, if it still answers at its speed. */
-    char saved[512], sport[64] = "", sproto[16] = "", rcport[64] = "";
+    char saved[512], sport[64] = "", sproto[16] = "", svariant[16] = "", rcport[64] = "";
     int sbaud = 0, quick = 0, rcbaud = 0, rcknown = 0;
     sc_read_file(sc_conf, saved, sizeof saved);
     for (char *line = strtok(saved, "\n"); line; line = strtok(NULL, "\n")) {
         if (!strncmp(line, "port=", 5)) snprintf(sport, sizeof sport, "%s", line + 5);
         else if (!strncmp(line, "baud=", 5)) sbaud = atoi(line + 5);
         else if (!strncmp(line, "protocol=", 9)) snprintf(sproto, sizeof sproto, "%s", line + 9);
+        else if (!strncmp(line, "variant=", 8)) snprintf(svariant, sizeof svariant, "%s", line + 8);
         else if (!strncmp(line, "rc=", 3)) {
             /* «rc=<port> <speed> CRSF»: the flight controller's receiver input; «rc=none»: there was none */
             rcknown = 1;
@@ -5122,10 +5125,21 @@ static int sc_main(int argc, char **argv) {
         }
     }
 
-    /* Ports without a flight controller go back to the speed they had. */
+    /* Ports without a flight controller go back to the speed they had. The saved flight controller's own ports wait at
+     * its speeds instead: it may only be silent yet (its power comes later, a slow start), and now, before the video
+     * starts, is the last moment a speed may be changed. The agent then reads it the moment it speaks. */
+    int late = -1, later = -1;  /* …its receiver input and itself, silent at the scan */
     for (int i = 0; i < sc_n; i++) {
         sc_port *p = &sc[i];
-        if (p->fd >= 0 && !p->proto[0] && p->orig > 0 && !sc_is_avoided(p->path, p->orig)) sc_change(p, p->orig);
+        if (p->fd < 0 || p->proto[0]) continue;
+        int is_rc = rcport[0] && !strcmp(p->path, rcport);
+        int wait = !strcmp(p->path, sport) ? sbaud : is_rc ? rcbaud : 0;
+        if (wait > 0 && !sc_is_avoided(p->path, wait) && sc_change(p, wait) == 0) {
+            if (p->stream) continue;  /* something speaks there, and not as it did: not waited for, never written to */
+            if (is_rc) late = i; else later = i;
+            continue;
+        }
+        if (p->orig > 0 && !sc_is_avoided(p->path, p->orig)) sc_change(p, p->orig);
     }
 
     /* 3. The result. */
@@ -5166,6 +5180,12 @@ static int sc_main(int argc, char **argv) {
         snprintf(rcline, sizeof rcline, "%s %d CRSF", sc[rc].path, sc[rc].speed);
         sc_add(state, sizeof state, &at, "rc=%s\n", rcline);
     }
+    if (best < 0 && later >= 0) {
+        /* Nobody answered, but the saved one may still come: the station goes on reading there. */
+        sc_add(state, sizeof state, &at, "waiting=%s %d %s %s\n", sc[later].path, sc[later].speed, sproto,
+               svariant[0] ? svariant : "-");
+        if (late >= 0) sc_add(state, sizeof state, &at, "waiting_rc=%s %d CRSF\n", sc[late].path, sc[late].speed);
+    }
     if (hung[0]) sc_add(state, sizeof state, &at, "hung=%s\n", hung);
     if (best >= 0) {
         /* The flash only when the flight controller changed (a quick boot writes nothing). A variant not heard this
@@ -5198,6 +5218,7 @@ static int sc_main(int argc, char **argv) {
     if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
     snprintf(text, sizeof text, "%d\n", (int)getpid());
     sc_write_file(sc_pid, text, 0);
+    if (rc < 0) rc = late;  /* the saved receiver input, silent at the scan */
     for (;;) {
         sc_wake(rc >= 0 ? &sc[rc] : NULL);
         poll(NULL, 0, sc_wake_ms);

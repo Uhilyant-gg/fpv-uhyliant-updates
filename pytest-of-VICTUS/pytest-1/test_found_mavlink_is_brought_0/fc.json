@@ -1,0 +1,1 @@
+{"cam": {"ports": ["/dev/ttyS2"], "found": {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MAVLink", "detail": "ArduPilot"}, "streams": []}}

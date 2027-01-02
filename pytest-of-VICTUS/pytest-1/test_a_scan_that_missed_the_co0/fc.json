@@ -1,0 +1,1 @@
+{"cam": {"ports": ["/dev/ttyS1", "/dev/ttyS2", "/dev/ttyS3"], "scan": {"status": "none", "at": 1.0, "found": []}, "found": {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP", "detail": "Betaflight"}, "streams": []}}
