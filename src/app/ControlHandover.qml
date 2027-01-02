@@ -16,6 +16,9 @@ Item {
     readonly property bool shown: role === "reader" || videoElsewhere
     readonly property bool radioReady: agent !== null && agent.radioReady === true
     property bool allowed: true
+    // «Забрати»: what stands in the way is a question the person answers by a second press, not a refusal.
+    readonly property bool mayTake: !agent || !agent.handoverHint || agent.handoverAsk === true
+    readonly property bool asked: agent !== null && agent.handoverAsked === true
     // On the line but not steering (audit 2026-12-31, M2) is said as such: «мовчить» only when nothing comes from it.
     readonly property string pilotState: agent ? (agent.pilotState || "") : ""
     visible: shown && allowed
@@ -78,7 +81,7 @@ Item {
         id: offerPopup
         objectName: "offerPopup"
         maxWidth: 480
-        maxHeight: 260
+        maxHeight: Math.max(260, contentItem.implicitHeight + topPadding + bottomPadding)  // the hint is read whole
         readonly property string from: root.agent ? root.agent.offerFrom : ""
         onFromChanged: if (from !== "") open(); else close()
         onClosed: if (from !== "" && root.agent) root.agent.declineOffer()
@@ -120,10 +123,11 @@ Item {
         id: takePopup
         objectName: "takeOverPopup"
         maxWidth: 480
-        maxHeight: 250
+        maxHeight: Math.max(250, contentItem.implicitHeight + topPadding + bottomPadding)
         // The pilot steers again (or the drone is ours already): nothing to take, the question goes by itself.
         readonly property bool possible: root.role === "reader" && root.agent !== null && root.agent.canTakeOver === true
         onPossibleChanged: if (!possible) close()
+        onClosed: if (root.agent) root.agent.forgetAsked()
         contentItem: ColumnLayout {
             spacing: 12
             PlainText {
@@ -145,7 +149,7 @@ Item {
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 Button { text: "Ні"; onClicked: takePopup.close() }
-                Button { objectName: "confirmTakeOver"; text: "Так"; highlighted: true; enabled: !root.agent || !root.agent.handoverHint; onClicked: { root.agent.takeOver(); takePopup.close() } }
+                Button { objectName: "confirmTakeOver"; text: root.asked ? "Так, усе одно" : "Так"; highlighted: true; enabled: root.mayTake; onClicked: { root.agent.takeOver(); if (!root.asked) takePopup.close() } }
             }
         }
     }

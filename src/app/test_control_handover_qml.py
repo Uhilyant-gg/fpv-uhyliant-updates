@@ -27,7 +27,7 @@ class Agent(QObject):
         super().__init__()
         self.v = {"controlRole": "reader", "pilotLabel": "станція «ПК А» (Іван)", "stations": [], "offer": {},
                   "offerFrom": "", "pilotState": "", "canTakeOver": False, "message": "", "roleNote": "",
-                  "handoverHint": "", "radioReady": True}
+                  "handoverHint": "", "handoverAsk": False, "handoverAsked": False, "radioReady": True}
         self.calls = []
 
     def set(self, **kw):
@@ -45,6 +45,8 @@ class Agent(QObject):
     roleNote = Property(str, lambda s: s.v["roleNote"], notify=changed)
     radioReady = Property(bool, lambda s: s.v["radioReady"], notify=changed)
     handoverHint = Property(str, lambda s: s.v["handoverHint"], notify=changed)
+    handoverAsk = Property(bool, lambda s: s.v["handoverAsk"], notify=changed)
+    handoverAsked = Property(bool, lambda s: s.v["handoverAsked"], notify=changed)
 
     @Slot(str)
     def offerTo(self, i): self.calls.append(("offerTo", i))
@@ -55,7 +57,13 @@ class Agent(QObject):
     @Slot()
     def declineOffer(self): self.calls.append(("declineOffer",))
     @Slot()
-    def takeOver(self): self.calls.append(("takeOver",))
+    def takeOver(self):
+        if self.v["handoverAsk"] and not self.v["handoverAsked"]:
+            self.set(handoverAsked=True)
+        else:
+            self.calls.append(("takeOver",))
+    @Slot()
+    def forgetAsked(self): self.calls.append(("forgetAsked",)); self.set(handoverAsked=False)
 
 
 agent = Agent()
@@ -128,7 +136,7 @@ popup = find("offerPopup")
 assert popup.property("opened")
 assert find("offerText").property("text") == "Станція «ПК А» (Іван) передає вам дрон — прийняти?"
 # audit 2.1.26 A1: this radio's ARM switch is off while the drone flies armed: said in red, «Прийняти» greyed.
-hint = "Тумблер ARM (канал 5) на вашому пульті вимкнено, а дрон заармлено: увімкніть ARM, інакше дрон вимкне мотори в повітрі."
+hint = "Поставте тумблери так, як їх тримає дрон: «ARM» (канал 5): у дрона вгорі (2012), у вас внизу (988)."
 agent.set(handoverHint=hint)
 pump(0.3)
 assert find("offerMatch").property("visible") and find("offerMatch").property("text") == hint
@@ -138,13 +146,20 @@ import arm_block
 
 radio, drone = [1500] * 4 + [988] * 12, [1500] * 16
 raised = [1500] * 4 + [2012] * 12
-# In the air: a part of the list only, and the ARM switch to be left on.
+# In the air: a part of the list only.
 flying = dict(flying=[1500] * 4 + [1000] * 11 + [2012], switches=None, armed=None, whole=False, kept=True)
 air = arm_block.handover_why(raised, **flying)
-assert "лишіть увімкненим" in air and "ще раз" in air
-unseen = arm_block.handover_why(raised, [1500] * 4 + [1000] * 12, None, None, whole=False)
-assert "після посадки" in unseen
-for longest in (air, unseen, arm_block.handover_why(radio, drone, None, False, whole=False)):
+assert "як їх тримає дрон" in air
+unseen = arm_block.handover_why(raised, [1500] * 4 + [1000] * 12, None, None, True, whole=False)
+assert "ще раз" in unseen
+# Channels the drone reads as 0: not named yet, and modes that are.
+nobody = [1500] * 4 + [2012] + [0] * 11
+zeros = arm_block.handover_why(raised, take=True, mode="RTL", **{**flying, "flying": nobody})
+modes = [{"channel": 4, "name": "ARM", "kind": "arm", "armUs": [[1200, 2201]]}]
+modes += [{"channel": ch, "name": "функція 153", "kind": "mode"} for ch in range(5, 16)]
+given = arm_block.handover_why(raised, nobody, modes, True, True, kept=True)
+assert "ще раз" in zeros and "ще раз" in given
+for longest in (air, unseen, zeros, given, arm_block.handover_why(radio, drone, None, False, whole=False)):
     agent.set(handoverHint=longest)
     pump(0.3)
     button, body = find("acceptOffer"), popup.property("contentItem")
@@ -177,8 +192,8 @@ assert "прив’язаний" in linked
 starter = [{"channel": 5, "name": "функція 179", "kind": "mode", "ground": True}]
 starter = arm_block.handover_why(radio, [1500] * 4 + [1900] * 12, starter, False, arm_named=True)
 assert "як у дрона" in starter
-for hint in (arm_block.handover_why(radio, drone, None, False, take=True, whole=False), linked, arm_block.ARM_NOT_SEEN, starter,
-             arm_block.handover_why(raised, take=True, **flying)):
+for hint in (arm_block.handover_why(radio, drone, None, False, take=True, whole=False), linked, unseen, zeros, starter,
+             arm_block.handover_why(raised, take=True, **flying), given):
     agent.set(handoverHint=hint)
     pump(0.3)
     button, body = find("confirmTakeOver"), find("takeOverPopup").property("contentItem")
@@ -188,7 +203,19 @@ for hint in (arm_block.handover_why(radio, drone, None, False, take=True, whole=
 agent.set(handoverHint="Тумблери стоять не так, як у дрона: «ANGLE» (канал 6): у дрона 1900, у вас 988. Перемикайте, доки цей напис не зникне.")
 pump(0.2)
 assert find("takeOverMatch").property("visible") and not find("confirmTakeOver").property("enabled")
-agent.set(handoverHint="")
+# A question: the first press asks again, in the same window, the second takes the drone.
+agent.set(handoverHint=unseen, handoverAsk=True)
+pump(0.2)
+button = find("confirmTakeOver")
+assert button.property("enabled") and button.property("text") == "Так"
+button.clicked.emit(); pump(0.3)
+assert find("takeOverPopup").property("opened") and ("takeOver",) not in agent.calls
+assert button.property("enabled") and button.property("text") == "Так, усе одно"
+find("takeOverPopup").close(); pump(0.4)  # «Ні», Esc: opened anew it asks anew
+assert agent.calls[-1] == ("forgetAsked",)
+find("takeOverButton").clicked.emit(); pump(0.4)
+assert button.property("text") == "Так"
+agent.set(handoverHint="", handoverAsk=False)
 pump(0.2)
 # П7 (audit 2.1.52): the pilot came back while the question was open: it goes by itself, nothing is taken.
 agent.set(pilotState="", canTakeOver=False); pump(0.4)
@@ -196,7 +223,7 @@ assert not find("takeOverPopup").property("opened") and ("takeOver",) not in age
 agent.set(pilotState="мовчить 12 с", canTakeOver=True); pump()
 find("takeOverButton").clicked.emit(); pump(0.4)
 find("confirmTakeOver").clicked.emit(); pump(0.4)
-assert agent.calls[-1] == ("takeOver",) and not find("takeOverPopup").property("opened")
+assert agent.calls[-2:] == [("takeOver",), ("forgetAsked",)] and not find("takeOverPopup").property("opened")
 
 # On the line but not steering (audit 2026-12-31, M2): said as such, never «мовчить».
 agent.set(pilotState="не керує 31 с", canTakeOver=True); pump()

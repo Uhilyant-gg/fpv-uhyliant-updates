@@ -12,10 +12,12 @@ import job_faults
 
 from app_paths import ACCOUNT_DATA as DATA  # noqa: E402
 import fc_failsafe  # noqa: E402
+from arm_block import RC_HELD_S, stands
 from armed_changes import ArmedChanges, SinceArmed  # noqa: E402
 from fc_switches import (  # noqa: E402
     ardupilot_rudder,
     ardupilot_switches,
+    ardupilot_arm_known,
     ardupilot_switches_known,
     is_switch_param,
 )
@@ -127,6 +129,7 @@ RESTART_FIRST_MS = 2000
 RESTART_MAX_MS = 30000
 
 
+RC_REBOOT_MS = 2000  # the controller's clock is behind ours by more: no late packet, it started anew
 RC_STALE_S = 8.0  # as msp_runtime gives its channels
 
 
@@ -154,6 +157,8 @@ class MavlinkWorker(QThread):
         self._seen = {}
         self._field_seen = {}
         self._since_armed = SinceArmed()  # where the channels stood since the motors were off
+        self._rc_held = []  # the last real value of every channel: a switch keeps its place when they end
+        self._rc_boot = 0  # the controller's own clock (ms) of the last RC_CHANNELS
         self._battery_says = {}  # BATTERY_FIGURES its message gives, and when last: SYS_STATUS's are not used then
         self._battery_id = None  # the lowest battery number heard: the others' figures are not mixed into it
         self._battery_heard = {}  # number -> (when last, seconds between its last two messages)
@@ -228,6 +233,7 @@ class MavlinkWorker(QThread):
         self._vehicle_since = 0.0
         self._switch_params = {}
         self._rc_at = None
+        self._rc_held, self._rc_boot = [], 0
         self._battery_id = None
         self._battery_says = {}
         self._battery_heard = {}
@@ -314,6 +320,7 @@ class MavlinkWorker(QThread):
         out["fcFailsafe"] = fc_failsafe.mavlink_failsafe(self._data.get("autopilotType"), self._switch_params)
         connected = self._last_heartbeat > 0 and now - self._last_heartbeat < HEARTBEAT_TIMEOUT
         out["armedAt"] = self._field_seen.get("armed")
+        out["armedSaid"] = self._data.get("armed") if out["armedAt"] is not None else None
         out["rcChannelsAt"] = self._rc_at
         fresh = [dict(b) for number, (at, b) in self._other_batteries.items() if not self._battery_silent(number, at)]
         for battery in fresh:
@@ -324,10 +331,11 @@ class MavlinkWorker(QThread):
         out["percentCounted"] = {"ARDUPILOTMEGA": True, "PX4": False}.get(self._data.get("autopilotType"))
         if self._rc_at is not None and now - self._rc_at > RC_STALE_S:
             out["rcChannels"] = None  # the link died: where the drone's switches were then says nothing now
+        out["rcHeld"] = list(self._rc_held) or None
         out["rcSinceArmed"] = self._since_armed.get(now)
         if self._data.get("autopilotType") == "ARDUPILOTMEGA":
             # Each channel says its own function: all read = every ARM switch is in the list, also when there is none.
-            out["fcArmNamed"] = out.get("fcSwitchesKnown") is True
+            out["fcArmNamed"] = ardupilot_arm_known(self._switch_params)
         out["connected"] = connected
         out["heartbeat"] = connected
         out["ages"] = ages
@@ -559,19 +567,29 @@ class MavlinkWorker(QThread):
         elif kind == "RC_CHANNELS":
             rssi = int(msg.rssi) if getattr(msg, "rssi", 255) != 255 else None
             other = rssi is None and self._data.get("rssiSource") == "RADIO_STATUS"  # the telemetry radio's one stays
-            self._rc_at = time.monotonic()
+            before, self._rc_at = self._rc_at, time.monotonic()
             # What the autopilot takes as its channels (an override included): the station checks control over IP.
-            channels = [
-                int(getattr(msg, f"chan{i}_raw", 0)) for i in range(1, min(int(getattr(msg, "chancount", 0)), 18) + 1)
-            ]
-            received = len(channels) if self._data.get("autopilotType") == "ARDUPILOTMEGA" else None
-            if received == 0:
+            count = min(int(getattr(msg, "chancount", 0)), 18)
+            channels = [int(getattr(msg, f"chan{i}_raw", 0)) for i in range(1, 19)]
+            received = count if self._data.get("autopilotType") == "ARDUPILOTMEGA" else None
+            if received is not None:
                 # ArduPilot counts only what its receiver gives (RC_Channels::get_valid_channel_count), and always sends the
-                # values of its 16 channels, the ones that came over IP too (get_radio_in). 0 = nothing comes there.
-                values = [int(getattr(msg, f"chan{i}_raw", 0)) for i in range(1, 17)]
-                values = [v if v < 65535 else 0 for v in values]
-                channels = values if any(values) else []
-            self._since_armed.note_channels(channels, self._rc_at)
+                # values of its 16 channels, the ones that came over IP too (get_radio_in). 0 = nothing comes there. All are
+                # kept: with a receiver of 8 a switch on channel 12 still counts at a handover (reviews of PR 1085).
+                channels = [v if v < 65535 else 0 for v in channels]
+                count = 16 if received or any(channels) else 0
+            if received == 0:
+                rssi = None  # no receiver's: RSSI_TYPE may read it from a channel, this station's own one
+                other = self._data.get("rssiSource") == "RADIO_STATUS"
+            channels = channels[:count]
+            boot = int(getattr(msg, "time_boot_ms", 0))
+            passed = self._rc_at - before if before is not None else 0.0
+            if passed > RC_HELD_S or boot + RC_REBOOT_MS < self._rc_boot + passed * 1000:
+                self._rc_held = []  # what was in between nobody saw, or it started anew, its switches too
+            self._rc_boot = boot
+            held = stands(channels, self._rc_held, max(len(channels), len(self._rc_held)))
+            self._rc_held = [int(v) for v in held]
+            self._since_armed.note_channels(self._rc_held if channels or received == 0 else [], self._rc_at)
             self._emit(
                 "radio",
                 **({} if other else {"rssi": rssi, "rssiSource": "RC_CHANNELS"}),
