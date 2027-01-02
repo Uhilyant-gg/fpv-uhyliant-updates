@@ -1001,6 +1001,19 @@ class GroupRuntime(QObject):
         told = time.monotonic() if self._account.mode == 'owner' else self._flights_at
         return self.flying_now(camera_id) if told > moment + FLIGHT_HOLD else ''
 
+    def nobody_flies_since(self, camera_id, moment) -> bool:
+        """The group has said, a whole lock on a flight after ``moment`` (monotonic), that nobody flies this camera. Not
+        known (no group, its server away, this PC's own server not open or just opened) is never «nobody»."""
+        if not self._in_group() or self.flyer_unknown():
+            return False
+        now = time.monotonic()
+        if self._account.mode == 'owner':
+            told = now if self._state.ready and now - self._listening_from > FLIGHT_HOLD else -1e9
+        else:
+            told = self._flights_at
+        fresh = now - told <= FLIGHT_HOLD + FLIGHTS_LATE_S
+        return fresh and told > moment + FLIGHT_HOLD and not self.flown_by(camera_id)
+
     def flyer_unknown(self) -> bool:
         """This station has just started and its group has not said yet who flies («not known» is not «nobody»): its
         home screen leaves the cameras alone meanwhile (camera_agent.leave_alone), at most WHO_FLIES_WAIT_S."""

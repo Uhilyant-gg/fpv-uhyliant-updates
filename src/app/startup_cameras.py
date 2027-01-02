@@ -620,6 +620,10 @@ def build(rt):
     # Another station flies the camera: this one logs in to it only for what it cannot watch without.
     camera_agent.group_flown = group.flying_now
     armed_drone.elsewhere.only_watches = camera_agent.video_elsewhere  # a drone only watched here is not ours
+    # A camera that has only just started names nobody: that is no word about a pilot.
+    armed_drone.elsewhere.flown_elsewhere = lambda c: (
+        camera_agent.flown_word(c) == 'fresh' and not camera_agent.flown_unsure(c)
+    )
     camera_agent.group_unsure = group.flyer_unknown
     connections.listed_elsewhere = camera_agent.listed_elsewhere
     connections.leave_alone = fc_link.leave_alone = camera_prepare.leave_alone = camera_agent.leave_alone

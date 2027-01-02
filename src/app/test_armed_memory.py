@@ -217,6 +217,98 @@ def test_a_pilot_who_handed_over_and_looks_on_is_a_viewer_and_one_who_took_over_
     assert station.drone.flies()
 
 
+def left_after_watching(tmp_path, monkeypatch, armed=True):
+    station = Group(tmp_path, monkeypatch)
+    station.watched(lambda camera: station.account.inFlight and camera == "c1")
+    station.listed("Орел")
+    station.open()
+    station.says(armed)
+    station.now[0] += 5
+    station.leave()
+    assert station.drone.elsewhere("c1") is (armed is not False)
+    return station
+
+
+def test_the_flight_he_watched_ends_when_the_drone_is_seen_disarmed(tmp_path, monkeypatch):
+    station = left_after_watching(tmp_path, monkeypatch)
+    station.listed("")
+    station.devices.activeId = "c1"  # heard from the home screen
+    station.says(False)
+    assert not station.drone.elsewhere("c1")
+    station.now[0] += 5
+    station.says(True)
+    assert station.drone.flies() and station.drone.device() == "c1", "armed again, and no other pilot is known"
+
+
+def test_a_landing_seen_while_watching_ends_it_too(tmp_path, monkeypatch):
+    station = Group(tmp_path, monkeypatch)
+    station.watched(lambda camera: station.account.inFlight)
+    station.open()
+    station.says(True)
+    station.says(False)
+    assert station.drone.elsewhere("c1"), "the pilot still has it: this station looks on"
+    station.leave()
+    assert not station.drone.elsewhere("c1")
+
+
+def test_the_flight_he_watched_ends_by_a_list_from_after_it_that_names_nobody(tmp_path, monkeypatch):
+    station = left_after_watching(tmp_path, monkeypatch)
+    station.now[0] += 20
+    station.listed("")
+    assert station.drone.elsewhere("c1"), "the group may not have followed the pilot yet"
+    station.now[0] += 60
+    assert station.drone.elsewhere("c1"), "no list from after that"
+    station.listed("Орел")
+    assert station.drone.elsewhere("c1")
+    station.listed("")
+    station.now[0] += 600
+    assert station.drone.elsewhere("c1"), "the group's server went away meanwhile: not known is not nobody"
+    station.listed("")
+    assert not station.drone.elsewhere("c1")
+
+
+def test_without_any_word_the_flight_he_watched_is_not_for_ever(tmp_path, monkeypatch):
+    station = left_after_watching(tmp_path, monkeypatch)
+    monkeypatch.setattr(station.group, "_in_group", lambda: False)
+    station.now[0] += armed_memory.LONGEST_S - 10
+    assert station.drone.elsewhere("c1")
+    station.now[0] += 20
+    assert not station.drone.elsewhere("c1")
+
+
+def test_the_cameras_own_word_about_another_pilot_is_believed(tmp_path, monkeypatch):
+    """A station outside the group flies it: no list names him, the camera does (who_flies, PR 1089)."""
+    station = left_after_watching(tmp_path, monkeypatch)
+    station.drone.elsewhere.flown_elsewhere = lambda camera: True
+    station.now[0] += 100
+    station.listed("")
+    assert station.drone.elsewhere("c1"), "the group names nobody, the camera does"
+    assert station.drone.elsewhere("c2"), "one never opened here too"
+    station.devices.activeId = "c2"
+    station.says(True)
+    assert not station.drone.flies(), "his drone holds nothing back here"
+
+    station.open("c1")
+    station.watched(lambda camera: False)
+    station.says(True)
+    station.leave()
+    assert station.drone.flies(), "ours, left armed: without a pilot it looks the same to the camera"
+
+
+def test_the_owners_own_server_says_nobody_only_once_it_has_listened(tmp_path, monkeypatch):
+    station = left_after_watching(tmp_path, monkeypatch)
+    monkeypatch.setattr(type(station.account), "mode", "owner")
+    station.group._state = SimpleNamespace(
+        ready=False, node_id="n1", flown_by=lambda camera, but="": "", has_stations=lambda: True
+    )
+    station.group._clock = lambda: station.now[0]
+    station.group._listening_from = station.now[0]
+    station.now[0] += 60
+    assert station.drone.elsewhere("c1"), "its server is not open"
+    station.group._state.ready = True
+    assert not station.drone.elsewhere("c1")
+
+
 def test_not_known_whether_we_steered_is_our_drone(tmp_path, monkeypatch):
     def broken(camera):
         raise RuntimeError
@@ -302,6 +394,8 @@ def test_the_update_says_the_same_about_a_silent_drone():
     assert "armed_drone = armed_memory.of_station(telemetry, account, d, group)" in source
     assert "account.droneSilent = armed_drone.silent" in source
     assert "armed_drone.elsewhere.only_watches = camera_agent.video_elsewhere" in source
+    assert "armed_drone.elsewhere.flown_elsewhere = lambda c: (" in source
+    assert "camera_agent.flown_word(c) == 'fresh' and not camera_agent.flown_unsure(c)" in source
     assert "armed_drone.whose = lambda: fc_link.stream_device or d.activeId" in source, "whose data the readers hear"
 
 
