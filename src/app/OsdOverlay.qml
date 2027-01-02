@@ -903,12 +903,13 @@ Item {
   }
   // Pixels below the centre (along the turned picture) where the horizon lies.
   readonly property real offset: focal * Math.tan(elevation * Math.PI / 180)
-  // What stays on the screen: drawn again only when the look or the size changes.
+  // What stays on the screen: drawn again only when the look or the size changes. Every ``key`` is a text: a list is a new
+  // one each time something is told, the same or not (the compass scale was drawn three times at every opening).
   Canvas {
    id: horizonFixed
    objectName: "osd-horizon-fixed"
    anchors.fill: parent
-   property var key: [horizon.type, horizon.cx, horizon.cy, horizon.half, horizon.lw, String(horizon.ink), horizon.fontPx]
+   property string key: [horizon.type, horizon.cx, horizon.cy, horizon.half, horizon.lw, String(horizon.ink), horizon.fontPx].join()
    onKeyChanged: requestPaint()
    onPaint: {
     var ctx = getContext("2d")
@@ -936,7 +937,7 @@ Item {
     y: -height / 2 + offsetShown
     property real offsetShown: horizon.offset
     Behavior on offsetShown { NumberAnimation { duration: 50 } }
-    property var key: [horizon.type, horizon.half, horizon.lw, String(horizon.ink), width, height]
+    property string key: [horizon.type, horizon.half, horizon.lw, String(horizon.ink), width, height].join()
     onKeyChanged: requestPaint()
     onPaint: {
      var ctx = getContext("2d")
@@ -960,7 +961,7 @@ Item {
      width: parent.width; height: Math.ceil(2 * 82 * horizon.ppd)
      x: 0
      y: parent.height / 2 - height / 2 + horizonCanvas.offsetShown
-     property var key: [horizon.type, horizon.half, horizon.ppd, horizon.lw, String(horizon.ink), horizon.fontPx, width, height, parent.visible]
+     property string key: [horizon.type, horizon.half, horizon.ppd, horizon.lw, String(horizon.ink), horizon.fontPx, width, height, parent.visible].join()
      onKeyChanged: if (parent.visible) requestPaint()
      onPaint: {
       var ctx = getContext("2d")
@@ -978,7 +979,7 @@ Item {
    width: 2 * horizon.half + 4; height: width
    x: horizon.cx - width / 2; y: horizon.cy - height / 2
    rotation: attitude.rotation
-   property var key: [horizon.half, String(horizon.ink)]
+   property string key: [horizon.half, String(horizon.ink)].join()
    onKeyChanged: requestPaint()
    onPaint: {
     var ctx = getContext("2d")
@@ -1095,7 +1096,7 @@ Item {
     // −60…420°: wherever the heading is, the window shows a whole piece.
     width: Math.ceil(480 * compass.ppd); height: parent.height
     x: Math.round((compass.width / 2 - (compass.heading + 60) * compass.ppd) * 2) / 2
-    property var key: [compass.ppd, height, String(compass.ink), compass.k, root.compassShows("cardinal"), root.compassShows("degrees")]
+    property string key: [compass.ppd, height, String(compass.ink), compass.k, root.compassShows("cardinal"), root.compassShows("degrees")].join()
     onKeyChanged: requestPaint()
     onPaint: {
      var ctx = getContext("2d")
@@ -1142,7 +1143,7 @@ Item {
    z: 2
    width: 12 * compass.k; height: compass.pointerHeight + 1
    x: (compass.width - width) / 2; y: compass.boxHeight - 1
-   property var key: [String(compass.ink), width, height]
+   property string key: [String(compass.ink), width, height].join()
    onKeyChanged: requestPaint()
    onPaint: {
     var ctx = getContext("2d")
@@ -1164,7 +1165,7 @@ Item {
    width: 12 * compass.k; height: 9 * compass.k
    x: compass.width / 2 + Math.max(-limit, Math.min(limit, r)) * compass.ppd - width / 2
    y: compass.tapeTop - height + 2 * compass.k
-   property var key: [width, edge]
+   property string key: [width, edge].join()
    onKeyChanged: requestPaint()
    onPaint: {
     var ctx = getContext("2d")
@@ -1243,7 +1244,7 @@ Item {
      objectName: "osd-compass-icon"
      width: 12 * compass.k; height: 12 * compass.k
      x: -width / 2; y: 0
-     property var key: [mark.home, mark.landing, mark.edge, String(mark.tint), width]
+     property string key: [mark.home, mark.landing, mark.edge, String(mark.tint), width].join()
      onKeyChanged: requestPaint()
      onPaint: {
       var ctx = getContext("2d")
