@@ -78,9 +78,7 @@ class Elsewhere:
             return False
         at = self._watched_at[camera]
         return (
-            camera in self._landed
-            or self._clock() - at > LONGEST_S
-            or bool(self._group.nobody_flies_since(camera, at))
+            camera in self._landed or self._clock() - at > LONGEST_S or bool(self._group.nobody_flies_since(camera, at))
         )
 
     @staticmethod

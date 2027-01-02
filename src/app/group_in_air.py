@@ -81,7 +81,10 @@ def why_not(state=None, group=None, address_of=None, ask=None) -> str:
     clouds = {c.get('id'): c for c in (group or {}).get('cameras') or []}
     cameras = {c['id']: c for c in (state.cameras() if state is not None else [])}
     flown, answers = cloud_says(group), {}
-    name = {i: (clouds.get(i) or {}).get('name') or (cameras.get(i) or {}).get('name') or 'камера' for i in {**cameras, **clouds}}
+    name = {
+        i: (clouds.get(i) or {}).get('name') or (cameras.get(i) or {}).get('name') or 'камера'
+        for i in {**cameras, **clouds}
+    }
     if state is not None and address_of is not None and ask is not None:
         places = {}
         for i in name:

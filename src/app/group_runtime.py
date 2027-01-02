@@ -454,7 +454,9 @@ class GroupRuntime(QObject):
         if not gid and not own:
             return self._account.remove_other(server_id)
         leave = self.cloud.leave_job(gid, action) if gid else lambda: ''
-        asked = own or action == 'delete'  # a member who leaves takes nobody's place: the group's server waits by itself
+        asked = (
+            own or action == 'delete'
+        )  # a member who leaves takes nobody's place: the group's server waits by itself
 
         def work():
             if own:

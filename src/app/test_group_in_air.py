@@ -45,7 +45,9 @@ def test_what_a_camera_says():
         assert Camera(cannot_say).ask() is None, 'there, and not known: never «nobody»'
     assert Camera(JUST_UP).ask() is None, 'its pilot may not have put his agent back yet'
     silent = Camera(FLOWN, there=lambda now: False)
-    assert silent.ask() == group_in_air.SILENT and silent.now >= group_in_air.ANSWER_S and silent.logins == 0, 'not over this hub'
+    assert (
+        silent.ask() == group_in_air.SILENT and silent.now >= group_in_air.ANSWER_S and silent.logins == 0
+    ), 'not over this hub'
     assert Camera(FLOWN, there=lambda now: now > 10).ask() is True, 'a link that breaks for a moment'
     assert Camera(None, FLOWN).ask() is True
 
@@ -57,7 +59,9 @@ def group_of(**said):
 def test_the_clouds_word_is_believed_for_an_hour_and_the_cameras_own_goes_first():
     now = int(time.time())
     assert 'Зараз летить камера «Хвіст»' in group_in_air.why_not(None, group_of(fly=True, at=now))
-    assert group_in_air.why_not(None, group_of(fly=True, at=now - 7200)) == '', 'switched off in the field: not for ever'
+    assert (
+        group_in_air.why_not(None, group_of(fly=True, at=now - 7200)) == ''
+    ), 'switched off in the field: not for ever'
     assert group_in_air.why_not(None, group_of(fly=False, at=now)) == group_in_air.why_not(None, None) == ''
     state = type('State', (), {'flying_names': lambda _s: '', 'cameras': lambda _s: []})()
     flown = group_of(fly=True, at=now)
