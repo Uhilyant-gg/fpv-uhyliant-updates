@@ -32,6 +32,7 @@ def make(cls_name, fields, slots=None):
     return type(cls_name, (QObject,), attrs)
 
 selected = {'c1': 'local'}
+PICKS = {'n': 0}
 chosen = []
 LINKS = {'chosen': 'local',
          'local': {'address': '192.168.1.10', 'state': 'available', 'ok': True, 'reason': '', 'label': 'Локальна мережа'},
@@ -71,6 +72,7 @@ Connections = make('Connections', {'presence': 'QVariantMap', 'statuses': 'QVari
                     'addressFor': ((str, str), str, lambda self, d, k: ''),
                     'pushPortFor': ((str,), int, lambda self, d: 5600),
                     'linkPrefsFor': ((str,), 'QVariantMap', lambda self, d: {'order': list(PREFS['order']), 'allowed': dict(PREFS['allowed'])}),
+                    'picksFor': ((str,), int, lambda self, d: PICKS['n']),
                     'autoFor': ((str,), bool, lambda self, d: AUTO['on']),
                     'setAuto': ((str, bool), None, set_auto),
                     'moveKind': ((str, str, int), None, move),
@@ -317,13 +319,15 @@ for other in ('cameraLinkChoice-local', 'cameraLinkMode-auto'):
     AUTO['on'] = False; objs['connectionsRuntime'].changed.emit()
     del chosen[:]
 # … also when it was picked past this window (the home card), here or by «Авто».
-for change in (lambda: selected.update(c1='static'), lambda: AUTO.update(on=True)):
+# What the station finds by itself meanwhile (the first answer in the LAN) is nobody's choice.
+for change, went in ((lambda: PICKS.update(n=PICKS['n'] + 1), []), (lambda: selected.update(c1='static'), ['cloud'])):
     steps('absent')
     item('cameraLinkChoice-cloud').clicked.emit()
     change()
     steps('ready')
-    assert chosen == [], chosen
-    AUTO['on'] = False; selected['c1'] = 'local'; objs['connectionsRuntime'].changed.emit()
+    assert chosen == went, chosen
+    del chosen[:]
+    selected['c1'] = 'local'; objs['connectionsRuntime'].changed.emit()
 # The question about another station's hub goes with the choice: nothing is said over a hub that works.
 set_hub(state='absent', kept=True)
 item('cameraLinkChoice-cloud').clicked.emit()

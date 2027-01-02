@@ -2261,6 +2261,12 @@ def test_a_list_that_the_task_did_not_take_goes_again(pc):
         first.directTick()
         now[0] += 1
     assert len(sent) <= 2 + 14, "a task that never takes it is asked ever rarer"
+    # The drone leaves the LAN during such a long pause: a new need does not wait for its end.
+    first._say_at, first._over_tunnel, first._tunnel_at = now[0] + 50, False, -1e18
+    first.over_tunnel, before = lambda: True, len(sent)
+    first.heartbeat()
+    first.directTick()
+    assert len(sent) == before + 1
 
 
 def test_a_flight_whose_sign_cannot_be_written_is_known_by_its_mark(pc):

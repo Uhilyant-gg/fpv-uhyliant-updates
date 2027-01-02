@@ -242,6 +242,21 @@ def test_stale_probe_result_is_ignored(runtime):
     assert runtime.statuses["c1"]["static"]["state"] != "available"
 
 
+def test_only_a_persons_choice_of_a_network_is_counted(runtime):
+    runtime.setAuto("c1", False)
+    before = runtime.picksFor("c1")
+    runtime._selected.clear()
+    runtime._probe("c1", "local", force=True)
+    assert runtime.selected.get("c1") == "local", "the station took the first network that answers"
+    runtime._switch_to("c1", "starlink", "auto", "better")
+    assert runtime.picksFor("c1") == before
+    runtime.select("c1", "local")
+    runtime.select("c1", "local")
+    runtime.setAuto("c1", True)
+    assert runtime.picksFor("c1") == before + 3
+    assert not runtime.select("c1", "radio") and runtime.picksFor("c1") == before + 3
+
+
 def test_unknown_camera_or_type_is_rejected(runtime):
     assert not runtime.select("nope", "local")
     assert not runtime.select("c1", "radio")

@@ -103,11 +103,11 @@ Popup {
  property bool confirmHub: false
  // The camera that goes over to WireGuard once the setup is done: never before, it would be left on a dead network.
  property string hubFor: ""
- // Its network and «Авто» at the press: changed since then (on the home card too) = that later choice stays.
- property string hubWay: ""
- function wayOf(id) { return String((connectionsRuntime.selected || {})[id] || "") + (autoKnown && connectionsRuntime.autoFor(id) ? " auto" : "") }
- function hubWait() { hubFor = deviceId; hubWay = wayOf(deviceId) }
- function hubDrop() { hubFor = ""; confirmHub = false }
+ // The person's choices up to the press: one more since then (on the home card too) = that later choice stays.
+ property int hubPicks: 0
+ function picksOf(id) { return typeof connectionsRuntime.picksFor === "function" ? connectionsRuntime.picksFor(id) : 0 }
+ function hubWait() { hubFor = deviceId; hubPicks = picksOf(deviceId) }
+ function hubDrop() { if (hubFor === deviceId) hubFor = ""; confirmHub = false }
  property bool hubTried: false  // a setup begun here came to nothing
  // Nothing here to fly over: also after a failed try, else there is no second one.
  function hubOff() { return wireguardHub.state === "absent" || (wireguardHub.state === "failed" && (wireguardHub.kept === true || hubTried)) }
@@ -123,7 +123,7 @@ Popup {
   confirmHub = false
   // A flight opened since the press: its video is never sent another way by a setup that ended.
   if (typeof account !== "undefined" && account && account.inFlight) return
-  if (wayOf(id) !== hubWay) return
+  if (picksOf(id) !== hubPicks) return
   connectionsRuntime.select(id, "cloud")
  }
  Connections { target: root.hubKnown ? wireguardHub : null; function onChanged() { root.hubMoved() } }

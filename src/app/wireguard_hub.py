@@ -1832,8 +1832,8 @@ class WireGuardHub(QObject):
                 way = self._clock() - self._outside_at >= OUTSIDE_LOST_S or way
             if way:
                 self._outside_at = None
-                if not self._over_tunnel:
-                    self._say_list = True
+                if not self._over_tunnel:  # a new need: at once, whatever an earlier refused list waits for
+                    self._say_list, self._say_at, self._say_pause = True, -1e18, LIST_AGAIN_S
                 self._over_tunnel, self._tunnel_at = True, self._clock()
             elif self._tunnel_at > -1e17:
                 if self._clock() - self._tunnel_at >= TUNNEL_LEFT_S and outside:

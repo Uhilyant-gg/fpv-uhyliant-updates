@@ -280,6 +280,7 @@ class ConnectionsRuntime(QObject):
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self.refresh)
         # «Авто» (link_auto): per camera, ON unless the pilot clicked a chip; the video path is picked by itself.
+        self._picks = {}  # camera -> a person's choices of its network in this run
         self._auto_store = link_auto.AutoStore.beside(store)
         self._adapters: list = []
         self._adapters_at = None
@@ -726,6 +727,7 @@ class ConnectionsRuntime(QObject):
         """The pilot clicked a chip: that kind, and «Авто» goes off for this camera (setAuto turns it back on)."""
         if kind not in cp.TYPES or device_id not in self._statuses:
             return False
+        self._picks[device_id] = self._picks.get(device_id, 0) + 1
         self._auto_store.set(device_id, False)
         return self._switch_to(device_id, kind, "manual", "manual")
 
@@ -776,8 +778,14 @@ class ConnectionsRuntime(QObject):
     def autoFor(self, device_id):
         return self._auto_store.on(device_id)
 
+    @Slot(str, result=int)
+    def picksFor(self, device_id):
+        """How many times a person chose this camera's network or «Авто»: what the station changes itself is not in it."""
+        return self._picks.get(device_id, 0)
+
     @Slot(str, bool)
     def setAuto(self, device_id, on):
+        self._picks[device_id] = self._picks.get(device_id, 0) + 1
         if self._auto_store.set(device_id, bool(on)):
             self._auto_state.pop(device_id, None)  # a fresh look: no hysteresis carried from before
             self.changed.emit()
