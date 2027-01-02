@@ -30,6 +30,7 @@ import flight_recorder
 import frame_flush
 import frame_pacing
 import main_thread_gc
+import steady_sets
 import stream_sync
 from frame_pacing import FramePacer, Presenter
 from frame_tap import LatestFrame
@@ -538,7 +539,7 @@ class LowLatencyPlayer(QObject):
             if relay is not None:
                 self._heals = False
                 self._heal_with(container)  # from the first packet: never stuck when no full frame comes
-            packets = iter(container.demux(stream))
+            packets = steady_sets.steady(container.demux(stream), stream)
             for packet in packets:
                 if generation != self._generation or (cancel is not None and cancel.is_set()):
                     raise _Cancelled()
