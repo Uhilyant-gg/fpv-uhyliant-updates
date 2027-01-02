@@ -6,6 +6,7 @@ import gzip
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -329,3 +330,15 @@ def test_the_next_trial_number_needs_no_new_settings(tmp_path):
 
 def test_a_station_that_is_not_there_is_not_started(tmp_path):
     assert "notRun" in probe.start({"exe": str(tmp_path / "no.exe"), "folder": str(tmp_path)})
+
+
+def test_the_kit_starts_alone_on_another_pc(tmp_path):
+    """The other PC has only what is copied there: a module the station's code began to import must come along."""
+    for file in pcs.KIT:
+        shutil.copy(file, tmp_path)
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"} | {"PYTHONUTF8": "1"}
+    done = subprocess.run(
+        [sys.executable, str(tmp_path / "probe.py"), "clock"], input="?\n", capture_output=True, text=True, env=env
+    )
+    assert done.returncode == 0, done.stderr
+    assert abs(float(done.stdout.split()[0]) - time.time()) < 60
