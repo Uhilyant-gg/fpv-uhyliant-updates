@@ -69,7 +69,7 @@ Popup {
  readonly property bool hubKnown: typeof wireguardHub !== "undefined" && wireguardHub !== null
  // The pilot's choice, as on the home card's chips (never automatic).
  function choose(kind) {
-  if (kind === "cloud" && hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall) {
+  if (kind === "cloud" && hubKnown && hubOff() && wireguardHub.canInstall) {
    // Another station's hub: whose it is and what the press takes from it is said first. The only way back to the
    // tunnel for a station without a group.
    if (wireguardHub.kept === true) { confirmHub = true; return }
@@ -96,6 +96,19 @@ Popup {
  // A network marked «не працює» is never taken without an explicit «Так».
  property string confirmBroken: ""
  property bool confirmHub: false
+ // The camera that goes over to WireGuard once the setup is done: never before, it would be left on a dead network.
+ property string hubFor: ""
+ // Nothing here to fly over: also after a failed try to take another station's hub, else there is no second one.
+ function hubOff() { return wireguardHub.state === "absent" || (wireguardHub.state === "failed" && wireguardHub.kept === true) }
+ function hubMoved() {
+  if (hubFor === "" || wireguardHub.state === "installing") return
+  var id = hubFor
+  hubFor = ""
+  if (wireguardHub.state !== "ready" && wireguardHub.state !== "joining") return  // the card stays, its text says why
+  confirmHub = false
+  connectionsRuntime.select(id, "cloud")
+ }
+ Connections { target: root.hubKnown ? wireguardHub : null; function onChanged() { root.hubMoved() } }
  function pick(kind) {
   if (!allowedKind(kind)) { confirmAllow = kind; return }
   if (linkMark(kind) === "bad" && links.chosen !== kind) { confirmBroken = kind; return }
@@ -114,7 +127,7 @@ Popup {
  function canChoose(kind) {
   var link = links[kind] || {}
   if (link.state === "unsupported" || link.blocked === true) return false
-  if (kind === "cloud" && link.state === "unconfigured") return hubKnown && wireguardHub.state === "absent" && wireguardHub.canInstall
+  if (kind === "cloud" && link.state === "unconfigured") return hubKnown && hubOff() && wireguardHub.canInstall
   if (kind === "static") return true  // not known yet: the station determines it on the press
   return link.state !== "unconfigured"
  }
@@ -631,7 +644,8 @@ Popup {
      spacing: 6
      WindowButton {
       objectName: "cameraHubYes"; text: "Налаштувати WireGuard"
-      onClicked: { if (wireguardHub.setUp(hubAsk.title)) { root.confirmHub = false; connectionsRuntime.select(root.deviceId, "cloud") } }
+      enabled: root.hubFor === ""
+      onClicked: { root.hubFor = root.deviceId; if (!wireguardHub.setUp(hubAsk.title)) root.hubFor = "" }
      }
      WindowButton { objectName: "cameraHubNo"; text: "Скасувати"; primary: true; onClicked: root.confirmHub = false }
      Item { Layout.fillWidth: true }

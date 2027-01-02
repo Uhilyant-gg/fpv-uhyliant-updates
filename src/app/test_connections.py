@@ -930,6 +930,21 @@ def test_a_flight_is_over_the_tunnel_by_its_video_or_its_control(runtime, monkey
     assert outside == {"local": False, "cloud": False, "static": True, "starlink": True}
 
 
+def test_only_a_fresh_answer_says_that_a_camera_is_heard_outside_the_tunnel(runtime, monkeypatch):
+    runtime.refresh()
+    monkeypatch.setitem(runtime._selected, "c1", "local")
+    assert runtime.over_tunnel("c1") is False and not runtime.heard_outside("c1"), "a check is no answer"
+    runtime.note_agent_path("c1", "192.168.1.10")
+    assert runtime.heard_outside("c1")
+    monkeypatch.setitem(runtime._selected, "c1", "cloud")
+    assert not runtime.heard_outside("c1"), "its video is in the tunnel"
+    monkeypatch.setitem(runtime._selected, "c1", "local")
+    runtime.note_agent_path("c1", "10.64.3.4")
+    assert not runtime.heard_outside("c1")
+    monkeypatch.setitem(runtime._agent_path, "c1", ("192.168.1.10", -1e9))
+    assert not runtime.heard_outside("c1")
+
+
 def test_control_host_reaches_the_camera_by_any_working_way(runtime):
     assert runtime.control_host("c1") == "", "nothing checked yet"
     runtime.refresh()

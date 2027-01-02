@@ -815,8 +815,11 @@ FLIGHT_SIGN = "flying-"
 FLIGHT_FRESH_S = 15
 FLIGHT_OLD_S = 3600  # … and its file is cleared away
 HUB_GONE_S = 3  # not this station's hub for so long = another one took it
-TUNNEL_SILENT_S = (
-    30  # the video goes outside the tunnel and the control was not heard in it for so long: not flown over it
+# A flight that was over the tunnel is taken for one on another way only when its camera answers there and was not heard
+# in the tunnel for so long. Silence alone (a hill) never ends it: its drone would lose its place in the tunnel for good.
+TUNNEL_LEFT_S = 30
+SETUP_ELSEWHERE_TEXT = (
+    "Інша станція цього ПК саме зараз налаштовує WireGuard. Дочекайтеся, поки вона закінчить, і натисніть ще раз."
 )
 
 SERVER_SETUP_TEXT = (
@@ -831,6 +834,7 @@ KEY_UNSURE_TEXT = (
 )
 KEY_NEW_TEXT = "Ключ WireGuard цього ПК створено заново: підготуйте кожну камеру цього ПК ще раз."
 
+SYNCHRONIZE, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS = 0x00100000, 5, 183  # Windows' names (PcMark)
 SETUP_ASKS = 60  # s, longer than group_runtime.FLIGHTS_HEARD_S
 SETUP_RESULTS = {
     0: ("ready", "WireGuard налаштовано: дрони з прошивкою Uhiles можуть літати через інтернет."),
@@ -936,6 +940,67 @@ def _later(work):
     timer.start()
 
 
+class PcMark:
+    """A word between the stations of this PC, other Windows accounts too, that needs no folder: a named object Windows
+    drops by itself with the program that holds it. Not on Windows (no hub there): only within this program."""
+
+    _here: set[str] = set()
+
+    def __init__(self, name):
+        self._name, self._handle, self._lock = "Global\\FPV-Uhyliant-" + name, None, threading.Lock()
+
+    @staticmethod
+    def _api():
+        import ctypes
+        from ctypes import wintypes
+
+        api = ctypes.WinDLL("kernel32", use_last_error=True)
+        api.CreateMutexW.restype = api.OpenMutexW.restype = wintypes.HANDLE
+        api.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+        api.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+        api.CloseHandle.argtypes = [wintypes.HANDLE]
+        return api, ctypes
+
+    def put_up(self) -> bool:
+        """False = another station has it up now (this one's own counts as well)."""
+        with self._lock:
+            if self._handle:
+                return False
+            if sys.platform != "win32":
+                if self._name in self._here:
+                    return False
+                self._here.add(self._name)
+                self._handle = True
+                return True
+            api, ctypes = self._api()
+            handle = api.CreateMutexW(None, False, self._name)
+            taken = ctypes.get_last_error() in (ERROR_ALREADY_EXISTS, ERROR_ACCESS_DENIED)
+            if taken and handle:
+                api.CloseHandle(handle)
+            elif handle:
+                self._handle = handle
+            return not taken  # (Windows refused for another reason: nobody else has it, the station goes on)
+
+    def take_down(self):
+        with self._lock:
+            handle, self._handle = self._handle, None
+            if handle and sys.platform == "win32":
+                self._api()[0].CloseHandle(handle)
+            elif handle:
+                self._here.discard(self._name)
+
+    def up(self) -> bool:
+        """Some station has it up, this one's own counts too."""
+        if sys.platform != "win32":
+            return self._name in self._here
+        api, ctypes = self._api()
+        handle = api.OpenMutexW(SYNCHRONIZE, False, self._name)
+        if handle:
+            api.CloseHandle(handle)
+            return True
+        return ctypes.get_last_error() == ERROR_ACCESS_DENIED  # there, another Windows account's
+
+
 class WindowsHub:
     """WireGuard for Windows as the hub (see the module's text)."""
 
@@ -949,6 +1014,12 @@ class WindowsHub:
         self._request, self._answers = base / "request", base / "state"
         self._run, self._sleep, self._clock = run, sleep, clock
         self._key = ""
+        # What is said without the folder: a hub closed to another Windows account still tells it that somebody flies, and
+        # a setup under way is seen although it clears the folder first and says whose hub it is last.
+        place = hashlib.sha256(os.path.normcase(os.path.abspath(base)).encode("utf-8", "surrogatepass")).hexdigest()[
+            :16
+        ]
+        self._flight_mark, self._setup_mark = PcMark("flight-" + place), PcMark("setup-" + place)
         # By the data folder: one running station has it (SingleInstance), and one that crashed in a flight and was
         # started again never waits for its own sign.
         from app_paths import BASE
@@ -1013,9 +1084,23 @@ class WindowsHub:
         version = self.version()
         return TRIAL_MARK in version and not self._mine(version) and not self._set_up_by_older()
 
+    def claim_setup(self) -> bool:
+        """This station sets the hub up now; False = another one of this PC is doing it. Until ``end_setup``."""
+        return self._setup_mark.put_up()
+
+    def end_setup(self):
+        self._setup_mark.take_down()
+
+    def setup_under_way(self) -> bool:
+        return self._setup_mark.up()
+
     def say_flying(self, flying, since=0.0, tunnel=True):
         """For the PC's other stations: a drone is flown from here now (said again every second); ``tunnel``: over this
         hub, ``since`` then."""
+        if flying:
+            self._flight_mark.put_up()
+        else:
+            self._flight_mark.take_down()
         try:
             if flying:
                 tmp = self._request / (self._sign.name.replace(FLIGHT_SIGN, "sign-") + ".tmp")
@@ -1043,7 +1128,9 @@ class WindowsHub:
         """The PC's other running stations that fly now: (since when, its sign's name, over this hub?)."""
         found = []
         try:
-            signs = list(self._request.glob(FLIGHT_SIGN + "*"))
+            signs = [self._request / name for name in os.listdir(self._request) if name.startswith(FLIGHT_SIGN)]
+        except PermissionError:  # closed to this Windows account: only that somebody flies is known
+            return [(0.0, "", True)] if self._flight_mark.up() else []
         except OSError:
             return []
         for sign in signs:
@@ -1382,10 +1469,13 @@ class WireGuardHub(QObject):
         self.over_tunnel = lambda: None
         # Set by the station: does its video go outside the tunnel («Адреса станції», IPv6)?
         self.video_outside = lambda: False
+        # Set by the station: does its camera answer outside the tunnel just now (heard, not guessed from old checks)?
+        self.heard_outside = lambda: False
         self._flight_since, self._over_tunnel = None, True  # since when it is flown over this hub (_say_flying)
         self._tunnel_at = -1e18  # when that flight was last seen to go over the tunnel
         self._held_for_other = self._told_held = False  # a list waits for the landing of another station of this PC
         self._held = False  # such a list waits for the landing
+        self._say_list = False  # this flight came back to the tunnel: another account's list may be in it
         self._own_at, self._was_own = -1e18, None  # when this station's hub was seen last (_watch_owner)
         self._was_kept = False  # was the hub here another station's at the last heartbeat (_watch_owner)
         self._sign_up = self._sign_busy = False  # «flying» said to the PC's other stations (_say_flying)
@@ -1693,6 +1783,9 @@ class WireGuardHub(QObject):
     def _flown_by_another(self) -> bool:
         return bool(getattr(self._backend, "flights", list)())
 
+    def _setup_elsewhere(self) -> bool:
+        return not self._busy and bool(getattr(self._backend, "setup_under_way", lambda: False)())
+
     def _must_yield(self) -> bool:
         """Another station of this PC flies over this hub and this one does not, or began later: no list goes now. Who
         flew first is never held back by who came after."""
@@ -1719,11 +1812,15 @@ class WireGuardHub(QObject):
                 return
         else:
             way = True if member else self.over_tunnel()
-            if way is None and self.video_outside() and self._clock() - self._tunnel_at >= TUNNEL_SILENT_S:
-                way = False  # the video does not need the hub, and the control is not in it either
-            self._over_tunnel = self._over_tunnel if way is None else bool(way)
             if way:
-                self._tunnel_at = self._clock()
+                if not self._over_tunnel:
+                    self._say_list = True
+                self._over_tunnel, self._tunnel_at = True, self._clock()
+            elif self._tunnel_at > -1e17:
+                if self._clock() - self._tunnel_at >= TUNNEL_LEFT_S and self.heard_outside():
+                    self._over_tunnel = False
+            elif way is False or self.video_outside():
+                self._over_tunnel = False  # never heard in the tunnel in this flight, and its video does not need it
             if not self._over_tunnel:
                 self._flight_since = None  # on another way now: first over the hub is who flies over it
             elif self._flight_since is None:
@@ -1762,7 +1859,7 @@ class WireGuardHub(QObject):
             )
         if self._flown_by_another():
             return (
-                "Зараз летить дрон іншої станції цього ПК, а налаштування WireGuard обриває зв’язок із ним. Після посадки"
+                "Зараз летить дрон іншої станції цього ПК, а налаштування WireGuard може обірвати зв’язок із ним. Після посадки"
                 " натисніть ще раз."
             )
         if self.flying():
@@ -1952,7 +2049,7 @@ class WireGuardHub(QObject):
     def directTick(self):
         """Every second, nearly always nothing: a look into the mailbox when one is due (direct_tunnels' pace)."""
         self.waysTick()
-        if self._waited and not self._in_use():
+        if self._waited and not self._in_use() and not self._setup_elsewhere():
             if self._message == self._waited:
                 self._message = ""
             self._waited = ""
@@ -1960,7 +2057,9 @@ class WireGuardHub(QObject):
         if self._direct_busy or self._backend is None or self._state == "installing":
             return
         # A list that waited: for a landing, or only for another station of this PC.
-        again = (self._held and not self._in_use()) or (self._held_for_other and not self._must_yield())
+        again = (self._held and not self._in_use()) or (
+            (self._held_for_other or self._say_list) and not self._must_yield()
+        )
         if not again and not self._direct.due():
             return
         if not self._backend.installed():
@@ -1970,7 +2069,7 @@ class WireGuardHub(QObject):
         def work():
             try:
                 if again:
-                    self._held = self._held_for_other = False
+                    self._held = self._held_for_other = self._say_list = False
                     self._apply()
                 if self._direct.due():
                     moved = self._direct.tick()
@@ -2410,12 +2509,13 @@ class WireGuardHub(QObject):
         """One «Так» from Windows: WireGuard for Windows (signed by WireGuard LLC) and the hub."""
         if self._busy or self._backend is None:
             return
+        allowed = self._kept()  # asked before the press (setUp, agree); a hub set up since then was not
         self._busy, self._waited = True, ""
         self._state, self._message = "installing", "Завантажую WireGuard з офіційного сайту…"
         self.changed.emit()
 
         def work():
-            target = None
+            target, claimed = None, False
             try:
                 if not self._backend.wireguard_present():
                     target = Path(tempfile.gettempdir()) / f"FPV-Uhyliant-wireguard-{WG_VERSION}.msi"
@@ -2427,7 +2527,12 @@ class WireGuardHub(QObject):
                     if not self._verify(target):
                         self._done.emit("failed", "Файл не підписаний WireGuard — його не запущено.")
                         return
-                wait = self._setup_must_wait()
+                claimed = getattr(self._backend, "claim_setup", lambda: True)()
+                wait = self._setup_must_wait() if claimed else SETUP_ELSEWHERE_TEXT
+                if not wait and self._kept() and not allowed:
+                    self._told_kept = True
+                    self._done.emit("waits", "")  # another station's by now: whose it is stands beside the button
+                    return
                 if wait:
                     # Nothing was touched: a hub that worked goes on working, and the station may start it again itself.
                     self._done.emit("waits", wait)
@@ -2459,6 +2564,8 @@ class WireGuardHub(QObject):
                 job_faults.note("wireguard-setup", error)
                 self._done.emit(*SETUP_RESULTS[None])
             finally:
+                if claimed:
+                    getattr(self._backend, "end_setup", lambda: None)()
                 if target is not None:
                     Path(target).unlink(missing_ok=True)
 

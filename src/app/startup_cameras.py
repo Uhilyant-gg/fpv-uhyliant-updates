@@ -202,6 +202,7 @@ def build(rt):
     wireguard_hub.flying = lambda: bool(armed_or_unknown_in_flight()) or bool(rt.account.inFlight)
     wireguard_hub.over_tunnel = lambda: connections.over_tunnel(d.activeId) if d.activeId else None
     wireguard_hub.video_outside = lambda: connections.video_outside(d.activeId)
+    wireguard_hub.heard_outside = lambda: connections.heard_outside(d.activeId)
     wireguard_hub.others_fly = group.others_fly  # … by any PC of this group: their link goes over this hub
 
     from camera_touch import CameraTouch

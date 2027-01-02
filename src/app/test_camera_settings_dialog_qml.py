@@ -262,9 +262,24 @@ item('cameraHubYes').clicked.emit()
 for _ in range(5): app.processEvents()
 assert hub_calls == ['Хаб іншої станції.'] and visible('cameraHubAsk') and chosen == [], 'refused: asked again'
 HUB_OK[0] = True
+for state, said in (('absent', 'Зараз летить дрон іншої станції.'), ('failed', 'Windows не дала дозволу. Хаб іншої станції.')):
+    item('cameraHubYes').clicked.emit()
+    set_hub(state='installing', message='Налаштовую.')
+    for _ in range(5): app.processEvents()
+    assert chosen == [] and visible('cameraHubAsk') and not item('cameraHubYes').property('enabled'), 'not before it is done'
+    set_hub(state=state, message=said)
+    for _ in range(5): app.processEvents()
+    assert chosen == [] and visible('cameraHubAsk') and item('cameraHubAsk').property('title') == said
+item('cameraHubNo').clicked.emit()
+for _ in range(5): app.processEvents()
+assert not visible('cameraHubAsk') and item('cameraLinkChoice-cloud').property('choosable'), 'a failed try may be repeated'
+item('cameraLinkChoice-cloud').clicked.emit()
 item('cameraHubYes').clicked.emit()
+set_hub(state='installing')
+set_hub(state='ready')
 for _ in range(5): app.processEvents()
 assert not visible('cameraHubAsk') and chosen == ['cloud']
+set_hub(state='absent')
 del chosen[:], hub_calls[:]
 set_hub(kept=False)
 item('cameraLinkChoice-cloud').clicked.emit()

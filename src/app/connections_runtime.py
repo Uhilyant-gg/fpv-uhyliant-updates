@@ -563,6 +563,15 @@ class ConnectionsRuntime(QObject):
         """The chosen way of the video goes past the tunnel and the local network: «Адреса станції», IPv6."""
         return self._selected.get(device_id) in ("static", "starlink")
 
+    def heard_outside(self, device_id) -> bool:
+        """The camera's agent answers now past the tunnel, and the video is not sent into it. Only a fresh answer counts:
+        the checks of the other ways are minutes old in flight."""
+        from wireguard_hub import in_tunnel
+
+        host, at = self._agent_path.get(device_id, ("", -1e9))
+        fresh = bool(host) and time.monotonic() - at <= AGENT_PATH_FRESH_S
+        return fresh and self._selected.get(device_id) != "cloud" and not in_tunnel(host)
+
     # --- the camera's agent finds its way (owner 2026-12-11, «камера сама знаходить станцію») ---------------------
     def note_agent_path(self, device_id, host):
         """camera_agent: its agent answered (or was moved) on this path."""
