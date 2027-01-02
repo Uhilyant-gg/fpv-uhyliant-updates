@@ -9,6 +9,7 @@ import pytest
 from rtp_relay import SEQ_JUMP, FrameGate, RtpRelay, RtpStats, parse_rtp
 
 import frame_flush
+import video_fec
 
 
 def as_sent(packets):
@@ -1013,6 +1014,65 @@ def test_an_old_copy_in_place_of_a_lost_packet_is_still_a_loss(behind):
     assert not seconds[6]["restarted"]
     others = seconds[1:6] + seconds[7:]
     assert max(w["lossPct"] for w in others) == 0.0 and not any(w["fec"]["lost"] for w in others)
+
+
+@pytest.mark.parametrize("copied", ["all", "ends"])
+@pytest.mark.parametrize("hole", [0.7, 1.5])
+def test_copies_in_a_longer_pause_are_no_stream_begun_again(hole, copied):
+    """Review of PR 1120: half a second of nothing but copies was taken for a file played again; a pause of Starlink is longer."""
+    first, last = 8200, 8200 + round(hole * 1250) - 1
+    lost, relay, bare = set(range(first, last + 1)), _ThroughRelay(), _ThroughRelay()
+    for n in range(11000):
+        if n == 8000:
+            relay.window(6.4), bare.window(6.4)
+        if n not in lost:
+            relay.feed(packet(n, n * 72), n / 1250), bare.feed(packet(n, n * 72), n / 1250)
+        elif copied == "all" or n in (first, last):
+            relay.feed(packet(n - 7257, (n - 7257) * 72), n / 1250)
+    window, without = relay.window(8.8), bare.window(8.8)
+    figures = ("packets", "lossPct", "cutPackets", "restarted", "kbps")
+    assert {k: window[k] for k in figures} == {k: without[k] for k in figures}, "the same as with no copies at all"
+    assert window["packets"] == 3000 - len(lost) and relay.relay.stream_restarts == bare.relay.stream_restarts == 0
+    fec, without = relay.relay.fec_window(), bare.relay.fec_window()
+    assert fec["copies"] == (len(lost) if copied == "all" else 2) and without["copies"] == 0
+    assert {**fec, "copies": 0} == without
+    assert relay.relay.fec_window()["copies"] == 0, "each second its own"
+
+
+def test_an_old_copy_of_a_spare_rebuilds_nothing():
+    """Review of PR 1120: the spare of a one-packet frame is that packet: its copy brought a packet 5.8 s old back."""
+    relay, spare_of = _ThroughRelay(), {}
+    for n in range(9000):
+        live = packet(n, n * 72)
+        relay.feed(live, n / 1250)
+        if n % 10 == 0:
+            spare_of[n] = video_fec.encode([live], 1)[0]
+            relay.feed(spare_of[n], n / 1250)
+        if n in (8005, 8015, 8025):
+            relay.feed(spare_of[n - 7005], n / 1250)
+    fec = relay.relay.fec_window()
+    assert (fec["lost"], fec["recovered"], fec["copies"]) == (0, 0, 3)
+    assert relay.relay.stream_restarts == 0 and relay.window(7.2)["lossPct"] == 0.0
+
+
+def test_a_camera_that_starts_anew_with_the_same_first_packets_loses_none_of_them():
+    relay = _ThroughRelay()
+    for n in range(300):
+        relay.feed(packet(n, n * 300), n / 300)
+    relay.window(1.0)
+    for n in range(300):
+        relay.feed(packet(n, n * 300 if n < 5 else 7 + n * 300), 30.0 + n / 300)
+    assert relay.relay.fec_window()["copies"] == 0
+
+
+def test_a_copy_by_another_way_does_not_move_the_video():
+    """Only a packet that is new says that the camera changed its way: a change forgives the loss around it."""
+    relay = _ThroughRelay()
+    live, spare = packet(7, 7), video_fec.encode([packet(7, 7)], 1)[0]
+    assert not relay.relay._copied(live) and not relay.relay._copied(spare)
+    relay.feed(live, 1.0), relay.feed(spare, 1.0)
+    relay.now = 6.8
+    assert relay.relay._copied(live) and relay.relay._copied(spare) and not relay.relay._copied(packet(8, 8))
 
 
 def test_copies_beside_a_whole_stream_change_nothing():

@@ -360,6 +360,7 @@ def build(rt):
                 'lostGapMs': fec.get('runGapMs'),
                 'relayRefused': fec.get('refused'),
                 'relayFailed': fec.get('failed'),
+                'relayCopies': fec.get('copies'),
                 'videoVia': connections_runtime.video_via(fec.get('sender')),
                 'fec': (video_fec.status or {}).get('state'),
                 'pingMs': status.get('latencyMs'),

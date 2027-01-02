@@ -613,7 +613,7 @@ FOUND:
     packets, some 20 s), WireGuard's own queues on the camera (128 and 1024 packets), its new key every 2 min. The higher bitrate in those seconds is mostly the
     full frame asked for after the loss. All 8 fell into the time with control on (0 in the first 10 min without): could be chance (5–14 %).
   - Open: the camera before its tunnel, the way between (Wi-Fi), or the PC's tunnel. The record had no counter of any of them. New in the record: `videoPackets`,
-    `lostRun`, `lostInFrame`, `lostGapMs`, `relayRefused`, `relayFailed`, `videoVia` (the way the video itself came).
+    `lostRun`, `lostInFrame`, `lostGapMs`, `relayRefused`, `relayFailed`, `relayCopies`, `videoVia` (the way the video itself came).
   - NEXT TRIAL, by Claude, only reading: (1) one preset and scene, 30 min through the tunnel and 30 min direct, control on and off in each; (2) once a second with
     the time: on the camera `/proc/net/dev` (packets, drops, errors sent by the tunnel and by the network card) and `Udp:` of `/proc/net/snmp` (`SndbufErrors`), on
     the PC `Get-NetAdapterStatistics` (unicast packets received by the tunnel). Tunnel sent by the camera minus tunnel received by the PC grows at a loss = lost on

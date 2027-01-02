@@ -88,6 +88,7 @@ SLOW = (
     "camKbps",
     "fecLost",
     "fecRebuilt",
+    "relayCopies",
     "frozenMs",
     "camCpu",
     "camTempC",
