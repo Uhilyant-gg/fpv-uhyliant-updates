@@ -431,6 +431,52 @@ def test_the_preset_is_switched_and_put_back(flying):
     assert pressable(flying) == asked | {"flightBarPreset7"}
 
 
+def test_what_is_put_back_is_what_the_person_had_when_the_check_began(flying):
+    for name in ("6", "9", "4"):
+        assert choose(flying, "flightBarPreset" + name)["before"] == "flightBarPreset4"
+    # That check is over. A person takes a preset the test mode pressed in it: theirs now.
+    flying.person("rt.video_preset_runtime.choose('6')")
+    assert choose(flying, "flightBarPreset9")["before"] == "flightBarPreset6"
+    # The camera did not take the press: the check goes on with the same one.
+    flying.person("v = rt.video_preset_runtime\nbench.ready, v._ready = v._ready, lambda: False")
+    assert choose(flying, "flightBarPresetAuto")["before"] == "flightBarPreset6"
+    flying.person("rt.video_preset_runtime._ready = bench.ready")
+    assert flying.person(CHOSEN) == "9"
+    assert choose(flying, "flightBarPresetAuto")["before"] == "flightBarPreset6"
+    # A trial started again in the middle of it knows the same.
+    made = flying.person(
+        "import trial_driver as td\nfrom app_paths import ACCOUNT_DATA as DATA\nbench.said = td.Driver(root, rt, DATA)._preset_before()"
+    )
+    assert made == "flightBarPreset6"
+    # A person takes another one and then the very one the test mode had set: theirs, and the check is over.
+    flying.person("v = rt.video_preset_runtime\nv.choose('7')\nv.choose('1')")
+    assert choose(flying, "flightBarPreset9")["before"] == "flightBarPresetAuto"
+
+
+@pytest.mark.parametrize(
+    "set_by_a_person",
+    [
+        "v.setBitrate(256)",
+        "v.setNow('fps', 10)",  # the bitrate is the preset's still
+        "v.setBitrate(256)\nv.setAuto(True)",  # kept for when «Авто» is switched off
+        "v._save_camera({'active': '', 'bitrateKbps': 0})",
+    ],
+    ids=["own bitrate", "own frames", "own under «Авто»", "no preset"],
+)
+@pytest.mark.parametrize("in_a_check", [False, True])
+def test_what_cannot_be_put_back_is_not_touched(flying, set_by_a_person, in_a_check):
+    if in_a_check:
+        choose(flying, "flightBarPreset6")
+    read = "v = rt.video_preset_runtime\nbench.said = dict(v._camera())"
+    flying.person("v = rt.video_preset_runtime\n" + set_by_a_person)
+    theirs = flying.person(read)
+    flying.do("press", "flightBarStream1")
+    for name in ("flightBarPresetAuto", "flightBarPreset9"):
+        assert "не повернути" in flying.refused("press", name)
+    assert not {name for name in pressable(flying) if name.startswith("flightBarPreset")}
+    assert flying.person(read) == theirs
+
+
 def test_beside_the_presets_nothing_that_steers_is_pressed(flying):
     """Also by another spelling, by what stands around or inside an allowed button, and by a key."""
     steers = (

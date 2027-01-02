@@ -9,7 +9,8 @@
     python tools/trial_ctl.py escape                    the Escape key
     python tools/trial_ctl.py close devices             closes a window that has no named close button
 
-The video preset of camera 1, in an open flight (the answer's «before» is the one to put back):
+The video preset of camera 1, in an open flight (the answer's «before» is the one to put back;
+a person's own bitrate or no preset at all cannot be put back: the first press is refused then):
 
     python tools/trial_ctl.py press flightBarStream1        opens the list
     python tools/trial_ctl.py press flightBarPresetAuto     «Авто 1»; flightBarPresetAuto2, flightBarPreset6, flightBarPreset9

@@ -11,8 +11,10 @@ import base64
 import json
 import os
 import time
+from pathlib import Path
 
 import trial_rules as rules
+from json_store import read_json_dict, write_json_atomic
 from PySide6.QtCore import (
     QBuffer,
     QCoreApplication,
@@ -40,6 +42,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtQml import QQmlEngine, QQmlExpression
 
+CHECKS = "test-mode-presets.json"  # the checks of presets that are not over
 CLOSE_ON_ESCAPE = 0x10  # QQuickPopup::CloseOnEscape
 HINT = "hoverHintTip"  # the tip under the mouse: not a window
 MAX_NOTCHES = 20
@@ -215,11 +218,15 @@ def _in_paint_order(items):
 
 
 class Driver:
-    def __init__(self, root, rt=None):
+    def __init__(self, root, rt=None, folder=None):
         self.root = root
         self.rt = rt  # the station's runtimes: without them no flight is opened or left
         self._looked_at = ""  # the camera whose flight controller is asked before «Політ»
-        self._presets = {}  # camera -> (the preset a person had set, what the test mode pressed instead of it)
+        # camera -> {"before": the preset a person had, "set": what the test mode set instead}, while a check goes on
+        self._checks_file = folder and Path(folder) / CHECKS
+        self._checks = read_json_dict(self._checks_file) if folder else {}
+        if rt is not None:
+            rt.video_preset_runtime.changed.connect(self._a_person_set)
         self.context = QQmlEngine.contextForObject(root)
         self._expressions = {}  # text -> what qml() made of it
         self._presser, self._roller = _mouse(1, root), _mouse(2, root)
@@ -451,24 +458,50 @@ class Driver:
             return "це список іншої камери: тестовий режим змінює пресет лише камери 1"
         if item.property("off") is not False:
             return "цей пресет камері недоступний"
+        if not self._preset_now():
+            return (
+                "зараз у камери власні значення людини (− / +) або пресет не обрано: після перевірки їх не повернути. "
+                "Хай людина спершу обере пресет"
+            )
         if self._motors(self.qml("devicesModel.activeId")) is not False:
             return "камера цього польоту не підтверджує, що мотори вимкнено: пресет змінює людина"
         return ""
 
-    def _preset_before(self) -> tuple[str, set]:
-        """(what was set before the test mode chose another preset, "" = none; what it pressed since). A preset that the
-        test mode did not press was set by a person: from then on that one is put back."""
-        camera = self.qml("devicesModel.activeId")
-        before, pressed = self._presets.get(camera, ("", set()))
-        chosen = [i.objectName() for i, _ in self.visible() if rules.is_preset(i.objectName()) and i.property("chosen")]
-        if len(chosen) == 1 and chosen[0] not in pressed:
-            before, pressed = chosen[0], set()
-        return before, pressed
+    def _preset_now(self) -> str:
+        """The line that puts back what is set now; "" = none does: the values are a person's own (− / +) or nothing is
+        chosen («Як у камері»)."""
+        presets = self.rt.video_preset_runtime
+        if presets._camera().get("own"):
+            return ""
+        if presets.auto:
+            return "flightBarPresetAuto" + ("2" if presets.autoMode == 2 else "")
+        return f"flightBarPreset{presets.activeKey}" if presets._preset(presets.activeKey) else ""
+
+    def _preset_before(self) -> str:
+        """What a person had set when this check began. A check begins with the first press and ends when that preset is
+        back, or when a person sets something else: what they set is then the one to put back."""
+        self._a_person_set()
+        check = self._checks.get(self.rt.video_preset_runtime._device_id())
+        return check["before"] if check else self._preset_now()
+
+    def _a_person_set(self):
+        """At every change of the presets: what the test mode did not set itself ends the check."""
+        camera = self.rt.video_preset_runtime._device_id()
+        if camera in self._checks and self._preset_now() not in self._checks[camera]["set"]:
+            self._note_check(camera, "")
+
+    def _note_check(self, camera, before, *done):
+        """Kept on the disk too: a trial started again in the middle of a check knows what to put back."""
+        self._checks.pop(camera, None)
+        if set(done) - {before}:
+            self._checks[camera] = {"before": before, "set": done}
+        if self._checks_file is not None:
+            write_json_atomic(self._checks_file, self._checks)
 
     def _may_press(self, where, name) -> bool:
         if rules.may_press(where, name):
             return True
-        return where == rules.PRESET_MENU and rules.is_preset(name) and name == self._preset_before()[0]
+        return where == rules.PRESET_MENU and rules.is_preset(name) and name == self._preset_before()
 
     def _press_point(self, target, clip) -> QPointF:
         """The middle of the part that takes the press: the control itself, or the line of a row that unfolds."""
@@ -521,9 +554,13 @@ class Driver:
         if name == rules.FLY:
             return self._fly(self._camera_of(target))
         if rules.is_preset(name):
-            before, pressed = self._preset_before()
-            self._presets[self.qml("devicesModel.activeId")] = before, pressed | {name}
+            before = self._preset_before()
+            camera = self.rt.video_preset_runtime._device_id()
+            # Before the press: the program may end in the middle of it.
+            self._note_check(camera, before, self._preset_now(), name)
             self._click(point)
+            # And what came of it: a press that did nothing is not the test mode's choice.
+            self._note_check(camera, before, self._preset_now())
             # What the station names now: a camera that takes no presets leaves it as it was.
             return {"pressed": name, "before": before, "now": self.qml("videoPresets.shortLabelFor(0)")}
         self._click(point)

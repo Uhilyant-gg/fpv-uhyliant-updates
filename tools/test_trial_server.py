@@ -16,7 +16,7 @@ from PySide6.QtCore import QCoreApplication, QTimer
 from PySide6.QtNetwork import QHostAddress
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tools" / "trial_station"))
+sys.path[:0] = [str(ROOT / "src" / "app"), str(ROOT / "tools" / "trial_station")]
 import trial_driver  # noqa: E402
 import trial_main  # noqa: E402
 import trial_server  # noqa: E402
@@ -110,6 +110,49 @@ def raw(server, data: bytes, *more) -> bytes:
 
 def line(**fields) -> bytes:
     return json.dumps(fields).encode() + b"\n"
+
+
+# --- what other test files left -------------------------------------------------------------------------------------------
+LEFT = """
+import threading
+from PySide6.QtCore import QCoreApplication, QObject, QTimer
+
+app = QCoreApplication.instance() or QCoreApplication([])
+died_in = []
+
+class Left(QObject):
+    def __init__(self):
+        super().__init__()
+        self.itself, self.timer = self, QTimer(self)
+        self.timer.start(1)
+
+    def __del__(self):
+        died_in.append(threading.current_thread() is threading.main_thread())
+
+def test_leaves_it():
+    Left()
+"""
+LATER = """
+import threading
+from test_a_left import died_in
+
+def test_a_thread_makes_much():
+    thread = threading.Thread(target=lambda: [[] for _ in range(200_000)])
+    thread.start()
+    thread.join()
+    assert died_in == [True]
+"""
+
+
+def test_what_a_test_left_dies_on_the_main_thread(tmp_path):
+    """Linux, 2027-01-02: a worker of this file freed the running timers of test_trial_own_keys, the event loop crashed."""
+    (tmp_path / "conftest.py").write_text((ROOT / "tools" / "conftest.py").read_text("utf-8").replace(
+        "Path(__file__).resolve().parents[1]", f"Path({str(ROOT)!r})"), "utf-8")  # fmt: skip
+    (tmp_path / "test_a_left.py").write_text(LEFT, "utf-8")
+    (tmp_path / "test_b_later.py").write_text(LATER, "utf-8")
+    command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tmp_path)]
+    done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 # --- the door --------------------------------------------------------------------------------------------------------
@@ -430,7 +473,7 @@ def test_no_door_in_the_first_run_check(app, monkeypatch, tmp_path, smoke):
             return False
 
     monkeypatch.setattr(trial_server, "Server", Server)
-    monkeypatch.setattr(trial_driver, "Driver", lambda root, rt: None)
+    monkeypatch.setattr(trial_driver, "Driver", lambda root, rt, folder: None)
     monkeypatch.setattr(trial_main.station, "DATA", tmp_path)
     began = []
     started = trial_main.with_test_mode(lambda *a: began.append(a))
@@ -446,7 +489,7 @@ def test_a_fault_at_its_start_leaves_the_station_running(app, monkeypatch, tmp_p
         raise OSError("no space")
 
     monkeypatch.setattr(trial_server, "write_json_atomic", full)
-    monkeypatch.setattr(trial_driver, "Driver", lambda root, rt: None)
+    monkeypatch.setattr(trial_driver, "Driver", lambda root, rt, folder: None)
     monkeypatch.setattr(trial_main.station, "DATA", tmp_path)
     trial_main.with_test_mode(lambda *a: None)(1, SimpleNamespace(first_run_acceptance_smoke=False), 3, app, 5)
     assert "no space" in (tmp_path / "startup.log").read_text(encoding="utf-8")
