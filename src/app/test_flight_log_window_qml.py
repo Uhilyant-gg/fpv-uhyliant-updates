@@ -94,7 +94,9 @@ def top():
     seen = [i for i in rows.property("contentItem").childItems() if i.objectName() == "flightLogItem" and i.isVisible()]
     edge = rows.property("contentY")
     first = min((i for i in seen if i.y() + i.height() > edge), key=lambda i: i.y())
-    return first.property("modelData")["path"], round(edge - first.y())
+    row = first.property("modelData")  # PySide6 6.8 (CI) gives a QJSValue, 6.12 a dict
+    row = row.toVariant() if hasattr(row, "toVariant") else row
+    return row["path"], round(edge - first.y())
 assert rows.property("count") == 28, (rows.property("count"), len(box.flights))
 rows.setProperty("contentY", 760)
 QTest.qWait(50)
