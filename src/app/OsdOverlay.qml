@@ -529,7 +529,15 @@ Item {
   return "Летіти ще: " + (t.rough ? "≈" : "") + t.text + (t.rough ? " (за напругою)" : "")
  }
  function osdInk(name) { return String(root.levelColor(root.tileLevel(name))).replace("#", "").slice(-6) }
- property var tiles: [
+ // One snapshot of the drone changes a dozen values, each with its own signal, and every signal rebuilt the whole list
+ // with every tile (115-230 ms on the screen's thread at the first data). The first one that matters here now only
+ // marks the list; it is rebuilt once, at the end of the same call (TelemetryFields.told). ``tiles`` takes only a new
+ // list: a binding that gives the same one again would still wake every tile.
+ property var tiles: []
+ onTilesNextChanged: if (root.tilesNext !== root.tiles) root.tiles = root.tilesNext
+ readonly property var tilesNext: {
+  if (telemetry.telling && telemetry.telling()) { var end = telemetry.told; return root.tiles }
+  return [
   {name:"link", data:telemetry.connected === true, group:"top-left", defaultX:5, defaultY:5, text:root.linkLabel() + root.linkDetails()},
   {name:"arm", data:root.has("armed", telemetry.armed), group:"top-left", defaultX:5, defaultY:11, text:"Мотори: " + (telemetry.connected !== true ? "—" : ((telemetry.freshness || {}).armed === false ? "застаріло" : (telemetry.armed === null || telemetry.armed === undefined ? "—" : (telemetry.armed ? "увімкнені" : "вимкнені"))))},
   {name:"mode", data:root.has("flightMode", telemetry.flightMode), group:"top-left", defaultX:5, defaultY:17, text:"Режим: " + root.modeName(root.telemetryText("flightMode", telemetry.flightMode))},
@@ -547,7 +555,8 @@ Item {
   {name:"homeDistance", data:root.has("homeDistance", root.homeDistanceValue), group:"bottom-left", defaultX:5, defaultY:59, text:"До точки повернення: " + root.telemetryText("homeDistance", root.homeDistanceValue, " м", 0) + root.homeArrow()},
   // Shown while flying even before it knows (then «рахую…» / «—»); the mouse over it tells what it is based on.
   {name:"timeLeft", data:(root.timeLeft || {}).available === true || (telemetry.connected === true && telemetry.armed === true), group:"top-right", defaultX:5, defaultY:95, text:root.timeLeftLine(), hint:(root.timeLeft || {}).hint || ""}
- ]
+  ]
+ }
  property var visibleTiles: root.tiles.filter(function(tileData) { return root.elementEnabled(tileData.name) && (root.editing || tileData.data) })
  // The order of a corner's stack (owner 2026-12-10): what belongs together stands together — the controls and the
  // link, then mode and ARM; battery, time left, GPS; altitude, speed, heading, home.
