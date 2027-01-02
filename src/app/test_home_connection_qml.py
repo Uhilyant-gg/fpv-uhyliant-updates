@@ -156,6 +156,24 @@ def single_shot(delay, callback):
         assert line.property('visible') and line.property('text') == 'Ввести пароль ›', line.property('text')
         assert not line.property('truncated'), 'read whole on the card'
         assert line.property('asksPassword') is True and not fly.property('enabled')
+        # Fourth review of PR 1089: outdated, and a station outside the group flies it: «▶» opens it to watch; an old word =
+        # a press asks first, and the card says so meanwhile.
+        prep._driven.discard('c1')
+        for word in ('fresh', 'old'):
+            prep.flown_word = lambda d, word=word: word
+            prep.changed.emit()
+            app.processEvents()
+            assert fly.property('enabled') and fly.property('mode') == 'fly' and not fly.property('waitsUpdate'), word
+        prep.ask_who_flies = lambda d: True
+        assert prep.askFirst('c1')
+        app.processEvents()
+        assert not fly.property('enabled') and line.property('text') == 'Перевіряю прошивку…', line.property('text')
+        prep.flown_word = lambda d: ''
+        prep.flyer_told('c1')
+        app.processEvents()
+        prep._states['c1'] = 'needs-flash'; prep.changed.emit()
+        app.processEvents()
+        assert fly.property('waitsUpdate'), 'landed: the update first'
         prep._updates.pop('c1'); prep._driven.discard('c1')
         prep._states.pop('c1'); prep._settle('c1'); prep.changed.emit()
         app.processEvents()

@@ -191,6 +191,9 @@ class ConnectionsRuntime(QObject):
         # camera_agent.leave_alone: on the home screen no login to a camera another station flies, nor right after the
         # start, until the group has said who flies.
         self.leave_alone = lambda device_id: False
+        # The same from memory alone, for what is looked at many times a second: flown, or the camera is being asked.
+        self.flown_by_other = lambda device_id: self.leave_alone(device_id)
+        self.being_asked = lambda device_id: False
         self.listed_elsewhere = lambda device_id: False  # … open here or not: the group says another station flies it
         self._left_alone: set[str] = set()  # cameras whose video's address waits for that
         self._opened = ""  # the camera open in the flight screen at the last look
@@ -1695,8 +1698,7 @@ class ConnectionsRuntime(QObject):
         if callable(owner) and not owner(device_id):
             return
         # A handover or a takeover (_urgent) goes first: the group's list may still name the former pilot.
-        flown = device_id not in self._urgent and self.listed_elsewhere(device_id)
-        if flown or self.leave_alone(device_id):
+        if device_id not in self._urgent and self.listed_elsewhere(device_id):
             self._left_alone.add(device_id)  # auto_tick comes back to it at once
             return
         addresses = self._addresses.get(device_id, {})
@@ -1734,6 +1736,9 @@ class ConnectionsRuntime(QObject):
             self._starting_since.pop(device_id, None)  # a new boot: its own quick tries
         wait = self._setup_wait(device_id, last.get("state"))
         if last.get("target") == target and since < wait and not restarted:
+            return
+        if self.leave_alone(device_id):  # right before the login: the question may cost the camera one of its own
+            self._left_alone.add(device_id)
             return
         self._setup_busy.add(device_id)
         self._setup[device_id] = {
@@ -1786,8 +1791,10 @@ class ConnectionsRuntime(QObject):
         return str(getattr(self._devices, "activeId", "") or "")
 
     def _look_again(self):
-        """A camera left alone until now, or refused on the home screen and just opened: its video's address at once."""
-        for device_id in [d for d in self._left_alone if not (self.leave_alone(d) or self.listed_elsewhere(d))]:
+        """A camera left alone until now, or refused on the home screen and just opened: its video's address at once.
+        Looked at twice a second, so it never asks the camera itself: ``_auto_setup`` does, when it has to log in."""
+        held = lambda d: self.flown_by_other(d) or self.being_asked(d) or self.listed_elsewhere(d)  # noqa: E731
+        for device_id in [d for d in self._left_alone if not held(d)]:
             self._left_alone.discard(device_id)
             self._auto_setup(device_id)
         opened, before = self._active_id(), self._opened
@@ -1901,7 +1908,7 @@ class ConnectionsRuntime(QObject):
     # --- read facts from the camera itself ------------------------------------------
     def _auto_inspect(self, device_id):
         """Read the camera's IDs and facts whenever it is reachable, so nobody types them."""
-        if self._camera_inspect is None or device_id in self._inspect_busy or self.leave_alone(device_id):
+        if self._camera_inspect is None or device_id in self._inspect_busy:
             return
         # While the video plays the station leaves the camera alone (pauseListening) — but our firmware's video is
         # always pushed, so it plays from the start: what was never read (firmware version, video settings) is read
@@ -1925,7 +1932,7 @@ class ConnectionsRuntime(QObject):
             # Our camera's agent answers: it has not restarted, what was read stays true (a full SSH login every 5 s
             # was the rest of the load on the owner's camera, 2026-12-08). Read again once a minute.
             every = OURS_INSPECT_EVERY_S
-        if self._clock() - at < every - 0.5:
+        if self._clock() - at < every - 0.5 or self.leave_alone(device_id):
             return
         self._inspect_busy.add(device_id)
         self._inspect_at[device_id] = (self._clock(), False)

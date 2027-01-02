@@ -623,6 +623,19 @@ def build(rt):
     camera_agent.group_unsure = group.flyer_unknown
     connections.listed_elsewhere = camera_agent.listed_elsewhere
     connections.leave_alone = fc_link.leave_alone = camera_prepare.leave_alone = camera_agent.leave_alone
+    connections.flown_by_other = camera_prepare.flown_by_other = camera_agent.flown_by_other
+    connections.being_asked = camera_prepare.being_asked = camera_agent.being_asked
+    camera_agent.through_open_session = inspector.through_open
+    camera_agent.release_told = camera_prepare.release_told
+    camera_agent.flyer_told = camera_prepare.flyer_told
+    camera_prepare.flown_word = camera_agent.flown_word
+    camera_prepare.ask_who_flies = camera_agent.ask_who_flies
+    camera_reflash.flown_by_other = camera_agent.flown_by_other  # nobody flashes a drone in the air
+    camera_guard.flown_by_other = camera_agent.flown_by_other  # ... or restarts its camera
+    camera_guard.restart_held = camera_agent.restart_held
+    camera_guard.answers_here = camera_agent.answers_here
+    camera_reflash.flown_unsure = camera_guard.flown_unsure = camera_prepare.flown_unsure = camera_agent.flown_unsure
+    camera_reflash.note_flown = camera_guard.note_flown = camera_agent.note_flown
     camera_guard.pilot_notes = camera_agent.pilot_notes
     starlink_dish.flown_elsewhere = camera_features.flown_elsewhere = camera_agent.flown_elsewhere
     starlink_dish.flyer_unknown = camera_features.flyer_unknown = camera_agent.flyer_unknown

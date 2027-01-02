@@ -287,7 +287,9 @@ class NavigationUiPolicyTests(unittest.TestCase):
         self.assertIn('model: root.onlineCameras', self.home)
         self.assertIn('model: root.showOffline ? root.offlineCameras : []', self.home)
         self.assertIn(
-            'if(connected)return;if(groupServer.flights[deviceId]||updater.updateRequired||!homePanel.canFly(deviceId))return;setupScreen.stop();w.connectDevice(deviceId);if(connected){preflightCheck.start();w.sayLowSpaceOnce();}',
+            'if(connected)return;if(groupServer.flights[deviceId]||updater.updateRequired||!homePanel.canFly(deviceId))return;'
+            'if(typeof cameraPrepare!=="undefined"&&cameraPrepare&&cameraPrepare.askFirst(deviceId))return;'
+            'setupScreen.stop();w.connectDevice(deviceId);if(connected){preflightCheck.start();w.sayLowSpaceOnce();}',
             self.main,
         )
 

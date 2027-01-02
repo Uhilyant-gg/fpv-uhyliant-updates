@@ -1407,6 +1407,47 @@ def test_a_one_copy_camera_that_took_off_during_its_backup_is_not_written(tmp_pa
     assert index(camera, UPGRADE_KEEP) == -1 and index(camera, "fw_setenv") == -1 and not marks.pending_for("c1")
 
 
+@pytest.mark.parametrize("how", ("the word", "the agent's note"))
+def test_a_one_copy_camera_another_station_took_during_its_backup_is_not_written(tmp_path, how):
+    """PR 1088 with PR 1089: who flies is asked after this copy too, also when the arm state is not known."""
+    camera = Camera("", able="1")
+    reflash, marks = reflash_of(tmp_path, camera)
+    flown = []
+    reflash._save_flash = lambda session, device_id, root: flown.append(1)
+    hook = {"the word": "flown_by_other", "the agent's note": "note_flown"}[how]
+    setattr(reflash, hook, lambda *_: bool(flown))
+    reflash.start("c1", True, ground=True)
+    assert flown and reflash.stateFor("c1") == {"state": "failed", "text": TEXT["flying"]}
+    assert index(camera, UPGRADE_KEEP) == -1 and index(camera, "fw_setenv") == -1 and not marks.pending_for("c1")
+
+
+@pytest.mark.parametrize("how", ("the word", "the agent's note", "a fault while asking"))
+def test_a_camera_flown_after_its_first_step_is_refused_and_gets_its_sensor_back(tmp_path, monkeypatch, how):
+    """PR 1088 with PR 1089: the sensor's word was corrected, the camera restarted, then another station took it."""
+    camera = Camera("", asked=True)
+    camera.sensor = "env imx307\ndriver imx335"
+    reflash, _ = reflash_of(tmp_path, camera)
+    steps = []
+
+    def step(self, package):
+        steps.append(package)
+        return {"state": "again", "text": "", "asks": {"to": NEW, "from": OLD}, "log": "", "wrote": False}
+
+    def note(*_, **_own):
+        if steps and how == "a fault while asking":
+            raise ValueError("not the link")
+        return bool(steps)
+
+    monkeypatch.setattr(camera_copies.Install, "step", step)
+    monkeypatch.setattr(reflash, "_back", lambda *a, **k: {"state": "", "version": OLD, "host": "192.168.1.10"})
+    setattr(reflash, "flown_by_other" if how == "the word" else "note_flown", note)
+    reflash.start("c1", True, ground=True)
+    got = reflash.stateFor("c1")
+    assert got["state"] == "failed" and (got["text"] == TEXT["flying"] or how == "a fault while asking")
+    wrote = index(camera, "fw_setenv sensor imx335")
+    assert wrote > 0 and index(camera, "fw_setenv sensor imx307") > wrote and len(steps) == 1
+
+
 @pytest.mark.parametrize("how", ("said", "never restarted"))
 def test_a_refused_change_to_two_copies_puts_the_sensor_back(tmp_path, how):
     """Fifth review of PR 1088: U-Boot's «sensor» was corrected for a firmware that did not come."""

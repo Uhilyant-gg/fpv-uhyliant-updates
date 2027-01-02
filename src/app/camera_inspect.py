@@ -178,6 +178,9 @@ def inspect_camera(host: str, credentials, shell) -> dict:
     return cs.with_camera(host, credentials, shell, action)
 
 
+OPEN_WAIT_S = 3.0
+
+
 class InspectorPool:
     """Keeps one SSH session per camera open between reads.
 
@@ -234,8 +237,35 @@ class InspectorPool:
             return {"state": "read", **facts}
         return {"state": last, "message": cs.MESSAGES[last]}
 
-    def _close(self, host: str):
+    def through_open(self, host: str, work):
+        """``work(session)`` in the session open to this camera; None: there is none, or it did not answer in
+        OPEN_WAIT_S (the link broke: paramiko alone would wait for an hour), and it is closed then."""
+        import threading
+
         with self._lock:
+            session = self._sessions.get(host)
+        if session is None:
+            return None
+        said = []
+
+        def run():
+            try:
+                said.append(work(session))
+            except Exception:  # noqa: BLE001 - a dead session: the caller logs in
+                pass
+
+        thread = threading.Thread(target=run, name="camera-question", daemon=True)
+        thread.start()
+        thread.join(OPEN_WAIT_S)
+        if not said:
+            self._close(host, session)
+            return None
+        return said[0]
+
+    def _close(self, host: str, only=None):
+        with self._lock:
+            if only is not None and self._sessions.get(host) is not only:
+                return  # opened anew meanwhile
             session = self._sessions.pop(host, None)
         if session is not None:
             try:

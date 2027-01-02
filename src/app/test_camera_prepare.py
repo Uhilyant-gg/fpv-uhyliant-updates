@@ -2,6 +2,7 @@
 is on the home screen; any other firmware is «needs-flash»."""
 
 import gc
+import re
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QObject, Signal
@@ -169,6 +170,188 @@ def test_a_prepared_camera_is_checked_after_the_group_has_said_who_flies_and_the
     assert asked == ["c1"] and prep.blockFor("c1") == {}
     prep.check()
     assert asked == ["c1"]
+
+
+@pytest.mark.parametrize("word", ("free", "flown"))
+def test_a_camera_back_after_a_new_battery_is_checked_before_the_flight_while_it_is_asked_who_flies(word):
+    """Review of PR 1089: «being asked» was taken for «flown»: «▶» opened at once and the check came up to 300 s later,
+    so an outdated camera could fly."""
+    asked, clock, online, state = [], [1000.0], ["online"], [""]
+
+    class Own(Passwords):
+        def has_own(self, device_id):
+            return True
+
+        def own_state(self, device_id, host):
+            asked.append(clock[0])
+            return "ok"
+
+    item = camera_item(openipcIdentity={"prepared": {"v": VERSION, "id": "x"}})
+    prep, _devices = make(
+        Camera(),
+        items=[item],
+        passwords=Own(),
+        presence=lambda d: online[0],
+        flying=lambda d: False,
+        clock=lambda: clock[0],
+    )
+    prep.look()
+    prep.check()
+    assert len(asked) == 1
+    clock[0] += 60
+    online[0] = "off"
+    prep.look()
+    clock[0] += 30
+    online[0], state[0] = "online", "asked"
+    prep.leave_alone = lambda d: state[0] != "free"
+    prep.flown_by_other = lambda d: state[0] == "flown"
+    prep.being_asked = lambda d: state[0] == "asked"
+    prep.look()
+    assert prep.blockFor("c1")["state"] == "waiting"
+    prep.check()
+    assert prep.blockFor("c1")["state"] == "waiting" and len(asked) == 1
+    clock[0] += camera_prepare.PREPARED_WAIT_S - 1
+    assert prep.blockFor("c1")["state"] == "waiting"
+    state[0] = word
+    if word == "flown":
+        prep.check()
+        assert prep.blockFor("c1") == {} and len(asked) == 1, "it may only be watched"
+        clock[0] += 100
+        state[0] = "free"
+    else:
+        clock[0] += 2  # a second later than «▶» waits
+    soon = []
+    prep._soon = lambda: soon.append(1)
+    prep._look_if_free()
+    assert soon == [1]
+    prep.check()
+    assert len(asked) == 2 and prep.blockFor("c1") == {}, "checked at once, not 5 minutes later"
+
+
+OLD_RELEASE = re.sub(r"(?m)^(UHYLIANT_VERSION=).*$", r"\g<1>2.1.1", OURS_RELEASE)
+
+
+def flown_outdated(v=VERSION):
+    """An outdated camera that a station outside the group flies: → (prep, its camera, what camera_agent says)"""
+    said = {"word": "fresh", "asked": 0, "answers": True, "flown": []}
+    camera = Camera(release=OLD_RELEASE)
+    item = camera_item(openipcIdentity={"prepared": {"v": v, "id": "x"}})
+    prep, _devices = make(camera, items=[item], presence=lambda d: "online", flying=lambda d: False)
+    prep.leave_alone = prep.flown_by_other = lambda d: bool(said["word"])
+    prep.flown_word = lambda d: said["word"]
+
+    def ask(_device):
+        said["asked"] += 1
+        return said["answers"]
+
+    prep.ask_who_flies = ask
+    prep.flyNow.connect(said["flown"].append)
+    prep.look()
+    prep.check()
+    prep.release_told("c1", OLD_RELEASE)
+    prep.flyer_told("c1")
+    return prep, camera, said
+
+
+@pytest.mark.parametrize("v", (VERSION, VERSION - 1))
+def test_an_outdated_camera_another_station_flies_may_be_watched(v):
+    """Fourth review of PR 1089, 2: «▶» was shut for a station outside the group: no watching, no takeover after 20 s."""
+    prep, camera, said = flown_outdated(v)
+    block = prep.blockFor("c1")
+    assert not block.get("state") and not block.get("ask") and block["update"]["from"] == "2.1.1"
+    assert prep.askFirst("c1") is False and said["asked"] == 0, "opened at once"
+    prep.release_told("c1", "")
+    assert prep.updateFor("c1"), "not read: not changed"
+    prep.release_told("c1", OURS_RELEASE)
+    assert prep.updateFor("c1") == {} and prep.blockFor("c1").get("state") != "update", "updated by its pilot meanwhile"
+    prep.release_told("c1", OLD_RELEASE)
+    assert camera.ran == [], "not one login"
+    said["word"] = ""
+    prep.flyer_told("c1")
+    assert prep.blockFor("c1")["state"] == "update", "landed: the update first, as ever"
+    prep.check()
+    assert camera.ran, "the full check, as soon as it is free"
+
+
+@pytest.mark.parametrize("word", ("old", ""))  # "": it has just run out and nobody has asked again yet
+@pytest.mark.parametrize("answer", ("fresh", "", "none"))
+def test_an_old_word_is_asked_again_by_the_press(word, answer):
+    prep, _camera, said = flown_outdated()
+    said["word"] = word
+    block = prep.blockFor("c1")
+    assert block["ask"] and not block.get("state"), "«▶» can be pressed"
+    assert prep.askFirst("c1") is True and prep.askFirst("c1") is True and said["asked"] == 1, "a double click"
+    assert prep.blockFor("c1")["state"] == "waiting" and prep.armBlockFor("c1") == {} and said["flown"] == []
+    if answer == "none":  # the camera did not answer in time: what was known last decides
+        prep._end_press("c1")
+        answer = word
+    else:
+        said["word"] = answer
+        prep.flyer_told("c1")
+    assert said["flown"] == (["c1"] if answer else [])
+    assert prep.blockFor("c1").get("state") == (None if answer else "update")
+    prep._end_press("c1")
+    assert len(said["flown"]) <= 1, "opened once"
+
+
+def test_the_start_that_follows_the_answer_does_not_ask_again():
+    prep, _camera, said = flown_outdated()
+    said["word"], again = "old", []
+    prep.flyNow.connect(lambda d: again.append(prep.askFirst(d)))
+    prep.askFirst("c1")
+    prep.flyer_told("c1")  # the login failed: the word is the old one, and the person waits for the picture
+    assert again == [False] and said["asked"] == 1
+
+
+def test_a_press_whose_first_login_failed_waits_for_the_next_one():
+    prep, _camera, said = flown_outdated()
+    said["word"] = ""
+    prep.being_asked = lambda d: True
+    prep.askFirst("c1")
+    prep.flyer_told("c1")
+    assert said["flown"] == [] and prep.blockFor("c1")["state"] == "waiting"
+    said["word"] = "fresh"
+    prep.flyer_told("c1")
+    assert said["flown"] == ["c1"]
+
+
+def test_a_press_the_station_can_answer_itself_does_not_wait():
+    prep, _camera, said = flown_outdated()
+    said.update(word="", answers=False)
+    assert prep.askFirst("c1") is True
+    assert said["flown"] == [] and prep.blockFor("c1")["state"] == "update"
+
+
+def test_the_version_told_never_hides_that_the_camera_says_it_is_flown():
+    """Its notes say «armed» (a station with an older agent): main's «flown» stays."""
+    prep, _camera, said = flown_outdated()
+    said["word"] = ""
+    prep._told_flown.clear()
+    prep._updates.clear()
+    prep._flown("c1")
+    prep.release_told("c1", OLD_RELEASE)
+    assert prep.updateFor("c1") and prep.states["c1"] == "flown" and prep.blockFor("c1") == {}
+
+
+@pytest.mark.parametrize("cut", ("NAME=Uhiles\nBUILD_OPTION=uhyliant\n", 'UHYLIANT_VERSION="9.9.9"\n', "NAME=Uhi"))
+def test_half_a_version_does_not_clear_a_known_update(cut):
+    """Fourth review, 3."""
+    prep, _camera, _said = flown_outdated()
+    prep.release_told("c1", cut)
+    assert prep.updateFor("c1")
+
+
+def test_looking_whether_a_camera_is_free_never_asks_the_camera():
+    asks = []
+    prep, _devices = make(Camera())
+    prep.leave_alone = lambda d: bool(asks.append(d)) or True
+    prep.flown_by_other, prep.being_asked = lambda d: True, lambda d: False
+    prep.check()
+    assert asks == ["c1"]
+    for _ in range(60):
+        prep._look_if_free()
+        prep.blockFor("c1")
+    assert asks == ["c1"]
 
 
 def test_a_camera_not_prepared_waits_too_but_not_the_one_being_added():

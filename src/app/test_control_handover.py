@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 
 import camera_agent as ca
+import firmware_pin
+import who_flies
 from test_camera_agent import Fc, Obj, Shell, Vault, status_bytes, wait_until
 from udp_ports import ANSWER_S, assert_silent, free_udp_port, wait_listening
 
@@ -982,11 +984,13 @@ class FakeAgent:
         self.pilot = values["id"]
         self.steer = clock()  # the pilot's last channels taken
         self.steered = False  # this pilot has steered through this agent, or took the drone to do so
+        self.says_who = True  # False: no note of who flies (an agent before 2.1.54)
         self.says_steer = True  # False: an agent before 2.1.54 (any packet of the pilot's counts, and no «uh_steer»)
         self.offer = None
         self.changes = 0
+        self.boot = None  # the camera image's own agent: when it began; no controls in it, no pilot known, «not asked»
         self.home = False  # the pilot's station sits on its home screen (its status request asks for the video's pause)
-        self.armed = False
+        self.armed = False  # None: the agent cannot tell (CRSF, or nobody asks the controller)
         self.arm_read = None  # when set: a controller that only answers questions, and when it was asked last
         self.asked = clock()  # the pilot's last question
         self.radio = {}  # id -> a reader's last channels, never applied
@@ -1041,7 +1045,13 @@ class FakeAgent:
             silent = now - self.slots[self.pilot]["heard"]
             state = 1 if silent <= 0.5 else 2 if silent <= 0.5 + self.hold_s else 3
             return status_bytes(
-                seq, metrics=self._lines(now).encode(), key=slot["key"], fec=(0, 16, 0, 0, 0, 0), state=state
+                seq,
+                metrics=self._lines(now).encode(),
+                key=slot["key"],
+                fec=(0, 16 if self.boot is None else 0, 0, 0, 0, 0),
+                state=state,
+                control=int(self.boot is None),
+                uptime=3600 if self.boot is None else int(now - self.boot),
             )
         return None
 
@@ -1049,6 +1059,9 @@ class FakeAgent:
         self.pilot, self.offer, self.steered, self.home = who, None, True, False
         self.slots[who]["heard"] = self.steer = self.clock()
         self.changes += 1
+
+    def arm_word(self):
+        return "u" if self.armed is None else str(int(self.armed))
 
     def _lines(self, now):
         name = lambda s: urllib.parse.quote(s["name"]) or "-"  # noqa: E731
@@ -1063,6 +1076,8 @@ class FakeAgent:
         ]
         if self.offer and now < self.offer[1]:
             out.append(f"uh_offer {self.offer[0]} {int((self.offer[1] - now) * 1000)}")
+        if self.says_who:
+            out += [f"uh_armed {self.arm_word()}", f"uh_pause {int(self.home)} {int(self.home)} 0"]
         return "\n".join(out + [f"uh_changes {self.changes}"]) + "\n"
 
 
@@ -1103,6 +1118,9 @@ class World:
         self.agent = None
         self.cut = {}
         self.session_file = ""
+        self.release = ""  # its /etc/os-release
+        self.cut_release = None  # ... its answer as it is, when it came in part
+        self.ours = False  # our firmware with no agent running
         self.notes = {}  # station id -> its fresh note's «armed» (/tmp/uh_station.<id>)
 
     def clock(self):
@@ -1133,6 +1151,17 @@ class CamShell(Shell):
                 if world.agent.heard is not None:
                     text += f"heard={world.uptime(world.agent.heard)}\n"
             return (0, text + f"now={world.uptime(world.now)}\n")
+        if command == firmware_pin.RELEASE_WHOLE:
+            return world.cut_release or (0, f"{world.release}\n\n{firmware_pin.RELEASE_END}\n")
+        if command == who_flies.COMMAND:
+            agent, now = world.agent, world.uptime(world.now)
+            ours = "w_ours=1\n" if agent is not None or world.ours else ""
+            if agent is None or not agent.says_who:
+                return (0, f"w_now={now}\n{ours}")
+            heard = agent.boot is None and agent.pilot and world.now - agent.slots[agent.pilot]["heard"] < ca.TAKEOVER_S
+            fly = int(agent.armed is None and agent.steered)
+            note = f"w_armed={agent.arm_word()}\nw_at={now}\nw_fly={fly}\nw_pilot={agent.pilot if heard else ''}\n"
+            return (0, f"w_now={now}\n{ours}{note}" + ("w_paused=1\n" if agent.home else ""))
         if command == ca.PARK:
             world.session_file = re.sub(r"(?m)^control=.*$", "control=0", world.session_file)
             return (0, "")
