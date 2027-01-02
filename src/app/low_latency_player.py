@@ -257,9 +257,7 @@ def colours(frame) -> dict:
 
     def mean(index, wide, rows, step=1, first=0):
         data, line = memoryview(frame.planes[index]), frame.planes[index].line_size
-        taken = [
-            data[(rows * r // 32) * line + (wide * c // 32) * step + first] for r in range(32) for c in range(32)
-        ]
+        taken = [data[(rows * r // 32) * line + (wide * c // 32) * step + first] for r in range(32) for c in range(32)]
         return round(sum(taken) / len(taken))
 
     if name in QT_FORMATS:
