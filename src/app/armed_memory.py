@@ -109,6 +109,12 @@ class ArmedMemory:
         self._camera, self._since = "", None  # the last whose(), and since when it is another one
         self._source = ""  # the camera whose word the last one was
         self._heard = False  # seen armed by the last word, not only remembered
+        self._down = {}  # camera -> when its drone was last heard disarmed, if that was its last word
+        self._lost = {}  # camera open in flight -> since when its flight controller is heard no more
+        self._opened = whose
+        # After that only these tell an unplugged battery from a drone that may have been armed unheard (startup_cameras):
+        self.arm_on = lambda camera: False  # steered from here with the radio's ARM switch on
+        self.alive_at = lambda camera: float("-inf")  # when the camera's agent answered last
 
     def note(self):
         """At every word of the flight controller."""
@@ -123,6 +129,15 @@ class ArmedMemory:
         hear = getattr(self.elsewhere, "heard", None)
         if self._source and hear is not None:
             hear(self._source, armed)
+        if self._source and armed is False:
+            self._down[self._source] = self._clock()
+        elif armed is True:
+            self._down.pop(self._source, None)
+        if armed is not None:
+            self._lost.pop(self._source, None)
+        elif self._source and self._source == self._opened():  # after «Вийти» the data end by themselves
+            self._lost.setdefault(self._source, self._clock())
+        self._doubt(self._source)
         # Asked at every word, not only an armed one: so it learns when our own flight ended.
         elsewhere = bool(self._source and self.elsewhere(self._source))
         theirs = armed is True and elsewhere
@@ -131,6 +146,13 @@ class ArmedMemory:
             self._seen = (self._source, self._clock())
         elif (theirs or armed is False) and self._source == self.device():
             self._seen = None
+
+    def _doubt(self, camera):
+        """«Disarmed» is no longer known: the data ended in flight, yet the battery is on or the ARM switch too. Only
+        while the camera is open: the home screen may read a landed one again, with a new battery."""
+        lost = self._lost.get(camera) if camera == self._opened() else None
+        if lost is not None and (self.arm_on(camera) or self.alive_at(camera) > lost + 1):
+            self._down.pop(camera, None)
 
     def device(self) -> str:
         """The camera of the armed drone, "" = none or not known."""
@@ -144,6 +166,14 @@ class ArmedMemory:
         if self._clock() - at > LONGEST_S or (device and self.elsewhere(device)):
             self._seen = None
         return self._seen is not None
+
+    def over(self, camera, since) -> bool:
+        """This station's flight with the camera, begun at ``since``, is known to be over: the last word about its motors
+        in it, or after it, was «disarmed» (an unplugged battery takes nothing back, _doubt), or another station flies it. Armed
+        or never heard = not known: the drone may still fly."""
+        self.note()
+        self._doubt(camera)
+        return self._down.get(camera, float("-inf")) >= since or bool(self.elsewhere(camera))
 
     def silent(self) -> str:
         """It flies only by what was last heard: «вимкніть мотори» does not help, this text does. "" = no such drone."""
