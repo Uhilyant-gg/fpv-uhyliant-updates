@@ -136,6 +136,7 @@ class CloudAccount(QObject):
         self.on_logout_others = None
         self.sign_out = None  # main: key_rotation, which finishes a sign-out whose answer was lost
         self.this_station = None  # main: () -> this PC's node in its group ('' none), read in the worker thread
+        self.before_delete = lambda: ""  # main: who flies in the account's other groups ('' = nobody; blocking)
         self.on_delete = None  # main: () -> the job that takes this PC out of the account's groups (group_runtime)
         self.on_invite = None  # main: a group invitation code typed at the first start → the join request (once)
         self._invite = ""
@@ -969,6 +970,9 @@ class CloudAccount(QObject):
         leave = self.on_delete() if self.on_delete is not None else None
 
         def job():
+            why = self.before_delete()
+            if why:
+                return why
             client.delete_account(session, password)
             if leave is not None:
                 try:
@@ -976,7 +980,10 @@ class CloudAccount(QObject):
                 except Exception:  # noqa: BLE001 - the account is gone already: this PC lets it go too
                     pass
 
-        def finish(_):
+        def finish(why):
+            if why:
+                self._message = why
+                return
             for name in ("token-", "pending-"):
                 try:
                     self._vault.delete("cloud/" + name + person)

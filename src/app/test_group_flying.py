@@ -56,6 +56,23 @@ def test_the_owner_is_told_who_flies_and_nothing_changes(tmp_path, monkeypatch, 
         assert group.leaveError == '' and state.member(orel) is None
 
 
+def test_right_after_a_start_the_group_is_not_deleted_before_its_stations_have_said_who_flies(tmp_path, monkeypatch):
+    account = AccountRuntime(tmp_path / 'accounts.json')
+    group, _hub = wg_runtime(tmp_path, monkeypatch, account)
+    state, *_ = wg_group(tmp_path / 'g', monkeypatch)
+    orel = orel_flies(state)
+    state.flight(orel, 'cam', False)
+    monkeypatch.setattr(group, '_state', state)
+    monkeypatch.setattr(type(account), 'mode', 'owner')
+    now = [1000.0]
+    group._clock, group._listening_from = lambda: now[0], 1000.0
+    group.removeMember(orel)
+    assert group.leaveError.startswith('Ще не відомо') and state.member(orel)
+    now[0] += FLIGHTS_HEARD_S
+    group.removeMember(orel)
+    assert group.leaveError == '' and state.member(orel) is None
+
+
 def test_after_a_start_nobody_has_said_is_not_nobody_flies(tmp_path, monkeypatch):
     """Bench 2.1.54-rc14: the home screen logged in to the camera another station flew before the group told who flies."""
     account = AccountRuntime(tmp_path / 'accounts.json')

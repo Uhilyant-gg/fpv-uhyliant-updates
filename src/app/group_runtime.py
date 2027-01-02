@@ -19,6 +19,7 @@ import app_paths
 import gui_offload
 import job_faults
 import cloud_groups
+import group_in_air
 from group_client import WireGuardJoin, http_json, no_wireguard_text
 from group_server import FLIGHT_HOLD, MIN_PASSWORD, PORT, WIREGUARD, GroupServerState, start_http, wg_node
 from group_sync import ASK, GONE, MINE, GroupSync, RemovedCameras
@@ -142,6 +143,7 @@ class GroupRuntime(QObject):
         self._leave_error = ''
         self._left.connect(self._on_left)
         self.wireguard_hub = None  # wireguard_hub.WireGuardHub, set by main: the group's network
+        self.ask_camera = None  # main: address -> does another station fly the camera there (group_in_air.ask_camera)
         # The group in the cloud (cloud_groups.CloudGroup, set by main; plan step 3): membership, roles and the code
         # live there; this PC's hub follows it.
         self.cloud = None
@@ -321,11 +323,15 @@ class GroupRuntime(QObject):
         """Somebody else of this PC's own group flies: their drone's link goes over this hub, nothing is taken off it."""
         names = self._state.flying_names(**who) if self._account.mode == 'owner' else ''
         self._leave_error = (
-            f'Зараз летить {names}, тому нічого не змінено. Після посадки натисніть ще раз.' if names else ''
+            group_in_air.flies_text(names)
+            if names
+            else 'Ще не відомо, чи хтось із групи летить через цей ПК. Спробуйте за хвилину.'
+            if self.others_fly() == '?'
+            else ''
         )
-        if names:
+        if self._leave_error:
             self.changed.emit()
-        return bool(names)
+        return bool(self._leave_error)
 
     def _on_a_server(self):
         return any(s.get('id') == self._account.activeId for s in self._account.servers)
@@ -355,7 +361,8 @@ class GroupRuntime(QObject):
         self._leaving = False
         if error:
             named = self._silent() if error == 'silent' else ''
-            self._leave_error = named + '.' if named else cloud_groups.leave_text(error)
+            whole = str(error).endswith('.')  # a sentence already (group_in_air)
+            self._leave_error = named + '.' if named else error if whole else cloud_groups.leave_text(error)
             if self.cloud is not None:
                 self.cloud.refresh()  # whose the group is may be the reason
         elif what.startswith('other:'):
@@ -430,7 +437,8 @@ class GroupRuntime(QObject):
     def removeServer(self, server_id):
         """A saved server goes from the list without moving to it (owner, 2026-12-06, «А»): what ``leaveInfo`` said, in
         the cloud first, then here (a group's server on this PC: its member stations off the hub; the hub's lobby
-        belongs to the active group and stays). True: started or done, as in ``leaveServer``."""
+        belongs to the active group and stays). Before that it is asked who flies in it (group_in_air). True: started
+        or done, as in ``leaveServer``."""
         if self._in_air():
             return self._say_silent()
         if self._leaving:
@@ -438,21 +446,44 @@ class GroupRuntime(QObject):
         s, gid = self._saved(server_id)
         if not server_id or server_id == self._account.activeId or not s:
             return False
-        own, path, vault = s.get('mode') == 'owner', self._path_for(server_id), self._vault
+        own = s.get('mode') == 'owner'
+        state = GroupServerState(self._path_for(server_id), vault=self._vault) if own else None
+        action = self.leaveInfo(server_id)['action'] if gid else ''
+        if gid and not action:
+            return False
+        if not gid and not own:
+            return self._account.remove_other(server_id)
+        leave = self.cloud.leave_job(gid, action) if gid else lambda: ''
+        asked = own or action == 'delete'  # a member who leaves takes nobody's place: the group's server waits by itself
 
         def work():
             if own:
-                GroupServerState(path, vault=vault).delete_group(lobby=False)
+                state.delete_group(lobby=False)
 
-        if gid:
-            action = self.leaveInfo(server_id)['action']
-            if not action:
-                return False
-            self._leave_in_worker('other:' + server_id, work, self.cloud.leave_job(gid, action))
-            return True
-        if own:
-            self._work(work)
-        return self._account.remove_other(server_id)
+        def cloud():
+            return (self._other_group_flies(state, gid) if asked else '') or leave()
+
+        self._leave_in_worker('other:' + server_id, work, cloud)
+        return True
+
+    def _other_group_flies(self, state, gid) -> str:
+        """Why a group this station is not on may not go now ('' = nobody flies in it). Blocking: a worker thread."""
+        hub = self.wireguard_hub
+        # While this PC is a member of another group its own hub is down: nobody flies over it, and its addresses are
+        # other cameras'.
+        mine = hub is not None and not hub.member_now()
+        group = self.cloud.read_now(gid) if gid else None
+        return group_in_air.why_not(state, group, hub.address_of if mine else None, self.ask_camera)
+
+    def other_groups_fly(self) -> str:
+        """... the same for every own group of this account that the station is not on: before all of them go."""
+        for s in list(self._account.servers):
+            if s['mode'] == 'owner' and s['id'] != self._account.activeId:
+                state = GroupServerState(self._path_for(s['id']), vault=self._vault)
+                why = self._other_group_flies(state, self._saved(s['id'])[1])
+                if why:
+                    return why
+        return ''
 
     @Slot(result=bool)
     def leaveAllServers(self):
@@ -463,7 +494,7 @@ class GroupRuntime(QObject):
             return False
         if self._others_fly():
             return True
-        self._leave_in_worker('all', self.leave_all_job())
+        self._leave_in_worker('all', self.leave_all_job(), self.other_groups_fly)
         return True
 
     def leave_all_job(self):

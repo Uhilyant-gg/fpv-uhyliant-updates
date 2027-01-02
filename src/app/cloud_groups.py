@@ -1050,6 +1050,14 @@ class CloudGroup(QObject):
 
         self._background(lambda: self._client.read(session, gid), finish)
 
+    def read_now(self, gid):
+        """The cloud's record of a group as it is now; None without an answer. Blocking: a worker thread only."""
+        session = self._session()
+        try:
+            return self._client.read(session, gid)[1] if session is not None else None
+        except Exception:  # noqa: BLE001 - no clear answer: leaving itself says why
+            return None
+
     def leave_job(self, gid, action):
         """For a worker thread: this account leaves the group, or deletes it for everyone. '' when the cloud did it (or
         the account is not in the group any more), else why not: then nothing may change on this PC either."""

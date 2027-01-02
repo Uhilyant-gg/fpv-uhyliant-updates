@@ -4,7 +4,7 @@ video presets, key frames, «Захист від втрат», night, picture-in
 
 import camera_inspect
 import camera_setup
-
+import group_in_air
 import low_latency_player
 import push_video
 import video_presets
@@ -468,6 +468,7 @@ def build(rt):
     d.deviceForgotten.connect(group.cloud_cameras.forgotten)
     # «Видалити акаунт назавжди»: this PC's part of the account's groups comes down with it.
     cloud.on_delete = group.leave_all_job
+    cloud.before_delete = group.other_groups_fly
     from starlink_runtime import StarlinkRuntime
 
     dish_shell = camera_passwords.shell_opener(ACCOUNT_DATA / 'camera_known_hosts')
@@ -619,6 +620,8 @@ def build(rt):
     fc_port_bridge.agent_on = lambda: camera_agent.enabled
     # Another station flies the camera: this one logs in to it only for what it cannot watch without.
     camera_agent.group_flown = group.flying_now
+    # A group of this PC the station is not on goes only when none of its cameras is flown over this PC's hub.
+    group.ask_camera = lambda address: group_in_air.ask_camera(address, dish_shell, camera_agent.own_id())
     armed_drone.elsewhere.only_watches = camera_agent.video_elsewhere  # a drone only watched here is not ours
     # A camera that has only just started names nobody: that is no word about a pilot.
     armed_drone.elsewhere.flown_elsewhere = lambda c: (
