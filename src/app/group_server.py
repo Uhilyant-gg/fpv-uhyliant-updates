@@ -983,10 +983,12 @@ class GroupServerState:
             self.keys['cameraPassword'] = {'gens': cp.clean_gens(record.get('gens')), 'cams': cams}
             self.sealed.save(self.keys)
 
-    def flight(self, node, camera_id, active, mark=''):
+    def flight(self, node, camera_id, active, mark='', holds=None):
         """Take (or keep) a camera for a flight, or give it back. The lock lasts FLIGHT_HOLD s. mark: the station's name
         for this very flight, in all its words, so that a late one of an old flight neither ends nor replaces the new
-        one; '' = a station before it: its word counts as it always did."""
+        one; '' = a station before it: its word counts as it always did. holds: does the station hold the controls, as the
+        camera's agent says (who_flies.holds): True takes the camera at once, False only looks and takes it from nobody
+        who may fly; None = not known, or an older station: who opened it first has it."""
         with self.lock:
             member = self.member(node)
             if member is None:
@@ -996,15 +998,21 @@ class GroupServerState:
             current = flights.get(camera_id)
             if mark and not active:
                 self._ended[(node, camera_id)] = mark
-            if current and current.get('until', 0) > now and current['node'] != node:
-                self._word_aside(node, camera_id, active, mark)
+            ended = bool(mark) and self._ended.get((node, camera_id)) == mark
+            other = bool(current) and current['node'] != node
+            looks = other and bool(current.get('looks'))
+            # To who only looks, a pilot who fell silent is still there.
+            hold = who_flies.FLIGHT_S - FLIGHT_HOLD if holds is False and not looks else 0
+            takes = active and not ended and (holds is True or (looks and holds is None))
+            if other and current.get('until', 0) + hold > now and not takes:
+                self._word_aside(node, camera_id, active, mark, holds)
                 return 409, {'error': 'busy', 'flyingBy': current['callsign']}
-            if active and mark and self._ended.get((node, camera_id)) == mark:
+            if active and ended:
                 return 200, {'ok': True}  # it has ended: this word was on its way longer than the one of its end
             if not active:
                 self._word_aside(node, camera_id, active, mark)
             if active:
-                if current and current.get('node') != node:
+                if other and not looks:
                     self._set_aside(camera_id, current['node'], current)
                 self._set_aside(camera_id, node, None)
                 taken = not current or current.get('until', 0) <= now or current.get('node') != node
@@ -1013,6 +1021,7 @@ class GroupServerState:
                     'callsign': member.get('callsign', ''),
                     'until': now + FLIGHT_HOLD,
                     'mark': mark,
+                    'looks': holds is False,
                 }
                 if taken or not 0 <= now - self._flights_kept < FLIGHT_KEEP_S:
                     self._keep_flights()
@@ -1022,8 +1031,9 @@ class GroupServerState:
                     self._keep_flights()
             return 200, {'ok': True}
 
-    # A station that only looks says the same «active» as a pilot, and after FLIGHT_HOLD s of his silence it takes his
-    # entry. He may still fly (review of PR 1101), so his own is kept aside until he says that it ended or FLIGHT_S is over.
+    # An older station that only looks says the same «active» as a pilot, and after FLIGHT_HOLD s of his silence it takes
+    # his entry; who holds the controls takes it at once. The former one may still fly (review of PR 1101; two stations may
+    # both believe they steer), so his own is kept aside until he says that it ended or that he only looks, or FLIGHT_S is over.
     def _set_aside(self, camera_id, node, flight):
         """``flight`` None: no longer. Replaced, never changed inside: read without the lock too."""
         aside = self.data.setdefault('flightsAside', {})
@@ -1036,19 +1046,20 @@ class GroupServerState:
         else:
             aside.pop(camera_id, None)
 
-    def _word_aside(self, node, camera_id, active, mark):
-        """A word of a station whose entry another one took: «active» holds his place on, his own end ends it."""
+    def _word_aside(self, node, camera_id, active, mark, holds=None):
+        """A word of a station whose entry another one took: «active» holds his place on, his own end, or that he only
+        looks now, ends it."""
         flight = (self.data.get('flightsAside') or {}).get(camera_id, {}).get(node)
         if flight is None:
             return
         now = self.clock()
-        if active:
-            if mark and self._ended.get((node, camera_id)) == mark:
-                return
+        if active and mark and self._ended.get((node, camera_id)) == mark:
+            return
+        if active and holds is not False:
             self._set_aside(camera_id, node, dict(flight, until=now + FLIGHT_HOLD, mark=mark))
             if 0 <= now - self._flights_kept < FLIGHT_KEEP_S:
                 return
-        elif not mark or flight.get('mark', '') in ('', mark):
+        elif active or not mark or flight.get('mark', '') in ('', mark):
             self._set_aside(camera_id, node, None)
         else:
             return
@@ -1378,7 +1389,8 @@ def make_handler(state, node_of, member_of=None):
                 return self._answer(*state.put_flash(member, body))
             if self.path == '/v1/flight':
                 camera, mark = clean(body.get('cameraId'), 64), clean(body.get('flight'), 32)
-                return self._answer(*state.flight(member, camera, bool(body.get('active')), mark))
+                holds = body['controls'] if isinstance(body.get('controls'), bool) else None
+                return self._answer(*state.flight(member, camera, bool(body.get('active')), mark, holds))
             if self.path == '/v1/wg/station':
                 return self._answer(*state.wireguard_station(member, body.get('key')))
             if self.path == '/v1/camera-wg':
