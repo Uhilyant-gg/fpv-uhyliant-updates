@@ -1,6 +1,7 @@
 """The journal of a flight on a disk that fails (audit of the recording 2026-12-31, findings 2-4 and 14)."""
 
 import json
+import ntpath
 import threading
 import time
 
@@ -469,14 +470,14 @@ def test_the_spare_folder_on_another_disk_comes_first(tmp_path):
     for folder, first in (("C:/Users/x/logs", "E:"), ("D:/logs", "C:"), ("e:/logs", "C:")):
         rt._folder = folder
         places = rt._spares("f")
-        assert len(places) == 2 and places[0].drive == first, (folder, places)
+        assert len(places) == 2 and ntpath.splitdrive(str(places[0]))[0] == first, (folder, places)
         assert all(place.name == "f" for place in places)
 
 
 def test_only_a_disk_with_room_is_a_spare_one(monkeypatch):
     free = {"D:": fl.dvr.MIN_FREE_BYTES, "E:": 1000, "F:": None}
     monkeypatch.setattr(fl.dvr, "other_disks", lambda known: [f"{letter}/FPV Uhyliant" for letter in free])
-    monkeypatch.setattr(fl.dvr, "free_bytes", lambda folder: free[folder.drive])
+    monkeypatch.setattr(fl.dvr, "free_bytes", lambda folder: free[ntpath.splitdrive(str(folder))[0]])
     assert [root[:2] for root in fl.other_spares("C:/x")] == ["D:"]
 
 

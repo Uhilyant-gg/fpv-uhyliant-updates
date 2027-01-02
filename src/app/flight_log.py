@@ -18,6 +18,7 @@ import app_paths
 import itertools
 import json
 import math
+import ntpath
 import os
 import re
 import threading
@@ -1243,8 +1244,8 @@ class BlackBoxRuntime(QObject):
     def _spares(self, name) -> list[Path]:
         """Where the flight ``name`` goes on when its own folder fails: a folder on another disk first."""
         roots = [Path(root) for root in (self.spare_root, *self._other_roots) if root]
-        here = os.path.normcase(Path(self.folder).anchor)
-        roots.sort(key=lambda root: os.path.normcase(root.anchor) == here)
+        here = ntpath.splitdrive(self.folder)[0].lower()
+        roots.sort(key=lambda root: ntpath.splitdrive(str(root))[0].lower() == here)
         return [root / name for root in roots]
 
     def _begin(self):
