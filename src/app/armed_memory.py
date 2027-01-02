@@ -56,14 +56,15 @@ class Elsewhere:
             self._ours[flown] = None if self._asks(self.only_watches, flown) else self._clock()
             self._watched_at[flown] = self._clock()
         self._flown = flown
-        if camera != flown and self._ours.get(camera, 0) is None and self._his_flight_ended(camera):
-            self._ours.pop(camera)
-        if camera in self._ours:
-            if self._ours[camera] is None:
-                return True
-            if camera == flown:
-                return False
-            return bool(self._group.flown_since(camera, self._ours[camera]))
+        # Asked from the screen's thread and from workers: each word is read once, the other one may take it away meanwhile.
+        ours = self._ours.get(camera, "")  # "" = not opened here
+        if camera != flown and ours is None and self._his_flight_ended(camera):
+            self._ours.pop(camera, None)
+            ours = ""
+        if ours is None:
+            return True
+        if ours != "":
+            return camera != flown and bool(self._group.flown_since(camera, ours))
         return bool(self._group.flying_now(camera)) or self._asks(self.flown_elsewhere, camera)
 
     def heard(self, camera, armed):
@@ -76,7 +77,7 @@ class Elsewhere:
     def _his_flight_ended(self, camera) -> bool:
         if self._asks(self.flown_elsewhere, camera):
             return False
-        at = self._watched_at[camera]
+        at = self._watched_at.get(camera, self._clock())
         return (
             camera in self._landed or self._clock() - at > LONGEST_S or bool(self._group.nobody_flies_since(camera, at))
         )

@@ -267,6 +267,20 @@ def test_the_flight_he_watched_ends_by_a_list_from_after_it_that_names_nobody(tm
     assert not station.drone.elsewhere("c1")
 
 
+def test_two_threads_may_end_the_flight_he_watched_at_once(tmp_path, monkeypatch):
+    """Review of PR 1098: the screen's thread and a worker asked together, and the second one broke off."""
+    group = SimpleNamespace(flown_since=lambda *_: "", flying_now=lambda _c: "")
+    elsewhere = armed_memory.Elsewhere(SimpleNamespace(inFlight=False), SimpleNamespace(activeId=""), group)
+    elsewhere._ours["c1"] = None
+
+    def nobody(*_):
+        elsewhere._ours.pop("c1", None)  # the other thread was here first
+        return True
+
+    group.nobody_flies_since = nobody
+    assert elsewhere("c1") is False
+
+
 def test_without_any_word_the_flight_he_watched_is_not_for_ever(tmp_path, monkeypatch):
     station = left_after_watching(tmp_path, monkeypatch)
     monkeypatch.setattr(station.group, "_in_group", lambda: False)
