@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QCoreApplication, QSettings
 
+import flight_files
 import flight_log as fl
 
 APP = QCoreApplication.instance() or QCoreApplication([])
@@ -142,6 +143,7 @@ def test_a_short_visit_without_arming_leaves_nothing_in_the_journal(tmp_path):
     finished = []
     rt.finished.connect(lambda: finished.append(1))
     fly(rt, clock, 5)
+    flight_files.settle(5)  # its folder goes in a thread: leaving does not wait for the disk
     assert list((tmp_path / "box").iterdir()) == [] and rt.flights == []
     # …but its summary window still opens (owner 2026-12-12: after EVERY exit from the flight screen).
     assert finished == [1] and rt.lastSummary["short"] is True and rt.lastSummary["folder"] == ""

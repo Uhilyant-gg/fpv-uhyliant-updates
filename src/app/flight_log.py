@@ -1349,6 +1349,7 @@ class BlackBoxRuntime(QObject):
             # A short look at the flight screen without arming is not a flight: nothing for the journal. The summary
             # window still opens (owner 2026-12-12: «він має бути завжди»), it only has no files to show.
             log.files.remove()
+            self._deleted[folder_key(log.files.home)] = next(self._reading)  # a list read before it is gone: not in it
             summary["folder"] = ""
             summary["short"] = True
         elif recorded:

@@ -386,7 +386,7 @@ Popup {
    visible: root.ours && root.online && settingsColumn.facts.firmware
    Layout.fillWidth: true
    spacing: 8
-   readonly property var block: root.prepareKnown ? (cameraPrepare.states, devicesModel.items, cameraPrepare.blockFor(root.deviceId)) : ({})
+   readonly property var block: root.prepareKnown ? (cameraPrepare.states, devicesModel.items, devicesModel.activeId, cameraPrepare.blockFor(root.deviceId)) : ({})
    readonly property bool pinned: block.state === "update" || !!block.update
    readonly property bool updating: root.addKnown && cameraAdd.updating && cameraAdd.deviceId === root.deviceId
    readonly property string version: { var m = /\d+(\.\d+)+(-rc\d+)?/.exec(String((block.update || {}).label || "")); return m ? m[0] : "" }

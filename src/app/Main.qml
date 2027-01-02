@@ -201,8 +201,9 @@ ApplicationWindow {
     readonly property bool cameraTwoBig: {
         if (setupMode)
             return false;
-        for (var i = 0; i < extraWindows.windows.length; i++) {
-            var win = extraWindows.windows[i] || {};
+        var windows = extraWindows.windows;  // taken once: every read makes the whole list again
+        for (var i = 0; i < windows.length; i++) {
+            var win = windows[i] || {};
             if (win.open === true && win.channel === 1 && (i === mainSource || win.fullscreen === true))
                 return true;
         }
@@ -260,8 +261,9 @@ ApplicationWindow {
     // Shift+U: «Камера 2 · USB» and the main video change places (owner 2026-12-16, the generic swap with the main
     // camera); again = back. The capture follows the camera that is big (bigWindow).
     function thermalWindowIndex() {
-        for (var i = 0; i < extraWindows.windows.length; i++) {
-            var win = extraWindows.windows[i] || {};
+        var windows = extraWindows.windows;  // taken once: every read makes the whole list again
+        for (var i = 0; i < windows.length; i++) {
+            var win = windows[i] || {};
             if (win.open === true && win.streamKind === "thermal")
                 return i;
         }
@@ -315,13 +317,9 @@ ApplicationWindow {
             startSecondary();
     }
     function connectDevice(id) {
-        var item = null;
-        for (var i = 0; i < devicesModel.items.length; i++) {
-            if (devicesModel.items[i].id === id) {
-                item = devicesModel.items[i];
-                break;
-            }
-        }
+        var item = devicesModel.items.find(function (x) {
+            return x.id === id;
+        });
         if (!item || item.onboardingState !== "ready")
             return;
         stopPrimary();
@@ -527,24 +525,32 @@ ApplicationWindow {
         // A new station version downloads by itself, never in flight (owner 2026-12-10).
         if (typeof updater !== "undefined" && updater !== null && updater.setFlying) updater.setFlying(pcHoldActive)
     }
-    onLinkWatchActiveChanged: {
-        linkMonitor.setActive(linkWatchActive);
-        if (typeof armBlock !== "undefined" && armBlock !== null) armBlock.setActive(linkWatchActive);
+    // What watches and writes a flight down and neither shows the picture nor steers: begun in the next turn of the loop, so
+    // the opening is two short stops of the screen's thread and the video starts sooner. Its end is never put off: the next
+    // flight may begin at once.
+    function watchFlight() {
         linkDoctor.setActive(linkWatchActive);
-        controllerActions.setActive(linkWatchActive);
         starlinkDish.setActive(linkWatchActive);
         blackBox.setActive(linkWatchActive);
         windRuntime.setActive(linkWatchActive);
         mapTiles.setActive(linkWatchActive);
-        fcLink.setActive(linkWatchActive);
         // «Зв’язок» as a chain (owner, 2026-12-05): the PC's network is watched for the whole flight, not only while
         // the window is open, so the «ПК» link and the bar can say when the PC's own Wi-Fi or cable is gone.
         pcNetwork.setActive(linkWatchActive);
+    }
+    onLinkWatchActiveChanged: {
+        linkMonitor.setActive(linkWatchActive);
+        if (typeof armBlock !== "undefined" && armBlock !== null) armBlock.setActive(linkWatchActive);
+        if (!linkWatchActive) linkDoctor.setActive(false);
+        controllerActions.setActive(linkWatchActive);
+        if (!linkWatchActive) watchFlight();  // written to its end before the flight controller's link goes off
+        fcLink.setActive(linkWatchActive);
         udpCheck.setFlying(linkWatchActive);  // the real UDP test (SSH to the camera) only on the ground
         stationReach.setFlying(linkWatchActive);  // «Адреса станції»: the camera's test packet only on the ground
         if (linkWatchActive) {
             flightAlerts.resetSession();
             flightSummaryPopup.close();
+            Qt.callLater(watchFlight);
         } else {
             preflightCheck.stop();
             flightAlerts.endSession();  // no «Телеметрію втрачено» on the ground: the FC link stops with the flight

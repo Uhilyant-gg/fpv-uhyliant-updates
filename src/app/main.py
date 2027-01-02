@@ -7,6 +7,7 @@ if __name__ == '__main__' and sys.argv[1:] == ['--recorder-helper']:
 
     recorder_helper.main()
 import closing_notice
+import flight_files
 import json_store
 import station_exit
 from json_store import write_json_atomic
@@ -301,6 +302,7 @@ def make_shutdown(rt, log=None):
         ('updater', lambda: rt.u.shutdown(3000)),
         ('ports given back', ports_given_back),
         ('settings copies', lambda: json_store.settle()),
+        ('short visits', lambda: flight_files.settle()),  # the folder of a look at the flight screen just left
     )
 
     def shutdown():
