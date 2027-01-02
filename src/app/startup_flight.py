@@ -405,7 +405,13 @@ def build(rt):
         return sample
 
     def pull_camera_logs(folder, header):
-        known_free = camera_logs.Free(camera_agent, group.nobody_flies_since)
+        def nobody_since(camera, moment):
+            # Without a group the camera's own word is all there is, and enough; it is not asked for here.
+            if group.grouped():
+                return group.nobody_flies_since(camera, moment)
+            return camera_agent.answers_here(camera) or camera_agent._who.nobody_since(camera, moment)
+
+        known_free = camera_logs.Free(camera_agent, nobody_since)
         # After the flight: the camera's own logs, read-only, over the station's key login (when it answers).
         # The camera may have come back at another address after a hang (2026-12-09): by its id, the live connection
         # first, then its tunnel address, the record's address (a search keeps it current) and where it was seen last.

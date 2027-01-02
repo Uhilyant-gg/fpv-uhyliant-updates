@@ -1466,3 +1466,19 @@ def test_the_flashs_own_restart_adds_no_wait_and_any_other_does(bench, tmp_path,
     press = dict(camera_reflash.PRESS, later=True)
     restarts(20, 40)
     assert step(press) == 50, "a job that has heard no clear word"
+
+
+def test_the_cameras_own_nobody_is_read_from_memory(monkeypatch):
+    """Without a group the logs of an own flight wait for this word (camera_logs.Free)."""
+    now = [1000.0]
+    monkeypatch.setattr(who_flies.time, "monotonic", lambda: now[0])
+    who = who_flies.WhoFlies(lambda _d: "", lambda *_a: pytest.fail("asked"))
+    assert not who.nobody_since("c1", 0)
+    who.heard("c1", False, 500)
+    assert who.nobody_since("c1", 999) and not who.nobody_since("c1", 1000), "only what was said after the moment"
+    now[0] += who_flies.FREE_S
+    assert not who.nobody_since("c1", 999), "somebody may have taken off since"
+    for flown, up in ((None, 500), (True, 500), (False, 10)):  # no word; flown; just started after a flight
+        now[0] += 20
+        who.heard("c1", flown, up)
+        assert not who.nobody_since("c1", 0)

@@ -142,8 +142,8 @@ def _wait_free(folder, free, rounds, wait_s, sleep) -> int:
 
 class Free:
     """Nobody flies the camera, by what the station knows already: no login of its own on a camera another pilot may be
-    flying (review of PR 1098). The group says «nobody» after the last moment the camera or the group named a pilot, and
-    nothing known now says otherwise; not known is never «free»."""
+    flying (review of PR 1098). The group (without one: the camera itself) says «nobody» after the last moment the camera
+    or the group named a pilot, and nothing known now says otherwise; not known is never «free»."""
 
     def __init__(self, agent, nobody_flies_since, clock=time.monotonic):
         self._agent, self._nobody_since, self._clock = agent, nobody_flies_since, clock

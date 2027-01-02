@@ -465,6 +465,7 @@ def test_startup_wires_the_side_readers():
     assert "elsewhere=lambda: seat.leave_alone(device_id)" in flight
     assert "free=free if seat.waits(device_id) else None" in flight
     assert "return not d.activeId and known_free(device_id)" in flight, "no login of its own"
+    assert "camera_agent.answers_here(camera) or camera_agent._who.nobody_since(camera, moment)" in flight, "no group"
     assert "rt.connections.device_at(host) or d.activeId" in flight, "a viewer's black box never logs in"
     assert black_box_leaves(flight, device="", flown=False), "whose camera it is is not known: nor who flies it"
     assert black_box_leaves(flight, device="c1", flown=True) and not black_box_leaves(flight, device="c1", flown=False)

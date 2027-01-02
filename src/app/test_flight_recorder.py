@@ -316,6 +316,23 @@ def test_waiting_for_the_logs_asks_only_what_is_known_already():
         assert free("c1")
 
 
+def test_a_pilot_alone_without_telemetry_gets_his_logs_at_once(tmp_path):
+    """As ever: nobody else flew the camera, so nothing is waited for."""
+    seat = camera_logs.Seat(lambda device: False)
+    seat.note("c1", None)
+
+    def never(*_a):
+        raise AssertionError("waited")
+
+    @contextmanager
+    def shell_for(host):
+        yield Shell(0, [])
+
+    assert seat.waits("c1")
+    elsewhere = lambda: seat.leave_alone("c1")  # noqa: E731
+    assert camera_logs.pull(tmp_path, lambda: "192.0.2.10", shell_for, sleep=never, elsewhere=elsewhere, free=never)
+
+
 def test_only_an_own_flight_waits_for_its_logs():
     for armed, theirs in ((None, True), (True, False), (False, False)):
         seat = camera_logs.Seat(lambda device, t=theirs: t)
