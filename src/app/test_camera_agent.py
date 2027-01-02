@@ -469,6 +469,8 @@ def test_the_pilot_reads_how_long_this_camera_really_holds(tmp_path):
     agent._status = {"holdLive": True, "holdMs": 600000}
     agent.setHoldSeconds(600)
     assert agent.holdNote == "" and agent.held_seconds() == 600
+    agent._status = {"holdLive": True, "holdMs": 600000, "heldMs": 2500}
+    assert agent.holdNote == "" and agent.held_seconds() == 2.5, "the former pilot's sticks are held for their own time"
 
 
 def test_the_status_request_carries_the_hold_time_after_the_presets_block():
@@ -867,6 +869,7 @@ def test_status_parse_roundtrip():
         "rcBad": False,
         "holdLive": False,
         "holdMs": None,
+        "heldMs": None,
         "sent": {"0": 4012},
         "fec": {"pct": 0, "watching": False, "samePort": False, "flows": 0, "data": 0, "spares": 0},
         "copies": 0,

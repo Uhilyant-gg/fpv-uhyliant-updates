@@ -2215,9 +2215,11 @@ static void rc_stopped(void) {
  * The hold is the time of the pilot whose channels these are. A pilot change: the former pilot's sticks live on until
  * the new pilot's first channels, for the former pilot's own hold (hold_cap_ms), whatever time the new one brings: a longer
  * one does not prolong them, a shorter one does not cut them off in the moment of the change. From the new pilot's
- * first channels its own time counts, said in its claim (pilot_to). */
+ * first channels its own time counts, said in its claim (pilot_to). The giver of the kept sticks the pilot again, still
+ * without new ones: a shorter time it says now is theirs too (held_own), a longer one never. */
 static int64_t failed_frame_ms = -1; /* last_frame_ms of the channels whose time ended */
 static int hold_cap_ms = -1;         /* >= 0: the hold of the pilot whose channels these are (hold_ms is the new one's already) */
+static char held_id[SLOT_ID + 1] = ""; /* …and that pilot */
 
 static int state_at(int64_t now) {
     if (last_frame_ms < 0) return ST_IDLE;
@@ -2228,6 +2230,10 @@ static int state_at(int64_t now) {
     if (failsafe == FS_HOLD && age <= timeout_ms + hold) return ST_HOLD;
     failed_frame_ms = last_frame_ms;
     return ST_FAILSAFE;
+}
+
+static void held_own(void) {
+    if (hold_cap_ms > hold_ms && held_id[0] && !strcmp(held_id, slots[pilot].id)) hold_cap_ms = hold_ms;
 }
 
 /* ---- video presets and «Авто» on the camera (owner, 2026-12-09, roadmap items 5 and 6) ---------------------------
@@ -3867,6 +3873,7 @@ static void pilot_to(int s, const char *why, const uint8_t *b, int count) {
     else if (hold_ms > HOLD_UNSAID_MS)
         hold_ms = HOLD_UNSAID_MS;
     pilot = s;
+    if (count >= 1) held_own();
     offer_to = -1;
     pilot_changes++;
     /* The new pilot was silent as a pilot until now: its silence counts from here (no takeover right after). */
@@ -4128,6 +4135,11 @@ static size_t slot_text(char *out, size_t cap, int64_t now, int fresh) {
     if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
     if (take_nonce[0]) {
         n = snprintf(out + used, cap - used, "uh_take %s\n", take_nonce);
+        if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
+    }
+    /* «uh_held»: the sticks going out now are still the former pilot's, for so long at most (hold_cap_ms). */
+    if (hold_cap_ms >= 0 && last_frame_ms >= 0 && last_frame_ms != failed_frame_ms) {
+        n = snprintf(out + used, cap - used, "uh_held %d\n", hold_cap_ms);
         if (n > 0 && used + (size_t)n < cap) used += (size_t)n;
     }
     for (int i = 0; i < SLOT_MAX; i++) {
@@ -4481,6 +4493,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
         if (control) steered = 1;
         failed_frame_ms = -1;
         hold_cap_ms = -1;
+        memcpy(held_id, slots[pilot].id, sizeof held_id);
         frames++;
     } else if (b[3] == 2) {
         heard_note(now);
@@ -4510,6 +4523,7 @@ static void handle(int sock, const uint8_t *b, int n, struct sockaddr_storage *f
             int h = b[9 + 22] | b[9 + 23] << 8;
             (void)state_at(now);  /* a hold that has ended is ended before the time changes */
             hold_ms = hold_of(h, count >= 14 ? (int64_t)(b[9 + 26] | b[9 + 27] << 8) * 100 : -1);
+            held_own();
         }
         roam_note(from, fromlen, now);  /* signed and new: a path to the station that works */
         if (count >= 13 && !boot_quiet(now)) follow_request(from, b[9 + 24] | b[9 + 25] << 8, now);

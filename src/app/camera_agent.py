@@ -1230,9 +1230,12 @@ class CameraAgent(QObject):
         return int(round(self._hold_s * 1000))
 
     def held_seconds(self) -> float:
-        """How long THIS camera really holds: what its agent says, else (an older agent) HOLD_OLD_MAX_S at most."""
+        """How long THIS camera really holds: what its agent says, else (an older agent) HOLD_OLD_MAX_S at most. The former
+        pilot's sticks still going out after a change of pilot: their time."""
         if not self._session or not self._status:
             return self._hold_s
+        if self._status.get("heldMs") is not None:
+            return self._status["heldMs"] / 1000
         said = self._status.get("holdMs")
         return min(self._hold_s, HOLD_OLD_MAX_S) if said is None else said / 1000
 
