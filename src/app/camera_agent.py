@@ -2729,7 +2729,7 @@ class CameraAgent(QObject):
         def work():
             try:
                 with self._shell_for(host) as shell:
-                    ok = not self._closing_over and shell.run(unpark_command(me))[0] == 0
+                    ok = shell.run(unpark_command(me))[0] == 0
             except Exception:  # noqa: BLE001 - tried again
                 ok = False
             self._done.emit("unpark", (device, ok))
@@ -5669,8 +5669,6 @@ class CameraAgent(QObject):
         """The quit waits no longer: a login that is still on its way does nothing on the camera any more. The process
         may live on while the station starts again."""
         self._closing_over = True
-        if self._repair is not None:
-            self._repair.drop()  # an agent's start that has changed nothing there yet
 
     def _parked(self, device) -> bool:
         record = self._stored_session()
