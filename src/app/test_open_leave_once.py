@@ -107,11 +107,12 @@ def test_the_connections_stay_silent_when_only_the_flight_changed(station, tmp_p
     assert len(told) == 1, "a camera's record changed: its lines may say another thing"
 
 
-WATCHERS = ["linkDoctor", "starlinkDish", "blackBox", "windRuntime", "mapTiles", "pcNetwork"]
+WATCHERS = ["starlinkDish", "windRuntime", "mapTiles", "pcNetwork"]
 
 
 def test_a_flight_is_watched_a_turn_after_it_opened_and_written_down_before_its_end():
-    """The journal, the dish and the rest began inside «Почати політ», before the video was asked for."""
+    """The dish, the wind and the rest began inside «Почати політ», before the video was asked for. The journal and what it
+    reads begin at once: what happens while the video opens (its port is another program's) is written down."""
     from PySide6.QtCore import QCoreApplication, QUrl
     from PySide6.QtQml import QQmlComponent, QQmlEngine
 
@@ -119,7 +120,17 @@ def test_a_flight_is_watched_a_turn_after_it_opened_and_written_down_before_its_
     main = Path(__file__).with_name("Main.qml").read_text(encoding="utf-8")
     watch = re.search(r"^    function watchFlight\(\) \{.*?^    \}", main, re.S | re.M).group(0)
     handler = re.search(r"^    onLinkWatchActiveChanged: \{.*?^    \}", main, re.S | re.M).group(0)
-    parts = ["linkMonitor", "armBlock", "controllerActions", "fcLink", "udpCheck", "stationReach", *WATCHERS]
+    parts = [
+        "linkMonitor",
+        "armBlock",
+        "linkDoctor",
+        "controllerActions",
+        "blackBox",
+        "fcLink",
+        "udpCheck",
+        "stationReach",
+        *WATCHERS,
+    ]
     fakes = "\n".join(
         f"""property QtObject {p}: QtObject {{
             property bool on: false
@@ -152,6 +163,7 @@ QtObject {{
     w.go(True)
     now = w.take().split()
     assert now[:2] == ["+linkMonitor", "+armBlock"] and "+controllerActions" in now and "+fcLink" in now
+    assert now.index("+linkDoctor") < now.index("+blackBox"), "the journal begins before the video opens"
     assert not [p for p in WATCHERS if "+" + p in now]
     app.processEvents()
     assert w.take().split() == ["+" + p for p in WATCHERS]

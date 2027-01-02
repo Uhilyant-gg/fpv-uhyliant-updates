@@ -529,9 +529,7 @@ ApplicationWindow {
     // the opening is two short stops of the screen's thread and the video starts sooner. Its end is never put off: the next
     // flight may begin at once.
     function watchFlight() {
-        linkDoctor.setActive(linkWatchActive);
         starlinkDish.setActive(linkWatchActive);
-        blackBox.setActive(linkWatchActive);
         windRuntime.setActive(linkWatchActive);
         mapTiles.setActive(linkWatchActive);
         // «Зв’язок» as a chain (owner, 2026-12-05): the PC's network is watched for the whole flight, not only while
@@ -541,9 +539,12 @@ ApplicationWindow {
     onLinkWatchActiveChanged: {
         linkMonitor.setActive(linkWatchActive);
         if (typeof armBlock !== "undefined" && armBlock !== null) armBlock.setActive(linkWatchActive);
-        if (!linkWatchActive) linkDoctor.setActive(false);
+        linkDoctor.setActive(linkWatchActive);
         controllerActions.setActive(linkWatchActive);
-        if (!linkWatchActive) watchFlight();  // written to its end before the flight controller's link goes off
+        if (!linkWatchActive) watchFlight();
+        // At once, before the video opens: what happens while it opens (its port is another program's) belongs to the journal.
+        // At the end written before the flight controller's link goes off.
+        blackBox.setActive(linkWatchActive);
         fcLink.setActive(linkWatchActive);
         udpCheck.setFlying(linkWatchActive);  // the real UDP test (SSH to the camera) only on the ground
         stationReach.setFlying(linkWatchActive);  // «Адреса станції»: the camera's test packet only on the ground
