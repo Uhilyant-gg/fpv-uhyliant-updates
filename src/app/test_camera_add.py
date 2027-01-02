@@ -884,6 +884,34 @@ def test_a_camera_that_has_just_started_is_not_refused_and_the_wait_is_told():
     assert add.phase == "confirm"
 
 
+def test_update_pressed_while_the_closed_one_still_ends_starts_after_it():
+    """Review of c9a8b11a, 3: it started nothing, and the old one's end was shown as its failure."""
+    add, _devices, _prepare, reflash, _now = make_update()
+    who, closed = (camera_add.camera_reflash.TEXT[x] for x in ("who-flies", "closed"))
+
+    def closes_in_the_wait():
+        add.update("c1")
+        add.confirm()
+        reflash.finish(state="working", step="send", text=who)
+        add.close()
+
+    closes_in_the_wait()
+    add.update("c1")
+    add.confirm()
+    assert reflash.started == ["c1"] and add.phase == "flash" and add.closeNote == camera_add.CLOSE_WAIT
+    reflash.finish(state="failed", text=closed)
+    assert reflash.started == ["c1", "c1"] and add.phase == "flash" and add._reason == ""
+    reflash.finish(state="done", text="")
+    assert add.phase == "reboot"
+    add, _devices, _prepare, reflash, _now = make_update()
+    closes_in_the_wait()
+    add.update("c1")
+    add.confirm()
+    add.close()  # closed again before that one could begin
+    reflash.finish(state="failed", text=closed)
+    assert reflash.started == ["c1"] and add.phase == "" and not add.shown
+
+
 def test_closing_the_window_of_a_flash_that_runs_stops_nothing():
     add, _devices, _prepare, reflash, _now = make_update()
     add.update("c1")

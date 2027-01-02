@@ -2256,22 +2256,27 @@ class CameraAgent(QObject):
         soon, unsure = who_flies.may_say_soon(text), 0 if who_flies.unsure(text) else None
         return self._who.heard(device, flown, up, session or "", at, soon=soon, unsure=unsure)
 
-    def note_flown(self, device, shell):
+    def note_flown(self, device, shell, cleared_ago=None):
         """For work that takes the camera away (a flash, a restart), in its own login right before it: another station
         flies it now. A silent pilot whose arm state is not known does so until his time is over, as everywhere. None: not
-        known yet, asked again by who_flies.settle (its table is the rule). Opened here is no proof that it is flown here."""
-        answers = {"flown": True, "unsure": None}
+        known yet, asked again by who_flies.settle (its table is the rule). Opened here is no proof that it is flown here.
+        ``cleared_ago``: a flash that restarted the camera itself heard a clear «nobody» this many seconds ago."""
         before = self._take_word(device)
         text, session = shell.run(who_flies.COMMAND)[1], self._session_of(shell)
         said, up = who_flies.judge(text, self.own_id())
         if up is None:  # the camera did not answer this: nothing is learned from it
-            doubt = not self.answers_here(device) if before == "own" else before == "" and self.flyer_unknown(device)
-            return None if doubt else answers.get(before, False)
+            return True if before == "flown" else False if self.answers_here(device) else None
         if self._heard_note(device, session, text, time.monotonic()):
             return True
         if said is None and before == "flown":
             return True  # no word does not take back «flown»
-        return answers.get(self._take_word(device, listen=False), False)
+        word = self._take_word(device, listen=False)
+        if word in ("flown", "unsure"):
+            return True if word == "flown" else None
+        if who_flies.nobody_yet(text, up) and not self.answers_here(device):
+            # ... unless it was the flash's own restart, within the time a «nobody» holds.
+            return False if cleared_ago is not None and 0 <= cleared_ago - up <= who_flies.FREE_S else None
+        return False
 
     def _take_word(self, device, listen=True) -> str:
         """What is known without asking, for work that takes the camera away: "own" = steered from here or its agent

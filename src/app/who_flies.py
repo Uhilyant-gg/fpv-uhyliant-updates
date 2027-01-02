@@ -99,6 +99,13 @@ def judge(text, me: str):
     return flies(_armed(said), pilot, "w_paused" not in said, said.get("w_fly") == "1"), up
 
 
+def nobody_yet(text, up) -> bool:
+    """Our firmware names no pilot, but it has started only now: the station of one in the air may not have put its agent
+    back yet, and «nobody» is no clear word before that. Another firmware has no agent to wait for."""
+    said = _said(text)
+    return "w_ours" in said and not said.get("w_pilot") and up is not None and up < BACK_S
+
+
 def says_flown(shell, me: str) -> bool:
     """The same in one login, with nothing remembered of the camera: a silent pilot flies too."""
     return bool(judge(shell.run(COMMAND)[1], me)[0])
@@ -121,11 +128,15 @@ def settle(ask, waiting, sleep, clock):
     the camera's last word «flown», no word now| refuse                   | refuse
     «flown» only by a fresh start, or the group| wait, refuse at the end  | wait, refuse at the end
       not heard yet                            |                          |
-    nothing known, the question fails          | refuse (no answer)       | go
+    nobody is named, up less than BACK_S       | wait                     | wait
+      (our firmware; not after the flash's own |                          |
+      restart, right after a clear «nobody»)   |                          |
+    nothing known, the question fails          | refuse (no answer)       | wait, refuse at the end
     ... camera just opened here, or this       | restart: wait; flash:    | wait, refuse at the end
       station's old session not answered yet   |   refuse (no answer)     |
     a wait began and the question fails        | restart: wait; flash:    | wait, refuse at the end
                                                |   refuse (no answer)     |
+    an empty answer, nothing known             | wait, refuse at the end  | wait, refuse at the end
     an agent before 2.1.54 of another station  | as its armed note says   | refuse
     a clear «nobody», or not our firmware      | go                       | go
     """

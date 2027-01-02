@@ -1433,7 +1433,7 @@ def test_a_camera_flown_after_its_first_step_is_refused_and_gets_its_sensor_back
         steps.append(package)
         return {"state": "again", "text": "", "asks": {"to": NEW, "from": OLD}, "log": "", "wrote": False}
 
-    def note(*_):
+    def note(*_, **_own):
         if steps and how == "a fault while asking":
             raise ValueError("not the link")
         return bool(steps)

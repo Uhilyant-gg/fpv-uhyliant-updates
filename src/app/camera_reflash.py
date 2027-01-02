@@ -148,6 +148,7 @@ TEXT = {
 PRESS = {
     "asks": {},
     "later": False,
+    "clear": None,
     "root": None,
     "copied": False,
     "saved": "",
@@ -307,7 +308,7 @@ class CameraReflash(QObject):
         self._waits_lock = threading.Lock()
         self._waits = {}  # device -> threading.Event: waits for the word with nothing begun on the camera, set = given up
         # camera_agent.note_flown: ... as the camera's own note says in the login of the work; None = not known yet.
-        self.note_flown = lambda device_id, session: who_flies.says_flown(session, self._station())
+        self.note_flown = lambda device_id, session, **_own: who_flies.says_flown(session, self._station())
         # The virtual camera's own test firmware (virtual_camera_link), official or ours: test_package(host, ours).
         self._test_package = test_package
         self._station = station  # this station's id on the cameras: its own files there (camera_copies.mine)
@@ -383,7 +384,11 @@ class CameraReflash(QObject):
             why = self._touch.now(device_id, session)
             if why or self._known_flown(device_id):
                 return why or "flying"
-            flown = self.note_flown(device_id, session)
+            # After this press's own restart of the camera: how long ago it said clearly that nobody flies.
+            own = (
+                {"cleared_ago": self._clock() - press["clear"]} if press["later"] and press["clear"] is not None else {}
+            )
+            flown = self.note_flown(device_id, session, **own)
             return None if flown is None else "flying" if flown else ""
 
         def waiting():
@@ -401,6 +406,8 @@ class CameraReflash(QObject):
                 self._waits.pop(device_id, None)
         if over.is_set():  # ... closed while the last question was on its way
             why = "closed"
+        if why == "":
+            press["clear"] = self._clock()
         if waited and why == "":
             self._live.emit(device_id, {"text": TEXT["send"], "percent": -1, "detail": ""})
         return "flying-unknown" if why is None else why
@@ -550,6 +557,7 @@ class CameraReflash(QObject):
         # This press: asks = the boot loader was asked in it, or an update begun (camera_copies.Install: the question once,
         # one write at most); later = a step of it changed the camera already; root, saved = where the full copy of the
         # flash goes and went to; test = the virtual camera's own package; ground = the window said «на землі»;
+        # clear = when the camera last said clearly that nobody flies it (_flown_now);
         # unanswered = the loader restarted with the question and said nothing; wrote = an update was seen writing;
         # writing = the one copy's write was started; sensor = U-Boot's own «sensor» when it is to be corrected
         # (camera_sensor.to_correct); set = that was done.

@@ -24,7 +24,7 @@ class Camera:
     """A camera on the network: its logins by time, and its pilot's station, which goes on talking to its agent."""
 
     def __init__(self, world):
-        self.world, self.logins, self.boot = world, [], 995.0
+        self.world, self.logins, self.boot = world, [], 500.0
         self.reachable = self.lets_in = self.pilot_talks = True
         world.uptime = lambda at: int(at - self.boot)
 
@@ -51,12 +51,18 @@ class Bench:
         self.tmp, self.now, self.cameras, self.stations = tmp_path, 1000.0, {}, 0
         monkeypatch.setattr(ca.time, "monotonic", lambda: self.now)
 
+    def wait(self, seconds):
+        self.now += seconds
+        for camera in self.cameras.values():
+            camera.tick(self.now)
+
     def flown(self, device):
         """A camera station A flies; B has watched it. → (camera, A, B)"""
         folder = self.tmp / device
         folder.mkdir()
         world, (a, *_), (b, *_) = pilot_and_reader(folder)
         for one in (a, b):
+            one.wait = self.wait
             one._status_timer.stop()  # real seconds of a busy PC: A would say its own screen over the one the test set
         self.cameras[device] = Camera(world)
         return self.cameras[device], a, b
@@ -83,7 +89,7 @@ class Bench:
 
         c._shell_for, c.shell_for = shell_for, shell_for
         c._connections.control_host = lambda d: d if d in self.cameras and self.cameras[d].reachable else ""
-        c._devices.activeId = active
+        c._devices.activeId, c.wait = active, self.wait
         if vault is not None:
             c._vault = vault
         if kept is not None:
@@ -794,7 +800,7 @@ def wired(c, job):
     """What startup_cameras gives to the flash and to the restart."""
     job.flown_by_other = lambda _device: c.flown_by_other("cam")
     job.flown_unsure = lambda _device: c.flown_unsure("cam")
-    job.note_flown = lambda _device, shell: c.note_flown("cam", shell)
+    job.note_flown = lambda _device, shell, **own: c.note_flown("cam", shell, **own)
     if hasattr(job, "restart_held"):
         job.restart_held, job.answers_here = c.restart_held, c.answers_here
     return job
@@ -837,6 +843,7 @@ def restart(c, cam, confirmed=False, armed=None, note=None):
     guard = camera_guard.CameraGuard(
         c._devices, c._connections, lambda h: shell, lambda: armed, run_async=False, on_ground=lambda: True
     )
+    guard._sleep = c.wait
     wired(c, guard)
     guard.rebootConfirmed() if confirmed else guard.rebootFor("cam")
     sent = any("reboot" in x for x in ran)
@@ -1049,6 +1056,7 @@ def just_started(bench, how):
         c._session = c._device = ""
         c._foreign.clear()  # its agent is gone with the restart
         cam.boot, cam.world.agent, cam.world.session_file = bench.now - 20, None, ""
+        cam.world.ours = True  # the program itself stays on the camera
         c._who.heard("cam", True, at=bench.now - 60)
         c._who.heard("cam", False, 20)
     bench.done = {("cam", j) for j in JOBS}
@@ -1228,7 +1236,13 @@ ROWS = {  # what is known: (flash, restart from the ⚙, confirmed restart); «l
     "a fresh start, then opened here": ("wait", "wait", "wait"),
     "the group is not heard": ("late", "late", "late"),
     "just opened, and the question fails": ("no", "late", "late"),
-    "nobody is known, the question fails": ("no", "no", "go"),
+    "nobody is known, the question fails": ("no", "no", "late"),
+    "nobody is known, the question fails once": ("no", "no", "go at 5"),
+    "nobody is known, empty answers": ("late", "late", "late"),
+    "nobody yet, the camera is up for 20 s": ("wait", "wait", "wait"),
+    "nobody yet, then its pilot": ("at 30", "at 30", "at 30"),
+    "nobody yet, then a failed question": ("at 30", "wait", "wait"),
+    "another firmware, up for 20 s": ("go", "go", "go"),
     "an older agent of another station": ("go", "go", "no"),
     "nobody flies": ("go", "go", "go"),
 }
@@ -1311,11 +1325,25 @@ def known(bench, monkeypatch, row, opened):
         fail[0] = "always" if "fails" in row else False
     else:
         cam = bench.empty("cam")
-        cam.boot = bench.now - 900
+        cam.boot = bench.now - (20 if "20 s" in row or "nobody yet" in row else 900)
+        cam.world.ours = "another firmware" not in row
         c = bench.start(done={("cam", j) for j in JOBS})
         c._who._cameras.clear()
         know["note"] = "armed note" in row
-        fail[0] = "always" if "fails" in row else False
+        fail[0] = "once" if "once" in row else "always" if "fails" in row else False
+        if "empty" in row:
+            monkeypatch.setattr(who_flies, "judge", lambda text, me: (None, None))
+        if row.endswith("then a failed question"):
+            happens[30] = lambda: fail.__setitem__(0, "once")
+        if row.endswith("then its pilot"):
+            other = bench.flown("other")[0].world.agent
+            other.armed, other.steered = None, True
+
+            def comes():
+                cam.world.agent = other
+                other.slots[other.pilot]["heard"] = bench.now
+
+            happens[30] = comes
         if "the group lists" in row:
             c.group_flown = lambda d: d == "cam"
         if row == "the group is not heard":
@@ -1339,14 +1367,15 @@ def test_the_whole_table(bench, tmp_path, monkeypatch, row, work, opened):
         bench, tmp_path, monkeypatch, cam, c, work, lambda waited: happens.pop(waited, lambda: None)(), **know
     )
     told = (must, said, seconds)
-    assert done == (must in ("go", "wait")), told
+    assert done == (must in ("go", "wait", "go at 5")), told
     if must == "wait":
         assert 60 <= seconds <= 80, told
     else:
-        assert seconds == {"late": who_flies.CLEAR_S, "at 30": 30, "at 35": 35}.get(must, seconds), told
+        assert seconds == {"late": who_flies.CLEAR_S, "at 30": 30, "at 35": 35, "go at 5": 5}.get(must, seconds), told
         assert must not in ("go", "no") or seconds == 0, told
     if must == "late":
         assert "Невідомо" in said
+        assert work in ("update", "stock") or "вимкніть і ввімкніть живлення камери" in said
 
 
 def test_the_person_presses_twice(bench):
@@ -1384,3 +1413,55 @@ def test_the_closed_window_ends_the_wait_and_nothing_is_written(bench, tmp_path,
     done, said, seconds, _ = waited_work(bench, tmp_path, monkeypatch, cam, c, work, close)
     assert not done and seconds == 20 and said == camera_reflash.TEXT["closed"]
     assert not jobs[-1].waiting("c1") and not jobs[-1].give_up("c1")
+
+
+@pytest.mark.parametrize("work", ("restart", "confirmed"))
+def test_a_take_off_during_the_last_question_stops_the_restart(bench, tmp_path, monkeypatch, work):
+    cam, _a, _agent, c = just_started(bench, "flown before the restart")
+    began, armed = bench.now, [None]
+
+    def asked():
+        armed[0] = True if bench.now >= began + 70 else None  # after this question's own look at the motors
+
+    done, said, seconds, _ = waited_work(
+        bench, tmp_path, monkeypatch, cam, c, work, armed=lambda: armed[0], asked=asked
+    )
+    assert not done and seconds == 70 and said == camera_guard.ARMED_NOTE
+
+
+def test_the_flashs_own_restart_adds_no_wait_and_any_other_does(bench, tmp_path, monkeypatch):
+    """«Оновити» restarts the camera between its steps: «nobody» was clear right before it."""
+    from test_camera_touch import reflash_of
+
+    cam = bench.empty("cam")
+    cam.world.ours = True
+    c = bench.start(done={("cam", j) for j in JOBS})
+    reflash, _order = reflash_of(tmp_path, monkeypatch)
+    wired(c, reflash)
+    slept = []
+    reflash._clock, reflash._sleep = lambda: bench.now, lambda s: slept.append(s) or bench.wait(s)
+
+    def step(press):
+        slept.clear()
+        assert reflash._flown_now("c1", CamShell(cam.world), press) == ""
+        return sum(slept)
+
+    def restarts(after, up):
+        bench.wait(after)
+        cam.boot = bench.now
+        bench.wait(up)
+
+    press = dict(camera_reflash.PRESS)
+    assert step(press) == 0
+    press["later"] = True
+    restarts(20, 40)
+    assert step(press) == 0, "its own restart"
+    restarts(who_flies.FREE_S + 30, 40)
+    assert step(press) == 50, "another one, long after the last clear word"
+    press = dict(camera_reflash.PRESS)
+    assert step(press) == 0, "the camera is up for 90 s"
+    restarts(20, 40)
+    assert step(press) == 50, "a restart this job has not made"
+    press = dict(camera_reflash.PRESS, later=True)
+    restarts(20, 40)
+    assert step(press) == 50, "a job that has heard no clear word"

@@ -252,6 +252,7 @@ class CameraAdd(QObject):
         self._adapter_way = False  # the question leads to the adapter, not to the network flash
         self._skipped_flash = False
         self._flashed = False
+        self._again = None  # «Оновити» pressed while the flash the closed window gave up still ends: started after it
         self._backup_failed = False  # the copy of the old flash could not be made: the window asks what to do
         self._backup_folder = ""  # where that copy was saved (said in the window, «Відкрити папку»)
         self._updating = False  # «Оновити»: a camera on the home screen gets the pinned build of its family
@@ -588,7 +589,7 @@ class CameraAdd(QObject):
         return ""
 
     def _only_waits(self) -> bool:
-        return self._phase == "flash" and self._reflash.waiting(self._id)
+        return self._phase == "flash" and (self._again is not None or self._reflash.waiting(self._id))
 
     # --- the person's buttons ---------------------------------------------------------------------------
     def _begin(self, item, updating=False, label=""):
@@ -611,6 +612,7 @@ class CameraAdd(QObject):
     def _new_flash(self):
         """Nothing of an earlier flash, also of an earlier try in the same job."""
         self._flashed = self._backup_failed = False
+        self._again = None
         self._on_trial = self._proved = False
         self._copies_text = self._found_host = self._logged_state = ""
         self._took = {}
@@ -793,7 +795,8 @@ class CameraAdd(QObject):
         """Hides the window. While the camera is being flashed or prepared that goes on (the home screen says
         «Готую камеру…»); before or after, the camera stays in «Пристрої». A flash that only waits to know whether
         somebody flies is given up: nothing was begun on the camera."""
-        given_up = self._only_waits() and self._reflash.give_up(self._id)
+        given_up = self._only_waits() and (self._again is not None or self._reflash.give_up(self._id))
+        self._again = None
         if given_up or self._phase in ("check", "confirm", "adapter", "failed", "claim", "reset"):
             self._give_back()
             self._phase = ""
@@ -906,11 +909,17 @@ class CameraAdd(QObject):
         self._net_flash = True
         self._timeline, self._timeline_at = [(0, "flash")], self._clock()
         self._set("flash")
+        if self._reflash.busy(self._id):
+            self._again = no_backup  # _update goes on when that one has ended
+            return
+        self._start_flash(no_backup)
+        self._update()
+
+    def _start_flash(self, no_backup):
         if self._updating:  # the camera's settings kept: its keys, id, mark come back with it (camera_reflash)
             self._reflash.start(self._id, True, ground=True)  # UPDATE_TEXT said «на землі»
         else:
             self._reflash.start(self._id, False, bool(no_backup), ground=True)  # QUESTION did
-        self._update()
 
     def _prepare_now(self):
         self._deadline = self._clock() + (min(self._wait_s, UPDATE_WAIT_S) if self._updating else self._wait_s)
@@ -1032,6 +1041,11 @@ class CameraAdd(QObject):
             self._set("done")
             return
         if self._phase == "flash":
+            if self._again is not None:
+                if self._reflash.busy(self._id):
+                    return
+                no_backup, self._again = self._again, None
+                self._start_flash(no_backup)
             job = self._reflash.stateFor(self._id) or {}
             if job.get("state") == "done":
                 self._flashed = True

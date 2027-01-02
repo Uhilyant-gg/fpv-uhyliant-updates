@@ -52,7 +52,7 @@ UPTIME = "/proc/uptime"  # seconds since boot: never jumps, unlike `date +%s`
 
 ASKING_NOTE = "Перевіряю, чи ніхто зараз не летить на цій камері (після її ввімкнення до 2 хв)…"
 ARMED_NOTE = "Мотори увімкнено: камеру не перезапускаю"
-UNKNOWN_NOTE = "Невідомо, чи ніхто зараз не летить на цій камері: не перезапускаю. Спробуйте ще раз за хвилину"
+UNKNOWN_NOTE = "Невідомо, чи ніхто зараз не летить на цій камері: не перезапускаю. Спробуйте ще раз або, якщо дрон на землі, вимкніть і ввімкніть живлення камери"
 FLOWN_NOTE = "На цій камері зараз летять: камеру не перезапускаю"
 STATION_ID = re.compile(r"[0-9a-f]{6,16}")
 
@@ -330,10 +330,8 @@ class CameraGuard(QObject):
                 return False
             if self.restart_held(device):
                 return True
-            if waited or self.flown_unsure(device):
+            if confirmed or waited or self.flown_unsure(device):
                 return None
-            if confirmed:
-                return False
             raise
 
     def _reboot(self, host, device, ground, confirmed=False):
