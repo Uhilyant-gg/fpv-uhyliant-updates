@@ -195,6 +195,19 @@ def test_a_controller_that_never_took_them_is_told():
             assert false_at is not None and 4 <= false_at <= first + rb.FAIL_S + 0.5, (period, first)
 
 
+def test_two_chance_matches_around_a_cut_do_not_clear_the_warning():
+    """NEW 6: a controller that refuses, its channels for once where the sticks are, before a cut and after it."""
+    judge = rb.TakesJudge()
+    assert looks(judge, 12, lambda t: ARM_UP, polled(lambda c: SAFE, 3.5)) is not None
+    judge.note_sent(13.0, SAFE)
+    assert judge.note_read(13.1, SAFE, came=13.1) is False
+    judge.cut()
+    judge.note_sent(17.0, SAFE)
+    assert judge.note_read(17.1, SAFE, came=17.1) is False, "one answer after the silence is no 2 s of following"
+    judge.note_sent(19.1, SAFE)
+    assert judge.note_read(19.2, SAFE, came=19.2) is True
+
+
 def test_a_repaired_controller_clears_the_warning():
     judge = rb.TakesJudge()
     answers = polled(lambda c: SAFE if c < 12 else ARM_UP, 3.5)

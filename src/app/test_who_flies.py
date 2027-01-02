@@ -981,6 +981,71 @@ def test_the_pilots_own_confirmed_restart_always_goes(bench, armed):
     assert restart(radio, cam, confirmed=True, armed=armed), "... and its agent has answered, a radio of their own"
 
 
+@pytest.mark.parametrize("home", (False, True))
+def test_an_old_answer_is_no_proof_that_the_drone_is_still_ours(bench, monkeypatch, home):
+    """The pilot's link is gone, another station may have taken the drone, and the camera's note cannot be read: the last
+    answer of the agent, however old, let the restart through, into the other pilot's flight."""
+    cam, a, _b = bench.flown("cam")
+    agent = cam.world.agent
+    agent.armed = agent.steered = True
+    a._devices.activeId, a.done = "cam", {("cam", j) for j in JOBS}
+    bench.run(a, 3)
+    agent.steer = bench.now  # his radio worked until the cut
+    a._ask_status()
+    a._read_answers()
+    assert a.answers_here("cam") and not a.flown_unsure("cam")
+    if home:
+        a._steering = a._enabled = False
+        a._devices.activeId = ""
+    with monkeypatch.context() as link:
+        link.setattr(ca.CameraAgent, "_read_answers", lambda _self: None)
+        bench.now += 1
+        assert a.answers_here("cam"), "one or two lost answers say nothing"
+        bench.now += 3
+        assert a.answers_here("cam") is not home, "in the flight screen nobody can take it before TAKEOVER_S"
+        bench.now += ca.TAKEOVER_S - 4.5
+        a._move_to("10.47.0.5", "another path: no answer there either")
+        assert a.answers_here("cam") is not home
+        bench.now += 1
+        assert not a.answers_here("cam") and a.flown_unsure("cam")
+        if not home:
+            mute = CamShell(cam.world)
+            mute.run = lambda command: (1, "")
+            assert (
+                a.note_flown("cam", mute) is None
+            ), "not known who flies now: asked again, then refused (who_flies.settle)"
+
+
+@pytest.mark.parametrize("quiet", (0, 12, 25))
+def test_a_silent_radio_shortens_the_time_an_old_answer_counts(bench, monkeypatch, quiet):
+    """The pilot's radio is silent, then the link goes too: another station may take the drone TAKEOVER_IDLE_S after the last
+    channels (pilot_left), and this one still counted as the pilot for TAKEOVER_S after the last answer."""
+    cam, a, _b = bench.flown("cam")
+    cam.world.agent.armed = cam.world.agent.steered = True
+    a._devices.activeId, a.done = "cam", {("cam", j) for j in JOBS}
+    bench.run(a, 3)
+    a._status = {**a._status, "slots": {**(a._status.get("slots") or {}), "steerMs": quiet * 1000}}
+    assert a.answers_here("cam"), "the agent has just said so"
+    monkeypatch.setattr(ca.CameraAgent, "_read_answers", lambda _self: None)
+    left = max(ca.TAKEOVER_IDLE_S - quiet, ca.ANSWER_MAX_AGE)
+    bench.now += left - 0.5
+    assert a.answers_here("cam")
+    bench.now += 1
+    assert not a.answers_here("cam") and a.flown_unsure("cam")
+
+
+def test_a_station_started_again_is_the_pilot_only_when_its_agent_says_so(bench, monkeypatch):
+    """The session kept on disk, the last answer of another camera: no proof, another station may have taken the drone."""
+    _cam, a, _b = bench.flown("cam")
+    a.done = {("cam", j) for j in JOBS}
+    bench.run(a, 3)
+    a._devices.activeId = "cam"
+    assert a._adopt("cam", a._host)
+    assert a._enabled and a._take_word("cam") == "own" and not a.answers_here("cam")
+    bench.run(a, 1)
+    assert a.answers_here("cam")
+
+
 def old_agent(cam, monkeypatch):
     """An agent before 2.1.54: neither its answers nor its note name the pilot."""
     cam.world.agent.says_who = False
@@ -1305,11 +1370,15 @@ def known(bench, monkeypatch, row, opened):
             steering = dict(kept, steering="restarted" in row)
             if "restarted" in row:
                 c = bench.start(secrets, active="cam" * opened, kept=steering, done={("cam", j) for j in JOBS})
+                c._ask_status()
+                c._read_answers()
+                assert c._status, "its agent answers it again; the session nobody has answered is the next row"
             else:
                 with monkeypatch.context() as link:
                     link.setattr(ca.CameraAgent, "_read_answers", lambda _self: None)
                     c = bench.start(secrets, active="cam", kept=steering, done={("cam", j) for j in JOBS})
                 assert c._answers_as_own("cam") and not c._status
+                c._status_timer.stop()  # real seconds of a busy PC: the agent would be asked and answer
     elif row == "an older agent of another station":
         cam, _a, _b = bench.flown("cam")
         cam.world.agent.armed = cam.world.agent.steered = None

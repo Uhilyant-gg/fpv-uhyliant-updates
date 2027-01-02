@@ -3485,6 +3485,48 @@ def test_the_control_line_says_crsf_and_the_msp_hint_only_for_msp(tmp_path):
     assert "порт ttyS3 не на швидкості 420000" in agent.text
 
 
+def test_a_refusal_before_a_break_of_the_link_stays_red_until_the_controller_is_judged_again(tmp_path):
+    """NEW 6: the camera restarted after «польотник не бере команди», the verdict began anew, and the red line ended
+    with «знову доходять» though nobody had read that the controller takes them."""
+    from link_panel import TICK_S, LinkPanel
+    from test_link_panel import good
+
+    agent, _shell, _sock, telemetry, _actions = make(tmp_path)
+    agent.setEnabled(True)
+    panel, now, refused = LinkPanel(), 100.0, [1000, 1000, 1000, 1000]
+
+    def look(seconds):
+        nonlocal now
+        said = []
+        for _ in range(round(seconds / TICK_S)):
+            now += TICK_S
+            agent._status = {"state": "active"}
+            agent._status_at = time.monotonic()
+            state = panel.update(now, good(**agent.command_watch()))
+            said.append(state["controlsRed"])
+        return said, state["message"].get("text", "")
+
+    def judged(read, times):
+        telemetry.telemetry = {"armed": False, "rcChannels": read}
+        for t in times:
+            agent._judge.note_sent(t, [1500, 1600, 1800, 1400])
+            agent._status_at = time.monotonic()
+            agent._judge_read(t)
+
+    look(3)
+    judged(refused, (0.0, 2.0, 4.5))
+    assert agent.takes is False and all(look(3)[0])
+    agent._control_on()  # a new agent after the break: its verdict is earned again
+    assert agent.takes is None
+    red, text = look(5)
+    assert all(red) and "польотник не бере команди" in text and "знову" not in text
+    judged([1500, 1600, 1800, 1400], (20.0, 21.0, 22.5))
+    assert agent.takes is True
+    assert not look(3)[0][-1], "read to follow: the red goes as always"
+    agent._control_on()
+    assert agent.takes is None and not any(look(2)[0]), "and a later break brings no old refusal back"
+
+
 def test_control_switches_on_with_a_crsf_receiver_port(tmp_path):
     agent, shell, *_ = make(tmp_path)
     agent._fc_link.rc = RC_OTHER

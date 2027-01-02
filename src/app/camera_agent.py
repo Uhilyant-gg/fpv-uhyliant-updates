@@ -615,6 +615,7 @@ class CameraAgent(QObject):
         self._notifier = None
         self._status: dict = {}
         self._status_at = 0.0
+        self._answer_at = -1e9  # the last answer itself: a move to another path lends _status_at a second (_move_to)
         self._steered_at = 0.0  # this station's last channels went out
         # seq -> (asked at by time.perf_counter, frames sent by then, the path asked). Not time.monotonic: on Windows
         # (Python 3.11) it steps by 15.6 ms, the delay read 0 or 16 ms and the agent moved paths on that noise.
@@ -630,6 +631,7 @@ class CameraAgent(QObject):
         self._sent: list = []
         self._judge_heard = 0.0  # the camera's last answer at the last look of the judge
         self._judge = rc_readback.TakesJudge()  # does the flight controller take them (its read-back, over time)
+        self._refused = ""  # the camera whose controller was last read not to; gone only when it is read to (or «off»)
         self._axes = stick_axes.StickAxes()  # does each stick move its own axis (a warning only)
         self._axes_of = None  # whose verdict it is (the camera)
         self._sent_count = 0  # control frames sent this session
@@ -1602,6 +1604,8 @@ class CameraAgent(QObject):
                 time.monotonic() if now is None else now, read, protocol, telemetry.get("rcChannelsAt")
             )
             frames = self._judge.frames()
+        if after is not None:
+            self._refused = "" if after else self._device
         if after is not before:
             self.changed.emit()
         self._judge_axes(time.monotonic() if now is None else now, telemetry, frames, protocol)
@@ -1677,7 +1681,8 @@ class CameraAgent(QObject):
         state = (self._status or {}).get("state", "")
         if why not in ("пульт не відповідає", "камера перезапустилась"):
             why = ""  # the silence and the agent's state say it themselves
-        if not why and self.takes is False:
+        # A break of the link may start the verdict anew (the camera restarted): «not known yet» is no «takes them again».
+        if not why and (self.takes is False or self.takes is None and self._refused and self._refused == self._device):
             why = "польотник не бере команди"
         late = time.monotonic() - self._status_at - STATUS_MS / 1000
         return {
@@ -1987,6 +1992,7 @@ class CameraAgent(QObject):
             self._refuse("Вимкніть ARM тумблером на пульті: з увімкненим ARM керування не вмикається.")
             return
         if not on:
+            self._refused = ""  # the pilot's own new start
             if self._live and self._session:
                 self._control_off_live()  # the agent stays, its port stays open: only the bit goes off
                 return
@@ -2986,6 +2992,7 @@ class CameraAgent(QObject):
                 self._reader = False
                 self._pilot_seen = self._claim = self._offer = None
                 self._started_at = time.monotonic()
+                self._answer_at = time.monotonic()  # this station has just started the agent: nobody else has the drone
                 self._next_try = 0.0
                 self._status = {}
                 self._counts = []
@@ -3514,7 +3521,7 @@ class CameraAgent(QObject):
             elif not plain and not foreign:
                 self._slots_seq = (signed, status["seq"])
             self._status = status
-            self._status_at = time.monotonic()
+            self._status_at = self._answer_at = time.monotonic()
             self._former = None  # the key in use is answered
             if self._quiet and self._quiet[0] == self._device:
                 self._quiet = None
@@ -3598,15 +3605,22 @@ class CameraAgent(QObject):
 
     def _heard_hello(self, host, hello):
         """The camera called: it heard nothing from the station for a while (or keeps this path open). The path it
-        called from works camera → station; the station moves there at once when the one in use is silent."""
+        called from works camera → station; the station moves there at once when the one in use is silent.
+
+        After a cut of every path the camera calls on all of them in one moment: the slower one's call, 40 ms after the
+        one in use had called too, took the commands away for seconds, or to and fro. Both called = the answers decide
+        (_choose_path, at the next request)."""
         if not host or not self._session:
             return
         # Only a newer call than any heard in this session: a copy played back from elsewhere moves nothing.
         if hello["seq"] <= self._hello_seq:
             return
         self._hello_seq = hello["seq"]
-        self._path(host)["hello"] = time.monotonic()
-        if host != self._host and self._silent_for() >= PATH_SILENT_S and self._path_allowed(host):
+        now = time.monotonic()
+        self._path(host)["hello"] = now
+        if host == self._host or now - self._path(self._host)["hello"] <= PATH_FRESH_S:
+            return
+        if self._silent_for() >= PATH_SILENT_S and self._path_allowed(host):
             self._move_to(host, "камера сама знайшла станцію")
 
     def _silent_for(self) -> float:
@@ -3690,7 +3704,11 @@ class CameraAgent(QObject):
 
     def _choose_path(self):
         """The one in use silent and another answered (or the camera called from it): moved there at once. Both
-        answer: the clearly quicker one (median of its last delays), at most once per PATH_HOLD_S."""
+        answer: the clearly quicker one (median of its last delays), at most once per PATH_HOLD_S.
+
+        A path the camera only called from is one it is heard on, maybe not one that takes the commands: its delays are
+        of long ago. It is the last choice when the one in use is silent, and never «the quicker one» (the commands went
+        every 10 s into a path that was dead station → camera)."""
         if not self._session:
             return
         now = time.monotonic()
@@ -3704,15 +3722,18 @@ class CameraAgent(QObject):
         }
         if not fresh:
             return
+        answered = {h: p for h, p in fresh.items() if now - p["at"] <= PATH_FRESH_S}
         if self._silent_for() >= PATH_SWITCH_S:
-            best = min(fresh, key=lambda h: _median(fresh[h]["rtt"]) if fresh[h]["rtt"] else 1e9)
+            if not answered and now - self._path(self._host)["hello"] <= PATH_FRESH_S:
+                return  # the camera called from the one in use too: this request goes both ways, the answers decide
+            best = min(fresh, key=lambda h: (h not in answered, _median(fresh[h]["rtt"]) if fresh[h]["rtt"] else 1e9))
             self._move_to(best, "шлях до камери змінився")
             return
         mine = self._paths.get(self._host, {}).get("rtt") or []
         if len(mine) < PATH_SAMPLES or now - self._moved_at < PATH_HOLD_S:
             return
         ours = _median(mine)
-        quick = {h: _median(p["rtt"]) for h, p in fresh.items() if len(p["rtt"]) >= PATH_SAMPLES}
+        quick = {h: _median(p["rtt"]) for h, p in answered.items() if len(p["rtt"]) >= PATH_SAMPLES}
         if not quick:
             return
         best = min(quick, key=quick.get)
@@ -4460,8 +4481,16 @@ class CameraAgent(QObject):
 
     def answers_here(self, device_id) -> bool:
         """The pilot's own station: no failed question stops the restart he has confirmed. A session just taken up again
-        is no proof before its agent has answered: the drone may have been taken meanwhile."""
-        return self._take_word(device_id) == "own" and bool(self._enabled or self._status)
+        is no proof before its agent has answered: the drone may have been taken meanwhile. Nor is an older answer, from
+        the moment another station may take the drone (the agent's pilot_left): this station unheard for TAKEOVER_S, or
+        without channels for TAKEOVER_IDLE_S; at home at once."""
+        if self._take_word(device_id) != "own" or not (self._enabled or self._status):
+            return False
+        age = time.monotonic() - self._answer_at
+        if age < ANSWER_MAX_AGE:
+            return True
+        steer = (self._status.get("slots") or {}).get("steerMs")
+        return self._flown() and not taken_by_time(age, None if steer is None else steer / 1000 + age)
 
     @Slot(str, result=str)
     def restartWhy(self, device_id):
@@ -4644,6 +4673,7 @@ class CameraAgent(QObject):
         self._joined_mono = self._mono()
         self._confirm = 0
         self._started_at = time.monotonic()
+        self._answer_at = -1e9  # the camera it joins has not answered yet (the last answer may be another camera's)
         with self._ctl_lock:
             self._seq = 0
             self._sent_count = 0
@@ -4919,15 +4949,19 @@ class CameraAgent(QObject):
         return getattr(self._telemetry, "telemetry", None) or {}
 
     def _ask_key(self, kind, why):
-        """A press answers this question only: this drone, every switch on both radios where it stands now, and the throttle
-        as far from the drone's as now."""
+        """A press answers this question only: this drone, what is asked (Ask.what; nothing when the radio matches, None: a
+        refusal), every switch on both radios where it stands now, and the throttle as far from the drone's as now."""
         drone = self._this_drone()
         switches = self._channels_now(), drone.get("rcChannels"), drone.get("rcHeld")
-        return (kind, self._device, str(why)), switches, getattr(why, "gap", 0.0)
+        what = None if why and not isinstance(why, arm_block.Ask) else getattr(why, "what", frozenset())
+        return (kind, self._device), switches, getattr(why, "gap", 0.0), what
 
     @staticmethod
     def _same_ask(before, now) -> bool:
-        """Nearer to the drone's throttle, or a stick that trembles, is the same question; MATCH_US further is a new one."""
+        """Nearer to the drone's throttle, or a stick that trembles, is the same question; MATCH_US further is a new one.
+        So is anything more that is asked about; less is not (a pot that trembles at the edge of «the same place»)."""
+        if before[3] is None or now[3] is None or not now[3] <= before[3]:
+            return False
         further = now[2] - before[2] > arm_block.MATCH_US
         return before[0] == now[0] and not further and all(map(arm_block.unmoved, before[1], now[1]))
 
@@ -4954,6 +4988,10 @@ class CameraAgent(QObject):
         learned = getattr(self._actions, "throttleChannel", None)
         throttle = learned() if callable(learned) else None
         throttle = arm_block.THROTTLE if throttle is None else throttle
+        if kept:
+            keeps_gas = telemetry.get("rcReceived") == 0 and telemetry.get("fcFailsafe") != fc_failsafe.OK
+        else:  # a Betaflight before 2026.6.1 with MSP OVERRIDE: the last frame's throttle counts for ever (fc_failsafe)
+            keeps_gas = telemetry.get("provider") == "MSP" and self._fc_notices(telemetry) not in (None, fc_failsafe.OK)
         return arm_block.handover_why(
             channels,
             None if lost else telemetry.get("rcChannels"),
@@ -4971,7 +5009,8 @@ class CameraAgent(QObject):
             grounded=telemetry.get("armedSaid") is False and said is not None and clock - said <= GROUND_WORD_S,
             reading=partly and clock - self._unnamed_at < NAMES_WAIT_S,
             mode=telemetry.get("flightMode"),
-            last_gas=telemetry.get("rcReceived") == 0 and telemetry.get("fcFailsafe") != fc_failsafe.OK,
+            last_gas=keeps_gas,
+            unnamed=telemetry.get("fcUnnamed"),
             # «Тримати» longer than the pilot's silence: the drone still flies on the old pilot's throttle.
             held=self._status.get("state") in ("active", "hold"),
         )
@@ -4979,7 +5018,8 @@ class CameraAgent(QObject):
     def _match_look(self):
         """«Прийняти» / «Забрати» waits: the live hint whether this radio matches the drone (with every status answer)."""
         hint, kind = "", ACCEPT_KIND if self.offerFrom else TAKE_KIND
-        if self._reader and not self._claim and (self.offerFrom or self.canTakeOver):
+        looks = self._reader and not self._claim and bool(self.offerFrom or self.canTakeOver)
+        if looks:
             hint = self._ready_to_steer(kind)
         elif self._claim:
             # Watched on while the claim waits: begun anew with every answer it would never settle, and a lost «Забрати»
@@ -4990,7 +5030,9 @@ class CameraAgent(QObject):
         else:
             self._arm_apart_at = None  # the next offer looks anew
         old = self._asked and (
-            not self._same_ask(self._asked[0], self._ask_key(kind, hint)) or time.monotonic() - self._asked[1] > ASKED_S
+            not looks  # the pilot is back, or nothing is offered any more
+            or not self._same_ask(self._asked[0], self._ask_key(kind, hint))
+            or time.monotonic() - self._asked[1] > ASKED_S
         )
         if old:
             self._asked = None  # something changed, or it was long ago: asked anew
@@ -5358,6 +5400,7 @@ class CameraAgent(QObject):
         self._fc_wait_until = 0.0
         self._fc_wait_why = ""
         self._started_at = time.monotonic()
+        self._answer_at = -1e9  # the camera it joins has not answered yet (the last answer may be another camera's)
         self._running_fs = None
         with self._ctl_lock:
             self._judge.reset()  # nobody gets the channels now: the verdict is earned again
@@ -5641,6 +5684,7 @@ class CameraAgent(QObject):
         self._reader = False
         self._pilot_seen = self._claim = self._offer = None
         self._started_at = time.monotonic()
+        self._answer_at = -1e9  # the camera it joins has not answered yet (the last answer may be another camera's)
         self._status = {}
         self._sent_count = 0
         self._counts = []
