@@ -173,7 +173,10 @@ def _head(path) -> bytes:
 
 def is_unfinished(path) -> bool:
     """Written by this writer and never closed: the kept place of the big ``mdat`` box still says ``free``."""
-    head = _head(path)
+    return _never_closed(_head(path))
+
+
+def _never_closed(head: bytes) -> bool:
     if len(head) < 48 or head[4:8] != b"ftyp":
         return False
     at = int.from_bytes(head[:4], "big")
@@ -281,9 +284,12 @@ def _state(path):
 def mend(path, cancel=lambda: False, deadline=None, clock=time.monotonic, free=None, av=None):
     """The cut file becomes an ordinary MP4 of the same name. Returns (status, frames): 'done', 'whole' (nothing to do),
     'empty' (no picture in it), 'cancelled', 'timeout', 'no-space', 'failed', 'busy' (another station writes it, or did
-    while it was copied): the file stays as it was."""
+    while it was copied): the file stays as it was. Raises OSError for a file that cannot be read: a disk that was pulled
+    out says nothing of it."""
     path = Path(path)
-    if not is_unfinished(path):
+    with open(path, "rb") as file:
+        head = file.read(HEAD)
+    if not _never_closed(head):
         return "whole", 0
     if av is None:
         import av  # noqa: PLC0415

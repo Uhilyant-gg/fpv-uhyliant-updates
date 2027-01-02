@@ -23,6 +23,7 @@ import gui_offload
 ASK_S = 6.0  # a sleeping disk wakes in less
 LOOK_S = 0.01  # how often the answers are looked for while a question runs
 SILENT_LOOK_S = 0.1  # of a folder that is silent
+THREAD_AGAIN_S = 1.0  # the system had no thread for a question: it is tried again this much later
 NO_ANSWER = object()
 
 
@@ -61,6 +62,7 @@ class _Lane:
         self.waiting = deque()
         self.silent = False  # the running one has overrun its limit
         self.missed = {}  # name -> the newest question that got no answer and still wants one
+        self.again_at = None  # there was no thread for one of them: nobody else would ask it again
 
 
 def _job(answer, asks):
@@ -123,6 +125,8 @@ class FolderAsks:
                 self._submit(_job(question.answer, weakref.ref(self)))
             except RuntimeError:  # the system gives no thread: that says nothing of the folder
                 lane.running = None
+                if question.late is not None:
+                    lane.again_at = time.monotonic() + THREAD_AGAIN_S
                 self._no_answer(lane, question)
 
     def _no_answer(self, lane, question):
@@ -165,9 +169,12 @@ class FolderAsks:
         if self._timer is None:
             return
         if not running:
-            self._timer.stop()
-            return
-        wait = int((SILENT_LOOK_S if all(running) else LOOK_S) * 1000)
+            if all(lane.again_at is None for lane in self._lanes.values()):
+                self._timer.stop()
+                return
+            wait = int(THREAD_AGAIN_S * 1000)
+        else:
+            wait = int((SILENT_LOOK_S if all(running) else LOOK_S) * 1000)
         if not self._timer.isActive() or self._timer.interval() != wait:
             self._timer.start(wait)  # it repeats: whatever one look ends with, the next one comes
 
@@ -175,6 +182,9 @@ class FolderAsks:
         """Who has answered, and whose limit is over?"""
         now = time.monotonic()
         for lane in list(self._lanes.values()):
+            if lane.again_at is not None and lane.again_at <= now and lane.running is None:
+                lane.again_at = None
+                self._ask_missed(lane)
             question = lane.running
             if question is None:
                 continue

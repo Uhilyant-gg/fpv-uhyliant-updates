@@ -13,8 +13,13 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+import disk_kind
+
 MIN_FREE_BYTES = 500 * 1024 * 1024
 STOP_FREE_BYTES = 200 * 1024 * 1024
+# A disk the person did not choose (other_disks): far from full before and after.
+OTHER_MIN_FREE_BYTES = 20 * 1024**3
+OTHER_STOP_FREE_BYTES = 10 * 1024**3
 MAX_CAMERA_NAME = 40
 
 _PROBLEMS = {
@@ -77,6 +82,16 @@ def unique_path(folder: Path | str, name: str) -> Path:
     return candidate
 
 
+def other_disks(folders) -> list[str]:
+    """A folder for recordings on every other disk inside this PC that none of ``folders`` is on: the last places a
+    record goes to when theirs are full or gone. It asks the disks what they are: never on the screen's thread."""
+    try:
+        letters = disk_kind.inner_letters(but={Path(folder).drive for folder in folders})
+    except (AttributeError, OSError, ValueError):
+        return []
+    return [str(Path(letter + "\\") / "FPV Uhyliant") for letter in letters]
+
+
 def belongs_to(path: Path | str, mains) -> bool:
     """``path`` is one of these recordings or camera 2's file beside one (camera_thermal.recording_path)."""
     path = Path(os.path.normcase(str(path)))
@@ -103,34 +118,55 @@ def files_of(mains) -> list[Path]:
 
 
 def free_bytes(folder: Path | str) -> int | None:
+    """Of the disk of ``folder``, which may not be made yet; None when the disk does not say."""
+    folder = Path(folder)
+    while not os.path.exists(folder) and folder.parent != folder:
+        folder = folder.parent
     try:
         return int(shutil.disk_usage(str(folder)).free)
     except OSError:
         return None
 
 
-def check_folder(folder: Path | str, min_free: int = MIN_FREE_BYTES) -> str:
+def check_folder(folder: Path | str, min_free: int = MIN_FREE_BYTES, sure=False, wanted=lambda: True) -> str:
     """Return "" when recording into ``folder`` can start, else a problem code.
 
-    A missing folder is created; writability is probed with a temporary file.
+    A missing folder is created only where there is room, writability is probed with a temporary file, and what was
+    created for a folder that is refused goes again. ``sure``: a disk that does not say how much room it has is refused.
+    ``wanted``: nobody waits for the folder any more when it says False.
     """
     text = str(folder or "").strip()
     if not text or not Path(text).is_absolute():
         return "folder-unavailable"
     path = Path(text)
-    try:
-        path.mkdir(parents=True, exist_ok=True)
-        if not path.is_dir():
-            return "folder-unavailable"
-        handle, probe = tempfile.mkstemp(prefix=".fpv-write-check-", dir=str(path))
-        os.close(handle)
-        os.remove(probe)
-    except OSError:
-        return "folder-unavailable"
     free = free_bytes(path)
     if free is not None and free < min_free:
         return "low-space"
-    return ""
+    if sure and free is None or not wanted():
+        return "folder-unavailable"
+    made = []
+    try:
+        for part in reversed((path, *path.parents)):
+            if not os.path.exists(part):
+                try:
+                    part.mkdir()
+                    made.append(part)
+                except FileExistsError:
+                    pass  # by somebody else just now
+        if path.is_dir():
+            handle, probe = tempfile.mkstemp(prefix=".fpv-write-check-", dir=str(path))
+            os.close(handle)
+            os.remove(probe)
+            if wanted():
+                return ""
+    except OSError:
+        pass
+    for part in reversed(made):
+        try:
+            part.rmdir()  # only an empty one goes
+        except OSError:
+            break
+    return "folder-unavailable"
 
 
 def format_duration(seconds: float) -> str:

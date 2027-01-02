@@ -677,7 +677,7 @@ def test_a_recording_is_never_written_over_whatever_the_disk_said_of_its_name(ma
     found = numbers(live)[0]
     assert found == list(range(60)), "the file before is whole"
     assert numbers(second)[0][-1] == 159
-    assert runtime.status == "Запис збережено частинами (2): " + live.name
+    assert runtime.status == "Запис збережено частинами (2): " + f"{live.name}, {second.name}"
 
 
 def test_camera_twos_file_is_not_written_over_either(tmp_path):

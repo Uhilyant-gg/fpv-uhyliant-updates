@@ -25,6 +25,8 @@ Item {
   if (library) library.reload()
  }
 
+ Component.onDestruction: if (library && library.leave) library.leave()
+
  function remove(path) {
   if (confirmPath !== path) { confirmPath = path; return }
   if (library) library.release(path)
