@@ -995,7 +995,7 @@ class CloudAccount(QObject):
                     self._vault.delete("cloud/" + name + person)
                 except Exception:  # noqa: BLE001 - nothing stored
                     pass
-            kept = kept or self._account.removePerson(person, password)
+            kept = kept or self._account.remove_now(person)
             # The rest is «прибрати з цього ПК» in the same window, after the landing.
             self._message = f"Акаунт у хмарі видалено, а з цього ПК ще ні. {kept}" if kept else "✓ Акаунт видалено."
 

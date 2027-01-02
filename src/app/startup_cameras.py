@@ -467,7 +467,7 @@ def build(rt):
     d.changed.connect(group.cloud_cameras.soon)
     d.deviceForgotten.connect(group.cloud_cameras.forgotten)
     # «Видалити акаунт назавжди»: this PC's part of the account's groups comes down with it.
-    cloud.on_delete = group.leave_all_job
+    cloud.on_delete, account.let_go = group.leave_all_job, group.let_go
     cloud.before_delete, cloud.before_leave = group.account_flies, group.flies_now
     from starlink_runtime import StarlinkRuntime
 

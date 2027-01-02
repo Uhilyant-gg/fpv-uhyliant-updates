@@ -25,6 +25,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 import armed_memory
 import cloud_api
+import group_in_air
 from gui_offload import Worker
 from json_store import read_json_dict, write_json_atomic
 from plain_names import plain_texts
@@ -1052,20 +1053,23 @@ class CloudGroup(QObject):
         self._background(lambda: self._client.read(session, gid), finish)
 
     def read_now(self, gid):
-        """(the cloud's record of a group as it is now, the cloud's clock or None). The record is {} when there is no
-        such group (or this account is not in it), None when the cloud did not say. Blocking: a worker thread only."""
-        session = self._session()
+        """(the cloud's record of a group as it is now, the cloud's clock or None, why not read or ''). The record is {}
+        when there is no such group (or this account is not in it), None when the cloud did not say. Blocking: a worker
+        thread only."""
+        session, why = self._session(), ''
         try:
             group = self._client.read(session, gid)[1] if session is not None else None
         except cloud_api.CloudError as error:
-            group = {} if error.code == 'not found' else None
+            group, why = ({}, '') if error.code == 'not found' else (None, str(error.code))
         except Exception:  # noqa: BLE001 - no clear answer
             group = None
-        return group, getattr(self._client, 'clock', None)
+        return group, getattr(self._client, 'clock', None), why or ('offline' if group is None else '')
 
     def own_now(self, but=()):
-        """[(record, the cloud's clock)] of the account's groups that stop or change hands with it: it owns them, or a PC
-        of its is their server; without those in ``but``. None: not all of them were read. Blocking, as above."""
+        """[(group id, record, the cloud's clock, why not read or '')] of the account's groups that stop or change hands with it: it
+        owns them, or a PC of its is their server; without those in ``but``. A group that the cloud does not read to this
+        PC (group_in_air.NOT_IN, TOO_OLD) has only its name, and is left out when the account is only a member there.
+        None: not all of them were read. Blocking, as above."""
         session = self._session()
         try:
             rows = self._client.mine(session) if session is not None else None
@@ -1074,13 +1078,17 @@ class CloudGroup(QObject):
         if rows is None:
             return None
         found = []
-        for gid in [row.get('id') for row in rows if row.get('id') not in but]:
-            group, now = self.read_now(gid)
+        for row in [row for row in rows if row.get('id') not in but]:
+            group, now, why = self.read_now(row.get('id'))
+            if why in (*group_in_air.NOT_IN, group_in_air.TOO_OLD):
+                if row.get('role') == 'owner':
+                    found.append((row.get('id'), {'name': row.get('name')}, now, why))
+                continue
             if group is None:
                 return None
             hub = group.get('hub') or {}
             if group.get('role') == 'owner' or (hub.get('node') and hub.get('account') == group.get('me')):
-                found.append((group, now))
+                found.append((row.get('id'), group, now, ''))
         return found
 
     def leave_job(self, gid, action):

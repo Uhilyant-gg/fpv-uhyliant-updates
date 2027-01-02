@@ -35,10 +35,28 @@ UNREAD = 'Немає зв’язку з хмарою, тому не відомо
 
 
 NOTHING = ', тому нічого не змінено'
+# The cloud reads a group only to a PC that is in it (tools/meet_worker/group.js, ``read``): the codes of its «no».
+NOT_IN = ('station', 'barred')
+TOO_OLD = 'update'
 
 
 def flies_text(name) -> str:
     return f'Зараз летить {name}{NOTHING}. Після посадки натисніть ще раз.'
+
+
+def not_in_text(name) -> str:
+    """The one refusal that a second press passes (group_runtime._second_press): no PC here will ever be told."""
+    return (
+        f'Цей ПК не в групі «{name}», тому не відомо, чи хтось у ній летить. Нічого не змінено. Видаліть із ПК, який є '
+        'в групі, або натисніть ще раз протягом хвилини, щоб видалити все одно.'
+    )
+
+
+def too_old_text(name) -> str:
+    return (
+        f'Хмара не каже цій станції, чи хтось летить у групі «{name}». Нічого не змінено. Оновіть станцію або '
+        'увімкніть її тунель (WireGuard) і натисніть ще раз.'
+    )
 
 
 def _ssh_open(address) -> bool:
@@ -87,11 +105,11 @@ def cloud_says(group, now=None) -> dict:
     return out
 
 
-def why_not(state=None, group=None, address_of=None, ask=None, now=None, unread=False) -> str:
+def why_not(state=None, group=None, address_of=None, ask=None, now=None, unread='', title='') -> str:
     """'' = the group may go, else the sentence for the pilot. Blocking (about ANSWER_S): a worker thread only.
 
     state: the group's GroupServerState when its server is this PC; group: the cloud's record of it, read now (now: the
-    cloud's clock; unread: the group is in the cloud, and the cloud gave no answer); address_of(camera id): its place on
+    cloud's clock; unread: why the cloud gave no answer about its group, '' = it did; title: the group's name); address_of(camera id): its place on
     this PC's hub, None when this PC is no hub now; ask(address): ``ask_camera``. Silent: also a camera nobody can ask.
 
     The one rule (test_the_whole_table walks it); the first row that fits decides:
@@ -109,6 +127,9 @@ def why_not(state=None, group=None, address_of=None, ask=None, now=None, unread=
     silent; the cloud: nobody flies it, or no word at all      | it may go
     the cloud did not answer, every camera here: nobody        | the group may go
     the cloud did not answer, anything else                    | refuse
+    ... it answers that this PC is not in the group            | refuse; the same button again within a minute: it goes
+    ... the same, the account is only a member there           | deleting the account does not ask about that group
+    ... it answers that this station is too old                | refuse: update the station
     the cloud has no such group any more, or it never had one  | as above, without the cloud's word
     """
     names = state.flying_names() if state is not None else ''
@@ -153,4 +174,6 @@ def why_not(state=None, group=None, address_of=None, ask=None, now=None, unread=
         if flown.get(i) and answers.get(i) is not False:
             return CLOUD_FLOWN.format(name[i]) + (ON_ITS_SERVER if state is not None else IN_A_DAY)
     clear = bool(cameras) and all(answers.get(i) is False for i in cameras)
-    return UNREAD if unread and not clear else ''
+    if not unread or clear:
+        return ''
+    return not_in_text(title) if unread in NOT_IN else too_old_text(title) if unread == TOO_OLD else UNREAD
