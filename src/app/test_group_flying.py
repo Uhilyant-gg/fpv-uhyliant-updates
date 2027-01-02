@@ -1,7 +1,7 @@
 """A station of the group flies: neither it is taken off the hub nor the group deleted until it lands (audit 2.1.48 F8)."""
 
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -733,7 +733,7 @@ def two(tmp_path, monkeypatch):
     """Orel opened the camera first and holds its controls; Kruk opened it after him and only looks."""
     from test_group_server import FakeVault
 
-    now, vault = [5000.0], FakeVault()
+    now, vault, posts = [5000.0], FakeVault(), {}
     state, *_ = wg_group(tmp_path, monkeypatch, clock=lambda: now[0], vault=vault)
     orel = orel_flies(state)
     state.flight(orel, 'cam', False)
@@ -746,18 +746,25 @@ def two(tmp_path, monkeypatch):
         answers = []
         for _ in range(seconds // 5):
             now[0] += 5
-            answers = [
-                None if word == 'gone' else out.state.flight(who, 'cam', True, 'mark-' + who, word)[0]
-                for who, word in ((out.orel, orel), (out.kruk, kruk))
-            ]
+            answers = [out.says(who, word) for who, word in ((out.orel, orel), (out.kruk, kruk))]
         return answers
+
+    def says(who, word):
+        """Over the server's own HTTP, which leaves aside what it does not know: an older one shows the fault itself."""
+        if word == 'gone':
+            return None
+        body = {'cameraId': 'cam', 'active': True, 'flight': 'mark-' + who}
+        if (out.state, who) not in posts:
+            posts[out.state, who] = servers.enter_context(over_http(out.state, who))
+        return posts[out.state, who]('/v1/flight', body if word is None else {**body, 'controls': word})
 
     def restart():
         out.state = GroupServerState(tmp_path / 'g.json', vault=vault, clock=lambda: now[0])
 
-    out.sync, out.restart = sync, restart
-    assert sync(True, False) == [200, 409]
-    return out
+    out.sync, out.restart, out.says = sync, restart, says
+    with ExitStack() as servers:
+        assert sync(True, False) == [200, 409]
+        yield out
 
 
 def test_an_ordinary_handover_and_back(two):
@@ -791,7 +798,11 @@ def test_who_only_looks_never_takes_a_silent_pilots_place(two):
 
 
 def test_a_split_network_leaves_both_who_may_fly(two):
-    two.sync(True, True, 300)
+    two.sync(True, True)
+    entry, kept, writes = two.state.data['flights']['cam']['node'], two.state._keep_flights, []
+    two.state._keep_flights = lambda: writes.append(1) or kept()
+    assert two.sync(True, True, 300) == [200, 200] and two.state.data['flights']['cam']['node'] == entry
+    assert len(writes) <= 6, 'the file is not written at every word'
     assert two.state.flying_nodes() == {two.orel, two.kruk}
     assert not two.state.remove(two.orel) and not two.state.remove(two.kruk)
     two.sync(False, True, 10)
@@ -812,11 +823,54 @@ def test_a_handover_over_a_restart_of_the_server(two):
 def test_an_older_station_in_the_handover(two):
     # The second is an older one: the first says himself that he only looks now.
     assert two.sync(False, None) == [200, 200] and two.sync(False, None, 300) == [409, 200]
-    assert two.state.flying_nodes() == {two.kruk}
+    assert two.state.flying_nodes() == {two.orel, two.kruk}, 'nobody has said that he holds the controls'
     # The first is an older one: nobody knows that he only looks, so he keeps his place beside the second's.
     assert two.sync(None, True, 300) == [409, 200] and two.sync(None, False, 10) == [200, 409]
     assert two.sync(None, True, 300) == [409, 200]
     assert not two.state.remove(two.orel) and not two.state.remove(two.kruk)
+
+
+@pytest.mark.parametrize('viewer', [None, False])
+def test_a_late_word_that_the_pilot_only_looks_takes_no_protection_from_him(two, viewer):
+    """Review of PR 1106: his old «no» came after his «yes», then his words were lost and a viewer took the entry."""
+    two.sync(False, viewer)
+    two.sync('gone', viewer, 300)
+    assert two.state.data['flights']['cam']['node'] == two.kruk
+    assert two.orel in two.state.silent_nodes() and not two.state.remove(two.orel)
+    two.restart()
+    assert two.orel in two.state.silent_nodes(), 'kept over a restart of the server'
+    two.sync('gone', True)
+    assert two.state.silent_nodes() == set(), 'known again who flies'
+
+
+def test_the_new_pilots_word_lost_leaves_him_protected(two):
+    """Review of PR 1106: the first one said «I only look», the other's «yes» never came: removed after 60 s."""
+    two.sync(False, 'gone', 60)
+    assert two.kruk in two.state.silent_nodes() and not two.state.remove(two.kruk)
+    assert two.state.flown_by('cam', but=two.orel) == '', 'who may only look is not named as the pilot'
+    two.sync(False, 'gone', who_flies.FLIGHT_S)
+    assert two.kruk not in two.state.silent_nodes() and two.state.remove(two.kruk), 'not for ever'
+
+
+def test_a_clean_end_of_everybody_frees_the_group_at_once(two):
+    two.sync(False, False, 10)
+    assert two.state.flying_nodes() == {two.orel, two.kruk}
+    for who in (two.kruk, two.orel):
+        two.state.flight(who, 'cam', False, 'mark-' + who)
+    assert two.state.flying_nodes() == two.state.silent_nodes() == set()
+    assert two.state.others_flying() == '' and two.state.remove(two.orel) and two.state.remove(two.kruk)
+
+
+def test_a_lone_viewer_holds_the_group_no_longer_than_any_open_flight(two):
+    """The pilot has ended, the viewer's screen stays open: as ever. His end frees it at once, his silence after 20 min."""
+    two.state.flight(two.orel, 'cam', False, 'mark-' + two.orel)
+    two.sync('gone', False, 60)
+    assert two.state.flying_nodes() == {two.kruk}
+    two.now[0] += who_flies.FLIGHT_S
+    assert two.state.flying_nodes() == two.state.silent_nodes() == set()
+    two.sync('gone', False)
+    two.state.flight(two.kruk, 'cam', False, 'mark-' + two.kruk)
+    assert two.state.flying_nodes() == two.state.silent_nodes() == set()
 
 
 def test_two_older_stations_go_on_as_before(two):
@@ -877,7 +931,18 @@ def test_the_owners_own_station_says_it_too(tmp_path, monkeypatch):
     state, *_ = wg_group(tmp_path / 'g', monkeypatch)
     orel_flies(state)
     monkeypatch.setattr(group, '_state', state)
-    assert group._owner_sync_steps([], None, [], {}, 'cam', 'm', (), True)['refused'] == ''
+    monkeypatch.setattr(type(account), 'mode', 'owner')
+    monkeypatch.setattr(group, '_in_group', lambda: True)
+    monkeypatch.setattr(group, '_gather_outgoing', lambda: (None, []))
+    monkeypatch.setattr(group, '_own_ssh_key', lambda: '')
+    monkeypatch.setattr(group, '_camera_proposals', lambda: {})
+    words = SimpleNamespace(ids=lambda _s: [], get=lambda _c: None)
+    group._sync = SimpleNamespace(
+        changes=lambda: [], removed=words, apply=lambda *a, **k: None, drop=lambda *a, **k: None, sent=lambda *a: None
+    )
+    group._devices = SimpleNamespace(activeId='cam', items=[])
+    group.holds_controls = lambda camera: True
+    group.syncNow()
     assert state.data['flights']['cam']['node'] == state.node_id
 
 
