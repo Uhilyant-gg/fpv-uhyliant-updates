@@ -1375,7 +1375,7 @@ def test_the_whole_table(bench, tmp_path, monkeypatch, row, work, opened):
         assert must not in ("go", "no") or seconds == 0, told
     if must == "late":
         assert "Невідомо" in said
-        assert work in ("update", "stock") or "вимкніть і ввімкніть живлення камери" in said
+        assert work in ("update", "stock") or "На землі її можна перезапустити й живленням" in said
 
 
 def test_the_person_presses_twice(bench):
