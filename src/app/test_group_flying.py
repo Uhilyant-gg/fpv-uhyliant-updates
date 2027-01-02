@@ -4,6 +4,7 @@ import threading
 
 import pytest
 
+import group_server
 import who_flies
 from account import AccountRuntime
 from group_runtime import FLIGHTS_HEARD_S, SERVER_LATE_S, WHO_FLIES_WAIT_S
@@ -202,3 +203,63 @@ def test_a_flight_kept_over_a_restart_never_holds_longer_than_a_fresh_one(tmp_pa
     assert again.others_flying() == 'Орел'
     now[0] += FLIGHT_HOLD + 1
     assert again.others_flying() == ''
+    now[0] += who_flies.FLIGHT_S - 60
+    last = GroupServerState(tmp_path / 'g.json', vault=vault, clock=lambda: now[0])
+    assert last.others_flying() == '' and last.silent_nodes(), 'cut once: a later load does not start it anew'
+    now[0] += 60
+    assert GroupServerState(tmp_path / 'g.json', vault=vault, clock=lambda: now[0]).silent_nodes() == set()
+
+
+def test_the_last_word_of_a_flight_outlives_the_server(tmp_path, monkeypatch):
+    """Second review of PR 1098: it was only in memory, so a group this station is not on never had it."""
+    from group_server import GroupServerState
+    from test_group_server import FakeVault
+
+    now, vault, writes = [5000.0], FakeVault(), []
+    state, *_ = wg_group(tmp_path, monkeypatch, clock=lambda: now[0], vault=vault)
+    write = group_server.write_json_atomic
+    monkeypatch.setattr(group_server, 'write_json_atomic', lambda *a, **k: writes.append(1) or write(*a, **k))
+    load = lambda: GroupServerState(tmp_path / 'g.json', vault=vault, clock=lambda: now[0])  # noqa: E731
+    orel = orel_flies(state)
+    writes.clear()
+    for _ in range(120):  # ten minutes in the air
+        now[0] += 5
+        state.flight(orel, 'cam', True)
+    assert 9 <= len(writes) <= 10, 'not at every word'
+    now[0] += 120
+    assert load().silent_nodes() == {orel}
+    state.flight(orel, 'cam', True)
+    state.flight(orel, 'cam', False)
+    assert load().silent_nodes() == set(), 'landed'
+
+    def full(*_a, **_k):
+        raise OSError('disk full')
+
+    monkeypatch.setattr(group_server, 'write_json_atomic', full)
+    assert state.flight(orel, 'cam', True)[0] == 200, 'a full disk refuses nobody his camera'
+
+
+def test_a_pilot_heard_again_without_a_flight_is_not_waited_for(tmp_path, monkeypatch):
+    """Second review of PR 1098: his station restarted on the ground, and its 20 minutes went on."""
+    now, mono = [5000.0], [100.0]
+    monkeypatch.setattr(group_server.time, 'monotonic', lambda: mono[0])
+    state, *_ = wg_group(tmp_path, monkeypatch)
+    state.clock = lambda: now[0]
+    orel = orel_flies(state)
+
+    def wait(seconds, heard=True):
+        for _ in range(0, seconds, 5):
+            now[0], mono[0] = now[0] + 5, mono[0] + 5
+            if heard:
+                state.hear(orel)
+
+    state.hear(orel)
+    wait(120, heard=False)
+    assert state.silent_nodes() == {orel}
+    wait(10)
+    assert state.silent_nodes() == {orel}, 'started anew in the air, he has not opened his camera yet'
+    wait(45)
+    assert state.silent_nodes() == set()
+    state.flight(orel, 'cam', True)
+    wait(60, heard=False)
+    assert state.silent_nodes() == {orel}, 'a new flight, silent anew'

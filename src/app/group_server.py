@@ -40,6 +40,7 @@ FIRST_WAIT = 30
 MAX_WAIT = 900
 PARALLEL_CHECKS = 2
 FLIGHT_HOLD = 45
+FLIGHT_KEEP_S = 60  # a flight that goes on is written this often
 REMOVED_KEPT = 200  # the cameras deleted from the group the server remembers, so that no old copy brings one back
 KEY_JOURNAL = 200  # the hub-key changes the server remembers (audit B1)
 CAMERA_KEYS = (
@@ -237,10 +238,10 @@ class GroupServerState:
         if not isinstance(self.data, dict):
             self.data = {}
         # A flight kept from before a restart holds no longer than a fresh one, also when the PC's clock was set back.
-        latest = self.clock() + FLIGHT_HOLD
+        latest, cut = self.clock() + FLIGHT_HOLD, False
         for flight in (self.data.get('flights') or {}).values():
-            if isinstance(flight, dict):
-                flight['until'] = min(flight.get('until', 0), latest)
+            if isinstance(flight, dict) and flight.get('until', 0) > latest:
+                flight['until'], cut = latest, True
         self.data.setdefault('members', {})
         self.data.setdefault('requests', {})
         self._norm_emails()
@@ -251,6 +252,10 @@ class GroupServerState:
         self.keys['pilots'] = {norm_email(k): v for k, v in self.keys['pilots'].items()}
         self.failures = {}  # e-mail or node -> (wrong tries, not before)
         self.heard = {}  # node -> when its station last asked this server anything (memory only)
+        self._heard_from = {}  # node -> ... and since when without a gap of FLIGHT_HOLD
+        self._flights_kept = -1e9  # when the flights were last written
+        if cut:
+            self._keep_flights()  # cut once: the next load does not start the time anew
         self.checks = threading.BoundedSemaphore(PARALLEL_CHECKS)
 
     def _norm_emails(self):
@@ -270,6 +275,15 @@ class GroupServerState:
                 req['email'] = norm_email(req['email'])
 
     # --- storage --------------------------------------------------------------
+    def _keep_flights(self):
+        """The flights' last word outlives this program (``silent_flights``). The secrets are not touched, and a full disk
+        refuses nobody his camera."""
+        try:
+            write_json_atomic(self.path, self.data, ensure_ascii=False, indent=1)
+            self._flights_kept = self.clock()
+        except OSError:
+            pass
+
     def save(self):
         with self.lock:
             write_json_atomic(self.path, self.data, ensure_ascii=False, indent=1)
@@ -955,11 +969,15 @@ class GroupServerState:
             if current and current.get('until', 0) > now and current['node'] != node:
                 return 409, {'error': 'busy', 'flyingBy': current['callsign']}
             if active:
+                taken = not current or current.get('until', 0) <= now or current.get('node') != node
                 flights[camera_id] = {'node': node, 'callsign': member.get('callsign', ''), 'until': now + FLIGHT_HOLD}
+                if taken or not 0 <= now - self._flights_kept < FLIGHT_KEEP_S:
+                    self._keep_flights()
             elif (
                 current and current.get('node') == node
             ):  # another station's «I do not fly» is no landing of a silent one
                 flights.pop(camera_id)
+                self._keep_flights()
             return 200, {'ok': True}
 
     # --- who may log in to the group's cameras (audit 2026-12-15, №5) -------------------
@@ -1138,11 +1156,24 @@ class GroupServerState:
             n, until = flight.get('node'), flight.get('until', 0)
             left = until - FLIGHT_HOLD + who_flies.FLIGHT_S - now
             m = members.get(n) or {}
-            if n in (self.node_id, None) or until > now or left <= 0:
+            if n in (self.node_id, None) or until > now or left <= 0 or self._back(n, now - until):
                 continue
             if (node is None or n == node) and (email is None or m.get('email') == norm_email(email)):
                 out[camera] = (m.get('callsign') or m.get('stationName') or 'інша станція', left)
         return out
+
+    def hear(self, node):
+        """A member's station asked something."""
+        now = time.monotonic()
+        if now - self.heard.get(node, -1e9) > FLIGHT_HOLD:
+            self._heard_from[node] = now
+        self.heard[node] = now
+
+    def _back(self, node, ended) -> bool:
+        """Heard again without a flight after its lock ended (``ended`` s ago). Not at its first word: a station that
+        started anew in the air needs as long as a lock to open its camera again."""
+        at = self.heard.get(node)
+        return at is not None and time.monotonic() - at < ended and at - self._heard_from.get(node, at) >= FLIGHT_HOLD
 
     def silent_nodes(self) -> set:
         """The stations of ``silent_flights``: not taken off the hub until then either."""
@@ -1228,7 +1259,7 @@ def make_handler(state, node_of, member_of=None):
             if not node:
                 self._answer(403, {'error': 'network'})
             elif node != state.node_id:
-                state.heard[node] = time.monotonic()
+                state.hear(node)
             return node
 
         def _body(self, limit=MAX_BODY):
