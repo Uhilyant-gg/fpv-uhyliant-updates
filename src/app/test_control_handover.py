@@ -1208,7 +1208,7 @@ class CamShell(Shell):
             fly = int(agent.armed is None and agent.steered)
             note = f"w_armed={agent.arm_word()}\nw_at={now}\nw_fly={fly}\nw_pilot={agent.pilot if heard else ''}\n"
             return (0, f"w_now={now}\n{ours}{note}" + ("w_paused=1\n" if agent.home else ""))
-        if command == ca.PARK:
+        if command.endswith(ca.PARK):
             world.session_file = re.sub(r"(?m)^control=.*$", "control=0", world.session_file)
             return (0, "")
         if command.startswith("uh_unpark="):

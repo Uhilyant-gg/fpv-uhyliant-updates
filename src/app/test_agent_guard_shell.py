@@ -127,3 +127,31 @@ def test_unpark_only_the_own_file(cam):
     assert cam.run(ca.unpark_command(ID_A))[0] == 0
     text = (cam.path / "tmp" / "uhagent.session").read_text(encoding="utf-8")
     assert "control=2" in text and "control=0" not in text and f"owner={ID_A}" in text
+
+
+@pytest.mark.parametrize("command", ("STOP", "PARK"))
+def test_stop_and_park_touch_only_this_stations_agent(cam, command):
+    """A station that quits logs in late: another one has the drone by now (its agent flies, or is just being put)."""
+    text = getattr(ca, command)
+    named = "control=2\nowner_name=ПК А\n"  # a station without a secret of its own
+
+    def done(me, name, session, coming=""):
+        for file, lines in (("uhagent.session", session), ("uhagent.session.next", coming)):
+            (cam.path / "tmp" / file).unlink(missing_ok=True)
+            if lines:
+                cam.file(file, lines)
+        assert cam.run(ca.own_agent_only(me, name) + text)[0] == 0
+        left = cam.path / "tmp" / "uhagent.session"
+        if session and left.exists() and left.read_bytes() == session.encode():
+            assert not coming or (cam.path / "tmp" / "uhagent.session.next").exists()
+            return False
+        return True
+
+    assert ca.SESSION_NEXT == "/tmp/uhagent.session.next"
+    assert done(ID_A, "ПК А", SESSION_A)
+    assert done(ID_A, "інша назва", SESSION_A)
+    assert not done(ID_B, "ПК Б", SESSION_A)
+    assert not done(ID_B, "ПК А", SESSION_A), "the same name, another station"
+    assert not done("", "ПК А", SESSION_A)
+    assert done("", "ПК А", named) and not done(ID_B, "ПК Б", named)
+    assert not done(ID_A, "ПК А", SESSION_A, SESSION_A.replace(ID_A, ID_B)), "another station starts its agent now"

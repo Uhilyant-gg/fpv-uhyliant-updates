@@ -248,6 +248,7 @@ def make_shutdown(rt, log=None):
         for worker in parting:
             if worker is not None:
                 worker.join(camera_agent_wire.CLOSE_STOP_S)
+        rt.camera_agent.closing_over()
 
     def keep_awake_off():
         import keep_awake

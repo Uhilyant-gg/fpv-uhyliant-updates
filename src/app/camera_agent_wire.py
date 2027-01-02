@@ -310,6 +310,23 @@ STOP = f"{KILL_AGENTS}; rm -f {CONF} {INIT} {PID_FILE} {SESSION} {SESSION_NEXT};
 # station may replace it once nobody talks to it any more (agent_guard). Taken back by its own station: unpark_command.
 PARK = f"[ -f {SESSION} ] && sed -i 's/^control=.*/control=0/' {SESSION}; true"
 
+
+def own_agent_only(me: str, name: str) -> str:
+    """Shell text before STOP or PARK, in the same command: it ends here, with nothing done, when the camera's session
+    (or one just put for a start) is another station's. A slow login of a station that quits may reach the camera after
+    another one took the drone: that one's flying agent would be killed, or marked as parked."""
+    import shlex
+
+    return (
+        f"uh_own={shlex.quote(me)}; uh_name={shlex.quote(name)}; "
+        f"for uh_f in {SESSION} {SESSION_NEXT}; do "
+        'uh_o=$(sed -n "s/^owner=//p" $uh_f 2>/dev/null | tail -n 1); '
+        'uh_n=$(sed -n "s/^owner_name=//p" $uh_f 2>/dev/null | tail -n 1); '
+        '[ -z "$uh_o$uh_n" ] || [ -n "$uh_o" -a "$uh_o" = "$uh_own" ] || [ -z "$uh_o" -a "$uh_n" = "$uh_name" ] '
+        "|| exit 0; done; "
+    )
+
+
 # Every station's own note on the camera (camera_guard: is its drone armed), one file a station; the single old file is
 # what stations up to 2.1.48 write. Only a note this young counts (the firmware's own rule too).
 STATION_NOTE = "/tmp/uh_station"
