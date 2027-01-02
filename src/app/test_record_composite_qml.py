@@ -13,7 +13,11 @@ import pytest
 
 HERE = Path(__file__).resolve().parent
 
-SCENE = r"""
+STACKS_AFTER_S, LIMIT_S = 90, 120  # a stuck child says where every thread stands before it is ended
+
+SCENE = (
+    f"import faulthandler; faulthandler.dump_traceback_later({STACKS_AFTER_S})"
+    + r"""
 import os, sys, time
 from pathlib import Path
 from PySide6.QtCore import Property, QObject, QPoint, QUrl, Signal, Slot, Qt
@@ -22,6 +26,20 @@ from PySide6.QtMultimedia import QVideoFrame
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickItem, QQuickWindow, QSGRendererInterface
 from PySide6.QtTest import QTest
+
+
+def leave(word):
+    # The process ends at once, as the station does (main.end_process). By os._exit it sometimes stayed for ever: Windows
+    # ends the other threads first, then Qt6Core's farewell stops the timer of the animations and waits (timeKillEvent) for
+    # the call of a thread that is gone. Seen in the stack of a hung run, 2027-01-02.
+    print(word, flush=True)
+    if sys.platform == "win32":
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        kernel.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel.TerminateProcess(ctypes.c_void_p(kernel.GetCurrentProcess()), 0)
+    os._exit(0)
+
 
 app = QGuiApplication(sys.argv[:1])
 import low_latency_player  # noqa: F401 - Uhyliant.Video
@@ -136,7 +154,7 @@ def find(name):
 
 pump(0.3)
 if window.rendererInterface().graphicsApi() == QSGRendererInterface.GraphicsApi.Software:
-    print("software", flush=True); os._exit(0)
+    leave("software")
 end = time.monotonic() + 30
 while (find("extraMap2") is None or find("extraMap2").property("item") is None) and time.monotonic() < end:
     pump(0.05)
@@ -202,8 +220,9 @@ def same_as_the_screen():
 
 
 def quit_ok():
-    print("ok", flush=True); os._exit(0)
+    leave("ok")
 """
+)
 
 
 def backdrop():
@@ -221,21 +240,39 @@ def run(case, scene=SCENE, **more):
         env.update(QT_ENABLE_HIGHDPI_SCALING="0")
     else:
         env.setdefault("QT_QPA_PLATFORM", "offscreen")
-    out = subprocess.run(
-        [sys.executable, "-c", scene + case],
-        cwd=HERE,
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=120,
-    )
+    try:
+        out = subprocess.run(
+            [sys.executable, "-c", scene + case],
+            cwd=HERE,
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=LIMIT_S,
+        )
+    except subprocess.TimeoutExpired as stuck:
+        said = [t.decode("utf-8", "replace") if isinstance(t, bytes) else t or "" for t in (stuck.stdout, stuck.stderr)]
+        pytest.fail(f"the scene hung ({LIMIT_S} s); it said {said[0][-3000:]!r}, its threads:\n{said[1][-6000:]}")
     if "software" in out.stdout:
         pytest.skip("no graphics card here: the pictures cannot be made")
     if "UH_REC" in more:
         assert "killed" in out.stdout, out.stdout[-3000:] + out.stderr[-3000:]
         return
+    assert "farewell" not in out.stdout, "the scene must end at once (see leave)"
     assert out.returncode == 0 and "ok" in out.stdout, out.stdout[-3000:] + out.stderr[-3000:]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows runs the libraries' farewell")
+def test_the_scene_ends_without_the_farewell_of_the_libraries():
+    """The farewell is where it hung (see leave), once in about a hundred runs: here Windows itself tells whether it ran."""
+    run("""
+import ctypes
+kernel = ctypes.windll.kernel32
+told = ctypes.WINFUNCTYPE(None, ctypes.c_void_p)(lambda _: os.write(1, b"farewell"))
+slot = kernel.FlsAlloc(told)
+assert slot != 0xFFFFFFFF and kernel.FlsSetValue(slot, ctypes.c_void_p(1))
+quit_ok()
+""")
 
 
 def test_without_a_swap_the_recording_is_the_screen():
