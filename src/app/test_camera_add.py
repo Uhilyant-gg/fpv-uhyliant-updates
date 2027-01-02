@@ -80,6 +80,13 @@ class Reflash(QObject):
     def busy(self, did):
         return self.job.get("state") == "working"
 
+    def waiting(self, did):
+        return self.job.get("text") == camera_add.camera_reflash.TEXT["who-flies"]
+
+    def give_up(self, did):
+        self.given_up = did
+        return True
+
     def finish(self, **job):
         self.job = job
         self.changed.emit()
@@ -870,6 +877,20 @@ def test_a_camera_that_has_just_started_is_not_refused_and_the_wait_is_told():
     assert asking not in [x["sub"] for x in add.steps]
     reflash.finish(state="working", step="send", text=asking)
     assert asking in [x["sub"] for x in add.steps]
+    assert add.closeNote == camera_add.CLOSE_WAIT
+    add.close()
+    assert reflash.given_up == "c1" and add.phase == "" and not add.shown and not add.updating
+    add.update("c1")  # ... and it can be pressed again
+    assert add.phase == "confirm"
+
+
+def test_closing_the_window_of_a_flash_that_runs_stops_nothing():
+    add, _devices, _prepare, reflash, _now = make_update()
+    add.update("c1")
+    add.confirm()
+    assert add.closeNote == camera_add.CLOSE_NOTE[True]
+    add.close()
+    assert not hasattr(reflash, "given_up") and add.phase == "flash" and add.updating
 
 
 @pytest.mark.parametrize("sensor, known", [("", False), ("auto", False), ("imx335", True), ("IMX335_mipi", True)])

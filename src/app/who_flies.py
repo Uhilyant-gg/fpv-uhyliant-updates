@@ -106,7 +106,27 @@ def says_flown(shell, me: str) -> bool:
 
 def settle(ask, waiting, sleep, clock):
     """For work that takes the camera away: ``ask``'s answer, asked again while it is None (not known yet: the camera has
-    only just started), at most CLEAR_S. None: still not known, and the work is refused. ``waiting``: says so meanwhile."""
+    only just started), at most CLEAR_S. None: still not known, and the work is refused. ``waiting``: says so meanwhile.
+
+    The one rule for a flash («Оновити», standard firmware), a restart from the camera's ⚙ and a confirmed restart
+    (test_the_whole_table walks it). Being opened here is no proof of anything: only an agent that answers as its own is.
+
+    what is known                              | flash, standard, restart | confirmed restart
+    -------------------------------------------+--------------------------+----------------------------------------
+    motors run, by this station's own data     | refuse                   | go; armed only during the wait: refuse
+    a fresh «armed» note of another station    | refuse                   | not asked (the pilot himself may)
+    the group lists another station's flight   | refuse                   | refuse
+    the camera names another pilot now         | refuse                   | refuse, be the agent this station's own too
+    answers this station as its own            | go                       | go, also on an error
+    the camera's last word «flown», no word now| refuse                   | refuse
+    «flown» only by a fresh start, or the group| wait, refuse at the end  | wait, refuse at the end
+      not heard yet                            |                          |
+    nothing known, the question fails          | refuse (no answer)       | go; just opened and not read yet: wait
+    a wait began and the question fails        | restart: wait; flash:    | wait, refuse at the end
+                                               |   refuse (no answer)     |
+    an agent before 2.1.54 of another station  | as its armed note says   | refuse
+    a clear «nobody», or not our firmware      | go                       | go
+    """
     end = clock() + CLEAR_S
     answer = ask()
     while answer is None and clock() < end:
@@ -174,14 +194,9 @@ class WhoFlies:
             c = self._cameras.get(device)
             return bool(c and c.flown and time.monotonic() < c.until)
 
-    def guessed(self, device) -> bool:
-        """«Flown» stands on nothing but the camera's fresh start: not known yet, soon it will be. Asks nothing."""
-        with self._lock:
-            c = self._cameras.get(device)
-            return bool(c and c.flown and c.guess and time.monotonic() < c.until)
-
     def unclear(self, device) -> bool:
-        """The last thing heard was only such a guess, be its time over or not: no clear answer has come since."""
+        """«Flown» stood on nothing but the camera's fresh start, be its time over or not: no clear answer has come since.
+        Asks nothing."""
         with self._lock:
             c = self._cameras.get(device)
             return bool(c and c.guess)

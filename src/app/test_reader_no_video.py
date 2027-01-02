@@ -438,6 +438,7 @@ def test_startup_wires_the_side_readers():
     assert "camera_reflash.flown_by_other = camera_agent.flown_by_other" in text
     assert "camera_guard.flown_by_other = camera_agent.flown_by_other" in text
     assert "camera_guard.restart_held = camera_agent.restart_held" in text
+    assert "camera_guard.answers_here = camera_agent.answers_here" in text
     unsure = "camera_reflash.flown_unsure = camera_guard.flown_unsure = camera_prepare.flown_unsure = "
     assert unsure + "camera_agent.flown_unsure" in text
     assert "camera_reflash.note_flown = camera_guard.note_flown = camera_agent.note_flown" in text

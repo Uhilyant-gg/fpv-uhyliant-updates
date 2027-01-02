@@ -13,6 +13,7 @@ import firmware_pin
 import pytest
 import who_flies
 from camera_setup import SetupError
+from camera_touch import CameraTouch
 from PySide6.QtCore import QCoreApplication
 from test_control_handover import CamShell, World, pilot_and_reader, station
 
@@ -795,7 +796,7 @@ def wired(c, job):
     job.flown_unsure = lambda _device: c.flown_unsure("cam")
     job.note_flown = lambda _device, shell: c.note_flown("cam", shell)
     if hasattr(job, "restart_held"):
-        job.restart_held = c.restart_held
+        job.restart_held, job.answers_here = c.restart_held, c.answers_here
     return job
 
 
@@ -1054,9 +1055,11 @@ def just_started(bench, how):
     return cam, a, agent, c
 
 
-def waited_work(bench, tmp_path, monkeypatch, cam, c, work, meanwhile=lambda waited: None):
+def waited_work(bench, tmp_path, monkeypatch, cam, c, work, meanwhile=lambda waited: None, **know):
     """Each kind of work that takes a camera away, by its real path and with the real who-flies word. → (done, what the
-    screen said at the end, seconds waited, what it said meanwhile)"""
+    screen said at the end, seconds waited, what it said meanwhile). ``know``: armed() = this station's own data, note =
+    another station's fresh «armed» note, asked() may raise in place of the camera's answer. The confirmed restart is
+    pressed in the flight screen, so the camera is opened here."""
     from test_camera_touch import reflash_of
 
     began, lines = bench.now, []
@@ -1076,18 +1079,33 @@ def waited_work(bench, tmp_path, monkeypatch, cam, c, work, meanwhile=lambda wai
             c._read_answers()
 
     ready = [True]
+    armed, note, asked = know.get("armed", lambda: None), know.get("note", False), know.get("asked", lambda: None)
+    touch = CameraTouch(armed=armed)
+
+    def answers(other=None):
+        real = CamShell(cam.world).run
+
+        def run(command):
+            if command.startswith("uh_touch="):
+                return 0, "flying" if note else ""
+            if command == who_flies.COMMAND:
+                asked()
+            return (other or real)(command) if command not in (who_flies.COMMAND, ca.READ_SESSION) else real(command)
+
+        return run
+
     if work in ("restart", "confirmed"):
         shell, ran = CamShell(cam.world), []
-        run = shell.run
+        run = answers()
         shell.run = lambda command: ran.append(command) or ((0, "") if "reboot" in command else run(command))
         guard = camera_guard.CameraGuard(
-            c._devices, c._connections, lambda h: shell, lambda: None, run_async=False, on_ground=lambda: True
+            c._devices, c._connections, lambda h: shell, armed, run_async=False, on_ground=lambda: True, touch=touch
         )
         guard._sleep = sleep
         said = lambda: guard.message  # noqa: E731
         wired(c, guard)
         if work == "confirmed":
-            guard._host = lambda: ("cam", "cam")
+            c._devices.activeId = "cam"
             guard.rebootConfirmed()
         else:
             guard.rebootFor("cam")
@@ -1099,10 +1117,10 @@ def waited_work(bench, tmp_path, monkeypatch, cam, c, work, meanwhile=lambda wai
 
     def shell_of(*a):
         session = plain(*a)
-        run, real = session.run, CamShell(cam.world).run
-        session.run = lambda command: (real if command in (who_flies.COMMAND, ca.READ_SESSION) else run)(command)
+        session.run = answers(session.run)
         return session
 
+    reflash._touch = touch
     reflash._shell, reflash._sleep, reflash._clock = shell_of, sleep, lambda: bench.now
     said = lambda: reflash.stateFor("c1").get("text", "")  # noqa: E731
     wired(c, reflash)
@@ -1182,3 +1200,187 @@ def test_while_a_restart_waits_for_the_word_this_stations_own_flight_is_noted(be
     assert guard.doubt == camera_guard.UNKNOWN_NOTE and not guard.rebooting and guard._busy
     guard._finish("note", ("note", "", True))
     assert not guard.busy
+
+
+# --- the whole table of who_flies.settle ------------------------------------------------------------------------------
+ROWS = {  # what is known: (flash, restart from the ⚙, confirmed restart); «late» = refused after the whole wait
+    "its pilot is named": ("no", "no", "no"),
+    "its pilot is named, and the question fails": ("no", "no", "no"),
+    "the group lists a flight": ("no", "no", "no"),
+    "the group lists a flight, and the question fails": ("no", "no", "no"),
+    "flown by the last word, no word now": ("no", "no", "no"),
+    "another station's armed note": ("no", "no", "go"),
+    "flown here": ("go", "go", "go"),
+    "flown here, motors run": ("no", "no", "go"),
+    "flown here, and the question fails": ("no", "no", "go"),
+    "flown here, the station has restarted": ("go", "go", "go"),
+    "flown here, the station has restarted, the question fails once": ("no", "no", "go"),
+    "an old session, nobody has answered, the question fails": ("no", "late", "late"),
+    "a fresh start": ("wait", "wait", "wait"),
+    "a fresh start, its own agent is read": ("wait", "wait", "wait"),
+    "a fresh start, and the question fails": ("no", "late", "late"),
+    "a fresh start, empty answers": ("late", "late", "late"),
+    "a fresh start, the question fails once": ("no", "wait", "wait"),
+    "a fresh start, then its pilot and a failed question": ("at 30", "at 35", "at 35"),
+    "a fresh start, then its pilot": ("at 30", "at 30", "at 30"),
+    "a fresh start, then the group lists a flight, and the question fails": ("at 30", "at 30", "at 30"),
+    "a fresh start, then armed here": ("at 30", "at 30", "at 30"),
+    "a fresh start, then opened here": ("wait", "wait", "wait"),
+    "the group is not heard": ("late", "late", "late"),
+    "just opened, and the question fails": ("no", "late", "late"),
+    "nobody is known, the question fails": ("no", "no", "go"),
+    "an older agent of another station": ("go", "go", "no"),
+    "nobody flies": ("go", "go", "go"),
+}
+
+
+def known(bench, monkeypatch, row, opened):
+    """→ (camera, the station that wants to take it, what its own data and the camera's answers are, what happens)"""
+    know, happens, fail = {}, {}, [False]
+
+    def asked():
+        if fail[0]:
+            fail[0] = fail[0] == "always" and "always"
+            raise TimeoutError("no answer")
+
+    know["asked"] = asked
+    if row.startswith("a fresh start"):
+        cam, _a, agent, c = just_started(
+            bench, "the image's own agent is read" if "own agent" in row else "flown before the restart"
+        )
+
+        def pilot():
+            cam.world.agent, agent.boot, agent.armed = agent, None, None
+            agent.slots[agent.pilot]["heard"] = bench.now
+
+        def listed():
+            c.group_flown = lambda d: d == "cam"
+
+        def taken_off():
+            know["armed_now"] = True
+
+        def opens():
+            c._devices.activeId = "cam"
+
+        know["armed"] = lambda: know.get("armed_now")
+        if "then" in row:
+            begins = {"its pilot": pilot, "the group": listed, "armed": taken_off, "opened": opens}
+            happens[30] = next(begins[x] for x in begins if x in row.split("then ")[1])
+        if "empty" in row:
+            monkeypatch.setattr(who_flies, "judge", lambda text, me: (None, None))
+        if "fails" in row or "failed" in row:
+            fail[0] = "once" if "once" in row else "always"
+            if "then the group" in row or "then its pilot" in row:
+                fail[0], before = False, happens[30]
+
+                def both():
+                    before()
+                    fail[0] = "once" if "pilot" in row else "always"
+
+                happens[30] = both
+    elif row.startswith("flown here") or row.startswith("an old session"):
+        cam, c, _b = bench.flown("cam")
+        agent = cam.world.agent
+        agent.armed, agent.steered = None, True
+        know["armed"] = lambda: True if "motors" in row else None
+        fail[0] = "once" if "once" in row else "always" if "fails" in row else False
+        if "restarted" in row or "old session" in row:
+            kept, secrets = crashed(cam, c)
+            cam.pilot_talks = False
+            agent.slots[agent.pilot]["heard"] = bench.now - 25
+            steering = dict(kept, steering="restarted" in row)
+            if "restarted" in row:
+                c = bench.start(secrets, active="cam" * opened, kept=steering, done={("cam", j) for j in JOBS})
+            else:
+                with monkeypatch.context() as link:
+                    link.setattr(ca.CameraAgent, "_read_answers", lambda _self: None)
+                    c = bench.start(secrets, active="cam", kept=steering, done={("cam", j) for j in JOBS})
+                assert c._answers_as_own("cam") and not c._status
+    elif row == "an older agent of another station":
+        cam, _a, _b = bench.flown("cam")
+        cam.world.agent.armed = cam.world.agent.steered = None
+        old_agent(cam, monkeypatch)
+        c = bench.start(secret=b"n" * 32, active="cam", done={("cam", j) for j in JOBS})
+        bench.run(c, 30)
+        assert "cam" in c._foreign
+    elif row.startswith("its pilot is named"):
+        cam, _a, c = reader_at_home(bench)
+        cam.world.agent.armed, cam.world.agent.steered = None, True
+        c._devices.activeId = "cam" * opened
+        bench.run(c, 30)
+        fail[0] = "always" if "fails" in row else False
+    else:
+        cam = bench.empty("cam")
+        cam.boot = bench.now - 900
+        c = bench.start(done={("cam", j) for j in JOBS})
+        c._who._cameras.clear()
+        know["note"] = "armed note" in row
+        fail[0] = "always" if "fails" in row else False
+        if "the group lists" in row:
+            c.group_flown = lambda d: d == "cam"
+        if row == "the group is not heard":
+            c.group_unsure = lambda: True
+        if "last word" in row:
+            c._who.heard("cam", True)
+        if row.startswith("just opened"):
+            monkeypatch.setattr(type(c), "flyer_unknown", lambda _self, d: d == "cam")
+    c._devices.activeId = "cam" * opened
+    return cam, c, know, happens
+
+
+@pytest.mark.parametrize("opened", (False, True))
+@pytest.mark.parametrize("work", WORKS)
+@pytest.mark.parametrize("row", ROWS)
+def test_the_whole_table(bench, tmp_path, monkeypatch, row, work, opened):
+    """Review of 248b40dc. Opened here (as «Обладнання» always has it) changes nothing: only the pilot's station differs."""
+    cam, c, know, happens = known(bench, monkeypatch, row, opened)
+    must = ROWS[row][{"restart": 1, "confirmed": 2}.get(work, 0)]
+    done, said, seconds, _ = waited_work(
+        bench, tmp_path, monkeypatch, cam, c, work, lambda waited: happens.pop(waited, lambda: None)(), **know
+    )
+    told = (must, said, seconds)
+    assert done == (must in ("go", "wait")), told
+    if must == "wait":
+        assert 60 <= seconds <= 80, told
+    else:
+        assert seconds == {"late": who_flies.CLEAR_S, "at 30": 30, "at 35": 35}.get(must, seconds), told
+        assert must not in ("go", "no") or seconds == 0, told
+    if must == "late":
+        assert "Невідомо" in said
+
+
+def test_the_person_presses_twice(bench):
+    """Two waits for one camera: the second press before the first login has ended."""
+    jobs = []
+    connections = type("C", (), {"control_host": lambda _self, _d: "cam"})()
+    guard = camera_guard.CameraGuard(
+        type("D", (), {"activeId": "cam"})(), connections, None, run_async=False, on_ground=lambda: True
+    )
+    guard._run = jobs.append
+    guard.rebootFor("cam")
+    guard.rebootConfirmed()
+    guard.rebootFor("cam")
+    assert len(jobs) == 1
+    guard._finish("reboot", "flown")
+    guard.rebootConfirmed()
+    assert len(jobs) == 2
+
+
+@pytest.mark.parametrize("work", ("update", "stock"))
+def test_the_closed_window_ends_the_wait_and_nothing_is_written(bench, tmp_path, monkeypatch, work):
+    cam, _a, _agent, c = just_started(bench, "flown before the restart")
+    jobs, made = [], camera_reflash.CameraReflash.__init__
+
+    def init(self, *a, **k):
+        made(self, *a, **k)
+        jobs.append(self)
+
+    monkeypatch.setattr(camera_reflash.CameraReflash, "__init__", init)
+
+    def close(waited):
+        if waited == 20:
+            assert jobs[-1].waiting("c1") and jobs[-1].give_up("c1")
+
+    done, said, seconds, _ = waited_work(bench, tmp_path, monkeypatch, cam, c, work, close)
+    assert not done and seconds == 20 and said == camera_reflash.TEXT["closed"]
+    assert not jobs[-1].waiting("c1") and not jobs[-1].give_up("c1")

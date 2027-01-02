@@ -161,6 +161,7 @@ TIMED = (
     "trial",
 )  # steps with a bar, a time left and the seconds they took
 POWER = "⚠ Не вимикайте живлення камери"
+CLOSE_WAIT = "Ще нічого не прошивається. Закриєте вікно — прошивання не почнеться."
 CLOSE_NOTE = {
     True: "Вікно можна закрити: оновлення продовжиться, станція сама все доробить.",
     False: "Вікно можна закрити: станція сама все доробить, камера з’явиться на головному екрані.",
@@ -583,8 +584,11 @@ class CameraAdd(QObject):
         """The window can be closed: the flash runs in its own thread and the station's 3-s tick drives the rest
         whether the window is shown or not (close() only hides it in these phases)."""
         if self._phase in ("flash", "reboot", "prepare", "video", "trial"):
-            return CLOSE_NOTE[self._updating]
+            return CLOSE_WAIT if self._only_waits() else CLOSE_NOTE[self._updating]
         return ""
+
+    def _only_waits(self) -> bool:
+        return self._phase == "flash" and self._reflash.waiting(self._id)
 
     # --- the person's buttons ---------------------------------------------------------------------------
     def _begin(self, item, updating=False, label=""):
@@ -787,8 +791,10 @@ class CameraAdd(QObject):
     @Slot()
     def close(self):
         """Hides the window. While the camera is being flashed or prepared that goes on (the home screen says
-        «Готую камеру…»); before or after, the camera stays in «Пристрої»."""
-        if self._phase in ("check", "confirm", "adapter", "failed", "claim", "reset"):
+        «Готую камеру…»); before or after, the camera stays in «Пристрої». A flash that only waits to know whether
+        somebody flies is given up: nothing was begun on the camera."""
+        given_up = self._only_waits() and self._reflash.give_up(self._id)
+        if given_up or self._phase in ("check", "confirm", "adapter", "failed", "claim", "reset"):
             self._give_back()
             self._phase = ""
         if self._phase in ("", "done"):

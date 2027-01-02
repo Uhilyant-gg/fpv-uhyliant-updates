@@ -2248,14 +2248,40 @@ class CameraAgent(QObject):
     def note_flown(self, device, shell):
         """For work that takes the camera away (a flash, a restart), in its own login right before it: another station
         flies it now. A silent pilot whose arm state is not known does so until his time is over, as everywhere. None: not
-        known yet (flown_unsure), asked again by who_flies.settle."""
-        unsure = self.flown_unsure(device) or self._who.unclear(device)
+        known yet, asked again by who_flies.settle (its table is the rule). Opened here is no proof that it is flown here."""
+        answers = {"flown": True, "unsure": None}
+        before = self._take_word(device)
         text, session = shell.run(who_flies.COMMAND)[1], self._session_of(shell)
-        if unsure and who_flies.judge(text, "")[1] is None:
-            return None  # the camera did not answer this
+        said, up = who_flies.judge(text, self.own_id())
+        if up is None:  # the camera did not answer this: nothing is learned from it
+            doubt = not self.answers_here(device) if before == "own" else before == "" and self.flyer_unknown(device)
+            return None if doubt else answers.get(before, False)
         if self._heard_note(device, session, text, time.monotonic()):
             return True
-        return None if self.flown_unsure(device) else self.flown_by_other(device)
+        if said is None and before == "flown":
+            return True  # no word does not take back «flown»
+        return answers.get(self._take_word(device, listen=False), False)
+
+    def _take_word(self, device, listen=True) -> str:
+        """What is known without asking, for work that takes the camera away: "own" = steered from here or its agent
+        answers as this station's own, "flown" = another station flies it, "unsure" = not known yet, "" = nobody is known
+        to. ``listen``: the last answer of the agent this station reads counts too."""
+        if not device:
+            return ""
+        if self._answers_as_own(device):
+            return "own"
+        if self.listed_elsewhere(device):
+            return "flown"
+        if listen and self._reader and device == self._device:
+            if time.monotonic() - self._status_at <= ANSWER_MAX_AGE:
+                self._heard_flown()
+            named = (self._status.get("videoPause") or {}).get("asked") is not None
+            if not named and self._status.get("fcArmed") is True:
+                return "flown"  # an older agent does not say who flies, but the motors run
+        unsure = self._who.unclear(device)
+        if self._who.flown(device) and not unsure:
+            return "flown"
+        return "unsure" if unsure or self.group_unsure() else ""
 
     def _left_steering(self, device, session) -> bool:
         """This station steered this very camera when it stopped. The camera's session alone is no proof: it names who
@@ -4401,11 +4427,17 @@ class CameraAgent(QObject):
         return self._group_leaves(device_id) or self._who.flown(device_id)
 
     def flown_unsure(self, device_id) -> bool:
-        """``flown_by_other`` only because nobody has said yet who flies: the camera has just started, or the group was not
-        heard after this station's start. What takes the camera away waits for a clear word then (who_flies.settle)."""
-        if self._is_mine(device_id) or self.listed_elsewhere(device_id):
-            return False
-        return self._who.guessed(device_id) or (not self._who.flown(device_id) and bool(self.group_unsure()))
+        """Nobody has said yet who flies: the camera has just started, the group was not heard after this station's start,
+        or the camera was opened here only now. What takes the camera away waits then (who_flies.settle)."""
+        word = self._take_word(device_id)
+        if word == "own":
+            return not self.answers_here(device_id)
+        return word == "unsure" or (word == "" and self.flyer_unknown(device_id))
+
+    def answers_here(self, device_id) -> bool:
+        """The pilot's own station: no failed question stops the restart he has confirmed. A session just taken up again
+        is no proof before its agent has answered: the drone may have been taken meanwhile."""
+        return self._take_word(device_id) == "own" and bool(self._enabled or self._status)
 
     @Slot(str, result=str)
     def restartWhy(self, device_id):
@@ -4418,17 +4450,8 @@ class CameraAgent(QObject):
         too. A station that merely reads its agent hears there when the pilot has landed: then anybody may restart it."""
         if not device_id or self._answers_as_own(device_id):
             return False
-        if self.listed_elsewhere(device_id):
-            return True
-        if self._reader and device_id == self._device:
-            said = self._heard_flown()
-            if said is not None:
-                return said and not self._who.guessed(device_id)
-            if self._status.get("fcArmed") is True:
-                return True  # an older agent does not say who flies, but the motors run
         # An agent before 2.1.54 names no pilot: another station's on a camera not read here counts, landed or not.
-        known = self._who.flown(device_id) and not self._who.guessed(device_id)
-        return known or (not self._reader and device_id in self._foreign)
+        return self._take_word(device_id) == "flown" or (not self._reader and device_id in self._foreign)
 
     def _answers_as_own(self, device_id) -> bool:
         """Steered from here, or its agent answers to this station as its own (the one the camera's image starts names

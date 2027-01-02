@@ -51,6 +51,7 @@ UPTIME = "/proc/uptime"  # seconds since boot: never jumps, unlike `date +%s`
 
 
 ASKING_NOTE = "Перевіряю, чи ніхто зараз не летить на цій камері (після її ввімкнення до 2 хв)…"
+ARMED_NOTE = "Мотори увімкнено: камеру не перезапускаю"
 UNKNOWN_NOTE = "Невідомо, чи ніхто зараз не летить на цій камері: не перезапускаю. Спробуйте ще раз за хвилину"
 FLOWN_NOTE = "На цій камері зараз летять: камеру не перезапускаю"
 STATION_ID = re.compile(r"[0-9a-f]{6,16}")
@@ -108,6 +109,7 @@ class CameraGuard(QObject):
         # camera_agent: nobody restarts the camera of a drone another station flies (known / its note in the same login),
         # a confirmed restart included.
         self.flown_by_other = self.restart_held = lambda device_id: False
+        self.answers_here = lambda device_id: False  # camera_agent: this station itself flies it, its agent says so
         self.flown_unsure = lambda device_id: False  # ... only a guess yet: waited for (who_flies.settle)
         self.note_flown = lambda device_id, shell: who_flies.says_flown(shell, self._me())
         self._report_for = ""  # the camera the last reboot was about
@@ -121,7 +123,8 @@ class CameraGuard(QObject):
         self._session_cm = None
         self._session_host = ""
         self._busy = False
-        self._asking = False  # a restart waits for a clear word on who flies; this station's own notes go on meanwhile
+        self._asking = False  # a restart is on its way, from the press to its end
+        self._waits = False  # ... and waits for a clear word on who flies: this station's own notes go on meanwhile
         self._installed_on = ""
         # The camera noted last, kept on disk (owner's drone 2026-12-11 20:33: the station restarted for an update and
         # stayed on the home screen; the new run knew no flown camera, so uhguard rebooted it 180 s after the old
@@ -316,12 +319,21 @@ class CameraGuard(QObject):
         if not self.rebooting:
             self._reboot(*self._host(), ground=False, confirmed=True)
 
-    def _noted_flown(self, device, shell, confirmed):
+    def _noted_flown(self, device, shell, confirmed, waited):
+        """True / False / None (not known yet), by the table of who_flies.settle."""
+        if confirmed and self.restart_held(device):
+            return True  # known since the press
         try:
             return self.note_flown(device, shell)
         except Exception:  # noqa: BLE001 - a note that cannot be read does not stop the pilot's own confirmed restart
+            if confirmed and self.answers_here(device):
+                return False
+            if self.restart_held(device):
+                return True
+            if waited or self.flown_unsure(device):
+                return None
             if confirmed:
-                return None if self.flown_unsure(device) else False
+                return False
             raise
 
     def _reboot(self, host, device, ground, confirmed=False):
@@ -333,7 +345,7 @@ class CameraGuard(QObject):
         if not confirmed and self._armed_now() is None and not on_ground:
             self._message = "Станція не знає, чи увімкнені мотори (немає даних польотника): камеру не перезапускаю"
         elif not confirmed and self._armed_now() is True:
-            self._message = "Мотори увімкнено: камеру не перезапускаю"
+            self._message = ARMED_NOTE
         elif not host:
             self._message = "Камера не підключена"
         elif (
@@ -343,7 +355,8 @@ class CameraGuard(QObject):
         ):
             self._message = FLOWN_NOTE
         else:
-            self._busy = True
+            self._busy, self._asking, self._waits = True, True, False
+            armed_before = self._armed_now() is True  # the window's question was about this
             self._reboot_at = time.monotonic() if confirmed else None
             self._message = "Перезапускаю камеру…"
             self._restarting = device or host
@@ -358,9 +371,18 @@ class CameraGuard(QObject):
                         waited = []
 
                         def ask():
-                            if not confirmed and (self._touch.look(shell) or (waited and self._touch.why(device))):
-                                return True
-                            return self._noted_flown(device, shell, confirmed)
+                            if waited and self._armed_now() is True and not armed_before:
+                                return "armed"  # taken off since the press
+                            if not confirmed and waited and self._touch.why(device):
+                                return self._touch.why(device)
+                            try:
+                                if not confirmed and self._touch.look(shell):
+                                    return True
+                            except Exception:  # noqa: BLE001 - the camera fell silent during the wait: asked again
+                                if not waited:
+                                    raise
+                                return None
+                            return self._noted_flown(device, shell, confirmed, waited)
 
                         def waiting():
                             if not waited:
@@ -368,7 +390,11 @@ class CameraGuard(QObject):
                                 self._done.emit("asking", None)
 
                         held = who_flies.settle(ask, waiting, self._sleep, time.monotonic)
-                        result = "unknown" if held is None else "flown" if held else True
+                        if held is False and waited and self._armed_now() is True and not armed_before:
+                            held = "armed"  # ... while the last question was on its way
+                        result = (
+                            "unknown" if held is None else "armed" if held == "armed" else "flown" if held else True
+                        )
                         if result is True:
                             if waited:
                                 self._done.emit("clear", (confirmed, host))
@@ -401,7 +427,7 @@ class CameraGuard(QObject):
 
     def _finish(self, kind, result):
         if kind == "asking":  # the restart goes on waiting for the word: nothing was sent, nothing is expected
-            self._busy, self._asking, self._reboot_at, self._message = False, True, None, ASKING_NOTE
+            self._busy, self._waits, self._reboot_at, self._message = False, True, None, ASKING_NOTE
             camera_journal.restart_ends(self._restarting, sent=False)
             self.changed.emit()
             return
@@ -410,7 +436,7 @@ class CameraGuard(QObject):
             camera_journal.restart_begins(self._restarting, result[1:])
             self.changed.emit()
             return
-        if not (kind == "reboot" and self._asking):  # ... a note of this station may be on its way meanwhile
+        if not (kind == "reboot" and self._waits):  # ... a note of this station may be on its way meanwhile
             self._busy = False
         if kind == "note":
             _, installed, noted = result
@@ -427,12 +453,12 @@ class CameraGuard(QObject):
             if noted != "none" and self._armed_now() != noted:
                 QTimer.singleShot(0, self.armedChanged)  # it changed again while the note was on its way
         elif kind == "reboot":
-            self._asking = False
+            self._asking = self._waits = False
             self._installed_on = ""  # the guard is checked again once the camera is back
             sent = result is True
             camera_journal.restart_ends(self._restarting, sent=sent)
             if not sent:
                 self._reboot_at = None
-            why = {"flown": FLOWN_NOTE, "unknown": UNKNOWN_NOTE}
+            why = {"flown": FLOWN_NOTE, "unknown": UNKNOWN_NOTE, "armed": ARMED_NOTE}
             self._message = REBOOT_NOTE if sent else why.get(result, "Камера не відповіла")
         self.changed.emit()
