@@ -71,7 +71,7 @@ def test_a_long_recording_does_not_keep_the_sticks_going():
     assert seen["parked"] <= seen["no more logins"]
 
 
-@pytest.mark.parametrize("job", ["stop", "park", "start", "unpark"])
+@pytest.mark.parametrize("job", ["stop", "park", "start", "unpark", "owner"])
 def test_a_login_that_succeeds_while_the_closed_station_waits_for_the_new_one(tmp_path, monkeypatch, job):
     """The old process lives on, up to a minute, until the new station is at the lock: what it still had on its way to
     the camera must change nothing there, the new station or another one may have the drone by now."""
@@ -95,6 +95,10 @@ def test_a_login_that_succeeds_while_the_closed_station_waits_for_the_new_one(tm
     elif job == "unpark":
         agent._unpark()
         agent._session = 0  # nothing of its own to stop: only the login on its way
+    elif job == "owner":
+        agent._owner_command = (agent._host, "write the pilot's name")
+        agent._note_owner()
+        agent._session = 0
     failed = []
     main.make_shutdown(station(camera_agent=agent), log=lambda name, error: failed.append((name, error)))()
     at_work = [

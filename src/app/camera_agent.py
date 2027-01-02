@@ -4819,7 +4819,7 @@ class CameraAgent(QObject):
         def work():
             try:
                 with self._shell_for(host) as shell:
-                    ok = shell.run(command)[0] == 0
+                    ok = not self._closing_over and shell.run(command)[0] == 0
             except Exception:  # noqa: BLE001 - tried again
                 ok = False
             self._done.emit("owner", (host, ok))
