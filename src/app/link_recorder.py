@@ -110,6 +110,7 @@ _RTP = struct.Struct("!BBHI")
 WHOLE = range(16, 22)  # H.265 NAL types: pictures that need no other
 SETS = range(32, 35)
 TOLD = frozenset((*WHOLE, *SETS, 48))  # 48: several units in one packet
+SET_BYTES = 512  # a parameter set is some tens of bytes; a longer one is not written
 
 
 def wanted(env=None) -> bool:
@@ -168,15 +169,19 @@ class LinkRecorder:
         else:
             self._in.append(item)
 
-    def packet(self, data, now):
-        """A packet from the camera, as the relay read it (its thread)."""
+    def packet(self, data, now, codec=""):
+        """A packet from the camera, as the relay read it (its thread). ``codec``: the main video's, said by the relay
+        with every packet, so a relay that takes over in flight never speaks for the one before."""
         self.put((0, now, len(data), data[:12]))
-        if len(data) > 14 and data[0] == 0x80 and data[1] & 0x7F in (97, 99):
+        # Camera 2 (type 99) is always H.265. The second byte of every H.265 unit here is 1 and the first one even: an
+        # H.264 slice (0x41, 0x61) never passes for a set, even if the camera changed its codec and nobody knows yet.
+        video = data[1] & 0x7F if len(data) > 14 and data[0] == 0x80 else 98
+        if (video == 99 or (video != 98 and codec == "h265")) and _h265(data[12:14]):
             kind = data[12] >> 1 & 0x3F
             if kind == 49 and data[14] & 0x80:  # the first piece of a picture sent in several
                 kind = data[14] & 0x3F
             if kind in TOLD:
-                self.put((6, now, data[:15] if kind in WHOLE else data))
+                self.put((6, now, data[:15] if kind in WHOLE else data[: 13 + SET_BYTES] if kind in SETS else data))
 
     def control(self, seq):
         """A control frame just sent (the control thread)."""
@@ -349,6 +354,10 @@ class LinkRecorder:
         return {"file": FILE, "bytes": 0 if late else self.size(), "dropped": self.dropped, "ended": ended}
 
 
+def _h265(unit) -> bool:
+    return len(unit) > 1 and not unit[0] & 0x81 and unit[1] == 1
+
+
 def _head(data):
     """[stream, RTP number, NAL types, the parameter sets in hex] of a packet; None: nothing of the kind in it."""
     kind, units = data[12] >> 1 & 0x3F, []
@@ -360,10 +369,12 @@ def _head(data):
             at += 2 + size
     else:
         units.append(data[12:])
-    types = [data[14] & 0x3F] if kind == 49 else [unit[0] >> 1 & 0x3F for unit in units if unit]
+    types = [data[14] & 0x3F] if kind == 49 else [unit[0] >> 1 & 0x3F for unit in units if _h265(unit)]
     if not any(t in WHOLE or t in SETS for t in types):
         return None
-    sets = [] if kind == 49 else [unit.hex() for unit in units if unit and unit[0] >> 1 & 0x3F in SETS]
+    sets = (
+        [] if kind == 49 else [u.hex() for u in units if _h265(u) and u[0] >> 1 & 0x3F in SETS and len(u) <= SET_BYTES]
+    )
     return [int(data[1] & 0x7F == 99), int.from_bytes(data[2:4], "big"), types, sets]
 
 

@@ -882,7 +882,7 @@ class RtpRelay:
         # Optional: the USB camera's own stream (H.265, RTP type 99 on the next port; camera_thermal). It answers in how
         # many seconds it wants to be called with None if nothing came till then (a packet kept for a late one).
         self.on_thermal = None
-        # Optional: every packet from the camera as it came, with its arrival (link_recorder, a test day's tool): never waits.
+        # Optional: every packet from the camera as it came, with its arrival and the main video's codec ("" = unknown; link_recorder, a test day's tool): never waits.
         self.tape = None
         self._side = None  # the socket on the next port (the second stream)
         self._side_thread = None
@@ -898,6 +898,7 @@ class RtpRelay:
         self._told = (0, 0)  # refused and failed packets already said by fec_window
         self.sent_ts = None  # FFmpeg's RTP time of the last frame handed to the player whole (frame_flush)
         self._codec = codec if codec in CODEC_NAMES else "h265"
+        self._tape_codec = codec if codec in CODEC_NAMES else ""  # for the recording: unknown stays unknown
         # Each frame to the player's decoder at its last packet, not one frame later (frame_flush, 2026-12-17).
         self.flush = frame_flush.FrameFlush(self._codec, "main")
         self.forward_payload = FORWARD_PAYLOAD[self._codec]  # the type the player's SDP must name
@@ -1140,7 +1141,7 @@ class RtpRelay:
         tape = self.tape
         if tape is not None:
             try:
-                tape(data, now)
+                tape(data, now, self._tape_codec)
             except Exception:  # noqa: BLE001 - a recording never breaks the video
                 self.tape = None
 
