@@ -347,17 +347,19 @@ def test_a_flight_is_deleted_while_it_is_counted_again(tmp_path, monkeypatch):
     def slowly(path, reading=None):
         with open(path, "rb"):
             reads.set()
-            for _ in range(500):
+            until = time.monotonic() + 30  # longer than the deletion tries: only a reader that is stopped lets it go
+            while time.monotonic() < until:
                 time.sleep(0.01)
                 reading.asks()
         return real(path, reading)
 
     monkeypatch.setattr(fl, "read_jsonl", slowly)
+    monkeypatch.setattr(fl, "DELETE_TRIES", 50)  # a busy PC may not give the reader its turn within half a second
     rt, _, _ = make(tmp_path, [{}])
     rt.reload()
     assert wait(reads.is_set)
     assert rt.deleteFlight(str(folder)) and rt.flights == []
-    assert wait(lambda: not folder.exists(), 4)
+    assert wait(lambda: not folder.exists())
     recounted(rt)
     settle()
     assert rt.error == "" and rt.flights == [] and not folder.exists()
@@ -382,16 +384,38 @@ def test_a_read_only_flight_is_counted_once_and_leaves_nothing_behind(tmp_path, 
 
 
 def test_a_long_flight_on_a_disk_that_works_is_no_silent_disk(tmp_path, monkeypatch):
+    """The clock goes only with the disk's answers, and the screen looks after each: how fast this PC is says nothing."""
+    from types import SimpleNamespace
+
     import folder_asks
 
-    monkeypatch.setattr(folder_asks, "ASK_S", 0.3)
-    folder, real = left_open(tmp_path / "box"), fl.Reading.asks
-    monkeypatch.setattr(fl.Reading, "asks", lambda self: (time.sleep(0.005), real(self))[1])
+    now, looked = [0.0], [0.0]
+    clock = SimpleNamespace(**{**vars(time), "monotonic": lambda: now[0]})
+    monkeypatch.setattr(folder_asks, "time", clock)
+    monkeypatch.setattr(fl, "time", clock)
+    look, asks = folder_asks.FolderAsks._look, fl.Reading.asks
+
+    def looks(self):
+        at = now[0]
+        look(self)
+        looked[0] = at
+
+    def answers_slowly(self):
+        now[0] += folder_asks.ASK_S / 4
+        until = time.monotonic() + 10
+        while looked[0] < now[0] and time.monotonic() < until:
+            time.sleep(0.001)
+        asks(self)
+
+    monkeypatch.setattr(folder_asks.FolderAsks, "_look", looks)
+    monkeypatch.setattr(fl.Reading, "asks", answers_slowly)
+    folder = left_open(tmp_path / "box", seconds=20)
     rt, _, _ = make(tmp_path, [{}])
     got = []
     rt.detailsRead.connect(lambda _, details: got.append(details))
     rt.askFlight(str(folder), "")
     assert wait(lambda: got) and got[0]["card"]["title"] == "Станцію закрито під час польоту"
+    assert looked[0] > 5 * folder_asks.ASK_S, "the whole reading took much longer than a silence may"
 
 
 def test_a_flight_begun_in_the_middle_of_a_slow_summary_ends_the_count(tmp_path, monkeypatch):
