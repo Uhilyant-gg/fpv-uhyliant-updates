@@ -462,9 +462,12 @@ SHORT_ENDS_US = (1200 + NEAR_US, 1800 - NEAR_US)  # a radio with short end point
 
 class Ask(str):
     """No refusal: what the station cannot know, told to the person, who takes the drone by one more press (camera_agent).
-    ``gap``: how far (µs) this radio's throttle is from the drone's last one, when it asks about that; else 0."""
+    ``gap``: how far (µs) this radio's throttle is from the drone's last one, when it asks about that; else 0.
+    ``what``: what it asks about, without the numbers (the channels, what may happen): a pot or a read-back that trembles by
+    1 µs changes the words, and is the same question."""
 
     gap = 0.0
+    what = frozenset()
 
 
 RC_HELD_S = 3.0  # no channels for longer: in the air nobody knows where the drone's switches stand now
@@ -741,11 +744,13 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
     knobs = {ch for ch in knobs if mine[ch] >= REAL_US and seen[ch] and abs(mine[ch] - seen[ch]) > MATCH_US}
     unknown |= knobs
     say = [] if any(seen) else ["Немає даних польотника про канали дрона."]
+    what = set() if any(seen) else {"no channels"}  # Ask.what
     jump = False
     gas = (more["held"] or not take or more["last_gas"]) and throttle < len(mine) and drone_throttle < len(seen)
     if gas and any(seen):
         if not seen[drone_throttle]:
             say.append("Станція не бачить, який газ у дрона.")
+            what.add("throttle not seen")
         elif abs(mine[throttle] - seen[drone_throttle]) > MATCH_US:
             than = "більше" if mine[throttle] > seen[drone_throttle] else "менше"
             then = "забирайте керування" if take else "«Прийняти»"
@@ -754,6 +759,7 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
             # Nobody steers, and it may still fly on that throttle: a question, for matching it may take too long, and a plane
             # has cut it already (control_failsafe) though it goes on showing it.
             jump = True
+            what.add(("throttle", than))
             was = f"{seen[drone_throttle]:.0f}"
             say.append(f"Газ у вас {than}, ніж останній у дрона ({was}): краще спершу виставте такий самий.")
     if not unknown and not apart and not say:
@@ -762,16 +768,20 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
         return "Станція ще читає з дрона, що вмикають ваші тумблери: зачекайте кілька секунд."
     if armed is None:
         say.append("Немає даних польотника: не видно, чи увімкнені мотори.")
+        what.add("armed not known")
     if apart:
         say.append(f"Тумблери стоять не так, як у дрона, а діятимуть ваші: {_listed(apart, mine, seen, items)}.")
     if unknown:
         say.append(f"Станція не знає всього про тумблери: {_listed(unknown, mine, seen, items)}.")
     asked = unknown | set(apart)
+    what |= {(ch, str((items.get(ch) or {}).get("name") or "")) for ch in asked}
     plain = {ch for ch, item in items.items() if item.get("six") and item["kind"] == "mode" and not item.get("ground")}
     only_mode = asked and asked <= plain and not jump  # the flight modes' channel with no other function on it
     if take and not only_mode:
         say.insert(0, "Мотори можуть зупинитися, і дрон упаде.")
+        what.add("fall")
         if asked & maybe:
+            what.add("start")
             say.append("Якщо дрон стоїть на землі, мотори можуть запуститися.")
     elif asked & maybe:
         say.append(
@@ -779,6 +789,7 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
         )
     six = next((ch for ch in asked if (items.get(ch) or {}).get("six")), None)
     if more["mode"] and asked - set(main) - knobs:
+        what.add(("mode", more["mode"]))
         say.append(
             f"Зараз режим {more['mode']}: дрон може перейти на режим вашого тумблера"
             + (f" ({_at(mine[six], items[six])})." if six is not None else ".")
@@ -789,6 +800,7 @@ def _air_why(mine, flying, last, switches, armed, take, throttle, drone_throttle
         say.append("Якщо ваш тумблер може стати так, спершу поставте його, як у дрона.")
     ask = Ask(" ".join(say) + " Усе одно взяти дрон — натисніть ще раз.")
     ask.gap = abs(mine[throttle] - seen[drone_throttle]) if jump else 0.0
+    ask.what = frozenset(what)
     return ask
 
 

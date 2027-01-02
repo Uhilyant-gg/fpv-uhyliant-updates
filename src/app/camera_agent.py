@@ -2992,6 +2992,7 @@ class CameraAgent(QObject):
                 self._reader = False
                 self._pilot_seen = self._claim = self._offer = None
                 self._started_at = time.monotonic()
+                self._answer_at = time.monotonic()  # this station has just started the agent: nobody else has the drone
                 self._next_try = 0.0
                 self._status = {}
                 self._counts = []
@@ -4480,12 +4481,16 @@ class CameraAgent(QObject):
 
     def answers_here(self, device_id) -> bool:
         """The pilot's own station: no failed question stops the restart he has confirmed. A session just taken up again
-        is no proof before its agent has answered: the drone may have been taken meanwhile. Nor is an answer older than
-        the time after which another station may take it: TAKEOVER_S in the flight screen, at once at home."""
+        is no proof before its agent has answered: the drone may have been taken meanwhile. Nor is an older answer, from
+        the moment another station may take the drone (the agent's pilot_left): this station unheard for TAKEOVER_S, or
+        without channels for TAKEOVER_IDLE_S; at home at once."""
         if self._take_word(device_id) != "own" or not (self._enabled or self._status):
             return False
-        heard = max(self._answer_at, self._started_at if self._enabled else -1e9)
-        return time.monotonic() - heard < (TAKEOVER_S if self._flown() else ANSWER_MAX_AGE)
+        age = time.monotonic() - self._answer_at
+        if age < ANSWER_MAX_AGE:
+            return True
+        steer = (self._status.get("slots") or {}).get("steerMs")
+        return self._flown() and not taken_by_time(age, None if steer is None else steer / 1000 + age)
 
     @Slot(str, result=str)
     def restartWhy(self, device_id):
@@ -4668,6 +4673,7 @@ class CameraAgent(QObject):
         self._joined_mono = self._mono()
         self._confirm = 0
         self._started_at = time.monotonic()
+        self._answer_at = -1e9  # the camera it joins has not answered yet (the last answer may be another camera's)
         with self._ctl_lock:
             self._seq = 0
             self._sent_count = 0
@@ -4943,15 +4949,19 @@ class CameraAgent(QObject):
         return getattr(self._telemetry, "telemetry", None) or {}
 
     def _ask_key(self, kind, why):
-        """A press answers this question only: this drone, every switch on both radios where it stands now, and the throttle
-        as far from the drone's as now."""
+        """A press answers this question only: this drone, what is asked (Ask.what; nothing when the radio matches, None: a
+        refusal), every switch on both radios where it stands now, and the throttle as far from the drone's as now."""
         drone = self._this_drone()
         switches = self._channels_now(), drone.get("rcChannels"), drone.get("rcHeld")
-        return (kind, self._device, str(why)), switches, getattr(why, "gap", 0.0)
+        what = None if why and not isinstance(why, arm_block.Ask) else getattr(why, "what", frozenset())
+        return (kind, self._device), switches, getattr(why, "gap", 0.0), what
 
     @staticmethod
     def _same_ask(before, now) -> bool:
-        """Nearer to the drone's throttle, or a stick that trembles, is the same question; MATCH_US further is a new one."""
+        """Nearer to the drone's throttle, or a stick that trembles, is the same question; MATCH_US further is a new one.
+        So is anything more that is asked about; less is not (a pot that trembles at the edge of «the same place»)."""
+        if before[3] is None or now[3] is None or not now[3] <= before[3]:
+            return False
         further = now[2] - before[2] > arm_block.MATCH_US
         return before[0] == now[0] and not further and all(map(arm_block.unmoved, before[1], now[1]))
 
@@ -5008,7 +5018,8 @@ class CameraAgent(QObject):
     def _match_look(self):
         """«Прийняти» / «Забрати» waits: the live hint whether this radio matches the drone (with every status answer)."""
         hint, kind = "", ACCEPT_KIND if self.offerFrom else TAKE_KIND
-        if self._reader and not self._claim and (self.offerFrom or self.canTakeOver):
+        looks = self._reader and not self._claim and bool(self.offerFrom or self.canTakeOver)
+        if looks:
             hint = self._ready_to_steer(kind)
         elif self._claim:
             # Watched on while the claim waits: begun anew with every answer it would never settle, and a lost «Забрати»
@@ -5019,7 +5030,9 @@ class CameraAgent(QObject):
         else:
             self._arm_apart_at = None  # the next offer looks anew
         old = self._asked and (
-            not self._same_ask(self._asked[0], self._ask_key(kind, hint)) or time.monotonic() - self._asked[1] > ASKED_S
+            not looks  # the pilot is back, or nothing is offered any more
+            or not self._same_ask(self._asked[0], self._ask_key(kind, hint))
+            or time.monotonic() - self._asked[1] > ASKED_S
         )
         if old:
             self._asked = None  # something changed, or it was long ago: asked anew
@@ -5387,6 +5400,7 @@ class CameraAgent(QObject):
         self._fc_wait_until = 0.0
         self._fc_wait_why = ""
         self._started_at = time.monotonic()
+        self._answer_at = -1e9  # the camera it joins has not answered yet (the last answer may be another camera's)
         self._running_fs = None
         with self._ctl_lock:
             self._judge.reset()  # nobody gets the channels now: the verdict is earned again
@@ -5670,6 +5684,7 @@ class CameraAgent(QObject):
         self._reader = False
         self._pilot_seen = self._claim = self._offer = None
         self._started_at = time.monotonic()
+        self._answer_at = -1e9  # the camera it joins has not answered yet (the last answer may be another camera's)
         self._status = {}
         self._sent_count = 0
         self._counts = []
