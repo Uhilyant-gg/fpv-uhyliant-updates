@@ -1286,7 +1286,7 @@ class BlackBoxRuntime(QObject):
                     self._fast_n, self._fast_at, self._slow = 0, None, {}
                     self._fast.start()
             if self._link_tape is not None:
-                self._link_tape.start(self._log.folder)  # never raises: no memory for its threads = no recording
+                self._link_tape.start(folder)  # never raises: no memory for its threads = no recording
             self.record()
         self._look_disks()  # for the next flight
 
@@ -1337,6 +1337,8 @@ class BlackBoxRuntime(QObject):
         try:
             summary = log.close(self._now().strftime("%Y-%m-%d %H:%M:%S"), until - time.monotonic())
         finally:
+            if log.files.cut:
+                flight_keep.elsewhere(log.files.home, lambda files=log.files: files.cut)
             flight_keep.closed(log.files.home)
         saved = summary["folder"]
         short = summary.get("durationS", 0) < SHORT_FLIGHT_S and not (

@@ -40,9 +40,9 @@ CLOSE_S = 4.0  # the most the end of a flight waits for the disks
 class _Place:
     """One folder with the flight's files and the thread that writes them. Anything that goes wrong is a failed try."""
 
-    def __init__(self, folder, header: dict, lines: dict, retry_s: float, failed=lambda: None, others=()):
+    def __init__(self, folder, header: dict, lines: dict, retry_s: float, failed=lambda: None, own=True):
         self.folder = Path(folder)
-        self._places = [self.folder, *others] if others else []  # the first that takes the flight is ``folder``
+        self._own = own  # the flight's own folder; a spare one is never touched by the screen's thread
         self.new = False  # the folder must not be there yet: another station may begin in the same second
         self._header, self._lines, self._retry_s, self._failed = header, lines, retry_s, failed
         self._ready = False
@@ -68,6 +68,9 @@ class _Place:
     # --- for the screen's thread ---
     def start(self):
         self.started = True
+        self._spawn()
+
+    def _spawn(self):
         self._thread = threading.Thread(target=self._run, name="flight-files", daemon=True)
         try:
             self._thread.start()
@@ -77,16 +80,22 @@ class _Place:
 
     def look(self):
         """There are new lines."""
+        if self._thread is None and not self._own:
+            self._spawn()  # there may be memory for it now
         if self._thread is None:
-            self.attempt()
+            if self._own:
+                self.attempt()
         else:
             self._wake.set()
 
     def finish(self, files, anew: bool):
         """The end of the flight. ``anew``: this folder missed a part, everything is written again from memory."""
         self._anew, self._final = anew, files
+        if self._thread is None and not self._own:
+            self._spawn()
         if self._thread is None:
-            self.attempt()
+            if self._own:
+                self.attempt()
             self.ended.set()
             self.gone.set()
         else:
@@ -101,11 +110,14 @@ class _Place:
         self._hurry.set()
         self._wake.set()
 
-    def silent(self, seconds: float) -> bool:
+    def busy(self, seconds: float) -> bool:
+        """One write, or one forcing to the disk, goes on for longer than this."""
         since = self._since
-        if self._syncing and self._final is None:
-            seconds = max(seconds, SYNC_STALL_S)
         return since is not None and time.monotonic() - since > seconds
+
+    def silent(self, seconds: float) -> bool:
+        """The disk does not answer. Forcing the lines to it may take long on a good one."""
+        return self.busy(max(seconds, SYNC_STALL_S) if self._syncing else seconds)
 
     # --- the thread ---
     def _run(self):
@@ -115,7 +127,7 @@ class _Place:
             final = self._final is not None
             if not self.dropped and (final or not self.paused):
                 self.attempt()
-                if not final and not self.error and time.monotonic() - self._synced_at >= SYNC_S:
+                if self._final is None and not self.error and time.monotonic() - self._synced_at >= SYNC_S:
                     self._sync()
             if self.dropped or final:
                 self._close()
@@ -148,12 +160,19 @@ class _Place:
         if self.error and self._final is None:
             self._failed()
 
+    @property
+    def refused(self) -> bool:
+        """It is time for the next folder. A spare one that never took a line is not asked three times."""
+        return self.failures >= (SPARE_AFTER if self._own or self._ready else 1)
+
     def _sync(self):
         """The lines go from Windows' memory to the disk. A disk that cannot do it (some network ones) loses nothing
         else by it: whether it takes the lines at all, the writes say."""
         self._since, self._syncing = time.monotonic(), True
         try:
             for name, file in self._files.items():
+                if self._final is not None:
+                    break  # the flight ended: its end first
                 count = self._written[name]
                 if count != self._synced[name]:
                     os.fsync(file.fileno())
@@ -176,21 +195,11 @@ class _Place:
 
     def _write(self):
         if not self._ready:
-            self._begin()
+            self._make()
+            write_json_atomic(self.folder / HEADER, self._header, ensure_ascii=False, indent=1)
             self._ready = True
         for name in NAMES:
             self._append(name, self._lines[name])
-
-    def _begin(self):
-        for place in self._places or [self.folder]:
-            self.folder = place
-            try:
-                self._make()
-                write_json_atomic(self.folder / HEADER, self._header, ensure_ascii=False, indent=1)
-                return
-            except OSError:
-                if not self._places or place is self._places[-1]:
-                    raise
 
     def _make(self):
         """One try, so a disk that is gone is waited for once (the flight begins on the screen's thread)."""
@@ -265,14 +274,16 @@ class FlightFiles:
         self._lines: dict = {name: [] for name in NAMES}  # the whole flight: a folder can always get it from the start
         self._lock = threading.Lock()
         self._home = _Place(folder, dict(header), self._lines, retry_s, self._look)
-        spares = spare_list(spare)
         self._place = self._home
+        self._left: list = []  # the spare folders not used yet
+        self._used: list = []  # ... and those the flight went to, the last one is where it goes on
         self._home.new = new
         self._home.attempt()  # the folder is there before the flight recorder opens its own file in it
         self._home.new = False  # its name is known to the others now
-        if self._home.folder != Path(folder):
-            spares = [place.with_name(self._home.folder.name) for place in spares]
-        self._spare = _Place(spares[0], dict(header), self._lines, retry_s, others=spares[1:]) if spares else None
+        for place in spare_list(spare):
+            if self._home.folder != Path(folder):
+                place = place.with_name(self._home.folder.name)
+            self._left.append(_Place(place, dict(header), self._lines, retry_s, self._look, own=False))
         self._home.start()
 
     @property
@@ -286,7 +297,12 @@ class FlightFiles:
 
     @property
     def moved(self) -> bool:
-        return self._place is self._spare
+        return self._place is not self._home
+
+    @property
+    def cut(self) -> bool:
+        """The whole flight is in a spare folder and its own folder has only a part of it (so far)."""
+        return self.moved and self._place.saved and not self._home.saved
 
     @property
     def error(self) -> str:
@@ -306,39 +322,40 @@ class FlightFiles:
 
     def finish(self, files, timeout: float = CLOSE_S) -> Path | None:
         """Writes the rest and the files of the end; the folder that has all of it, None = no disk took it in time."""
-        home, spare, until = self._home, self._spare, time.monotonic() + timeout
+        home, until = self._home, time.monotonic() + timeout
         home.finish(files, anew=self.moved)
-        told = False
-        while time.monotonic() < until:
-            if home.saved:
-                break
-            if self.moved:
-                if not told:  # here and not before: home's thread may move the flight at this very moment
-                    told = True
-                    spare.finish(files, anew=False)
-                if spare.ended.is_set() and (home.ended.is_set() or home.silent(END_STALL_S)):
+        told = None
+        while time.monotonic() < until and not home.saved:
+            place = self._place
+            if place is not home and told is not place:
+                told = place  # here and not before: home's thread may move the flight at this very moment
+                place.finish(files, anew=False)
+            if self._whole_spare() is not None:
+                # Its own folder is better: a disk that only forces the lines slowly has all the time there is.
+                if home.ended.is_set() or home.silent(END_STALL_S):
                     break
-            elif home.ended.is_set() or home.silent(END_STALL_S):
-                if spare is None and home.ended.is_set():
+            elif (place.ended.is_set() and not place.saved) or place.busy(END_STALL_S):
+                if not self._move(place) and all(one.ended.is_set() for one in (home, *self._used)):
                     break
-                if spare is not None:
-                    self._move()
-                    continue
             home.ended.wait(0.02)
         if home.saved:
             self._place = home
-            if spare is not None and spare.started:
-                spare.drop()
-                self._when_ended([spare], self._clear_spare)
+            self._clear(self._used, told)
             return home.folder
-        if self.moved and spare.saved:
-            home.drop()
-            return spare.folder
+        whole = self._whole_spare()
+        if whole is not None:
+            self._place = whole
+            # A slow disk may still get all of it. Else the part in its own folder is no flight of its own.
+            self._clear([place for place in (home, *self._used) if place is not whole], whole)
+            return whole.folder
         return None  # a disk that answers later still gets the flight
+
+    def _whole_spare(self):
+        return next((place for place in self._used if place.saved), None)
 
     def remove(self):
         """A visit that was no flight."""
-        places = [place for place in (self._home, self._spare) if place is not None and place.started]
+        places = [place for place in (self._home, *self._used) if place.started]
         for place in places:
             place.drop()
 
@@ -349,44 +366,66 @@ class FlightFiles:
         self._when_ended(places, work)
 
     def _look(self):
-        """The flight's own disk refuses or does not answer: the spare folder takes the flight over."""
-        if self._home.failures >= SPARE_AFTER or self._home.silent(STALL_S):
-            self._move()
+        """The disk refuses or does not answer: the next spare folder takes the flight over."""
+        place = self._place
+        if place.refused or place.silent(STALL_S):
+            self._move(place)
 
-    def _move(self):
+    def _move(self, place) -> bool:
+        """The flight goes on in the spare folder after ``place``; False = there is none."""
         with self._lock:
-            if self._spare is None or self._spare.started:
-                return
-            self._home.paused = True
-            self._spare.start()
-            self._place = self._spare
-        self._spare.look()
+            if place is not self._place:
+                return True  # another thread did it
+            if not self._left:
+                return False
+            place.paused = True
+            following = self._left.pop(0)
+            following.start()
+            self._used.append(following)
+            self._place = following
+        following.look()
+        return True
 
     @staticmethod
     def _when_ended(places, work):
-        """At once when their threads are done, else by a thread of its own as soon as the disk lets them go."""
-        if all(place.gone.wait(0.2) for place in places):
-            work()
-            return
+        """In a thread of its own as soon as their disks let them go: the screen only gives it a moment."""
+        done = threading.Event()
 
         def later():
             for place in places:
                 place.gone.wait()
             work()
+            done.set()
 
         try:
             threading.Thread(target=later, name="flight-files-remove", daemon=True).start()
         except thread_start.NO_THREAD as error:
             job_faults.note("flight-files", error)
+            if all(place._own and place.gone.is_set() for place in places):
+                work()
+        else:
+            done.wait(0.2)
 
-    def _clear_spare(self):
-        """The flight is whole in its own folder: its copy goes; the flight recorder's file there stays."""
-        for name in (HEADER, *NAMES, *self._spare.made):
-            try:
-                (self._spare.folder / name).unlink(missing_ok=True)
-            except OSError:
-                pass  # open in another program: a copy too many, nothing is lost
-        try:
-            self._spare.folder.rmdir()
-        except OSError:
-            pass
+    def _clear(self, places, whole):
+        """The flight is whole elsewhere: these copies go; the flight recorder's file there stays."""
+        names = {HEADER, *NAMES, *(whole.made if whole is not None else ())}
+        for place in places:
+            if place is not self._home:
+                place.drop()
+
+        def work():
+            for place in places:
+                if place is self._home and place.saved:
+                    continue  # its disk was only slow
+                for name in names | set(place.made):
+                    try:
+                        (place.folder / name).unlink(missing_ok=True)
+                    except OSError:
+                        pass  # open in another program: a copy too many, nothing is lost
+                try:
+                    place.folder.rmdir()
+                except OSError:
+                    pass
+
+        if places:
+            self._when_ended(places, work)
