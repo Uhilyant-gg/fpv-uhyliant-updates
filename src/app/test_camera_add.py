@@ -966,3 +966,12 @@ def test_the_adapter_way_asks_about_the_sensor_itself():
     add.start("c1")
     prepare.say("c1", "needs-flash")
     assert add.text == camera_add.TEXT["confirm-adapter"]
+
+
+@pytest.mark.parametrize("state", ["no-key", "key-lost"])
+def test_a_missing_key_of_the_station_is_said_and_no_reset_or_flash_is_offered(state):
+    add, devices, prepare, reflash, now = make()
+    add.start("c1")
+    prepare.stateText = lambda did: "Windows не відкриває сховище паролів"
+    prepare.say("c1", state)
+    assert add.phase == "failed" and add.text == "Windows не відкриває сховище паролів"

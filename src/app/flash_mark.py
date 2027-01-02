@@ -306,6 +306,11 @@ class FlashRegistry:
             out.add(_b64(public.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)))
         return out
 
+    def own_ids(self) -> set:
+        """The short names (station_id) of every key this station signed marks with; empty: no key can be read."""
+        pub = self.public()
+        return {station_id(x) for x in {pub} | self._old_publics()} if pub else set()
+
     def trust(self, mark: dict, macs) -> str:
         """evaluate() with this station's key and, while it is in a group, that group's keys and marks."""
         group_id = str(self._group_id() or "")

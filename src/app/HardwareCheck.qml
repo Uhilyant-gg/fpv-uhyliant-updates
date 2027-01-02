@@ -61,7 +61,7 @@ QtObject {
   if (video.state !== "playing") return line("warn", "камера: підключення…", "", "Зачекайте кілька секунд: станція підключає відео сама.")
   // Fewer frames than set (real SSC30KQ 2026-12-10: 5 instead of 30 after a reboot; the camera's agent reads them).
   var vp = typeof videoPresets !== "undefined" && videoPresets !== null ? videoPresets : null
-  if (vp !== null && vp.fpsNote) return line("warn", vp.fpsNote, vp.fpsBrief, "Нічого робити не треба: станція повертає частоту кадрів сама." + (grounded ? " Якщо не минає — вимкніть і ввімкніть дрон." : ""))
+  if (vp !== null && vp.fpsNote) return line("warn", vp.fpsNote, vp.fpsBrief, "Нічого робити не треба: станція повертає частоту кадрів сама." + (grounded ? " Якщо не минає — натисніть «Перезапустити камеру» в «Обладнанні»." : ""))
   return line("ok")
  }
  readonly property var cameraHealth: follows(cameraHealthNow, noPicture && !pictureHere && health.videoService === false)
@@ -128,7 +128,7 @@ QtObject {
   var s = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.agentText : ""
   if (s === "" || rebooting) return line("off")
   if (s.indexOf("працює") === 0) return line("ok")
-  if (s === "не відповідає") return line("warn", "прошивка камери не відповідає", "", grounded ? "Перезапустіть камеру (вимкніть і ввімкніть дрон); без цього Авто-режим і керування з пульта не працюють."
+  if (s === "не відповідає") return line("warn", "прошивка камери не відповідає", "", grounded ? "Станція запускає її знову сама. Якщо не минає — натисніть «Перезапустити камеру» в «Обладнанні»; без цього Авто-режим і керування з пульта не працюють."
     : (lost ? "Зв’язок з камерою втрачено: станція перепідключається сама." : "Станція пробує зв’язатися сама. Без цього Авто-режим і керування з пульта не працюють."))
   return line("unknown", "прошивка камери: " + s, fit("прошивка камери: " + s, "прошивка камери: невідомо"))
  }
@@ -143,7 +143,7 @@ QtObject {
   if (typeof fcLink === "undefined" || fcLink === null) return line("off")
   if (fcLink.streaming) return line("ok")
   if (setup || rebooting) return line("off")
-  return fcLink.text.indexOf("не знайдено") >= 0 ? line("warn", "польотник на портах камери не знайдено", "польотник: не знайдено", grounded ? "Перезапустіть камеру: під час увімкнення вона сама шукає польотник. Перевірте дріт UART." : "Перевірте дріт UART між камерою й польотником: камера шукає польотник під час увімкнення.") : line("unknown", "порт польотника: " + fcLink.text, fit("порт польотника: " + fcLink.text, "порт польотника: шукаю"))
+  return fcLink.text.indexOf("не знайдено") >= 0 ? line("warn", "польотник на портах камери не знайдено", "польотник: не знайдено", grounded ? "Перевірте дріт UART. Потім натисніть «Перезапустити камеру» в «Обладнанні»: під час запуску вона сама шукає польотник." : "Перевірте дріт UART між камерою й польотником: камера шукає польотник під час увімкнення.") : line("unknown", "порт польотника: " + fcLink.text, fit("порт польотника: " + fcLink.text, "порт польотника: шукаю"))
  }
  readonly property var fc: follows(fcNow, noPicture)
  readonly property var fcNow: {
@@ -155,7 +155,7 @@ QtObject {
   // for 9 s, and the data did not come at all; bench 2.1.47: a green dot at «немає даних» while the camera restarted).
   if (rebooting) return line("unknown", "чекаю дані польотника", "", "Зачекайте кілька секунд.")
   var stuck = typeof cameraAgent !== "undefined" && cameraAgent !== null ? cameraAgent.stuckText : ""
-  if (stuck) return line("bad", "польотник: немає даних — " + stuck, "прошивка камери не відповідає", grounded ? "Перезапустіть камеру (вимкніть і ввімкніть дрон)." : "Станція пробує зв’язатися сама.")
+  if (stuck) return line("bad", "польотник: немає даних — " + stuck, "прошивка камери не відповідає", stuck.indexOf("інша станція") >= 0 ? "Нічого не робіть: камера звільниться, коли та станція закінчить." : "Станція пробує зв’язатися сама.")
   // The flight screen has just opened: the data are due in a few seconds (bench 2.1.46: amber for 2–5 s at every «▶»).
   if (!fcSeen && typeof fcLink !== "undefined" && fcLink !== null && fcLink.expecting === true) return line("unknown", "чекаю дані польотника", "", "Зачекайте кілька секунд.")
   // Amber as its message (owner 2026-12-23: red is only «no picture» and «commands do not reach the drone»).

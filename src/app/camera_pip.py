@@ -884,7 +884,7 @@ class CameraPip(QObject):
         self._refused.clear()
         self._waiting_since = None
         self._asked_at = -1e9
-        QTimer.singleShot(0, self.refresh)
+        QTimer.singleShot(0, self, self.refresh)
 
     def _keep(self, **values):
         """The operator's choice, kept for this camera (given back when it is heard again)."""
@@ -1087,7 +1087,7 @@ class CameraPip(QObject):
         elif was_busy:
             self._message = message
             self._state = self._before  # what the camera had before; asked again at once
-            QTimer.singleShot(0, self.refresh)
+            QTimer.singleShot(0, self, self.refresh)
         else:
             # A poll without an answer: one lost packet keeps the controls, three in a row hide them.
             self._misses += 1

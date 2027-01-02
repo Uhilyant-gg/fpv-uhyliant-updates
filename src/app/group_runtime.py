@@ -9,6 +9,7 @@ never stored.
 
 from __future__ import annotations
 
+import secrets
 import threading
 import time
 from pathlib import Path
@@ -20,6 +21,7 @@ import gui_offload
 import job_faults
 import cloud_groups
 import group_in_air
+import who_flies
 from group_client import WireGuardJoin, http_json, no_wireguard_text
 from group_server import FLIGHT_HOLD, MIN_PASSWORD, NOT_CLEARED, PORT, WIREGUARD, GroupServerState, start_http, wg_node
 from group_sync import ASK, GONE, MINE, GroupSync, RemovedCameras
@@ -126,6 +128,10 @@ class GroupRuntime(QObject):
         self._flights = {}
         self._flights_at = -1e9  # (monotonic) when the group's server told that
         self._flying = ''
+        self._flight = ('', 0.0)  # of that flight: its mark in the words to the group's server, when it began
+        self._ends = {}  # camera -> (mark, begun, left): flights left whose end the server has not confirmed yet
+        # (camera, begun) -> is that flight known to be over? main: armed_memory. Not known = the drone may still fly.
+        self.flight_over = lambda camera, since: False
         self._sync_busy = False
         self._name_sent = None  # the station name the group last took (None: not sent in this run)
         self._my_node = ''
@@ -450,14 +456,19 @@ class GroupRuntime(QObject):
         hub = self.wireguard_hub if self._account.mode == 'member' else None
         state = self._state if self._account.mode == 'owner' else None
 
-        def work():
+        path = self._path_for(self._account.activeId)
+
+        def work() -> str:
             if hub is not None:
                 hub.leave_group_tunnel()
+            # The server stops after its stations are off the hub: who cannot be taken off still says here that he flies.
+            why = self._clear_group(path, state, flies=self.flies_now) if state is not None else ''
+            if why:
+                return why
             server, self._server = self._server, None
             if server is not None:
                 server.shutdown()
-            if state is not None:
-                state.delete_group()
+            return ''
 
         self._leave_in_worker('current', work, *([self.cloud.leave_job(gid, action)] if gid else []))
         return True
@@ -492,9 +503,8 @@ class GroupRuntime(QObject):
                 return ''
             return self._other_group_flies(states[0] if own else None, gid, s.get('name'), 'one', pressed)
 
-        def work():
-            for state in states:
-                state.delete_group(lobby=False)
+        def work() -> str:
+            return next(filter(None, (self._clear_group(path, state, lobby=False) for state in states)), '')
 
         self._leave_in_worker('other:' + server_id, work, leave, ask, members=False)
         return True
@@ -599,27 +609,12 @@ class GroupRuntime(QObject):
             for s in self._account.servers
             if s['mode'] == 'owner'
         ]
-        vault = self._vault
-
-        def clear(state, path, active) -> str:
-            try:
-                state = state or GroupServerState(path, vault=vault)
-                why = state.delete_group(lobby=active, flies=self.flies_now)
-            except Exception:  # noqa: BLE001 - its stations may still be on the hub: not silently
-                why = NOT_CLEARED
-            if why != NOT_CLEARED:
-                return why
-            # Said once. Every later list of the hub goes without these stations, so a hub that fails again keeps nobody
-            # in the account for ever.
-            again = path in self._not_cleared
-            self._not_cleared.add(path)
-            return '' if again else why
 
         def work() -> str:
             # The group this station works in goes last, its server and the tunnel after it: who stops here (a flight that
             # began meanwhile, each group takes up to a minute) keeps them as they were.
             for state, path, active in sorted(owned, key=lambda group: group[2]):
-                why = clear(state, path, active)
+                why = self._clear_group(path, state, lobby=active, flies=self.flies_now)
                 if why:
                     return why
             why = self.flies_now() if leave_tunnel else ''
@@ -633,6 +628,21 @@ class GroupRuntime(QObject):
             return ''
 
         return work
+
+    def _clear_group(self, path, state=None, **how) -> str:
+        """An own group's stations off this PC's hub (GroupServerState.delete_group): '' = done, else why not. Blocking: a
+        worker thread. A hub that fails is said once, with everything as it was; pressed again, they leave its list for
+        good, so a hub that fails again keeps nobody in the group for ever."""
+        again = path in self._not_cleared
+        try:
+            state = state or GroupServerState(path, vault=self._vault)
+            why = state.delete_group(**how, **({'last': True} if again else {})) or ''
+        except Exception:  # noqa: BLE001 - its stations may still be on the hub: not silently
+            why = NOT_CLEARED
+        if why != NOT_CLEARED:
+            return why
+        self._not_cleared.add(path)
+        return '' if again else why
 
     def _path_for(self, account_id):
         if self._state_path is not None and account_id == self._account.activeId:
@@ -1231,20 +1241,43 @@ class GroupRuntime(QObject):
         wg['endpoint'] = points[(points.index(current) + 1) % len(points)]
         self._account.update_server(wg=wg)
 
+    def _note_flight(self, active):
+        """The camera open in flight now. Left is not landed: the flight's end is said only when it is known
+        (_ends_due); until then the group's server keeps this station's place as of any pilot who fell silent."""
+        if active != self._flying:
+            if self._flying:
+                self._ends[self._flying] = (*self._flight, self._clock())
+            self._flight = (secrets.token_hex(8) if active else '', self._clock())
+            self._ends.pop(active, None)  # flown again: the end of the flight before is not said any more
+            self._flying = active
+        if active:
+            self.flight_over(active, self._flight[1])  # so a word that does not change is heard in this flight too
+
+    def _ends_due(self) -> dict:
+        """{camera: mark}: the flights to call ended, at every sync until the server confirms it. Who armed and left is
+        asked again each time; after FLIGHT_S the server itself counts the flight no more."""
+        due = {}
+        for camera, (mark, began, left) in list(self._ends.items()):
+            if self._clock() - left > who_flies.FLIGHT_S:
+                self._ends.pop(camera)
+            elif self.flight_over(camera, began):
+                due[camera] = mark
+        return due
+
     @Slot()
     def syncNow(self):
         if not self._in_group() or self._sync_busy:
             return
         active = getattr(self._devices, 'activeId', '') or ''
-        release = self._flying if self._flying and self._flying != active else ''
-        self._flying = active
+        self._note_flight(active)
+        mark, ends = self._flight[0], self._ends_due()
         changes = self._sync.changes()
         deleted = self._sync.removed.ids(ASK)
         # Disk and key store reads (flash key, settings files, SSH key) happen in the sync thread, not here:
         # on the screen's thread they froze the start for 2.7 s (bench run 2.1.38).
         if self._account.mode == 'owner':
             self._sync_busy = True
-            self._sync_run(lambda: self._synced.emit(self._owner_sync(changes, release, active, deleted)))
+            self._sync_run(lambda: self._synced.emit(self._owner_sync(changes, ends, active, mark, deleted)))
             return
         self._sync_busy = True
         hub = self.wireguard_hub
@@ -1301,10 +1334,12 @@ class GroupRuntime(QObject):
                 code, body = http_json('POST', self._server_url('/v1/ssh-keys'), {'key': own_key or ''})
                 if code == 200 and isinstance(body, dict):
                     result['sshKeys'] = body.get('keys')
-                if release:
-                    http_json('POST', self._server_url('/v1/flight'), {'cameraId': release, 'active': False})
+                flight = self._server_url('/v1/flight')
+                for camera_id, ended in ends.items():
+                    code, _ = http_json('POST', flight, {'cameraId': camera_id, 'active': False, 'flight': ended})
+                    self._note_end(result, camera_id, ended, code)
                 if active:
-                    code, body = http_json('POST', self._server_url('/v1/flight'), {'cameraId': active, 'active': True})
+                    code, body = http_json('POST', flight, {'cameraId': active, 'active': True, 'flight': mark})
                     result['refused'] = body.get('flyingBy', '') if code == 409 else ''
                 code, body = http_json('GET', self._server_url('/v1/cameras'))
                 if code == 200:
@@ -1320,6 +1355,12 @@ class GroupRuntime(QObject):
             self._synced.emit(result)
 
         self._sync_run(work)
+
+    @staticmethod
+    def _note_end(result, camera_id, mark, code):
+        """The server's answer to the end of a flight: taken, or another station has the camera. Anything else = again."""
+        if code in (200, 409):
+            result.setdefault('ended', {})[camera_id] = mark
 
     @staticmethod
     def _note_removal(result, camera_id, code, body):
@@ -1357,11 +1398,11 @@ class GroupRuntime(QObject):
         else:
             fn()
 
-    def _owner_sync(self, changes, release, active, deleted=()):
+    def _owner_sync(self, changes, ends, active, mark='', deleted=()):
         """The group PC talks to its own group server's state directly (no HTTP); in the sync thread."""
         try:
             flash_out, outgoing = self._gather_outgoing()
-            return self._owner_sync_steps(changes, flash_out, outgoing, release, active, deleted)
+            return self._owner_sync_steps(changes, flash_out, outgoing, ends, active, mark, deleted)
         except Exception as error:  # noqa: BLE001 - as the member's sync: always an answer (audit 2.1.48, S4)
             self._sync_fault(error)
             return self._no_answer()
@@ -1378,7 +1419,7 @@ class GroupRuntime(QObject):
             'settingsPending': [],
         }
 
-    def _owner_sync_steps(self, changes, flash_out, outgoing, release, active, deleted=()):
+    def _owner_sync_steps(self, changes, flash_out, outgoing, ends, active, mark, deleted=()):
         node = self._state.node_id
         result = {
             'sent': [],
@@ -1409,12 +1450,12 @@ class GroupRuntime(QObject):
         code, body = self._state.ssh_keys(node, self._own_ssh_key())
         if code == 200:
             result['sshKeys'] = body.get('keys')
-        if release:
-            self._state.flight(node, release, False)
+        for camera_id, ended in ends.items():
+            self._note_end(result, camera_id, ended, self._state.flight(node, camera_id, False, ended)[0])
         if active:
-            code, body = self._state.flight(node, active, True)
+            code, body = self._state.flight(node, active, True, mark)
             result['refused'] = body.get('flyingBy', '') if code == 409 else ''
-        result['cameras'] = self._state.cameras()
+        result['cameras'] = self._state.cameras(self._state.node_id)
         result['removed'] = self._state.removed_cameras()
         return result
 
@@ -1426,6 +1467,9 @@ class GroupRuntime(QObject):
         result.update({k: plain_texts(result[k]) for k in ('refused', 'server') if result.get(k)})
         if 'nameSent' in result:
             self._name_sent = result['nameSent']
+        for camera_id, mark in (result.get('ended') or {}).items():
+            if self._ends.get(camera_id, ('',))[0] == mark:
+                del self._ends[camera_id]
         self._my_node = result.get('me') or self._my_node
         marks = getattr(self, 'flash_marks', None)
         if result.get('flash') and marks is not None:
@@ -1851,8 +1895,10 @@ class GroupRuntime(QObject):
         if self.cloud is not None:
             self.cloud.shutdown()
         self._sync_timer.stop()
-        if self._flying and self._in_group() and self._account.mode == 'owner':
-            self._state.flight(self._state.node_id, self._flying, False)
+        if self._in_group() and self._account.mode == 'owner':
+            self._note_flight('')  # closed = left
+            for camera_id, mark in self._ends_due().items():
+                self._state.flight(self._state.node_id, camera_id, False, mark)
         self._timer.stop()
         if self._join is not None:
             self._join.cancelled = True

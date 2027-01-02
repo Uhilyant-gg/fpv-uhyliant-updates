@@ -46,6 +46,8 @@ _mine: dict[
     str, float
 ] = {}  # this process's own flights: folder -> time.monotonic() of the end (the PC's clock may jump)
 
+_cut: dict = {}  # this process's flights that went to a spare folder: their own folder -> cut()
+
 _flying: set[str] = set()  # this process's flights between begun() and closed(), by their own folder
 
 
@@ -59,6 +61,16 @@ def closed(folder):
     _flying.discard(folder_key(folder))
 
 
+def elsewhere(folder, cut):
+    """``cut()``: the whole flight is in a spare folder and here is a part of it: not a flight of its own."""
+    _cut[folder_key(folder)] = cut
+
+
+def _whole(folder) -> bool:
+    cut = _cut.get(folder_key(folder))
+    return cut is None or not cut()
+
+
 def ended(folder):
     """A flight of this station ended now."""
     _mine[folder_key(folder)] = time.monotonic()
@@ -67,7 +79,8 @@ def ended(folder):
 def flights(root) -> list[Path]:
     """The flight folders this station wrote, by name. Never anything else in the folder."""
     try:
-        return sorted(p for p in Path(root).iterdir() if NAME.match(p.name) and p.is_dir() and (p / HEADER).exists())
+        here = (p for p in Path(root).iterdir() if NAME.match(p.name) and _whole(p))
+        return sorted(p for p in here if p.is_dir() and (p / HEADER).exists())
     except OSError:
         return []
 

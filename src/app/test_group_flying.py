@@ -372,3 +372,356 @@ def test_a_flight_that_begins_while_the_groups_go_stops_it_there(owner_with_orel
     )
     group._state.flight(orel, 'cam', False)
     assert group.leaveAllServers() and group.leaveError == '' and done[-1] == 'server' and account.servers == []
+
+
+# --- the word that a flight has ended (old paths found in the review of PR 1098) ---------------------------------
+
+
+class Pilot:
+    """A member's station as startup wires it, in the group of ``state``; the words go over its HTTP server."""
+
+    def __init__(self, tmp_path, monkeypatch, state, who):
+        import armed_memory
+        import group_runtime
+        from test_group_runtime import CODE
+
+        self.now, self.lost, self.words, self.state = [1000.0], False, [], state
+        self.account = AccountRuntime(tmp_path / 'pilot.json')
+        self.account.createAccount('member', 'Орел', 'o@x.com', '', CODE)
+        self.group = group_runtime.GroupRuntime(self.account, tmp_path / 'p.json', serve=False, run_async=False)
+        self.group._clock = lambda: self.now[0]
+        monkeypatch.setattr(self.group, '_in_group', lambda: True)
+        monkeypatch.setattr(self.group, '_server_url', lambda path: path)
+        monkeypatch.setattr(self.group, '_gather_outgoing', lambda: (None, []))
+        monkeypatch.setattr(self.group, '_own_ssh_key', lambda: '')
+        monkeypatch.setattr(self.group, '_camera_proposals', lambda: {})
+        self.group._sync = SimpleNamespace(
+            changes=lambda: [],
+            removed=SimpleNamespace(ids=lambda _s: []),
+            apply=lambda *a, **k: None,
+            drop=lambda *a, **k: None,
+        )
+        self.devices = self.group._devices = SimpleNamespace(activeId='', items=[])
+        self.telemetry = SimpleNamespace(telemetry={})
+        self.drone = armed_memory.of_station(
+            self.telemetry, self.account, self.devices, self.group, clock=lambda: self.now[0]
+        )
+        self.group.flight_over = getattr(self.drone, 'over', None)
+
+        def asked(method, path, body=None, timeout=5):
+            if path != '/v1/flight':
+                return 0, {}
+            self.words.append(dict(body))
+            if self.lost:
+                return 0, {}
+            with over_http(state, who) as post:
+                return post(path, body), {}
+
+        monkeypatch.setattr(group_runtime, 'http_json', asked)
+
+    def says(self, armed):
+        self.telemetry.telemetry = {'armed': armed, 'armedAt': self.now[0] if armed is not None else None}
+        self.drone.note()
+
+    def sync(self):
+        self.now[0] += 5
+        self.group.syncNow()
+
+    def opens(self, camera='cam'):
+        self.devices.activeId = camera
+        self.account.setInFlight(True)
+        self.sync()
+
+    def leaves(self):
+        self.account.setInFlight(False)
+        self.devices.activeId = ''
+        self.sync()
+        self.says(None)
+
+
+@pytest.fixture
+def pilot(tmp_path, monkeypatch):
+    now = [5000.0]
+    state, *_ = wg_group(tmp_path, monkeypatch, clock=lambda: now[0])
+    orel = orel_flies(state)
+    state.flight(orel, 'cam', False)
+    out = Pilot(tmp_path, monkeypatch, state, orel)
+    out.orel, out.server_now = orel, now
+    return out
+
+
+@pytest.mark.parametrize('last', [True, None])
+def test_leaving_a_drone_that_is_not_known_disarmed_is_no_end_of_the_flight(pilot, last):
+    """Armed, or nothing was ever heard of its motors: «Вийти» said «ended» and the pilot could be taken off the hub."""
+    pilot.opens()
+    pilot.says(last)
+    pilot.leaves()
+    pilot.sync()
+    assert pilot.state.flying_nodes() == {pilot.orel}
+    pilot.server_now[0] += 300
+    assert kept_on_the_hub(pilot.state, pilot.orel)
+    assert [w['active'] for w in pilot.words] == [True]
+    pilot.opens()
+    pilot.says(False)  # it has landed: seen when the camera is opened again
+    pilot.leaves()
+    assert pilot.state.flying_nodes() == pilot.state.silent_nodes() == set()
+
+
+@pytest.mark.parametrize('battery_off', [False, True])
+def test_landing_and_leaving_ends_it_at_once(pilot, battery_off):
+    pilot.says(False)
+    pilot.opens()
+    pilot.says(True)
+    pilot.sync()
+    pilot.says(False)
+    if battery_off:
+        pilot.now[0] += 60
+        pilot.says(None)
+    pilot.leaves()
+    assert pilot.state.flying_nodes() == pilot.state.silent_nodes() == set() and pilot.state.remove(pilot.orel)
+
+
+def test_a_word_from_before_this_flight_is_no_landing(pilot):
+    pilot.devices.activeId = 'cam'
+    pilot.says(False)  # the survey of the home screen, an hour ago
+    pilot.devices.activeId = ''
+    pilot.says(None)
+    pilot.now[0] += 3600
+    pilot.opens()
+    pilot.leaves()
+    assert pilot.state.flying_nodes() == {pilot.orel}
+
+
+def test_who_gave_the_drone_away_has_ended_his_flight(pilot, monkeypatch):
+    pilot.opens()
+    pilot.says(True)
+    pilot.drone.elsewhere.only_watches = lambda camera: camera == 'cam'
+    pilot.says(True)
+    pilot.leaves()
+    assert pilot.state.flying_nodes() == set()
+
+
+def test_the_owners_station_closed_over_an_armed_drone_does_not_call_it_landed(owner_with_orel):
+    group, account, _hub, _orel = owner_with_orel
+    group._sync = object()
+    me, over = group._state.node_id, []
+    group.flight_over = lambda camera, since: bool(over)
+    group._note_flight('cam')
+    group._state.flight(me, 'cam', True, group._flight[0])
+    group.shutdown()
+    assert group._state.flying_nodes() == {me}
+    over.append(1)
+    group._note_flight('cam')
+    group._state.flight(me, 'cam', True, group._flight[0])
+    group.shutdown()
+    assert group._state.flying_nodes() == set()
+
+
+def test_the_end_is_said_until_the_server_has_it(pilot):
+    pilot.opens()
+    pilot.says(False)
+    pilot.lost = True
+    pilot.leaves()
+    pilot.sync()
+    assert pilot.state.flying_nodes() == {pilot.orel}, 'nothing of it came'
+    pilot.lost = False
+    pilot.sync()
+    assert pilot.state.flying_nodes() == set()
+    said = len(pilot.words)
+    pilot.sync()
+    assert len(pilot.words) == said, 'confirmed: not said again'
+
+
+def test_an_end_that_was_not_heard_is_never_said_in_the_next_flight(pilot):
+    pilot.opens()
+    pilot.says(False)
+    pilot.lost = True
+    pilot.leaves()
+    pilot.lost = False
+    pilot.opens()
+    pilot.sync()
+    old, new = pilot.words[0]['flight'], pilot.words[-1]['flight']
+    assert old != new and [w['active'] for w in pilot.words] == [True, False, True, True]
+    assert pilot.state.flying_nodes() == {pilot.orel}
+
+
+def test_a_late_word_of_an_old_flight_changes_nothing_in_the_new_one(tmp_path, monkeypatch):
+    now = [5000.0]
+    state, *_ = wg_group(tmp_path, monkeypatch, clock=lambda: now[0])
+    orel = orel_flies(state)
+    with over_http(state, orel) as post:
+
+        def word(active, **mark):
+            assert post('/v1/flight', {'cameraId': 'cam', 'active': active, **mark}) == 200
+            return state.flying_nodes() == {orel}
+
+        assert word(True, flight='one') and word(True, flight='two')
+        assert word(False, flight='one'), 'the end of the flight before'
+        now[0] += 300
+        assert state.silent_nodes() == {orel}
+        assert word(False, flight='one') is False and state.silent_nodes() == {orel}, 'nor of a silent one'
+        assert word(True, flight='two') and not word(False, flight='two')
+        assert not word(True, flight='two'), 'its start, late: it has ended'
+        # A station before the mark, and the word of one after it to a flight that has none.
+        assert word(True) and not word(False)
+        assert word(True) and not word(False, flight='three')
+        assert word(True, flight='four') and not word(False)
+
+
+def test_a_hub_that_failed_still_has_its_stations_and_hears_that_they_fly(owner_with_orel):
+    """NOT_CLEARED took the station off the list: its word was refused, and a later update of the hub cut it in the air."""
+    group, account, hub, orel = owner_with_orel
+    lobby, code = hub.lobby(), group.inviteCode
+    hub._backend.ok = False
+    assert group.leaveAllServers() and group.leaveError == group_server.NOT_CLEARED
+    assert hub.station_of('10.47.0.2') == orel and group._state.ready
+    assert lobby and hub.lobby() == lobby and group.inviteCode == code
+    hub._backend.ok = True
+    assert group._state.flight(orel, 'cam', True)[0] == 200 and kept_on_the_hub(group._state, orel)
+    hub.apply_peers()
+    assert twh.key(5) in hub._backend.requests[-1]
+    assert group.leaveAllServers() and 'летить Орел' in group.leaveError and account.servers
+    group._state.flight(orel, 'cam', False)
+    assert group.leaveAllServers() and group.leaveError == '' and account.servers == []
+    assert twh.key(5) not in hub._backend.requests[-1]
+
+
+@pytest.mark.parametrize('how', ['current', 'other'])
+def test_a_hub_that_kept_the_stations_is_said_wherever_a_group_is_deleted(owner_with_orel, monkeypatch, how):
+    group, account, hub, orel = owner_with_orel
+    sid, stopped = account.activeId, []
+    if how == 'other':
+        assert account.setPassword('', 'sokil-pass') == '' and account.createServer('owner', 'Захід') == ''
+        west = next(s['id'] for s in account.servers if s['id'] != sid)
+        path = group._state.path
+        monkeypatch.setattr(group, '_path_for', lambda _id: path)
+        account._active = west
+    server = group._server = SimpleNamespace(shutdown=lambda: stopped.append(1))
+    press = (lambda: group._leave_current('delete')) if how == 'current' else (lambda: group.removeServer(sid))
+    hub._backend.ok = False
+    assert press() and group.leaveError == group_server.NOT_CLEARED and not group.leaving
+    assert sid in {s['id'] for s in account.servers} and hub.station_of('10.47.0.2') == orel
+    assert group._server is server and stopped == [], 'its stations can still say that they fly'
+    assert press() and group.leaveError == '', 'a hub that never answers keeps nobody for ever'
+    assert sid not in {s['id'] for s in account.servers} and hub.station_of('10.47.0.2') == ''
+
+
+@pytest.mark.parametrize('mark', ['', 'one'])
+def test_a_viewer_never_takes_the_place_of_a_pilot_who_fell_silent(tmp_path, monkeypatch, mark):
+    """Review of PR 1101: 46 s of silence, a viewer opened the camera, and the pilot who came back could be removed."""
+    from test_group_server import FakeVault
+
+    now, vault = [5000.0], FakeVault()
+    state, *_ = wg_group(tmp_path, monkeypatch, clock=lambda: now[0], vault=vault)
+    orel = orel_flies(state)
+    state.flight(orel, 'cam', True, mark)
+    state.data['cameras'] = {'cam': {'id': 'cam', 'addedNode': state.node_id}}
+    now[0] += 46
+    assert state.flight(state.node_id, 'cam', True, 'viewer')[0] == 200
+    assert state.silent_nodes() == {orel} and kept_on_the_hub(state, orel)
+    again = GroupServerState(tmp_path / 'g.json', vault=vault, clock=lambda: now[0])
+    assert again.silent_nodes() == {orel}, 'kept over a restart of the server'
+    for _ in range(60):  # back and flying, for five minutes
+        now[0] += 5
+        state.flight(state.node_id, 'cam', True, 'viewer')
+        assert state.flight(orel, 'cam', True, mark)[0] == 409
+    assert state.flying_nodes() == {state.node_id, orel} and state.others_flying() == state.flying_names() == 'Орел'
+    assert kept_on_the_hub(state, orel)
+    assert state.remove_camera(state.node_id, 'cam')[0] == 409
+    assert state.cameras(state.node_id)[0]['flyingNode'] == orel, 'nor does the viewer hear that only he has it'
+    assert state.cameras(orel)[0]['flyingNode'] == state.cameras()[0]['flyingNode'] == state.node_id
+    assert state.flown_by('cam', but=state.node_id) == 'Орел', 'and this PC flashes or restarts nothing of his'
+    monkeypatch.setattr(group_server, 'WIREGUARD_REMOVE', lambda _camera: pytest.fail('taken off the hub'))
+    assert state.remove_camera_wireguard(state.node_id, 'cam')[0] == 409, 'nor is his camera taken off the hub'
+    assert state.flight(orel, 'cam', False, 'older' if mark else '')[0] == 409
+    assert (orel in state.flying_nodes()) == bool(mark), 'the end of another flight of his is not this one'
+    assert state.flight(orel, 'cam', False, mark)[0] == 409
+    state.flight(orel, 'cam', True, mark) if mark else None  # late
+    assert state.flying_nodes() == {state.node_id} and state.silent_nodes() == set() and state.remove(orel)
+
+
+def test_a_pilot_kept_aside_is_not_kept_for_ever_and_takes_his_place_again(tmp_path, monkeypatch):
+    now = [5000.0]
+    state, *_ = wg_group(tmp_path, monkeypatch, clock=lambda: now[0])
+    orel = orel_flies(state)
+    now[0] += 46
+    state.flight(state.node_id, 'cam', True, 'viewer')
+    state.flight(state.node_id, 'cam', False, 'viewer')
+    assert state.silent_nodes() == {orel}, 'the viewer has left, that is no landing of his'
+    assert state.flight(orel, 'cam', True)[0] == 200 and state.flown_by('cam') == 'Орел'
+    assert state.flight(orel, 'cam', False)[0] == 200 and state.silent_nodes() == state.flying_nodes() == set()
+    state.flight(orel, 'cam', True)
+    now[0] += 46
+    state.flight(state.node_id, 'cam', True, 'viewer')
+    now[0] += who_flies.FLIGHT_S
+    assert state.silent_nodes() == set() and state.remove(orel)
+
+
+def test_who_was_removed_while_the_hub_was_asked_never_comes_back(tmp_path, monkeypatch):
+    """Review of PR 1101: the stations were put back from a list up to 60 s old."""
+    state, hub, _backend = wg_group(tmp_path, monkeypatch)
+    orel = orel_flies(state)
+    state.flight(orel, 'cam', False)
+    code, body = ask(state, 6, callsign='Крук', email='k@x.com', password='kruk-pass-1')
+    state.decide(body['requestId'], True)
+
+    def waits(_key):
+        assert state.remove(orel)
+        return False
+
+    monkeypatch.setattr(hub, 'set_lobby', waits)
+    assert state.delete_group() == group_server.NOT_CLEARED and state.ready
+    on_hub = {hub.station_of(f'10.47.0.{n}') for n in range(2, 6)} - {''}
+    assert on_hub == {node(6)} and state.member(orel) is None
+
+
+@pytest.mark.parametrize('sign', ['the camera answers', 'the ARM switch is on', ''])
+def test_data_lost_in_flight_are_no_landing_while_the_battery_is_on(pilot, sign):
+    """Review of PR 1101: disarmed, the data lost, armed unheard, «Вийти» said «ended»."""
+    pilot.opens()
+    pilot.says(False)
+    pilot.now[0] += 3
+    answered = pilot.now[0] - 3  # as the last data: one battery
+    pilot.drone.alive_at = lambda camera: pilot.now[0] if sign == 'the camera answers' else answered
+    pilot.drone.arm_on = lambda camera: sign == 'the ARM switch is on' and bool(pilot.devices.activeId)
+    pilot.says(None)
+    pilot.sync()
+    pilot.leaves()
+    assert pilot.state.flying_nodes() == ({pilot.orel} if sign else set())
+
+
+def test_a_camera_left_on_after_a_landing_still_ends_the_flight(pilot):
+    """Its agent goes on answering and the radio's switch may be up (an autopilot disarms by itself): data come, so known."""
+    pilot.opens()
+    pilot.drone.alive_at = lambda camera: pilot.now[0]
+    pilot.drone.arm_on = lambda camera: True
+    pilot.says(None)
+    pilot.sync()
+    pilot.says(False)
+    pilot.lost = True  # the word itself does not come at first, and the data end after «Вийти»
+    pilot.leaves()
+    pilot.sync()
+    pilot.lost = False
+    pilot.sync()
+    assert pilot.state.flying_nodes() == set()
+
+
+def test_a_new_battery_after_leaving_takes_no_landing_back(pilot):
+    """Landed, the battery pulled, «Вийти» with the word lost; the home screen then reads the camera with a new one."""
+    pilot.opens()
+    pilot.says(False)
+    pilot.drone.alive_at = lambda camera: 0.0
+    pilot.now[0] += 3
+    pilot.says(None)
+    pilot.sync()
+    pilot.lost = True
+    pilot.leaves()
+    pilot.drone.alive_at = lambda camera: pilot.now[0]
+    pilot.lost = False
+    pilot.sync()
+    assert pilot.state.flying_nodes() == set()
+
+
+def test_startup_gives_the_memory_the_cameras_own_signs():
+    source = startup_text()
+    assert 'armed_drone.alive_at = ' in source and 'armed_drone.arm_on = ' in source

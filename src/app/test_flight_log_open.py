@@ -317,7 +317,7 @@ def test_our_own_flight_that_went_to_the_spare_folder_still_runs(tmp_path):
         rt.tick()
     files, home = rt._log.files, rt._running
     assert wait(lambda: fl.read_jsonl(home / "seconds.jsonl"))
-    files._move()
+    files._move(files._home)
     assert wait(lambda: files.moved and fl.read_jsonl(tmp_path / "spare" / home.name / "seconds.jsonl"))
     files._home._close()
     os.utime(home / "seconds.jsonl", (OLD, OLD))

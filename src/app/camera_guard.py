@@ -449,7 +449,7 @@ class CameraGuard(QObject):
             if installed is None:
                 self._quiet_until = time.monotonic() + 5
             if noted != "none" and self._armed_now() != noted:
-                QTimer.singleShot(0, self.armedChanged)  # it changed again while the note was on its way
+                QTimer.singleShot(0, self, self.armedChanged)  # it changed again while the note was on its way
         elif kind == "reboot":
             self._asking = self._waits = False
             self._installed_on = ""  # the guard is checked again once the camera is back

@@ -10,6 +10,7 @@ from armed_changes import ArmedChanges
 from fc_switches import msp_arm_named, msp_switches, parse_mode_ranges
 from ground_height import GroundHeight
 from osd_displayport import MSP_DISPLAYPORT, MSP_OSD_CANVAS, DisplayPortScreen
+from voltage_check import VoltageCheck
 
 MSP_API_VERSION = 1
 MSP_FC_VARIANT = 2
@@ -209,12 +210,15 @@ class MspRuntime(QObject):
         # The height over the take-off point (never the one over the sea, bench 2.1.46: the two took turns on the OSD).
         self._own_height = False  # the controller gives it itself (MSP_ALTITUDE)
         self._ground = GroundHeight()
-        self._sea = self._sea_start = None  # the GPS's height over the sea: now, and where the motors were armed
+        self._forget_sea()
         self._mode_ranges = None  # the controller's AUX setup (MSP_MODE_RANGES), None until it answered
         self._ranges_raw = None  # that answer as it came: fc_failsafe looks at the always-on and linked modes too
         self._answered = set()  # POLL_FIRST questions answered (or refused) since this stream started
         self._no_ranges = False  # the controller does not know MSP_MODE_RANGES: it will never name its switches
         self._poll_index = self._first_asked = 0
+        self._volts = VoltageCheck()
+        self._volts_command = None  # the question whose odd voltage is asked again, out of turn
+        self._volts_at = None  # … and before which turn that was done last: once a turn
         self._last_frame = None
         self._error = ''
         self._fc_variant = ''
@@ -231,6 +235,12 @@ class MspRuntime(QObject):
         self._emit_timer.setInterval(100)
         self._emit_timer.timeout.connect(self._emit_changed)
 
+    def _forget_sea(self):
+        self._sea = self._sea_start = None  # the GPS's height over the sea: now, and where the motors were armed
+        self._flown_from = None  # where the last flight started, kept after its landing
+        self._seen_start = False  # … seen here; else (connected in the air) reckoned from the controller's own height
+        self._height_asks = None  # a height like the one over the sea: the next MSP_STATUS says whether it is
+
     def start_polling(self, same_controller=True):
         """A stream starts: its first questions are asked again. Another drone's controller: what the last one said about
         itself (its switches, limits, name) goes, or its ARM switch would be looked for on the wrong channel."""
@@ -238,6 +248,7 @@ class MspRuntime(QObject):
             self._answered = set()
             self._poll_index = self._first_asked = 0
             if not same_controller:
+                self._volts = VoltageCheck()
                 self.armed_changes.forget()
                 for field in ('armed', 'rcChannels'):  # the last drone's «disarmed» says nothing of this one
                     self._values.pop(field, None)
@@ -245,7 +256,7 @@ class MspRuntime(QObject):
                 self._mode_ranges, self._ranges_raw, self._no_ranges = None, None, False
                 self._baro = self._own_height = False
                 self._ground = GroundHeight()
-                self._sea = self._sea_start = None
+                self._forget_sea()
                 self._config = {}
                 self._fc_variant = self._fc_version = self._api_version = ''
 
@@ -258,6 +269,10 @@ class MspRuntime(QObject):
             if missing and self._first_asked < POLL_FIRST_TRIES:
                 turn, self._first_asked = self._first_asked, self._first_asked + 1
                 return missing[(turn // 2) % len(missing)] if turn % 2 else MSP_STATUS
+            # Only straight after an MSP_STATUS (and then the usual question): «armed» stays as fresh as it was.
+            if self._volts_command and self._poll_index % 2 == 0 and self._volts_at != self._poll_index:
+                again, self._volts_command, self._volts_at = self._volts_command, None, self._poll_index
+                return again
             index, self._poll_index = self._poll_index, self._poll_index + 1
             return poll_command(index)
 
@@ -392,6 +407,31 @@ class MspRuntime(QObject):
         self._values.update(values)
         self._updated.update({k: stamp for k in values})
 
+    def _like_over_sea(self, height) -> bool:
+        """Nearer to the GPS's height over the sea than to its height over the place the last flight started at."""
+        if self._sea is None or self._flown_from is None:
+            return False
+        return abs(height - self._sea) < abs(height - (self._sea - self._flown_from))
+
+    def _own_height_said(self, height, armed):
+        """The controller's own height. A Betaflight with GPS gives the one over the sea whenever its motors are off, after
+        a landing too (position.c, 4.2 to 2025.12): the OSD jumped from 1 m to 181 m."""
+        self._height_asks = None
+        if armed is False and self._like_over_sea(height):
+            height -= self._flown_from
+        elif armed and not self._seen_start and self._sea is not None:
+            self._flown_from = self._sea - height
+        height = self._ground.over_take_off(height, armed)
+        self._set({'altitude': height, 'relativeAltitude': height})
+
+    def _good_volts(self, volts, command) -> bool:
+        now = self._clock()
+        disarmed = self._values.get('armed') is False and now - self._updated.get('armed', -1e9) <= self.STALE_SECONDS
+        fresh = now - self._updated.get('batteryVoltage', -1e9) <= self.FIELD_STALE_SECONDS
+        good = self._volts.good(volts, disarmed, now, fresh)
+        self._volts_command = command if self._volts.ask_again else None
+        return good
+
     def _decode(self, command, payload):
         if command == MSP_DISPLAYPORT:
             self.displayport.handle(payload)
@@ -412,11 +452,19 @@ class MspRuntime(QObject):
             sensors = struct.unpack_from('<H', payload, 4)[0]
             self._baro = bool(sensors & 0x02)
             armed = bool(flags & 1)
-            if not armed or self._values.get('armed') is False:
+            was_off = self._values.get('armed') is False
+            # An old «off» says nothing: the link was lost meanwhile and the drone may be high in the air by now.
+            seen_off = was_off and self._clock() - self._updated.get('armed', -1e9) <= self.STALE_SECONDS
+            if not armed or seen_off:
                 self._sea_start = self._sea  # on the ground: where the flight starts
+            if armed and was_off:
+                self._seen_start = seen_off and self._sea_start is not None
+                self._flown_from = self._sea_start if seen_off else None
             self._ground.note_armed(armed)
             self.armed_changes.note(armed, self._clock())
             self._set({'armed': armed, 'gpsPresent': bool(sensors & 0x08), 'magPresent': bool(sensors & 0x04)})
+            if self._height_asks is not None:
+                self._own_height_said(self._height_asks, armed)
         elif command == MSP_RC and len(payload) >= 2:
             # What the flight controller takes as its channels: the station checks control over IP with it.
             self._set({'rcChannels': list(struct.unpack_from(f'<{len(payload) // 2}H', payload))})
@@ -430,8 +478,11 @@ class MspRuntime(QObject):
             self._own_height = self._own_height or self._baro or bool(self._values.get('gpsPresent') and height)
             if self._own_height:
                 fresh = self._clock() - self._updated.get('armed', -1e9) <= self.STALE_SECONDS
-                height = self._ground.over_take_off(height, self._values.get('armed') if fresh else None)
-                self._set({'altitude': height, 'relativeAltitude': height})
+                armed = self._values.get('armed') if fresh else None
+                if armed is not False and self._like_over_sea(height):
+                    self._height_asks = height  # the motors may have stopped since the last status: it is asked next
+                else:
+                    self._own_height_said(height, armed)
             elif not self._values.get('gpsPresent'):
                 self._set({'altitude': height})
         elif command == MSP_ANALOG and len(payload) >= 7:
@@ -439,8 +490,9 @@ class MspRuntime(QObject):
             # The first byte holds only up to 25.5 V (a 12S pack showed 25,5 В); Betaflight 4+ adds the real
             # voltage in 0.01 V after the current.
             volts = struct.unpack_from('<H', payload, 7)[0] / 100 if len(payload) >= 9 else voltage / 10
-            self._set({'batteryVoltage': volts, 'current': current / 100, 'rssi': rssi, 'consumedMah': mah})
-            self._set({'rssiSource': 'MSP'})
+            self._set({'current': current / 100, 'rssi': rssi, 'rssiSource': 'MSP', 'consumedMah': mah})
+            if self._good_volts(volts, command):
+                self._set({'batteryVoltage': volts})
         elif command == MSP_MODE_RANGES:
             self._mode_ranges, self._ranges_raw = parse_mode_ranges(payload), bytes(payload)
             self._no_ranges = False
@@ -461,10 +513,12 @@ class MspRuntime(QObject):
             cells, _capacity, volt_dv, drawn, _amps = struct.unpack_from('<BHBHH', payload)
             volts = struct.unpack_from('<H', payload, 9)[0] / 100 if len(payload) >= 11 else volt_dv / 10
             values = {'consumedMah': drawn}
-            if volts > 0:
-                values['batteryVoltage'] = volts
             if cells > 0 and volts > 0:
-                values.update({'cellCount': cells, 'cellVoltage': round(volts / cells, 2)})
+                values['cellCount'] = cells
+            if volts > 0 and self._good_volts(volts, command):
+                values['batteryVoltage'] = volts
+                if cells > 0:
+                    values['cellVoltage'] = round(volts / cells, 2)
             self._set(values)
         elif command == MSP_RAW_GPS and len(payload) >= 16:
             raw_fix, sats, lat, lon, alt, speed, course = struct.unpack_from('<BBiihHH', payload)

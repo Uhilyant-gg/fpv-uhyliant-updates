@@ -332,3 +332,106 @@ def test_msp_and_the_crsf_receiver_input_are_both_named_at_every_boot(binary, tm
         assert state["port"] == bf.path and state["rc"] == f"{crsf.path} 420000 CRSF", (boot, state)
         if boot > 1:
             assert took < 3, (boot, took)
+
+
+def held_scan(binary, tmp_path, ports, extra=()):
+    """A boot's scan that keeps the ports open: {port: the speed it left it at} and the holder's pid."""
+    state, _took = scan(binary, tmp_path, ports, extra=("--hold", "--pid", str(tmp_path / "pid"), *extra))
+    listed = dict(line.split() for line in (tmp_path / "list").read_text().splitlines())
+    for _ in range(50):
+        if (tmp_path / "pid").exists() and (tmp_path / "pid").read_text().strip():
+            break
+        time.sleep(0.02)
+    return state, listed, int((tmp_path / "pid").read_text())
+
+
+def kernel_default(fc):
+    """The port as the camera's kernel gives it at a boot: 9600."""
+    import termios
+
+    attr = termios.tcgetattr(fc.slave)
+    attr[4] = attr[5] = termios.B9600
+    termios.tcsetattr(fc.slave, termios.TCSANOW, attr)
+
+
+def test_a_known_flight_controller_powered_after_the_camera_finds_its_ports_at_its_speeds(binary, tmp_path, fcs):
+    """O15 / O16: a flight controller silent during the boot's scan (battery later, a slow start). Its ports used to go
+    back to the speed they had, so the agent never read it: the station had one change of a speed a boot for it, made
+    under the video. Now they wait at the saved speeds, set before the video starts, and nobody touches them again."""
+    bf, crsf, empty = fcs("msp", 57600), fcs("crsf", 420000), fcs("none", 0)
+    ports = [bf.path, crsf.path, empty.path]
+    scan(binary, tmp_path, ports)
+    conf = (tmp_path / "conf").read_text()
+    assert conf == f"port={bf.path}\nbaud=57600\nprotocol=MSP\nvariant=BTFL\nrc={crsf.path} 420000 CRSF\n"
+    bf.kind = crsf.kind = "none"  # the next boot: the flight controller has no power yet
+    for fc in (bf, crsf, empty):
+        kernel_default(fc)
+    state, listed, pid = held_scan(binary, tmp_path, ports, ("--wake", "300"))
+    try:
+        assert state["status"] == "none" and "port" not in state and "rc" not in state
+        assert state["waiting"] == f"{bf.path} 57600 MSP BTFL" and state["waiting_rc"] == f"{crsf.path} 420000 CRSF"
+        assert (bf.speed(), crsf.speed()) == (57600, 420000), "left at another speed: the late one is garbage"
+        assert listed == {bf.path: "57600", crsf.path: "420000", empty.path: "9600"}
+        assert empty.speed() == 9600, "a port nobody was ever found on keeps its own"
+        assert (tmp_path / "conf").read_text() == conf, "a silent boot never forgets the flight controller"
+        # powered now: it is heard at once, at that speed, with no change of any port
+        bf.kind, bf.written = "msp", b""
+        crsf.written = b""
+        agent = os.open(bf.path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)  # as the agent reads it: no speed set
+        os.write(agent, b"$M<\x00\x01\x01")
+        time.sleep(0.8)
+        heard = os.read(agent, 64)
+        os.close(agent)
+        assert heard == msp_answer(1, bytes([0, 1, 46]))
+        assert set(crsf.written) == {0}, "the receiver input is kept awake for the one that comes later, and only that"
+    finally:
+        os.kill(pid, 9)
+
+
+def test_a_controller_with_one_crsf_wire_is_waited_for_too(binary, tmp_path, fcs):
+    """Its saved port and its receiver input are one port: named as waited for, and kept awake."""
+    crsf = fcs("crsf", 420000)
+    scan(binary, tmp_path, [crsf.path])
+    assert f"port={crsf.path}\n" in (tmp_path / "conf").read_text()
+    assert f"rc={crsf.path} 420000 CRSF\n" in (tmp_path / "conf").read_text()
+    crsf.kind = "none"  # the next boot: no power yet
+    kernel_default(crsf)
+    state, listed, pid = held_scan(binary, tmp_path, [crsf.path], ("--wake", "300"))
+    try:
+        assert state["status"] == "none" and listed == {crsf.path: "420000"}
+        assert state["waiting"].startswith(f"{crsf.path} 420000 CRSF "), state
+        crsf.written = b""
+        time.sleep(0.8)
+        assert set(crsf.written) == {0}
+    finally:
+        os.kill(pid, 9)
+
+
+def test_nothing_is_written_to_the_old_receiver_port_when_another_controller_answers(binary, tmp_path, fcs):
+    """The drone got another flight controller on another port: the old one is not coming."""
+    old, other = fcs("none", 0), fcs("msp", 115200)
+    (tmp_path / "conf").write_text(
+        f"port={old.path}\nbaud=420000\nprotocol=CRSF\nvariant=\nrc={old.path} 420000 CRSF\n"
+    )
+    state, _listed, pid = held_scan(binary, tmp_path, [old.path, other.path], ("--wake", "300"))
+    try:
+        assert state["status"] == "found" and state["port"] == other.path and "waiting" not in state
+        old.written = b""
+        time.sleep(0.8)
+        assert old.written == b""
+    finally:
+        os.kill(pid, 9)
+
+
+def test_a_speed_that_once_hung_the_camera_is_not_waited_at(binary, tmp_path, fcs):
+    """The speed the camera hung on is left out; the same controller's other port still waits at its own."""
+    hung, crsf = fcs("none", 0), fcs("none", 0)
+    for fc in (hung, crsf):
+        kernel_default(fc)
+    (tmp_path / "conf").write_text(
+        f"port={hung.path}\nbaud=57600\nprotocol=MAVLink\nvariant=ARDU\nrc={crsf.path} 420000 CRSF\n"
+    )
+    (tmp_path / "avoid").write_text(f"{hung.path} 57600\n")
+    state, _took = scan(binary, tmp_path, [hung.path, crsf.path])
+    assert hung.speed() == 9600 and "waiting" not in state
+    assert crsf.speed() == 420000

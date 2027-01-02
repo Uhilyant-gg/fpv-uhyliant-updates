@@ -911,3 +911,106 @@ def test_what_the_screen_asks_reads_no_password_when_the_camera_is_looked_at_by_
     assert prep._rechecks(item) and not read
     prep, _ = make(Camera(), items=[item], passwords=passwords)
     assert prep._rechecks(item) and read == ["c1"], "no marks in this station: its own password decides, as before"
+
+
+def _ours_item(by="", trust="own"):
+    prepared = {
+        "v": VERSION,
+        "ours": True,
+        "password": "key",
+        "fw": "an older one",
+        "flash": {"trust": trust, "by": by},
+    }
+    return camera_item(openipcIdentity={"prepared": prepared})
+
+
+def _vaulted(tmp_path, vault, item):
+    """A station with its real key parts over this (never the real) key store; the camera refuses every login."""
+    from camera_passwords import CameraPasswords
+    from flash_mark import FlashRegistry
+    from station_ssh_key import StationSshKey
+
+    devices = Devices([item])
+    passwords = CameraPasswords(vault, devices, None, None)
+    passwords.ssh_key = StationSshKey(vault)
+    marks = FlashRegistry(vault, tmp_path / "marks.json")
+    camera = Camera(refuse=True)
+    prep = CameraPreparation(devices, passwords, camera.shell, run_async=False, timer=False, marks=marks)
+    return prep, marks
+
+
+class _FakeVault:
+    available = True
+    broken = False
+
+    def __init__(self):
+        self.items = {}
+
+    def get(self, key):
+        if self.broken:
+            raise OSError("no store")
+        return self.items.get(key)
+
+    def put(self, key, value):
+        if self.broken:
+            raise OSError("no store")
+        self.items[key] = bytes(value)
+
+
+def test_a_key_store_windows_does_not_open_is_named_and_no_flashing_is_advised(tmp_path):
+    vault = _FakeVault()
+    vault.broken = True
+    prep, _marks = _vaulted(tmp_path, vault, _ours_item("aabbccddeeff"))
+    prep.check()
+    text = prep.blockFor("c1")["text"]
+    assert "сховище паролів" in text and "Прошивати камеру не треба" in text, text
+    assert prep.flashFor("c1") == {} and prep.preparedFor("c1")["note"] == text
+
+
+@pytest.mark.parametrize("read_first", ["pc_key", "ssh_key"])
+def test_a_store_that_fails_after_one_key_was_read_is_named_too(tmp_path, read_first):
+    import station_ssh_key
+
+    vault = _FakeVault()
+    prep, _marks = _vaulted(tmp_path, vault, _ours_item("aabbccddeeff"))
+    passwords = prep._passwords
+    passwords.pc_key = station_ssh_key.StationSshKey(vault, station_ssh_key.PC_KEY_NAME)
+    passwords.ssh_key = station_ssh_key.StationSshKey(vault)
+    assert getattr(passwords, read_first).login()
+    vault.broken = True
+    prep.check()
+    text = prep.blockFor("c1")["text"]
+    assert "сховище паролів" in text and "Прошивати камеру не треба" in text, text
+
+
+def test_an_emptied_key_store_sends_to_the_account_and_a_refusal_alone_does_not(tmp_path):
+    from flash_mark import station_id
+
+    vault = _FakeVault()
+    prep, marks = _vaulted(tmp_path, vault, _ours_item("aabbccddeeff"))  # signed by a key that is not there any more
+    prep.again = lambda _id: None
+    prep.check()
+    assert "зник зі сховища паролів" in prep.blockFor("c1")["text"] and "«Акаунт»" in prep.blockFor("c1")["text"]
+    assert "Якщо акаунта не було, інакше цей ключ не повернути" in prep.blockFor("c1")["text"], "said plainly"
+    # the same refusal with the station's own key in place: another device at that address, as before
+    prep, marks = _vaulted(tmp_path, vault, _ours_item(station_id(marks.public())))
+    prep.check()
+    assert prep.states["c1"] == "elsewhere" and "note" not in prep.preparedFor("c1")
+    # a camera of the group carries somebody else's mark: nothing is missing here
+    prep, _marks = _vaulted(tmp_path, vault, _ours_item("aabbccddeeff", trust="group"))
+    prep.check()
+    assert prep.states["c1"] == "elsewhere"
+
+
+def test_a_prepared_camera_says_why_the_station_cannot_log_in(tmp_path):
+    vault = _FakeVault()
+    item = _ours_item("aabbccddeeff")
+    item["openipcIdentity"]["prepared"]["fw"] = firmware_pin.TAG
+    prep, _marks = _vaulted(tmp_path, vault, item)
+    prep.check()
+    assert "зник зі сховища паролів" in prep.preparedFor("c1")["note"]
+    assert prep.blockFor("c1") == {}, "the flight itself does not wait for it"
+
+
+def test_a_camera_of_another_account_is_named():
+    assert "інший акаунт" in camera_prepare.refusal_text({"state": "ok"}, {"state": "other"})

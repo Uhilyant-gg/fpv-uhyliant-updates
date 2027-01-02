@@ -588,6 +588,58 @@ def test_the_first_start_leaves_the_main_display_alone(monkeypatch, tmp_path, na
     assert restore(None, path)["mode"] == "full"
 
 
+# --- the watch of the motors runs for days ---------------------------------------------------------------------------
+WATCHED = """
+import os
+import psutil
+import trial_driver as td
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow  # noqa: F401 - the window is one
+
+app, engine = QGuiApplication([]), QQmlApplicationEngine()
+engine.loadData(b'''import QtQuick
+import QtQuick.Window
+Window { property var fields: ({connected: true, health: "ok", armed: false}); property var broken: null
+    property var telemetryRuntime: ({fields: fields}); property var devicesModel: ({activeId: "camera"}) }''')
+root = engine.rootObjects()[0]
+driver, own = td.Driver(root), psutil.Process()
+
+def watched(times):
+    for number in range(times):
+        driver.watch()
+        if number % 100 == 0:
+            app.processEvents()
+    return own.memory_full_info().uss
+
+before = watched(1000)
+print("grown", watched(6000) - before)
+# The same text says what is so now, and after an error too.
+print(driver.qml(td.FLIGHT_NOW))
+root.setProperty("fields", {"connected": True, "health": "ok", "armed": True})
+print(driver.qml(td.FLIGHT_NOW))
+try:
+    driver.qml("broken.word")
+except td.Refused:
+    print("refused")
+root.setProperty("broken", {"word": "whole"})
+print(driver.qml("broken.word"), flush=True)
+os._exit(0)
+"""
+
+
+def test_the_watch_keeps_no_memory():
+    """Every look left 3.6 KB for good: an idle trial station grew by 51 MB an hour (2027-01-02)."""
+    folders = os.pathsep.join([str(ROOT / "tools" / "trial_station"), str(ROOT / "src" / "app")])
+    env = os.environ | {"QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": folders}
+    done = subprocess.run([sys.executable, "-c", WATCHED], env=env, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    grown, off, on, error, mended = done.stdout.splitlines()
+    assert int(grown.split()[1]) < 5_000_000, f"{grown} bytes in 6000 looks"  # before: 21 million
+    assert (off, on) == ('["camera",true,false]', '["camera",true,true]')
+    assert (error, mended) == ("refused", "whole")
+
+
 # --- the picture of a real window -----------------------------------------------------------------------------------
 REAL_WINDOW = """
 import base64, os, sys, time

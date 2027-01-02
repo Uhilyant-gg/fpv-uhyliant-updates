@@ -45,6 +45,7 @@ import camera_refind
 import camera_reflash
 import camera_sensor
 import update_timing
+from camera_prepare import KEY_TROUBLES
 
 STEPS = (
     ("check", "Перевірка камери"),
@@ -995,7 +996,9 @@ class CameraAdd(QObject):
                 self._fail("check", FAIL["unreachable"], "retry")
             return
         state = self._prep_state()
-        if state in ("failed", "needs-flash", "no-access") and (self._clock() < self._deadline or self._watched()):
+        if state in ("failed", "needs-flash", "no-access", *KEY_TROUBLES) and (
+            self._clock() < self._deadline or self._watched()
+        ):
             self._prepare.again(self._id)
         else:
             self._update()
@@ -1089,6 +1092,8 @@ class CameraAdd(QObject):
                 self._fail("check", self._prepare.stateText(self._id), "close")
             elif state == "failed":
                 self._fail("check", FAIL["unreachable"], "retry")
+            elif state in KEY_TROUBLES:  # the camera is fine, Windows gives no key to it: nothing to flash
+                self._fail("check", self._prepare.stateText(self._id), "retry")
             elif state == "archived-other":
                 self._fail("check", FAIL["archived-other"], "close")
             elif state == "no-video":
@@ -1099,6 +1104,8 @@ class CameraAdd(QObject):
             self._fail("video", FAIL["no-video"], "retry")
         elif state == "archived-other":
             self._fail("prepare", FAIL["archived-other"], "close")
+        elif late and state in KEY_TROUBLES:
+            self._fail("prepare", self._prepare.stateText(self._id), "retry")
         elif late and self._watched():
             pass  # the watch of its two copies says how long to wait, not this window's own clock
         elif self._updating and self._flashed and late and state in ("", "failed", "no-access"):

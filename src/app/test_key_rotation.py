@@ -428,3 +428,16 @@ def test_a_camera_is_done_only_when_it_says_so(tmp_path, code):
     s["prep"]._rekey_next.clear()
     s["prep"].check()
     assert s["rotation"].state["left"] == [] and s["camera"].keys == s["ssh"].public_line()
+
+
+def test_another_accounts_cameras_go_on_waiting_and_are_not_said_to_be_done(tmp_path):
+    s, w = waiting(tmp_path, [])
+    r, mine = s["rotation"], s["devices"].items
+    r.rotate()
+    assert r.state["left"] == ["Ніс"] and r.state["at"]
+    w["who"], s["devices"].items = "somebody else", [{"id": "c9", "name": "Чужа"}]
+    assert r.state["at"] == 0, "«Усі камери вже мають нові ключі» is not about this account"
+    r.rotate()
+    assert r.state["left"] == ["Чужа"] and r.state["at"]
+    w["who"], s["devices"].items = "me", mine
+    assert r.pending("c1") and r.state["left"] == ["Ніс"], "the first account's camera still has the old keys"

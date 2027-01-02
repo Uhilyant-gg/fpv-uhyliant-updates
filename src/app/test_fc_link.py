@@ -891,6 +891,38 @@ def test_the_scan_saying_none_replaces_an_old_find_and_says_why(tmp_path):
     assert rt.lineFor("cam")["text"] == "не знайдено: на ttyS1 LTM (9600) — станція його не читає"
 
 
+def test_a_known_flight_controller_silent_at_the_cameras_start_is_waited_for(tmp_path):
+    """O15: the camera started before its flight controller (battery later). Its scan found nobody, but it keeps the saved
+    controller's ports at its speeds and says so («waiting=»): the station keeps reading there, so the data come by
+    themselves, with no search, no change of a speed and no restart of the camera."""
+    scan = "status=none\nquick=0\nwaiting=/dev/ttyS3 115200 MSP BTFL\nwaiting_rc=/dev/ttyS2 420000 CRSF\n"
+    agent = ReportingAgent(busy=10, uptime=900)
+    agent.ready = True
+    rt, camera = scanning_station(tmp_path, scan.replace("ttyS2", "ttyS1").replace("ttyS3", "ttyS2"), agent=agent)
+    rt.surveyOnce()
+    link = {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP", "detail": "Betaflight"}
+    assert rt._link("cam") == {**link, "rc": {"port": "/dev/ttyS1", "baud": 420000, "protocol": "CRSF"}}
+    line = rt.lineFor("cam")
+    assert line["ok"] is None and line["text"].endswith(" · чекаю дані"), line
+    rt._devices.activeId = "cam"
+    rt.setActive(True)
+    assert rt.route == "agent" and not rt.streaming
+    rt._state = "waiting"
+    assert rt.lineFor("cam")["text"].endswith(" · чекаю дані"), "not «another controller»: this one has not spoken yet"
+    agent.sink(msp_variant_reply(b"BTFL"))
+    APP.processEvents()
+    assert rt.streaming and touched(camera) == []
+    rt.setActive(False)
+    # one CRSF wire for both: one port, no receiver input beside it
+    one = "scanner=1\nstatus=none\nwaiting=/dev/ttyS2 420000 CRSF -\nwaiting_rc=/dev/ttyS2 420000 CRSF\n"
+    assert fl.scan_link(fl.parse_scan(one)) == {"port": "/dev/ttyS2", "baud": 420000, "protocol": "CRSF", "detail": ""}
+    # what answered is always before what is waited for, and a broken line is nobody
+    both = fl.parse_scan("scanner=1\n" + SCAN_BETAFLIGHT + "waiting=/dev/ttyS1 57600 MAVLink ARDU\n")
+    assert fl.scan_link(both)["port"] == "/dev/ttyS3"
+    for bad in ("", "/dev/ttyS3", "/dev/ttyS3 x MSP -", "/etc/passwd 115200 MSP -", "/dev/ttyS3 9600 LTM -"):
+        assert fl.scan_link(fl.parse_scan(f"scanner=1\nstatus=none\nwaiting={bad}\n")) is None, bad
+
+
 def test_no_data_from_a_scanned_flight_controller_says_so_without_an_order(tmp_path):
     rt, _camera = scanning_station(tmp_path, SCAN_BETAFLIGHT)
     rt.surveyOnce()
