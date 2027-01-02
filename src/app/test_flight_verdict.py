@@ -832,5 +832,51 @@ def test_a_long_stutter_that_ends_in_an_outage_is_told():
     for i in range(100, 400):
         samples[i].update(frozenMs=500, lossPct=0)
     texts = [c["text"] for c in fv.build(samples, [], STARTED, 480)["causes"]]
-    assert any("хоча втрат у мережі не було (пауз 2 хв 29 с)" in text for text in texts), texts
+    assert any("хоча втрат у мережі не було (пауз 2 хв 30 с)" in text for text in texts), texts
     assert any("без відео 1 с" in text for text in texts), texts
+
+
+def test_a_stutter_cut_by_an_outage_every_few_seconds_is_told_and_an_outage_s_own_edge_is_not():
+    """Second review of PR 1094: every second of a 5 minute stutter was some outage's edge."""
+    samples = flight()
+    for i in range(100, 400):
+        samples[i].update(frozenMs=500, lossPct=0)
+    for i in range(100, 400, 5):
+        lost(samples, i, 1, verdictCode="no-packets")
+    texts = [c["text"] for c in fv.build(samples, [], STARTED, 480)["causes"]]
+    assert any("хоча втрат у мережі не було (пауз 2 хв)" in text for text in texts), texts
+    samples = flight()
+    for i in range(100, 400, 10):  # the picture stops a second before and two after: nothing of its own
+        lost(samples, i, 1, verdictCode="no-packets")
+        for beside in (i - 1, i + 1, i + 2):
+            samples[beside].update(frozenMs=500, lossPct=0)
+    texts = [c["text"] for c in fv.build(samples, [], STARTED, 480)["causes"]]
+    assert not any("картинка зупинялась" in text for text in texts), texts
+
+
+def test_many_breaks_with_many_events_are_not_read_again_for_each_other(monkeypatch):
+    """Second review of PR 1094: 44 breaks with 2843 events took 18 s, all of them sorted anew for every lost camera."""
+    samples, events = flight(), []
+    for s in samples:
+        s["armed"] = False
+    for i in range(20, 420, 10):
+        lost(samples, i, 2, verdictCode="no-packets")
+        host = {"host": "10.0.0.1"}
+        events.append({"t": i, "time": "", "kind": "camera-lost", "text": "", "data": host})
+        back = {**host, "restarted": True, "reason": "watchdog", "uptimeS": 1}
+        events.append({"t": i + 2, "time": "", "kind": "camera-back", "text": "", "data": back})
+    events += [{"t": i % 480, "time": "", "kind": "note", "text": "x"} for i in range(3000)]
+    asked, looked, steps, number, camera_events = [0], [0], [0], fv._number, fv._camera_events
+
+    def count(box, real):
+        def counted(*args):
+            box[0] += 1
+            return real(*args)
+
+        return counted
+
+    monkeypatch.setattr(fv, "_number", count(asked, number))
+    monkeypatch.setattr(fv, "_camera_events", count(looked, camera_events))
+    fv.build(samples, events, STARTED, 480, count(steps, lambda: None))
+    assert looked == [1] and asked[0] < 20 * (len(samples) + len(events)), (looked, asked)
+    assert steps[0] > 40 * 3, "who counts for nobody can stop at any of the breaks"

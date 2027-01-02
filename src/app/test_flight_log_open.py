@@ -246,8 +246,9 @@ def test_a_flight_stops_the_recount_which_goes_on_after_it(tmp_path, monkeypatch
     assert len(counted) == 2 and [version(f) for f in folders] == [4, 4, 4, fl.SUMMARY_VERSION]
     clock.t += 30
     rt.setActive(False)
-    assert wait(lambda: {version(f) for f in folders} == {fl.SUMMARY_VERSION})
+    assert wait(lambda: {str(f) for f in folders} <= set(rt._counted))  # never read a file while it is replaced
     recounted(rt)
+    assert {version(f) for f in folders} == {fl.SUMMARY_VERSION}
     assert counted.count(folders[-1].name) == 1, "what is done is not repeated"
 
 
@@ -391,3 +392,26 @@ def test_a_long_flight_on_a_disk_that_works_is_no_silent_disk(tmp_path, monkeypa
     rt.detailsRead.connect(lambda _, details: got.append(details))
     rt.askFlight(str(folder), "")
     assert wait(lambda: got) and got[0]["card"]["title"] == "Станцію закрито під час польоту"
+
+
+def test_a_flight_begun_in_the_middle_of_a_slow_summary_ends_the_count(tmp_path, monkeypatch):
+    """Second review of PR 1094: a recount went on for 13.9 s into the flight."""
+    import flight_verdict
+
+    (folder,) = old_flights(tmp_path / "box", 1)
+    inside, gate, parts = threading.Event(), threading.Event(), []
+    stalls, recovery = flight_verdict.gui_stalls, flight_verdict.recovery
+    monkeypatch.setattr(flight_verdict, "gui_stalls", lambda *a: (inside.set(), gate.wait(10), stalls(*a))[2])
+    monkeypatch.setattr(flight_verdict, "recovery", lambda *a: parts.append(a) or recovery(*a))
+    rt, clock, _ = make(tmp_path, [{"fps": 30, "armed": True}])
+    rt.reload()
+    assert wait(inside.is_set)
+    rt.setActive(True)
+    gate.set()
+    recounted(rt)
+    assert parts == [] and version(folder) == 4
+    clock.t += 30
+    rt.setActive(False)
+    assert wait(lambda: str(folder) in rt._counted), "it goes on after the flight"
+    recounted(rt)
+    assert version(folder) == fl.SUMMARY_VERSION

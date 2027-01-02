@@ -135,18 +135,24 @@ def highest(samples: list[dict], key: str) -> float | None:
     return max(0.0, max(value for stretch in steady if len(stretch) >= enough for _t, value in stretch))
 
 
-def summarize(samples: list[dict], events: list[dict], started: str, ended: str, duration: float) -> dict:
-    """The flight in a few numbers, its verdict and its causes (flight_verdict)."""
+def summarize(
+    samples: list[dict], events: list[dict], started: str, ended: str, duration: float, step=lambda: None
+) -> dict:
+    """The flight in a few numbers, its verdict and its causes (flight_verdict). ``step()`` is called between the parts
+    (Reading.works)."""
     samples = flight_verdict.timed(samples)
+    step()
     slept = flight_verdict.slept_seconds(samples)  # nobody knows what the drone did then: no time of the flight
     duration = max(0.0, duration - slept)
-    verdict = flight_verdict.build(samples, events, started, duration)
+    verdict = flight_verdict.build(samples, events, started, duration, step)
+    step()
     # Only seconds with a picture: the first moments before the video starts do not count.
     fps = [s["fps"] for s in samples if isinstance(s.get("fps"), (int, float)) and s["fps"] > 0 and not s.get("lost")]
     # Only seconds with the link: the last answer of a break is a timeout, not a delay (bench 2.1.50: «1014 мс
     # найбільша» from the middle of an outage while the flight had 3-13 ms).
     latency = [s["latencyMs"] for s in samples if isinstance(s.get("latencyMs"), (int, float)) and not s.get("lost")]
     loss = [s["lossPct"] for s in samples if isinstance(s.get("lossPct"), (int, float)) and not s.get("lost")]
+    step()
     # The loss that broke the video is in no mean of the seconds with a picture, but it is the flight's largest one.
     in_breaks = max(
         (s["lossPct"] for s in samples if isinstance(s.get("lossPct"), (int, float)) and s.get("lost")), default=0
@@ -161,13 +167,17 @@ def summarize(samples: list[dict], events: list[dict], started: str, ended: str,
             and text != "Визначаю причину…"
         ):
             causes.append(text)
+    step()
     sides: dict[str, int] = {}
     for event in events:
         if event.get("kind") == "outage" and "бік: " in event.get("text", ""):
             side = event["text"].split("бік: ", 1)[1].split(" · ", 1)[0]
             sides[side] = sides.get(side, 0) + 1
     found = verdict["recovery"]["outages"]
-    altitude, distance = highest(samples, "altitude"), highest(samples, "homeDistance")
+    altitude = highest(samples, "altitude")
+    step()
+    distance = highest(samples, "homeDistance")
+    step()
     return {
         "v": SUMMARY_VERSION,
         "breaks": len(found),
@@ -296,6 +306,12 @@ class Reading:
         """The disk has given everything: what goes on now is the station's own work."""
         self._since = None
 
+    def works(self):
+        """Between the parts of a long count: the screen gets its turn, and nobody counts what is not wanted any more."""
+        flight_recorder.breathe()
+        if self._stop():
+            raise Stopped
+
     def rows(self, path: Path) -> list[dict]:
         """read_jsonl, once for all who count this flight."""
         if path not in self._rows:
@@ -363,6 +379,7 @@ def recount(folder: Path, reading: Reading | None = None) -> dict:
         summary.get("started", ""),
         summary.get("ended", ""),
         summary.get("durationS", 0) + summary.get("sleptS", 0),
+        reading.works,
     )
     fresh = {**summary, **fresh}
     if summary.get("endUnknown"):
@@ -405,7 +422,7 @@ def close_left_open(folder: Path, reading: Reading | None = None) -> dict:
     reading.counts()
     last = samples[-1].get("t")
     last = last if isinstance(last, (int, float)) else 0
-    summary = summarize(samples, events, header.get("started", ""), last_seen(header, samples), last)
+    summary = summarize(samples, events, header.get("started", ""), last_seen(header, samples), last, reading.works)
     _end_unknown(summary)
     summary.update(camera=header.get("camera", ""), cameraId=header.get("cameraId", ""), folder=str(folder))
     reading.asks()
@@ -687,7 +704,7 @@ def read_flight(root, path, reading: Reading | None = None) -> tuple[dict, str, 
     finished = bool(summary) and not summary.get("endUnknown")
     ended = summary.get("ended", "") or last_seen(header, samples)
     if not summary and samples:  # it runs: what is written already counts
-        summary = summarize(samples, events, started, "", samples[-1].get("t", 0))
+        summary = summarize(samples, events, started, "", samples[-1].get("t", 0), reading.works)
     return flight_journal.details(header, summary, samples, events, finished, running), started, ended
 
 
