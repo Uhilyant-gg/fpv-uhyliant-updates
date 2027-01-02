@@ -96,6 +96,9 @@
  * Build: zig cc -target arm-linux-musleabihf -Os -static (tools/build_agent.py). Tests run it natively.
  */
 #define _GNU_SOURCE
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <dirent.h>
@@ -1622,6 +1625,27 @@ static void gf_init(void) {
 
 static uint8_t coef(int j, int i) { return gf_exp[255 - gf_log[j ^ (FEC_Y + i)]]; }
 
+/* a[0..n) ^= c * s[0..n) in the field: every byte of the video, once for every spare. By the table, byte after byte, it
+ * took ~12 % of the camera's only core at 12 Mbit/s, and the second camera fell from 23 to 12 pictures a second for it
+ * (bench 2027-01-02, fault O6). c * s = c * (its high half) ^ c * (its low half): two tables of 16, 16 bytes at once. */
+static void gf_add(uint8_t *a, const uint8_t *s, int n, uint8_t c) {
+    const uint8_t *t = gf_mul[c];
+    int b = 0;
+#ifdef __ARM_NEON
+    uint8_t high[16];
+    for (int i = 0; i < 16; i++) high[i] = t[i << 4];
+    uint8x8x2_t lo = {{vld1_u8(t), vld1_u8(t + 8)}}, hi = {{vld1_u8(high), vld1_u8(high + 8)}};
+    uint8x16_t half = vdupq_n_u8(15);
+    for (; b + 16 <= n; b += 16) {
+        uint8x16_t v = vld1q_u8(s + b), l = vandq_u8(v, half), h = vshrq_n_u8(v, 4);
+        uint8x16_t r = veorq_u8(vcombine_u8(vtbl2_u8(lo, vget_low_u8(l)), vtbl2_u8(lo, vget_high_u8(l))),
+                                vcombine_u8(vtbl2_u8(hi, vget_low_u8(h)), vtbl2_u8(hi, vget_high_u8(h))));
+        vst1q_u8(a + b, veorq_u8(vld1q_u8(a + b), r));
+    }
+#endif
+    for (; b < n; b++) a[b] ^= t[s[b]];
+}
+
 static int spares_for(int k) {
     if (fec_pct <= 0 || k <= 0) return 0;
     int m = (k * fec_pct + 99) / 100;
@@ -1722,10 +1746,11 @@ static void fec_packet(int v6, const uint8_t *src, const uint8_t *dst, uint16_t 
     }
     uint8_t lenb[2] = {(uint8_t)(n >> 8), (uint8_t)n};
     for (int j = 0; j < f->rows; j++) {
-        const uint8_t *t = gf_mul[coef(j, f->k)];
+        uint8_t c = coef(j, f->k);
+        const uint8_t *t = gf_mul[c];
         uint8_t *a = f->acc[j];
         a[0] ^= t[lenb[0]]; a[1] ^= t[lenb[1]];
-        for (int b = 0; b < n; b++) a[2 + b] ^= t[rtp[b]];
+        gf_add(a + 2, rtp, n, c);
     }
     if (n > f->maxlen) f->maxlen = n;
     f->k++;
