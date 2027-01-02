@@ -139,3 +139,11 @@ def test_the_questions_are_understood_by_the_real_windows():
     assert len(disk_kind._control(letter, disk_kind.DEVICE_QUESTION, bytes(12))) >= 32
     assert len(disk_kind._control(letter, disk_kind.PARTITION_QUESTION)) >= 72
     assert letter not in disk_kind.inner_letters(but={letter.lower()})
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows")
+def test_the_number_of_a_volume_is_read_also_for_a_folder_that_is_not_there(tmp_path):
+    number = disk_kind.serial(tmp_path)
+    assert number and disk_kind.serial(tmp_path / "no" / "such") == number
+    assert tmp_path.drive.upper() in disk_kind.own_letters()
+    assert tmp_path.drive.upper() not in disk_kind.own_letters(but=tmp_path.drive)

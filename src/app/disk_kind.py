@@ -10,7 +10,7 @@ import ctypes
 import os
 import uuid
 
-FIXED = 3
+REMOVABLE, FIXED = 2, 3
 INNER_BUSES = {3, 8, 10, 11, 17, 19}  # ATA, RAID, SAS, SATA, NVMe, UFS; not USB, SD, MMC, iSCSI, virtual, unknown
 GPT_DATA = uuid.UUID("ebd0a0a2-b9e5-4433-87c0-68b6b72699c7")
 GPT_SPECIAL = 1 | 0xF << 60  # needed by the system; read-only, a shadow copy, hidden, with no letter
@@ -54,6 +54,30 @@ def _control(letter: str, question: int, given: bytes = b"") -> bytes:
         return answer.raw[: size.value] if said else b""
     finally:
         kernel.CloseHandle(ctypes.c_void_p(handle))
+
+
+def _quietly():
+    """Windows asks for no disk to be put in: an empty card reader is just an error to this thread."""
+    _kernel().SetThreadErrorMode(1, None)
+
+
+def serial(folder) -> str:
+    """The number of the volume ``folder`` is on (it need not be there); "" = no such disk now, or it does not say."""
+    if os.name != "nt":
+        return ""
+    _quietly()
+    kernel, root, number = _kernel(), ctypes.create_unicode_buffer(1024), ctypes.c_uint32()
+    if not kernel.GetVolumePathNameW(ctypes.c_wchar_p(str(folder)), root, len(root)):
+        return ""
+    known = kernel.GetVolumeInformationW(root, None, 0, ctypes.byref(number), None, None, None, 0)
+    return f"{number.value:08X}" if known and number.value else ""
+
+
+def own_letters(but="") -> list[str]:
+    """The letters of this PC's disks and sticks, not of the network."""
+    if os.name != "nt":
+        return []
+    return [letter for letter in _letters() if letter != but.upper() and _drive_type(letter) in (REMOVABLE, FIXED)]
 
 
 def _inside(description: bytes) -> bool:

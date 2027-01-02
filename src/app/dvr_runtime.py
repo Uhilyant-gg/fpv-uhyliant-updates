@@ -43,6 +43,7 @@ from PySide6.QtMultimedia import (
 )
 
 import crash_mp4
+import disk_kind
 import dvr
 import dvr_join
 import dvr_own
@@ -79,6 +80,7 @@ SPARES_MAX = 4  # spare recorders one after another in one record; then it stops
 JOIN_EXIT_S = 20.0  # closing the station waits this long for the record to become one file; else the next start joins
 UNJOINED_KEY = "dvr/unjoined"
 TOLD_KEY = "dvr/told-parts"  # {parts folder: its parts when the pilot was told that they cannot be joined}
+VOLUMES_KEY = "dvr/volumes"  # {a record of UNJOINED_KEY: the number of its disk}: a letter may be another stick's later
 MOVED_KEY = "dvr/moved"  # the videos that went to a spare folder: «Відео» shows them and finds their flights
 MOVED_MAX = 200  # of each list kept in the settings
 AWAY_LOOK_S = 60.0  # a disk with a record to be mended was not there at the start: looked for this often
@@ -336,6 +338,7 @@ class DvrRuntime(QObject):
         # Code audit 2.1.26 (C7): the free space is read off the screen's thread (a sleeping USB disk or a network folder
         # may answer in seconds) and kept; the bindings read the kept value (before: two disk reads every second).
         self.asks = FolderAsks(disk, QTimer(self))  # every question to a disk (video_library's too)
+        self._serials = {}  # folder_key -> the number of its disk, as read last (disk_kind.serial)
         self._others = set()  # the folders found on the PC's other disks (folder_key)
         self._other_used = False  # this record has been on one of them: one is enough
         self._left = set()  # the folders this record has left because its file there did not grow
@@ -750,9 +753,12 @@ class DvrRuntime(QObject):
         spare one, else on another disk of the PC than those of the folders ``known`` (None: on none), else None;
         ``problem`` is why not in ``first``. Every folder has a limit of its own."""
 
+        serials = self._serials
+
         def look(folder, check, limit_s, take):
             def work():
                 problem = check(folder)
+                serials[folder_key(folder)] = disk_kind.serial(folder)
                 return problem, None if problem else dvr_join.unique_final(folder, name)
 
             def answered(answer):
@@ -1401,7 +1407,7 @@ class DvrRuntime(QObject):
         directory = self._join_queue.pop(0)
         cancel = threading.Event()
         self._joining, self._join_cancel = directory, cancel
-        joiner = self._joiner
+        joiner, serial = self._joiner, self._volumes().get(str(directory), "")
 
         def job():
             try:
@@ -1409,7 +1415,7 @@ class DvrRuntime(QObject):
                     result = joiner(directory, cancel=cancel.is_set)
             except Exception as error:  # noqa: BLE001 - the parts are as they were
                 result = dvr_join.Result("failed", reason=str(error) or type(error).__name__)
-            missing = _missing(directory) if result.status not in ("done", "cancelled") else ""
+            missing = _missing(directory, serial) if result.status not in ("done", "cancelled") else ""
             if missing:  # whatever the joiner made of a path that is not there
                 result = dvr_join.Result(missing)
             elif result.left_out or result.status not in ("done", "empty", "whole", "cancelled"):
@@ -1506,6 +1512,21 @@ class DvrRuntime(QObject):
         known = self._unjoined()
         if str(directory) not in known:
             self._settings.setValue(UNJOINED_KEY, (known + [str(directory)])[-MOVED_MAX:])
+        elif self._volumes().get(str(directory)):
+            return  # the folder may be on another stick by now, the record is not
+        volumes = self._volumes()
+        serial = self._serials.get(folder_key(Path(directory).parent))
+        if serial:
+            there = set(self._unjoined())
+            volumes = {path: number for path, number in volumes.items() if path in there}
+            self._settings.setValue(VOLUMES_KEY, json.dumps({**volumes, str(directory): serial}, ensure_ascii=False))
+
+    def _volumes(self):
+        try:
+            known = json.loads(str(self._settings.value(VOLUMES_KEY, "") or "{}"))
+        except ValueError:
+            known = {}
+        return known if isinstance(known, dict) else {}
 
     def _forget(self, directory):
         known = self._unjoined()
@@ -1526,29 +1547,43 @@ class DvrRuntime(QObject):
         return sum(self._ask_leftovers(folder, items) for folder, items in known.values())
 
     def _ask_leftovers(self, folder, known):
+        volumes = self._volumes()
+        kept = {item: volumes.get(item, "") for item in known}
+
         def work():
+            serial = disk_kind.serial(folder)
+            # The letter is another stick's now: what is there says nothing of the record.
+            strange = [item for item in known if serial and kept[item] and kept[item] != serial]
+            mine = [item for item in known if item not in strange]
             found = dvr_join.leftovers([folder]) + crash_mp4.unfinished([folder])
             seen = {os.path.normcase(str(path)) for path in found}
-            for item in known:
+            for item in mine:
                 if os.path.normcase(item) not in seen and (
                     dvr_join.is_parts_dir(item) or crash_mp4.is_unfinished(item)
                 ):
                     found.append(Path(item))
             try:
                 with os.scandir(folder):
-                    away = False
+                    return serial, found, [item for item in mine if _is_over(item)], strange, []
+            except FileNotFoundError:
+                same = serial and disk_kind.serial(folder) == serial
             except OSError:
-                away = True  # its disk is not there now: that says nothing of the records on it
-            return found, [item for item in known if not away and _is_over(item)], away
+                same = False
+            # Its disk is not there now: that says nothing of the records on it. It is there: they are not.
+            gone = [item for item in mine if same and kept[item] == serial]
+            return serial, found, [], [item for item in known if item not in gone], gone
 
         def done(answer):
             if answer is NO_ANSWER or answer is None:
                 return 0
-            found, over, away = answer
-            if away and known:
+            self._serials[folder_key(folder)], found, over, away, gone = answer
+            if away:
                 self._look_later(folder)
+                self._seek({item: kept[item] for item in away if kept[item]})
             busy = self.parts_states()
             writing = [p for p in [self._path] + [item[1] for item in self._closing] if p is not None]
+            writes = {str(path) for path in writing}
+            self._say_gone([item for item in gone if item not in writes])
             for directory in found:
                 if os.path.normcase(str(directory)) in busy or directory in writing:
                     continue
@@ -1557,7 +1592,6 @@ class DvrRuntime(QObject):
                 self._keep(
                     directory
                 )  # camera 2's file too: the folder or its disk may be another one at the next start
-            writes = {str(path) for path in writing}
             over = [item for item in over if item not in writes]
             if over:
                 self._settings.setValue(UNJOINED_KEY, [item for item in self._unjoined() if item not in over])
@@ -1566,6 +1600,53 @@ class DvrRuntime(QObject):
 
         name = "leftovers"
         return int(self.asks.ask(folder, work, done, LEFTOVERS_S, slow=True, late=done, name=name))
+
+    def _seek(self, records):
+        """{record: the number of its disk}: is that disk here under another letter?"""
+
+        def work():
+            found = {}
+            for letter in disk_kind.own_letters():
+                serial = disk_kind.serial(letter + "\\")
+                for item, number in records.items():
+                    path = letter + item[len(Path(item).drive) :]
+                    if not serial or number != serial or os.path.normcase(path) == os.path.normcase(item):
+                        continue
+                    gone = not os.path.exists(path)
+                    if not gone or disk_kind.serial(letter + "\\") == serial:
+                        found[item] = (path, serial, gone)
+            return found
+
+        def done(found):
+            if not isinstance(found, dict) or self._closed:
+                return
+            here = {}
+            for old, (path, serial, gone) in found.items():
+                if old not in self._unjoined():
+                    continue
+                if gone:
+                    self._say_gone([old])
+                    continue
+                folder = Path(path).parent
+                self._serials[folder_key(folder)] = serial
+                self._forget(old)
+                moved = [item for item in self.moved_recordings() if item != old]
+                self._settings.setValue(MOVED_KEY, moved)
+                self._remember(path)
+                here.setdefault(folder_key(folder), (folder, []))[1].append(path)
+            for folder, items in here.values():
+                self._ask_leftovers(folder, items)
+
+        if records:
+            self.asks.ask("other letters", work, done, LEFTOVERS_S)
+
+    def _say_gone(self, records):
+        """Their disk is here and they are not: nobody looks for them any more, and it is said once."""
+        for item in records:
+            self._forget(item)
+        if records:
+            folder = Path(records[-1]).parent
+            self._set_status(f"Запис, що обірвався, не відновлено: його вже немає в папці {folder}.", "info")
 
     def _look_later(self, folder):
         """The disk of ``folder`` is not there and has a record to be mended."""
@@ -1627,8 +1708,9 @@ def _with_folders(files) -> str:
     return "; ".join(f"{file.name} у папці {file.parent}" for file in files)
 
 
-def _missing(path) -> str:
-    """ "" = ``path`` is there; "gone" = its folder is there without it; "away" = its disk does not show even the folder."""
+def _missing(path, serial="") -> str:
+    """ "" = ``path`` is there; "gone" = its folder is there without it; "away" = its disk does not show even the folder, or
+    it is another disk than that of the number ``serial``."""
     for _ in range(2):  # a disk that comes back just between the two looks has not lost it
         try:
             os.stat(path)
@@ -1642,7 +1724,8 @@ def _missing(path) -> str:
                 pass
         except OSError:
             return "away"
-    return "gone"
+    now = disk_kind.serial(Path(path).parent) if serial else ""
+    return "away" if now and now != serial else "gone"
 
 
 def _is_over(item) -> bool:

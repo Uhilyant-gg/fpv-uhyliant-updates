@@ -1429,10 +1429,14 @@ def test_a_cut_record_on_a_disk_that_is_not_there_waits_for_it(make, tmp_path, d
 @pytest.fixture(scope="module")
 def cut(tmp_path_factory):
     """A real record of the own recorder that a power cut ended in the middle of its third half a second."""
+    from PySide6.QtCore import QCoreApplication
+
     import test_dvr_own as own
 
+    app = QCoreApplication.instance() or QCoreApplication([])  # without one no timer starts
     data, fragments = own.on_its_own_thread(lambda: own.unfinished_record(tmp_path_factory.mktemp("cut")))
-    return data[: fragments[2][0]]
+    yield data[: fragments[2][0]]
+    del app
 
 
 def really_joining(make, **kwargs):
@@ -1476,10 +1480,11 @@ def test_a_stick_pulled_out_in_flight_has_its_record_mended_when_it_is_back(make
 
 
 @pytest.mark.parametrize("kind", ("a cut file", "parts"))
-def test_a_stick_pulled_out_before_its_record_is_mended_is_waited_for(make, tmp_path, cut, kind):
+def test_a_stick_pulled_out_before_its_record_is_mended_is_waited_for(make, tmp_path, cut, kind, volumes):
     """Review of PR 1095: «nothing to do» was said of a path that was not there."""
     stick, jobs = tmp_path / "usb", []
     stick.mkdir()
+    volumes[stick] = "1"
     if kind == "parts":
         record = left_in_parts(stick)
         for part in record.glob("0*.mp4"):
@@ -1492,11 +1497,13 @@ def test_a_stick_pulled_out_before_its_record_is_mended_is_waited_for(make, tmp_
     runtime._settings.setValue(dvr_runtime.UNJOINED_KEY, [str(record)])
     runtime.joinLeftovers()
     stick.rename(tmp_path / "pocket")
+    del volumes[stick]
     jobs.pop()()
     assert runtime._unjoined() == [str(record)] and runtime._away_timer.isActive() and runtime.status == ""
     runtime._look_away()
     assert runtime._unjoined() == [str(record)] and runtime._away_timer.isActive() and not jobs
     (tmp_path / "pocket").rename(stick)
+    volumes[stick] = "1"
     runtime._look_away()  # a minute later
     jobs.pop()()
     assert runtime._unjoined() == [] and not runtime._away_timer.isActive()
@@ -1512,6 +1519,90 @@ def test_a_record_deleted_before_it_is_mended_is_not_waited_for(make, tmp_path, 
     record.unlink()
     jobs.pop()()
     assert runtime._unjoined() == [] and not runtime._away_timer.isActive()
+
+
+@pytest.fixture
+def volumes(monkeypatch):
+    """{root folder: the number of the stick there}; the later fits first."""
+    there = {}
+
+    def serial(folder):
+        return next((number for root, number in reversed(there.items()) if str(folder).startswith(str(root))), "")
+
+    monkeypatch.setattr(dvr_runtime.disk_kind, "serial", serial)
+    monkeypatch.setattr(dvr_runtime.disk_kind, "own_letters", lambda: [str(root) for root in there])
+    return there
+
+
+def waiting_on_a_stick(make, tmp_path, cut, volumes):
+    """A cut record on the stick number 1, known to the station, which is closed then."""
+    stick = tmp_path / "usb"
+    record = stick / "FPV" / "FPV_2026-11-26_09-00-00.mp4"
+    record.parent.mkdir(parents=True)
+    record.write_bytes(cut)
+    volumes[stick] = "1"
+    before = really_joining(make, join_worker=lambda job: None)
+    before._settings.setValue(dvr_runtime.UNJOINED_KEY, [str(record)])
+    before._settings.setValue(dvr_runtime.MOVED_KEY, [str(record)])
+    before.joinLeftovers()
+    return stick, record
+
+
+def test_another_stick_under_the_same_letter_does_not_forget_the_record(make, tmp_path, cut, volumes):
+    """Review of PR 1095: the letter was the same, the file was not there, so it was «no more»."""
+    stick, record = waiting_on_a_stick(make, tmp_path, cut, volumes)
+    stick.rename(tmp_path / "pocket")
+    record.parent.mkdir(parents=True)  # another stick with a folder of the same name
+    volumes[stick] = "2"
+    runtime = really_joining(make)
+    runtime.joinLeftovers()
+    assert runtime._unjoined() == [str(record)] and runtime._away_timer.isActive() and runtime.status == ""
+    runtime._join_done(record, dvr_join.Result("away"))  # its number stays, whatever is under the letter now
+    assert runtime._volumes() == {str(record): "1"}
+    shutil.rmtree(stick)
+    (tmp_path / "pocket").rename(stick)
+    volumes[stick] = "1"
+    runtime._look_away()
+    assert dvr_join.join(record).status == "whole" and runtime._unjoined() == []
+
+
+def test_the_same_stick_under_another_letter_has_its_record_mended(make, tmp_path, cut, volumes):
+    stick, record = waiting_on_a_stick(make, tmp_path, cut, volumes)
+    other = tmp_path / "F"
+    now = Path(str(other) + str(record)[len(record.drive) :])
+    now.parent.parent.parent.mkdir(parents=True)
+    stick.rename(now.parent.parent)
+    del volumes[stick]
+    volumes[other] = "1"
+    runtime = really_joining(make)
+    runtime.joinLeftovers()
+    assert dvr_join.join(now).status == "whole" and runtime._unjoined() == []
+    assert runtime.moved_recordings() == [str(now)], "«Відео» shows it where it is now"
+
+
+@pytest.mark.parametrize("serial", ["1", ""])
+def test_a_folder_that_is_gone_from_its_disk_is_said_once_and_not_asked_each_minute(
+    make, tmp_path, cut, volumes, serial
+):
+    stick, record = waiting_on_a_stick(make, tmp_path, cut, volumes)
+    shutil.rmtree(record.parent)
+    volumes[stick] = serial
+    runtime = really_joining(make)
+    runtime.joinLeftovers()
+    if serial:
+        assert runtime._unjoined() == [] and not runtime._away_timer.isActive()
+        assert str(record.parent) in runtime.status and runtime.statusLevel == "info"
+    else:  # the disk says nothing
+        assert runtime._unjoined() == [str(record)] and runtime._away_timer.isActive() and runtime.status == ""
+
+
+def test_a_record_of_an_older_version_has_no_number_and_waits_as_before(make, tmp_path, cut, volumes):
+    stick, record = waiting_on_a_stick(make, tmp_path, cut, volumes)
+    runtime = really_joining(make)
+    runtime._settings.remove(dvr_runtime.VOLUMES_KEY)
+    shutil.rmtree(stick)
+    runtime.joinLeftovers()
+    assert runtime._unjoined() == [str(record)] and runtime._away_timer.isActive()
 
 
 def clip_of(tmp_path):
