@@ -815,6 +815,9 @@ FLIGHT_SIGN = "flying-"
 FLIGHT_FRESH_S = 15
 FLIGHT_OLD_S = 3600  # … and its file is cleared away
 HUB_GONE_S = 3  # not this station's hub for so long = another one took it
+TUNNEL_SILENT_S = (
+    30  # the video goes outside the tunnel and the control was not heard in it for so long: not flown over it
+)
 
 SERVER_SETUP_TEXT = (
     "На ПК сервера групи WireGuard ще не налаштовано. Якщо там є запит Windows, погодьте його («Так»), якщо немає —"
@@ -1377,10 +1380,14 @@ class WireGuardHub(QObject):
         self._pause = time.sleep
         # Set by the station: is that flight over the tunnel? None = not known now.
         self.over_tunnel = lambda: None
+        # Set by the station: does its video go outside the tunnel («Адреса станції», IPv6)?
+        self.video_outside = lambda: False
         self._flight_since, self._over_tunnel = None, True  # since when it is flown over this hub (_say_flying)
+        self._tunnel_at = -1e18  # when that flight was last seen to go over the tunnel
         self._held_for_other = self._told_held = False  # a list waits for the landing of another station of this PC
         self._held = False  # such a list waits for the landing
         self._own_at, self._was_own = -1e18, None  # when this station's hub was seen last (_watch_owner)
+        self._was_kept = False  # was the hub here another station's at the last heartbeat (_watch_owner)
         self._sign_up = self._sign_busy = False  # «flying» said to the PC's other stations (_say_flying)
         self._sign_worker = gui_offload.Worker("wireguard-flight")
         self._waited = ""  # what a setup that was put off for a flight said: true until the landing
@@ -1703,14 +1710,20 @@ class WireGuardHub(QObject):
         if say is None or self._sign_busy:
             return
         member = self.others_fly() not in ("", "?")
-        flown = (member or bool(self.flying())) and self._backend.installed()
+        # A moment's miss of the hub (a file held by an antivirus) never ends the flight's sign, nor its first place.
+        hub = self._backend.installed() or (self._sign_up and not self._lost_hub())
+        flown = (member or bool(self.flying())) and hub
         if not flown:
-            self._flight_since, self._over_tunnel = None, True
+            self._flight_since, self._over_tunnel, self._tunnel_at = None, True, -1e18
             if not self._sign_up:
                 return
         else:
             way = True if member else self.over_tunnel()
+            if way is None and self.video_outside() and self._clock() - self._tunnel_at >= TUNNEL_SILENT_S:
+                way = False  # the video does not need the hub, and the control is not in it either
             self._over_tunnel = self._over_tunnel if way is None else bool(way)
+            if way:
+                self._tunnel_at = self._clock()
             if not self._over_tunnel:
                 self._flight_since = None  # on another way now: first over the hub is who flies over it
             elif self._flight_since is None:
@@ -1859,6 +1872,11 @@ class WireGuardHub(QObject):
         own = self._backend.installed()
         if own:
             self._own_at = self._clock()
+        kept = not own and self._kept()
+        if kept != self._was_kept:
+            self._was_kept = kept
+            if not self._was_own:  # a PC without a hub of ours: another station has just set one up, or took it away
+                self.changed.emit()
         if own != self._was_own and (own or self._lost_hub()):
             told, self._was_own = self._was_own is not None, own
             if told:
@@ -2152,6 +2170,16 @@ class WireGuardHub(QObject):
     @Property(bool, notify=changed)
     def kept(self):
         return self.state != "ready" and self._kept()
+
+    @Slot(str, result=bool)
+    def setUp(self, shown):
+        """«Налаштувати WireGuard» pressed under the text ``shown``. The hub of another station is taken only when that
+        text said so: it may have been set up after the text was drawn. Refused = the true text is shown now."""
+        if self._kept() and kept_text("Налаштувати WireGuard") not in str(shown):
+            self.changed.emit()
+            return False
+        self.install()
+        return True
 
     @Slot()
     def setUpAlone(self):

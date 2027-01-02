@@ -2120,6 +2120,69 @@ def test_the_press_is_never_offered_without_whose_hub_it_is(pc):
     assert "Не вдалося завантажити" in installed.message and "інша станція" in installed.message
 
 
+def test_a_press_under_an_older_text_never_takes_the_hub_set_up_since(pc):
+    installed, trial = pc.station(), pc.station("T")
+    installed.heartbeat()
+    shown, told = installed.message, []
+    assert "інша станція" not in shown
+    installed.changed.connect(lambda: told.append(installed.message))
+    trial.install()
+    setups = len(pc.tunnel.setups)
+    assert not installed.setUp(shown), "pressed before the next heartbeat"
+    assert trial.state == "ready" and len(pc.tunnel.setups) == setups and "інша станція" in told[-1]
+    del told[:]
+    installed.heartbeat()
+    installed.heartbeat()
+    assert len(told) == 1 and "інша станція" in told[0], "and the window is told by itself, once"
+    assert installed.setUp(told[0]) and installed.state == "ready" and trial.state == "absent"
+
+
+def test_a_moments_miss_of_the_hub_in_flight_keeps_the_sign_and_the_first_place(pc, monkeypatch):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    now = [100.0]
+    first._clock = lambda: now[0]
+    flying(first)
+    first.heartbeat()
+    second.flying = lambda: True
+    second.heartbeat()
+    with monkeypatch.context() as held:
+        held.setattr(first._backend, "installed", lambda: False)  # an antivirus holds version.txt
+        now[0] += 1
+        first.heartbeat()
+        assert second._flown_by_another()
+    now[0] += 1
+    first.heartbeat()
+    assert first.camera_config("cam-2", key(2)) and not second.camera_config("cam-3", key(3), ["203.0.113.5:51847"])
+    monkeypatch.setattr(first._backend, "installed", lambda: False)  # taken for good
+    now[0] += wh.HUB_GONE_S
+    first.heartbeat()
+    assert not second._flown_by_another()
+
+
+def test_a_flight_over_the_stations_address_does_not_hold_the_lists_of_another_account(pc):
+    first, second = pc.station(), pc.station("second-account")
+    first.install()
+    now = [100.0]
+    second._clock = lambda: now[0]
+    second.flying, second.over_tunnel, second.video_outside = lambda: True, lambda: None, lambda: True
+    second.heartbeat()
+    flying(first)  # opened after it
+    first.heartbeat()
+    assert first.camera_config("cam-2", key(2))
+    first.flying = lambda: False
+    first.heartbeat()
+    second.over_tunnel = lambda: True  # its control goes over the tunnel: a moment of silence changes nothing
+    second.heartbeat()
+    second.over_tunnel = lambda: None
+    now[0] += 5
+    second.heartbeat()
+    assert not first.camera_config("cam-4", key(4), ["203.0.113.5:51847"])
+    now[0] += wh.TUNNEL_SILENT_S
+    second.heartbeat()
+    assert first.camera_config("cam-4", key(4))
+
+
 def test_a_station_shows_that_its_hub_was_taken_but_not_for_a_moments_miss(pc, monkeypatch):
     installed = pc.station()
     installed.install()

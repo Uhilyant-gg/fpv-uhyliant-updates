@@ -923,6 +923,11 @@ def test_a_flight_is_over_the_tunnel_by_its_video_or_its_control(runtime, monkey
     monkeypatch.setitem(runtime._selected, "c1", "local")
     monkeypatch.setattr(runtime, "control_host", lambda device_id: "10.64.3.4")
     assert runtime.over_tunnel("c1") is True
+    outside = {}
+    for kind in ("local", "cloud", "static", "starlink"):
+        monkeypatch.setitem(runtime._selected, "c1", kind)
+        outside[kind] = runtime.video_outside("c1")
+    assert outside == {"local": False, "cloud": False, "static": True, "starlink": True}
 
 
 def test_control_host_reaches_the_camera_by_any_working_way(runtime):

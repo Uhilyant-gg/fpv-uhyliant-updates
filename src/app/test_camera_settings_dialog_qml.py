@@ -109,8 +109,10 @@ Picture = make('Picture', {'revision': int},
                 'watch': ((str,), None, lambda self, d: picture_calls.append(('watch', d))),
                 'unwatch': ((), None, lambda self: picture_calls.append(('unwatch',))),
                 'resetAll': ((str,), None, lambda self, d: picture_calls.append(('reset', d)))})
-Hub = make('Hub', {'state': str, 'canInstall': bool, 'turnKey': str, 'reach': 'QVariantMap'},
-           {'install': ((), None, lambda self: None),
+hub_calls, HUB_OK = [], [False]
+Hub = make('Hub', {'state': str, 'canInstall': bool, 'turnKey': str, 'reach': 'QVariantMap', 'kept': bool, 'message': str},
+           {'setUpAlone': ((), None, lambda self: hub_calls.append('alone')),
+            'setUp': ((str,), bool, lambda self, shown: hub_calls.append(shown) or HUB_OK[0]),
             'reconnect': ((), None, lambda self: pref_calls.append(('reconnect',))),
             'relayFor': ((str,), 'QVariantMap', lambda self, d: {'on': False})})
 Reach = make('Reach', {'revision': int},
@@ -140,7 +142,7 @@ objs = dict(
     devicesModel=Devices(items=[]), cameraAgent=Agent(report={}),
     fcLink=FcLink(text=''), cameraGuard=Guard(busy=False, reportFor='', message=''),
     station=Station(videoSharpen=True), cameraNight=Night(busy=False, mode='day', message='День'),
-    wireguardHub=Hub(state='ready', canInstall=False, turnKey='missing', reach={}), cameraPicture=Picture(revision=0))
+    wireguardHub=Hub(state='ready', canInstall=False, turnKey='missing', reach={}, kept=False, message=''), cameraPicture=Picture(revision=0))
 engine = QQmlEngine()
 for name, obj in objs.items():
     engine.rootContext().setContextProperty(name, obj)
@@ -244,6 +246,34 @@ item('cameraBrokenYes').clicked.emit()
 for _ in range(5): app.processEvents()
 assert chosen == ['cloud'], chosen
 del chosen[:]
+# A station without a group: the hub of another station of this PC is taken back here, only by the named button.
+was_cloud, hub_was = LINKS['cloud'], objs['wireguardHub']
+def set_hub(**v):
+    hub_was._v.update(v); hub_was.changed.emit()
+LINKS['cloud'] = {'state': 'unconfigured', 'ok': False}
+set_hub(state='absent', canInstall=True, kept=True, message='Хаб іншої станції.')
+objs['connectionsRuntime'].changed.emit()
+for _ in range(5): app.processEvents()
+assert item('cameraLinkChoice-cloud').property('choosable')
+item('cameraLinkChoice-cloud').clicked.emit()
+for _ in range(5): app.processEvents()
+assert visible('cameraHubAsk') and hub_calls == [] and chosen == []
+item('cameraHubYes').clicked.emit()
+for _ in range(5): app.processEvents()
+assert hub_calls == ['Хаб іншої станції.'] and visible('cameraHubAsk') and chosen == [], 'refused: asked again'
+HUB_OK[0] = True
+item('cameraHubYes').clicked.emit()
+for _ in range(5): app.processEvents()
+assert not visible('cameraHubAsk') and chosen == ['cloud']
+del chosen[:], hub_calls[:]
+set_hub(kept=False)
+item('cameraLinkChoice-cloud').clicked.emit()
+assert hub_calls == ['alone'] and chosen == ['cloud'] and not visible('cameraHubAsk'), 'nobody else has it: as before'
+del chosen[:]
+LINKS['cloud'] = was_cloud
+set_hub(state='ready', canInstall=False, message='')
+objs['connectionsRuntime'].changed.emit()
+for _ in range(5): app.processEvents()
 # Fewer buttons (owner 2026-12-10): the station does these by itself; the home card keeps «Оновити».
 for gone in ('cameraFirmware', 'cameraCheck', 'cameraPrepareAgain', 'fcUartAudit', 'fcLinkManualToggle',
              'fcLinkManualBox', 'cameraSettingsSave', 'cameraMaintenance'):

@@ -559,6 +559,10 @@ class ConnectionsRuntime(QObject):
             return True
         return in_tunnel(self.control_host(device_id))
 
+    def video_outside(self, device_id) -> bool:
+        """The chosen way of the video goes past the tunnel and the local network: «Адреса станції», IPv6."""
+        return self._selected.get(device_id) in ("static", "starlink")
+
     # --- the camera's agent finds its way (owner 2026-12-11, «камера сама знаходить станцію») ---------------------
     def note_agent_path(self, device_id, host):
         """camera_agent: its agent answered (or was moved) on this path."""

@@ -138,6 +138,7 @@ Item {
     readonly property var steps: groupServer.role === "owner" ? (reach.steps || []) : []
     property bool howOpen: false
     PlainText {
+     id: netStatus
      objectName: "groupNetStatus"
      text: net.level === "bad" ? (net.hubDown ? "⚠ Мережа групи не працює: " + (net.hubKnown ? wireguardHub.message : "хаба немає")
                                               : "⚠ Сервер групи не відповідає — перевірте інтернет на обох ПК")
@@ -197,7 +198,7 @@ Item {
       objectName: "groupNetSetUp"
       visible: net.canSetUp
       text: "Налаштувати WireGuard"
-      onClicked: wireguardHub.install()
+      onClicked: wireguardHub.setUp(netStatus.text)  // a yes only to what is written above
      }
     }
     ColumnLayout {
