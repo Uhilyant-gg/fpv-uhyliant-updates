@@ -1,1 +1,0 @@
-{"cam": {"found": {"port": "/dev/ttyS2", "baud": 115200, "protocol": "MSP", "detail": "Betaflight"}, "scan": {"status": "found", "port": "/dev/ttyS2", "baud": "115200", "protocol": "MSP", "at": 1798873901.440942}}}
