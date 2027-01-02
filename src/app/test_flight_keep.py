@@ -126,6 +126,18 @@ def test_a_deletion_cut_in_the_middle_is_ended_next_time(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == [fk.GOING + "my own"]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows does not rename a folder with an open file")
+def test_a_flight_the_list_reads_at_that_moment_goes_too(tmp_path):
+    import threading
+
+    for day in (1, 2):
+        flight(tmp_path, day, size=20_000)
+    held = next(p for p in fk.flights(tmp_path)[0].iterdir() if p.is_file()).open("rb")
+    threading.Timer(0.1, held.close).start()
+    fk.tidy(tmp_path, cap=30_000)
+    assert days(tmp_path) == [2]
+
+
 def test_the_station_trims_after_a_flight_off_the_screens_thread(tmp_path, monkeypatch):
     import threading
 

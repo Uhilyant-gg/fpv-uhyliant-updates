@@ -104,6 +104,7 @@ def test_a_disk_that_came_back_has_the_whole_flight_at_its_end(tmp_path, monkeyp
     disk.bad.clear()
     files.add(SECONDS, line(2))
     assert files.finish(lambda folder: {}) == home and rows(home) == [1, 2]
+    ff.settle(5)  # the copies go in a thread: the screen does not wait for it
     assert not spare.exists() and not files.moved
 
 
