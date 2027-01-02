@@ -17,7 +17,8 @@ The result, ``fcSwitches`` in the telemetry: a list of {channel (0-based), name,
 (one entry per channel, names joined), or None while nothing is known. ``modeToo``: a flight mode shares the ARM switch.
 An "arm" entry also has ``armUs``: the
 [from, to) µs ranges in which that switch arms (or pre-arms) the drone — «Заборона арму» (arm_block) holds it outside
-them, and a handover compares it (audit 2.1.26 A1, A3). ArduPilot's ARM option arms at the top: anything not at the
+them, and a handover compares it (audit 2.1.26 A1, A3). A Betaflight / INAV entry has ``onUs``: [mode's id, from, to) of every
+range on that channel, so a handover can tell what each place of the switch turns on. ArduPilot's ARM option arms at the top: anything not at the
 bottom (< 1200 µs, its «low») counts as «may arm».
 """
 
@@ -206,6 +207,15 @@ INAV_MODES = {
 # ArduPilot RCn_OPTION: arming and what stops the motors; every other function on a switch is shown and kept off too.
 ARDU_ARM = {41, 153, 154, 165}
 ARDU_NAMES = {41: "ARM", 153: "ARM", 154: "ARM", 165: "ARM / стоп моторів", 31: "стоп моторів", 4: "RTL", 18: "LAND"}
+ARDU_NAMES |= {19: "захват вантажу", 32: "робота моторів", 44: "лебідка", 45: "рух лебідки", 46: "керування зі станції"}
+ARDU_NAMES |= {22: "викид парашута", 23: "парашут", 81: "вимкнення моторів"}
+ARDU_NAMES |= {85: "генератор", 172: "живлення від сонця", 179: "запуск двигуна"}
+ARDU_NAMES |= {code: f"реле {n}" for n, code in enumerate((28, 34, 35, 36, 66, 67), 1)}
+ARDU_NAMES |= {code: f"скрипт {code - 299}" for code in range(300, 308)}
+# … and those ArduPilot reads as a slider: every value between counts, not the three places alone (find_channel_for_option in
+# Copter / Plane 4.5-4.7, Rover, Sub): the interlock (a helicopter's rotor speed), the winch, 200-220 (flaps, sail, forward motor,
+# gimbal, tuning knobs), a script's own. A number without a name here may be one too (``slide``).
+ARDU_SLIDERS = {32, 45, *range(200, 221), *range(300, 316)}
 
 
 def _variant_table(variant: str):
@@ -244,15 +254,18 @@ def msp_arm_named(payload: bytes, variant: str) -> bool:
     return not any(box == 0 and start >= end for box, _aux, start, end in slots[: used[-1]])
 
 
+MODE_CHANNELS = ("FLTMODE_CH", "MODE_CH")  # Copter, Plane; Rover (Parameters.cpp: mode_channel)
 ARDU_ARM_US = (1200, 2201)  # ArduPilot's switch is «low» below 1200 µs: the rest may arm
 
 
-def _merge(found: dict[int, dict], channel: int, name: str, kind: str, arm_us=None) -> None:
+def _merge(found: dict[int, dict], channel: int, name: str, kind: str, arm_us=None, on=None) -> None:
     entry = found.setdefault(channel, {"channel": channel, "names": [], "kind": "other", "arm_us": []})
     if name not in entry["names"]:
         entry["names"].append(name)
     if arm_us is not None and list(arm_us) not in entry["arm_us"]:
         entry["arm_us"].append(list(arm_us))
+    if on is not None:
+        entry.setdefault("onUs", []).append(list(on))
     entry["mode"] = entry.get("mode", False) or kind == "mode"
     rank = {"other": 0, "mode": 1, "arm": 2}
     if rank[kind] > rank[entry["kind"]]:
@@ -273,8 +286,9 @@ def _finish(found: dict[int, dict]) -> list[dict]:
             item["armUs"] = sorted(entry["arm_us"])
             if entry["mode"]:
                 item["modeToo"] = True  # its places differ in the air: «on» alone is not «as the drone's»
-        if "ground" in entry:
-            item["ground"] = entry["ground"]
+        for key in ("ground", "six", "slide", "onUs"):
+            if key in entry:
+                item[key] = entry[key]
         out.append(item)
     return out
 
@@ -286,15 +300,16 @@ def msp_switches(ranges, variant: str) -> list[dict]:
     for box, aux, start, end in ranges:
         channel = AUX_BASE + aux
         us = (MIN_US + start * STEP_US, MIN_US + end * STEP_US)
+        on = (box, *us)
         if table is None:
             # A firmware whose ids the station does not know: id 0 is ARM everywhere, the rest is «a mode».
             arm = box == 0
-            _merge(found, channel, "ARM" if arm else f"режим {box}", "arm" if arm else "mode", us if arm else None)
+            _merge(found, channel, "ARM" if arm else f"режим {box}", "arm" if arm else "mode", us if arm else None, on)
             continue
         names, arm, modes = table
         # An id the table does not have (a newer firmware) may be a mode: as in a firmware that is not known at all.
         kind = "arm" if box in arm else ("mode" if box in modes or box not in names else "other")
-        _merge(found, channel, names.get(box, f"функція {box}"), kind, us if kind == "arm" else None)
+        _merge(found, channel, names.get(box, f"функція {box}"), kind, us if kind == "arm" else None, on)
     return _finish(found)
 
 
@@ -302,15 +317,16 @@ MODE_CHANNEL = "режими польоту"  # the name of the switch on FLTMOD
 
 
 def ardupilot_switches(params: dict) -> list[dict] | None:
-    """ArduPilot: FLTMODE_CH and RCn_OPTION as seen. None while neither was seen."""
+    """ArduPilot: the mode channel (MODE_CHANNELS) and RCn_OPTION as seen. None while neither was seen."""
     found: dict[int, dict] = {}
     seen = False  # "ground": a function that may act with the motors off too (arm_block._ground_switch)
-    mode_ch = params.get("FLTMODE_CH")
+    mode_ch = next((params[name] for name in MODE_CHANNELS if name in params), None)
     if mode_ch is not None:
         seen = True
         ch = int(mode_ch)
         if 1 <= ch <= 16:
             _merge(found, ch - 1, MODE_CHANNEL, "mode")
+            found[ch - 1]["six"] = True  # six places, every one a mode (arm_block._same_place)
     for n in range(1, 17):
         option = params.get(f"RC{n}_OPTION")
         if option is None:
@@ -324,18 +340,24 @@ def ardupilot_switches(params: dict) -> list[dict] | None:
         _merge(found, n - 1, name, "arm" if arm else "mode", ARDU_ARM_US if arm else None)
         if not arm:
             found[n - 1]["ground"] = True
+            if option in ARDU_SLIDERS or option not in ARDU_NAMES:
+                found[n - 1]["slide"] = True  # compared by its value too (arm_block._same_place)
     return _finish(found) if seen else None
 
 
-def ardupilot_switches_known(params: dict) -> bool:
-    """Every RCn_OPTION was read: an ARM switch not among them does not exist. Before that the list is only a part (the
-    mode channel comes in one answer, the ARM switch in another)."""
+def ardupilot_arm_known(params: dict) -> bool:
+    """Every RCn_OPTION was read: an ARM switch not among them does not exist."""
     return all(f"RC{n}_OPTION" in params for n in range(1, 17))
+
+
+def ardupilot_switches_known(params: dict) -> bool:
+    """The list is whole: every RCn_OPTION and the mode channel too. Each comes in an answer of its own that may get lost."""
+    return ardupilot_arm_known(params) and any(name in params for name in MODE_CHANNELS)
 
 
 def is_switch_param(name: str) -> bool:
     """A PARAM_VALUE the switches are read from (ARMING_RUDDER too: the stick arms without any switch)."""
-    return name in ("FLTMODE_CH", "ARMING_RUDDER", "RCMAP_YAW") or (
+    return name in (*MODE_CHANNELS, "ARMING_RUDDER", "RCMAP_YAW") or (
         name.startswith("RC") and name.endswith(("_OPTION", "_REVERSED"))
     )
 
@@ -347,7 +369,8 @@ MAV_PARAM_NAMES = (
     + tuple(f"RC{n}_OPTION" for n in range(1, 17))
     + tuple(f"RC{n}_REVERSED" for n in range(1, 17))
     + fc_failsafe.PARAMS
-    + fc_failsafe.ACTION_PARAMS  # new ones only at the end: an older agent refuses an index it does not have
+    + fc_failsafe.ACTION_PARAMS
+    + MODE_CHANNELS[1:]  # new ones only at the end: an older agent refuses an index it does not have
 )
 
 

@@ -18,6 +18,7 @@ NORMALIZED_FIELDS = (
     # When the controller said so (time.monotonic, stamped by the thread that read it): «Заборона арму» tells an answer
     # from before the pilot's ARM from one after it (camera_agent, arm_block).
     "armedAt",
+    "armedSaid",  # the last word on ARM, also once it is old and ``armed`` says None
     "flightMode",
     "batteryVoltage",
     "current",
@@ -66,6 +67,7 @@ NORMALIZED_FIELDS = (
     "linkQuality",
     "rcChannels",
     "rcReceived",  # ArduPilot: how many of them its own receiver gives (0 = they came over IP only); None: not told
+    "rcHeld",  # MAVLink: the last real value of each channel since the controller's start (0 = none): arm_block.stands
     "rcChannelsAt",  # when they came (time.monotonic): is it a new answer (stick_axes)
     # {low, high} of every channel since the motors were off, None = not seen by this station (armed_changes.SinceArmed).
     "rcSinceArmed",
