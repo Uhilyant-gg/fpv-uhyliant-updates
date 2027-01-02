@@ -1220,8 +1220,9 @@ class CamShell(Shell):
             said = dict(x.split("=", 1) for x in shlex.split(command.split(";", 1)[0]))
             owner = world.said("owner")
             if world.agent is not None and world.agent.says_who:  # its own word counts before the session's note
-                heard = world.agent.pilot and world.now - world.agent.slots[world.agent.pilot]["heard"] < ca.TAKEOVER_S
-                owner, said["uh_known"] = (world.agent.pilot if heard else owner), ""
+                pilot = world.agent.pilot if world.agent.pilot != "0" else ""  # «0»: the session's name tells which one
+                heard = pilot and world.now - world.agent.slots[pilot]["heard"] < ca.TAKEOVER_S
+                owner, said["uh_known"] = (pilot if heard else owner), ""
             if world.agent is not None and owner and owner != said["uh_me"] and said["uh_known"] != "*":
                 if owner != said["uh_left"] or world.said("control") != "0":
                     return (ca.GUARD_REFUSED, "uh_refused=foreign\n")
