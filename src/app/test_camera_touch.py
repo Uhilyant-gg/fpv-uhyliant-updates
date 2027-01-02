@@ -483,6 +483,7 @@ def test_the_refusal_is_shown_until_the_camera_takes_the_settings():
     prep = camera_prepare.CameraPreparation.__new__(camera_prepare.CameraPreparation)
     camera_prepare.QObject.__init__(prep)
     prep._devices, prep._refusals, prep._wg_next, prep._busy = Items(), {}, {}, "cam"
+    prep._key_notes = {}
     prep._pass_due, prep._soon = lambda *_: False, lambda: None
     prep._wg_done("cam", {"state": "done", "wireguard": {"state": "full"}, "cloudPass": {"state": "old"}})
     assert "немає вільного місця" in prep.preparedFor("cam")["note"]
