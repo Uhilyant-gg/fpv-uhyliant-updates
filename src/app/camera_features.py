@@ -25,6 +25,7 @@ import camera_journal
 import camera_temp
 import firmware_pin
 import own_firmware
+import thread_start
 
 POLL_MS = 15000
 AGENT_POLL_S = 60.0  # while the camera's agent answers (temperature and CPU come from it 2×/s)
@@ -405,7 +406,7 @@ class CameraFeaturesRuntime(QObject):
                     self._close_locked()
 
         if self._run_async:
-            threading.Thread(target=work, name="camera-features-close", daemon=True).start()
+            thread_start.start(threading.Thread(target=work, name="camera-features-close", daemon=True))
         else:
             work()
 

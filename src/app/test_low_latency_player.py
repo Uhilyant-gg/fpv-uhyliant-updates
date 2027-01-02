@@ -584,3 +584,45 @@ def test_a_video_card_that_fails_on_the_very_first_frame_is_given_up_too(monkeyp
     player.play()
     assert pump(lambda: errors)
     assert llp.HW_DECODE["failed"]
+
+
+def _painted(fmt, y, u, v, width=130, height=74):
+    frame = av.VideoFrame(width, height, fmt)
+    for plane, value in zip(frame.planes, ((y,), (u, v)) if fmt == "nv12" else ((y,), (u,), (v,))):
+        plane.update(bytes(value) * (plane.buffer_size // len(value)))
+    return frame
+
+
+@pytest.mark.parametrize("fmt", ["nv12", "yuv420p"])
+def test_the_recording_says_which_colours_the_decoder_gave_at_the_start_and_once_more(monkeypatch, fmt):
+    """A lilac and green picture was seen once (O25) and nothing told whether the decoder or the screen made it."""
+    noted, clock = [], [100.0]
+    monkeypatch.setattr(llp.flight_recorder, "event", lambda kind, text="", ago=0.0, **data: noted.append((kind, data)))
+    monkeypatch.setattr(llp.time, "monotonic", lambda: clock[0])
+    player = llp.LowLatencyPlayer()
+    for _ in range(3):
+        player._note_colours(1, _painted(fmt, 81, 90, 240))
+    assert [kind for kind, _ in noted] == ["video-colours"]
+    assert {k: noted[0][1][k] for k in ("format", "size", "y", "u", "v")} == {
+        "format": fmt,
+        "size": "130x74",
+        "y": 81,
+        "u": 90,
+        "v": 240,
+    }
+    clock[0] += llp.COLOURS_AGAIN_S
+    for _ in range(3):
+        player._note_colours(1, _painted(fmt, 120, 128, 128))
+    assert len(noted) == 2 and (noted[1][1]["u"], noted[1][1]["v"]) == (128, 128)
+    player._note_colours(1, _painted(fmt, 120, 128, 128, 64, 48))  # another size: looked at anew
+    assert len(noted) == 3
+
+
+def test_a_note_about_the_colours_never_stops_the_video(monkeypatch):
+    def broken(*_args, **_kw):
+        raise RuntimeError("no recording")
+
+    monkeypatch.setattr(llp.flight_recorder, "event", broken)
+    player = llp.LowLatencyPlayer()
+    player._note_colours(1, _painted("nv12", 1, 2, 3))
+    player._note_colours(1, object())  # a frame that does not even say its size

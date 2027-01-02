@@ -31,6 +31,7 @@ import threading
 import time
 
 import thread_start
+from frame_pacing import CLOCK
 
 TS_MASK = 0xFFFFFFFF
 HZ = 90_000
@@ -57,7 +58,7 @@ def _signed(d: int) -> int:
 class Sidecar:
     """Waybeam's frame times (its RTP time → the capture moment, µs) and the camera's clock against this PC's."""
 
-    def __init__(self, clock=time.monotonic, port=SIDECAR_PORT, sock_factory=None):
+    def __init__(self, clock=CLOCK, port=SIDECAR_PORT, sock_factory=None):
         self._clock = clock
         self._port = port
         self._sock_factory = sock_factory or (lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
@@ -165,7 +166,7 @@ class Sidecar:
 class StreamSync:
     """When each stream's frame is shown: the faster one waits for the other, within the bounds above."""
 
-    def __init__(self, sidecar: Sidecar | None = None, clock=time.monotonic, note=None):
+    def __init__(self, sidecar: Sidecar | None = None, clock=CLOCK, note=None):
         self.sidecar = sidecar if sidecar is not None else Sidecar(clock)
         self._clock = clock
         self._lock = threading.Lock()
@@ -204,7 +205,8 @@ class StreamSync:
             other = "second" if role == "main" else "main"
             cam = self.camera_ts(role, real_ts) if real_ts is not None else None
             if cam is not None:
-                self._lags[role].append(due - self._seconds(cam))
+                # A frame whose moment has passed is shown now, not then.
+                self._lags[role].append(max(due, now) - self._seconds(cam))
             want = 0.0
             mine, theirs = self._lags[role], self._lags[other]
             seen = self._last[other]

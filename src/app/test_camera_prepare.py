@@ -901,6 +901,18 @@ def test_a_prepared_camera_without_its_pass_in_the_cloud_is_looked_at_again():
     assert not plain._pass_due("c1", {}), "a store without passes: nothing"
 
 
+def test_what_the_screen_asks_reads_no_password_when_the_camera_is_looked_at_by_its_flash_mark():
+    """«Почати політ» asks this 31 times in a row; each answer read a password from Windows' store (up to 403 ms, O11)."""
+    passwords, read = Passwords(), []
+    passwords.has_own = lambda did: read.append(did) or True
+    done = {"v": VERSION, "flash": "x", "fw": firmware_pin.TAG}
+    item = camera_item(onboardingState="ready", openipcIdentity={"prepared": done})
+    prep, _ = make(Camera(), items=[item], passwords=passwords, marks=object())
+    assert prep._rechecks(item) and not read
+    prep, _ = make(Camera(), items=[item], passwords=passwords)
+    assert prep._rechecks(item) and read == ["c1"], "no marks in this station: its own password decides, as before"
+
+
 def _ours_item(by="", trust="own"):
     prepared = {
         "v": VERSION,
