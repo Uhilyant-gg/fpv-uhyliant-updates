@@ -110,6 +110,38 @@ def test_a_standing_disk_never_holds_the_video(tmp_path, monkeypatch):
     file.close()
 
 
+def unit(kind, *body):
+    return bytes([kind << 1, 1, *body])
+
+
+def test_whole_pictures_and_parameter_sets_are_told_without_the_picture(tmp_path):
+    clock = Clock()
+    rec = quiet(tmp_path, clock)
+    sps, pps = unit(33, 7, 8), unit(34, 9)
+    joined = unit(48) + b"".join(len(n).to_bytes(2, "big") + n for n in (sps, pps, unit(1, 200, 201)))
+
+    def came(seq, payload, kind=97):
+        rec.packet(rtp(seq, kind=kind, body=0) + payload, clock.t + seq / 1000)
+
+    came(1, sps)
+    came(2, unit(1, 222, 223, 224))  # an ordinary picture
+    came(3, joined)
+    came(4, unit(49, 0x80 | 20, 222, 223, 224), kind=99)  # a whole picture's first piece, then the next one
+    came(5, unit(49, 20, 222, 223, 224), kind=99)
+    came(6, unit(48) + b"\0\4" + unit(1, 222, 223))
+    came(7, unit(19, 222, 223, 224))
+    came(8, sps, kind=98)  # the sound
+    came(9, unit(48) + b"\xff")  # cut short
+    rec.close()
+    (line,) = of(lines(tmp_path / lr.FILE), "h")
+    assert line["rows"] == [
+        [1000, 0, 1, [33], [sps.hex()]],
+        [3000, 0, 3, [33, 34, 1], [sps.hex(), pps.hex()]],
+        [4000, 1, 4, [20], []],
+        [7000, 0, 7, [19], []],
+    ]
+
+
 def test_the_relays_thread_pays_next_to_nothing(tmp_path):
     rec, data = quiet(tmp_path), rtp(1, body=1400)
     best = 1.0
